@@ -7,7 +7,7 @@ import java.util.Optional;
 
 /**
  * The store of the Tufin rule queries (V427): each run with what was asked, one row per firewall or policy, and its result
- * rows. The input, result, summary and rule values are JSON texts the caller wrote; this store does not read them. No Tufin
+ * rows, and the queries saved under a name. The input, result, summary and rule values are JSON texts the caller wrote; this store does not read them. No Tufin
  * answer is kept.
  */
 public interface TufinRuleQueryStore {
@@ -33,6 +33,20 @@ public interface TufinRuleQueryStore {
     record Claim(String runId, String claimToken, String kind, String inputJson) {
     }
 
+    /** A query kept under a name; its input is what a run of it is asked with. */
+    record SavedQuery(String queryId, String name, String inputJson, Instant updatedAt) {
+    }
+
+    /** The queries that are not retired, by name. */
+    List<SavedQuery> savedQueries();
+
+    String saveQuery(String actor, String name, String inputJson);
+
+    /** False when there is no such query or it is retired. */
+    boolean updateQuery(String actor, String queryId, String name, String inputJson);
+
+    boolean retireQuery(String actor, String queryId);
+
     String queue(String actor, String kind, String inputJson);
 
     /** Newest first. */
@@ -42,7 +56,18 @@ public interface TufinRuleQueryStore {
 
     List<Firewall> firewalls(String runId);
 
-    List<ResultRow> rows(String runId, int firewallNo, String section, int offset, int limit);
+    default List<ResultRow> rows(String runId, int firewallNo, String section, int offset, int limit) {
+        return rows(runId, firewallNo, section, null, false, offset, limit);
+    }
+
+    /**
+     * Result rows in firewall order, then rule order.
+     *
+     * @param firewallNo 0: every firewall of the run
+     * @param group      {@code null}: every group
+     * @param nonWebOnly only rules that certainly open a port other than 80 and 8080
+     */
+    List<ResultRow> rows(String runId, int firewallNo, String section, String group, boolean nonWebOnly, int offset, int limit);
 
     /** A queued run is cancelled at once, a running one before its next firewall. False when it already ended. */
     boolean cancel(String actor, String runId);

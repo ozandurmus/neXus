@@ -321,6 +321,11 @@ public class DeviceCompositionConfiguration {
                 confirmCapability(com.securityexpert.nexus.ui2.jobs.diagnostic.F5BigIpCommandMeasurement.CAPABILITY,
                         com.securityexpert.nexus.ui2.jobs.diagnostic.F5BigIpCommandMeasurement.VENDOR,
                         com.securityexpert.nexus.ui2.jobs.diagnostic.F5BigIpCommandMeasurement.PLATFORM_ROLE_SCOPE, TransportKind.HTTPS),
+                // F5 BIG-IP measurement over SSH (PO 2026-12-24, V437): placeholder steps like the Nexus measurement; the worker
+                // resolves each enabled MEASUREMENT_ONLY tmsh row and refuses before any session when none is enabled.
+                confirmCapability(com.securityexpert.nexus.ui2.jobs.diagnostic.F5BigIpSshMeasurement.CAPABILITY,
+                        com.securityexpert.nexus.ui2.jobs.diagnostic.F5BigIpSshMeasurement.VENDOR,
+                        com.securityexpert.nexus.ui2.jobs.diagnostic.F5BigIpSshMeasurement.PLATFORM_ROLE_SCOPE, TransportKind.SSH_EXEC),
                 // Cisco ACI APIC command measurement (PO 2026-12-17, V409): placeholder steps like the Nexus measurement; the worker
                 // resolves each enabled MEASUREMENT_ONLY row against the live registry, and refuses before any contact when none is
                 // enabled or no bank-CA channel exists (2026-11-14 Q4; none in this build).
@@ -961,14 +966,29 @@ public class DeviceCompositionConfiguration {
     public BackupCollectService backupCollectService(DeviceRepository deviceRepository,
             JobAdmissionService jobAdmissionService,
             com.securityexpert.nexus.ui2.persistence.device.DevicePlatformFactsRepository platformFacts,
-            TransactionBoundary transactionBoundary) {
+            TransactionBoundary transactionBoundary,
+            com.securityexpert.nexus.ui2.service.security.RbacEvaluator rbacEvaluator) {
         java.util.Set<String> allowlist = parseCsvEnv("UI2_BACKUP_PILOT_DEVICE_IDS");
         boolean backupCredentialConfigured = !OverwatchEnv.getOrDefault("UI2_CP_BACKUP_CREDENTIAL_REF", "").isBlank();
         return new BackupCollectService(deviceRepository, jobAdmissionService, allowlist, backupCredentialConfigured)
                 .withPlatformFacts(platformFacts)
                 // V207: scheduled backups skip a credential with an open authentication-failure alert; the canary tests it.
                 .withCredentialAlerts(new com.securityexpert.nexus.ui2.persistence.artefact.JooqCredentialFailureAlertRepository(
-                        transactionBoundary), java.util.Optional.ofNullable(OverwatchEnv.get("UI2_CP_BACKUP_CREDENTIAL_REF")));
+                        transactionBoundary), java.util.Optional.ofNullable(OverwatchEnv.get("UI2_CP_BACKUP_CREDENTIAL_REF")))
+                // BK-12 / BW-4: the requester's authority is kept with the job and checked again when a worker claims it.
+                .withRequesterAuthority(backupRequesterAuthority(rbacEvaluator));
+    }
+
+    private static BackupCollectService.RequesterAuthority backupRequesterAuthority(
+            com.securityexpert.nexus.ui2.service.security.RbacEvaluator rbac) {
+        return actor -> {
+            var decision = rbac.evaluate(actor,
+                    java.util.Optional.of(com.securityexpert.nexus.ui2.platform.RoleToken.BACKUP_ADMIN), java.time.Instant.now());
+            return decision.outcome().proceeds()
+                    ? decision.authority().map(authority -> new BackupCollectService.RequesterAuthority.Grant(authority,
+                            decision.bindingId().orElse(null)))
+                    : java.util.Optional.empty();
+        };
     }
 
     private static java.util.Set<String> parseCsvEnv(String name) {

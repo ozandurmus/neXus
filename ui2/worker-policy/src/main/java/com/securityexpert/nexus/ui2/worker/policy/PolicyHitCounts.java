@@ -32,18 +32,32 @@ final class PolicyHitCounts {
      * and agree within the ISO minute; a disagreement, a non-positive posix or an unparseable value stays null (UNKNOWN).
      * A plain ISO instant or epoch-seconds text is still accepted.
      */
-    static String cpDate(JsonNode node) {
-        if (node == null || node.isMissingNode() || node.isNull()) return null;
-        if (!node.isObject()) return node.isNumber() && node.asLong() <= 0 ? null : timestamp(node.asText(""));
+    static String cpDate(JsonNode node) { return readCpDate(node).value(); }
+
+    /** Why a Check Point hit date was kept or not; the single reading both {@link #cpDate} and the shape counts use. */
+    enum DateShape { KEPT, MISSING, NULL, NOT_POSITIVE, POSIX_ISO_DISAGREE, UNPARSEABLE }
+    record CpDate(DateShape shape, String value) {}
+
+    static CpDate readCpDate(JsonNode node) {
+        if (node == null || node.isMissingNode()) return new CpDate(DateShape.MISSING, null);
+        if (node.isNull()) return new CpDate(DateShape.NULL, null);
+        if (!node.isObject()) {
+            if (node.isNumber() && node.asLong() <= 0) return new CpDate(DateShape.NOT_POSITIVE, null);
+            String text = node.asText("");
+            String value = timestamp(text);
+            if (value != null) return new CpDate(DateShape.KEPT, value);
+            return new CpDate(text.matches("0{1,19}") ? DateShape.NOT_POSITIVE : DateShape.UNPARSEABLE, null);
+        }
         Instant fromIso = cpIso(node.path("iso-8601").asText(""));
         JsonNode posix = node.path("posix");
         if (posix.isIntegralNumber() && posix.canConvertToLong()) {
-            if (posix.longValue() <= 0) return null;
+            if (posix.longValue() <= 0) return new CpDate(DateShape.NOT_POSITIVE, null);
             Instant fromPosix = Instant.ofEpochMilli(posix.longValue());
-            if (fromIso != null && Math.abs(java.time.Duration.between(fromIso, fromPosix).toSeconds()) >= 60) return null;
-            return fromPosix.toString();
+            if (fromIso != null && Math.abs(java.time.Duration.between(fromIso, fromPosix).toSeconds()) >= 60)
+                return new CpDate(DateShape.POSIX_ISO_DISAGREE, null);
+            return new CpDate(DateShape.KEPT, fromPosix.toString());
         }
-        return fromIso == null ? null : fromIso.toString();
+        return fromIso == null ? new CpDate(DateShape.UNPARSEABLE, null) : new CpDate(DateShape.KEPT, fromIso.toString());
     }
     private static Instant cpIso(String iso) {
         if (iso.isBlank()) return null;

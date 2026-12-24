@@ -18,7 +18,7 @@ import { M3Button } from "../../ui-kit/M3Widgets";
 import type { ContainerSummary } from "./PolicyScreen";
 import { snapshotFreshness } from "./PolicyRuleViewer";
 import { useFreshnessThresholds } from "./snapshotFreshnessSetting";
-import { InsightsLabelFilter, labelRefusalText } from "./InsightsLabelFilter";
+import { InsightsLabelFilter, labelRefusalText } from "../../shared-domain/InsightsLabelFilter";
 import { useApprovedLabels, useLabelFilter } from "../../shared-domain/LabelFilter";
 import { formatLabelFilter, labelFilterWords } from "../../shared-domain/labelModel";
 

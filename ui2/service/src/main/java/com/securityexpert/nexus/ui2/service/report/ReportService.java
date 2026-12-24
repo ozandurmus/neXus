@@ -20,6 +20,7 @@ import com.securityexpert.nexus.ui2.persistence.artefact.ArtefactRef;
 import com.securityexpert.nexus.ui2.persistence.artefact.ArtefactStore;
 import com.securityexpert.nexus.ui2.persistence.report.ReportRunStore;
 import com.securityexpert.nexus.ui2.persistence.report.ReportRunStore.RunRow;
+import com.securityexpert.nexus.ui2.service.policy.PolicyLabelFilter;
 import com.securityexpert.nexus.ui2.service.security.ActionRegistry;
 import com.securityexpert.nexus.ui2.service.zonematrix.ZoneMatrixService;
 
@@ -103,6 +104,45 @@ public final class ReportService {
         }
     }
 
+    // ---- label filter ---------------------------------------------------------------------------------------
+
+    /** Absent without the label reads: a chosen label is then refused, never ignored. */
+    private volatile PolicyLabelFilter labelFilter;
+
+    public ReportService withLabelFilter(PolicyLabelFilter filter) {
+        this.labelFilter = filter;
+        return this;
+    }
+
+    private record Scoped(ReportParameters parameters, ReportData data) {
+    }
+
+    /**
+     * The parameters and reads of one build. Without chosen labels both are unchanged. A value that names no label in use
+     * (removed since it was chosen) is refused: a report is never unfiltered while it looks filtered. Label names are those
+     * the projection may show.
+     */
+    private Scoped scoped(ReportTemplate template, ReportParameters parameters, ProjectionMode mode, boolean replayViewer) {
+        if (parameters.labels() == null) return new Scoped(parameters, data);
+        PolicyLabelFilter filter = labelFilter;
+        if (filter == null) {
+            throw new Refusal(503, "LABELS_UNAVAILABLE", "The labels cannot be read, so no report filtered by label is built");
+        }
+        PolicyLabelFilter.Chosen chosen;
+        try {
+            chosen = filter.choose(parameters.labels(), replayViewer || mode == ProjectionMode.MASKED).orElseThrow();
+        } catch (PolicyLabelFilter.UnknownLabel unknown) {
+            throw new Refusal(400, PolicyLabelFilter.UNKNOWN_LABEL, PolicyLabelFilter.UNKNOWN_LABEL_MESSAGE);
+        }
+        return new Scoped(parameters.withLabelWords(chosen.words()),
+                new LabelScopedReportData(data, chosen, template.labelTargets()));
+    }
+
+    private static ReportDocument build(ReportTemplate template, ReportBuilder.Context context, ReportData reads) {
+        ReportDocument document = ReportBuilder.forTemplate(template).build(context, reads);
+        return reads instanceof LabelScopedReportData labelled ? labelled.annotate(document) : document;
+    }
+
     // ---- authorization --------------------------------------------------------------------------------------
 
     /** The projection this caller gets: a replay viewer is always MASKED; RAW needs {@code report_raw_view}. */
@@ -170,9 +210,10 @@ public final class ReportService {
         ProjectionMode mode = authorize(actor, replayViewer, template, parameters, requested);
         ReportBuilder.Caller caller = caller(actor, replayViewer, template, mode);
         Instant now = clock.instant();
+        Scoped scoped = scoped(template, parameters, mode, replayViewer);
         try {
-            return executor.runNow(() -> masker.project(ReportBuilder.forTemplate(template)
-                    .build(new ReportBuilder.Context(template, parameters, now, actor, caller), data), mode));
+            return executor.runNow(() -> masker.project(build(template,
+                    new ReportBuilder.Context(template, scoped.parameters(), now, actor, caller), scoped.data()), mode));
         } catch (ZoneMatrixService.Refused e) {
             throw new Refusal(e.status, e.code, e.getMessage());
         }
@@ -184,7 +225,7 @@ public final class ReportService {
             ProjectionMode requested, ReportFormat format) {
         Queued queued = queue(actor, replayViewer, template, parameters, requested, format);
         try {
-            executor.submit(() -> execute(queued.row(), template, parameters, queued.mode(), format, queued.caller()));
+            executor.submit(() -> execute(queued.row(), template, queued.parameters(), queued.mode(), format, queued.caller()));
         } catch (ReportExecutor.Busy busy) {
             throw busy(queued.row(), actor, busy);
         }
@@ -204,14 +245,15 @@ public final class ReportService {
         Queued queued = queue(actor, replayViewer, template, parameters, requested, format);
         String sha256;
         try {
-            sha256 = executor.runNow(() -> execute(queued.row(), template, parameters, queued.mode(), format, queued.caller()));
+            sha256 = executor.runNow(
+                    () -> execute(queued.row(), template, queued.parameters(), queued.mode(), format, queued.caller()));
         } catch (ReportExecutor.Busy busy) {
             throw busy(queued.row(), actor, busy);
         }
         return new Generated(runs.find(queued.row().runId()).orElse(queued.row()), sha256);
     }
 
-    private record Queued(RunRow row, ProjectionMode mode, ReportBuilder.Caller caller) {
+    private record Queued(RunRow row, ProjectionMode mode, ReportBuilder.Caller caller, ReportParameters parameters) {
     }
 
     private Refusal busy(RunRow row, String actor, ReportExecutor.Busy busy) {
@@ -233,14 +275,16 @@ public final class ReportService {
         requireStoredAssessment(template, parameters);
         requireStoredPolicyTarget(template, parameters);
         requireStoredAccessRun(template, parameters);
+        // Refused before a run row exists; the run keeps the choice and its names.
+        ReportParameters kept = scoped(template, parameters, mode, replayViewer).parameters();
         if (!writer.available()) {
             throw new Refusal(503, "STORE_UNAVAILABLE", "The service has no artefact store mounted");
         }
         Instant now = clock.instant();
         RunRow row = new RunRow(UUID.randomUUID(), template.id(), "QUEUED", mode.name(), format.name(),
-                json(parameters.asMap()), "{}", null, null, null, actor, now, null, now.plus(settings.retention()));
+                json(kept.asMap()), "{}", null, null, null, actor, now, null, now.plus(settings.retention()));
         runs.insertQueued(row);
-        return new Queued(row, mode, caller);
+        return new Queued(row, mode, caller, kept);
     }
 
     /** ACI-01 only: an unknown assessment id is refused with its named reason before a run row exists. */
@@ -273,16 +317,18 @@ public final class ReportService {
                 : PolicyProposalReportBuilder.policyNotFound();
     }
 
-    /** ACC-01 only: an unknown access path run is refused with its named reason before a run row exists. */
+    /** ACC-01 and EXP-01: an unknown run is refused with its named reason before a run row exists. */
     private void requireStoredAccessRun(ReportTemplate template, ReportParameters parameters) {
         if (!template.accessRunParameter()) return;
+        boolean ruleQuery = template == ReportTemplate.EXP_01;
         boolean stored;
         try {
-            stored = parameters.accessRunId() != null && data.accessPath().runExists(parameters.accessRunId());
+            stored = parameters.accessRunId() != null && (ruleQuery ? data.ruleQueries().runExists(parameters.accessRunId())
+                    : data.accessPath().runExists(parameters.accessRunId()));
         } catch (IllegalStateException e) {
             throw new Refusal(503, "ACCESS_PATH_UNAVAILABLE", "The access path report is unavailable");
         }
-        if (!stored) throw AccessPathReportBuilder.notFound();
+        if (!stored) throw ruleQuery ? ExposureReportBuilder.notFound() : AccessPathReportBuilder.notFound();
     }
 
     /**
@@ -294,8 +340,11 @@ public final class ReportService {
         String dataAsOf = "{}";
         try {
             runs.markRunning(row.runId());
-            ReportDocument doc = ReportBuilder.forTemplate(template)
-                    .build(new ReportBuilder.Context(template, parameters, clock.instant(), row.requestedBy(), caller), data);
+            // Checked again: a label removed since the request fails the run with its code.
+            Scoped scoped = scoped(template, parameters, mode, caller.replayViewer());
+            ReportDocument doc = build(template,
+                    new ReportBuilder.Context(template, scoped.parameters(), clock.instant(), row.requestedBy(), caller),
+                    scoped.data());
             dataAsOf = ReportJson.dataAsOfJson(doc.dataAsOf());
             ReportDocument projected = masker.project(doc, mode);
             byte[] bytes = renderers.get(format).render(projected);

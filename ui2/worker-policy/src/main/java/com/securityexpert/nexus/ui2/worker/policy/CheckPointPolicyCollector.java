@@ -210,10 +210,11 @@ public final class CheckPointPolicyCollector {
         long deadline = nanoTime.getAsLong() + jobTimeout.toNanos();
         long started = nanoTime.getAsLong();
         var reads = new NatUidReads();
+        var hitDates = new CpHitDateShape();
         if (maxSessions > 1) {
             try { return new CpPolicyParallelCollection(this, repository, maxSessions, nanoTime,
-                run, request, deadline, lease, domainPublish, domainGap, reuse, reads).collect(); }
-            finally { reads.recordTranscript(); reuse.record(); PolicyCollectionTrace.elapsed(nanoTime.getAsLong() - started); reuse.observe(observations); }
+                run, request, deadline, lease, domainPublish, domainGap, reuse, reads, hitDates).collect(); }
+            finally { reads.recordTranscript(); hitDates.record(); reuse.record(); PolicyCollectionTrace.elapsed(nanoTime.getAsLong() - started); reuse.observe(observations); }
         }
         TransportSession session = connect(run, deadline, lease);
         try {
@@ -296,7 +297,7 @@ public final class CheckPointPolicyCollector {
                             checkPublication(deadline, lease);
                             domainPublish.accept(checkpoint);
                             lastCheckpoint[0] = nanoTime.getAsLong();
-                        }, names);
+                        }, names, pages -> hitDates.layer(container, pages));
                     List<JsonNode> nat = List.of();
                     try {
                         nat = pages(session, offset -> MgmtCliCommands.showNatRulebase(domainName, name, offset), 2, deadline, lease,
@@ -337,6 +338,7 @@ public final class CheckPointPolicyCollector {
         } finally {
             if (session != null) transport.disconnect(session);
             reads.recordTranscript();
+            hitDates.record();
             reuse.record();
             PolicyCollectionTrace.elapsed(nanoTime.getAsLong() - started);
             reuse.observe(observations);
@@ -648,7 +650,8 @@ public final class CheckPointPolicyCollector {
     }
 
     private List<JsonNode> access(TransportSession session, String domain, JsonNode roots, boolean hits, long deadline, BooleanSupplier lease,
-            List<CollectionFailure> failures, Consumer<List<JsonNode>> publish, NameContext names) {
+            List<CollectionFailure> failures, Consumer<List<JsonNode>> publish, NameContext names,
+            Consumer<List<JsonNode>> hitPages) {
         Map<String, JsonNode> pending = new LinkedHashMap<>();
         for (JsonNode root : roots) {
             JsonNode layer = scopedLayer(root);
@@ -682,6 +685,7 @@ public final class CheckPointPolicyCollector {
                 try {
                     layer = pages(session, offset -> MgmtCliCommands.showAccessRulebase(domain, uid, name, offset)
                         + (hits ? " show-hits true" : ""), hits ? 3 : 1, deadline, lease, progress, uid, domainType, restarts);
+                    if (hits) hitPages.accept(layer);
                 } catch (RuntimeException unsupportedHits) {
             com.securityexpert.nexus.ui2.worker.transport.EndpointRuntime.rethrow(unsupportedHits);
                     if (!hits || PolicyCollectionTrace.fatal(unsupportedHits)) throw unsupportedHits;

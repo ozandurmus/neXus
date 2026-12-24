@@ -32,6 +32,9 @@ public final class ReportingRoutes {
             Map.entry("GET /api/v2/access-path-reports/rule-queries/*", ActionRegistry.ACCESS_PATH_REPORT_READ),
             Map.entry("GET /api/v2/access-path-reports/rule-queries/*/rows", ActionRegistry.ACCESS_PATH_REPORT_READ),
             Map.entry("POST /api/v2/access-path-reports/rule-queries/*/cancel", ActionRegistry.ACCESS_PATH_REPORT_RUN),
+            Map.entry("POST /api/v2/access-path-reports/rule-queries/saved", ActionRegistry.ACCESS_PATH_REPORT_RUN),
+            Map.entry("PUT /api/v2/access-path-reports/rule-queries/saved/*", ActionRegistry.ACCESS_PATH_REPORT_RUN),
+            Map.entry("POST /api/v2/access-path-reports/rule-queries/saved/*/retire", ActionRegistry.ACCESS_PATH_REPORT_RUN),
             // Access path report (PO 2026-12-23): saved queries, their runs and results; the Tufin connection.
             Map.entry("GET /api/v2/access-path-reports", ActionRegistry.ACCESS_PATH_REPORT_READ),
             Map.entry("POST /api/v2/access-path-reports", ActionRegistry.ACCESS_PATH_REPORT_RUN),

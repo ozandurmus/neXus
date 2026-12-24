@@ -5,6 +5,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
+import com.securityexpert.nexus.ui2.service.policy.PolicyZeroHits;
 import com.securityexpert.nexus.ui2.service.report.ReportDocument.Cell;
 import com.securityexpert.nexus.ui2.service.report.ReportDocument.Section;
 import com.securityexpert.nexus.ui2.service.report.ReportDocument.Table;
@@ -243,7 +244,10 @@ final class PolicyCleanupReportSection {
                 default -> {
                 }
             }
-            cells.addAll(List.of(text(row.get("hits")), text(row.get("lastHit")), text(row.get("hitSource")),
+            // A zero-hit rule's "Last hit" says since when the counters of the selection's policy count.
+            Cell lastHit = PolicyZeroHits.applies(row.get("hits"), row.get("lastHit"))
+                    ? Cell.text(PolicyZeroHits.sentence(run.get(PolicyZeroHits.FIELD))) : text(row.get("lastHit"));
+            cells.addAll(List.of(text(row.get("hits")), lastHit, text(row.get("hitSource")),
                     text(row.get("hitsCollectedAt"))));
             if ("UNUSED".equals(flow)) cells.add(Cell.text(offeredBecause(row)));
             if ("UNUSED".equals(flow) || "LONG_DISABLED".equals(flow)) {

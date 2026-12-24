@@ -380,6 +380,7 @@ public final class PolicyInsights {
         boolean pan = "PAN".equals(meta.vendor());
         Map<String, int[]> hitsMissingByReason = new LinkedHashMap<>();
         int[] unknownBreadth = new int[1];
+        String zeroHits = PolicyZeroHits.sentence(PolicyZeroHits.oldestFirstHit(snapshot));
         for (var section : snapshot.sections()) {
             if (PolicySnapshot.outsideSecurityEvaluation(meta, section)) { outside += section.rules().size(); continue; }
             for (var rule : section.rules()) {
@@ -425,7 +426,7 @@ public final class PolicyInsights {
                     scheduleInsight(snapshot, section, rule, a, f, scheduleObjects, hygiene.expiringHorizonDays(), scheduleUse, insights);
                 }
                 if (insights.size() == before) timedInventory(snapshot, section, rule, a, scheduleObjects, scheduleUse, timedInventory);
-                unused(snapshot, rule, a, windowDays, thresholdDays, observation, unusedGate, insights);
+                unused(snapshot, rule, a, windowDays, thresholdDays, observation, unusedGate, zeroHits, insights);
             }
         }
         if (index != null) objects(meta, index, insights);
@@ -1015,7 +1016,7 @@ public final class PolicyInsights {
      * Overwatch observed it for the window (Q19).
      */
     private static void unused(PolicySnapshot snapshot, Rule rule, PolicyHygiene.Assessment a, Map<String, Integer> windowDays, int thresholdDays,
-            PolicyObservationFacts.Result observation, int[] gate, List<Insight> out) {
+            PolicyObservationFacts.Result observation, int[] gate, String zeroHits, List<Insight> out) {
         var meta = snapshot.metadata();
         var finding = a.findings().stream().filter(f -> f.findingClass().equals("unused")).findFirst();
         if (finding.isEmpty()) return;
@@ -1042,7 +1043,9 @@ public final class PolicyInsights {
             counter.put("observedDays", observed);
             counter.put("requiredObservedDays", window);
         }
-        List<String> evidence = new ArrayList<>(List.of(finding.get().evidence()));
+        // The zero-hit finding says since when the policy's counters count; the hygiene finding keeps its closed sentence.
+        String found = finding.get().evidence();
+        List<String> evidence = new ArrayList<>(List.of(PolicyHygiene.ZERO_HITS_NO_LAST_HIT.equals(found) ? zeroHits : found));
         if (basis != null) { counter.put("unusedBasis", basis); evidence.add(why); }
         if (noHit) evidence.add("CP".equals(meta.vendor()) ? NO_HIT_NOT_PROVEN_CP : NO_HIT_NOT_PROVEN);
         out.add(new Insight(PolicySnapshot.ref("insight", meta.id(), "I10", rule.id()), "I10", SUPPORTED, "package",

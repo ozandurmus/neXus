@@ -15,7 +15,7 @@ export const FRAMEWORK_LABELS: Readonly<Record<string, string>> = {
 /** One report parameter as a named value; ZM-01's opaque ids stay ids, RPT-02's framework keeps its label. */
 export function parameterLabel(key: string, value: string): string {
   if (key === "policy_id") return `policy ${value}`;
-  if (key === "access_run_id") return `access check run ${value.slice(0, 8)}`;
+  if (key === "access_run_id") return `Tufin run ${value.slice(0, 8)}`;
   if (key === "outcome") return `outcome ${value}`;
   if (key === "include_blocks_appendix") return value === "true" ? "blocks appendix" : `blocks appendix ${value}`;
   return `${key} ${FRAMEWORK_LABELS[value] ?? value}`;
@@ -23,7 +23,8 @@ export function parameterLabel(key: string, value: string): string {
 
 /** The parameters of a run on one line: a `from`/`to` pair reads as one range ("2026-11-01 to 2026-11-05"), the rest as named values. */
 export function parametersSummary(parameters: Readonly<Record<string, string>>): string {
-  const { from, to, ...rest } = parameters;
+  // `label_ids` is the stored choice; `labels` beside it says the same in words.
+  const { from, to, label_ids: _ids, ...rest } = parameters;
   const range = from && to ? [`${from} to ${to}`] : [from ? `from ${from}` : null, to ? `until ${to}` : null].filter((x): x is string => x !== null);
   return [...range, ...Object.entries(rest).map(([k, v]) => parameterLabel(k, v))].join(" · ");
 }

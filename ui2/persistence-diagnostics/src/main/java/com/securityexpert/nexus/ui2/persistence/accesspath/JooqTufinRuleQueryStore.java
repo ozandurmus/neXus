@@ -89,11 +89,45 @@ public final class JooqTufinRuleQueryStore implements TufinRuleQueryStore {
     }
 
     @Override
-    public List<ResultRow> rows(String runId, int firewallNo, String section, int offset, int limit) {
+    public List<ResultRow> rows(String runId, int firewallNo, String section, String group, boolean nonWebOnly, int offset,
+            int limit) {
         return transactions.inTransaction(db -> db.fetch("select section, grp, rule::text as rule from tufin_rule_query_row "
-                + "where run_id = {0} and firewall_no = {1} and section = {2} order by row_no offset {3} limit {4}",
-                runId, firewallNo, section, offset, limit).stream()
+                + "where run_id = {0} and ({1} = 0 or firewall_no = {1}) and section = {2} "
+                + "and (cast({3} as text) is null or grp = {3}) and (not cast({4} as boolean) or rule ->> 'opensNonWeb' = 'true') "
+                + "order by firewall_no, row_no offset {5} limit {6}",
+                runId, firewallNo, section, group, nonWebOnly, offset, limit).stream()
                 .map(r -> new ResultRow(text(r, "section"), text(r, "grp"), text(r, "rule"))).toList());
+    }
+
+    @Override
+    public List<SavedQuery> savedQueries() {
+        return transactions.inTransaction(db -> db.fetch("select query_id, name, input::text as input, updated_at "
+                + "from tufin_rule_saved_query where retired_at is null order by lower(name), query_id").stream()
+                .map(r -> new SavedQuery(text(r, "query_id"), text(r, "name"), text(r, "input"), instant(r, "updated_at")))
+                .toList());
+    }
+
+    @Override
+    public String saveQuery(String actor, String name, String inputJson) {
+        String id = UUID.randomUUID().toString();
+        audited.inTransaction(actor, "tufin_rule_query_save", db -> db.execute(
+                "insert into tufin_rule_saved_query(query_id, name, input, updated_at, updated_by) "
+                        + "values ({0}, {1}, cast({2} as jsonb), now(), {3})", id, name, inputJson, actor));
+        return id;
+    }
+
+    @Override
+    public boolean updateQuery(String actor, String queryId, String name, String inputJson) {
+        return audited.inTransaction(actor, "tufin_rule_query_update", db -> db.execute(
+                "update tufin_rule_saved_query set name = {1}, input = cast({2} as jsonb), updated_at = now(), "
+                        + "updated_by = {3} where query_id = {0} and retired_at is null", queryId, name, inputJson, actor)) == 1;
+    }
+
+    @Override
+    public boolean retireQuery(String actor, String queryId) {
+        return audited.inTransaction(actor, "tufin_rule_query_retire", db -> db.execute(
+                "update tufin_rule_saved_query set retired_at = now(), updated_at = now(), updated_by = {1} "
+                        + "where query_id = {0} and retired_at is null", queryId, actor)) == 1;
     }
 
     @Override

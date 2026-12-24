@@ -548,7 +548,7 @@ export function PolicyScreen({ preview = false }: { preview?: boolean }) {
     return () => window.clearTimeout(timer);
   }, [search]);
   const visible = useMemo(() => (catalog ?? []).filter(p => !device || p.targets.some(t => t.deviceId === device)), [catalog, device]);
-  // Labels filter of the policy picker (`?labels=`): approved labels only. It narrows the picker's tree, not the other tabs.
+  // Labels filter (`?labels=`): approved labels only. It narrows the picker's tree, the Insights fleet and the object search.
   const labelRead = useApprovedLabels();
   const [labelValues, setLabelValues] = useLabelFilter();
   const pickable = visible.filter(p => passesLabelFilter(labelRead, "POLICY", p.id, labelValues));
@@ -984,7 +984,7 @@ export function PolicyScreen({ preview = false }: { preview?: boolean }) {
         </Tabs>}
         {tab === "Objects" && <>
           {/* Cross-container search (C2): find an object by name or value over every stored container, without opening one first. */}
-          <PolicyObjectSearch containers={policyRows} open={openContainer} />
+          <PolicyObjectSearch containers={policyRows} open={openContainer} labelFilter={{ read: labelRead, value: labelValues, onChange: setLabelValues }} />
           {objectMetadata && <PolicyDomainTab
             key={`Objects:${objectMetadata.sourceId}:${objectMetadata.containerId}:${revision}`}
             tab="Objects" metadata={objectMetadata} policies={catalog} />}

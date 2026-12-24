@@ -539,3 +539,12 @@ it("shows no Check Point notice in the I10 detail of a Palo Alto package", async
   await screen.findByLabelText("Counter evidence");
   expect(document.querySelector("[data-cp-unused-caveat]")).toBeNull();
 });
+
+it("says once in an unused rule's detail since when the policy's counters count", async () => {
+  const sentence = "The manager reports zero hits and no last-hit date. The oldest hit in this policy's counters is 2026-06-16; use before that date is not visible here.";
+  const dated = make("I10", "SUPPORTED", { ...i10, evidence: [sentence] });
+  mount([dated], [{ ...detailOf(dated, [rule("r3", 3, "RULE-ALPHA-03", "Accept", "host")]), oldestFirstHit: "2026-06-16T08:00:00Z" }]);
+  const dialog = await openPanel("I10");
+  expect(within(dialog).getByLabelText("Counter evidence")).toHaveTextContent("Last hit: none since 2026-06-16");
+  expect(within(dialog).getAllByText(sentence)).toHaveLength(1);
+});

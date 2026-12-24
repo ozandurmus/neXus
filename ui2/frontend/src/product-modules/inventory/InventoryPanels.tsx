@@ -29,7 +29,7 @@ import { ManagedDevicesPanel } from "./ManagedDevicesPanel";
 import { RoleChip, Ts, VendorBadge, vendorDisplayName } from "../../ui-kit/States";
 import { Stamp } from "../../ui-kit/PresentedText";
 import { ClusterMemberDiffPanel } from "./ClusterMemberDiffPanel";
-import { PLATFORM_IDENTITY_GRID_ID, ReferenceCell, clusterContextLinks, DeviceIdentityTable, deviceLiveWithInventory, knownHaRole, liveBasis, orderMembers, vsListOf } from "./DeviceShared";
+import { ASA_ONE_SIDED_NOTE, asaRoleAge, isOneSidedAsaClaim, PLATFORM_IDENTITY_GRID_ID, ReferenceCell, clusterContextLinks, DeviceIdentityTable, deviceLiveWithInventory, knownHaRole, liveBasis, orderMembers, vsListOf } from "./DeviceShared";
 import { JobStatusIndicator, latestJobSentence } from "../../app-shell/JobStatusIndicator";
 import { getDeviceInventory, getClusterInventory, getHttpsCertificate, getDeviceConfiguration, getDeviceCompliance, listCpFailoverSummary, collectDeviceBackup, type ApiError, type ClusterContext, type ClusterDifference, type ClusterInventory, type DeviceConfiguration, type DeviceComplianceResult, type CpFailoverSummary, type DeviceInventory, type GridMemberView, type GridSummaryView, type DeviceSummary, type IdentityCheckView, type InventoryContext, type Presence, type BackupArtefact, getBackupPolicy, getOverview, listDeviceBackups, type OverviewView } from "../../auth/adminApi";
 import { useFetchOnMount } from "../../ui-kit/useFetchOnMount";
@@ -1313,7 +1313,9 @@ export function DeviceInventoryPanels({
                       dense
                     />
                   )}
-                  {ha === null ? null : ha.kind === "statement" ? <StatusChip tone="neutral" label={ha.text} dense /> : <RoleChip role={ha.role} dense />}
+                  {ha === null ? null : ha.kind === "statement"
+                    ? <StatusChip tone="neutral" label={ha.text} title={isOneSidedAsaClaim(device) ? `${ASA_ONE_SIDED_NOTE} This device: ${asaRoleAge(device)}.` : undefined} dense />
+                    : <RoleChip role={ha.role} dense />}
                 </>
               );
             })()}
@@ -1697,6 +1699,12 @@ export function ClusterDetailPanels({
                   terminalReason={m.latest_job_terminal_reason}
                 />
                 <RoleChip role={m.ha_role} dense />
+                {m.vendor_hint === "cisco_asa" && (
+                  <Typography variant="caption" color="text.secondary" data-role-age title={m.inventory_collected_at ? formatStamp(m.inventory_collected_at) : undefined}
+                    sx={{ whiteSpace: "nowrap" }}>
+                    {asaRoleAge(m)}
+                  </Typography>
+                )}
                 {/* One Collect now per page (phase 1.3): the header's, with the M1 / M2 pills; the card no longer repeats it. */}
                 <Typography variant="caption" color="text.secondary" sx={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", minWidth: 0 }}>
                   {m.model ?? "Unknown model"} · {m.software_version ?? "Unknown version"}
@@ -1713,6 +1721,13 @@ export function ClusterDetailPanels({
             );
           })}
         </Box>
+
+        {/* A pair existing is not a pair being healthy: this line says only what joins the two (health is the Failover tab). */}
+        {firstMember?.vendor_hint === "cisco_asa" && clusterInventory && (
+          <Typography variant="caption" role="status" data-pair-basis sx={{ display: "block", mt: 0.75, color: m3.onSurfaceVar }}>
+            {asaPairBasis(clusterInventory.members.length, members.some((m) => m.ha_peer_unconfirmed))}
+          </Typography>
+        )}
 
         {/* No redundant VS selector here: the sidebar's own VS sub-navigation under this cluster
             already sets activeVsContext, and duplicating that control here just for a second click
@@ -1826,6 +1841,13 @@ export function ClusterDetailPanels({
       />
     </Stack>
   );
+}
+
+/** What joins a Cisco ASA pair, from the server's own member list (never from a filtered list, never from names). */
+export function asaPairBasis(enrolledMembers: number, unconfirmed: boolean): string {
+  if (unconfirmed) return "Not a confirmed pair: a member's failover claim is one-sided.";
+  if (enrolledMembers !== 2) return `Pair incomplete: ${plural(enrolledMembers, "enrolled member")} of 2; the other unit is UNKNOWN.`;
+  return "Pair confirmed by both members: their saved configurations name the same failover link. This does not say the pair is healthy (see Failover).";
 }
 
 /**

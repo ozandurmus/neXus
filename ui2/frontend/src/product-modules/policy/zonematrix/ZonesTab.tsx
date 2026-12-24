@@ -11,6 +11,7 @@ import Typography from "@mui/material/Typography";
 
 import { DataTable, type DataColumn } from "../../../ui-kit/DataTable";
 import { M3Button, StatusChip } from "../../../ui-kit/M3Widgets";
+import { responsesAreMasked } from "../../../auth/apiClient";
 import { StatePanel } from "../../../ui-kit/States";
 import { m3 } from "../../../theme/m3Theme";
 import { TYPE } from "../../../theme/tokens";
@@ -18,6 +19,7 @@ import type { ZoneTabProps } from "./ZoneMatrixScreen";
 import { ZoneDefinitionGaps } from "./ZoneDefinitionGaps";
 import type { ZoneSummaryHandle } from "./zoneMatrixSummaryUi";
 import { decomposeIpRange } from "./cidrDecomposition";
+import { IpamZoneProposal } from "./IpamZoneProposal";
 import { Hash, Hint, SectionTitle, mono, panelSx } from "./zoneMatrixUi";
 import {
   ZONE_ROLES, addressCount, createZone, deleteZone, getZoneVersion, lookupZoneAddress, referencesResetLine, updateZone, zoneErrorCode, zoneErrorLines,
@@ -77,6 +79,7 @@ export function ZonesTab({ data, onShowBlocks, refresh, notify, reading, summary
   const [view, setView] = useState<"draft" | "active">("draft");
   const [editing, setEditing] = useState<ZoneView | "new" | null>(null);
   const [deleting, setDeleting] = useState<ZoneView | null>(null);
+  const [proposing, setProposing] = useState(false);
   const [busy, setBusy] = useState(false);
   const [activeBlocks, setActiveBlocks] = useState<ZoneVersionDetail | null>(null);
   const [activeFailure, setActiveFailure] = useState<string | null>(null);
@@ -173,8 +176,16 @@ export function ZonesTab({ data, onShowBlocks, refresh, notify, reading, summary
           </>
         ) : null}
         <Box sx={{ flex: 1 }} />
+        {can.view_blocks || responsesAreMasked() ? (
+          <M3Button emphasis="outlined" disabled={proposing} onClick={() => { notify(null); setProposing(true); }}>Propose zones from IPAM</M3Button>
+        ) : null}
         {editable ? <M3Button emphasis="filled" onClick={() => { notify(null); setEditing("new"); }}>Add zone</M3Button> : null}
       </Stack>
+
+      {proposing ? (
+        <IpamZoneProposal canAdd={can.edit} onClose={() => setProposing(false)}
+          onFinished={(notice) => { setProposing(false); setView("draft"); notify(notice); refresh(); }} />
+      ) : null}
 
       {can.edit && !draft ? (
         <Hint>There is no draft. Adding or changing a zone starts a draft; nothing changes for the active version until another person publishes it.</Hint>

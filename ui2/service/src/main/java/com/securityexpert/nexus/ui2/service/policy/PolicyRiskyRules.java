@@ -285,6 +285,11 @@ final class PolicyRiskyRules {
      * views, masked for AIView.
      */
     static byte[] csv(List<?> rows, List<?> objects) {
+        return csv(rows, objects, null);
+    }
+
+    /** {@code oldestFirstHit} is the policy fact a zero-hit rule's "Last hit" cell is worded with ({@link PolicyZeroHits}). */
+    static byte[] csv(List<?> rows, List<?> objects, String oldestFirstHit) {
         Map<Object, Object> names = new java.util.HashMap<>();
         for (Object item : objects) if (item instanceof Map<?, ?> o) names.put(o.get("id"), o.get("name"));
         StringBuilder csv = new StringBuilder(CSV_HEADER);
@@ -294,7 +299,9 @@ final class PolicyRiskyRules {
                 cellText(row.get("source"), names), cellText(row.get("destination"), names), cellText(row.get("service"), names),
                 cellText(row.get("application"), names), joined(row.get("source-user")),
                 words(row.get("riskMarks")), words(row.get("riskUnknown")), ports(row.get("riskyPorts")),
-                row.get("hits"), row.get("lastHit"), row.get("ruleId"));
+                row.get("hits"),
+                PolicyZeroHits.applies(row.get("hits"), row.get("lastHit")) ? PolicyZeroHits.sentence(oldestFirstHit) : row.get("lastHit"),
+                row.get("ruleId"));
             csv.append(fields.stream().map(PolicyQueryService::csvCell).collect(java.util.stream.Collectors.joining(","))).append("\r\n");
         }
         return csv.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8);

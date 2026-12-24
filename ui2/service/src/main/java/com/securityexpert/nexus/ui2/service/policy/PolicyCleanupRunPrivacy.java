@@ -26,7 +26,7 @@ final class PolicyCleanupRunPrivacy {
             "proposalId", "reportRunId", "moveTargetRuleId", "groupId", "objectId", "clusterId", "canonicalId", "anchorPolicyId",
             "scopeRef", "memberId", "memberIds", "objectIds");
     private static final Set<String> TIME_KEYS = Set.of("snapshotCollectedAt", "countersCollectedAt", "createdAt", "closedAt",
-            "occurredAt", "reportExpiresAt", "generatedAt", "evidenceCollectedAt", "collectedAt", "lastHit", "hitsCollectedAt",
+            "occurredAt", "reportExpiresAt", "generatedAt", "evidenceCollectedAt", "collectedAt", "lastHit", "hitsCollectedAt", PolicyZeroHits.FIELD,
             "earliestNextStage", "observedDisabledSince", "modifiedAt", "scheduleEnd", "windowFrom", "windowTo");
     private static final Set<String> WORD_KEYS = Set.of("vendor", "flow", "runState", "phase", "kind", "options", "defaultOption",
             "warnings", "logWord", "result", "reason", "note", "check", "disabledSinceState", "attributionState", "option",

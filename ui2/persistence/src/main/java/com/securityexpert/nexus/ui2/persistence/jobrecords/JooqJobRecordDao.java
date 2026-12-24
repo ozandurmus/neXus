@@ -6,6 +6,8 @@ import java.time.Instant;
 import java.util.Optional;
 
 import org.jooq.Record;
+import org.jooq.impl.DSL;
+import org.jooq.impl.SQLDataType;
 
 import com.securityexpert.nexus.ui2.persistence.AuditedTransactionBoundary;
 import com.securityexpert.nexus.ui2.persistence.TransactionBoundary;
@@ -30,6 +32,21 @@ public final class JooqJobRecordDao implements JobRecordDao {
     @Override
     public Optional<String> insertRequestedIfAbsent(String jobId, String idempotencyKey, String capabilityId,
             String targetDeviceId, String actionClass, String jobType, String actorFingerprint, String actionId) {
+        return insertDeviceJob(jobId, idempotencyKey, capabilityId, targetDeviceId, actionClass, jobType, actorFingerprint,
+                actionId, null);
+    }
+
+    @Override
+    public Optional<String> insertRequestedIfAbsent(String jobId, String idempotencyKey, String capabilityId,
+            String targetDeviceId, String actionClass, String jobType, String actorFingerprint, String actionId,
+            BackupJobAuthorization authorization) {
+        return insertDeviceJob(jobId, idempotencyKey, capabilityId, targetDeviceId, actionClass, jobType, actorFingerprint,
+                actionId, java.util.Objects.requireNonNull(authorization, "authorization"));
+    }
+
+    private Optional<String> insertDeviceJob(String jobId, String idempotencyKey, String capabilityId,
+            String targetDeviceId, String actionClass, String jobType, String actorFingerprint, String actionId,
+            BackupJobAuthorization authorization) {
         windows.requireDeviceJobOpen(capabilityId, jobType, actorFingerprint);
         return auditedTransactionBoundary.inTransaction(actorFingerprint, actionId, dsl -> {
             windows.requireDeviceJobOpen(capabilityId, jobType, actorFingerprint);
@@ -43,6 +60,14 @@ public final class JooqJobRecordDao implements JobRecordDao {
                     idempotencyKey, actionClass);
             var created = rows.stream().findFirst().map(r -> r.get("job_id", String.class));
             created.ifPresent(id -> ManualAdmissionRecord.record(dsl, id, actorFingerprint, windows));
+            // BK-12: the facts commit with the job, so a worker never claims a job whose facts are still to be written.
+            if (authorization != null) {
+                created.ifPresent(id -> dsl.execute("insert into backup_job_authorization"
+                        + "(job_id, origin, reason, authority, binding_id) values ({0}, {1}, {2}, {3}, {4})", id,
+                        authorization.origin(), authorization.reason(),
+                        DSL.val(authorization.authority(), SQLDataType.CLOB),
+                        DSL.val(authorization.bindingId(), SQLDataType.CLOB)));
+            }
             return created;
         });
     }

@@ -52,7 +52,7 @@ public final class PolicyPrivacy {
             PolicyProposalMerges.INCOMPLETE, PolicyProposalMerges.NO_CANDIDATE);
     private static final Set<String> MERGE_EQUIVALENCE = Set.of(PolicyReorder.EQUIVALENT, PolicyMerge.NOT_PROVEN);
 
-    /** The label filter echo ({@link PolicyLabelFilter}): label and group ids, opaque policy ids and one flag; never a name. */
+    /** The label filter echo ({@link PolicyLabelFilter}): label and group ids, opaque policy ids and one flag of the answer; never a name. */
     private static Object maskLabelFilter(Object value) {
         Map<String, Object> out = new LinkedHashMap<>();
         if (!(value instanceof Map<?, ?> filter)) return out;
@@ -61,6 +61,7 @@ public final class PolicyPrivacy {
         // Policy ids are the opaque ids the policy list already carries under "id".
         if (filter.get("policyIds") instanceof List<?> ids) out.put("policyIds", ids.stream().filter(String.class::isInstance).toList());
         if (filter.get("policyMatches") instanceof Boolean matches) out.put("policyMatches", matches);
+        if (filter.get("containerMatches") instanceof Boolean matches) out.put("containerMatches", matches);
         return out;
     }
 
@@ -311,7 +312,7 @@ public final class PolicyPrivacy {
             return PolicyInsights.INSTALL_ON_UNKNOWN.equals(text) || PolicyInsights.INSTALL_ON_POLICY_TARGETS.equals(text) ? text : "UNKNOWN";
         if (key.equals("counterWindow")) return text.equals(PolicyHygiene.COUNTERS_AS_REPORTED) ? text : "Counter window unknown.";
         if (key.equals("narrowState")) return java.util.Arrays.stream(PolicyInsightsObservedNarrower.CellState.values()).anyMatch(w -> w.name().equals(text)) ? text : "UNKNOWN";
-        if (key.equals("evidence")) return HYGIENE_EVIDENCE.contains(text) || PolicyInsights.EVIDENCE.contains(text) || PolicyInsightsObservedNarrower.isWindowSentence(text) || HYGIENE_REASONS.stream().anyMatch(r -> text.equals("Shadowing: " + r + ".")) || permissivenessReason(text)
+        if (key.equals("evidence")) return HYGIENE_EVIDENCE.contains(text) || PolicyInsights.EVIDENCE.contains(text) || PolicyZeroHits.isSentence(text) || PolicyInsightsObservedNarrower.isWindowSentence(text) || HYGIENE_REASONS.stream().anyMatch(r -> text.equals("Shadowing: " + r + ".")) || permissivenessReason(text)
             ? text : "Evidence withheld in AIView.";
 
         // Durable change proposals (PolicyProposalService, lane R-4): closed words and lifecycle times pass; every operator free text
@@ -356,7 +357,7 @@ public final class PolicyPrivacy {
         if (key.equals("natUidProbe")) return com.securityexpert.nexus.ui2.policy.PolicySnapshot.NAT_UID_PROBE_OUTCOMES.contains(text) ? text : "UNKNOWN";
         if (key.equals("reason")) return text.equals("COLLECTION_SKIPPED") || text.equals(PolicyProposal.BUDGET) ? text : safeReason(text);
         if (key.equals("unusedBasis")) return PolicyInsights.UNUSED_BASES.contains(text) ? text : "UNKNOWN";
-        if (Set.of("firstHit", "lastHit", "createdAt", "modifiedAt", "startedAt", "lastActivityAt", "publishTime", "hitsCollectedAt", "rangeStart", "rangeEnd",
+        if (Set.of("firstHit", "lastHit", PolicyZeroHits.FIELD, "createdAt", "modifiedAt", "startedAt", "lastActivityAt", "publishTime", "hitsCollectedAt", "rangeStart", "rangeEnd",
                 "scheduleEnd", "observedDisabledSince", "firstCollectionAt", "windowStartAt", "newestEvidenceAt").contains(key)) {
             try { return java.time.Instant.parse(text).toString(); } catch (RuntimeException invalid) { return null; }
         }

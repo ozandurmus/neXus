@@ -2,10 +2,12 @@
 
 ## Status
 
-**DRAFT -- DO NOT FREEZE.** Written 2026-12-24, document only. It approves no command, request, gate row, frequency,
-command context, credential use, migration or code, and no device was contacted to write it. Every literal below is a
-proposal that needs its own Product Owner approval for regular use; the approval of the 2026-12-23/24 measurement does
-not carry over (AGENTS.md "Network-device command gate", PO amendment 2026-09-26).
+**DRAFT -- DO NOT FREEZE, except the parts approved by**
+`PO_DECISION_RECORD_2026_12_24_NETWORK_AND_LOAD_BALANCER_REGULAR_READS.md` (RATIFIED, 2026-12-24):
+the literals of 3.1 and 3.2, the frequency of 3.3, the enrolment rules of 4.1 and 4.2, and the answers to D-1, D-2, D-4,
+D-5, D-6 and D-8 as that record words them. Everything else stays DRAFT and approves no command, request, gate row,
+frequency, command context, credential use, migration or code. Written 2026-12-24, document only; no device was contacted
+to write it.
 
 ## 0. Inputs
 

@@ -208,7 +208,7 @@ class PolicyInsightsQueueColumnsTest {
         var a1 = csvRow(rows, "I9", "a1");
         assertEquals(List.of("57", "2026-10-01T00:00:00Z", RAW_GATEWAY, ""), a1.subList(hits, n));
         assertEquals(List.of("no counter returned", "", "UNKNOWN", ""), csvRow(rows, "I9", "a2").subList(hits, n));
-        assertEquals(List.of("0", "", RAW_TARGET, ""), csvRow(rows, "I9", "a3").subList(hits, n));
+        assertEquals(List.of("0", PolicyZeroHits.sentence(null), RAW_TARGET, ""), csvRow(rows, "I9", "a3").subList(hits, n), "a zero-hit row says since when the counters count");
         assertEquals("Policy Targets", csvRow(rows, "I9", "a4").get(installOn));
         assertEquals(List.of("12", "2026-10-02T00:00:00Z", "", ""), csvRow(rows, "I6", "h1").subList(hits, n));
         assertEquals("no counter returned", csvRow(rows, "I6", "h2").get(hits));

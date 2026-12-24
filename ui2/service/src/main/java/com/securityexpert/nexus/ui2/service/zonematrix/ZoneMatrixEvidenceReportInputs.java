@@ -97,9 +97,15 @@ public final class ZoneMatrixEvidenceReportInputs {
      * revision rows (editors); {@code null} when not read, which prints the editors as UNKNOWN.
      */
     public record Request(String productVersion, String generatedBy, Instant periodFrom, Instant periodTo,
-            String policyId, String outcome, Regulation regulation, List<Revision> revisions) {
+            String policyId, String outcome, Regulation regulation, List<Revision> revisions, String labelWords) {
         public Request {
             revisions = revisions == null ? null : List.copyOf(revisions);
+        }
+
+        /** No label filter. */
+        public Request(String productVersion, String generatedBy, Instant periodFrom, Instant periodTo,
+                String policyId, String outcome, Regulation regulation, List<Revision> revisions) {
+            this(productVersion, generatedBy, periodFrom, periodTo, policyId, outcome, regulation, revisions, null);
         }
     }
 
@@ -223,7 +229,7 @@ public final class ZoneMatrixEvidenceReportInputs {
                 viewLabel(labels, showRanges),
                 request.periodFrom(),
                 request.periodTo(),
-                filterDescription(filter, labels, summary, period, resolvedInPeriod != null),
+                withLabelWords(request.labelWords(), filterDescription(filter, labels, summary, period, resolvedInPeriod != null)),
                 filteredKnown ? filtered : null,
                 wholeKnown ? whole : null,
                 request.regulation(),
@@ -232,7 +238,10 @@ public final class ZoneMatrixEvidenceReportInputs {
                 displayThreshold(summary.stalenessThreshold()),
                 policies,
                 notEvaluated,
-                summary(summary.headline(), summary.resolvedByVersionChangeLast7Days().size(), summary.resolvedWindowDays()),
+                request.labelWords() == null
+                        ? summary(summary.headline(), summary.resolvedByVersionChangeLast7Days().size(), summary.resolvedWindowDays())
+                        : new Summary("Headline: not shown. The stored headline is fleet-wide and this report is filtered by label.",
+                                null),
                 rows,
                 gapRows,
                 summary.zoneDefinitionGapsComplete(filter.policyId()));
@@ -269,6 +278,13 @@ public final class ZoneMatrixEvidenceReportInputs {
                 : "zone, policy, source, container and rule names as stored";
         return (showRanges ? "RAW: " : "NAMES: ") + names + "; no blocks, no witness addresses"
                 + (showRanges ? "; raw zone definition gap ranges included" : "; no zone definition gap ranges included");
+    }
+
+    private static String withLabelWords(String labelWords, String description) {
+        if (labelWords == null) return description;
+        String labelled = "labels " + labelWords + " (only the policies that pass by their own approved labels; the whole "
+                + "scope below means these policies)";
+        return description == null ? labelled : labelled + "; " + description;
     }
 
     private static String filterDescription(ZoneMatrixSummaryView.Query filter, Labels labels, StoredSummary summary,

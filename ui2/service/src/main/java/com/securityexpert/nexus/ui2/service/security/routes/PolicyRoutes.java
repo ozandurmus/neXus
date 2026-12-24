@@ -20,6 +20,9 @@ public final class PolicyRoutes {
             Map.entry("GET /api/v2/zone-matrix/versions", ActionRegistry.ZONE_MATRIX_READ),
             Map.entry("GET /api/v2/zone-matrix/versions/*", ActionRegistry.ZONE_MATRIX_READ),
             Map.entry("GET /api/v2/zone-matrix/draft", ActionRegistry.ZONE_MATRIX_READ),
+            // PO 2026-12-23: the preview of zones proposed from the stored IPAM networks; the unmasked answer carries blocks
+            // and is checked again in the controller against zone_matrix_zones_read.
+            Map.entry("GET /api/v2/zone-matrix/ipam-proposal", ActionRegistry.ZONE_MATRIX_READ),
             Map.entry("POST /api/v2/zone-matrix/lookup", ActionRegistry.ZONE_MATRIX_ZONES_READ),
             Map.entry("POST /api/v2/zone-matrix/draft/zones", ActionRegistry.ZONE_MATRIX_EDIT),
             Map.entry("PUT /api/v2/zone-matrix/draft/zones/*", ActionRegistry.ZONE_MATRIX_EDIT),

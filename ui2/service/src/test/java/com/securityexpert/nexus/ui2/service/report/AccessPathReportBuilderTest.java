@@ -191,7 +191,8 @@ class AccessPathReportBuilderTest {
         assertEquals("INVALID_PARAMETER", assertThrows(ReportParameters.Invalid.class,
                 () -> ReportParameters.parse(ReportTemplate.ACC_01, "2026-11-01", null, null, ReportFixtures.NOW)).code());
         for (ReportTemplate other : ReportTemplate.values()) {
-            if (other == ReportTemplate.ACC_01) continue;
+            // EXP-01 takes the same kind of id, of a rule query run.
+            if (other == ReportTemplate.ACC_01 || other == ReportTemplate.EXP_01) continue;
             assertEquals("INVALID_PARAMETER", assertThrows(ReportParameters.Invalid.class,
                     () -> parsed.withAccessRun(other, RUN)).code(), other.id());
         }
@@ -205,6 +206,7 @@ class AccessPathReportBuilderTest {
             sql = new String(in.readAllBytes(), StandardCharsets.UTF_8);
         }
         for (ReportTemplate t : ReportTemplate.values()) {
+            if (t == ReportTemplate.EXP_01) continue; // added by V432
             assertTrue(sql.contains("'" + t.id() + "'"), "report_run.template_id admits " + t.id());
         }
         assertTrue(sql.contains("ADD CONSTRAINT chk_report_run_template_id"));

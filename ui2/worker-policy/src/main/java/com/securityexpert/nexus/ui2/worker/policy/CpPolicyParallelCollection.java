@@ -24,6 +24,7 @@ final class CpPolicyParallelCollection {
     private final CheckPointPolicyCollector collector;
     private final CpDomainReuse reuse;
     private final NatUidReads reads;
+    private final CpHitDateShape hitDates;
     private final List<PolicySnapshot> reused = new ArrayList<>();
     private final PolicyCollectionRepository repository;
     private final DiscoveryRun run;
@@ -50,8 +51,8 @@ final class CpPolicyParallelCollection {
     CpPolicyParallelCollection(CheckPointPolicyCollector collector, PolicyCollectionRepository repository,
             int maximum, LongSupplier clock, DiscoveryRun run, PolicyCollectionRepository.Request request,
             long deadline, BooleanSupplier lease, Consumer<PolicySnapshot> publish, Consumer<CollectionFailure> domainFailure,
-            CpDomainReuse reuse, NatUidReads reads) {
-        this.reuse = reuse; this.reads = reads; this.collector = collector; this.repository = repository; this.clock = clock; this.run = run;
+            CpDomainReuse reuse, NatUidReads reads, CpHitDateShape hitDates) {
+        this.reuse = reuse; this.reads = reads; this.hitDates = hitDates; this.collector = collector; this.repository = repository; this.clock = clock; this.run = run;
         this.request = request; this.deadline = deadline; this.lease = lease; this.publish = publish; this.domainFailure = domainFailure;
         safety = new Safety(maximum);
         inventory = CpInventoryObjects.enabled() ? new CpInventoryObjects(repository, request.sourceId()) : null;
@@ -395,6 +396,7 @@ final class CpPolicyParallelCollection {
         }
         layer.done = true;
         if (layer.gate == CpPolicyGates.NAT_BY_UID) reads.record(NatUidReads.READ);
+        if (layer.gate == 3) hitDates.layer(policy.metadata.containerId(), layer.pages.values());
         checkpoint(policy, layer);
     }
 

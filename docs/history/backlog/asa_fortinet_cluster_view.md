@@ -21,3 +21,5 @@ Title (full): Cluster view for Cisco ASA failover pairs and FortiGate HA cluster
 HA sync state half delivered by asa_fortinet_cluster_view__ha_sync_from_readiness (sync read from the stored readiness run); the rest of the cluster view stays planned.
 
 2026-12-24 backlog truth: waits for nobody (can be developed now). FortiGate member view, HA sync and ASA/FortiGate HA pair verdicts (HaPairLine.tsx) are on screen; a grouped Cisco ASA member view with member differences was not found.
+
+ASA part (2026-12-24, lane G2756-D31): a corroborated ASA pair is one entry in Devices with a two-member detail and member differences; each role is the latest inventory read's with its age (UNKNOWN when that read had none); a one-sided failover claim is marked, never joined. Remains, not collected or stored today: (1) when each member's pair claim was last recorded (devices.ha_pair_claim has no timestamp; needs an additive column, no new command); (2) the failover link state and the peer's role as each unit reports it outside a readiness run (would need 'show failover' or 'show failover state' in the ASA inventory read, a command-gate change; both are gated for readiness only).

@@ -10,7 +10,7 @@ import { ACTION_QUEUE_ORDER, type ActionQueueSlug } from "./policyInsightActions
 import { OPEN_IN_INSIGHTS, insightsLink } from "./policyInsightsDeepLink";
 import { useLabelFilter } from "../../shared-domain/LabelFilter";
 import { formatLabelFilter } from "../../shared-domain/labelModel";
-import { labelRefusalText } from "./InsightsLabelFilter";
+import { labelRefusalText } from "../../shared-domain/InsightsLabelFilter";
 
 /** Policy Insights S5 (count storage contract section 10): the fleet overview of stored insight counts per package -- "Where to start". */
 export const FLEET_PAGE_SIZE = 50;

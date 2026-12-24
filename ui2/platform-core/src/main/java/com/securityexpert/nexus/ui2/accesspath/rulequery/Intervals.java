@@ -13,10 +13,10 @@ import java.util.regex.Pattern;
  * address space ({@link #ADDRESS_MAX}) and the port space ({@link #PORT_MAX}). Union, intersection and complement are exact,
  * which is what lets a negated side and a group with exclusion be evaluated instead of guessed.
  */
-final class Intervals {
+public final class Intervals {
 
-    static final long ADDRESS_MAX = 0xFFFF_FFFFL;
-    static final long PORT_MAX = 65535;
+    public static final long ADDRESS_MAX = 0xFFFF_FFFFL;
+    public static final long PORT_MAX = 65535;
 
     private static final Pattern IPV4 = Pattern.compile("([0-9]{1,3})\\.([0-9]{1,3})\\.([0-9]{1,3})\\.([0-9]{1,3})");
 
@@ -29,20 +29,20 @@ final class Intervals {
         this.bounds = bounds;
     }
 
-    static Intervals none(long max) {
+    public static Intervals none(long max) {
         return new Intervals(max, new long[0]);
     }
 
-    static Intervals all(long max) {
+    public static Intervals all(long max) {
         return new Intervals(max, new long[] {0, max});
     }
 
-    static Intervals of(long max, long first, long last) {
+    public static Intervals of(long max, long first, long last) {
         if (first < 0 || last > max || first > last) throw new IllegalArgumentException("INTERVAL_INVALID");
         return new Intervals(max, new long[] {first, last});
     }
 
-    static Intervals union(long max, Iterable<Intervals> sets) {
+    public static Intervals union(long max, Iterable<Intervals> sets) {
         List<long[]> ranges = new ArrayList<>();
         for (Intervals set : sets) {
             for (int i = 0; i < set.bounds.length; i += 2) ranges.add(new long[] {set.bounds[i], set.bounds[i + 1]});
@@ -65,13 +65,13 @@ final class Intervals {
         return new Intervals(max, Arrays.copyOf(out, size));
     }
 
-    Intervals union(Intervals other) {
+    public Intervals union(Intervals other) {
         if (isEmpty()) return other;
         if (other.isEmpty()) return this;
         return union(max, List.of(this, other));
     }
 
-    Intervals complement() {
+    public Intervals complement() {
         List<long[]> ranges = new ArrayList<>();
         long next = 0;
         for (int i = 0; i < bounds.length; i += 2) {
@@ -82,7 +82,7 @@ final class Intervals {
         return merged(max, ranges);
     }
 
-    Intervals intersect(Intervals other) {
+    public Intervals intersect(Intervals other) {
         List<long[]> ranges = new ArrayList<>();
         int i = 0;
         int j = 0;
@@ -96,36 +96,62 @@ final class Intervals {
         return merged(max, ranges);
     }
 
-    Intervals minus(Intervals other) {
+    public Intervals minus(Intervals other) {
         return intersect(other.complement());
     }
 
-    boolean intersects(Intervals other) {
+    public boolean intersects(Intervals other) {
         return !intersect(other).isEmpty();
     }
 
-    boolean covers(Intervals other) {
+    public boolean covers(Intervals other) {
         return other.minus(this).isEmpty();
     }
 
-    boolean isEmpty() {
+    public boolean isEmpty() {
         return bounds.length == 0;
     }
 
-    boolean isFull() {
+    public boolean isFull() {
         return bounds.length == 2 && bounds[0] == 0 && bounds[1] == max;
     }
 
     /** The ranges as {@code {first, last}} pairs. */
-    List<long[]> ranges() {
+    public List<long[]> ranges() {
         List<long[]> out = new ArrayList<>();
         for (int i = 0; i < bounds.length; i += 2) out.add(new long[] {bounds[i], bounds[i + 1]});
         return out;
     }
 
+    /** {@code a.b.c.d}, {@code a.b.c.d/len} for a whole network, else {@code first - last}; ranges joined by a comma. */
+    public String text() {
+        List<String> out = new ArrayList<>();
+        for (long[] r : ranges()) {
+            long size = r[1] - r[0] + 1;
+            if (size == 1) {
+                out.add(addressText(r[0]));
+            } else if (Long.bitCount(size) == 1 && r[0] % size == 0) {
+                out.add(addressText(r[0]) + "/" + (32 - Long.numberOfTrailingZeros(size)));
+            } else {
+                out.add(addressText(r[0]) + " - " + addressText(r[1]));
+            }
+        }
+        return String.join(", ", out);
+    }
+
+    @Override
+    public boolean equals(Object other) {
+        return other instanceof Intervals set && set.max == max && Arrays.equals(set.bounds, bounds);
+    }
+
+    @Override
+    public int hashCode() {
+        return 31 * Long.hashCode(max) + Arrays.hashCode(bounds);
+    }
+
     // ------------------------------------------------------------------ IPv4 text
 
-    static Optional<Long> address(String text) {
+    public static Optional<Long> address(String text) {
         if (text == null) return Optional.empty();
         Matcher m = IPV4.matcher(text.strip());
         if (!m.matches()) return Optional.empty();
@@ -139,7 +165,7 @@ final class Intervals {
     }
 
     /** {@code a.b.c.d} or {@code a.b.c.d/len}; empty for anything else. */
-    static Optional<Intervals> network(String text) {
+    public static Optional<Intervals> network(String text) {
         if (text == null) return Optional.empty();
         String value = text.strip();
         int slash = value.indexOf('/');
@@ -149,13 +175,13 @@ final class Intervals {
         return address(value.substring(0, slash)).map(a -> prefix(a, Integer.parseInt(length)));
     }
 
-    static Intervals prefix(long address, int length) {
+    public static Intervals prefix(long address, int length) {
         long size = 1L << (32 - length);
         long first = address - (address % size);
         return of(ADDRESS_MAX, first, first + size - 1);
     }
 
-    static String addressText(long value) {
+    public static String addressText(long value) {
         return (value >> 24 & 255) + "." + (value >> 16 & 255) + "." + (value >> 8 & 255) + "." + (value & 255);
     }
 }

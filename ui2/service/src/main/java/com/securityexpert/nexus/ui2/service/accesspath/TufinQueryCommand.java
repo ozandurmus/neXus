@@ -276,6 +276,7 @@ public final class TufinQueryCommand implements CliCommand {
         if ("FAILED".equals(run.get("state"))) return (Integer) run.get("firewallsRead") > 0 ? PARTIAL : FAILED;
         boolean complete = "DONE".equals(run.get("state")) && (Integer) run.get("firewallsNotRead") == 0
                 && ((List<?>) body.get("unknownTargets")).isEmpty() && "0".equals(String.valueOf(body.get("targetsNotTaken")))
+                && ((List<?>) body.get("policyGaps")).isEmpty() && ((List<?>) body.get("ownNetworkGaps")).isEmpty()
                 && ((List<?>) body.get("notEvaluated")).isEmpty() && ((List<?>) body.get("firewalls")).stream()
                         .noneMatch(f -> cutShort(map(f).get("counts")));
         return complete ? OK : PARTIAL;
@@ -433,7 +434,7 @@ public final class TufinQueryCommand implements CliCommand {
         /** The query as the screen would send it, with the names read from standard input. */
         TufinRuleQueryService.Request request(String names) {
             return new TufinRuleQueryService.Request(type, names.lines().filter(line -> !line.isBlank()).toList(), ports,
-                    publicNetworks, sources, destinations, sourceAnyOnly, destinationAnyOnly, serviceAnyOnly, !includeUserRules);
+                    publicNetworks, sources, destinations, sourceAnyOnly, destinationAnyOnly, serviceAnyOnly, !includeUserRules, null);
         }
     }
 }

@@ -46,6 +46,7 @@ class ZonesMatrixCliParityTest {
         table.put("GET /versions", new String[] {"zone-matrix-versions"});
         table.put("GET /versions/{id}", new String[] {"zone-matrix-version", VERSION});
         table.put("GET /draft", new String[] {"zone-matrix-draft"});
+        table.put("GET /ipam-proposal", new String[] {"zone-matrix-ipam-proposal"});
         table.put("POST /lookup", new String[] {"zone-matrix-lookup", "192.0.2.10"});
         table.put("POST /draft/zones", new String[] {"zone-matrix-zone-add", "{\"revision\":3,\"name\":\"ZONE-ALPHA\"}"});
         table.put("PUT /draft/zones/{id}", new String[] {"zone-matrix-zone-update", ZONE, "{\"revision\":3,\"name\":\"ZONE-BRAVO\"}"});
@@ -226,6 +227,7 @@ class ZonesMatrixCliParityTest {
                 new String[] {"zone-matrix-version", VERSION, "names"},
                 new String[] {"zone-matrix-draft", "names"},
                 new String[] {"zone-matrix-versions", "extra"},
+                new String[] {"zone-matrix-ipam-proposal", "extra"},
                 new String[] {"zone-matrix-lookup"},
                 new String[] {"zone-matrix-lookup", "192.0.2.10", "not-an-id"},
                 new String[] {"zone-matrix-zone-add"},

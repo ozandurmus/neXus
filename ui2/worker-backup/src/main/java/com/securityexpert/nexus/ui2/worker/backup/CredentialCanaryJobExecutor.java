@@ -55,15 +55,27 @@ public final class CredentialCanaryJobExecutor {
         this.alerts = Objects.requireNonNull(alerts, "alerts");
     }
 
+    /** BK-12 / BW-4: unset (tests of other behaviour), only the enrollment check runs at claim. */
+    private BackupClaimAuthorization claimAuthorization;
+
+    public CredentialCanaryJobExecutor withClaimAuthorization(BackupClaimAuthorization authorization) {
+        this.claimAuthorization = Objects.requireNonNull(authorization, "authorization");
+        return this;
+    }
+
     public JobOutcome execute(String jobId, long leaseEpoch, String targetDeviceId, BackupRequest request) {
-        var enrollment = deviceEnrollmentReadPort.findEnrollment(targetDeviceId);
-        if (enrollment.isEmpty() || !enrollment.get().permitsReadCollection()) {
+        BackupClaimAuthorization.Verdict claim = BackupClaimAuthorization.check(deviceEnrollmentReadPort, claimAuthorization,
+                jobId, targetDeviceId);
+        if (claim.refusal().isPresent()) {
+            String reason = claim.refusal().get();
             leaseRepository.transitionState(jobId, leaseEpoch, JobState.CLAIMED, JobState.REJECTED, ACTOR,
-                    ACTION_CLAIM_TIME_DEVICE_CHECK);
-            return new JobOutcome.Rejected("DEVICE_NOT_ELIGIBLE_AT_CLAIM_TIME");
+                    BackupClaimAuthorization.DEVICE_NOT_ELIGIBLE.equals(reason)
+                            ? ACTION_CLAIM_TIME_DEVICE_CHECK : BackupClaimAuthorization.ACTION_REFUSED, reason);
+            return new JobOutcome.Rejected(reason);
         }
         if (!leaseRepository.transitionState(jobId, leaseEpoch, JobState.CLAIMED, JobState.EXECUTING, ACTOR,
-                ACTION_CLAIM_TO_EXECUTING)) {
+                claim.authorizationUnknown() ? ACTION_CLAIM_TO_EXECUTING + BackupClaimAuthorization.UNKNOWN_SUFFIX
+                        : ACTION_CLAIM_TO_EXECUTING)) {
             return new JobOutcome.ZombieStopped();
         }
         String attemptId = attemptRepository.insertPreContact(jobId, leaseEpoch, 0, "CREDENTIAL_CANARY",

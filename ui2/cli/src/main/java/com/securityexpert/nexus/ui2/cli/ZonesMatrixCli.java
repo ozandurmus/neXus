@@ -30,6 +30,7 @@ final class ZonesMatrixCli {
     static void printUsage() {
         System.out.println("  zone-matrix-versions | zone-matrix-version <versionId> [blocks]   published versions; one version (blocks needs zone_matrix_zones_read)");
         System.out.println("  zone-matrix-draft [blocks] | zone-matrix-template | zone-matrix-policies   the draft with its diff and publish check; the template; policies");
+        System.out.println("  zone-matrix-ipam-proposal                      draft zones proposed from the stored IPAM networks, a preview only (unmasked needs zone_matrix_zones_read)");
         System.out.println("  zone-matrix-lookup <address> [versionId]       which zone holds an address (not for aiview)");
         System.out.println("  zone-matrix-zone-add <jsonBody|@file>          body: revision, name, description, role, blocks");
         System.out.println("  zone-matrix-zone-update <zoneId> <jsonBody|@file>   same body");
@@ -69,6 +70,10 @@ final class ZonesMatrixCli {
             case "zone-matrix-policies" -> {
                 requireExactly(args, 1, "zone-matrix-policies");
                 yield NexusSessionCli.print(cli.call("GET", BASE + "/policies", null));
+            }
+            case "zone-matrix-ipam-proposal" -> {
+                requireExactly(args, 1, "zone-matrix-ipam-proposal");
+                yield NexusSessionCli.print(cli.call("GET", BASE + "/ipam-proposal", null));
             }
             case "zone-matrix-lookup" -> {
                 require(args, 2, "zone-matrix-lookup <address> [versionId]");

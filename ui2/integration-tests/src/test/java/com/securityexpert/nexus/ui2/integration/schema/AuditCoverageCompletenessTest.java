@@ -106,13 +106,21 @@ class AuditCoverageCompletenessTest {
             Map.entry("access_path_tufin_setting", Set.of("tr_audit_access_path_tufin_setting")),
             Map.entry("access_path_query", Set.of("tr_audit_access_path_query")),
             Map.entry("access_path_run", Set.of("tr_audit_access_path_run", "tr_audit_access_path_run_state")),
+            // V435 backup job authorization: the insert-only facts that admitted a backup job (reason redacted)
+            Map.entry("backup_job_authorization", Set.of("tr_audit_backup_job_authorization")),
             // V427 Tufin rule queries: a run when it is queued, ends, is cancelled or removed
             Map.entry("tufin_rule_query_run", Set.of("tr_audit_tufin_rule_query_run", "tr_audit_tufin_rule_query_run_state")),
+            // V432: a saved rule query on every change
+            Map.entry("tufin_rule_saved_query", Set.of("tr_audit_tufin_rule_saved_query")),
             // V425 IPAM network list: one count-only row per import or change statement; the label mapping row by row
             Map.entry("ipam_network", Set.of("tr_audit_ipam_network_insert", "tr_audit_ipam_network_update")),
             Map.entry("ipam_label_mapping", Set.of("tr_audit_ipam_label_mapping")),
             Map.entry("ipam_network_label", Set.of("tr_audit_ipam_network_label_insert", "tr_audit_ipam_network_label_update",
-                    "tr_audit_ipam_network_label_delete")));
+                    "tr_audit_ipam_network_label_delete")),
+            // V436 data center network table: one count-only row per statement of a replace; the VRF mapping row by row
+            Map.entry("ipam_dc_network", Set.of("tr_audit_ipam_dc_network_insert", "tr_audit_ipam_dc_network_update",
+                    "tr_audit_ipam_dc_network_delete")),
+            Map.entry("ipam_vrf_mapping", Set.of("tr_audit_ipam_vrf_mapping")));
 
     /**
      * Tables that are not operator- or configuration-mutation-bearing, each

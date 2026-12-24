@@ -190,11 +190,20 @@ class PathValidationFenceTest {
         assertEquals(caseBody(Files.readString(migrations.resolve(apic))).replace("'apic_command_measurement') THEN 'diagnostics'",
                 "'apic_command_measurement','citrix_adc_command_measurement') THEN 'diagnostics'"),
                 caseBody(Files.readString(migrations.resolve(citrix))));
+        // V437 (F5 BIG-IP measurement over SSH, PO 2026-12-24) is V421's mapping plus one diagnostics capability and nothing else.
+        String f5Ssh;
+        try (var found = Files.list(migrations)) {
+            f5Ssh = found.map(p -> p.getFileName().toString())
+                    .filter(n -> n.endsWith("__f5_bigip_ssh_measurement.sql")).findFirst().orElseThrow();
+        }
+        assertEquals(caseBody(Files.readString(migrations.resolve(citrix))).replace("'citrix_adc_command_measurement') THEN 'diagnostics'",
+                "'citrix_adc_command_measurement','f5_bigip_ssh_measurement') THEN 'diagnostics'"),
+                caseBody(Files.readString(migrations.resolve(f5Ssh))));
         try (var files = Files.list(migrations)) {
             assertEquals(List.of("V178__pan_config_sync_remediation.sql", "V188__path_analysis_validation.sql",
                     "V207__credential_failure_alert.sql", "V212__asa_failover_readiness.sql",
                     "V247__fgt_failover_readiness.sql", "V252__static_route_r0_preview.sql",
-                    "V258__script_execution_slice2.sql", "V297__fgt_failover_execution.sql", refresh, nexus, retention, f5, apic, citrix),
+                    "V258__script_execution_slice2.sql", "V297__fgt_failover_execution.sql", refresh, nexus, retention, f5, apic, citrix, f5Ssh),
                     files.map(p -> p.getFileName().toString()).filter(n -> {
                         try {
                             return Files.readString(migrations.resolve(n)).contains("CREATE OR REPLACE FUNCTION ui2_job_module")

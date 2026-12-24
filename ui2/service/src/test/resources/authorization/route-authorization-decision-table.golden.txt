@@ -1,4 +1,4 @@
-# route authorization decision table; kinds=19 routes=900 rows=17100
+# route authorization decision table; kinds=19 routes=914 rows=17366
 # columns: kind | METHOD path | PERMIT attributes | REFUSE status content-type body ; then authz rows and machine audits
 anonymous | DELETE /api/v2/cutover/assessments/synthetic-ref | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"no session cookie presented"}
 unknown-cookie | DELETE /api/v2/cutover/assessments/synthetic-ref | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"no matching session row"}
@@ -1653,6 +1653,44 @@ machine-replay-viewer | GET /api/v2/fgt-failover/units/synthetic-ref | PERMIT ac
 viewer-no-csrf | GET /api/v2/fgt-failover/units/synthetic-ref | PERMIT actor=match session=match replay-viewer=- | authz=[cp_failover_read:PERMITTED]
 viewer-no-origin | GET /api/v2/fgt-failover/units/synthetic-ref | PERMIT actor=match session=match replay-viewer=- | authz=[cp_failover_read:PERMITTED]
 must-change | GET /api/v2/fgt-failover/units/synthetic-ref | REFUSE 403 application/json {"error":"PASSWORD_CHANGE_REQUIRED"}
+anonymous | GET /api/v2/ipam/dc-networks | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"no session cookie presented"}
+unknown-cookie | GET /api/v2/ipam/dc-networks | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"no matching session row"}
+expired | GET /api/v2/ipam/dc-networks | REFUSE 401 application/json {"error":"SESSION_EXPIRED","reason":"idle_deadline_at elapsed"}
+revoked | GET /api/v2/ipam/dc-networks | REFUSE 401 application/json {"error":"SESSION_REVOKED","reason":"session is not ACTIVE: REVOKED"}
+no-role | GET /api/v2/ipam/dc-networks | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"label_read","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[label_read:DENIED]
+role-viewer | GET /api/v2/ipam/dc-networks | PERMIT actor=match session=match replay-viewer=- | authz=[label_read:PERMITTED]
+role-operator | GET /api/v2/ipam/dc-networks | PERMIT actor=match session=match replay-viewer=- | authz=[label_read:PERMITTED]
+role-onboarding_admin | GET /api/v2/ipam/dc-networks | PERMIT actor=match session=match replay-viewer=- | authz=[label_read:PERMITTED]
+role-backup_admin | GET /api/v2/ipam/dc-networks | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"label_read","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[label_read:DENIED]
+role-compliance_admin | GET /api/v2/ipam/dc-networks | PERMIT actor=match session=match replay-viewer=- | authz=[label_read:PERMITTED]
+role-security_admin | GET /api/v2/ipam/dc-networks | PERMIT actor=match session=match replay-viewer=- | authz=[label_read:PERMITTED]
+role-operation_admin | GET /api/v2/ipam/dc-networks | PERMIT actor=match session=match replay-viewer=- | authz=[label_read:PERMITTED]
+role-replay_viewer | GET /api/v2/ipam/dc-networks | PERMIT actor=match session=match replay-viewer=true | authz=[label_read:PERMITTED]
+role-policy_engineer | GET /api/v2/ipam/dc-networks | PERMIT actor=match session=match replay-viewer=- | authz=[label_read:PERMITTED]
+root | GET /api/v2/ipam/dc-networks | PERMIT actor=match session=match replay-viewer=- | authz=[label_read:PERMITTED]
+machine-replay-viewer | GET /api/v2/ipam/dc-networks | PERMIT actor=match session=match replay-viewer=true | authz=[label_read:PERMITTED]
+viewer-no-csrf | GET /api/v2/ipam/dc-networks | PERMIT actor=match session=match replay-viewer=- | authz=[label_read:PERMITTED]
+viewer-no-origin | GET /api/v2/ipam/dc-networks | PERMIT actor=match session=match replay-viewer=- | authz=[label_read:PERMITTED]
+must-change | GET /api/v2/ipam/dc-networks | REFUSE 403 application/json {"error":"PASSWORD_CHANGE_REQUIRED"}
+anonymous | GET /api/v2/ipam/dc-networks/lookup | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"no session cookie presented"}
+unknown-cookie | GET /api/v2/ipam/dc-networks/lookup | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"no matching session row"}
+expired | GET /api/v2/ipam/dc-networks/lookup | REFUSE 401 application/json {"error":"SESSION_EXPIRED","reason":"idle_deadline_at elapsed"}
+revoked | GET /api/v2/ipam/dc-networks/lookup | REFUSE 401 application/json {"error":"SESSION_REVOKED","reason":"session is not ACTIVE: REVOKED"}
+no-role | GET /api/v2/ipam/dc-networks/lookup | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"label_read","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[label_read:DENIED]
+role-viewer | GET /api/v2/ipam/dc-networks/lookup | PERMIT actor=match session=match replay-viewer=- | authz=[label_read:PERMITTED]
+role-operator | GET /api/v2/ipam/dc-networks/lookup | PERMIT actor=match session=match replay-viewer=- | authz=[label_read:PERMITTED]
+role-onboarding_admin | GET /api/v2/ipam/dc-networks/lookup | PERMIT actor=match session=match replay-viewer=- | authz=[label_read:PERMITTED]
+role-backup_admin | GET /api/v2/ipam/dc-networks/lookup | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"label_read","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[label_read:DENIED]
+role-compliance_admin | GET /api/v2/ipam/dc-networks/lookup | PERMIT actor=match session=match replay-viewer=- | authz=[label_read:PERMITTED]
+role-security_admin | GET /api/v2/ipam/dc-networks/lookup | PERMIT actor=match session=match replay-viewer=- | authz=[label_read:PERMITTED]
+role-operation_admin | GET /api/v2/ipam/dc-networks/lookup | PERMIT actor=match session=match replay-viewer=- | authz=[label_read:PERMITTED]
+role-replay_viewer | GET /api/v2/ipam/dc-networks/lookup | PERMIT actor=match session=match replay-viewer=true | authz=[label_read:PERMITTED]
+role-policy_engineer | GET /api/v2/ipam/dc-networks/lookup | PERMIT actor=match session=match replay-viewer=- | authz=[label_read:PERMITTED]
+root | GET /api/v2/ipam/dc-networks/lookup | PERMIT actor=match session=match replay-viewer=- | authz=[label_read:PERMITTED]
+machine-replay-viewer | GET /api/v2/ipam/dc-networks/lookup | PERMIT actor=match session=match replay-viewer=true | authz=[label_read:PERMITTED]
+viewer-no-csrf | GET /api/v2/ipam/dc-networks/lookup | PERMIT actor=match session=match replay-viewer=- | authz=[label_read:PERMITTED]
+viewer-no-origin | GET /api/v2/ipam/dc-networks/lookup | PERMIT actor=match session=match replay-viewer=- | authz=[label_read:PERMITTED]
+must-change | GET /api/v2/ipam/dc-networks/lookup | REFUSE 403 application/json {"error":"PASSWORD_CHANGE_REQUIRED"}
 anonymous | GET /api/v2/ipam/label-mapping | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"no session cookie presented"}
 unknown-cookie | GET /api/v2/ipam/label-mapping | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"no matching session row"}
 expired | GET /api/v2/ipam/label-mapping | REFUSE 401 application/json {"error":"SESSION_EXPIRED","reason":"idle_deadline_at elapsed"}
@@ -1691,6 +1729,25 @@ machine-replay-viewer | GET /api/v2/ipam/networks | PERMIT actor=match session=m
 viewer-no-csrf | GET /api/v2/ipam/networks | PERMIT actor=match session=match replay-viewer=- | authz=[label_read:PERMITTED]
 viewer-no-origin | GET /api/v2/ipam/networks | PERMIT actor=match session=match replay-viewer=- | authz=[label_read:PERMITTED]
 must-change | GET /api/v2/ipam/networks | REFUSE 403 application/json {"error":"PASSWORD_CHANGE_REQUIRED"}
+anonymous | GET /api/v2/ipam/vrf-mapping | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"no session cookie presented"}
+unknown-cookie | GET /api/v2/ipam/vrf-mapping | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"no matching session row"}
+expired | GET /api/v2/ipam/vrf-mapping | REFUSE 401 application/json {"error":"SESSION_EXPIRED","reason":"idle_deadline_at elapsed"}
+revoked | GET /api/v2/ipam/vrf-mapping | REFUSE 401 application/json {"error":"SESSION_REVOKED","reason":"session is not ACTIVE: REVOKED"}
+no-role | GET /api/v2/ipam/vrf-mapping | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"label_read","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[label_read:DENIED]
+role-viewer | GET /api/v2/ipam/vrf-mapping | PERMIT actor=match session=match replay-viewer=- | authz=[label_read:PERMITTED]
+role-operator | GET /api/v2/ipam/vrf-mapping | PERMIT actor=match session=match replay-viewer=- | authz=[label_read:PERMITTED]
+role-onboarding_admin | GET /api/v2/ipam/vrf-mapping | PERMIT actor=match session=match replay-viewer=- | authz=[label_read:PERMITTED]
+role-backup_admin | GET /api/v2/ipam/vrf-mapping | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"label_read","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[label_read:DENIED]
+role-compliance_admin | GET /api/v2/ipam/vrf-mapping | PERMIT actor=match session=match replay-viewer=- | authz=[label_read:PERMITTED]
+role-security_admin | GET /api/v2/ipam/vrf-mapping | PERMIT actor=match session=match replay-viewer=- | authz=[label_read:PERMITTED]
+role-operation_admin | GET /api/v2/ipam/vrf-mapping | PERMIT actor=match session=match replay-viewer=- | authz=[label_read:PERMITTED]
+role-replay_viewer | GET /api/v2/ipam/vrf-mapping | PERMIT actor=match session=match replay-viewer=true | authz=[label_read:PERMITTED]
+role-policy_engineer | GET /api/v2/ipam/vrf-mapping | PERMIT actor=match session=match replay-viewer=- | authz=[label_read:PERMITTED]
+root | GET /api/v2/ipam/vrf-mapping | PERMIT actor=match session=match replay-viewer=- | authz=[label_read:PERMITTED]
+machine-replay-viewer | GET /api/v2/ipam/vrf-mapping | PERMIT actor=match session=match replay-viewer=true | authz=[label_read:PERMITTED]
+viewer-no-csrf | GET /api/v2/ipam/vrf-mapping | PERMIT actor=match session=match replay-viewer=- | authz=[label_read:PERMITTED]
+viewer-no-origin | GET /api/v2/ipam/vrf-mapping | PERMIT actor=match session=match replay-viewer=- | authz=[label_read:PERMITTED]
+must-change | GET /api/v2/ipam/vrf-mapping | REFUSE 403 application/json {"error":"PASSWORD_CHANGE_REQUIRED"}
 anonymous | GET /api/v2/job-window | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"no session cookie presented"}
 unknown-cookie | GET /api/v2/job-window | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"no matching session row"}
 expired | GET /api/v2/job-window | REFUSE 401 application/json {"error":"SESSION_EXPIRED","reason":"idle_deadline_at elapsed"}
@@ -4864,6 +4921,25 @@ machine-replay-viewer | GET /api/v2/zone-matrix/findings/synthetic-ref/witness |
 viewer-no-csrf | GET /api/v2/zone-matrix/findings/synthetic-ref/witness | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"zone_matrix_zones_read","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[zone_matrix_zones_read:DENIED]
 viewer-no-origin | GET /api/v2/zone-matrix/findings/synthetic-ref/witness | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"zone_matrix_zones_read","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[zone_matrix_zones_read:DENIED]
 must-change | GET /api/v2/zone-matrix/findings/synthetic-ref/witness | REFUSE 403 application/json {"error":"PASSWORD_CHANGE_REQUIRED"}
+anonymous | GET /api/v2/zone-matrix/ipam-proposal | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"no session cookie presented"}
+unknown-cookie | GET /api/v2/zone-matrix/ipam-proposal | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"no matching session row"}
+expired | GET /api/v2/zone-matrix/ipam-proposal | REFUSE 401 application/json {"error":"SESSION_EXPIRED","reason":"idle_deadline_at elapsed"}
+revoked | GET /api/v2/zone-matrix/ipam-proposal | REFUSE 401 application/json {"error":"SESSION_REVOKED","reason":"session is not ACTIVE: REVOKED"}
+no-role | GET /api/v2/zone-matrix/ipam-proposal | REFUSE 403 application/json {"error":"MODULE_ACCESS_DENIED","module":"policy"} | authz=[zone_matrix_read:DENIED]
+role-viewer | GET /api/v2/zone-matrix/ipam-proposal | PERMIT actor=match session=match replay-viewer=- | authz=[zone_matrix_read:PERMITTED]
+role-operator | GET /api/v2/zone-matrix/ipam-proposal | REFUSE 403 application/json {"error":"MODULE_ACCESS_DENIED","module":"policy"} | authz=[zone_matrix_read:DENIED]
+role-onboarding_admin | GET /api/v2/zone-matrix/ipam-proposal | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"zone_matrix_read","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[zone_matrix_read:DENIED]
+role-backup_admin | GET /api/v2/zone-matrix/ipam-proposal | REFUSE 403 application/json {"error":"MODULE_ACCESS_DENIED","module":"policy"} | authz=[zone_matrix_read:DENIED]
+role-compliance_admin | GET /api/v2/zone-matrix/ipam-proposal | PERMIT actor=match session=match replay-viewer=- | authz=[zone_matrix_read:PERMITTED]
+role-security_admin | GET /api/v2/zone-matrix/ipam-proposal | PERMIT actor=match session=match replay-viewer=- | authz=[zone_matrix_read:PERMITTED]
+role-operation_admin | GET /api/v2/zone-matrix/ipam-proposal | REFUSE 403 application/json {"error":"MODULE_ACCESS_DENIED","module":"policy"} | authz=[zone_matrix_read:DENIED]
+role-replay_viewer | GET /api/v2/zone-matrix/ipam-proposal | PERMIT actor=match session=match replay-viewer=true | authz=[zone_matrix_read:PERMITTED]
+role-policy_engineer | GET /api/v2/zone-matrix/ipam-proposal | PERMIT actor=match session=match replay-viewer=- | authz=[zone_matrix_read:PERMITTED]
+root | GET /api/v2/zone-matrix/ipam-proposal | PERMIT actor=match session=match replay-viewer=- | authz=[zone_matrix_read:PERMITTED]
+machine-replay-viewer | GET /api/v2/zone-matrix/ipam-proposal | PERMIT actor=match session=match replay-viewer=true | authz=[zone_matrix_read:PERMITTED]
+viewer-no-csrf | GET /api/v2/zone-matrix/ipam-proposal | PERMIT actor=match session=match replay-viewer=- | authz=[zone_matrix_read:PERMITTED]
+viewer-no-origin | GET /api/v2/zone-matrix/ipam-proposal | PERMIT actor=match session=match replay-viewer=- | authz=[zone_matrix_read:PERMITTED]
+must-change | GET /api/v2/zone-matrix/ipam-proposal | REFUSE 403 application/json {"error":"PASSWORD_CHANGE_REQUIRED"}
 anonymous | GET /api/v2/zone-matrix/policies | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"no session cookie presented"}
 unknown-cookie | GET /api/v2/zone-matrix/policies | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"no matching session row"}
 expired | GET /api/v2/zone-matrix/policies | REFUSE 401 application/json {"error":"SESSION_EXPIRED","reason":"idle_deadline_at elapsed"}
@@ -7258,6 +7334,44 @@ machine-replay-viewer | HEAD /api/v2/fgt-failover/units/synthetic-ref | REFUSE 4
 viewer-no-csrf | HEAD /api/v2/fgt-failover/units/synthetic-ref | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
 viewer-no-origin | HEAD /api/v2/fgt-failover/units/synthetic-ref | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
 must-change | HEAD /api/v2/fgt-failover/units/synthetic-ref | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+anonymous | HEAD /api/v2/ipam/dc-networks | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+unknown-cookie | HEAD /api/v2/ipam/dc-networks | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+expired | HEAD /api/v2/ipam/dc-networks | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+revoked | HEAD /api/v2/ipam/dc-networks | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+no-role | HEAD /api/v2/ipam/dc-networks | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+role-viewer | HEAD /api/v2/ipam/dc-networks | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+role-operator | HEAD /api/v2/ipam/dc-networks | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+role-onboarding_admin | HEAD /api/v2/ipam/dc-networks | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+role-backup_admin | HEAD /api/v2/ipam/dc-networks | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+role-compliance_admin | HEAD /api/v2/ipam/dc-networks | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+role-security_admin | HEAD /api/v2/ipam/dc-networks | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+role-operation_admin | HEAD /api/v2/ipam/dc-networks | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+role-replay_viewer | HEAD /api/v2/ipam/dc-networks | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+role-policy_engineer | HEAD /api/v2/ipam/dc-networks | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+root | HEAD /api/v2/ipam/dc-networks | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+machine-replay-viewer | HEAD /api/v2/ipam/dc-networks | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+viewer-no-csrf | HEAD /api/v2/ipam/dc-networks | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+viewer-no-origin | HEAD /api/v2/ipam/dc-networks | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+must-change | HEAD /api/v2/ipam/dc-networks | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+anonymous | HEAD /api/v2/ipam/dc-networks/lookup | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+unknown-cookie | HEAD /api/v2/ipam/dc-networks/lookup | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+expired | HEAD /api/v2/ipam/dc-networks/lookup | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+revoked | HEAD /api/v2/ipam/dc-networks/lookup | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+no-role | HEAD /api/v2/ipam/dc-networks/lookup | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+role-viewer | HEAD /api/v2/ipam/dc-networks/lookup | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+role-operator | HEAD /api/v2/ipam/dc-networks/lookup | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+role-onboarding_admin | HEAD /api/v2/ipam/dc-networks/lookup | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+role-backup_admin | HEAD /api/v2/ipam/dc-networks/lookup | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+role-compliance_admin | HEAD /api/v2/ipam/dc-networks/lookup | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+role-security_admin | HEAD /api/v2/ipam/dc-networks/lookup | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+role-operation_admin | HEAD /api/v2/ipam/dc-networks/lookup | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+role-replay_viewer | HEAD /api/v2/ipam/dc-networks/lookup | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+role-policy_engineer | HEAD /api/v2/ipam/dc-networks/lookup | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+root | HEAD /api/v2/ipam/dc-networks/lookup | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+machine-replay-viewer | HEAD /api/v2/ipam/dc-networks/lookup | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+viewer-no-csrf | HEAD /api/v2/ipam/dc-networks/lookup | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+viewer-no-origin | HEAD /api/v2/ipam/dc-networks/lookup | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+must-change | HEAD /api/v2/ipam/dc-networks/lookup | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
 anonymous | HEAD /api/v2/ipam/label-mapping | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
 unknown-cookie | HEAD /api/v2/ipam/label-mapping | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
 expired | HEAD /api/v2/ipam/label-mapping | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
@@ -7296,6 +7410,25 @@ machine-replay-viewer | HEAD /api/v2/ipam/networks | REFUSE 403 application/json
 viewer-no-csrf | HEAD /api/v2/ipam/networks | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
 viewer-no-origin | HEAD /api/v2/ipam/networks | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
 must-change | HEAD /api/v2/ipam/networks | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+anonymous | HEAD /api/v2/ipam/vrf-mapping | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+unknown-cookie | HEAD /api/v2/ipam/vrf-mapping | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+expired | HEAD /api/v2/ipam/vrf-mapping | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+revoked | HEAD /api/v2/ipam/vrf-mapping | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+no-role | HEAD /api/v2/ipam/vrf-mapping | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+role-viewer | HEAD /api/v2/ipam/vrf-mapping | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+role-operator | HEAD /api/v2/ipam/vrf-mapping | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+role-onboarding_admin | HEAD /api/v2/ipam/vrf-mapping | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+role-backup_admin | HEAD /api/v2/ipam/vrf-mapping | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+role-compliance_admin | HEAD /api/v2/ipam/vrf-mapping | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+role-security_admin | HEAD /api/v2/ipam/vrf-mapping | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+role-operation_admin | HEAD /api/v2/ipam/vrf-mapping | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+role-replay_viewer | HEAD /api/v2/ipam/vrf-mapping | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+role-policy_engineer | HEAD /api/v2/ipam/vrf-mapping | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+root | HEAD /api/v2/ipam/vrf-mapping | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+machine-replay-viewer | HEAD /api/v2/ipam/vrf-mapping | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+viewer-no-csrf | HEAD /api/v2/ipam/vrf-mapping | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+viewer-no-origin | HEAD /api/v2/ipam/vrf-mapping | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+must-change | HEAD /api/v2/ipam/vrf-mapping | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
 anonymous | HEAD /api/v2/job-window | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
 unknown-cookie | HEAD /api/v2/job-window | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
 expired | HEAD /api/v2/job-window | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
@@ -10469,6 +10602,25 @@ machine-replay-viewer | HEAD /api/v2/zone-matrix/findings/synthetic-ref/witness 
 viewer-no-csrf | HEAD /api/v2/zone-matrix/findings/synthetic-ref/witness | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
 viewer-no-origin | HEAD /api/v2/zone-matrix/findings/synthetic-ref/witness | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
 must-change | HEAD /api/v2/zone-matrix/findings/synthetic-ref/witness | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+anonymous | HEAD /api/v2/zone-matrix/ipam-proposal | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+unknown-cookie | HEAD /api/v2/zone-matrix/ipam-proposal | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+expired | HEAD /api/v2/zone-matrix/ipam-proposal | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+revoked | HEAD /api/v2/zone-matrix/ipam-proposal | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+no-role | HEAD /api/v2/zone-matrix/ipam-proposal | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+role-viewer | HEAD /api/v2/zone-matrix/ipam-proposal | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+role-operator | HEAD /api/v2/zone-matrix/ipam-proposal | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+role-onboarding_admin | HEAD /api/v2/zone-matrix/ipam-proposal | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+role-backup_admin | HEAD /api/v2/zone-matrix/ipam-proposal | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+role-compliance_admin | HEAD /api/v2/zone-matrix/ipam-proposal | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+role-security_admin | HEAD /api/v2/zone-matrix/ipam-proposal | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+role-operation_admin | HEAD /api/v2/zone-matrix/ipam-proposal | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+role-replay_viewer | HEAD /api/v2/zone-matrix/ipam-proposal | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+role-policy_engineer | HEAD /api/v2/zone-matrix/ipam-proposal | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+root | HEAD /api/v2/zone-matrix/ipam-proposal | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+machine-replay-viewer | HEAD /api/v2/zone-matrix/ipam-proposal | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+viewer-no-csrf | HEAD /api/v2/zone-matrix/ipam-proposal | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+viewer-no-origin | HEAD /api/v2/zone-matrix/ipam-proposal | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+must-change | HEAD /api/v2/zone-matrix/ipam-proposal | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
 anonymous | HEAD /api/v2/zone-matrix/policies | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
 unknown-cookie | HEAD /api/v2/zone-matrix/policies | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
 expired | HEAD /api/v2/zone-matrix/policies | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
@@ -11419,6 +11571,44 @@ machine-replay-viewer | POST /api/v2/access-path-reports/rule-queries | REFUSE 4
 viewer-no-csrf | POST /api/v2/access-path-reports/rule-queries | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"CSRF token missing or mismatched"}
 viewer-no-origin | POST /api/v2/access-path-reports/rule-queries | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"request origin missing on a state-changing method"}
 must-change | POST /api/v2/access-path-reports/rule-queries | REFUSE 403 application/json {"error":"PASSWORD_CHANGE_REQUIRED"}
+anonymous | POST /api/v2/access-path-reports/rule-queries/saved | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"no session cookie presented"}
+unknown-cookie | POST /api/v2/access-path-reports/rule-queries/saved | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"no matching session row"}
+expired | POST /api/v2/access-path-reports/rule-queries/saved | REFUSE 401 application/json {"error":"SESSION_EXPIRED","reason":"idle_deadline_at elapsed"}
+revoked | POST /api/v2/access-path-reports/rule-queries/saved | REFUSE 401 application/json {"error":"SESSION_REVOKED","reason":"session is not ACTIVE: REVOKED"}
+no-role | POST /api/v2/access-path-reports/rule-queries/saved | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"access_path_report_run","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[access_path_report_run:DENIED]
+role-viewer | POST /api/v2/access-path-reports/rule-queries/saved | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"access_path_report_run","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[access_path_report_run:DENIED]
+role-operator | POST /api/v2/access-path-reports/rule-queries/saved | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"access_path_report_run","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[access_path_report_run:DENIED]
+role-onboarding_admin | POST /api/v2/access-path-reports/rule-queries/saved | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"access_path_report_run","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[access_path_report_run:DENIED]
+role-backup_admin | POST /api/v2/access-path-reports/rule-queries/saved | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"access_path_report_run","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[access_path_report_run:DENIED]
+role-compliance_admin | POST /api/v2/access-path-reports/rule-queries/saved | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"access_path_report_run","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[access_path_report_run:DENIED]
+role-security_admin | POST /api/v2/access-path-reports/rule-queries/saved | PERMIT actor=match session=match replay-viewer=- | authz=[access_path_report_run:PERMITTED]
+role-operation_admin | POST /api/v2/access-path-reports/rule-queries/saved | PERMIT actor=match session=match replay-viewer=- | authz=[access_path_report_run:PERMITTED]
+role-replay_viewer | POST /api/v2/access-path-reports/rule-queries/saved | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"access_path_report_run","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[access_path_report_run:DENIED]
+role-policy_engineer | POST /api/v2/access-path-reports/rule-queries/saved | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"access_path_report_run","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[access_path_report_run:DENIED]
+root | POST /api/v2/access-path-reports/rule-queries/saved | PERMIT actor=match session=match replay-viewer=- | authz=[access_path_report_run:PERMITTED]
+machine-replay-viewer | POST /api/v2/access-path-reports/rule-queries/saved | REFUSE 403 application/json {"error":"MACHINE_SESSION_READ_ONLY","reason":"machine session attempted a write"} | machine-audits=1
+viewer-no-csrf | POST /api/v2/access-path-reports/rule-queries/saved | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"CSRF token missing or mismatched"}
+viewer-no-origin | POST /api/v2/access-path-reports/rule-queries/saved | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"request origin missing on a state-changing method"}
+must-change | POST /api/v2/access-path-reports/rule-queries/saved | REFUSE 403 application/json {"error":"PASSWORD_CHANGE_REQUIRED"}
+anonymous | POST /api/v2/access-path-reports/rule-queries/saved/synthetic-ref/retire | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"no session cookie presented"}
+unknown-cookie | POST /api/v2/access-path-reports/rule-queries/saved/synthetic-ref/retire | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"no matching session row"}
+expired | POST /api/v2/access-path-reports/rule-queries/saved/synthetic-ref/retire | REFUSE 401 application/json {"error":"SESSION_EXPIRED","reason":"idle_deadline_at elapsed"}
+revoked | POST /api/v2/access-path-reports/rule-queries/saved/synthetic-ref/retire | REFUSE 401 application/json {"error":"SESSION_REVOKED","reason":"session is not ACTIVE: REVOKED"}
+no-role | POST /api/v2/access-path-reports/rule-queries/saved/synthetic-ref/retire | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"access_path_report_run","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[access_path_report_run:DENIED]
+role-viewer | POST /api/v2/access-path-reports/rule-queries/saved/synthetic-ref/retire | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"access_path_report_run","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[access_path_report_run:DENIED]
+role-operator | POST /api/v2/access-path-reports/rule-queries/saved/synthetic-ref/retire | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"access_path_report_run","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[access_path_report_run:DENIED]
+role-onboarding_admin | POST /api/v2/access-path-reports/rule-queries/saved/synthetic-ref/retire | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"access_path_report_run","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[access_path_report_run:DENIED]
+role-backup_admin | POST /api/v2/access-path-reports/rule-queries/saved/synthetic-ref/retire | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"access_path_report_run","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[access_path_report_run:DENIED]
+role-compliance_admin | POST /api/v2/access-path-reports/rule-queries/saved/synthetic-ref/retire | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"access_path_report_run","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[access_path_report_run:DENIED]
+role-security_admin | POST /api/v2/access-path-reports/rule-queries/saved/synthetic-ref/retire | PERMIT actor=match session=match replay-viewer=- | authz=[access_path_report_run:PERMITTED]
+role-operation_admin | POST /api/v2/access-path-reports/rule-queries/saved/synthetic-ref/retire | PERMIT actor=match session=match replay-viewer=- | authz=[access_path_report_run:PERMITTED]
+role-replay_viewer | POST /api/v2/access-path-reports/rule-queries/saved/synthetic-ref/retire | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"access_path_report_run","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[access_path_report_run:DENIED]
+role-policy_engineer | POST /api/v2/access-path-reports/rule-queries/saved/synthetic-ref/retire | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"access_path_report_run","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[access_path_report_run:DENIED]
+root | POST /api/v2/access-path-reports/rule-queries/saved/synthetic-ref/retire | PERMIT actor=match session=match replay-viewer=- | authz=[access_path_report_run:PERMITTED]
+machine-replay-viewer | POST /api/v2/access-path-reports/rule-queries/saved/synthetic-ref/retire | REFUSE 403 application/json {"error":"MACHINE_SESSION_READ_ONLY","reason":"machine session attempted a write"} | machine-audits=1
+viewer-no-csrf | POST /api/v2/access-path-reports/rule-queries/saved/synthetic-ref/retire | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"CSRF token missing or mismatched"}
+viewer-no-origin | POST /api/v2/access-path-reports/rule-queries/saved/synthetic-ref/retire | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"request origin missing on a state-changing method"}
+must-change | POST /api/v2/access-path-reports/rule-queries/saved/synthetic-ref/retire | REFUSE 403 application/json {"error":"PASSWORD_CHANGE_REQUIRED"}
 anonymous | POST /api/v2/access-path-reports/rule-queries/synthetic-ref/cancel | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"no session cookie presented"}
 unknown-cookie | POST /api/v2/access-path-reports/rule-queries/synthetic-ref/cancel | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"no matching session row"}
 expired | POST /api/v2/access-path-reports/rule-queries/synthetic-ref/cancel | REFUSE 401 application/json {"error":"SESSION_EXPIRED","reason":"idle_deadline_at elapsed"}
@@ -12521,6 +12711,44 @@ machine-replay-viewer | POST /api/v2/fgt-failover/units/synthetic-ref/readiness 
 viewer-no-csrf | POST /api/v2/fgt-failover/units/synthetic-ref/readiness | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"CSRF token missing or mismatched"}
 viewer-no-origin | POST /api/v2/fgt-failover/units/synthetic-ref/readiness | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"request origin missing on a state-changing method"}
 must-change | POST /api/v2/fgt-failover/units/synthetic-ref/readiness | REFUSE 403 application/json {"error":"PASSWORD_CHANGE_REQUIRED"}
+anonymous | POST /api/v2/ipam/dc-networks/commit | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"no session cookie presented"}
+unknown-cookie | POST /api/v2/ipam/dc-networks/commit | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"no matching session row"}
+expired | POST /api/v2/ipam/dc-networks/commit | REFUSE 401 application/json {"error":"SESSION_EXPIRED","reason":"idle_deadline_at elapsed"}
+revoked | POST /api/v2/ipam/dc-networks/commit | REFUSE 401 application/json {"error":"SESSION_REVOKED","reason":"session is not ACTIVE: REVOKED"}
+no-role | POST /api/v2/ipam/dc-networks/commit | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"label_write","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[label_write:DENIED]
+role-viewer | POST /api/v2/ipam/dc-networks/commit | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"label_write","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[label_write:DENIED]
+role-operator | POST /api/v2/ipam/dc-networks/commit | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"label_write","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[label_write:DENIED]
+role-onboarding_admin | POST /api/v2/ipam/dc-networks/commit | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"label_write","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[label_write:DENIED]
+role-backup_admin | POST /api/v2/ipam/dc-networks/commit | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"label_write","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[label_write:DENIED]
+role-compliance_admin | POST /api/v2/ipam/dc-networks/commit | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"label_write","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[label_write:DENIED]
+role-security_admin | POST /api/v2/ipam/dc-networks/commit | PERMIT actor=match session=match replay-viewer=- | authz=[label_write:PERMITTED]
+role-operation_admin | POST /api/v2/ipam/dc-networks/commit | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"label_write","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[label_write:DENIED]
+role-replay_viewer | POST /api/v2/ipam/dc-networks/commit | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"label_write","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[label_write:DENIED]
+role-policy_engineer | POST /api/v2/ipam/dc-networks/commit | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"label_write","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[label_write:DENIED]
+root | POST /api/v2/ipam/dc-networks/commit | PERMIT actor=match session=match replay-viewer=- | authz=[label_write:PERMITTED]
+machine-replay-viewer | POST /api/v2/ipam/dc-networks/commit | REFUSE 403 application/json {"error":"MACHINE_SESSION_READ_ONLY","reason":"machine session attempted a write"} | machine-audits=1
+viewer-no-csrf | POST /api/v2/ipam/dc-networks/commit | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"CSRF token missing or mismatched"}
+viewer-no-origin | POST /api/v2/ipam/dc-networks/commit | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"request origin missing on a state-changing method"}
+must-change | POST /api/v2/ipam/dc-networks/commit | REFUSE 403 application/json {"error":"PASSWORD_CHANGE_REQUIRED"}
+anonymous | POST /api/v2/ipam/dc-networks/preview | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"no session cookie presented"}
+unknown-cookie | POST /api/v2/ipam/dc-networks/preview | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"no matching session row"}
+expired | POST /api/v2/ipam/dc-networks/preview | REFUSE 401 application/json {"error":"SESSION_EXPIRED","reason":"idle_deadline_at elapsed"}
+revoked | POST /api/v2/ipam/dc-networks/preview | REFUSE 401 application/json {"error":"SESSION_REVOKED","reason":"session is not ACTIVE: REVOKED"}
+no-role | POST /api/v2/ipam/dc-networks/preview | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"label_write","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[label_write:DENIED]
+role-viewer | POST /api/v2/ipam/dc-networks/preview | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"label_write","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[label_write:DENIED]
+role-operator | POST /api/v2/ipam/dc-networks/preview | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"label_write","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[label_write:DENIED]
+role-onboarding_admin | POST /api/v2/ipam/dc-networks/preview | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"label_write","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[label_write:DENIED]
+role-backup_admin | POST /api/v2/ipam/dc-networks/preview | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"label_write","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[label_write:DENIED]
+role-compliance_admin | POST /api/v2/ipam/dc-networks/preview | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"label_write","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[label_write:DENIED]
+role-security_admin | POST /api/v2/ipam/dc-networks/preview | PERMIT actor=match session=match replay-viewer=- | authz=[label_write:PERMITTED]
+role-operation_admin | POST /api/v2/ipam/dc-networks/preview | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"label_write","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[label_write:DENIED]
+role-replay_viewer | POST /api/v2/ipam/dc-networks/preview | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"label_write","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[label_write:DENIED]
+role-policy_engineer | POST /api/v2/ipam/dc-networks/preview | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"label_write","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[label_write:DENIED]
+root | POST /api/v2/ipam/dc-networks/preview | PERMIT actor=match session=match replay-viewer=- | authz=[label_write:PERMITTED]
+machine-replay-viewer | POST /api/v2/ipam/dc-networks/preview | REFUSE 403 application/json {"error":"MACHINE_SESSION_READ_ONLY","reason":"machine session attempted a write"} | machine-audits=1
+viewer-no-csrf | POST /api/v2/ipam/dc-networks/preview | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"CSRF token missing or mismatched"}
+viewer-no-origin | POST /api/v2/ipam/dc-networks/preview | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"request origin missing on a state-changing method"}
+must-change | POST /api/v2/ipam/dc-networks/preview | REFUSE 403 application/json {"error":"PASSWORD_CHANGE_REQUIRED"}
 anonymous | POST /api/v2/ipam/imports/commit | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"no session cookie presented"}
 unknown-cookie | POST /api/v2/ipam/imports/commit | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"no matching session row"}
 expired | POST /api/v2/ipam/imports/commit | REFUSE 401 application/json {"error":"SESSION_EXPIRED","reason":"idle_deadline_at elapsed"}
@@ -15827,6 +16055,25 @@ machine-replay-viewer | PUT /api/v2/access-path-reports/queries/synthetic-ref | 
 viewer-no-csrf | PUT /api/v2/access-path-reports/queries/synthetic-ref | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"CSRF token missing or mismatched"}
 viewer-no-origin | PUT /api/v2/access-path-reports/queries/synthetic-ref | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"request origin missing on a state-changing method"}
 must-change | PUT /api/v2/access-path-reports/queries/synthetic-ref | REFUSE 403 application/json {"error":"PASSWORD_CHANGE_REQUIRED"}
+anonymous | PUT /api/v2/access-path-reports/rule-queries/saved/synthetic-ref | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"no session cookie presented"}
+unknown-cookie | PUT /api/v2/access-path-reports/rule-queries/saved/synthetic-ref | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"no matching session row"}
+expired | PUT /api/v2/access-path-reports/rule-queries/saved/synthetic-ref | REFUSE 401 application/json {"error":"SESSION_EXPIRED","reason":"idle_deadline_at elapsed"}
+revoked | PUT /api/v2/access-path-reports/rule-queries/saved/synthetic-ref | REFUSE 401 application/json {"error":"SESSION_REVOKED","reason":"session is not ACTIVE: REVOKED"}
+no-role | PUT /api/v2/access-path-reports/rule-queries/saved/synthetic-ref | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"access_path_report_run","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[access_path_report_run:DENIED]
+role-viewer | PUT /api/v2/access-path-reports/rule-queries/saved/synthetic-ref | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"access_path_report_run","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[access_path_report_run:DENIED]
+role-operator | PUT /api/v2/access-path-reports/rule-queries/saved/synthetic-ref | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"access_path_report_run","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[access_path_report_run:DENIED]
+role-onboarding_admin | PUT /api/v2/access-path-reports/rule-queries/saved/synthetic-ref | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"access_path_report_run","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[access_path_report_run:DENIED]
+role-backup_admin | PUT /api/v2/access-path-reports/rule-queries/saved/synthetic-ref | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"access_path_report_run","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[access_path_report_run:DENIED]
+role-compliance_admin | PUT /api/v2/access-path-reports/rule-queries/saved/synthetic-ref | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"access_path_report_run","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[access_path_report_run:DENIED]
+role-security_admin | PUT /api/v2/access-path-reports/rule-queries/saved/synthetic-ref | PERMIT actor=match session=match replay-viewer=- | authz=[access_path_report_run:PERMITTED]
+role-operation_admin | PUT /api/v2/access-path-reports/rule-queries/saved/synthetic-ref | PERMIT actor=match session=match replay-viewer=- | authz=[access_path_report_run:PERMITTED]
+role-replay_viewer | PUT /api/v2/access-path-reports/rule-queries/saved/synthetic-ref | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"access_path_report_run","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[access_path_report_run:DENIED]
+role-policy_engineer | PUT /api/v2/access-path-reports/rule-queries/saved/synthetic-ref | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"access_path_report_run","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[access_path_report_run:DENIED]
+root | PUT /api/v2/access-path-reports/rule-queries/saved/synthetic-ref | PERMIT actor=match session=match replay-viewer=- | authz=[access_path_report_run:PERMITTED]
+machine-replay-viewer | PUT /api/v2/access-path-reports/rule-queries/saved/synthetic-ref | REFUSE 403 application/json {"error":"MACHINE_SESSION_READ_ONLY","reason":"machine session attempted a write"} | machine-audits=1
+viewer-no-csrf | PUT /api/v2/access-path-reports/rule-queries/saved/synthetic-ref | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"CSRF token missing or mismatched"}
+viewer-no-origin | PUT /api/v2/access-path-reports/rule-queries/saved/synthetic-ref | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"request origin missing on a state-changing method"}
+must-change | PUT /api/v2/access-path-reports/rule-queries/saved/synthetic-ref | REFUSE 403 application/json {"error":"PASSWORD_CHANGE_REQUIRED"}
 anonymous | PUT /api/v2/access-path-reports/settings | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"no session cookie presented"}
 unknown-cookie | PUT /api/v2/access-path-reports/settings | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"no matching session row"}
 expired | PUT /api/v2/access-path-reports/settings | REFUSE 401 application/json {"error":"SESSION_EXPIRED","reason":"idle_deadline_at elapsed"}
@@ -16283,6 +16530,25 @@ machine-replay-viewer | PUT /api/v2/ipam/label-mapping | REFUSE 403 application/
 viewer-no-csrf | PUT /api/v2/ipam/label-mapping | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"CSRF token missing or mismatched"}
 viewer-no-origin | PUT /api/v2/ipam/label-mapping | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"request origin missing on a state-changing method"}
 must-change | PUT /api/v2/ipam/label-mapping | REFUSE 403 application/json {"error":"PASSWORD_CHANGE_REQUIRED"}
+anonymous | PUT /api/v2/ipam/vrf-mapping | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"no session cookie presented"}
+unknown-cookie | PUT /api/v2/ipam/vrf-mapping | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"no matching session row"}
+expired | PUT /api/v2/ipam/vrf-mapping | REFUSE 401 application/json {"error":"SESSION_EXPIRED","reason":"idle_deadline_at elapsed"}
+revoked | PUT /api/v2/ipam/vrf-mapping | REFUSE 401 application/json {"error":"SESSION_REVOKED","reason":"session is not ACTIVE: REVOKED"}
+no-role | PUT /api/v2/ipam/vrf-mapping | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"label_write","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[label_write:DENIED]
+role-viewer | PUT /api/v2/ipam/vrf-mapping | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"label_write","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[label_write:DENIED]
+role-operator | PUT /api/v2/ipam/vrf-mapping | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"label_write","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[label_write:DENIED]
+role-onboarding_admin | PUT /api/v2/ipam/vrf-mapping | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"label_write","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[label_write:DENIED]
+role-backup_admin | PUT /api/v2/ipam/vrf-mapping | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"label_write","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[label_write:DENIED]
+role-compliance_admin | PUT /api/v2/ipam/vrf-mapping | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"label_write","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[label_write:DENIED]
+role-security_admin | PUT /api/v2/ipam/vrf-mapping | PERMIT actor=match session=match replay-viewer=- | authz=[label_write:PERMITTED]
+role-operation_admin | PUT /api/v2/ipam/vrf-mapping | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"label_write","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[label_write:DENIED]
+role-replay_viewer | PUT /api/v2/ipam/vrf-mapping | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"label_write","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[label_write:DENIED]
+role-policy_engineer | PUT /api/v2/ipam/vrf-mapping | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"label_write","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[label_write:DENIED]
+root | PUT /api/v2/ipam/vrf-mapping | PERMIT actor=match session=match replay-viewer=- | authz=[label_write:PERMITTED]
+machine-replay-viewer | PUT /api/v2/ipam/vrf-mapping | REFUSE 403 application/json {"error":"MACHINE_SESSION_READ_ONLY","reason":"machine session attempted a write"} | machine-audits=1
+viewer-no-csrf | PUT /api/v2/ipam/vrf-mapping | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"CSRF token missing or mismatched"}
+viewer-no-origin | PUT /api/v2/ipam/vrf-mapping | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"request origin missing on a state-changing method"}
+must-change | PUT /api/v2/ipam/vrf-mapping | REFUSE 403 application/json {"error":"PASSWORD_CHANGE_REQUIRED"}
 anonymous | PUT /api/v2/labels/groups/synthetic-ref | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"no session cookie presented"}
 unknown-cookie | PUT /api/v2/labels/groups/synthetic-ref | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"no matching session row"}
 expired | PUT /api/v2/labels/groups/synthetic-ref | REFUSE 401 application/json {"error":"SESSION_EXPIRED","reason":"idle_deadline_at elapsed"}

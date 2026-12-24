@@ -48,6 +48,7 @@ import com.securityexpert.nexus.ui2.persistence.zonematrix.ZoneMatrixRunReposito
 import com.securityexpert.nexus.ui2.persistence.zonematrix.ZoneMatrixRunRepository.ResolvedFinding;
 import com.securityexpert.nexus.ui2.platform.AuthzOutcome;
 import com.securityexpert.nexus.ui2.platform.RoleToken;
+import com.securityexpert.nexus.ui2.service.policy.PolicyLabelFilter;
 import com.securityexpert.nexus.ui2.service.security.ActionRegistry;
 import com.securityexpert.nexus.ui2.service.security.GateChainInterceptor;
 import com.securityexpert.nexus.ui2.service.security.RbacEvaluator;
@@ -298,7 +299,8 @@ class ZoneMatrixEvidenceReportWiringTest {
         for (ReportTemplate t : ReportTemplate.values()) {
             // ACI-01 joined the CHECK in V285 (CutoverImpactReportTest).
             if (t == ReportTemplate.ACI_01 || t == ReportTemplate.ADM_01 || t == ReportTemplate.LIC_01
-                    || t == ReportTemplate.POL_01 || t == ReportTemplate.ACC_01) continue;
+                    || t == ReportTemplate.POL_01 || t == ReportTemplate.ACC_01
+                    || t == ReportTemplate.EXP_01) continue;
             assertTrue(sql.contains("'" + t.id() + "'"), "report_run.template_id admits " + t.id());
         }
         assertTrue(sql.contains("ADD CONSTRAINT chk_report_run_template_id"));
@@ -307,6 +309,32 @@ class ZoneMatrixEvidenceReportWiringTest {
         assertFalse(sql.contains("barrier-release"), "not a barrier release");
         assertFalse(sql.toUpperCase(java.util.Locale.ROOT).contains("CREATE TABLE"), "no new table");
         assertFalse(sql.toUpperCase(java.util.Locale.ROOT).contains("ADD COLUMN"), "no new column");
+    }
+
+    // ------------------------------------------------------------------ label filter (PO 2026-12-23)
+
+    @Test
+    void theLabelFilterNarrowsFindingsToThePassingPoliciesAndNeverShowsTheFleetWideHeadline() {
+        String dmz = "20000000-0000-0000-0000-000000000001";
+        var catalog = Map.<String, Object>of("groups", List.of(Map.of("id", "10000000-0000-0000-0000-000000000001",
+                "name", "Purpose", "labels", List.of(Map.of("id", dmz, "name", "DMZ")))));
+        var all = preview(SECADMIN, false, ProjectionMode.RAW, null);
+        ReportParameters labelled = params(null).withLabels(ReportTemplate.ZM_01, dmz);
+
+        service.withLabelFilter(PolicyLabelFilter.over(m -> catalog, (ids, l) -> Set.copyOf(ids), (ids, l) -> Set.of()));
+        var every = service.preview(SECADMIN, false, ReportTemplate.ZM_01, labelled, ProjectionMode.RAW);
+        assertEquals(ReportFixtures.rows(all, "findings"), ReportFixtures.rows(every, "findings"));
+        assertTrue(every.notices().get(0).startsWith("Filtered by label: Purpose: DMZ. "), every.notices().get(0));
+        assertTrue(every.parameters().get(ReportParameters.LABELS).contains("DMZ"));
+
+        service.withLabelFilter(PolicyLabelFilter.over(m -> catalog, (ids, l) -> Set.of(), (ids, l) -> Set.of()));
+        var none = service.preview(SECADMIN, false, ReportTemplate.ZM_01, labelled, ProjectionMode.RAW);
+        assertFalse(ReportFixtures.rows(all, "findings").isEmpty());
+        assertTrue(ReportFixtures.rows(none, "findings").isEmpty());
+        assertTrue(none.notices().get(0).contains("0 of "), none.notices().get(0));
+        assertEquals("POLICY_NOT_IN_LABEL_FILTER", refusal(() -> service.preview(SECADMIN, false, ReportTemplate.ZM_01,
+                ReportParameters.parse(ReportTemplate.ZM_01, null, null, null, ZoneMatrixEvidenceFixture.POLICY_ID, null,
+                        null, NOW).withLabels(ReportTemplate.ZM_01, dmz), ProjectionMode.RAW)).code());
     }
 
     // ------------------------------------------------------------------ ZM-11

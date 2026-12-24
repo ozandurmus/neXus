@@ -125,6 +125,14 @@ final class ReportFixtures {
         /** The stored access path runs of ACC-01; absent: the build fails closed. */
         AccessPathReportBuilder.Source accessPath;
 
+        /** The stored rule query runs of EXP-01; absent: the build fails closed. */
+        ExposureReportBuilder.Source ruleQueries;
+
+        @Override
+        public ExposureReportBuilder.Source ruleQueries() {
+            return ruleQueries == null ? ReportData.super.ruleQueries() : ruleQueries;
+        }
+
         @Override
         public AccessPathReportBuilder.Source accessPath() {
             return accessPath == null ? ReportData.super.accessPath() : accessPath;

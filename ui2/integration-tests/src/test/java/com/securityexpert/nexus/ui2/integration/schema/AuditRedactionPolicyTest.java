@@ -1070,12 +1070,16 @@ class AuditRedactionPolicyTest {
             // V427 Tufin rule queries: what was asked, the device list, the actor and the claim token.
             "tufin_rule_query_run.input", 2, "tufin_rule_query_run.result", 2, "tufin_rule_query_run.requested_by", 2,
             "tufin_rule_query_run.claim_token", 2,
+            // V432 saved rule queries: the operator's name for it, what it asks and the actor.
+            "tufin_rule_saved_query.name", 2, "tufin_rule_saved_query.input", 2, "tufin_rule_saved_query.updated_by", 2,
             // V420 firewall and policy labels: operator free text, name parts and the actor.
             "estate_label_group.name", 2, "estate_label_group.updated_by", 2,
             "estate_label.name", 2, "estate_label.name_parts", 2, "estate_label.updated_by", 2,
             "estate_label_assignment.matched_part", 2, "estate_label_assignment.updated_by", 2,
             // V425: a mapped IPAM value and the actor (network rows are audited as counts, never row by row).
             "ipam_label_mapping.value", 2, "ipam_label_mapping.updated_by", 2,
+            // V436: a VRF name, the mapped policy and the actor (network rows are audited as counts).
+            "ipam_vrf_mapping.vrf", 2, "ipam_vrf_mapping.policy_id", 2, "ipam_vrf_mapping.updated_by", 2,
             "event_trigger_settings.reason", 2, "event_trigger_settings.updated_by", 2,
             // V330: the direct syslog receiver's listener setting and enrolled sources (address, label, reason and actor are redacted).
             "event_intake_listener_setting.reason", 2, "event_intake_listener_setting.updated_by", 2,
@@ -1123,7 +1127,9 @@ class AuditRedactionPolicyTest {
             "script_run.credential_refs_used", 2, "script_run.egress_declared", 2,
             "script_run.output_tail", 2, "script_run.output_wrapped_data_key", 1,
             "script_version.credential_refs", 2, "script_version.secret_findings", 2,
-            "script_version.wrapped_data_key", 1);
+            "script_version.wrapped_data_key", 1,
+            // V435: the reason given with a backup request, operator free text.
+            "backup_job_authorization.reason", 2);
 
     private static java.util.Map<String, Integer> declaredRedactions(Object... pairs) {
         java.util.Map<String, Integer> declared = new java.util.LinkedHashMap<>();

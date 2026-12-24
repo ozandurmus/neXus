@@ -220,7 +220,17 @@ export function artefactClassLabel(id: string | null | undefined): string {
 // Readiness reasons and other machine reason codes
 // -------------------------------------------------------------------------------------------------------------------
 
+/** Why a worker did not start a backup it claimed (BK-12 / BW-4): nothing was sent to the device in any of these. */
+export const BACKUP_CLAIM_REFUSAL_WORDS: Readonly<Record<string, string>> = {
+  DEVICE_NOT_ELIGIBLE_AT_CLAIM_TIME: "the device is disabled or not enrolled",
+  BACKUP_TARGET_REMOVED: "the device is no longer a backup target",
+  BACKUP_REQUESTER_NOT_ALLOWED: "the requester may no longer run backups",
+  BACKUP_SCHEDULE_DISABLED: "the backup schedule was switched off",
+  BACKUP_AUTHORIZATION_UNREADABLE: "the authorization could not be checked",
+};
+
 const REASON_LABELS: Readonly<Record<string, string>> = {
+  ...Object.fromEntries(Object.entries(BACKUP_CLAIM_REFUSAL_WORDS).map(([code, words]) => [code, `Not started: ${words}`])),
   CHECK_NOT_READY: "Pre-check failed",
   INSUFFICIENT_EVIDENCE: "Insufficient evidence",
   COMMAND_UNAVAILABLE: "Command not available on device (login environment)",

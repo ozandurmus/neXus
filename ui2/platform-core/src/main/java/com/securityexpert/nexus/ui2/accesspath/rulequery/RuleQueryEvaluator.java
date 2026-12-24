@@ -131,6 +131,7 @@ public final class RuleQueryEvaluator {
         List<RuleQueryResult.Row> notEvaluated = new ArrayList<>();
         Map<String, Integer> hitGroups = new LinkedHashMap<>();
         Map<String, Integer> leftOut = new LinkedHashMap<>();
+        Map<String, Integer> nonWeb = new LinkedHashMap<>();
         Map<Asked, List<RuleQueryResult.RuleRef>> sourceRules = new LinkedHashMap<>();
         Map<Asked, List<RuleQueryResult.RuleRef>> destinationRules = new LinkedHashMap<>();
         Map<Asked, Integer> sourceUncertain = new LinkedHashMap<>();
@@ -197,6 +198,7 @@ public final class RuleQueryEvaluator {
                 }
                 hitCount++;
                 count(hitGroups, j.group);
+                if (opened(run, sides.service().lower()).opensNonWeb()) count(nonWeb, j.group);
                 RuleQueryResult.RuleRef ref = new RuleQueryResult.RuleRef(run.firewall.firewall(), policy(run, rule),
                         rule.number(), rule.name(), rule.uid());
                 matched(run.input.sourceAnyOnly() ? List.of() : run.sources, sides.source(), ref, sourceRules);
@@ -214,7 +216,7 @@ public final class RuleQueryEvaluator {
         }
         return new RuleQueryResult(null, hits, notEvaluated, new RuleQueryResult.Summary(rules.size(), permits, disabled,
                 hitGroups, users, leftOut, inner, notEvaluatedCount, hitCount - hits.size(),
-                notEvaluatedCount - notEvaluated.size()), addresses);
+                notEvaluatedCount - notEvaluated.size(), nonWeb), addresses);
     }
 
     private static void count(Map<String, Integer> counts, String key) {
@@ -471,6 +473,11 @@ public final class RuleQueryEvaluator {
         return null;
     }
 
+    /** The open ports a row lists: of the asked ports, or everything when none was asked. */
+    private static PortSet opened(Run run, PortSet service) {
+        return run.ports == null ? service : service.intersect(run.ports);
+    }
+
     // ------------------------------------------------------------------ one row
 
     private static String policy(Run run, Rule rule) {
@@ -502,7 +509,8 @@ public final class RuleQueryEvaluator {
         } else {
             open = service.lower().texts();
         }
-        Boolean nonWeb = service.lower().opensNonWeb() ? Boolean.TRUE : service.upper().opensNonWeb() ? null : Boolean.FALSE;
+        Boolean nonWeb = opened(run, service.lower()).opensNonWeb() ? Boolean.TRUE
+                : opened(run, service.upper()).opensNonWeb() ? null : Boolean.FALSE;
         Type type = run.input.type();
         List<String> own = type == Type.OPEN_FROM_INTERNET ? ownMatches(run, sides.destination())
                 : type == Type.OPEN_TO_INTERNET ? ownMatches(run, sides.source()) : List.of();

@@ -146,6 +146,17 @@ public final class SshExecTransport implements DeviceTransport {
     private final TrustRuleResolver trustRuleResolver;
     private final boolean derivedOnly;
     private final com.securityexpert.nexus.ui2.persistence.discovery.SshHostKeyPolicyStore hostKeyPolicy;
+    private boolean singleLoginAttempt;
+
+    /**
+     * The same transport, but one connect sends the credential at most once. Without it the library repeats a refused
+     * password up to its own limit, which counts several failed logins against the account on the device.
+     */
+    public SshExecTransport withSingleLoginAttempt() {
+        var single = new SshExecTransport(credentialResolver, trustRuleResolver, derivedOnly, hostKeyPolicy);
+        single.singleLoginAttempt = true;
+        return single;
+    }
 
     public SshExecTransport(SshCredentialResolver credentialResolver, TrustRuleResolver trustRuleResolver) {
         this(credentialResolver, trustRuleResolver, false);
@@ -248,6 +259,7 @@ public final class SshExecTransport implements DeviceTransport {
             // The ratified WARN exception is checked and audited in the key hook before authentication.
             session.setHostKeyRepository(trustedOnlyRepository(spec.trustRuleRef(), target, trustFailure, trusted));
             configureSessionAlgorithms(session, algorithms);
+            if (singleLoginAttempt) session.setConfig("MaxAuthTries", "1");
             session.setLogger(new NegotiatedAlgorithms());
             long jschStart = System.currentTimeMillis();
             session.connect((int) timeout.toMillis());
@@ -652,6 +664,17 @@ public final class SshExecTransport implements DeviceTransport {
             com.securityexpert.nexus.ui2.worker.JobCancellationScope.check();
             if (!channel.isConnected()) throw new IOException("SHELL_CLOSED");
             out.write((line + "\n").getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            out.flush();
+        }
+
+        @Override
+        public void sendKeys(String keys) throws IOException {
+            if (keys == null || keys.indexOf('\n') >= 0 || keys.indexOf('\r') >= 0)
+                throw new IllegalArgumentException("SHELL_KEYS_INVALID");
+            checkAdmission(session);
+            com.securityexpert.nexus.ui2.worker.JobCancellationScope.check();
+            if (!channel.isConnected()) throw new IOException("SHELL_CLOSED");
+            out.write(keys.getBytes(java.nio.charset.StandardCharsets.UTF_8));
             out.flush();
         }
 

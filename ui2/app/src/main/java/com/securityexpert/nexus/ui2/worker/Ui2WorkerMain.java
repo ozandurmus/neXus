@@ -344,6 +344,9 @@ public final class Ui2WorkerMain {
                 paloAltoBackupExecutor, deviationEngine, backupArtefactManifestRepository,
                 backupEndpointEligibilityRepository, hostnameFingerprint, artefactStoreRoot.toString(), contentListing);
         backupJobExecutor.withPlatformFacts(platformFactsRepository);
+        // BK-12 / BW-4: what admitted a backup is checked again at claim, before any device session.
+        var backupClaimAuthorization = backupClaimAuthorization(transactionBoundary, deviceRepository);
+        backupJobExecutor.withClaimAuthorization(backupClaimAuthorization);
         backupJobExecutor.withManifestRecordedHook(asaRelationLinker(transactionBoundary));
         // V180: backup size anomaly at ingest; retention keeps the last good backup until a security_admin accepts it.
         backupJobExecutor.withSizeAnomalyCheck(
@@ -504,6 +507,12 @@ public final class Ui2WorkerMain {
                 new com.securityexpert.nexus.ui2.worker.diagnostic.PinnedF5RestChannel(measurementPin, panCredentialResolver), gateRegistry,
                 new com.securityexpert.nexus.ui2.persistence.diagnostic.JooqSystemLogMeasurementRepository(transactionBoundary),
                 com.securityexpert.nexus.ui2.jobs.diagnostic.F5BigIpCommandMeasurement.Settings.fromEnvironment());
+        // F5 BIG-IP measurement over SSH (PO 2026-12-24, V437): the ten tmsh rows on one trusted session with one login
+        // attempt, each only while UI2_F5_SSH_MEASURE_ALLOWED names it (empty by default: nothing runs).
+        var f5SshMeasurementExecutor = new com.securityexpert.nexus.ui2.worker.diagnostic.F5BigIpSshMeasurementJobExecutor(
+                leaseRepository, attemptRepository, deviceRepository, readOnlySsh.withSingleLoginAttempt(), gateRegistry,
+                new com.securityexpert.nexus.ui2.persistence.diagnostic.JooqSystemLogMeasurementRepository(transactionBoundary),
+                com.securityexpert.nexus.ui2.jobs.diagnostic.F5BigIpSshMeasurement.Settings.fromEnvironment());
         // Citrix ADC read-only request measurement (PO 2026-12-23, V421): the MEASUREMENT_ONLY rows, each only while
         // UI2_CITRIX_ADC_MEASURE_ALLOWED names it (empty by default: nothing runs); pinned certificate as for F5 and APIC.
         var citrixAdcCommandMeasurementExecutor = new com.securityexpert.nexus.ui2.worker.diagnostic.CitrixAdcCommandMeasurementJobExecutor(
@@ -536,7 +545,8 @@ public final class Ui2WorkerMain {
                 new com.securityexpert.nexus.ui2.persistence.staticroute.JooqStaticRoutePreviewRepository(transactionBoundary));
         var credentialCanaryExecutor = new com.securityexpert.nexus.ui2.worker.backup.CredentialCanaryJobExecutor(
                 leaseRepository, attemptRepository, deviceEnrollmentReadPort, compositeTransport,
-                new com.securityexpert.nexus.ui2.worker.backup.CredentialFailureReporter(credentialFailureAlerts));
+                new com.securityexpert.nexus.ui2.worker.backup.CredentialFailureReporter(credentialFailureAlerts))
+                .withClaimAuthorization(backupClaimAuthorization);
         java.util.concurrent.ExecutorService executor = java.util.concurrent.Executors.newFixedThreadPool(10);
         java.util.List<WorkerClaimLoop> claimLoops = new java.util.ArrayList<>();
         var failoverRecovery = new com.securityexpert.nexus.ui2.persistence.failover.JooqCpFailoverRepository(transactionBoundary);
@@ -614,6 +624,7 @@ public final class Ui2WorkerMain {
                     .withCpSpikeLayoutReview(cpSpikeLayoutReviewExecutor)
                     .withNexusCommandMeasurement(nexusCommandMeasurementExecutor)
                     .withF5CommandMeasurement(f5CommandMeasurementExecutor)
+                    .withF5SshMeasurement(f5SshMeasurementExecutor)
                     .withCitrixAdcCommandMeasurement(citrixAdcCommandMeasurementExecutor)
                     .withCpHitCountRetentionMeasurement(cpHitCountRetentionExecutor)
                     .withApicCommandMeasurement(apicCommandMeasurementExecutor)
@@ -668,7 +679,10 @@ public final class Ui2WorkerMain {
                 new com.securityexpert.nexus.ui2.persistence.accesspath.JooqAccessPathStore(transactionBoundary),
                 new com.securityexpert.nexus.ui2.persistence.accesspath.JooqTufinRuleQueryStore(transactionBoundary),
                 httpsCertificateTrust, panCredentialResolver, deviceRepository, deviceInventoryRepository,
-                new com.securityexpert.nexus.ui2.persistence.device.JooqDevicePolicyInstallRepository(transactionBoundary));
+                new com.securityexpert.nexus.ui2.persistence.device.JooqDevicePolicyInstallRepository(transactionBoundary),
+                new com.securityexpert.nexus.ui2.persistence.device.JooqDeviceDeclaredNameRepository(transactionBoundary),
+                new com.securityexpert.nexus.ui2.persistence.policy.PolicySnapshotRepository(transactionBoundary),
+                policyCollectionRepository);
         tufinRuleQueryRunner.start();
         health.markStarted();
 
@@ -977,6 +991,16 @@ public final class Ui2WorkerMain {
         }, "policy-drain"));
     }
 
+    private static com.securityexpert.nexus.ui2.worker.backup.BackupClaimAuthorization backupClaimAuthorization(
+            TransactionBoundary boundary, com.securityexpert.nexus.ui2.persistence.device.DeviceRepository devices) {
+        // The same pilot list the service admits against (empty by default; devices.backup_target is the normal door).
+        var pilot = java.util.Arrays.stream(OverwatchEnv.getOrDefault("UI2_BACKUP_PILOT_DEVICE_IDS", "").split(","))
+                .map(String::strip).filter(id -> !id.isEmpty()).collect(java.util.stream.Collectors.toUnmodifiableSet());
+        return new com.securityexpert.nexus.ui2.worker.backup.BackupClaimAuthorization(devices, pilot,
+                new com.securityexpert.nexus.ui2.persistence.jobrecords.JooqBackupJobAuthorizationRepository(boundary),
+                new com.securityexpert.nexus.ui2.persistence.artefact.JooqBackupPolicyRepository(boundary));
+    }
+
     private static void startBackup(TransactionBoundary boundary, com.zaxxer.hikari.HikariDataSource pool,
             com.securityexpert.nexus.ui2.persistence.runtime.ModuleRuntimeRepository runtime,
             com.securityexpert.nexus.ui2.persistence.runtime.EndpointAdmissionRepository admission, String instance,
@@ -1007,6 +1031,8 @@ public final class Ui2WorkerMain {
                 new JooqBackupArtefactManifestRepository(boundary),
                 new JooqBackupEndpointEligibilityRepository(boundary), fingerprint, root.toString(), contentListing);
         backup.withPlatformFacts(platformFacts);
+        var claimAuthorization = backupClaimAuthorization(boundary, devices);
+        backup.withClaimAuthorization(claimAuthorization);
         backup.withSizeAnomalyCheck(new com.securityexpert.nexus.ui2.persistence.artefact.JooqBackupSizeAnomalyRepository(boundary));
         var credentialAlerts = new com.securityexpert.nexus.ui2.persistence.artefact.JooqCredentialFailureAlertRepository(boundary);
         backup.withCredentialAlerts(credentialAlerts);
@@ -1040,7 +1066,8 @@ public final class Ui2WorkerMain {
         backup.withTranscript(store, jobs);
         var canary = new com.securityexpert.nexus.ui2.worker.backup.CredentialCanaryJobExecutor(
                 leases, attempts, enrollment, transport,
-                new com.securityexpert.nexus.ui2.worker.backup.CredentialFailureReporter(credentialAlerts));
+                new com.securityexpert.nexus.ui2.worker.backup.CredentialFailureReporter(credentialAlerts))
+                .withClaimAuthorization(claimAuthorization);
         var executor = java.util.concurrent.Executors.newFixedThreadPool(2);
         var loops = new java.util.ArrayList<WorkerClaimLoop>();
         for (int i = 0; i < 2; i++) {

@@ -65,6 +65,7 @@ public interface ReportBuilder {
             case LIC_01 -> new LicenseExpiryReportBuilder();
             case POL_01 -> new PolicyProposalReportBuilder();
             case ACC_01 -> new AccessPathReportBuilder();
+            case EXP_01 -> new ExposureReportBuilder();
         };
     }
 
@@ -84,7 +85,7 @@ public interface ReportBuilder {
             }
         }
         return new ReportDocument(ctx.template().id(), ctx.template().title(), ctx.template().audience(),
-                ctx.template().question(), ctx.now(), ReportDocument.UNPROJECTED, ctx.parameters().asMap(), dataAsOf,
+                ctx.template().question(), ctx.now(), ReportDocument.UNPROJECTED, ctx.parameters().headerMap(), dataAsOf,
                 all, sections);
     }
 

@@ -58,6 +58,13 @@ public interface JobRecordDao {
     Optional<String> insertRequestedIfAbsent(String jobId, String idempotencyKey, String capabilityId,
             String targetDeviceId, String actionClass, String jobType, String actorFingerprint, String actionId);
 
+    /** A backup job and, in the same transaction, what admitted it (BK-12); the facts are never dropped silently. */
+    default Optional<String> insertRequestedIfAbsent(String jobId, String idempotencyKey, String capabilityId,
+            String targetDeviceId, String actionClass, String jobType, String actorFingerprint, String actionId,
+            BackupJobAuthorization authorization) {
+        throw new UnsupportedOperationException("backup authorization is not stored by this job record dao");
+    }
+
     /**
      * DR-1: the discovery-run sibling of {@link #insertRequestedIfAbsent} --
      * {@code target_kind = 'discovery_run'}, {@code target_ref = targetRunId},

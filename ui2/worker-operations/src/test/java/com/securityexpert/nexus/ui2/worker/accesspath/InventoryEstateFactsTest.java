@@ -14,6 +14,7 @@ import java.util.function.BiFunction;
 import org.junit.jupiter.api.Test;
 
 import com.securityexpert.nexus.ui2.accesspath.rulequery.FirewallContext;
+import com.securityexpert.nexus.ui2.persistence.device.DeviceDeclaredNameRepository;
 import com.securityexpert.nexus.ui2.persistence.device.DevicePolicyInstall;
 import com.securityexpert.nexus.ui2.persistence.device.DevicePolicyInstallRepository;
 import com.securityexpert.nexus.ui2.persistence.device.DeviceReadRepository;
@@ -60,7 +61,8 @@ class InventoryEstateFactsTest {
                 stub(DeviceInventoryRepository.class, (method, args) -> Optional.ofNullable(runs.get((String) args[0]))),
                 stub(DevicePolicyInstallRepository.class, (method, args) -> Optional.of(new DevicePolicyInstall(
                         (String) args[0], Optional.of("synthetic-policy"), Optional.empty(), Optional.empty(), "synthetic",
-                        Optional.empty()))));
+                        Optional.empty()))),
+                DeviceDeclaredNameRepository.NONE, PolicyBindings.NONE);
     }
 
     @Test

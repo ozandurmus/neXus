@@ -75,6 +75,7 @@ import { StatusPill } from "../../ui-kit/StatusPill";
 import { formatCount } from "../../ui-kit/format";
 import { formatStamp } from "../../ui-kit/time";
 import { commentPreview, installOnNames, queueHitFacts } from "./policyInsightQueueColumns";
+import { isZeroHit, zeroHitLastHitWords, zeroHitSentence } from "./policyZeroHitWords";
 import { i13WindowLines } from "./policyInsightWindow";
 import { RADIUS } from "../../theme/tokens";
 import { m3 } from "../../theme/m3Theme";
@@ -1746,11 +1747,12 @@ export function PolicyInsightsTab({
   };
 
   const renderHitCells = (insight: PolicyInsight): ReactNode => {
-    const f = queueHitFacts(insight.counter);
+    const f = queueHitFacts(insight.counter, data?.oldestFirstHit);
     return <TableCell data-field="queueHits">
       <Typography variant="body2" data-hits-returned={f.returned ? "yes" : "no"}>
         {f.returned ? `Hits: ${f.hits} · Last hit: ${f.lastHit}` : f.hits}
       </Typography>
+      {f.zeroHit && <Typography variant="caption" display="block" data-field="zeroHit" sx={{ color: m3.onSurfaceVar }}>{f.zeroHit}</Typography>}
       <Typography variant="caption" display="block" sx={{ color: m3.onSurfaceVar }}>{f.source} · collected {f.collected}</Typography>
     </TableCell>;
   };
@@ -1852,7 +1854,8 @@ export function PolicyInsightsTab({
       case "unused": {
         // The values and dates exactly as the manager returned them; a missing last-hit date is said plainly, never filled in.
         const hits = typeof c.hits === "number" ? formatCount(c.hits) : "no hit count returned";
-        const lastHit = typeof c.lastHit === "string" && c.lastHit ? formatStamp(c.lastHit) : "no last-hit date returned";
+        const zero = isZeroHit(c.hits, c.lastHit);
+        const lastHit = typeof c.lastHit === "string" && c.lastHit ? formatStamp(c.lastHit) : zero ? zeroHitLastHitWords(data?.oldestFirstHit) : "no last-hit date returned";
         const collected = typeof c.hitsCollectedAt === "string" && c.hitsCollectedAt ? formatStamp(c.hitsCollectedAt) : "collection time not recorded";
         const sourceWord = c.hitSource === "mds" ? "Management server counter" : c.hitSource === "device" ? "Firewall counters, summed over the targets" : "Source not recorded";
         const sub = primaryRuleRef(insight);
@@ -1860,6 +1863,7 @@ export function PolicyInsightsTab({
           <TableCell>{renderRuleIdentity(insight)}</TableCell>
           <TableCell>
             <Typography variant="body2">Hits: {hits} · Last hit: {lastHit}</Typography>
+            {zero && <Typography variant="caption" display="block" data-field="zeroHit" sx={{ color: m3.onSurfaceVar }}>{zeroHitSentence(data?.oldestFirstHit)}</Typography>}
             {unusedRowSentences(insight).map(sentence => <Typography key={sentence} variant="caption" display="block" data-field="unusedBasis"
               sx={{ color: m3.onSurfaceVar }}>{sentence}</Typography>)}
             {typeof c.createdAt === "string" && <Typography variant="caption" display="block" sx={{ color: m3.onSurfaceVar }}>Rule created {formatStamp(c.createdAt)}</Typography>}

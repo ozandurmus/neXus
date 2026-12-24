@@ -288,6 +288,8 @@ class PolicyCliParityTest {
                 assertEquals("source=SRC-1&scheduleState=" + state,
                         one(cli, seen, "policy-domain-objects", DOMAIN, "SRC-1", "-", "-", "-", "-", "-", "-", state).query());
             }
+            assertEquals("source=SRC-1&labels=L1%2CL2",
+                    one(cli, seen, "policy-domain-objects", DOMAIN, "SRC-1", "-", "-", "-", "-", "-", "-", "-", "L1,L2").query());
             assertEquals("source=SRC-1&scheduleState=", one(cli, seen, "policy-domain-objects", DOMAIN, "SRC-1", "-", "-", "-", "-", "-", "-", "").query());
             assertEquals("source=SRC-1&uid=" + OBJECT + "&page=2&sort=n&order=desc",
                     one(cli, seen, "policy-domain-object-usage", DOMAIN, "SRC-1", OBJECT, "2", "n", "desc").query());
@@ -307,7 +309,7 @@ class PolicyCliParityTest {
             "PolicyController.java");
 
     @Test
-    @DisplayName("policy-domain-objects: its query names are the controller's own parameter names, scheduleState last, and its closed value set is the controller's")
+    @DisplayName("policy-domain-objects: its query names are the controller's own parameter names, scheduleState and labels last, and its closed value set is the controller's")
     void domainObjectsScheduleStateParity() throws Exception {
         String source = Files.readString(OBJECTS_CONTROLLER, StandardCharsets.UTF_8);
         int at = source.indexOf("@GetMapping(\"/api/v2/policy/domains/{id}/objects\")");
@@ -316,7 +318,7 @@ class PolicyCliParityTest {
         Matcher names = Pattern.compile("@RequestParam(?:\\(defaultValue = \"[^\"]*\"\\))? (?:String|int) (\\w+)").matcher(signature);
         List<String> parameters = new ArrayList<>();
         while (names.find()) parameters.add(names.group(1));
-        assertEquals(List.of("source", "page", "q", "type", "hygiene", "sort", "order", "scheduleState"), parameters, "the controller's parameter list changed; extend PolicyCli");
+        assertEquals(List.of("source", "page", "q", "type", "hygiene", "sort", "order", "scheduleState", "labels"), parameters, "the controller's parameter list changed; extend PolicyCli");
         // The controller validates against the service's one vocabulary; it keeps no spelling of its own.
         assertTrue(source.contains("PolicyScheduleState.validFilter(scheduleState)"), "the controller no longer validates scheduleState against PolicyScheduleState.FILTERS");
         assertFalse(source.contains("\"expiring\", \"unknown\""), "the controller spells a scheduleState word list of its own; read PolicyScheduleState.FILTERS");
@@ -391,7 +393,7 @@ class PolicyCliParityTest {
                 new String[] {"policy-domain-objects", DOMAIN, "SRC-1", "-", "-", "-", "-", "-", "-", "Expired"},
                 new String[] {"policy-domain-objects", DOMAIN, "SRC-1", "-", "-", "-", "-", "-", "-", "gone"},
                 new String[] {"policy-domain-objects", DOMAIN, "SRC-1", "-", "-", "-", "-", "-", "-", "Recurring"},
-                new String[] {"policy-domain-objects", DOMAIN, "SRC-1", "-", "-", "-", "-", "-", "-", "expired", "extra"},
+                new String[] {"policy-domain-objects", DOMAIN, "SRC-1", "-", "-", "-", "-", "-", "-", "expired", "L1", "extra"},
                 new String[] {"policy-domain-objects-csv", DOMAIN},
                 new String[] {"policy-domain-objects-csv", DOMAIN, "-"},
                 new String[] {"policy-domain-objects-csv", DOMAIN, "SRC-1", "-", "-", "-", "-", "-", "gone"},

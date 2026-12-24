@@ -40,6 +40,13 @@ public final class PlatformRoutes {
             Map.entry("POST /api/v2/ipam/networks/labels", ActionRegistry.LABEL_WRITE),
             Map.entry("GET /api/v2/ipam/label-mapping", ActionRegistry.LABEL_READ),
             Map.entry("PUT /api/v2/ipam/label-mapping", ActionRegistry.LABEL_WRITE),
+            // The data center network table and its VRF to firewall mapping (PO 2026-12-24): the same rights.
+            Map.entry("POST /api/v2/ipam/dc-networks/preview", ActionRegistry.LABEL_WRITE),
+            Map.entry("POST /api/v2/ipam/dc-networks/commit", ActionRegistry.LABEL_WRITE),
+            Map.entry("GET /api/v2/ipam/dc-networks", ActionRegistry.LABEL_READ),
+            Map.entry("GET /api/v2/ipam/dc-networks/lookup", ActionRegistry.LABEL_READ),
+            Map.entry("GET /api/v2/ipam/vrf-mapping", ActionRegistry.LABEL_READ),
+            Map.entry("PUT /api/v2/ipam/vrf-mapping", ActionRegistry.LABEL_WRITE),
             Map.entry("POST /role-bindings/selections", ActionRegistry.ROLE_BINDING_CREATE),
             Map.entry("GET /role-bindings", ActionRegistry.ROLE_BINDING_CREATE),
             Map.entry("POST /role-bindings", ActionRegistry.ROLE_BINDING_CREATE),

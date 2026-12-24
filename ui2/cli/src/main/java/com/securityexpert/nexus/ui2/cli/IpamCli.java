@@ -2,8 +2,10 @@ package com.securityexpert.nexus.ui2.cli;
 
 import java.io.IOException;
 import java.net.URI;
+import java.net.URLEncoder;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.regex.Pattern;
@@ -12,6 +14,10 @@ import java.util.regex.Pattern;
  * The IPAM network list from the command line (PO 2026-12-23). The CSV import has no screen: {@code ipam-preview} is the dry
  * run (counts only) and {@code ipam-commit} writes the same file, named by the {@code fileSha256} the dry run answered. The
  * other commands make the calls the Networks tab of the labels page makes. The server owns every check.
+ *
+ * <p>The data center network table (PO 2026-12-24) is uploaded the same way ({@code ipam-dc-preview}, then
+ * {@code ipam-dc-commit}); {@code ipam-vrf-mapping} lists the VRFs and the policies to pick from and
+ * {@code ipam-dc-lookup} says which firewall stands in front of an address or range.</p>
  */
 final class IpamCli {
 
@@ -23,6 +29,14 @@ final class IpamCli {
     private static final String MAPPING_USAGE = "ipam-mapping";
     private static final String MAPPING_SET_USAGE = "ipam-mapping-set <json|@file>";
 
+    private static final String DC_PREVIEW_USAGE = "ipam-dc-preview <table.csv>";
+    private static final String DC_COMMIT_USAGE = "ipam-dc-commit <table.csv> <fileSha256> --yes";
+    private static final String DC_NETWORKS_USAGE = "ipam-dc-networks [query, e.g. 'page=1&size=500']";
+    private static final String DC_LOOKUP_USAGE = "ipam-dc-lookup <address | block | first-last>";
+    private static final String VRF_MAPPING_USAGE = "ipam-vrf-mapping";
+    private static final String VRF_MAPPING_SET_USAGE = "ipam-vrf-mapping-set <json|@file>";
+
+    private static final Pattern ADDRESSES = Pattern.compile("[0-9./-]{1,64}");
     private static final Pattern DIGEST = Pattern.compile("[0-9a-f]{64}");
     private static final Pattern QUERY = Pattern.compile("[A-Za-z0-9=&%+._~-]*");
 
@@ -34,7 +48,8 @@ final class IpamCli {
 
     static void printUsage() {
         for (String usage : new String[] {PREVIEW_USAGE, COMMIT_USAGE, NETWORKS_USAGE, ASSIGN_USAGE, DECIDE_USAGE, MAPPING_USAGE,
-                MAPPING_SET_USAGE}) {
+                MAPPING_SET_USAGE, DC_PREVIEW_USAGE, DC_COMMIT_USAGE, DC_NETWORKS_USAGE, DC_LOOKUP_USAGE, VRF_MAPPING_USAGE,
+                VRF_MAPPING_SET_USAGE}) {
             System.err.println("  " + usage);
         }
     }
@@ -60,6 +75,25 @@ final class IpamCli {
                 return NexusSessionCli.print(cli.call("GET", "/api/v2/ipam/label-mapping", null));
             case "ipam-mapping-set":
                 return json("PUT", "/api/v2/ipam/label-mapping", args, MAPPING_SET_USAGE);
+            case "ipam-dc-preview":
+                require(args.length == 2, DC_PREVIEW_USAGE);
+                return upload("/api/v2/ipam/dc-networks/preview", args[1], DC_PREVIEW_USAGE);
+            case "ipam-dc-commit":
+                require(args.length == 4 && DIGEST.matcher(args[2]).matches() && "--yes".equals(args[3]), DC_COMMIT_USAGE);
+                return upload("/api/v2/ipam/dc-networks/commit?sha256=" + args[2], args[1], DC_COMMIT_USAGE);
+            case "ipam-dc-networks":
+                require(args.length <= 2 && (args.length == 1 || QUERY.matcher(args[1]).matches()), DC_NETWORKS_USAGE);
+                return NexusSessionCli.print(
+                        cli.call("GET", "/api/v2/ipam/dc-networks" + (args.length == 2 ? "?" + args[1] : ""), null));
+            case "ipam-dc-lookup":
+                require(args.length == 2 && ADDRESSES.matcher(args[1]).matches(), DC_LOOKUP_USAGE);
+                return NexusSessionCli.print(cli.call("GET",
+                        "/api/v2/ipam/dc-networks/lookup?address=" + URLEncoder.encode(args[1], StandardCharsets.UTF_8), null));
+            case "ipam-vrf-mapping":
+                require(args.length == 1, VRF_MAPPING_USAGE);
+                return NexusSessionCli.print(cli.call("GET", "/api/v2/ipam/vrf-mapping", null));
+            case "ipam-vrf-mapping-set":
+                return json("PUT", "/api/v2/ipam/vrf-mapping", args, VRF_MAPPING_SET_USAGE);
             default:
                 return -1;
         }
