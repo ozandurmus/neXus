@@ -9,3 +9,5 @@ Product Owner request 2026-09-14: the configuration screen (or its own menu entr
 Title (full): Device administrator accounts and their privileges, collected and shown per device
 
 2026-11-14 backlog truth: still open (P3, size M). Today: Operators cannot see who holds admin rights on each firewall without raw config. Evidence: No screen or API lists device admin accounts; ConfigurationProjection only withholds Users/AAA sections
+
+2026-12-24 backlog truth: waits for nobody (can be developed now). Out of date: collection, storage (V287), API, the ADM-01 report, CLI admin-accounts and the per-device Administrator accounts section on the Configuration tab (AdminAccountsSection.tsx, 38d468c249) are on main. Still open: the request also named whether an account is enabled, which is not collected (no enabled/disabled field in AdminAccountExtractor or the row); and real configurations are not checked by the PO.

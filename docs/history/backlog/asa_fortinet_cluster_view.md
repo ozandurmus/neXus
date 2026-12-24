@@ -19,3 +19,5 @@ Title (full): Cluster view for Cisco ASA failover pairs and FortiGate HA cluster
 2026-11-18: FortiGate member view landed in batch b37 (290e23e6) and FortiGate FGCP failover readiness is built (2dd1272f, readiness only); the Cisco ASA pair view is not a separate screen yet. Keep planned until both vendors have the cluster view.
 
 HA sync state half delivered by asa_fortinet_cluster_view__ha_sync_from_readiness (sync read from the stored readiness run); the rest of the cluster view stays planned.
+
+2026-12-24 backlog truth: waits for nobody (can be developed now). FortiGate member view, HA sync and ASA/FortiGate HA pair verdicts (HaPairLine.tsx) are on screen; a grouped Cisco ASA member view with member differences was not found.

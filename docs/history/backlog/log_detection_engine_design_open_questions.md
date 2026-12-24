@@ -16,3 +16,5 @@ Fleet findings CLI: shipped, lane G1546 (the fleet findings tab is the done chil
 Per-device suppression and the cohort suppression scope: shipped, lanes G1430 and G1491 (panel test c5710319)
 
 Findings timeline: shipped, lanes G1155 and G1159 (follows the suppression toggle, 0f5b99cc)
+
+2026-12-24 backlog truth: waits for PO decision. Later phases follow the shadow review.

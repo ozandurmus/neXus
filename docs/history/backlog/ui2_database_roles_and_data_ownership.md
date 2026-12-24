@@ -21,3 +21,5 @@ Step 0 shipped 594c811e (V261): SECURITY DEFINER triggers, views, worker secret 
 Design frozen 2026-12-09 (PO approved); next = step 6: create the eleven NOLOGIN roles live with PO approval.
 
 2026-12-18 (target pointer cleanup for GOV.ORCH.9 budget; full earlier target string preserved verbatim): PO_DECISION_RECORD_2026_09_13D section 3...; Step 0 on main: definer triggers, views, worker secret items (V261, 594c811e); no workload switched.
+
+2026-12-24 backlog truth: waits for PO decision. PO approval to create the NOLOGIN roles live (step 6); module role wiring follows.

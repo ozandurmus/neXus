@@ -27,3 +27,5 @@ I5 merges now run in the cached Check Point proposal after the move pass; the ro
 2026-12-09 (S1, review C6): Part R (R-1..R-7), I13/I14 and POL-01 are on main and are now recorded as children policy_insights_p2__part_r_lanes_r1_r7, policy_insights_p2__pol01_proposal_report and policy_insights_p2__i13_i14_usage_ledger (all automated_validated, none real-env validated). Real-environment run sheet: docs/design/POLICY_INSIGHTS_REAL_ENV_REVIEW_CHECKLIST_2026_11_26.md (S2). I3 counts in decided (D7); design 2026-11-24 sections 5.4, 6.4 with logs, P4/P5 superseded by the usage ledger amendment (D1).
 
 2026-12-16 (target pointer cleanup for GOV.ORCH.9 budget; full earlier target string preserved verbatim): I1-I7 engines, proposal route fd923900, Palo Alto engines a9d144ed, I5 merges in proposals b37c1119, proposal panel cd90f522, Check Point time-object join 012c3cd1, Palo Alto differential and scale tests b911aa07, Palo Alto /insights list and detail 94e11e87 (service side; frontend wording open); automated only.
+
+2026-12-24 backlog truth: waits for device access. The next step on record is the PO-present real-environment run (S2).

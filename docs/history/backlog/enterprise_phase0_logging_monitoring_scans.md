@@ -15,3 +15,5 @@ status: planned · target: ENTERPRISE_STACK_ALIGNMENT 0.1, 0.3-0.6
 2026-11-20 (0.3 part 1: `UI2_LOG_FORMAT=json|text` switch and `event` field extraction): `UI2_LOG_FORMAT=json|text` (default `text`, falling back to legacy `NEXUS_LOG_FORMAT` when `UI2_LOG_FORMAT` is unset) controls console logging format across `ui2-service`, `ui2-worker` and module pods (`backup`, `configuration`, `compliance`, `policy`, `packet-analysis`), documented as a commented example in `deploy/ui2` workload manifests. Leading bracketed event codes (e.g. `[PAN_CONFIG_SYNC]`, `[NOTIFY_SYSLOG_FAILED]`) are emitted in their own top-level `event` JSON field across both Logback (`MaskingJsonMembersCustomizer`) and JUL/`System.Logger` (`JsonLogFormatter`) while free-text IP masking (`LogAddressMasker`) continues to scrub messages and stack traces in both text and JSON modes.
 
 2026-11-29 epic split (PO 2026-11-29): not split, on PO hold; no children added.
+
+2026-12-24 backlog truth: waits for PO decision. On PO hold (2026-11-29); the question pack also needs bank input.

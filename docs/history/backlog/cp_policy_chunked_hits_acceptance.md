@@ -13,3 +13,5 @@ Target (full): docs/design/PO_DECISION_RECORD_2026_10_02_CP_POLICY_PARALLEL_SESS
 2026-11-10 (plan refresh): the FULL Check Point policy collection COMPLETED live on 2026-11-05 (NAT by package UID, V192) and again on 2026-11-09 after the MDS fingerprint was accepted once (V196). Hit dates are parsed (PR 644). Acceptance of the hit values themselves is not recorded.
 
 2026-11-14 backlog truth: still open (P3, size S). Today: Collection works; only the PO sign-off of hit values is missing. Evidence: Full CP policy collection live 11-05/11-09, 31 policy jobs completed last 6 days, hit dates parsed PR 644; hit-value acceptance not recorded
+
+2026-12-24 backlog truth: waits for PO decision. Sign-off of the hit values.

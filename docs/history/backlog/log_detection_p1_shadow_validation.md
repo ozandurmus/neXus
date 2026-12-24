@@ -9,3 +9,5 @@ status: planned · target: 842ff7cb
 Alert-budget counters are on screen: the Log detection phases card shows them (log_detection_p1_shadow_validation__budget_panel, display only, PROVISIONAL numbers); the shadow review stays the PO's.
 
 2026-12-18 (target pointer cleanup for GOV.ORCH.9 budget; full earlier target string preserved verbatim): 842ff7cb; G980 root cause and marker list a626b1ff; Devices chips and catalog admin UI 5f03c3ea
+
+2026-12-24 backlog truth: waits for PO decision. PO review of shadow findings.
