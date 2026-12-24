@@ -192,6 +192,12 @@ rebase_with_rendered_ours() {
   echo "RENDER-OURS $br: rebased onto main with ours = re-render${rr:+ ($(printf '%s\n' "$rr" | tr '\n' ' '))}"
   return 0
 }
+# image_transfer_fault <ship log>: 0 only when the deploy stopped because a download broke off during an image build,
+# after the builder's retries (standalone_orchestrate.py writes the fixed word), and no module had changed yet. That is
+# the environment's failure: no blame, no rollback, no revert; ship-runner.sh queues the entry once more.
+image_transfer_fault() {
+  [ -f "$1" ] && grep -qE 'deploy failed \(rc=[0-9]+\) IMAGE_TRANSFER_FAULT;' "$1" && ! ship_live_service_changed "$1"
+}
 # Sourced (tests): functions only.
 [ "${BASH_SOURCE[0]}" = "$0" ] || return 0
 OUT=$(cd "$(dirname "$1")" && pwd)/$(basename "$1"); WAIT=$2; BR=$3; TITLE=$4; NOTES=$5; LOG=$6; shift 6
@@ -309,12 +315,15 @@ wait $PRETEST_PID; git -C "$REPO" worktree remove --force $W >/dev/null 2>&1
 # Ship failure class 47: an unresolved e2e transport/infra failure ("e2e": "INFRA") does NOT roll back a good deploy
 # unless the deploy itself failed; ship-runner.sh treats it as INFRA (re-queue, no blame, no fix lane).
 infra_reason=""
+image_fault=0; image_transfer_fault "$S/$LOG.log" && image_fault=1
 # Only a batch that did NOT pass is classified; a passing batch never pauses or rolls back on a word in its log.
-if ! grep -q '"e2e": "pass"' $S/$LOG.log \
+if [ $image_fault = 0 ] && ! grep -q '"e2e": "pass"' $S/$LOG.log \
    && ! { grep -q '"fast_path": "docs_only", "deployed": false' $S/$LOG.log && grep -q '"merged": "' $S/$LOG.log; }; then
   infra_reason=$(ship_infra_reason "$S/$LOG.log")
 fi
-if [ -n "$infra_reason" ]; then
+if [ $image_fault = 1 ]; then
+  echo "ENV_FAILURE $BR: BLAME none: IMAGE_TRANSFER_FAULT (a download broke off during an image build; nothing was rolled out)" >> $OUT
+elif [ -n "$infra_reason" ]; then
   echo "INFRA $BR: $infra_reason" >> $OUT
   pause_pipeline "$OPS_STATE/ship-queue/PAUSED" "INFRA $BR: $infra_reason"
   if ship_live_service_changed "$S/$LOG.log"; then

@@ -16,6 +16,14 @@ export const REVOKE_CONFIRM_TAIL = "The held topology changes only at the next r
 export const OPEN_WORDS = "OPEN";
 export const OVERRIDDEN_WORDS = "resolved by an override in this build";
 
+export const EXITS_TITLE = "Where paths leave the known network";
+export const EXITS_INTRO =
+  "Next-hop addresses that no known device holds, largest share of the routes first. The top rows are the switches and routers to add next.";
+export const EXITS_UNREADABLE = "UNKNOWN: the exit addresses could not be read.";
+export const NO_EXITS_WORDS = "No route read points at an address outside the known devices.";
+export const VSX_LINK_WORDS = "VSX internal link";
+
+export const EXIT_ROW_CAP = 25;
 export const CONFLICT_ROW_CAP = 25;
 export const OVERRIDE_ROW_CAP = 50;
 

@@ -18,6 +18,8 @@ import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "e2e"))
 import hosta_e2e_image as builds  # noqa: E402 -- same namespace, same Job/digest mechanics as the e2e runner
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import hosta_packet_analysis_image as shared  # noqa: E402 -- the retry on a broken download is the same for both
 
 NAME = "ui2-script-exec-image-build"
 REGISTRY = "registry.kube-system.svc.cluster.local"
@@ -94,20 +96,9 @@ def same_build(job, commit, base):
 def build(commit, repo, base, timeout=DEADLINE_S, sleep=time.sleep, monotonic=time.monotonic):
     """Reuse a fresh successful build of exactly this commit and base, else build; return the pushed digest."""
     service_image(base)
-    current = json.loads(builds.kubectl("get", "job", NAME, "--ignore-not-found", "-o", "json") or "{}")
-    if not same_build(current, commit, base) or "Failed" in builds.conditions(current):
-        start(commit, repo, base)
-    deadline = monotonic() + timeout
-    while monotonic() < deadline:
-        current = json.loads(builds.kubectl("get", "job", NAME, "-o", "json"))
-        if not same_build(current, commit, base) or "Failed" in builds.conditions(current):
-            raise RuntimeError("script execution image build failed or was replaced")
-        if "Complete" in builds.conditions(current):
-            digest = builds.job_digest(current, NAME)
-            if digest:
-                return digest
-        sleep(BUILD_POLL_S)
-    raise RuntimeError("script execution image build timed out")
+    return shared.await_build(NAME, "script-exec", "script execution image build",
+                              lambda: start(commit, repo, base), lambda job: same_build(job, commit, base),
+                              BUILD_POLL_S, timeout, sleep, monotonic)
 
 
 if __name__ == "__main__":
@@ -119,6 +110,9 @@ if __name__ == "__main__":
     args = p.parse_args()
     try:
         print(REPOSITORY + "@" + build(args.commit, args.repo, args.service_image))
+    except shared.TransferFault:
+        sys.exit("SCRIPT EXEC IMAGE: build failed (" + shared.TRANSFER_FAULT_WORD + "); details withheld "
+                 "(kubectl -n ui2-build logs job/" + NAME + ")")
     except (OSError, ValueError, KeyError, TypeError, RuntimeError, subprocess.SubprocessError):
         sys.exit("SCRIPT EXEC IMAGE: build failed or unavailable; details withheld "
                  "(kubectl -n ui2-build logs job/" + NAME + ")")

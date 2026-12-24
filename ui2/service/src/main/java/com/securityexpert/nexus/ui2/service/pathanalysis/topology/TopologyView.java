@@ -60,6 +60,37 @@ public final class TopologyView {
         return body;
     }
 
+    /** The {@code /api/v2/topology/exits} body; {@code address} and {@code network} are masked for aiview. */
+    public static Map<String, Object> exits(Optional<TopologyGraph> held) {
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("status", held.isPresent() ? "BUILT" : "NOT_BUILT");
+        if (held.isEmpty()) {
+            body.put("exits", List.of());
+            return body;
+        }
+        TopologyGraph g = held.get();
+        TopologyExits.Result result = TopologyExits.of(g);
+        body.put("snapshot_id", g.snapshotId());
+        body.put("built_at", g.builtAt().toString());
+        body.put("total_addresses", result.exits().size());
+        body.put("total_routes", result.totalRoutes());
+        body.put("unplaced_routes", result.unplacedRoutes());
+        body.put("units_without_routes", result.unitsWithoutRoutes());
+        body.put("devices_without_inventory", g.counts().devicesWithoutInventory());
+        body.put("exits", result.exits().stream().map(e -> {
+            Map<String, Object> row = new LinkedHashMap<>();
+            row.put("address", e.address());
+            row.put("network", e.network().map(Ipv4Prefix::toString).orElse(null));
+            row.put("route_count", e.routeCount());
+            row.put("firewall_count", e.firewallCount());
+            row.put("default_route", e.defaultRoute());
+            row.put("vsx_link", e.vsxLink());
+            row.put("share_percent", e.sharePercent());
+            return row;
+        }).toList());
+        return body;
+    }
+
     public static Map<String, Object> header(TopologyRepository.SnapshotHeader h) {
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("snapshot_id", h.snapshotId());

@@ -68,6 +68,7 @@ import orchestrator as orch  # noqa: E402  (reuse: git roots, frontend link, too
 from orchestrator_providers import CodexAdapter  # noqa: E402
 import pretest_scope  # noqa: E402  (ui2/MODULE_MAP.yaml loader: the deploy targets of a ship)
 import hosta_ssh  # noqa: E402  (shared HOST-A SSH keepalive/timeout options; ship failure class 47)
+import hosta_packet_analysis_image as image_build  # noqa: E402  (the closed list of image transfer faults)
 import module_affinity  # noqa: E402  (module independence phase 2 step 2: the e2e tests of the touched modules)
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -528,8 +529,20 @@ def cmd_clean(args: argparse.Namespace) -> int:
 
 
 def _registry_fetch_failed(deploy_log: str) -> bool:
-    """True when the image build stopped only because a registry download failed (a transient network fault)."""
-    return "STOP: build failed" in deploy_log and re.search(r'error building image: Get "https://', deploy_log) is not None
+    """True when the main image build stopped only because a download broke off (a transient network fault; the closed
+    list of hosta_packet_analysis_image.transfer_fault). Only what follows the deploy's own stop line is read."""
+    for stop in ("STOP: build failed", "STOP: run_build.sh ended without Done."):
+        _, found, after = deploy_log.partition(stop)
+        if found and image_build.transfer_fault(after):
+            return True
+    return False
+
+
+def _image_transfer_fault(deploy_log: str) -> bool:
+    """True when the deploy failed on a transfer fault in an image build: the main image, or a required side image
+    (hosta_side_images.py prints the closing line after that builder's own retries)."""
+    side = re.search(r"(?m)^%s [a-z-]+$" % image_build.TRANSFER_FAULT_WORD, deploy_log)
+    return side is not None or _registry_fetch_failed(deploy_log)
 
 
 def _deploy(skip_security: str | None = None, targets: tuple[str, ...] | None = None,
@@ -561,7 +574,7 @@ def _deploy(skip_security: str | None = None, targets: tuple[str, ...] | None = 
             if skip_security is not None:
                 command += ["--skip-security", skip_security]
             rc = subprocess.run(command, cwd=str(REPO_ROOT), stdout=out, stderr=subprocess.STDOUT, env=env).returncode
-        if rc == 1 and registry_retries and _registry_fetch_failed(log.read_text(errors="replace")):
+        if rc in (1, 5) and registry_retries and _registry_fetch_failed(log.read_text(errors="replace")):
             # The image build could not download a base-image layer (2026-10-18: the quay.io CDN failed the same
             # nodejs base layer on two deploys). Nothing was rolled out; the build is retried as is.
             registry_retries -= 1
@@ -599,7 +612,9 @@ def _deploy(skip_security: str | None = None, targets: tuple[str, ...] | None = 
             except RuntimeError:
                 raise SystemExit("security gate summary malformed; ship stopped") from None
     if rc != 0:
-        raise SystemExit(f"deploy failed (rc={rc}); see {log}: " + " | ".join(t[:160] for t in tail))
+        # The fixed word right after the exit code: shipq3.sh blames nobody for a broken download.
+        fault = " " + image_build.TRANSFER_FAULT_WORD if _image_transfer_fault(log.read_text(errors="replace")) else ""
+        raise SystemExit(f"deploy failed (rc={rc}){fault}; see {log}: " + " | ".join(t[:160] for t in tail))
     if len(snapshot_ids) != 1:
         raise SystemExit("one release snapshot required; ship stopped")
     not_configured = '"security_gate":"not_configured"' in log.read_text(errors="replace")

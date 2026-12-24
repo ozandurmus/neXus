@@ -232,6 +232,8 @@ finish_batch() {
     return 0
   fi
   why=$(grep -E '^FAILED|not merged|did not pass|could not open the pull request|git push .* failed|HTTP (408|429|5[0-9][0-9])|Too Many Requests|RPC failed|remote end hung up|unexpected disconnect|Could not resolve host' "$OUT" | tail -3 | tr '\n' ' ' | cut -c1-400); log "FAILED batch/$ID: $why"
+  # A download broke off during the deploy's image build (shipq3.sh, the fixed word): nothing was rolled out.
+  if grep -q '^ENV_FAILURE .*IMAGE_TRANSFER_FAULT' "$OUT" 2>/dev/null; then image_transfer_failure; return 0; fi
   # An environment failure AFTER the merge (PO 2026-12-05; shipq3.sh wrote ENV_FAILURE: the rollback restored the old images
   # and they fail the same e2e tests): nobody is blamed, no fix lane; the entries are queued once more (the change is on
   # main, so the next deploy carries it). A second environment failure for the same entry takes the normal path below.
@@ -272,13 +274,37 @@ finish_batch() {
 # env_failure_requeue: finish_batch's ok[]/names[] (back in the queue) are queued again once, with no culprit and no fix lane.
 # Counts as an infrastructure failure: two in a row pause the runner.
 env_failure_requeue() {
-  local i keep
+  local i
   log "BLAME none: environment (old image fails the same tests)"
   for i in "${!ok[@]}"; do
-    entry_drop_key "${ok[$i]}" group
-    keep=$(mktemp) && touch -r "${ok[$i]}" "$keep" && echo "env_requeued=1" >> "${ok[$i]}" && touch -r "$keep" "${ok[$i]}"; rm -f "$keep"
+    requeue_once "${ok[$i]}"
     log "REQUEUE ${names[$i]}: environment failure after its merge, not at fault; queued again once"
   done
+  count_environment_failure
+}
+# image_transfer_failure: the same, per entry, for an image download that broke off (IMAGE_TRANSFER_FAULT). An entry that
+# was queued again once already is held in failed/ for a person, still with no blame, no fix lane and no revert.
+image_transfer_failure() {
+  local i
+  log "BLAME none: IMAGE_TRANSFER_FAULT (an image download broke off; nothing was rolled out)"
+  for i in "${!ok[@]}"; do
+    if grep -qs '^env_requeued=1' "${ok[$i]}"; then
+      mkdir -p "$SQ/failed"; stamp_entry "${ok[$i]}" infra_failed_at; mv "${ok[$i]}" "$SQ/failed/"
+      log "HELD ${names[$i]}: IMAGE_TRANSFER_FAULT again after one re-queue; held in failed/; no blame lane, no revert"
+    else
+      requeue_once "${ok[$i]}"
+      log "REQUEUE ${names[$i]}: IMAGE_TRANSFER_FAULT after its merge, not at fault; queued again once"
+    fi
+  done
+  count_environment_failure
+}
+# requeue_once <entry>: mark a queued entry as re-queued once, keeping its place in the queue (mtime).
+requeue_once() {
+  local keep
+  entry_drop_key "$1" group
+  keep=$(mktemp) && touch -r "$1" "$keep" && echo "env_requeued=1" >> "$1" && touch -r "$keep" "$1"; rm -f "$keep"
+}
+count_environment_failure() {
   infra=$((infra + 1))
   if [ "$infra" -ge 2 ]; then pause_pipeline "$SQ/PAUSED" "two infrastructure failures in a row"; log "PAUSED: two infrastructure failures in a row; items stay queued (remove only a pipeline PAUSED or wait for expiry)"; fi
 }

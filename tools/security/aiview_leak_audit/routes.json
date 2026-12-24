@@ -219,6 +219,7 @@
   "/api/v2/system/storage",
   "/api/v2/targets/summary",
   "/api/v2/topology",
+  "/api/v2/topology/exits",
   "/api/v2/topology/overrides",
   "/api/v2/zone-matrix/draft",
   "/api/v2/zone-matrix/ipam-proposal",
