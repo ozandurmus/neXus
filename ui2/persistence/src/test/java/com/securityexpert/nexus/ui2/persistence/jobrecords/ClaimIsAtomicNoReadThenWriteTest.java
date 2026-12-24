@@ -73,6 +73,16 @@ class ClaimIsAtomicNoReadThenWriteTest {
         assertTrue(sql.contains("END, submitted_at, job_id"));
     }
 
+    /** HOST-A 2026-12-24: the 02:30 MDS export sorted behind every 02:00 backup and was never claimed. */
+    @Test
+    void scheduledMdsExportSortsBehindDiscoveryAndAheadOfTheRestOnly() {
+        String sql = JooqJobLeaseDao.CLAIM_SQL;
+        assertTrue(sql.matches("(?s).*" + java.util.regex.Pattern.quote(
+                "'pan_discovery_enumerate']) THEN 3") + "\\s+" + java.util.regex.Pattern.quote(
+                "WHEN submitted_by_actor_fingerprint = {8} AND capability_id = {9} THEN 4") + "\\s+ELSE 5\\s+"
+                + "END, submitted_at, job_id.*"), "scheduler actor and export type, one step before the fleet backups");
+    }
+
     /**
      * Live 2026-12-12: a failover job queued behind a collection wave expired in the queue. Failover execution jobs sort
      * first and one global slot is theirs: every other job needs fewer than nine active, a failover job fewer than ten.

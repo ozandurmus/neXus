@@ -175,3 +175,24 @@ where job_type='cp_mds_export' and state='COMPLETED' and submitted_at >= '2026-1
 - Refused connection (Palo Alto, seen 2026-12-23): the source holds no long wait for it. The keygen is tried three times
   with 2 s and 4 s between, then the job ends `FAILED` and the slot and endpoint permit are released (tests added). What
   held the two slots for over 30 minutes is NOT PROVEN from source; it needs those jobs' timestamps and transcripts.
+
+## 9. Note 2026-12-24: the scheduled MDS export starved behind the gateway backups
+
+**What happened** (HOST-A, night of 2026-12-24, counts only). Two `cp_mds_export` jobs were submitted at 02:30 by the MDS
+export scheduler. 51 `cp_gateway_backup` jobs submitted at 02:00 were still open and finished between 02:31 and 03:00.
+The claim order was priority class, then `submitted_at`, so the exports were never claimed and the F1 sweep ended them as
+`BACKUP_WINDOW_MISSED`. The last completed MDS export is from 2026-12-02. Section 6 had predicted this.
+
+**What changed.** The claim statement gives a scheduled `cp_mds_export` its own step: after failover, diagnostic,
+inventory, configuration and discovery, before every remaining job, the waiting backups included (those are now class 5,
+their order among themselves is unchanged). A manual export is not moved. Window, submission time, slots and the
+per-device and per-server serialisation are unchanged.
+
+**Cost, not removed by this change.** The backup module runs **two** claim loops (`Ui2WorkerMain.startBackup`, one
+replica), not ten as section 2 says. Two exports claimed at 02:30 can hold both loops; no gateway backup is claimed until
+one finishes. Measured exports took 7-9 minutes, 28 at most (`INCIDENT_2026_11_11_MDS_FORK_STORM.md`). On a night as full
+as 2026-12-24 the tail of the gateway queue is therefore expected to miss the window (not measured). F3 puts a device
+that missed first on the next night. The capacity question is F4, a PO decision.
+
+**Still open.** Real-environment proof: no export has completed at night since this change.
+

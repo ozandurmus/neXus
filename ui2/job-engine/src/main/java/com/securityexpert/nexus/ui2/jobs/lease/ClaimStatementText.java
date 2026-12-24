@@ -19,6 +19,10 @@ package com.securityexpert.nexus.ui2.jobs.lease;
  * is claimed only while fewer than nine are active. A collection wave therefore never keeps a failover job queued
  * past its start window (live 2026-12-12). Ordering and capacity only: the job's window, its run's approval window
  * (checked again by the executor before contact), the per-device exclusion and the module owner fence are unchanged.
+ *
+ * <p>The scheduled MDS export ({@code system:mds-export-scheduler}) has its own step behind discovery and ahead of the
+ * rest, the waiting fleet backups included: it is submitted at 02:30, behind every backup of 02:00, and was never
+ * claimed before its window closed (HOST-A 2026-12-24). A manually submitted export is not moved. Ordering only.
  */
 public final class ClaimStatementText {
 
@@ -95,7 +99,8 @@ public final class ClaimStatementText {
                     WHEN capability_id = ANY(ARRAY['cp_inventory_collect', 'pan_inventory_collect']) THEN 1
                     WHEN capability_id = ANY(ARRAY['cp_configuration_collect', 'pan_configuration_collect']) THEN 2
                     WHEN capability_id = ANY(ARRAY['cp_discovery_enumerate', 'pan_discovery_enumerate']) THEN 3
-                    ELSE 4
+                    WHEN submitted_by_actor_fingerprint = {8} AND capability_id = {9} THEN 4
+                    ELSE 5
                 END, submitted_at, job_id
                 FOR UPDATE SKIP LOCKED
                 LIMIT 1
