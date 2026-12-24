@@ -90,3 +90,14 @@ in Overwatch as "Tufin Query", with the rule name and every other field visible.
    input and follows the output rules of decision 5.
 
 Field names of the three answers are taken from Tufin's published SDK and are not yet measured on the live server.
+
+## Amendment 2026-12-24 -- path queries up to four at a time
+
+The Product Owner in chat on 2026-12-24: ask in parallel, four at a time, if a measurement shows that the answer time does not
+change. This replaces "Path queries run one at a time" of decision 1:
+
+- The first path query of a run is sent alone, so a refused login reaches the server once. After it at most four path queries
+  are in flight. One run at a time still holds the server, and the other GETs stay at three in parallel.
+- Measured before, one at a time: 13 path questions, 16 seconds each on average, 5 to 30 seconds, no failure. The worker logs
+  the time of every answer (`access_path_pair_time`, times only). If four at a time make the answers slower,
+  `NEXUS_ACCESS_PATH_PARALLEL` on `ui2-worker` lowers the number without a new version.
