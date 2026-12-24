@@ -2468,7 +2468,7 @@ header: x-request-id: <request-id>
 body: {"error":"Not Found","path":"/login/","status":"<n>","timestamp":"<ts>"}
 
 ### odd target GET very long target (9001 chars)
-status: 400
+status: 414
 header: connection: close
 header: content-language: en
 header: content-length: <n>
