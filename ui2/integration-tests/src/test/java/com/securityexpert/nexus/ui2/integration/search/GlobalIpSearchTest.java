@@ -77,6 +77,20 @@ class GlobalIpSearchTest {
         }
     }
 
+    /** PostgreSQL never scans a temporary table in parallel, so the tests above cannot see this (3dce6b0ad8f0). */
+    @Test void addressParsingWorksInsideAParallelPlan() throws Exception {
+        try (var fixture = Ui2PostgresFixture.createAndMigrate("global_ip_parallel"); var connection = fixture.appConnection()) {
+            var db = DSL.using(connection, SQLDialect.POSTGRES);
+            db.execute("set debug_parallel_query = on");
+            String query = "select count(search_inet(relname::text)) from pg_class";
+            assertTrue(db.fetch("explain " + query).toString().contains("Gather"), "the statement must run in a parallel worker");
+            assertEquals(0L, db.fetchValue(query));
+            assertEquals("192.0.2.8/24", db.fetchValue("select search_inet('192.0.2.8/24')::text"));
+            assertNull(db.fetchValue("select search_inet('unsupported')"));
+            assertNull(db.fetchValue("select search_inet('192.0.2.8/33')"));
+        }
+    }
+
     @Test void policyHostsNetworksRangesNestedGroupsUsageAndMaskedSearch() throws Exception {
         try (var fixture = Ui2PostgresFixture.createAndMigrate("global_ip_policy"); var connection = fixture.appConnection()) {
             var db = DSL.using(connection, SQLDialect.POSTGRES);
