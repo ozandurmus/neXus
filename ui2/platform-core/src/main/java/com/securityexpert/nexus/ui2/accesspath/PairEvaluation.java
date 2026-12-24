@@ -21,7 +21,7 @@ public record PairEvaluation(Verdict verdict, List<Route> routes, List<String> b
     public enum FirewallVerdict { BLOCKS, UNKNOWN, PERMITS_SPECIFIC, PERMITS_ALL_EXCEPT, PERMITS_ALL }
 
     /** Why a firewall is {@link FirewallVerdict#UNKNOWN}. */
-    public enum UnknownReason { NO_RULES, ACTION_NOT_EVALUATED }
+    public enum UnknownReason { NO_RULES, ACTION_NOT_EVALUATED, RULE_NOT_READ, OBJECT_NOT_READ }
 
     public enum Role { BLOCKING, NOTE }
 
@@ -46,10 +46,11 @@ public record PairEvaluation(Verdict verdict, List<Route> routes, List<String> b
     public record Value(String name, String type) {
     }
 
+    /** {@code detail}: what the engine added to the rule, {@code null} when it offers none. */
     public record RuleRow(String firewall, String vendor, Role role, String ruleNumber, String name, String uid,
             List<Value> sources, boolean sourceNegated, List<Value> destinations, boolean destinationNegated,
             List<Value> services, boolean serviceNegated, List<Value> applications, String action, String listName, Note note,
-            boolean sourceTypeNotVerified) {
+            boolean sourceTypeNotVerified, RuleDetails.Detail detail) {
         public RuleRow {
             sources = List.copyOf(sources);
             destinations = List.copyOf(destinations);

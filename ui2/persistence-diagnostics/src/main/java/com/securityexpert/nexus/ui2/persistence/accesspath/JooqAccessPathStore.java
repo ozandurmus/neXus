@@ -73,7 +73,7 @@ public final class JooqAccessPathStore implements AccessPathStore {
     private static Query toQuery(Record r) {
         return new Query(text(r, "query_id"), text(r, "name"), List.of(r.get("sources", String[].class)),
                 List.of(r.get("destinations", String[].class)), text(r, "service"), instant(r, "updated_at"),
-                instant(r, "retired_at"));
+                instant(r, "retired_at"), json(r, "accesses"), List.of(r.get("unreadable_lines", Integer[].class)));
     }
 
     @Override
@@ -89,22 +89,27 @@ public final class JooqAccessPathStore implements AccessPathStore {
     }
 
     @Override
-    public String create(String actor, String name, List<String> sources, List<String> destinations, String service) {
+    public String create(String actor, String name, List<String> sources, List<String> destinations, String service,
+            String accessesJson, List<Integer> unreadableLines) {
         String id = UUID.randomUUID().toString();
         audited.inTransaction(actor, "access_path_query_create", db -> db.execute(
-                "insert into access_path_query(query_id, name, sources, destinations, service, updated_by) "
-                        + "values ({0}, {1}, cast({2} as text[]), cast({3} as text[]), {4}, {5})",
-                id, name, sources.toArray(String[]::new), destinations.toArray(String[]::new), service, actor));
+                "insert into access_path_query(query_id, name, sources, destinations, service, updated_by, accesses, "
+                        + "unreadable_lines) values ({0}, {1}, cast({2} as text[]), cast({3} as text[]), {4}, {5}, "
+                        + "cast({6} as jsonb), cast({7} as integer[]))",
+                id, name, sources.toArray(String[]::new), destinations.toArray(String[]::new), service, actor, accessesJson,
+                unreadableLines.toArray(Integer[]::new)));
         return id;
     }
 
     @Override
     public boolean update(String actor, String queryId, String name, List<String> sources, List<String> destinations,
-            String service) {
+            String service, String accessesJson, List<Integer> unreadableLines) {
         return audited.inTransaction(actor, "access_path_query_update", db -> db.execute(
                 "update access_path_query set name = {1}, sources = cast({2} as text[]), destinations = cast({3} as text[]), "
-                        + "service = {4}, updated_by = {5}, updated_at = now() where query_id = {0} and retired_at is null",
-                queryId, name, sources.toArray(String[]::new), destinations.toArray(String[]::new), service, actor)) == 1;
+                        + "service = {4}, updated_by = {5}, updated_at = now(), accesses = cast({6} as jsonb), "
+                        + "unreadable_lines = cast({7} as integer[]) where query_id = {0} and retired_at is null",
+                queryId, name, sources.toArray(String[]::new), destinations.toArray(String[]::new), service, actor, accessesJson,
+                unreadableLines.toArray(Integer[]::new))) == 1;
     }
 
     @Override
@@ -124,11 +129,22 @@ public final class JooqAccessPathStore implements AccessPathStore {
             db.execute("insert into access_path_run(run_id, query_id, source, state, service, requested_at, requested_by) "
                     + "values ({0}, {1}, {2}, 'QUEUED', {3}, clock_timestamp(), {4})",
                     runId, queryId, source, query.get().service(), actor);
-            int pair = 0;
-            for (String from : query.get().sources()) {
-                for (String to : query.get().destinations()) {
-                    db.execute("insert into access_path_pair(run_id, pair_no, source_ip, destination_ip, state) "
-                            + "values ({0}, {1}, {2}, {3}, 'PENDING')", runId, ++pair, from, to);
+            // A line query whose accesses name different services: the run says so, each pair carries its own.
+            db.execute("update access_path_run set service = 'lines' where run_id = {0} and exists (select 1 from "
+                    + "access_path_query q, jsonb_array_elements(q.accesses) as a(access) where q.query_id = {1} "
+                    + "and a.access ->> 2 <> q.service)", runId, queryId);
+            if (query.get().accessesJson() != null) {
+                db.execute("insert into access_path_pair(run_id, pair_no, source_ip, destination_ip, service, state) "
+                        + "select {0}, a.line, a.access ->> 0, a.access ->> 1, a.access ->> 2, 'PENDING' from access_path_query q, "
+                        + "jsonb_array_elements(q.accesses) with ordinality as a(access, line) where q.query_id = {1}",
+                        runId, queryId);
+            } else {
+                int pair = 0;
+                for (String from : query.get().sources()) {
+                    for (String to : query.get().destinations()) {
+                        db.execute("insert into access_path_pair(run_id, pair_no, source_ip, destination_ip, service, state) "
+                                + "values ({0}, {1}, {2}, {3}, {4}, 'PENDING')", runId, ++pair, from, to, query.get().service());
+                    }
                 }
             }
             db.execute("delete from access_path_run where query_id = {0} and state not in ('QUEUED', 'RUNNING') and run_id not in "
@@ -191,9 +207,10 @@ public final class JooqAccessPathStore implements AccessPathStore {
     public List<Pair> pairs(String runId, int offset, int limit) {
         return transactions.inTransaction(db -> {
             List<Pair> out = new ArrayList<>();
-            for (Record p : db.fetch("select pair_no, source_ip, destination_ip, state, failure_code, verdict, read_at, "
-                    + "detail::text as detail, excluded_user_rules, cisco_lists_ignored, unverified_source_rules "
-                    + "from access_path_pair where run_id = {0} order by pair_no offset {1} limit {2}", runId, offset, limit)) {
+            for (Record p : db.fetch("select p.pair_no, p.source_ip, p.destination_ip, coalesce(p.service, r.service) as service, "
+                    + "p.state, p.failure_code, p.verdict, p.read_at, p.detail::text as detail, p.excluded_user_rules, "
+                    + "p.cisco_lists_ignored, p.unverified_source_rules from access_path_pair p join access_path_run r "
+                    + "on r.run_id = p.run_id where p.run_id = {0} order by p.pair_no offset {1} limit {2}", runId, offset, limit)) {
                 List<RuleRow> rules = db.fetch("select * from access_path_rule where run_id = {0} and pair_no = {1} "
                         + "order by row_no", runId, number(p, "pair_no")).stream()
                         .map(r -> new RuleRow(text(r, "firewall"), text(r, "vendor"), text(r, "role"), text(r, "rule_number"),
@@ -202,8 +219,10 @@ public final class JooqAccessPathStore implements AccessPathStore {
                                 Boolean.TRUE.equals(r.get("destination_negated", Boolean.class)), json(r, "services"),
                                 Boolean.TRUE.equals(r.get("service_negated", Boolean.class)), json(r, "applications"),
                                 text(r, "action"), text(r, "list_name"), text(r, "note"),
-                                Boolean.TRUE.equals(r.get("source_unverified", Boolean.class)))).toList();
-                out.add(new Pair(number(p, "pair_no"), text(p, "source_ip"), text(p, "destination_ip"), text(p, "state"),
+                                Boolean.TRUE.equals(r.get("source_unverified", Boolean.class)), text(r, "tufin_rule_id"),
+                                text(r, "detail_unreadable"), json(r, "members"))).toList();
+                out.add(new Pair(number(p, "pair_no"), text(p, "source_ip"), text(p, "destination_ip"), text(p, "service"),
+                        text(p, "state"),
                         text(p, "failure_code"), text(p, "verdict"), instant(p, "read_at"), text(p, "detail"),
                         number(p, "excluded_user_rules"), number(p, "cisco_lists_ignored"), number(p, "unverified_source_rules"),
                         rules));
@@ -254,9 +273,11 @@ public final class JooqAccessPathStore implements AccessPathStore {
 
     @Override
     public List<PendingPair> pendingPairs(String runId) {
-        return transactions.inTransaction(db -> db.fetch("select pair_no, source_ip, destination_ip from access_path_pair "
-                + "where run_id = {0} and state = 'PENDING' order by pair_no", runId).stream()
-                .map(r -> new PendingPair(number(r, "pair_no"), text(r, "source_ip"), text(r, "destination_ip"))).toList());
+        return transactions.inTransaction(db -> db.fetch("select p.pair_no, p.source_ip, p.destination_ip, "
+                + "coalesce(p.service, r.service) as service from access_path_pair p join access_path_run r on r.run_id = p.run_id "
+                + "where p.run_id = {0} and p.state = 'PENDING' order by p.pair_no", runId).stream()
+                .map(r -> new PendingPair(number(r, "pair_no"), text(r, "source_ip"), text(r, "destination_ip"), text(r, "service")))
+                .toList());
     }
 
     @Override
@@ -275,13 +296,14 @@ public final class JooqAccessPathStore implements AccessPathStore {
             for (RuleRow r : pair.rules()) {
                 db.execute("insert into access_path_rule(run_id, pair_no, row_no, firewall, vendor, role, rule_number, rule_name, "
                         + "rule_uid, sources, source_negated, destinations, destination_negated, services, service_negated, "
-                        + "applications, action, list_name, note, source_unverified) values ({0}, {1}, {2}, {3}, {4}, {5}, {6}, "
-                        + "{7}, {8}, cast({9} as jsonb), {10}, cast({11} as jsonb), {12}, cast({13} as jsonb), {14}, "
-                        + "cast({15} as jsonb), {16}, {17}, {18}, {19})",
+                        + "applications, action, list_name, note, source_unverified, tufin_rule_id, detail_unreadable, members) "
+                        + "values ({0}, {1}, {2}, {3}, {4}, {5}, {6}, {7}, {8}, cast({9} as jsonb), {10}, cast({11} as jsonb), "
+                        + "{12}, cast({13} as jsonb), {14}, cast({15} as jsonb), {16}, {17}, {18}, {19}, {20}, {21}, "
+                        + "cast({22} as jsonb))",
                         claim.runId(), pair.pairNo(), ++row, r.firewall(), r.vendor(), r.role(), r.ruleNumber(), r.ruleName(),
                         r.ruleUid(), r.sourcesJson(), r.sourceNegated(), r.destinationsJson(), r.destinationNegated(),
                         r.servicesJson(), r.serviceNegated(), r.applicationsJson(), r.action(), r.listName(), r.note(),
-                        r.sourceUnverified());
+                        r.sourceUnverified(), r.tufinRuleId(), r.detailUnreadable(), r.membersJson());
             }
             return true;
         });

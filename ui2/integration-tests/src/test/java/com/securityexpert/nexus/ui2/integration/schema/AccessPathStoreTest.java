@@ -43,8 +43,8 @@ class AccessPathStoreTest {
     private static AccessPathStore.Pair answered(int pairNo, String verdict) {
         var rule = new AccessPathStore.RuleRow("FW-TANGO-04", "Checkpoint", "BLOCKING", "1", "synthetic", "uid-1",
                 "[{\"name\":\"Any\",\"type\":null}]", false, "[]", false, "[]", false, "[]", "Drop", "Network",
-                "BLOCKS_REMAINING", false);
-        return new AccessPathStore.Pair(pairNo, "192.0.2.1", "198.51.100.20", "DONE", null, verdict,
+                "BLOCKS_REMAINING", false, "4711", null, "{\"sources\":{\"total\":0,\"members\":[]}}");
+        return new AccessPathStore.Pair(pairNo, "192.0.2.1", "198.51.100.20", "any", "DONE", null, verdict,
                 Instant.parse("2026-12-23T10:00:00Z"), "{\"routes\":[]}", 1, 2, 0, List.of(rule));
     }
 
@@ -57,7 +57,7 @@ class AccessPathStoreTest {
             store.saveSettings(ACTOR, "tufin.example", 443, false, null);
             assertFalse(store.settings().orElseThrow().enabled());
 
-            String query = store.create(ACTOR, "synthetic", List.of("192.0.2.1", "192.0.2.2"), List.of("198.51.100.20"), "any");
+            String query = store.create(ACTOR, "synthetic", List.of("192.0.2.1", "192.0.2.2"), List.of("198.51.100.20"), "any", null, List.of());
             assertEquals(List.of("192.0.2.1", "192.0.2.2"), store.query(query).orElseThrow().sources());
             String run = store.queueRun(ACTOR, query, "TUFIN").orElseThrow();
             String second = store.queueRun(ACTOR, query, "TUFIN").orElseThrow();
@@ -78,6 +78,8 @@ class AccessPathStoreTest {
             assertEquals(1, cancelled.verdicts().get("BLOCKED"));
             assertEquals(2, cancelled.ciscoListsIgnored());
             assertEquals("Drop", store.pairs(run, 0, 10).get(0).rules().get(0).action());
+            assertEquals("4711", store.pairs(run, 0, 10).get(0).rules().get(0).tufinRuleId());
+            assertTrue(store.pairs(run, 0, 10).get(0).rules().get(0).membersJson().contains("total"));
 
             assertTrue(store.resumeRun(ACTOR, query, run));
             assertEquals(List.of(2), store.pendingPairs(run).stream().map(AccessPathStore.PendingPair::pairNo).toList());
@@ -98,7 +100,7 @@ class AccessPathStoreTest {
         try (var fixture = Ui2PostgresFixture.create("access_path_keep")) {
             fixture.runFlyway();
             var store = store(fixture);
-            String query = store.create(ACTOR, "synthetic", List.of("192.0.2.1"), List.of("198.51.100.20"), "any");
+            String query = store.create(ACTOR, "synthetic", List.of("192.0.2.1"), List.of("198.51.100.20"), "any", null, List.of());
             for (int i = 0; i < 23; i++) {
                 String run = store.queueRun(ACTOR, query, "TUFIN").orElseThrow();
                 assertTrue(store.cancel(ACTOR, run));
@@ -111,6 +113,33 @@ class AccessPathStoreTest {
             assertTrue(store.queries().isEmpty());
             assertTrue(store.queueRun(ACTOR, query, "TUFIN").isEmpty());
             assertTrue(store.query(query).orElseThrow().retiredAt() != null);
+        }
+    }
+
+    @Test
+    void aLineQueryKeepsItsAccessesServicesAndUnreadableLines() throws Exception {
+        try (var fixture = Ui2PostgresFixture.create("access_path_lines")) {
+            fixture.runFlyway();
+            var store = store(fixture);
+            // More distinct sources than a list query takes: the list columns hold the first access only.
+            String accesses = java.util.stream.IntStream.rangeClosed(1, 60)
+                    .mapToObj(i -> "[\"192.0.2." + i + "\",\"198.51.100.20\",\"tcp:443\"]")
+                    .collect(java.util.stream.Collectors.joining(",", "[", ",[\"192.0.2.1\",\"203.0.113.5\",\"udp:53\"]]"));
+            String query = store.create(ACTOR, "synthetic lines", List.of("192.0.2.1"), List.of("198.51.100.20"), "tcp:443",
+                    accesses, List.of(3, 9));
+            assertEquals(List.of(3, 9), store.query(query).orElseThrow().unreadableLines());
+            assertTrue(store.query(query).orElseThrow().accessesJson().contains("udp:53"));
+            String run = store.queueRun(ACTOR, query, "TUFIN").orElseThrow();
+            var pending = store.pendingPairs(run);
+            assertEquals("lines", store.run(run).orElseThrow().service());
+            assertEquals(61, pending.size());
+            assertEquals("tcp:443", pending.get(0).service());
+            assertEquals(new AccessPathStore.PendingPair(61, "192.0.2.1", "203.0.113.5", "udp:53"), pending.get(60));
+            assertEquals("udp:53", store.pairs(run, 60, 1).get(0).service());
+            try (var db = fixture.migrateConnection()) {
+                assertEquals(0, count(db, "select count(*) from audit_log where table_name = 'access_path_query' "
+                        + "and after_state::text like '%203.0.113.5%'"), "addresses are redacted in the audit log");
+            }
         }
     }
 }

@@ -16,6 +16,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.securityexpert.nexus.ui2.accesspath.AccessPathEngine;
 import com.securityexpert.nexus.ui2.accesspath.AccessPathEvaluator;
 import com.securityexpert.nexus.ui2.accesspath.PairEvaluation;
+import com.securityexpert.nexus.ui2.accesspath.RuleDetails;
 import com.securityexpert.nexus.ui2.accesspath.SourceTypes;
 import com.securityexpert.nexus.ui2.persistence.accesspath.AccessPathStore;
 import com.securityexpert.nexus.ui2.persistence.https.HttpsCertificateTrustRepository;
@@ -112,6 +113,25 @@ public final class AccessPathRunner implements AutoCloseable {
             return;
         }
         SourceTypes objectTypes = types.get();
+        // The detail of one pair can take longer than the lease; it is renewed while the pair is asked.
+        try (ScheduledExecutorService beat = Executors.newSingleThreadScheduledExecutor(r -> {
+            Thread thread = new Thread(r, "access-path-lease");
+            thread.setDaemon(true);
+            return thread;
+        })) {
+            beat.scheduleWithFixedDelay(() -> {
+                try {
+                    store.proceed(claim, LEASE);
+                } catch (RuntimeException failed) {
+                    System.getLogger(AccessPathRunner.class.getName()).log(System.Logger.Level.WARNING,
+                            "access_path_lease_error error_class=" + failed.getClass().getSimpleName());
+                }
+            }, LEASE.toSeconds() / 5, LEASE.toSeconds() / 5, TimeUnit.SECONDS);
+            ask(claim, engine, objectTypes);
+        }
+    }
+
+    private void ask(AccessPathStore.Claim claim, AccessPathEngine engine, SourceTypes objectTypes) {
         for (AccessPathStore.PendingPair pair : store.pendingPairs(claim.runId())) {
             if (stopping) {
                 store.release(claim);
@@ -123,8 +143,10 @@ public final class AccessPathRunner implements AutoCloseable {
                 return;
             }
             try {
-                var answer = engine.path(pair.sourceIp(), pair.destinationIp(), claim.service());
-                if (!store.savePair(claim, answered(pair, AccessPathEvaluator.evaluate(answer, objectTypes)))) return;
+                var answer = engine.path(pair.sourceIp(), pair.destinationIp(), pair.service());
+                var details = engine.details(answer);
+                var evaluation = AccessPathEvaluator.evaluate(answer, objectTypes, details, pair.service());
+                if (!store.savePair(claim, answered(pair, evaluation))) return;
             } catch (AccessPathEngine.Failure failure) {
                 if (!store.savePair(claim, failed(pair, failure.code()))) return;
                 if (failure.stopsRun()) {
@@ -143,7 +165,7 @@ public final class AccessPathRunner implements AutoCloseable {
     }
 
     private AccessPathStore.Pair failed(AccessPathStore.PendingPair pair, String code) {
-        return new AccessPathStore.Pair(pair.pairNo(), pair.sourceIp(), pair.destinationIp(), "FAILED", code, "UNKNOWN",
+        return new AccessPathStore.Pair(pair.pairNo(), pair.sourceIp(), pair.destinationIp(), pair.service(), "FAILED", code, "UNKNOWN",
                 clock.instant(), null, 0, 0, 0, List.of());
     }
 
@@ -155,9 +177,23 @@ public final class AccessPathRunner implements AutoCloseable {
         List<AccessPathStore.RuleRow> rows = e.rules().stream().map(r -> new AccessPathStore.RuleRow(r.firewall(), r.vendor(),
                 r.role().name(), r.ruleNumber(), r.name(), r.uid(), json(r.sources()), r.sourceNegated(), json(r.destinations()),
                 r.destinationNegated(), json(r.services()), r.serviceNegated(), json(r.applications()),
-                r.action() == null ? "" : r.action(), r.listName(), r.note().name(), r.sourceTypeNotVerified())).toList();
-        return new AccessPathStore.Pair(pair.pairNo(), pair.sourceIp(), pair.destinationIp(), "DONE", null, e.verdict().name(),
+                r.action() == null ? "" : r.action(), r.listName(), r.note().name(), r.sourceTypeNotVerified(),
+                r.detail() == null ? null : r.detail().tufinRuleId(),
+                r.detail() == null || r.detail().unreadable() == null ? null : r.detail().unreadable().name(),
+                members(r.detail()))).toList();
+        return new AccessPathStore.Pair(pair.pairNo(), pair.sourceIp(), pair.destinationIp(), pair.service(), "DONE", null,
+                e.verdict().name(),
                 clock.instant(), json(detail), e.excludedUserRules(), e.ciscoListsIgnored(), e.unverifiedSourceRules(), rows);
+    }
+
+    /** {@code null} when the rule was not read: no member list is not an empty one. */
+    private static String members(RuleDetails.Detail detail) {
+        if (detail == null || detail.unreadable() == RuleDetails.Unreadable.RULE_NOT_READ) return null;
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("sources", detail.sources());
+        out.put("destinations", detail.destinations());
+        out.put("services", detail.services());
+        return json(out);
     }
 
     private static String json(Object value) {

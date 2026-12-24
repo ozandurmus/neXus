@@ -221,4 +221,75 @@ class AccessPathEvaluatorTest {
         assertEquals(Verdict.OPEN_ROUTE, e.verdict());
         assertFalse(e.rules().stream().anyMatch(r -> r.listName().equals("dmz_out")));
     }
+
+    // ------------------------------------------------------------------ one protocol and port
+
+    private static PairEvaluation port(RuleDetails details, PathAnswer.RuleList list) {
+        return AccessPathEvaluator.evaluate(answer(firewall("FW-TANGO-04", List.of(SERVERS), list)), SourceTypes.NONE, details,
+                "tcp:443");
+    }
+
+    @Test
+    void forOnePortTheFirstMatchingRuleDecides() {
+        PairEvaluation denied = port(RuleDetails.NOT_OFFERED,
+                rules("Network", rule("1", "Any", "https", "Drop"), permitAll("2")));
+        assertEquals(Verdict.BLOCKED, denied.verdict());
+        assertEquals(List.of("1"), denied.rules().stream().map(r -> r.ruleNumber()).toList());
+        PairEvaluation permitted = port(RuleDetails.NOT_OFFERED,
+                rules("Network", rule("1", "Any", "https", "Accept"), denyAll("2")));
+        assertEquals(Verdict.OPEN_ROUTE, permitted.verdict());
+        assertEquals(FirewallVerdict.PERMITS_SPECIFIC, permitted.routes().get(0).firewalls().get(0).verdict());
+        assertEquals(List.of("1"), permitted.rules().stream().map(r -> r.ruleNumber()).toList());
+    }
+
+    // ------------------------------------------------------------------ rule detail
+
+    private static RuleDetails.Detail detail(String number, boolean forUsers, RuleDetails.Unreadable unreadable) {
+        return new RuleDetails.Detail(number, "77", false, false, false, RuleDetails.Members.NONE, RuleDetails.Members.NONE,
+                RuleDetails.Members.NONE, forUsers, unreadable);
+    }
+
+    private static RuleDetails details(Map<String, RuleDetails.Detail> byUid) {
+        return (device, rule) -> Optional.of(byUid.getOrDefault(rule.uid(), detail(rule.number(), false, null)));
+    }
+
+    @Test
+    void anUnreadablePermitLeavesThePairUnknownAndNeverOpen() {
+        for (RuleDetails.Unreadable why : RuleDetails.Unreadable.values()) {
+            PairEvaluation e = port(details(Map.of("uid-1", detail("1", false, why))),
+                    rules("Network", rule("1", "Any", "https", "Accept"), denyAll("2")));
+            assertEquals(Verdict.UNKNOWN, e.verdict(), why.name());
+            assertEquals(why.name(), e.routes().get(0).firewalls().get(0).unknownReason().name());
+            assertTrue(e.blockingFirewalls().isEmpty());
+        }
+    }
+
+    @Test
+    void anUnreadablePermitOnOneMemberOfAPairIsNotHiddenByTheOtherRouteVerdict() {
+        PairEvaluation e = AccessPathEvaluator.evaluate(answer(hop("RTR-ALFA-01", "router", "FW-TANGO-04", "FW-TANGO-05"),
+                firewall("FW-TANGO-04", List.of(SERVERS), rules("Network", permitAll("1"))),
+                firewall("FW-TANGO-05", List.of(SERVERS), rules("Network", permitAll("2")))), SourceTypes.NONE,
+                details(Map.of("uid-1", RuleDetails.Detail.notRead())), "any");
+        assertEquals(Verdict.UNKNOWN, e.verdict());
+    }
+
+    @Test
+    void anUnreadableDenyStaysBlockedAndABlockingListWinsOverAnUnreadableOne() {
+        PairEvaluation deny = port(details(Map.of("uid-2", RuleDetails.Detail.notRead())), rules("Network", denyAll("2")));
+        assertEquals(Verdict.BLOCKED, deny.verdict());
+        PairEvaluation both = AccessPathEvaluator.evaluate(answer(firewall("FW-TANGO-04", List.of(SERVERS),
+                rules("Network", permitAll("1")), rules("Application", denyAll("2")))), SourceTypes.NONE,
+                details(Map.of("uid-1", RuleDetails.Detail.notRead())), "any");
+        assertEquals(Verdict.BLOCKED, both.verdict());
+    }
+
+    @Test
+    void theCurrentRuleNumberIsShownAndARoleFoundInTheDetailLeavesTheRuleOut() {
+        PairEvaluation e = port(details(Map.of("uid-1", detail("1", true, null), "uid-2", detail("12", false, null))),
+                rules("Network", rule("1", "Any", "https", "Accept"), denyAll("2")));
+        assertEquals(1, e.excludedUserRules());
+        assertEquals(Verdict.BLOCKED, e.verdict());
+        assertEquals("12", e.rules().get(0).ruleNumber());
+        assertEquals("77", e.rules().get(0).detail().tufinRuleId());
+    }
 }

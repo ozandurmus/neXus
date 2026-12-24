@@ -1065,6 +1065,8 @@ class AuditRedactionPolicyTest {
             "access_path_tufin_setting.updated_by", 2,
             "access_path_query.name", 2, "access_path_query.sources", 2, "access_path_query.destinations", 2,
             "access_path_query.updated_by", 2, "access_path_run.requested_by", 2, "access_path_run.claim_token", 2,
+            // V424: the addresses of a line query.
+            "access_path_query.accesses", 2,
             // V420 firewall and policy labels: operator free text, name parts and the actor.
             "estate_label_group.name", 2, "estate_label_group.updated_by", 2,
             "estate_label.name", 2, "estate_label.name_parts", 2, "estate_label.updated_by", 2,

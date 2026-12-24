@@ -50,7 +50,7 @@ final class TufinPathResponseParser {
                 ruleLists.add(new PathAnswer.RuleList(text(binding, "name") == null ? "" : text(binding, "name"), rules));
             }
             devices.add(new PathAnswer.Device(name, orEmpty(text(device, "type")), orEmpty(text(device, "vendor")),
-                    texts(list(device, "incomingInterfaces"), "name"), next, ruleLists));
+                    texts(list(device, "incomingInterfaces"), "name"), next, ruleLists, text(device, "id")));
         }
         return new PathAnswer(devices);
     }
