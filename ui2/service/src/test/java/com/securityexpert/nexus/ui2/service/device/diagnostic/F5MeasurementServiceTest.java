@@ -22,6 +22,7 @@ import org.junit.jupiter.api.Test;
 import com.securityexpert.nexus.ui2.jobs.admission.AdmissionResult;
 import com.securityexpert.nexus.ui2.jobs.admission.JobAdmissionService;
 import com.securityexpert.nexus.ui2.jobs.diagnostic.F5BigIpCommandMeasurement;
+import com.securityexpert.nexus.ui2.jobs.diagnostic.F5BigIpSshMeasurement;
 import com.securityexpert.nexus.ui2.persistence.device.DeviceRecord;
 import com.securityexpert.nexus.ui2.persistence.device.DeviceRepository;
 import com.securityexpert.nexus.ui2.persistence.device.EndpointRecord;
@@ -144,5 +145,70 @@ class F5MeasurementServiceTest {
                 request(false));
         assertEquals(409, response.getStatusCode().value());
         assertEquals(Map.of("code", "F5_MEASUREMENT_UNAVAILABLE"), response.getBody());
+    }
+
+    // ------------------------------------------------------------------ the SSH form (PO 2026-12-24)
+
+    private static F5MeasurementService sshService(DeviceRepository devices, JobAdmissionService admission, String sshRows) {
+        return new F5MeasurementService(devices, admission, new F5BigIpCommandMeasurement.Settings(null),
+                new F5BigIpSshMeasurement.Settings(sshRows));
+    }
+
+    @Test
+    void theSshFormHasItsOwnSettingAndAcceptsOnlyAnF5Unit() {
+        JobAdmissionService admission = mock(JobAdmissionService.class);
+        for (String off : new String[] {null, "", "S11", "F0a"}) {
+            var refused = assertInstanceOf(AdmissionResult.Refused.class,
+                    sshService(devices("f5_bigip", "https"), admission, off).submitSsh("device-1", REQUEST, "a"));
+            boolean invalid = off != null && !off.isEmpty();
+            assertEquals(invalid ? "F5_SSH_MEASUREMENT_SETTING_INVALID" : "F5_SSH_MEASUREMENT_NOT_ALLOWED", refused.code(),
+                    String.valueOf(off));
+        }
+        for (var devices : new DeviceRepository[] {devices("cisco_nxos", "https"), devices("f5_bigip", "ssh_exec")}) {
+            var service = sshService(devices, admission, "S1");
+            assertEquals("F5_MEASUREMENT_TARGET_INVALID",
+                    assertInstanceOf(AdmissionResult.Refused.class, service.submitSsh("device-1", REQUEST, "a")).code());
+        }
+        verifyNoInteractions(admission);
+        // the REST setting does not enable the SSH form
+        var restOnly = new F5MeasurementService(devices("f5_bigip", "https"), admission,
+                new F5BigIpCommandMeasurement.Settings("F0a"));
+        assertEquals("F5_SSH_MEASUREMENT_NOT_ALLOWED",
+                assertInstanceOf(AdmissionResult.Refused.class, restOnly.submitSsh("device-1", REQUEST, "a")).code());
+    }
+
+    @Test
+    void anEnabledSshSettingAdmitsTheSshJob() {
+        JobAdmissionService admission = mock(JobAdmissionService.class);
+        when(admission.submitTopologyMeasurement(anyString(), anyString(), anyString(), anyString(), anyString()))
+                .thenReturn(new AdmissionResult.Admitted("job-1"));
+        assertEquals(new AdmissionResult.Admitted("job-1"),
+                sshService(devices("f5_bigip", "https"), admission, "S1,S2").submitSsh("device-1", REQUEST, "synthetic-actor"));
+        verify(admission).submitTopologyMeasurement(eq(F5BigIpSshMeasurement.CAPABILITY), eq("device-1"),
+                startsWith("f5-ssh-measure:device-1:"), eq("synthetic-actor"), eq(ActionRegistry.FMG_DIAGNOSTIC_RUN));
+    }
+
+    @Test
+    void theSshIntentHasTheSamePermissionAndMaskedViewAsTheRestForm() {
+        var rbac = mock(RbacEvaluator.class);
+        var f5 = mock(F5MeasurementService.class);
+        when(f5.submitSsh(any(), any(), any())).thenReturn(new AdmissionResult.Admitted("job-1"));
+        var controller = new DiagnosticController(mock(DiagnosticService.class), rbac);
+        controller.setF5Measurement(f5);
+        Map<String, Object> body = Map.of("job_type", F5BigIpSshMeasurement.CAPABILITY, "device_id", "device-1",
+                "request_id", REQUEST);
+
+        when(rbac.evaluate(eq("synthetic-actor"), any(), any())).thenReturn(decision(AuthzOutcome.PERMITTED));
+        assertEquals(403, controller.run(body, request(true)).getStatusCode().value());
+        when(rbac.evaluate(eq("synthetic-actor"), any(), any())).thenReturn(decision(AuthzOutcome.DENIED));
+        assertEquals(403, controller.run(body, request(false)).getStatusCode().value());
+        when(rbac.evaluate(eq("synthetic-actor"), any(), any())).thenReturn(decision(AuthzOutcome.PERMITTED));
+        assertEquals(400, controller.run(Map.of("job_type", F5BigIpSshMeasurement.CAPABILITY, "device_id", "device-1",
+                "command", "list sys"), request(false)).getStatusCode().value());
+        verifyNoInteractions(f5);
+
+        assertEquals(202, controller.run(body, request(false)).getStatusCode().value());
+        verify(f5).submitSsh("device-1", REQUEST, "synthetic-actor");
+        verify(f5, org.mockito.Mockito.never()).submit(any(), any(), any());
     }
 }

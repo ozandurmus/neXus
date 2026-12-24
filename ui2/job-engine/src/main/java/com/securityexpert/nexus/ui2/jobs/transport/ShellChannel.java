@@ -18,6 +18,15 @@ public interface ShellChannel extends AutoCloseable {
     void sendLine(String line) throws IOException;
 
     /**
+     * Sends {@code keys} as they are, with no newline: the answer to a pager prompt or to a one-key question of the
+     * foreground command, never a command. Same admission and cancellation checks as {@link #sendLine}. {@code keys}
+     * must not contain CR or LF. Default: not implemented.
+     */
+    default void sendKeys(String keys) throws IOException {
+        throw new TransportNotImplementedException("shell_send_keys");
+    }
+
+    /**
      * Reads at most {@code buffer.length} bytes, waiting at most {@code wait} for the first one. Returns the number of
      * bytes read, {@code 0} when nothing arrived in time, or {@code -1} when the channel is closed.
      */

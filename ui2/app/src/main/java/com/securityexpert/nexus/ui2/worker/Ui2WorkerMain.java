@@ -507,6 +507,12 @@ public final class Ui2WorkerMain {
                 new com.securityexpert.nexus.ui2.worker.diagnostic.PinnedF5RestChannel(measurementPin, panCredentialResolver), gateRegistry,
                 new com.securityexpert.nexus.ui2.persistence.diagnostic.JooqSystemLogMeasurementRepository(transactionBoundary),
                 com.securityexpert.nexus.ui2.jobs.diagnostic.F5BigIpCommandMeasurement.Settings.fromEnvironment());
+        // F5 BIG-IP measurement over SSH (PO 2026-12-24, V437): the ten tmsh rows on one trusted session with one login
+        // attempt, each only while UI2_F5_SSH_MEASURE_ALLOWED names it (empty by default: nothing runs).
+        var f5SshMeasurementExecutor = new com.securityexpert.nexus.ui2.worker.diagnostic.F5BigIpSshMeasurementJobExecutor(
+                leaseRepository, attemptRepository, deviceRepository, readOnlySsh.withSingleLoginAttempt(), gateRegistry,
+                new com.securityexpert.nexus.ui2.persistence.diagnostic.JooqSystemLogMeasurementRepository(transactionBoundary),
+                com.securityexpert.nexus.ui2.jobs.diagnostic.F5BigIpSshMeasurement.Settings.fromEnvironment());
         // Citrix ADC read-only request measurement (PO 2026-12-23, V421): the MEASUREMENT_ONLY rows, each only while
         // UI2_CITRIX_ADC_MEASURE_ALLOWED names it (empty by default: nothing runs); pinned certificate as for F5 and APIC.
         var citrixAdcCommandMeasurementExecutor = new com.securityexpert.nexus.ui2.worker.diagnostic.CitrixAdcCommandMeasurementJobExecutor(
@@ -618,6 +624,7 @@ public final class Ui2WorkerMain {
                     .withCpSpikeLayoutReview(cpSpikeLayoutReviewExecutor)
                     .withNexusCommandMeasurement(nexusCommandMeasurementExecutor)
                     .withF5CommandMeasurement(f5CommandMeasurementExecutor)
+                    .withF5SshMeasurement(f5SshMeasurementExecutor)
                     .withCitrixAdcCommandMeasurement(citrixAdcCommandMeasurementExecutor)
                     .withCpHitCountRetentionMeasurement(cpHitCountRetentionExecutor)
                     .withApicCommandMeasurement(apicCommandMeasurementExecutor)

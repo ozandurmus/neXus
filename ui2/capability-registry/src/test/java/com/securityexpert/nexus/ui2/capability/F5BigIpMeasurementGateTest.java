@@ -48,8 +48,9 @@ class F5BigIpMeasurementGateTest {
                 .getResourceAsStream("capabilities/gate_registry_fixture.yaml"));
     }
 
+    /** The REST (iControl) rows; the SSH rows of PO 2026-12-24 are pinned by {@code F5BigIpSshMeasurementGateTest}. */
     private static List<GateRow> f5Rows() {
-        return fixture().stream().filter(row -> row.vendor().equals("f5_bigip")).toList();
+        return fixture().stream().filter(row -> row.vendor().equals("f5_bigip") && row.transportKind().equals("HTTPS")).toList();
     }
 
     @Test
