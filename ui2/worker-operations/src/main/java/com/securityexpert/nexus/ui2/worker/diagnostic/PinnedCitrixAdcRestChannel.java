@@ -4,7 +4,6 @@ import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.Arrays;
 import java.util.LinkedHashMap;
-import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 
@@ -65,23 +64,10 @@ public final class PinnedCitrixAdcRestChannel implements CitrixAdcRestChannel {
         return headers;
     }
 
-    /** The value of the last non-empty session cookie the answer set, without its attributes; {@code null} when none. */
-    private static char[] sessionCookie(List<String> setCookies) {
-        String prefix = CitrixAdcCommandMeasurement.SESSION_COOKIE + "=";
-        char[] found = null;
-        for (String header : setCookies) {
-            if (!header.startsWith(prefix)) continue;
-            int end = header.indexOf(';');
-            if (end < 0) end = header.length();
-            if (end > prefix.length()) found = header.substring(prefix.length(), end).toCharArray();
-        }
-        return found;
-    }
-
     private static Exchange exchange(PinnedMeasurementHttps.Result result, boolean login) {
         if (result.failure() != null) return new Exchange.Failed(Failure.valueOf(result.failure().name()));
         HttpsDeviceClient.OnceReply reply = result.reply();
         return new Exchange.Answered(reply.status(), reply.body(), reply.bytes(), reply.overCap(),
-                login ? sessionCookie(reply.setCookies()) : null);
+                login ? CitrixAdcLoginSession.find(reply.status(), reply.body(), reply.overCap(), reply.setCookies()) : null);
     }
 }

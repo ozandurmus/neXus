@@ -270,6 +270,49 @@ class PinnedMeasurementChannelTest {
     }
 
     @Test
+    void citrixTakesTheSessionFromTheBodyWhenNoCookieIsSetAndTheCookieWinsWhenBothAre() throws Exception {
+        String bodyValue = "##" + TOKEN + "body";
+        stub.answer = request -> request.line().contains("/config/login")
+                ? status(201, Map.of(), "{\"errorcode\":0,\"sessionid\":\"" + bodyValue + "\"}") : citrixAnswer(request);
+        Job fromBody = citrix("N0a,N9,N0b");
+        assertEquals("COMPLETED", fromBody.state, String.valueOf(fromBody.reason));
+        assertEquals(3, stub.requests.size());
+        for (var later : stub.requests.subList(1, 3)) {
+            assertEquals("NITRO_AUTH_TOKEN=" + bodyValue, later.headers().get("cookie"), "sent as it came");
+        }
+        assertEquals("BODY", fromBody.rows.get("citrix_measure_n0a").get("sessionForm"));
+        for (String stored : fromBody.stored) assertFalse(stored.contains(TOKEN));
+
+        stub.requests.clear();
+        stub.answer = request -> request.line().contains("/config/login")
+                ? status(201, Map.of("Set-Cookie", "NITRO_AUTH_TOKEN=" + TOKEN + "; path=/nitro/v1"),
+                        "{\"errorcode\":0,\"sessionid\":\"" + bodyValue + "\"}") : citrixAnswer(request);
+        Job both = citrix("N0a,N9,N0b");
+        assertEquals("COOKIE", both.rows.get("citrix_measure_n0a").get("sessionForm"));
+        assertEquals("NITRO_AUTH_TOKEN=" + TOKEN, stub.requests.get(1).headers().get("cookie"));
+    }
+
+    @Test
+    void citrixStartsNoSessionWithoutOneAndSaysSoInItsOwnWord() throws Exception {
+        stub.answer = request -> status(201, Map.of("Set-Cookie", "other_cookie=" + TOKEN),
+                "{\"errorcode\":0,\"token\":\"" + TOKEN + "\"}");
+        Job none = citrix("N0a,N9,N0b");
+        assertEquals("LOGIN_ACCEPTED_NO_SESSION", none.reason);
+        assertEquals(1, stub.requests.size(), "no read, no logout, no second attempt");
+        var login = none.rows.get("citrix_measure_n0a");
+        assertEquals("NONE", login.get("sessionForm"));
+        assertEquals(List.of("other_cookie"), login.get("cookieNames"));
+        assertEquals(List.of("errorcode", "token"), login.get("bodyKeyNames"));
+        for (String stored : none.stored) assertFalse(stored.contains(TOKEN), "names only");
+
+        stub.requests.clear();
+        stub.answer = request -> status(201, Map.of(), "{\"errorcode\":3816,\"sessionid\":\"" + TOKEN + "\"}");
+        Job challenged = citrix("N0a,N9,N0b");
+        assertEquals("SESSION_START_FAILED", challenged.reason);
+        assertEquals(1, stub.requests.size(), "a second-factor challenge is never continued");
+    }
+
+    @Test
     void citrixLogsOutAfterAFailedReadADroppedConnectionAndARefusedSessionThatSetACookie() {
         stub.answer = request -> request.line().startsWith("GET ") ? status(500, Map.of(), "{}") : citrixAnswer(request);
         Job failed = citrix("N0a,N9,N0b");
