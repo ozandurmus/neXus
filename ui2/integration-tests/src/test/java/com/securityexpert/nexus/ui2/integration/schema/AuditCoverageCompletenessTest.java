@@ -106,6 +106,8 @@ class AuditCoverageCompletenessTest {
             Map.entry("access_path_tufin_setting", Set.of("tr_audit_access_path_tufin_setting")),
             Map.entry("access_path_query", Set.of("tr_audit_access_path_query")),
             Map.entry("access_path_run", Set.of("tr_audit_access_path_run", "tr_audit_access_path_run_state")),
+            // V440 path check: who compared which Tufin run; its pair rows are computed outcomes
+            Map.entry("access_path_comparison", Set.of("tr_audit_access_path_comparison")),
             // V439 topology source read run: when it starts, changes state or is removed
             Map.entry("topology_source_read_run", Set.of("tr_audit_topology_source_read_run",
                     "tr_audit_topology_source_read_run_state")),
@@ -160,6 +162,7 @@ class AuditCoverageCompletenessTest {
             Map.entry("discovery_candidate", "V14: discovery result rows carry device identities; the jobs row is audited"),
             Map.entry("access_path_pair", "V422: collected answers of an access path run, never operator-written; the run is audited"),
             Map.entry("access_path_rule", "V422: collected rule rows of an access path run, never operator-written; the run is audited"),
+            Map.entry("access_path_comparison_pair", "V440: computed outcomes of a path check, never operator-written; the comparison is audited"),
             Map.entry("tufin_rule_query_firewall", "V427: collected answers of a Tufin rule query, never operator-written; the run is audited"),
             Map.entry("tufin_rule_query_row", "V427: collected rule rows of a Tufin rule query, never operator-written; the run is audited"),
             Map.entry("backup_artefact_content_listing", "V41: derived cache; backup_artefact is the audited record"),

@@ -1070,6 +1070,8 @@ class AuditRedactionPolicyTest {
             "access_path_query.updated_by", 2, "access_path_run.requested_by", 2, "access_path_run.claim_token", 2,
             // V424: the addresses of a line query.
             "access_path_query.accesses", 2,
+            // V440 path check: the actor.
+            "access_path_comparison.created_by", 2,
             // V427 Tufin rule queries: what was asked, the device list, the actor and the claim token.
             "tufin_rule_query_run.input", 2, "tufin_rule_query_run.result", 2, "tufin_rule_query_run.requested_by", 2,
             "tufin_rule_query_run.claim_token", 2,
