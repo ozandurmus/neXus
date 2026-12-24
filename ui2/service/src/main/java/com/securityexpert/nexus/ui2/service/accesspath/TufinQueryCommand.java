@@ -276,6 +276,7 @@ public final class TufinQueryCommand implements CliCommand {
         if ("FAILED".equals(run.get("state"))) return (Integer) run.get("firewallsRead") > 0 ? PARTIAL : FAILED;
         boolean complete = "DONE".equals(run.get("state")) && (Integer) run.get("firewallsNotRead") == 0
                 && ((List<?>) body.get("unknownTargets")).isEmpty() && "0".equals(String.valueOf(body.get("targetsNotTaken")))
+                && ((List<?>) body.get("policyGaps")).isEmpty() && ((List<?>) body.get("ownNetworkGaps")).isEmpty()
                 && ((List<?>) body.get("notEvaluated")).isEmpty() && ((List<?>) body.get("firewalls")).stream()
                         .noneMatch(f -> cutShort(map(f).get("counts")));
         return complete ? OK : PARTIAL;

@@ -245,7 +245,7 @@ class TufinRuleQueryRunnerTest {
 
     // ------------------------------------------------------------------ the store
 
-    private static final class Store implements TufinRuleQueryStore {
+    static final class Store implements TufinRuleQueryStore {
         String kind;
         String input;
         String state = "QUEUED";

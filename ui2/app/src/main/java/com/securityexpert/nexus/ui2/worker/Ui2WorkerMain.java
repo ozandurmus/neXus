@@ -668,7 +668,10 @@ public final class Ui2WorkerMain {
                 new com.securityexpert.nexus.ui2.persistence.accesspath.JooqAccessPathStore(transactionBoundary),
                 new com.securityexpert.nexus.ui2.persistence.accesspath.JooqTufinRuleQueryStore(transactionBoundary),
                 httpsCertificateTrust, panCredentialResolver, deviceRepository, deviceInventoryRepository,
-                new com.securityexpert.nexus.ui2.persistence.device.JooqDevicePolicyInstallRepository(transactionBoundary));
+                new com.securityexpert.nexus.ui2.persistence.device.JooqDevicePolicyInstallRepository(transactionBoundary),
+                new com.securityexpert.nexus.ui2.persistence.device.JooqDeviceDeclaredNameRepository(transactionBoundary),
+                new com.securityexpert.nexus.ui2.persistence.policy.PolicySnapshotRepository(transactionBoundary),
+                policyCollectionRepository);
         tufinRuleQueryRunner.start();
         health.markStarted();
 

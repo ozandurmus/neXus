@@ -10,6 +10,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
@@ -18,6 +19,7 @@ import java.util.function.Function;
 import java.util.function.Supplier;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.securityexpert.nexus.ui2.accesspath.AccessPathEngine.Failure;
 import com.securityexpert.nexus.ui2.accesspath.rulequery.FirewallContext;
@@ -27,17 +29,20 @@ import com.securityexpert.nexus.ui2.accesspath.rulequery.RuleQueryInput;
 import com.securityexpert.nexus.ui2.accesspath.rulequery.RuleQueryResult;
 import com.securityexpert.nexus.ui2.persistence.accesspath.AccessPathStore;
 import com.securityexpert.nexus.ui2.persistence.accesspath.TufinRuleQueryStore;
+import com.securityexpert.nexus.ui2.persistence.device.DeviceDeclaredNameRepository;
 import com.securityexpert.nexus.ui2.persistence.device.DevicePolicyInstallRepository;
 import com.securityexpert.nexus.ui2.persistence.device.DeviceReadRepository;
 import com.securityexpert.nexus.ui2.persistence.device.inventory.DeviceInventoryRepository;
 import com.securityexpert.nexus.ui2.persistence.https.HttpsCertificateTrustRepository;
+import com.securityexpert.nexus.ui2.persistence.policy.PolicyCollectionRepository;
+import com.securityexpert.nexus.ui2.persistence.policy.PolicySnapshotRepository;
 import com.securityexpert.nexus.ui2.worker.transport.xmlapi.PanCredentialResolver;
 
 /**
  * The background job of the Tufin rule queries in the general ui2-worker, next to the access path report and never at the same
  * time: one firewall after the other, its rules, objects and services read, judged and discarded. A firewall that cannot be
- * read in full is stored as not read with the reason. A refused login or an unproven certificate ends the run. It contacts no
- * network device.
+ * read in full is stored as not read with the reason. A refused login or an unproven certificate ends the run. A name the
+ * Tufin list does not have is looked up among Overwatch's policy, device and cluster names. It contacts no network device.
  */
 public final class TufinRuleQueryRunner implements AutoCloseable {
 
@@ -65,10 +70,14 @@ public final class TufinRuleQueryRunner implements AutoCloseable {
     /** The production runner: the connection, certificate pin and credential of the access path report. */
     public static TufinRuleQueryRunner tufin(AccessPathStore connection, TufinRuleQueryStore store,
             HttpsCertificateTrustRepository trust, PanCredentialResolver credentials, DeviceReadRepository devices,
-            DeviceInventoryRepository inventory, DevicePolicyInstallRepository installs) {
+            DeviceInventoryRepository inventory, DevicePolicyInstallRepository installs,
+            DeviceDeclaredNameRepository declaredNames, PolicySnapshotRepository snapshots,
+            PolicyCollectionRepository targets) {
         Function<AccessPathStore.Settings, TufinPathClient> clients = AccessPathRunner.pinnedClients(trust, credentials);
         return new TufinRuleQueryRunner(connection, store, settings -> new TufinRuleReader(clients.apply(settings)),
-                () -> new InventoryEstateFacts(devices, inventory, installs), Clock.systemUTC());
+                () -> new InventoryEstateFacts(devices, inventory, installs, declaredNames,
+                        new PolicyBindings(snapshots::catalog, targets::targetBindings)),
+                Clock.systemUTC());
     }
 
     public synchronized void start() {
@@ -158,8 +167,12 @@ public final class TufinRuleQueryRunner implements AutoCloseable {
             if (store.plan(claim, List.of(), json(Map.of("devices", rows)))) store.finish(claim, "DONE", null);
             return;
         }
-        plan(claim, input, devices);
         EstateFacts estate = facts.get();
+        estate.listed(devices);
+        // Resolved again on a taken-over run: which lines came through a policy name is needed while they are read.
+        TufinTargetResolver.Resolution resolution = TufinTargetResolver.resolve(input.targets(), devices, parents, estate);
+        plan(claim, input, resolution);
+        Listed listed = new Listed();
         Lists lists = new Lists(reader);
         for (TufinRuleQueryStore.Firewall firewall : store.firewalls(claim.runId())) {
             if (!"PENDING".equals(firewall.state())) continue;
@@ -178,7 +191,7 @@ public final class TufinRuleQueryRunner implements AutoCloseable {
                 outcome = device == null ? Outcome.notRead("DEVICE_NOT_LISTED")
                         : evaluate(input, device, byId, parents, estate, lists);
             } catch (Failure failure) {
-                if (!save(claim, firewall, Outcome.notRead(failure.code()))) return;
+                if (!save(claim, firewall, Outcome.notRead(failure.code()), listed, List.of())) return;
                 if (failure.stopsRun()) throw failure;
                 continue;
             } catch (RuntimeException unexpected) {
@@ -186,7 +199,9 @@ public final class TufinRuleQueryRunner implements AutoCloseable {
                         "tufin_rule_query_firewall_failed error_class=" + unexpected.getClass().getSimpleName());
                 outcome = Outcome.notRead("EVALUATION_FAILED");
             }
-            if (!save(claim, firewall, outcome)) return;
+            List<TufinTargetResolver.Reached> reached =
+                    resolution.reached().getOrDefault(firewall.tufinDeviceId(), List.of());
+            if (!save(claim, firewall, outcome, listed, reached)) return;
         }
         store.finish(claim, "DONE", null);
     }
@@ -211,29 +226,36 @@ public final class TufinRuleQueryRunner implements AutoCloseable {
         return row;
     }
 
-    /** The chosen names against the device list: an unknown one is reported, a name several devices carry takes all of them. */
-    private void plan(TufinRuleQueryStore.Claim claim, RuleQueryInput input, List<TufinDevice> devices) {
+    /** The firewalls of the run and what is said of the asked names; written once. */
+    private void plan(TufinRuleQueryStore.Claim claim, RuleQueryInput input, TufinTargetResolver.Resolution resolution) {
         if (!store.firewalls(claim.runId()).isEmpty()) return;
-        Map<String, TufinDevice> chosen = new LinkedHashMap<>();
-        List<String> unknown = new ArrayList<>();
-        List<String> repeated = new ArrayList<>();
-        for (String target : input.targets()) {
-            List<TufinDevice> found = devices.stream().filter(d -> d.name().equals(target)).toList();
-            if (found.isEmpty()) found = devices.stream().filter(d -> d.name().equalsIgnoreCase(target)).toList();
-            if (found.isEmpty()) unknown.add(target);
-            if (found.size() > 1) repeated.add(target);
-            found.forEach(d -> chosen.put(d.id(), d));
-        }
         List<TufinRuleQueryStore.Firewall> firewalls = new ArrayList<>();
-        for (TufinDevice device : chosen.values()) {
+        Map<String, Integer> numbers = new LinkedHashMap<>();
+        for (TufinDevice device : resolution.chosen().values()) {
             if (firewalls.size() == MAX_FIREWALLS) break;
+            numbers.put(device.id(), firewalls.size() + 1);
             firewalls.add(new TufinRuleQueryStore.Firewall(firewalls.size() + 1, device.id(), device.name(), device.vendor(),
                     device.domain(), "PENDING", null, null, null));
         }
+        List<Map<String, Object>> resolutions = new ArrayList<>();
+        for (TufinTargetResolver.Resolved name : resolution.resolved()) {
+            Map<String, Object> row = new LinkedHashMap<>();
+            row.put("asked", name.asked());
+            row.put("via", name.via());
+            row.put("firewallNos", name.deviceIds().stream().map(numbers::get).filter(Objects::nonNull).toList());
+            row.put("bound", name.bound());
+            row.put("notInTufin", name.notInTufin());
+            row.put("allFirewalls", name.allFirewalls());
+            row.put("byAddress", name.byAddress());
+            resolutions.add(row);
+        }
         Map<String, Object> result = new LinkedHashMap<>();
-        result.put("unknownTargets", unknown);
-        result.put("repeatedNames", repeated);
-        result.put("targetsNotTaken", chosen.size() - firewalls.size());
+        result.put("namesAsked", input.targets().size());
+        result.put("unknownTargets", resolution.unknown());
+        result.put("repeatedNames", resolution.repeated());
+        result.put("resolutions", resolutions);
+        result.put("suggestions", resolution.suggestions());
+        result.put("targetsNotTaken", resolution.chosen().size() - firewalls.size());
         result.put("warnings", input.warnings());
         store.plan(claim, firewalls, json(result));
     }
@@ -265,10 +287,32 @@ public final class TufinRuleQueryRunner implements AutoCloseable {
         return out;
     }
 
-    /** One firewall's outcome: not read, or evaluated. */
-    private record Outcome(String notReadReason, Map<String, Object> summary, RuleQueryResult result) {
+    /** One firewall's outcome: not read, or evaluated; {@code owner} is the id of the device its rules were read from. */
+    private record Outcome(String notReadReason, Map<String, Object> summary, RuleQueryResult result, String owner) {
         static Outcome notRead(String reason) {
-            return new Outcome(reason, Map.of(), null);
+            return notRead(reason, Map.of());
+        }
+
+        static Outcome notRead(String reason, Map<String, Object> summary) {
+            return new Outcome(reason, summary, null, null);
+        }
+    }
+
+    /**
+     * The rules already listed under an asked policy name. A firewall that is in the run only through such a name does not
+     * list the same rule of the same rulebase again; a firewall asked for by its own name lists all of its rules.
+     */
+    private static final class Listed {
+        private final Set<String> rows = new HashSet<>();
+
+        /** Remembers it under each policy name; false when the line is to leave it out. */
+        boolean take(List<TufinTargetResolver.Reached> reached, String key) {
+            boolean onlyByPolicy = !reached.isEmpty() && reached.stream().allMatch(r -> "POLICY".equals(r.via()));
+            boolean seen = false;
+            for (TufinTargetResolver.Reached r : reached) {
+                if ("POLICY".equals(r.via())) seen |= !rows.add(r.asked().toLowerCase(Locale.ROOT) + '\n' + key);
+            }
+            return !(onlyByPolicy && seen);
         }
     }
 
@@ -321,7 +365,20 @@ public final class TufinRuleQueryRunner implements AutoCloseable {
         boolean internet = input.type() == RuleQueryInput.Type.OPEN_FROM_INTERNET
                 || input.type() == RuleQueryInput.Type.OPEN_TO_INTERNET;
         boolean holder = holder(device, family, parents);
-        EstateFacts.Facts known = holder ? EstateFacts.Facts.missing(null) : estate.find(device.name(), family);
+        // A management domain or device group: the own networks are those of the firewalls its policy is bound to.
+        EstateFacts.Holder group = holder && internet ? estate.holder(holderNames(device, byId, parents), family) : null;
+        EstateFacts.Facts known = !holder ? estate.find(device.name(), family)
+                : group == null ? EstateFacts.Facts.missing(null) : group.facts();
+        Map<String, Object> bound = new LinkedHashMap<>();
+        if (group != null) {
+            bound.put("kind", "POLICY");
+            bound.put("boundFirewalls", group.bound());
+            bound.put("ownNetworksUnknown", group.unknown());
+            bound.put("boundToAll", group.allFirewalls());
+            if (!input.leaveOutInterfaceNetworks() && known.interfaceNetworks().isEmpty()) {
+                return Outcome.notRead("NO_INTERFACE_NETWORKS", bound);
+            }
+        }
         String policy = null;
         String policySource = null;
         boolean policyDiffers = false;
@@ -353,14 +410,14 @@ public final class TufinRuleQueryRunner implements AutoCloseable {
                 break;
             }
         }
-        if (owner == null) return Outcome.notRead(anyRules ? "INSTALLED_POLICY_RULES_NOT_FOUND" : "NO_RULES");
+        if (owner == null) return Outcome.notRead(anyRules ? "INSTALLED_POLICY_RULES_NOT_FOUND" : "NO_RULES", bound);
         lists.objects(owner.id());
         FirewallContext context = new FirewallContext(device.name(), device.vendor(), family, owner.name(), policy,
                 input.leaveOutInterfaceNetworks() ? List.of() : known.interfaceNetworks(), known.outsideInterfaces(),
                 known.externalZones());
         RuleQueryResult result = RuleQueryEvaluator.evaluate(input, context, rules, lists.networks, lists.services);
-        if (result.notReadReason() != null) return Outcome.notRead(result.notReadReason());
-        Map<String, Object> summary = new LinkedHashMap<>();
+        if (result.notReadReason() != null) return Outcome.notRead(result.notReadReason(), bound);
+        Map<String, Object> summary = new LinkedHashMap<>(bound);
         summary.put("kind", holder ? "POLICY" : "FIREWALL");
         summary.put("rulesFrom", owner.name());
         summary.put("installedPolicy", policy);
@@ -370,19 +427,81 @@ public final class TufinRuleQueryRunner implements AutoCloseable {
         summary.put("interfaceNetworks", context.interfaceNetworks());
         summary.put("counts", result.summary());
         summary.put("addresses", result.addresses());
-        return new Outcome(null, summary, result);
+        return new Outcome(null, summary, result, owner.id());
     }
 
-    private boolean save(TufinRuleQueryStore.Claim claim, TufinRuleQueryStore.Firewall firewall, Outcome outcome) {
+    /** The holder and the holders below it: a rule of a parent device group also applies to the firewalls of its children. */
+    private static List<String> holderNames(TufinDevice holder, Map<String, TufinDevice> byId, Set<String> parents) {
+        List<String> names = new ArrayList<>(List.of(holder.name()));
+        for (TufinDevice device : byId.values()) {
+            FirewallContext.Family family = family(device);
+            if (family == null || !holder(device, family, parents)) continue;
+            Set<String> seen = new HashSet<>(Set.of(device.id()));
+            for (String id = device.parentId(); id != null && byId.containsKey(id) && seen.add(id); id = byId.get(id).parentId()) {
+                if (id.equals(holder.id())) {
+                    names.add(device.name());
+                    break;
+                }
+            }
+        }
+        return names;
+    }
+
+    private boolean save(TufinRuleQueryStore.Claim claim, TufinRuleQueryStore.Firewall firewall, Outcome outcome,
+            Listed listed, List<TufinTargetResolver.Reached> reached) {
         List<TufinRuleQueryStore.ResultRow> rows = new ArrayList<>();
+        Map<String, Object> summary = outcome.summary();
         if (outcome.result() != null) {
-            outcome.result().hits().forEach(r -> rows.add(new TufinRuleQueryStore.ResultRow("HIT", r.group(), json(r))));
-            outcome.result().notEvaluated()
-                    .forEach(r -> rows.add(new TufinRuleQueryStore.ResultRow("NOT_EVALUATED", r.group(), json(r))));
+            Map<String, Integer> hits = new LinkedHashMap<>(outcome.result().summary().hits());
+            Map<String, Integer> nonWeb = new LinkedHashMap<>(outcome.result().summary().nonWeb());
+            int notEvaluated = outcome.result().summary().notEvaluated();
+            int same = 0;
+            for (RuleQueryResult.Row r : outcome.result().hits()) {
+                if (listed.take(reached, key(outcome.owner(), "HIT", r))) {
+                    rows.add(new TufinRuleQueryStore.ResultRow("HIT", r.group(), json(r)));
+                    continue;
+                }
+                same++;
+                hits.merge(r.group(), -1, Integer::sum);
+                if (Boolean.TRUE.equals(r.opensNonWeb())) nonWeb.merge(r.group(), -1, Integer::sum);
+            }
+            for (RuleQueryResult.Row r : outcome.result().notEvaluated()) {
+                if (listed.take(reached, key(outcome.owner(), "NOT_EVALUATED", r))) {
+                    rows.add(new TufinRuleQueryStore.ResultRow("NOT_EVALUATED", r.group(), json(r)));
+                    continue;
+                }
+                same++;
+                notEvaluated--;
+            }
+            List<RuleQueryResult.AddressAnswer> addresses = outcome.result().addresses().stream().map(answer -> {
+                List<RuleQueryResult.RuleRef> kept = answer.rules().stream().filter(rule -> listed.take(reached,
+                        String.join("\n", outcome.owner(), answer.side(), answer.address(), rule.policy(), rule.ruleNumber(),
+                                rule.uid()))).toList();
+                return new RuleQueryResult.AddressAnswer(answer.side(), answer.address(),
+                        answer.matched() - (answer.rules().size() - kept.size()), kept, answer.uncertain());
+            }).toList();
+            if (same > 0) {
+                Map<String, Object> counts = MAPPER.convertValue(outcome.result().summary(),
+                        new TypeReference<LinkedHashMap<String, Object>>() { });
+                counts.put("hits", hits);
+                counts.put("nonWeb", nonWeb);
+                counts.put("notEvaluated", notEvaluated);
+                summary = new LinkedHashMap<>(summary);
+                summary.put("counts", counts);
+                summary.put("sameRulesListedElsewhere", same);
+                summary.put("addresses", addresses);
+            }
         }
         return store.save(claim, new TufinRuleQueryStore.Firewall(firewall.firewallNo(), firewall.tufinDeviceId(),
                 firewall.name(), firewall.vendor(), firewall.domain(), outcome.notReadReason() == null ? "DONE" : "NOT_READ",
-                outcome.notReadReason(), outcome.summary().isEmpty() ? null : json(outcome.summary()), clock.instant()), rows);
+                outcome.notReadReason(), summary.isEmpty() ? null : json(summary), clock.instant()), rows);
+    }
+
+    /** One rule of one rulebase as it was judged; two firewalls that judge it alike give the same key. */
+    private static String key(String owner, String section, RuleQueryResult.Row r) {
+        return String.join("\n", owner, section, r.group(), String.valueOf(r.policy()), String.valueOf(r.ruleNumber()),
+                String.valueOf(r.ruleUid()), String.valueOf(r.tufinRuleId()), String.valueOf(r.openPorts()),
+                String.valueOf(r.askedSources()), String.valueOf(r.askedDestinations()));
     }
 
     private static String json(Object value) {

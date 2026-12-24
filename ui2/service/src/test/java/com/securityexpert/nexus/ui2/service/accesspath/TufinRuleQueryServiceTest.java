@@ -233,6 +233,35 @@ class TufinRuleQueryServiceTest {
     }
 
     @Test
+    void theNamesAskedAndTheGapsAreSaidAndMasked() {
+        String runId = finishedRun();
+        store.result = write(Map.of("namesAsked", 2, "unknownTargets", List.of("FW-NOWHERE-09"), "resolutions", List.of(
+                Map.of("asked", "synthetic-policy", "via", "POLICY", "firewallNos", List.of(1), "bound", 3, "notInTufin", 2,
+                        "allFirewalls", false, "byAddress", false)),
+                "suggestions", List.of(Map.of("asked", "FW-NOWHERE-09", "close",
+                        List.of(Map.of("name", "synthetic-policy", "kind", "POLICY"))))));
+        store.firewalls.set(0, new TufinRuleQueryStore.Firewall(1, "2", "FW-TANGO-04", "Checkpoint", "DOM-SYNTHETIC", "DONE",
+                null, write(Map.of("kind", "POLICY", "boundFirewalls", 2, "ownNetworksUnknown", 1, "boundToAll", false)),
+                READ));
+
+        Map<String, Object> body = service.run(runId, false);
+        assertEquals(List.of(Map.of("name", "synthetic-policy", "bound", 3, "notInTufin", 2, "boundToAll", false)),
+                body.get("policyGaps"));
+        assertEquals(List.of(Map.of("firewall", "FW-TANGO-04", "bound", 2, "unknown", 1, "boundToAll", false)),
+                body.get("ownNetworkGaps"));
+        assertEquals(List.of(Map.of("name", "synthetic-policy", "via", "POLICY", "byAddress", false)),
+                list(body, "firewalls").get(0).get("askedAs"));
+        assertEquals(1, ((Map<?, ?>) body.get("totals")).get("namesResolved"));
+
+        Map<String, Object> masked = service.run(runId, true);
+        String json = write(List.of(masked.get("policyGaps"), masked.get("ownNetworkGaps"), masked.get("suggestions"),
+                list(masked, "firewalls").get(0).get("askedAs")));
+        for (String secret : List.of("synthetic-policy", "FW-TANGO-04", "FW-NOWHERE-09")) {
+            assertFalse(json.contains(secret), secret + " in " + json);
+        }
+    }
+
+    @Test
     void theCommandRunsAQueryAndPrintsTheRulesUnderTheNamedActor() throws Exception {
         String runId = finishedRun();
         var out = new ByteArrayOutputStream();
