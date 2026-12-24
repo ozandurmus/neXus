@@ -47,7 +47,7 @@ public final class JooqLabelRepository implements LabelRepository {
                 .map(JooqLabelRepository::label));
     }
 
-    /** V428: a row with an {@code origin} came from the connected networks; that is its source. */
+    /** V430: a row with an {@code origin} came from the connected networks; that is its source. */
     private static final String ASSIGNMENTS = "select assignment_id, label_id, target_kind, target_id, state, "
             + "coalesce(origin, source) as source, case when origin is null then reason_kind else 'CONNECTED_NETWORK' end "
             + "as reason_kind, matched_part from estate_label_assignment where ended_at is null ";

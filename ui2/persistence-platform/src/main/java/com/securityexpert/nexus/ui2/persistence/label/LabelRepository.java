@@ -29,7 +29,7 @@ public interface LabelRepository {
     String OPERATOR = "OPERATOR";
     String NETWORK_VALUE = "NETWORK_VALUE";
     /**
-     * A firewall's suggestion from the IPAM networks it is directly connected to (V428, stored in the {@code origin}
+     * A firewall's suggestion from the IPAM networks it is directly connected to (V430, stored in the {@code origin}
      * column); its reason kind is {@link #CONNECTED_NETWORK}. The reason itself is derived from stored data when read.
      */
     String NETWORK_SUGGESTION = "NETWORK_SUGGESTION";
