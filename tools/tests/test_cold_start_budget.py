@@ -22,7 +22,8 @@ _CEILINGS = {
     # Preserve the previous 49-word headroom; do not trim binding safety law.
     # +19 words: the 2026-11-11 aiview configuration-collect / discovery-start sentence (PO decision record).
     # +29 words: the 2026-11-18 static route writes amendment (PO decision record, RATIFIED), kept to a pointer.
-    "AGENTS.md": 4391,
+    # +215 words: the 2026-12-23 "Product Owner exceptions" section and its masking-law sentence (PO decision record).
+    "AGENTS.md": 4606,
     "AI_START_HERE.md": 2250,
     "CURRENT_STATE.md": 1050,
     "AI_HANDOVER.md": 300,
