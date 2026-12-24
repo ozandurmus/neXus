@@ -1,26 +1,25 @@
 package com.securityexpert.nexus.ui2.service.overview;
 
+import java.io.Reader;
 import java.io.StringReader;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Deque;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.function.Function;
 import java.util.regex.Pattern;
 
-import javax.xml.XMLConstants;
-import javax.xml.parsers.DocumentBuilder;
-import javax.xml.parsers.DocumentBuilderFactory;
-
-import org.w3c.dom.Document;
-import org.w3c.dom.Element;
-import org.w3c.dom.Node;
-import org.w3c.dom.NodeList;
-import org.xml.sax.InputSource;
+import javax.xml.stream.XMLInputFactory;
+import javax.xml.stream.XMLStreamConstants;
+import javax.xml.stream.XMLStreamException;
+import javax.xml.stream.XMLStreamReader;
 
 /**
  * The server-side twin of {@code ui2/frontend/src/screens/configurationProjection.ts}
@@ -178,10 +177,10 @@ public final class ConfigurationProjection {
 
     // ---------------------------------------------------------------------------------------------- Palo Alto
 
-    private record PanRule(Pattern test, String section) {
+    record PanRule(Pattern test, String section) {
     }
 
-    private static final List<PanRule> PAN_RULES = List.of(
+    static final List<PanRule> PAN_RULES = List.of(
             new PanRule(Pattern.compile("/deviceconfig/system/dns-setting/"), "DNS"),
             new PanRule(Pattern.compile("/deviceconfig/system/ntp-servers/"), "NTP"),
             new PanRule(Pattern.compile("/deviceconfig/system/(permitted-ip|service)/"), "Management Services"),
@@ -198,7 +197,7 @@ public final class ConfigurationProjection {
             new PanRule(Pattern.compile("/network/"), "Network Configuration"),
             new PanRule(Pattern.compile("/telemetry|/statistics-service"), "Telemetry"));
 
-    private static final Pattern PAN_MEMBER_SPECIFIC = Pattern.compile(
+    static final Pattern PAN_MEMBER_SPECIFIC = Pattern.compile(
             "/deviceconfig/system/(hostname|ip-address|ipv6-address|netmask|type/[^/]+)$|/high-availability/group/election-option/device-priority$|/high-availability/interface/[^/]+/(ip-address|ipv6-address)$|/high-availability/.*peer-ip[^/]*$");
     private static final Pattern PAN_DROPPED_PART = Pattern.compile("^(deviceconfig|entry|localhost\\.localdomain|vsys1)$");
 
@@ -234,84 +233,147 @@ public final class ConfigurationProjection {
     }
 
     public static List<Row> paloAlto(String xml) {
-        Document doc;
-        try {
-            DocumentBuilderFactory f = DocumentBuilderFactory.newInstance();
-            f.setFeature(XMLConstants.FEATURE_SECURE_PROCESSING, true);
-            f.setFeature("http://apache.org/xml/features/disallow-doctype-decl", true);
-            f.setExpandEntityReferences(false);
-            DocumentBuilder db = f.newDocumentBuilder();
-            db.setErrorHandler(null);
-            doc = db.parse(new InputSource(new StringReader(xml)));
-        } catch (Exception e) {
-            return List.of();
-        }
+        return paloAltoIfReadable(xml).orElse(List.of());
+    }
+
+    /** {@link #paloAlto} for a caller that must tell an unreadable document (empty) from one with no settings. */
+    public static Optional<List<Row>> paloAltoIfReadable(String xml) {
+        return xml == null ? Optional.empty() : paloAltoIfReadable(new StringReader(xml));
+    }
+
+    static final Pattern IFACE_PARENT = Pattern.compile("/network/interface/(ethernet|aggregate-ethernet|loopback|vlan|tunnel)(/units)?$");
+
+    /** Subtrees under these tags give no rows (the browser drops them too); they are read only for the counts. */
+    private static final Set<String> PAN_COUNTED_ONLY = Set.of("network", "vsys", "shared");
+
+    /**
+     * One pass over the document as a stream (never a DOM: one device's text can be about 80 MB, and its tree needs
+     * several GiB of heap). Held at any moment: the open elements, the text of the current leaf and the rows.
+     */
+    static Optional<List<Row>> paloAltoIfReadable(Reader xml) {
         Builder b = new Builder();
         int[] counts = new int[4]; // interfaces, vsys, virtual routers, zones
-        walk(doc.getDocumentElement(), "", List.of(), b, counts);
+        StringBuilder path = new StringBuilder();
+        StringBuilder text = new StringBuilder();
+        List<String> names = new ArrayList<>();
+        Deque<int[]> open = new ArrayDeque<>(); // per open element: path length and names size before it
+        int countedOnlyDepth = 0; // depth of the outermost network/vsys/shared element, 0 outside one
+        boolean leaf = false; // the innermost open element has had no child element
+        boolean rootRead = false;
+        try {
+            XMLInputFactory f = XMLInputFactory.newDefaultFactory();
+            f.setProperty(XMLInputFactory.SUPPORT_DTD, false);
+            f.setProperty(XMLInputFactory.IS_SUPPORTING_EXTERNAL_ENTITIES, false);
+            f.setProperty(XMLInputFactory.IS_NAMESPACE_AWARE, false);
+            XMLStreamReader r = f.createXMLStreamReader(xml);
+            while (r.hasNext()) {
+                int event = r.next();
+                int depth = open.size();
+                boolean skipped = countedOnlyDepth != 0 && depth > countedOnlyDepth;
+                switch (event) {
+                    case XMLStreamConstants.DTD -> {
+                        return Optional.empty(); // a doctype is refused
+                    }
+                    case XMLStreamConstants.START_ELEMENT -> {
+                        String tag = qualified(r.getPrefix(), r.getLocalName());
+                        if ("entry".equals(tag)) {
+                            count(path, counts); // path is still the parent's
+                        }
+                        open.push(new int[] {path.length(), names.size()});
+                        path.append('/').append(tag);
+                        if (countedOnlyDepth == 0) {
+                            String name = nameAttribute(r);
+                            if (name != null && !name.isEmpty()) {
+                                names.add(name);
+                            }
+                            if (PAN_COUNTED_ONLY.contains(tag)) {
+                                countedOnlyDepth = open.size();
+                            }
+                        }
+                        leaf = true;
+                        text.setLength(0);
+                    }
+                    case XMLStreamConstants.CHARACTERS, XMLStreamConstants.CDATA, XMLStreamConstants.SPACE -> {
+                        if (leaf && !skipped) {
+                            text.append(r.getTextCharacters(), r.getTextStart(), r.getTextLength());
+                        }
+                    }
+                    case XMLStreamConstants.END_ELEMENT -> {
+                        if (leaf && !skipped) {
+                            pushLeaf(path.toString(), names, text.toString().strip(), b);
+                        }
+                        int[] before = open.pop();
+                        path.setLength(before[0]);
+                        names.subList(before[1], names.size()).clear();
+                        if (depth == countedOnlyDepth) {
+                            countedOnlyDepth = 0;
+                        }
+                        leaf = false;
+                        rootRead = open.isEmpty();
+                    }
+                    default -> {
+                    }
+                }
+            }
+        } catch (XMLStreamException | RuntimeException e) {
+            return Optional.empty();
+        }
+        if (!rootRead) {
+            return Optional.empty();
+        }
         b.push("Network Configuration", "VSYS", String.valueOf(counts[1]), false);
         b.push("Network Configuration", "Virtual Routers", String.valueOf(counts[2]), false);
         b.push("Network Configuration", "Zones", String.valueOf(counts[3]), false);
         b.push("Network Configuration", "Interfaces", String.valueOf(counts[0]), false);
-        return b.rows;
+        return Optional.of(b.rows);
     }
 
-    private static final Pattern IFACE_PARENT = Pattern.compile("/network/interface/(ethernet|aggregate-ethernet|loopback|vlan|tunnel)(/units)?$");
+    private static String qualified(String prefix, String localName) {
+        return prefix == null || prefix.isEmpty() ? localName : prefix + ":" + localName;
+    }
 
-    private static void walk(Element el, String path, List<String> names, Builder b, int[] counts) {
-        String name = el.hasAttribute("name") ? el.getAttribute("name") : null;
-        String tag = el.getTagName();
-        String here = path + "/" + tag;
-        List<String> nextNames = name != null && !name.isEmpty() ? append(names, name) : names;
-        if ("entry".equals(tag)) {
-            if (IFACE_PARENT.matcher(path).find()) {
-                counts[0]++;
-            }
-            if (path.endsWith("/vsys")) {
-                counts[1]++;
-            }
-            if (path.endsWith("/network/virtual-router")) {
-                counts[2]++;
-            }
-            if (path.endsWith("/zone")) {
-                counts[3]++;
+    private static String nameAttribute(XMLStreamReader r) {
+        for (int i = 0; i < r.getAttributeCount(); i++) {
+            if ("name".equals(qualified(r.getAttributePrefix(i), r.getAttributeLocalName(i)))) {
+                return r.getAttributeValue(i);
             }
         }
-        List<Element> children = new ArrayList<>();
-        NodeList nodes = el.getChildNodes();
-        for (int i = 0; i < nodes.getLength(); i++) {
-            if (nodes.item(i).getNodeType() == Node.ELEMENT_NODE) {
-                children.add((Element) nodes.item(i));
-            }
+        return null;
+    }
+
+    private static void count(StringBuilder parent, int[] counts) {
+        if (IFACE_PARENT.matcher(parent).find()) {
+            counts[0]++;
         }
-        if (children.isEmpty()) {
-            String value = el.getTextContent() == null ? "" : el.getTextContent().strip();
-            if (here.contains("/network/") || here.contains("/vsys/") || here.contains("/shared/")) {
-                return;
-            }
-            if ("[REDACTED]".equals(value)) {
-                return;
-            }
-            String section = "Other";
-            for (PanRule r : PAN_RULES) {
-                if (r.test().matcher(here).find()) {
-                    section = r.section();
-                    break;
-                }
-            }
-            boolean member = PAN_MEMBER_SPECIFIC.matcher(here).find();
-            b.push(section, panLabel(here, nextNames), value.isEmpty() ? "(set, no value)" : value, member);
+        if (endsWith(parent, "/vsys")) {
+            counts[1]++;
+        }
+        if (endsWith(parent, "/network/virtual-router")) {
+            counts[2]++;
+        }
+        if (endsWith(parent, "/zone")) {
+            counts[3]++;
+        }
+    }
+
+    private static boolean endsWith(StringBuilder value, String suffix) {
+        int from = value.length() - suffix.length();
+        return from >= 0 && value.indexOf(suffix, from) == from;
+    }
+
+    private static void pushLeaf(String here, List<String> names, String value, Builder b) {
+        if ("[REDACTED]".equals(value)) {
             return;
         }
-        for (Element child : children) {
-            walk(child, here, nextNames, b, counts);
+        String section = "Other";
+        for (PanRule r : PAN_RULES) {
+            if (r.test().matcher(here).find()) {
+                section = r.section();
+                break;
+            }
         }
-    }
-
-    private static List<String> append(List<String> list, String value) {
-        List<String> out = new ArrayList<>(list);
-        out.add(value);
-        return out;
+        boolean member = PAN_MEMBER_SPECIFIC.matcher(here).find();
+        b.push(section, panLabel(here, names), value.isEmpty() ? "(set, no value)" : value, member);
     }
 
     // ---------------------------------------------------------------------------------------------- Cluster

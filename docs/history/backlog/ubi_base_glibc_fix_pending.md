@@ -7,3 +7,5 @@ status: planned · target: BASE_IMAGE_REFRESH record s8
 2026-11-14 backlog truth: still open (P2, size S). Today: Scan acceptances stay until vendor ships a fix; periodic check. Evidence: BASE_IMAGE_REFRESH record s8: glibc 2.34-283.el9_8 MEDIUM findings wait for Red Hat package
 
 2026-11-18 (PO decision 'Evet, ekle', PO_DECISION_RECORD_2026_11_18_RUNTIME_PACKAGE_UPDATE.md): ui2/Containerfile now runs a resilient microdnf -y update --setopt=install_weak_deps=0 step in the runtime stage before the offline python3* RPM removal, so published Red Hat UBI 9 RPM fixes (including glibc, curl-minimal, libcurl-minimal, expat, krb5-libs, openssl-libs, libxml2, util-linux) land on the next image build without waiting for a new base-image digest. Verify on the next HOST-A build and retire the resolved baseline acceptances once scanned.
+
+2026-12-24 backlog truth: waits for an external fix (Red Hat package), none of the four. Periodic check after each image build.

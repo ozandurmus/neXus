@@ -16,3 +16,5 @@ status: planned · target: Due 2026-11-19 morning; PR b86b93ae, 1fa4e9f1
 2026-11-29 epic split (PO 2026-11-29): 3 P1 children, 2 done, 1 open: verify_first_scheduled_mds_export_and_asa_saved_state__mds_export (done); verify_first_scheduled_mds_export_and_asa_saved_state__asa_mask_pins (done); verify_first_scheduled_mds_export_and_asa_saved_state__asa_counts_run (open). Each child's title carries its done criterion. Every engineering child is done; only the [REAL-ENV] PO run is open. The epic status (planned) is left as it was. Companion item: asa_mask_token_real_unit_check (mask token on a real unit).
 
 2026-12-18 (target pointer cleanup for GOV.ORCH.9 budget; full earlier target string preserved verbatim): ASA saved-state half only; MDS export half verified (PO 2026-11-23); PR 1fa4e9f1
+
+2026-12-24 backlog truth: waits for device access. PO counts-only run.

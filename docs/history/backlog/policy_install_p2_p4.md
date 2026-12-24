@@ -7,3 +7,5 @@ status: planned · target: OPERATIONS_POLICY_INSTALL_CONTRACT_DRAFT_2026_11_17 (
 2026-11-29: P1 monitoring state-derivation decision-table oracle added (PolicyInstallStateDerivationOracleTest: Check Point, Palo Alto, ASA and FortiGate tables enumerated against the frozen contract sections 3.1 to 3.4, non-vacuity floors, aggregate row/paging/masking checks). It found two derivation gaps, both fixed towards the contract: a Check Point context spelled "vs_0" (not in the contract's VS0 list) could reach INSTALLED, and a Palo Alto reported policy name with an unknown device group name could reach INSTALLED; one masking gap is pinned @Disabled (row_id of an unenrolled target carries the raw management name). Automated validation only; no device command, no real-environment evidence.
 
 2026-12-18 (target pointer cleanup for GOV.ORCH.9 budget; full earlier target string preserved verbatim): OPERATIONS_POLICY_INSTALL_CONTRACT_DRAFT_2026_11_17 (DRAFT); blocked on GI-1..GI-10 measurements and a constitutional amendment
+
+2026-12-24 backlog truth: waits for PO decision. Constitutional amendment and GI-1..GI-10 measurements.

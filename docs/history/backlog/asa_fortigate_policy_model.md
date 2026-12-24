@@ -66,3 +66,5 @@ Open for the PO: whether Rule.comment (ASA ACL remark lines, joined into the rul
 2026-11-30 (lane q-20261130-1251-G1236-D72-p1-asa-fgt-usage-controls): usage_controls_words done; automated validation only, no real-environment claim.
 
 2026-12-18 (target pointer cleanup for GOV.ORCH.9 budget; full earlier target string preserved verbatim): ACI decision 2026-11-14; hygiene pins a845e91c and 77fcb654; lookup and hygiene shadow oracle and scale tests 94e11e87 (automated only); real-env checklist DRAFT d7386ead, not run
+
+2026-12-24 backlog truth: waits for PO decision. Open children are PO answers and the PO real-environment checklist.

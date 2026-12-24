@@ -15,3 +15,5 @@ Target (full): docs/design/PO_DECISION_RECORD_2026_10_09_NSPM_WAVE1.md
 2026-11-14 backlog truth: still open (P2, size S). Today: Features live; formal PO acceptance and next unknown-reduction levers open. Evidence: PRs 569, 644, 695-761 shipped; PO acceptance still open; next levers in POLICY_UNKNOWN_REDUCTION_PLAN_2026_11_05
 
 Hygiene fleet summary counts UNKNOWN shadowing verdicts by reason and by blocker reason (02329517).
+
+2026-12-24 backlog truth: waits for PO decision. PO acceptance.

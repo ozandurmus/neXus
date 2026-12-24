@@ -1,6 +1,6 @@
 # Release applies the committed manifest of service/configuration/compliance/policy; worker still image+fallback patch only
 
-status: in_progress · target: tools/delivery/module_deploy.py (SYNCED_MANIFESTS)
+status: automated_validated · target: tools/delivery/module_deploy.py (SYNCED_MANIFESTS)
 
 2026-10-18: policy, service, configuration and compliance are now rendered with the candidate image, server-side diffed before the drain and applied after it (live replica count kept; rollback restores the digest only). Open: the worker (JAVA_TOOL_OPTIONS fallback flag is added at run time; rendering it into the manifest is needed first), and real-env validation on the next release.
 
@@ -13,3 +13,5 @@ status: in_progress · target: tools/delivery/module_deploy.py (SYNCED_MANIFESTS
 2026-11-15 10:00 backlog refresh: 2026-11-15: worker is now in SYNCED_MANIFESTS (tools/delivery/module_deploy.py; commit 'Fail fast on failed module e2e jobs and sync worker manifest on deploy', on main). Left open: real-env validation of the synced modules on a release.
 
 2026-11-16 backlog refresh (origin/main db9b2ecd, live through batch 14, schema V242): the backup module manifest joined the worker in SYNCED_MANIFESTS (service, configuration, compliance, policy, backup, worker). The deploys of batches 10-14 applied them; no dedicated drift check on the live objects was run in this refresh, so real-env validation stays open.
+
+2026-12-24 backlog truth: The worker is in SYNCED_MANIFESTS with the other modules and the fallback flag is in deploy/ui2/52-worker-deployment.yaml (tools/delivery/module_deploy.py; tools/tests/test_manifest_sync.py). Missing proof: no drift comparison of the live objects against the committed manifests is recorded.

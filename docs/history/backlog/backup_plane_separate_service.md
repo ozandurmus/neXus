@@ -11,3 +11,5 @@ Title (full): Deliver the backup plane as the independent service the reviewed a
 Target (full): docs/design/ASTRA_BACKUP_ENGINE_ARCHITECTURE_REVIEW.md; PO decision 2026-09-20 relay NXS-LOCAL-0347 seq 5
 
 2026-11-14 backlog truth: still open (P2, size L). Today: Backup vault and device credentials still live in worker/service processes. Evidence: Contract still DRAFT (UI2_BACKUP_PLANE_SEPARATION_CONTRACT.md); no backup deployment in deploy/ui2
+
+2026-12-24 backlog truth: waits for PO decision. Contract is DRAFT with five open decisions; freeze needed.

@@ -2,6 +2,7 @@ package com.securityexpert.nexus.ui2.service.search;
 
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
@@ -10,7 +11,8 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
-import java.util.stream.Collectors;
+import java.util.concurrent.locks.ReentrantLock;
+import java.util.function.LongSupplier;
 
 import org.jooq.Record;
 import org.springframework.stereotype.Service;
@@ -33,12 +35,23 @@ public final class GlobalSearchService {
     private final DevicePlatformFactsRepository facts;
     private final TransactionBoundary transactions;
     private final PrivacyMaskingResponseBodyAdvice masking;
-    // 105 devices today; old runs are evicted so a long-lived service cannot retain unbounded configuration rows.
-    private final Map<String, List<ConfigurationProjection.Row>> rowsByRun = new LinkedHashMap<>() {
-        @Override protected boolean removeEldestEntry(Map.Entry<String, List<ConfigurationProjection.Row>> eldest) {
-            return size() > 128;
-        }
-    };
+    /*
+     * Cache bounds. Entries of runs that are no longer current are dropped at the next load; what remains is at most
+     * MAX_CACHED_RUNS runs and MAX_CACHED_ROWS rows together, eldest out first. A run with more than MAX_ROWS_PER_RUN
+     * rows is reported as not searched.
+     */
+    static final int MAX_CACHED_RUNS = 512;
+    static final int MAX_CACHED_ROWS = 1_500_000;
+    static final int MAX_ROWS_PER_RUN = 500_000;
+    /** A run whose text could not be projected is read again after this long (or at once under a new run id). */
+    static final Duration RETRY_FAILED_AFTER = Duration.ofMinutes(10);
+    private static final System.Logger LOG = System.getLogger(GlobalSearchService.class.getName());
+
+    // Both maps are guarded by rowsByRun; loading is held by the one request that reads and projects texts.
+    private final Map<String, List<ConfigurationProjection.Row>> rowsByRun = new LinkedHashMap<>();
+    private final Map<String, Long> failedAt = new HashMap<>();
+    private final ReentrantLock loading = new ReentrantLock();
+    LongSupplier nanoTime = System::nanoTime;
 
     public GlobalSearchService(DeviceRepository devices, DevicePlatformFactsRepository facts,
             TransactionBoundary transactions, PrivacyMaskingResponseBodyAdvice masking,
@@ -140,7 +153,8 @@ public final class GlobalSearchService {
                 + "where device_id = p.device_id and read_kind = 'active' and sanitized_text is not null "
                 + "order by collected_at desc limit 1) a on p.vendor = 'palo_alto'")
                 .map(r -> new RunRef(r.get("device_id", String.class), r.get("run_id", String.class), r.get("vendor", String.class))));
-        loadRows(runs);
+        Map<String, List<ConfigurationProjection.Row>> rowsOf = loadRows(runs);
+        int notSearched = 0;
         // One hit per (section, setting): the same setting on 38 members is one answer with a device count, not 38
         // rows from the first device (live check 2026-09-23). The sample is the first device in list order.
         Map<String, Map<String, Object>> settingGroups = new LinkedHashMap<>();
@@ -149,8 +163,11 @@ public final class GlobalSearchService {
             if (run.runId() == null) continue;
             Map<String, Object> identity = identityById.get(run.deviceId());
             if (identity == null) continue;
-            List<ConfigurationProjection.Row> rows;
-            synchronized (rowsByRun) { rows = rowsByRun.getOrDefault(run.runId(), List.of()); }
+            List<ConfigurationProjection.Row> rows = rowsOf.get(run.runId());
+            if (rows == null) {
+                notSearched++;
+                continue;
+            }
             for (ConfigurationProjection.Row row : rows) {
                 String section = display(row.section(), masked);
                 String setting = display(row.setting(), masked);
@@ -208,6 +225,8 @@ public final class GlobalSearchService {
         });
         Map<String, Object> answer = new java.util.LinkedHashMap<>(limited(deviceHits, settings, evidence, limit));
         answer.put("searched_modules", searched);
+        // Devices whose configuration could not be searched: with any, "no setting found" is not the whole answer.
+        if (inventory) answer.put("devices_not_searched", notSearched);
         return answer;
     }
 
@@ -226,27 +245,93 @@ public final class GlobalSearchService {
         return Map.of("devices", d, "settings", s, "evidence", e);
     }
 
-    private void loadRows(List<RunRef> runs) {
-        Set<String> missing;
-        synchronized (rowsByRun) {
-            missing = runs.stream().map(RunRef::runId).filter(Objects::nonNull)
-                    .filter(id -> !rowsByRun.containsKey(id)).collect(Collectors.toSet());
+    /**
+     * The rows of every run that could be projected; a run missing from the answer was not. One load at a time for the
+     * whole service: a request that waits finds the rows of the running load in the cache. One text is held at a time.
+     */
+    private Map<String, List<ConfigurationProjection.Row>> loadRows(List<RunRef> runs) {
+        Map<String, String> pending = new LinkedHashMap<>();
+        for (RunRef run : runs) {
+            if (run.runId() != null) pending.put(run.runId(), run.vendor());
         }
-        if (missing.isEmpty()) return;
-        Map<String, String> vendors = runs.stream().filter(r -> r.runId() != null)
-                .collect(Collectors.toMap(RunRef::runId, RunRef::vendor, (a, b) -> a));
-        Map<String, List<ConfigurationProjection.Row>> loaded = transactions.inTransaction(dsl -> {
-            Map<String, List<ConfigurationProjection.Row>> out = new HashMap<>();
-            for (Record r : dsl.fetch("select run_id, sanitized_text from device_configuration_run where run_id = any({0})",
-                    (Object) missing.toArray(String[]::new))) {
-                String id = r.get("run_id", String.class);
-                String text = r.get("sanitized_text", String.class);
-                if (text != null) out.put(id, "palo_alto".equals(vendors.get(id))
-                        ? ConfigurationProjection.paloAlto(text) : ConfigurationProjection.checkPoint(text));
+        Set<String> current = Set.copyOf(pending.keySet());
+        Map<String, List<ConfigurationProjection.Row>> out = new HashMap<>();
+        takeKnown(pending, out);
+        if (pending.isEmpty()) return out;
+        loading.lock();
+        try {
+            synchronized (rowsByRun) {
+                rowsByRun.keySet().retainAll(current);
+                failedAt.keySet().retainAll(current);
             }
-            return out;
-        });
-        synchronized (rowsByRun) { rowsByRun.putAll(loaded); }
+            takeKnown(pending, out);
+            pending.forEach((runId, vendor) -> {
+                List<ConfigurationProjection.Row> rows = project(runId, vendor);
+                synchronized (rowsByRun) {
+                    if (rows == null) {
+                        failedAt.put(runId, nanoTime.getAsLong());
+                    } else {
+                        failedAt.remove(runId);
+                        rowsByRun.put(runId, rows);
+                        out.put(runId, rows);
+                        evict();
+                    }
+                }
+            });
+        } finally {
+            loading.unlock();
+        }
+        return out;
+    }
+
+    /** Moves cached runs to {@code out}; drops them and the recently failed ones from {@code pending}. */
+    private void takeKnown(Map<String, String> pending, Map<String, List<ConfigurationProjection.Row>> out) {
+        synchronized (rowsByRun) {
+            long now = nanoTime.getAsLong();
+            pending.keySet().removeIf(runId -> {
+                List<ConfigurationProjection.Row> rows = rowsByRun.get(runId);
+                if (rows != null) {
+                    out.put(runId, rows);
+                    return true;
+                }
+                Long failed = failedAt.get(runId);
+                return failed != null && now - failed < RETRY_FAILED_AFTER.toNanos();
+            });
+        }
+    }
+
+    /** Null when this run's text cannot be projected. A database error is not that: it fails the request. */
+    private List<ConfigurationProjection.Row> project(String runId, String vendor) {
+        String cause;
+        try {
+            String text = transactions.inTransaction(dsl -> {
+                Record r = dsl.fetchOne("select sanitized_text from device_configuration_run where run_id = {0}", runId);
+                return r == null ? null : r.get("sanitized_text", String.class);
+            });
+            if (text == null) {
+                cause = "no text";
+            } else {
+                List<ConfigurationProjection.Row> rows = "palo_alto".equals(vendor)
+                        ? ConfigurationProjection.paloAltoIfReadable(text).orElse(null)
+                        : ConfigurationProjection.checkPoint(text);
+                if (rows != null && rows.size() <= MAX_ROWS_PER_RUN) return rows;
+                cause = rows == null ? "unreadable" : "too many rows";
+            }
+        } catch (OutOfMemoryError | StackOverflowError e) {
+            // Only this projection's objects fill the heap here, and they are released with the frame.
+            cause = e.getClass().getSimpleName();
+        }
+        LOG.log(System.Logger.Level.WARNING, "[GLOBAL_SEARCH] configuration run {0} not searched: {1}", runId, cause);
+        return null;
+    }
+
+    private void evict() {
+        long total = rowsByRun.values().stream().mapToLong(List::size).sum();
+        var eldest = rowsByRun.values().iterator();
+        while (eldest.hasNext() && (rowsByRun.size() > MAX_CACHED_RUNS || total > MAX_CACHED_ROWS)) {
+            total -= eldest.next().size();
+            eldest.remove();
+        }
     }
 
     private Map<String, Object> identity(DeviceSummaryRecord device, DevicePlatformFacts platform) {

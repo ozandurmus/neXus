@@ -1,5 +1,5 @@
 # Project queue (generated — do not edit; run: py tools/delivery/project_queue.py render)
-Build: NXS-LOCAL-0427 · Track: PCP.x · Generated: 2026-12-24T00:02:34Z
+Build: NXS-LOCAL-0427 · Track: PCP.x · Generated: 2026-12-24T00:54:10Z
 
 ## Now
 - NXS-LOCAL-0427 — Policy Insights for Palo Alto in the read-only list and detail, ASA/FortiGate lookup and hygiene oracle tests, zone matrix evaluator oracle, Reports CLI parity, Script Execution repository PostgreSQL proof, aiview sweeps, log detection root cause G980 (automated_validated)
@@ -65,7 +65,6 @@ Build: NXS-LOCAL-0427 · Track: PCP.x · Generated: 2026-12-24T00:02:34Z
 - P1/planned zone_matrix_delivery__real_env_checklist
 - P1/planned zone_matrix_step_4b2__scale_run
 - P2/in_progress aiview_masked_readonly_admin
-- P2/in_progress manifest_drift_service_worker_configuration_policy
 - P2/in_progress policy_insights_p2
 - P2/in_progress static_route_add_delete
 - P2/in_progress ui2_database_roles_and_data_ownership
@@ -80,14 +79,11 @@ Build: NXS-LOCAL-0427 · Track: PCP.x · Generated: 2026-12-24T00:02:34Z
 - P2/planned cyberark_device_credentials
 - P2/planned deploy1_evidence_egress_policy
 - P2/planned fortigate_a0_fg_18_20_defects
-- P2/planned ha_policy_pair_merge_and_count
-- P2/planned hosta_test_namespace_apply
 - P2/planned https_configuration_collect
 - P2/planned mc_device_health_read_decision
 - P2/planned module_independence_phase2_steps_5_to_11
 - P2/planned module_per_pod_split
 - P2/planned nspm_wave1_acceptance
-- P2/planned pan_change_actor_submitted_join_gap
 - P2/planned path_analysis_phase_b
 - P2/planned platform_backup_step1_host_roll
 - P2/planned policy_gaps_engine_attribution_harness_run
@@ -100,13 +96,10 @@ Build: NXS-LOCAL-0427 · Track: PCP.x · Generated: 2026-12-24T00:02:34Z
 - P2/planned ubi_base_glibc_fix_pending
 - P2/planned zone_matrix_attention_severity_po
 - P2/planned zone_matrix_step_7_remaining
-- P2/planned zone_matrix_steps_3_plus
 - P3/planned CP-SHELL-M2-LAB-READ
 - P3/planned aiview_job_transcript_masked_read_decision
-- P3/planned aiview_sweep_test_hosta_cause
 - P3/planned asa_mask_token_real_unit_check
 - P3/planned backup_claim_time_authorization_recheck
-- P3/planned backup_module_cutover_authorization
 - P3/planned corporate_inspection_ca_verify_with_it
 - P3/planned cp_policy_chunked_hits_acceptance
 - P3/planned cp_vsx_config_collected_without_vs_context
@@ -114,11 +107,9 @@ Build: NXS-LOCAL-0427 · Track: PCP.x · Generated: 2026-12-24T00:02:34Z
 - P3/planned device_admin_accounts_and_privileges
 - P3/planned device_upgrade_dates_vendor_reads
 - P3/planned enterprise_platform_conformance
-- P3/planned estate_view_review_open_points
 - P3/planned fmg_link_state_diagnose_nic
 - P3/planned fortigate_route_changes_via_fortimanager
 - P3/planned full_regression_architecture_test_oom
-- P3/planned github_open_pr_triage
 - P3/planned hosta_apparmor_stacked_label_override
 - P3/planned https_inventory_collect_radware
 - P3/planned legacy_python_separation

@@ -101,15 +101,6 @@
       "note": ""
     },
     {
-      "id": "github_open_pr_triage",
-      "category": "governance",
-      "title": "Decide the 21 open GitHub PRs (2026-09-15..17)",
-      "status": "planned",
-      "priority": "P3",
-      "target": "docs/operations/OPEN_PR_TRIAGE_2026_09_23.md",
-      "note": ""
-    },
-    {
       "id": "aiview_masked_readonly_admin",
       "category": "security",
       "title": "aiview as a masked read-only administrator",
@@ -223,15 +214,6 @@
       "status": "planned",
       "priority": "P2",
       "target": "PO_DECISION_RECORD_2026_10_09_NSPM_WAVE1.md",
-      "note": ""
-    },
-    {
-      "id": "manifest_drift_service_worker_configuration_policy",
-      "category": "ui2",
-      "title": "Worker still image+fallback patched; others use manifests",
-      "status": "in_progress",
-      "priority": "P2",
-      "target": "tools/delivery/module_deploy.py (SYNCED_MANIFESTS)",
       "note": ""
     },
     {
@@ -388,15 +370,6 @@
       "note": ""
     },
     {
-      "id": "zone_matrix_steps_3_plus",
-      "category": "policy",
-      "title": "Zone matrix steps 3 and later (designed, not built)",
-      "status": "planned",
-      "priority": "P2",
-      "target": "",
-      "note": ""
-    },
-    {
       "id": "support_bundle_collection_s3_s8",
       "category": "collection",
       "title": "Support bundle collection: S7 PO-attended pilot, S8 vendor upload, and leftover work directory cleanup",
@@ -514,15 +487,6 @@
       "note": ""
     },
     {
-      "id": "pan_change_actor_submitted_join_gap",
-      "category": "collection",
-      "title": "Panorama config-log change actor: commits logged Submitted while the join needs Succeeded",
-      "status": "planned",
-      "priority": "P2",
-      "target": "",
-      "note": ""
-    },
-    {
       "id": "backup_claim_time_authorization_recheck",
       "category": "Backup / Security",
       "title": "Backup claim-time authorization re-check (BK-12/BW-4; from branch feature/backup-claim-authorization)",
@@ -541,39 +505,12 @@
       "note": ""
     },
     {
-      "id": "estate_view_review_open_points",
-      "category": "ui2",
-      "title": "Estate view review: PO points (7-day versus 24 h stale backup rule) and unverified fixes 1 and 7",
-      "status": "planned",
-      "priority": "P3",
-      "target": "docs/reviews/ESTATE_VIEW_EFFECTIVENESS_REVIEW_2026_11_21.md",
-      "note": ""
-    },
-    {
-      "id": "backup_module_cutover_authorization",
-      "category": "deploy",
-      "title": "Backup module cutover to ui2-backup: prepared, not performed; needs a PO authorization reference",
-      "status": "planned",
-      "priority": "P3",
-      "target": "docs/operations/BACKUP_MODULE_CUTOVER.md; tools/delivery/module_deploy.py --ownership-transfer (a4b00131)",
-      "note": ""
-    },
-    {
       "id": "preview_golden_database_rollout",
       "category": "deploy",
       "title": "Preview golden database: operator roll-out on the host (refresh script, nightly cron, first-run checks)",
       "status": "planned",
       "priority": "P3",
       "target": "docs/operations/PREVIEW_GOLDEN_DATABASE.md (fb373545)",
-      "note": ""
-    },
-    {
-      "id": "ha_policy_pair_merge_and_count",
-      "category": "policy",
-      "title": "HA policy pairs: merge and count a pair once (follow-up to HA_POLICY_DIVERGENT)",
-      "status": "planned",
-      "priority": "P2",
-      "target": "",
       "note": ""
     },
     {
@@ -649,15 +586,6 @@
       "note": ""
     },
     {
-      "id": "hosta_test_namespace_apply",
-      "category": "agent_operations",
-      "title": "HOST-A test namespace ui2-test: PO approval, one-time image build and apply (built and tested offline only; design DRAFT)",
-      "status": "planned",
-      "priority": "P2",
-      "target": "287515a6: docs/design/HOSTA_TEST_NAMESPACE_2026_11_24.md",
-      "note": ""
-    },
-    {
       "id": "zone_matrix_attention_severity_po",
       "category": "policy",
       "title": "Zone matrix Overview attention row: PO to confirm the severity default (critical/serious/UNKNOWN is an engineering default)",
@@ -673,15 +601,6 @@
       "status": "planned",
       "priority": "P3",
       "target": "2a1a3e13; AsaConfigRelationMaskShapesTest",
-      "note": ""
-    },
-    {
-      "id": "aiview_sweep_test_hosta_cause",
-      "category": "engineering",
-      "title": "AiviewRawVersusMaskedSweepTest failure on the HOST-A namespace: cause not established, next run names the exception class",
-      "status": "planned",
-      "priority": "P3",
-      "target": "b2aec1f5",
       "note": ""
     },
     {
