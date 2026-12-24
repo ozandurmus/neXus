@@ -201,7 +201,7 @@ class OfflineAnalysisRawViewApiTest {
     }
 
     @Test void noRouteReturnsTheUploadedFileAndTheStoredResultCarriesNoFileKey() throws Exception {
-        // Every mapping of every controller that mentions an offline analysis: exactly the four the gate table knows.
+        // Every mapping of every controller that mentions an offline analysis: exactly the ones the gate table knows.
         var scanner = new ClassPathScanningCandidateComponentProvider(false);
         scanner.addIncludeFilter(new AnnotationTypeFilter(org.springframework.stereotype.Controller.class));
         var routes = new TreeSet<String>(); var offlineMethods = new ArrayList<Method>();
@@ -223,7 +223,9 @@ class OfflineAnalysisRawViewApiTest {
         }
         assertEquals(new TreeSet<>(List.of("[GET] /api/v2/policy/policies/{id}/offline-analyses", "[GET] /api/v2/policy/offline-analyses/{id}",
             "[DELETE] /api/v2/policy/offline-analyses/{id}", "[POST] /api/v2/policy/policies/{id}/offline-analyses",
-            "[POST] /api/v2/policy/offline-analyses", "[GET] /api/v2/policy/offline-analyses")), routes);
+            "[POST] /api/v2/policy/offline-analyses", "[GET] /api/v2/policy/offline-analyses",
+            // Reads an uploaded log too; answers with the proposed rules, never with the file, and stores nothing.
+            "[POST] /api/v2/policy/policies/{id}/rule-tightening")), routes);
         assertEquals(Set.of("GET /api/v2/policy/policies/*/offline-analyses", "GET /api/v2/policy/offline-analyses/*",
             "DELETE /api/v2/policy/offline-analyses/*", "POST /api/v2/policy/policies/*/offline-analyses",
             "POST /api/v2/policy/offline-analyses", "GET /api/v2/policy/offline-analyses"),

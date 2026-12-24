@@ -8,8 +8,8 @@ import com.securityexpert.nexus.ui2.service.policy.PolicyRegion.Dim;
 import com.securityexpert.nexus.ui2.service.policy.RuleTightening.Flow;
 import com.securityexpert.nexus.ui2.service.policy.RuleTightening.Limits;
 import com.securityexpert.nexus.ui2.service.policy.RuleTightening.Proposed;
+import com.securityexpert.nexus.ui2.testsupport.TestTimeouts;
 import java.math.BigInteger;
-import java.time.Duration;
 import java.util.*;
 import org.junit.jupiter.api.Test;
 
@@ -117,7 +117,7 @@ class RuleTighteningTest {
     @Test void theLargestAllowedInputEndsInBoundedTime() {
         var random = new Random(7); Set<Flow> observed = new HashSet<>();
         while (observed.size() < Limits.DEFAULT.maxFlows()) observed.add(new Flow(ip("10.0.0.0") + random.nextInt(4000), ip("10.64.0.0") + random.nextInt(400), random.nextInt(40)));
-        assertTimeoutPreemptively(Duration.ofSeconds(120), () -> {
+        assertTimeoutPreemptively(TestTimeouts.scaledSeconds(120), () -> {
             long start = System.nanoTime();
             var result = RuleTightening.synthesize(observed, WIDE.withMaxRules(Limits.MOST_RULES));
             System.out.println("RULE_TIGHTENING_MEASURE relations=" + observed.size() + " rulesNeeded=" + result.rulesNeeded() + " synthesisMs=" + (System.nanoTime() - start) / 1_000_000);
