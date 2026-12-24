@@ -1022,7 +1022,7 @@ export interface PolicyPanScope { scopeRef: string; scopeKind: "SHARED" | "DEVIC
 export interface PolicyPanInventory { inventoryStatus: string; inventoryReason: string | null; scopes: PolicyPanScope[];
   oldestCollectedAt: string | null; inventoryNote: string }
 
-export interface PolicyObjectPage { objects: PolicyInventoryObject[]; total: number; page: number; pageSize: number; expiringHorizonDays?: number; types: PolicyTypeState[]; usageGaps?: string[]; inventory?: PolicyPanInventory }
+export interface PolicyObjectPage { objects: PolicyInventoryObject[]; total: number; page: number; pageSize: number; expiringHorizonDays?: number; types: PolicyTypeState[]; usageGaps?: string[]; inventory?: PolicyPanInventory; labelFilter?: { values: string[]; containerMatches: boolean } }
 
 export interface PolicyUsage {
   object: PolicyInventoryObject; rules: { policyId: string; policyName: string; layerRef: string; layerName: string; ruleId: string; number: number }[];
@@ -1040,8 +1040,8 @@ export interface PolicyInstallationPage { installations: PolicyInstallation[]; t
 const policyDomainPath = (source: string, domain: string, view: string, page: number, q = "") =>
   `/api/v2/policy/domains/${encodeURIComponent(domain)}/${view}?source=${encodeURIComponent(source)}&page=${page}&q=${encodeURIComponent(q)}`;
 
-export const getPolicyObjects = (source: string, domain: string, page = 0, q = "", type = "", hygiene = "", sort = "", order = "", scheduleState = "") =>
-  call<PolicyObjectPage>(`${policyDomainPath(source, domain, "objects", page, q)}&type=${encodeURIComponent(type)}&hygiene=${encodeURIComponent(hygiene)}${policySortParam(sort, order)}${scheduleState ? `&scheduleState=${encodeURIComponent(scheduleState)}` : ""}`, "GET");
+export const getPolicyObjects = (source: string, domain: string, page = 0, q = "", type = "", hygiene = "", sort = "", order = "", scheduleState = "", labels = "") =>
+  call<PolicyObjectPage>(`${policyDomainPath(source, domain, "objects", page, q)}&type=${encodeURIComponent(type)}&hygiene=${encodeURIComponent(hygiene)}${policySortParam(sort, order)}${scheduleState ? `&scheduleState=${encodeURIComponent(scheduleState)}` : ""}${labels ? `&labels=${encodeURIComponent(labels)}` : ""}`, "GET");
 
 /**
  * The Objects tab's list for the same search, type, hygiene filter, schedule state and sort, as one CSV file (no paging; the server holds

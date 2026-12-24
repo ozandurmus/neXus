@@ -52,7 +52,7 @@ public final class PolicyPrivacy {
             PolicyProposalMerges.INCOMPLETE, PolicyProposalMerges.NO_CANDIDATE);
     private static final Set<String> MERGE_EQUIVALENCE = Set.of(PolicyReorder.EQUIVALENT, PolicyMerge.NOT_PROVEN);
 
-    /** The label filter echo ({@link PolicyLabelFilter}): label and group ids, opaque policy ids and one flag; never a name. */
+    /** The label filter echo ({@link PolicyLabelFilter}): label and group ids, opaque policy ids and one flag of the answer; never a name. */
     private static Object maskLabelFilter(Object value) {
         Map<String, Object> out = new LinkedHashMap<>();
         if (!(value instanceof Map<?, ?> filter)) return out;
@@ -61,6 +61,7 @@ public final class PolicyPrivacy {
         // Policy ids are the opaque ids the policy list already carries under "id".
         if (filter.get("policyIds") instanceof List<?> ids) out.put("policyIds", ids.stream().filter(String.class::isInstance).toList());
         if (filter.get("policyMatches") instanceof Boolean matches) out.put("policyMatches", matches);
+        if (filter.get("containerMatches") instanceof Boolean matches) out.put("containerMatches", matches);
         return out;
     }
 

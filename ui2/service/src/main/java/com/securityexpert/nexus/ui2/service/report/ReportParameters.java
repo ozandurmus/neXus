@@ -33,7 +33,16 @@ import com.securityexpert.nexus.ui2.service.zonematrix.ZoneMatrixSummaryView;
  */
 public record ReportParameters(LocalDate from, LocalDate to, String framework, String policyId, String outcome,
         boolean includeBlocksAppendix, String assessmentId, String licenseScope, String proposalId, String findingQueue,
-        Integer unusedDays, boolean unusedDaysFromSetting, String findingAction, String accessRunId) {
+        Integer unusedDays, boolean unusedDaysFromSetting, String findingAction, String accessRunId, String labels,
+        String labelWords) {
+
+    /** Every parameter but the label filter. */
+    public ReportParameters(LocalDate from, LocalDate to, String framework, String policyId, String outcome,
+            boolean includeBlocksAppendix, String assessmentId, String licenseScope, String proposalId, String findingQueue,
+            Integer unusedDays, boolean unusedDaysFromSetting, String findingAction, String accessRunId) {
+        this(from, to, framework, policyId, outcome, includeBlocksAppendix, assessmentId, licenseScope, proposalId, findingQueue,
+                unusedDays, unusedDaysFromSetting, findingAction, accessRunId, null, null);
+    }
 
     /** Every parameter but the access path run of ACC-01. */
     public ReportParameters(LocalDate from, LocalDate to, String framework, String policyId, String outcome,
@@ -106,6 +115,9 @@ public record ReportParameters(LocalDate from, LocalDate to, String framework, S
     public static final String FINDING_QUEUE = "finding_queue";
     public static final String UNUSED_DAYS = "unused_days";
     public static final String FINDING_ACTION = "finding_action";
+    /** The {@code parameters_json} keys of the label filter: the chosen labels in words, and their ids. */
+    public static final String LABELS = "labels";
+    public static final String LABEL_IDS = "label_ids";
     /** The closed rule action filter of the {@code broad} queue; absent means every action. */
     public static final List<String> FINDING_ACTIONS = List.of("ALLOW", "DENY", "OTHER");
     /** The closed POL-01 finding queues: the six Insights Action Queues and every insight of the policy. */
@@ -266,6 +278,34 @@ public record ReportParameters(LocalDate from, LocalDate to, String framework, S
                 proposalId, findingQueue, unusedDays, unusedDaysFromSetting, value);
     }
 
+    /**
+     * {@code this} with the label filter's values (label ids and {@code none.<groupId>}, comma separated; blank: no filter).
+     * Refused on a report that offers none. Whether each value names a label in use is decided by the report service.
+     */
+    public ReportParameters withLabels(ReportTemplate template, String raw) {
+        String value = raw == null ? "" : java.util.Arrays.stream(raw.split(",")).map(String::strip).filter(v -> !v.isEmpty())
+                .distinct().collect(java.util.stream.Collectors.joining(","));
+        if (value.isEmpty()) return this;
+        if (template.labelTargets() == ReportTemplate.LabelTargets.NONE) {
+            throw new Invalid("INVALID_PARAMETER", "This report takes no label filter");
+        }
+        return new ReportParameters(from, to, framework, policyId, outcome, includeBlocksAppendix, assessmentId, licenseScope,
+                proposalId, findingQueue, unusedDays, unusedDaysFromSetting, findingAction, accessRunId, value, null);
+    }
+
+    /** {@code this} with the chosen filter in words, as the report header names it. */
+    ReportParameters withLabelWords(String words) {
+        return new ReportParameters(from, to, framework, policyId, outcome, includeBlocksAppendix, assessmentId, licenseScope,
+                proposalId, findingQueue, unusedDays, unusedDaysFromSetting, findingAction, accessRunId, labels, words);
+    }
+
+    /** {@link #asMap()} as a rendered header prints it: the labels by name, without their ids. */
+    public Map<String, String> headerMap() {
+        Map<String, String> m = asMap();
+        m.remove(LABEL_IDS);
+        return m;
+    }
+
     /** {@code this} with ACC-01's access path run id; required there, refused on every other template. */
     public ReportParameters withAccessRun(ReportTemplate template, String runId) {
         String value = runId == null ? "" : runId.strip();
@@ -372,6 +412,10 @@ public record ReportParameters(LocalDate from, LocalDate to, String framework, S
         if (outcome != null) m.put("outcome", outcome);
         if (includeBlocksAppendix) m.put(INCLUDE_BLOCKS_APPENDIX, "true");
         if (licenseScope != null) m.put(LICENSE_SCOPE, licenseScope);
+        if (labels != null) {
+            m.put(LABELS, labelWords == null ? labels : labelWords);
+            m.put(LABEL_IDS, labels);
+        }
         return m;
     }
 }

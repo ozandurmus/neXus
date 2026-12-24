@@ -72,6 +72,7 @@ public class ReportConfiguration {
             ObjectProvider<PolicyProposalService> policyProposals, ObjectProvider<PolicyQueryService> policyQueries,
             ObjectProvider<PolicyCleanupRunService> policyCleanupRuns,
             ObjectProvider<AccessPathService> accessPath, ObjectProvider<TufinRuleQueryService> ruleQueries,
+            ObjectProvider<com.securityexpert.nexus.ui2.service.policy.PolicyLabelFilter> labelFilter,
             TopologyNamePseudonymizer names,
             SubnetPreservingIpMasker addresses,
             DeviceCompositionConfiguration.ArtefactStoreAccess artefactStoreAccess, RbacEvaluator rbac,
@@ -93,6 +94,7 @@ public class ReportConfiguration {
                 new ReportDocumentMasker(new ReportProjectionMasker(names, addresses)), executor,
                 new ReportAccess(rbac, registry), Clock.systemUTC(),
                 new ReportSettingsService(new JooqReportSettingsRepository(transactionBoundary), Clock.systemUTC()));
+        service.withLabelFilter(labelFilter.getIfAvailable());
         try {
             int recovered = service.recoverInterrupted();
             if (recovered > 0) LOG.info("[REPORTS] " + recovered + " run(s) left open by a restart marked FAILED");

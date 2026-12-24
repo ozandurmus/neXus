@@ -30,7 +30,10 @@ final class BackupCoverageBuilder implements ReportBuilder {
         BackupFacts facts = new BackupFacts(devices, data.latestBackups(from, to), data.sizeDeviations(from, to));
         PlaneAsOf backup = backupPlane(facts, ctx.now());
         return ReportBuilder.document(ctx, List.of(backup), facts.targets.isEmpty()
-                ? List.of("NO EVIDENCE: no device is a backup target, so backup coverage is UNKNOWN.") : List.of(),
+                ? List.of(ctx.parameters().labels() == null
+                        ? "NO EVIDENCE: no device is a backup target, so backup coverage is UNKNOWN."
+                        : "NO EVIDENCE: no backup target passes the label filter, so backup coverage of this choice is UNKNOWN.")
+                : List.of(),
                 List.of(coverage(facts, backup, ctx.now()), alerts(facts, backup)));
     }
 
