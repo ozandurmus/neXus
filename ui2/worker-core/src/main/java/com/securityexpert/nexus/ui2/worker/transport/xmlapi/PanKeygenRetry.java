@@ -8,6 +8,7 @@ import java.net.NoRouteToHostException;
 import java.net.SocketException;
 import java.net.SocketTimeoutException;
 import java.net.UnknownHostException;
+import java.nio.channels.UnresolvedAddressException;
 import java.net.http.HttpConnectTimeoutException;
 import java.net.http.HttpTimeoutException;
 import java.security.cert.CertificateException;
@@ -115,15 +116,16 @@ public final class PanKeygenRetry {
             if (cur instanceof HttpConnectTimeoutException) connectTimeout = true;
             else if (cur instanceof HttpTimeoutException || cur instanceof SocketTimeoutException) readTimeout = true;
             else if (cur instanceof ConnectException) connectRefused = true;
-            else if (cur instanceof UnknownHostException) dnsUnresolved = true;
+            else if (cur instanceof UnknownHostException || cur instanceof UnresolvedAddressException) dnsUnresolved = true;
             else if (cur instanceof NoRouteToHostException) noRoute = true;
             else if (cur instanceof SocketException) socketReset = true;
         }
         if (ssl) return "TLS_HANDSHAKE";
         if (connectTimeout) return "CONNECT_TIMEOUT";
         if (readTimeout) return "READ_TIMEOUT";
-        if (connectRefused) return "CONNECT_REFUSED";
+        // Before ConnectException: the JDK HTTP client wraps an unresolved name in one.
         if (dnsUnresolved) return "DNS_UNRESOLVED";
+        if (connectRefused) return "CONNECT_REFUSED";
         if (noRoute) return "NO_ROUTE";
         if (socketReset) return "CONNECTION_RESET";
         return "IO_ERROR";

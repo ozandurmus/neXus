@@ -46,9 +46,13 @@ public final class PanSetConfigReader {
             public Read(String setFormatText) { this(setFormatText, false); }
         }
 
-        record Unavailable(String reason) implements Outcome {
+        /** {@code authentication}: the device rejected the SSH sign-in, so the credential failure alert applies. */
+        record Unavailable(String reason, boolean authentication) implements Outcome {
+            public Unavailable(String reason) { this(reason, false); }
         }
     }
+
+    private static final String AUTH_FAILED = "AUTH_FAILED";
 
     private static final Duration CONNECT_TIMEOUT = Duration.ofSeconds(30);
     private static final Duration SETUP_TIMEOUT = Duration.ofSeconds(20);
@@ -69,6 +73,21 @@ public final class PanSetConfigReader {
         if (showTimeout.toMillis() <= 0 || showTimeout.toMillis() > Integer.MAX_VALUE) {
             throw new IllegalArgumentException("running-config timeout must fit a positive millisecond timeout");
         }
+    }
+
+    /**
+     * A fixed token for why the sign-in failed. The transport's reason can be the library's own text (with no recorded
+     * host key), so it is only classified here and never copied. A rejected host key keeps its class name.
+     */
+    private static String connectCause(ConnectResult result) {
+        if (result instanceof ConnectResult.TimedOut) return "TIMEOUT";
+        if (result instanceof ConnectResult.AuthenticationFailed failed) {
+            String reason = String.valueOf(failed.reason());
+            if (AUTH_FAILED.equals(reason) || reason.startsWith("Auth fail")) return AUTH_FAILED;
+            if (reason.startsWith("Algorithm negotiation fail")) return "NEGOTIATION";
+            return "NOT_EVALUABLE";
+        }
+        return result.getClass().getSimpleName();
     }
 
     /** A complete brace-format running config: opens with `config {`, closes its braces, has real content. */
@@ -103,7 +122,8 @@ public final class PanSetConfigReader {
             return new Outcome.Unavailable("ssh credential: " + credentialUnresolvable.getMessage());
         }
         if (!(connectResult instanceof ConnectResult.Authenticated authenticated)) {
-            return new Outcome.Unavailable("ssh connect: " + connectResult.getClass().getSimpleName());
+            String cause = connectCause(connectResult);
+            return new Outcome.Unavailable("ssh connect: " + cause, AUTH_FAILED.equals(cause));
         }
         TransportSession session = authenticated.session();
         try {

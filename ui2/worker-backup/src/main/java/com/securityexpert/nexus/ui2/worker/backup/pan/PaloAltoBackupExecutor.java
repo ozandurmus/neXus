@@ -17,6 +17,7 @@ import com.securityexpert.nexus.ui2.jobs.transport.XmlApiResult;
 import com.securityexpert.nexus.ui2.jobs.transport.XmlApiSpec;
 import com.securityexpert.nexus.ui2.jobs.transport.XmlApiStreamOutcome;
 import com.securityexpert.nexus.ui2.persistence.artefact.ArtefactStore;
+import com.securityexpert.nexus.ui2.persistence.runtime.EndpointAddress;
 import com.securityexpert.nexus.ui2.worker.backup.BackupResult;
 import com.securityexpert.nexus.ui2.worker.backup.diff.SemanticDeviationEngine;
 
@@ -60,11 +61,13 @@ public final class PaloAltoBackupExecutor {
             SemanticDeviationEngine.DeviationOutcome deviationOutcome,
             String errorMessage,
             /** A part of the bundle that could not be read (stored without it; the job reports it). */
-            String missing
+            String missing,
+            /** The device rejected the SSH sign-in for the text configuration after the XML API had accepted the credential. */
+            boolean sshSignInRejected
     ) {
         public PanBackupResult(boolean success, String artefactId, ArtefactStore.ArtefactMetadata metadata,
                 SemanticDeviationEngine.DeviationOutcome deviationOutcome, String errorMessage) {
-            this(success, artefactId, metadata, deviationOutcome, errorMessage, null);
+            this(success, artefactId, metadata, deviationOutcome, errorMessage, null, false);
         }
     }
 
@@ -203,7 +206,8 @@ public final class PaloAltoBackupExecutor {
         // 3. The set-format running configuration over the CLI (Product Owner P0, 2026-09-22: "PAN'daki
         //    show kısmını da bu backupun içine ekleyelim"). Part of the bundle, so its absence fails the
         //    run with its reason -- a backup that silently lacks half its content is not a backup.
-        String sshHost = target.baseUrl().replaceFirst("^https?://", "").replaceFirst("/.*$", "").replaceFirst(":\\d+$", "");
+        // The API port never applies to SSH; an IPv6 address loses its brackets here, as the trust rule records it.
+        String sshHost = EndpointAddress.host(target.baseUrl());
         ConnectionTarget sshTarget = new ConnectionTarget(target.endpointId(), sshHost, SSH_PORT);
         String trustRuleRef = com.securityexpert.nexus.ui2.worker.transport.ssh.PersistedManagementEndpointTrustResolver
                 .scopeRef(sshHost, SSH_PORT);
@@ -211,13 +215,17 @@ public final class PaloAltoBackupExecutor {
         String setText = null;
         boolean hierarchical = false;
         String missing = null;
+        boolean sshSignInRejected = false;
         if (setConfig instanceof PanSetConfigReader.Outcome.Read read) {
             setText = read.setFormatText();
             hierarchical = read.hierarchical();
         } else {
-            String why = ((PanSetConfigReader.Outcome.Unavailable) setConfig).reason();
+            PanSetConfigReader.Outcome.Unavailable unavailable = (PanSetConfigReader.Outcome.Unavailable) setConfig;
+            String why = unavailable.reason();
+            sshSignInRejected = unavailable.authentication();
             if (!panorama) {
-                return new PanBackupResult(false, null, null, deviationOutcome, "pan_set_config_unavailable: " + why);
+                return new PanBackupResult(false, null, null, deviationOutcome, "pan_set_config_unavailable: " + why,
+                        null, sshSignInRejected);
             }
             missing = "running-config.set (" + why + ")"; // a Panorama backup keeps its XML and names the gap
         }
@@ -246,7 +254,8 @@ public final class PaloAltoBackupExecutor {
                 }
             }
             ArtefactStore.ArtefactMetadata metadata = handle.finish();
-            return new PanBackupResult(true, metadata.ref().value(), metadata, deviationOutcome, null, missing);
+            return new PanBackupResult(true, metadata.ref().value(), metadata, deviationOutcome, null, missing,
+                    sshSignInRejected);
         } catch (ArtefactStore.QuotaExceededException e) {
             try {
                 handle.close();
