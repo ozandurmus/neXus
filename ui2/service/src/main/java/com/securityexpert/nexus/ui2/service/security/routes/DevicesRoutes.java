@@ -36,6 +36,8 @@ public final class DevicesRoutes {
             // GET /devices/{id} is this route map's first path-variable route --
             // "GET /devices/*" is GateChainInterceptor's one-segment wildcard
             // suffix, matched only after an exact-route lookup misses.
+            // Generic Devices: switches, ACI, NetScaler and F5 with their connection state.
+            Map.entry("GET /api/v2/generic-devices", ActionRegistry.DEVICE_READ),
             Map.entry("GET /devices", ActionRegistry.DEVICE_READ),
             Map.entry("GET /devices/*", ActionRegistry.DEVICE_READ),
             // NXS-LOCAL-0160 "Routes": the id segment is not the route's

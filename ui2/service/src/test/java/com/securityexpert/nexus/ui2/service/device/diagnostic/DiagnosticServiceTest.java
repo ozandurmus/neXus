@@ -148,7 +148,7 @@ class DiagnosticServiceTest {
                 null, null, platform);
         var summary = new DeviceSummaryRecord("device-1", "gateway", "check_point", DeviceEnrollmentState.ENROLLED,
                 Optional.of("FW-TANGO-04"), Optional.of("V0"), Optional.empty(), Optional.empty(), Optional.of("synthetic-cluster"));
-        when(devices.listAll()).thenReturn(List.of(summary));
+        when(devices.listRegistered()).thenReturn(List.of(summary));
         when(devices.listReadCollectionTargets("ssh_exec")).thenReturn(List.of(summary));
         when(devices.find("device-1")).thenReturn(Optional.of(new DeviceRecord("device-1", "gateway", "check_point",
                 "manual", Instant.now(), false, DeviceEnrollmentState.ENROLLED, false, "credential-ref")));
@@ -186,7 +186,7 @@ class DiagnosticServiceTest {
         when(jobs.diagnosticOutput(id,"actor")).thenReturn(Optional.of(new JobRecordDao.DiagnosticOutputRef("opaque-output",new byte[]{1})));
         when(store.retrieve(org.mockito.ArgumentMatchers.any(),org.mockito.ArgumentMatchers.any(),org.mockito.ArgumentMatchers.eq(false)))
             .thenAnswer(call -> new java.io.ByteArrayInputStream("Hostname: synthetic-private-name\nStatus: UP\nAddress: 192.0.2.44\npassword: synthetic-secret".getBytes()));
-        when(devices.listAll()).thenReturn(List.of());
+        when(devices.listRegistered()).thenReturn(List.of());
         String admin=(String)service.output(id,"actor",false).orElseThrow().get("output");
         assertTrue(admin.contains("synthetic-private-name"));
         assertFalse(admin.contains("synthetic-secret"));
@@ -256,7 +256,7 @@ class DiagnosticServiceTest {
         when(summary.role()).thenReturn("management_server");
         when(summary.observedHostname()).thenReturn(Optional.of("synthetic-device-name"));
         when(summary.observedModel()).thenReturn(Optional.empty());
-        when(devices.listAll()).thenReturn(List.of(summary));
+        when(devices.listRegistered()).thenReturn(List.of(summary));
         when(devices.listReadCollectionTargets("ssh_exec")).thenReturn(List.of(summary));
         when(devices.findEndpointByDeviceId("device-1")).thenReturn(Optional.of(
             new EndpointRecord("endpoint-1","device-1","ssh_exec","192.0.2.10",Instant.now())));
@@ -294,7 +294,7 @@ class DiagnosticServiceTest {
         when(summary.role()).thenReturn("gateway");
         when(summary.observedHostname()).thenReturn(Optional.of("synthetic-device-name"));
         when(summary.observedModel()).thenReturn(Optional.empty());
-        when(devices.listAll()).thenReturn(List.of(summary));
+        when(devices.listRegistered()).thenReturn(List.of(summary));
         when(devices.listReadCollectionTargets("ssh_exec")).thenReturn(List.of(summary));
         when(devices.findSummary("device-1")).thenReturn(Optional.of(summary));
         var commands=service.targets(true).get(0).commands();
@@ -353,7 +353,7 @@ class DiagnosticServiceTest {
 
         var summary = new DeviceSummaryRecord("device-1", "gateway", "check_point", DeviceEnrollmentState.ENROLLED,
                 Optional.of(knownHost), Optional.of("V0"), Optional.empty(), Optional.empty(), Optional.empty());
-        when(devices.listAll()).thenReturn(List.of(summary));
+        when(devices.listRegistered()).thenReturn(List.of(summary));
 
         String rawOutput = "289G\t/var/log/opt/CPsuite-R81.20/fw1/log/\n"
                 + "total 289G\n"

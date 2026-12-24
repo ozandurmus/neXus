@@ -36,15 +36,31 @@ public interface DeviceReadRepository {
     /** The V12 facts a confirmed device carries, for a read model (GET /devices, GET /devices/{id}). */
     Optional<DeviceConfirmFacts> findConfirmFacts(String deviceId);
 
-    /** GET /devices (DeviceSummary rows), newest first -- every device, its vendor and its observed facts. */
+    /**
+     * The Inventory estate (DeviceSummary rows), newest first. Generic Devices ({@link GenericDevices}) are not part of it,
+     * so no list or count built on this read includes them.
+     */
     List<DeviceSummaryRecord> listAll();
+
+    /**
+     * Every registered device, Generic Devices included: for the device registry, and for the readers that must know every
+     * name in order to mask it. The default is {@link #listAll()} for stores that hold no Generic Device.
+     */
+    default List<DeviceSummaryRecord> listRegistered() {
+        return listAll();
+    }
+
+    /** The Generic Devices alone. */
+    default List<DeviceSummaryRecord> listGeneric() {
+        return listRegistered().stream().filter(d -> GenericDevices.isGeneric(d.vendorHint())).toList();
+    }
 
     /**
      * Every device's {@link NameIdentity}, oldest registration first (ties by device ID) -- the masking layer's
      * input for keeping device pseudonyms unique. The default reverses {@link #listAll()}'s newest-first order.
      */
     default List<NameIdentity> listNameIdentities() {
-        List<NameIdentity> out = new java.util.ArrayList<>(listAll().stream()
+        List<NameIdentity> out = new java.util.ArrayList<>(listRegistered().stream()
                 .map(d -> new NameIdentity(d.deviceId(), d.observedHostname(), d.clusterMemberRef())).toList());
         java.util.Collections.reverse(out);
         return out;

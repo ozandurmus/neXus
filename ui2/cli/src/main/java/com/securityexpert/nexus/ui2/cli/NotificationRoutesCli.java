@@ -31,7 +31,7 @@ final class NotificationRoutesCli {
     /** The closed list of notification types (the server's {@code NotificationRoute.TYPES}, in its order). */
     static final List<String> TYPES = List.of("admin_event", "login_security", "backup_failure", "job_failure", "config_change",
             "compliance_regression", "device_health", "security_scan", "device_crash_file", "backup_size_anomaly",
-            "log_finding_critical");
+            "log_finding_critical", "generic_device_connection");
 
     private final NexusSessionCli cli;
 

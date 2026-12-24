@@ -95,14 +95,14 @@ class NotificationRoutesCliTest {
     }
 
     @Test
-    void theListPrintsAllElevenTypesInOrderWithTheScreensWords(@TempDir Path home) throws Exception {
+    void theListPrintsAllTwelveTypesInOrderWithTheScreensWords(@TempDir Path home) throws Exception {
         List<Seen> seen = new CopyOnWriteArrayList<>();
         HttpServer server = serve(seen, 200, stored(), "{}");
         try {
             Result result = run(home, server, "notifications-routes");
             assertEquals(0, result.exit());
             String[] lines = result.out().strip().split("\n");
-            assertEquals(11, lines.length);
+            assertEquals(12, lines.length);
             for (int i = 0; i < TYPES.size(); i++) assertTrue(lines[i].startsWith(TYPES.get(i) + " "), lines[i]);
             assertTrue(lines[0].contains("enabled: yes") && lines[0].contains("recipients: default recipients")
                     && lines[0].contains("last sent: never") && lines[0].contains("last error: none"), lines[0]);

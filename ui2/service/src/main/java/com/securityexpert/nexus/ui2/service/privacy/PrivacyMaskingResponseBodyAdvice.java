@@ -206,6 +206,15 @@ public class PrivacyMaskingResponseBodyAdvice implements ResponseBodyAdvice<Obje
             }
             return deviceEvents.body();
         }
+        if (body instanceof com.securityexpert.nexus.ui2.service.device.GenericDeviceResponse generic) {
+            // Generic Devices name themselves with the pseudonym the notification mail uses; the body passes through,
+            // and an unmasked body never reaches aiview.
+            if (Boolean.TRUE.equals(isReplayViewer)) {
+                if (!generic.masked()) throw new IllegalStateException("generic device projection required");
+                if (response != null) response.getHeaders().set(MASKED_HEADER, "true");
+            }
+            return generic.body();
+        }
         if (body instanceof com.securityexpert.nexus.ui2.service.report.ReportResponse report) {
             // Reports R1: the report document was projected once by ReportDocumentMasker before any renderer; the body
             // passes through, and an unmasked body never reaches aiview.

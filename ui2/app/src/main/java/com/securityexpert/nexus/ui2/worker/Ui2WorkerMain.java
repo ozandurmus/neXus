@@ -684,6 +684,10 @@ public final class Ui2WorkerMain {
                 new com.securityexpert.nexus.ui2.persistence.policy.PolicySnapshotRepository(transactionBoundary),
                 policyCollectionRepository);
         tufinRuleQueryRunner.start();
+        // Generic Devices (PO record 2026-12-24): hourly connection check -- TCP, then the TLS handshake against the pinned
+        // certificate or the SSH identification line. No login, no request, no command, no credential.
+        var genericDeviceCheck = com.securityexpert.nexus.ui2.worker.diagnostic.GenericDeviceConnectionRunner.start(
+                transactionBoundary, httpsCertificateTrust);
         health.markStarted();
 
         // Graceful drain on SIGTERM (a rollout): stop claiming, finish what is running, up to
@@ -702,6 +706,7 @@ public final class Ui2WorkerMain {
             snmpPoller.close();
             accessPathRunner.close();
             tufinRuleQueryRunner.close();
+            genericDeviceCheck.close();
             executor.shutdown();
             reconcilerExecutor.shutdown();
             try {

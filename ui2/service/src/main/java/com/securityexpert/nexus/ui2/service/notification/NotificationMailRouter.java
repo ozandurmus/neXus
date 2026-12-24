@@ -64,6 +64,7 @@ final class NotificationMailRouter {
 
     /** Section order of a combined mail, most severe first; a type not listed follows in route order. */
     static final List<String> COMBINED_ORDER = List.of("backup_failure", "job_failure", "device_health",
+            "generic_device_connection",
             "device_crash_file", "compliance_regression", "security_scan", "backup_size_anomaly", "log_finding_critical",
             "login_security",
             "config_change", "admin_event");
@@ -461,9 +462,49 @@ final class NotificationMailRouter {
                     }
                 }
             }
+            case "generic_device_connection" -> {
+                // A change of state is the event, never a check: the state the last mail named is kept per device, so a
+                // restarted service or worker repeats nothing and a device that stays down is named once.
+                rows = dsl.fetch("select c.device_id as target_device_id, c.connection_state, c.last_result, c.state_changed_at, "
+                        + "coalesce(d.observed_hostname, d.declared_name) as observed_hostname, "
+                        + "coalesce(d.observed_hostname, d.declared_name, d.device_id) as device_name, s.value as announced "
+                        + "from generic_device_connection c join devices d on d.device_id = c.device_id "
+                        + "left join notification_state s on s.key = {0} || c.device_id "
+                        + "where not d.disabled order by c.state_changed_at, c.device_id", GENERIC_STATE_PREFIX);
+                for (Record r : rows) {
+                    String current = r.get("connection_state", String.class);
+                    String announced = r.get("announced", String.class);
+                    boolean down = "NOT_REACHABLE".equals(current) && !"unreachable".equals(announced);
+                    boolean up = "REACHABLE".equals(current) && "unreachable".equals(announced);
+                    if (!down && !up) continue;
+                    Instant changedAt = at(r, "state_changed_at");
+                    String device = safe(identity.device(r, "target_device_id"));
+                    String event = down ? "not reachable" : "reachable again";
+                    String why = down ? connectionResultWord(r.get("last_result", String.class)) : "connection check passed";
+                    String ref = "/m/operations/health?tab=generic-devices";
+                    lines.add(changedAt + "  " + device + "  " + event + "  " + why + "  " + ref);
+                    structuredRows.add(List.of(changedAt.toString(), device, event, why, ref));
+                    state.put(GENERIC_STATE_PREFIX + r.get("target_device_id", String.class), down ? "unreachable" : "reachable");
+                    newestTime = max(newestTime, changedAt);
+                }
+            }
             default -> throw new UnhandledTypeException();
         }
         return new Batch(lines, structuredRows, newestAudit, newestTime, state);
+    }
+
+    /** {@code notification_state} key prefix of the connection state last announced for a Generic Device. */
+    static final String GENERIC_STATE_PREFIX = "gdc:";
+
+    private static String connectionResultWord(String code) {
+        return switch (code == null ? "" : code) {
+            case "NO_ROUTE_OR_REFUSED" -> "no route or connection refused";
+            case "NO_TLS_ANSWER" -> "connection accepted but no TLS answer";
+            case "CERTIFICATE_CHANGED" -> "certificate changed";
+            case "NO_SSH_BANNER" -> "no SSH banner";
+            case "TIMEOUT" -> "timeout";
+            default -> "unknown";
+        };
     }
 
     /** {@code notification_state} key prefix of an announced host key observation. */

@@ -30,6 +30,7 @@ public record NotificationRoute(String type, boolean enabled, String recipients,
         m.put("device_crash_file", "Device crash and dump files");
         m.put("backup_size_anomaly", "Backup size deviations");
         m.put("log_finding_critical", "Critical log findings");
+        m.put("generic_device_connection", "Generic device connection");
         return java.util.Collections.unmodifiableMap(m);
     }
 

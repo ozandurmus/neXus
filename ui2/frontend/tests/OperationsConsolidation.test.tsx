@@ -43,12 +43,12 @@ describe("tabIndexFromSearch", () => {
 });
 
 describe("Device health (/m/operations/health)", () => {
-  it("is one page titled Device health with Health metrics, Fleet log findings and Rare log events, and nothing from the other Operations sections", async () => {
+  it("is one page titled Device health with Health metrics, Fleet log findings, Rare log events and Generic Devices, and nothing from the other Operations sections", async () => {
     stubFetch({ "/api/v2/system-logs/health": { status: 503, body: { code: "SYSTEM_HEALTH_READ_FAILED", message: "The device health read failed." } } });
     window.history.replaceState(null, "", "/m/operations/health");
     themed(<OperationsScreen />);
     expect(screen.getByRole("heading", { name: "Device health" })).toBeInTheDocument();
-    expect(tabNames("Device health sections")).toEqual(["Health metrics", "Fleet log findings", "Rare log events"]);
+    expect(tabNames("Device health sections")).toEqual(["Health metrics", "Fleet log findings", "Rare log events", "Generic Devices"]);
     expect(screen.getByRole("tab", { name: "Health metrics" })).toHaveAttribute("aria-selected", "true");
     expect(await screen.findByText("Device health could not be read")).toBeInTheDocument();
     expect(screen.queryByRole("tablist", { name: "Operations sections" })).toBeNull();
