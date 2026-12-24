@@ -10,6 +10,7 @@ import com.securityexpert.nexus.ui2.persistence.TransactionBoundary;
 import com.securityexpert.nexus.ui2.persistence.accesspath.AccessPathStore;
 import com.securityexpert.nexus.ui2.persistence.accesspath.JooqAccessPathStore;
 import com.securityexpert.nexus.ui2.persistence.accesspath.JooqTufinConnectionLog;
+import com.securityexpert.nexus.ui2.persistence.accesspath.JooqTufinRuleQueryStore;
 import com.securityexpert.nexus.ui2.persistence.credential.CredentialRepository;
 import com.securityexpert.nexus.ui2.persistence.https.HttpsCertificateTrustRepository;
 import com.securityexpert.nexus.ui2.platform.CredentialStoreCipher;
@@ -17,6 +18,7 @@ import com.securityexpert.nexus.ui2.platform.CredentialStorePort;
 import com.securityexpert.nexus.ui2.service.accesspath.AccessPathService;
 import com.securityexpert.nexus.ui2.service.accesspath.TufinConnectionService;
 import com.securityexpert.nexus.ui2.service.accesspath.TufinLogins;
+import com.securityexpert.nexus.ui2.service.accesspath.TufinRuleQueryService;
 import com.securityexpert.nexus.ui2.service.privacy.SubnetPreservingIpMasker;
 import com.securityexpert.nexus.ui2.service.privacy.TopologyNamePseudonymizer;
 
@@ -33,6 +35,14 @@ public class AccessPathConfiguration {
     public AccessPathService accessPathService(AccessPathStore store, ObjectProvider<TopologyNamePseudonymizer> names,
             ObjectProvider<SubnetPreservingIpMasker> ips) {
         return new AccessPathService(store, names.getIfAvailable(), ips.getIfAvailable());
+    }
+
+    /** The ready-made rule queries (V427): queued here, asked by the worker. */
+    @Bean
+    public TufinRuleQueryService tufinRuleQueryService(TransactionBoundary transactionBoundary, AccessPathStore store,
+            ObjectProvider<TopologyNamePseudonymizer> names, ObjectProvider<SubnetPreservingIpMasker> ips) {
+        return new TufinRuleQueryService(new JooqTufinRuleQueryStore(transactionBoundary), store, names.getIfAvailable(),
+                ips.getIfAvailable());
     }
 
     /** The settings card: the one place the service itself asks Tufin, and only for the connection test. */

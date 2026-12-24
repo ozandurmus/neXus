@@ -1,5 +1,8 @@
 # Model routing (PO 2026-11-23: "her birinin amacı ve benchmark değerleri farklı; iş dahilinde kullan")
 
+> **2026-12-22 (PO): every lane runs on Claude, Sonnet by default** (`engine=claude`, `pin_claude=1`, `claude_model=sonnet`).
+> The Antigravity and Copilot rows below are history until the PO says otherwise.
+
 Read this before choosing a model for a lane, review or agent. Two separate quotas: Claude Code (Claude models) and
 Antigravity `agy` (Gemini models, plus Claude Sonnet/Opus served on Antigravity's own limit). Spreading work over both
 keeps either from running out.

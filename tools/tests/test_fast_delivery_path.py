@@ -328,6 +328,53 @@ def test_anything_short_of_a_complete_untruncated_pass_runs_the_pretest(ops, tmp
     assert s.decide()[0] == 1
 
 
+def test_a_quick_report_covers_the_pretest(ops, tmp_path):
+    """Every lane runs `--profile quick`; its test set is the pretest's own (pretest_scope.gate_list)."""
+    s = Setup(ops, tmp_path, {"tools/lane.py": "lane\n"}, {"docs/x.md": "d\n"})
+    s.item("lane-a", profile="quick")
+    assert s.decide()[0] == 0
+    s.item("lane-a", profile="quick", tree_id=ops.git(s.wt, "rev-parse", "HEAD^{tree}"))
+    assert s.decide()[0] == 0
+
+
+HELD_CHECKS = [{"id": "java_scoped", "status": "pass"}, {"id": "test_integrity", "status": "warn"},
+               {"id": "guarded_paths", "status": "held"}]
+
+
+def _held(s, name="lane-a", approved=True, **overrides):
+    data = {"exit_code": 20, "result": "HELD_FOR_PO", "complete": False, "profile": "quick", "checks": HELD_CHECKS}
+    data.update(overrides)
+    report = s.item(name, **data)
+    (s.items / f"{name}.ship").write_text(f"branch=lane/q-{name}\nname={name}\nharness=HELD\nharness_report={report}\n"
+                                          + ("allow_paths=1\n" if approved else ""))
+
+
+def test_a_report_held_only_for_approved_paths_is_reused_like_a_pass(ops, tmp_path):
+    s = Setup(ops, tmp_path, {"tools/lane.py": "lane\n"}, {"docs/x.md": "d\n"})
+    _held(s)
+    assert s.decide()[0] == 0
+    _held(s, tree_id=ops.git(s.wt, "rev-parse", "HEAD^{tree}"))
+    assert s.decide(main_ref="")[0] == 0
+
+
+@pytest.mark.parametrize("change", [
+    {"approved": False}, {"checks": []}, {"checks": HELD_CHECKS[1:2]}, {"profile": "smoke"}, {"manifest_sha256": "f" * 64},
+    {"checks": HELD_CHECKS + [{"id": "frontend_vitest", "status": "fail"}]},
+    {"checks": HELD_CHECKS + [{"id": "integration", "status": "skipped", "extra": {"skipped_by_flag": True}}]},
+])
+def test_a_held_report_with_anything_else_open_runs_the_pretest(ops, tmp_path, change):
+    s = Setup(ops, tmp_path, {"tools/lane.py": "lane\n"}, {"docs/x.md": "d\n"})
+    _held(s, **change)
+    assert s.decide()[0] == 1
+
+
+def test_a_held_report_runs_the_pretest_when_main_moved_a_shared_path(ops, tmp_path):
+    s = Setup(ops, tmp_path, {"tools/lane.py": "lane\n"}, {"build.gradle": "m\n"})
+    _held(s)
+    rc, why = s.decide()
+    assert rc == 1 and "shared or build path" in why
+
+
 def test_without_a_main_ref_only_the_exact_tree_is_reused(ops, tmp_path):
     s = Setup(ops, tmp_path, {"tools/lane.py": "lane\n"}, {"docs/x.md": "d\n"})
     s.item("lane-a")
@@ -353,6 +400,6 @@ def test_shipq3_hands_main_to_the_decision_and_the_smoke_runs_instead_of_jt(ops,
     called, out = ops.tmp / "jt-called", ops.tmp / "pretest.out"
     r = ops.source("shipq3.sh", f'pretest_decide "{s.wt}" "{s.items}" "{s.main}"\npretest_execute "{s.wt}" "" "" "{out}" && echo GREEN',
                    extra_env={"NEXUS_JT": str(jt), "NEXUS_JT_CALLED": str(called), "NEXUS_PRETEST_SMOKE": "echo smoke-ran"})
-    assert r.stdout.startswith("PRETEST reused harness report: harness PASS report(s)") and "GREEN" in r.stdout
+    assert r.stdout.startswith("PRETEST reused harness report: harness report(s)") and "GREEN" in r.stdout
     assert not called.exists() and "smoke-ok" in out.read_text()
     assert re.search(r"pretest_decide \$W \"\$ITEMS\" \$M", (OPS / "shipq3.sh").read_text())

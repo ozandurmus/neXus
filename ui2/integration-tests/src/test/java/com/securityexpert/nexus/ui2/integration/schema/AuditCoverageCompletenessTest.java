@@ -106,6 +106,8 @@ class AuditCoverageCompletenessTest {
             Map.entry("access_path_tufin_setting", Set.of("tr_audit_access_path_tufin_setting")),
             Map.entry("access_path_query", Set.of("tr_audit_access_path_query")),
             Map.entry("access_path_run", Set.of("tr_audit_access_path_run", "tr_audit_access_path_run_state")),
+            // V427 Tufin rule queries: a run when it is queued, ends, is cancelled or removed
+            Map.entry("tufin_rule_query_run", Set.of("tr_audit_tufin_rule_query_run", "tr_audit_tufin_rule_query_run_state")),
             // V425 IPAM network list: one count-only row per import or change statement; the label mapping row by row
             Map.entry("ipam_network", Set.of("tr_audit_ipam_network_insert", "tr_audit_ipam_network_update")),
             Map.entry("ipam_label_mapping", Set.of("tr_audit_ipam_label_mapping")),
@@ -126,6 +128,8 @@ class AuditCoverageCompletenessTest {
             Map.entry("discovery_candidate", "V14: discovery result rows carry device identities; the jobs row is audited"),
             Map.entry("access_path_pair", "V422: collected answers of an access path run, never operator-written; the run is audited"),
             Map.entry("access_path_rule", "V422: collected rule rows of an access path run, never operator-written; the run is audited"),
+            Map.entry("tufin_rule_query_firewall", "V427: collected answers of a Tufin rule query, never operator-written; the run is audited"),
+            Map.entry("tufin_rule_query_row", "V427: collected rule rows of a Tufin rule query, never operator-written; the run is audited"),
             Map.entry("backup_artefact_content_listing", "V41: derived cache; backup_artefact is the audited record"),
             Map.entry("backup_artefact_entry", "V41: derived cache; backup_artefact is the audited record"),
             Map.entry("cp_device_archive", "V45: product bookkeeping of device-side files; the jobs row is audited"),

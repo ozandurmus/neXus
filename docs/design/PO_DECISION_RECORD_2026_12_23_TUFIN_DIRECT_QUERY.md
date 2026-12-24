@@ -61,3 +61,32 @@ not name stays as it is.
   nested in a group.
 - For one protocol and port the answer holds the rules that match it, so the first matching rule without an application or URL
   limit decides.
+
+## Amendment 2026-12-24 -- ready-made rule queries
+
+PO words given in chat on 2026-12-23 and recorded by the engineering session: the queries made by hand that day must be ready
+in Overwatch as "Tufin Query", with the rule name and every other field visible.
+
+1. **The request list grows by these read-only GETs and nothing else**, for a device chosen by the user (or the management
+   domain or device group that holds its policy). `<start>` is a row offset; the client builds it, no caller does.
+
+   | Request | Fixed parameters |
+   | --- | --- |
+   | `/securetrack/api/devices/{device}/rules` | `start=<start>`, `count=1000` |
+   | `/securetrack/api/devices/{device}/network_objects` | `start=<start>`, `count=1000` |
+   | `/securetrack/api/devices/{device}/services` | `start=<start>`, `count=1000` |
+
+   At most three pages in parallel. A list is read until a page holds fewer than 1000 rows. A page is tried three times; a
+   page that still fails, or a list that cannot be read completely, makes the firewall `NOT READ`. A partial list is never
+   evaluated. Answers are kept in memory only, at most for consecutive firewalls of one policy holder, and dropped after
+   evaluation.
+2. **Four queries** over enabled permit rules: open from the internet, open to the internet, any-any, and by address. A rule
+   that cannot be decided is listed as `NOT EVALUATED` with the reason; it is never dropped and never shown as safe.
+3. **Interfaces.** The three lists carry no interface addresses. A firewall's own subnets, its outside interfaces and, where
+   Tufin names none, the installed Check Point policy come from the Overwatch inventory, matched by exact name. A firewall
+   without a match or without interface networks is `NOT READ` for the two internet queries.
+4. **Surfaces.** The same run, audit and worker as above: the API under `/api/v2/access-path-reports/rule-queries` (AIView
+   reads masked and never runs one) and `overwatch-cli tufin-query --type`, which reads firewall or policy names from standard
+   input and follows the output rules of decision 5.
+
+Field names of the three answers are taken from Tufin's published SDK and are not yet measured on the live server.

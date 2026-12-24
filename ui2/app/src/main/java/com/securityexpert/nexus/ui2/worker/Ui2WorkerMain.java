@@ -663,6 +663,13 @@ public final class Ui2WorkerMain {
                 new com.securityexpert.nexus.ui2.persistence.accesspath.JooqAccessPathStore(transactionBoundary), httpsCertificateTrust,
                 panCredentialResolver, PolicyInventorySourceTypes.perRun(policyCollectionRepository));
         accessPathRunner.start();
+        // Tufin rule queries (V427): the same server, connection and login, never at the same time as a path run.
+        var tufinRuleQueryRunner = com.securityexpert.nexus.ui2.worker.accesspath.TufinRuleQueryRunner.tufin(
+                new com.securityexpert.nexus.ui2.persistence.accesspath.JooqAccessPathStore(transactionBoundary),
+                new com.securityexpert.nexus.ui2.persistence.accesspath.JooqTufinRuleQueryStore(transactionBoundary),
+                httpsCertificateTrust, panCredentialResolver, deviceRepository, deviceInventoryRepository,
+                new com.securityexpert.nexus.ui2.persistence.device.JooqDevicePolicyInstallRepository(transactionBoundary));
+        tufinRuleQueryRunner.start();
         health.markStarted();
 
         // Graceful drain on SIGTERM (a rollout): stop claiming, finish what is running, up to
@@ -680,6 +687,7 @@ public final class Ui2WorkerMain {
             claimLoops.forEach(WorkerClaimLoop::requestStop);
             snmpPoller.close();
             accessPathRunner.close();
+            tufinRuleQueryRunner.close();
             executor.shutdown();
             reconcilerExecutor.shutdown();
             try {

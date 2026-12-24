@@ -43,8 +43,10 @@ Network policy in the namespace: deny all, except TCP 5432 into golden pods from
    the old slot.
 
 **Per preview** (`setup_database()`): `select_database_source()` takes the golden only when all of these hold:
-marker present and valid; age 0 to 36 h; marker image equals the pinned image; the candidate's
-`V*__*.sql` versions equal the marker's applied versions; the slot's pod is Ready on the pinned image.
+marker present and valid; age 0 to 36 h; marker image equals the pinned image; the candidate's `V*__*.sql` versions
+include every version the marker records, and any further version is newer than all of them; the slot's pod is Ready on
+the pinned image. The reason is `GOLDEN_CURRENT` for equal sets and `GOLDEN_PLUS_MIGRATIONS` when the preview's own Flyway
+applies the newer ones on its private copy (since 2026-12-24).
 Otherwise it takes today's live copy. It prints `PREVIEW DB SOURCE: golden|live reason=<TOKEN>` (passed through by
 the wrapper and the orchestrator) and `TIMING preview_db_golden <s>` or `TIMING preview_db_copy <s>`.
 
@@ -58,11 +60,12 @@ golden step fails, the partial pod is deleted and the live copy runs (`reason=GO
 
 ### Migration safety
 
-Comparing version sets, not a Git diff, decides it: the host receives a `git archive` with no history. Any version the
-candidate has and the golden lacks (a new migration in the batch, or one shipped since last night) means Flyway would
-run on that copy, so the preview takes a fresh live copy as before. A golden ahead of the candidate also takes the
-live copy. Nothing on this path reads the live database: equal sets plus a candidate rebased on main imply the
-golden's schema is production's schema.
+Comparing version sets, not a Git diff, decides it: the host receives a `git archive` with no history. A version the
+candidate has and the golden lacks (a new migration in the batch, or one shipped since last night) runs through Flyway on
+the preview's own copy, as it does on a live copy, provided it is newer than everything the golden holds. Until 2026-12-24
+such a preview took a fresh live copy; with a migration almost every day that was nearly every preview, about ten minutes
+each (median 572 s over 41 ships). What this gives up: a new migration meets rows up to 36 h old, not the last hours' rows. An older number, or a
+golden ahead of the candidate, still takes the live copy. Nothing on this path reads the live database.
 
 ### Why physical copy (pg_basebackup), not the alternatives
 

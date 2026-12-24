@@ -47,6 +47,11 @@ the human or the higher authority resolve it.**
 §9's independence rule and was corrected to match, per GOV.ORCH.3 Amendment
 A-2026-09-11 (ratified 2026-09-11).
 
+**Work from current sources.** Read rules, decisions and code from
+`origin/main` after a fetch, never from memory, a chat summary or an older
+checkout. After every deploy, load the rule files that changed again before the
+next step. A lane keeps the base commit it was started from.
+
 ## Product Owner exceptions
 
 The Product Owner may relax a rule of this file for a named task or kind of

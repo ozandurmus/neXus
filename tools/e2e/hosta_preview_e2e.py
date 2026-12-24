@@ -6,7 +6,7 @@ Kubectl failures retain bounded, masked API diagnostics in the step log.
 Build Jobs use the existing Kaniko/proxy/CA setup with their own emptyDir contexts.
 The 60 s database-copy target is UNKNOWN until the reviewer's live run;
 TIMING preview_db_copy measures the complete snapshot/dump/filtered-copy phase.
-A preview without new migrations copies the nightly golden database instead (TIMING preview_db_golden);
+A preview copies the nightly golden database instead when it can (TIMING preview_db_golden);
 `refresh-golden` refreshes it (docs/operations/PREVIEW_GOLDEN_DATABASE.md).
 """
 import argparse
@@ -1119,6 +1119,11 @@ def candidate_migrations(repo):
     return versions
 
 
+def version_key(version):
+    """Flyway's order: numeric, part by part."""
+    return tuple(int(part) for part in version.split("."))
+
+
 def parse_golden_marker(data):
     """The marker's fields, or None when any is missing or malformed."""
     try:
@@ -1174,11 +1179,13 @@ def golden_server(slot, pinned):
 
 
 def select_database_source(repo, pinned, now=None):
-    """("golden" | "live", reason, golden). Golden only when the candidate would run no migration on it.
+    """("golden" | "live", reason, golden). Deciding this needs no live-database read.
 
     The marker records every Flyway version applied in the golden copy. Equal sets mean the candidate's Flyway has
-    nothing to apply; a version only the candidate has (a new migration, or one shipped after the refresh) takes a
-    fresh live copy, as before. Deciding this needs no live-database read."""
+    nothing to apply. Versions only the candidate has (a new migration, or one shipped after the refresh) are applied by
+    the preview's own Flyway on its private copy, exactly as on a live copy, when each is newer than everything the golden
+    holds (GOLDEN_PLUS_MIGRATIONS, 2026-12-24: a migration ships almost every day, so the golden was hardly ever used and
+    every ship spent about ten minutes copying live). Any other difference takes a fresh live copy."""
     marker, reason = read_golden_marker()
     if marker is None:
         return "live", reason, None
@@ -1188,14 +1195,15 @@ def select_database_source(repo, pinned, now=None):
     if marker["image"] != pinned:
         return "live", "GOLDEN_IMAGE_MISMATCH", None
     candidate = candidate_migrations(repo)
-    if candidate - marker["migrations"]:
-        return "live", "NEW_MIGRATION", None
     if marker["migrations"] - candidate:
         return "live", "GOLDEN_SCHEMA_AHEAD", None
+    added = candidate - marker["migrations"]
+    if added and min(map(version_key, added)) <= max(map(version_key, marker["migrations"])):
+        return "live", "NEW_MIGRATION", None      # Flyway outOfOrder is off: an older number would not apply
     ip = golden_server(marker["slot"], pinned)
     if ip is None:
         return "live", "GOLDEN_UNAVAILABLE", None
-    return "golden", "GOLDEN_CURRENT", dict(slot=marker["slot"], ip=ip)
+    return "golden", "GOLDEN_PLUS_MIGRATIONS" if added else "GOLDEN_CURRENT", dict(slot=marker["slot"], ip=ip)
 
 
 def golden_copy_policy(slot):

@@ -53,8 +53,8 @@ Check your setup with one harmless call from a clean worktree of `origin/main`:
 2. A new database migration needs a reserved number (never pick one yourself; Flyway runs without out-of-order).
    Until phase 1 is live, ask the PO seat for the number.
 3. Commit, then test on HOST-A: `python3 tools/delivery/hosta_test_run.py --repo . --commit HEAD --base origin/main`
-   with `--java scoped` (Java), `--tsc --vitest` (frontend), `--integration` (migration or persistence),
-   `--pytest --governance` (tools/, project/, docs/). Fix until green.
+   with only the tests of what you changed (`--tasks :<module>:test`, `--tsc`, `--integration-tests <class>`; the list is in
+   [LANE_RULES.md](LANE_RULES.md)). The harness runs the wide set once afterwards; do not run it yourself.
 4. Push your branch. Until phase 2 is live, tell the PO seat the branch name; it queues it for shipping. The harness runs
    again on HOST-A, then the ship queue merges, deploys and runs the end-to-end checks on the live service.
    The merge uses `gh pr merge --admin` pinned to the checked commit, because only the owner's account may change `main`.

@@ -10,7 +10,7 @@ report, unreadable file or any error means "run".
 
 Whether a report covers the tree is decided by the harness's own `--reuse-report` logic (`lane_harness.load_reuse`:
 report schema, exit code PASS, same tree id, same check manifest). On top of it the report must be `complete` (nothing
-skipped by a flag such as `--integration skip`) and come from a profile that covers the pretest (`lane` or `pretest`).
+skipped by a flag such as `--integration skip`) and come from a profile that covers the pretest (`lane`, `pretest`, `quick`).
 A multi-item batch is a tree no single lane report was made for, so in practice it runs the pretest; only an item set
 whose reports all name the shipped tree is reused.
 
@@ -22,6 +22,8 @@ the other items -- do not overlap the lane's `changed_files` and none of them is
 shared rules, an unmapped ui2/ path, generic frontend sources, build.gradle*, settings.gradle*, gradle.properties,
 gradle.lockfile, package*.json, requirements*.txt, Flyway migrations). A truncated `changed_files` list, an unreadable
 base or any error runs the pretest. The ship's pretest then is the smoke only, as for an exact tree; no step is added.
+The same rule covers a report that was HELD only for its guarded paths once the entry carries `allow_paths=1`: a person or
+the release rules judged the paths, and every test in it passed.
 
 Single-tree reuse (PO decision record 2026-12-02 policy 7): a lone item ships its exact harness-tested tree whenever
 origin/main has not moved since the lane's base (ship-runner.sh logs "EXACT TREE"); its report is then reused here and
@@ -39,7 +41,10 @@ from pathlib import Path
 from types import SimpleNamespace
 
 HARNESS = Path(__file__).resolve().parents[1] / "lane_harness.py"
-COVERING_PROFILES = ("lane", "pretest")
+# `quick` covers the pretest too: it selects its tests with pretest_scope.gate_list, the pretest's own function, and leaves out
+# only the bundle build and the whole integration suite, which the pretest does not run either (checks.yaml, G1599). Every
+# lane has run `quick` since 2026-11-25, so without it no report was ever reused (measured 2026-12-24).
+COVERING_PROFILES = ("lane", "pretest", "quick")
 
 
 def load_harness(path: Path = HARNESS):
@@ -67,28 +72,19 @@ def entry_fields(path: Path) -> dict:
     return fields
 
 
-def _load_approved_held_report(path: str, ctx: SimpleNamespace, harness) -> dict | None:
-    """Allow reusing a guarded-path-held report when PO set allow_paths=1 and every test/other check passed."""
-    import json
-    try:
-        report = json.loads(Path(path).read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return None
+def _held_only_for_paths(report: dict, harness, manifest_sha: str) -> bool:
+    """A HELD report whose only open point is the guarded paths: every test and every other check passed."""
     if report.get("schema") != harness.REPORT_SCHEMA or report.get("exit_code") != harness.EXIT_HELD:
-        return None
-    if report.get("tree_id") != ctx.tree or report.get("manifest_sha256") != ctx.manifest_sha:
-        return None
+        return False
+    if report.get("manifest_sha256") != manifest_sha or report.get("profile") not in COVERING_PROFILES:
+        return False
     checks = report.get("checks") or []
+    if not any(c.get("id") == "guarded_paths" and c.get("status") == "held" for c in checks):
+        return False
     if any((c.get("extra") or {}).get("skipped_by_flag") for c in checks):
-        return None
-    for c in checks:
-        cid, status = c.get("id"), c.get("status")
-        if cid == "guarded_paths":
-            if status not in ("pass", "held"):
-                return None
-        elif status not in ("pass", "warn", "skipped", "reused"):
-            return None
-    return report
+        return False
+    return all(c.get("status") in ("pass", "warn", "skipped", "reused")
+               or (c.get("id") == "guarded_paths" and c.get("status") == "held") for c in checks)
 
 
 BUILD_FILE_RE = re.compile(r"(^|/)(build\.gradle[^/]*|settings\.gradle[^/]*|gradle\.properties|gradle\.lockfile|"
@@ -134,10 +130,12 @@ def _tested_tree(worktree: Path, report: dict) -> str:
 
 
 def reuse_without_exact_tree(worktree: Path, report: dict, tree: str, harness, manifest_sha: str, main_ref: str | None,
-                             main_changed: list | None, other_paths: list, module_map) -> str:
-    """"" when a PASS report whose lane tree differs from the shipped tree still covers it (see the module docstring),
-    else the reason it does not."""
-    if not _valid_pass(report, harness, manifest_sha):
+                             main_changed: list | None, other_paths: list, module_map, held: bool = False) -> str:
+    """"" when a PASS report (or, `held`, one held only for its approved guarded paths) whose lane tree differs from the
+    shipped tree still covers it (see the module docstring), else the reason it does not."""
+    if held and not _held_only_for_paths(report, harness, manifest_sha):
+        return "HELD report has more open than its guarded paths, or another profile or manifest"
+    if not held and not _valid_pass(report, harness, manifest_sha):
         return "report is not a complete PASS of a covering profile for this manifest"
     if _tested_tree(worktree, report) == tree:
         return ""
@@ -160,8 +158,8 @@ def reuse_without_exact_tree(worktree: Path, report: dict, tree: str, harness, m
 
 
 def _fast_reuse(worktree: Path, report_path: str, pending: list, name: str, tree: str, context, harness,
-                main_ref: str | None) -> tuple:
-    """(report, "") when the item's PASS report covers the shipped tree although its tree differs; else (None, why)."""
+                main_ref: str | None, held: bool = False) -> tuple:
+    """(report, "") when the item's PASS report (or approved HELD report, `held`) covers the shipped tree although its tree differs; else (None, why)."""
     try:
         report = json.loads(Path(report_path).read_text(encoding="utf-8"))
     except (OSError, ValueError):
@@ -189,7 +187,7 @@ def _fast_reuse(worktree: Path, report_path: str, pending: list, name: str, tree
     except Exception as error:  # an unreadable map blocks the fast path only
         return None, "module map unreadable: %s" % str(error)[:80]
     why = reuse_without_exact_tree(worktree, report, tree, harness, context.manifest_sha, main_ref, main_changed, other,
-                                   module_map)
+                                   module_map, held)
     return (None, why) if why else (report, "")
 
 
@@ -231,15 +229,22 @@ def decide(worktree: Path, items_dir: Path, harness=None, main_ref: str | None =
             elif report.get("complete") is not True:
                 return False, "%s: report is not complete (a check was skipped by a flag)" % name
         else:
-            report = _load_approved_held_report(report_path, context, harness)
-            if report is None:
-                return False, "%s: HELD report is not clean/complete for tree %s" % (name, tree[:12])
+            try:
+                report = json.loads(Path(report_path).read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                return False, "%s: report unreadable" % name
+            if not isinstance(report, dict) or report.get("tree_id") != tree \
+                    or not _held_only_for_paths(report, harness, context.manifest_sha):
+                report, why = _fast_reuse(worktree, report_path, pending, name, tree, context, harness, main_ref, held=True)
+                if report is None:
+                    return False, "%s: HELD report does not cover tree %s; %s" % (name, tree[:12], why)
+                by_path.append(name)
         if report.get("profile") not in COVERING_PROFILES:
             return False, "%s: report profile %s does not cover the pretest" % (name, report.get("profile"))
         names.append(name)
         reused_paths.append(report_path)
     if by_path:
-        return True, ("harness PASS report(s) %s of %s reused: the tested tree is the shipped tree, or main moved without "
+        return True, ("harness report(s) %s of %s reused: the tested tree is the shipped tree, or main moved without "
                       "touching the lane (tree %s); pretest is a smoke" % (" ".join(reused_paths), " ".join(names), tree[:12]))
     if len(names) == 1:
         return True, "lone item %s ships its exact harness-tested tree %s; pretest is a smoke" % (names[0], tree[:12])

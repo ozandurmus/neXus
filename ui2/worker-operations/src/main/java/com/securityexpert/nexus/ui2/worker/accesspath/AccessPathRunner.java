@@ -51,18 +51,25 @@ public final class AccessPathRunner implements AutoCloseable {
     /** The production runner: Tufin on the pinned certificate of the configured endpoint, the credential by reference. */
     public static AccessPathRunner tufin(AccessPathStore store, HttpsCertificateTrustRepository trust,
             PanCredentialResolver credentials, Supplier<SourceTypes> types) {
+        Function<AccessPathStore.Settings, TufinPathClient> clients = pinnedClients(trust, credentials);
+        return new AccessPathRunner(store, clients::apply, types, Clock.systemUTC());
+    }
+
+    /** One client per run for the configured endpoint; the rule queries ask through the same. */
+    static Function<AccessPathStore.Settings, TufinPathClient> pinnedClients(HttpsCertificateTrustRepository trust,
+            PanCredentialResolver credentials) {
         // Nothing is pinned on first contact: the password goes only to the certificate a Security Admin accepted.
         PinnedManagementGet https = new PinnedManagementGet((target, certificate) ->
                 trust.observeForAcceptance(target.host(), target.port(), certificate, "system:worker")
                         == HttpsCertificateTrustRepository.Acceptance.ACCEPTED
                         ? HttpsCertificateTrustRepository.Decision.MATCH : HttpsCertificateTrustRepository.Decision.REFUSE);
-        return new AccessPathRunner(store, settings -> {
+        return settings -> {
             // Resolved once here so that an unusable reference fails the run before any request.
             java.util.Arrays.fill(credentials.resolve(settings.credentialReferenceId()).password(), '\0');
             return new TufinPathClient(
                     (path, headers, timeout, maxBytes) -> https.get(settings.host(), settings.port(), path, headers, timeout, maxBytes),
                     () -> credentials.resolve(settings.credentialReferenceId()));
-        }, types, Clock.systemUTC());
+        };
     }
 
     public synchronized void start() {
