@@ -12,6 +12,8 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Function;
+import java.util.function.ToIntBiFunction;
 
 /**
  * The "Risky rules" lists of one stored package (PO 2026-12-23): which enabled accept rules carry which of six risk marks.
@@ -57,6 +59,8 @@ final class PolicyRiskyRules {
     }
     static final Set<String> VENDORS = Set.of("CP", "PAN", "ASA", "FGT");
     static final int PAGE_SIZE = 100;
+    /** The rule extras that name who a rule matches, which the text filter reads. */
+    static final List<String> USER_EXTRAS = List.of("source-user", "user", "security-group");
 
     /** One assessed rule. {@code identities} are the stored user or group criteria that narrow who the rule matches. */
     record Entry(Rule rule, String sectionName, List<String> marks, List<String> unknown, List<Integer> riskyPorts,
@@ -80,10 +84,11 @@ final class PolicyRiskyRules {
     }
 
     /**
-     * Reads every rule of {@code snapshot}. {@code snapshot} carries the objects the permissiveness verdict read;
-     * {@code assessments} are the analysis' verdicts by rule id; {@code points} the ranking points by rule id, where one exists.
+     * Reads every rule of {@code snapshot} once. {@code snapshot} carries the objects the permissiveness verdict reads;
+     * {@code verdict} is that verdict of one rule; {@code points} its ranking points, -1 where the rule is not ranked.
      */
-    static Result evaluate(PolicySnapshot snapshot, Map<String, PolicyHygiene.Assessment> assessments, Map<String, Integer> points) {
+    static Result evaluate(PolicySnapshot snapshot, Function<Rule, Map<String, Object>> verdict,
+            ToIntBiFunction<Rule, Map<String, Object>> points) {
         String vendor = snapshot.metadata().vendor();
         List<Entry> entries = new ArrayList<>();
         int notAssessed = 0;
@@ -95,7 +100,8 @@ final class PolicyRiskyRules {
                 boolean unknownAction = action == null || action.isBlank() || "UNKNOWN".equals(action);
                 if (!unknownAction && !PolicyNormalization.ALLOWING_ACTIONS.contains(action)) continue;
                 if (unknownAction || rule.enabled() == null) { notAssessed++; continue; }
-                entries.add(entry(snapshot, vendor, section, rule, assessments.get(rule.id()), points.getOrDefault(rule.id(), -1)));
+                var permissiveness = verdict.apply(rule);
+                entries.add(entry(snapshot, vendor, section, rule, permissiveness, points.applyAsInt(rule, permissiveness)));
             }
         }
         // A stable sort: rules that tie keep the policy's own order.
@@ -105,7 +111,7 @@ final class PolicyRiskyRules {
     }
 
     private static Entry entry(PolicySnapshot snapshot, String vendor, Section section, Rule rule,
-            PolicyHygiene.Assessment assessment, int points) {
+            Map<String, Object> permissiveness, int points) {
         Map<String, PolicyObject> objects = snapshot.objects();
         List<String> users = new ArrayList<>();
         for (String key : List.of("source-user", "user"))
@@ -124,7 +130,7 @@ final class PolicyRiskyRules {
         membership.put(ANY_DESTINATION, destination);
         membership.put(ANY_SERVICE, service);
         membership.put(ANY_ALL, all(source, destination, service));
-        membership.put(BROAD_ACCESS, broad(assessment));
+        membership.put(BROAD_ACCESS, broad(permissiveness));
         membership.put(HIGH_RISK_SERVICE, Boolean.TRUE.equals(service) ? Boolean.FALSE : riskyService(snapshot, rule, riskyPorts));
         List<String> marks = new ArrayList<>(), unknown = new ArrayList<>();
         membership.forEach((list, value) -> {
@@ -177,9 +183,8 @@ final class PolicyRiskyRules {
         return unknown ? null : true;
     }
 
-    private static Boolean broad(PolicyHygiene.Assessment assessment) {
-        if (assessment == null) return null;
-        String level = PolicyInsights.permissivenessLevel(assessment.permissiveness());
+    private static Boolean broad(Map<String, Object> permissiveness) {
+        String level = PolicyInsights.permissivenessLevel(permissiveness);
         return "High".equals(level) ? Boolean.TRUE : "Low".equals(level) || "Medium".equals(level) ? Boolean.FALSE : null;
     }
 
@@ -222,7 +227,7 @@ final class PolicyRiskyRules {
                     var object = shown.objects().get(ref);
                     if (object != null) words.add(object.name());
                 }
-            for (String key : List.of("source-user", "user", "security-group")) words.addAll(rule.extras().getOrDefault(key, List.of()));
+            for (String key : USER_EXTRAS) words.addAll(rule.extras().getOrDefault(key, List.of()));
             return words.stream().anyMatch(w -> w != null && w.toLowerCase(Locale.ROOT).contains(needle));
         }).toList();
     }

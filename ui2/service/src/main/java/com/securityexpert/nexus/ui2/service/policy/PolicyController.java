@@ -82,7 +82,7 @@ public final class PolicyController {
         if (page < 0 || !validRisky(list, state, q, days))
             return error(HttpStatus.BAD_REQUEST);
         boolean masked = PrivacyMaskingResponseBodyAdvice.isReplayViewer(request);
-        return heavy.run(() -> policies.find(id).<ResponseEntity<?>>map(s -> ok(policies.riskyRules(s, list, state, page, q, days, masked)))
+        return heavy.run(() -> policies.find(id).<ResponseEntity<?>>map(s -> ok(policies.riskyRules(s, list, state, page, q, masked)))
             .orElseGet(() -> error(HttpStatus.NOT_FOUND)));
     }
     /** One risky-rules list as CSV; the body is masked here for AIView because it is not a projected JSON response. */
@@ -97,7 +97,7 @@ public final class PolicyController {
         return heavy.run(() -> policies.find(id).<ResponseEntity<?>>map(s -> ResponseEntity.ok().cacheControl(CacheControl.noStore())
             .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=policy-risky-rules.csv")
             .contentType(MediaType.parseMediaType("text/csv;charset=UTF-8"))
-            .body(policies.riskyRulesCsv(s, list, state, q, days, masked))).orElseGet(() -> error(HttpStatus.NOT_FOUND)));
+            .body(policies.riskyRulesCsv(s, list, state, q, masked))).orElseGet(() -> error(HttpStatus.NOT_FOUND)));
     }
     /** The stored insight counts read (Policy Insights S4); absent only where a test builds the controller without it (the route is then 503). */
     private volatile PolicyInsightCountReader insightCounts;

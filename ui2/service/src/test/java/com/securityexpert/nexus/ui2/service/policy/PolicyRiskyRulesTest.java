@@ -90,7 +90,7 @@ class PolicyRiskyRulesTest {
     }
 
     private JsonNode body(PolicySnapshot snapshot, String list, String state, String q, boolean masked) {
-        return mapper.valueToTree(query.riskyRules(snapshot, list, state, 0, q, 90, masked).body());
+        return mapper.valueToTree(query.riskyRules(snapshot, list, state, 0, q, masked).body());
     }
 
     private static List<String> ids(JsonNode body) {
@@ -189,7 +189,7 @@ class PolicyRiskyRulesTest {
     }
 
     @Test void theAiviewProjectionMasksNamesAndUsersAndTheFilterCannotProbeThem() throws Exception {
-        var body = query.riskyRules(pan(), "ANY_DESTINATION", "MEMBERS", 0, "", 90, false).body();
+        var body = query.riskyRules(pan(), "ANY_DESTINATION", "MEMBERS", 0, "", false).body();
         String plain = mapper.writeValueAsString(body);
         for (String secret : List.of(USERS, RULE_NAME, OBJECT_NAME)) assertTrue(plain.contains(secret), secret);
         // The projection the response advice applies to every PolicyResponse.
@@ -205,13 +205,21 @@ class PolicyRiskyRulesTest {
 
         assertEquals(1, body(pan(), "ANY_DESTINATION", "MEMBERS", "payroll-rule", false).path("total").asInt());
         assertEquals(0, body(pan(), "ANY_DESTINATION", "MEMBERS", "payroll-rule", true).path("total").asInt());
+        // What the masked caller sees is what it can search: the pseudonym of a rule name, of an object and of a user group.
+        var seen = node.path("rows").get(1);
+        assertEquals("r5", seen.path("ruleId").asText());
+        for (var shown : List.of(seen.path("name").asText(), seen.path("source-user").get(0).asText()))
+            assertEquals(List.of("r5"), ids(body(pan(), "ANY_DESTINATION", "MEMBERS", shown, true)));
+        var host = java.util.stream.StreamSupport.stream(node.path("objects").spliterator(), false)
+            .filter(o -> o.path("id").asText().equals("host")).findFirst().orElse(null);
+        if (host != null) assertFalse(ids(body(pan(), "ANY_DESTINATION", "MEMBERS", host.path("name").asText(), true)).isEmpty());
 
-        String csv = new String(query.riskyRulesCsv(pan(), "ANY_DESTINATION", "MEMBERS", "", 90, false), StandardCharsets.UTF_8);
+        String csv = new String(query.riskyRulesCsv(pan(), "ANY_DESTINATION", "MEMBERS", "", false), StandardCharsets.UTF_8);
         assertTrue(csv.startsWith(PolicyRiskyRules.CSV_HEADER));
         assertEquals(4, csv.split("\r\n").length);
         assertTrue(csv.contains(RULE_NAME) && csv.contains(OBJECT_NAME) && csv.contains(USERS));
         assertTrue(csv.contains("\"tcp/23 Telnet\""));
-        String safe = new String(query.riskyRulesCsv(pan(), "ANY_DESTINATION", "MEMBERS", "", 90, true), StandardCharsets.UTF_8);
+        String safe = new String(query.riskyRulesCsv(pan(), "ANY_DESTINATION", "MEMBERS", "", true), StandardCharsets.UTF_8);
         for (String secret : List.of(USERS, RULE_NAME, OBJECT_NAME)) assertFalse(safe.contains(secret), "masked CSV keeps operator text");
         assertEquals(4, safe.split("\r\n").length);
         assertTrue(safe.contains("Any destination"));

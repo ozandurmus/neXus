@@ -363,6 +363,15 @@ def test_merge_falls_back_to_squash_when_rebase_is_refused(monkeypatch, capsys):
     assert "--squash" in capsys.readouterr().out
 
 
+def test_both_merge_calls_use_admin_with_the_pinned_head(monkeypatch):
+    """PO 2026-12-23: main is locked to the owner, so gh merges only with --admin; the head pin must stay beside it."""
+    calls, _ = _gh_stub(monkeypatch, [(1, "GraphQL: This branch can't be rebased"), (0, "")], [])
+    head = "a" * 40
+    assert sa._merge_pull_request("https://example/pr/1", head=head).returncode == 0
+    pinned = ["gh", "pr", "merge", "https://example/pr/1", "--match-head-commit", head, "--admin"]
+    assert calls == [pinned + ["--rebase"], pinned + ["--squash"]]
+
+
 def test_merge_does_not_squash_on_other_failures(monkeypatch):
     calls = []
 

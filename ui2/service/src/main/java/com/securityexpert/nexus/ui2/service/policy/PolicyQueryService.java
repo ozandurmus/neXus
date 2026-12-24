@@ -1508,12 +1508,12 @@ public final class PolicyQueryService {
      * the asked list. {@code masked} only decides which names {@code query} is matched against, so a masked caller cannot
      * probe real names; the response itself is projected like every other one.
      */
-    public PolicyResponse riskyRules(PolicySnapshot snapshot, String list, String state, int page, String query, int days, boolean masked) {
+    public PolicyResponse riskyRules(PolicySnapshot snapshot, String list, String state, int page, String query, boolean masked) {
         Map<String, Object> body = new LinkedHashMap<>();
         String vendor = snapshot.metadata().vendor();
         body.put("vendor", vendor);
         if (!PolicyRiskyRules.VENDORS.contains(vendor)) { body.put("supported", false); return new PolicyResponse(body); }
-        var risky = risky(snapshot, days);
+        var risky = risky(snapshot);
         var rows = riskyRows(risky, list, state, query, masked);
         var shownRows = rows.stream().skip((long) page * PolicyRiskyRules.PAGE_SIZE).limit(PolicyRiskyRules.PAGE_SIZE).toList();
         body.put("supported", true);
@@ -1532,9 +1532,9 @@ public final class PolicyQueryService {
         return new PolicyResponse(body);
     }
     /** The whole asked list (every page, the same text filter) as CSV; a masked caller gets the AIView projection of the rows. */
-    public byte[] riskyRulesCsv(PolicySnapshot snapshot, String list, String state, String query, int days, boolean masked) {
+    public byte[] riskyRulesCsv(PolicySnapshot snapshot, String list, String state, String query, boolean masked) {
         if (!PolicyRiskyRules.VENDORS.contains(snapshot.metadata().vendor())) return PolicyRiskyRules.csv(List.of(), List.of());
-        var risky = risky(snapshot, days);
+        var risky = risky(snapshot);
         var rows = riskyRows(risky, list, state, query, masked);
         Map<String, Object> wrapper = new LinkedHashMap<>();
         wrapper.put("rows", rows.stream().map(PolicyRiskyRules::row).toList());
@@ -1544,23 +1544,47 @@ public final class PolicyQueryService {
     }
     /** The snapshot with the objects the permissiveness verdict read, and what the risky lists say about it. */
     private record Risky(PolicySnapshot snapshot, PolicyRiskyRules.Result result) {}
-    private Risky risky(PolicySnapshot snapshot, int requestedDays) {
-        int days = Math.max(PolicyInsights.UNUSED_MINIMUM_DAYS, requestedDays);
-        var hygiene = analysis(snapshot, days);
-        var joined = new PolicySnapshot(snapshot.metadata(), snapshot.sections(), joinedObjects(snapshot, hygiene), snapshot.failures());
+    /**
+     * One pass over the rules: the lists need each rule's permissiveness verdict and, to order them, the Broad ranking's points.
+     * Neither needs the shadowing analysis or the insight report around it (on a policy of thousands of rules those take seconds).
+     */
+    private Risky risky(PolicySnapshot snapshot) {
+        String vendor = snapshot.metadata().vendor();
+        var joined = new PolicySnapshot(snapshot.metadata(), snapshot.sections(),
+            breadthObjects(snapshot, evidenceIndex(snapshot), scheduleZone(snapshot)), snapshot.failures());
         // The ranking points order rules with the same number of marks; only a ranked (I6) rule of CP or PAN has them.
-        Map<String, Integer> points = new HashMap<>();
-        if (PolicyInsights.VENDORS.contains(snapshot.metadata().vendor()))
-            for (var ranked : broadRanking(snapshot, insightReport(snapshot, days)).byInsight().values())
-                if (ranked.ruleId() != null) points.merge(ranked.ruleId(), ranked.points(), Math::max);
-        return new Risky(joined, PolicyRiskyRules.evaluate(joined, hygiene.rules(), points));
+        var zone = PolicyInsights.VENDORS.contains(vendor) ? latestZoneEvidence(snapshot) : null;
+        return new Risky(joined, PolicyRiskyRules.evaluate(joined,
+            rule -> PolicyRuleMetrics.permissiveness(rule, joined.objects(), new int[]{PolicyRuleMetrics.RULE_BUDGET}, vendor),
+            (rule, verdict) -> zone == null || !"High".equals(PolicyInsights.permissivenessLevel(verdict)) ? -1
+                : PolicyBroadRisk.points(snapshot, zone, rule, verdict.get("reasons") instanceof List<?> reasons ? reasons : List.of())));
     }
     private List<PolicyRiskyRules.Entry> riskyRows(Risky risky, String list, String state, String query, boolean masked) {
         var entries = risky.result().list(list, state);
         if (query.isBlank()) return entries;
-        PolicySnapshot shown = masked
-            ? mapper.convertValue(PolicyPrivacy.mask(map(risky.snapshot()), "", names, ips), PolicySnapshot.class) : risky.snapshot();
-        return PolicyRiskyRules.filter(entries, query, shown);
+        return PolicyRiskyRules.filter(entries, query, masked ? maskedFilterView(risky.snapshot(), entries) : risky.snapshot());
+    }
+    /**
+     * The AIView projection of only what the text filter reads: the listed rules (number, name, four cells, user criteria) and the
+     * objects their cells name. Masking the whole package for this took seconds on a policy of thousands of rules.
+     */
+    private PolicySnapshot maskedFilterView(PolicySnapshot snapshot, List<PolicyRiskyRules.Entry> entries) {
+        Map<String, PolicyObject> objects = new LinkedHashMap<>();
+        List<Rule> rules = new ArrayList<>(entries.size());
+        for (var entry : entries) {
+            Rule rule = entry.rule();
+            for (var cell : List.of(rule.source(), rule.destination(), rule.service(), rule.application()))
+                for (String ref : cell.refs()) {
+                    var o = snapshot.objects().get(ref);
+                    if (o != null) objects.putIfAbsent(ref, new PolicyObject(o.id(), o.name(), o.type(), List.of(), List.of(), o.status()));
+                }
+            Map<String, List<String>> users = new LinkedHashMap<>();
+            for (String key : PolicyRiskyRules.USER_EXTRAS) if (rule.extras().containsKey(key)) users.put(key, rule.extras().get(key));
+            rules.add(new Rule(rule.id(), "", rule.number(), rule.name(), rule.enabled(), rule.source(), rule.destination(),
+                rule.service(), rule.application(), "", "", "", users));
+        }
+        var view = new PolicySnapshot(snapshot.metadata(), List.of(new PolicySnapshot.Section("", "", "", null, rules)), objects);
+        return mapper.convertValue(PolicyPrivacy.mask(map(view), "", names, ips), PolicySnapshot.class);
     }
     /** Cleanup runs (step 7) offer candidates from the same analysis the Insights screen reads. */
     PolicyInsights.Report cleanupInsights(PolicySnapshot snapshot, int days) { return insightReport(snapshot, days); }
@@ -1919,10 +1943,11 @@ public final class PolicyQueryService {
     private PolicyBroadRisk.Ranking broadRanking(PolicySnapshot snapshot, PolicyInsights.Report report) {
         boolean any = report.insights().stream().anyMatch(i -> "I6".equals(i.type()));
         if (!any) return new PolicyBroadRisk.Ranking(Map.of(), PolicyBroadRisk.ZoneEvidence.of(PolicyBroadRisk.ZM_NO_RUN), 0);
-        PolicyBroadRisk.ZoneEvidence zone;
-        try { zone = zoneEvidence.latest(snapshot); }
-        catch (RuntimeException unreadable) { zone = PolicyBroadRisk.ZoneEvidence.of(PolicyBroadRisk.ZM_UNREADABLE); }
-        return PolicyBroadRisk.rank(snapshot, report.insights(), zone);
+        return PolicyBroadRisk.rank(snapshot, report.insights(), latestZoneEvidence(snapshot));
+    }
+    private PolicyBroadRisk.ZoneEvidence latestZoneEvidence(PolicySnapshot snapshot) {
+        try { return zoneEvidence.latest(snapshot); }
+        catch (RuntimeException unreadable) { return PolicyBroadRisk.ZoneEvidence.of(PolicyBroadRisk.ZM_UNREADABLE); }
     }
 
     /** The row with the ranking of its I6 rule in its counter ({@code broadRisk}); every other row unchanged. */

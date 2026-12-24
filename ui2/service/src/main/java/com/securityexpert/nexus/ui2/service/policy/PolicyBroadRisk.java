@@ -136,27 +136,8 @@ final class PolicyBroadRisk {
                 .or(() -> insight.rules().stream().findFirst());
             if (ref.isEmpty()) continue;
             Rule rule = rules.get(ref.get().ruleId());
-            List<Reason> reasons = new ArrayList<>();
-            String zoneState = zoneReasons(zone, rule, reasons);
-            for (String cell : List.of("source", "destination", "service")) {
-                if (insight.evidence().contains("Any " + cell))
-                    reasons.add(new Reason("ANY_" + cell.toUpperCase(java.util.Locale.ROOT), "Any " + cell, POINTS_ANY_CELL));
-            }
-            String serviceState = SERVICE_NOT_READABLE;
-            if (insight.evidence().contains("Any service")) serviceState = SERVICE_ANY;
-            else if (rule != null) {
-                var ports = riskyPorts(snapshot, rule);
-                if (ports != null) {
-                    serviceState = SERVICE_READ;
-                    for (int port : ports) reasons.add(new Reason(RISKY_SERVICE, RISKY_SERVICE_WORDS.get(port), POINTS_RISKY_SERVICE));
-                }
-            }
-            Object hits = insight.counter().get("hits");
-            if (hits instanceof Number n && n.longValue() > 0) reasons.add(new Reason(HITS_ACTIVE, W_HITS_ACTIVE, POINTS_HITS_ACTIVE));
-            else if (hits instanceof Number) reasons.add(new Reason(HITS_ZERO, W_HITS_ZERO, 0));
-            else reasons.add(new Reason(HITS_UNKNOWN, W_HITS_UNKNOWN, 0));
-            int points = reasons.stream().mapToInt(Reason::points).sum();
-            scored.add(new Scored(insight, rule, ref.get().number(), points, List.copyOf(reasons), zoneState, serviceState));
+            var read = read(snapshot, zone, rule, insight.evidence(), insight.counter().get("hits"));
+            scored.add(new Scored(insight, rule, ref.get().number(), read.points(), read.reasons(), read.zoneState(), read.serviceState()));
         }
         scored.sort(Comparator.<Scored>comparingInt(s -> -s.points).thenComparingInt(Scored::number).thenComparing(s -> s.insight.id()));
         Map<String, Ranked> out = new LinkedHashMap<>();
@@ -165,6 +146,38 @@ final class PolicyBroadRisk {
             out.put(s.insight.id(), new Ranked(s.insight.id(), s.rule == null ? null : s.rule.id(), ++rank, s.points, s.reasons, s.zoneState, s.serviceState));
         }
         return new Ranking(Collections.unmodifiableMap(out), zone, out.size());
+    }
+
+    private record Read(List<Reason> reasons, String zoneState, String serviceState) {
+        int points() { return reasons.stream().mapToInt(Reason::points).sum(); }
+    }
+
+    /** The reasons of one High-permissiveness rule; {@code evidence} are its verdict's closed reasons, {@code hits} its reported counter. */
+    private static Read read(PolicySnapshot snapshot, ZoneEvidence zone, Rule rule, List<?> evidence, Object hits) {
+        List<Reason> reasons = new ArrayList<>();
+        String zoneState = zoneReasons(zone, rule, reasons);
+        for (String cell : List.of("source", "destination", "service")) {
+            if (evidence.contains("Any " + cell))
+                reasons.add(new Reason("ANY_" + cell.toUpperCase(java.util.Locale.ROOT), "Any " + cell, POINTS_ANY_CELL));
+        }
+        String serviceState = SERVICE_NOT_READABLE;
+        if (evidence.contains("Any service")) serviceState = SERVICE_ANY;
+        else if (rule != null) {
+            var ports = riskyPorts(snapshot, rule);
+            if (ports != null) {
+                serviceState = SERVICE_READ;
+                for (int port : ports) reasons.add(new Reason(RISKY_SERVICE, RISKY_SERVICE_WORDS.get(port), POINTS_RISKY_SERVICE));
+            }
+        }
+        if (hits instanceof Number n && n.longValue() > 0) reasons.add(new Reason(HITS_ACTIVE, W_HITS_ACTIVE, POINTS_HITS_ACTIVE));
+        else if (hits instanceof Number) reasons.add(new Reason(HITS_ZERO, W_HITS_ZERO, 0));
+        else reasons.add(new Reason(HITS_UNKNOWN, W_HITS_UNKNOWN, 0));
+        return new Read(List.copyOf(reasons), zoneState, serviceState);
+    }
+
+    /** The points {@link #rank} gives a High-permissiveness rule, without the insight analysis around it. */
+    static int points(PolicySnapshot snapshot, ZoneEvidence zone, Rule rule, List<?> evidence) {
+        return read(snapshot, zone, rule, evidence, rule.hitCounts() == null ? null : rule.hitCounts().hits()).points();
     }
 
     /** The Zone Matrix reason of one rule (only from a run of exactly this collection), and the rule's state word. */
