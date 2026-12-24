@@ -8,6 +8,7 @@ import org.springframework.stereotype.Service;
 import com.securityexpert.nexus.ui2.jobs.admission.AdmissionResult;
 import com.securityexpert.nexus.ui2.jobs.admission.JobAdmissionService;
 import com.securityexpert.nexus.ui2.jobs.diagnostic.F5BigIpCommandMeasurement;
+import com.securityexpert.nexus.ui2.jobs.diagnostic.F5BigIpSshMeasurement;
 import com.securityexpert.nexus.ui2.persistence.device.DeviceRecord;
 import com.securityexpert.nexus.ui2.persistence.device.DeviceRepository;
 import com.securityexpert.nexus.ui2.service.security.ActionRegistry;
@@ -20,20 +21,31 @@ import com.securityexpert.nexus.ui2.service.security.ActionRegistry;
  * setting is checked here so an empty setting is refused at once; the worker checks it again, authoritatively, before any
  * contact; the channel trusts the endpoint's pinned certificate (PO 2026-12-23). The projections are read through
  * {@code GET /api/v2/diagnostics/system-log-measurements?vendor=f5_bigip}. No UI.
+ *
+ * <p>{@link #submitSsh} admits the SSH form, {@code f5_bigip_ssh_measurement} (PO 2026-12-24,
+ * PO_DECISION_RECORD_2026_12_24_F5_SSH_MEASUREMENT.md), for the same registered unit and under its own server setting
+ * {@value F5BigIpSshMeasurement#ALLOWED_SETTING}.</p>
  */
 @Service
 public final class F5MeasurementService {
     private final DeviceRepository devices;
     private final JobAdmissionService admission;
     private final F5BigIpCommandMeasurement.Settings settings;
+    private final F5BigIpSshMeasurement.Settings sshSettings;
 
     @org.springframework.beans.factory.annotation.Autowired
     public F5MeasurementService(DeviceRepository devices, JobAdmissionService admission) {
-        this(devices, admission, F5BigIpCommandMeasurement.Settings.fromEnvironment());
+        this(devices, admission, F5BigIpCommandMeasurement.Settings.fromEnvironment(),
+                F5BigIpSshMeasurement.Settings.fromEnvironment());
     }
 
     F5MeasurementService(DeviceRepository devices, JobAdmissionService admission, F5BigIpCommandMeasurement.Settings settings) {
-        this.devices = devices; this.admission = admission; this.settings = settings;
+        this(devices, admission, settings, new F5BigIpSshMeasurement.Settings(null));
+    }
+
+    F5MeasurementService(DeviceRepository devices, JobAdmissionService admission, F5BigIpCommandMeasurement.Settings settings,
+            F5BigIpSshMeasurement.Settings sshSettings) {
+        this.devices = devices; this.admission = admission; this.settings = settings; this.sshSettings = sshSettings;
     }
 
     public AdmissionResult submit(String deviceId, String requestId, String actor) {
@@ -56,5 +68,28 @@ public final class F5MeasurementService {
         }
         return admission.submitTopologyMeasurement(F5BigIpCommandMeasurement.CAPABILITY, deviceId, "f5-measure:" + deviceId + ":" + request, actor,
                 ActionRegistry.FMG_DIAGNOSTIC_RUN);
+    }
+
+    /** The SSH form: the same registered unit (its HTTPS endpoint gives the address), tmsh over port 22. */
+    public AdmissionResult submitSsh(String deviceId, String requestId, String actor) {
+        if (deviceId == null || deviceId.isBlank()) return new AdmissionResult.Refused("DEVICE_ID_INVALID", "device id required");
+        String request = requestId == null ? UUID.randomUUID().toString() : requestId;
+        try {
+            UUID.fromString(request);
+        } catch (IllegalArgumentException invalid) {
+            return new AdmissionResult.Refused("INVALID_REQUEST_ID", "request ID must be a UUID");
+        }
+        Optional<DeviceRecord> device = devices.find(deviceId);
+        if (device.isEmpty() || !F5BigIpSshMeasurement.VENDOR.equals(device.get().vendorHint())
+                || !"gateway".equals(device.get().role())
+                || devices.findEndpointByDeviceId(deviceId).filter(e -> "https".equals(e.transportKind())).isEmpty()) {
+            return new AdmissionResult.Refused("F5_MEASUREMENT_TARGET_INVALID", "a registered F5 BIG-IP unit is required");
+        }
+        if (sshSettings.allowedRows().isEmpty()) {
+            return new AdmissionResult.Refused(sshSettings.allowedSettingInvalid() ? "F5_SSH_MEASUREMENT_SETTING_INVALID"
+                    : "F5_SSH_MEASUREMENT_NOT_ALLOWED", "no F5 SSH row is enabled by the server setting");
+        }
+        return admission.submitTopologyMeasurement(F5BigIpSshMeasurement.CAPABILITY, deviceId,
+                "f5-ssh-measure:" + deviceId + ":" + request, actor, ActionRegistry.FMG_DIAGNOSTIC_RUN);
     }
 }

@@ -17,6 +17,11 @@ dependencies {
     testImplementation(libs.jooq)
     testImplementation(libs.spring.boot.starter.test)
     testRuntimeOnly(libs.junit.platform.launcher)
+    // The F5 SSH measurement runs end to end against an in-process Apache MINA sshd: the jars Gradle itself ships, as for the
+    // service module's upload tests, so no module enters the dependency lock or verification metadata.
+    gradle.gradleHomeDir?.resolve("lib/plugins")?.let { plugins ->
+        testImplementation(fileTree(plugins) { include("sshd-core-*.jar", "sshd-common-*.jar") })
+    }
 }
 
 // A synthetic secret-shaped test fixture stays at its audited path under ui2/worker/src/test (.gitleaks.toml and

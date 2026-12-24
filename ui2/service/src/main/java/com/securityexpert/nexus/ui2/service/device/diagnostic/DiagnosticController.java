@@ -123,7 +123,8 @@ public final class DiagnosticController {
             if (com.securityexpert.nexus.ui2.jobs.diagnostic.CpHitCountRetentionMeasurement.CAPABILITY.equals(request.get("job_type"))) {
                 return cpRetentionMeasurement(request, servletRequest);
             }
-            if (com.securityexpert.nexus.ui2.jobs.diagnostic.F5BigIpCommandMeasurement.CAPABILITY.equals(request.get("job_type"))) {
+            if (com.securityexpert.nexus.ui2.jobs.diagnostic.F5BigIpCommandMeasurement.CAPABILITY.equals(request.get("job_type"))
+                    || com.securityexpert.nexus.ui2.jobs.diagnostic.F5BigIpSshMeasurement.CAPABILITY.equals(request.get("job_type"))) {
                 return f5Measurement(request, servletRequest);
             }
             if (com.securityexpert.nexus.ui2.jobs.diagnostic.ApicCommandMeasurement.CAPABILITY.equals(request.get("job_type"))) {
@@ -245,7 +246,8 @@ public final class DiagnosticController {
      * Typed intent {@code {"job_type": "f5_bigip_command_measurement", "device_id": "<opaque id>", "request_id": "<uuid>"?}}: one
      * F5 BIG-IP request measurement (PO 2026-12-17, F5_BIGIP_COMMAND_GATE_PROPOSAL_2026_12_16.md). Started by a security_admin
      * only: the route admits security_admin and the aiview persona, and the aiview persona is refused here. No request, row,
-     * path or literal is accepted from the client; the server setting decides which rows run.
+     * path or literal is accepted from the client; the server setting decides which rows run. The job type
+     * {@code f5_bigip_ssh_measurement} (PO 2026-12-24) is the SSH form, admitted the same way.
      */
     private ResponseEntity<?> f5Measurement(Map<String, Object> request, HttpServletRequest servletRequest) {
         if (!Set.of("job_type", "device_id", "request_id").containsAll(request.keySet())
@@ -260,7 +262,9 @@ public final class DiagnosticController {
             return ResponseEntity.status(HttpStatus.CONFLICT).body(Map.of("code", "F5_MEASUREMENT_UNAVAILABLE"));
         }
         String actor = (String) servletRequest.getAttribute(GateChainInterceptor.ACTOR_FINGERPRINT_ATTRIBUTE);
-        return admitted(f5Measurement.submit(deviceId, (String) request.get("request_id"), actor));
+        String requestId = (String) request.get("request_id");
+        return admitted(com.securityexpert.nexus.ui2.jobs.diagnostic.F5BigIpSshMeasurement.CAPABILITY.equals(request.get("job_type"))
+                ? f5Measurement.submitSsh(deviceId, requestId, actor) : f5Measurement.submit(deviceId, requestId, actor));
     }
 
     /**
