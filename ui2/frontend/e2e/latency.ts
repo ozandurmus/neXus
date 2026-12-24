@@ -12,6 +12,16 @@ const templates = [
   "/api/v2/system/pods", "/api/v2/system/storage",
   // Overview attention list reads (2026-11-13): named so a slow read is reported by its route, not as {unmapped}.
   "/api/v2/changes/feed", "/api/v2/lifecycle",
+  // Every other /api read the screens of the route walk make on first view (nightly 2026-12-23: two slow reads were
+  // reported as {unmapped}). Literal patterns only: an identifier position is always {id}.
+  "/api/v2/targets/summary", "/api/v2/overview/attention-settings", "/api/v2/zone-matrix/summary", "/api/v2/job-window",
+  "/api/v2/cp-failover/incidents", "/api/v2/scripts", "/api/v2/event-trigger/status",
+  "/api/v2/log-findings/chips", "/api/v2/log-findings/pipeline",
+  "/api/v2/reports/catalogue", "/api/v2/reports/runs", "/api/v2/reports/settings",
+  "/api/v2/config/scheduled-jobs", "/api/v2/compliance/firewalls", "/api/v2/changes/settings",
+  "/api/v2/backups/store-quotas", "/api/v2/backups/deviations/settings", "/api/v2/labels/assignments",
+  "/api/v2/policy/sources", "/api/v2/policy/devices", "/api/v2/policy/hygiene-summary", "/api/v2/policy/schedule-settings",
+  "/api/v2/policy/policies/{id}", "/api/v2/policy/policies/{id}/rules", "/api/v2/policy/policies/{id}/rule-usage-ledger/rules",
   ...["cp-failover", "pan-failover"].flatMap(vendor => [
     `/api/v2/${vendor}/summary`, `/api/v2/${vendor}/units`, `/api/v2/${vendor}/runs`,
     `/api/v2/${vendor}/runs/{id}`, `/api/v2/${vendor}/approvals`,

@@ -63,6 +63,8 @@ it("opens the tabs and the Installation section, retains Rules and sends hit fil
   fireEvent.click(screen.getByRole("tab", { name: "Rules & Containers" }));
   fireEvent.click(within(screen.getByRole("region", { name: "Installation" })).getByRole("button", { name: /Installation: where/ }));
   expect(await screen.findByRole("table", { name: "Policy installation" })).toHaveTextContent("FW-TANGO-04");
+  // The Installation section is part of the Rules panel, not a tab panel inside it.
+  expect(screen.getAllByRole("tabpanel")).toHaveLength(1);
   expect(screen.getByLabelText("Rule query")).toHaveValue("action='Accept'");
   expect(screen.getByRole("region", { name: "Policy rulebase" })).toBeVisible();
 }, 15_000);

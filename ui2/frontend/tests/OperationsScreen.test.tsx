@@ -2,6 +2,8 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ThemeProvider } from "@mui/material/styles";
 import { m3Theme } from "../src/theme/m3Theme";
+import { TAB_COVERAGE } from "../src/app-shell/tabCoverage";
+import { rewriteToCanonicalUrl } from "../src/app-shell/legacyRoutes";
 import { OperationsScreen } from "../src/product-modules/operations/OperationsScreen";
 import { HaReadinessList } from "../src/product-modules/operations/HaReadinessList";
 import { setBusinessHoursConfirm, type CpFailoverSummary, type DeviceSummary } from "../src/auth/adminApi";
@@ -97,6 +99,27 @@ describe("OperationsScreen tabs", () => {
     expect(screen.getByRole("link", { name: "Open policy installation status" })).toHaveAttribute("href", "/m/policy/changes?view=install");
     const calls = (globalThis.fetch as unknown as { mock: { calls: unknown[][] } }).mock.calls.map((c) => String(c[0]));
     expect(calls.some((url) => url.includes("policy-install"))).toBe(false);
+  });
+
+  // The route walk skips exactly the labels listed as moved; a label whose click leaves the strip and is not listed
+  // there makes the nightly run wait for a tab panel that never appears.
+  it("lists as moved exactly the tabs whose click leaves the Operations strip", async () => {
+    stubFetch([], null);
+    const row = TAB_COVERAGE.find((r) => r.tabList === "Operations sections")!;
+    const left: string[] = [];
+    for (const label of row.labels) {
+      window.history.replaceState(null, "", "/m/operations/ha");
+      const view = render(withTheme(<OperationsScreen />));
+      fireEvent.click(screen.getByRole("tab", { name: label }));
+      const { pathname, search } = window.location;
+      const stays = rewriteToCanonicalUrl(pathname, search).screen === "operations"
+        && pathname !== "/m/operations/health" && pathname !== "/m/operations/automation";
+      if (!stays) left.push(label);
+      if (label === "Policy installation") expect(`${pathname}${search}`).toBe("/m/policy/changes?view=install");
+      view.unmount();
+    }
+    window.history.replaceState(null, "", "/");
+    expect(left).toEqual(row.moved);
   });
 
   it("opens Device health at its old address and reads only the fleet there, never neXus' own status", async () => {
