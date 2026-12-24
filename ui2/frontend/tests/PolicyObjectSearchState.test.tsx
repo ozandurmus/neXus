@@ -20,7 +20,7 @@ it("shows the same state word, the as-of time and the 26 h sentence in the cross
   ], total: 3, page: 0, pageSize: 200, types: [] }), { status: 200 })));
   render(<ThemeProvider theme={m3Theme}><PolicyObjectSearch containers={[container]} open={() => undefined} /></ThemeProvider>);
   fireEvent.change(screen.getByLabelText("Search all containers"), { target: { value: "TIME-" } });
-  const table = await screen.findByRole("table", { name: "Objects matching across containers" }, { timeout: 3000 });
+  const table = await screen.findByRole("table", { name: "Objects matching across containers" });
   const row = (name: string) => within(table).getByText(name).closest("tr") as HTMLElement;
   await waitFor(() => expect(row("TIME-EXPIRED-01")).toHaveTextContent("Expired 28 Nov 2026 · as of 1 Dec 2026 12:00 UTC"));
   expect(row("TIME-ZONE-02")).toHaveTextContent("Unknown schedule");

@@ -84,7 +84,7 @@ describe("ConfigurationScreen device selection and panels", () => {
     fireEvent.click(screen.getByText("FW-TANGO-04"));
     fireEvent.click(await screen.findByRole("tab", { name: "Details" }));
 
-    await waitFor(() => expect(screen.getByText("interface")).toBeInTheDocument(), { timeout: 4000 });
+    await waitFor(() => expect(screen.getByText("interface")).toBeInTheDocument());
     expect(screen.getByText(/3 secret-bearing line\(s\) withheld/)).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("tab", { name: "Sanitized text" }));
@@ -146,7 +146,7 @@ describe("ConfigurationScreen device selection and panels", () => {
     fireEvent.click(screen.getByText("FW-TANGO-04"));
     fireEvent.click(await screen.findByRole("tab", { name: "Details" }));
 
-    await waitFor(() => expect(screen.getByText("override")).toBeInTheDocument(), { timeout: 4000 });
+    await waitFor(() => expect(screen.getByText("override")).toBeInTheDocument());
     fireEvent.click(screen.getByRole("tab", { name: "XML Configuration" }));
     expect(screen.getByText("PAN-OS XML Configuration Artefact")).toBeInTheDocument();
 
@@ -217,6 +217,6 @@ describe("ConfigurationScreen device selection and panels", () => {
     await waitFor(() =>
       expect(fetchMock.mock.calls.some((call) => String(call[0]) === "/devices/dev-1/configuration/collect")).toBe(true),
     );
-    await waitFor(() => expect(devicePollCount).toBeGreaterThanOrEqual(2), { timeout: 5000 });
+    await waitFor(() => expect(devicePollCount).toBeGreaterThanOrEqual(2));
   });
 });

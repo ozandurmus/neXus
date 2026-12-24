@@ -27,7 +27,7 @@ it('reloads the projected configuration after Read configuration finishes',async
  fireEvent.click(await screen.findByRole('button',{name:'Read configuration'}));
  await vi.waitFor(()=>expect(collected).toBe(true));
  fireEvent.click(within(screen.getByRole('tablist',{name:'Configuration sections'})).getByRole('tab',{name:'Sections'}));
- await screen.findByText(/projected settings/,undefined,{timeout:5000});
+ await screen.findByText(/projected settings/);
  expect(reads).toBeGreaterThanOrEqual(1);
  expect(screen.queryByText('No configuration read yet')).not.toBeInTheDocument();
 });

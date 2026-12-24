@@ -405,7 +405,7 @@ describe("InventoryScreen device selection and panels", () => {
     await waitFor(() =>
       expect(fetchMock.mock.calls.some((call) => String(call[0]) === "/devices/dev-1/inventory/collect")).toBe(true),
     );
-    await waitFor(() => expect(devicePollCount).toBeGreaterThanOrEqual(2), { timeout: 5000 });
+    await waitFor(() => expect(devicePollCount).toBeGreaterThanOrEqual(2));
   });
 });
 

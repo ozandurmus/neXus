@@ -67,7 +67,7 @@ it("opens the tabs and the Installation section, retains Rules and sends hit fil
   expect(screen.getAllByRole("tabpanel")).toHaveLength(1);
   expect(screen.getByLabelText("Rule query")).toHaveValue("action='Accept'");
   expect(screen.getByRole("region", { name: "Policy rulebase" })).toBeVisible();
-}, 15_000);
+});
 
 it("loads and pages masked objects and sends type, hygiene and search to the server", async () => {
   const request = mock(); mount(<PolicyDomainTab tab="Objects" metadata={metadata} policies={[metadata]} />);
