@@ -1070,6 +1070,8 @@ class AuditRedactionPolicyTest {
             // V427 Tufin rule queries: what was asked, the device list, the actor and the claim token.
             "tufin_rule_query_run.input", 2, "tufin_rule_query_run.result", 2, "tufin_rule_query_run.requested_by", 2,
             "tufin_rule_query_run.claim_token", 2,
+            // V432 saved rule queries: the operator's name for it, what it asks and the actor.
+            "tufin_rule_saved_query.name", 2, "tufin_rule_saved_query.input", 2, "tufin_rule_saved_query.updated_by", 2,
             // V420 firewall and policy labels: operator free text, name parts and the actor.
             "estate_label_group.name", 2, "estate_label_group.updated_by", 2,
             "estate_label.name", 2, "estate_label.name_parts", 2, "estate_label.updated_by", 2,

@@ -29,7 +29,9 @@ import com.securityexpert.nexus.ui2.service.policy.PolicyProposalService;
 import com.securityexpert.nexus.ui2.service.policy.PolicyQueryService;
 import com.securityexpert.nexus.ui2.service.report.CutoverImpactReportBuilder;
 import com.securityexpert.nexus.ui2.service.accesspath.AccessPathService;
+import com.securityexpert.nexus.ui2.service.accesspath.TufinRuleQueryService;
 import com.securityexpert.nexus.ui2.service.report.AccessPathReportBuilder;
+import com.securityexpert.nexus.ui2.service.report.ExposureReportBuilder;
 import com.securityexpert.nexus.ui2.service.report.JooqReportData;
 import com.securityexpert.nexus.ui2.service.report.PolicyProposalReportBuilder;
 import com.securityexpert.nexus.ui2.service.report.ReportAccess;
@@ -69,7 +71,7 @@ public class ReportConfiguration {
             ObjectProvider<CutoverPathTargets> cutoverPaths, ObjectProvider<CutoverFlowRetention> cutoverRetention,
             ObjectProvider<PolicyProposalService> policyProposals, ObjectProvider<PolicyQueryService> policyQueries,
             ObjectProvider<PolicyCleanupRunService> policyCleanupRuns,
-            ObjectProvider<AccessPathService> accessPath,
+            ObjectProvider<AccessPathService> accessPath, ObjectProvider<TufinRuleQueryService> ruleQueries,
             TopologyNamePseudonymizer names,
             SubnetPreservingIpMasker addresses,
             DeviceCompositionConfiguration.ArtefactStoreAccess artefactStoreAccess, RbacEvaluator rbac,
@@ -85,7 +87,8 @@ public class ReportConfiguration {
                                 .JooqDeviceAdminAccountRepository(transactionBoundary))
                         .withPolicyProposals(policyProposalSource(policyProposals.getIfAvailable(), policyQueries.getIfAvailable(),
                                 policyCleanupRuns.getIfAvailable()))
-                        .withAccessPath(accessPathSource(accessPath.getIfAvailable())),
+                        .withAccessPath(accessPathSource(accessPath.getIfAvailable()))
+                        .withRuleQueries(ruleQuerySource(ruleQueries.getIfAvailable())),
                 new JooqReportRunStore(transactionBoundary), reportStore(artefactStoreAccess, transactionBoundary),
                 new ReportDocumentMasker(new ReportProjectionMasker(names, addresses)), executor,
                 new ReportAccess(rbac, registry), Clock.systemUTC(),
@@ -103,6 +106,22 @@ public class ReportConfiguration {
     static AccessPathReportBuilder.Source accessPathSource(AccessPathService service) {
         if (service == null) return null;
         return new AccessPathReportBuilder.Source() {
+            @Override
+            public boolean runExists(String runId) {
+                return service.runExists(runId);
+            }
+
+            @Override
+            public Map<String, Object> export(String runId, boolean masked) {
+                return service.export(runId, masked);
+            }
+        };
+    }
+
+    /** The EXP-01 source over the rule query service; {@code null} without it (the export then fails closed). */
+    static ExposureReportBuilder.Source ruleQuerySource(TufinRuleQueryService service) {
+        if (service == null) return null;
+        return new ExposureReportBuilder.Source() {
             @Override
             public boolean runExists(String runId) {
                 return service.runExists(runId);

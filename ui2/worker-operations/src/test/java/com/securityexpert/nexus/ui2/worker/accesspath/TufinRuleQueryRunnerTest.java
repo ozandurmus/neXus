@@ -100,8 +100,11 @@ class TufinRuleQueryRunnerTest {
     }
 
     private void run(String type, String... targets) {
-        RuleQueryInput input = RuleQueryInput.of(type, List.of(targets), List.of(), List.of("198.51.100.0/24"), null, null, false,
-                false, false, null);
+        run(RuleQueryInput.of(type, List.of(targets), List.of(), List.of("198.51.100.0/24"), null, null, false, false, false,
+                null));
+    }
+
+    private void run(RuleQueryInput input) {
         try {
             store.kind = input.type().name();
             store.input = new ObjectMapper().writeValueAsString(input);
@@ -154,6 +157,22 @@ class TufinRuleQueryRunnerTest {
         store.reset();
         run("ANY_ANY", "FW-TANGO-04");
         assertEquals("DONE", store.firewalls.get(1).state());
+    }
+
+    @Test
+    void withTheInterfaceNetworksSwitchedOffOnlyTheGivenPublicNetworksAreOwn() {
+        facts = (name, family) -> new EstateFacts.Facts(null, List.of(), Set.of(), Map.of(), "synthetic-policy",
+                Instant.parse("2026-01-02T03:04:05Z"));
+        run("OPEN_FROM_INTERNET", "FW-TANGO-04");
+        assertEquals("NO_INTERFACE_NETWORKS", store.firewalls.get(1).notReadReason());
+
+        store.reset();
+        RuleQueryInput input = RuleQueryInput.of("OPEN_FROM_INTERNET", List.of("FW-TANGO-04"), List.of(),
+                List.of("198.51.100.0/24"), null, null, false, false, false, null).withoutInterfaceNetworks();
+        run(input);
+
+        assertEquals("DONE", store.firewalls.get(1).state());
+        assertEquals(1, store.rows.get(1).size());
     }
 
     @Test
@@ -300,7 +319,28 @@ class TufinRuleQueryRunnerTest {
         }
 
         @Override
-        public List<ResultRow> rows(String runId, int firewallNo, String section, int offset, int limit) {
+        public List<ResultRow> rows(String runId, int firewallNo, String section, String group, boolean nonWebOnly, int offset,
+                int limit) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public List<SavedQuery> savedQueries() {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public String saveQuery(String actor, String name, String inputJson) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public boolean updateQuery(String actor, String queryId, String name, String inputJson) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public boolean retireQuery(String actor, String queryId) {
             throw new UnsupportedOperationException();
         }
 

@@ -12,11 +12,13 @@ import java.util.regex.Pattern;
  * odd is kept and named in {@link #warnings()} (PO 2026-11-18).
  *
  * @param targets firewall or policy names from the Tufin device list
+ * @param leaveOutInterfaceNetworks internet queries: count only the given public networks as own, not the networks on each
+ *                                  firewall's own interfaces
  * @param ports   {@code 443} (TCP or UDP), {@code tcp:443}, {@code udp:53}, {@code tcp:8000-8100}; empty: every port
  */
 public record RuleQueryInput(Type type, List<String> targets, List<String> ports, List<String> publicNetworks,
         List<String> sourceAddresses, List<String> destinationAddresses, boolean sourceAnyOnly, boolean destinationAnyOnly,
-        boolean serviceAnyOnly, boolean leaveOutUserRules) {
+        boolean serviceAnyOnly, boolean leaveOutUserRules, boolean leaveOutInterfaceNetworks) {
 
     public enum Type {
         OPEN_FROM_INTERNET, OPEN_TO_INTERNET, ANY_ANY, BY_ADDRESS,
@@ -74,7 +76,13 @@ public record RuleQueryInput(Type type, List<String> targets, List<String> ports
                 networks(publicNetworks, MAX_NETWORKS, "PUBLIC_NETWORKS_INVALID", "public network"),
                 networks(sourceAddresses, MAX_ADDRESSES, "SOURCES_INVALID", "source address"),
                 networks(destinationAddresses, MAX_ADDRESSES, "DESTINATIONS_INVALID", "destination address"),
-                sourceAnyOnly, destinationAnyOnly, serviceAnyOnly, leaveOutUserRules == null || leaveOutUserRules);
+                sourceAnyOnly, destinationAnyOnly, serviceAnyOnly, leaveOutUserRules == null || leaveOutUserRules, false);
+    }
+
+    /** The same query with only the given public networks counted as own (PO 2026-12-23: the interface networks are on unless switched off). */
+    public RuleQueryInput withoutInterfaceNetworks() {
+        return new RuleQueryInput(type, targets, ports, publicNetworks, sourceAddresses, destinationAddresses, sourceAnyOnly,
+                destinationAnyOnly, serviceAnyOnly, leaveOutUserRules, true);
     }
 
     private static List<String> entries(List<String> values, int max, String code, String what) {

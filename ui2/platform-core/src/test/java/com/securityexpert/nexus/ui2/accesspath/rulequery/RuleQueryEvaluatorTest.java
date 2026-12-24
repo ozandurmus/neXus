@@ -189,7 +189,7 @@ class RuleQueryEvaluatorTest {
         RuleQueryResult.Row grouped = result.hits().get(0);
         assertEquals(List.of(PUBLIC), grouped.ownNetworks());
         assertEquals(List.of("tcp/443"), grouped.openPorts());
-        assertEquals(Boolean.FALSE, grouped.opensNonWeb());
+        assertEquals(Boolean.TRUE, grouped.opensNonWeb());
         // The group holds itself through a second group; its one host is listed once.
         assertEquals(1, grouped.destinationMembers().total());
         assertEquals("web-servers", grouped.destinationMembers().members().get(0).group());
@@ -278,6 +278,26 @@ class RuleQueryEvaluatorTest {
         assertEquals(Map.of("NOT_BOUND_OUTSIDE", 1, "LIST_NOT_BOUND", 1), result.summary().leftOut());
         assertEquals(1, result.summary().excludedUserRules());
         assertEquals("outside_in", result.hits().get(0).policy());
+    }
+
+    @Test
+    void aPortRangeThatHoldsAnAskedPortOpensItAndNonWebMeansNeither80Nor8080() {
+        List<ServiceObject> services = List.of(new ServiceObject("id-range", "uid-range", "range", null, "tcp_service",
+                "tcp_service", null, "20", "25", false, List.of()), service("web", "tcp_service", "80"),
+                service("alt-web", "tcp_service", "8080"), service("high", "tcp_service", "9999"));
+        R webOnly = new R(2).service("web", "alt-web", "high");
+
+        RuleQueryResult result = RuleQueryEvaluator.evaluate(
+                query("OPEN_FROM_INTERNET", List.of("22", "80", "8080"), List.of(), List.of(), false), checkPoint(),
+                List.of(new R(1).service("range").build(), webOnly.build()), NETWORKS, services);
+
+        assertEquals(List.of("1", "2"), numbers(result.hits()));
+        assertEquals(List.of("tcp/22"), result.hits().get(0).openPorts());
+        assertEquals(Boolean.TRUE, result.hits().get(0).opensNonWeb());
+        // Judged over the asked ports the row lists: 9999 was not asked.
+        assertEquals(List.of("tcp/80", "tcp/8080"), result.hits().get(1).openPorts());
+        assertEquals(Boolean.FALSE, result.hits().get(1).opensNonWeb());
+        assertEquals(Map.of("ANY_SOURCE", 1), result.summary().nonWeb());
     }
 
     // ------------------------------------------------------------------ open to the internet

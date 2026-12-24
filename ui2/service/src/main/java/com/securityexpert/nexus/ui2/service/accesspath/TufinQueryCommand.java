@@ -433,7 +433,7 @@ public final class TufinQueryCommand implements CliCommand {
         /** The query as the screen would send it, with the names read from standard input. */
         TufinRuleQueryService.Request request(String names) {
             return new TufinRuleQueryService.Request(type, names.lines().filter(line -> !line.isBlank()).toList(), ports,
-                    publicNetworks, sources, destinations, sourceAnyOnly, destinationAnyOnly, serviceAnyOnly, !includeUserRules);
+                    publicNetworks, sources, destinations, sourceAnyOnly, destinationAnyOnly, serviceAnyOnly, !includeUserRules, null);
         }
     }
 }

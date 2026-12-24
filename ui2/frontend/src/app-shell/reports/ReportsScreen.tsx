@@ -25,8 +25,8 @@ export { ReportDocumentPanel, parameterLabel };
  */
 
 const TUFIN_TAB = 3;
-/** ACC-01 is made from a stored access check run, so it has no run form of its own. */
-const TUFIN_TEMPLATE = "ACC-01";
+/** ACC-01 and EXP-01 are made from a stored Tufin run, so they have no run form of their own. */
+const TUFIN_TEMPLATES: readonly string[] = ["ACC-01", "EXP-01"];
 
 export const REPORT_FORMATS: readonly ReportFormat[] = ["PDF", "XLSX", "CSV"];
 
@@ -118,16 +118,16 @@ export function ReportsScreen() {
   const focusRun = runFromUrl();
   const urlTemplate = templateFromUrl();
   const search = useLocationSearch();
-  const tufinAddressed = new URLSearchParams(search).get("tab") === "tufin" || urlTemplate === TUFIN_TEMPLATE;
+  const tufinAddressed = new URLSearchParams(search).get("tab") === "tufin" || (urlTemplate !== null && TUFIN_TEMPLATES.includes(urlTemplate));
   const [tab, setTab] = useState(focusRun ? 2 : tufinAddressed ? TUFIN_TAB : urlTemplate ? 1 : 0);
   // A link to the tab (the global search) opens it on a screen that is already shown.
   useEffect(() => { if (tufinAddressed) setTab(TUFIN_TAB); }, [tufinAddressed]);
   const changeTab = (next: number) => { setTab(next); writeUrlParams({ tab: next === TUFIN_TAB ? "tufin" : null }); };
-  const [template, setTemplate] = useState(urlTemplate && urlTemplate !== TUFIN_TEMPLATE ? urlTemplate : "RPT-01");
+  const [template, setTemplate] = useState(urlTemplate && !TUFIN_TEMPLATES.includes(urlTemplate) ? urlTemplate : "RPT-01");
   const [historyKey, setHistoryKey] = useState(0);
   const masked = catalogue.data?.permissions.masked ?? true;
   const open = (id: string) => {
-    if (id === TUFIN_TEMPLATE) { changeTab(TUFIN_TAB); return; }
+    if (TUFIN_TEMPLATES.includes(id)) { changeTab(TUFIN_TAB); return; }
     setTemplate(id); changeTab(1);
   };
   return (

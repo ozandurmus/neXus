@@ -48,7 +48,7 @@ class TufinRuleQueryServiceTest {
 
     private static TufinRuleQueryService.Request request(String type, List<String> targets) {
         return new TufinRuleQueryService.Request(type, targets, List.of(), List.of("198.51.100.0/24"), List.of("192.0.2.10"),
-                List.of("198.51.100.20", "203.0.113.200"), false, false, false, null);
+                List.of("198.51.100.20", "203.0.113.200"), false, false, false, null, null);
     }
 
     private static String write(Object value) {
@@ -153,6 +153,55 @@ class TufinRuleQueryServiceTest {
 
         var unmaskable = new TufinRuleQueryService(store, connection, null, null);
         assertEquals(503, assertThrows(AccessPathService.Refusal.class, () -> unmaskable.run(runId, true)).status());
+    }
+
+    @Test
+    void aQueryIsSavedEditedAndRetiredUnderItsNameAndMaskedForAiview() {
+        Map<String, Object> saved = service.save("synthetic-actor", null, " synthetic-rule-name ",
+                request("BY_ADDRESS", List.of("FW-TANGO-04")));
+        String id = (String) ((Map<?, ?>) saved.get("query")).get("queryId");
+        assertEquals("synthetic-rule-name", ((Map<?, ?>) saved.get("query")).get("name"));
+        service.save("synthetic-actor", id, "second name", request("ANY_ANY", List.of("FW-TANGO-04")));
+
+        Map<String, Object> one = list(service.list(false, true), "saved").get(0);
+        assertEquals("second name", one.get("name"));
+        assertEquals("ANY_ANY", ((Map<?, ?>) one.get("input")).get("type"));
+        assertMasked(list(service.list(true, false), "saved"));
+        assertTrue(store.queued.isEmpty(), "saving asks Tufin nothing");
+
+        assertEquals("NAME_INVALID", assertThrows(AccessPathService.Refusal.class,
+                () -> service.save("synthetic-actor", null, " ", request("ANY_ANY", List.of("FW-TANGO-04")))).body().get("error"));
+        assertEquals("TYPE_INVALID", assertThrows(AccessPathService.Refusal.class,
+                () -> service.save("synthetic-actor", null, "n", request("DEVICES", List.of()))).body().get("error"));
+        service.retire("synthetic-actor", id);
+        assertTrue(list(service.list(false, true), "saved").isEmpty());
+        assertEquals(404, assertThrows(AccessPathService.Refusal.class, () -> service.retire("synthetic-actor", id)).status());
+        assertEquals(404, assertThrows(AccessPathService.Refusal.class,
+                () -> service.save("synthetic-actor", id, "n", request("ANY_ANY", List.of("FW-TANGO-04")))).status());
+    }
+
+    @Test
+    void theRowsAreNarrowedByGroupAndTheExportCarriesEveryRowMaskedForAiview() {
+        String runId = finishedRun();
+
+        assertEquals(1, list(service.rows(runId, 0, "HIT", "MATCH", false, 0, false), "rows").size());
+        assertEquals(0, list(service.rows(runId, 0, "HIT", "ANY_SOURCE", false, 0, false), "rows").size());
+        assertEquals(1, list(service.rows(runId, 0, "HIT", null, true, 0, false), "rows").size(), "443 is not 80 or 8080");
+        assertEquals(400, assertThrows(AccessPathService.Refusal.class,
+                () -> service.rows(runId, 0, "HIT", "OTHER", false, 0, false)).status());
+
+        Map<String, Object> raw = list(service.export(runId, false), "firewalls").get(0);
+        assertEquals("synthetic-rule-name", list(raw, "hits").get(0).get("ruleName"));
+        assertTrue(list(raw, "notEvaluated").isEmpty());
+        assertTrue(service.runExists(runId));
+        assertMasked(service.export(runId, true));
+    }
+
+    @Test
+    void switchingTheInterfaceNetworksOffIsKeptInTheQueryThatIsAsked() {
+        service.start("synthetic-actor", new TufinRuleQueryService.Request("OPEN_FROM_INTERNET", List.of("FW-TANGO-04"),
+                List.of(), List.of("198.51.100.0/24"), null, null, null, null, null, null, false));
+        assertTrue(store.input.contains("\"leaveOutInterfaceNetworks\":true"), store.input);
     }
 
     @Test
@@ -261,9 +310,35 @@ class TufinRuleQueryServiceTest {
             return firewalls;
         }
 
+        final Map<String, SavedQuery> saved = new java.util.LinkedHashMap<>();
+
         @Override
-        public List<ResultRow> rows(String id, int firewallNo, String section, int offset, int limit) {
-            return rows.stream().filter(r -> r.section().equals(section)).skip(offset).limit(limit).toList();
+        public List<ResultRow> rows(String id, int firewallNo, String section, String group, boolean nonWebOnly, int offset,
+                int limit) {
+            return rows.stream().filter(r -> r.section().equals(section) && (group == null || group.equals(r.group()))
+                    && (!nonWebOnly || r.ruleJson().contains("\"opensNonWeb\":true"))).skip(offset).limit(limit).toList();
+        }
+
+        @Override
+        public List<SavedQuery> savedQueries() {
+            return List.copyOf(saved.values());
+        }
+
+        @Override
+        public String saveQuery(String actor, String name, String inputJson) {
+            String id = UUID.randomUUID().toString();
+            saved.put(id, new SavedQuery(id, name, inputJson, READ));
+            return id;
+        }
+
+        @Override
+        public boolean updateQuery(String actor, String queryId, String name, String inputJson) {
+            return saved.replace(queryId, new SavedQuery(queryId, name, inputJson, READ)) != null;
+        }
+
+        @Override
+        public boolean retireQuery(String actor, String queryId) {
+            return saved.remove(queryId) != null;
         }
 
         @Override

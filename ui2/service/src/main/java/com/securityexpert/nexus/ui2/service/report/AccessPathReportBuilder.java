@@ -293,7 +293,8 @@ public final class AccessPathReportBuilder implements ReportBuilder {
 
     /**
      * The workbook: "Summary" (header lines, then one row per pair), "Access rules" (one row per rule, the pair on every row
-     * so a filter works, a line between pairs) and "Group members". Every text goes through the CSV formula guard.
+     * so a filter works, a line between pairs) and "Group members". EXP-01 is written the same way, one sheet per table. Every
+     * text goes through the CSV formula guard.
      */
     static void writeWorkbook(XSSFWorkbook wb, CellStyle bold, ReportDocument d) {
         CellStyle line = wb.createCellStyle();
@@ -302,7 +303,7 @@ public final class AccessPathReportBuilder implements ReportBuilder {
             for (Table table : section.tables()) {
                 XSSFSheet sheet = wb.createSheet(table.title());
                 int[] r = {0};
-                if (SUMMARY.equals(table.id())) {
+                if (SUMMARY.equals(table.id()) || ExposureReportBuilder.SUMMARY.equals(table.id())) {
                     XlsxReportRenderer.put(sheet, r, bold, section.title());
                     XlsxReportRenderer.put(sheet, r, null, "Projection", ReportRenderer.projectionLabel(d));
                     XlsxReportRenderer.put(sheet, r, null, "Generated", d.generatedAt().toString());

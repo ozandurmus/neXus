@@ -95,7 +95,7 @@ public final class PdfReportRenderer implements ReportRenderer {
                 }
                 for (ReportDocument.Table original : s.tables()) {
                     // A table too wide or long for a page is cut to its page form; the XLSX and CSV files carry all of it.
-                    ReportDocument.Table t = AccessPathReportBuilder.pageForm(original);
+                    ReportDocument.Table t = ExposureReportBuilder.pageForm(AccessPathReportBuilder.pageForm(original));
                     doc.add(new Paragraph(t.title(), BOLD));
                     PdfPTable table = new PdfPTable(t.columns().size());
                     table.setWidthPercentage(100);

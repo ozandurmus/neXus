@@ -249,7 +249,8 @@ class AdminAccountsReportTest {
         }
         for (ReportTemplate t : ReportTemplate.values()) {
             // LIC-01 and POL-01 joined the CHECK in their own migrations (LicenseExpiryReportBuilderTest, PolicyProposalReportTest)
-            if (t == ReportTemplate.LIC_01 || t == ReportTemplate.POL_01 || t == ReportTemplate.ACC_01) continue;
+            if (t == ReportTemplate.LIC_01 || t == ReportTemplate.POL_01 || t == ReportTemplate.ACC_01
+                    || t == ReportTemplate.EXP_01) continue;
             assertTrue(sql.contains("'" + t.id() + "'"), "report_run.template_id admits " + t.id());
         }
         assertTrue(sql.contains("ADD CONSTRAINT chk_report_run_template_id"));
