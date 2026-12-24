@@ -20,8 +20,26 @@ import com.securityexpert.nexus.ui2.persistence.policy.PolicyCollectionRepositor
  */
 final class PolicyBindings {
 
-    /** {@code deviceId}: an enrolled device, or an opaque reference for a target that is none; {@code context} '' = no virtual system. */
-    record Target(String deviceId, String context) {
+    /**
+     * {@code deviceId}: an enrolled device, or an opaque reference for a target that is none; {@code context} '' = no virtual
+     * system; {@code name}: the target's name in the snapshot, '' for a stored binding. Two targets are the same by device and
+     * context; the name only finds a target in the Tufin list.
+     */
+    record Target(String deviceId, String context, String name) {
+        @Override
+        public boolean equals(Object other) {
+            return other instanceof Target t && deviceId.equals(t.deviceId) && context.equals(t.context);
+        }
+
+        @Override
+        public int hashCode() {
+            return Objects.hash(deviceId, context);
+        }
+
+        @Override
+        public String toString() {
+            return "Target[" + context + "]";
+        }
     }
 
     /**
@@ -62,7 +80,7 @@ final class PolicyBindings {
                     String context = target.path("context").asText("");
                     // The collector's one entry for "installation targets: all" (CheckPointPolicyCollector).
                     if (context.isEmpty() && "ALL".equals(target.path("name").asText(""))) all = true;
-                    else targets.add(new Target(target.path("deviceId").asText(""), context));
+                    else targets.add(new Target(target.path("deviceId").asText(""), context, target.path("name").asText("")));
                 }
                 out.add(new Policy(node.path("id").asText(""), node.path("vendor").asText(""), node.path("name").asText(""),
                         node.path("containerName").asText(""), targets, all));
@@ -76,7 +94,7 @@ final class PolicyBindings {
     Set<Target> targets(Policy policy) {
         Set<Target> out = new LinkedHashSet<>(policy.targets());
         if ("CP".equals(policy.vendor())) {
-            bindings.apply(policy.id()).forEach(b -> out.add(new Target(b.deviceId(), b.context())));
+            bindings.apply(policy.id()).forEach(b -> out.add(new Target(b.deviceId(), b.context(), "")));
         }
         return out;
     }

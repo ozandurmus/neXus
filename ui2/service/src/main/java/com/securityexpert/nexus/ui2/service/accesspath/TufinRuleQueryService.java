@@ -336,7 +336,7 @@ public final class TufinRuleQueryService {
     /** A name as it was asked: a policy name and a device name are masked as what they are. */
     private String askedName(String name, String via, boolean masked) {
         if (!masked) return name;
-        return "POLICY".equals(via) ? pseudonym("policy", name) : masking.device(name);
+        return "POLICY".equals(via) || "POLICY_TARGET_NAME".equals(via) ? pseudonym("policy", name) : masking.device(name);
     }
 
     /** The names that are not Tufin names and stand for this line. */
@@ -347,7 +347,8 @@ public final class TufinRuleQueryService {
             Map<String, Object> row = new LinkedHashMap<>();
             String via = string(resolution, "via");
             row.put("name", askedName(string(resolution, "asked"), via, masked));
-            row.put("via", via);
+            boolean byTargetName = resolution.get("byTargetName") instanceof List<?> named && named.contains(firewallNo);
+            row.put("via", byTargetName ? "POLICY_TARGET_NAME" : via);
             row.put("byAddress", resolution.get("byAddress"));
             out.add(row);
         }

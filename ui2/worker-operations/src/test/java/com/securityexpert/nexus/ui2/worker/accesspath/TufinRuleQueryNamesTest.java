@@ -319,6 +319,11 @@ class TufinRuleQueryNamesTest {
         assertEquals(2, result.path("resolutions").path(0).path("bound").asInt());
         assertEquals(0, result.path("resolutions").path(0).path("notInTufin").asInt());
 
+        // Two asked names that differ from the policy only in case both work.
+        run("ANY_ANY", "SYNTHETIC-POLICY", "synthetic-policy");
+        assertEquals("[]", read(store.result).path("unknownTargets").toString());
+        assertEquals(List.of("FW-TANGO-04", "FW-TANGO-08"), firewallNames());
+
         // A firewall asked for by its own name lists all of its rules.
         run("OPEN_FROM_INTERNET", "FW-TANGO-04", "FW-TANGO-08");
         assertEquals(List.of("synthetic-web"), ruleNames(2));
@@ -394,5 +399,101 @@ class TufinRuleQueryNamesTest {
         assertEquals("synthetic-edge-policy", gap.path("asked").asText());
         assertEquals(1, gap.path("notInTufin").asInt());
         assertEquals("[]", gap.path("firewallNos").toString());
+    }
+
+    // ------------------------------------------------------------------ targets that are no enrolled device
+
+    /** A stored policy whose targets are no enrolled device; each is a reference and a name. */
+    private void unenrolled(String policyName, String... names) {
+        List<Map<String, String>> list = new ArrayList<>();
+        for (String name : names) {
+            list.add(Map.of("deviceId", "ref-" + name, "name", name, "context", "", "syncStatus", "UNKNOWN"));
+        }
+        metadata.add(write(Map.of("id", "policy-" + metadata.size(), "vendor", "CP", "name", policyName, "containerName",
+                "DOM-SYNTHETIC", "targets", list)));
+    }
+
+    private static String virtual(String id, String name, String vendor, String model, String parent) {
+        return tufin(id, name, vendor, model, parent, null);
+    }
+
+    private JsonNode firstResolution() {
+        return read(store.result).path("resolutions").path(0);
+    }
+
+    @Test
+    void aPolicyBoundToOneVirtualSystemIsFoundByTheTargetsName() {
+        listed(virtual("5", "VS-TANGO-04", "Checkpoint", "module", null));
+        unenrolled("synthetic-policy", "vs-tango-04");
+
+        run("ANY_ANY", "synthetic-policy");
+
+        assertEquals(List.of("VS-TANGO-04"), firewallNames());
+        assertEquals(1, firstResolution().path("bound").asInt());
+        assertEquals(0, firstResolution().path("notInTufin").asInt());
+        assertEquals("[1]", firstResolution().path("byTargetName").toString());
+    }
+
+    @Test
+    void aVirtualClusterIsReadAloneBesideAStandaloneVirtualSystem() {
+        listed(virtual("5", "VSC-ROMEO-01", "Checkpoint", "module_cluster", null),
+                virtual("6", "VSC-ROMEO-01", "Checkpoint", "module", "5"),
+                virtual("7", "VSC-ROMEO-01", "Checkpoint", "module", "5"),
+                virtual("8", "VS-TANGO-08", "Checkpoint", "module", null));
+        unenrolled("synthetic-policy", "VSC-ROMEO-01", "VS-TANGO-08");
+
+        run("ANY_ANY", "synthetic-policy");
+
+        assertEquals(List.of("5", "8"), store.firewalls.values().stream().map(f -> f.tufinDeviceId()).toList());
+        assertEquals(2, firstResolution().path("bound").asInt());
+        assertEquals(0, firstResolution().path("notInTufin").asInt());
+    }
+
+    @Test
+    void aTargetTufinDoesNotListOrListsTwiceOrForAnotherVendorIsCounted() {
+        listed(virtual("5", "VS-TANGO-04", "Checkpoint", "module", null),
+                virtual("6", "VS-TWICE", "Checkpoint", "module", null), virtual("7", "VS-TWICE", "Checkpoint", "module", null),
+                virtual("8", "VS-OTHER-VENDOR", "Cisco", "asa", null));
+        unenrolled("synthetic-policy", "VS-TANGO-04", "VS-TWICE", "VS-OTHER-VENDOR", "VS-NOWHERE", "VS-TANGO-0");
+
+        run("ANY_ANY", "synthetic-policy");
+
+        assertEquals(List.of("VS-TANGO-04"), firewallNames());
+        assertEquals(5, firstResolution().path("bound").asInt());
+        assertEquals(4, firstResolution().path("notInTufin").asInt());
+    }
+
+    @Test
+    void enrolledAndOtherTargetsAreCountedTogetherAndSayHowEachWasFound() {
+        listed(virtual("2", "FW-TANGO-04", "Checkpoint", "cp_gateway", null),
+                virtual("5", "VS-TANGO-04", "Checkpoint", "module", null));
+        device("d1", "check_point", "FW-TANGO-04", null, null);
+        device("d2", "check_point", "FW-TANGO-08", null, null);
+        policy("CP", "synthetic-policy", "DOM-SYNTHETIC", "d1", "d2");
+        unenrolled("synthetic-policy", "VS-TANGO-04", "VS-NOWHERE");
+
+        run("ANY_ANY", "synthetic-policy");
+
+        assertEquals(List.of("FW-TANGO-04", "VS-TANGO-04"), firewallNames());
+        assertEquals("POLICY", firstResolution().path("via").asText());
+        assertEquals("[1,2]", firstResolution().path("firewallNos").toString());
+        assertEquals("[2]", firstResolution().path("byTargetName").toString());
+        assertEquals(4, firstResolution().path("bound").asInt());
+        assertEquals(2, firstResolution().path("notInTufin").asInt());
+    }
+
+    @Test
+    void aCloseNameOfAnOverwatchDeviceOrClusterIsSuggestedAndNotUsed() {
+        listed(virtual("2", "other-in-tufin", "Checkpoint", "cp_gateway", null));
+        device("d1", "check_point", "FW-TANGO-04", "CLS-ROMEO-01", null);
+
+        run("ANY_ANY", "FW-TANGO-4", "CLS-ROMEO-1");
+
+        assertTrue(store.firewalls.isEmpty());
+        JsonNode suggestions = read(store.result).path("suggestions");
+        assertEquals("FW-TANGO-04", suggestions.path(0).path("close").path(0).path("name").asText());
+        assertEquals("DEVICE", suggestions.path(0).path("close").path(0).path("kind").asText());
+        assertEquals("CLS-ROMEO-01", suggestions.path(1).path("close").path(0).path("name").asText());
+        assertEquals("CLUSTER", suggestions.path(1).path("close").path(0).path("kind").asText());
     }
 }

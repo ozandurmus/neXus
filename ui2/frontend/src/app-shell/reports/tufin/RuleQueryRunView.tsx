@@ -200,7 +200,7 @@ export function RuleQueryRunView({ runId, title, canRun, rawAllowed, onChanged, 
       {result.unknownTargets.length > 0 && <Alert severity="warning" data-unknown-names>
         Names not found in Tufin ({result.unknownTargets.length}): {capped(result.unknownTargets)}
         {result.suggestions?.slice(0, 20).map(s => <Box key={s.asked}>
-          {s.asked}: close names, not used: {s.close.map(c => `${c.name}${c.kind === "POLICY" ? " (policy)" : ""}`).join(", ")}
+          {s.asked}: close names, not used: {s.close.map(c => `${c.name}${CLOSE_KIND_WORDS[c.kind] ?? ""}`).join(", ")}
         </Box>)}
         {(result.suggestions?.length ?? 0) > 20 && <Box>+{result.suggestions!.length - 20} more names with close names</Box>}
       </Alert>}
@@ -266,6 +266,10 @@ export function RuleQueryRunView({ runId, title, canRun, rawAllowed, onChanged, 
   );
 }
 
+const CLOSE_KIND_WORDS: Readonly<Record<string, string>> = {
+  POLICY: " (policy)", DEVICE: " (Overwatch device)", CLUSTER: " (Overwatch cluster)",
+};
+
 function side(values: readonly string[], negated: boolean): string {
   return `${negated ? "NOT " : ""}${capped(values, 4) || "none"}`;
 }
@@ -278,7 +282,7 @@ function FirewallCell({ firewall: f, inbound }: { readonly firewall: RuleQueryFi
     <Box component="span" sx={{ fontWeight: 600 }}>{f.firewall}</Box>
     {f.askedAs?.map(a => <Typography key={`${a.via} ${a.name}`} variant="caption" display="block">
       {askedWords(a.name, a.via, a.byAddress, f.firewall)}
-      {a.via === "POLICY" && f.installedPolicy && f.installedPolicy.toLowerCase() !== a.name.toLowerCase()
+      {(a.via === "POLICY" || a.via === "POLICY_TARGET_NAME") && f.installedPolicy && f.installedPolicy.toLowerCase() !== a.name.toLowerCase()
         ? "; the rules are of the installed policy, not the asked one" : ""}
     </Typography>)}
     {facts && <Typography variant="caption" display="block" sx={{ color: m3.onSurfaceVar }}>{facts}</Typography>}

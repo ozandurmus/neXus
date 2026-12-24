@@ -165,7 +165,7 @@ public final class ExposureReportBuilder implements ReportBuilder {
                 "Excluded user rules"));
         boolean inbound = "OPEN_FROM_INTERNET".equals(type);
         if (inbound) columns.addAll(List.of("outside", "Destination outside the listed networks"));
-        columns.addAll(List.of("not_evaluated", "Not evaluated", "read_at", "Snapshot time"));
+        columns.addAll(List.of("not_evaluated", "Not evaluated", "read_at", "Snapshot time", "asked_as", "Asked as"));
         List<List<Cell>> rows = new ArrayList<>();
         for (Map<String, Object> firewall : firewalls) {
             boolean done = "DONE".equals(firewall.get("state"));
@@ -181,6 +181,8 @@ public final class ExposureReportBuilder implements ReportBuilder {
             if (inbound) row.add(count(done, map(counts.get("leftOut")).getOrDefault("DESTINATION_NOT_OWN", 0)));
             row.add(count(done, counts.get("notEvaluated")));
             row.add(projected(firewall.get("readAt")));
+            row.add(projected(maps(firewall.get("askedAs")).stream()
+                    .map(a -> text(a.get("name")) + " (" + text(a.get("via")) + ")").collect(Collectors.joining(", "))));
             rows.add(row);
         }
         return new Table(SUMMARY, "Summary", ReportBuilder.columns(columns.toArray(String[]::new)), rows,
