@@ -313,6 +313,7 @@ it("narrows only the ticked broad rules", async () => {
   const pick = await screen.findByRole("checkbox", { name: "Narrow rule 7" });
   expect(pick).not.toBeChecked();
   expect(screen.getByText(/observed 90 days · source: 192\.0\.2\.0\/24/)).toBeInTheDocument();
+  expect(screen.getByText(/may also allow combinations of source, destination and service that were never seen/)).toBeInTheDocument();
   await waitFor(() => expect(pick).toBeEnabled());
   fireEvent.click(pick);
   fireEvent.click(screen.getByRole("button", { name: "Approve stage 1 (1 rules)" }));

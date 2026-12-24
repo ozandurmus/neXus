@@ -69,6 +69,21 @@ class OfflineAnalysisControllerTest {
             Map.of("any", new PolicyObject("any", "Any", "any", List.of(), List.of(), "RESOLVED")))));
         when(analyses.save(anyString(), anyString(), anyString(), anyMap())).thenReturn("analysis-1");
     }
+    @Test void ruleTighteningAnswersOnceStoresNothingAndRefusesMaskedViews() {
+        allow(); String mapping = "{\"source\":\"src\",\"destination\":\"dst\",\"port\":\"port\",\"protocol\":\"proto\",\"rule\":\"ignored\",\"ruleId\":\"r1\"";
+        String data = DATA.replace("synthetic-raw-marker", "uuid-r1");
+        var response = controller.tighten("p1", request(false, mapping + "}", data, false));
+        assertEquals(200, response.getStatusCode().value()); assertEquals("no-store", response.getHeaders().getCacheControl());
+        var body = ((PolicyResponse) response.getBody()).body();
+        assertEquals("INSUFFICIENT_EVIDENCE", body.get("status")); assertEquals(1, ((List<?>) body.get("proposedRules")).size());
+        assertEquals(400, controller.tighten("p1", request(false, mapping + ",\"maxRules\":\"501\"}", data, false)).getStatusCode().value());
+        assertEquals(400, controller.tighten("p1", request(false, MAPPING, data, false)).getStatusCode().value());
+        assertEquals(403, controller.tighten("p1", request(true, mapping + "}", data, false)).getStatusCode().value());
+        assertEquals(404, controller.tighten("p2", request(false, mapping + "}", data, false)).getStatusCode().value());
+        verify(analyses, never()).save(anyString(), anyString(), anyString(), anyMap());
+        var upload = request(false, mapping + "}", data, false); upload.setRequestURI("/api/v2/policy/policies/p1/rule-tightening");
+        assertFalse(new OfflineMultipartConfiguration().multipartResolver().isMultipart(upload), "streamed after the gates, never spooled");
+    }
     @Test void streamingUploadPersistsOnlyFinishedAggregatesAndInvalidInputsPersistNothing() {
         allow(); var request = request(false, MAPPING, DATA, false);
         assertFalse(new OfflineMultipartConfiguration().multipartResolver().isMultipart(request));

@@ -78,6 +78,11 @@ export const TYPE_SUGGESTION: Readonly<Record<InsightType, string>> = {
   I13: "Review: remove the member from the rule's cell (or from the group, when the group is used only by this rule). Not seen in the covered period; this is not proof that the object is unused.",
   I14: "Review: narrow the cell to the listed existing objects and the smallest prefixes or port ranges the ledger saw. Not seen in the covered period; this is not proof that the object is unused. No command is generated.",
 };
+/** The server's sentence for an I14 whose one rule is not proven to allow only observed combinations (same words as its evidence). */
+export const UNOBSERVED_COMBINATIONS_WARNING = "Warning: this one rule may also allow combinations of source, destination and service that were never seen in the logs. The ledger does not keep which of them were used together.";
+/** True for an I14 unless the server proved otherwise: an older answer without the flag warns too. */
+export const mayAllowUnobserved = (insight: PolicyInsight): boolean =>
+  insight.insightType === "I14" && (insight.counter as Record<string, unknown> | undefined)?.mayAllowUnobserved !== false;
 export const I5_NOT_PROVEN_SUGGESTION = "Not proven (work budget): whether these two adjacent rules can be merged is UNKNOWN.";
 /** I7 (design 4, decision record Q2): the inspection-change variant of the suggestion, and the one for a move the budget left unproven. */
 export const I7_INSPECTION_SUGGESTION = `${TYPE_SUGGESTION.I7} Verdict-safe, inspection changes: review the profile and log differences first.`;
@@ -103,6 +108,7 @@ export function insightSuggestion(insight: PolicyInsight): string {
     if (insight.evidenceGrade === "NOT_EVALUABLE") return I7_NOT_PROVEN_SUGGESTION;
     if (insight.counter?.reorderResult !== "SAFE") return I7_INSPECTION_SUGGESTION;
   }
+  if (mayAllowUnobserved(insight)) return `${TYPE_SUGGESTION.I14} ${UNOBSERVED_COMBINATIONS_WARNING}`;
   return TYPE_SUGGESTION[insight.insightType] ?? "UNKNOWN";
 }
 export const DIFFERING_CELL_WORDS: Readonly<Record<string, string>> = {
@@ -644,7 +650,8 @@ export type PolicyWarningCode =
   | "SCHEDULE_NOT_YET_EXPIRED"
   | "EXPIRED_SCHEDULE_RENEWAL_CHECK"
   | "HOLDING_PERIOD_CHECK"
-  | "BROAD_RULE_TRAFFIC_UNKNOWN";
+  | "BROAD_RULE_TRAFFIC_UNKNOWN"
+  | "MAY_ALLOW_UNOBSERVED_COMBINATIONS";
 
 export const POLICY_WARNING_WORDS: Readonly<Record<PolicyWarningCode, string>> = {
   GRADE_NOT_PROVEN: "Evidence grade is below PROVEN; confirm before applying.",
@@ -656,6 +663,7 @@ export const POLICY_WARNING_WORDS: Readonly<Record<PolicyWarningCode, string>> =
   EXPIRED_SCHEDULE_RENEWAL_CHECK: "Stored schedule ended; confirm no recurring window renewal is planned.",
   HOLDING_PERIOD_CHECK: "Confirm your team's disabled-rule holding period before deletion.",
   BROAD_RULE_TRAFFIC_UNKNOWN: "Residual live traffic is unknown from stored policy alone.",
+  MAY_ALLOW_UNOBSERVED_COMBINATIONS: UNOBSERVED_COMBINATIONS_WARNING,
 };
 
 /** The words of one warning; the not-yet-expired warning names the days of the row's own horizon when it is known. */

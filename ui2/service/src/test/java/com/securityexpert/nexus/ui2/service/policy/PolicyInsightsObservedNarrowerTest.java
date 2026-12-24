@@ -185,6 +185,48 @@ class PolicyInsightsObservedNarrowerTest {
         assertNotNull(result.finding().cells());
     }
 
+    static CellFacts any(Dimension dimension, Range... observed) {
+        return new CellFacts(dimension, true, true, List.of(), 1, List.of(observed), 40, false, List.of());
+    }
+
+    static boolean mayAllowUnobserved(CellFacts... cells) {
+        var result = PolicyInsightsObservedNarrower.evaluate(rule("High", LedgerState.LOGGED, cells));
+        assertEquals(Kind.FINDING, result.kind(), "a finding is given with or without the warning");
+        return result.finding().mayAllowUnobserved();
+    }
+
+    @Test void onlyARuleProvenToAllowObservedCombinationsAloneHasNoWarning() {
+        var twoSources = any(Dimension.SOURCE, host("192.0.2.10"), host("192.0.2.20"));
+        var oneDestination = any(Dimension.DESTINATION, host("198.51.100.10"));
+        var twoDestinations = any(Dimension.DESTINATION, host("198.51.100.10"), host("198.51.100.20"));
+        var onePort = any(Dimension.SERVICE, new Range(443, 443));
+        assertFalse(mayAllowUnobserved(twoSources, oneDestination, onePort), "each source was seen with the only destination and port");
+        assertTrue(mayAllowUnobserved(twoSources, twoDestinations, onePort));
+        // Neighbouring addresses make one entry but are still two sources.
+        assertTrue(mayAllowUnobserved(any(Dimension.SOURCE, block("192.0.2.10", "192.0.2.11")), twoDestinations, onePort));
+        // A cell the caller did not give is not known to be single.
+        assertTrue(mayAllowUnobserved(twoSources, onePort));
+    }
+
+    @Test void aReusedObjectHoldingAnUnobservedValueWarns() {
+        var wider = new Candidate("obj-wider", List.of(block("192.0.2.0", "192.0.2.3")));
+        var source = source(false, WIDE, List.of(host("192.0.2.1"), host("192.0.2.2")), 40, false, List.of(wider));
+        assertTrue(mayAllowUnobserved(source, quiet(Dimension.DESTINATION), quiet(Dimension.SERVICE)));
+    }
+
+    @Test void aValueOutsideTodaysCellStillCountsAsASecondValue() {
+        // 192.0.2.10 may have been seen only with the destination that is no longer in the cell.
+        var destination = new CellFacts(Dimension.DESTINATION, true, false, List.of(block("198.51.100.0", "198.51.100.255")), 1,
+            List.of(host("198.51.100.10"), host("203.0.113.9")), 40, false, List.of());
+        assertTrue(mayAllowUnobserved(any(Dimension.SOURCE, host("192.0.2.10"), host("192.0.2.20")), destination, any(Dimension.SERVICE, new Range(443, 443))));
+    }
+
+    @Test void anUndecidedCellBesideANarrowedOneWarns() {
+        var narrowed = source(false, WIDE, List.of(host("192.0.2.8")), 40, false, List.of());
+        var unresolved = new CellFacts(Dimension.DESTINATION, false, false, List.of(), 1, List.of(), 40, false, List.of());
+        assertTrue(mayAllowUnobserved(narrowed, unresolved, quiet(Dimension.SERVICE)));
+    }
+
     @Test void rangeArithmeticStaysExact() {
         assertEquals(List.of(new Range(1, 9)), PolicyInsightsObservedNarrower.merge(List.of(new Range(1, 3), new Range(4, 9), new Range(2, 5))));
         assertEquals(List.of(new Range(1, 2), new Range(8, 9)), PolicyInsightsObservedNarrower.subtract(List.of(new Range(1, 9)), List.of(new Range(3, 7))));

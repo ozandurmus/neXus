@@ -1146,7 +1146,7 @@ export interface OfflineRule {
   zeroTraffic: string; severity: string; memberStatus: string; lookupReason?: string;
   unseenMembers: { memberId: string; name: string; dimension: string }[];
   narrowing: { memberStatus?: string; suggestionNote?: string; observedSource?: string[]; observedDestination?: string[];
-    observedService?: string[]; coveragePercent?: number; coveredFlows?: number; caution?: string };
+    observedService?: string[]; coveragePercent?: number; coveredFlows?: number; caution?: string; mayAllowUnobserved?: boolean };
   /** One-rule mode: every object and nested member of the rule's source, destination and service cells. Whole-policy mode: a capped list (NOT_SEEN first), see objectUsageTruncated. */
   objectUsage?: RuleObjectUsage[];
   /** Whole-policy mode only (ROU ledger L7). */
@@ -1203,6 +1203,28 @@ async function offlineMutation<T>(path: string, method: "POST" | "DELETE", body?
 export function uploadOfflineAnalysis(policy: string, file: File, mapping: Record<string, string>): Promise<{ id: string }> {
   const body = new FormData(); body.append("mapping", JSON.stringify(mapping)); body.append("file", file);
   return offlineMutation(`/api/v2/policy/policies/${encodeURIComponent(policy)}/offline-analyses`, "POST", body);
+}
+
+/** One proposed narrower rule: exact entries and what each rests on. */
+export interface TighteningRule {
+  position: number; source: string[]; destination: string[]; service: string[]; distinctFlows: number; flowCount: number; firstSeen: string; lastSeen: string;
+}
+/** The same traffic in one rule; `selectable` only when it opens nothing that was not observed. The lists are absent when too long. */
+export interface TighteningSingleRule {
+  selectable: boolean; combinations: string; unobservedCombinations: string; source?: string[]; destination?: string[]; service?: string[];
+}
+/** The answer of one rule-tightening upload. It is never stored; combination counts are decimal strings (they can pass 2^53). */
+export interface RuleTighteningResult {
+  status: string; reasons: string[]; ruleId: string; collectedAt?: string; limitations: string[]; evidenceGaps?: string[];
+  distinctFlows?: number; rulesNeeded?: number; proposedRules?: TighteningRule[]; singleRule?: TighteningSingleRule; placement?: string;
+  combinationsBefore?: string; combinationsAfter?: string; flowsSeenOnOneDay?: number;
+  evidence?: { observedDays: number; periodStart: string; periodEnd: string; ruleRows: number; rowCount: number };
+  afterRemoval?: { outcome: string; laterAllowRules: number; undecidedRules: number; coveredByLaterAllow: boolean };
+}
+/** Narrower rules for one broad rule from one log file. `mapping` is the column mapping and must name the rule column. */
+export function tightenRule(policy: string, ruleId: string, file: File, mapping: Record<string, string>): Promise<RuleTighteningResult> {
+  const body = new FormData(); body.append("mapping", JSON.stringify({ ...mapping, ruleId })); body.append("file", file);
+  return offlineMutation(`/api/v2/policy/policies/${encodeURIComponent(policy)}/rule-tightening`, "POST", body);
 }
 
 /** What became of the rows of one upload bound by rule identity (ROU ledger amendment D17); counters only, never an identity value. */

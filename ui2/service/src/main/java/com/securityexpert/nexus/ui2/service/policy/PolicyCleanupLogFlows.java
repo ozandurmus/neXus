@@ -57,6 +57,7 @@ final class PolicyCleanupLogFlows {
     static final String LOG_FINDINGS = "LOG_FINDINGS", NARROWING = "NARROWING";
     static final String REMOVE_MEMBER = "REMOVE_MEMBER", NARROW = "NARROW_RULE", KEEP = "KEEP_WITH_REASON";
     static final String NOT_PROOF = "NOT_PROOF_OF_UNUSED";
+    static final String MAY_ALLOW_UNOBSERVED = "MAY_ALLOW_UNOBSERVED_COMBINATIONS";
     private static final int MAX_REASON = 2000;
     private static final Map<String, String> CELL_WORD = Map.of("S", "source", "D", "destination", "V", "service");
     private static final List<String> CELLS = List.of("S", "D", "V");
@@ -90,7 +91,8 @@ final class PolicyCleanupLogFlows {
     private record CellPlan(List<String> objectIds, List<String> entries, String digest) {
     }
 
-    private record NarrowRow(Section section, Rule rule, Map<Dimension, CellPlan> cells, Object observedDays) {
+    private record NarrowRow(Section section, Rule rule, Map<Dimension, CellPlan> cells, Object observedDays,
+            boolean mayAllowUnobserved) {
     }
 
     private record Narrows(Map<String, NarrowRow> rules, Map<String, Integer> excluded) {
@@ -217,7 +219,9 @@ final class PolicyCleanupLogFlows {
                     }
                 }
                 if (!readable || cells.isEmpty()) excluded.merge("NOT_EVALUABLE", 1, Integer::sum);
-                else out.put(rule.id(), new NarrowRow(section, rule, cells, insight.counter().get("observedDays")));
+                else out.put(rule.id(), new NarrowRow(section, rule, cells, insight.counter().get("observedDays"),
+                        // Only a proven "false" drops the warning.
+                        !Boolean.FALSE.equals(insight.counter().get("mayAllowUnobserved"))));
             }
         }
         return new Narrows(out, excluded);
@@ -279,6 +283,7 @@ final class PolicyCleanupLogFlows {
             view.put("narrowCandidates", narrows.rules().values().stream().limit(PolicyProposalService.MAX_ITEMS).map(n -> {
                 Map<String, Object> row = ruleRow(n.rule());
                 row.put("observedDays", n.observedDays());
+                row.put("mayAllowUnobserved", n.mayAllowUnobserved());
                 row.put("cells", n.cells().entrySet().stream().map(e -> {
                     Map<String, Object> c = new LinkedHashMap<>();
                     c.put("cell", word(e.getKey()));
@@ -474,7 +479,8 @@ final class PolicyCleanupLogFlows {
             }
             items.add(PolicyCleanupRunService.item(choice.ruleId(), "broad", "I14", PolicyInsightsObservedNarrower.GRADE,
                     List.of(PolicyCleanupRunService.flowCode(NARROWING)), choice.option(), "NO_BEHAVIOUR_CHANGE",
-                    narrow ? List.of(NOT_PROOF) : List.of(), reason));
+                    !narrow ? List.of() : row.mayAllowUnobserved() ? List.of(NOT_PROOF, MAY_ALLOW_UNOBSERVED) : List.of(NOT_PROOF),
+                    reason));
         }
         Answer approved = service.propose(actor, run, 1, items, body.get("changeTicketRef"), Map.of());
         if (!approved.isOk()) return approved;
