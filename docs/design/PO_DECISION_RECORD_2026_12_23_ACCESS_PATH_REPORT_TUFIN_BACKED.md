@@ -59,6 +59,18 @@ Unchanged:
   destination, and `UNKNOWN` when Tufin failed or a deciding firewall came without rules. `UNKNOWN` is never turned into
   `BLOCKED`.
 
+## Addendum, PO 2026-12-23: services must meet end to end
+
+Real case given by the PO: the first firewall of a route permitted only ESP and IKE, the second only https, TCP 1453 and port
+657. Both looked partly open, and nothing passed.
+
+- For the service `any`, a route passes only services that every mandatory firewall permits. With none in common the route is
+  `BLOCKED` with the reason `NO_COMMON_SERVICE`, and the rules of all its firewalls are shown.
+- Services are compared by protocol and port from their definitions (the members Tufin gives for each rule), never by name. A
+  drop rule above a permit takes its services out of that permit.
+- When a missing definition decides the answer, the route is `UNKNOWN` with the reason `SERVICE_NOT_RESOLVED`.
+- An open route names the common services.
+
 ## Open point for the PO
 
 Read is limited to the roles holding both reads, and `operation_admin` holds neither policy read. As decided,

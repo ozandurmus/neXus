@@ -117,6 +117,29 @@ class AccessPathStoreTest {
     }
 
     @Test
+    void anUnnamedCheckIsMarkedUnsavedOnlyTheLatestAreKeptAndSavingItAgainNamesIt() throws Exception {
+        try (var fixture = Ui2PostgresFixture.create("access_path_unsaved")) {
+            fixture.runFlyway();
+            var store = store(fixture);
+            String named = store.create(ACTOR, "synthetic named", List.of("192.0.2.1"), List.of("198.51.100.20"), "any", null, List.of());
+            String first = null;
+            for (int i = 0; i <= AccessPathStore.KEPT_UNSAVED_QUERIES; i++) {
+                String id = store.create(ACTOR, "Check " + i, List.of("192.0.2.1"), List.of("198.51.100.20"), "any", null, List.of());
+                store.markUnsaved(ACTOR, id);
+                if (first == null) first = id;
+            }
+            assertTrue(store.query(named).orElseThrow().saved());
+            assertEquals(AccessPathStore.KEPT_UNSAVED_QUERIES, store.queries().stream().filter(q -> !q.saved()).count());
+            assertTrue(store.query(first).orElseThrow().retiredAt() != null, "the oldest unnamed check is retired");
+
+            String kept = store.queries().stream().filter(q -> !q.saved()).findFirst().orElseThrow().queryId();
+            assertTrue(store.update(ACTOR, kept, "synthetic kept", List.of("192.0.2.1"), List.of("198.51.100.20"), "any", null,
+                    List.of()));
+            assertTrue(store.query(kept).orElseThrow().saved());
+        }
+    }
+
+    @Test
     void aLineQueryKeepsItsAccessesServicesAndUnreadableLines() throws Exception {
         try (var fixture = Ui2PostgresFixture.create("access_path_lines")) {
             fixture.runFlyway();

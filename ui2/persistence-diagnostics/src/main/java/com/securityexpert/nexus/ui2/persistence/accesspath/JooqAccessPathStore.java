@@ -73,7 +73,8 @@ public final class JooqAccessPathStore implements AccessPathStore {
     private static Query toQuery(Record r) {
         return new Query(text(r, "query_id"), text(r, "name"), List.of(r.get("sources", String[].class)),
                 List.of(r.get("destinations", String[].class)), text(r, "service"), instant(r, "updated_at"),
-                instant(r, "retired_at"), json(r, "accesses"), List.of(r.get("unreadable_lines", Integer[].class)));
+                instant(r, "retired_at"), json(r, "accesses"), List.of(r.get("unreadable_lines", Integer[].class)),
+                Boolean.TRUE.equals(r.get("saved", Boolean.class)));
     }
 
     @Override
@@ -106,7 +107,7 @@ public final class JooqAccessPathStore implements AccessPathStore {
             String service, String accessesJson, List<Integer> unreadableLines) {
         return audited.inTransaction(actor, "access_path_query_update", db -> db.execute(
                 "update access_path_query set name = {1}, sources = cast({2} as text[]), destinations = cast({3} as text[]), "
-                        + "service = {4}, updated_by = {5}, updated_at = now(), accesses = cast({6} as jsonb), "
+                        + "service = {4}, updated_by = {5}, updated_at = now(), accesses = cast({6} as jsonb), saved = true, "
                         + "unreadable_lines = cast({7} as integer[]) where query_id = {0} and retired_at is null",
                 queryId, name, sources.toArray(String[]::new), destinations.toArray(String[]::new), service, actor, accessesJson,
                 unreadableLines.toArray(Integer[]::new))) == 1;
@@ -117,6 +118,17 @@ public final class JooqAccessPathStore implements AccessPathStore {
         return audited.inTransaction(actor, "access_path_query_retire", db -> db.execute(
                 "update access_path_query set retired_at = now(), updated_by = {1}, updated_at = now() "
                         + "where query_id = {0} and retired_at is null", queryId, actor)) == 1;
+    }
+
+    @Override
+    public void markUnsaved(String actor, String queryId) {
+        audited.inTransaction(actor, "access_path_query_unsaved", db -> {
+            db.execute("update access_path_query set saved = false where query_id = {0}", queryId);
+            return db.execute("update access_path_query set retired_at = now(), updated_at = now() where retired_at is null "
+                    + "and not saved and query_id not in (select query_id from access_path_query where retired_at is null "
+                    + "and not saved order by updated_at desc, query_id limit {0}) and query_id not in (select query_id from "
+                    + "access_path_run where state in ('QUEUED', 'RUNNING'))", KEPT_UNSAVED_QUERIES);
+        });
     }
 
     @Override

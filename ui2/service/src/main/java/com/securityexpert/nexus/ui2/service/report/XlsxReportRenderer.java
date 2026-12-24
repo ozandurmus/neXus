@@ -47,6 +47,10 @@ public final class XlsxReportRenderer implements ReportRenderer {
             CellStyle bold = wb.createCellStyle();
             bold.setFont(boldFont);
 
+            if (AccessPathReportBuilder.TEMPLATE_ID.equals(d.templateId())) {
+                AccessPathReportBuilder.writeWorkbook(wb, bold, d);
+                return finish(wb, d);
+            }
             XSSFSheet summary = wb.createSheet("Summary");
             int[] r = {0};
             put(summary, r, bold, d.templateId() + " " + d.title());
@@ -90,21 +94,25 @@ public final class XlsxReportRenderer implements ReportRenderer {
             }
             summary.setColumnWidth(0, 36 * 256);
             for (int c = 1; c < 7; c++) summary.setColumnWidth(c, 26 * 256);
-            var props = wb.getProperties().getCoreProperties();
-            props.setCreated(Optional.of(java.util.Date.from(FIXED_TIME)));
-            props.setModified(Optional.of(java.util.Date.from(FIXED_TIME)));
-            props.setCreator("Overwatch Reports");
-            props.setLastModifiedByUser("Overwatch Reports");
-            props.setTitle(d.templateId() + " " + d.title());
-            ByteArrayOutputStream raw = new ByteArrayOutputStream();
-            wb.write(raw);
-            return repack(raw.toByteArray());
+            return finish(wb, d);
         } catch (IOException e) {
             throw new UncheckedIOException(e);
         }
     }
 
-    private static void put(XSSFSheet sheet, int[] row, CellStyle style, String... values) {
+    private static byte[] finish(XSSFWorkbook wb, ReportDocument d) throws IOException {
+        var props = wb.getProperties().getCoreProperties();
+        props.setCreated(Optional.of(java.util.Date.from(FIXED_TIME)));
+        props.setModified(Optional.of(java.util.Date.from(FIXED_TIME)));
+        props.setCreator("Overwatch Reports");
+        props.setLastModifiedByUser("Overwatch Reports");
+        props.setTitle(d.templateId() + " " + d.title());
+        ByteArrayOutputStream raw = new ByteArrayOutputStream();
+        wb.write(raw);
+        return repack(raw.toByteArray());
+    }
+
+    static void put(XSSFSheet sheet, int[] row, CellStyle style, String... values) {
         Row r = sheet.createRow(row[0]++);
         for (int i = 0; i < values.length; i++) {
             var cell = r.createCell(i);
@@ -114,7 +122,7 @@ public final class XlsxReportRenderer implements ReportRenderer {
     }
 
     /** Column widths that follow the longest header or cell text of the column, between 10 and 60 characters. */
-    private static void widths(XSSFSheet sheet, ReportDocument.Table t) {
+    static void widths(XSSFSheet sheet, ReportDocument.Table t) {
         for (int c = 0; c < t.columns().size(); c++) {
             int longest = t.columns().get(c).label().length();
             for (List<ReportDocument.Cell> row : t.rows()) {

@@ -18,6 +18,7 @@ import com.securityexpert.nexus.ui2.accesspath.PairEvaluation.Hop;
 import com.securityexpert.nexus.ui2.accesspath.PairEvaluation.Note;
 import com.securityexpert.nexus.ui2.accesspath.PairEvaluation.Role;
 import com.securityexpert.nexus.ui2.accesspath.PairEvaluation.Route;
+import com.securityexpert.nexus.ui2.accesspath.PairEvaluation.RouteReason;
 import com.securityexpert.nexus.ui2.accesspath.PairEvaluation.RouteVerdict;
 import com.securityexpert.nexus.ui2.accesspath.PairEvaluation.RuleRow;
 import com.securityexpert.nexus.ui2.accesspath.PairEvaluation.UnknownReason;
@@ -37,6 +38,9 @@ import com.securityexpert.nexus.ui2.accesspath.PairEvaluation.Verdict;
  *   <li>A permit whose rule or whose object could not be read makes the answer UNKNOWN, never OPEN.</li>
  *   <li>For one protocol and port every rule of the answer matches that port, so the first rule without an application or URL
  *       limit decides; for {@code any} a rule decides only when it takes every service.</li>
+ *   <li>For {@code any}, traffic passes a route only on services that every mandatory firewall permits, compared by protocol
+ *       and port: with none in common the route is BLOCKED ({@code NO_COMMON_SERVICE}), and when a missing definition decides
+ *       it, UNKNOWN ({@code SERVICE_NOT_RESOLVED}). A drop rule above a permit takes its services out of the permit.</li>
  * </ul>
  */
 public final class AccessPathEvaluator {
@@ -113,8 +117,9 @@ public final class AccessPathEvaluator {
             Set<String> names = new LinkedHashSet<>(group);
             names.addAll(reach(entry, Set.of(), devices, next));
             if (names.stream().noneMatch(targets::contains)) continue;
-            routes.add(route(entry, names, devices, next, targets,
-                    device -> judged.computeIfAbsent(device.name(), k -> judge(device, types, details, onePort))));
+            routes.add(route(group, names, devices, next, targets,
+                    device -> judged.computeIfAbsent(device.name(), k -> judge(device, types, details, onePort)),
+                    onePort ? ServiceSet.ofRequest(service) : null));
         }
 
         Verdict verdict = routes.isEmpty() ? Verdict.NO_ROUTE
@@ -168,8 +173,11 @@ public final class AccessPathEvaluator {
         return reach(entry, banned, devices, next).stream().noneMatch(targets::contains);
     }
 
-    private static Route route(String entry, Set<String> names, Map<String, PathAnswer.Device> devices,
-            Map<String, Set<String>> next, Set<String> targets, Function<PathAnswer.Device, Judged> judge) {
+    private static Route route(List<String> entries, Set<String> names, Map<String, PathAnswer.Device> devices,
+            Map<String, Set<String>> next, Set<String> targets, Function<PathAnswer.Device, Judged> judge, ServiceSet asked) {
+        String entry = entries.get(0);
+        Map<String, ServiceSet.Bounds> permitted = new LinkedHashMap<>();
+        Set<String> mandatoryFirewalls = new LinkedHashSet<>();
         List<Hop> hops = new ArrayList<>();
         List<Firewall> firewalls = new ArrayList<>();
         Set<String> blocks = new HashSet<>();
@@ -184,6 +192,8 @@ public final class AccessPathEvaluator {
                     && next.get(other).contains(name) && next.get(name).contains(other));
             boolean mandatory = redirected || cut(entry, Set.of(name), devices, next, targets);
             firewalls.add(new Firewall(name, device.vendor(), mandatory, result.verdict, result.unknownReason));
+            permitted.put(name, result.services);
+            if (mandatory) mandatoryFirewalls.add(name);
             if (result.verdict == FirewallVerdict.BLOCKS) blocks.add(name);
             if (result.verdict == FirewallVerdict.BLOCKS || result.verdict == FirewallVerdict.UNKNOWN) blocksOrUnknown.add(name);
         }
@@ -194,7 +204,67 @@ public final class AccessPathEvaluator {
                 || f.unknownReason() == UnknownReason.OBJECT_NOT_READ);
         boolean unknown = !blocked && (unread || firewalls.stream().anyMatch(f -> f.mandatory() && blocksOrUnknown.contains(f.name()))
                 || cut(entry, blocksOrUnknown, devices, next, targets));
-        return new Route(blocked ? RouteVerdict.BLOCKED : unknown ? RouteVerdict.UNKNOWN : RouteVerdict.OPEN, hops, firewalls);
+        RouteVerdict verdict = blocked ? RouteVerdict.BLOCKED : unknown ? RouteVerdict.UNKNOWN : RouteVerdict.OPEN;
+        RouteReason reason = null;
+        List<String> common = List.of();
+        boolean complete = true;
+        if (asked != null) {
+            // One protocol and port was asked: an open route passes exactly that.
+            if (verdict == RouteVerdict.OPEN) common = asked.describe();
+        } else if (!blocked && !firewalls.isEmpty()) {
+            ServiceSet high = passing(entries, names, next, targets, permitted, mandatoryFirewalls, false);
+            ServiceSet low = passing(entries, names, next, targets, permitted, mandatoryFirewalls, true);
+            if (high.isEmpty()) {
+                verdict = RouteVerdict.BLOCKED;
+                reason = RouteReason.NO_COMMON_SERVICE;
+            } else if (verdict == RouteVerdict.OPEN && low.isEmpty()) {
+                verdict = RouteVerdict.UNKNOWN;
+                reason = RouteReason.SERVICE_NOT_RESOLVED;
+            } else if (verdict == RouteVerdict.OPEN) {
+                common = low.describe();
+                complete = !low.hasTokens() && low.ranges().equals(high.ranges());
+            }
+        } else if (verdict == RouteVerdict.OPEN) {
+            common = List.of("any");
+        }
+        return new Route(verdict, hops, firewalls, reason, common, complete);
+    }
+
+    /**
+     * The services that reach a target: what arrives at a device is what any of the devices before it passed on, and a
+     * firewall passes only what it permits. A mandatory firewall is applied once more, so that a service redirect cannot go
+     * around it.
+     */
+    private static ServiceSet passing(List<String> entries, Set<String> names, Map<String, Set<String>> next, Set<String> targets,
+            Map<String, ServiceSet.Bounds> permitted, Set<String> mandatory, boolean certain) {
+        Function<String, ServiceSet> filter = name -> {
+            ServiceSet.Bounds bounds = permitted.get(name);
+            return bounds == null ? ServiceSet.ALL : certain ? bounds.low() : bounds.high();
+        };
+        Map<String, ServiceSet> arriving = new LinkedHashMap<>();
+        names.forEach(n -> arriving.put(n, entries.contains(n) ? ServiceSet.ALL : ServiceSet.NONE));
+        boolean changed = true;
+        for (int round = 0; changed && round <= names.size() + 1; round++) {
+            changed = false;
+            for (String name : names) {
+                ServiceSet out = arriving.get(name).intersect(filter.apply(name));
+                for (String to : next.get(name)) {
+                    ServiceSet before = arriving.get(to);
+                    if (before == null) continue;
+                    ServiceSet after = before.union(out);
+                    if (!after.equals(before)) {
+                        arriving.put(to, after);
+                        changed = true;
+                    }
+                }
+            }
+        }
+        ServiceSet reached = ServiceSet.NONE;
+        for (String target : targets) {
+            if (names.contains(target)) reached = reached.union(arriving.get(target).intersect(filter.apply(target)));
+        }
+        for (String name : mandatory) reached = reached.intersect(filter.apply(name));
+        return reached;
     }
 
     // ------------------------------------------------------------------ one firewall
@@ -222,6 +292,12 @@ public final class AccessPathEvaluator {
         private final List<Reached> reached = new ArrayList<>();
         private final Set<String> excluded = new HashSet<>();
         private int ignoredLists;
+        /** What all rule lists of the firewall permit together, used for the {@code any} service only. */
+        private ServiceSet.Bounds services = ServiceSet.Bounds.ALL;
+
+        private void narrow(ServiceSet.Bounds list) {
+            services = new ServiceSet.Bounds(services.low().intersect(list.low()), services.high().intersect(list.high()));
+        }
     }
 
     private record Kept(PathAnswer.Rule rule, RuleDetails.Detail detail) {
@@ -252,12 +328,14 @@ public final class AccessPathEvaluator {
             // A list of user rules only says nothing about a server: it is unknown, not a permit and not a block.
             FirewallVerdict verdict = kept.isEmpty() ? FirewallVerdict.UNKNOWN
                     : list(list.name(), kept, checkPoint, onePort, device, types, out);
+            if (kept.isEmpty()) out.narrow(ServiceSet.Bounds.unknown(device.name() + "|" + list.name()));
             if (kept.isEmpty() && out.unknownReason == null) out.unknownReason = UnknownReason.NO_RULES;
             if (worst == null || verdict.compareTo(worst) < 0) worst = verdict;
         }
         if (worst == null) {
             worst = FirewallVerdict.UNKNOWN;
             out.unknownReason = UnknownReason.NO_RULES;
+            out.narrow(ServiceSet.Bounds.unknown(device.name()));
         }
         out.verdict = worst;
         if (worst != FirewallVerdict.UNKNOWN) out.unknownReason = null;
@@ -272,6 +350,12 @@ public final class AccessPathEvaluator {
         boolean partlyBlocked = false;
         boolean onlyExcept = false;
         boolean notEvaluated = false;
+        // Traffic no rule above has taken yet, and what of it the list permits; each with what is certain and what may be.
+        ServiceSet leftLow = ServiceSet.ALL;
+        ServiceSet leftHigh = ServiceSet.ALL;
+        ServiceSet permitLow = ServiceSet.NONE;
+        ServiceSet permitHigh = ServiceSet.NONE;
+        int position = 0;
         for (Kept kept : rules) {
             PathAnswer.Rule rule = kept.rule();
             String action = rule.action() == null ? "" : rule.action().strip().toLowerCase(Locale.ROOT);
@@ -298,11 +382,22 @@ public final class AccessPathEvaluator {
                 notEvaluated = true;
                 note = Note.ACTION_NOT_EVALUATED;
             }
+            ServiceSet.Bounds takes = ServiceSet.of(rule, kept.detail(), device.name() + "|" + listName + "|" + position++);
+            if (!DENY.contains(action)) {
+                if (PERMIT.contains(action)) permitLow = permitLow.union(leftLow.intersect(takes.low()));
+                permitHigh = permitHigh.union(leftHigh.intersect(takes.high()));
+            }
+            // A rule limited to some applications takes only part of its services; the rest goes on to the rules below.
+            if (unlimited) {
+                leftLow = leftLow.minus(takes.high());
+                if (PERMIT.contains(action) || DENY.contains(action)) leftHigh = leftHigh.minus(takes.low());
+            }
             out.reached.add(new Reached(rule, listName, note, checkPoint && notVerified(rule, device.name(), types),
                     kept.detail()));
             // Nothing below a rule that takes all remaining traffic is reached.
             if (note != Note.ACTION_NOT_EVALUATED && takesAll) break;
         }
+        out.narrow(new ServiceSet.Bounds(permitLow, permitHigh));
         if (notEvaluated) {
             out.unknownReason = UnknownReason.ACTION_NOT_EVALUATED;
             return FirewallVerdict.UNKNOWN;

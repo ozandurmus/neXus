@@ -48,7 +48,12 @@ public record ReportDocument(String templateId, String title, String audience, S
     public record Column(String key, String label) {
     }
 
-    public enum CellKind { TEXT, STATUS, NUMBER, PERCENT, TIMESTAMP, DEVICE, CLUSTER, ADDRESS, SERIAL, PRINCIPAL, ACCOUNT_DETAIL }
+    /**
+     * {@code PROJECTED}: a value the builder already took from the screen's own projection for the caller's view (ACC-01: the
+     * same pseudonyms as the screen), so the document pass keeps it as it is instead of masking it a second time.
+     */
+    public enum CellKind { TEXT, STATUS, NUMBER, PERCENT, TIMESTAMP, DEVICE, CLUSTER, ADDRESS, SERIAL, PRINCIPAL, ACCOUNT_DETAIL,
+            PROJECTED }
 
     /** What the masker needs beside a name: the device's cluster reference and its id. Never rendered. */
     public record Ref(String deviceId, String clusterRef) {
@@ -61,6 +66,10 @@ public record ReportDocument(String templateId, String title, String audience, S
 
         public static Cell text(String text) {
             return new Cell(text, CellKind.TEXT, null);
+        }
+
+        public static Cell projected(String text) {
+            return new Cell(text, CellKind.PROJECTED, null);
         }
 
         public static Cell status(String status) {

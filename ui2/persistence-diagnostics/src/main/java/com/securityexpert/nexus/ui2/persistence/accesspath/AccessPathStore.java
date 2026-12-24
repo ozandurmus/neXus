@@ -13,6 +13,7 @@ import java.util.Optional;
 public interface AccessPathStore {
 
     int KEPT_RUNS_PER_QUERY = 20;
+    int KEPT_UNSAVED_QUERIES = 20;
 
     record Settings(String host, int port, boolean enabled, String credentialReferenceId, Instant updatedAt) {
         /** Never prints the endpoint. */
@@ -27,7 +28,11 @@ public interface AccessPathStore {
      * hold the first access only. {@code unreadableLines}: the pasted lines that could not be read.
      */
     record Query(String queryId, String name, List<String> sources, List<String> destinations, String service, Instant updatedAt,
-            Instant retiredAt, String accessesJson, List<Integer> unreadableLines) {
+            Instant retiredAt, String accessesJson, List<Integer> unreadableLines, boolean saved) {
+        public Query(String queryId, String name, List<String> sources, List<String> destinations, String service,
+                Instant updatedAt, Instant retiredAt, String accessesJson, List<Integer> unreadableLines) {
+            this(queryId, name, sources, destinations, service, updatedAt, retiredAt, accessesJson, unreadableLines, true);
+        }
     }
 
     /** {@code pairsDone} counts every answered pair, failed ones included; {@code pairsFailed} is that failed part. */
@@ -75,6 +80,12 @@ public interface AccessPathStore {
             String accessesJson, List<Integer> unreadableLines);
 
     boolean retire(String actor, String queryId);
+
+    /**
+     * Marks a query as an unsaved check (a saved query has a name its author chose), and retires all but the newest
+     * {@link #KEPT_UNSAVED_QUERIES} unsaved ones. {@link #update} saves a query again.
+     */
+    void markUnsaved(String actor, String queryId);
 
     // ------------------------------------------------------------------ runs
 

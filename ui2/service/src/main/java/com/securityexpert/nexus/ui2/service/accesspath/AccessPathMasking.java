@@ -19,7 +19,7 @@ final class AccessPathMasking {
 
     private static final Pattern RULE_NUMBER = Pattern.compile("[0-9][0-9.\\-]{0,19}");
     private static final Pattern WORD = Pattern.compile("[A-Za-z][A-Za-z_\\-]{0,39}");
-    private static final Pattern PORT = Pattern.compile("((tcp|udp|[0-9]{1,3}) )?[0-9]{1,5}(-[0-9]{1,5})?");
+    private static final Pattern PORT = Pattern.compile("((tcp|udp|[0-9]{1,3}) )?[0-9]{1,5}(-[0-9]{1,5})?|ip [0-9]{1,3}");
     private static final List<String> ACTIONS = List.of("accept", "allow", "permit", "deny", "drop", "reject", "block", "reset",
             "reset-client", "reset-server", "reset-both");
 

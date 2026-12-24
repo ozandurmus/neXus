@@ -63,7 +63,8 @@ public final class ReportsController {
 
     public record ReportRequest(String template_id, String from, String to, String framework, String projection,
             String format, String policy_id, String outcome, Boolean include_blocks_appendix, String assessment_id,
-            String license_scope, String proposal_id, String finding_queue, Integer unused_days, String finding_action) {
+            String license_scope, String proposal_id, String finding_queue, Integer unused_days, String finding_action,
+            String access_run_id) {
     }
 
     private static final ObjectMapper JSON = new ObjectMapper();
@@ -107,6 +108,7 @@ public final class ReportsController {
             m.put("assessment_parameter", t.assessmentParameter());
             m.put("license_scope_parameter", t.licenseScopeParameter());
             m.put("policy_proposal_parameters", t.policyProposalParameters());
+            m.put("access_run_parameter", t.accessRunParameter());
             m.put("missing_reads", service.missingDomainReads(actor, t));
             templates.add(m);
         }
@@ -283,7 +285,8 @@ public final class ReportsController {
         return ReportParameters.parse(template, body.from(), body.to(), body.framework(), body.policy_id(), body.outcome(),
                 body.include_blocks_appendix(), body.assessment_id(), body.license_scope(), body.proposal_id(),
                 body.finding_queue(), body.unused_days(), installationUnusedDays(), service.now())
-                .withFindingAction(body.finding_action());
+                .withFindingAction(body.finding_action())
+                .withAccessRun(template, body.access_run_id());
     }
 
     /** The cached installation setting; a failed read falls back to the last-resort default, the report still builds. */

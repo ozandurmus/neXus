@@ -15,6 +15,7 @@ export const FRAMEWORK_LABELS: Readonly<Record<string, string>> = {
 /** One report parameter as a named value; ZM-01's opaque ids stay ids, RPT-02's framework keeps its label. */
 export function parameterLabel(key: string, value: string): string {
   if (key === "policy_id") return `policy ${value}`;
+  if (key === "access_run_id") return `access check run ${value.slice(0, 8)}`;
   if (key === "outcome") return `outcome ${value}`;
   if (key === "include_blocks_appendix") return value === "true" ? "blocks appendix" : `blocks appendix ${value}`;
   return `${key} ${FRAMEWORK_LABELS[value] ?? value}`;

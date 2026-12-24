@@ -283,6 +283,102 @@ class AccessPathEvaluatorTest {
         assertEquals(Verdict.BLOCKED, both.verdict());
     }
 
+    // ------------------------------------------------------------------ one service on every firewall of a route
+
+    /** A detail whose service members are exactly these values; a {@code null} value is an object that could not be read. */
+    private static RuleDetails.Detail services(String... values) {
+        List<RuleDetails.Member> members = Arrays.stream(values)
+                .map(v -> new RuleDetails.Member("", "svc-" + v, v, List.of())).toList();
+        return new RuleDetails.Detail("1", "77", false, false, false, RuleDetails.Members.NONE, RuleDetails.Members.NONE,
+                new RuleDetails.Members(members.size(), members), false, null);
+    }
+
+    private static PairEvaluation twoInSeries(Map<String, RuleDetails.Detail> details, List<PathAnswer.Rule> first,
+            List<PathAnswer.Rule> second) {
+        return AccessPathEvaluator.evaluate(answer(
+                firewall("FW-TANGO-04", List.of("FW-JULIET-06"), rules("Network", first.toArray(PathAnswer.Rule[]::new))),
+                firewall("FW-JULIET-06", List.of(SERVERS), rules("Network", second.toArray(PathAnswer.Rule[]::new)))),
+                SourceTypes.NONE, details(details), "any");
+    }
+
+    private static PathAnswer.Rule permit(String number, String service) {
+        return rule(number, "Any", service, "Accept");
+    }
+
+    @Test
+    void firewallsThatPermitDifferentServicesPassNothing() {
+        PairEvaluation e = twoInSeries(
+                Map.of("uid-1", services("ip 50"), "uid-2", services("udp 500"),
+                        "uid-3", services("tcp 443"), "uid-4", services("tcp 1453"), "uid-5", services("tcp 657")),
+                List.of(permit("1", "esp"), permit("2", "IKE")),
+                List.of(permit("3", "https"), permit("4", "syn-1453"), permit("5", "syn-657")));
+        assertEquals(Verdict.BLOCKED, e.verdict());
+        assertEquals(PairEvaluation.RouteReason.NO_COMMON_SERVICE, e.routes().get(0).reason());
+        assertEquals(5, e.rules().size());
+        assertTrue(e.blockingFirewalls().isEmpty());
+    }
+
+    @Test
+    void theCommonServicesOfAnOpenRouteAreReturnedAndNamesDoNotCount() {
+        PairEvaluation e = twoInSeries(
+                Map.of("uid-1", services("tcp 440-450"), "uid-2", services("udp 500"), "uid-3", services("tcp 443")),
+                List.of(permit("1", "range-a"), permit("2", "IKE")), List.of(permit("3", "https")));
+        assertEquals(Verdict.OPEN_ROUTE, e.verdict());
+        assertEquals(List.of("tcp 443"), e.routes().get(0).commonServices());
+        assertTrue(e.routes().get(0).commonServicesComplete());
+        PairEvaluation sameName = twoInSeries(Map.of("uid-1", services("tcp 1"), "uid-2", services("tcp 2")),
+                List.of(permit("1", "https")), List.of(permit("2", "https")));
+        assertEquals(Verdict.BLOCKED, sameName.verdict());
+    }
+
+    @Test
+    void aMissingDefinitionThatDecidesLeavesTheRouteUnknown() {
+        PairEvaluation e = twoInSeries(Map.of("uid-1", services((String) null), "uid-2", services("tcp 443")),
+                List.of(permit("1", "synthetic-app")), List.of(permit("2", "https")));
+        assertEquals(Verdict.UNKNOWN, e.verdict());
+        assertEquals(PairEvaluation.RouteReason.SERVICE_NOT_RESOLVED, e.routes().get(0).reason());
+        PairEvaluation other = twoInSeries(Map.of("uid-1", services(""), "uid-2", services("")),
+                List.of(permit("1", "a")), List.of(permit("2", "b")));
+        assertEquals(Verdict.UNKNOWN, other.verdict());
+    }
+
+    @Test
+    void aMissingDefinitionThatDecidesNothingLeavesTheRouteOpen() {
+        PairEvaluation alone = AccessPathEvaluator.evaluate(answer(firewall("FW-TANGO-04", List.of(SERVERS),
+                rules("Network", permit("1", "synthetic-app")))), SourceTypes.NONE, details(Map.of("uid-1", services(""))), "any");
+        assertEquals(Verdict.OPEN_ROUTE, alone.verdict());
+        assertFalse(alone.routes().get(0).commonServicesComplete());
+        PairEvaluation behindAll = twoInSeries(Map.of("uid-1", services("")), List.of(permit("1", "synthetic-app")),
+                List.of(permitAll("2")));
+        assertEquals(Verdict.OPEN_ROUTE, behindAll.verdict());
+    }
+
+    @Test
+    void aDropAboveAPermitTakesItsServicesOutOfIt() {
+        Map<String, RuleDetails.Detail> byUid = Map.of("uid-1", services("tcp 443"), "uid-2", services("tcp 443", "tcp 80"),
+                "uid-3", services("tcp 443"));
+        List<PathAnswer.Rule> first = List.of(rule("1", "Any", "https", "Drop"), permit("2", "web"));
+        PairEvaluation blocked = twoInSeries(byUid, first, List.of(permit("3", "https")));
+        assertEquals(Verdict.BLOCKED, blocked.verdict());
+        assertEquals(PairEvaluation.RouteReason.NO_COMMON_SERVICE, blocked.routes().get(0).reason());
+        PairEvaluation open = twoInSeries(byUid, first, List.of(permitAll("3")));
+        assertEquals(List.of("tcp 80"), open.routes().get(0).commonServices());
+    }
+
+    @Test
+    void anAnyPermitBehindADropIsShownAsAnyExcept() {
+        PairEvaluation e = AccessPathEvaluator.evaluate(answer(firewall("FW-TANGO-04", List.of(SERVERS),
+                rules("Network", rule("1", "Any", "telnet", "Drop"), permitAll("2")))), SourceTypes.NONE,
+                details(Map.of("uid-1", services("tcp 23"))), "any");
+        assertEquals(List.of("any except tcp 23"), e.routes().get(0).commonServices());
+    }
+
+    @Test
+    void forOnePortTheCommonServiceIsThePortAsked() {
+        PairEvaluation e = port(RuleDetails.NOT_OFFERED, rules("Network", rule("1", "Any", "https", "Accept"), denyAll("2")));
+        assertEquals(List.of("tcp 443"), e.routes().get(0).commonServices());
+    }
+
     @Test
     void theCurrentRuleNumberIsShownAndARoleFoundInTheDetailLeavesTheRuleOut() {
         PairEvaluation e = port(details(Map.of("uid-1", detail("1", true, null), "uid-2", detail("12", false, null))),

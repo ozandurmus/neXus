@@ -3,6 +3,7 @@ package com.securityexpert.nexus.ui2.service.boot;
 import com.securityexpert.nexus.ui2.platform.OverwatchEnv;
 
 import java.time.Clock;
+import java.util.Map;
 import java.util.logging.Logger;
 
 import org.springframework.beans.factory.ObjectProvider;
@@ -27,6 +28,8 @@ import com.securityexpert.nexus.ui2.service.policy.PolicyCleanupRunService;
 import com.securityexpert.nexus.ui2.service.policy.PolicyProposalService;
 import com.securityexpert.nexus.ui2.service.policy.PolicyQueryService;
 import com.securityexpert.nexus.ui2.service.report.CutoverImpactReportBuilder;
+import com.securityexpert.nexus.ui2.service.accesspath.AccessPathService;
+import com.securityexpert.nexus.ui2.service.report.AccessPathReportBuilder;
 import com.securityexpert.nexus.ui2.service.report.JooqReportData;
 import com.securityexpert.nexus.ui2.service.report.PolicyProposalReportBuilder;
 import com.securityexpert.nexus.ui2.service.report.ReportAccess;
@@ -66,6 +69,7 @@ public class ReportConfiguration {
             ObjectProvider<CutoverPathTargets> cutoverPaths, ObjectProvider<CutoverFlowRetention> cutoverRetention,
             ObjectProvider<PolicyProposalService> policyProposals, ObjectProvider<PolicyQueryService> policyQueries,
             ObjectProvider<PolicyCleanupRunService> policyCleanupRuns,
+            ObjectProvider<AccessPathService> accessPath,
             TopologyNamePseudonymizer names,
             SubnetPreservingIpMasker addresses,
             DeviceCompositionConfiguration.ArtefactStoreAccess artefactStoreAccess, RbacEvaluator rbac,
@@ -80,7 +84,8 @@ public class ReportConfiguration {
                         .withAdminAccounts(new com.securityexpert.nexus.ui2.persistence.device.configuration
                                 .JooqDeviceAdminAccountRepository(transactionBoundary))
                         .withPolicyProposals(policyProposalSource(policyProposals.getIfAvailable(), policyQueries.getIfAvailable(),
-                                policyCleanupRuns.getIfAvailable())),
+                                policyCleanupRuns.getIfAvailable()))
+                        .withAccessPath(accessPathSource(accessPath.getIfAvailable())),
                 new JooqReportRunStore(transactionBoundary), reportStore(artefactStoreAccess, transactionBoundary),
                 new ReportDocumentMasker(new ReportProjectionMasker(names, addresses)), executor,
                 new ReportAccess(rbac, registry), Clock.systemUTC(),
@@ -92,6 +97,22 @@ public class ReportConfiguration {
             LOG.warning("[REPORTS] could not close runs left open by a restart: " + e.getMessage());
         }
         return service;
+    }
+
+    /** The ACC-01 source over the access path service; {@code null} without it (the export then fails closed). */
+    static AccessPathReportBuilder.Source accessPathSource(AccessPathService service) {
+        if (service == null) return null;
+        return new AccessPathReportBuilder.Source() {
+            @Override
+            public boolean runExists(String runId) {
+                return service.runExists(runId);
+            }
+
+            @Override
+            public Map<String, Object> export(String runId, boolean masked) {
+                return service.export(runId, masked);
+            }
+        };
     }
 
     /** The ZM-01 source when every zone matrix bean is present; {@code null} otherwise (the build then fails closed). */

@@ -5,6 +5,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 
@@ -103,14 +104,46 @@ public final class AccessPathService {
         return body;
     }
 
+    // ------------------------------------------------------------------ the file export
+
+    /** True when a run of this id exists. */
+    public boolean runExists(String runId) {
+        return runId != null && store.run(runId).isPresent();
+    }
+
+    /**
+     * One run with its query and every pair, for the file export: the same rows, and for a masked view the same
+     * pseudonyms, as the screen routes answer.
+     */
+    public Map<String, Object> export(String runId, boolean masked) {
+        requireMaskers(masked);
+        AccessPathStore.Run run = existingRun(runId);
+        Map<String, Object> body = head();
+        body.put("run", runRow(run));
+        body.put("query", queryRow(query(run.queryId()), masked));
+        List<Map<String, Object>> pairs = new ArrayList<>();
+        for (int offset = 0; offset < run.pairsTotal(); offset += PAGE_SIZE) {
+            store.pairs(run.runId(), offset, PAGE_SIZE).forEach(p -> pairs.add(pairRow(p, masked)));
+        }
+        body.put("pairs", pairs);
+        return body;
+    }
+
     // ------------------------------------------------------------------ writes
 
     Map<String, Object> create(String actor, String name, List<String> sources, List<String> destinations, String service,
             String lines) {
+        return create(actor, name, sources, destinations, service, lines, true);
+    }
+
+    /** {@code saved} false: an unnamed check, not listed with the saved queries; {@link #update} saves it under a name. */
+    Map<String, Object> create(String actor, String name, List<String> sources, List<String> destinations, String service,
+            String lines, boolean saved) {
         AccessPathInput input = input(name, sources, destinations, service, lines);
         Anchor anchor = anchor(input);
         String id = store.create(actor, input.name(), anchor.sources(), anchor.destinations(), anchor.service(), accesses(input),
                 input.unreadableLines());
+        if (!saved) store.markUnsaved(actor, id);
         return saved(id);
     }
 
@@ -220,6 +253,7 @@ public final class AccessPathService {
             return access;
         }).toList());
         row.put("unreadableLines", query.unreadableLines());
+        row.put("saved", query.saved());
         row.put("updatedAt", text(query.updatedAt()));
         row.put("retired", query.retiredAt() != null);
         return row;
@@ -263,6 +297,13 @@ public final class AccessPathService {
                 ? list.stream().map(String::valueOf).toList() : List.of();
         row.put("blockingFirewalls", masked ? blocking.stream().map(masking::device).toList() : blocking);
         row.put("pathIncomplete", Boolean.TRUE.equals(detail.get("pathIncomplete")));
+        List<Map<String, Object>> routes = maps(detail.get("routes"));
+        row.put("routeReasons", routes.stream().map(r -> r.get("reason")).filter(Objects::nonNull).distinct().toList());
+        List<Map<String, Object>> open = routes.stream().filter(r -> "OPEN".equals(r.get("verdict"))).toList();
+        row.put("commonServices", open.stream()
+                .flatMap(r -> r.get("commonServices") instanceof List<?> list ? list.stream() : java.util.stream.Stream.empty())
+                .map(String::valueOf).distinct().toList());
+        row.put("commonServicesComplete", open.stream().noneMatch(r -> Boolean.FALSE.equals(r.get("commonServicesComplete"))));
         row.put("excludedUserRules", pair.excludedUserRules());
         row.put("ciscoListsIgnored", pair.ciscoListsIgnored());
         row.put("unverifiedSourceRules", pair.unverifiedSourceRules());
@@ -366,6 +407,10 @@ public final class AccessPathService {
             out.put("verdict", route.get("verdict"));
             out.put("hops", maps(route.get("hops")).stream().map(this::maskNode).toList());
             out.put("firewalls", maps(route.get("firewalls")).stream().map(this::maskNode).toList());
+            // A reason word and ports identify nothing.
+            out.put("reason", route.get("reason"));
+            out.put("commonServices", route.get("commonServices"));
+            out.put("commonServicesComplete", route.get("commonServicesComplete"));
             return out;
         }).toList();
     }

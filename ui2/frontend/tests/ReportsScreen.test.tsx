@@ -100,11 +100,11 @@ function server(opts: { rawView?: boolean; masked?: boolean; runs?: ReportRunVie
 afterEach(() => vi.unstubAllGlobals());
 
 describe("Reports screen (Reports R1)", () => {
-  it("shows the three tabs and a catalogue card per report with its audience and question", async () => {
+  it("shows the four tabs and a catalogue card per report with its audience and question", async () => {
     server();
     render(<ReportsScreen />);
     const tabs = screen.getByRole("tablist", { name: "Reports sections" });
-    expect(within(tabs).getAllByRole("tab").map(t => t.textContent)).toEqual(["Catalog", "Run & preview", "History"]);
+    expect(within(tabs).getAllByRole("tab").map(t => t.textContent)).toEqual(["Catalog", "Run & preview", "History", "Tufin query"]);
     expect(await screen.findByText("Executive weekly summary")).toBeInTheDocument();
     expect(screen.getAllByText("Auditor").length).toBeGreaterThan(0);
     expect(screen.queryByText(/RPT-02 ·/)).toBeNull();

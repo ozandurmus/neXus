@@ -232,6 +232,7 @@ public final class ReportService {
         ReportBuilder.Caller caller = caller(actor, replayViewer, template, mode);
         requireStoredAssessment(template, parameters);
         requireStoredPolicyTarget(template, parameters);
+        requireStoredAccessRun(template, parameters);
         if (!writer.available()) {
             throw new Refusal(503, "STORE_UNAVAILABLE", "The service has no artefact store mounted");
         }
@@ -270,6 +271,18 @@ public final class ReportService {
         }
         if (!stored) throw parameters.proposalMode() ? PolicyProposalReportBuilder.proposalNotFound()
                 : PolicyProposalReportBuilder.policyNotFound();
+    }
+
+    /** ACC-01 only: an unknown access path run is refused with its named reason before a run row exists. */
+    private void requireStoredAccessRun(ReportTemplate template, ReportParameters parameters) {
+        if (!template.accessRunParameter()) return;
+        boolean stored;
+        try {
+            stored = parameters.accessRunId() != null && data.accessPath().runExists(parameters.accessRunId());
+        } catch (IllegalStateException e) {
+            throw new Refusal(503, "ACCESS_PATH_UNAVAILABLE", "The access path report is unavailable");
+        }
+        if (!stored) throw AccessPathReportBuilder.notFound();
     }
 
     /**
