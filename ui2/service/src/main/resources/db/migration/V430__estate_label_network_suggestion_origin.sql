@@ -1,4 +1,4 @@
--- V428 -- label suggestions from the IPAM networks a firewall is directly connected to (PO 2026-12-23, second source).
+-- V430 -- label suggestions from the IPAM networks a firewall is directly connected to (PO 2026-12-23, second source).
 -- A network suggestion is an estate_label_assignment row like a name suggestion: one row per label and target, so a
 -- person's decision and the approved-label filters need nothing new. V420's source CHECK is left as it is (widening it
 -- would mean dropping a constraint, which the expand/contract fence forbids): the new origin column says that a row came
