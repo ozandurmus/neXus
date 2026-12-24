@@ -1,4 +1,4 @@
-import { useEffect, useState, useMemo } from "react";
+import { useEffect, useState, useMemo, useSyncExternalStore } from "react";
 import { urlParam } from "../../app-shell/urlParams";
 import { getOverview } from "../../auth/adminApi";
 import Box from "@mui/material/Box";
@@ -12,7 +12,9 @@ import { m3 } from "../../theme/m3Theme";
 import { useFetchOnMount } from "../../ui-kit/useFetchOnMount";
 import { listConfigurations, listDevices, requestBulkConfigurationCollect, type ConfigurationDeviceListEntry, type DeviceSummary } from "../../auth/adminApi";
 import { describeApiError } from "../../ui-kit/apiErrorText";
-import { DeviceList, deviceMatchesSearch, isDeviceLive, useListView, vendorLabel } from "./InventoryScreen";
+import { SearchedDeviceList, isDeviceLive, useListView, vendorLabel } from "./InventoryScreen";
+import { MASKED_SEARCH_NOTE, emptySearchText, orderByMatch, searchDevices, subscribeMasked } from "../../ui-kit/deviceSearch";
+import { responsesAreMasked } from "../../auth/apiClient";
 import { useListSearch } from "../../ui-kit/listSearch";
 import { FilterBar, FilterRow, ListSettingsMenu } from "./DeviceShared";
 import { ClusterConfigurationDetail, DeviceConfigurationDetail } from "./ConfigurationDetail";
@@ -76,6 +78,7 @@ export function ConfigurationScreen() {
   const [selectedCluster, setSelectedCluster] = useState<{ ref: string; members: DeviceSummary[] } | null>(null);
   // The top bar's search narrows this list (one search box, PO 2026-09-24).
   const searchQuery = useListSearch();
+  const masked = useSyncExternalStore(subscribeMasked, responsesAreMasked);
   const [filterMode, setFilterMode] = useState<"all" | "changed" | "first_run" | "uncollected">(() => (urlParam("change_state") === "changed" ? "changed" : "all"));
   // Overview links: clusters whose members differ (the Overview's own list), or one cluster to open.
   const [diffRefs, setDiffRefs] = useState<ReadonlySet<string> | null>(null);
@@ -130,13 +133,13 @@ export function ConfigurationScreen() {
 
   const selectedDevice = devices?.find((d) => d.device_id === selectedDeviceId) ?? null;
 
-  const treeDevices = useMemo(() => {
-    if (!summaries) return [];
+  const listSearch = useMemo(() => {
     const allowed = new Set(filteredDevices.map((d) => d.device_id));
-    return summaries.filter((d) => allowed.has(d.device_id) && (vendorFilter === "all" || d.vendor_hint === vendorFilter)
-      && deviceMatchesSearch(d, searchQuery)
-      && (diffRefs === null || (d.cluster_member_ref !== null && diffRefs.has(d.cluster_member_ref))));
-  }, [summaries, filteredDevices, vendorFilter, diffRefs, searchQuery]);
+    return searchDevices((summaries ?? []).filter((d) => allowed.has(d.device_id) && (vendorFilter === "all" || d.vendor_hint === vendorFilter)
+      && (diffRefs === null || (d.cluster_member_ref !== null && diffRefs.has(d.cluster_member_ref)))), searchQuery, masked);
+  }, [summaries, filteredDevices, vendorFilter, diffRefs, searchQuery, masked]);
+  const treeDevices = useMemo(() => orderByMatch(listSearch.devices, listSearch), [listSearch]);
+  const emptySearch = emptySearchText(listSearch);
 
   // Open the cluster an Overview row named, once the device list is in.
   useEffect(() => {
@@ -215,13 +218,17 @@ export function ConfigurationScreen() {
             {!error && devices !== null && devices.length === 0 && (
               <EmptyPanel title="No devices" body="Nothing is enrolled yet." />
             )}
+            {summaries !== null && listSearch.grouped && listSearch.masked && (
+              <Typography variant="caption" data-testid="masked-search-note" sx={{ color: m3.onSurfaceVar }}>{MASKED_SEARCH_NOTE}</Typography>
+            )}
             {!error && devices !== null && devices.length > 0 && (
               <Box sx={{ display: "flex", flexDirection: "column", gap: 1, maxHeight: "calc(100vh - 300px)", overflowY: "auto", pr: 0.5 }}>
                 {summaries === null && !summariesFetch.error && <EmptyPanel title="Devices" body="Loading…" />}
                 {summariesFetch.error && <EmptyPanel title="Devices unavailable" body={summariesFetch.error} />}
-                {summaries !== null && treeDevices.length === 0 && <EmptyPanel title="No device matches" body="No device matches the filters." />}
+                {summaries !== null && treeDevices.length === 0 && <EmptyPanel title={emptySearch?.title ?? "No device matches"} body={emptySearch?.body ?? "No device matches the filters."} />}
                 {summaries !== null && treeDevices.length > 0 && (
-                  <DeviceList
+                  <SearchedDeviceList
+                search={listSearch}
                 groupByManager={listView === "manager" && treeDevices.length === (summaries?.length ?? 0)}
                 showVirtualSystems={false}
                     devices={treeDevices}

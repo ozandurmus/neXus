@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import Button from "@mui/material/Button";
 import Box from "@mui/material/Box";
 import InputBase from "@mui/material/InputBase";
@@ -10,6 +10,8 @@ import { MONO, m3 } from "../theme/m3Theme";
 import { Icon } from "../ui-kit/Icon";
 import { StatePanel, isRestricted, VendorBadge } from "../ui-kit/States";
 import { setListSearchTerm, useListSearchState } from "../ui-kit/listSearch";
+import { MASKED_SEARCH_NOTE, classifySearchTerm, emptySearchText, matchLine, orderByMatch, searchDevices, subscribeMasked } from "../ui-kit/deviceSearch";
+import { responsesAreMasked } from "../auth/apiClient";
 import { NAV_LEAVES, groupOfLeaf, leafLocked, leafShown, type NavSessionGrants } from "./navModel";
 import { rewriteToCanonicalUrl } from "./legacyRoutes";
 import { useSession } from "../auth/SessionContext";
@@ -41,23 +43,28 @@ function screenHits(term: string, session: NavSessionGrants | null): Hit[] {
 
 interface LocalHits { readonly list: Hit[]; readonly moreScreens: number }
 
-function hits(devices: readonly DeviceSummary[], term: string, session: NavSessionGrants | null): LocalHits {
+function hits(devices: readonly DeviceSummary[], term: string, session: NavSessionGrants | null, masked: boolean): LocalHits {
   const t = term.trim().toLowerCase();
   if (!t) return { list: [], moreScreens: 0 };
   const screens = screenHits(t, session);
   const out: Hit[] = screens.slice(0, MAX_SCREEN_HITS);
   const moreScreens = Math.max(0, screens.length - MAX_SCREEN_HITS);
+  // The same match as the Devices and Configuration lists, in their order (exact addresses first).
+  const search = searchDevices(devices, term, masked);
+  for (const d of orderByMatch(search.devices, search)) {
+    out.push({ kind: "device", label: d.hostname ?? d.device_id.slice(0, 8), vendor: d.vendor_hint,
+      sub: [matchLine(search.matches.get(d.device_id)?.reasons ?? []), d.model ?? d.platform_family, d.software_version, d.cluster_member_ref]
+        .filter(Boolean).join(" · ") || "Device",
+      href: `/m/inventory/devices?device_id=${encodeURIComponent(d.device_id)}` });
+  }
+  // Cluster and virtual system names: text holds them anywhere, a partly typed address only at their start.
+  const named = (name: string) => (search.term.kind === "text" ? name.toLowerCase().includes(t)
+    : search.term.kind === "partial" && name.toLowerCase().startsWith(t));
   const clusters = new Map<string, DeviceSummary>();
   for (const d of devices) {
-    const fields = [d.hostname, d.serial_number, d.model, d.software_version, d.management_ip, d.cluster_member_ref, d.platform_family];
-    if (fields.some((f) => f && String(f).toLowerCase().includes(t))) {
-      out.push({ kind: "device", label: d.hostname ?? d.device_id.slice(0, 8), vendor: d.vendor_hint,
-        sub: [d.model ?? d.platform_family, d.software_version, d.cluster_member_ref].filter(Boolean).join(" · ") || "Device",
-        href: `/m/inventory/devices?device_id=${encodeURIComponent(d.device_id)}` });
-    }
-    if (d.cluster_member_ref && d.cluster_member_ref.toLowerCase().includes(t)) clusters.set(d.cluster_member_ref, d);
+    if (d.cluster_member_ref && named(d.cluster_member_ref)) clusters.set(d.cluster_member_ref, d);
     for (const vs of (d.virtual_systems ?? "").split(/[,;\s]+/).filter(Boolean)) {
-      if (vs.toLowerCase().includes(t)) {
+      if (named(vs)) {
         out.push({ kind: "vs", label: vs, sub: `Virtual system on ${d.hostname ?? "a device"}`, vendor: d.vendor_hint,
           href: `/m/inventory/devices?device_id=${encodeURIComponent(d.device_id)}` });
       }
@@ -70,12 +77,9 @@ function hits(devices: readonly DeviceSummary[], term: string, session: NavSessi
   return { list: out.filter((h) => (seen.has(h.kind + h.label) ? false : (seen.add(h.kind + h.label), true))).slice(0, 10), moreScreens };
 }
 
-/** How many devices in the loaded list match the term, by the same fields the device hits use. */
-export function matchingDeviceCount(devices: readonly DeviceSummary[], term: string): number {
-  const t = term.trim().toLowerCase();
-  if (!t) return 0;
-  return devices.filter((d) => [d.hostname, d.serial_number, d.model, d.software_version, d.management_ip, d.cluster_member_ref, d.platform_family]
-    .some((f) => f && String(f).toLowerCase().includes(t))).length;
+/** How many devices in the loaded list match the term: the count the Devices list shows for it. */
+export function matchingDeviceCount(devices: readonly DeviceSummary[], term: string, masked = false): number {
+  return term.trim() ? searchDevices(devices, term, masked).devices.length : 0;
 }
 
 function emphasis(value: string, term: string) {
@@ -93,9 +97,15 @@ function canonicalSearchHref(rawHref: string): string {
   }
 }
 
-function grouped(local: readonly Hit[], remote: GlobalSearchResponse | null): DisplayHit[] {
-  const out: DisplayHit[] = (remote?.counts ? [] : local).map(h => ({ ...h, group: h.kind === "screen" ? "Screens" : "Devices" }));
+/**
+ * Once the device list is loaded, `matched` holds the ids it matches: the server's device answers (a plain "contains")
+ * then only add detail to those devices, never another device. Null: there is no list, the server's answer stands.
+ */
+function grouped(local: readonly Hit[], remote: GlobalSearchResponse | null, matched: ReadonlySet<string> | null, addressTerm: boolean): DisplayHit[] {
+  const out: DisplayHit[] = local.filter(h => !(remote?.counts && h.kind === "screen"))
+    .map(h => ({ ...h, group: h.kind === "screen" ? "Screens" : "Devices" }));
   for (const d of remote?.devices ?? []) {
+    if (matched && (!matched.has(d.device_id) || addressTerm)) continue;
     const href = canonicalSearchHref(d.href);
     const hit: DisplayHit = { group: "Devices", label: d.name ?? d.device_id.slice(0, 8),
       sub: [d.model, d.software_version, d.cluster, d.management_address, d.serial].filter(Boolean).join(" · "),
@@ -131,6 +141,9 @@ export function GlobalSearch({ autoFocus = false }: { readonly autoFocus?: boole
   const [loadingGroup, setLoadingGroup] = useState<IpSearchGroup | null>(null);
   const requestVersion = useRef(0);
   const [selected, setSelected] = useState(0);
+  // On a screen whose list this box filters, the result panel stays closed until asked for (ArrowDown): it lies over the list.
+  const [asked, setAsked] = useState(false);
+  const masked = useSyncExternalStore(subscribeMasked, responsesAreMasked);
   const box = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!open || devices !== null || failed) return;
@@ -153,15 +166,20 @@ export function GlobalSearch({ autoFocus = false }: { readonly autoFocus?: boole
     return () => { current = false; window.clearTimeout(timer); };
   }, [open, term, retry]);
   useEffect(() => {
-    const onDoc = (e: MouseEvent) => { if (box.current && !box.current.contains(e.target as Node)) setOpen(false); };
+    const onDoc = (e: MouseEvent) => { if (box.current && !box.current.contains(e.target as Node)) { setOpen(false); setAsked(false); } };
     document.addEventListener("mousedown", onDoc);
     return () => document.removeEventListener("mousedown", onDoc);
   }, []);
   const session = useSession();
-  const local = useMemo(() => hits(devices ?? [], term, session), [devices, term, session]);
-  const entries = useMemo(() => grouped(local.list, remote), [local, remote]);
+  const local = useMemo(() => hits(devices ?? [], term, session, masked), [devices, term, session, masked]);
+  const search = useMemo(() => searchDevices(devices ?? [], term, masked), [devices, term, masked]);
+  const termKind = classifySearchTerm(term).kind;
+  const addressTerm = termKind !== "text" && termKind !== "empty";
+  const matched = useMemo(() => (devices && devices.length > 0 ? new Set(search.devices.map((d) => d.device_id)) : null), [devices, search]);
+  const entries = useMemo(() => grouped(local.list, remote, matched, addressTerm), [local, remote, matched, addressTerm]);
+  const panel = open && Boolean(term.trim()) && (!filtersList || asked);
   const moreScreens = remote?.counts ? 0 : local.moreScreens;
-  const deviceTotal = useMemo(() => matchingDeviceCount(devices ?? [], term), [devices, term]);
+  const deviceTotal = useMemo(() => matchingDeviceCount(devices ?? [], term, masked), [devices, term, masked]);
   useEffect(() => { setSelected(0); }, [term, remote]);
   const showMore = async (group: IpSearchGroup) => {
     if (!remote || loadingGroup) return;
@@ -185,8 +203,14 @@ export function GlobalSearch({ autoFocus = false }: { readonly autoFocus?: boole
                  border: `1px solid ${m3.outlineVar}`, bgcolor: m3.scLowest, color: m3.onSurfaceVar }}>
         <Icon name="search" size={18} />
         <InputBase autoFocus={autoFocus} value={term} placeholder={filtersList ? "Filter list or search…" : "Search…"} inputProps={{ "aria-label": "Search devices, settings and evidence" }}
-          onFocus={() => setOpen(true)} onChange={(e) => { setTerm(e.target.value); setOpen(true); }}
+          onFocus={() => setOpen(true)} onChange={(e) => { setTerm(e.target.value); setOpen(true); setAsked(false); }}
           onKeyDown={(e) => {
+            if (filtersList && !panel) {
+              // Enter keeps the filter and closes; ArrowDown or ArrowUp opens the results.
+              if (e.key === "ArrowDown" || e.key === "ArrowUp") { e.preventDefault(); setOpen(true); setAsked(true); setSelected(0); }
+              if (e.key === "Enter" || e.key === "Escape") { e.preventDefault(); setOpen(false); }
+              return;
+            }
             if (e.key === "ArrowDown" || e.key === "ArrowUp") {
               e.preventDefault();
               setSelected(i => (i + (e.key === "ArrowDown" ? 1 : -1) + entries.length) % (entries.length || 1));
@@ -196,7 +220,7 @@ export function GlobalSearch({ autoFocus = false }: { readonly autoFocus?: boole
               navigateTo(entries[selected].href);
               setOpen(false);
             }
-            if (e.key === "Escape") setOpen(false);
+            if (e.key === "Escape") { setOpen(false); setAsked(false); }
           }}
           sx={{ flex: 1, fontSize: 13, color: m3.onSurface }} />
         {filtersList && term.trim() && (
@@ -206,14 +230,21 @@ export function GlobalSearch({ autoFocus = false }: { readonly autoFocus?: boole
           </Typography>
         )}
         {term && (
-          <Box component="button" type="button" aria-label="Clear search" onClick={() => { setTerm(""); setOpen(false); }}
+          <Box component="button" type="button" aria-label="Clear search" onClick={() => { setTerm(""); setOpen(false); setAsked(false); }}
             sx={{ border: "none", bgcolor: "transparent", cursor: "pointer", p: 0.25, color: m3.onSurfaceVar, fontSize: 14 }}>
             ✕
           </Box>
         )}
       </Box>
 
-      {open && term.trim() && (
+      {filtersList && term.trim() && !panel && (
+        <Box component="button" type="button" data-show-results onClick={() => { setOpen(true); setAsked(true); }}
+          sx={{ border: "none", bgcolor: "transparent", cursor: "pointer", px: 1.5, pt: 0.5, pb: 0, fontSize: 12, fontWeight: 600, color: m3.primary }}>
+          Show all results (↓)
+        </Box>
+      )}
+
+      {panel && (
         <Paper role="listbox" onClick={(e) => { if (handleInAppLinkClick(e)) setOpen(false); }}
           sx={{ position: "absolute", top: 40, left: 0, width: { xs: "calc(100vw - 32px)", md: 560 }, zIndex: 1300, border: `1px solid ${m3.outlineVar}`,
                                     boxShadow: m3.e2, borderRadius: "10px", py: 0.5, maxHeight: 520, overflow: "auto", bgcolor: m3.scLowest }}>
@@ -224,6 +255,12 @@ export function GlobalSearch({ autoFocus = false }: { readonly autoFocus?: boole
           )}
           {failed && <StatePanel variant="error" title="The device list could not be read" action={<Button onClick={() => { setFailed(false); setDevices(null); }}>Retry</Button>} />}
           {!failed && devices === null && <Typography variant="body2" sx={{ px: 1.5, py: 1 }}>Reading the device list…</Typography>}
+          {termKind === "invalid" && (
+            <Typography data-invalid-address variant="body2" sx={{ px: 1.5, py: 1 }}>{emptySearchText(search)?.body}</Typography>
+          )}
+          {masked && search.grouped && (
+            <Typography variant="caption" sx={{ display: "block", px: 1.5, py: 0.5, color: m3.onSurfaceVar }}>{MASKED_SEARCH_NOTE}</Typography>
+          )}
           {devices !== null && entries.length === 0 && !remoteError && <StatePanel variant="empty" title="No matches" />}
           {(["Screens", "Devices", "Interfaces", "Routes", "Policy objects", "Settings", "Evidence"] as const).map(group => {
             const items = entries.map((h, index) => ({ h, index })).filter(({ h }) => h.group === group);

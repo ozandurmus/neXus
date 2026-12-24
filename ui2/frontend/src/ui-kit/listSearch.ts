@@ -1,5 +1,7 @@
 import { useEffect, useSyncExternalStore } from "react";
 
+import { urlParam, writeUrlParams } from "./locationStore";
+
 /**
  * One search box for the whole app (PO, 2026-09-24): the top bar's search also narrows the list of the screen that
  * shows one (Devices, Configuration). The top bar writes the term here; a list screen reads it with
@@ -7,12 +9,14 @@ import { useEffect, useSyncExternalStore } from "react";
  */
 /**
  * A link from the global search's "See all N devices" row opens Devices with the term already in the box
- * (`?screen=inventory&device_search=<term>`); every other page starts with an empty box.
+ * (`/m/inventory/devices?device_search=<term>`, or the older `?screen=inventory&device_search=<term>`), so a reload or a
+ * new tab keeps it; every other page starts with an empty box.
  */
 function initialTerm(): string {
   if (typeof window === "undefined") return "";
   const params = new URLSearchParams(window.location.search);
-  return params.get("screen") === "inventory" ? (params.get("device_search") ?? "").slice(0, 100) : "";
+  const devices = params.get("screen") === "inventory" || /^\/m\/inventory\/devices(\/|$)/.test(window.location.pathname);
+  return devices ? (params.get("device_search") ?? "").slice(0, 100) : "";
 }
 let term = initialTerm();
 let listScreens = 0;
@@ -30,6 +34,8 @@ function subscribe(listener: () => void) {
 export function setListSearchTerm(value: string) {
   if (value === term) return;
   term = value;
+  // The address stops naming a term the box no longer holds, so a reload does not bring it back.
+  if (typeof window !== "undefined" && urlParam("device_search") !== null) writeUrlParams({ device_search: null });
   emit();
 }
 

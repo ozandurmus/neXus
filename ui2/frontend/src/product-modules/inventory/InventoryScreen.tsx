@@ -1,6 +1,6 @@
 import { policyForDeviceHref, shellAdminHref } from "../../contracts/links";
 import { SshHostKeyPanel } from "../../shared-domain/SshHostKeyPanel";
-import { useState, useEffect, useMemo, useRef, useCallback } from "react";
+import { useState, useEffect, useMemo, useRef, useCallback, useSyncExternalStore } from "react";
 import { inventoryEntryOf } from "./inventoryEntry";
 import { URL_CHANGE_EVENT, navigateTo, urlParam, useLocationPathname, useLocationSearch, useUrlParamSync, writeUrlParams } from "../../app-shell/urlParams";
 import { LabelsPage } from "../../shared-domain/LabelsPage";
@@ -31,6 +31,8 @@ import { FilterBar, ListSettingsMenu, contentVersionText, downloadText, isDevice
 export { isDeviceLive } from "./DeviceShared";
 import { useFetchOnMount } from "../../ui-kit/useFetchOnMount";
 import { useListSearch } from "../../ui-kit/listSearch";
+import { MASKED_SEARCH_NOTE, emptySearchText, matchLine, mergeReasons, orderByMatch, searchDevices, subscribeMasked, type DeviceMatch, type DeviceSearch } from "../../ui-kit/deviceSearch";
+import { responsesAreMasked } from "../../auth/apiClient";
 import { usePreferenceFlag } from "../../ui-kit/preference";
 import { useSession } from "../../auth/SessionContext";
 import { requestBulkInventoryCollect, requestBulkConfigurationCollect, deleteDevice, listConfigurations, getOverview, listDevices, getManagementTree, getLogFindingChips, type ApiError, type DeviceSummary, type ClusterInventory, type ManagementTree, type ManagementTreeNode, type LogFindingChipData } from "../../auth/adminApi";
@@ -144,15 +146,6 @@ function clusterHealthLabel(members: readonly DeviceSummary[]): string {
   return clusterHasCollectedEvidence(members) ? "Live" : "Confirmed · Not collected";
 }
 
-/** The list search: name, id, model, version, cluster, serial, management address or any interface address. */
-export function deviceMatchesSearch(device: DeviceSummary, searchTerm: string): boolean {
-  const term = searchTerm.toLowerCase().trim();
-  if (!term) return true;
-  return [device.hostname, device.device_id, device.model, device.platform_family, device.software_version,
-    device.cluster_member_ref, device.serial_number, device.management_ip, device.ip_addresses, device.virtual_systems]
-    .some((f) => Boolean(f && String(f).toLowerCase().includes(term)));
-}
-
 /** The sidebar's manager kind by vendor (a Management Center is not an MDS). */
 const MANAGER_KIND: Record<string, string> = {
   check_point: "Management server (MDS)",
@@ -163,12 +156,22 @@ const MANAGER_KIND: Record<string, string> = {
   infoblox: "Grid Manager",
 };
 
+function MatchWhy({ text }: { readonly text: string }) {
+  return (
+    <Typography component="span" variant="caption" data-match-why title={text}
+      sx={{ display: "block", flexBasis: "100%", minWidth: 0, fontSize: 11, lineHeight: "15px", color: m3.primary, overflowWrap: "anywhere" }}>
+      {text}
+    </Typography>
+  );
+}
+
 function DeviceRow({
   device,
   indented = false,
   selected = false,
   onSelect,
   logChip,
+  why,
   trailingExtra,
 }: {
   readonly device: DeviceSummary;
@@ -176,6 +179,8 @@ function DeviceRow({
   readonly selected?: boolean;
   readonly onSelect?: (device: DeviceSummary) => void;
   readonly logChip?: LogFindingChipData;
+  /** While an address term is active: one short line saying why this row is listed. */
+  readonly why?: string | null;
   readonly trailingExtra?: React.ReactNode;
 }) {
   const isEnrolled = device.enrollment_state === "ENROLLED";
@@ -264,6 +269,7 @@ function DeviceRow({
           {logChip && <LogFindingChip chip={logChip} />}
           {trailingExtra}
         </Box>
+        {why && <MatchWhy text={why} />}
       </Box>
     </Box>
   );
@@ -359,6 +365,37 @@ type DeviceListProps = Parameters<typeof FlatDeviceList>[0] & {
  */
 export function DeviceList(props: DeviceListProps) {
   return <NativeTitles><ManagedDeviceList {...props} /></NativeTitles>;
+}
+
+/**
+ * The device list under the list search. An address or network term splits it into "Exact matches" and "Network
+ * matches" (the most specific network first); any other term leaves it as {@link DeviceList} draws it.
+ */
+export function SearchedDeviceList({ search, ...props }: DeviceListProps & { readonly search: DeviceSearch<DeviceSummary> }) {
+  if (!search.grouped) return <DeviceList {...props} matches={search.matches} />;
+  return (
+    <Stack spacing={1.25}>
+      {(["exact", "network"] as const).map((group) => {
+        const members = props.devices.filter((d) => search.matches.get(d.device_id)?.group === group);
+        // One list per network specificity, so a less specific network never comes before a more specific one.
+        const ranks = [...new Set(members.map((d) => search.matches.get(d.device_id)!.rank))].sort((a, b) => b - a);
+        const label = group === "exact" ? "Exact matches" : "Network matches";
+        // A masked view offers no network matches at all, so it draws no empty group for them.
+        if (group === "network" && search.masked && members.length === 0) return null;
+        return (
+          <Box key={group} role="group" aria-label={label} sx={{ display: "flex", flexDirection: "column", gap: 1 }}>
+            <Typography variant="caption" data-match-group={group} sx={{ fontWeight: 700, color: m3.onSurfaceVar, px: 0.5 }}>
+              {label} · {plural(members.length, "device")}
+            </Typography>
+            {ranks.map((rank) => (
+              <DeviceList key={rank} {...props} groupByManager={false} matches={search.matches}
+                devices={members.filter((d) => search.matches.get(d.device_id)!.rank === rank)} />
+            ))}
+          </Box>
+        );
+      })}
+    </Stack>
+  );
 }
 
 function ManagedDeviceList(props: DeviceListProps) {
@@ -535,6 +572,7 @@ function FlatDeviceList({
   showVirtualSystems = true,
   showMembers = true,
   logChips,
+  matches,
   onSelectDevice,
   onSelectCluster,
 }: {
@@ -549,6 +587,8 @@ function FlatDeviceList({
   readonly showMembers?: boolean;
   /** Log detection chips outside the shadow period, keyed by opaque `device_id`. */
   readonly logChips?: ReadonlyMap<string, LogFindingChipData>;
+  /** The list search's matches, keyed by `device_id`: each row says why it is there. */
+  readonly matches?: ReadonlyMap<string, DeviceMatch>;
   readonly onSelectDevice: (device: DeviceSummary, selectedVs?: string) => void;
   readonly onSelectCluster: (ref: string, members: DeviceSummary[], selectedVs?: string) => void;
 }) {
@@ -629,6 +669,7 @@ function FlatDeviceList({
         const membersOpen = openMembers.has(ref);
         const hasChevron = memberMode || (showVirtualSystems && clusterVsList.length > 0);
         const clusterChip = clusterLogChip(members, logChips);
+        const clusterWhy = matchLine(mergeReasons(members.map((m) => matches?.get(m.device_id))));
 
         return (
           <Box key={ref} sx={{ display: "flex", flexDirection: "column", gap: 1 }}>
@@ -700,6 +741,7 @@ function FlatDeviceList({
                     </span>
                   )}
                 </Box>
+                {clusterWhy && <MatchWhy text={clusterWhy} />}
               </Box>
               {hasChevron && (
                 <Box
@@ -844,6 +886,7 @@ function FlatDeviceList({
                     indented
                     selected={member.device_id === selectedDeviceId && !selectedVs}
                     logChip={logChips?.get(member.device_id)}
+                    why={matchLine(matches?.get(member.device_id)?.reasons ?? [])}
                     onSelect={(dev) => onSelectDevice(dev)}
                   />
                 ))}
@@ -860,6 +903,7 @@ function FlatDeviceList({
         const isDeviceSelected = device.device_id === selectedDeviceId;
         const isExpanded = expandedStandaloneRefs.has(device.device_id);
         const childCountLabel = device.vendor_hint === "infoblox" ? "members" : labels.chip;
+        const why = matchLine(matches?.get(device.device_id)?.reasons ?? []);
 
         if (standaloneVsList.length === 0 || !showVirtualSystems) {
           return (
@@ -868,6 +912,7 @@ function FlatDeviceList({
               device={device}
               selected={isDeviceSelected && !selectedVs}
               logChip={logChips?.get(device.device_id)}
+              why={why}
               onSelect={(dev) => onSelectDevice(dev)}
               trailingExtra={standaloneVsList.length > 0
                 ? <StatusChip tone="neutral" label={`${standaloneVsList.length} ${childCountLabel}`} dense />
@@ -882,6 +927,7 @@ function FlatDeviceList({
               device={device}
               selected={isDeviceSelected && !selectedVs}
               logChip={logChips?.get(device.device_id)}
+              why={why}
               onSelect={(dev) => onSelectDevice(dev)}
               trailingExtra={
                 <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
@@ -1143,6 +1189,7 @@ function DevicesScreen() {
   const [bulkResult, setBulkResult] = useState<{ enrolled_devices: number; admitted: number; refused: number } | null>(null);
   // The top bar's search narrows this list (one search box, PO 2026-09-24).
   const searchTerm = useListSearch();
+  const masked = useSyncExternalStore(subscribeMasked, responsesAreMasked);
   // Review §4: one chip row per filter dimension, each labelled; the dimensions combine.
   const [vendorFilter, setVendorFilter] = useState<string>(
     () => urlParam("vendor") || "all");
@@ -1383,7 +1430,7 @@ function DevicesScreen() {
   // Labels filter (`?labels=`): approved labels only; unlabelled devices stay counted beside the filter.
   const labelRead = useApprovedLabels();
   const [labelValues, setLabelValues] = useLabelFilter();
-  const filteredDevices = (devices ?? []).filter((device) => {
+  const searchable = (devices ?? []).filter((device) => {
     if (problemsOnly && !problemIds.has(device.device_id)) return false;
     if (!passesLabelFilter(labelRead, "DEVICE", device.device_id, labelValues)) return false;
     if (savedDiffers && !savedDiffersIds.has(device.device_id)) return false;
@@ -1408,18 +1455,22 @@ function DevicesScreen() {
       if (modelFilter === "unknown" ? model !== null : model !== modelFilter) return false;
     }
 
-    return deviceMatchesSearch(device, searchTerm);
+    return true;
   });
+  // The search runs over what the other filters left, so they keep combining with it.
+  const listSearch = searchDevices(searchable, searchTerm, masked);
+  const filteredDevices = listSearch.devices;
+  const emptySearch = emptySearchText(listSearch);
 
   const filteredCountLabel = `${filteredDevices.length} device${filteredDevices.length === 1 ? "" : "s"}`;
-  const sortedDevices = [...filteredDevices].sort((a, b) => {
+  const sortedDevices = orderByMatch([...filteredDevices].sort((a, b) => {
     const nameCmp = deviceNameLabel(a.hostname).localeCompare(deviceNameLabel(b.hostname), undefined, { sensitivity: "base" });
     if (sortMode === "vendor") {
       const vendorCmp = vendorLabel(a.vendor_hint).localeCompare(vendorLabel(b.vendor_hint));
       return vendorCmp !== 0 ? vendorCmp : nameCmp;
     }
     return sortMode === "name_desc" ? -nameCmp : nameCmp;
-  });
+  }), listSearch);
 
   const handleBulkCollect = async () => {
     setBulkBusy(true);
@@ -1621,8 +1672,11 @@ function DevicesScreen() {
             {!error && devices !== null && devices.length === 0 && (
               <EmptyPanel title="No devices" body="Nothing is enrolled yet." />
             )}
+            {devices !== null && listSearch.grouped && listSearch.masked && (
+              <Typography variant="caption" data-testid="masked-search-note" sx={{ color: m3.onSurfaceVar }}>{MASKED_SEARCH_NOTE}</Typography>
+            )}
             {!error && devices !== null && devices.length > 0 && filteredDevices.length === 0 && (
-              <EmptyPanel title="No matches" body="No devices match the current search and filter criteria." />
+              <EmptyPanel title={emptySearch?.title ?? "No matches"} body={emptySearch?.body ?? "No devices match the current search and filter criteria."} />
             )}
             {logChipsError && (
               <Box
@@ -1649,7 +1703,8 @@ function DevicesScreen() {
               </Box>
             )}
             {!error && devices !== null && filteredDevices.length > 0 && (
-              <DeviceList
+              <SearchedDeviceList
+                search={listSearch}
                 groupByManager={listView === "manager" && filteredDevices.length === (devices?.length ?? 0)}
                 devices={sortedDevices}
                 logChips={logChips}
