@@ -24,7 +24,7 @@ SLICES = {
     "persistence-diagnostics": {"diagnostic", "supportbundle", "snmp", "logdetect", "staticroute", "pathvalidation", "rouledger",
                                 "accesspath"},
     "persistence-script": {"script"},
-    "persistence-platform": {"eventtrigger", "schedule", "advisory", "label"},
+    "persistence-platform": {"eventtrigger", "schedule", "advisory", "label", "ipam"},
 }
 # What the core keeps: the shared packages (shared rules) and the tiny tools packages (mapped to module tools).
 CORE_SHARED = {"artefact", "device", "identity", "credential", "evidence", "gates", "https", "jobrecords", "runtime"}

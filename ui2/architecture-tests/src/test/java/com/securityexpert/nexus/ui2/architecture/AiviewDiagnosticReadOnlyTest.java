@@ -88,7 +88,8 @@ class AiviewDiagnosticReadOnlyTest {
                 // CLASS_0 read-only preview and preview read, always masked; no write route or action exists
                 ActionRegistry.STATIC_ROUTE_PREVIEW, ActionRegistry.STATIC_ROUTE_READ,
                 // firewall and policy labels, read only and masked: names pseudonymised, never the name part behind a
-                // suggestion; never label_write (PO_DECISION_RECORD_2026_12_23_FIREWALL_AND_POLICY_LABELS.md)
+                // suggestion; never label_write (PO_DECISION_RECORD_2026_12_23_FIREWALL_AND_POLICY_LABELS.md). The same
+                // read covers the IPAM network list: masked rows carry no block, VLAN or description (PO 2026-12-23)
                 ActionRegistry.LABEL_READ,
                 // access path report, read only and masked; never its run or connection actions
                 // (PO_DECISION_RECORD_2026_12_23_ACCESS_PATH_REPORT_TUFIN_BACKED.md)

@@ -57,6 +57,8 @@
   "/api/v2/fgt-failover/summary",
   "/api/v2/fgt-failover/units",
   "/api/v2/fgt-failover/units/synthetic-ref",
+  "/api/v2/ipam/label-mapping",
+  "/api/v2/ipam/networks",
   "/api/v2/job-window",
   "/api/v2/jobs",
   "/api/v2/jobs/export.csv",

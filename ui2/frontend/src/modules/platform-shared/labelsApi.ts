@@ -20,6 +20,8 @@ export interface CatalogLabel {
   readonly nameParts?: readonly string[];
   readonly deviceCount: number;
   readonly policyCount: number;
+  /** IPAM networks carrying it (approved). */
+  readonly networkCount?: number;
 }
 
 export interface CatalogGroup {

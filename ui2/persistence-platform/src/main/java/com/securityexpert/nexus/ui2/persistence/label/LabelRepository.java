@@ -1,6 +1,7 @@
 package com.securityexpert.nexus.ui2.persistence.label;
 
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 
 /**
@@ -16,11 +17,19 @@ public interface LabelRepository {
 
     String DEVICE = "DEVICE";
     String POLICY = "POLICY";
+    /**
+     * An IPAM network (V425); its suggestions come from the network's zone, role and environment values and are stored in
+     * {@code ipam_network_label}, not in the V420 assignment table.
+     */
+    String NETWORK = "NETWORK";
     String SUGGESTED = "SUGGESTED";
     String APPROVED = "APPROVED";
     String REJECTED = "REJECTED";
     String NAME_SUGGESTION = "NAME_SUGGESTION";
     String OPERATOR = "OPERATOR";
+    String NETWORK_VALUE = "NETWORK_VALUE";
+    /** The reason kinds of a suggestion that comes from a network's values: its source is {@link #NETWORK_VALUE}. */
+    String NETWORK_REASON_PREFIX = "NETWORK_";
 
     record Group(String id, String name, int position, String seedKey, boolean retired) {
     }
@@ -52,8 +61,23 @@ public interface LabelRepository {
     /** Every label, retired ones included, in display order. */
     List<Label> labels();
 
-    /** The live (not ended) assignments. */
+    /** The live (not ended) assignments of firewalls and policies; networks are read with {@link #networkAssignments()}. */
     List<Assignment> assignments();
+
+    /** The live (not ended) assignments of networks. */
+    List<Assignment> networkAssignments();
+
+    /** The live assignments of these networks only (one page of the list). */
+    List<Assignment> networkAssignments(List<String> networkIds);
+
+    /** How many networks carry each label (approved). */
+    Map<String, Integer> networkApprovedCounts();
+
+    /**
+     * Decides the undecided suggestions of these networks, of one label or (null) of every label, in one transaction.
+     * {@code state} is APPROVED or REJECTED. Returns the number of assignments changed.
+     */
+    int decideNetworkSuggestions(String actor, List<String> networkIds, String labelId, String state);
 
     /** Appended after the last group. A second live group of the same name (any case) violates the unique index. */
     String createGroup(String actor, String name);

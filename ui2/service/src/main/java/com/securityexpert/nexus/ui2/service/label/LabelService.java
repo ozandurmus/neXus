@@ -94,11 +94,12 @@ public final class LabelService {
 
     // ------------------------------------------------------------------------------------------------ reads
 
-    /** Groups with their labels and how many firewalls and policies carry each. Retired ones only when {@code canManage}. */
+    /** Groups with their labels and how many firewalls, policies and networks carry each. Retired ones only when {@code canManage}. */
     public Map<String, Object> catalog(boolean canManage, boolean masked) {
         List<Group> groups = repository.groups();
         List<Label> labels = repository.labels();
         Map<String, Carried> carried = carried();
+        Map<String, Integer> networks = repository.networkApprovedCounts();
         boolean showRetired = canManage && !masked;
         List<Map<String, Object>> out = new ArrayList<>();
         for (Group group : groups) {
@@ -121,6 +122,7 @@ public final class LabelService {
                 Carried count = carried.getOrDefault(label.id(), Carried.NONE);
                 row.put("deviceCount", count.devices().size());
                 row.put("policyCount", count.policies().size());
+                row.put("networkCount", networks.getOrDefault(label.id(), 0));
                 rows.add(row);
             }
             Map<String, Object> row = new LinkedHashMap<>();
@@ -383,7 +385,7 @@ public final class LabelService {
 
     // ------------------------------------------------------------------------------------------------ pieces
 
-    /** Existing firewalls and policies that carry a label (approved). */
+    /** Existing firewalls and policies that carry a label (approved); networks are counted by the repository. */
     private record Carried(Set<String> devices, Set<String> policies) {
         static final Carried NONE = new Carried(Set.of(), Set.of());
     }
@@ -418,9 +420,11 @@ public final class LabelService {
             devices.addAll(carried.getOrDefault(id, Carried.NONE).devices());
             policies.addAll(carried.getOrDefault(id, Carried.NONE).policies());
         });
-        if (!devices.isEmpty() || !policies.isEmpty()) {
+        Map<String, Integer> networkCounts = repository.networkApprovedCounts();
+        int networks = labelIds.stream().mapToInt(id -> networkCounts.getOrDefault(id, 0)).sum();
+        if (!devices.isEmpty() || !policies.isEmpty() || networks > 0) {
             throw new Refusal(409, "IN_USE", "In use. Confirm to remove it; it can be brought back.",
-                    Map.of("devices", devices.size(), "policies", policies.size()));
+                    Map.of("devices", devices.size(), "policies", policies.size(), "networks", networks));
         }
     }
 
