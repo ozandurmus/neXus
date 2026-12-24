@@ -62,7 +62,7 @@ class PolicyInsightsObservedNarrowerWiringTest {
     static Map<String, PolicyObject> objects() {
         Map<String, PolicyObject> m = new LinkedHashMap<>();
         m.put("any", new PolicyObject("any", "any", "any", List.of(), List.of(), "RESOLVED"));
-        m.put("net-lo", new PolicyObject("net-lo", "OBJ-ADDR-01", "address", List.of(), List.of("ip-netmask: 192.0.2.0/30"), "RESOLVED"));
+        m.put("net-lo", new PolicyObject("net-lo", "OBJ-ADDR-01", "address", List.of(), List.of("ip-range: 192.0.2.1-192.0.2.2"), "RESOLVED"));
         m.put("net-other", new PolicyObject("net-other", "OBJ-ADDR-02", "address", List.of(), List.of("ip-netmask: 198.51.100.0/30"), "RESOLVED"));
         m.put("web", new PolicyObject("web", "OBJ-SVC-01", "service", List.of(), List.of("protocol/tcp/port: 80-90"), "RESOLVED"));
         return m;
@@ -94,7 +94,7 @@ class PolicyInsightsObservedNarrowerWiringTest {
     }
 
     static final Function<Integer, List<String>> SOURCE = i -> List.of(i % 2 == 0 ? "192.0.2.1/32" : "192.0.2.2/32");
-    static final List<String> DESTINATION = List.of("198.51.100.8/31"), SERVICE = List.of("tcp/80", "tcp/82");
+    static final List<String> DESTINATION = List.of("198.51.100.8/32"), SERVICE = List.of("tcp/80");
 
     /** {@code days} covered days ending the day before today, each with one upload and a sealed set per cell, for {@code key}. */
     static Fake ledgerWith(String key, int days, ObservedValueSetSealer sealer) {
@@ -173,11 +173,11 @@ class PolicyInsightsObservedNarrowerWiringTest {
         var source = counter.path("cells").get(0);
         assertEquals("source", source.path("dimension").asText()); assertEquals("NARROWABLE", source.path("narrowState").asText());
         assertEquals(1, source.path("narrowToEntries").asInt()); assertEquals(1, source.path("reuseObjects").asInt());
-        // The existing object that covers both observed hosts is reused; the destination has none, so the smallest prefix is proposed.
+        // The existing object that holds exactly the two observed hosts is reused; the destination has none, so the smallest prefix is proposed.
         assertEquals("net-lo", counter.path("narrowTo").path("source").path("objectIds").get(0).asText());
-        assertEquals("198.51.100.8/31", counter.path("narrowTo").path("destination").path("entries").get(0).asText());
+        assertEquals("198.51.100.8/32", counter.path("narrowTo").path("destination").path("entries").get(0).asText());
         assertEquals(1, counter.path("cells").get(1).path("narrowToEntries").asInt());
-        assertEquals(List.of("tcp/80", "tcp/82"), List.of(counter.path("narrowTo").path("service").path("entries").get(0).asText(), counter.path("narrowTo").path("service").path("entries").get(1).asText()));
+        assertEquals("tcp/80", counter.path("narrowTo").path("service").path("entries").get(0).asText());
         assertEquals(1, all(ledgerWith(KEY_R1, 40, sealer), sealer).path("byType").path("I14").asInt());
         // The rule that is not High (r2) never appears, and is not counted as left out either.
         assertEquals(0, i14(ledgerWith(KEY_R2, 40, sealer), sealer).path("total").asInt());
@@ -241,15 +241,27 @@ class PolicyInsightsObservedNarrowerWiringTest {
         var body = all(fake, sealer);
         assertEquals(0, body.path("byType").path("I14").asInt());
         assertEquals(PolicyInsightsObservedNarrower.TOO_DIVERSE_REASON, notEvaluable(body, "I14").path("evidence").get(0).asText());
-        // Only the source cell too diverse: the other two cells still narrow, the source cell says so.
+        // Only the source cell too diverse: nobody can say which sources used the other two cells, so nothing is proposed and the reason is named.
         var partial = ledgerWith(KEY_R1, 40, sealer);
         partial.sets.removeIf(s -> s.uploadId().equals("upload-0004") && s.cell() == Cell.SOURCE);
         partial.sets.add(tooDiverse("upload-0004", KEY_R1, Cell.SOURCE, day));
-        var row = i14Row(partial, sealer);
-        assertEquals("TOO_DIVERSE", row.path("counter").path("cells").get(0).path("narrowState").asText());
-        assertEquals("NARROWABLE", row.path("counter").path("cells").get(1).path("narrowState").asText());
-        assertEquals(0, row.path("counter").path("cells").get(0).path("narrowToEntries").asInt());
-        assertFalse(row.path("counter").path("narrowTo").has("source"));
+        var left = all(partial, sealer);
+        assertEquals(0, left.path("byType").path("I14").asInt());
+        assertEquals(PolicyInsightsObservedNarrower.TOO_DIVERSE_REASON, notEvaluable(left, "I14").path("evidence").get(0).asText());
+    }
+
+    @Test void valuesThatMayNotHaveBeenUsedTogetherAreNamedAndNeverProposed() {
+        var sealer = sealer(7);
+        var fake = ledgerWith(KEY_R1, 40, sealer);
+        // One day also saw a second port: with two sources, nobody can say which source used it.
+        fake.sets.removeIf(s -> s.uploadId().equals("upload-0004") && s.cell() == Cell.SERVICE);
+        fake.sets.add(set("upload-0004", KEY_R1, Cell.SERVICE, List.of("tcp/80", "tcp/82"), sealer, TODAY.minusDays(5)));
+        var body = all(fake, sealer);
+        assertEquals(0, body.path("byType").path("I14").asInt());
+        assertEquals(PolicyInsightsObservedNarrower.COMBINATIONS_REASON, notEvaluable(body, "I14").path("evidence").get(0).asText());
+        assertEquals(1, notEvaluable(body, "I14").path("rules").asInt());
+        var masked = json(PolicyPrivacy.mask(mapper.convertValue(body, Map.class), "", names, ips));
+        assertEquals(PolicyInsightsObservedNarrower.COMBINATIONS_REASON, notEvaluable(masked, "I14").path("evidence").get(0).asText());
     }
 
     @Test void aSetThatCannotBeOpenedIsNamedNotEmpty() {
@@ -313,7 +325,7 @@ class PolicyInsightsObservedNarrowerWiringTest {
         var sealer = sealer(7);
         var body = i14(ledgerWith(KEY_R1, 40, sealer), sealer);
         var raw = body.toString();
-        assertTrue(raw.contains("net-lo") && raw.contains("198.51.100.8/31") && raw.contains("tcp/80"), "a raw-view role sees the entries");
+        assertTrue(raw.contains("net-lo") && raw.contains("198.51.100.8/32") && raw.contains("tcp/80"), "a raw-view role sees the entries");
         var masked = json(PolicyPrivacy.mask(mapper.convertValue(body, Map.class), "", names, ips));
         var text = masked.toString();
         for (String value : List.of("192.0.2", "198.51.100", "tcp/80", "tcp/82", "net-lo", "/31", "/32")) assertFalse(text.contains(value), value);

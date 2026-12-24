@@ -49,9 +49,22 @@ of the offline analysis.
 - A change of a group's members during the log period is not detected, unless a flow then falls outside the stored rule.
 - Cisco ASA and FortiGate.
 
-## 6. Questions for the Product Owner
+## 6. Product Owner answers
 
-1. Should I14 and `NARROW_RULE` keep proposing from separate cell lists, or show the combination count and prefer this result?
-2. Should the ledger store observed relations (sealed, capped)? This needs a migration and an amendment of the frozen ledger contract.
-3. May a tightening result become a `NARROW_RULE` run with several narrower rules? The flow writes one today.
-4. Where does the screen belong: Rule object usage (one-rule mode) is the natural place.
+Given on 2026-12-24 through the contributor, in chat. They are written here as received; this draft is not a decision record, and the
+change of the frozen I14 row (ledger amendment section 12, design 6.2 step 2) needs one before merge.
+
+| Question | Answer | What was built |
+|---|---|---|
+| Should I14 and `NARROW_RULE` keep proposing from separate cell lists? | No proposal. Minimum privilege comes first | I14 is given only when one rule is proven exact: all three cells known, at most one of them observed with more than one value, and only existing objects that hold observed values alone. Every other rule is named by a new reason. `NARROW_RULE` reads I14, so it follows |
+| Should the ledger store observed relations? | Not decided; asked for the trade-off | Not built. Without it most broad rules get no automatic proposal, only the one from an uploaded log |
+| One narrower rule, or several? | Offer both and let the operator choose | Both are shown. One rule can be chosen only when it opens nothing unobserved (first answer); otherwise it is shown with the number of combinations it would open |
+| Which screen? | Policy Insights | "Narrow this rule from a log" on the detail of a broad rule (I6) |
+
+Notes for the review:
+
+- The stored count codes are closed by a database check (V411). The new reason is stored as `TOO_DIVERSE_TO_REPLACE`, so no migration is
+  needed. `DEFINITION_VERSION` stays 2: the ledger holds no value set yet, so no stored I14 count changes its meaning.
+- The one-rule and whole-policy analyses of Rule object usage still show a "Narrowing suggestion" made of separate lists. It is
+  unchanged here and has the same property; it needs the same decision.
+- A chosen result is exported as CSV. It does not start a cleanup run; the run writes one rule per broad rule today.

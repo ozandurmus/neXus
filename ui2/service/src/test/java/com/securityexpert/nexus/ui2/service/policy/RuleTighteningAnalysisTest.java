@@ -42,9 +42,20 @@ class RuleTighteningAnalysisTest {
         assertEquals(EARLY, first.get("firstSeen")); assertEquals(LATE, first.get("lastSeen"));
         assertEquals("4", result.get("combinationsAfter")); assertEquals("2417851639229258349412352", result.get("combinationsBefore"));
         assertEquals(3L, result.get("flowsSeenOnOneDay"));
+        // The same four relations in one rule: 4 sources x 3 destinations x 3 ports, so 32 combinations nobody was seen using.
+        var single = (Map<?, ?>) result.get("singleRule");
+        assertEquals(false, single.get("selectable")); assertEquals("36", single.get("combinations")); assertEquals("32", single.get("unobservedCombinations"));
+        assertEquals(List.of("tcp/22", "tcp/443", "tcp/1521"), single.get("service"));
         assertEquals("NO_LATER_ALLOW", ((Map<?, ?>) result.get("afterRemoval")).get("outcome"));
         assertTrue(result.get("limitations").toString().contains("not authorized"));
         assertEquals(result, run(broad(), FOUR), "equal input gives an equal answer");
+    }
+
+    @Test void oneRuleMayBeChosenOnlyWhenItOpensNothingUnobserved() throws Exception {
+        var result = run(broad(), row("192.0.2.10", "198.51.100.10", 443, EARLY) + row("192.0.2.15", "198.51.100.10", 443, LATE));
+        assertEquals(1, result.get("rulesNeeded")); var single = (Map<?, ?>) result.get("singleRule");
+        assertEquals(true, single.get("selectable")); assertEquals("0", single.get("unobservedCombinations"));
+        assertEquals(((Map<?, ?>) ((List<?>) result.get("proposedRules")).get(0)).get("source"), single.get("source"));
     }
 
     @Test void onlyTheLogsOwnRuleIdentityGivesARowToTheRule() throws Exception {

@@ -86,6 +86,18 @@ final class RuleTightening {
         return new Synthesis(within, best.size(), widest, within ? List.copyOf(best) : List.of());
     }
 
+    /** All relations in one rule: the three lists of observed values. It allows every combination of them, observed or not. */
+    static Proposed single(Collection<Flow> observed) {
+        List<List<Long>> cells = new ArrayList<>();
+        for (int cell = 0; cell < 3; cell++) {
+            var values = new TreeSet<Long>();
+            for (Flow f : observed) values.add(f.cell(cell));
+            cells.add(List.copyOf(values));
+        }
+        var block = new Block(cells);
+        return new Proposed(entries(block, 0), entries(block, 1), entries(block, 2));
+    }
+
     /**
      * Joins the blocks that are equal in both other cells. The blocks always partition the relation set, so blocks equal in two cells
      * are disjoint in the third and their union is one product. First-seen order is kept.

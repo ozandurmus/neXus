@@ -42,6 +42,8 @@ public final class PolicyInsightCounts {
         m.put(PolicyInsightsObservedNarrower.UNDER_OBSERVATION_REASON, "UNDER_OBSERVATION");
         m.put(PolicyInsightsObservedNarrower.TOO_DIVERSE_REASON, "TOO_DIVERSE");
         m.put(PolicyInsightsObservedNarrower.TOO_DIVERSE_TO_REPLACE_REASON, "TOO_DIVERSE_TO_REPLACE");
+        // The stored codes are closed by a database check; "too diverse to replace by one rule" is the stored word that says this.
+        m.put(PolicyInsightsObservedNarrower.COMBINATIONS_REASON, "TOO_DIVERSE_TO_REPLACE");
         m.put(PolicyInsightsObservedNarrower.CELL_NOT_RESOLVED_REASON, "CELL_NOT_RESOLVED");
         m.put(PolicyInsightsObservedNarrower.VALUE_SET_UNREADABLE, "VALUE_SET_UNREADABLE");
         m.put(PolicyInsightsObservedNarrower.RULE_KEY_MISSING, "RULE_KEY_MISSING");

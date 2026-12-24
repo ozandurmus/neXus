@@ -146,7 +146,7 @@ public final class PolicyInsights {
         PolicyInsightsUnusedMember.EVIDENCE, PolicyInsightsUnusedMember.PROPOSAL, PolicyInsightsUnusedMemberFacts.LEDGER_UNREADABLE,
         PolicyInsightsUnusedMemberFacts.LEDGER_EMPTY, PolicyInsightsUnusedMemberFacts.RULE_KEY_MISSING, PanObjectInsights.INDICATED_EVIDENCE,
         PolicyInsightsObservedNarrower.PROPOSAL, PolicyInsightsObservedNarrower.UNDER_OBSERVATION_REASON, PolicyInsightsObservedNarrower.TOO_DIVERSE_REASON,
-        PolicyInsightsObservedNarrower.TOO_DIVERSE_TO_REPLACE_REASON, PolicyInsightsObservedNarrower.CELL_NOT_RESOLVED_REASON,
+        PolicyInsightsObservedNarrower.TOO_DIVERSE_TO_REPLACE_REASON, PolicyInsightsObservedNarrower.COMBINATIONS_REASON, PolicyInsightsObservedNarrower.CELL_NOT_RESOLVED_REASON,
         PolicyInsightsObservedNarrower.LEDGER_UNREADABLE, PolicyInsightsObservedNarrower.VALUE_SET_UNREADABLE, PolicyInsightsObservedNarrower.RULE_KEY_MISSING,
         PanObjectInsights.SCOPE_FAILED, PanObjectInsights.SCOPE_OLDER_RUN, PanObjectInsights.NO_SNAPSHOT, PanObjectInsights.SNAPSHOT_INCOMPLETE,
         PanObjectInsights.AMBIGUOUS, PanObjectInsights.PRECEDENCE, PanObjectInsights.DYNAMIC_OBJECT, PanObjectInsights.DYNAMIC_GROUP);

@@ -159,6 +159,7 @@ final class RuleTighteningAnalysis {
             return end(out, Status.VALIDATION_FAILED, checks.stream().filter(c -> !c.result().equals(PASS)).map(RuleTighteningValidator.Check::name).toList());
         out.put("proposedRules", view(synthesis.rules(), flows)); out.put("placement", PLACEMENT);
         out.put("combinationsBefore", combinations(eligible.match()).toString()); out.put("combinationsAfter", RuleTighteningValidator.size(synthesis.rules()).toString());
+        out.put("singleRule", singleRule(flows.keySet(), limits));
         // How many relations rest on a single day: each may be a one-time access or a rare but needed one.
         out.put("flowsSeenOnOneDay", flows.values().stream().filter(Seen::oneDay).count());
         var later = RuleTighteningDownstream.evaluate(snapshot, rule, eligible.match());
@@ -247,6 +248,20 @@ final class RuleTighteningAnalysis {
             total = total.multiply(size);
         }
         return total;
+    }
+
+    /**
+     * The same relations in one rule, for comparison. It may be chosen only when it opens nothing that was not observed (minimum
+     * privilege); otherwise it is shown with the number of combinations it would open. Entry lists beyond the limit are left out.
+     */
+    private static Map<String, Object> singleRule(Set<Flow> flows, Limits limits) {
+        var single = RuleTightening.single(flows); var out = new LinkedHashMap<String, Object>();
+        BigInteger all = RuleTighteningValidator.size(List.of(single)), extra = all.subtract(BigInteger.valueOf(flows.size()));
+        out.put("selectable", extra.signum() == 0); out.put("combinations", all.toString()); out.put("unobservedCombinations", extra.toString());
+        if (Math.max(single.source().size(), Math.max(single.destination().size(), single.service().size())) <= limits.maxEntries()) {
+            out.put("source", single.source()); out.put("destination", single.destination()); out.put("service", single.service());
+        }
+        return out;
     }
 
     private static Map<String, Object> view(RuleTighteningValidator.Check check) {

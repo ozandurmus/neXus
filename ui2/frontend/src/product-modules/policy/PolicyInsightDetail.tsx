@@ -12,6 +12,7 @@ import { RADIUS } from "../../theme/tokens";
 import { m3 } from "../../theme/m3Theme";
 import { ruleLabel, ruleLabelText } from "./ruleLabel";
 import { ActorBadge } from "./changeProvenance";
+import { PolicyRuleTightening } from "./PolicyRuleTightening";
 import { policyRevisionsHref } from "../../app-shell/legacyRoutes";
 
 /**
@@ -298,6 +299,7 @@ export function InsightDetail({ policy, vendor, insightId, days, openRule, openO
     </Box>}
     {insight.insightType === "I6" && typeof counter.permissivenessScore === "number" && <Typography variant="body2" aria-label="Permissiveness evidence" sx={{ mt: 1 }}>
       Stored permissiveness: {String(counter.permissivenessLevel ?? "UNKNOWN")}, score {counter.permissivenessScore}. The reasons above are the ones the Hygiene view shows.</Typography>}
+    {insight.insightType === "I6" && insight.evidenceGrade !== "NOT_EVALUABLE" && insight.rules.length === 1 && <PolicyRuleTightening key={insight.rules[0].ruleId} policy={policy} ruleId={insight.rules[0].ruleId} />}
     {insight.insightType === "I5" && <MergeEvidence insight={insight} vendor={vendor} />}
     {insight.insightType === "I7" && <ReorderEvidence insight={insight} detail={detail} />}
     <InsightChangeTraceBlock trace={detail.changeTrace} refs={insight.rules} rules={detail.rules} policy={policy} />
