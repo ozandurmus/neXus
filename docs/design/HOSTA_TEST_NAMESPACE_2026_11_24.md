@@ -295,6 +295,12 @@ decides alone. A test pod now requests 250m CPU per container, so production and
 contention; its limits are unchanged. Back out: `NEXUS_TEST_LANE_PODS` keeps its meaning, `LANE_POD_BURST = 2` restores the
 fixed limit.
 
+**Order of waiting runs (2026-12-24).** A free place went to whichever waiting run looked first, so one check waited about 70
+minutes while later runs passed it. A waiting lane or harness Job now holds a ticket file (`test-waiting/`, named by the time
+the wait began, renewed on every look) and only the oldest live ticket may take a place. A ticket not renewed for 60 s belongs
+to an ended session and is removed. The pretest is outside this order, and so is the extra place of a short run. A run
+started from an older checkout has no ticket and does not follow the order.
+
 **Quota 3 -> 4.** `pods` 4; `requests.cpu` 8 -> 10667m, `limits.cpu` 39 -> 52, `requests.memory` 24 -> 32 Gi, `limits.memory`
 45 -> 60 Gi, ephemeral 30 -> 40 Gi (all x 4/3). The LimitRange pod maximum is unchanged (13 CPU, 15 GiB, 10 GiB), so four of
 the largest pods still fit. Headroom: HOST-A has 16 cores and about 40 GB of memory free; the requests (10.7 cores, 32 GiB)

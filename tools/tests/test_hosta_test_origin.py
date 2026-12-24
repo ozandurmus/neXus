@@ -9,6 +9,7 @@ import json
 from pathlib import Path
 import subprocess
 import sys
+import time
 import types
 
 import pytest
@@ -211,7 +212,8 @@ class Gate:
         monkeypatch.setattr(remote, "host_has_room", lambda: False)
         monkeypatch.setattr(remote, "heartbeat", lambda: None)
         monkeypatch.setattr(remote, "wait", self.wait)
-        monkeypatch.setattr(remote, "time", types.SimpleNamespace(monotonic=lambda: self.now))
+        monkeypatch.setattr(remote, "time", types.SimpleNamespace(
+            monotonic=lambda: self.now, time=time.time, time_ns=time.time_ns))
         monkeypatch.setattr(remote, "subprocess", types.SimpleNamespace(run=self.run))
 
     def count(self):
@@ -321,6 +323,39 @@ def test_a_test_pod_asks_for_little_cpu_so_overwatch_goes_first():
     spec = template()["spec"]["template"]["spec"]
     containers = {c["name"]: c["resources"]["requests"]["cpu"] for c in spec["containers"] + spec["initContainers"]}
     assert containers["runner"] == "250m" and "1" not in containers.values() and "500m" not in containers.values()
+
+
+def test_waiting_runs_start_in_the_order_they_began_to_wait(monkeypatch, tmp_path):
+    gate = Gate(monkeypatch, tmp_path, [0])
+    older = remote.waiting_ticket("older")
+    older.renew()
+    assert remote.create_job(render("lane"), 20, {"poll": 5}) is False  # a pod is free, but not for the later run
+    assert gate.created == [] and [t.name for t in older.path.parent.iterdir()] == [older.path.name]
+    assert remote.create_job(render("pretest"), 1000, {"poll": 5}) is True  # a pretest is outside the order
+    assert older.first() is True
+    older.drop()
+    assert remote.create_job(render("lane"), 20, {"poll": 5}) is True
+    assert list(older.path.parent.iterdir()) == []
+
+
+def test_a_ticket_whose_session_ended_holds_nobody_back(monkeypatch, tmp_path):
+    gate = Gate(monkeypatch, tmp_path, [0])
+    gone = remote.waiting_ticket("gone")
+    gone.renew()
+    old = time.time() - remote.TICKET_STALE_S - 1
+    remote.os.utime(gone.path, (old, old))
+    assert remote.create_job(render("harness"), 1000, {"poll": 5}) is True
+    assert gate.waits == 0 and not gone.path.exists()
+
+
+def test_a_short_run_passes_the_order_only_for_its_extra_place(monkeypatch, tmp_path):
+    monkeypatch.delenv("NEXUS_TEST_LANE_PODS", raising=False)
+    monkeypatch.setattr(remote, "LANE_GATE_LOCK", tmp_path / "lock")
+    monkeypatch.setattr(remote, "pretest_pods", lambda: 0)
+    monkeypatch.setattr(remote, "host_has_room", lambda: True)
+    for used, short, free in ((0, True, False), (3, True, False), (4, True, True), (4, False, False)):
+        monkeypatch.setattr(remote, "lane_pods_in_use", lambda: used)
+        assert remote.lane_slot_free(short, first=False) is free
 
 
 def test_the_quota_refusal_still_waits_for_every_origin(monkeypatch, tmp_path):
