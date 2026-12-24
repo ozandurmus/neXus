@@ -325,7 +325,8 @@ public final class IpamNetworkService {
         }).toList();
     }
 
-    private static String shownValue(String value, boolean masked) {
+    /** For aiview a value outside the known IPAM words is operator or bank text and reads {@link #OTHER}. */
+    public static String shownValue(String value, boolean masked) {
         return !masked || value == null || KNOWN_WORDS.contains(value.toLowerCase(Locale.ROOT)) ? value : OTHER;
     }
 

@@ -28,6 +28,12 @@ public interface LabelRepository {
     String NAME_SUGGESTION = "NAME_SUGGESTION";
     String OPERATOR = "OPERATOR";
     String NETWORK_VALUE = "NETWORK_VALUE";
+    /**
+     * A firewall's suggestion from the IPAM networks it is directly connected to (V428, stored in the {@code origin}
+     * column); its reason kind is {@link #CONNECTED_NETWORK}. The reason itself is derived from stored data when read.
+     */
+    String NETWORK_SUGGESTION = "NETWORK_SUGGESTION";
+    String CONNECTED_NETWORK = "CONNECTED_NETWORK";
     /** The reason kinds of a suggestion that comes from a network's values: its source is {@link #NETWORK_VALUE}. */
     String NETWORK_REASON_PREFIX = "NETWORK_";
 

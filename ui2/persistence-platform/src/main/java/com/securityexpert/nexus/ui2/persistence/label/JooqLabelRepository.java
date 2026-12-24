@@ -47,8 +47,10 @@ public final class JooqLabelRepository implements LabelRepository {
                 .map(JooqLabelRepository::label));
     }
 
-    private static final String ASSIGNMENTS = "select assignment_id, label_id, target_kind, target_id, state, source, "
-            + "reason_kind, matched_part from estate_label_assignment where ended_at is null ";
+    /** V428: a row with an {@code origin} came from the connected networks; that is its source. */
+    private static final String ASSIGNMENTS = "select assignment_id, label_id, target_kind, target_id, state, "
+            + "coalesce(origin, source) as source, case when origin is null then reason_kind else 'CONNECTED_NETWORK' end "
+            + "as reason_kind, matched_part from estate_label_assignment where ended_at is null ";
 
     /** Networks keep their assignments in V425's own table; a removed label's or group's rows are left out. */
     private static final String NETWORK_ASSIGNMENTS = "select a.assignment_id, a.label_id, 'NETWORK' as target_kind, "
@@ -242,6 +244,7 @@ public final class JooqLabelRepository implements LabelRepository {
                         + "on conflict (label_id, target_kind, target_id) do update set "
                         + "source = case when a.state = 'REJECTED' and excluded.state = 'APPROVED' then 'OPERATOR' else a.source end, "
                         + "reason_kind = case when a.state = 'REJECTED' and excluded.state = 'APPROVED' then null else a.reason_kind end, "
+                        + "origin = case when a.state = 'REJECTED' and excluded.state = 'APPROVED' then null else a.origin end, "
                         + "matched_part = case when a.state = 'REJECTED' and excluded.state = 'APPROVED' then null else a.matched_part end, "
                         + "state = excluded.state, updated_at = now(), updated_by = excluded.updated_by, ended_at = null "
                         + "where a.state <> excluded.state or a.ended_at is not null",
@@ -259,8 +262,10 @@ public final class JooqLabelRepository implements LabelRepository {
             // Set-based: an IPAM import can suggest tens of thousands of pairs at once.
             if (!others.isEmpty()) {
                 db.execute("insert into estate_label_assignment (assignment_id, label_id, target_kind, target_id, state, source, "
-                                + "reason_kind, matched_part, updated_by) "
-                                + "select t.id, t.label_id, t.kind, t.target_id, 'SUGGESTED', 'NAME_SUGGESTION', t.reason, t.part, {6} "
+                                + "reason_kind, origin, matched_part, updated_by) "
+                                + "select t.id, t.label_id, t.kind, t.target_id, 'SUGGESTED', 'NAME_SUGGESTION', "
+                                + "nullif(t.reason, 'CONNECTED_NETWORK'), "
+                                + "case when t.reason = 'CONNECTED_NETWORK' then 'NETWORK_SUGGESTION' end, t.part, {6} "
                                 + "from unnest(cast({0} as text[]), cast({1} as text[]), cast({2} as text[]), cast({3} as text[]), "
                                 + "cast({4} as text[]), cast({5} as text[])) as t(id, label_id, kind, target_id, reason, part) "
                                 + "on conflict (label_id, target_kind, target_id) do nothing",
