@@ -25,8 +25,8 @@ import com.securityexpert.nexus.ui2.service.security.RbacEvaluator;
 
 /**
  * The access path report's API (PO_DECISION_RECORD_2026_12_23). Reading is {@code access_path_report_read} (the roles that
- * read both policy and path analysis, aiview masked); saving, running and cancelling are {@code access_path_report_run};
- * the Tufin connection is {@code access_path_settings}. aiview never writes and never sees the connection.
+ * read both policy and path analysis, aiview masked); saving, running and cancelling are {@code access_path_report_run}.
+ * aiview never writes. The Tufin connection is {@link TufinConnectionController}.
  */
 @RestController
 public final class AccessPathController {
@@ -35,10 +35,6 @@ public final class AccessPathController {
     }
 
     public record RunRequest(String resumeRunId) {
-    }
-
-    public record SettingsRequest(String host, Integer port, Boolean enabled, String credentialReferenceId,
-            String acceptCertificateId) {
     }
 
     private final AccessPathService service;
@@ -106,17 +102,6 @@ public final class AccessPathController {
         return write(request, ActionRegistry.ACCESS_PATH_REPORT_RUN, actor -> service.cancel(actor, runId));
     }
 
-    @GetMapping("/api/v2/access-path-reports/settings")
-    public ResponseEntity<AccessPathResponse> settings(HttpServletRequest request) {
-        return write(request, ActionRegistry.ACCESS_PATH_SETTINGS, actor -> service.settings());
-    }
-
-    @PutMapping("/api/v2/access-path-reports/settings")
-    public ResponseEntity<AccessPathResponse> saveSettings(@RequestBody SettingsRequest body, HttpServletRequest request) {
-        return write(request, ActionRegistry.ACCESS_PATH_SETTINGS, actor -> service.saveSettings(actor, body.host(), body.port(),
-                body.enabled(), body.credentialReferenceId(), body.acceptCertificateId()));
-    }
-
     private static ResponseEntity<AccessPathResponse> read(boolean masked, Supplier<Map<String, Object>> work) {
         try {
             return answer(200, work.get(), masked);
@@ -125,7 +110,7 @@ public final class AccessPathController {
         }
     }
 
-    /** For writes and the connection row: aiview is refused here too, whatever its role tokens say. */
+    /** For writes: aiview is refused here too, whatever its role tokens say. */
     private ResponseEntity<AccessPathResponse> write(HttpServletRequest request, String actionId,
             Function<String, Map<String, Object>> work) {
         String actor = actor(request);

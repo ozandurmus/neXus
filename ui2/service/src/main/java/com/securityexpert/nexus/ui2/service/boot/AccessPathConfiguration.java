@@ -9,13 +9,18 @@ import org.springframework.context.annotation.Configuration;
 import com.securityexpert.nexus.ui2.persistence.TransactionBoundary;
 import com.securityexpert.nexus.ui2.persistence.accesspath.AccessPathStore;
 import com.securityexpert.nexus.ui2.persistence.accesspath.JooqAccessPathStore;
-import com.securityexpert.nexus.ui2.persistence.device.CredentialReferenceRepository;
+import com.securityexpert.nexus.ui2.persistence.accesspath.JooqTufinConnectionLog;
+import com.securityexpert.nexus.ui2.persistence.credential.CredentialRepository;
 import com.securityexpert.nexus.ui2.persistence.https.HttpsCertificateTrustRepository;
+import com.securityexpert.nexus.ui2.platform.CredentialStoreCipher;
+import com.securityexpert.nexus.ui2.platform.CredentialStorePort;
 import com.securityexpert.nexus.ui2.service.accesspath.AccessPathService;
+import com.securityexpert.nexus.ui2.service.accesspath.TufinConnectionService;
+import com.securityexpert.nexus.ui2.service.accesspath.TufinLogins;
 import com.securityexpert.nexus.ui2.service.privacy.SubnetPreservingIpMasker;
 import com.securityexpert.nexus.ui2.service.privacy.TopologyNamePseudonymizer;
 
-/** Wiring of the access path report (PO_DECISION_RECORD_2026_12_23): stored rows only, the service asks no server. */
+/** Wiring of the access path report (PO_DECISION_RECORD_2026_12_23): its runs are asked by the worker, never by the service. */
 @Configuration
 public class AccessPathConfiguration {
 
@@ -25,23 +30,33 @@ public class AccessPathConfiguration {
     }
 
     @Bean
-    public AccessPathService accessPathService(AccessPathStore store, TransactionBoundary transactionBoundary,
-            ObjectProvider<CredentialReferenceRepository> credentials, ObjectProvider<TopologyNamePseudonymizer> names,
+    public AccessPathService accessPathService(AccessPathStore store, ObjectProvider<TopologyNamePseudonymizer> names,
             ObjectProvider<SubnetPreservingIpMasker> ips) {
-        var trust = new HttpsCertificateTrustRepository(transactionBoundary);
-        return new AccessPathService(store, new AccessPathService.Certificates() {
-            @Override
-            public List<HttpsCertificateTrustRepository.Entry> entries(String host, int port) {
-                return trust.entries(host, port);
-            }
+        return new AccessPathService(store, names.getIfAvailable(), ips.getIfAvailable());
+    }
 
-            @Override
-            public boolean accept(String host, int port, String pendingId, String actor) {
-                return trust.accept(host, port, pendingId, actor);
-            }
-        }, reference -> {
-            CredentialReferenceRepository repository = credentials.getIfAvailable();
-            return repository != null && repository.exists(reference);
-        }, names.getIfAvailable(), ips.getIfAvailable());
+    /** The settings card: the one place the service itself asks Tufin, and only for the connection test. */
+    @Bean
+    public TufinConnectionService tufinConnectionService(AccessPathStore store, TransactionBoundary transactionBoundary,
+            CredentialStorePort credentials, CredentialRepository records, CredentialStoreCipher cipher) {
+        var trust = new HttpsCertificateTrustRepository(transactionBoundary);
+        return new TufinConnectionService(store, new JooqTufinConnectionLog(transactionBoundary),
+                new TufinConnectionService.Certificates() {
+                    @Override
+                    public List<HttpsCertificateTrustRepository.Entry> entries(String host, int port) {
+                        return trust.entries(host, port);
+                    }
+
+                    @Override
+                    public HttpsCertificateTrustRepository.Acceptance observe(String host, int port,
+                            HttpsCertificateTrustRepository.Certificate certificate, String actor) {
+                        return trust.observeForAcceptance(host, port, certificate, actor);
+                    }
+
+                    @Override
+                    public boolean accept(String host, int port, String pendingId, String actor) {
+                        return trust.accept(host, port, pendingId, actor);
+                    }
+                }, new TufinLogins(credentials, records, cipher), TufinConnectionService.pinnedProbe());
     }
 }

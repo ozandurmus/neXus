@@ -37,7 +37,9 @@ public final class ReportingRoutes {
             Map.entry("GET /api/v2/access-path-reports/runs/*/pairs", ActionRegistry.ACCESS_PATH_REPORT_READ),
             Map.entry("POST /api/v2/access-path-reports/runs/*/cancel", ActionRegistry.ACCESS_PATH_REPORT_RUN),
             Map.entry("GET /api/v2/access-path-reports/settings", ActionRegistry.ACCESS_PATH_SETTINGS),
-            Map.entry("PUT /api/v2/access-path-reports/settings", ActionRegistry.ACCESS_PATH_SETTINGS));
+            Map.entry("PUT /api/v2/access-path-reports/settings", ActionRegistry.ACCESS_PATH_SETTINGS),
+            Map.entry("POST /api/v2/access-path-reports/settings/certificate", ActionRegistry.ACCESS_PATH_SETTINGS),
+            Map.entry("POST /api/v2/access-path-reports/settings/test", ActionRegistry.ACCESS_PATH_SETTINGS_TEST));
 
     private ReportingRoutes() {
     }

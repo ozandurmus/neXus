@@ -6,18 +6,16 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
-import java.util.regex.Pattern;
 
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.securityexpert.nexus.ui2.accesspath.AccessPathInput;
 import com.securityexpert.nexus.ui2.persistence.accesspath.AccessPathStore;
-import com.securityexpert.nexus.ui2.persistence.https.HttpsCertificateTrustRepository;
 import com.securityexpert.nexus.ui2.service.privacy.SubnetPreservingIpMasker;
 import com.securityexpert.nexus.ui2.service.privacy.TopologyNamePseudonymizer;
 
 /**
- * The access path report (PO_DECISION_RECORD_2026_12_23): saved queries, their runs and results, and the Tufin connection.
+ * The access path report (PO_DECISION_RECORD_2026_12_23): saved queries, their runs and results.
  * The service asks no server; a run is queued for the general ui2-worker. Every answer names its source (TUFIN) and, where it
  * carries a result, when that was read.
  */
@@ -25,20 +23,7 @@ public final class AccessPathService {
 
     static final String SOURCE = "TUFIN";
     static final int PAGE_SIZE = 10;
-    private static final Pattern HOST = Pattern.compile("[A-Za-z0-9]([A-Za-z0-9.\\-]{0,251}[A-Za-z0-9])?");
     private static final ObjectMapper MAPPER = new ObjectMapper();
-
-    /** The pinned certificate of the Tufin endpoint. */
-    public interface Certificates {
-        List<HttpsCertificateTrustRepository.Entry> entries(String host, int port);
-
-        boolean accept(String host, int port, String pendingId, String actor);
-    }
-
-    /** Whether a credential reference exists; its secret is never read here. */
-    public interface Credentials {
-        boolean exists(String credentialReferenceId);
-    }
 
     static final class Refusal extends RuntimeException {
         private final int status;
@@ -60,15 +45,10 @@ public final class AccessPathService {
     }
 
     private final AccessPathStore store;
-    private final Certificates certificates;
-    private final Credentials credentials;
     private final AccessPathMasking masking;
 
-    public AccessPathService(AccessPathStore store, Certificates certificates, Credentials credentials,
-            TopologyNamePseudonymizer names, SubnetPreservingIpMasker ips) {
+    public AccessPathService(AccessPathStore store, TopologyNamePseudonymizer names, SubnetPreservingIpMasker ips) {
         this.store = store;
-        this.certificates = certificates;
-        this.credentials = credentials;
         this.masking = new AccessPathMasking(names, ips);
     }
 
@@ -169,57 +149,6 @@ public final class AccessPathService {
         Map<String, Object> body = head();
         body.put("run", runRow(existingRun(runId)));
         return body;
-    }
-
-    // ------------------------------------------------------------------ the connection
-
-    Map<String, Object> settings() {
-        Map<String, Object> body = head();
-        AccessPathStore.Settings settings = store.settings().orElse(null);
-        body.put("host", settings == null ? "" : settings.host());
-        body.put("port", settings == null ? 443 : settings.port());
-        body.put("enabled", settings != null && settings.enabled());
-        body.put("credentialReferenceId", settings == null ? null : settings.credentialReferenceId());
-        body.put("updatedAt", settings == null ? null : text(settings.updatedAt()));
-        List<Map<String, Object>> entries = new ArrayList<>();
-        if (settings != null) {
-            for (var entry : certificates.entries(settings.host(), settings.port())) {
-                Map<String, Object> row = new LinkedHashMap<>();
-                row.put("certificateId", entry.trustEntryId());
-                row.put("status", entry.status());
-                row.put("fingerprintSha256", entry.certificate().fingerprintSha256());
-                row.put("subject", entry.certificate().subjectCn());
-                row.put("issuer", entry.certificate().issuerCn());
-                row.put("notAfter", text(entry.certificate().notAfter()));
-                entries.add(row);
-            }
-        }
-        body.put("certificates", entries);
-        return body;
-    }
-
-    Map<String, Object> saveSettings(String actor, String host, Integer port, Boolean enabled, String credentialReferenceId,
-            String acceptCertificateId) {
-        String cleanHost = host == null ? "" : host.trim();
-        if (!HOST.matcher(cleanHost).matches()) {
-            throw new Refusal(400, "HOST_INVALID", "Enter the Tufin server's name or IPv4 address, without https:// or a path.");
-        }
-        int cleanPort = port == null ? 443 : port;
-        if (cleanPort < 1 || cleanPort > 65535) throw new Refusal(400, "PORT_INVALID", "The port is 1 to 65535.");
-        String reference = credentialReferenceId == null || credentialReferenceId.isBlank() ? null : credentialReferenceId.trim();
-        if (reference != null && !credentials.exists(reference)) {
-            throw new Refusal(400, "CREDENTIAL_NOT_FOUND", "No credential with this reference exists.");
-        }
-        boolean on = Boolean.TRUE.equals(enabled);
-        if (on && reference == null) {
-            throw new Refusal(400, "CREDENTIAL_REQUIRED", "Choose a credential before switching the connection on.");
-        }
-        store.saveSettings(actor, cleanHost, cleanPort, on, reference);
-        if (acceptCertificateId != null && !acceptCertificateId.isBlank()
-                && !certificates.accept(cleanHost, cleanPort, acceptCertificateId.trim(), actor)) {
-            throw new Refusal(409, "CERTIFICATE_NOT_PENDING", "That certificate is no longer waiting for acceptance.");
-        }
-        return settings();
     }
 
     // ------------------------------------------------------------------ rows

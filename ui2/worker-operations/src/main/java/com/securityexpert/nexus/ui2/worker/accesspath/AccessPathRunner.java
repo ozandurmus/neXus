@@ -50,8 +50,11 @@ public final class AccessPathRunner implements AutoCloseable {
     /** The production runner: Tufin on the pinned certificate of the configured endpoint, the credential by reference. */
     public static AccessPathRunner tufin(AccessPathStore store, HttpsCertificateTrustRepository trust,
             PanCredentialResolver credentials, Supplier<SourceTypes> types) {
-        PinnedManagementGet https = new PinnedManagementGet(
-                (target, certificate) -> trust.observe(target.host(), target.port(), certificate));
+        // Nothing is pinned on first contact: the password goes only to the certificate a Security Admin accepted.
+        PinnedManagementGet https = new PinnedManagementGet((target, certificate) ->
+                trust.observeForAcceptance(target.host(), target.port(), certificate, "system:worker")
+                        == HttpsCertificateTrustRepository.Acceptance.ACCEPTED
+                        ? HttpsCertificateTrustRepository.Decision.MATCH : HttpsCertificateTrustRepository.Decision.REFUSE);
         return new AccessPathRunner(store, settings -> {
             // Resolved once here so that an unusable reference fails the run before any request.
             java.util.Arrays.fill(credentials.resolve(settings.credentialReferenceId()).password(), '\0');

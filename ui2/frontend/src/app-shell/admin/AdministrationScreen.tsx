@@ -31,6 +31,7 @@ import { SamlSettingsPanel } from "./settings/SamlSettingsPanel";
 import { NotificationSettingsPanel } from "./settings/NotificationSettingsPanel";
 import { SystemLogSettingsPanel } from "./settings/SystemLogSettingsPanel";
 import { ChangeFeedSettingsPanel } from "./settings/ChangeFeedSettingsPanel";
+import { TufinSettingsPanel } from "./settings/TufinSettingsPanel";
 import { PolicyScheduleSettingsPanel } from "./settings/PolicyScheduleSettingsPanel";
 import { OverviewAttentionSettingsPanel } from "./settings/OverviewAttentionSettingsPanel";
 import { LogDetectionCatalogPanel } from "./settings/LogDetectionCatalogPanel";
@@ -123,7 +124,7 @@ const PAGES: readonly AdminPageDef[] = [
     label: "Notifications and logging",
     tabList: "Notifications and logging sections",
     // System and Scheduled jobs are pages of their own (PO 2026-11-13 amendment); old addresses are rewritten in `legacyRoutes`.
-    blurb: "The product's own settings: where notifications go, which system logs are collected from the devices, and the log detection engine and template catalog.",
+    blurb: "The product's own settings: where notifications go, which system logs are collected from the devices, the Tufin connection, and the log detection engine and template catalog.",
     sections: [
       { slug: "notifications", administratorOnly: true, label: "Notifications", panel: <NotificationSettingsPanel /> },
       { slug: "system-logs", administratorOnly: true, label: "Log collection", panel: <SystemLogSettingsPanel /> },
@@ -132,6 +133,8 @@ const PAGES: readonly AdminPageDef[] = [
       { slug: "policy-schedules", administratorOnly: true, label: "Policy schedules", panel: <PolicyScheduleSettingsPanel /> },
       // The thresholds of the Home attention list (backlog overview_attention__thresholds_as_settings).
       { slug: "home-attention", administratorOnly: true, label: "Home attention", panel: <OverviewAttentionSettingsPanel /> },
+      // The Tufin SecureTrack connection (PO 2026-12-23).
+      { slug: "tufin-integration", administratorOnly: true, label: "Tufin integration", panel: <TufinSettingsPanel /> },
       { slug: "log-detection", administratorOnly: true, label: "Template catalog", panel: <LogDetectionCatalogPanel /> },
       { slug: "log-detection-pipeline", administratorOnly: true, label: "Log detection pipeline", panel: <LogDetectionPipelinePanel /> },
       { slug: "log-rare-events", administratorOnly: true, label: "Rare log events", panel: <LogRareEventsPanel /> },
