@@ -173,7 +173,7 @@ describe("new assessment", () => {
     expect(spec).toEqual({ mappings: [{ source: "src", destination: "dst", port: "dstport", protocol: "proto" }] });
     expect(files).toHaveLength(1);
     await assessmentPageLoaded();
-  }, 20000);
+  });
 
   it("names a missing topology and offers the rebuild", async () => {
     vi.mocked(runCutoverAssessment).mockRejectedValueOnce({ status: 409, body: { error: "TOPOLOGY_NOT_BUILT: no topology is held; rebuild it on the Trace screen or name a target override" } });

@@ -56,8 +56,11 @@ export default defineConfig({
           forks: { maxForks: vitestWorkers, minForks: 1 },
         }
       : {},
-    // One suite-wide limit, generous because several lanes and the ship pretest share the machine; no per-test overrides.
-    testTimeout: 30000,
-    hookTimeout: 30000,
+    // One suite-wide limit, generous because several lanes and the ship pretest share the test host; no per-test overrides
+    // and no own `timeout` on waitFor/findBy (a shorter one is what breaks first on a busy host). It only decides how long
+    // a hanging test may block; a passing test is no slower. 30 s was too little on 2026-12-24: five ships failed on one
+    // slow screen test each while up to six test pods of 8 workers shared the host's 16 cores.
+    testTimeout: 180000,
+    hookTimeout: 180000,
   },
 });

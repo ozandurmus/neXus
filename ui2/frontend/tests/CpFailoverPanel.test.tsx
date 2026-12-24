@@ -178,7 +178,7 @@ it("operation admin picks 30 / 60 / 120 minutes, waits for distinct approval and
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   api.approvals.mockResolvedValue([{ ...pending, approved: true }]);
   // While the request awaits its second approval the detail polls; once approved the requester's page starts the run.
-  await waitFor(() => expect(api.start).toHaveBeenCalledTimes(1), { timeout: 6000 }); expect(screen.queryByRole("dialog")).toBeNull();
+  await waitFor(() => expect(api.start).toHaveBeenCalledTimes(1)); expect(screen.queryByRole("dialog")).toBeNull();
 });
 it("second approver submits only the displayed request revision", async () => {
   api.approvals.mockResolvedValue([{ ...approval, policy: "OPERATION_ADMIN_TWO_PERSON", approved: false, canStart: false, canApprove: true, executionNonce: undefined }]);

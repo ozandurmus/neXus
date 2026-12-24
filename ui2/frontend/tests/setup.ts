@@ -12,7 +12,7 @@ if (typeof globalThis.ResizeObserver === "undefined") {
 // module graph, which can exceed the 1 s default of findBy*/waitFor on a busy machine.
 // Stay below testTimeout (vite.config.ts) so a missing element fails with its own message, not a bare test timeout.
 import { configure } from "@testing-library/react";
-configure({ asyncUtilTimeout: 15000 });
+configure({ asyncUtilTimeout: 60000 });
 
 // Ship failure class 1 (date-bound tests): the lane harness's time_shift step runs a lane's changed test files a second
 // time with NEXUS_TEST_CLOCK_SHIFT_DAYS set, so `new Date()` and `Date.now()` read that many days ahead while the clock

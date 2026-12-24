@@ -53,7 +53,7 @@ describe("Objects: search across containers (C2)", () => {
     const open = vi.fn();
     render(themed(<PolicyObjectSearch containers={[container(1), container(2), container(3)]} open={open} />));
     fireEvent.change(screen.getByLabelText("Search all containers"), { target: { value: "TANGO" } });
-    expect(await screen.findByText("HOST-TANGO-04", {}, { timeout: 3000 })).toBeInTheDocument();
+    expect(await screen.findByText("HOST-TANGO-04")).toBeInTheDocument();
     await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("1 match in 1 container · searched 3 of 3"));
     expect(calls).toHaveLength(3);
     for (const url of calls) expect(url).toContain("q=TANGO");
@@ -65,7 +65,7 @@ describe("Objects: search across containers (C2)", () => {
     vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => String(input).includes("/domains/c2/") ? new Response("{}", { status: 500 }) : new Response(JSON.stringify(page([])), { status: 200 })));
     render(themed(<PolicyObjectSearch containers={[container(1), container(2)]} open={vi.fn()} />));
     fireEvent.change(screen.getByLabelText("Search all containers"), { target: { value: "ZULU" } });
-    await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent(/1 container could not be searched \(their result is UNKNOWN, not "no match"\)/), { timeout: 3000 });
+    await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent(/1 container could not be searched \(their result is UNKNOWN, not "no match"\)/));
     expect(screen.queryByText("No object matches in any stored container")).toBeNull();
   });
 

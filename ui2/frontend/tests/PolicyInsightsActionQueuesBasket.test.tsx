@@ -578,15 +578,14 @@ describe("Policy Insights Part R Lane R-2 — Action Queues and Multi-Select Bas
     await screen.findByRole("region", { name: "Action queues" });
     // The fetches being issued is not the end condition: the tab merges page 0 and page 1 into the cached report only
     // after both responses arrive. Open the queue, then wait for the real end condition — the merged 245-row count in
-    // the Select-all button and the "Loading remaining report pages…" note gone. The per-call timeout covers a slow,
-    // loaded host while the waits stay condition-driven (no fixed sleeps).
-    const MERGE_TIMEOUT_MS = 15_000;
+    // the Select-all button and the "Loading remaining report pages…" note gone. The waits stay
+    // condition-driven (no fixed sleeps) and use the suite-wide limit of tests/setup.ts.
     fireEvent.click(document.querySelector<HTMLElement>('[data-queue-card="expired"]')!);
     fireEvent.click(document.querySelector<HTMLElement>('[data-subfilter="expired"]')!);
     await waitFor(() => {
       expect(document.querySelector("[data-select-all-queue]")).toHaveTextContent("Select all 245 already-expired rules in queue");
       expect(screen.queryByText("Loading remaining report pages…")).not.toBeInTheDocument();
-    }, { timeout: MERGE_TIMEOUT_MS });
+    });
     expect(fetchMock.mock.calls.filter(c => String(c[0]).includes("/insights"))).toHaveLength(2);
 
     const table = screen.getByRole("table", { name: "Policy insights" });
@@ -600,15 +599,15 @@ describe("Policy Insights Part R Lane R-2 — Action Queues and Multi-Select Bas
     await waitFor(() => {
       expect(bar.querySelector("[data-basket-summary]")).toHaveTextContent("245 rules in basket (245 Disable");
       expect(loadBasket("pol-1", false)).toHaveLength(245);
-    }, { timeout: MERGE_TIMEOUT_MS });
+    });
 
     // Save all 245 into Saved proposals and verify "+N more" cap on the saved proposal card
     fireEvent.click(bar.querySelector<HTMLElement>("[data-save-draft-proposal]")!);
-    await waitFor(() => expect(document.querySelector("[data-saved-proposals-count]")).toHaveTextContent("1"), { timeout: MERGE_TIMEOUT_MS });
+    await waitFor(() => expect(document.querySelector("[data-saved-proposals-count]")).toHaveTextContent("1"));
     fireEvent.click(document.querySelector<HTMLElement>('[data-queue-card="proposals"]')!);
     const proposalsRegion = screen.getByRole("region", { name: "Saved proposals" });
     expect(proposalsRegion.querySelector("[data-proposal-more]")).toHaveTextContent("+235 more");
-  }, 45_000);
+  });
 
   it("de-duplicates by ruleKey across queues and displays the explicit replace badge", async () => {
     // Pure model verification first
