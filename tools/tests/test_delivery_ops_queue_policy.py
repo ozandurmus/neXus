@@ -277,6 +277,24 @@ def test_daily_metrics_reports_stage_medians_and_p75(ops):
     assert "| harness | 3 / 20.0 / 25.0 |" in out and "| total | 3 / 150.0 / 190.0 |" in out
 
 
+def test_an_item_over_the_lead_time_target_gets_one_alert_with_its_stages(ops, monkeypatch):
+    shipped(ops, "slow-lane", at(9), at(9, 30), at(9, 34), at(9, 56))
+    shipped(ops, "fast-lane", at(9), at(9, 10), at(9, 11), at(9, 25))
+    shipped(ops, "no-start", at(9), at(9, 30), at(9, 34), at(9, 56))
+    def local(when):
+        return when.astimezone().strftime("%Y-%m-%d %H:%M:%S")
+    (ops.state / "logs").mkdir(exist_ok=True)
+    (ops.state / "logs" / "lane-runner.log").write_text(
+        f"{local(at(8))} started L1 #1 slow-lane (claude sonnet)\n{local(at(8, 30))} started L1 #1 slow-lane (claude sonnet)\n"
+        f"{local(at(8, 45))} started L2 #2 fast-lane (claude sonnet)\n{local(at(8))} started L3 #3 no-start-2 (claude sonnet)\n")
+    entries = " ".join(f'"{ops.sq / "done" / n}.ship"' for n in ("slow-lane", "fast-lane", "no-start"))
+    cmd = f'python3 -I "{OPS / "daily-metrics.py"}" --slow {entries}'
+    assert ops.bash(cmd).stdout.splitlines() == [
+        "ALERT SLOW slow-lane: 116 min from start to live, target 45 (lane 60, check 30, queue 4, ship 22)"]
+    assert len(ops.bash(cmd, extra_env={"NEXUS_LEAD_TIME_TARGET_MIN": "20"}).stdout.splitlines()) == 2
+    assert '--slow "${ok[@]}"' in (OPS / "ship-runner.sh").read_text()
+
+
 def test_capacity_counts_overlapping_batches_once_and_sets_the_wip_limit(ops, monkeypatch):
     monkeypatch.setenv("NEXUS_WIP_MIN_STAMPED_ITEMS", "3")
     # Three items live within 2 h of ship work (two pipelined batches overlap): 1.5 items per hour -> N = 3 for 2 h.

@@ -4,6 +4,9 @@
  "routes": [
   "/api/v2/access-path-reports",
   "/api/v2/access-path-reports/queries/synthetic-ref/runs",
+  "/api/v2/access-path-reports/rule-queries",
+  "/api/v2/access-path-reports/rule-queries/synthetic-ref",
+  "/api/v2/access-path-reports/rule-queries/synthetic-ref/rows",
   "/api/v2/access-path-reports/runs/synthetic-ref",
   "/api/v2/access-path-reports/runs/synthetic-ref/pairs",
   "/api/v2/asa-failover/runs",

@@ -1,6 +1,7 @@
 """ship-runner.sh, b-review.sh, status.sh, watch-check.sh, counters (tools/delivery/ops)."""
 import os
 import re
+import subprocess
 import sys
 import time
 from pathlib import Path
@@ -54,6 +55,61 @@ def test_the_record_fold_hook_is_called_once_per_shipped_batch_and_is_a_no_op_by
     assert f"HOOK {LANE}" in out
     body = ops.source("ship-runner.sh", 'declare -f record_fold_hook').stdout
     assert re.fullmatch(r"record_fold_hook \(\) \{ :;? \}", re.sub(r"\s+", " ", body).strip())
+
+
+# ---- the shared folder follows every deploy (PO 2026-12-24) ----------------------------------------------------------
+
+def shared_folder(ops, tmp_path):
+    def git(cwd, *args):
+        done = subprocess.run(["git", "-C", str(cwd), "-c", "user.name=t", "-c", "user.email=t@example.invalid", *args],
+                              capture_output=True, text=True, env=dict(os.environ, GIT_CONFIG_GLOBAL=os.devnull))
+        assert done.returncode == 0, done.stderr
+        return done.stdout.strip()
+    origin, folder = tmp_path / "origin", tmp_path / "shared"
+    origin.mkdir()
+    git(origin, "init", "-q", "-b", "main")
+    (origin / "AGENTS.md").write_text("old rule\n")
+    git(origin, "add", ".")
+    git(origin, "commit", "-qm", "first")
+    git(tmp_path, "clone", "-q", str(origin), str(folder))
+    git(folder, "checkout", "-q", "--detach")
+    (origin / "AGENTS.md").write_text("new rule\n")
+    (origin / "code.txt").write_text("code\n")
+    git(origin, "add", ".")
+    git(origin, "commit", "-qm", "second")
+    return git, origin, folder
+
+
+def test_a_shipped_batch_moves_the_shared_folder_and_names_the_changed_rules(ops, tmp_path):
+    git, origin, folder = shared_folder(ops, tmp_path)
+    (folder / "local-note.txt").write_text("kept\n")
+    inflight(ops, "B1", [LANE], ["SHIPPED batch/B1 12:00"])
+    out = run_finish(ops, "B1", pre=f'export NEXUS_SHARED_CHECKOUT="{folder}"')
+    assert git(folder, "rev-parse", "HEAD") == git(origin, "rev-parse", "main")
+    assert "rules changed: AGENTS.md" in out and "code.txt" not in out
+    assert (folder / "AGENTS.md").read_text() == "new rule\n" and (folder / "local-note.txt").read_text() == "kept\n"
+
+
+@pytest.mark.parametrize("case,reason", [("branch", "on a branch"), ("edit", "tracked changes"),
+                                         ("commit", "commits that are not on main"), ("untracked", "an untracked file is in the way")])
+def test_a_shared_folder_with_own_work_is_reported_and_left_alone(ops, tmp_path, case, reason):
+    git, _, folder = shared_folder(ops, tmp_path)
+    if case == "branch":
+        git(folder, "checkout", "-q", "main")
+    elif case == "untracked":
+        (folder / "code.txt").write_text("mine\n")
+    else:
+        (folder / "AGENTS.md").write_text("mine\n")
+        if case == "commit":
+            git(folder, "commit", "-qam", "mine")
+    before = git(folder, "rev-parse", "HEAD"), git(folder, "status", "--porcelain")
+    out = ops.source("ship-runner.sh", "refresh_shared_checkout", extra_env={"NEXUS_SHARED_CHECKOUT": str(folder)}).stdout
+    assert f"ALERT SHARED FOLDER not moved: {reason}" in out
+    assert (git(folder, "rev-parse", "HEAD"), git(folder, "status", "--porcelain")) == before
+
+
+def test_the_shared_folder_step_is_off_without_its_setting(ops):
+    assert "SHARED FOLDER" not in ops.source("ship-runner.sh", "refresh_shared_checkout").stdout
 
 
 # ---- failure handling stays as before, and gives up loudly ---------------------------------------------------------

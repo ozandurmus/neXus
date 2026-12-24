@@ -24,7 +24,8 @@ import com.securityexpert.nexus.ui2.worker.transport.xmlapi.PanCredentialMateria
 /**
  * The requests the access path report sends to Tufin SecureTrack
  * (PO_DECISION_RECORD_2026_12_23_TUFIN_DIRECT_QUERY.md): the topology path, the device list, the rule search, and the network
- * objects and services of a device. Every one is a GET, built here from typed values only and checked against the approved
+ * objects and services of a device; for the rule queries also the whole rule, object and service lists of a device, page by
+ * page. Every one is a GET, built here from typed values only and checked against the approved
  * shapes before it is sent. A timeout, a cut answer, an unreadable answer or a server error is tried once more; a refused
  * credential or an unproven certificate is not, ends the run, and no further request is sent. Neither the header, the answer
  * nor an address is logged or put in an exception.
@@ -37,6 +38,10 @@ final class TufinPathClient implements AccessPathEngine {
     static final Duration TIMEOUT = Duration.ofSeconds(120);
     static final int MAX_BYTES = 20 * 1024 * 1024;
     static final int IDS_PER_REQUEST = 40;
+    static final int PAGE_ROWS = 1000;
+    /** A page of a list is asked at most this often before its firewall counts as not read. */
+    static final int PAGE_ATTEMPTS = 3;
+    private static final int ATTEMPTS = 2;
 
     private static final Pattern ID = Pattern.compile("[0-9]{1,19}");
     private static final ObjectMapper MAPPER = new ObjectMapper();
@@ -51,7 +56,8 @@ final class TufinPathClient implements AccessPathEngine {
             Pattern.compile(Pattern.quote(DEVICES)),
             Pattern.compile(API + "/rule_search/" + NUMBER + "\\?search_text=uid%3A" + ENCODED + "{1,200}&start=0&count=5"),
             Pattern.compile(API + "/devices/" + NUMBER + "/" + KINDS + "/" + NUMBER + "(," + NUMBER + "){0,39}"),
-            Pattern.compile(API + "/devices/" + NUMBER + "/" + KINDS + "\\?name=" + ENCODED + "{1,1000}&start=0&count=50"));
+            Pattern.compile(API + "/devices/" + NUMBER + "/" + KINDS + "\\?name=" + ENCODED + "{1,1000}&start=0&count=50"),
+            Pattern.compile(API + "/devices/" + NUMBER + "/(rules|network_objects|services)\\?start=[0-9]{1,7}&count=1000"));
 
     /** The two object lists of a device; {@code item} is the field one element is written under. */
     enum Kind {
@@ -62,6 +68,21 @@ final class TufinPathClient implements AccessPathEngine {
         final String item;
 
         Kind(String list, String item) {
+            this.list = list;
+            this.item = item;
+        }
+    }
+
+    /** The whole lists of a device the rule queries read; {@code item} is the field one element is written under. */
+    enum Listing {
+        RULES("rules", "rule"),
+        NETWORK_OBJECTS("network_objects", "network_object"),
+        SERVICES("services", "service");
+
+        final String list;
+        final String item;
+
+        Listing(String list, String item) {
             this.list = list;
             this.item = item;
         }
@@ -125,6 +146,11 @@ final class TufinPathClient implements AccessPathEngine {
         return DEVICES + "/" + deviceId + "/" + kind.list + "?name=" + encoded(name) + "&start=0&count=50";
     }
 
+    static String page(String deviceId, Listing listing, int start) {
+        if (!isId(deviceId) || start < 0 || start > 9_999_999) throw notAllowed();
+        return DEVICES + "/" + deviceId + "/" + listing.list + "?start=" + start + "&count=" + PAGE_ROWS;
+    }
+
     private static String encoded(String value) {
         return URLEncoder.encode(value, StandardCharsets.UTF_8).replace("+", "%20");
     }
@@ -135,7 +161,7 @@ final class TufinPathClient implements AccessPathEngine {
 
     @Override
     public PathAnswer path(String sourceIp, String destinationIp, String service) throws Failure, InterruptedException {
-        return exchange(request(sourceIp, destinationIp, service), TufinPathResponseParser::parse);
+        return exchange(request(sourceIp, destinationIp, service), ATTEMPTS, TufinPathResponseParser::parse);
     }
 
     @Override
@@ -145,7 +171,16 @@ final class TufinPathClient implements AccessPathEngine {
 
     /** One of the detail answers as a JSON object. */
     JsonNode read(String request) throws Failure, InterruptedException {
-        return exchange(request, body -> {
+        return json(request, ATTEMPTS);
+    }
+
+    /** One page of a whole list, asked up to {@link #PAGE_ATTEMPTS} times. */
+    JsonNode readPage(String request) throws Failure, InterruptedException {
+        return json(request, PAGE_ATTEMPTS);
+    }
+
+    private JsonNode json(String request, int attempts) throws Failure, InterruptedException {
+        return exchange(request, attempts, body -> {
             try (var parser = MAPPER.createParser(body)) {
                 JsonNode root = parser.readValueAsTree();
                 if (root == null || !root.isObject() || parser.nextToken() != null) throw new IOException("TUFIN_ANSWER_INVALID");
@@ -154,13 +189,13 @@ final class TufinPathClient implements AccessPathEngine {
         });
     }
 
-    private <T> T exchange(String request, Reading<T> reading) throws Failure, InterruptedException {
+    private <T> T exchange(String request, int attempts, Reading<T> reading) throws Failure, InterruptedException {
         if (!approved(request)) throw notAllowed();
         Failure earlier = refused;
         if (earlier != null) throw new Failure(earlier.code(), true);
         Map<String, String> headers = headers();
         Failure last = null;
-        for (int attempt = 0; attempt < 2; attempt++) {
+        for (int attempt = 0; attempt < attempts; attempt++) {
             PinnedManagementGet.Reply reply = channel.get(request, headers, TIMEOUT, MAX_BYTES);
             if (reply.failure() != null) {
                 switch (reply.failure()) {

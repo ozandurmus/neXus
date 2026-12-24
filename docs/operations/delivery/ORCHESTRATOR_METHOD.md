@@ -27,6 +27,11 @@ MEMORY.md and the latest HANDOVER-*.md.
        ui2-test namespace via tools/delivery/hosta_test_run.py; nothing heavy on the PO's Mac) and
        docs/design/HOSTA_TEST_NAMESPACE_2026_11_24.md
      - the new HANDOVER file and the last 40 lines of the decisions log
+     Read the repository files from `origin/main` (`git show origin/main:<path>`), not from a working folder: a checkout
+     can be weeks old. Read the list again after a context summary, not only at a takeover: a summary drops it.
+     After every deploy ship-runner.sh moves the shared folder (setting `shared_checkout`) to `origin/main` and logs
+     `SHARED FOLDER at <commit>; rules changed: <files>`. Read the named files again before the next step. `ALERT SHARED
+     FOLDER not moved` means someone has own work there: read from `origin/main` and tell its owner; never reset it.
      Standing checks after reading: no test of any kind runs on the Mac (lanes, harness fallback, or the orchestrator
      itself); migration numbers come from reserve-migration.sh; never restart the lane runner while lanes run.
   4. Detach the new session from the old one, so it is a top-level PO session and not a child. Stop any background
@@ -51,6 +56,15 @@ MEMORY.md and the latest HANDOVER-*.md.
 - Migrations: `bash dryrun.sh <file.sql>` must print DRYRUN_ROLLED_BACK before release.
 - Respect ship order when one change depends on another (for example a runner change that needs a fix live first).
 - Never run tests that start, stop or signal pipeline processes beside live lanes, unless every seam is confirmed.
+
+## 4a. Speed (PO 2026-12-24: "her bir line maks 45 dakikada", ideally 20)
+- Each test runs ONCE per change: the lane runs only the tests of what it changed, the harness runs the wide set, and the
+  ship reuses the harness report (2026-11-24 D3, 2026-12-05). A ship log line `PRETEST ran` instead of `PRETEST reused` is a
+  question to answer, not a normal state; so is `PREVIEW DB SOURCE: live`.
+- `ALERT SLOW` in ship-runner.log names every item over the target with its stages. Look at the longest stage the same day;
+  three times the same stage is a failure class (section 3). Do not wait for the PO to notice.
+- A switch or a new mode (example: the quick harness profile of 2026-11-25) is finished only when every reader of its
+  result was checked. The quick profile silently switched the reuse off for a month.
 
 ## 5. Cost
 - Lanes default to Sonnet. Opus only for security, failover or contract judgement. Audits run on Sonnet or Haiku.

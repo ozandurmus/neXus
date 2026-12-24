@@ -1826,8 +1826,11 @@ def golden_cluster(marker=None, pod=None, calls=None):
     ("stale", ("live", "GOLDEN_STALE")),
     ("future", ("live", "GOLDEN_STALE")),
     ("image", ("live", "GOLDEN_IMAGE_MISMATCH")),
-    ("new_migration", ("live", "NEW_MIGRATION")),
-    ("shipped_since_refresh", ("live", "NEW_MIGRATION")),
+    ("new_migration", ("golden", "GOLDEN_PLUS_MIGRATIONS")),
+    ("shipped_since_refresh", ("golden", "GOLDEN_PLUS_MIGRATIONS")),
+    ("newer_by_number_not_by_text", ("golden", "GOLDEN_PLUS_MIGRATIONS")),
+    ("older_number_added", ("live", "NEW_MIGRATION")),
+    ("diverged", ("live", "GOLDEN_SCHEMA_AHEAD")),
     ("golden_ahead", ("live", "GOLDEN_SCHEMA_AHEAD")),
     ("not_ready", ("live", "GOLDEN_UNAVAILABLE")),
     ("pod_missing", ("live", "GOLDEN_UNAVAILABLE")),
@@ -1851,6 +1854,14 @@ def test_golden_source_selection(tmp_path, monkeypatch, case, expected):
         candidate = golden | {"4"}
     elif case == "shipped_since_refresh":
         marker = golden_marker({"1", "2"})
+    elif case == "newer_by_number_not_by_text":
+        golden, candidate = {"1", "9"}, {"1", "9", "10"}
+        marker = golden_marker(golden)
+    elif case == "older_number_added":
+        golden, candidate = {"1", "3"}, {"1", "2", "3"}
+        marker = golden_marker(golden)
+    elif case == "diverged":
+        candidate = {"1", "2", "4"}
     elif case == "golden_ahead":
         candidate = {"1", "2"}
     elif case == "not_ready":
@@ -1951,9 +1962,10 @@ def test_golden_path_never_reads_the_live_database(monkeypatch, capsys):
     assert ("secret", preview.preview_name("ui2-golden-copy")) in deleted
 
 
-def test_new_migration_takes_a_fresh_live_copy(monkeypatch, capsys):
+def test_a_migration_older_than_the_golden_takes_a_fresh_live_copy(monkeypatch, capsys):
     objects, calls, copied, copies = [], [], [], []
-    marker = golden_marker(set(sorted(preview.candidate_migrations(ROOT), key=int)[:-1]))
+    versions = sorted(preview.candidate_migrations(ROOT), key=preview.version_key)
+    marker = golden_marker(set(versions[:-2] + versions[-1:]))
     golden_setup_fake(monkeypatch, marker, golden_pod_json(), calls)
     monkeypatch.setattr(preview, "create", lambda ns, obj: objects.append(obj))
     monkeypatch.setattr(preview, "copy_secret", lambda *a: copied.append(a))

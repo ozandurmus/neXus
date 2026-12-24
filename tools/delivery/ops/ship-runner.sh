@@ -168,6 +168,26 @@ ci_failed_excerpt() {
 }
 # Finish an in-flight batch whose shipq3 wrote DONE: SHIPPED items to done/, a failure back to the queue (retry, split,
 # blame or a fix lane). In-flight items live in ship-queue/inflight/<ID>/ so a pipelined batch cannot pick them again.
+# refresh_shared_checkout: after a shipped batch, move the folder the sessions open (delivery setting shared_checkout; empty =
+# off) to origin/main and name the rule files that changed (PO 2026-12-24: always work with current data, load the rules
+# again after every deploy; the folder was nine days old). Nothing is lost: a folder on a branch, with tracked changes or
+# with commits that are not on main stays as it is and is reported; git refuses to overwrite an untracked file.
+RULE_FILES="AGENTS.md CLAUDE.md PO.md AI_START_HERE.md roles docs/operations/delivery"
+refresh_shared_checkout() {
+  local d why="" rules old
+  d=$(ops_setting shared_checkout ""); [ -n "$d" ] || return 0
+  old=$(git -C "$d" rev-parse --verify -q HEAD 2>/dev/null) || { log "ALERT SHARED FOLDER not moved: no git checkout"; return 0; }
+  git -C "$d" fetch -q origin main 2>/dev/null || why="fetch failed"
+  if [ -n "$why" ]; then :
+  elif git -C "$d" symbolic-ref -q HEAD >/dev/null; then why="on a branch"
+  elif [ -n "$(git -C "$d" status --porcelain -uno 2>/dev/null)" ]; then why="tracked changes"
+  elif ! git -C "$d" merge-base --is-ancestor HEAD origin/main 2>/dev/null; then why="commits that are not on main"
+  elif ! git -C "$d" checkout -q --detach origin/main 2>/dev/null; then why="an untracked file is in the way"; fi
+  [ -z "$why" ] || { log "ALERT SHARED FOLDER not moved: $why"; return 0; }
+  # shellcheck disable=SC2086  # a list of paths
+  rules=$(git -C "$d" diff --name-only "$old" HEAD -- $RULE_FILES 2>/dev/null | tr '\n' ' ')
+  log "SHARED FOLDER at $(git -C "$d" rev-parse --short HEAD); rules changed: ${rules:-none}"
+}
 finish_batch() {
   local ID=$1 D="$SQ/inflight/$1" OUT="$L/ship-$1.out" ok=() names=() f i dl why culprit names_in hits br mb b n clean_why diag sec_summary="" sec_pregate_blocked=0 secfix=""
   grep -q '^DONE' "$OUT" 2>/dev/null || return 0
@@ -179,10 +199,13 @@ finish_batch() {
   [ -n "$dl" ] && log "DEPLOY batch/$ID: $dl"
   if grep -q '^SHIPPED' "$OUT"; then
     infra=0; log "SHIPPED batch/$ID: ${names[*]}"
-    for i in "${!ok[@]}"; do stamp_entry "${ok[$i]}" live_at; mv "${ok[$i]}" "$SQ/done/"; rm_lane_wt "${names[$i]}"; done
+    for i in "${!ok[@]}"; do stamp_entry "${ok[$i]}" live_at; mv "${ok[$i]}" "$SQ/done/"; ok[$i]="$SQ/done/$(basename "${ok[$i]}")"; rm_lane_wt "${names[$i]}"; done
+    # Over the lead-time target (PO 2026-12-24, 45 minutes): one ALERT SLOW line per item with its stages. A warning only.
+    while IFS= read -r i; do [ -n "$i" ] && log "$i"; done < <(python3 "$OPS_DIR/daily-metrics.py" --slow "${ok[@]}" 2>/dev/null)
     # State sync used to queue a Sonnet lane here after every 2 shipped batches (13 lanes/day, 18 % of all lane starts on
     # 2026-11-24). The records are now folded deterministically from what merged (a later lane); until then this is a no-op.
     record_fold_hook "${names[*]}"
+    refresh_shared_checkout
     # A shipped change to any pipeline file takes effect once no batch is in flight (self_update_if_idle): a change under
     # tools/delivery/ops/ also re-executes the runner (SELF_UPDATE=1); any other tools/delivery/ or requirements*.txt
     # change only moves the runner checkout (SELF_UPDATE=2). Failure class 42: a lane_harness.py change shipped at 08:49

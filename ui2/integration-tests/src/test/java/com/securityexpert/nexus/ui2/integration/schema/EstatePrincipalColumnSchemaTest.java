@@ -65,6 +65,7 @@ class EstatePrincipalColumnSchemaTest {
                 "topology_link_override.revoked_by", "topology_snapshot.built_by", "zone_matrix_reference_confirmation.confirmed_by",
                 "estate_label.updated_by", "estate_label_assignment.updated_by", "estate_label_group.updated_by",
                 "access_path_tufin_setting.updated_by", "access_path_query.updated_by", "access_path_run.requested_by",
+                "tufin_rule_query_run.requested_by",
                 "ipam_network.zone_set_by", "ipam_network.role_set_by", "ipam_network.environment_set_by",
                 "ipam_label_mapping.updated_by", "ipam_network_label.updated_by",
                 "zone_matrix_settings.updated_by", "zone_matrix_version.created_by", "zone_matrix_version.published_by", "zone_matrix_version.updated_by"}) {

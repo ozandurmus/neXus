@@ -258,6 +258,8 @@ public final class JooqAccessPathStore implements AccessPathStore {
                     + "lease_until = now() + make_interval(secs => {1}) where run_id = (select run_id from access_path_run "
                     + "where state = 'QUEUED' or (state = 'RUNNING' and lease_until < now()) order by requested_at, run_id limit 1) "
                     + "and not exists (select 1 from access_path_run where state = 'RUNNING' and lease_until >= now()) "
+                    // A rule query run holds the server too (V427): one run at a time asks Tufin.
+                    + "and not exists (select 1 from tufin_rule_query_run where state = 'RUNNING' and lease_until >= now()) "
                     + "returning run_id, service", token, (double) lease.toSeconds()).stream().findFirst()
                     .map(r -> new Claim(text(r, "run_id"), token, text(r, "service")));
         });

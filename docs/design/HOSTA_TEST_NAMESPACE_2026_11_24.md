@@ -35,8 +35,8 @@ credential does. Raw Gradle and vitest output stays in the pod's emptyDirs and i
 |---|---|---|
 | 0 | `PASS` | Accept the result for this tree |
 | 1 | `FAIL` | A test or compile failure in the candidate. Return the failed names to the lane |
-| 2 | `ERROR` / `TIMEOUT` | Runner, host or transport problem, not the lane's fault. Run the same scope on the Mac |
-| 3 | `NOT_CONFIGURED` / `IMAGE_STALE` | The host cannot run this tree yet. Run on the Mac. The PO session rebuilds the image |
+| 2 | `ERROR` / `TIMEOUT` | Runner, host or transport problem, not the lane's fault. Run it once more; never on the Mac (PO 2026-12-09) |
+| 3 | `NOT_CONFIGURED` / `IMAGE_STALE` | The host cannot run this tree yet. The PO session rebuilds the image; never run it on the Mac (PO 2026-12-09) |
 
 The output JSON carries `status`, `reason`, `run`, `commit`, `tree`, `scope`, `wall_s`, plus `queued_s` and `host_s`
 when the host answered. When the pod ran, it also carries `summary.phases[]` with `name`, `status`, `reason`,

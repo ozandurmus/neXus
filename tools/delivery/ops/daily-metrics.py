@@ -3,10 +3,14 @@
 
 Usage: python3 daily-metrics.py [YYYY-MM-DD ...]   (default: the last 3 days)
        python3 daily-metrics.py --write-wip-limit   (lane-runner.sh, once a day)
+       python3 daily-metrics.py --slow <entry.ship> ...   (ship-runner.sh, per shipped batch)
 Reads $NEXUS_OPS_STATE/logs/ship-runner.log and lane-runner.log (default ~/Codo/ops-scripts). Counts only; no identifiers.
 Stage lead times (PO decision record 2026-12-02 policy 6): every ship entry carries queued_at, harness_done_at,
 review_done_at (reviewed items), batch_start_at and live_at; the shipped entries in ship-queue/done/ give per day the
 median and p75 of harness, review, queue_wait, batch and total (minutes).
+Slow items (PO 2026-12-24: live in 45 minutes): --slow prints one ALERT SLOW line per shipped entry that took longer than
+lead_time_target_min (default 45) from the lane's first start in lane-runner.log to live, with the minutes per stage. The
+stamps above begin when a lane ends, so the lane's own time was in no metric. It warns; it never holds anything.
 WIP limit (decision (4)): --write-wip-limit measures the ship capacity of the last 24 h -- items live per hour of ship
 work, the hours being the union of the [batch_start_at, live_at] intervals -- and writes N = round(capacity x
 wip_capacity_hours), never below wip_floor, to ship-queue/WIP_LIMIT (first line N, second line how it was computed).
@@ -296,9 +300,41 @@ def write_wip_limit(now: dt.datetime = None, sq: Path = None):
     return n
 
 
+def lane_start(name: str):
+    """The lane's first `started` line in lane-runner.log (local time), None when the log does not have it."""
+    try:
+        with open(L / "lane-runner.log", errors="replace") as log:
+            for line in log:
+                if " started " in line and name in line.split():
+                    return dt.datetime.strptime(line[:19], "%Y-%m-%d %H:%M:%S").astimezone()
+    except (OSError, ValueError):
+        pass
+    return None
+
+
+def slow_line(path: Path) -> str:
+    """The ALERT SLOW line of one shipped entry, "" when it met the target or its times are unknown."""
+    stamps = entry_stamps(path)
+    begin, live = lane_start(path.stem), (stamps.get("live_at") or [None])[-1]
+    queued = (stamps.get("queued_at") or [None])[0]
+    if begin is None or live is None or queued is None or not begin <= queued <= live:
+        return ""
+    total, target = (live - begin).total_seconds() / 60, float(setting("lead_time_target_min", "45"))
+    if total <= target:
+        return ""
+    stages = {"lane": (queued - begin).total_seconds() / 60, **item_stages(stamps)}
+    parts = ", ".join("%s %d" % (label, round(stages[key])) for key, label in (
+        ("lane", "lane"), ("harness", "check"), ("review", "review"), ("queue_wait", "queue"), ("batch", "ship")) if key in stages)
+    return "ALERT SLOW %s: %d min from start to live, target %d (%s)" % (path.stem, round(total), round(target), parts)
+
+
 def main() -> None:
     if sys.argv[1:] == ["--write-wip-limit"]:
         write_wip_limit()
+        return
+    if sys.argv[1:2] == ["--slow"]:
+        for line in filter(None, (slow_line(Path(p)) for p in sys.argv[2:])):
+            print(line)
         return
     days = sys.argv[1:] or [(dt.date.today() - dt.timedelta(days=i)).isoformat() for i in (2, 1, 0)]
     rows = [day_metrics(d) for d in days]

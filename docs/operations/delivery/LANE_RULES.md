@@ -6,9 +6,9 @@
 - Synthetic test data only (FW-TANGO-04 style names, 192.0.2.x / 198.51.100.x addresses). No real hostnames, IPs, serials, usernames or bank names; build secret-shaped test values at runtime, never as literals (gitleaks).
 - Product rule: warn, do not refuse, operator input on policy grounds (PO 2026-11-18).
 - Tests never run on this Mac (PO decisions 2026-11-24 D6 and 2026-12-09): no gradle, vitest, npm test, pytest, tsc or local PostgreSQL here. Commit first, then run `python3 tools/delivery/hosta_test_run.py --repo . --commit HEAD --base origin/main` with the flags you need; it runs in HOST-A's ui2-test namespace and prints a sanitized summary. This tool is the only HOST-A access a lane has.
-- Tests: UI changes `--tsc --vitest`; Java changes `--java scoped` (or `--tasks :<module>:test,:architecture-tests:architectureTest`); migration or persistence changes add `--integration`; tools/ changes `--pytest --governance`. New backlog items need project/java_product_plan.json backlog_classifications.
-- DIR-10 (Ui2ArchitectureTest): no file under ui2/ outside build/node_modules/fixtures (tests and UI text included, .md excepted) may contain the words "pyth"+"on", "main."+"py", "conso"+"le/", "_runner"+".py" or "_collector"+".py". Write "script" or the file extension alone; build such strings by concatenation if a test truly needs one. For any change under ui2/ also run `cd ui2 && ./gradlew :architecture-tests:test --tests "*Ui2ArchitectureTest*"` before committing (auto ship 2026-11-22 17:08 failed on this).
-- Derived files (validate check failed twice on 2026-11-23): a new tools/tests/test_*.py needs its row in docs/repo_inventory.csv (copy a neighbouring LIVE_TOOLING tests/ row, keep sort order); an edit of project/build_history.json needs `python3 tools/delivery/build_history_index.py`. For any change under tools/, project/ or docs/ run `python3 -m pytest -q tools/tests/test_live_tooling_discovery.py tools/tests/test_live_project_governance.py` before committing.
+- Tests: run only the narrow set named under "Delivery model" below; the harness runs the wide set once. New backlog items need project/java_product_plan.json backlog_classifications.
+- DIR-10 (Ui2ArchitectureTest): no file under ui2/ outside build/node_modules/fixtures (tests and UI text included, .md excepted) may contain the words "pyth"+"on", "main."+"py", "conso"+"le/", "_runner"+".py" or "_collector"+".py". Write "script" or the file extension alone; build such strings by concatenation if a test truly needs one. For any change under ui2/ add :architecture-tests:architectureTest to your one HOST-A run (--tasks), never locally, (auto ship 2026-11-22 17:08 failed on this).
+- Derived files (validate check failed twice on 2026-11-23): a new tools/tests/test_*.py needs its row in docs/repo_inventory.csv (copy a neighbouring LIVE_TOOLING tests/ row, keep sort order); an edit of project/build_history.json needs `python3 tools/delivery/build_history_index.py`. For any change under tools/, project/ or docs/ run the governance tests on HOST-A (hosta_test_run.py --governance), never pytest locally.
 - Final report: what changed, files, tests and results, open issues, commit hashes.
 
 ## Migration numbers (PO 2026-11-23)
@@ -20,7 +20,15 @@ the highest V on origin/main, re-run reserve-migration.sh with YOUR lane name, g
 every reference (comments, tests, allowlist notes). Flyway outOfOrder is off: an older number never deploys.
 
 ## Delivery model (PO decision 2026-11-24, docs/design/PO_DECISION_RECORD_2026_11_24_DELIVERY_ORCHESTRATION.md)
-- Your work is "done" only when the checks pass, not when you commit. Before your last commit run, on HOST-A through `python3 tools/delivery/hosta_test_run.py --repo . --commit HEAD --base origin/main`: the scoped Java tests for every module you touched (--java scoped), the governance tests (--governance), --tsc --vitest for frontend changes, and --integration for any migration or persistence change. A failing check you
-  could not fix is reported in your final report, never hidden.
+- Your work is "done" only when the tests of what you changed pass, not when you commit. The harness runs the wide set (every test
+  of the touched modules, the whole frontend suite, the affected integration classes, governance) once after you finish, so do
+  NOT run that set yourself (PO 2026-12-24: a lane must be live in 45 minutes, no test dropped, none run twice).
+- Run on HOST-A through `python3 tools/delivery/hosta_test_run.py --repo . --commit HEAD --base origin/main` only the narrow part:
+  the type check for a frontend change (`--java none --tsc`), the module you changed for Java (`--tasks :<module>:test`), only the
+  integration classes you added or that name a class you changed (`--java none --integration-tests a.b.FooTest`). Put them in ONE
+  run, normally one or two runs for the whole task. Use `--vitest`, `--java scoped` or `--integration` only when a failure cannot
+  be judged with the narrow run, and say why in the final report. If a run ends without a verdict (infrastructure), start it once
+  more; if that ends the same way, commit, say so and finish: the harness runs it. Never wait in a loop.
+- A failing check you could not fix is reported in your final report, never hidden.
 - Stay inside the paths your brief names. New migrations take the number from reserve-migration.sh; never renumber
   another lane's migration.
