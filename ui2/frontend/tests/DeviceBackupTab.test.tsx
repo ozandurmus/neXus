@@ -117,6 +117,12 @@ describe("one status word per attempt", () => {
 
   it("shows a job that missed its window as a missed backup, never a success", () => {
     expect(attemptWords("CANCELLED", "BACKUP_WINDOW_MISSED")).toMatchObject({ word: "Missed backup window", tone: "bad" });
+    for (const code of ["DEVICE_NOT_ELIGIBLE_AT_CLAIM_TIME", "BACKUP_TARGET_REMOVED", "BACKUP_REQUESTER_NOT_ALLOWED",
+      "BACKUP_SCHEDULE_DISABLED", "BACKUP_AUTHORIZATION_UNREADABLE"]) {
+      const words = attemptWords("REJECTED", code);
+      expect(words).toMatchObject({ word: "Not started", tone: "bad", detail: code });
+      expect(words.inline).toBeTruthy();
+    }
   });
 
   it("shortens host_key_mismatch and partial lines to a word with the detail kept", () => {

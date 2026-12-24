@@ -10,6 +10,7 @@ import com.securityexpert.nexus.ui2.jobs.device.DeviceEnrollmentReadPort;
 import com.securityexpert.nexus.ui2.jobs.device.DeviceEnrollmentSnapshot;
 import com.securityexpert.nexus.ui2.jobs.discovery.DiscoveryRunReadPort;
 import com.securityexpert.nexus.ui2.jobs.discovery.DiscoveryRunSnapshot;
+import com.securityexpert.nexus.ui2.persistence.jobrecords.BackupJobAuthorization;
 
 /**
  * Job admission (adjudication F4, F6): "a submission against a capability
@@ -85,7 +86,18 @@ public final class JobAdmissionService {
      */
     public AdmissionResult submit(String capabilityId, String targetDeviceId, String clientIdempotencyKey,
             String actorFingerprint, String actionId, com.securityexpert.nexus.ui2.platform.ActionClass classFloor) {
-        return submitForDevice(capabilityId, targetDeviceId, clientIdempotencyKey, actorFingerprint, actionId, classFloor, false);
+        return submitForDevice(capabilityId, targetDeviceId, clientIdempotencyKey, actorFingerprint, actionId, classFloor, false,
+                null);
+    }
+
+    /**
+     * {@link #submit} for a backup capability, keeping with the job what admitted it (BK-12 / BW-4) so the worker checks
+     * it again at claim. The admission checks are the same; a de-duplicated request keeps the first job's facts.
+     */
+    public AdmissionResult submitBackup(String capabilityId, String targetDeviceId, String clientIdempotencyKey,
+            String actorFingerprint, String actionId, BackupJobAuthorization authorization) {
+        return submitForDevice(capabilityId, targetDeviceId, clientIdempotencyKey, actorFingerprint, actionId, null, false,
+                Objects.requireNonNull(authorization, "authorization"));
     }
 
     /**
@@ -96,12 +108,12 @@ public final class JobAdmissionService {
      */
     public AdmissionResult submitTopologyMeasurement(String capabilityId, String targetDeviceId, String clientIdempotencyKey,
             String actorFingerprint, String actionId) {
-        return submitForDevice(capabilityId, targetDeviceId, clientIdempotencyKey, actorFingerprint, actionId, null, true);
+        return submitForDevice(capabilityId, targetDeviceId, clientIdempotencyKey, actorFingerprint, actionId, null, true, null);
     }
 
     private AdmissionResult submitForDevice(String capabilityId, String targetDeviceId, String clientIdempotencyKey,
             String actorFingerprint, String actionId, com.securityexpert.nexus.ui2.platform.ActionClass classFloor,
-            boolean topologyMeasurement) {
+            boolean topologyMeasurement, BackupJobAuthorization authorization) {
         // 1. Capability execution-eligibility (C4 §3.5).
         Optional<Capability> capability = capabilityRegistry.find(capabilityId);
         if (capability.isEmpty()) {
@@ -146,9 +158,12 @@ public final class JobAdmissionService {
                 : UUID.randomUUID().toString();
         String jobId = UUID.randomUUID().toString();
 
-        Optional<String> created = repository.createRequestedIfAbsent(jobId, idempotencyKey, capabilityId,
-                targetDeviceId, Capability.moreSevere(capability.get().resolvedActionClassOrDeclaredClass(), classFloor).id(),
-                actorFingerprint, actionId);
+        String actionClass = Capability.moreSevere(capability.get().resolvedActionClassOrDeclaredClass(), classFloor).id();
+        Optional<String> created = authorization == null
+                ? repository.createRequestedIfAbsent(jobId, idempotencyKey, capabilityId, targetDeviceId, actionClass,
+                        actorFingerprint, actionId)
+                : repository.createBackupRequestedIfAbsent(jobId, idempotencyKey, capabilityId, targetDeviceId, actionClass,
+                        actorFingerprint, actionId, authorization);
         if (created.isPresent()) {
             com.securityexpert.nexus.ui2.platform.metrics.NexusMetrics.recordJobState(capabilityId, "REQUESTED");
             return new AdmissionResult.Admitted(created.get());

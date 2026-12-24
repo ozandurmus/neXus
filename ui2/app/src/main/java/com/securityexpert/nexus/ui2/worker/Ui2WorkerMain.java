@@ -344,6 +344,9 @@ public final class Ui2WorkerMain {
                 paloAltoBackupExecutor, deviationEngine, backupArtefactManifestRepository,
                 backupEndpointEligibilityRepository, hostnameFingerprint, artefactStoreRoot.toString(), contentListing);
         backupJobExecutor.withPlatformFacts(platformFactsRepository);
+        // BK-12 / BW-4: what admitted a backup is checked again at claim, before any device session.
+        var backupClaimAuthorization = backupClaimAuthorization(transactionBoundary, deviceRepository);
+        backupJobExecutor.withClaimAuthorization(backupClaimAuthorization);
         backupJobExecutor.withManifestRecordedHook(asaRelationLinker(transactionBoundary));
         // V180: backup size anomaly at ingest; retention keeps the last good backup until a security_admin accepts it.
         backupJobExecutor.withSizeAnomalyCheck(
@@ -536,7 +539,8 @@ public final class Ui2WorkerMain {
                 new com.securityexpert.nexus.ui2.persistence.staticroute.JooqStaticRoutePreviewRepository(transactionBoundary));
         var credentialCanaryExecutor = new com.securityexpert.nexus.ui2.worker.backup.CredentialCanaryJobExecutor(
                 leaseRepository, attemptRepository, deviceEnrollmentReadPort, compositeTransport,
-                new com.securityexpert.nexus.ui2.worker.backup.CredentialFailureReporter(credentialFailureAlerts));
+                new com.securityexpert.nexus.ui2.worker.backup.CredentialFailureReporter(credentialFailureAlerts))
+                .withClaimAuthorization(backupClaimAuthorization);
         java.util.concurrent.ExecutorService executor = java.util.concurrent.Executors.newFixedThreadPool(10);
         java.util.List<WorkerClaimLoop> claimLoops = new java.util.ArrayList<>();
         var failoverRecovery = new com.securityexpert.nexus.ui2.persistence.failover.JooqCpFailoverRepository(transactionBoundary);
@@ -980,6 +984,16 @@ public final class Ui2WorkerMain {
         }, "policy-drain"));
     }
 
+    private static com.securityexpert.nexus.ui2.worker.backup.BackupClaimAuthorization backupClaimAuthorization(
+            TransactionBoundary boundary, com.securityexpert.nexus.ui2.persistence.device.DeviceRepository devices) {
+        // The same pilot list the service admits against (empty by default; devices.backup_target is the normal door).
+        var pilot = java.util.Arrays.stream(OverwatchEnv.getOrDefault("UI2_BACKUP_PILOT_DEVICE_IDS", "").split(","))
+                .map(String::strip).filter(id -> !id.isEmpty()).collect(java.util.stream.Collectors.toUnmodifiableSet());
+        return new com.securityexpert.nexus.ui2.worker.backup.BackupClaimAuthorization(devices, pilot,
+                new com.securityexpert.nexus.ui2.persistence.jobrecords.JooqBackupJobAuthorizationRepository(boundary),
+                new com.securityexpert.nexus.ui2.persistence.artefact.JooqBackupPolicyRepository(boundary));
+    }
+
     private static void startBackup(TransactionBoundary boundary, com.zaxxer.hikari.HikariDataSource pool,
             com.securityexpert.nexus.ui2.persistence.runtime.ModuleRuntimeRepository runtime,
             com.securityexpert.nexus.ui2.persistence.runtime.EndpointAdmissionRepository admission, String instance,
@@ -1010,6 +1024,8 @@ public final class Ui2WorkerMain {
                 new JooqBackupArtefactManifestRepository(boundary),
                 new JooqBackupEndpointEligibilityRepository(boundary), fingerprint, root.toString(), contentListing);
         backup.withPlatformFacts(platformFacts);
+        var claimAuthorization = backupClaimAuthorization(boundary, devices);
+        backup.withClaimAuthorization(claimAuthorization);
         backup.withSizeAnomalyCheck(new com.securityexpert.nexus.ui2.persistence.artefact.JooqBackupSizeAnomalyRepository(boundary));
         var credentialAlerts = new com.securityexpert.nexus.ui2.persistence.artefact.JooqCredentialFailureAlertRepository(boundary);
         backup.withCredentialAlerts(credentialAlerts);
@@ -1043,7 +1059,8 @@ public final class Ui2WorkerMain {
         backup.withTranscript(store, jobs);
         var canary = new com.securityexpert.nexus.ui2.worker.backup.CredentialCanaryJobExecutor(
                 leases, attempts, enrollment, transport,
-                new com.securityexpert.nexus.ui2.worker.backup.CredentialFailureReporter(credentialAlerts));
+                new com.securityexpert.nexus.ui2.worker.backup.CredentialFailureReporter(credentialAlerts))
+                .withClaimAuthorization(claimAuthorization);
         var executor = java.util.concurrent.Executors.newFixedThreadPool(2);
         var loops = new java.util.ArrayList<WorkerClaimLoop>();
         for (int i = 0; i < 2; i++) {
