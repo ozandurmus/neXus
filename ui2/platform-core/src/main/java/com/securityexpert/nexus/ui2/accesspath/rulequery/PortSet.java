@@ -52,10 +52,10 @@ record PortSet(Intervals tcp, Intervals udp, boolean other, boolean icmp) {
     }
 
     private static final PortSet WEB = new PortSet(
-            Intervals.of(Intervals.PORT_MAX, 80, 80).union(Intervals.of(Intervals.PORT_MAX, 443, 443)),
-            Intervals.of(Intervals.PORT_MAX, 443, 443), false, true);
+            Intervals.of(Intervals.PORT_MAX, 80, 80).union(Intervals.of(Intervals.PORT_MAX, 8080, 8080)),
+            NONE.udp, false, true);
 
-    /** True when something besides TCP 80, TCP 443, UDP 443 and ICMP is opened. */
+    /** True when something besides TCP 80, TCP 8080 and ICMP is opened (PO 2026-12-23). */
     boolean opensNonWeb() {
         return !WEB.covers(this);
     }

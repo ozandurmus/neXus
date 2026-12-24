@@ -30,7 +30,7 @@ export interface ReportTemplateCard {
   readonly license_scope_parameter?: boolean;
   /** POL-01 only: the template takes one `proposal_id`, or `policy_id` with a `finding_queue` and `unused_days`, and no date range. */
   readonly policy_proposal_parameters?: boolean;
-  /** ACC-01 only: the file export of one access check run; it is made from the Tufin query tab, not from the run form. */
+  /** ACC-01 and EXP-01: the file export of one stored Tufin run; it is made from the Tufin query tab, not from the run form. */
   readonly access_run_parameter?: boolean;
   /** Underlying domain reads this session lacks; non-empty means the report is refused. */
   readonly missing_reads: readonly string[];
@@ -131,7 +131,7 @@ export interface ReportRequest {
   /** The Broad queue's rule action filter (ALLOW, DENY or OTHER); omitted for every action. */
   readonly finding_action?: string;
   readonly unused_days?: number;
-  /** ACC-01 only: the id of one stored access check run. */
+  /** ACC-01 and EXP-01: the id of one stored Tufin run. */
   readonly access_run_id?: string;
   readonly projection: ReportProjection;
   readonly format?: ReportFormat;

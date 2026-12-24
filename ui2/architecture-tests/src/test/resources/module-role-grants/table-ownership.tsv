@@ -92,6 +92,7 @@ access_path_rule	reporting	OWNED	service,worker_general	V422; granted by its own
 tufin_rule_query_run	reporting	OWNED	service,worker_general	V427; granted by its own migration
 tufin_rule_query_firewall	reporting	OWNED	service,worker_general	V427; granted by its own migration
 tufin_rule_query_row	reporting	OWNED	service,worker_general	V427; granted by its own migration
+tufin_rule_saved_query	reporting	OWNED	service	V432; granted by its own migration
 ipam_network	platform-shared	OWNED	service	V425; granted by its own migration (after the V363 refresh)
 ipam_label_mapping	platform-shared	OWNED	service	V425; granted by its own migration (after the V363 refresh)
 ipam_network_label	platform-shared	OWNED	service	V425; granted by its own migration (after the V363 refresh)

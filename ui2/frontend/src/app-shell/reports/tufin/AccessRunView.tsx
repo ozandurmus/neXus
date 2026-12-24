@@ -2,7 +2,6 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Alert, Box, IconButton, LinearProgress, MenuItem, Stack, TextField, Typography } from "@mui/material";
 
 import { cancelAccessRun, getAccessPairs, getAccessRun, startAccessRun, type AccessPair, type AccessRun } from "../../../modules/reporting/accessPathApi";
-import { generateReport, getReportRun, reportDownloadHref, type ReportFormat, type ReportProjection } from "../../../modules/reporting/api";
 import { DataTable, type DataColumn } from "../../../ui-kit/DataTable";
 import { Icon } from "../../../ui-kit/Icon";
 import { M3Button, StatusChip } from "../../../ui-kit/M3Widgets";
@@ -13,11 +12,11 @@ import {
   NO_FILTER, RESULT_TONES, RESULT_WORDS, accessError, blockerWords, blockingRuleWords, filterPairs, firewallsOf, noteOf, resultOf,
   resumable, running, serviceWords, type PairFilter, type ResultKey,
 } from "./accessModel";
+import { ExportBar } from "./ExportBar";
 import { PairDetail } from "./PairDetail";
 
 const POLL_MS = 3000;
 const PAGE = 25;
-const EXPORT_FORMATS: readonly ReportFormat[] = ["XLSX", "CSV", "PDF"];
 const RESULTS: readonly ResultKey[] = ["BLOCKED", "OPEN_ROUTE", "NO_ROUTE", "UNKNOWN", "FAILED", "NOT_ASKED"];
 
 /**
@@ -180,55 +179,9 @@ export function AccessRunView({ runId, title, canRun, rawAllowed, onChanged, pol
           emptyText={all.length === 0 ? "No pair is stored for this run." : "No pair matches the filters."}
           renderExpanded={p => open.has(p.pairNo) ? <PairDetail pair={p} /> : null}
           page={{ offset, size: PAGE, total: shown.length, onPage: setOffset, noun: "pairs" }} />
-        <ExportBar runId={run.runId} rawAllowed={rawAllowed} disabled={running(run)} />
+        <ExportBar templateId="ACC-01" label="Export every pair and rule:" runId={run.runId} rawAllowed={rawAllowed}
+          disabled={running(run)} errorText={accessError} />
       </>}
-    </Stack>
-  );
-}
-
-/** The files go through the Reports pipeline (ACC-01): one masking pass, the stored artefact, the audited download. */
-function ExportBar({ runId, rawAllowed, disabled }: { readonly runId: string; readonly rawAllowed: boolean; readonly disabled: boolean }) {
-  const [projection, setProjection] = useState<ReportProjection>("MASKED");
-  const [state, setState] = useState<{ readonly text: string; readonly error?: boolean; readonly href?: string } | null>(null);
-  const [busy, setBusy] = useState(false);
-  const alive = useRef(true);
-  useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
-
-  const make = async (format: ReportFormat) => {
-    setBusy(true); setState({ text: `Building the ${format} file…` });
-    try {
-      let report = await generateReport({ template_id: "ACC-01", access_run_id: runId, projection: rawAllowed ? projection : "MASKED", format });
-      for (let attempt = 0; (report.state === "QUEUED" || report.state === "RUNNING") && attempt < 60 && alive.current; attempt++) {
-        await new Promise(resolve => setTimeout(resolve, 1000));
-        report = await getReportRun(report.run_id);
-      }
-      if (!alive.current) return;
-      setState(report.state === "SUCCEEDED" && report.downloadable
-        ? { text: `The ${format} file is ready.`, href: reportDownloadHref(report.run_id) }
-        : report.state === "FAILED"
-          ? { text: `The ${format} file could not be built${report.error_code ? `: ${report.error_code}` : ""}.`, error: true }
-          : { text: `The ${format} file is still being built; it will be under Reports, History.` });
-    } catch (e) {
-      if (alive.current) setState({ text: accessError(e), error: true });
-    } finally {
-      if (alive.current) setBusy(false);
-    }
-  };
-
-  return (
-    <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap data-export-bar>
-      <Typography variant="body2">Export every pair and rule:</Typography>
-      {EXPORT_FORMATS.map(f => <M3Button key={f} emphasis="tonal" disabled={busy || disabled} onClick={() => make(f)}>{f}</M3Button>)}
-      {rawAllowed
-        ? <TextField label="File names and addresses" select size="small" value={projection} sx={{ minWidth: 220 }}
-            onChange={e => setProjection(e.target.value as ReportProjection)}>
-            <MenuItem value="MASKED">Masked (for sharing)</MenuItem>
-            <MenuItem value="RAW">RAW (restricted)</MenuItem>
-          </TextField>
-        : <Typography variant="caption">Exported files are masked for this account.</Typography>}
-      {disabled && <Typography variant="caption">Export is offered when the run has ended.</Typography>}
-      {state && <Typography variant="body2" role={state.error ? "alert" : "status"}>{state.text}{" "}
-        {state.href && <a href={state.href}>Download</a>}</Typography>}
     </Stack>
   );
 }

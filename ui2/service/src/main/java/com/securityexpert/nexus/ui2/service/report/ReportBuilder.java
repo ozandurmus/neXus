@@ -65,6 +65,7 @@ public interface ReportBuilder {
             case LIC_01 -> new LicenseExpiryReportBuilder();
             case POL_01 -> new PolicyProposalReportBuilder();
             case ACC_01 -> new AccessPathReportBuilder();
+            case EXP_01 -> new ExposureReportBuilder();
         };
     }
 

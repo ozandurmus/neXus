@@ -273,16 +273,18 @@ public final class ReportService {
                 : PolicyProposalReportBuilder.policyNotFound();
     }
 
-    /** ACC-01 only: an unknown access path run is refused with its named reason before a run row exists. */
+    /** ACC-01 and EXP-01: an unknown run is refused with its named reason before a run row exists. */
     private void requireStoredAccessRun(ReportTemplate template, ReportParameters parameters) {
         if (!template.accessRunParameter()) return;
+        boolean ruleQuery = template == ReportTemplate.EXP_01;
         boolean stored;
         try {
-            stored = parameters.accessRunId() != null && data.accessPath().runExists(parameters.accessRunId());
+            stored = parameters.accessRunId() != null && (ruleQuery ? data.ruleQueries().runExists(parameters.accessRunId())
+                    : data.accessPath().runExists(parameters.accessRunId()));
         } catch (IllegalStateException e) {
             throw new Refusal(503, "ACCESS_PATH_UNAVAILABLE", "The access path report is unavailable");
         }
-        if (!stored) throw AccessPathReportBuilder.notFound();
+        if (!stored) throw ruleQuery ? ExposureReportBuilder.notFound() : AccessPathReportBuilder.notFound();
     }
 
     /**

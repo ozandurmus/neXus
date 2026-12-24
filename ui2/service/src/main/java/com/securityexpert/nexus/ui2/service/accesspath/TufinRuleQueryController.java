@@ -12,6 +12,7 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
@@ -51,6 +52,26 @@ public final class TufinRuleQueryController {
         return write(request, actor -> service.start(actor, body));
     }
 
+    /** A query and the name it is kept under. */
+    public record SaveRequest(String name, TufinRuleQueryService.Request query) {
+    }
+
+    @PostMapping(BASE + "/saved")
+    public ResponseEntity<AccessPathResponse> save(@RequestBody SaveRequest body, HttpServletRequest request) {
+        return write(request, actor -> service.save(actor, null, body.name(), body.query()));
+    }
+
+    @PutMapping(BASE + "/saved/{queryId}")
+    public ResponseEntity<AccessPathResponse> update(@PathVariable String queryId, @RequestBody SaveRequest body,
+            HttpServletRequest request) {
+        return write(request, actor -> service.save(actor, queryId, body.name(), body.query()));
+    }
+
+    @PostMapping(BASE + "/saved/{queryId}/retire")
+    public ResponseEntity<AccessPathResponse> retire(@PathVariable String queryId, HttpServletRequest request) {
+        return write(request, actor -> service.retire(actor, queryId));
+    }
+
     @GetMapping(BASE + "/{runId}")
     public ResponseEntity<AccessPathResponse> run(@PathVariable String runId, HttpServletRequest request) {
         boolean masked = masked(request);
@@ -60,9 +81,11 @@ public final class TufinRuleQueryController {
     @GetMapping(BASE + "/{runId}/rows")
     public ResponseEntity<AccessPathResponse> rows(@PathVariable String runId, @RequestParam(name = "firewall") int firewall,
             @RequestParam(name = "section", defaultValue = "HIT") String section,
+            @RequestParam(name = "group", required = false) String group,
+            @RequestParam(name = "nonWeb", defaultValue = "false") boolean nonWeb,
             @RequestParam(name = "page", defaultValue = "0") int page, HttpServletRequest request) {
         boolean masked = masked(request);
-        return read(masked, () -> service.rows(runId, firewall, section, page, masked));
+        return read(masked, () -> service.rows(runId, firewall, section, group, nonWeb, page, masked));
     }
 
     @PostMapping(BASE + "/{runId}/cancel")

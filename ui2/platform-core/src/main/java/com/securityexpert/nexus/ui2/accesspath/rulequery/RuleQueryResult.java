@@ -54,13 +54,15 @@ public record RuleQueryResult(String notReadReason, List<Row> hits, List<Row> no
     /**
      * @param permitsRead       enabled permit rules of the policy
      * @param leftOut           why a permit is in neither list, as reason to number of rules
+     * @param nonWeb            of {@code hits}, the rules that certainly open a port other than 80 and 8080, per group
      * @param innerSourceRules  outbound query: rules left out only because their inner sources are not on the firewall's
      *                          own interfaces
      */
     public record Summary(int rulesRead, int permitsRead, int disabled, Map<String, Integer> hits, int excludedUserRules,
-            Map<String, Integer> leftOut, int innerSourceRules, int notEvaluated, int hitsNotKept, int notEvaluatedNotKept) {
+            Map<String, Integer> leftOut, int innerSourceRules, int notEvaluated, int hitsNotKept, int notEvaluatedNotKept,
+            Map<String, Integer> nonWeb) {
 
-        static final Summary EMPTY = new Summary(0, 0, 0, Map.of(), 0, Map.of(), 0, 0, 0, 0);
+        static final Summary EMPTY = new Summary(0, 0, 0, Map.of(), 0, Map.of(), 0, 0, 0, 0, Map.of());
     }
 
     public record RuleRef(String firewall, String policy, String ruleNumber, String name, String uid) {

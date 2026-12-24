@@ -14,7 +14,8 @@ import com.securityexpert.nexus.ui2.service.security.ActionRegistry;
  * docs/design/ADMIN_ACCOUNTS_REPORT_2026_11_30.md) and the standalone firewall licenses and expirations report LIC-01
  * (PO 2026-12-02; a {@code licenseScope} parameter, stored evidence only) and the Policy Insights cleanup and change proposal
  * report POL-01 (V353; Policy Insights Part R lane R-6, PO 2026-12-07: PDF, CSV and XLSX; one stored proposal, or one queue
- * of one policy) and the access path check export ACC-01 (V429; PO 2026-12-23: one stored access path run; PDF, CSV and XLSX).
+ * of one policy) and the access path check export ACC-01 (V429; PO 2026-12-23: one stored access path run; PDF, CSV and XLSX)
+ * and the Tufin rule query export EXP-01 (V432; PO 2026-12-23: one stored rule query run; PDF, CSV and XLSX).
  * Nothing else is generatable
  * ({@code report_run.template_id} check). Each template names the read action of every underlying domain it uses
  * (contract "Masking and RBAC": generating a report also requires those reads). Module structure step 2
@@ -69,6 +70,10 @@ public enum ReportTemplate {
     ACC_01("ACC-01", "Access path check (Tufin)", "Network / Security / Change",
             "Which of the asked source and destination pairs are blocked, by which firewall and rule, which rules do the other "
                     + "firewalls have, and which answers are missing or unreadable?",
+            List.of(ActionRegistry.ACCESS_PATH_REPORT_READ), false),
+    EXP_01("EXP-01", "Internet exposure and rule queries (Tufin)", "Network / Security / Change",
+            "Which rules are open from the internet or to the internet, which are any to any or match the asked addresses, "
+                    + "on which firewalls, and which firewalls were NOT READ and which rules were not evaluated?",
             List.of(ActionRegistry.ACCESS_PATH_REPORT_READ), false);
 
     private final String id;
@@ -156,9 +161,12 @@ public enum ReportTemplate {
         return this == POL_01;
     }
 
-    /** True for the template that takes one stored access path run id and no date range or framework (ACC-01). */
+    /**
+     * True for the templates that take one stored Tufin run id and no date range or framework: an access check run (ACC-01)
+     * or a rule query run (EXP-01).
+     */
     public boolean accessRunParameter() {
-        return this == ACC_01;
+        return this == ACC_01 || this == EXP_01;
     }
 
     /** Fail-closed lookup by the persisted id; an unknown id is empty, never a default template. */

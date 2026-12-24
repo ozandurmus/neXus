@@ -47,7 +47,8 @@ public final class XlsxReportRenderer implements ReportRenderer {
             CellStyle bold = wb.createCellStyle();
             bold.setFont(boldFont);
 
-            if (AccessPathReportBuilder.TEMPLATE_ID.equals(d.templateId())) {
+            if (AccessPathReportBuilder.TEMPLATE_ID.equals(d.templateId())
+                    || ExposureReportBuilder.TEMPLATE_ID.equals(d.templateId())) {
                 AccessPathReportBuilder.writeWorkbook(wb, bold, d);
                 return finish(wb, d);
             }

@@ -85,4 +85,12 @@ public interface ReportData {
     default AccessPathReportBuilder.Source accessPath() {
         throw new IllegalStateException("The access path report is unavailable; the export cannot be built");
     }
+
+    /**
+     * The stored Tufin rule query runs for EXP-01. Without a source the build fails closed: an absent source is never
+     * printed as "no rules".
+     */
+    default ExposureReportBuilder.Source ruleQueries() {
+        throw new IllegalStateException("The rule queries are unavailable; the export cannot be built");
+    }
 }

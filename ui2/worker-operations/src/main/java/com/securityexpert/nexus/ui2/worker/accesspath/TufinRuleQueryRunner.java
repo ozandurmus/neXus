@@ -327,7 +327,9 @@ public final class TufinRuleQueryRunner implements AutoCloseable {
         boolean policyDiffers = false;
         if (!holder) {
             if (internet && known.problem() != null) return Outcome.notRead(known.problem());
-            if (internet && known.interfaceNetworks().isEmpty()) return Outcome.notRead("NO_INTERFACE_NETWORKS");
+            if (internet && !input.leaveOutInterfaceNetworks() && known.interfaceNetworks().isEmpty()) {
+                return Outcome.notRead("NO_INTERFACE_NETWORKS");
+            }
             if (family == FirewallContext.Family.CHECK_POINT) {
                 String listed = device.installedPolicy() == null || device.installedPolicy().isBlank() ? null
                         : device.installedPolicy();
@@ -354,7 +356,8 @@ public final class TufinRuleQueryRunner implements AutoCloseable {
         if (owner == null) return Outcome.notRead(anyRules ? "INSTALLED_POLICY_RULES_NOT_FOUND" : "NO_RULES");
         lists.objects(owner.id());
         FirewallContext context = new FirewallContext(device.name(), device.vendor(), family, owner.name(), policy,
-                known.interfaceNetworks(), known.outsideInterfaces(), known.externalZones());
+                input.leaveOutInterfaceNetworks() ? List.of() : known.interfaceNetworks(), known.outsideInterfaces(),
+                known.externalZones());
         RuleQueryResult result = RuleQueryEvaluator.evaluate(input, context, rules, lists.networks, lists.services);
         if (result.notReadReason() != null) return Outcome.notRead(result.notReadReason());
         Map<String, Object> summary = new LinkedHashMap<>();
@@ -364,7 +367,7 @@ public final class TufinRuleQueryRunner implements AutoCloseable {
         summary.put("installedPolicySource", policySource);
         summary.put("installedPolicyDiffers", policyDiffers);
         summary.put("inventoryCollectedAt", known.collectedAt() == null ? null : known.collectedAt().toString());
-        summary.put("interfaceNetworks", known.interfaceNetworks());
+        summary.put("interfaceNetworks", context.interfaceNetworks());
         summary.put("counts", result.summary());
         summary.put("addresses", result.addresses());
         return new Outcome(null, summary, result);

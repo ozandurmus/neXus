@@ -47,7 +47,7 @@ class ReportMaskingBytesTest {
      * service: {@code AccessPathReportBuilderTest} scans its masked bytes.
      */
     @ParameterizedTest
-    @EnumSource(value = ReportTemplate.class, mode = EnumSource.Mode.EXCLUDE, names = {"ZM_01", "ACI_01", "POL_01", "ACC_01"})
+    @EnumSource(value = ReportTemplate.class, mode = EnumSource.Mode.EXCLUDE, names = {"ZM_01", "ACI_01", "POL_01", "ACC_01", "EXP_01"})
     void maskedFilesOfEveryReportCarryNoRawIdentity(ReportTemplate template) throws Exception {
         ReportDocument doc = ReportBuilder.forTemplate(template).build(ReportFixtures.context(template), new ReportFixtures.Data());
         ReportDocument masked = ReportFixtures.masker().project(doc, ProjectionMode.MASKED);

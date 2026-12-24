@@ -28,6 +28,7 @@ public final class JooqReportData implements ReportData {
     private com.securityexpert.nexus.ui2.persistence.device.configuration.DeviceAdminAccountRepository adminAccounts;
     private PolicyProposalReportBuilder.Source policyProposals;
     private AccessPathReportBuilder.Source accessPath;
+    private ExposureReportBuilder.Source ruleQueries;
 
     public JooqReportData(JooqReportReadRepository reads, DeviceRepository devices, CpFailoverService failover) {
         this(reads, devices, failover, null);
@@ -71,6 +72,20 @@ public final class JooqReportData implements ReportData {
     public JooqReportData withAccessPath(AccessPathReportBuilder.Source source) {
         this.accessPath = source;
         return this;
+    }
+
+    /** The stored Tufin rule query runs EXP-01 reads. */
+    public JooqReportData withRuleQueries(ExposureReportBuilder.Source source) {
+        this.ruleQueries = source;
+        return this;
+    }
+
+    @Override
+    public ExposureReportBuilder.Source ruleQueries() {
+        if (ruleQueries == null) {
+            throw new IllegalStateException("The rule queries are unavailable; the export cannot be built");
+        }
+        return ruleQueries;
     }
 
     @Override

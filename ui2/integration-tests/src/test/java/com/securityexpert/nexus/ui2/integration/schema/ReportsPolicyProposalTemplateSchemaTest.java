@@ -37,7 +37,8 @@ class ReportsPolicyProposalTemplateSchemaTest {
     void pol01IsAdmittedTheOlderTemplateIdsStillAreAndAnyOtherIdIsRefused() throws Exception {
         try (var fixture = Ui2PostgresFixture.createAndMigrate("reports_pol_template")) {
             var store = new JooqReportRunStore(new JooqTransactionBoundary(DSL.using(fixture.appDataSource(), SQLDialect.POSTGRES)));
-            for (String id : List.of("RPT-01", "RPT-02", "RPT-03", "RPT-05", "RPT-17", "ZM-01", "ACI-01", "ADM-01", "LIC-01", "POL-01", "ACC-01")) {
+            for (String id : List.of("RPT-01", "RPT-02", "RPT-03", "RPT-05", "RPT-17", "ZM-01", "ACI-01", "ADM-01", "LIC-01", "POL-01", "ACC-01",
+                    "EXP-01")) {
                 RunRow row = queued(id);
                 store.insertQueued(row);
                 assertEquals(id, store.find(row.runId()).orElseThrow().templateId(), id + " is admitted");
