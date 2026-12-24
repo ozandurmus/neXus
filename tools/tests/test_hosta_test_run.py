@@ -665,6 +665,138 @@ def test_named_integration_classes_narrow_the_scope_the_job_env_and_the_shard():
     assert shard["integration_tests"] == classes and all("integration_tests" not in s for s in plan["shards"] if s is not shard)
 
 
+# ------------------------------------------------------------------------------------------------ waiting and second tries
+
+def waiting_limit():
+    limit = driver.RunLimit(RUN_NAME, 2700, 0.0)
+    assert limit.host_line("WAIT 3 0", 10.0)
+    return limit
+
+
+def test_the_time_limit_starts_with_the_job_however_long_the_wait_was():
+    limit = waiting_limit()
+    assert limit.left(4000.0) > 0, "a wait longer than the limit does not end the run"
+    assert limit.host_line(remote.STARTED, 4000.0) and limit.left(4000.0) == 2700
+    assert limit.host_line("WAIT 1 100", 5000.0)  # a second Job of the same run waits: the limit stands still
+    assert limit.host_line(remote.STARTED, 5600.0)
+    assert limit.left(5600.0) == 4000 + 2700 + 600 - 5600 and limit.reason() == "session_deadline"
+    silent = driver.RunLimit(RUN_NAME, 2700, 0.0)  # nothing heard: bounded as before
+    assert silent.left(2700.0) == 0 and silent.reason() == "session_deadline"
+    assert not silent.host_line(".", 1.0) and not silent.host_line("WAIT x", 1.0) and not silent.host_line("RESULT {}", 1.0)
+
+
+def test_the_wait_has_the_bound_of_the_host_side_and_each_shard_counts_its_own():
+    limit = waiting_limit()
+    end = 10.0 + remote.QUEUE_WAIT_MAX_S + driver.HOST_MARGIN_S
+    assert limit.left(end - 1) == 1 and limit.left(end) == 0 and limit.reason() == "queue_timeout"
+    running = driver.RunLimit("ui2-test-run-ffffffffffff", 2700, 0.0)
+    running.host_line(remote.STARTED, 10.0)
+    assert running.left(2710.0) == 0 and running.reason() == "session_deadline" and limit.left(2710.0) > 0
+
+
+def test_a_waiting_run_says_its_place_at_once_and_at_least_every_minute():
+    limit = driver.RunLimit(RUN_NAME, 2700, 0.0)
+    assert limit.notice(5.0) is None
+    limit.host_line("WAIT 3 0", 10.0)
+    assert limit.notice(10.0) == "[hosta-test] %s waiting for a test pod: place 3 in line, 0 min waited" % RUN_NAME
+    printed = []
+    for now in range(11, 400):
+        if now % 5 == 0:
+            limit.host_line("WAIT 2 %d" % (now - 10), float(now))
+        if limit.notice(float(now)):
+            printed.append(now)
+    assert printed and max(b - a for a, b in zip([10] + printed, printed)) <= 60
+    assert limit.notice(1000.0).endswith("place 2 in line, 16 min waited")
+    limit.host_line("WAIT 0 1200", 2000.0)
+    assert limit.notice(2000.0).endswith("no free pod in the quota, 20 min waited")
+    limit.host_line(remote.STARTED, 2001.0)
+    assert limit.notice(3000.0) is None
+
+
+def test_the_waiting_line_is_printed_on_stderr_and_stdout_keeps_its_one_line(host):
+    command = [sys.executable, str(ROOT / "tools" / "delivery" / "hosta_test_run.py"), "--repo", str(host["repo"]),
+               "--java", "full"]
+    done = subprocess.run(command, env=dict(host["env"], FAKE_KUBE_MODE="quota"), capture_output=True, text=True,
+                          timeout=120)
+    result = json.loads(done.stdout)
+    assert done.returncode == 0 and result["taken_over_s"] == 0 and len(done.stdout.strip().splitlines()) == 1
+    assert "waiting for a test pod: place 1 in line, 0 min waited" in done.stderr
+    assert "sending the candidate to HOST-A" in done.stderr
+
+
+def shard_answer(scope_, status="PASS", tests=40, **extra):
+    summary = {"status": status, "reason": "none", "phases": [phase(tests=tests)] if status == "PASS" else
+               [phase(status=status, exit_code=1, failures=1, failed=["ATest.a"])]}
+    return dict({"status": status, "reason": "none", "summary": summary, "run": RUN_NAME, "queued_s": 70, "host_s": 90}, **extra)
+
+
+SHARDS = [{"java": "scoped", "tasks": [":%s:test" % name], "integration": False, "vitest": False} for name in ("a", "b")]
+
+
+def try_shards(passed_file, answers, tree="b" * 40, now=lambda: 5000.0):
+    ran = []
+
+    def runner(repo, commit, tree_, scope_, timeout_s, host, cancel=None, clock=None):
+        name = scope_["tasks"][0]
+        ran.append(name)
+        return answers[name]
+    merged, reports = driver.run_shards(Path("."), "a" * 40, tree, SHARDS, 300, "h", runner=runner,
+                                        passed=driver.PassedShards(passed_file, tree, now=now))
+    return merged, reports, sorted(ran)
+
+
+def test_a_passed_shard_is_not_run_again_on_the_second_try(tmp_path):
+    passed = tmp_path / "passed.json"
+    died = {"status": "ERROR", "reason": "preempted", "run": "ui2-test-run-ffffffffffff"}
+    first = shard_answer(SHARDS[0], run="ui2-test-run-aaaaaaaaaaaa")
+    # :a passes before :b dies
+    driver.PassedShards(passed, "b" * 40, now=lambda: 5000.0).add(SHARDS[0], first)
+    merged, reports, ran = try_shards(passed, {":a:test": died, ":b:test": shard_answer(SHARDS[1], tests=2)})
+    assert ran == [":b:test"] and merged["status"] == "PASS" and merged["run"] == "ui2-test-run-aaaaaaaaaaaa"
+    assert reports[0]["taken_over"] is True and reports[0]["run"] == "ui2-test-run-aaaaaaaaaaaa"
+    assert merged["summary"]["phases"][0]["tests"] == 42 and merged["queued_s"] == 70
+
+
+def test_the_shards_that_passed_are_written_and_a_failed_one_is_not(tmp_path):
+    passed = tmp_path / "passed.json"
+    _, _, ran = try_shards(passed, {":a:test": shard_answer(SHARDS[0]), ":b:test": shard_answer(SHARDS[1], "FAIL")})
+    assert ran == [":a:test", ":b:test"]
+    _, _, ran = try_shards(passed, {":a:test": shard_answer(SHARDS[0]), ":b:test": shard_answer(SHARDS[1])})
+    assert ran == [":b:test"]
+
+
+def test_another_tree_another_scope_an_old_result_or_an_unreadable_file_is_not_taken_over(tmp_path):
+    passed = tmp_path / "passed.json"
+    keep = driver.PassedShards(passed, "b" * 40, now=lambda: 5000.0)
+    keep.add(SHARDS[0], shard_answer(SHARDS[0]))
+    keep.add(SHARDS[1], shard_answer(SHARDS[1], "FAIL"))
+    assert keep.find(SHARDS[0])["status"] == "PASS" and keep.find(SHARDS[1]) is None
+    assert keep.find(dict(SHARDS[0], integration=True)) is None
+    assert driver.PassedShards(passed, "c" * 40, now=lambda: 5000.0).find(SHARDS[0]) is None
+    at_the_end = 5000.0 + driver.PASSED_MAX_AGE_S
+    assert driver.PassedShards(passed, "b" * 40, now=lambda: at_the_end).find(SHARDS[0])
+    assert driver.PassedShards(passed, "b" * 40, now=lambda: at_the_end + 1).find(SHARDS[0]) is None
+    assert driver.PASSED_MAX_AGE_S == 7200
+    record, = json.loads(passed.read_text())
+    record["result"]["summary"]["phases"] = []  # not a summary the host could have answered
+    passed.write_text(json.dumps([record]))
+    assert keep.find(SHARDS[0]) is None
+    for content in ("not json", "{}", "[1]"):
+        passed.write_text(content)
+        assert keep.find(SHARDS[0]) is None
+    unwritable = driver.PassedShards(tmp_path / "no" / "such" / "file", "b" * 40)
+    unwritable.add(SHARDS[0], shard_answer(SHARDS[0]))
+    assert unwritable.find(SHARDS[0]) is None
+
+
+def test_the_host_result_may_carry_the_waiting_time_taken_over():
+    line = "RESULT " + json.dumps({"status": "TIMEOUT", "reason": "queue_timeout", "run": RUN_NAME, "commit": "a" * 40,
+                                   "tree": "b" * 40, "queued_s": 5400, "taken_over_s": 1200})
+    assert driver.parse_result([line], RUN_NAME, "a" * 40, "b" * 40)["taken_over_s"] == 1200
+    bad = line.replace("1200", "-1")
+    assert driver.parse_result([bad], RUN_NAME, "a" * 40, "b" * 40)["reason"] == "invalid_host_result"
+
+
 # ------------------------------------------------------------------------------------------------ pod runner
 
 JAVA = shutil.which("java")

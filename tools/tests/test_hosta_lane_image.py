@@ -172,7 +172,7 @@ def decision(tmp_path, monkeypatch):
                             check=True).stdout
     calls, answers = [], []
 
-    def fake_execute(name, commit_, repo, template, files, scope, image, started, deadline, deadline_s, state):
+    def fake_execute(name, commit_, repo, template, files, scope, image, started, deadline_s, state):
         calls.append(("execute", image))
         return answers.pop(0)
     monkeypatch.setattr(remote, "execute", fake_execute)
