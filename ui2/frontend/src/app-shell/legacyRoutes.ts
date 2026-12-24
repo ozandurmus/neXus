@@ -155,6 +155,11 @@ function finalizeResolution(
   };
 }
 
+/** The Tufin query tab of Reports is a destination of its own; every other Reports address is the Reports entry. */
+function reportsLeaf(params: URLSearchParams): string {
+  return params.get("tab") === "tufin" ? "tufin-query" : "reports";
+}
+
 /**
  * Resolves any legacy or canonical `(pathname, search, hash)` address to its single canonical Schema v1
  * `/m/<module>/<entry>`, `/admin/<page>`, `/home`, or `/reports` route and navigation metadata.
@@ -206,7 +211,7 @@ export function rewriteToCanonicalUrl(
     return finalizeResolution(rawPathname, normalizedSearch, hash, "/reports", params, {
       screen: "reports",
       owner: "shell",
-      leafId: "reports",
+      leafId: reportsLeaf(params),
       railId: "reports",
     });
   }
@@ -679,7 +684,7 @@ export function rewriteToCanonicalUrl(
     return finalizeResolution(rawPathname, normalizedSearch, hash, "/reports", params, {
       screen: "reports",
       owner: "shell",
-      leafId: "reports",
+      leafId: reportsLeaf(params),
       railId: "reports",
     });
   }

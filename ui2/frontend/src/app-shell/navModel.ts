@@ -222,8 +222,9 @@ const adminLeaf = (
 });
 
 /**
- * Exhaustive 31-leaf destination catalog (OVERWATCH_MODULE_STRUCTURE_CONTRACT.md section 2.1 rows 1-30, and Labels,
- * PO_DECISION_RECORD_2026_12_23_FIREWALL_AND_POLICY_LABELS.md).
+ * Exhaustive 32-leaf destination catalog (OVERWATCH_MODULE_STRUCTURE_CONTRACT.md section 2.1 rows 1-30, Labels,
+ * PO_DECISION_RECORD_2026_12_23_FIREWALL_AND_POLICY_LABELS.md, and Tufin query,
+ * PO_DECISION_RECORD_2026_12_23_ACCESS_PATH_REPORT_TUFIN_BACKED.md).
  * Every existing screen and tab destination remains addressable and searchable with zero lost capability.
  */
 export const NAV_LEAVES: readonly NavLeaf[] = [
@@ -247,6 +248,7 @@ export const NAV_LEAVES: readonly NavLeaf[] = [
   { id: "operations-script-execution", label: "Script execution", screen: "operations", href: "/m/operations/automation?tab=scripts", legacyHref: "?screen=operations&tab=script-execution", owner: "operations", railId: "operations-automation" },
   { id: "operations-event-trigger", label: "Event trigger", screen: "operations", href: "/admin/collection?section=event-trigger", legacyHref: "?screen=operations&tab=event-trigger", owner: "shell", railId: "admin-collection", adminSection: "fleet-setup" },
   { id: "reports", label: "Reports", screen: "reports", href: "/reports", legacyHref: "?screen=reports", owner: "shell", railId: "reports" },
+  { id: "tufin-query", label: "Tufin query", screen: "reports", href: "/reports?tab=tufin", legacyHref: "?screen=reports&tab=tufin", owner: "shell", railId: "reports" },
   { id: "packet-analysis", label: "Packet analysis", screen: "packet_analysis", href: "/m/operations/forensics", legacyHref: "?screen=packet_analysis", owner: "operations", railId: "operations-forensics", requiredPlane: "PacketAnalysis" },
   { id: "sanitizer", label: "Data sanitizer", screen: "sanitizer", href: "/m/operations/forensics?tab=sanitizer", legacyHref: "?screen=sanitizer", owner: "operations", railId: "operations-forensics", requiredPlane: "Sanitizer" },
   { id: "diagnostics", label: "Diagnostics", screen: "diagnostics", href: "/m/operations/diagnostics", legacyHref: "?screen=diagnostics", owner: "operations", railId: "operations-diagnostics" },
@@ -465,7 +467,7 @@ export function leafShown(
     : (sessionOrPermissions as NavSessionGrants | null | undefined);
 
   if (leaf.engineeringOnly) return engineeringShown(session);
-  if (leaf.id === "reports") return reportsShown(session);
+  if (leaf.screen === "reports") return reportsShown(session);
 
   if (leaf.owner !== "shell") {
     if (session && session.entitledModules !== undefined) {

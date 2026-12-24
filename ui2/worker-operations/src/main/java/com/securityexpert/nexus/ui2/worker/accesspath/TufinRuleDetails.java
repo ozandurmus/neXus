@@ -50,6 +50,7 @@ final class TufinRuleDetails {
     static final int MAX_OBJECTS = 50_000;
 
     private static final Set<String> ROLES = Set.of("identity_role", "access_role");
+    private static final Set<String> PORTED = Set.of("6", "17", "132");
 
     private record RuleKey(String device, String uid) {
     }
@@ -367,6 +368,10 @@ final class TufinRuleDetails {
             String max = text(object, "max");
             return (word.isEmpty() ? "" : word + " ") + min + (max == null || max.equals(min) ? "" : "-" + max);
         }
+        // A service of a protocol that has no ports (ESP, AH, GRE; ICMP as a whole). TCP, UDP or SCTP without a port
+        // is not taken to mean every port, so it stays undefined.
+        String protocol = text(object, "protocol");
+        if (ip == null && protocol != null && protocol.matches("[0-9]{1,3}") && !PORTED.contains(protocol)) return "ip " + protocol;
         return "";
     }
 

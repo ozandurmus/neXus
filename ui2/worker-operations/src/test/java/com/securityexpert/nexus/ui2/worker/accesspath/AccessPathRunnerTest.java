@@ -86,6 +86,9 @@ class AccessPathRunnerTest {
             throw new UnsupportedOperationException();
         }
 
+        @Override public void markUnsaved(String actor, String queryId) {
+        }
+
         @Override public boolean retire(String actor, String queryId) {
             throw new UnsupportedOperationException();
         }

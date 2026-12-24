@@ -77,4 +77,12 @@ public interface ReportData {
     default PolicyProposalReportBuilder.Source policyProposals() {
         throw new IllegalStateException("Policy proposals are unavailable; the proposal report cannot be built");
     }
+
+    /**
+     * The stored access path runs for ACC-01. Without a source the build fails closed: an absent source is never printed as
+     * "no pairs".
+     */
+    default AccessPathReportBuilder.Source accessPath() {
+        throw new IllegalStateException("The access path report is unavailable; the export cannot be built");
+    }
 }

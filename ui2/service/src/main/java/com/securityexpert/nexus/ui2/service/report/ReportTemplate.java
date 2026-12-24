@@ -14,7 +14,8 @@ import com.securityexpert.nexus.ui2.service.security.ActionRegistry;
  * docs/design/ADMIN_ACCOUNTS_REPORT_2026_11_30.md) and the standalone firewall licenses and expirations report LIC-01
  * (PO 2026-12-02; a {@code licenseScope} parameter, stored evidence only) and the Policy Insights cleanup and change proposal
  * report POL-01 (V353; Policy Insights Part R lane R-6, PO 2026-12-07: PDF, CSV and XLSX; one stored proposal, or one queue
- * of one policy). Nothing else is generatable
+ * of one policy) and the access path check export ACC-01 (V429; PO 2026-12-23: one stored access path run; PDF, CSV and XLSX).
+ * Nothing else is generatable
  * ({@code report_run.template_id} check). Each template names the read action of every underlying domain it uses
  * (contract "Masking and RBAC": generating a report also requires those reads). Module structure step 2
  * (OVERWATCH_MODULE_STRUCTURE_CONTRACT.md section 4.4): those reads are also the template's source modules -- the
@@ -64,7 +65,11 @@ public enum ReportTemplate {
             "Which rules does one stored Policy Insights proposal (or one Insights queue of one policy) name, with which "
                     + "finding, evidence grade and chosen option, how current is the stored policy snapshot behind it, and "
                     + "what does the report not cover?",
-            List.of(ActionRegistry.POLICY_READ), false);
+            List.of(ActionRegistry.POLICY_READ), false),
+    ACC_01("ACC-01", "Access path check (Tufin)", "Network / Security / Change",
+            "Which of the asked source and destination pairs are blocked, by which firewall and rule, which rules do the other "
+                    + "firewalls have, and which answers are missing or unreadable?",
+            List.of(ActionRegistry.ACCESS_PATH_REPORT_READ), false);
 
     private final String id;
     private final String title;
@@ -149,6 +154,11 @@ public enum ReportTemplate {
      */
     public boolean policyProposalParameters() {
         return this == POL_01;
+    }
+
+    /** True for the template that takes one stored access path run id and no date range or framework (ACC-01). */
+    public boolean accessRunParameter() {
+        return this == ACC_01;
     }
 
     /** Fail-closed lookup by the persisted id; an unknown id is empty, never a default template. */

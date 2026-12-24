@@ -33,7 +33,15 @@ import com.securityexpert.nexus.ui2.service.zonematrix.ZoneMatrixSummaryView;
  */
 public record ReportParameters(LocalDate from, LocalDate to, String framework, String policyId, String outcome,
         boolean includeBlocksAppendix, String assessmentId, String licenseScope, String proposalId, String findingQueue,
-        Integer unusedDays, boolean unusedDaysFromSetting, String findingAction) {
+        Integer unusedDays, boolean unusedDaysFromSetting, String findingAction, String accessRunId) {
+
+    /** Every parameter but the access path run of ACC-01. */
+    public ReportParameters(LocalDate from, LocalDate to, String framework, String policyId, String outcome,
+            boolean includeBlocksAppendix, String assessmentId, String licenseScope, String proposalId, String findingQueue,
+            Integer unusedDays, boolean unusedDaysFromSetting, String findingAction) {
+        this(from, to, framework, policyId, outcome, includeBlocksAppendix, assessmentId, licenseScope, proposalId, findingQueue,
+                unusedDays, unusedDaysFromSetting, findingAction, null);
+    }
 
     /** Every parameter but the Broad queue's rule action filter. */
     public ReportParameters(LocalDate from, LocalDate to, String framework, String policyId, String outcome,
@@ -90,6 +98,8 @@ public record ReportParameters(LocalDate from, LocalDate to, String framework, S
     /** The closed LIC-01 license scopes; {@link #DEFAULT_LICENSE_SCOPE} when omitted. */
     public static final List<String> LICENSE_SCOPES = List.of("EXPIRED", "EXPIRING_30", "EXPIRING_90", "ALL");
     public static final String DEFAULT_LICENSE_SCOPE = "EXPIRED";
+    /** The {@code parameters_json} key of the ACC-01 access path run id. */
+    public static final String ACCESS_RUN_ID = "access_run_id";
     /** The {@code parameters_json} keys of POL-01. */
     public static final String PROPOSAL_ID = "proposal_id";
     public static final String POLICY_ID = "policy_id";
@@ -181,6 +191,17 @@ public record ReportParameters(LocalDate from, LocalDate to, String framework, S
         } else if (licenseScope != null) {
             throw new Invalid("INVALID_PARAMETER", "This report takes no license scope");
         }
+        if (template.accessRunParameter()) {
+            if (from != null && !from.isBlank() || to != null && !to.isBlank()) {
+                throw new Invalid("INVALID_PARAMETER", "This report takes no date range, only one access path run id");
+            }
+            if (framework != null && !framework.isBlank()) throw new Invalid("INVALID_FRAMEWORK", "This report takes no framework");
+            if (policyId != null || outcome != null || Boolean.TRUE.equals(includeBlocksAppendix) || assessmentId != null) {
+                throw new Invalid("INVALID_PARAMETER", "This report takes no zone matrix or assessment parameter");
+            }
+            LocalDate today = now.atZone(JobWindowPolicy.ZONE_ID).toLocalDate();
+            return new ReportParameters(today, today, null);
+        }
         if (template.assessmentParameter()) {
             if (from != null && !from.isBlank() || to != null && !to.isBlank()) {
                 throw new Invalid("INVALID_PARAMETER", "This report takes no date range, only one assessment id");
@@ -243,6 +264,19 @@ public record ReportParameters(LocalDate from, LocalDate to, String framework, S
         if (!FINDING_ACTIONS.contains(value)) throw new Invalid("INVALID_FINDING_ACTION", "Unknown rule action filter");
         return new ReportParameters(from, to, framework, policyId, outcome, includeBlocksAppendix, assessmentId, licenseScope,
                 proposalId, findingQueue, unusedDays, unusedDaysFromSetting, value);
+    }
+
+    /** {@code this} with ACC-01's access path run id; required there, refused on every other template. */
+    public ReportParameters withAccessRun(ReportTemplate template, String runId) {
+        String value = runId == null ? "" : runId.strip();
+        if (!template.accessRunParameter()) {
+            if (runId != null) throw new Invalid("INVALID_PARAMETER", "This report takes no access path run id");
+            return this;
+        }
+        if (value.isEmpty()) throw new Invalid("ACCESS_RUN_ID_REQUIRED", "This report needs the id of one access path run");
+        if (!UUID_SHAPE.matcher(value).matches()) throw new Invalid("INVALID_ACCESS_RUN_ID", "Run ids are opaque UUIDs");
+        return new ReportParameters(from, to, framework, policyId, outcome, includeBlocksAppendix, assessmentId, licenseScope,
+                proposalId, findingQueue, unusedDays, unusedDaysFromSetting, findingAction, value);
     }
 
     /** POL-01: one stored proposal, or one policy with one finding queue; never a date range, framework or zone matrix parameter. */
@@ -309,6 +343,11 @@ public record ReportParameters(LocalDate from, LocalDate to, String framework, S
     /** Stable key order for {@code parameters_json} and every rendered header. */
     public Map<String, String> asMap() {
         Map<String, String> m = new LinkedHashMap<>();
+        // ACC-01 is one stored access path run as it is: no date range is part of its run.
+        if (accessRunId != null) {
+            m.put(ACCESS_RUN_ID, accessRunId);
+            return m;
+        }
         // POL-01 is one stored proposal, or one policy queue as stored now: no date range is part of its run.
         if (proposalId != null) {
             m.put(PROPOSAL_ID, proposalId);

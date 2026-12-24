@@ -17,7 +17,7 @@ export interface TabCoverageRow {
   readonly moved?: readonly string[];
 }
 export const TAB_COVERAGE: readonly TabCoverageRow[] = [
-  { screen: "reports", tabList: "Reports sections", labels: ["Catalog", "Run & preview", "History"] },
+  { screen: "reports", tabList: "Reports sections", labels: ["Catalog", "Run & preview", "History", "Tufin query"] },
   { screen: "inventory", tabList: "Lifecycle view", labels: ["Fleet", "Catalog", "Vulnerabilities", "Recent upgrades"],
     href: "/m/inventory/lifecycle", query: "screen=inventory&view=lifecycle", heading: "Lifecycle and security" },
   { screen: "inventory", tabList: "Labels sections", labels: ["Firewalls", "Policies", "Networks", "Groups and labels"],

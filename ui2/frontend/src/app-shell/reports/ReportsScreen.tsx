@@ -8,19 +8,25 @@ import {
 import { M3Button, M3Tabs, StatusChip } from "../../ui-kit/M3Widgets";
 import { ScreenHeader, ScreenRoot } from "../../ui-kit/ScreenLayout";
 import { formatStamp } from "../../ui-kit/time";
-import { urlParam } from "../urlParams";
+import { urlParam, useLocationSearch, writeUrlParams } from "../urlParams";
 import { useFetchOnMount } from "../../ui-kit/useFetchOnMount";
 import { m3 } from "../../theme/m3Theme";
 import { ReportRetentionControl } from "./ReportRetentionControl";
 import { FRAMEWORK_LABELS, ReportDocumentPanel, parameterLabel, parametersSummary, planeLine, toneOf } from "./ReportDocumentPanel";
+import { TufinQueryPanel } from "./tufin/TufinQueryPanel";
 
 export { ReportDocumentPanel, parameterLabel };
 
 /**
- * Reports R1 (docs/design/REPORTS_R1_CONTRACT.md "UI"): Catalog, Run & preview, History. The server builds, masks
+ * Reports R1 (docs/design/REPORTS_R1_CONTRACT.md "UI"): Catalog, Run & preview, History, and the Tufin query tab
+ * (PO 2026-12-23: ready-made questions to Tufin). The server builds, masks
  * and stamps every report; this screen renders what it receives and offers RAW only when the server says the session
  * holds it (`permissions.raw_view`), never from a role of its own.
  */
+
+const TUFIN_TAB = 3;
+/** ACC-01 is made from a stored access check run, so it has no run form of its own. */
+const TUFIN_TEMPLATE = "ACC-01";
 
 export const REPORT_FORMATS: readonly ReportFormat[] = ["PDF", "XLSX", "CSV"];
 
@@ -111,23 +117,34 @@ export function ReportsScreen() {
   const catalogue = useFetchOnMount(getReportCatalogue, reportError);
   const focusRun = runFromUrl();
   const urlTemplate = templateFromUrl();
-  const [tab, setTab] = useState(focusRun ? 2 : urlTemplate ? 1 : 0);
-  const [template, setTemplate] = useState(urlTemplate ?? "RPT-01");
+  const search = useLocationSearch();
+  const tufinAddressed = new URLSearchParams(search).get("tab") === "tufin" || urlTemplate === TUFIN_TEMPLATE;
+  const [tab, setTab] = useState(focusRun ? 2 : tufinAddressed ? TUFIN_TAB : urlTemplate ? 1 : 0);
+  // A link to the tab (the global search) opens it on a screen that is already shown.
+  useEffect(() => { if (tufinAddressed) setTab(TUFIN_TAB); }, [tufinAddressed]);
+  const changeTab = (next: number) => { setTab(next); writeUrlParams({ tab: next === TUFIN_TAB ? "tufin" : null }); };
+  const [template, setTemplate] = useState(urlTemplate && urlTemplate !== TUFIN_TEMPLATE ? urlTemplate : "RPT-01");
   const [historyKey, setHistoryKey] = useState(0);
   const masked = catalogue.data?.permissions.masked ?? true;
-  const open = (id: string) => { setTemplate(id); setTab(1); };
+  const open = (id: string) => {
+    if (id === TUFIN_TEMPLATE) { changeTab(TUFIN_TAB); return; }
+    setTemplate(id); changeTab(1);
+  };
   return (
     <ScreenRoot screenType="summary">
       <ScreenHeader title="Reports"
-        subtitle="Predefined reports built from stored evidence only: no device is contacted. Every report and section states its data age and coverage, and UNKNOWN is shown as its own category."
+        subtitle={tab === TUFIN_TAB
+          ? "Ready-made questions to Tufin: no device is contacted. A result is what Tufin said at its read time, and UNKNOWN is shown as its own category."
+          : "Predefined reports built from stored evidence only: no device is contacted. Every report and section states its data age and coverage, and UNKNOWN is shown as its own category."}
         actions={catalogue.data ? <StatusChip tone={masked ? "neutral" : "warn"}
           label={masked ? "Masked" : catalogue.data.permissions.raw_view ? "RAW available" : "Masked"} /> : undefined} />
-      <M3Tabs ariaLabel="Reports sections" value={tab} onChange={setTab} tabs={[
+      <M3Tabs ariaLabel="Reports sections" value={tab} onChange={changeTab} tabs={[
         { label: "Catalog", panel: <CataloguePanel catalogue={catalogue.data} error={catalogue.error} onRetry={catalogue.refresh} onOpen={open} /> },
         { label: "Run & preview", panel: <RunPanel catalogue={catalogue.data} error={catalogue.error} template={template} onTemplate={setTemplate}
           onGenerated={() => setHistoryKey(k => k + 1)} /> },
         { label: "History", panel: <HistoryPanel key={historyKey} focusRun={focusRun} templates={catalogue.data?.templates ?? []}
           retentionDays={catalogue.data?.retention_days ?? null} onRetentionChanged={catalogue.refresh} /> },
+        { label: "Tufin query", panel: <TufinQueryPanel rawAllowed={catalogue.data?.permissions.raw_view ?? false} /> },
       ]} />
     </ScreenRoot>
   );
@@ -189,7 +206,8 @@ function RunPanel({ catalogue, error, template, onTemplate, onGenerated }: {
   const policies = useZoneMatrixPolicies(zoneMatrix);
   if (error) return <Alert severity="error">The report catalogue could not be read: {error}</Alert>;
   if (!catalogue) return <Typography>Reading the report catalogue…</Typography>;
-  const card = catalogue.templates.find(t => t.template_id === template) ?? catalogue.templates[0];
+  const runnable = catalogue.templates.filter(t => !t.access_run_parameter);
+  const card = runnable.find(t => t.template_id === template) ?? runnable[0];
   if (!card) return <Typography>No report is available.</Typography>;
   const rawAllowed = catalogue.permissions.raw_view;
   const effectiveProjection: ReportProjection = rawAllowed ? projection : "MASKED";
@@ -249,7 +267,7 @@ function RunPanel({ catalogue, error, template, onTemplate, onGenerated }: {
       <Stack direction="row" spacing={1} sx={{ flexWrap: "wrap", gap: 1, alignItems: "center" }}>
         <TextField label="Report" select size="small" value={card.template_id} onChange={e => { onTemplate(e.target.value); setDoc(null); }}
           sx={{ minWidth: 320 }}>
-          {catalogue.templates.map(t => <MenuItem key={t.template_id} value={t.template_id}>{t.template_id} · {t.title}</MenuItem>)}
+          {runnable.map(t => <MenuItem key={t.template_id} value={t.template_id}>{t.template_id} · {t.title}</MenuItem>)}
         </TextField>
         {byAssessment
           ? <TextField label="Assessment id" size="small" value={assessmentId} onChange={e => setAssessmentId(e.target.value)}

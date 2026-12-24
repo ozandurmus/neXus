@@ -151,6 +151,16 @@ class TufinRuleDetailsTest {
     }
 
     @Test
+    void aProtocolWithoutPortsIsDefinedByItsNumberAndTcpWithoutAPortIsNot() throws Exception {
+        server.put(API + "/devices/20/services/3", "{\"services\":{\"service\":{\"id\":3,\"name\":\"https\","
+                + "\"type\":\"other_service\",\"protocol\":50}}}");
+        assertEquals("ip 50", permit(evaluate()).services().members().get(0).value());
+        server.put(API + "/devices/20/services/3", "{\"services\":{\"service\":{\"id\":3,\"name\":\"https\","
+                + "\"type\":\"tcp_service\",\"protocol\":6}}}");
+        assertEquals("", permit(evaluate()).services().members().get(0).value());
+    }
+
+    @Test
     void anUnreadableObjectBehindAPermitIsUnknownAndNeverOpen() throws Exception {
         byName("host-web", "");
         PairEvaluation e = evaluate();

@@ -85,6 +85,10 @@ class AccessPathServiceTest {
             return true;
         }
 
+        @Override public void markUnsaved(String actor, String queryId) {
+            writes.add("unsaved");
+        }
+
         @Override public boolean retire(String actor, String queryId) {
             return true;
         }
@@ -202,6 +206,31 @@ class AccessPathServiceTest {
         assertTrue(pairs.contains("\"value\":\"withheld\""), "what cannot be classified is withheld");
         assertTrue(pairs.contains("\"total\":2501"));
         assertEquals(false, service.list(true, true).get("canRun"));
+    }
+
+    @Test
+    void theExportHoldsEveryPairAndItsMaskedFormNoAddressNameOrRule() throws Exception {
+        AccessPathService service = service();
+        assertTrue(service.runExists(RUN));
+        assertFalse(service.runExists(UUID.randomUUID().toString()));
+        String raw = json(service.export(RUN, false));
+        assertTrue(raw.contains("synthetic query name"));
+        assertTrue(raw.contains("synthetic-rule-name"));
+        Map<String, Object> masked = service.export(RUN, true);
+        String text = json(masked);
+        for (String value : SECRETS) assertFalse(text.contains(value), value);
+        assertEquals(1, ((List<?>) masked.get("pairs")).size());
+        assertEquals("TUFIN", masked.get("source"));
+    }
+
+    @Test
+    void anUnnamedCheckIsMarkedUnsavedAndASavedQueryIsNot() {
+        AccessPathService service = service();
+        service.create("actor", "Check", null, null, null, "192.0.2.10 198.51.100.20 TCP 443", false);
+        assertEquals(List.of("create", "unsaved"), store.writes);
+        store.writes.clear();
+        service.create("actor", "Named", null, null, null, "192.0.2.10 198.51.100.20 TCP 443");
+        assertEquals(List.of("create"), store.writes);
     }
 
     @Test
