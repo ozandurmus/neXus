@@ -31,7 +31,7 @@ final class PolicyCleanupRunPrivacy {
     private static final Set<String> WORD_KEYS = Set.of("vendor", "flow", "runState", "phase", "kind", "options", "defaultOption",
             "warnings", "logWord", "result", "reason", "note", "check", "disabledSinceState", "attributionState", "option",
             "observation", "scheduleSubKind", "scheduleBound", "category", "moveResult", "packageVerdict", "placement",
-            "newRuleObservation", "grade", "scopeKind", "unusedBasis");
+            "newRuleObservation", "grade", "scopeKind", "unusedBasis", "candidatesFilterScope");
     private static final Set<String> OBJECT_NAME_KEYS = Set.of("objectName", "groupName", "canonicalName", "memberName",
             "objectNames");
     private static final Pattern OBJECT_TYPE = Pattern.compile("[a-z0-9-]{1,40}");

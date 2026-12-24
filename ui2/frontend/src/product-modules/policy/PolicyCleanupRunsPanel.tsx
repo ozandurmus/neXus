@@ -1,4 +1,4 @@
-import { Fragment, useCallback, useEffect, useState } from "react";
+import { Fragment, memo, useCallback, useEffect, useRef, useState, type Dispatch, type SetStateAction } from "react";
 import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
 import Checkbox from "@mui/material/Checkbox";
@@ -9,7 +9,8 @@ import Typography from "@mui/material/Typography";
 
 import type { ApiError } from "../../auth/apiClient";
 import {
-  approveCleanupStage, closeCleanupRun, generateCleanupReport, getCleanupRun, getCleanupVendorScript, listCleanupRuns, startCleanupRun,
+  approveCleanupStage, closeCleanupRun, generateCleanupReport, getCleanupRun, getCleanupRunPage, getCleanupVendorScript, listCleanupRuns,
+  startCleanupRun,
   type CleanupCandidate, type CleanupFlow, type CleanupGateRow, type CleanupGroup, type CleanupOption, type CleanupRunAnswer,
   type CleanupRunDetail, type CleanupRunList, type CleanupVendorScript,
 } from "./policyCleanupRunApi";
@@ -19,6 +20,13 @@ import { SCHEDULE_EXTENSION_NOTICE } from "./policyInsightActions";
 
 /** The most rules one screen lists; the rest is counted ("+N more"), never silently dropped. */
 export const CLEANUP_ROWS_SHOWN = 200;
+/** Candidates of one page. */
+export const CLEANUP_PAGE_SIZE = 100;
+/** The most rules one approval holds; the server refuses more. */
+export const CLEANUP_APPROVAL_LIMIT = 1000;
+const NOT_APPROVED_WORDS = "Rules you do not approve are not changed. Stage 1 of a run is approved once, so they cannot be added to this run "
+  + "later; a new run lists them again while the latest collection still offers them. Until a collection shows an approved change, a new "
+  + "run lists the approved rules again too, and rules kept with a reason as well.";
 
 const FLOW_WORDS: Record<CleanupFlow, string> = {
   UNUSED: "Unused rules (disable, wait, delete)", LONG_DISABLED: "Long-disabled rules (delete)",
@@ -224,7 +232,7 @@ function CleanupRunView({ answer, busy, act }: { answer: CleanupRunAnswer; busy:
           Not offered: {Object.entries(run.excluded).map(([k, n]) => `${n} ${EXCLUDED_WORDS[k] ?? words(k)}`).join(" · ")}
         </Typography>
       )}
-      {run.candidates && <CandidateStage run={run} candidates={run.candidates} mayApprove={answer.may_approve === true} busy={busy} act={act} />}
+      {run.candidates && <CandidateStage key={run.evidenceCollectedAt ?? ""} run={run} mayApprove={answer.may_approve === true} busy={busy} act={act} />}
       {isLogFlow(run.flow) && !closed && <LogRunStage run={run} mayApprove={answer.may_approve === true} busy={busy} act={act} />}
       {run.groups && <GroupStage run={run} groups={run.groups} mayApprove={answer.may_approve === true} busy={busy} act={act} />}
       {run.gate && !closed && !isObjectFlow(run.flow) && <GateStage run={run} gate={run.gate} mayApprove={answer.may_approve === true} busy={busy} act={act} />}
@@ -363,76 +371,217 @@ function evidenceWords(run: CleanupRunDetail, c: CleanupCandidate): string {
   }
 }
 
-function CandidateStage({ run, candidates, mayApprove, busy, act }: { run: CleanupRunDetail; candidates: CleanupCandidate[]; mayApprove: boolean; busy: boolean; act: Act }) {
-  const shown = candidates.slice(0, CLEANUP_ROWS_SHOWN);
-  const [picked, setPicked] = useState<Set<string>>(() => new Set(shown.filter((c) => c.preselected).map((c) => c.ruleId)));
+const noHit = (c: CleanupCandidate) => c.warnings.includes("NO_HIT_RECORDED");
+const count = (n: number) => n.toLocaleString("en-US");
+/** The server's list order, so an approval holds the rules in the order they are listed whatever order they were ticked in. */
+const listRank = (flow: CleanupFlow, c: CleanupCandidate) =>
+  flow === "UNUSED" ? Number(noHit(c)) : flow === "TIMED" ? SUB_KINDS.indexOf(c.scheduleSubKind ?? "") : 0;
+
+function Pager({ offset, total, busy, onMove }: { offset: number; total: number; busy: boolean; onMove: (offset: number) => void }) {
+  const last = Math.min(offset + CLEANUP_PAGE_SIZE, total);
+  return (
+    <Stack direction="row" gap={1} alignItems="center" sx={{ my: 0.5 }} data-cleanup-pager>
+      <Button size="small" disabled={busy || offset === 0} onClick={() => onMove(Math.max(0, offset - CLEANUP_PAGE_SIZE))}>Previous page</Button>
+      <Typography variant="body2">{total === 0 ? "0" : `${count(offset + 1)}-${count(last)}`} of {count(total)}</Typography>
+      <Button size="small" disabled={busy || last >= total} onClick={() => onMove(offset + CLEANUP_PAGE_SIZE)}>Next page</Button>
+    </Stack>
+  );
+}
+
+const needsReason = (c: CleanupCandidate, option: CleanupOption) => option === "KEEP_WITH_REASON" || c.warnings.includes("SHADOWED_BUT_HIT");
+
+/** One rule of the list. Memoised: a tick, an option or a reason draws its own row again, not all rows of the page. */
+const CandidateRow = memo(function CandidateRow({ run, c, checked, option, reason, extending, mayApprove, setPicked, setOptions, setReasons, setExtendFor }: {
+  run: CleanupRunDetail; c: CleanupCandidate; checked: boolean; option: CleanupOption; reason: string; extending: boolean; mayApprove: boolean;
+  setPicked: Dispatch<SetStateAction<Map<string, CleanupCandidate>>>; setOptions: Dispatch<SetStateAction<Record<string, CleanupOption>>>;
+  setReasons: Dispatch<SetStateAction<Record<string, string>>>; setExtendFor: Dispatch<SetStateAction<string | null>>;
+}) {
+  const toggle = (on: boolean) => setPicked((prev) => {
+    const next = new Map(prev);
+    if (on) next.set(c.ruleId, c); else next.delete(c.ruleId);
+    return next;
+  });
+  return (
+    <Stack direction="row" gap={1} alignItems="center" flexWrap="wrap" data-cleanup-candidate={c.number}>
+      <Checkbox size="small" checked={checked} disabled={!mayApprove}
+        inputProps={{ "aria-label": `Select rule ${c.number}` }} onChange={(e) => toggle(e.target.checked)} />
+      <Typography variant="body2" sx={{ minWidth: 240 }}>#{c.number} {c.ruleName || "(no name)"}</Typography>
+      <Typography variant="caption">
+        {evidenceWords(run, c)}
+        {c.warnings.map((w) => ` · ${WARNING_WORDS[w] ?? words(w)}`).join("")}
+      </Typography>
+      <TextField select size="small" value={option} disabled={!mayApprove} sx={{ minWidth: 200 }} inputProps={{ "aria-label": `Option for rule ${c.number}` }}
+        onChange={(e) => setOptions((prev) => ({ ...prev, [c.ruleId]: e.target.value as CleanupOption }))}>
+        {c.options.map((o) => (
+          <MenuItem key={o} value={o}>
+            {OPTION_WORDS[o] ?? words(o)}{o === "REORDER_RULE" ? ` rule #${c.moveTargetNumber || "UNKNOWN"}` : ""}
+          </MenuItem>
+        ))}
+      </TextField>
+      {needsReason(c, option) && checked && (
+        <TextField size="small" label={`Reason for rule ${c.number}`} value={reason}
+          onChange={(e) => setReasons((prev) => ({ ...prev, [c.ruleId]: e.target.value }))} helperText="At least 10 characters" />
+      )}
+      {option === "DELETE_RULE" && run.flow === "UNUSED" && <Typography variant="caption" color="warning.main">Warning: deleted without the disable stage.</Typography>}
+      {option === "REORDER_RULE" && c.category === "CONFLICT" && <Typography variant="caption" color="warning.main">Warning: moving it above changes behaviour.</Typography>}
+      {run.flow === "TIMED" && c.scheduleSubKind !== "SCHEDULE_UNKNOWN" && (
+        <Button size="small" variant="text" onClick={() => setExtendFor(c.ruleId)} aria-label={`Request extension for rule ${c.number}`}>Request extension</Button>
+      )}
+      {extending && <Typography role="status" variant="caption">{SCHEDULE_EXTENSION_NOTICE}</Typography>}
+    </Stack>
+  );
+});
+
+/**
+ * The candidates of stage 1, read page by page. Ticks, options and reasons are kept here by rule, so they survive paging and
+ * filtering, and the approval sends every ticked rule, not only those of the open page.
+ */
+function CandidateStage({ run, mayApprove, busy, act }: { run: CleanupRunDetail; mayApprove: boolean; busy: boolean; act: Act }) {
+  const [picked, setPicked] = useState<Map<string, CleanupCandidate>>(() => new Map());
   const [options, setOptions] = useState<Record<string, CleanupOption>>({});
   const [reasons, setReasons] = useState<Record<string, string>>({});
   const [extendFor, setExtendFor] = useState<string | null>(null);
-  const total = run.candidatesTotal ?? candidates.length;
-  // PO 2026-12-23: rules with no hit recorded are their own sub-list, after the rules with an old last hit.
-  const noHit = (c: CleanupCandidate) => c.warnings.includes("NO_HIT_RECORDED");
-  const ordered = [...shown.filter((c) => !noHit(c)), ...shown.filter(noHit)];
-  const noHitCount = shown.filter(noHit).length;
-  const firstNoHit = ordered.find(noHit)?.ruleId;
-  const held = new Set(candidates.filter((c) => c.warnings.includes("SHADOWED_BUT_HIT")).map((c) => c.ruleId));
-  const needsReason = (ruleId: string, option: CleanupOption) => option === "KEEP_WITH_REASON" || held.has(ruleId);
-  const selections = shown.filter((c) => picked.has(c.ruleId)).map((c) => {
+  const [page, setPage] = useState<CleanupRunDetail | null>(null);
+  const [offset, setOffset] = useState(0);
+  const [typed, setTyped] = useState("");
+  const [filter, setFilter] = useState("");
+  const [lastHit, setLastHit] = useState<"all" | "old" | "none">("all");
+  /** The rules selected when "Show selected" was pressed; an unticked one stays listed until the view is left. */
+  const [selectedView, setSelectedView] = useState<CleanupCandidate[] | null>(null);
+  const [selectedOffset, setSelectedOffset] = useState(0);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+  const [attempt, setAttempt] = useState(0);
+  const seeded = useRef(false);
+
+  useEffect(() => {
+    if (typed.trim() === filter) return undefined;
+    const timer = setTimeout(() => { setFilter(typed.trim()); setOffset(0); }, 300);
+    return () => clearTimeout(timer);
+  }, [typed, filter]);
+
+  useEffect(() => {
+    let stale = false;
+    setLoading(true);
+    setError("");
+    getCleanupRunPage(run.runId, {
+      offset, limit: CLEANUP_PAGE_SIZE, q: filter, lastHit: lastHit === "all" ? undefined : lastHit, preselected: !seeded.current,
+    }).then(({ cleanupRun }) => {
+      if (stale) return;
+      setPage(cleanupRun);
+      setLoading(false);
+      if (!seeded.current && cleanupRun.preselectedCandidates) {
+        seeded.current = true;
+        setPicked(new Map(cleanupRun.preselectedCandidates.map((c) => [c.ruleId, c])));
+      }
+    }).catch((e) => {
+      if (stale) return;
+      setError(errorWords(e));
+      setLoading(false);
+    });
+    return () => { stale = true; };
+  }, [run.runId, offset, filter, lastHit, attempt]);
+
+  const total = page?.candidatesTotal ?? run.candidatesTotal ?? 0;
+  if (total === 0) return <Typography variant="body2" sx={{ mt: 1 }}>No rule is offered by the latest stored collection.</Typography>;
+
+  const chosen = [...picked.values()].sort((a, b) => listRank(run.flow, a) - listRank(run.flow, b) || a.number - b.number);
+  const selections = chosen.map((c) => {
     const option = options[c.ruleId] ?? c.defaultOption;
-    return { ruleId: c.ruleId, option, ...(needsReason(c.ruleId, option) ? { reason: reasons[c.ruleId] ?? "" } : {}) };
+    return { ruleId: c.ruleId, option, ...(needsReason(c, option) ? { reason: reasons[c.ruleId] ?? "" } : {}) };
   });
-  const reasonMissing = selections.some((s) => needsReason(s.ruleId, s.option) && (s.reason ?? "").trim().length < 10);
+  const reasonsMissing = chosen.filter((c, i) => needsReason(c, selections[i].option) && (selections[i].reason ?? "").trim().length < 10).length;
+  const tooMany = chosen.length > CLEANUP_APPROVAL_LIMIT;
+
+  const rows = selectedView ? selectedView.slice(selectedOffset, selectedOffset + CLEANUP_PAGE_SIZE) : page?.candidates ?? [];
+  const filtered = page?.candidatesFiltered ?? total;
+  const firstNoHit = run.flow === "UNUSED" ? rows.find(noHit)?.ruleId : undefined;
+  const numberOnly = page?.candidatesFilterScope === "NUMBER";
+  const pager = selectedView
+    ? <Pager offset={selectedOffset} total={selectedView.length} busy={false} onMove={setSelectedOffset} />
+    : <Pager offset={page?.candidatesOffset ?? offset} total={filtered} busy={loading} onMove={setOffset} />;
+
   return (
-    <Box sx={{ mt: 1 }}>
-      {total === 0 && <Typography variant="body2">No rule is offered by the latest stored collection.</Typography>}
-      {run.flow === "TIMED" && total > 0 && (
+    <Box sx={{ mt: 1 }} data-cleanup-candidates>
+      <Typography variant="body2" data-cleanup-counts>
+        {count(total)} rules offered
+        {page?.candidatesNoHit != null ? `: ${count(page.candidatesOldLastHit ?? 0)} with an old last hit, ${count(page.candidatesNoHit)} with no hit recorded.` : "."}
+      </Typography>
+      {run.flow === "TIMED" && page?.candidatesBySubKind && (
         <Typography variant="caption" display="block" data-cleanup-subkinds>
-          Listed timed rules by schedule: {SUB_KINDS.map((k) => `${candidates.filter((c) => c.scheduleSubKind === k).length} ${subKindWords(k, run.thresholdDays).toLowerCase()}`).join(" · ")}
+          All offered timed rules by schedule: {SUB_KINDS.map((k) => `${page.candidatesBySubKind?.[k] ?? 0} ${subKindWords(k, run.thresholdDays).toLowerCase()}`).join(" · ")}
         </Typography>
       )}
-      {ordered.map((c) => {
+      <Typography variant="caption" display="block" data-cleanup-not-approved>{NOT_APPROVED_WORDS}</Typography>
+      {page && page.evidenceCollectedAt !== run.evidenceCollectedAt && (
+        <Typography role="alert" variant="body2">A newer policy collection arrived. Open the run again; the ticks then start over.</Typography>
+      )}
+      <Stack direction="row" gap={1} flexWrap="wrap" alignItems="center" sx={{ my: 1 }}>
+        <Typography variant="body2" data-cleanup-selected>{count(chosen.length)} rules selected in all.</Typography>
+        <Button size="small" onClick={() => { setSelectedOffset(0); setSelectedView(selectedView ? null : chosen); }}
+          disabled={!selectedView && chosen.length === 0}>
+          {selectedView ? "Back to all rules" : "Show selected"}
+        </Button>
+        {mayApprove && chosen.length > 0 && <Button size="small" onClick={() => setPicked(new Map())}>Clear selection</Button>}
+      </Stack>
+      {!selectedView && (
+        <Stack direction="row" gap={1} flexWrap="wrap" alignItems="flex-start">
+          <TextField size="small" label={numberOnly ? "Filter by rule number" : "Filter by rule number or name"} value={typed} sx={{ minWidth: 280 }}
+            onChange={(e) => setTyped(e.target.value)} inputProps={{ maxLength: 200 }}
+            helperText={numberOnly ? "Rule names are masked in this view, so only numbers are searched" : undefined} />
+          {run.flow === "UNUSED" && (
+            <TextField select size="small" label="Last hit" value={lastHit} sx={{ minWidth: 200 }}
+              onChange={(e) => { setLastHit(e.target.value as "all" | "old" | "none"); setOffset(0); }}>
+              <MenuItem value="all">All</MenuItem>
+              <MenuItem value="old">Old last hit</MenuItem>
+              <MenuItem value="none">No hit recorded</MenuItem>
+            </TextField>
+          )}
+        </Stack>
+      )}
+      {error && (
+        <Stack direction="row" gap={1} alignItems="center">
+          <Typography role="alert" variant="body2" color="error">{error}</Typography>
+          <Button size="small" onClick={() => setAttempt((n) => n + 1)}>Retry</Button>
+        </Stack>
+      )}
+      {loading && <Typography role="status" variant="body2">Loading rules…</Typography>}
+      {page && !page.candidates && <Typography role="alert" variant="body2">This run no longer lists rules to choose. Open it again.</Typography>}
+      {!selectedView && page?.candidates && filtered === 0 && <Typography variant="body2">No rule matches the filter.</Typography>}
+      {!selectedView && filtered !== total && <Typography variant="caption" display="block">{count(filtered)} of {count(total)} rules match the filter.</Typography>}
+      {pager}
+      {rows.map((c) => {
         const option = options[c.ruleId] ?? c.defaultOption;
         return (
           <Fragment key={c.ruleId}>
           {c.ruleId === firstNoHit && <Typography variant="subtitle2" data-cleanup-no-hit sx={{ mt: 1 }}>
-            {noHitSubListWords(run.vendor ?? "")} {noHitCount} of the listed rules.
+            {noHitSubListWords(run.vendor ?? "")}{" "}
+            {selectedView ? `${count(selectedView.filter(noHit).length)} of the selected rules.` : `${count(page?.candidatesNoHit ?? 0)} rules in all.`}
           </Typography>}
-          <Stack direction="row" gap={1} alignItems="center" flexWrap="wrap" data-cleanup-candidate={c.number}>
-            <Checkbox size="small" checked={picked.has(c.ruleId)} disabled={!mayApprove}
-              inputProps={{ "aria-label": `Select rule ${c.number}` }}
-              onChange={(e) => setPicked((prev) => { const next = new Set(prev); if (e.target.checked) next.add(c.ruleId); else next.delete(c.ruleId); return next; })} />
-            <Typography variant="body2" sx={{ minWidth: 240 }}>#{c.number} {c.ruleName || "(no name)"}</Typography>
-            <Typography variant="caption">
-              {evidenceWords(run, c)}
-              {c.warnings.map((w) => ` · ${WARNING_WORDS[w] ?? words(w)}`).join("")}
-            </Typography>
-            <TextField select size="small" value={option} disabled={!mayApprove} sx={{ minWidth: 200 }} inputProps={{ "aria-label": `Option for rule ${c.number}` }}
-              onChange={(e) => setOptions((prev) => ({ ...prev, [c.ruleId]: e.target.value as CleanupOption }))}>
-              {c.options.map((o) => (
-                <MenuItem key={o} value={o}>
-                  {OPTION_WORDS[o] ?? words(o)}{o === "REORDER_RULE" ? ` rule #${c.moveTargetNumber || "UNKNOWN"}` : ""}
-                </MenuItem>
-              ))}
-            </TextField>
-            {needsReason(c.ruleId, option) && picked.has(c.ruleId) && (
-              <TextField size="small" label={`Reason for rule ${c.number}`} value={reasons[c.ruleId] ?? ""}
-                onChange={(e) => setReasons((prev) => ({ ...prev, [c.ruleId]: e.target.value }))} helperText="At least 10 characters" />
-            )}
-            {option === "DELETE_RULE" && run.flow === "UNUSED" && <Typography variant="caption" color="warning.main">Warning: deleted without the disable stage.</Typography>}
-            {option === "REORDER_RULE" && c.category === "CONFLICT" && <Typography variant="caption" color="warning.main">Warning: moving it above changes behaviour.</Typography>}
-            {run.flow === "TIMED" && c.scheduleSubKind !== "SCHEDULE_UNKNOWN" && (
-              <Button size="small" variant="text" onClick={() => setExtendFor(c.ruleId)} aria-label={`Request extension for rule ${c.number}`}>Request extension</Button>
-            )}
-            {extendFor === c.ruleId && <Typography role="status" variant="caption">{SCHEDULE_EXTENSION_NOTICE}</Typography>}
-          </Stack>
+          <CandidateRow run={run} c={c} checked={picked.has(c.ruleId)} option={option} reason={reasons[c.ruleId] ?? ""}
+            extending={extendFor === c.ruleId} mayApprove={mayApprove} setPicked={setPicked} setOptions={setOptions}
+            setReasons={setReasons} setExtendFor={setExtendFor} />
           </Fragment>
         );
       })}
-      {total > shown.length && <Typography variant="body2" data-cleanup-more>+{total - shown.length} more eligible rules are not listed; only listed rules can be approved here.</Typography>}
-      {mayApprove && total > 0 && (
-        <Button sx={{ mt: 1 }} variant="contained" disabled={busy || selections.length === 0 || reasonMissing}
+      {rows.length > 0 && pager}
+      {mayApprove && tooMany && (
+        <Stack direction="row" gap={1} alignItems="center" flexWrap="wrap">
+          <Typography role="alert" variant="body2" color="error">
+            One approval holds at most {count(CLEANUP_APPROVAL_LIMIT)} rules and {count(chosen.length)} are selected. Untick some to approve.
+          </Typography>
+          <Button size="small" onClick={() => setPicked(new Map(chosen.slice(0, CLEANUP_APPROVAL_LIMIT).map((c) => [c.ruleId, c])))}>
+            Keep the first {count(CLEANUP_APPROVAL_LIMIT)} selected
+          </Button>
+        </Stack>
+      )}
+      {mayApprove && reasonsMissing > 0 && (
+        <Typography variant="body2" role="status">{count(reasonsMissing)} selected rules still need a reason of at least 10 characters.</Typography>
+      )}
+      {mayApprove && (
+        <Button sx={{ mt: 1 }} variant="contained" disabled={busy || selections.length === 0 || tooMany || reasonsMissing > 0}
           onClick={() => void act(() => approveCleanupStage(run.runId, { stage: 1, selections }))}>
-          Approve stage 1 ({selections.length} rules)
+          Approve stage 1 ({count(selections.length)} rules)
         </Button>
       )}
     </Box>
