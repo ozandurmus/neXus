@@ -97,3 +97,5 @@ ipam_network	platform-shared	OWNED	service	V425; granted by its own migration (a
 ipam_label_mapping	platform-shared	OWNED	service	V425; granted by its own migration (after the V363 refresh)
 ipam_network_label	platform-shared	OWNED	service	V425; granted by its own migration (after the V363 refresh)
 backup_job_authorization	backup	OWNED	service,scheduler,backup,worker_general	V435; granted by its own migration; written at admission, read by the worker at claim
+ipam_dc_network	platform-shared	OWNED	service	V436; granted by its own migration (after the V363 refresh)
+ipam_vrf_mapping	platform-shared	OWNED	service	V436; granted by its own migration (after the V363 refresh)

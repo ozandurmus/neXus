@@ -116,7 +116,11 @@ class AuditCoverageCompletenessTest {
             Map.entry("ipam_network", Set.of("tr_audit_ipam_network_insert", "tr_audit_ipam_network_update")),
             Map.entry("ipam_label_mapping", Set.of("tr_audit_ipam_label_mapping")),
             Map.entry("ipam_network_label", Set.of("tr_audit_ipam_network_label_insert", "tr_audit_ipam_network_label_update",
-                    "tr_audit_ipam_network_label_delete")));
+                    "tr_audit_ipam_network_label_delete")),
+            // V436 data center network table: one count-only row per statement of a replace; the VRF mapping row by row
+            Map.entry("ipam_dc_network", Set.of("tr_audit_ipam_dc_network_insert", "tr_audit_ipam_dc_network_update",
+                    "tr_audit_ipam_dc_network_delete")),
+            Map.entry("ipam_vrf_mapping", Set.of("tr_audit_ipam_vrf_mapping")));
 
     /**
      * Tables that are not operator- or configuration-mutation-bearing, each

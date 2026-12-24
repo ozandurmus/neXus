@@ -7,7 +7,7 @@ import java.util.zip.CRC32;
 import java.util.zip.DataFormatException;
 import java.util.zip.Inflater;
 
-/** UTF-8 comma-separated records, including escaped quotes and embedded newlines; never spools to disk. */
+/** UTF-8 comma-separated (or, when asked, semicolon-separated) records, including escaped quotes and embedded newlines; never spools to disk. */
 public final class OfflineCsv {
     public static final long MAX_BYTES = 100_000_000;
     public static final int MAX_ROWS = 2_000_000;
@@ -78,7 +78,11 @@ public final class OfflineCsv {
         @Override public void close() throws IOException { inflater.end(); raw.close(); }
     }
     private final PushbackReader reader;
-    public OfflineCsv(InputStream input, long limit) {
+    private final char separator;
+    public OfflineCsv(InputStream input, long limit) { this(input, limit, ','); }
+    /** {@code separator}: ',' or, as spreadsheets of some locales write it, ';'. */
+    public OfflineCsv(InputStream input, long limit, char separator) {
+        this.separator = separator;
         reader = new PushbackReader(new BufferedReader(new InputStreamReader(limited(input, limit),
             StandardCharsets.UTF_8.newDecoder().onMalformedInput(CodingErrorAction.REPORT).onUnmappableCharacter(CodingErrorAction.REPORT))), 1);
     }
@@ -110,10 +114,10 @@ public final class OfflineCsv {
                 continue;
             }
             if (closed && ch == '"') { field.append('"'); quoted = true; closed = false; continue; }
-            if (ch == ',' || ch == '\r' || ch == '\n') {
+            if (ch == separator || ch == '\r' || ch == '\n') {
                 row.add(field.toString()); field.setLength(0); closed = false;
                 if (row.size() > MAX_COLUMNS) throw new IllegalArgumentException("CSV_COLUMN_LIMIT: maximum 256 columns");
-                if (ch != ',') {
+                if (ch != separator) {
                     if (ch == '\r') { int next = reader.read(); if (next >= 0 && next != '\n') reader.unread(next); }
                     return row;
                 }

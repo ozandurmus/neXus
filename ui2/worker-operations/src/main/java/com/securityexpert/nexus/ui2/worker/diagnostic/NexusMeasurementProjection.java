@@ -21,6 +21,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.securityexpert.nexus.ui2.jobs.diagnostic.NexusCommandMeasurement.Row;
 import com.securityexpert.nexus.ui2.jobs.transport.StreamedInteractiveResult;
+import com.securityexpert.nexus.ui2.worker.inventory.nxos.NxosAnswerText;
 
 /**
  * The sanitized measurement projection of one Nexus row (docs/design/NEXUS_COMMAND_GATE_PROPOSAL_2026_12_16.md section 3), and
@@ -67,8 +68,6 @@ public final class NexusMeasurementProjection {
     static final Pattern KEY_NAME = Pattern.compile("[A-Za-z_][A-Za-z0-9_-]{0,63}");
     static final int MAX_KEY_NAMES = 512;
     static final List<String> SECRET_TERMS = List.of("auth", "key", "pass", "secret");
-    private static final Pattern ERROR_LINE = Pattern.compile("(?i)^(%|error\\b|invalid\\b|syntax error|cmd exec error|"
-            + "permission denied|not authorized)");
     private static final ObjectMapper JSON = new ObjectMapper().enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS);
 
     /** A row that was never sent (the connection failed, the session was lost, or the gate was withdrawn mid-job). */
@@ -96,7 +95,7 @@ public final class NexusMeasurementProjection {
             case CLI_ERROR -> outcome = Outcome.REFUSED;
             case COMPLETED -> {
                 String body = text == null ? "" : text.strip();
-                if (errorShaped(body)) {
+                if (NxosAnswerText.errorShaped(body)) {
                     outcome = Outcome.ERROR_TEXT;
                 } else if (!row.json()) {
                     outcome = body.isEmpty() ? Outcome.ERROR_TEXT : Outcome.OK;
@@ -161,13 +160,6 @@ public final class NexusMeasurementProjection {
         return "GE_1_MIB";
     }
 
-    private static boolean errorShaped(String body) {
-        if (body.isEmpty()) return false;
-        int nl = body.indexOf('\n');
-        String first = (nl < 0 ? body : body.substring(0, nl)).strip();
-        return ERROR_LINE.matcher(first).lookingAt();
-    }
-
     /**
      * Strict first, as received. If that fails and there is more than one line (the terminal breaks a long line at its
      * width), the line breaks are removed and the text is read strictly again: a raw line break is not legal inside a JSON
@@ -180,7 +172,7 @@ public final class NexusMeasurementProjection {
         JsonNode tree = parse(body);
         if (tree != null) return new JsonRead(tree, JsonForm.SINGLE_LINE, null, 0, fullWidth);
         if (lines.length == 1) return new JsonRead(null, failure(body), null, 0, false);
-        String joined = body.replace("\r", "").replace("\n", "");
+        String joined = NxosAnswerText.joinLines(body);
         tree = parse(joined);
         return new JsonRead(tree, tree != null ? JsonForm.REJOINED : failure(joined), joined, lines.length, fullWidth);
     }
