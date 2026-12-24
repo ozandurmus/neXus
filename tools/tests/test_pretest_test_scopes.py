@@ -441,3 +441,37 @@ BATCHES = {   # shape of the batches measured on 2026-12-07 (baseline doc), synt
 def test_recent_batch_shapes_select_full_only_for_a_shared_or_unmapped_path(name):
     paths, expect_full = BATCHES[name]
     assert (ps.scope_for(paths, ROOT)["scope"] == "full") is expect_full
+
+
+# ------------------------------------------------------------------------------- tests that read another module's source
+
+def test_a_controller_change_also_runs_the_command_line_parity_tests():
+    """Ship D20261224-40: a new zone matrix route shipped without its command because :cli was not selected."""
+    controller = "ui2/service/src/main/java/" + J + "service/zonematrix/ZoneMatrixController.java"
+    assert (ROOT / controller).is_file()
+    assert ":cli:test" in scoped([controller])["gradle_tasks"]
+    assert ps.source_readers([controller], ROOT, ps.modules_of(ROOT)) >= {"cli"}
+
+
+def test_a_file_no_other_module_reads_adds_no_module_and_a_test_file_counts_never():
+    modules = ps.modules_of(ROOT)
+    assert ps.source_readers(["ui2/service/src/main/java/" + J + "service/policy/NoTestNamesThisFile.java"], ROOT, modules) == set()
+    assert ps.source_readers(["ui2/service/src/test/java/" + J + "service/zonematrix/ZoneMatrixController.java"], ROOT, modules) == set()
+    assert ps.source_readers(["docs/design/X.md"], ROOT, modules) == set()
+
+
+def test_a_module_that_reads_only_its_own_source_is_not_a_reader(tmp_path):
+    own = tmp_path / "ui2/cli/src/test/java/OwnTest.java"
+    own.parent.mkdir(parents=True)
+    own.write_text('Path.of("src", "main", "Alpha.java");')
+    other = tmp_path / "ui2/worker-core/src/test/java/OtherTest.java"
+    other.parent.mkdir(parents=True)
+    other.write_text('Path.of("../cli/src/main/java/x/Alpha.java");')
+    assert ps.source_readers(["ui2/cli/src/main/java/x/Alpha.java"], tmp_path, ["cli", "worker-core"]) == {"worker-core"}
+
+
+def test_a_file_name_in_fixture_text_without_its_module_is_not_a_reader(tmp_path):
+    test = tmp_path / "ui2/service/src/test/java/SummaryTest.java"
+    test.parent.mkdir(parents=True)
+    test.write_text('finding(root, "src/A.java");')
+    assert ps.source_readers(["ui2/worker-policy/src/main/java/x/A.java"], tmp_path, ["service", "worker-policy"]) == set()
