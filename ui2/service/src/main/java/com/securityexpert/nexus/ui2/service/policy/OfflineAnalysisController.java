@@ -65,6 +65,28 @@ public final class OfflineAnalysisController {
             return ResponseEntity.status(201).cacheControl(CacheControl.noStore()).body(new PolicyResponse(Map.of("id", analysis)));
         });
     }
+    /**
+     * Narrower rules for one broad allow rule, from one uploaded log ({@link RuleTighteningAnalysis}). The answer is returned once and
+     * never stored: it holds observed addresses, so it goes only to the roles that may upload a log, never to a masked view.
+     */
+    @PostMapping(path = "/api/v2/policy/policies/{id}/rule-tightening", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    public ResponseEntity<?> tighten(@PathVariable String id, HttpServletRequest request) {
+        var snapshot = new java.util.concurrent.atomic.AtomicReference<com.securityexpert.nexus.ui2.policy.PolicySnapshot>();
+        return guardedUpload(request, () -> {
+            var found = policies.find(id);
+            if (found.isEmpty()) return error(404, "POLICY_NOT_FOUND");
+            snapshot.set(found.get()); return null;
+        }, (mapping, filename, csv) -> {
+            String ruleId = mapping.remove("ruleId"), maxRules = mapping.remove("maxRules");
+            var limits = RuleTightening.Limits.DEFAULT;
+            if (maxRules != null) {
+                if (!maxRules.matches("[1-9][0-9]{0,2}") || Integer.parseInt(maxRules) > RuleTightening.Limits.MOST_RULES)
+                    throw new IllegalArgumentException("CSV_MAPPING: maxRules must be between 1 and " + RuleTightening.Limits.MOST_RULES);
+                limits = limits.withMaxRules(Integer.parseInt(maxRules));
+            }
+            return RuleTighteningAnalysis.analyze(snapshot.get(), csv, mapping, ruleId, limits);
+        }, OfflineAnalysisController::ok);
+    }
     /** Most policies one upload may be split into; each analysis is held until all are computed, then stored. */
     static final int MAX_POLICIES_PER_UPLOAD = 50;
     private static final java.util.regex.Pattern UPLOAD_ID = java.util.regex.Pattern.compile("[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}");
@@ -172,7 +194,7 @@ public final class OfflineAnalysisController {
         } catch (IllegalArgumentException invalid) {
             String message = invalid.getMessage();
             return error(message != null && message.startsWith("CSV_SIZE_LIMIT") ? 413 : 400,
-                message != null && message.matches("(?:CSV_[A-Z_]+|RULE_NOT_FOUND|RULE_AMBIGUOUS|SNAPSHOT_IDENTITY|AGGREGATE_LIMIT|POLICY_REQUIRED|BIND_[A-Z_]+): [A-Za-z0-9 ,;./()-]+") ? message : "CSV_INVALID");
+                message != null && message.matches("(?:CSV_[A-Z_]+|RULE_NOT_FOUND|RULE_AMBIGUOUS|RULE_REQUIRED|SNAPSHOT_IDENTITY|AGGREGATE_LIMIT|POLICY_REQUIRED|BIND_[A-Z_]+): [A-Za-z0-9 ,;./()-]+") ? message : "CSV_INVALID");
         } catch (IOException invalid) {
             // Multipart exceptions may contain filenames or raw data: never echo or log them.
             return error(400, "CSV_UPLOAD_INVALID: UTF-8 CSV only, maximum 100 MB, valid multipart required");

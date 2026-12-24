@@ -73,6 +73,7 @@ public final class PolicyRoutes {
             Map.entry("GET /api/v2/policy/domains/*/gateways", ActionRegistry.POLICY_READ),
             Map.entry("GET /api/v2/policy/domains/*/hits", ActionRegistry.POLICY_READ),
             Map.entry("POST /api/v2/policy/policies/*/offline-analyses", ActionRegistry.POLICY_OFFLINE_WRITE),
+            Map.entry("POST /api/v2/policy/policies/*/rule-tightening", ActionRegistry.POLICY_OFFLINE_WRITE),
             Map.entry("POST /api/v2/policy/offline-analyses", ActionRegistry.POLICY_OFFLINE_WRITE),
             Map.entry("GET /api/v2/policy/offline-analyses", ActionRegistry.POLICY_READ),
             Map.entry("GET /api/v2/policy/policies/*/offline-analyses", ActionRegistry.POLICY_READ),
