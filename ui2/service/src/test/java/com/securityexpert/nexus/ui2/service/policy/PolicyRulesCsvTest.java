@@ -140,10 +140,10 @@ class PolicyRulesCsvTest {
         assertEquals("UNKNOWN", withoutCounters.get(18));
         assertEquals("UNKNOWN", withoutCounters.get(19));
         assertEquals("UNKNOWN", withoutCounters.get(20));
-        // A counter that read zero is the table's "0 / None recorded"; it is not collapsed into UNKNOWN either.
+        // A counter that read zero is "0" and the zero-hit sentence; it is not collapsed into UNKNOWN either.
         var zero = cells(rows.get(3));
         assertEquals("0", zero.get(18));
-        assertEquals("None recorded", zero.get(19));
+        assertEquals(PolicyZeroHits.sentence(null), zero.get(19));
     }
 
     @Test void aRuleNameStartingWithAFormulaCharacterIsNeutralised() {

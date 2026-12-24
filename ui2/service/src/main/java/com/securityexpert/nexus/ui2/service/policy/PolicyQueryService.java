@@ -1279,6 +1279,18 @@ public final class PolicyQueryService {
             return map(new PolicyObject(o.id(), o.name(), o.type(), List.of(), List.of(), o.status(), o.schedule()));
         }).toList();
     }
+    /** The metadata of one stored snapshot with the policy's {@link PolicyZeroHits#FIELD}, absent when no rule carries a first hit. */
+    private Map<String, Object> snapshotMetadata(PolicySnapshot snapshot) {
+        var out = new LinkedHashMap<>(metadata(snapshot.metadata()));
+        withOldestFirstHit(out, snapshot);
+        return out;
+    }
+
+    private static void withOldestFirstHit(Map<String, Object> target, PolicySnapshot snapshot) {
+        String oldest = PolicyZeroHits.oldestFirstHit(snapshot);
+        if (oldest != null) target.put(PolicyZeroHits.FIELD, oldest);
+    }
+
     public Optional<PolicyResponse> rule(PolicySnapshot snapshot, String id, int days) {
         var now = requestInstant();
         for (var section : snapshot.sections()) for (var rule : section.rules()) if (rule.id().equals(id)) {
@@ -1286,7 +1298,7 @@ public final class PolicyQueryService {
             var sectionView = map(new Section(section.id(), section.name(), section.source(), section.parentRuleId(), List.of()));
             sectionView.put("total", section.rules().size());
             var analysis = analysis(snapshot, days, now);
-            return Optional.of(new PolicyResponse(Map.of("metadata", metadata(snapshot.metadata()), "rule", ruleView(rule, snapshot, analysis, now),
+            return Optional.of(new PolicyResponse(Map.of("metadata", snapshotMetadata(snapshot), "rule", ruleView(rule, snapshot, analysis, now),
                 "section", sectionView, "objects", objects, "expiringHorizonDays", analysis.expiringHorizonDays())));
         }
         return Optional.empty();
@@ -1376,6 +1388,7 @@ public final class PolicyQueryService {
         var rows = report.insights().stream().filter(i -> type.isEmpty() || i.type().equals(type)).filter(i -> grade.isEmpty() || i.grade().equals(grade)).toList();
         body.put("supported", true); body.put("days", days); body.put("page", page); body.put("pageSize", 200); body.put("total", rows.size());
         body.put("collectedAt", report.collectedAt()); body.put("complete", report.complete());
+        withOldestFirstHit(body, snapshot);
         body.put("schedulesAsOf", analysisInstant(snapshot));
         body.put("counts", map(report.counts())); body.put("byType", report.byType()); body.put("byGrade", report.byGrade());
         body.put("byScheduleSubKind", report.byScheduleSubKind());
@@ -1423,6 +1436,7 @@ public final class PolicyQueryService {
         var rows = report.insights().stream().filter(i -> types.isEmpty() || types.contains(i.type())).toList();
         body.put("supported", true); body.put("days", days); body.put("total", rows.size());
         body.put("collectedAt", report.collectedAt()); body.put("complete", report.complete());
+        withOldestFirstHit(body, snapshot);
         body.put("counts", map(report.counts()));
         body.put("notEvaluable", report.notEvaluable().stream().map(this::notEvaluableRow).toList());
         // Flow 9a: the broad rules of a queue report list in risk order (rank 1 first), the other findings after them in list order.
@@ -1489,6 +1503,7 @@ public final class PolicyQueryService {
         // The comparison view names the objects in each rule's cells; the same projection the rule detail carries.
         body.put("ruleObjects", referencedObjects(snapshot, involved));
         body.put("days", days); body.put("collectedAt", report.collectedAt()); body.put("complete", report.complete());
+        withOldestFirstHit(body, snapshot);
         body.put("schedulesAsOf", analysisInstant(snapshot));
         if (PolicyCpUnusedCaveat.applies(snapshot.metadata().vendor()) && "I10".equals(insight.type())) {
             body.put(PolicyCpUnusedCaveat.FIELD, PolicyCpUnusedCaveat.SENTENCES);
@@ -1540,7 +1555,7 @@ public final class PolicyQueryService {
         wrapper.put("rows", rows.stream().map(PolicyRiskyRules::row).toList());
         wrapper.put("objects", referencedObjects(risky.snapshot(), rows.stream().map(PolicyRiskyRules.Entry::rule).toList()));
         Map<?, ?> safe = masked ? (Map<?, ?>) PolicyPrivacy.mask(wrapper, "", names, ips) : wrapper;
-        return PolicyRiskyRules.csv((List<?>) safe.get("rows"), (List<?>) safe.get("objects"));
+        return PolicyRiskyRules.csv((List<?>) safe.get("rows"), (List<?>) safe.get("objects"), PolicyZeroHits.oldestFirstHit(snapshot));
     }
     /** The snapshot with the objects the permissiveness verdict read, and what the risky lists say about it. */
     private record Risky(PolicySnapshot snapshot, PolicyRiskyRules.Result result) {}
@@ -2054,6 +2069,7 @@ public final class PolicyQueryService {
     byte[] hygieneCsv(PolicySnapshot snapshot, String cls, String severity, int days, boolean masked, java.time.Instant now) {
         var analysis = analysis(snapshot, days, now);
         StringBuilder csv = new StringBuilder(HYGIENE_CSV_HEADER);
+        String oldestFirstHit = PolicyZeroHits.oldestFirstHit(snapshot);
         for (var section : snapshot.sections()) for (var rule : section.rules()) {
             var assessment = analysis.rules().get(rule.id());
             var identityFields = new LinkedHashMap<String, Object>();
@@ -2076,7 +2092,8 @@ public final class PolicyQueryService {
                     scheduleCells = new String[] {PolicyHygieneScheduleWords.endCell(time.schedules()), PolicyHygieneScheduleWords.stateCell(states),
                         judgement[0], judgement[1], judgement[2], judgement[3]};
                 }
-                var fields = Arrays.asList(label, rule.number(), projected.get("findingClass"), projected.get("severity"), projected.get("evidence"),
+                var fields = Arrays.asList(label, rule.number(), projected.get("findingClass"), projected.get("severity"),
+                    PolicyHygiene.ZERO_HITS_NO_LAST_HIT.equals(finding.evidence()) ? PolicyZeroHits.sentence(oldestFirstHit) : projected.get("evidence"),
                     safe.get("coveringRuleId"), safe.get("counterWindow"), safe.get("hitSource"), safe.get("hitsCollectedAt"),
                     safe.get("timeStatus"), safe.get("expiring"), scheduleCells[0], scheduleCells[1], scheduleCells[2], scheduleCells[3], scheduleCells[4], scheduleCells[5]);
                 csv.append(fields.stream().map(PolicyQueryService::csvCell).collect(java.util.stream.Collectors.joining(","))).append("\r\n");
@@ -2126,6 +2143,7 @@ public final class PolicyQueryService {
                 .filter(i -> grade.isEmpty() || i.grade().equals(grade)).map(this::insightRow).toList();
             // The ledger is asked once, for the rules of the I10 rows, from the unmasked rows (the ids are the snapshot's own).
             Map<String, RouRuleLedgerView.RuleLedger> entries = ledgerEntriesOfI10Rows(rows, ledger);
+            String oldestFirstHit = PolicyZeroHits.oldestFirstHit(snapshot);
             List<String> ledgerIds = rows.stream().map(r -> ledgerRuleId(r.get("rules"))).toList(); // by row position: masking keeps the order
             int position = 0;
             // The same projection the JSON list gets: the rows masked in the context of the list body.
@@ -2150,7 +2168,7 @@ public final class PolicyQueryService {
                     objectScopeWord(String.valueOf(row.get("insightType")), counter), evidenceCollectedWord(String.valueOf(row.get("insightType")), counter),
                     insightLedgerCell(String.valueOf(row.get("insightType")), ledgerId, entries, 0), insightLedgerCell(String.valueOf(row.get("insightType")), ledgerId, entries, 1),
                     insightLedgerCell(String.valueOf(row.get("insightType")), ledgerId, entries, 2),
-                    insightFactCell(String.valueOf(row.get("insightType")), counter, 0), insightFactCell(String.valueOf(row.get("insightType")), counter, 1),
+                    insightFactCell(String.valueOf(row.get("insightType")), counter, 0), lastHitCell(String.valueOf(row.get("insightType")), counter, oldestFirstHit),
                     insightFactCell(String.valueOf(row.get("insightType")), counter, 2), insightFactCell(String.valueOf(row.get("insightType")), counter, 3));
                 csv.append(fields.stream().map(PolicyQueryService::csvCell).collect(java.util.stream.Collectors.joining(","))).append("\r\n");
             }
@@ -2216,6 +2234,12 @@ public final class PolicyQueryService {
             case 2 -> "I9".equals(insightType) ? installOnCell(counter.get("installOn")) : "";
             default -> "I8".equals(insightType) && counter.get("commentPreview") instanceof String text ? text : "";
         };
+    }
+    /** The "Last hit" cell: a zero-hit I6 or I9 row carries the sentence of {@link PolicyZeroHits}, never an empty cell. */
+    private static String lastHitCell(String insightType, Map<?, ?> counter, String oldestFirstHit) {
+        String cell = insightFactCell(insightType, counter, 1);
+        boolean hitRow = "I6".equals(insightType) || "I9".equals(insightType);
+        return hitRow && PolicyZeroHits.applies(counter.get("hits"), counter.get("lastHit")) ? PolicyZeroHits.sentence(oldestFirstHit) : cell;
     }
     private static String installOnCell(Object installOn) {
         if (!(installOn instanceof List<?> list) || list.isEmpty()) return PolicyInsights.INSTALL_ON_UNKNOWN;
@@ -2341,7 +2365,7 @@ public final class PolicyQueryService {
         List<Map<String, Object>> objects = objectIds.stream().filter(snapshot.objects()::containsKey).map(id -> { var object = snapshot.objects().get(id);
             return map(new PolicyObject(object.id(), object.name(), object.type(), List.of(), List.of(), object.status(), object.schedule())); }).toList();
         Map<String, Object> body = new LinkedHashMap<>();
-        body.put("metadata", metadata(snapshot.metadata()));
+        body.put("metadata", snapshotMetadata(snapshot));
         body.put("sections", sections); body.put("objects", objects);
         @SuppressWarnings("unchecked")
         Map<String, Object> projected = masked ? (Map<String, Object>) PolicyPrivacy.mask(body, "", names, ips) : body;
@@ -2525,7 +2549,7 @@ public final class PolicyQueryService {
                 .map(id -> { var object = snapshot.objects().get(id);
                     return map(new PolicyObject(object.id(), object.name(), object.type(), List.of(), List.of(), object.status(), object.schedule())); }).toList();
         Map<String, Object> body = new LinkedHashMap<>();
-        body.put("metadata", metadata(snapshot.metadata()));
+        body.put("metadata", snapshotMetadata(snapshot));
         body.put("policyKind", snapshot.sections().stream().anyMatch(s -> s.name().equals("Local rules")) ? "LOCAL_FIREWALL" : "MANAGEMENT");
         body.put("failures", snapshot.failures().stream().map(this::map).toList());
         body.put("sections", sections); body.put("objects", objects);

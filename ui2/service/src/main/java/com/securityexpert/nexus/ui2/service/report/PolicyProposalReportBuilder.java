@@ -15,6 +15,7 @@ import com.securityexpert.nexus.ui2.service.policy.PolicyInsights;
 import com.securityexpert.nexus.ui2.service.policy.PolicyProposalObservation;
 import com.securityexpert.nexus.ui2.service.policy.PolicyProposalService;
 import com.securityexpert.nexus.ui2.service.policy.PolicyQueryService;
+import com.securityexpert.nexus.ui2.service.policy.PolicyZeroHits;
 import com.securityexpert.nexus.ui2.service.report.ReportDocument.Cell;
 import com.securityexpert.nexus.ui2.service.report.ReportDocument.Kpi;
 import com.securityexpert.nexus.ui2.service.report.ReportDocument.PlaneAsOf;
@@ -659,7 +660,7 @@ public final class PolicyProposalReportBuilder implements ReportBuilder {
             r.type = orUnknown(str(insight, "insightType"));
             r.finding = r.type + " " + TYPE_LABEL.getOrDefault(r.type, UNKNOWN);
             r.grade = orUnknown(str(insight, "evidenceGrade"));
-            r.evidence = joined(insight.get("evidence")) + counterText(r.type, insight.get("counter"));
+            r.evidence = joined(insight.get("evidence")) + counterText(r.type, insight.get("counter"), f.oldestFirstHit());
             out.add(r);
         }
         return out;
@@ -671,11 +672,15 @@ public final class PolicyProposalReportBuilder implements ReportBuilder {
     private static final Map<String, String> BOUND_WORDS = Map.of("BOUNDED_ONE_TIME", "one-time window", "BOUNDED_RECURRING_HOURS", "bounded daily or repeating hours",
             "OPEN_ENDED", "no end date", "UNKNOWN", "bound unknown");
 
-    private static String counterText(String insightType, Object counter) {
+    private static String counterText(String insightType, Object counter, Object oldestFirstHit) {
         if (!(counter instanceof Map<?, ?> c)) return "";
         List<String> parts = new ArrayList<>();
         Object hits = c.get("hits");
         if (hits instanceof Number n) parts.add("hits " + n.longValue());
+        // A zero-hit row says since when the counters count; an I10 row already carries the sentence in its evidence.
+        if (!"I10".equals(insightType) && c.containsKey("lastHit") && PolicyZeroHits.applies(hits, c.get("lastHit"))) {
+            parts.add(PolicyZeroHits.sentence(oldestFirstHit));
+        }
         // I8: only an OBSERVED rule carries a day count; FIRST_COLLECTION and UNKNOWN print nothing (never an invented duration).
         Object age = c.get("observedDisabledDays");
         if ("OBSERVED".equals(c.get("disabledSinceState")) && age instanceof Number n && n.longValue() >= 0) {
@@ -804,6 +809,10 @@ public final class PolicyProposalReportBuilder implements ReportBuilder {
         List<Map<String, Object>> notEvaluable() {
             if (m == null || !(m.get("notEvaluable") instanceof List<?> l)) return List.of();
             return l.stream().filter(x -> x instanceof Map<?, ?>).map(x -> (Map<String, Object>) x).toList();
+        }
+
+        Object oldestFirstHit() {
+            return m == null ? null : m.get(PolicyZeroHits.FIELD);
         }
 
         @SuppressWarnings("unchecked")

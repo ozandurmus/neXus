@@ -975,3 +975,15 @@ describe("Policy Insights queue columns (Part R section 2.2: hits, install-on, c
     }
   });
 });
+
+it("says in the Unused queue row since when the policy's counters count", async () => {
+  mountTab({ pageFactory: () => buildPage([i10Zero, i10Old], { oldestFirstHit: "2026-06-16T08:00:00Z" }) });
+  await screen.findByRole("region", { name: "Action queues" });
+  fireEvent.click(document.querySelector<HTMLElement>('[data-queue-card="unused"]')!);
+  const rows = Array.from(screen.getByRole("table", { name: "Policy insights" }).querySelectorAll("tbody tr"));
+  const zero = rows.find(r => r.textContent?.includes("RULE-ALPHA-401"))!, old = rows.find(r => r.textContent?.includes("RULE-ALPHA-402"))!;
+  expect(zero).toHaveTextContent("Hits: 0 · Last hit: none since 2026-06-16");
+  expect(zero.querySelector('[data-field="zeroHit"]')).toHaveTextContent("The manager reports zero hits and no last-hit date. The oldest hit in this policy's counters is 2026-06-16; use before that date is not visible here.");
+  expect(old).toHaveTextContent("Hits: 19 · Last hit:");
+  expect(old.querySelector('[data-field="zeroHit"]')).toBeNull();
+});

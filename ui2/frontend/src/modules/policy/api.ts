@@ -16,6 +16,8 @@ export interface PolicyMetadata {
   containerName: string; name: string; collectedAt: string; artefactRef: string; targets: PolicyTarget[];
   /** Every rule of every rulebase together: for code only, never shown (rule counts are by rulebase, PO 2026-12-09). */
   ruleCount?: number;
+  /** The oldest first hit over every rule of this policy's stored snapshot (ISO): its counters hold nothing older. Absent when no rule carries one. */
+  oldestFirstHit?: string;
   /** The rules by rulebase, as stored: access/security (inline layers included), of which in inline layers, NAT, other (default, implicit, not evaluated), and the parts of access and NAT (apart) a Palo Alto device group inherits from Shared or an ancestor. Absent when not counted. */
   accessRuleCount?: number; inlineLayerRuleCount?: number; natRuleCount?: number; otherRuleCount?: number; inheritedAccessRuleCount?: number; inheritedNatRuleCount?: number;
 }
@@ -207,6 +209,8 @@ export interface PolicyInsightsPage {
   safeReorder?: { evaluated: number; safe: number; safeInspectionChanges: number; unsafeDifferentEffect: number; anchorBlocked: number; crossesSection: number;
     notProven: number; notEvaluable: { reorderReason: string; rules: number }[] };
   total?: number; page?: number; pageSize?: number; days?: number; collectedAt?: string; complete?: boolean;
+  /** {@link PolicyMetadata.oldestFirstHit} of the package. */
+  oldestFirstHit?: string;
   /** The instant the I9 schedule states of this page were evaluated at (ISO, UTC); null or absent when the service does not know it. */
   schedulesAsOf?: string | null;
   recertification?: RecertificationSeamInfo;
@@ -245,6 +249,8 @@ export interface PolicyInsightDetail {
   /** The objects the involved rules' cells and reference extras name (id, name, type, status), for the cell-by-cell comparison. Absent from an older service. */
   ruleObjects?: PolicyObject[];
   days: number; collectedAt?: string; complete?: boolean;
+  /** {@link PolicyMetadata.oldestFirstHit} of the package. */
+  oldestFirstHit?: string;
   /** The instant the I9 schedule state of this insight was evaluated at (ISO, UTC); null or absent when the service does not know it. */
   schedulesAsOf?: string | null;
   recertification?: RecertificationSeamInfo;

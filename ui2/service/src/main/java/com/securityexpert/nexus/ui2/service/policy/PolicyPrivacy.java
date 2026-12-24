@@ -312,7 +312,7 @@ public final class PolicyPrivacy {
             return PolicyInsights.INSTALL_ON_UNKNOWN.equals(text) || PolicyInsights.INSTALL_ON_POLICY_TARGETS.equals(text) ? text : "UNKNOWN";
         if (key.equals("counterWindow")) return text.equals(PolicyHygiene.COUNTERS_AS_REPORTED) ? text : "Counter window unknown.";
         if (key.equals("narrowState")) return java.util.Arrays.stream(PolicyInsightsObservedNarrower.CellState.values()).anyMatch(w -> w.name().equals(text)) ? text : "UNKNOWN";
-        if (key.equals("evidence")) return HYGIENE_EVIDENCE.contains(text) || PolicyInsights.EVIDENCE.contains(text) || PolicyInsightsObservedNarrower.isWindowSentence(text) || HYGIENE_REASONS.stream().anyMatch(r -> text.equals("Shadowing: " + r + ".")) || permissivenessReason(text)
+        if (key.equals("evidence")) return HYGIENE_EVIDENCE.contains(text) || PolicyInsights.EVIDENCE.contains(text) || PolicyZeroHits.isSentence(text) || PolicyInsightsObservedNarrower.isWindowSentence(text) || HYGIENE_REASONS.stream().anyMatch(r -> text.equals("Shadowing: " + r + ".")) || permissivenessReason(text)
             ? text : "Evidence withheld in AIView.";
 
         // Durable change proposals (PolicyProposalService, lane R-4): closed words and lifecycle times pass; every operator free text
@@ -357,7 +357,7 @@ public final class PolicyPrivacy {
         if (key.equals("natUidProbe")) return com.securityexpert.nexus.ui2.policy.PolicySnapshot.NAT_UID_PROBE_OUTCOMES.contains(text) ? text : "UNKNOWN";
         if (key.equals("reason")) return text.equals("COLLECTION_SKIPPED") || text.equals(PolicyProposal.BUDGET) ? text : safeReason(text);
         if (key.equals("unusedBasis")) return PolicyInsights.UNUSED_BASES.contains(text) ? text : "UNKNOWN";
-        if (Set.of("firstHit", "lastHit", "createdAt", "modifiedAt", "startedAt", "lastActivityAt", "publishTime", "hitsCollectedAt", "rangeStart", "rangeEnd",
+        if (Set.of("firstHit", "lastHit", PolicyZeroHits.FIELD, "createdAt", "modifiedAt", "startedAt", "lastActivityAt", "publishTime", "hitsCollectedAt", "rangeStart", "rangeEnd",
                 "scheduleEnd", "observedDisabledSince", "firstCollectionAt", "windowStartAt", "newestEvidenceAt").contains(key)) {
             try { return java.time.Instant.parse(text).toString(); } catch (RuntimeException invalid) { return null; }
         }

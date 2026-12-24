@@ -422,6 +422,7 @@ public class PolicyCleanupRunService {
         Map<String, Object> selection = new LinkedHashMap<>();
         selection.put("items", facts);
         selection.put("collectedAt", latest.get().metadata().collectedAt());
+        selection.put(PolicyZeroHits.FIELD, PolicyZeroHits.oldestFirstHit(latest.get()));
         Map<String, Object> plan = new LinkedHashMap<>();
         plan.put("options", options);
         plan.put("notSelected", candidates.rows().size() - chosen.size());
@@ -586,6 +587,7 @@ public class PolicyCleanupRunService {
         selection.put("items", facts);
         selection.put("gate", results);
         selection.put("collectedAt", latest.get().metadata().collectedAt());
+        selection.put(PolicyZeroHits.FIELD, PolicyZeroHits.oldestFirstHit(latest.get()));
         Map<String, Object> plan = new LinkedHashMap<>();
         plan.put("options", Map.of(kind, items.size()));
         plan.put("held", held);
@@ -801,6 +803,7 @@ public class PolicyCleanupRunService {
         }
         Map<String, Object> selection = stepDetail(run, PolicyCleanupRunRepository.KIND_SELECTION, stage);
         block.put("evidenceCollectedAt", selection.get("collectedAt"));
+        if (selection.get(PolicyZeroHits.FIELD) != null) block.put(PolicyZeroHits.FIELD, selection.get(PolicyZeroHits.FIELD));
         block.put("counters", selection.getOrDefault("items", List.of()));
         block.put("gate", selection.getOrDefault("gate", List.of()));
         Map<String, Object> plan = stepDetail(run, PolicyCleanupRunRepository.KIND_ACTION, stage);
