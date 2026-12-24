@@ -25,7 +25,7 @@ NEXUS_TEST_SHARDS=1 NEXUS_TEST_VITEST_POD=0 is the former one-Job run.
 Origin (ship failure class 52, 2026-12-10): `--origin` (or NEXUS_TEST_ORIGIN; default `lane`) labels every Job of the run
 `nexus-test/origin=<origin>` so the pods in use can be counted by who asked. `pretest` (the ship pretest, jt_hosta.py) runs
 at the higher PriorityClass `ui2-test-ship` and may use every pod of the quota; `lane` and `harness` keep `ui2-test` and
-together hold at most two pods (hosta_test_run_remote.py create_job waits otherwise), so a pretest never starves behind them.
+hold two pods, more only while the host has room and no pretest runs (hosta_test_run_remote.py lane_slot_free), so a pretest never starves behind them.
 A lane or harness run is also planned for those two pods, not for the whole quota.
 
 The phases beyond Java, integration and vitest (PO 2026-12-03: no heavy suite on the Mac): `--tsc` the frontend type check

@@ -50,9 +50,9 @@ from a failed assertion.
 | Limit | Value | Where |
 |---|---|---|
 | Namespace CPU requests | 10.667 cores (8 before class 52) | `10-resource-quota.yaml` |
-| Namespace memory requests | 32 GiB (24 before class 52), under the ~40 GB HOST-A has free | same |
-| Concurrent test pods | 4 (3 before class 52). A fifth Job's pod waits for quota. Lane and harness runs hold at most 2 of them (see the amendment below) | same, `pods: "4"` |
-| One pod, maximum | 13 CPU burst (runner 8 + database 4), 8 GiB, 10 GiB ephemeral. Four always fit | `20-limit-range.yaml`, `10-resource-quota.yaml` (`limits.cpu` 52) |
+| Namespace memory requests | 48 GiB (32 before 2026-12-24); the node can allocate 60 GiB, everything else requests about 13 | same |
+| Concurrent test pods | 6 (4 before 2026-12-24, 3 before class 52). A seventh Job's pod waits for quota. Lane and harness runs hold 2 of them, more while the host has room and no pretest runs (see "Room on the host") | same, `pods: "6"` |
+| One pod, maximum | 13 CPU burst (runner 8 + database 4), 8 GiB, 10 GiB ephemeral. Six always fit | `20-limit-range.yaml`, `10-resource-quota.yaml` (`limits.cpu` 78) |
 | Runner container | request 1 CPU / 6.75 GiB, limit 8 CPU / 6.75 GiB. The java, integration and vitest phases share it (see "Phases run side by side") | `40-test-run-job.yaml` |
 | PostgreSQL sidecar (integration only) | request 500m / 1 GiB, limit 4 CPU / 1 GiB. Measured 2026-11-25: 681 s at 0.5 core, 321 s at 4 cores (Mac 296 s) | same |
 | Time | `--timeout` 300 to 3600 s, default 2700. The host side stops 60 s earlier and the Job's `activeDeadlineSeconds` 30 s before that | `hosta_test_run.py` |
@@ -283,6 +283,17 @@ the namespace quota still bounds the run). A `pretest` Job is never held back by
 therefore always finds at least two free and gets the rest as lane runs finish. `hosta_test_run.py` also plans a lane or
 harness run for those two pods (`shard_quota`), so it does not ask for shards it would have to wait for: a lane run with
 vitest is one Java pod plus the vitest pod, a pretest keeps three Java pods plus the vitest pod.
+
+**Room on the host (PO 2026-12-24: as many pods as Overwatch does not notice).** Measured over 54 lanes since 2026-12-23: a
+lane took 68 minutes in the median, about 80 % of all lane time was waiting for a test, and about two thirds of a test
+run's time was waiting for one of the two lane pods, on a host about 60 % idle. Without a pretest, lane and harness runs
+may now hold up to 4 pods (`LANE_POD_BURST`), a short run (`short_run`: no full Java build, whole integration suite, vitest
+or time shift) one more. Every pod above the first two needs room (`host_has_room`): 1-minute load below the core count,
+20 GiB memory available, 90 s since the last pod added this way; what cannot be read is no room. While a pretest runs, all
+test pods together stay at 4, as before. The quota is 6 pods with limits x 1.5; it bounds the namespace and no longer
+decides alone. A test pod now requests 250m CPU per container, so production and preview get the cores first under
+contention; its limits are unchanged. Back out: `NEXUS_TEST_LANE_PODS` keeps its meaning, `LANE_POD_BURST = 2` restores the
+fixed limit.
 
 **Quota 3 -> 4.** `pods` 4; `requests.cpu` 8 -> 10667m, `limits.cpu` 39 -> 52, `requests.memory` 24 -> 32 Gi, `limits.memory`
 45 -> 60 Gi, ephemeral 30 -> 40 Gi (all x 4/3). The LimitRange pod maximum is unchanged (13 CPU, 15 GiB, 10 GiB), so four of

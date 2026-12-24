@@ -207,6 +207,8 @@ class Gate:
         monkeypatch.delenv("NEXUS_TEST_LANE_PODS", raising=False)
         monkeypatch.setattr(remote, "LANE_GATE_LOCK", tmp_path / "gate" / "lock")
         monkeypatch.setattr(remote, "lane_pods_in_use", self.count)
+        monkeypatch.setattr(remote, "pretest_pods", lambda: 0)
+        monkeypatch.setattr(remote, "host_has_room", lambda: False)
         monkeypatch.setattr(remote, "heartbeat", lambda: None)
         monkeypatch.setattr(remote, "wait", self.wait)
         monkeypatch.setattr(remote, "time", types.SimpleNamespace(monotonic=lambda: self.now))
@@ -246,6 +248,79 @@ def test_a_pretest_job_is_never_held_back_by_the_lane_count(monkeypatch, tmp_pat
     gate = Gate(monkeypatch, tmp_path, [2])
     assert remote.create_job(render("pretest"), 1000, {"poll": 5}) is True
     assert gate.created == ["pretest"] and gate.counted == 0 and gate.waits == 0
+
+
+@pytest.mark.parametrize("scope,short", [
+    (SCOPE, True),
+    ({"java": "none", "tasks": [], "integration": False, "vitest": False, "governance": True}, True),
+    ({"java": "none", "tasks": [], "integration": True, "vitest": False, "integration_tests": ["com.x.ATest"]}, True),
+    ({"java": "none", "tasks": [], "integration": True, "vitest": False}, False),
+    (dict(SCOPE, vitest=True), False),
+    (dict(SCOPE, java="full", tasks=[]), False),
+    (dict(SCOPE, time_shift={"days": 30, "files": ["tests/a.test.ts"]}), False),
+])
+def test_a_short_run_has_no_full_phase(scope, short):
+    assert remote.short_run(scope) is short
+
+
+@pytest.mark.parametrize("used,short,pretest,room,free", [
+    (1, False, 0, False, True), (1, False, None, False, True),    # the first two need no room, as before
+    (1, False, 3, True, False), (1, False, 2, False, True),       # beside a pretest: four test pods together
+    (2, False, 1, True, False), (2, True, None, True, False),     # no extra pod beside a pretest or an unreadable count
+    (2, False, 0, True, True), (3, False, 0, True, True), (3, False, 0, False, False),
+    (4, False, 0, True, False), (4, True, 0, True, True), (5, True, 0, True, False)])
+def test_more_than_two_lane_pods_need_room_on_the_host_and_no_pretest(monkeypatch, tmp_path, used, short, pretest, room, free):
+    monkeypatch.delenv("NEXUS_TEST_LANE_PODS", raising=False)
+    monkeypatch.setattr(remote, "LANE_GATE_LOCK", tmp_path / "lock")
+    monkeypatch.setattr(remote, "lane_pods_in_use", lambda: used)
+    monkeypatch.setattr(remote, "pretest_pods", lambda: pretest)
+    monkeypatch.setattr(remote, "host_has_room", lambda: room)
+    assert remote.lane_slot_free(short) is free
+    assert remote.room_marker().exists() is (free and used >= 2)
+
+
+@pytest.mark.parametrize("load,available_gib,cores,room", [
+    ("8.13", 38, 16, True), ("15.9", 20, 16, True), ("16.0", 38, 16, False), ("58.62", 38, 16, False), ("8.0", 19, 16, False),
+    ("x", 38, 16, False)])
+def test_room_is_less_load_than_cores_and_memory_kept_free_for_overwatch(monkeypatch, tmp_path, load, available_gib, cores, room):
+    (tmp_path / "loadavg").write_text(load + " 9.0 9.0 2/2000 1\n")
+    (tmp_path / "meminfo").write_text("MemTotal: 63741836 kB\nMemAvailable: %d kB\n" % (available_gib * 1024 * 1024))
+    monkeypatch.setattr(remote, "PROC", tmp_path)
+    monkeypatch.setattr(remote, "LANE_GATE_LOCK", tmp_path / "lock")
+    monkeypatch.setattr(remote.os, "cpu_count", lambda: cores)
+    assert remote.host_has_room() is room
+
+
+def test_a_pod_just_added_or_an_unreadable_host_is_no_room(monkeypatch, tmp_path):
+    monkeypatch.setattr(remote, "LANE_GATE_LOCK", tmp_path / "lock")
+    monkeypatch.setattr(remote, "PROC", tmp_path / "missing")
+    assert remote.host_has_room() is False
+    (tmp_path / "loadavg").write_text("1.0 1 1 1/1 1\n")
+    (tmp_path / "meminfo").write_text("MemAvailable: 41943040 kB\n")
+    monkeypatch.setattr(remote, "PROC", tmp_path)
+    monkeypatch.setattr(remote.os, "cpu_count", lambda: 16)
+    assert remote.host_has_room() is True
+    remote.room_marker().touch()
+    assert remote.host_has_room() is False
+    old = remote.time.time() - remote.ROOM_SPACING_S - 1
+    remote.os.utime(remote.room_marker(), (old, old))
+    assert remote.host_has_room() is True
+
+
+def test_the_pretest_count_is_none_when_it_cannot_be_read(monkeypatch):
+    monkeypatch.setattr(remote, "kubectl", lambda *a, **k: b"not json")
+    assert remote.pretest_pods() is None
+    asked = []
+    monkeypatch.setattr(remote, "kubectl", lambda *a, **k: asked.append(a) or json.dumps(
+        {"items": [job("a", [("Complete", "True")]), job("b")]}).encode())
+    assert remote.pretest_pods() == 1
+    assert "nexus-test/origin=pretest" in asked[0][asked[0].index("-l") + 1]
+
+
+def test_a_test_pod_asks_for_little_cpu_so_overwatch_goes_first():
+    spec = template()["spec"]["template"]["spec"]
+    containers = {c["name"]: c["resources"]["requests"]["cpu"] for c in spec["containers"] + spec["initContainers"]}
+    assert containers["runner"] == "250m" and "1" not in containers.values() and "500m" not in containers.values()
 
 
 def test_the_quota_refusal_still_waits_for_every_origin(monkeypatch, tmp_path):
