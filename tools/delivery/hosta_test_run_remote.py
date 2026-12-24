@@ -111,6 +111,7 @@ PRETEST_TOTAL_PODS = 4      # while a pretest runs: all test pods together, so a
 ROOM_MEMORY_KB = 20 * 1024 * 1024   # a full run peaks near 7 GiB; the rest stays free for Overwatch
 ROOM_SPACING_S = 90         # a pod shows in the load only after its source copy and Gradle start
 LANE_GATE_LOCK = Path.home() / ".config" / "nexus" / "test-origin-gate.lock"
+TICKET_STALE_S = 60         # a waiting run renews its ticket on every look; one not renewed this long has no session left
 PROC = Path("/proc")
 
 
@@ -634,10 +635,49 @@ def room_marker():
     return LANE_GATE_LOCK.with_name("test-room-last-pod")
 
 
-def lane_slot_free(short):
+class waiting_ticket:
+    """The place of one lane or harness Job among those waiting for a pod: a file whose name starts with the time the wait
+    began. Best effort: without the directory a run has no ticket and is not ordered."""
+
+    def __init__(self, name):
+        self.path = LANE_GATE_LOCK.with_name("test-waiting") / ("%020d-%s" % (time.time_ns(), name))
+
+    def renew(self):
+        try:
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            self.path.touch()
+        except OSError:
+            pass
+
+    def first(self):
+        """True when no run that began to wait earlier still waits. Tickets of ended sessions are removed on the way."""
+        try:
+            older = [other for other in self.path.parent.iterdir() if other.name < self.path.name]
+        except OSError:
+            return True
+        for other in older:
+            try:
+                if time.time() - other.stat().st_mtime < TICKET_STALE_S:
+                    return False
+                other.unlink()
+            except OSError:
+                pass  # that run ended between the listing and the look
+        return True
+
+    def drop(self):
+        try:
+            self.path.unlink()
+        except OSError:
+            pass
+
+
+def lane_slot_free(short, first=True):
     """Whether one more lane or harness Job may start now. The first lane_pod_max() always may; more only without a
-    pretest and with room on the host. While a pretest runs, all test pods together stay at PRETEST_TOTAL_PODS."""
+    pretest and with room on the host. While a pretest runs, all test pods together stay at PRETEST_TOTAL_PODS. Only the
+    run that has waited longest (`first`) may take a place; the extra place of short runs is outside that order."""
     used, limit = lane_pods_in_use(), lane_pod_max()
+    if not first and not (short and used >= max(limit, LANE_POD_BURST)):
+        return False
     pretest = pretest_pods()
     if used < limit:
         return not pretest or used + pretest < PRETEST_TOTAL_PODS
@@ -689,22 +729,30 @@ def create_job(job, deadline, state, short=False):
     False when the deadline passed first. Any other refusal raises. A lane or harness Job (origin label not `pretest`)
     is also held back while lane_pod_max() such Jobs are unfinished, so the last pods of the quota stay free for the
     ship pretest (class 52); a pretest Job is never held back by that rule. Without a
-    pretest it may also use the host's free room (lane_slot_free)."""
+    pretest it may also use the host's free room (lane_slot_free). Waiting lane and harness Jobs start in the order they
+    began to wait (waiting_ticket)."""
     data = json.dumps(job).encode()
     gated = job["metadata"].get("labels", {}).get(ORIGIN_LABEL) != "pretest"
-    while True:
-        with lane_gate() if gated else contextlib.nullcontext():
-            if not gated or lane_slot_free(short):
-                result = subprocess.run(["kubectl", "-n", NAMESPACE, "create", "-f", "-"], input=data,
-                                        capture_output=True, timeout=60)
-                if result.returncode == 0:
-                    return True
-                if not QUOTA_REFUSED.search(result.stderr or b""):
-                    raise RuntimeError("kubectl failed")
-        if time.monotonic() >= deadline:
-            return False
-        heartbeat()
-        wait(deadline, state["poll"])
+    ticket = waiting_ticket(job["metadata"]["name"]) if gated else None
+    try:
+        while True:
+            with lane_gate() if gated else contextlib.nullcontext():
+                if ticket:
+                    ticket.renew()
+                if not gated or lane_slot_free(short, ticket.first()):
+                    result = subprocess.run(["kubectl", "-n", NAMESPACE, "create", "-f", "-"], input=data,
+                                            capture_output=True, timeout=60)
+                    if result.returncode == 0:
+                        return True
+                    if not QUOTA_REFUSED.search(result.stderr or b""):
+                        raise RuntimeError("kubectl failed")
+            if time.monotonic() >= deadline:
+                return False
+            heartbeat()
+            wait(deadline, state["poll"])
+    finally:
+        if ticket:
+            ticket.drop()
 
 
 def job_conditions(name):
