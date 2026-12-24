@@ -9,16 +9,23 @@ import org.springframework.context.annotation.Configuration;
 import com.securityexpert.nexus.ui2.persistence.TransactionBoundary;
 import com.securityexpert.nexus.ui2.persistence.accesspath.AccessPathStore;
 import com.securityexpert.nexus.ui2.persistence.accesspath.JooqAccessPathStore;
+import com.securityexpert.nexus.ui2.persistence.accesspath.JooqPathComparisonStore;
 import com.securityexpert.nexus.ui2.persistence.accesspath.JooqTufinConnectionLog;
 import com.securityexpert.nexus.ui2.persistence.accesspath.JooqTufinRuleQueryStore;
 import com.securityexpert.nexus.ui2.persistence.credential.CredentialRepository;
+import com.securityexpert.nexus.ui2.persistence.device.DeviceRepository;
+import com.securityexpert.nexus.ui2.persistence.device.DeviceSummaryRecord;
 import com.securityexpert.nexus.ui2.persistence.https.HttpsCertificateTrustRepository;
 import com.securityexpert.nexus.ui2.platform.CredentialStoreCipher;
 import com.securityexpert.nexus.ui2.platform.CredentialStorePort;
 import com.securityexpert.nexus.ui2.service.accesspath.AccessPathService;
+import com.securityexpert.nexus.ui2.service.accesspath.PathComparisonService;
 import com.securityexpert.nexus.ui2.service.accesspath.TufinConnectionService;
 import com.securityexpert.nexus.ui2.service.accesspath.TufinLogins;
 import com.securityexpert.nexus.ui2.service.accesspath.TufinRuleQueryService;
+import com.securityexpert.nexus.ui2.service.pathanalysis.query.PathFirewallRules;
+import com.securityexpert.nexus.ui2.service.pathanalysis.query.PathQueryService;
+import com.securityexpert.nexus.ui2.service.pathanalysis.topology.TopologyService;
 import com.securityexpert.nexus.ui2.service.privacy.SubnetPreservingIpMasker;
 import com.securityexpert.nexus.ui2.service.privacy.TopologyNamePseudonymizer;
 
@@ -35,6 +42,17 @@ public class AccessPathConfiguration {
     public AccessPathService accessPathService(AccessPathStore store, ObjectProvider<TopologyNamePseudonymizer> names,
             ObjectProvider<SubnetPreservingIpMasker> ips) {
         return new AccessPathService(store, names.getIfAvailable(), ips.getIfAvailable());
+    }
+
+    /** The path check: stored Tufin answers beside the paths Overwatch finds now; it asks neither Tufin nor a device. */
+    @Bean
+    public PathComparisonService pathComparisonService(AccessPathStore store, TransactionBoundary transactionBoundary,
+            PathQueryService paths, TopologyService topology, PathFirewallRules pathFirewallRules, DeviceRepository devices,
+            ObjectProvider<TopologyNamePseudonymizer> names, ObjectProvider<SubnetPreservingIpMasker> ips) {
+        return new PathComparisonService(store, new JooqPathComparisonStore(transactionBoundary),
+                request -> paths.query(request, false), topology::current, pathFirewallRules,
+                deviceId -> devices.findSummary(deviceId).flatMap(DeviceSummaryRecord::observedHostname),
+                names.getIfAvailable(), ips.getIfAvailable());
     }
 
     /** The ready-made rule queries (V427): queued here, asked by the worker. */

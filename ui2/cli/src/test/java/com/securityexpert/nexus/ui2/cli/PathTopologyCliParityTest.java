@@ -21,11 +21,12 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 /**
- * CLI parity for {@code OfflineAnalysisController}, {@code PathAnalysisController}, {@code PathValidationController} and
- * {@code TopologyController} (standing directive {@code cli_parity_for_every_ui_action}): every request mapping of the four
- * controllers has a named {@code PathTopologyCli} command, and every command sends that exact method, route, query, body and
- * CSRF header. The mapping table is explicit; a controller route with no command fails with its path, and a table row with no
- * controller route fails too, so the two cannot drift. Because the cli module does not depend on the service module, the
+ * CLI parity for {@code OfflineAnalysisController}, {@code PathAnalysisController}, {@code PathValidationController},
+ * {@code PathComparisonController} and {@code TopologyController} (standing directive
+ * {@code cli_parity_for_every_ui_action}): every request mapping of the five controllers has a named
+ * {@code PathTopologyCli} command, and every command sends that exact method, route, query, body and CSRF header. The
+ * mapping table is explicit; a controller route with no command fails with its path, and a table row with no controller
+ * route fails too, so the two cannot drift. Because the cli module does not depend on the service module, the
  * controllers' mappings are read directly from their source files next to this module.
  */
 class PathTopologyCliParityTest {
@@ -36,6 +37,7 @@ class PathTopologyCliParityTest {
             "policy/OfflineAnalysisController.java",
             "pathanalysis/PathAnalysisController.java",
             "pathanalysis/PathValidationController.java",
+            "accesspath/PathComparisonController.java",
             "policy/TopologyController.java");
     private static final Pattern MAPPING = Pattern.compile(
             "@(Get|Post|Put|Delete|Patch)Mapping\\((?:[^)]*?\\b(?:path|value)\\s*=\\s*)?\"([^\"]+)\"");
@@ -93,6 +95,12 @@ class PathTopologyCliParityTest {
                 Row.json(PATH_VALIDATE_JSON, "path-validate", PATH_VALIDATE_JSON));
         table.put("GET /api/v2/path-analysis/validate/{id}",
                 Row.noBody("path-validation", VALIDATION));
+        table.put("GET /api/v2/access-path-reports/comparisons",
+                Row.noBody("path-comparisons"));
+        table.put("POST /api/v2/access-path-reports/runs/{id}/comparisons",
+                Row.noBody("path-compare", ANALYSIS));
+        table.put("GET /api/v2/access-path-reports/comparisons/{id}",
+                Row.noBody("path-comparison", ANALYSIS));
         table.put("GET /api/v2/topology",
                 Row.noBody("topology"));
         table.put("GET /api/v2/topology/overrides",
@@ -134,7 +142,7 @@ class PathTopologyCliParityTest {
                 "controller routes with no PathTopologyCli command in this test's mapping table: " + missingCommands);
         List<String> missingRoutes = table.keySet().stream().filter(r -> !routes.contains(r)).toList();
         assertTrue(missingRoutes.isEmpty(),
-                "mapping table rows whose route does not exist in any of the four controllers: " + missingRoutes);
+                "mapping table rows whose route does not exist in any of the five controllers: " + missingRoutes);
     }
 
     /** What the local server saw: method + normalized route, raw query, body, CSRF, Cookie, Origin, Content-Type and ack. */
@@ -191,14 +199,14 @@ class PathTopologyCliParityTest {
     }
 
     @Test
-    @DisplayName("every mapping of the four controllers has a CLI command that sends that method, route, body and CSRF header")
+    @DisplayName("every mapping of the five controllers has a CLI command that sends that method, route, body and CSRF header")
     void everyScreenRouteHasACliCommand(@TempDir Path home) throws Exception {
         Path csv = home.resolve("sample.csv");
         String csvBody = "source_ip,dest_ip,dest_port,proto\n192.0.2.10,198.51.100.20,443,tcp\n";
         Files.writeString(csv, csvBody, StandardCharsets.UTF_8);
         Map<String, Row> table = commands(csv);
         List<String> routes = controllerRoutes();
-        assertEquals(15, routes.size(),
+        assertEquals(18, routes.size(),
                 "a controller's mapping count changed; extend PathTopologyCli and this table: " + routes);
         assertEquals(routes.size(), new TreeSet<>(routes).size(), "a route is mapped twice: " + routes);
         assertRouteTableParity(routes, table);

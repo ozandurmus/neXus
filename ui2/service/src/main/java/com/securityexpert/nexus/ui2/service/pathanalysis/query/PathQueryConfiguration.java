@@ -29,6 +29,14 @@ public class PathQueryConfiguration {
                 new PolicyCollectionRepository(transactionBoundary), new PolicyFirewallNames(deviceRepository)));
     }
 
+    /** The rule UIDs behind a unit's policy, for the path check against Tufin (read only, the binder's own relation). */
+    @Bean
+    public PathFirewallRules pathFirewallRules(PolicyQueryService policyQueryService, TransactionBoundary transactionBoundary,
+            DeviceRepository deviceRepository) {
+        return new PathFirewallRules(new StoredPathPolicyCatalog(policyQueryService,
+                new PolicyCollectionRepository(transactionBoundary), new PolicyFirewallNames(deviceRepository)));
+    }
+
     /** Cisco ASA interface names for the topology build, from the stored configurations (ASA policy step 8). */
     @Bean
     public InterfaceNameSource asaInterfaceNameSource(LocalFirewallPolicyService localFirewallPolicyService) {

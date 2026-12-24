@@ -1,0 +1,75 @@
+package com.securityexpert.nexus.ui2.service.pathanalysis.query;
+
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Optional;
+import java.util.Set;
+import java.util.function.Function;
+
+import com.securityexpert.nexus.ui2.policy.PolicySnapshot;
+import com.securityexpert.nexus.ui2.service.pathanalysis.topology.TopologyGraph;
+import com.securityexpert.nexus.ui2.service.pathanalysis.topology.TopologyInput;
+
+/**
+ * The vendor rule UIDs of the policy a topology unit is bound to, read only and by the same target relation a path query
+ * binds hops with ({@link PathPolicyBinder}): the path check needs the UID behind the rule id a hop reports. A unit that no
+ * stored policy, or more than one, names as a target has no rules here. NAT rules are left out.
+ */
+public final class PathFirewallRules {
+
+    private final PathPolicyCatalog catalog;
+
+    public PathFirewallRules(PathPolicyCatalog catalog) {
+        this.catalog = Objects.requireNonNull(catalog, "catalog");
+    }
+
+    /** For one run: rule id to vendor UID of a node's policy; the catalogue and each policy are read once. */
+    public Function<TopologyGraph.Node, Map<String, String>> forRun() {
+        List<PolicySnapshot.Metadata> metadata = new ArrayList<>(catalog.catalog());
+        Map<String, Map<String, String>> byPolicy = new HashMap<>();
+        return node -> policyId(node, metadata)
+                .map(id -> byPolicy.computeIfAbsent(id, this::rules)).orElse(Map.of());
+    }
+
+    private static Optional<String> policyId(TopologyGraph.Node node, List<PolicySnapshot.Metadata> metadata) {
+        String vendor = TopologyInput.VENDOR_CHECK_POINT.equals(node.vendor()) ? "CP"
+                : TopologyInput.VENDOR_PALO_ALTO.equals(node.vendor()) ? "PAN"
+                : TopologyInput.VENDOR_CISCO_ASA.equals(node.vendor()) ? "ASA"
+                : TopologyInput.VENDOR_FORTINET.equals(node.vendor()) ? "FGT" : null;
+        Optional<String> context = PathPolicyBinder.policyContext(node.vendor(), node.context());
+        if (vendor == null || context.isEmpty()) {
+            return Optional.empty();
+        }
+        List<String> devices = node.activeMemberDeviceId().map(List::of)
+                .orElseGet(() -> node.members().stream().map(TopologyGraph.Member::deviceId).toList());
+        Set<String> found = new LinkedHashSet<>();
+        for (PolicySnapshot.Metadata m : metadata) {
+            if (vendor.equals(m.vendor()) && m.targets().stream()
+                    .anyMatch(t -> devices.contains(t.deviceId()) && context.get().equals(t.context()))) {
+                found.add(m.id());
+            }
+        }
+        return found.size() == 1 ? Optional.of(found.iterator().next()) : Optional.empty();
+    }
+
+    private Map<String, String> rules(String policyId) {
+        Map<String, String> out = new HashMap<>();
+        catalog.find(policyId).ifPresent(snapshot -> {
+            for (PolicySnapshot.Section section : snapshot.sections()) {
+                if (PolicySnapshot.rulebaseKind(snapshot.metadata(), section) == PolicySnapshot.RulebaseKind.NAT) {
+                    continue;
+                }
+                for (PolicySnapshot.Rule rule : section.rules()) {
+                    if (rule.uuid() != null && !rule.uuid().isBlank()) {
+                        out.put(rule.id(), rule.uuid());
+                    }
+                }
+            }
+        });
+        return Map.copyOf(out);
+    }
+}

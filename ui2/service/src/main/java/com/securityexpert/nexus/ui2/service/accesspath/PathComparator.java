@@ -1,0 +1,519 @@
+package com.securityexpert.nexus.ui2.service.accesspath;
+
+import java.io.IOException;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Optional;
+import java.util.Set;
+import java.util.function.Function;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.securityexpert.nexus.ui2.accesspath.AccessPathEvaluator;
+import com.securityexpert.nexus.ui2.persistence.accesspath.AccessPathStore;
+import com.securityexpert.nexus.ui2.persistence.accesspath.PathComparisonStore.PairOutcome;
+import com.securityexpert.nexus.ui2.service.pathanalysis.engine.PathReasons;
+import com.securityexpert.nexus.ui2.service.pathanalysis.engine.PathResult;
+import com.securityexpert.nexus.ui2.service.pathanalysis.topology.TopologyGraph;
+
+/**
+ * Compares one stored Tufin answer with the Overwatch path of the same source, destination and service, at the levels of
+ * PATH_ANALYSIS_TUFIN_PARITY_PLAN_DRAFT_2026_12_15.md section 3.4: L1 the firewalls crossed in order, L3 the deciding rule
+ * per firewall, L5 the verdict. L2 (interfaces) and L4 (translation) are not compared. Pure: no I/O, no clock, no state.
+ *
+ * <ul>
+ *   <li>An Overwatch UNKNOWN is never a mismatch: the pair is {@code OVERWATCH_UNDECIDED}.</li>
+ *   <li>A firewall of Tufin is one of Overwatch only when every rule UID Tufin gave for it, as the exact string, is in the
+ *       policy of exactly that Overwatch firewall. A name is never compared. Tufin stores no interface address, so shared
+ *       rule UIDs are the only proof.</li>
+ *   <li>A UID that would match only when braces or letter case are ignored is reported, not treated as equal.</li>
+ * </ul>
+ */
+final class PathComparator {
+
+    static final String MATCH = "MATCH";
+    static final String MISMATCH = "MISMATCH";
+    static final String NOT_EVALUABLE = "NOT_EVALUABLE";
+    static final String OVERWATCH_UNDECIDED = "OVERWATCH_UNDECIDED";
+    static final String TUFIN_UNDECIDED = "TUFIN_UNDECIDED";
+    static final List<String> OUTCOMES = List.of(MATCH, MISMATCH, OVERWATCH_UNDECIDED, TUFIN_UNDECIDED, NOT_EVALUABLE);
+
+    // ---- reasons of a pair ---------------------------------------------------------------------------------------
+    static final String ALL_LEVELS_MATCH = "ALL_COMPARED_LEVELS_MATCH";
+    static final String VERDICT_MATCHES_LEVELS_OPEN = "VERDICT_MATCHES_SOME_LEVELS_NOT_EVALUABLE";
+    static final String VERDICT_DIFFERS = "VERDICT_DIFFERS";
+    static final String HOP_SEQUENCE_DIFFERS = "HOP_SEQUENCE_DIFFERS";
+    static final String RULE_DIFFERS = "DECIDING_RULE_DIFFERS";
+    static final String ACTION_DIFFERS = "RULE_ACTION_DIFFERS";
+    static final String SERVICE_NOT_COMPARABLE = "SERVICE_ANY_NOT_COMPARABLE";
+    static final String FLOW_NOT_QUERYABLE = "FLOW_NOT_QUERYABLE";
+    static final String TUFIN_NOT_ASKED = "TUFIN_NOT_ASKED";
+    static final String TOPOLOGY_CHANGED = "TOPOLOGY_CHANGED_DURING_RUN";
+    static final String TUFIN_READ_FAILED = "TUFIN_READ_FAILED";
+    static final String TUFIN_PATH_INCOMPLETE = "TUFIN_PATH_INCOMPLETE";
+    static final String TUFIN_NO_ROUTE = "TUFIN_NO_ROUTE";
+    static final String TUFIN_VERDICT_UNKNOWN = "TUFIN_VERDICT_UNKNOWN";
+    static final String TUFIN_DETAIL_UNREADABLE = "TUFIN_ANSWER_NOT_READABLE";
+
+    // ---- reasons of a level --------------------------------------------------------------------------------------
+    static final String FIREWALL_NO_RULE_UID = "FIREWALL_HAS_NO_RULE_UID";
+    static final String FIREWALL_NOT_IN_OVERWATCH = "FIREWALL_NOT_CORRELATED";
+    static final String FIREWALL_SEVERAL = "FIREWALL_SEVERAL_CANDIDATES";
+    static final String RULE_UID_FORM = "RULE_UID_FORM_DIFFERS";
+    static final String OVERWATCH_RULE_NOT_KNOWN = "OVERWATCH_RULE_NOT_KNOWN";
+    static final String TUFIN_NO_DECIDING_RULE = "TUFIN_NO_DECIDING_RULE";
+    static final String NO_COMMON_FIREWALL = "NO_FIREWALL_TO_COMPARE";
+    static final String PAIR_NOT_COMPARED = "PAIR_NOT_COMPARED";
+
+    static final Duration OLD_AFTER = Duration.ofDays(1);
+
+    private static final ObjectMapper MAPPER = new ObjectMapper();
+
+    private PathComparator() {
+    }
+
+    /**
+     * A firewall of Overwatch: a cluster or a device in one context. {@code uidByRuleId}: of the policy it is bound to;
+     * {@code routesAt}: the newest inventory read of its members ({@code null}: none).
+     */
+    record Firewall(String key, boolean cluster, String deviceId, String context, Map<String, String> uidByRuleId,
+            Instant routesAt) {
+        Set<String> uids() {
+            return Set.copyOf(uidByRuleId.values());
+        }
+    }
+
+    /** The Overwatch firewalls of one topology snapshot by node id; the routing instances of one firewall share one value. */
+    static Map<String, Firewall> firewalls(TopologyGraph graph, Function<TopologyGraph.Node, Map<String, String>> rules) {
+        Map<String, Firewall> byKey = new LinkedHashMap<>();
+        Map<String, String> keyByNode = new LinkedHashMap<>();
+        for (TopologyGraph.Node node : graph.nodes()) {
+            if (node.kind() == TopologyGraph.NodeKind.CLOUD || node.members().isEmpty()) continue;
+            List<String> members = node.members().stream().map(TopologyGraph.Member::deviceId).sorted().toList();
+            String key = node.clusterMemberRef().map(ref -> "c:" + ref).orElseGet(() -> "d:" + members.get(0)) + "|"
+                    + node.context();
+            keyByNode.put(node.nodeId(), key);
+            Instant routesAt = node.members().stream().flatMap(m -> m.collectedAt().stream()).max(Instant::compareTo)
+                    .orElse(null);
+            Firewall found = new Firewall(key, node.clusterMemberRef().isPresent(),
+                    node.activeMemberDeviceId().orElse(members.get(0)), node.context(), rules.apply(node), routesAt);
+            byKey.merge(key, found, (a, b) -> {
+                Map<String, String> both = new LinkedHashMap<>(a.uidByRuleId());
+                both.putAll(b.uidByRuleId());
+                return new Firewall(a.key(), a.cluster() || b.cluster(), a.deviceId(), a.context(), both,
+                        newest(a.routesAt(), b.routesAt()));
+            });
+        }
+        Map<String, Firewall> out = new LinkedHashMap<>();
+        keyByNode.forEach((node, key) -> out.put(node, byKey.get(key)));
+        return out;
+    }
+
+    // ------------------------------------------------------------------ the Tufin answer
+
+    record Passed(String name, boolean mandatory) {
+    }
+
+    /** The firewalls of each route of a Tufin answer, in hop order. {@code null} from {@link #answer}: not readable. */
+    record TufinAnswer(List<List<Passed>> routes, boolean incomplete) {
+    }
+
+    static TufinAnswer answer(String detailJson) {
+        if (detailJson == null) return null;
+        JsonNode root;
+        try {
+            root = MAPPER.readTree(detailJson);
+        } catch (IOException unreadable) {
+            return null;
+        }
+        if (root == null || !root.path("routes").isArray()) return null;
+        List<List<Passed>> routes = new ArrayList<>();
+        for (JsonNode route : root.path("routes")) {
+            Map<String, Boolean> mandatory = new LinkedHashMap<>();
+            for (JsonNode firewall : route.path("firewalls")) {
+                mandatory.put(firewall.path("name").asText(), firewall.path("mandatory").asBoolean());
+            }
+            List<Passed> passed = new ArrayList<>();
+            for (JsonNode hop : route.path("hops")) {
+                String name = hop.path("name").asText();
+                if (mandatory.containsKey(name)) passed.add(new Passed(name, mandatory.get(name)));
+            }
+            routes.add(passed);
+        }
+        return new TufinAnswer(routes, root.path("pathIncomplete").asBoolean());
+    }
+
+    // ------------------------------------------------------------------ which firewall is which
+
+    record Correlation(Map<String, String> keyByName, Map<String, String> reasonByName) {
+        String reason(String name) {
+            return reasonByName.getOrDefault(name, FIREWALL_NOT_IN_OVERWATCH);
+        }
+    }
+
+    /** Over every pair of the run: each Tufin firewall name is one Overwatch firewall, or a reason why it is none. */
+    static Correlation correlate(List<AccessPathStore.Pair> pairs, Collection<Firewall> firewalls) {
+        Map<String, Set<String>> uids = new LinkedHashMap<>();
+        List<List<Passed>> routes = new ArrayList<>();
+        for (AccessPathStore.Pair pair : pairs) {
+            TufinAnswer answer = answer(pair.detailJson());
+            if (answer != null) {
+                routes.addAll(answer.routes());
+                answer.routes().forEach(r -> r.forEach(p -> uids.computeIfAbsent(p.name(), k -> new LinkedHashSet<>())));
+            }
+            for (AccessPathStore.RuleRow rule : pair.rules()) {
+                Set<String> of = uids.computeIfAbsent(rule.firewall(), k -> new LinkedHashSet<>());
+                if (rule.ruleUid() != null && !rule.ruleUid().isBlank()) of.add(rule.ruleUid());
+            }
+        }
+        Map<String, Firewall> byKey = new LinkedHashMap<>();
+        firewalls.forEach(f -> byKey.put(f.key(), f));
+        Map<String, String> keyByName = new LinkedHashMap<>();
+        Map<String, String> reasonByName = new LinkedHashMap<>();
+        uids.forEach((name, of) -> {
+            if (of.isEmpty()) {
+                reasonByName.put(name, FIREWALL_NO_RULE_UID);
+                return;
+            }
+            List<Firewall> holders = byKey.values().stream().filter(f -> f.uids().containsAll(of)).toList();
+            if (holders.size() == 1) {
+                keyByName.put(name, holders.get(0).key());
+            } else if (holders.size() > 1) {
+                reasonByName.put(name, FIREWALL_SEVERAL);
+            } else {
+                boolean otherForm = byKey.values().stream().anyMatch(f -> forms(f.uids()).containsAll(forms(of)));
+                reasonByName.put(name, otherForm ? RULE_UID_FORM : FIREWALL_NOT_IN_OVERWATCH);
+            }
+        });
+        // Several Tufin names on one Overwatch firewall are its cluster members only when Tufin itself shows them as
+        // alternatives of one route; otherwise two firewalls that share a policy could be taken for one.
+        Map<String, List<String>> namesByKey = new LinkedHashMap<>();
+        keyByName.forEach((name, key) -> namesByKey.computeIfAbsent(key, k -> new ArrayList<>()).add(name));
+        namesByKey.forEach((key, names) -> {
+            if (names.size() > 1 && !(byKey.get(key).cluster() && alternatives(names, routes))) {
+                names.forEach(name -> {
+                    keyByName.remove(name);
+                    reasonByName.put(name, FIREWALL_SEVERAL);
+                });
+            }
+        });
+        return new Correlation(keyByName, reasonByName);
+    }
+
+    private static boolean alternatives(List<String> names, List<List<Passed>> routes) {
+        for (int i = 0; i < names.size(); i++) {
+            for (int j = i + 1; j < names.size(); j++) {
+                boolean together = false;
+                for (List<Passed> route : routes) {
+                    Boolean first = mandatory(route, names.get(i));
+                    Boolean second = mandatory(route, names.get(j));
+                    if (first == null || second == null) continue;
+                    if (first || second) return false;
+                    together = true;
+                }
+                if (!together) return false;
+            }
+        }
+        return true;
+    }
+
+    private static Boolean mandatory(List<Passed> route, String name) {
+        return route.stream().filter(p -> p.name().equals(name)).map(Passed::mandatory).findFirst().orElse(null);
+    }
+
+    private static Set<String> forms(Set<String> uids) {
+        Set<String> out = new LinkedHashSet<>();
+        uids.forEach(u -> out.add(form(u)));
+        return out;
+    }
+
+    /** Only to say why two UIDs are not equal; never to treat them as equal. */
+    private static String form(String uid) {
+        return uid.replace("{", "").replace("}", "").toLowerCase(Locale.ROOT);
+    }
+
+    // ------------------------------------------------------------------ one pair
+
+    /** A pair that no path query was asked for. */
+    static PairOutcome notEvaluable(AccessPathStore.Pair pair, String reason) {
+        Tufin tufin = tufin(pair, answer(pair.detailJson()));
+        return new PairOutcome(pair.pairNo(), NOT_EVALUABLE, reason, NOT_EVALUABLE, PAIR_NOT_COMPARED, NOT_EVALUABLE,
+                PAIR_NOT_COMPARED, NOT_EVALUABLE, null, pair.verdict(), false, tufin.verdict() != null, null, null, null, false,
+                pair.excludedUserRules() > 0);
+    }
+
+    /** Tufin's side of one pair: the decided verdict ({@code ALLOWED} or {@code DENIED}), else why there is none. */
+    private record Tufin(String verdict, String reason) {
+    }
+
+    private static Tufin tufin(AccessPathStore.Pair pair, TufinAnswer answer) {
+        if ("FAILED".equals(pair.state())) return new Tufin(null, TUFIN_READ_FAILED);
+        if (answer == null) return new Tufin(null, TUFIN_DETAIL_UNREADABLE);
+        if (answer.incomplete()) return new Tufin(null, TUFIN_PATH_INCOMPLETE);
+        return switch (pair.verdict() == null ? "" : pair.verdict()) {
+            case "BLOCKED" -> new Tufin(PathReasons.DENIED, null);
+            case "OPEN_ROUTE" -> new Tufin(PathReasons.ALLOWED, null);
+            case "NO_ROUTE" -> new Tufin(null, TUFIN_NO_ROUTE);
+            default -> new Tufin(null, TUFIN_VERDICT_UNKNOWN);
+        };
+    }
+
+    private record Level(String outcome, String reason) {
+        private static final Level MATCHED = new Level(MATCH, null);
+
+        private static Level open(String reason) {
+            return new Level(NOT_EVALUABLE, reason);
+        }
+    }
+
+    /**
+     * {@code byNode}: the firewalls of the snapshot the result was computed on; {@code newestEvidence}: the newest inventory
+     * read of the whole estate, used when the walk has no hop.
+     */
+    static PairOutcome compare(AccessPathStore.Pair pair, PathResult result, Map<String, Firewall> byNode,
+            Correlation correlation, Instant newestEvidence) {
+        TufinAnswer answer = answer(pair.detailJson());
+        Tufin tufin = tufin(pair, answer);
+        boolean ours = PathReasons.ALLOWED.equals(result.verdict()) || PathReasons.DENIED.equals(result.verdict());
+        boolean theirs = tufin.verdict() != null;
+        boolean old = old(pair.readAt(), result, byNode, newestEvidence);
+        Stop stop = ours ? Stop.NONE : stop(result, byNode);
+        Level path = Level.open(PAIR_NOT_COMPARED);
+        Level rule = Level.open(PAIR_NOT_COMPARED);
+        Level verdict = Level.open(PAIR_NOT_COMPARED);
+        String outcome;
+        String reason;
+        if (!ours) {
+            outcome = OVERWATCH_UNDECIDED;
+            reason = stop.reason();
+        } else if (!theirs) {
+            outcome = TUFIN_UNDECIDED;
+            reason = tufin.reason();
+        } else {
+            verdict = tufin.verdict().equals(result.verdict()) ? Level.MATCHED : new Level(MISMATCH, VERDICT_DIFFERS);
+            path = path(answer, result, byNode, correlation);
+            rule = rules(pair, answer, result, byNode, correlation);
+            if (MISMATCH.equals(verdict.outcome())) {
+                outcome = MISMATCH;
+                reason = VERDICT_DIFFERS;
+            } else if (MISMATCH.equals(path.outcome())) {
+                outcome = MISMATCH;
+                reason = path.reason();
+            } else if (MISMATCH.equals(rule.outcome())) {
+                outcome = MISMATCH;
+                reason = rule.reason();
+            } else {
+                outcome = MATCH;
+                reason = MATCH.equals(path.outcome()) && MATCH.equals(rule.outcome()) ? ALL_LEVELS_MATCH
+                        : VERDICT_MATCHES_LEVELS_OPEN;
+            }
+        }
+        return new PairOutcome(pair.pairNo(), outcome, reason, path.outcome(), path.reason(), rule.outcome(), rule.reason(),
+                verdict.outcome(), result.verdict(), pair.verdict(), ours, theirs, stop.deviceId(), stop.context(),
+                stop.nextUnread(), old, pair.excludedUserRules() > 0);
+    }
+
+    // ---- L1 -----------------------------------------------------------------------------------------------------
+
+    private record Crossed(String key, boolean mandatory) {
+    }
+
+    private static Level path(TufinAnswer answer, PathResult result, Map<String, Firewall> byNode, Correlation correlation) {
+        if (answer.routes().isEmpty()) return Level.open(TUFIN_NO_ROUTE);
+        if (result.branches().isEmpty()) return Level.open(NO_COMMON_FIREWALL);
+        List<List<Crossed>> theirs = new ArrayList<>();
+        for (List<Passed> route : answer.routes()) {
+            List<Crossed> crossed = new ArrayList<>();
+            for (Passed passed : route) {
+                String key = correlation.keyByName().get(passed.name());
+                if (key == null) return Level.open(correlation.reason(passed.name()));
+                int last = crossed.size() - 1;
+                if (last >= 0 && crossed.get(last).key().equals(key)) {
+                    crossed.set(last, new Crossed(key, crossed.get(last).mandatory() || passed.mandatory()));
+                } else {
+                    crossed.add(new Crossed(key, passed.mandatory()));
+                }
+            }
+            theirs.add(crossed);
+        }
+        for (List<Crossed> route : theirs) {
+            boolean followed = result.branches().stream().anyMatch(branch -> follows(sequence(branch, byNode), route,
+                    PathReasons.BLOCKED.equals(branch.termination())));
+            if (!followed) return new Level(MISMATCH, HOP_SEQUENCE_DIFFERS);
+        }
+        return Level.MATCHED;
+    }
+
+    private static List<String> sequence(PathResult.Branch branch, Map<String, Firewall> byNode) {
+        List<String> out = new ArrayList<>();
+        for (PathResult.Hop hop : branch.hops()) {
+            Firewall firewall = byNode.get(hop.nodeId());
+            String key = firewall == null ? hop.nodeId() : firewall.key();
+            if (out.isEmpty() || !out.get(out.size() - 1).equals(key)) out.add(key);
+        }
+        return out;
+    }
+
+    /**
+     * True when the branch is this route: every firewall of the branch in the route's order and no mandatory one of the route
+     * left out. A blocked branch ends at its blocking firewall, so what Tufin lists behind it is not expected.
+     */
+    private static boolean follows(List<String> ours, List<Crossed> route, boolean blocked) {
+        int next = 0;
+        for (String key : ours) {
+            int at = next;
+            while (at < route.size() && !route.get(at).key().equals(key)) {
+                if (route.get(at).mandatory()) return false;
+                at++;
+            }
+            if (at == route.size()) return false;
+            next = at + 1;
+        }
+        return blocked || route.subList(next, route.size()).stream().noneMatch(Crossed::mandatory);
+    }
+
+    // ---- L3 -----------------------------------------------------------------------------------------------------
+
+    private record Decider(String uid, boolean permits) {
+    }
+
+    /** The last rule reached in each list of a firewall, when it takes all of the traffic asked about. */
+    private static List<Decider> deciders(AccessPathStore.Pair pair, Set<String> names) {
+        Map<List<String>, AccessPathStore.RuleRow> last = new LinkedHashMap<>();
+        for (AccessPathStore.RuleRow row : pair.rules()) {
+            if (names.contains(row.firewall())) {
+                last.put(List.of(row.firewall(), Objects.toString(row.listName(), "")), row);
+            }
+        }
+        List<Decider> out = new ArrayList<>();
+        for (AccessPathStore.RuleRow row : last.values()) {
+            boolean permits = "PERMITS".equals(row.note()) || "PERMITS_ALL".equals(row.note());
+            if ((permits || "BLOCKS_REMAINING".equals(row.note())) && anyApplication(row.applicationsJson())) {
+                out.add(new Decider(row.ruleUid() == null ? "" : row.ruleUid(), permits));
+            }
+        }
+        return out;
+    }
+
+    private static boolean anyApplication(String applicationsJson) {
+        try {
+            List<String> names = new ArrayList<>();
+            MAPPER.readTree(applicationsJson == null ? "[]" : applicationsJson).forEach(a -> names.add(a.path("name").asText()));
+            return AccessPathEvaluator.isAll(names);
+        } catch (IOException unreadable) {
+            return false;
+        }
+    }
+
+    private static Level rules(AccessPathStore.Pair pair, TufinAnswer answer, PathResult result,
+            Map<String, Firewall> byNode, Correlation correlation) {
+        String open = null;
+        for (List<Passed> route : answer.routes()) {
+            for (Passed passed : route) {
+                if (open == null && !correlation.keyByName().containsKey(passed.name())) {
+                    open = correlation.reason(passed.name());
+                }
+            }
+        }
+        int compared = 0;
+        for (PathResult.Branch branch : result.branches()) {
+            for (PathResult.Hop hop : branch.hops()) {
+                Firewall firewall = byNode.get(hop.nodeId());
+                if (firewall == null) continue;
+                Set<String> names = new LinkedHashSet<>();
+                correlation.keyByName().forEach((name, key) -> {
+                    if (key.equals(firewall.key()) && answer.routes().stream()
+                            .anyMatch(r -> mandatory(r, name) != null)) {
+                        names.add(name);
+                    }
+                });
+                if (names.isEmpty()) continue;
+                Level level = rule(hop, firewall, deciders(pair, names));
+                if (MISMATCH.equals(level.outcome())) return level;
+                if (MATCH.equals(level.outcome())) compared++;
+                else if (open == null) open = level.reason();
+            }
+        }
+        if (open != null) return Level.open(open);
+        return compared == 0 ? Level.open(NO_COMMON_FIREWALL) : Level.MATCHED;
+    }
+
+    private static Level rule(PathResult.Hop hop, Firewall firewall, List<Decider> theirs) {
+        Optional<PathResult.Security> security = hop.security();
+        String uid = security.flatMap(PathResult.Security::decidingRule).map(r -> r.get("ruleId"))
+                .map(id -> firewall.uidByRuleId().get(String.valueOf(id))).orElse(null);
+        if (uid == null) return Level.open(OVERWATCH_RULE_NOT_KNOWN);
+        if (theirs.isEmpty()) return Level.open(TUFIN_NO_DECIDING_RULE);
+        boolean permits = PathReasons.ALLOWED.equals(security.get().verdict());
+        List<Decider> same = theirs.stream().filter(d -> d.uid().equals(uid)).toList();
+        if (!same.isEmpty()) {
+            return same.stream().anyMatch(d -> d.permits() == permits) ? Level.MATCHED : new Level(MISMATCH, ACTION_DIFFERS);
+        }
+        if (theirs.stream().anyMatch(d -> d.uid().isEmpty())) return Level.open(FIREWALL_NO_RULE_UID);
+        if (theirs.stream().anyMatch(d -> form(d.uid()).equals(form(uid)))) return Level.open(RULE_UID_FORM);
+        return new Level(MISMATCH, RULE_DIFFERS);
+    }
+
+    // ---- where the Overwatch walk stopped -----------------------------------------------------------------------
+
+    /** {@code nextUnread}: {@code YES} when the route goes on to an address no enrolled and read device holds. */
+    private record Stop(String reason, String deviceId, String context, String nextUnread) {
+        private static final Stop NONE = new Stop(null, null, null, null);
+    }
+
+    private static Stop stop(PathResult result, Map<String, Firewall> byNode) {
+        List<PathResult.Branch> open = result.branches().stream()
+                .filter(b -> !PathReasons.ALLOWED.equals(b.verdict()) && !PathReasons.DENIED.equals(b.verdict())).toList();
+        // A walk that left the known network says most about what is missing.
+        PathResult.Branch branch = open.stream()
+                .filter(b -> PathReasons.EXITS_KNOWN_TOPOLOGY.equals(b.termination())).findFirst()
+                .orElse(open.isEmpty() ? null : open.get(0));
+        if (branch == null || branch.hops().isEmpty()) {
+            return new Stop(result.reason(), null, null, "NOT_KNOWN");
+        }
+        PathResult.Hop last = branch.hops().get(branch.hops().size() - 1);
+        String reason = branch.reason();
+        String nextUnread = "NOT_KNOWN";
+        PathResult.Hop at = last;
+        if (PathReasons.EXITS_KNOWN_TOPOLOGY.equals(branch.termination())) {
+            if (last.route().flatMap(PathResult.RouteUsed::nextHop).isPresent()) nextUnread = "YES";
+        } else if (PathReasons.DELIVERED.equals(branch.termination()) || PathReasons.BLOCKED.equals(branch.termination())) {
+            // The walk did not stop early: the first hop that could not be decided is where it is open.
+            nextUnread = "NO";
+            at = branch.hops().stream().filter(h -> PathReasons.UNKNOWN.equals(h.ownVerdict())).findFirst().orElse(last);
+            if (PathReasons.UNKNOWN_HOP.equals(reason) || PathReasons.DENIED_AFTER_UNKNOWN_HOP.equals(reason)) {
+                reason = at.reason();
+            }
+        }
+        Firewall firewall = byNode.get(at.nodeId());
+        return new Stop(reason, firewall == null ? null : firewall.deviceId(), firewall == null ? null : firewall.context(),
+                nextUnread);
+    }
+
+    // ---- age ----------------------------------------------------------------------------------------------------
+
+    private static Instant newest(Instant a, Instant b) {
+        return a == null ? b : b == null || a.isAfter(b) ? a : b;
+    }
+
+    /** True when the routes or policies this walk used were read more than a day after the Tufin answer. */
+    private static boolean old(Instant answeredAt, PathResult result, Map<String, Firewall> byNode, Instant newestEvidence) {
+        Instant ours = null;
+        for (PathResult.Branch branch : result.branches()) {
+            for (PathResult.Hop hop : branch.hops()) {
+                Firewall firewall = byNode.get(hop.nodeId());
+                ours = newest(ours, newest(hop.policyCollectedAt().orElse(null), firewall == null ? null : firewall.routesAt()));
+            }
+        }
+        if (ours == null) ours = newestEvidence;
+        return answeredAt != null && ours != null && ours.isAfter(answeredAt.plus(OLD_AFTER));
+    }
+}

@@ -3,6 +3,8 @@
  "placeholder": "synthetic-ref",
  "routes": [
   "/api/v2/access-path-reports",
+  "/api/v2/access-path-reports/comparisons",
+  "/api/v2/access-path-reports/comparisons/synthetic-ref",
   "/api/v2/access-path-reports/queries/synthetic-ref/runs",
   "/api/v2/access-path-reports/rule-queries",
   "/api/v2/access-path-reports/rule-queries/synthetic-ref",
