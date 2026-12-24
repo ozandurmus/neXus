@@ -76,7 +76,10 @@ answers 409 `UPLOADED_LOG_NARROWING_OFF` without reading the file.
 
 **Route:** `POST /api/v2/policy/policies/{id}/rule-tightening/cleanup-run`, the body of section 2 plus `choice` (`SEVERAL` or
 `SINGLE`), `positions` (only for `SEVERAL`), `reason` (10 to 2000 characters, required when the evidence has gaps) and optionally
-`waitDays`. It needs `policy_offline_write` and `policy_proposal_write`. The server computes the result again from the file. Gaps do
+`waitDays`. It needs `policy_offline_write` and `policy_proposal_write`. The server computes the result again from the file; the body
+also carries `resultSha256` of the answer the operator chose from (broad rule id and hashes, offered rules, single rule), and another
+digest is refused with 409 `RESULT_CHANGED`. A broad rule whose objects cannot be resolved is refused with `OBJECTS_NOT_RESOLVED`,
+because a later change of them would not be seen. Gaps do
 not block; they are shown and the reason is kept (decision of the person running the contributor seat, 2026-12-24).
 
 **Stored:** one `policy_offline_analysis` record, mode `RULE_TIGHTENING_CHOICE`, without a migration: the broad rule's id and hashes,

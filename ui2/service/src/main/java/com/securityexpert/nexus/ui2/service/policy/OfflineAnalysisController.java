@@ -84,6 +84,7 @@ public final class OfflineAnalysisController {
             if (found.isEmpty()) return error(404, "POLICY_NOT_FOUND");
             snapshot.set(found.get()); return null;
         }, (mapping, filename, csv) -> tightening(snapshot.get(), csv, mapping), result -> {
+            result.put("resultSha256", PolicyCleanupUploadedLog.resultDigest(snapshot.get(), result));
             result.put("canSendToCleanup", cleanupRuns != null && cleanupRuns.uploadedLogNarrowing() && mayStartCleanup(request));
             return ok(result);
         });
@@ -94,7 +95,7 @@ public final class OfflineAnalysisController {
      */
     @PostMapping(path = "/api/v2/policy/policies/{id}/rule-tightening/cleanup-run", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     public ResponseEntity<?> sendToCleanup(@PathVariable String id, HttpServletRequest request) {
-        record Sent(String filename, Map<String, Object> result, PolicyCleanupUploadedLog.Request choice, String waitDays) {}
+        record Sent(String filename, Map<String, Object> result, PolicyCleanupUploadedLog.Request choice, String waitDays, String resultSha256) {}
         if (!canManage(request)) return error(403, "ADMIN_REQUIRED");
         if (!mayStartCleanup(request)) return refuse(new PolicyProposalService.Refusal(403, "PROPOSAL_WRITE_NOT_PERMITTED",
                 "A cleanup run needs the Security Admin or Onboarding Admin role."));
@@ -107,9 +108,14 @@ public final class OfflineAnalysisController {
             snapshot.set(found.get()); return null;
         }, (mapping, filename, csv) -> {
             var choice = new PolicyCleanupUploadedLog.Request(mapping.remove("choice"), mapping.remove("positions"), mapping.remove("reason"));
-            String waitDays = mapping.remove("waitDays");
-            return new Sent(filename, tightening(snapshot.get(), csv, mapping), choice, waitDays);
+            String waitDays = mapping.remove("waitDays"), resultSha256 = mapping.remove("resultSha256");
+            return new Sent(filename, tightening(snapshot.get(), csv, mapping), choice, waitDays, resultSha256);
         }, sent -> {
+            // A newer policy, another file or another maxRules gives other rules: a position would then name another rule.
+            if (!PolicyCleanupUploadedLog.resultDigest(snapshot.get(), sent.result()).equals(sent.resultSha256())) {
+                return refuse(new PolicyProposalService.Refusal(409, "RESULT_CHANGED",
+                        "The result differs from the one the rules were chosen from. Run the analysis again."));
+            }
             var chosen = PolicyCleanupUploadedLog.choose(snapshot.get(), sent.result(), sent.choice());
             if (chosen.refusal() != null) return refuse(chosen.refusal().refusal());
             var answer = cleanupRuns.createFromUploadedLog(actor(request), id, sent.filename(), chosen.record(), sent.waitDays());

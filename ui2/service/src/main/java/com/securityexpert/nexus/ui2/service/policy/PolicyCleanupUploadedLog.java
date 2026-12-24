@@ -27,6 +27,7 @@ final class PolicyCleanupUploadedLog {
     static final String MODE = "RULE_TIGHTENING_CHOICE", SOURCE_WORD = "UPLOADED_LOG";
     static final String SEVERAL = "SEVERAL", SINGLE = "SINGLE", PARTIAL_COVERAGE = "PARTIAL_COVERAGE";
     static final int MAX_PLAN_TEXT = 2000;
+    static final String OBJECTS_NOT_RESOLVED = "OBJECTS_NOT_RESOLVED";
     private static final ObjectMapper JSON = new ObjectMapper();
     /** What the store adds to a record when it is read back; the digest is over the rest. */
     private static final List<String> STORE_KEYS = List.of("id", "createdAt", "fileName", "uploader");
@@ -109,6 +110,10 @@ final class PolicyCleanupUploadedLog {
         Optional<Target> target = target(snapshot, String.valueOf(result.get("ruleId")));
         if (target.isEmpty()) return refused(409, "BROAD_RULE_GONE", "The broad rule is not in the stored policy.");
         RuleVersion version = RuleVersion.compute(snapshot, target.get().section(), target.get().rule());
+        // Two unknown object hashes are equal, so a later change of the objects would pass unnoticed: refuse.
+        if (version.objectsHashUnknown()) {
+            return refused(409, OBJECTS_NOT_RESOLVED, "The objects of the broad rule cannot be resolved, so a change of them would not be seen.");
+        }
         Map<?, ?> evidence = (Map<?, ?>) result.get("evidence");
 
         Map<String, Object> record = new LinkedHashMap<>();
@@ -186,6 +191,7 @@ final class PolicyCleanupUploadedLog {
         if (Boolean.FALSE.equals(rule.enabled())) return "DISABLED_RULE";
         if (PolicyCleanupRunService.timed(latest, rule)) return "TIMED_RULE";
         RuleVersion version = RuleVersion.compute(latest, found.get().section(), rule);
+        if (version.objectsHashUnknown() || RuleVersion.UNKNOWN.equals(record.get("objectsHash"))) return OBJECTS_NOT_RESOLVED;
         return version.ruleHash().equals(record.get("ruleHash")) && version.objectsHash().equals(record.get("objectsHash"))
                 ? null : "RULE_CHANGED";
     }
@@ -194,8 +200,26 @@ final class PolicyCleanupUploadedLog {
     static String digest(Map<String, Object> record) {
         Map<String, Object> own = new LinkedHashMap<>(record);
         STORE_KEYS.forEach(own::remove);
+        return hash(own);
+    }
+
+    /** What the operator chooses from: the broad rule as analysed and the offered rules. Positions mean nothing without it. */
+    static String resultDigest(PolicySnapshot snapshot, Map<String, Object> result) {
+        Map<String, Object> shown = new LinkedHashMap<>();
+        shown.put("ruleId", result.get("ruleId"));
+        target(snapshot, String.valueOf(result.get("ruleId"))).ifPresent(found -> {
+            RuleVersion version = RuleVersion.compute(snapshot, found.section(), found.rule());
+            shown.put("ruleHash", version.ruleHash());
+            shown.put("objectsHash", version.objectsHash());
+        });
+        shown.put("proposedRules", result.get("proposedRules"));
+        shown.put("singleRule", result.get("singleRule"));
+        return hash(shown);
+    }
+
+    private static String hash(Map<String, Object> value) {
         try {
-            return sha256(JSON.writeValueAsString(sorted(own)));
+            return sha256(JSON.writeValueAsString(sorted(value)));
         } catch (JsonProcessingException unwritable) {
             throw new IllegalStateException("A chosen result cannot be written", unwritable);
         }

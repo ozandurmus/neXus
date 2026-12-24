@@ -222,6 +222,20 @@ class PolicyCleanupUploadedLogTest {
     }
 
     @Test
+    void objectsThatCannotBeResolvedAreRefusedSinceAChangeOfThemWouldNotShow() throws Exception {
+        var result = run(current, FOUR);
+        var chosen = choose(FOUR, several("1", null)).record();
+        var unknown = new LinkedHashMap<>(chosen);
+        unknown.put("objectsHash", "UNKNOWN");
+        assertEquals("OBJECTS_NOT_RESOLVED", PolicyCleanupUploadedLog.staleReason(current, unknown));
+        var objects = objects();
+        objects.put("cycle", new PolicySnapshot.PolicyObject("cycle", "OBJ-GROUP-02", "group", List.of("cycle"), List.of(), "RESOLVED"));
+        current = snapshot(List.of(dated(rule("r1", "cycle", "any", "allow", true))), objects);
+        assertEquals("OBJECTS_NOT_RESOLVED", PolicyCleanupUploadedLog.staleReason(current, chosen));
+        assertEquals("OBJECTS_NOT_RESOLVED", code(PolicyCleanupUploadedLog.choose(current, result, several("1", null))));
+    }
+
+    @Test
     void whileTheSwitchIsOffNothingIsStored() throws Exception {
         var chosen = choose(FOUR, several("1", null));
         var refused = service(runs, false).createFromUploadedLog(ACTOR, current.metadata().id(), "synthetic.csv", chosen.record(), null);
@@ -343,11 +357,18 @@ class PolicyCleanupUploadedLogTest {
         var off = controller(service(runs, false), RoleToken.SECURITY_ADMIN).sendToCleanup(id, request(false, chosen));
         assertEquals(409, off.getStatusCode().value());
         assertEquals("UPLOADED_LOG_NARROWING_OFF", ((Map<?, ?>) off.getBody()).get("code"));
-        var noReason = admin.sendToCleanup(id, request(false, ",\"choice\":\"SEVERAL\",\"positions\":\"1\""));
+        String shown = (String) ((PolicyResponse) admin.tighten(id, request(false, "")).getBody()).body().get("resultSha256");
+        for (String stale : new String[] {"", ",\"resultSha256\":\"" + "0".repeat(64) + "\""}) {
+            var changed = admin.sendToCleanup(id, request(false, chosen + stale));
+            assertEquals(409, changed.getStatusCode().value());
+            assertEquals("RESULT_CHANGED", ((Map<?, ?>) changed.getBody()).get("code"));
+        }
+        String sha = ",\"resultSha256\":\"" + shown + "\"";
+        var noReason = admin.sendToCleanup(id, request(false, ",\"choice\":\"SEVERAL\",\"positions\":\"1\"" + sha));
         assertEquals("REASON_REQUIRED", ((Map<?, ?>) noReason.getBody()).get("code"));
         assertTrue(choices.stored.isEmpty() && runs.runs.isEmpty());
 
-        var created = admin.sendToCleanup(id, request(false, chosen + ",\"waitDays\":\"10\""));
+        var created = admin.sendToCleanup(id, request(false, chosen + sha + ",\"waitDays\":\"10\""));
         assertEquals(201, created.getStatusCode().value(), String.valueOf(created.getBody()));
         assertEquals(1, choices.stored.size());
         assertEquals(10, runs.runs.values().iterator().next().header().waitDays());
