@@ -29,15 +29,21 @@ function mount(reply: unknown, status = 200, gate: () => Promise<Response> = MAY
 }
 async function upload(header = "src,dst,dport,proto,rule,time") {
   fireEvent.click(await screen.findByRole("button", { name: "Narrow this rule from a log" }));
-  const file = new File([`${header}\n192.0.2.10,198.51.100.10,443,tcp,r1,2026-10-01T10:00:00Z\n`], "log.csv", { type: "text/csv" });
+  const text = `${header}\n192.0.2.10,198.51.100.10,443,tcp,r1,2026-10-01T10:00:00Z\n`;
+  const file = new File([text], "log.csv", { type: "text/csv" });
+  // jsdom has no Blob.text(); the preview reads the slice it takes of the picked file.
+  vi.spyOn(file, "slice").mockReturnValue({ size: file.size, text: async () => text } as Blob);
   fireEvent.change(screen.getByLabelText("Traffic log CSV file"), { target: { files: [file] } });
   return screen.findByRole("checkbox", { name: "I confirm the columns" });
 }
 async function analyse() {
-  fireEvent.click(await upload());
+  const confirm = await upload();
+  await waitFor(() => expect(confirm).toBeEnabled());
+  fireEvent.click(confirm);
+  await waitFor(() => expect(screen.getByRole("button", { name: "Find narrower rules" })).toBeEnabled());
   fireEvent.click(screen.getByRole("button", { name: "Find narrower rules" }));
 }
-afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
+afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
 describe("Narrow this rule from a log", () => {
   it("sends the confirmed columns with the rule and shows the exact rules", async () => {
