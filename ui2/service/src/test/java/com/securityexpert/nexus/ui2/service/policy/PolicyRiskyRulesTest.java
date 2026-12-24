@@ -228,10 +228,10 @@ class PolicyRiskyRulesTest {
     @Test void theRoutesRefuseUnknownListsAndStates() {
         var controller = new PolicyController(mock(PolicyQueryService.class));
         var request = mock(HttpServletRequest.class);
-        assertEquals(400, controller.riskyRules("p1", "BOGUS", "MEMBERS", 0, "", 90, request).getStatusCode().value());
-        assertEquals(400, controller.riskyRules("p1", "ANY_SOURCE", "BOGUS", 0, "", 90, request).getStatusCode().value());
-        assertEquals(400, controller.riskyRules("p1", "ANY_SOURCE", "MEMBERS", -1, "", 90, request).getStatusCode().value());
-        assertEquals(400, controller.riskyRulesCsv("p1", "BOGUS", "MEMBERS", "", 90, request).getStatusCode().value());
-        assertEquals(404, controller.riskyRules("p1", "ANY_SOURCE", "MEMBERS", 0, "", 90, request).getStatusCode().value());
+        assertEquals(400, controller.riskyRules("p1", "BOGUS", "MEMBERS", 0, "", 90, "", request).getStatusCode().value());
+        assertEquals(400, controller.riskyRules("p1", "ANY_SOURCE", "BOGUS", 0, "", 90, "", request).getStatusCode().value());
+        assertEquals(400, controller.riskyRules("p1", "ANY_SOURCE", "MEMBERS", -1, "", 90, "", request).getStatusCode().value());
+        assertEquals(400, controller.riskyRulesCsv("p1", "BOGUS", "MEMBERS", "", 90, "", request).getStatusCode().value());
+        assertEquals(404, controller.riskyRules("p1", "ANY_SOURCE", "MEMBERS", 0, "", 90, "", request).getStatusCode().value());
     }
 }

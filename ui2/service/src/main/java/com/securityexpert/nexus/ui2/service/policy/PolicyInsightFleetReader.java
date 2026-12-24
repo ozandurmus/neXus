@@ -6,6 +6,7 @@ import com.securityexpert.nexus.ui2.persistence.policy.PolicyInsightCountReposit
 import com.securityexpert.nexus.ui2.persistence.policy.PolicyInsightCountRepository.FleetPackage;
 import com.securityexpert.nexus.ui2.persistence.policy.PolicyInsightCountRepository.Header;
 import com.securityexpert.nexus.ui2.persistence.policy.PolicyInsightCountRepository.NotCovered;
+import com.securityexpert.nexus.ui2.persistence.policy.PolicyInsightCountRepository.NotCoveredPackage;
 import java.util.*;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
@@ -52,6 +53,7 @@ public class PolicyInsightFleetReader {
         Map<String, Header> fleetNewest(int definitionVersion, int unusedDays, int expiringHorizonDays, boolean countedOnly);
         Map<Long, List<CountRow>> rows(Collection<Long> headerIds);
         List<NotCovered> fleetNotCovered();
+        List<NotCoveredPackage> fleetNotCoveredPackages();
 
         static Store of(PolicyInsightCountRepository repository) {
             return new Store() {
@@ -61,6 +63,7 @@ public class PolicyInsightFleetReader {
                 }
                 @Override public Map<Long, List<CountRow>> rows(Collection<Long> headerIds) { return repository.rows(headerIds); }
                 @Override public List<NotCovered> fleetNotCovered() { return repository.fleetNotCovered(); }
+                @Override public List<NotCoveredPackage> fleetNotCoveredPackages() { return repository.fleetNotCoveredPackages(); }
             };
         }
     }
@@ -91,6 +94,14 @@ public class PolicyInsightFleetReader {
      * ({@code pageSize} is capped at {@link #MAX_PAGE_SIZE}; below 1 it reads as the default).
      */
     public PolicyResponse read(String queue, int page, int pageSize) {
+        return read(queue, page, pageSize, null);
+    }
+
+    /**
+     * The same overview narrowed by a label filter ({@code labels} null: not narrowed). Rows, totals, status counts, paging and
+     * the not-covered package numbers are of the matching packages only, and the answer echoes the filter in {@code labelFilter}.
+     */
+    public PolicyResponse read(String queue, int page, int pageSize, PolicyLabelFilter.Chosen labels) {
         String chosen = queue == null || queue.isEmpty() ? DEFAULT_QUEUE : queue;
         if (!PolicyInsightCounts.QUEUES.contains(chosen)) throw new IllegalArgumentException("unknown queue");
         int size = pageSize < 1 ? DEFAULT_PAGE_SIZE : Math.min(pageSize, MAX_PAGE_SIZE);
@@ -101,9 +112,26 @@ public class PolicyInsightFleetReader {
         List<FleetPackage> packages = repository.fleetPackages();
         Map<String, Header> newest = repository.fleetNewest(version, unusedDays, horizonDays, false);
         Map<String, Header> newestCounted = repository.fleetNewest(version, unusedDays, horizonDays, true);
-        List<Long> countedIds = newestCounted.values().stream().map(Header::id).toList();
+        List<NotCoveredPackage> others = labels == null ? List.of() : repository.fleetNotCoveredPackages();
+        Set<String> matched = null;
+        if (labels != null) {
+            List<String> population = new ArrayList<>(packages.stream().map(FleetPackage::policyId).toList());
+            others.forEach(other -> population.add(other.policyId()));
+            Set<String> keep = labels.matching(population);
+            matched = keep;
+            packages = packages.stream().filter(pkg -> keep.contains(pkg.policyId())).toList();
+        }
+        Set<String> keep = matched;
+        List<Long> countedIds = newestCounted.values().stream().filter(header -> keep == null || keep.contains(header.policyId()))
+            .map(Header::id).toList();
         var rows = repository.rows(countedIds);
-        var notCovered = repository.fleetNotCovered();
+        List<NotCovered> notCovered;
+        if (keep == null) notCovered = repository.fleetNotCovered();
+        else {
+            Map<String, Long> byVendor = new LinkedHashMap<>();
+            for (var other : others) if (keep.contains(other.policyId())) byVendor.merge(other.vendor(), 1L, Long::sum);
+            notCovered = byVendor.entrySet().stream().map(e -> new NotCovered(e.getKey(), e.getValue())).toList();
+        }
 
         List<Entry> entries = new ArrayList<>(packages.size());
         for (var pkg : packages) {
@@ -139,6 +167,7 @@ public class PolicyInsightFleetReader {
         body.put("listed", listed.size());
         body.put("moreCount", total - end);
         body.put("statusCounts", statusCounts);
+        if (labels != null) body.put("labelFilter", Map.of("values", labels.values()));
         body.put("packages", listed);
         List<Map<String, Object>> uncovered = new ArrayList<>();
         for (var other : notCovered) {

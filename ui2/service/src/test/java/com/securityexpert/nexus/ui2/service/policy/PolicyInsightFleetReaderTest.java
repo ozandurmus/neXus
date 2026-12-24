@@ -10,6 +10,7 @@ import com.securityexpert.nexus.ui2.persistence.policy.PolicyInsightCountReposit
 import com.securityexpert.nexus.ui2.persistence.policy.PolicyInsightCountRepository.FleetPackage;
 import com.securityexpert.nexus.ui2.persistence.policy.PolicyInsightCountRepository.Header;
 import com.securityexpert.nexus.ui2.persistence.policy.PolicyInsightCountRepository.NotCovered;
+import com.securityexpert.nexus.ui2.persistence.policy.PolicyInsightCountRepository.NotCoveredPackage;
 import com.securityexpert.nexus.ui2.service.privacy.SubnetPreservingIpMasker;
 import com.securityexpert.nexus.ui2.service.privacy.TopologyNamePseudonymizer;
 import java.time.Instant;
@@ -51,6 +52,8 @@ class PolicyInsightFleetReaderTest {
             return out;
         }
         @Override public List<NotCovered> fleetNotCovered() { statements++; return notCovered; }
+        final List<NotCoveredPackage> notCoveredPackages = new ArrayList<>();
+        @Override public List<NotCoveredPackage> fleetNotCoveredPackages() { statements++; return notCoveredPackages; }
 
         FleetPackage pkg(String id, Instant collectedAt) {
             var p = new FleetPackage(id, collectedAt, "CP", "src-1", "dom-1", "PKG-" + id, "DOM-" + id, "MGR-" + id);
@@ -97,6 +100,29 @@ class PolicyInsightFleetReaderTest {
     static JsonNode card(JsonNode row, String queue) {
         for (var c : row.path("cards")) if (c.path("findingQueue").asText().equals(queue)) return c;
         return fail("no card " + queue);
+    }
+
+    @Test void aLabelFilterNarrowsRowsTotalsStatusCountsAndNotCoveredAndNoLabelChangesNothing() {
+        var store = new FakeStore();
+        for (String id : List.of("pkg-1", "pkg-2", "pkg-3")) store.pkg(id, NOW_COLLECTION);
+        store.counted("pkg-1", NOW_COLLECTION, FACTS, shadow(5));
+        store.counted("pkg-2", NOW_COLLECTION, FACTS, shadow(9));
+        store.notCovered.add(new NotCovered("ASA", 2));
+        store.notCoveredPackages.add(new NotCoveredPackage("asa-1", "ASA"));
+        store.notCoveredPackages.add(new NotCoveredPackage("asa-2", "ASA"));
+        var reader = new PolicyInsightFleetReader(store, settings());
+        var plain = read(store, "shadowed", 0, 50);
+        assertEquals(plain, mapper.valueToTree(reader.read("shadowed", 0, 50, null).body()));
+        assertFalse(plain.has("labelFilter"));
+
+        JsonNode body = mapper.valueToTree(reader.read("shadowed", 0, 1, PolicyLabelFilteredReadsTest.chosen("pkg-1", "pkg-3", "asa-2")).body());
+        assertEquals(List.of("pkg-1"), ids(body), "pkg-2 has the highest count and is filtered out");
+        assertEquals(2, body.path("total").asInt());
+        assertEquals(1, body.path("moreCount").asInt());
+        assertEquals(1, body.path("statusCounts").path("CURRENT").asInt());
+        assertEquals(1, body.path("statusCounts").path("NOT_COUNTED_YET").asInt());
+        assertEquals(1, body.path("notCovered").get(0).path("packages").asInt());
+        assertEquals(PolicyLabelFilteredReadsTest.DMZ, body.path("labelFilter").path("values").get(0).asText());
     }
 
     @Test void s5_orderIsTheRequestedQueueCountDescendingTieBrokenByPolicyIdAndNullsSortAfterEveryCountedPackageNeverAsZero() {
@@ -260,7 +286,8 @@ class PolicyInsightFleetReaderTest {
             assertNotEquals(PolicyQueryService.class, field.getType(), field.getName());
             assertNotEquals(com.securityexpert.nexus.ui2.policy.PolicySnapshot.class, field.getType(), field.getName());
         }
-        assertEquals(Set.of("fleetPackages", "fleetNewest", "rows", "fleetNotCovered", "of"),
+        // fleetNotCoveredPackages takes the place of fleetNotCovered when a label filter is chosen.
+        assertEquals(Set.of("fleetPackages", "fleetNewest", "rows", "fleetNotCovered", "fleetNotCoveredPackages", "of"),
             new TreeSet<>(Arrays.stream(PolicyInsightFleetReader.Store.class.getDeclaredMethods()).filter(m -> !m.isSynthetic()).map(m -> m.getName()).toList()),
             "the store has exactly the five statements of the performance guard");
     }

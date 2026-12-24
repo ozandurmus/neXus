@@ -5,6 +5,9 @@ import {
   type PolicyCell, type RiskyList, type RiskyRuleRow, type RiskyRulesPage, type RiskyState,
 } from "../../modules/policy/api";
 import { policyFailureText } from "./PolicyRuleViewer";
+import { InsightsLabelFilter, labelRefusalText } from "./InsightsLabelFilter";
+import { useApprovedLabels, useLabelFilter } from "../../shared-domain/LabelFilter";
+import { formatLabelFilter } from "../../shared-domain/labelModel";
 import { formatCount } from "../../ui-kit/format";
 import { formatStamp } from "../../ui-kit/time";
 import { m3 } from "../../theme/m3Theme";
@@ -52,10 +55,15 @@ function markWords(row: RiskyRuleRow, id: RiskyList) {
  * "Risky rules" of one opened package (PO 2026-12-23): six lists of enabled accept rules, each with its count and the rules
  * it could not evaluate. Read-only; a mark is an observation, never a violation, and nothing is proposed here.
  */
-export function PolicyRiskyRules({ policy, days, openRule }: { policy: string; days: number; openRule: (id: string, days: number) => void }) {
+export function PolicyRiskyRules({ policy, policyIds, days, openRule }: { policy: string; policyIds?: readonly string[]; days: number; openRule: (id: string, days: number) => void }) {
+  const labelRead = useApprovedLabels();
+  const [labelValues, setLabelValues] = useLabelFilter();
+  const labels = formatLabelFilter(labelValues) ?? "";
   const [list, setList] = useState<RiskyList>("ANY_SOURCE"), [state, setState] = useState<RiskyState>("MEMBERS");
   const [page, setPage] = useState(0), [text, setText] = useState(""), [query, setQuery] = useState("");
-  const [data, setData] = useState<RiskyRulesPage | null>(null), [error, setError] = useState(""), [revision, setRevision] = useState(0);
+  const [answered, setAnswered] = useState<{ labels: string; data: RiskyRulesPage } | null>(null), [error, setError] = useState(""), [revision, setRevision] = useState(0);
+  // An answer belongs to the label filter it was asked for: another filter never shows its counts.
+  const data = answered && answered.labels === labels ? answered.data : null;
   const [exporting, setExporting] = useState(false), [exportError, setExportError] = useState("");
 
   useEffect(() => {
@@ -66,22 +74,24 @@ export function PolicyRiskyRules({ policy, days, openRule }: { policy: string; d
   useEffect(() => {
     let live = true;
     setError(""); setExportError("");
-    getPolicyRiskyRules(policy, list, state, page, query, days).then(
+    getPolicyRiskyRules(policy, list, state, page, query, days, labels).then(
       answer => {
         if (!live) return;
-        // An answer without its counts is unreadable, never an empty result.
-        if (answer && (answer.supported === false || Array.isArray(answer.lists))) setData(answer);
-        else { setData(null); setError("Risky rules could not be read."); }
+        // An answer without its counts is unreadable, never an empty result; so is one that does not say it was filtered.
+        const left = answer?.labelFilter?.policyMatches === false;
+        if (answer && (!labels || answer.labelFilter) && (answer.supported === false || left || Array.isArray(answer.lists))) setAnswered({ labels, data: answer });
+        else { setAnswered(null); setError("Risky rules could not be read."); }
       },
-      failure => { if (live) { setData(null); setError(policyFailureText(failure, "Risky rules could not be read.")); } },
+      failure => { if (live) { setAnswered(null); setError(labelRefusalText(failure) ?? policyFailureText(failure, "Risky rules could not be read.")); } },
     );
     return () => { live = false; };
-  }, [policy, list, state, page, query, days, revision]);
+  }, [policy, list, state, page, query, days, revision, labels]);
+  useEffect(() => { setPage(0); }, [labels]);
 
   const exportCsv = async () => {
     setExporting(true); setExportError("");
     try {
-      const url = URL.createObjectURL(await downloadPolicyRiskyRules(policy, list, state, query, days)), a = document.createElement("a");
+      const url = URL.createObjectURL(await downloadPolicyRiskyRules(policy, list, state, query, days, labels)), a = document.createElement("a");
       a.href = url; a.download = "policy-risky-rules.csv"; a.click(); URL.revokeObjectURL(url);
     } catch (failure) { setExportError(policyFailureText(failure, "Risky rules CSV could not be exported.")); }
     finally { setExporting(false); }
@@ -92,6 +102,7 @@ export function PolicyRiskyRules({ policy, days, openRule }: { policy: string; d
   const counts = new Map((data?.lists ?? []).map(item => [item.id, item]));
   const selected = counts.get(list);
   // The rows belong to the list the service answered for; until it answers for the chosen one the table says it is loading.
+  const outside = data?.labelFilter?.policyMatches === false;
   const current = data && data.riskList === list && data.riskState === state && data.page === page ? data : null;
   const names = new Map((current?.objects ?? []).map(object => [object.id, object.name]));
   const users = data?.vendor !== "CP";
@@ -99,13 +110,17 @@ export function PolicyRiskyRules({ policy, days, openRule }: { policy: string; d
 
   return <Box component="section" aria-label="Risky rules" data-risky-rules sx={{ my: 2 }}>
     <Typography component="h3" sx={{ fontSize: 16, fontWeight: 700 }}>Risky rules</Typography>
+    <InsightsLabelFilter read={labelRead} policyIds={policyIds ?? [policy]} value={labelValues} onChange={setLabelValues} />
     {error && <Stack direction="row" gap={1} alignItems="center">
       <Typography role="status" variant="body2" data-risky-error>{error}</Typography>
       <Button size="small" onClick={() => setRevision(value => value + 1)}>Retry risky rules</Button>
     </Stack>}
     {!data && !error && <Typography role="status" variant="body2">Loading risky rules…</Typography>}
-    {data && !data.supported && <Typography variant="body2">Risky rules are not evaluated for this policy's vendor. This is not a result of nothing found.</Typography>}
-    {data?.supported && <>
+    {outside && <Typography role="status" variant="body2" data-risky-label-outside>
+      This policy does not carry the chosen labels, so its risky rules are not listed. This is not a result of nothing found.
+    </Typography>}
+    {data && !outside && !data.supported && <Typography variant="body2">Risky rules are not evaluated for this policy's vendor. This is not a result of nothing found.</Typography>}
+    {data?.supported && !outside && <>
       <Typography variant="body2">
         Enabled rules that accept traffic, read from the stored policy{data.collectedAt ? ` collected ${formatStamp(data.collectedAt)}` : ""}.
         A risk mark is an observation, not a violation; nothing is changed or proposed here.

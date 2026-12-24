@@ -40,4 +40,17 @@ export function labelsOf(assigned: readonly string[] | undefined, groups: LabelG
   return groups.flatMap((g) => g.labels.filter((l) => mine.has(l.id)).map((l) => ({ id: l.id, name: l.name, group: g.name })));
 }
 
+/** The chosen values in words, by group, as an export names them; a value no group knows is written as it is. */
+export function labelFilterWords(values: readonly string[], groups: readonly { readonly id: string; readonly name: string; readonly labels: readonly { readonly id: string; readonly name: string }[] }[]): string {
+  const parts = groups.flatMap((g) => {
+    const names = [
+      ...g.labels.filter((l) => values.includes(l.id)).map((l) => l.name),
+      ...(values.includes(notLabelledValue(g.id)) ? [NOT_LABELLED_WORDS] : []),
+    ];
+    return names.length ? [`${g.name}: ${names.join(" or ")}`] : [];
+  });
+  const known = new Set(groups.flatMap((g) => [notLabelledValue(g.id), ...g.labels.map((l) => l.id)]));
+  return [...parts, ...values.filter((v) => !known.has(v))].join("; ");
+}
+
 export const isUnlabelled = (assigned: readonly string[] | undefined, groups: LabelGroups) => labelsOf(assigned, groups).length === 0;

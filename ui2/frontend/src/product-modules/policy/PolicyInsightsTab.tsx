@@ -316,6 +316,7 @@ interface EditingDraftState {
 export function PolicyInsightsTab({
   policy,
   policyName,
+  policyIds,
   openRule,
   openObject = () => {},
   initialQueue = "all",
@@ -330,6 +331,8 @@ export function PolicyInsightsTab({
 }: {
   policy: string;
   policyName?: string;
+  /** Every stored policy, for the counts of the risky-rules label filter. */
+  policyIds?: readonly string[];
   openRule: (id: string, days: number) => void;
   openObject?: (id: string) => void;
   /** Deep links (design 2026-11-24 section 8): the queue and the one rule the tab opens on, from the address; the tab reports changes back so the address follows. */
@@ -1997,7 +2000,7 @@ export function PolicyInsightsTab({
     {!data && !error && validDays && <Typography role="status">Loading insights…</Typography>}
     {data && !data.supported && <Typography role="status" data-insights-supported="false" sx={{ my: 2 }}>
       Insights are available for Check Point and Palo Alto packages in this phase; this package's vendor is not covered, so the Insights catalogue shows nothing; this is not a result of "nothing found". The findings below are the stored-policy findings for this vendor, from the one engine that covers it.</Typography>}
-    {data && !data.supported && <PolicyRiskyRules policy={policy} days={validDays ? days : setting.days} openRule={openRule} />}
+    {data && !data.supported && <PolicyRiskyRules policy={policy} policyIds={policyIds} days={validDays ? days : setting.days} openRule={openRule} />}
     {data && !data.supported && <Box ref={arrival}><PolicyHygieneTab policy={policy} vendor={data.vendor} openRule={openRule} openObject={openObject} initialClass={activeQueueSlug ?? ""} /></Box>}
     {data && data.supported && data.counts && <>
       <PackageOverview counts={data.counts} complete={data.complete} collectedAt={data.collectedAt} />
@@ -2025,7 +2028,7 @@ export function PolicyInsightsTab({
           ? ` · not evaluated: ${data.safeReorder.notEvaluable.map(r => `${n(r.rules)} ${r.reorderReason}`).join(", ")}` : ""}</Typography>}
       <NotEvaluableBlock rows={notEvaluable} />
       {data.panObjects && <PanObjectsBlock panObjects={data.panObjects} />}
-      <PolicyRiskyRules policy={policy} days={validDays ? days : setting.days} openRule={openRule} />
+      <PolicyRiskyRules policy={policy} policyIds={policyIds} days={validDays ? days : setting.days} openRule={openRule} />
 
       {ruleFilter !== "" && <Stack direction="row" gap={1} alignItems="center" sx={{ mb: 1 }} data-rule-filter>
         <Chip size="small" color="primary" label={`Rule ${ruleFilterName}`} title="The insights below are only the ones about this rule. Remove the filter to see the whole package."

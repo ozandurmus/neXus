@@ -1,4 +1,6 @@
 import type { PolicyInsight } from "../../auth/adminApi";
+import { LABEL_PARAM } from "../../shared-domain/labelModel";
+import { urlParam } from "../../ui-kit/locationStore";
 import { ACTION_QUEUE_ORDER, ruleKeyOf, type ActionQueueSlug, type InsightsViewSlug } from "./policyInsightActions";
 
 /** Labels of the deep links into Policy Insights (design 2026-11-24 section 8): the only words this change adds. */
@@ -57,11 +59,13 @@ export function parseInsightRuleKey(value: string | null | undefined): string {
   return typeof value === "string" && value.trim() !== "" ? value.trim() : "";
 }
 
-/** The address of the Insights tab of one policy: a queue of the package, or one rule of it. */
+/** The address of the Insights tab of one policy: a queue of the package, or one rule of it. A chosen label filter stays in it. */
 export function insightsLink(policyId: string, target: { readonly queue?: ActionQueueSlug; readonly ruleKey?: string; readonly show?: InsightsShow }): string {
   const parts = ["screen=policy", "tab=insights", `policy_id=${encodeURIComponent(policyId)}`];
   if (target.queue) { parts.push(`queue=${encodeURIComponent(target.queue)}`); if (target.show) parts.push(`insightShow=${target.show}`); }
   else if (target.ruleKey) parts.push(`insightRule=${encodeURIComponent(target.ruleKey)}`);
+  const labels = urlParam(LABEL_PARAM);
+  if (labels) parts.push(`${LABEL_PARAM}=${encodeURIComponent(labels)}`);
   return `?${parts.join("&")}`;
 }
 

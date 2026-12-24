@@ -165,7 +165,8 @@ it("Export CSV: absent before the summary loads and for an empty list, present a
   vi.useFakeTimers({ toFake: ["Date"] });
   vi.setSystemTime(new Date("2026-12-05T10:00:00Z"));
   let release: (r: Response) => void = () => undefined;
-  vi.stubGlobal("fetch", vi.fn(() => new Promise<Response>(resolve => { release = resolve; })));
+  // Only the summary read is held back and released; the other reads of the view stay pending.
+  vi.stubGlobal("fetch", vi.fn((input: RequestInfo | URL) => new Promise<Response>(resolve => { if (String(input).endsWith("/hygiene-summary")) release = resolve; })));
   const first = render(<ThemeProvider theme={m3Theme}><PolicyHygieneFleet rows={rows} now={now} /></ThemeProvider>);
   await screen.findByLabelText("Hygiene fleet summary");
   expect(screen.queryByRole("button", { name: "Export CSV" })).toBeNull();

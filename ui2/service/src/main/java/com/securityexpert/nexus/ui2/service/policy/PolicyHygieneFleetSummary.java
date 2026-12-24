@@ -34,8 +34,47 @@ public class PolicyHygieneFleetSummary {
     /** Counted classes in display order; {@code unknown} is reported beside them, not among them. */
     public static final List<String> COUNTED = List.of("shadowed", "conflict", "disabled", "unused", "expired", "broad");
 
-    record Entry(String fingerprint, Map<String, Integer> counts, Map<String, Integer> unknownReasons, Map<String, Integer> blockerReasons, int rules, PolicySnapshot.RuleCounts ruleCounts, String snapshotAt,
-            int hitUnused, int hitOnlyUnknown, int expiredEnded, int expiringSoon, java.time.Instant asOf) {}
+    /** What one stored snapshot (one policy) adds to its container's numbers; a label filter keeps or drops it whole. */
+    record Part(String policyId, Map<String, Integer> counts, Map<String, Integer> unknownReasons, Map<String, Integer> blockerReasons, int rules,
+            PolicySnapshot.RuleCounts ruleCounts, String collectedAt, int hitUnused, int hitOnlyUnknown, int expiredEnded, int expiringSoon,
+            java.time.Instant asOf) {}
+
+    /** A container's numbers: the sum of its parts. */
+    record Entry(String fingerprint, List<Part> parts, Map<String, Integer> counts, Map<String, Integer> unknownReasons, Map<String, Integer> blockerReasons,
+            int rules, PolicySnapshot.RuleCounts ruleCounts, String snapshotAt, int hitUnused, int hitOnlyUnknown, int expiredEnded, int expiringSoon,
+            java.time.Instant asOf) {
+
+        static Entry of(String fingerprint, List<Part> parts) {
+            Map<String, Integer> total = new TreeMap<>();
+            PolicyHygiene.CLASSES.forEach(c -> total.put(c, 0));
+            Map<String, Integer> unknownReasons = new HashMap<>(), blockerReasons = new HashMap<>();
+            int rules = 0, hitUnused = 0, hitOnlyUnknown = 0, ended = 0, endingSoon = 0;
+            PolicySnapshot.RuleCounts ruleCounts = PolicySnapshot.RuleCounts.ZERO;
+            // The oldest analysis instant of the parts; null as soon as one report names none (then no detail is claimed).
+            java.time.Instant asOf = null;
+            boolean asOfKnown = true;
+            String snapshotAt = "";
+            for (Part part : parts) {
+                part.counts().forEach((c, n) -> total.merge(c, n, Integer::sum));
+                part.unknownReasons().forEach((r, n) -> unknownReasons.merge(r, n, Integer::sum));
+                part.blockerReasons().forEach((r, n) -> blockerReasons.merge(r, n, Integer::sum));
+                hitUnused += part.hitUnused(); hitOnlyUnknown += part.hitOnlyUnknown();
+                ended += part.expiredEnded(); endingSoon += part.expiringSoon();
+                if (part.asOf() == null) asOfKnown = false;
+                else if (asOf == null || part.asOf().isBefore(asOf)) asOf = part.asOf();
+                rules += part.rules();
+                ruleCounts = ruleCounts.plus(part.ruleCounts());
+                if (part.collectedAt() != null && part.collectedAt().compareTo(snapshotAt) > 0) snapshotAt = part.collectedAt();
+            }
+            return new Entry(fingerprint, List.copyOf(parts), total, unknownReasons, blockerReasons, rules, ruleCounts, snapshotAt, hitUnused,
+                hitOnlyUnknown, ended, endingSoon, asOfKnown ? asOf : null);
+        }
+
+        /** The numbers of the kept policies only; {@code null} keeps all of them. */
+        Entry only(Set<String> keep) {
+            return keep == null ? this : of(fingerprint, parts.stream().filter(part -> keep.contains(part.policyId())).toList());
+        }
+    }
     private final PolicyQueryService policies;
     private volatile HaPolicyPairService haPairs;
     /** The pair index of the last tick that evaluated successfully; view() only reads it, never evaluates pairs itself. */
@@ -180,6 +219,14 @@ public class PolicyHygieneFleetSummary {
         String snapshotAt() {
             return snapshots.stream().map(Metadata::collectedAt).filter(Objects::nonNull).max(Comparator.naturalOrder()).orElse("");
         }
+        /** The container with the kept policies only, for what a row shows; its key and fingerprint stay those of the whole one. */
+        Container only(Set<String> keep) {
+            return keep == null ? this : new Container(sourceId, sourceName, vendor, containerId, containerName,
+                snapshots.stream().filter(m -> keep.contains(m.id())).toList());
+        }
+    }
+    private static boolean matches(Container container, Set<String> keep) {
+        return keep == null || container.snapshots().stream().anyMatch(m -> keep.contains(m.id()));
     }
     private List<Container> containers() {
         Map<String, List<Metadata>> groups = new LinkedHashMap<>();
@@ -216,30 +263,18 @@ public class PolicyHygieneFleetSummary {
             var known = entries.get(container.key());
             if (known != null && known.fingerprint().equals(fp)) continue;
             try {
-                Map<String, Integer> total = new TreeMap<>(); PolicyHygiene.CLASSES.forEach(c -> total.put(c, 0));
-                Map<String, Integer> unknownReasons = new HashMap<>(), blockerReasons = new HashMap<>();
-                int rules = 0, hitUnused = 0, hitOnlyUnknown = 0, ended = 0, endingSoon = 0;
-                PolicySnapshot.RuleCounts ruleCounts = PolicySnapshot.RuleCounts.ZERO;
-                // The oldest analysis instant of the container's snapshots; null as soon as one report names none (then no detail is claimed).
-                java.time.Instant asOf = null; boolean asOfKnown = true;
+                List<Part> parts = new ArrayList<>();
                 for (var meta : container.snapshots()) {
                     var snapshot = policies.find(meta.id());
                     if (snapshot.isEmpty()) throw new IllegalStateException("Snapshot is no longer stored");
                     var report = policies.hygieneReport(snapshot.get(), unusedDays);
                     // The setting changed while this container was analysed: drop the pass, the next tick runs under one horizon.
                     if (report.expiringHorizonDays() != horizonDays) throw new IllegalStateException("Expiring horizon changed during the analysis");
-                    report.classes().forEach((c, n) -> total.merge(c, n, Integer::sum));
-                    report.unknownReasons().forEach((r, n) -> unknownReasons.merge(r, n, Integer::sum));
-                    report.blockerReasons().forEach((r, n) -> blockerReasons.merge(r, n, Integer::sum));
-                    hitUnused += report.hitUnused(); hitOnlyUnknown += report.hitOnlyUnknown();
-                    ended += report.expiredEnded(); endingSoon += report.expiringSoon();
-                    if (report.asOf() == null) asOfKnown = false;
-                    else if (asOf == null || report.asOf().isBefore(asOf)) asOf = report.asOf();
-                    rules += snapshot.get().sections().stream().mapToInt(s -> s.rules().size()).sum();
-                    ruleCounts = ruleCounts.plus(snapshot.get().ruleCounts());
+                    parts.add(new Part(meta.id(), report.classes(), report.unknownReasons(), report.blockerReasons(),
+                        snapshot.get().sections().stream().mapToInt(s -> s.rules().size()).sum(), snapshot.get().ruleCounts(), meta.collectedAt(),
+                        report.hitUnused(), report.hitOnlyUnknown(), report.expiredEnded(), report.expiringSoon(), report.asOf()));
                 }
-                entries.put(container.key(), new Entry(fp, total, unknownReasons, blockerReasons, rules, ruleCounts, container.snapshotAt(), hitUnused, hitOnlyUnknown,
-                    ended, endingSoon, asOfKnown ? asOf : null));
+                entries.put(container.key(), Entry.of(fp, parts));
             } catch (RuntimeException failed) {
                 entries.remove(container.key());
                 LOG.log(System.Logger.Level.WARNING, "[HYGIENE_SUMMARY] container skipped: {0}", failed.getClass().getSimpleName());
@@ -260,9 +295,19 @@ public class PolicyHygieneFleetSummary {
     }
 
     /** The cached summary; containers not analysed yet are listed as PENDING with no counts, never with zeros. */
-    public synchronized Map<String, Object> view() {
+    public Map<String, Object> view() { return view(null); }
+
+    /**
+     * The same summary narrowed by a label filter ({@code labels} null: not narrowed). Only containers holding a matching policy are
+     * listed, and every number of a row and every total is of the matching policies only. An HA pair whose members carry different
+     * labels is not merged away: the member that matches is listed with its own counts. The answer echoes the filter and names the
+     * matching policy ids in {@code labelFilter}, so the screen narrows what it counts itself by the same set.
+     */
+    public synchronized Map<String, Object> view(PolicyLabelFilter.Chosen labels) {
         var all = containers();
         var pairs = publishedPairs;
+        Set<String> keep = labels == null ? null
+            : labels.matching(all.stream().flatMap(c -> c.snapshots().stream()).map(Metadata::id).toList());
         List<Map<String, Object>> rows = new ArrayList<>();
         Map<String, Integer> totals = new LinkedHashMap<>();
         COUNTED.forEach(c -> totals.put(c, 0)); totals.put("unknown", 0);
@@ -281,14 +326,24 @@ public class PolicyHygieneFleetSummary {
                 bySlot.put(new PairSlot(c.vendor(), c.sourceId(), c.containerName()), c);
             }
         }
+        Map<PairSlot, PairSlot> representativeOf = new HashMap<>();
+        pairs.peerOf().forEach((representative, omitted) -> representativeOf.put(omitted, representative));
+        // Under a filter the pair numbers are of the listed rows only.
+        Set<String> listedDivergent = new HashSet<>(), listedUnknown = new HashSet<>();
+        int listedCountedOnce = 0;
         for (var container : all) {
-            if (pairs.isOmittedDuplicate(container)) continue;
+            if (!matches(container, keep)) continue;
+            if (pairs.isOmittedDuplicate(container)) {
+                var representative = bySlot.get(representativeOf.get(new PairSlot(container.vendor(), container.sourceId(), container.containerName())));
+                // Left out only while the member it is counted with is listed.
+                if (keep == null || (representative != null && matches(representative, keep))) continue;
+            }
             var match = pairs.match(container);
             String fp = fingerprint(container, match, horizonDays, unusedDays);
             Map<String, Object> row = new LinkedHashMap<>();
             row.put("sourceId", container.sourceId()); row.put("sourceName", container.sourceName()); row.put("vendor", container.vendor());
             row.put("containerId", container.containerId()); row.put("containerName", container.containerName());
-            row.put("snapshotAt", container.snapshotAt());
+            row.put("snapshotAt", container.only(keep).snapshotAt());
             if (match != null) {
                 row.put("pairRef", match.pairRef());
                 row.put("haContext", match.context());
@@ -298,12 +353,22 @@ public class PolicyHygieneFleetSummary {
             var entry = entries.get(container.key());
             PairSlot peerSlot = pairs.peerSlot(container);
             Container peer = peerSlot == null ? null : bySlot.get(peerSlot);
+            // A peer the filter drops adds nothing and cannot keep this row waiting.
+            if (keep != null && peer != null && !matches(peer, keep)) { peer = null; peerSlot = null; }
             Entry peerEntry = peer == null ? null : entries.get(peer.key());
             boolean peerCurrent = peerSlot == null
                 || (peer != null && peerEntry != null && peerEntry.fingerprint().equals(fingerprint(peer, pairs.match(peer), horizonDays, unusedDays)));
+            if (keep != null && match != null) {
+                String pair = match.pairRef() + "|" + match.context();
+                if (match.outcome() == HaPolicyPairing.Outcome.HA_POLICY_DIVERGENT) listedDivergent.add(pair);
+                else if (match.outcome() == HaPolicyPairing.Outcome.UNKNOWN) listedUnknown.add(pair);
+                else if (peerSlot != null) listedCountedOnce++;
+            }
             if (entry == null || !entry.fingerprint().equals(fp) || !peerCurrent) {
                 row.put("state", "PENDING"); pending++;
             } else {
+                entry = entry.only(keep);
+                if (peerEntry != null) peerEntry = peerEntry.only(keep);
                 row.put("state", "READY"); row.put("rules", entry.rules()); row.put("snapshotAt", entry.snapshotAt());
                 putRuleCounts(row, entry.ruleCounts());
                 Map<String, Integer> counts = new LinkedHashMap<>();
@@ -354,10 +419,11 @@ public class PolicyHygieneFleetSummary {
         body.put("days", unusedDays); body.put("expiringHorizonDays", horizonDays);
         body.put("unknownReasons", ranked(totalUnknownReasons)); body.put("blockerReasons", ranked(totalBlockerReasons));
         if (pairs.available()) {
-            body.put("haPairsCountedOnce", pairs.countedOnce());
-            body.put("haPairsDivergent", pairs.divergent());
-            body.put("haPairsUnknown", pairs.unknown());
+            body.put("haPairsCountedOnce", keep == null ? pairs.countedOnce() : listedCountedOnce);
+            body.put("haPairsDivergent", keep == null ? pairs.divergent() : listedDivergent.size());
+            body.put("haPairsUnknown", keep == null ? pairs.unknown() : listedUnknown.size());
         }
+        if (labels != null) body.put("labelFilter", Map.of("values", labels.values(), "policyIds", keep.stream().sorted().toList()));
         // Enrolled gateways that are not in the counts above (no stored configuration yet / not readable), integers only.
         var coverage = publishedCoverage;
         if (!coverage.isEmpty()) {
