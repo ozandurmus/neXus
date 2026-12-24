@@ -17,7 +17,6 @@ import org.junit.jupiter.api.Test;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.securityexpert.nexus.ui2.persistence.accesspath.AccessPathStore;
-import com.securityexpert.nexus.ui2.persistence.https.HttpsCertificateTrustRepository;
 import com.securityexpert.nexus.ui2.service.privacy.SubnetPreservingIpMasker;
 import com.securityexpert.nexus.ui2.service.privacy.TopologyNamePseudonymizer;
 import com.securityexpert.nexus.ui2.service.security.ActionRegistry;
@@ -138,17 +137,7 @@ class AccessPathServiceTest {
     private final Store store = new Store();
 
     private AccessPathService service() {
-        var certificates = new AccessPathService.Certificates() {
-            @Override public List<HttpsCertificateTrustRepository.Entry> entries(String host, int port) {
-                return List.of();
-            }
-
-            @Override public boolean accept(String host, int port, String pendingId, String actor) {
-                return false;
-            }
-        };
-        return new AccessPathService(store, certificates, "cred-1"::equals, new TopologyNamePseudonymizer(new byte[32]),
-                new SubnetPreservingIpMasker(new byte[32]));
+        return new AccessPathService(store, new TopologyNamePseudonymizer(new byte[32]), new SubnetPreservingIpMasker(new byte[32]));
     }
 
     private static String json(Object body) throws Exception {
@@ -184,7 +173,7 @@ class AccessPathServiceTest {
 
     @Test
     void withoutMaskersTheMaskedViewIsRefused() {
-        var service = new AccessPathService(store, null, reference -> true, null, null);
+        var service = new AccessPathService(store, null, null);
         assertEquals(503, assertThrows(AccessPathService.Refusal.class, () -> service.pairs(RUN, 0, true)).status());
     }
 
@@ -207,16 +196,6 @@ class AccessPathServiceTest {
         assertEquals(404, assertThrows(AccessPathService.Refusal.class, () -> service.start("actor", "not-an-id", null)).status());
         store.enabled = false;
         assertEquals(409, assertThrows(AccessPathService.Refusal.class, () -> service.start("actor", QUERY, null)).status());
-        assertTrue(store.writes.isEmpty());
-    }
-
-    @Test
-    void aHostWithASchemeOrAPathIsRefused() {
-        AccessPathService service = service();
-        assertEquals(400, assertThrows(AccessPathService.Refusal.class,
-                () -> service.saveSettings("actor", "https://tufin.example/x", 443, false, null, null)).status());
-        assertEquals(400, assertThrows(AccessPathService.Refusal.class,
-                () -> service.saveSettings("actor", "tufin.example", 443, true, "unknown-reference", null)).status());
         assertTrue(store.writes.isEmpty());
     }
 }

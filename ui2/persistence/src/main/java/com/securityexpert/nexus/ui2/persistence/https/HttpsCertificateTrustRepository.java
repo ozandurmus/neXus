@@ -14,6 +14,7 @@ import com.securityexpert.nexus.ui2.persistence.device.DeviceIdentityCheckRecord
 /** Endpoint-scoped TOFU shared by discovery and enrolled devices. No certificate bytes leave the TLS callback. */
 public final class HttpsCertificateTrustRepository {
     public enum Decision { FIRST_USE, MATCH, WARN, REFUSE }
+    public enum Acceptance { ACCEPTED, NOT_ACCEPTED, CHANGED }
     public record Certificate(String fingerprintSha256, String subjectCn, String issuerCn, Instant notAfter) {
         @Override public String toString() { return "Certificate[redacted]"; }
     }
@@ -79,6 +80,25 @@ public final class HttpsCertificateTrustRepository {
             case WARN, REFUSE -> DeviceIdentityCheckRecorder.MISMATCH;
         });
         return decision;
+    }
+
+    /**
+     * For an endpoint whose first certificate a person accepts before it is used (the Tufin connection): nothing is pinned
+     * here. A certificate that is not the accepted one waits as PENDING for {@link #accept}, and the caller must end the
+     * handshake.
+     */
+    public Acceptance observeForAcceptance(String address, int port, Certificate certificate, String actor) {
+        return audited.inTransaction(actor, "https_certificate_observe", dsl -> {
+            lock(dsl, address, port);
+            var active = dsl.fetchOne("SELECT fingerprint_sha256 FROM https_endpoint_cert_trust "
+                    + "WHERE management_address = ? AND management_port = ? AND status = 'ACTIVE'", address, port);
+            if (active != null && certificate.fingerprintSha256().equals(active.get(0, String.class))) return Acceptance.ACCEPTED;
+            if (dsl.fetchOne("SELECT trust_entry_id FROM https_endpoint_cert_trust WHERE management_address = ? "
+                    + "AND management_port = ? AND fingerprint_sha256 = ? AND status = 'PENDING'",
+                    address, port, certificate.fingerprintSha256()) == null)
+                insert(dsl, address, port, certificate, "PENDING");
+            return active == null ? Acceptance.NOT_ACCEPTED : Acceptance.CHANGED;
+        });
     }
 
     /**
