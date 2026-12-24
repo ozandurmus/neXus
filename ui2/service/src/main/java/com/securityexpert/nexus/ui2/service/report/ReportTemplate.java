@@ -169,6 +169,22 @@ public enum ReportTemplate {
         return this == ACC_01 || this == EXP_01;
     }
 
+    /** Whose approved labels narrow a report: firewalls for device rows, policies for rule rows, or no label filter at all. */
+    public enum LabelTargets { NONE, DEVICE, POLICY }
+
+    /**
+     * The label filter of this report (PO 2026-12-23). Only reports whose rows are devices or rules of several policies offer
+     * it: not the estate verdict (RPT-01), the cluster list (RPT-05, clusters carry no label), the account list (ADM-01), the
+     * one-object exports (ACI-01, POL-01) or the stored Tufin runs (ACC-01, EXP-01).
+     */
+    public LabelTargets labelTargets() {
+        return switch (this) {
+            case RPT_02, RPT_03, RPT_17, LIC_01 -> LabelTargets.DEVICE;
+            case ZM_01 -> LabelTargets.POLICY;
+            case RPT_01, RPT_05, ACI_01, ADM_01, POL_01, ACC_01, EXP_01 -> LabelTargets.NONE;
+        };
+    }
+
     /** Fail-closed lookup by the persisted id; an unknown id is empty, never a default template. */
     public static Optional<ReportTemplate> fromId(String id) {
         for (ReportTemplate t : values()) {

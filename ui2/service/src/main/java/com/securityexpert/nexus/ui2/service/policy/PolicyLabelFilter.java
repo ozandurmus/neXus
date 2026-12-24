@@ -10,7 +10,8 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
 /**
- * The label filter of Policy &gt; Insights and of the risky-rules table (PO 2026-12-23): the {@code labels=} parameter, read
+ * The label filter of Policy &gt; Insights, the risky-rules table, the object search across containers and the reports
+ * (PO 2026-12-23): the {@code labels=} parameter, read
  * the same way as the label filter of the lists ({@code labelModel.ts}). Its values are label ids and {@code none.<groupId>}
  * ("no label of this group"). A policy matches by its own APPROVED labels only: what a firewall it is installed on carries
  * is only a suggestion on the policy until a person approves it.
@@ -43,9 +44,11 @@ public class PolicyLabelFilter {
     public static final class Chosen {
         private final List<String> values, labelIds, unlabelledGroupIds;
         private final String words;
-        private final Matching matching;
+        private final Matching matching, deviceMatching;
 
-        private Chosen(List<String> values, List<String> labelIds, List<String> unlabelledGroupIds, String words, Matching matching) {
+        private Chosen(List<String> values, List<String> labelIds, List<String> unlabelledGroupIds, String words, Matching matching,
+                Matching deviceMatching) {
+            this.deviceMatching = deviceMatching;
             this.values = values;
             this.labelIds = labelIds;
             this.unlabelledGroupIds = unlabelledGroupIds;
@@ -63,19 +66,39 @@ public class PolicyLabelFilter {
         public Set<String> matching(Collection<String> policyIds) {
             return matching.matching(policyIds, labelIds, unlabelledGroupIds);
         }
+
+        /** The members of {@code deviceIds} that pass the filter by their own approved labels: the same rule, over firewalls. */
+        public Set<String> matchingDevices(Collection<String> deviceIds) {
+            return deviceMatching.matching(deviceIds, labelIds, unlabelledGroupIds);
+        }
     }
 
     private final Function<Boolean, Map<String, Object>> catalog;
-    private final Matching matching;
+    private final Matching matching, deviceMatching;
 
     @Autowired
     public PolicyLabelFilter(LabelService labels, TransactionBoundary transactions) {
-        this(labels::approved, new PolicyLabelMatchRepository(transactions)::matching);
+        this(labels::approved, new PolicyLabelMatchRepository(transactions)::matching,
+            new PolicyLabelMatchRepository(transactions)::matchingDevices);
     }
 
+    /** For tests of the policy reads: no firewall passes. */
     PolicyLabelFilter(Function<Boolean, Map<String, Object>> catalog, Matching matching) {
+        this(catalog, matching, (ids, labelIds, groupIds) -> Set.of());
+    }
+
+    private PolicyLabelFilter(Function<Boolean, Map<String, Object>> catalog, Matching matching, Matching deviceMatching) {
         this.catalog = Objects.requireNonNull(catalog, "catalog");
         this.matching = Objects.requireNonNull(matching, "matching");
+        this.deviceMatching = Objects.requireNonNull(deviceMatching, "deviceMatching");
+    }
+
+    /** A filter over the given reads, for tests outside this package. Synthetic data only. */
+    public static PolicyLabelFilter over(Function<Boolean, Map<String, Object>> catalog,
+            java.util.function.BiFunction<Collection<String>, Collection<String>, Set<String>> policies,
+            java.util.function.BiFunction<Collection<String>, Collection<String>, Set<String>> devices) {
+        return new PolicyLabelFilter(catalog, (ids, labelIds, groupIds) -> policies.apply(ids, labelIds),
+            (ids, labelIds, groupIds) -> devices.apply(ids, labelIds));
     }
 
     /**
@@ -108,7 +131,7 @@ public class PolicyLabelFilter {
             if (!names.isEmpty()) words.add(group.get("name") + ": " + String.join(" or ", names));
         }
         if (!remaining.isEmpty()) throw new UnknownLabel();
-        return Optional.of(new Chosen(values, List.copyOf(labelIds), List.copyOf(groupIds), String.join("; ", words), matching));
+        return Optional.of(new Chosen(values, List.copyOf(labelIds), List.copyOf(groupIds), String.join("; ", words), matching, deviceMatching));
     }
 
     private static List<?> list(Object value) {

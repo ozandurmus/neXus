@@ -23,7 +23,8 @@ export function parameterLabel(key: string, value: string): string {
 
 /** The parameters of a run on one line: a `from`/`to` pair reads as one range ("2026-11-01 to 2026-11-05"), the rest as named values. */
 export function parametersSummary(parameters: Readonly<Record<string, string>>): string {
-  const { from, to, ...rest } = parameters;
+  // `label_ids` is the stored choice; `labels` beside it says the same in words.
+  const { from, to, label_ids: _ids, ...rest } = parameters;
   const range = from && to ? [`${from} to ${to}`] : [from ? `from ${from}` : null, to ? `until ${to}` : null].filter((x): x is string => x !== null);
   return [...range, ...Object.entries(rest).map(([k, v]) => parameterLabel(k, v))].join(" · ");
 }

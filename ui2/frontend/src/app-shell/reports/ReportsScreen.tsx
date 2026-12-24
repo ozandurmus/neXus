@@ -14,6 +14,9 @@ import { m3 } from "../../theme/m3Theme";
 import { ReportRetentionControl } from "./ReportRetentionControl";
 import { FRAMEWORK_LABELS, ReportDocumentPanel, parameterLabel, parametersSummary, planeLine, toneOf } from "./ReportDocumentPanel";
 import { TufinQueryPanel } from "./tufin/TufinQueryPanel";
+import { InsightsLabelFilter } from "../../shared-domain/InsightsLabelFilter";
+import { useApprovedLabels, useLabelFilter } from "../../shared-domain/LabelFilter";
+import { formatLabelFilter } from "../../shared-domain/labelModel";
 
 export { ReportDocumentPanel, parameterLabel };
 
@@ -57,6 +60,8 @@ export function reportRunErrorText(code: string | null | undefined): { readonly 
       return { label: "Proposal not found", hint: "No stored proposal has that id; it may belong to another environment." };
     case "POLICY_NOT_FOUND":
       return { label: "Policy snapshot not found", hint: "No stored policy snapshot has that id." };
+    case "UNKNOWN_LABEL":
+      return { label: "A chosen label was removed", hint: "No file was made. Clear the label filter, choose again and generate." };
     case "STORE_QUOTA_EXCEEDED":
       return {
         label: "Report store quota exceeded",
@@ -199,9 +204,12 @@ function RunPanel({ catalogue, error, template, onTemplate, onGenerated }: {
   const [message, setMessage] = useState<string | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
   const [run, setRun] = useState<ReportRunView | null>(null);
+  const labelRead = useApprovedLabels();
+  const [labelValues, setLabelValues] = useLabelFilter();
+  const labels = formatLabelFilter(labelValues);
   const poll = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(() => () => { if (poll.current) clearTimeout(poll.current); }, []);
-  useEffect(() => { setDoc(null); setFailure(null); setMessage(null); }, [template]);
+  useEffect(() => { setDoc(null); setFailure(null); setMessage(null); }, [template, labels]);
   const zoneMatrix = catalogue?.templates.find(t => t.template_id === template)?.zone_matrix_parameters === true;
   const policies = useZoneMatrixPolicies(zoneMatrix);
   if (error) return <Alert severity="error">The report catalogue could not be read: {error}</Alert>;
@@ -231,6 +239,7 @@ function RunPanel({ catalogue, error, template, onTemplate, onGenerated }: {
   const policyKeys = (): Partial<ReportRequest> => proposalId.trim() !== "" ? { proposal_id: proposalId.trim() } : {
     policy_id: policyId.trim(), finding_queue: findingQueue, unused_days: Number(unusedDays),
   };
+  const labelKind = card.label_parameter === "DEVICE" || card.label_parameter === "POLICY" ? card.label_parameter : null;
   const request = (format?: ReportFormat): ReportRequest => ({
     template_id: card.template_id,
     ...(byAssessment ? { assessment_id: assessmentId.trim() } : byPolicy ? policyKeys() : { from, to }),
@@ -238,6 +247,7 @@ function RunPanel({ catalogue, error, template, onTemplate, onGenerated }: {
     ...(card.framework_parameter ? { framework } : {}), ...(byPolicy ? {} : zoneMatrixKeys()), ...(format ? { format } : {}),
     // LIC-01 only: the server refuses a license scope on every other template.
     ...(card.license_scope_parameter ? { license_scope: licenseScope } : {}),
+    ...(labelKind && labels ? { labels } : {}),
   });
   const runPreview = async () => {
     setBusy(true); setFailure(null); setMessage(null);
@@ -312,6 +322,7 @@ function RunPanel({ catalogue, error, template, onTemplate, onGenerated }: {
       {card.zone_matrix_parameters && <ZoneMatrixParameters policies={policies} policyId={policyId} onPolicy={setPolicyId}
         outcome={outcome} onOutcome={setOutcome} appendix={appendix && appendixAllowed} onAppendix={setAppendix}
         appendixAllowed={appendixAllowed} rawAllowed={rawAllowed} />}
+      {labelKind && <InsightsLabelFilter read={labelRead} kind={labelKind} value={labelValues} onChange={setLabelValues} />}
       <Stack direction="row" spacing={1} sx={{ flexWrap: "wrap", gap: 1 }}>
         <M3Button emphasis="filled" disabled={busy || card.missing_reads.length > 0 || (byAssessment && !assessmentValid) || (byPolicy && !policyTargetValid) || periodReversed}
           onClick={runPreview}>Preview</M3Button>

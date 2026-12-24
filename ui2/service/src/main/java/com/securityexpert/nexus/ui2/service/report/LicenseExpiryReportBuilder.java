@@ -36,7 +36,9 @@ final class LicenseExpiryReportBuilder implements ReportBuilder {
                 : ctx.parameters().licenseScope();
         PlaneAsOf lifecycle = LifecycleLicensingBuilder.lifecyclePlane(facts, now);
         List<String> notices = devices.isEmpty()
-                ? List.of("NO EVIDENCE: no device is registered, so licence posture is UNKNOWN.")
+                ? List.of(ctx.parameters().labels() == null
+                        ? "NO EVIDENCE: no device is registered, so licence posture is UNKNOWN."
+                        : "NO EVIDENCE: no device passes the label filter, so licence posture of this choice is UNKNOWN.")
                 : List.of();
         return ReportBuilder.document(ctx, List.of(lifecycle), notices,
                 List.of(licensingSection(facts, lifecycle, scope), coverageSection(facts, lifecycle)));

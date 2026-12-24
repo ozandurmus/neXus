@@ -8,8 +8,9 @@ import java.util.Set;
 import com.securityexpert.nexus.ui2.persistence.TransactionBoundary;
 
 /**
- * Read only: which of the given policies pass a label filter (PO 2026-12-23), over the V420 label tables. A policy matches by
- * its own APPROVED assignments of labels and groups that are not retired; a SUGGESTED or REJECTED row never counts.
+ * Read only: which of the given policies (or firewalls, for a report whose rows are devices) pass a label filter
+ * (PO 2026-12-23), over the V420 label tables. A target matches by its own APPROVED assignments of labels and groups that are
+ * not retired; a SUGGESTED or REJECTED row never counts. One rule for both target kinds.
  */
 public final class PolicyLabelMatchRepository {
 
@@ -25,7 +26,7 @@ public final class PolicyLabelMatchRepository {
             + "without as (select group_id from estate_label_group where retired_at is null and group_id = any({2}::text[])), "
             + "wanted as (select group_id from chosen union select group_id from without), "
             + "approved as (select a.target_id, l.label_id, l.group_id from estate_label_assignment a join active l on l.label_id = a.label_id "
-            + "where a.target_kind = 'POLICY' and a.state = 'APPROVED' and a.ended_at is null) "
+            + "where a.target_kind = {3} and a.state = 'APPROVED' and a.ended_at is null) "
             + "select p.target_id from population p where exists (select 1 from wanted) "
             + "and (select count(*) from chosen) = cardinality({1}::text[]) and (select count(*) from without) = cardinality({2}::text[]) "
             + "and not exists (select 1 from wanted w where "
@@ -45,13 +46,24 @@ public final class PolicyLabelMatchRepository {
      * groups for which "not labelled" is chosen; both must hold each id once. Nothing chosen matches nothing.
      */
     public Set<String> matching(Collection<String> policyIds, Collection<String> labelIds, Collection<String> unlabelledGroupIds) {
-        if (policyIds.isEmpty()) {
+        return match(LabelRepository.POLICY, policyIds, labelIds, unlabelledGroupIds);
+    }
+
+    /** {@link #matching} over the firewalls' own approved labels. */
+    public Set<String> matchingDevices(Collection<String> deviceIds, Collection<String> labelIds,
+            Collection<String> unlabelledGroupIds) {
+        return match(LabelRepository.DEVICE, deviceIds, labelIds, unlabelledGroupIds);
+    }
+
+    private Set<String> match(String targetKind, Collection<String> targetIds, Collection<String> labelIds,
+            Collection<String> unlabelledGroupIds) {
+        if (targetIds.isEmpty()) {
             return Set.of();
         }
-        String[] population = policyIds.toArray(String[]::new);
+        String[] population = targetIds.toArray(String[]::new);
         String[] labels = labelIds.toArray(String[]::new);
         String[] groups = unlabelledGroupIds.toArray(String[]::new);
         return transactions.inTransaction(db -> new LinkedHashSet<>(
-                db.fetch(MATCH, population, labels, groups).map(r -> r.get("target_id", String.class))));
+                db.fetch(MATCH, population, labels, groups, targetKind).map(r -> r.get("target_id", String.class))));
     }
 }

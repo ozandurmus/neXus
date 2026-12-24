@@ -5,7 +5,7 @@ import {
   type PolicyCell, type RiskyList, type RiskyRuleRow, type RiskyRulesPage, type RiskyState,
 } from "../../modules/policy/api";
 import { policyFailureText } from "./PolicyRuleViewer";
-import { InsightsLabelFilter, labelRefusalText } from "./InsightsLabelFilter";
+import { InsightsLabelFilter, labelRefusalText } from "../../shared-domain/InsightsLabelFilter";
 import { useApprovedLabels, useLabelFilter } from "../../shared-domain/LabelFilter";
 import { formatLabelFilter } from "../../shared-domain/labelModel";
 import { formatCount } from "../../ui-kit/format";

@@ -49,7 +49,7 @@ public final class PolicyController {
         });
     }
 
-    /** The label filter of Insights and risky rules; absent only where a test builds the controller without it (a chosen label is then 503). */
+    /** The label filter of Insights, risky rules and the object search; absent only where a test builds the controller without it (a chosen label is then 503). */
     private volatile PolicyLabelFilter labelFilter;
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
@@ -446,18 +446,48 @@ public final class PolicyController {
     public ResponseEntity<?> objects(String id, String source, int page, String q, String type, String hygiene, String sort, String order, HttpServletRequest request) {
         return objects(id, source, page, q, type, hygiene, sort, order, "", request);
     }
+    public ResponseEntity<?> objects(String id, String source, int page, String q, String type, String hygiene, String sort, String order,
+            String scheduleState, HttpServletRequest request) {
+        return objects(id, source, page, q, type, hygiene, sort, order, scheduleState, "", request);
+    }
+    /**
+     * The objects of one container. {@code labels=} is the object search across containers (PO 2026-12-23): an object belongs to its
+     * container, not to one policy, so a container answers when at least one of its stored policies passes the filter by its own
+     * approved labels; otherwise the answer is empty and says why ({@code labelFilter.containerMatches=false}).
+     */
     @GetMapping("/api/v2/policy/domains/{id}/objects")
     public ResponseEntity<?> objects(@PathVariable String id, @RequestParam String source,
             @RequestParam(defaultValue = "0") int page, @RequestParam(defaultValue = "") String q,
             @RequestParam(defaultValue = "") String type, @RequestParam(defaultValue = "") String hygiene,
             @RequestParam(defaultValue = "") String sort, @RequestParam(defaultValue = "") String order,
-            @RequestParam(defaultValue = "") String scheduleState, HttpServletRequest request) {
+            @RequestParam(defaultValue = "") String scheduleState, @RequestParam(defaultValue = "") String labels,
+            HttpServletRequest request) {
         if (!validObjectsQuery(source, page, q, type, hygiene, sort, order, scheduleState)) return error(HttpStatus.BAD_REQUEST);
         boolean masked = PrivacyMaskingResponseBodyAdvice.isReplayViewer(request);
-        return heavy.run(() -> (scheduleState.isEmpty() && (sort == null || sort.isBlank()) && (order == null || order.isBlank())
+        return labelled(labels, masked, chosen -> heavy.run(() -> {
+            if (chosen != null) {
+                List<String> inContainer = policies.catalog().stream()
+                    .filter(p -> source.equals(p.sourceId()) && id.equals(p.containerId())).map(PolicySnapshot.Metadata::id).toList();
+                if (chosen.matching(inContainer).isEmpty()) {
+                    Map<String, Object> none = new LinkedHashMap<>();
+                    none.put("objects", List.of());
+                    none.put("total", 0);
+                    none.put("page", page);
+                    none.put("pageSize", 200);
+                    none.put("labelFilter", Map.of("values", chosen.values(), "containerMatches", false));
+                    return ok(new PolicyResponse(none));
+                }
+            }
+            var answer = scheduleState.isEmpty() && (sort == null || sort.isBlank()) && (order == null || order.isBlank())
                 ? policies.domainObjects(source, id, page, q, type, hygiene, masked)
-                : policies.domainObjects(source, id, page, q, type, hygiene, masked, sort, order, scheduleState))
-            .<ResponseEntity<?>>map(PolicyController::ok).orElseGet(() -> error(HttpStatus.NOT_FOUND)));
+                : policies.domainObjects(source, id, page, q, type, hygiene, masked, sort, order, scheduleState);
+            return answer.<ResponseEntity<?>>map(found -> {
+                if (chosen == null) return ok(found);
+                Map<String, Object> body = new LinkedHashMap<>(found.body());
+                body.put("labelFilter", Map.of("values", chosen.values(), "containerMatches", true));
+                return ok(new PolicyResponse(body));
+            }).orElseGet(() -> error(HttpStatus.NOT_FOUND));
+        }));
     }
     private static boolean validObjectsQuery(String source, int page, String q, String type, String hygiene, String sort, String order, String scheduleState) {
         return validDomain(source, page, q) && PolicyScheduleState.validFilter(scheduleState)

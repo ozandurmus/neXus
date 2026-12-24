@@ -28,6 +28,11 @@ public interface ReportData {
 
     List<DeviceSummaryRecord> devices();
 
+    /** The label filter this build is narrowed by, or null: a builder whose rows are not devices narrows by it itself. */
+    default com.securityexpert.nexus.ui2.service.policy.PolicyLabelFilter.Chosen labelScope() {
+        return null;
+    }
+
     List<ComplianceRow> complianceEvaluations();
 
     Map<String, Instant> newestInventory();

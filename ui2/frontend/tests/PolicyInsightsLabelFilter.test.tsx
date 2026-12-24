@@ -6,7 +6,7 @@ import { PolicyHygieneFleet } from "../src/product-modules/policy/PolicyHygieneF
 import { PolicyRiskyRules } from "../src/product-modules/policy/PolicyRiskyRules";
 import { insightsLink } from "../src/product-modules/policy/policyInsightsDeepLink";
 import { buildHygieneFleetCsv } from "../src/product-modules/policy/policyHygieneFleetCsv";
-import { LABEL_RULE_WORDS } from "../src/product-modules/policy/InsightsLabelFilter";
+import { LABEL_RULE_WORDS } from "../src/shared-domain/InsightsLabelFilter";
 import { getPolicyHygieneSummary, getPolicyInsightFleet } from "../src/modules/policy/api";
 import { labelFilterWords } from "../src/shared-domain/labelModel";
 import type { ContainerSummary } from "../src/product-modules/policy/PolicyScreen";

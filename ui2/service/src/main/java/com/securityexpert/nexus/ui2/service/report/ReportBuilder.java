@@ -85,7 +85,7 @@ public interface ReportBuilder {
             }
         }
         return new ReportDocument(ctx.template().id(), ctx.template().title(), ctx.template().audience(),
-                ctx.template().question(), ctx.now(), ReportDocument.UNPROJECTED, ctx.parameters().asMap(), dataAsOf,
+                ctx.template().question(), ctx.now(), ReportDocument.UNPROJECTED, ctx.parameters().headerMap(), dataAsOf,
                 all, sections);
     }
 

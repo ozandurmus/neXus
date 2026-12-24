@@ -3,13 +3,17 @@ package com.securityexpert.nexus.ui2.service.report;
 import java.time.Instant;
 import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Objects;
+import java.util.Set;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.securityexpert.nexus.ui2.persistence.zonematrix.ZoneMatrixRepository;
 import com.securityexpert.nexus.ui2.persistence.zonematrix.ZoneMatrixRepository.Revision;
 import com.securityexpert.nexus.ui2.persistence.zonematrix.ZoneMatrixRepository.Version;
+import com.securityexpert.nexus.ui2.persistence.zonematrix.ZoneMatrixRunRepository;
 import com.securityexpert.nexus.ui2.persistence.zonematrix.ZoneMatrixRunRepository.ResolvedFinding;
 import com.securityexpert.nexus.ui2.service.report.ReportDocument.PlaneAsOf;
 import com.securityexpert.nexus.ui2.service.report.ReportDocument.Section;
@@ -129,14 +133,32 @@ public final class ZoneMatrixEvidenceReportBuilder implements ReportBuilder {
         StoredSummary summary = source.storedSummary();
         // No upper bound: a finding open in the period but resolved after it ends is kept (contract 7.3); inclusion filters.
         List<ResolvedFinding> resolved = source.resolvedInPeriod(from, null);
+        List<String> labelNotices = new ArrayList<>();
+        var scope = data.labelScope();
+        if (scope != null) {
+            Set<String> every = policyIds(summary, resolved);
+            Set<String> passing = scope.matching(every);
+            var coverage = coverageIds(summary);
+            if (p.policyId() != null && coverage.contains(p.policyId()) && !passing.contains(p.policyId())) {
+                throw new ReportService.Refusal(400, "POLICY_NOT_IN_LABEL_FILTER",
+                        "The chosen policy does not pass the label filter");
+            }
+            labelNotices.add("Filtered by label: " + scope.words() + ". "
+                    + coverage.stream().filter(passing::contains).count() + " of " + coverage.size()
+                    + " policies of the zone matrix coverage pass it, each by its own approved labels. Findings, counts and "
+                    + "policy lists cover those policies only.");
+            summary = narrow(summary, passing);
+            resolved = resolved.stream().filter(r -> passing.contains(r.finding().policySourceId())).toList();
+        }
         Version active = summary.activeVersion();
         List<Revision> revisions = active == null ? null : source.revisions(active.versionId());
         var request = new ZoneMatrixEvidenceReportInputs.Request(productVersion(), ctx.actor(), from, to, p.policyId(),
-                p.outcome(), null, revisions);
+                p.outcome(), null, revisions, scope == null ? null : scope.words());
         var input = ZoneMatrixEvidenceReportInputs.assemble(summary, resolved, labels, MAPPER, request, ctx.now());
         var built = ZoneMatrixEvidenceReport.build(input, ctx.now());
 
-        List<String> notices = new ArrayList<>(built.notices());
+        List<String> notices = new ArrayList<>(labelNotices);
+        notices.addAll(built.notices());
         List<Section> sections = new ArrayList<>(built.sections());
         if (rights.appendixRequested()) {
             List<ZoneMatrixContent.Zone> zones = active == null ? List.of()
@@ -148,7 +170,47 @@ public final class ZoneMatrixEvidenceReportBuilder implements ReportBuilder {
         }
         ReportTemplate t = ctx.template();
         return new ReportDocument(t.id(), built.title(), t.audience(), t.question(), ctx.now(), ReportDocument.UNPROJECTED,
-                p.asMap(), List.of(plane(summary)), notices, sections);
+                p.headerMap(), List.of(plane(summary)), notices, sections);
+    }
+
+    /** The policies the matrix covers: evaluable and not evaluated. */
+    private static Set<String> coverageIds(StoredSummary summary) {
+        Set<String> ids = new LinkedHashSet<>();
+        summary.policies().forEach(p -> ids.add(p.policyId()));
+        summary.notEvaluated().forEach(p -> ids.add(p.id()));
+        return ids;
+    }
+
+    /** Every policy id a row of the report can name, including those of findings resolved since. */
+    private static Set<String> policyIds(StoredSummary summary, List<ResolvedFinding> resolved) {
+        Set<String> ids = coverageIds(summary);
+        summary.findings().forEach(f -> ids.add(f.finding().policySourceId()));
+        summary.zoneDefinitionGaps().forEach(g -> ids.add(g.policySourceId()));
+        summary.resolvedByVersionChangeLast7Days().forEach(r -> ids.add(r.finding().policySourceId()));
+        summary.resolvedByVersionChangeByVersion().values()
+                .forEach(list -> list.forEach(r -> ids.add(r.finding().policySourceId())));
+        resolved.forEach(r -> ids.add(r.finding().policySourceId()));
+        return ids;
+    }
+
+    /**
+     * The stored summary of the policies in {@code keep} alone. The stored headline and cell counts are fleet-wide figures
+     * and are dropped rather than shown beside filtered rows.
+     */
+    static StoredSummary narrow(StoredSummary s, Set<String> keep) {
+        var byVersion = new LinkedHashMap<String, List<ZoneMatrixRunRepository.ResolvedByVersionFinding>>();
+        s.resolvedByVersionChangeByVersion().forEach((version, list) -> byVersion.put(version,
+                list.stream().filter(r -> keep.contains(r.finding().policySourceId())).toList()));
+        return new StoredSummary(s.evaluatedAt(), s.stalenessThreshold(), s.activeVersion(),
+                s.policies().stream().filter(p -> keep.contains(p.policyId())).toList(),
+                s.notEvaluated().stream().filter(p -> keep.contains(p.id())).toList(),
+                s.findings().stream().filter(f -> keep.contains(f.finding().policySourceId())).toList(),
+                null,
+                s.resolvedByVersionChangeLast7Days().stream()
+                        .filter(r -> keep.contains(r.finding().policySourceId())).toList(),
+                byVersion, null,
+                s.zoneDefinitionGaps().stream().filter(g -> keep.contains(g.policySourceId())).toList(),
+                s.resolvedWindowDays());
     }
 
     static ReportService.Refusal blocksNotPermitted() {

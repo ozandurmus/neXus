@@ -34,7 +34,10 @@ final class LifecycleLicensingBuilder implements ReportBuilder {
         PlaneAsOf inventory = inventoryPlane(facts, now);
         List<PlaneAsOf> planes = List.of(lifecycle, inventory);
         List<String> notices = devices.isEmpty()
-                ? List.of("NO EVIDENCE: no device is registered, so lifecycle and licensing posture is UNKNOWN.")
+                ? List.of(ctx.parameters().labels() == null
+                        ? "NO EVIDENCE: no device is registered, so lifecycle and licensing posture is UNKNOWN."
+                        : "NO EVIDENCE: no device passes the label filter, so lifecycle and licensing posture of this choice "
+                                + "is UNKNOWN.")
                 : List.of();
         return ReportBuilder.document(ctx, planes, notices, List.of(
                 licensingSection(facts, lifecycle),

@@ -61,11 +61,12 @@ export function passesLabelFilter(read: ApprovedLabelsRead, kind: "DEVICE" | "PO
 /**
  * One menu per label group, any of the chosen within a group and every group together, plus "not labelled". {@code ids} are
  * the targets of the list before this filter, so that the counts are of that list and unlabelled ones are always counted.
+ * A form that has no list of its targets (the report form) leaves {@code ids} out and shows no count.
  */
 export function LabelFilter({ read, kind, ids, value, onChange }: {
   readonly read: ApprovedLabelsRead;
   readonly kind: "DEVICE" | "POLICY";
-  readonly ids: readonly string[];
+  readonly ids?: readonly string[];
   readonly value: readonly string[];
   readonly onChange: (next: readonly string[]) => void;
 }) {
@@ -80,7 +81,7 @@ export function LabelFilter({ read, kind, ids, value, onChange }: {
   const labels = read.labels;
   if (!labels || labels.groups.length === 0) return null;
   const map = kind === "DEVICE" ? labels.devices : labels.policies;
-  const unlabelled = ids.filter((id) => isUnlabelled(map[id], labels.groups));
+  const unlabelled = (ids ?? []).filter((id) => isUnlabelled(map[id], labels.groups));
   const hidden = unlabelled.filter((id) => !matchesLabelFilter(map[id], value, labels.groups)).length;
   const gone = unknownFilterValues(value, labels.groups).length;
   const toggle = (item: string) => onChange(value.includes(item) ? value.filter((v) => v !== item) : [...value, item]);
@@ -101,22 +102,22 @@ export function LabelFilter({ read, kind, ids, value, onChange }: {
         );
       })}
       {value.length > 0 && <Chip size="small" clickable label="Clear labels" onClick={() => onChange([])} sx={{ height: 24, fontSize: 12, borderRadius: "8px" }} />}
-      <Typography variant="caption" data-testid="label-filter-counts" sx={{ color: m3.onSurfaceVar }}>
-        {unlabelled.length} of {ids.length} {noun} {NOT_LABELLED_WORDS}{hidden > 0 ? `, ${hidden} of them hidden by this filter` : ""}
-        {gone > 0 ? ` · ${gone} filter value${gone === 1 ? "" : "s"} of this address no longer exist` : ""}
-      </Typography>
+      {(ids || gone > 0) && <Typography variant="caption" data-testid="label-filter-counts" sx={{ color: m3.onSurfaceVar }}>
+        {ids && <>{unlabelled.length} of {ids.length} {noun} {NOT_LABELLED_WORDS}{hidden > 0 ? `, ${hidden} of them hidden by this filter` : ""}</>}
+        {gone > 0 ? `${ids ? " · " : ""}${gone} filter value${gone === 1 ? "" : "s"} of this address no longer exist` : ""}
+      </Typography>}
       {labels.groups.map((group) => (
         <Menu key={group.id} anchorEl={open?.anchor} open={open?.groupId === group.id} onClose={() => setOpen(null)}>
           {group.labels.map((label) => (
             <MenuItem key={label.id} dense role="menuitemcheckbox" aria-checked={value.includes(label.id)} onClick={() => toggle(label.id)}>
               <Checkbox size="small" tabIndex={-1} checked={value.includes(label.id)} sx={{ py: 0 }} />
-              {label.name} · {ids.filter((id) => map[id]?.includes(label.id)).length}
+              {label.name}{ids && ` · ${ids.filter((id) => map[id]?.includes(label.id)).length}`}
             </MenuItem>
           ))}
           <Divider />
           <MenuItem dense role="menuitemcheckbox" aria-checked={value.includes(notLabelledValue(group.id))} onClick={() => toggle(notLabelledValue(group.id))}>
             <Checkbox size="small" tabIndex={-1} checked={value.includes(notLabelledValue(group.id))} sx={{ py: 0 }} />
-            Not labelled · {ids.filter((id) => !labelsOf(map[id], [group]).length).length}
+            Not labelled{ids && ` · ${ids.filter((id) => !labelsOf(map[id], [group]).length).length}`}
           </MenuItem>
         </Menu>
       ))}

@@ -198,11 +198,40 @@ class PolicyLabelFilteredReadsTest {
         assertEquals(List.of(), reads);
     }
 
+    // ---- object search across containers -----------------------------------------------------------------------------
+
+    @Test void theObjectSearchAnswersOnlyForAContainerHoldingAMatchingPolicyAndSaysWhich() {
+        var a = meta("p1", "c1", "2026-11-01T10:00:00Z");
+        doReturn(List.of(a, meta("p3", "c2", "2026-11-02T10:00:00Z"))).when(query).catalog();
+        var found = new PolicyResponse(new LinkedHashMap<>(Map.of("objects", List.of(), "total", 3, "page", 0, "pageSize", 200)));
+        doReturn(Optional.of(found)).when(query).domainObjects("s1", "c1", 0, "", "", "", false);
+        var controller = new PolicyController(query);
+        var request = mock(HttpServletRequest.class);
+
+        var plain = (PolicyResponse) controller.objects("c1", "s1", 0, "", "", "", "", "", "", "", request).getBody();
+        assertEquals(found.body(), plain.body(), "no label chosen: the same answer");
+
+        controller.setPolicyLabelFilter(keeping(Set.of("p1")));
+        var in = (PolicyResponse) controller.objects("c1", "s1", 0, "", "", "", "", "", "", DMZ, request).getBody();
+        assertEquals(3, in.body().get("total"));
+        assertEquals(Map.of("values", List.of(DMZ), "containerMatches", true), in.body().get("labelFilter"));
+
+        var out = (PolicyResponse) controller.objects("c2", "s1", 0, "", "", "", "", "", "", DMZ, request).getBody();
+        assertEquals(0, out.body().get("total"));
+        assertEquals(List.of(), out.body().get("objects"));
+        assertEquals(Map.of("values", List.of(DMZ), "containerMatches", false), out.body().get("labelFilter"));
+
+        var gone = controller.objects("c1", "s1", 0, "", "", "", "", "", "", GONE, request);
+        assertEquals(400, gone.getStatusCode().value());
+        assertEquals(Map.of("error", "UNKNOWN_LABEL", "message", PolicyLabelFilter.UNKNOWN_LABEL_MESSAGE), gone.getBody());
+    }
+
     @Test void theMaskedAnswerKeepsOnlyTheIdsAndTheFlagOfTheFilterEcho() {
         var names = new TopologyNamePseudonymizer(new byte[32]);
         var ips = new SubnetPreservingIpMasker(new byte[32]);
         var masked = PolicyPrivacy.mask(Map.of("labelFilter", Map.of("values", List.of(DMZ, "none." + PURPOSE, "PLANTED-NAME"),
-            "policyIds", List.of("policy-1"), "policyMatches", false, "words", "PLANTED-WORDS")), "", names, ips);
-        assertEquals(Map.of("labelFilter", Map.of("values", List.of(DMZ, "none." + PURPOSE), "policyIds", List.of("policy-1"), "policyMatches", false)), masked);
+            "policyIds", List.of("policy-1"), "policyMatches", false, "containerMatches", true, "words", "PLANTED-WORDS")), "", names, ips);
+        assertEquals(Map.of("labelFilter", Map.of("values", List.of(DMZ, "none." + PURPOSE), "policyIds", List.of("policy-1"),
+            "policyMatches", false, "containerMatches", true)), masked);
     }
 }

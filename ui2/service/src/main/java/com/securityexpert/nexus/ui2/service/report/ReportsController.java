@@ -51,6 +51,10 @@ import com.securityexpert.nexus.ui2.service.security.GateChainInterceptor;
  * <p>ACI-01 (pre-cutover impact assessment, CSV only) takes the one {@code assessment_id}; {@link ReportParameters}
  * refuses it on every other template and an unknown id is refused with 404 {@code ASSESSMENT_NOT_FOUND}.</p>
  *
+ * <p>RPT-02, RPT-03, RPT-17, LIC-01 (device rows) and ZM-01 (rule rows) take the optional {@code labels} filter (PO
+ * 2026-12-23), the same values and rule as the label filter of Policy &gt; Insights; a value that names no label in use is
+ * refused with {@code UNKNOWN_LABEL}.</p>
+ *
  * <p>POL-01 (Policy Insights cleanup and change proposal; PDF, CSV, XLSX) takes either one {@code proposal_id} or
  * {@code policy_id} with a {@code finding_queue} and an optional {@code unused_days} (omitted: the installation Unused setting, which the report prints with its origin);
  * {@link ReportParameters} refuses them on every other template and an unknown proposal or policy is refused with 404 {@code PROPOSAL_NOT_FOUND} or
@@ -64,7 +68,7 @@ public final class ReportsController {
     public record ReportRequest(String template_id, String from, String to, String framework, String projection,
             String format, String policy_id, String outcome, Boolean include_blocks_appendix, String assessment_id,
             String license_scope, String proposal_id, String finding_queue, Integer unused_days, String finding_action,
-            String access_run_id) {
+            String access_run_id, String labels) {
     }
 
     private static final ObjectMapper JSON = new ObjectMapper();
@@ -109,6 +113,8 @@ public final class ReportsController {
             m.put("license_scope_parameter", t.licenseScopeParameter());
             m.put("policy_proposal_parameters", t.policyProposalParameters());
             m.put("access_run_parameter", t.accessRunParameter());
+            // DEVICE or POLICY where the report takes the label filter (`labels`); NONE where it cannot apply.
+            m.put("label_parameter", t.labelTargets().name());
             m.put("missing_reads", service.missingDomainReads(actor, t));
             templates.add(m);
         }
@@ -286,7 +292,8 @@ public final class ReportsController {
                 body.include_blocks_appendix(), body.assessment_id(), body.license_scope(), body.proposal_id(),
                 body.finding_queue(), body.unused_days(), installationUnusedDays(), service.now())
                 .withFindingAction(body.finding_action())
-                .withAccessRun(template, body.access_run_id());
+                .withAccessRun(template, body.access_run_id())
+                .withLabels(template, body.labels());
     }
 
     /** The cached installation setting; a failed read falls back to the last-resort default, the report still builds. */

@@ -52,6 +52,9 @@ class PolicyLabelMatchPostgresTest {
                     "only asked-for policies");
             assertEquals(Set.of(), match.matching(ALL, List.of(), List.of()), "nothing chosen matches nothing");
             assertEquals(Set.of(), match.matching(List.of(), List.of(dmz), List.of()));
+            assertEquals(Set.of("p-device-only"),
+                    match.matchingDevices(List.of("p-device-only", "p-both"), List.of(dmz), List.of()),
+                    "a firewall matches by its own assignments, never by those of a policy with the same id");
 
             labels.retireLabel(ACTOR, db);
             assertEquals(Set.of(), match.matching(ALL, List.of(dmz, db), List.of()), "a retired label never widens the answer");
