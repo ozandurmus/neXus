@@ -1,5 +1,6 @@
 package com.securityexpert.nexus.ui2.service.boot;
 
+import java.time.Clock;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -12,6 +13,9 @@ import org.springframework.context.annotation.Configuration;
 import com.securityexpert.nexus.ui2.persistence.TransactionBoundary;
 import com.securityexpert.nexus.ui2.persistence.device.DeviceDeclaredNameRepository;
 import com.securityexpert.nexus.ui2.persistence.device.DeviceRepository;
+import com.securityexpert.nexus.ui2.persistence.ipam.IpamNetworkRepository;
+import com.securityexpert.nexus.ui2.persistence.label.ConnectedNetworkRepository;
+import com.securityexpert.nexus.ui2.persistence.label.JooqConnectedNetworkRepository;
 import com.securityexpert.nexus.ui2.persistence.label.JooqLabelRepository;
 import com.securityexpert.nexus.ui2.persistence.label.LabelRepository;
 import com.securityexpert.nexus.ui2.policy.PolicySnapshot;
@@ -29,6 +33,11 @@ public class LabelConfiguration {
     @Bean
     public LabelRepository labelRepository(TransactionBoundary transactionBoundary) {
         return new JooqLabelRepository(transactionBoundary);
+    }
+
+    @Bean
+    public ConnectedNetworkRepository connectedNetworkRepository(TransactionBoundary transactionBoundary) {
+        return new JooqConnectedNetworkRepository(transactionBoundary);
     }
 
     @Bean
@@ -71,7 +80,11 @@ public class LabelConfiguration {
 
     @Bean
     public LabelService labelService(LabelRepository repository, LabelTargets targets,
-            ObjectProvider<TopologyNamePseudonymizer> names, ObjectProvider<SubnetPreservingIpMasker> ips) {
-        return new LabelService(repository, targets, names.getIfAvailable(), ips.getIfAvailable());
+            ObjectProvider<TopologyNamePseudonymizer> names, ObjectProvider<SubnetPreservingIpMasker> ips,
+            ConnectedNetworkRepository connected, ObjectProvider<IpamNetworkRepository> networks) {
+        return new LabelService(repository, targets, names.getIfAvailable(), ips.getIfAvailable(), connected, () -> {
+            IpamNetworkRepository ipam = networks.getIfAvailable();
+            return ipam == null ? List.of() : ipam.mapping();
+        }, Clock.systemUTC());
     }
 }

@@ -6,6 +6,10 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.nio.charset.StandardCharsets;
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
+import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -16,6 +20,10 @@ import java.util.stream.Collectors;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
+import com.securityexpert.nexus.ui2.persistence.ipam.IpamNetworkRepository.Field;
+import com.securityexpert.nexus.ui2.persistence.ipam.IpamNetworkRepository.Mapping;
+import com.securityexpert.nexus.ui2.persistence.label.ConnectedNetworkRepository.ConnectedAddress;
+import com.securityexpert.nexus.ui2.persistence.label.ConnectedNetworkRepository.NetworkMatch;
 import com.securityexpert.nexus.ui2.persistence.label.LabelRepository;
 import com.securityexpert.nexus.ui2.service.label.LabelTargets.DeviceTarget;
 import com.securityexpert.nexus.ui2.service.label.LabelTargets.PolicyTarget;
@@ -34,6 +42,10 @@ class LabelServiceTest {
     private final List<PolicyTarget> policies = new ArrayList<>();
     private boolean policiesComplete = true;
     private LabelService service;
+    private static final Instant NOW = Instant.parse("2026-12-24T12:00:00Z");
+    private static final Instant FRESH = NOW.minus(Duration.ofHours(5));
+    private static final Instant OLD = NOW.minus(Duration.ofDays(3));
+    private final List<ConnectedAddress> addresses = new ArrayList<>();
 
     @BeforeEach
     void setUp() {
@@ -54,7 +66,202 @@ class LabelServiceTest {
                 return new PolicyTargets(policies, policiesComplete);
             }
         };
-        service = new LabelService(store, targets, new TopologyNamePseudonymizer(KEY), new SubnetPreservingIpMasker(KEY));
+        store.label("mgmt", "purpose", "Management", "MANAGEMENT", "mgmt");
+        List<Mapping> mapping = List.of(new Mapping(Field.ROLE, "App", "app"), new Mapping(Field.ZONE, "Dmz", "dmz"),
+                new Mapping(Field.ROLE, "Management", "mgmt"), new Mapping(Field.ENVIRONMENT, "Production", "prod"),
+                new Mapping(Field.ENVIRONMENT, "Test", "test"), new Mapping(Field.ZONE, "Kestrelzone", "dmz"));
+        service = new LabelService(store, targets, new TopologyNamePseudonymizer(KEY), new SubnetPreservingIpMasker(KEY),
+                ids -> addresses.stream().filter(a -> ids.contains(a.deviceId())).toList(), () -> mapping,
+                Clock.fixed(NOW, ZoneOffset.UTC));
+    }
+
+    private static NetworkMatch network(String zone, String role, String environment) {
+        return new NetworkMatch(zone, role, environment, List.of());
+    }
+
+    private void address(String deviceId, Instant at, String context, String interfaceName, String ip, NetworkMatch... matches) {
+        addresses.add(new ConnectedAddress(deviceId, at, context, interfaceName,
+                interfaceName.equals("lo") ? "loopback" : "physical", ip, List.of(matches)));
+    }
+
+    private void connected(String deviceId, String interfaceName, NetworkMatch... matches) {
+        address(deviceId, FRESH, "physical", interfaceName, "198.51.100." + (addresses.size() + 1), matches);
+    }
+
+    @SuppressWarnings("unchecked")
+    private Map<String, Object> deviceRow(String id, boolean masked) {
+        return list(service.targets(true, false, masked), "devices").stream().filter(r -> r.get("id").equals(id))
+                .findFirst().orElseThrow();
+    }
+
+    @SuppressWarnings("unchecked")
+    private static Map<String, Object> counts(Map<String, Object> run) {
+        return (Map<String, Object>) run.get("networkEvidence");
+    }
+
+    @Test
+    void theConnectedNetworksGiveClusterMembersTheSameLabelsAndSayWhy() {
+        firewall("d1", "tango-01", "tango-cluster");
+        firewall("d2", "tango-02", "tango-cluster");
+        connected("d1", "eth1", network("Dmz", "App", "Production"));
+        connected("d2", "eth1", network("Dmz", "App", "Production"));
+        address("d2", FRESH, "3", "eth2", "198.51.100.90", network(null, "App", null));
+
+        Map<String, Object> run = service.suggestFromNetworks(ACTOR);
+
+        assertEquals(Set.of("d1 app SUGGESTED", "d1 dmz SUGGESTED", "d1 prod SUGGESTED", "d2 app SUGGESTED",
+                "d2 dmz SUGGESTED", "d2 prod SUGGESTED"), rows());
+        assertEquals(6, run.get("added"));
+        assertEquals(3, counts(run).get("suggesting"));
+        assertTrue(store.assignments().stream().allMatch(a -> a.source().equals("NETWORK_SUGGESTION")));
+        Map<String, Object> app = list(deviceRow("d1", false), "labels").stream()
+                .filter(l -> l.get("labelId").equals("app")).findFirst().orElseThrow();
+        Map<?, ?> reason = (Map<?, ?>) app.get("network");
+        assertEquals(2, reason.get("interfaces"), "the same interface of two members is one");
+        assertEquals(1, reason.get("virtualSystems"));
+        assertEquals(List.of(Map.of("attribute", "ROLE", "value", "App")), reason.get("values"));
+        assertEquals(FRESH.toString(), reason.get("collectedAt"));
+        assertEquals(false, reason.get("stale"));
+    }
+
+    @Test
+    void linksManagementSyncLoopbackAndUnmatchedAddressesGiveNothingAndAreCounted() {
+        firewall("d1", "tango-01", null);
+        NetworkMatch management = network(null, "Management", "Production");
+        // The managed address (192.0.2.10) marks its interface, whatever its name; a name marks one too.
+        address("d1", FRESH, "physical", "eth0", "192.0.2.10", management);
+        connected("d1", "Mgmt", management);
+        connected("d1", "eth1", network("Dmz", "Interface Net", null));
+        connected("d1", "eth2", network("Dmz", "Nat", null));
+        connected("d1", "eth3", network("Dmz", "node", null));
+        connected("d1", "Sync", network("Dmz", null, null));
+        address("d1", FRESH, "physical", "lo", "127.0.0.1", network("Dmz", null, null));
+        address("d1", FRESH, "physical", "eth4", "169.254.3.4", network("Dmz", null, null));
+        connected("d1", "eth5");
+        connected("d1", "eth6", network(null, "App", null), network("Dmz", null, null));
+        connected("d1", "eth7", network(null, null, null));
+
+        Map<String, Object> run = service.suggestFromNetworks(ACTOR);
+
+        assertEquals(Set.of(), rows());
+        Map<String, Object> counts = counts(run);
+        assertEquals(11, counts.get("addresses"));
+        assertEquals(2, counts.get("management"));
+        assertEquals(3, counts.get("linkNetwork"));
+        assertEquals(1, counts.get("sync"));
+        assertEquals(1, counts.get("loopback"));
+        assertEquals(1, counts.get("linkLocal"));
+        assertEquals(1, counts.get("noNetwork"));
+        assertEquals(1, counts.get("viewsDisagree"));
+        assertEquals(1, counts.get("noValue"));
+    }
+
+    @Test
+    void aDataInterfaceOnAManagementNetworkStillGivesManagement() {
+        firewall("d1", "tango-01", null);
+        connected("d1", "eth3", network(null, "Management", null));
+        service.suggestFromNetworks(ACTOR);
+        assertEquals(Set.of("d1 mgmt SUGGESTED"), rows());
+    }
+
+    @Test
+    void oldOrMissingInventoryGivesNoNewSuggestionWithdrawsNoneAndSaysSo() {
+        firewall("d1", "tango-01", null);
+        firewall("d2", "tango-02", null);
+        connected("d1", "eth1", network("Dmz", null, null));
+        service.suggestFromNetworks(ACTOR);
+        addresses.clear();
+        address("d1", OLD, "physical", "eth1", "198.51.100.7", network(null, "App", null));
+
+        Map<String, Object> run = service.suggestFromNetworks(ACTOR);
+
+        assertEquals(Set.of("d1 dmz SUGGESTED"), rows());
+        assertEquals(1, counts(run).get("devicesStale"));
+        assertEquals(1, counts(run).get("devicesMissing"));
+        assertEquals("STALE", ((Map<?, ?>) deviceRow("d1", false).get("networkInventory")).get("state"));
+        assertEquals("MISSING", ((Map<?, ?>) deviceRow("d2", false).get("networkInventory")).get("state"));
+
+        addresses.clear();
+        connected("d1", "eth1", network(null, "App", null));
+        service.suggestFromNetworks(ACTOR);
+        assertEquals(Set.of("d1 app SUGGESTED"), rows(), "fresh inventory withdraws what it no longer gives");
+    }
+
+    @Test
+    void aClusterWithOneOldMemberSuggestsFromTheFreshOneAndWithdrawsNothing() {
+        firewall("d1", "tango-01", "tango-cluster");
+        firewall("d2", "tango-02", "tango-cluster");
+        connected("d1", "eth1", network("Dmz", null, null));
+        connected("d2", "eth1", network("Dmz", null, null));
+        service.suggestFromNetworks(ACTOR);
+        addresses.clear();
+        connected("d1", "eth1", network(null, "App", null));
+        address("d2", OLD, "physical", "eth1", "198.51.100.7", network("Dmz", null, null));
+
+        service.suggestFromNetworks(ACTOR);
+
+        assertEquals(Set.of("d1 dmz SUGGESTED", "d2 dmz SUGGESTED", "d1 app SUGGESTED", "d2 app SUGGESTED"), rows());
+        assertEquals("PARTIAL", ((Map<?, ?>) deviceRow("d2", false).get("networkInventory")).get("state"));
+    }
+
+    @Test
+    void decisionsStayAndTheNameRunLeavesNetworkSuggestionsAlone() {
+        firewall("d1", "tango-app-01", null);
+        connected("d1", "eth1", network("Dmz", "App", "Production"));
+        service.suggest(ACTOR);
+        service.suggestFromNetworks(ACTOR);
+        reject("DEVICE", "d1", "dmz");
+        approve("DEVICE", "d1", "app");
+
+        service.suggest(ACTOR);
+        Map<String, Object> again = service.suggestFromNetworks(ACTOR);
+
+        assertEquals(0, again.get("added"));
+        assertEquals(0, again.get("withdrawn"));
+        assertEquals(Set.of("d1 app APPROVED", "d1 dmz REJECTED", "d1 prod SUGGESTED"), rows());
+    }
+
+    @Test
+    void aNameAndTheNetworksThatDisagreeAreBothShownAsAConflict() {
+        firewall("d1", "tango-test-01", null);
+        connected("d1", "eth1", network(null, "App", "Production"));
+        service.suggest(ACTOR);
+        service.suggestFromNetworks(ACTOR);
+
+        assertEquals(Set.of("d1 app SUGGESTED", "d1 prod SUGGESTED", "d1 test SUGGESTED"), rows(), "nothing is chosen");
+        Map<String, Object> row = deviceRow("d1", false);
+        assertEquals(List.of("Environment"), row.get("conflicts"));
+        assertEquals(Set.of("prod", "test"), list(row, "labels").stream().filter(l -> Boolean.TRUE.equals(l.get("conflict")))
+                .map(l -> l.get("labelId")).collect(Collectors.toSet()));
+    }
+
+    @Test
+    void anAgreeingNameAndNetworkAreNoConflict() {
+        firewall("d1", "tango-dmz-01", null);
+        connected("d1", "eth1", network("Dmz", "App", null));
+        service.suggest(ACTOR);
+        service.suggestFromNetworks(ACTOR);
+
+        Map<String, Object> row = deviceRow("d1", false);
+        assertEquals(List.of(), row.get("conflicts"));
+        Map<String, Object> dmz = list(row, "labels").stream().filter(l -> l.get("labelId").equals("dmz")).findFirst().orElseThrow();
+        assertEquals("NAME_SUGGESTION", dmz.get("source"));
+        assertTrue(dmz.containsKey("network"), "both reasons are shown");
+    }
+
+    @Test
+    void theMaskedNetworkReasonHasCountsAndKnownWordsOnly() {
+        firewall("d1", "kestrel-dmz-01", null);
+        connected("d1", "eth-kestrel", network("Kestrelzone", "App", null));
+        service.suggestFromNetworks(ACTOR);
+        service.suggest(ACTOR);
+
+        String body = service.targets(true, false, true).toString();
+
+        assertFalse(body.toLowerCase().contains("kestrel"), body);
+        assertFalse(body.contains("198.51.100."), body);
+        assertFalse(body.contains("matchedPart"), body);
+        assertTrue(body.contains("value=Other") && body.contains("value=App") && body.contains("interfaces=1"), body);
     }
 
     private void firewall(String id, String hostname, String cluster) {
@@ -310,7 +517,8 @@ class LabelServiceTest {
                         && a.targetId().equals(s.targetId()) && a.targetKind().equals(s.targetKind()));
                 if (!known) {
                     assignments.add(new Assignment("a" + next++, s.labelId(), s.targetKind(), s.targetId(), SUGGESTED,
-                            NAME_SUGGESTION, s.reasonKind(), s.matchedPart()));
+                            CONNECTED_NETWORK.equals(s.reasonKind()) ? NETWORK_SUGGESTION : NAME_SUGGESTION, s.reasonKind(),
+                            s.matchedPart()));
                 }
             }
         }
