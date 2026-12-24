@@ -268,7 +268,28 @@ class LabelServiceTest {
 
         @Override
         public List<Assignment> assignments() {
-            return assignments.stream().filter(a -> !retired.contains(a.labelId())).toList();
+            return assignments.stream().filter(a -> !retired.contains(a.labelId()) && !a.targetKind().equals(NETWORK)).toList();
+        }
+
+        @Override
+        public List<Assignment> networkAssignments() {
+            return assignments.stream().filter(a -> !retired.contains(a.labelId()) && a.targetKind().equals(NETWORK)).toList();
+        }
+
+        @Override
+        public List<Assignment> networkAssignments(List<String> networkIds) {
+            return networkAssignments().stream().filter(a -> networkIds.contains(a.targetId())).toList();
+        }
+
+        @Override
+        public Map<String, Integer> networkApprovedCounts() {
+            return networkAssignments().stream().filter(a -> a.state().equals(APPROVED))
+                    .collect(Collectors.toMap(Assignment::labelId, a -> 1, Integer::sum));
+        }
+
+        @Override
+        public int decideNetworkSuggestions(String actor, List<String> networkIds, String labelId, String state) {
+            throw new UnsupportedOperationException();
         }
 
         @Override

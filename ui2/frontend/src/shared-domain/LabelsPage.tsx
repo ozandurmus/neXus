@@ -1,6 +1,7 @@
 /**
  * The Labels page (PO decision 2026-12-23): the unlabelled firewalls and policies first, the suggestions from stored names
- * with what led to each, approve / change / reject for many at once, and the groups and labels themselves. A security_admin
+ * with what led to each, approve / change / reject for many at once, the IPAM networks (their own tab) and the groups and
+ * labels themselves. A security_admin
  * edits (the server says so as `canManage`); everyone else reads. A label is an operator's classification, not evidence.
  */
 import { useCallback, useEffect, useState, type ReactNode } from "react";
@@ -32,12 +33,13 @@ import { urlParam, useUrlParamSync, writeUrlParams } from "../ui-kit/locationSto
 import { M3Tabs } from "../ui-kit/M3Widgets";
 import { SelectField } from "../ui-kit/SelectField";
 import { m3 } from "../theme/m3Theme";
+import { NetworksSection } from "./NetworksSection";
 
 /** Rows drawn at once; the rest is named as "+N more" and reached with the search. */
 export const LABEL_ROWS_SHOWN = 200;
 
-type Section = "firewalls" | "policies" | "groups";
-const SECTIONS: readonly Section[] = ["firewalls", "policies", "groups"];
+type Section = "firewalls" | "policies" | "networks" | "groups";
+const SECTIONS: readonly Section[] = ["firewalls", "policies", "networks", "groups"];
 const sectionOf = (raw: string | null): Section => SECTIONS.find((s) => s === raw) ?? "firewalls";
 
 const REASON_WORDS: Record<string, string> = {
@@ -134,6 +136,8 @@ export function LabelsPage() {
             <TargetsSection kind="POLICY" readable={t.policiesReadable} rows={t.policies ?? []} catalog={c} busy={busy} run={run} />
           </Box>
         )) },
+        { label: "Networks", panel: catalog ? <NetworksSection catalog={catalog} busy={busy} run={run} />
+          : error ? null : <Typography role="status">Loading labels…</Typography> },
         { label: "Groups and labels", panel: loaded((c) => <GroupsSection catalog={c} busy={busy} run={run} />) },
       ]} />
     </Box>
@@ -312,6 +316,7 @@ interface InUse {
   readonly name: string;
   readonly devices: number;
   readonly policies: number;
+  readonly networks: number;
   readonly confirm: () => Promise<unknown>;
 }
 
@@ -334,9 +339,10 @@ function GroupsSection({ catalog, busy, run }: { readonly catalog: LabelCatalog;
     try {
       await retire(false);
     } catch (err) {
-      const body = (err as { body?: { error?: unknown; devices?: unknown; policies?: unknown } })?.body;
+      const body = (err as { body?: { error?: unknown; devices?: unknown; policies?: unknown; networks?: unknown } })?.body;
       if (body?.error !== "IN_USE") throw err;
-      setInUse({ name, devices: Number(body.devices), policies: Number(body.policies), confirm: () => retire(true) });
+      setInUse({ name, devices: Number(body.devices), policies: Number(body.policies), networks: Number(body.networks ?? 0),
+        confirm: () => retire(true) });
     }
   });
 
@@ -386,7 +392,10 @@ function GroupsSection({ catalog, busy, run }: { readonly catalog: LabelCatalog;
                     <TableRow key={label.id}>
                       <TableCell>{label.name}</TableCell>
                       <TableCell>{label.nameParts ? (label.nameParts.join(", ") || "none: no suggestions") : "not shown in AIView"}</TableCell>
-                      <TableCell>{label.deviceCount} firewalls or devices · {label.policyCount} policies</TableCell>
+                      <TableCell>
+                        {label.deviceCount} firewalls or devices · {label.policyCount} policies
+                        {label.networkCount ? ` · ${label.networkCount} networks` : ""}
+                      </TableCell>
                       {manage && (
                         <TableCell sx={{ whiteSpace: "nowrap" }}>
                           <Button size="small" disabled={busy} aria-label={`Edit ${label.name}`} onClick={() => editLabel(label)}>Edit</Button>
@@ -438,6 +447,7 @@ function GroupsSection({ catalog, busy, run }: { readonly catalog: LabelCatalog;
           <Typography variant="body2">
             {inUse?.devices} firewalls or devices and {inUse?.policies} policies carry it. Removing it ends those assignments. The
             history is kept and it can be brought back.
+            {inUse?.networks ? ` Networks carrying it: ${inUse.networks}.` : ""}
           </Typography>
         </DialogContent>
         <DialogActions>

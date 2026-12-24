@@ -229,6 +229,7 @@ final class NexusSessionCli {
         PlatformReadCli.printUsage();
         JobsCli.printUsage();
         LifecycleCli.printUsage();
+        IpamCli.printUsage();
         LogPipelineCli.printUsage();
         LogBacktestCli.printUsage();
         NotificationFeedCli.printUsage();
@@ -620,6 +621,8 @@ final class NexusSessionCli {
                     if (jobsCommands != -1) yield jobsCommands;
                     int lifecycle = new LifecycleCli(this).run(args);
                     if (lifecycle != -1) yield lifecycle;
+                    int ipam = new IpamCli(this).run(args);
+                    if (ipam != -1) yield ipam;
                     int logPipeline = new LogPipelineCli(this).run(args);
                     if (logPipeline != -1) yield logPipeline;
                     int logBacktest = new LogBacktestCli(this).run(args);

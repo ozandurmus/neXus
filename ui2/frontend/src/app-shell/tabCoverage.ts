@@ -20,7 +20,7 @@ export const TAB_COVERAGE: readonly TabCoverageRow[] = [
   { screen: "reports", tabList: "Reports sections", labels: ["Catalog", "Run & preview", "History"] },
   { screen: "inventory", tabList: "Lifecycle view", labels: ["Fleet", "Catalog", "Vulnerabilities", "Recent upgrades"],
     href: "/m/inventory/lifecycle", query: "screen=inventory&view=lifecycle", heading: "Lifecycle and security" },
-  { screen: "inventory", tabList: "Labels sections", labels: ["Firewalls", "Policies", "Groups and labels"],
+  { screen: "inventory", tabList: "Labels sections", labels: ["Firewalls", "Policies", "Networks", "Groups and labels"],
     href: "/m/inventory/labels", query: "screen=inventory&view=labels", heading: "Labels" },
   { screen: "operations", tabList: "Operations sections", labels: ["HA and failover", "Jobs", "Device health", "Policy installation", "Static routes", "Script execution", "Event trigger"],
     moved: ["Device health", "Policy installation", "Static routes", "Script execution"] },

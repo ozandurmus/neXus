@@ -1,14 +1,18 @@
 package com.securityexpert.nexus.ui2.persistence.label;
 
 import java.time.OffsetDateTime;
-import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.function.Function;
 
 import org.jooq.DSLContext;
+import org.jooq.Field;
 import org.jooq.Record;
+import org.jooq.impl.DSL;
 
 import com.securityexpert.nexus.ui2.persistence.AuditedTransactionBoundary;
 import com.securityexpert.nexus.ui2.persistence.TransactionBoundary;
@@ -43,14 +47,58 @@ public final class JooqLabelRepository implements LabelRepository {
                 .map(JooqLabelRepository::label));
     }
 
+    private static final String ASSIGNMENTS = "select assignment_id, label_id, target_kind, target_id, state, source, "
+            + "reason_kind, matched_part from estate_label_assignment where ended_at is null ";
+
+    /** Networks keep their assignments in V425's own table; a removed label's or group's rows are left out. */
+    private static final String NETWORK_ASSIGNMENTS = "select a.assignment_id, a.label_id, 'NETWORK' as target_kind, "
+            + "a.network_id as target_id, a.state, a.source, a.reason_kind, a.matched_part from ipam_network_label a "
+            + "join estate_label l on l.label_id = a.label_id join estate_label_group g on g.group_id = l.group_id "
+            + "where l.retired_at is null and g.retired_at is null ";
+
     @Override
     public List<Assignment> assignments() {
-        return transactions.inTransaction(db -> db.fetch("select assignment_id, label_id, target_kind, target_id, state, source, "
-                        + "reason_kind, matched_part from estate_label_assignment where ended_at is null "
-                        + "order by target_kind, target_id, label_id")
-                .map(r -> new Assignment(r.get("assignment_id", String.class), r.get("label_id", String.class),
-                        r.get("target_kind", String.class), r.get("target_id", String.class), r.get("state", String.class),
-                        r.get("source", String.class), r.get("reason_kind", String.class), r.get("matched_part", String.class))));
+        return transactions.inTransaction(db -> db.fetch(ASSIGNMENTS + "order by target_kind, target_id, label_id")
+                .map(JooqLabelRepository::assignment));
+    }
+
+    @Override
+    public List<Assignment> networkAssignments() {
+        return transactions.inTransaction(db -> db.fetch(NETWORK_ASSIGNMENTS + "order by a.network_id, a.label_id")
+                .map(JooqLabelRepository::assignment));
+    }
+
+    @Override
+    public List<Assignment> networkAssignments(List<String> networkIds) {
+        if (networkIds.isEmpty()) {
+            return List.of();
+        }
+        return transactions.inTransaction(db -> db.fetch(NETWORK_ASSIGNMENTS
+                        + "and a.network_id = any(cast({0} as text[])) order by a.network_id, a.label_id",
+                        DSL.val(networkIds.toArray(String[]::new)))
+                .map(JooqLabelRepository::assignment));
+    }
+
+    @Override
+    public Map<String, Integer> networkApprovedCounts() {
+        Map<String, Integer> out = new LinkedHashMap<>();
+        transactions.inTransaction(db -> db.fetch("select label_id, count(*) as n from ipam_network_label "
+                        + "where state = 'APPROVED' group by label_id"))
+                .forEach(r -> out.put(r.get("label_id", String.class), r.get("n", Integer.class)));
+        return out;
+    }
+
+    @Override
+    public int decideNetworkSuggestions(String actor, List<String> networkIds, String labelId, String state) {
+        if (networkIds.isEmpty()) {
+            return 0;
+        }
+        return audited.inTransaction(actor, ASSIGN_ACTION, db -> db.execute(
+                "update ipam_network_label a set state = {0}, updated_at = now(), updated_by = {1} "
+                        + "from estate_label l, estate_label_group g where l.label_id = a.label_id and g.group_id = l.group_id "
+                        + "and l.retired_at is null and g.retired_at is null and a.state = 'SUGGESTED' "
+                        + "and a.network_id = any(cast({2} as text[])) and (cast({3} as text) is null or a.label_id = {3})",
+                DSL.val(state), DSL.val(actor), DSL.val(networkIds.toArray(String[]::new)), DSL.val(labelId, String.class)));
     }
 
     @Override
@@ -205,19 +253,51 @@ public final class JooqLabelRepository implements LabelRepository {
         if (added.isEmpty() && staleAssignmentIds.isEmpty()) {
             return;
         }
+        List<Suggestion> networks = added.stream().filter(x -> NETWORK.equals(x.targetKind())).toList();
+        List<Suggestion> others = added.stream().filter(x -> !NETWORK.equals(x.targetKind())).toList();
         audited.inTransaction(actor, SUGGEST_ACTION, db -> {
-            for (Suggestion s : added) {
+            // Set-based: an IPAM import can suggest tens of thousands of pairs at once.
+            if (!others.isEmpty()) {
                 db.execute("insert into estate_label_assignment (assignment_id, label_id, target_kind, target_id, state, source, "
                                 + "reason_kind, matched_part, updated_by) "
-                                + "values ({0}, {1}, {2}, {3}, 'SUGGESTED', 'NAME_SUGGESTION', {4}, {5}, {6}) "
+                                + "select t.id, t.label_id, t.kind, t.target_id, 'SUGGESTED', 'NAME_SUGGESTION', t.reason, t.part, {6} "
+                                + "from unnest(cast({0} as text[]), cast({1} as text[]), cast({2} as text[]), cast({3} as text[]), "
+                                + "cast({4} as text[]), cast({5} as text[])) as t(id, label_id, kind, target_id, reason, part) "
                                 + "on conflict (label_id, target_kind, target_id) do nothing",
-                        UUID.randomUUID().toString(), s.labelId(), s.targetKind(), s.targetId(), s.reasonKind(), s.matchedPart(), actor);
+                        column(others, x -> UUID.randomUUID().toString()), column(others, Suggestion::labelId),
+                        column(others, Suggestion::targetKind), column(others, Suggestion::targetId),
+                        column(others, Suggestion::reasonKind), column(others, Suggestion::matchedPart), DSL.val(actor));
             }
-            for (String id : new ArrayList<>(staleAssignmentIds)) {
-                db.execute("delete from estate_label_assignment where assignment_id = {0} and state = 'SUGGESTED' and ended_at is null", id);
+            if (!networks.isEmpty()) {
+                db.execute("insert into ipam_network_label (assignment_id, label_id, network_id, state, source, reason_kind, "
+                                + "matched_part, updated_by) "
+                                + "select t.id, t.label_id, t.network_id, 'SUGGESTED', 'NETWORK_VALUE', t.reason, t.part, {5} "
+                                + "from unnest(cast({0} as text[]), cast({1} as text[]), cast({2} as text[]), cast({3} as text[]), "
+                                + "cast({4} as text[])) as t(id, label_id, network_id, reason, part) "
+                                + "on conflict (label_id, network_id) do nothing",
+                        column(networks, x -> UUID.randomUUID().toString()), column(networks, Suggestion::labelId),
+                        column(networks, Suggestion::targetId), column(networks, Suggestion::reasonKind),
+                        column(networks, Suggestion::matchedPart), DSL.val(actor));
+            }
+            if (!staleAssignmentIds.isEmpty()) {
+                Field<String[]> stale = DSL.val(staleAssignmentIds.toArray(String[]::new));
+                db.execute("delete from estate_label_assignment where assignment_id = any(cast({0} as text[])) "
+                        + "and state = 'SUGGESTED' and ended_at is null", stale);
+                db.execute("delete from ipam_network_label where assignment_id = any(cast({0} as text[])) "
+                        + "and state = 'SUGGESTED'", stale);
             }
             return null;
         });
+    }
+
+    private static Field<String[]> column(List<Suggestion> rows, Function<Suggestion, String> value) {
+        return DSL.val(rows.stream().map(value).toArray(String[]::new));
+    }
+
+    private static Assignment assignment(Record r) {
+        return new Assignment(r.get("assignment_id", String.class), r.get("label_id", String.class),
+                r.get("target_kind", String.class), r.get("target_id", String.class), r.get("state", String.class),
+                r.get("source", String.class), r.get("reason_kind", String.class), r.get("matched_part", String.class));
     }
 
     private static Label label(Record r) {
