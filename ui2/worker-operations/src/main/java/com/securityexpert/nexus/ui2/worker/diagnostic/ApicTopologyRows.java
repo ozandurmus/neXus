@@ -6,6 +6,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
+import java.util.function.Function;
 
 import com.securityexpert.nexus.ui2.persistence.topology.TopologyNameSealer;
 import com.securityexpert.nexus.ui2.persistence.topology.TopologyNameSealer.Key;
@@ -65,7 +66,8 @@ final class ApicTopologyRows {
     private void vrf(AciObjects.Vrf vrf, List<TopologyRow> rows) {
         String dn = required(vrf.dn());
         rows.add(new TopologyRow.AciObject("VRF", sealer.seal(Namespace.VRF, dn), tenant(dn), null,
-                enforcement(vrf.enforcement()), null, null, null));
+                enforcement(vrf.enforcement()), null, null, null, stored(vrf.direction(), ApicTopologyRows::word, "UNKNOWN"),
+                null, null));
     }
 
     private void bridgeDomain(AciObjects.BridgeDomain bd, List<TopologyRow> rows) {
@@ -82,7 +84,8 @@ final class ApicTopologyRows {
         String dn = required(epg.dn());
         Sealed object = sealer.seal(Namespace.EPG, dn);
         rows.add(new TopologyRow.AciObject("EPG", object, tenant(dn), key(Namespace.BRIDGE_DOMAIN, epg.bridgeDomain()),
-                enforcement(epg.intraEpg()), membership(epg.preferredGroup()), yesNo(epg.attributeBased()), null));
+                enforcement(epg.intraEpg()), membership(epg.preferredGroup()), yesNo(epg.attributeBased()), null, null,
+                applicationProfile(dn), stored(epg.shutDown(), value -> value ? "yes" : "no", "unknown")));
         for (AciValue<AciOpaque> prefix : epg.subnets()) {
             // The scope of an EPG subnet is not in the parse scope.
             rows.add(gatewaySubnet("EPG", object.key(), prefix, List.of("UNKNOWN")));
@@ -150,32 +153,41 @@ final class ApicTopologyRows {
         for (AciObjects.Subject subject : contract.subjects()) {
             // A subject carries no name in the parse scope: it is known by its position in its contract.
             Key subjectKey = sealer.seal(Namespace.SUBJECT, dn + "#" + index++).key();
-            String reverse = yesNo(subject.reverseFilterPorts());
+            SubjectWords words = new SubjectWords(sealed.key(), subjectKey, yesNo(subject.reverseFilterPorts()),
+                    matchType(subject.consumerMatch()), matchType(subject.providerMatch()));
             for (AciObjects.FilterRef filter : subject.filters()) {
                 String action = filter.action().known() ? word(filter.action().value()) : "UNKNOWN";
-                rows.add(new TopologyRow.ContractClause(sealed.key(), subjectKey, "FILTER", "BOTH",
-                        key(Namespace.FILTER, filter.filter()), action, reverse, null));
+                rows.add(words.filter("BOTH", key(Namespace.FILTER, filter.filter()), action, priority(filter)));
             }
             for (AciValue<AciOpaque> graph : subject.graphs()) {
-                rows.add(new TopologyRow.ContractClause(sealed.key(), subjectKey, "GRAPH", "BOTH", null, null, reverse,
-                        key(Namespace.GRAPH, graph)));
+                rows.add(words.graph("BOTH", key(Namespace.GRAPH, graph)));
             }
-            terms(sealed.key(), subjectKey, "IN", reverse, subject.inTerms(), rows);
-            terms(sealed.key(), subjectKey, "OUT", reverse, subject.outTerms(), rows);
+            terms(words, "IN", subject.inTerms(), rows);
+            terms(words, "OUT", subject.outTerms(), rows);
         }
     }
 
-    private void terms(Key contract, Key subject, String direction, String reverse, List<AciObjects.Term> terms,
-            List<TopologyRow> rows) {
+    /** What every clause row of one subject carries. */
+    private record SubjectWords(Key contract, Key subject, String reverse, String consumerMatch, String providerMatch) {
+        TopologyRow filter(String direction, Key filter, String action, String priorityOverride) {
+            return new TopologyRow.ContractClause(contract, subject, "FILTER", direction, filter, action, reverse, null,
+                    priorityOverride, consumerMatch, providerMatch);
+        }
+
+        TopologyRow graph(String direction, Key graph) {
+            return new TopologyRow.ContractClause(contract, subject, "GRAPH", direction, null, null, reverse, graph, null,
+                    consumerMatch, providerMatch);
+        }
+    }
+
+    private void terms(SubjectWords words, String direction, List<AciObjects.Term> terms, List<TopologyRow> rows) {
         for (AciObjects.Term term : terms) {
-            for (AciValue<AciOpaque> filter : term.filters()) {
-                // The action of a per-direction filter is not in the parse scope.
-                rows.add(new TopologyRow.ContractClause(contract, subject, "FILTER", direction, key(Namespace.FILTER, filter),
-                        "UNKNOWN", reverse, null));
+            for (AciObjects.FilterRef filter : term.filters()) {
+                rows.add(words.filter(direction, key(Namespace.FILTER, filter.filter()),
+                        stored(filter.action(), ApicTopologyRows::word, "UNKNOWN"), priority(filter)));
             }
             for (AciValue<AciOpaque> graph : term.graphs()) {
-                rows.add(new TopologyRow.ContractClause(contract, subject, "GRAPH", direction, null, null, reverse,
-                        key(Namespace.GRAPH, graph)));
+                rows.add(words.graph(direction, key(Namespace.GRAPH, graph)));
             }
         }
     }
@@ -187,7 +199,11 @@ final class ApicTopologyRows {
         String protocol = !entry.protocol().known() ? "UNKNOWN"
                 : entry.protocol().value().any() ? "unspecified" : Integer.toString(entry.protocol().value().number());
         rows.add(new TopologyRow.FilterEntry(sealer.seal(Namespace.FILTER, filterDn).key(), etherType, protocol,
-                port(entry.sourceFrom()), port(entry.sourceTo()), port(entry.destinationFrom()), port(entry.destinationTo())));
+                port(entry.sourceFrom()), port(entry.sourceTo()), port(entry.destinationFrom()), port(entry.destinationTo()),
+                tcpRules(entry.tcpRules()), stored(entry.stateful(), value -> value ? "yes" : "no", "unknown"),
+                stored(entry.applyToFragments(), value -> value ? "yes" : "no", "unknown"),
+                stored(entry.icmpv4Type(), value -> value, "UNKNOWN"), stored(entry.icmpv6Type(), value -> value, "UNKNOWN"),
+                stored(entry.dscp(), value -> value, "UNKNOWN")));
     }
 
     private void vrfWide(AciObjects.VrfWide any, List<TopologyRow> rows) {
@@ -283,11 +299,47 @@ final class ApicTopologyRows {
 
     private void relations(Key group, List<ContractRef> provided, List<ContractRef> consumed, List<TopologyRow> rows) {
         for (ContractRef ref : provided) {
-            rows.add(new TopologyRow.ContractRelation(group, "PROVIDES", key(Namespace.CONTRACT, ref.contract())));
+            rows.add(new TopologyRow.ContractRelation(group, "PROVIDES", key(Namespace.CONTRACT, ref.contract()),
+                    matchType(ref.match())));
         }
         for (ContractRef ref : consumed) {
             rows.add(new TopologyRow.ContractRelation(group, "CONSUMES", key(Namespace.CONTRACT, ref.contract())));
         }
+    }
+
+    /**
+     * The word of a contract detail column: null when the answer did not have the property, {@code unknown} for a value
+     * that is not a documented word.
+     */
+    private static <T> String stored(AciValue<T> value, Function<T, String> word, String unknown) {
+        if (value.known()) return word.apply(value.value());
+        return value.reason() == AciValue.Unknown.MISSING ? null : unknown;
+    }
+
+    private static String priority(AciObjects.FilterRef filter) {
+        return stored(filter.priorityOverride(), ApicTopologyRows::word, "UNKNOWN");
+    }
+
+    private static String matchType(AciValue<AciObjects.MatchType> value) {
+        return stored(value, match -> switch (match) {
+            case ALL -> "All";
+            case ATLEAST_ONE -> "AtleastOne";
+            case ATMOST_ONE -> "AtmostOne";
+            case NONE -> "None";
+        }, "UNKNOWN");
+    }
+
+    /** One member that is not documented makes the whole set {@code UNKNOWN}; null when the answer did not have it. */
+    private static List<String> tcpRules(AciValue<Set<AciObjects.TcpRule>> value) {
+        if (value.known()) return value.value().stream().map(ApicTopologyRows::word).sorted().toList();
+        return value.reason() == AciValue.Unknown.MISSING ? null : List.of("UNKNOWN");
+    }
+
+    /** The key of the application profile that contains an EPG; null when its {@code dn} shows none. */
+    private Key applicationProfile(String dn) {
+        String parent = AciJoin.parent(dn);
+        return parent != null && lastPart(parent).startsWith("ap-")
+                ? sealer.seal(Namespace.APPLICATION_PROFILE, parent).key() : null;
     }
 
     private static TopologyRow gatewaySubnet(String ownerKind, Key owner, AciValue<AciOpaque> prefix, List<String> flags) {

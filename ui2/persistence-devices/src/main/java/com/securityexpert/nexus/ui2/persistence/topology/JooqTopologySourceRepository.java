@@ -37,7 +37,8 @@ public final class JooqTopologySourceRepository implements TopologySourceReposit
             Map.entry("next_hop", "inet"), Map.entry("ip_pattern", "inet"), Map.entry("ip_mask", "inet"),
             Map.entry("td", "integer"), Map.entry("vlan_id", "integer"), Map.entry("port", "integer"),
             Map.entry("address_range", "integer"), Map.entry("scope_flags", "text[]"),
-            Map.entry("source_network", "cidr"), Map.entry("parent_td", "integer"), Map.entry("vlan_keys", "text[]"));
+            Map.entry("source_network", "cidr"), Map.entry("parent_td", "integer"), Map.entry("vlan_keys", "text[]"),
+            Map.entry("tcp_rules", "text[]"));
 
     private final TransactionBoundary transactions;
     private final AuditedTransactionBoundary audited;

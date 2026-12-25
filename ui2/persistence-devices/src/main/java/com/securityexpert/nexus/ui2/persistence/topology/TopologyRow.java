@@ -10,7 +10,8 @@ import com.securityexpert.nexus.ui2.persistence.topology.TopologyNameSealer.Seal
 /**
  * One parsed row of a topology source (V439 and V451 tables). Names enter only as {@link Sealed} or {@link Key}; a closed word is the
  * word the schema lists, and a value the parser does not know is {@code UNKNOWN} (yes/no columns: {@code unknown}). Null is
- * unknown, never a default.
+ * unknown, never a default. In the contract detail columns (the migration after V439 that adds them) null means the answer
+ * did not have the property, or the row has none. The shorter constructors leave those columns null.
  */
 public sealed interface TopologyRow {
 
@@ -19,9 +20,18 @@ public sealed interface TopologyRow {
     /** Column name to value: a String, an Integer, a String[] or null. */
     Map<String, Object> columns();
 
-    /** An ACI VRF, bridge domain, L3Out, EPG, external EPG or vzAny. */
+    /**
+     * An ACI VRF, bridge domain, L3Out, EPG, external EPG or vzAny. {@code enforcementDirection} is a VRF's, the application
+     * profile and {@code shutDown} are an EPG's.
+     */
     record AciObject(String kind, Sealed object, Sealed tenant, Key parent, String enforcement, String preferredGroup,
-            String attributeBased, String unicastRouting) implements TopologyRow {
+            String attributeBased, String unicastRouting, String enforcementDirection, Key appProfile, String shutDown)
+            implements TopologyRow {
+        public AciObject(String kind, Sealed object, Sealed tenant, Key parent, String enforcement, String preferredGroup,
+                String attributeBased, String unicastRouting) {
+            this(kind, object, tenant, parent, enforcement, preferredGroup, attributeBased, unicastRouting, null, null, null);
+        }
+
         public String table() {
             return "ts_aci_object";
         }
@@ -29,7 +39,8 @@ public sealed interface TopologyRow {
         public Map<String, Object> columns() {
             return map("kind", kind, "object_key", hex(object), "label", label(object), "tenant_key", hex(tenant),
                     "tenant_label", label(tenant), "parent_key", hex(parent), "enforcement", enforcement,
-                    "preferred_group", preferredGroup, "attribute_based", attributeBased, "unicast_routing", unicastRouting);
+                    "preferred_group", preferredGroup, "attribute_based", attributeBased, "unicast_routing", unicastRouting,
+                    "enforcement_direction", enforcementDirection, "app_profile_key", hex(appProfile), "shut_down", shutDown);
         }
     }
 
@@ -102,37 +113,59 @@ public sealed interface TopologyRow {
         }
     }
 
-    record ContractRelation(Key group, String relation, Key contract) implements TopologyRow {
+    /** {@code matchType} is a provider's {@code matchT}. */
+    record ContractRelation(Key group, String relation, Key contract, String matchType) implements TopologyRow {
+        public ContractRelation(Key group, String relation, Key contract) {
+            this(group, relation, contract, null);
+        }
+
         public String table() {
             return "ts_contract_relation";
         }
 
         public Map<String, Object> columns() {
-            return map("group_key", hex(group), "relation", relation, "contract_key", hex(contract));
+            return map("group_key", hex(group), "relation", relation, "contract_key", hex(contract), "match_type", matchType);
         }
     }
 
+    /** {@code priorityOverride} is a filter reference's; the two match types are the subject's. */
     record ContractClause(Key contract, Key subject, String kind, String direction, Key filter, String action,
-            String reversePorts, Key graph) implements TopologyRow {
+            String reversePorts, Key graph, String priorityOverride, String consumerMatch, String providerMatch)
+            implements TopologyRow {
+        public ContractClause(Key contract, Key subject, String kind, String direction, Key filter, String action,
+                String reversePorts, Key graph) {
+            this(contract, subject, kind, direction, filter, action, reversePorts, graph, null, null, null);
+        }
+
         public String table() {
             return "ts_contract_clause";
         }
 
         public Map<String, Object> columns() {
             return map("contract_key", hex(contract), "subject_key", hex(subject), "kind", kind, "direction", direction,
-                    "filter_key", hex(filter), "action", action, "reverse_ports", reversePorts, "graph_key", hex(graph));
+                    "filter_key", hex(filter), "action", action, "reverse_ports", reversePorts, "graph_key", hex(graph),
+                    "priority_override", priorityOverride, "consumer_match", consumerMatch, "provider_match", providerMatch);
         }
     }
 
     record FilterEntry(Key filter, String etherType, String protocol, String sourceFrom, String sourceTo,
-            String destinationFrom, String destinationTo) implements TopologyRow {
+            String destinationFrom, String destinationTo, List<String> tcpRules, String stateful, String applyToFragments,
+            String icmpv4Type, String icmpv6Type, String dscp) implements TopologyRow {
+        public FilterEntry(Key filter, String etherType, String protocol, String sourceFrom, String sourceTo,
+                String destinationFrom, String destinationTo) {
+            this(filter, etherType, protocol, sourceFrom, sourceTo, destinationFrom, destinationTo, null, null, null, null,
+                    null, null);
+        }
+
         public String table() {
             return "ts_filter_entry";
         }
 
         public Map<String, Object> columns() {
             return map("filter_key", hex(filter), "ether_type", etherType, "protocol", protocol, "source_from", sourceFrom,
-                    "source_to", sourceTo, "destination_from", destinationFrom, "destination_to", destinationTo);
+                    "source_to", sourceTo, "destination_from", destinationFrom, "destination_to", destinationTo,
+                    "tcp_rules", tcpRules == null ? null : tcpRules.toArray(String[]::new), "stateful", stateful,
+                    "apply_to_fragments", applyToFragments, "icmpv4_type", icmpv4Type, "icmpv6_type", icmpv6Type, "dscp", dscp);
         }
     }
 
