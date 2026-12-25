@@ -51,6 +51,26 @@ list; every address valid; every interface with an address; a classic cluster wi
 Data: a parse-scope extension of the read already issued (gate `cp_policy_collect`, object type
 `gateways-and-servers`); no new command.
 
+### G1 second source (2026-12-26) — a cluster object's addresses read from its members
+
+Status: FROZEN — 2026-12-26, PO approval relayed in the lane brief. Asked "Dört güvenlik duvarındaki küme nesnelerinin
+adreslerini, cihazlardan her gün okuduğumuz veriden tamamlayalım mı?" ("Shall we complete the addresses of the cluster
+objects on four firewalls from the data we read from the devices every day?"), the PO answered verbatim: "Evet, tamamla"
+("Yes, complete them"). The answer covers any Check Point cluster object that meets the conditions below. It approves no
+new device command. Like D-1, this is a PO risk decision, not a vendor citation.
+
+| Id | Claim | Basis | Grade | Used as |
+|---|---|---|---|---|
+| A0-G2 | A `gateway` object without the completeness marker and without members matches at most its main `ipv4-address` and every IPv4 address (member and cluster virtual) in its members' latest inventory runs | PO approval (2026-12-26) | PO DECISION (no vendor statement) | an upper bound in Source reach only: passes a rule over; never a match, never a cover, never the rule's own verdict |
+
+Fail-closed: the bound exists only when at least two enrolled Check Point devices report the object's main address as a
+cluster virtual address in their latest run; every such run is at most 48 h old and has no not-collected marker; each
+holds the address in one context only (a run with several contexts counts through that context alone); and they list the
+same virtual addresses. An object with `gateway-addresses: complete` is unchanged. A negated cell takes no bound from this
+source. The stored snapshot is not changed. A decided result of a rule passed over this way says "the cluster's own
+addresses, read from its members on <date>" (the oldest of the runs). Data: the stored device inventory; no new command.
+Not used by the policy shadowing analysis (`PolicyNormalization`) or the zone matrix.
+
 ## Section D6 (2026-11-14) — application default ports in the legacy analysis
 
 Status: FROZEN — 2026-11-14, PO approval relayed by the PO session, verbatim: "Onaylıyorum" ("I approve"), for the

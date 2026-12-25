@@ -13,6 +13,8 @@ several Jobs side by side -- the Java tasks and the integration phase packed lon
 (NEXUS_TEST_VITEST_POD, default 1) -- one ssh session each, and their summaries merge into the one JSON line below with
 the same contract (status, counts, failed names); `shards` and `shard_plan` add per-pod timings.
 NEXUS_TEST_SHARDS=1 NEXUS_TEST_VITEST_POD=0 is the former one-Job run.
+A whole-suite integration phase is itself split into parts by test class when two or more pods with a database fit
+(NEXUS_TEST_INTEGRATION_PARTS, 1 = off); a PASS that lacks a report for a planned class is ERROR class_missing.
 
   0 PASS   1 FAIL (a test or compile failure in the candidate)   2 ERROR / TIMEOUT (runner, host or transport)
   3 NOT_CONFIGURED / IMAGE_STALE (the host cannot run this tree yet: run the same scope on the Mac instead)
@@ -468,6 +470,29 @@ def candidate_modules(repo, commit):
                    if re.fullmatch(r"ui2/[a-z0-9-]+/build\.gradle\.kts", p)})
 
 
+# A test method annotation at the start of a line. A class that only inherits its tests is not named here: it runs in the
+# part that takes the rest.
+TEST_ANNOTATION = r"^[[:space:]]*@(Test|ParameterizedTest|RepeatedTest|TestFactory|TestTemplate)([^A-Za-z]|$)"
+INTEGRATION_SOURCES = "ui2/integration-tests/src/test/java/"
+
+
+def candidate_integration_classes(repo, commit):
+    """The candidate's integration test classes (qualified names): the sources under INTEGRATION_SOURCES at <commit> that
+    hold a test annotation, abstract classes left out. [] when Git cannot answer (the phase then stays one unit)."""
+    def listed(pattern):
+        found = git(repo, "grep", "-l", "-E", "-e", pattern, commit, "--", INTEGRATION_SOURCES)
+        if found.returncode not in (0, 1):
+            raise ValueError("git grep")
+        return {line.split(":", 1)[1] for line in found.stdout.splitlines() if line.endswith(".java")}
+    try:
+        files = listed(TEST_ANNOTATION)
+        abstract = listed(r"^(public[[:space:]]+)?abstract[[:space:]]+(static[[:space:]]+)?class[[:space:]]")
+    except (ValueError, subprocess.SubprocessError, OSError):
+        return []
+    names = [p[len(INTEGRATION_SOURCES):-len(".java")].replace("/", ".") for p in sorted(files - abstract)]
+    return [n for n in names if remote.INTEGRATION_TEST_CLASS.fullmatch(n)]
+
+
 def shard_quota(origin="lane", quota=None):
     """The quota a run of this origin is planned for: the namespace quota, with `pods` cut to the lane pod maximum for a
     lane or harness run (the host side holds them to it anyway; planning for it avoids a shard that only waits)."""
@@ -482,9 +507,13 @@ def shard_plan(repo, commit, scope, env=None, origin="lane"):
     files cannot be read: sharding is a speed-up, never a reason for a run to fail."""
     try:
         conf = test_shards.settings(env)
+        classes = candidate_integration_classes(repo, commit) \
+            if scope["integration"] and not scope.get(remote.INTEGRATION_TESTS_KEY) else []
+        class_seconds, overhead_s = test_shards.load_integration(conf["durations"])
         return test_shards.plan(scope, candidate_modules(repo, commit), test_shards.load_durations(conf["durations"]),
                                 conf["default_s"], conf["shards"], shard_quota(origin),
-                                test_shards.load_pod_max(), test_shards.load_template(), conf["vitest_pod"])
+                                test_shards.load_pod_max(), test_shards.load_template(), conf["vitest_pod"],
+                                classes=classes, class_seconds=class_seconds, overhead_s=overhead_s, parts=conf["parts"])
     except (OSError, ValueError, KeyError, TypeError) as error:
         return {"shards": [scope], "java_pods": 1, "vitest_pod": False, "loads": [],
                 "why": "one Job: no shard plan (%s)" % str(error)[:80]}
@@ -519,8 +548,29 @@ def merge_results(results, commit, tree):
     return merged
 
 
+def verify_parts(result, plan):
+    """A split integration phase must report every class the plan named: a PASS that lacks one is an ERROR
+    (`class_missing`), never a silent gap. Adds `integration_parts` (parts and class counts) to the result."""
+    planned = set(plan["integration_classes"])
+    phases = (result.get("summary") or {}).get("phases") or []
+    phase = next((p for p in phases if p["name"] == "integration"), None)
+    reported = set((phase or {}).get("classes") or {})
+    missing = planned - reported
+    result["integration_parts"] = {"parts": plan["integration_parts"], "planned_classes": len(planned),
+                                   "reported_classes": len(reported), "missing": sorted(missing)[:test_shards.MAX_FAILED]}
+    if result["status"] == "PASS" and missing:
+        result.update(status="ERROR", reason="class_missing")
+        result["summary"]["status"] = "ERROR"
+        if phase:
+            phase.update(status="ERROR", reason="class_missing")
+            phase.pop("flaky", None)
+
+
 def _shard_report(result, scope):
     """What the caller may keep per shard: names, scope, status and timings; never more than the summary carries."""
+    part = scope.get(remote.INTEGRATION_PART_KEY)
+    if part:          # the report keeps how many classes the part names, not the names
+        scope = dict(scope, integration_part={"mode": part["mode"], "classes": len(part["classes"])})
     report = {"run": result.get("run", ""), "scope": scope, "status": result.get("status"),
               "reason": result.get("reason"), "wall_s": result.get("wall_s")}
     for key in (*TIME_KEYS, "taken_over"):
@@ -584,6 +634,8 @@ def run(repo, commit, scope, timeout_s, host, out=sys.stdout, clock=time.monoton
         result, reports = run_shards(repo, commit, tree, plan["shards"], timeout_s, host, clock=clock, origin=origin,
                                      passed=PassedShards(passed_shards, tree) if passed_shards else None)
         result["shards"] = reports
+        if plan.get("integration_classes"):
+            verify_parts(result, plan)
     result["shard_plan"] = {"java_pods": plan["java_pods"], "vitest_pod": plan["vitest_pod"], "why": plan["why"]}
     result["scope"] = scope
     result["origin"] = origin

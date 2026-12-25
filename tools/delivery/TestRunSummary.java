@@ -19,6 +19,11 @@ import org.w3c.dom.*;
  * without a single diagnostic line (a crash, an out-of-memory kill) is an ERROR, never a pass and never a test failure. A Java
  * failure also carries the simple name of its exception class, "Class.method (AssertionFailedError)": a code identifier,
  * never a message, so a run can tell a timeout, a bind error or a missing file from a failed assertion (2026-11-25).
+ * The integration phase also carries where its time went (docs/design/TEST_SPEED_2026_12_02.md, 2026-12-26):
+ * {@code "classes":{"<qualified test class>":<whole seconds>}} (nested classes counted with their outer class, from the
+ * report file names), {@code "window_s"} (first class start to last class end, so phase time minus window is Gradle's
+ * start and compile) and {@code "db_s"} (seconds the fixture spent creating and migrating databases, summed over forks,
+ * from its {@code ui2-fixture db_ms=N} lines). Class names are code identifiers; no test output leaves the pod.
  * The build phase (class 53) is the frontend production build: one check, its path the raw build log (never read here);
  * a failed build is named "npm run build". The time_shift phase is vitest's JUnit report of the lane's changed test files
  * run with the clock shifted, its failed names in the vitest form. Exit 0 PASS, 1 FAIL, 2 ERROR.
@@ -35,6 +40,10 @@ class TestRunSummary {
     static final Set<String> REASONS = Set.of("none", "compile", "offline_miss");
     static final int MAX_FAILED = 40;
     static final String IDENT = "[A-Za-z_$][A-Za-z0-9_$]*";
+    static final java.util.regex.Pattern TEST_CLASS =
+            java.util.regex.Pattern.compile("com\\.securityexpert\\.(?:[A-Za-z0-9_]+\\.)*[A-Z][A-Za-z0-9_]*");
+    static final java.util.regex.Pattern FIXTURE_MS = java.util.regex.Pattern.compile("ui2-fixture db_ms=(\\d{1,8})\\b");
+    static final int MAX_CLASSES = 2000;
 
     static final java.util.regex.Pattern INVOCATION = java.util.regex.Pattern.compile("^\\[(\\d{1,6})\\]");
     static final int MAX_RERUN_CASES = 2;
@@ -77,7 +86,12 @@ class TestRunSummary {
     }
 
     record Phase(String name, String status, String reason, int exitCode, long seconds, long tests, long failures,
-                 long errors, long skipped, List<String> failed, List<String> flaky) {
+                 long errors, long skipped, List<String> failed, List<String> flaky, Timing timing) {
+        Phase(String name, String status, String reason, int exitCode, long seconds, long tests, long failures,
+              long errors, long skipped, List<String> failed, List<String> flaky) {
+            this(name, status, reason, exitCode, seconds, tests, failures, errors, skipped, failed, flaky, null);
+        }
+
         String json() {
             var names = new StringJoiner(",", "[", "]");
             failed.forEach(f -> names.add("\"" + f + "\""));
@@ -86,7 +100,64 @@ class TestRunSummary {
             return "{\"name\":\"" + name + "\",\"status\":\"" + status + "\",\"reason\":\"" + reason
                     + "\",\"exit_code\":" + exitCode + ",\"duration_s\":" + seconds + ",\"tests\":" + tests
                     + ",\"failures\":" + failures + ",\"errors\":" + errors + ",\"skipped\":" + skipped
-                    + ",\"failed\":" + names + (flaky.isEmpty() ? "" : passedOnRerun.toString()) + "}";
+                    + ",\"failed\":" + names + (flaky.isEmpty() ? "" : passedOnRerun.toString())
+                    + (timing == null ? "" : timing.json()) + "}";
+        }
+    }
+
+    /** Where the integration phase's time went (class comment); nothing is written when no report named a test class. */
+    static final class Timing {
+        final SortedMap<String, Double> classes = new TreeMap<>();
+        double from = Double.MAX_VALUE, to;
+        long databaseMillis;
+
+        void report(Path file, Document document) {
+            String name = file.getFileName().toString();
+            String cls = name.substring("TEST-".length(), name.length() - ".xml".length()).replaceFirst("\\$.*$", "");
+            var suites = document.getElementsByTagName("testsuite");
+            for (int i = 0; i < suites.getLength(); i++) {
+                var suite = (Element) suites.item(i);
+                double seconds = seconds(suite.getAttribute("time"));
+                if (TEST_CLASS.matcher(cls).matches() && (classes.size() < MAX_CLASSES || classes.containsKey(cls))) {
+                    classes.merge(cls, seconds, Double::sum);
+                }
+                double start = epoch(suite.getAttribute("timestamp"));
+                if (start > 0) {
+                    from = Math.min(from, start);
+                    to = Math.max(to, start + seconds);
+                }
+            }
+            var errors = document.getElementsByTagName("system-err");
+            for (int i = 0; i < errors.getLength(); i++) {
+                var found = FIXTURE_MS.matcher(errors.item(i).getTextContent());
+                while (found.find()) databaseMillis += Long.parseLong(found.group(1));
+            }
+        }
+
+        static double seconds(String value) {
+            try {
+                double parsed = Double.parseDouble(value);
+                return parsed >= 0 && parsed < 100_000 ? parsed : 0;
+            } catch (NumberFormatException absent) {
+                return 0;
+            }
+        }
+
+        static double epoch(String value) {
+            try {
+                return value.endsWith("Z") ? java.time.Instant.parse(value).toEpochMilli() / 1000.0
+                        : java.time.LocalDateTime.parse(value).toInstant(java.time.ZoneOffset.UTC).toEpochMilli() / 1000.0;
+            } catch (java.time.format.DateTimeParseException absent) {
+                return 0;
+            }
+        }
+
+        String json() {
+            if (classes.isEmpty()) return "";
+            var entries = new StringJoiner(",", ",\"classes\":{", "}");
+            classes.forEach((cls, seconds) -> entries.add("\"" + cls + "\":" + (long) Math.ceil(seconds)));
+            return entries + ",\"window_s\":" + (to > from ? (long) Math.ceil(to - from) : 0)
+                    + ",\"db_s\":" + databaseMillis / 1000;
         }
     }
 
@@ -110,6 +181,7 @@ class TestRunSummary {
         var failed = new TreeSet<String>();
         int reports = 0;
         boolean invalid = false;
+        var timing = name.equals("integration") ? new Timing() : null;
         for (String location : parts[3].isEmpty() ? new String[0] : parts[3].split(",")) {
             var path = Path.of(location);
             var files = new ArrayList<Path>();
@@ -122,6 +194,7 @@ class TestRunSummary {
                 try {
                     var document = factory.newDocumentBuilder().parse(file.toFile());
                     reports++;
+                    if (timing != null) timing.report(file, document);
                     var suites = document.getElementsByTagName("testsuite");
                     for (int i = 0; i < suites.getLength(); i++) {
                         var suite = (Element) suites.item(i);
@@ -158,7 +231,8 @@ class TestRunSummary {
             status = "PASS";
         }
         return new Phase(name, status, invalid ? "invalid_report" : reason, exitCode, seconds, tests, failures, errors,
-                skipped, failed.stream().limit(MAX_FAILED).toList(), status.equals("PASS") && javaPhase ? flaky : List.of());
+                skipped, failed.stream().limit(MAX_FAILED).toList(), status.equals("PASS") && javaPhase ? flaky : List.of(),
+                timing);
     }
 
     static final java.util.regex.Pattern TSC_DIAGNOSTIC =

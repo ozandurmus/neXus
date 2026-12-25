@@ -262,7 +262,8 @@ public final class SourceReachEvaluator {
                 if (within.upper().isEmpty()) continue;
                 boolean needsUser = parent.needsUser() || match.needsUser(source);
                 List<Leaf> leaves = destination.lower().isFull() ? parent.leaves()
-                        : entry.objects.leaves(match.rule().destination());
+                        // A member-read bound only passes a rule over: the destinations of a row are what the rules say.
+                        : entry.objects.unbounded().leaves(match.rule().destination());
                 if (match.action() == PreparedPolicy.Action.APPLY) {
                     PreparedPolicy.Layer child = entry.inline.get(match.rule().id());
                     if (child != null && depth < 32) {

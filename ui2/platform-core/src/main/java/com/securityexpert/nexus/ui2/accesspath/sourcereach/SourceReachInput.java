@@ -1,6 +1,7 @@
 package com.securityexpert.nexus.ui2.accesspath.sourcereach;
 
 import java.time.Instant;
+import java.time.LocalDate;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -47,17 +48,39 @@ public record SourceReachInput(List<String> sources, Policy entry, List<Policy> 
      *
      * @param zones zone or interface name to the networks behind it, where known; a zone-limited rule is UNKNOWN for an
      *              address no zone (or more than one) covers
+     * @param memberBounds per object id of a gateway object without a complete address set: the most it can match, read from
+     *              the devices (A0 amendment section G1, second source); an upper bound only, never a match
      */
-    public record Policy(PolicySnapshot snapshot, RulePlacement placement, Map<String, List<String>> zones) {
+    public record Policy(PolicySnapshot snapshot, RulePlacement placement, Map<String, List<String>> zones,
+            Map<String, MemberBound> memberBounds) {
 
         public Policy {
             Objects.requireNonNull(snapshot, "snapshot");
             placement = placement == null ? RulePlacement.policyLevel() : placement;
             zones = zones == null ? Map.of() : Map.copyOf(zones);
+            memberBounds = memberBounds == null ? Map.of() : Map.copyOf(memberBounds);
+        }
+
+        public Policy(PolicySnapshot snapshot, RulePlacement placement, Map<String, List<String>> zones) {
+            this(snapshot, placement, zones, Map.of());
         }
 
         public Policy(PolicySnapshot snapshot) {
             this(snapshot, null, null);
+        }
+    }
+
+    /**
+     * A cluster object's IPv4 addresses as its members report them.
+     *
+     * @param addresses the object's main address and every IPv4 address the members' latest inventory runs hold
+     * @param readOn    the day of the oldest of those runs
+     */
+    public record MemberBound(List<String> addresses, LocalDate readOn) {
+
+        public MemberBound {
+            addresses = List.copyOf(addresses);
+            Objects.requireNonNull(readOn, "readOn");
         }
     }
 }

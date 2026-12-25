@@ -194,6 +194,48 @@ public final class JooqDeviceInventoryRepository implements DeviceInventoryRepos
     }
 
     @Override
+    public List<ClusterMemberRun> findClusterMemberRuns() {
+        return transactionBoundary.inTransaction(dsl -> {
+            Map<String, Record> runs = new LinkedHashMap<>();
+            // Per device and context: [0] the cluster virtual addresses, [1] all of them.
+            Map<String, Map<String, List<List<String>>>> contexts = new LinkedHashMap<>();
+            dsl.fetch("""
+                with latest as (
+                    select r.run_id, r.device_id, r.collected_at, r.not_collected
+                    from devices d cross join lateral (
+                        select run_id, device_id, collected_at, not_collected from device_inventory_run x
+                        where x.device_id = d.device_id order by x.collected_at desc limit 1) r
+                    where lower(d.vendor_hint) like '%check%' and not d.disabled
+                      and d.enrollment_state in ('ENROLLED', 'DEGRADED')
+                ), addresses as (
+                    select l.device_id, l.collected_at, l.not_collected, i.context, a.address, a.role
+                    from latest l join device_interface i on i.run_id = l.run_id
+                    join device_interface_address a on a.interface_id = i.interface_id and a.family = 'ipv4'
+                )
+                select * from addresses where device_id in (select device_id from addresses where role = 'cluster_virtual')
+                order by device_id, context, address
+                """).forEach(row -> {
+                String deviceId = row.get("device_id", String.class);
+                runs.putIfAbsent(deviceId, row);
+                List<List<String>> addresses = contexts.computeIfAbsent(deviceId, key -> new LinkedHashMap<>())
+                        .computeIfAbsent(row.get("context", String.class),
+                                key -> List.of(new ArrayList<>(), new ArrayList<>()));
+                String address = row.get("address", String.class);
+                if (InventoryAddress.ROLE_CLUSTER_VIRTUAL.equals(row.get("role", String.class))) {
+                    addresses.get(0).add(address);
+                }
+                addresses.get(1).add(address);
+            });
+            return runs.entrySet().stream().map(run -> new ClusterMemberRun(run.getKey(),
+                    run.getValue().get("collected_at", Timestamp.class).toInstant(),
+                    !notCollected(run.getValue()).isEmpty(),
+                    contexts.get(run.getKey()).entrySet().stream().map(c -> new ClusterMemberRun.Context(c.getKey(),
+                            c.getValue().get(0), c.getValue().get(1))).toList()))
+                    .toList();
+        });
+    }
+
+    @Override
     public List<RunStamp> findLatestRunStamps(List<String> deviceIds) {
         if (deviceIds.isEmpty()) {
             return List.of();

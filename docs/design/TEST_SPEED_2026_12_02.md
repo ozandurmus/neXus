@@ -180,3 +180,60 @@ ship's pretest wait.
 | `TEST_VITEST_POOL` / `UI2_VITEST_POOL` | unset = forks | test_runner_pod.sh / vite.config.ts |
 | `UI2_VITEST_WORKERS` | unset = vitest default (pod: its CPU share) | vite.config.ts |
 | quota, LimitRange, pod sizes | the manifests | deploy/ui2-test/ |
+
+## 2026-12-26: the integration phase (migrated template database, parts by class)
+
+### Measured before
+
+The check ran `:integration-tests:test` as one unit, in the Java pod (4 forks beside Java): 1,264 to 2,284 s over the
+last two days, median 1,685 s (harness logs); 2026-11-25 it took 321 s. To see where the time goes, the run summary now
+carries, for the integration phase only, seconds per test class, the window from the first class start to the last class
+end, and the seconds the fixture spent creating and migrating databases (summed over forks). One HOST-A run alone in its
+pod (8 forks, database sidecar 4 CPU / 2 Gi), 242 classes, 1,062 tests:
+
+| | Before |
+|---|---|
+| Phase | 1,236 s |
+| Test window (the rest, 93 s: Gradle start and compile) | 1,143 s |
+| Class time, summed over forks | 6,875 s |
+| of which creating and migrating databases | 6,266 s (91 %) |
+| Slowest class | `LogDetectionRepositoryTest` 493 s; median 12 s |
+
+The classes already ran side by side in forks, each with its own database. The cost was that **every fixture migrated an
+empty database from V1** (376 migrations, about 550 fixtures a run), all forks on one database server.
+
+### Change 1: a migrated template database (`Ui2PostgresFixture`)
+
+Each test JVM migrates one template from empty through the production runner and closes it to connections. A fixture
+whose database no test has touched before its first `runFlyway()` gets `CREATE DATABASE ... TEMPLATE` of it, with the
+database-level `CONNECT` grants replayed (a copy does not carry them; roles are cluster-wide and already exist). A test
+that asks for the database first (a connection, data source, URL or name), or uses `createForMigration`, still gets an
+empty database and a real migration. Every fixture still owns its own database. One difference: rows a migration seeds
+carry the template's timestamps and generated ids, the same within one JVM.
+
+### Change 2: parts by class (`test_shards.py`)
+
+A whole-suite integration phase is split when at least two pods with a database fit the quota and the slot rules (two
+for a lane or harness run, the whole quota for a pretest; vitest or the other phases may then share a pod with a part).
+The Java tasks and other phases are packed first, then the classes longest first on their measured seconds
+(`integration_classes` in `test_shard_durations.json`; an unmeasured class weighs the median). A part is applied in the
+pod as class-file include or exclude patterns through a Gradle init script; no build file changes, so no image rebuild.
+One part runs "everything except what the other parts name", so a class the plan does not know still runs. The merge
+refuses a PASS in which a planned class has no report (`ERROR class_missing`). With one pod, a narrowed class list or a
+narrow Java run the phase stays one unit. `NEXUS_TEST_INTEGRATION_PARTS=1` turns the split off.
+
+### Measured after
+
+`hosta_test_run.py --java none --integration`, the same day, both changes, two parts:
+
+| | Before | After |
+|---|---|---|
+| Integration phase | 1,236 s (one pod) | 288 s (longer of two pods; the other 268 s) |
+| Creating and migrating databases, summed over forks | 6,266 s | 721 s |
+| Class time, summed over forks | 6,875 s | 1,983 s |
+| Tests / classes reported | 1,062 / 242 | 1,062 / 242 |
+
+The two changes were not measured apart. In a harness run a part can share its pod with Java or vitest (4 forks
+instead of 8), so the phase there will be longer than 288 s; that case is UNKNOWN until the first such run. No quota,
+pod size or slot rule changed.
+

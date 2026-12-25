@@ -13,7 +13,13 @@ Settings (environment, each with its default):
   NEXUS_TEST_VITEST_POD        1 = vitest in a pod of its own (default), 0 = vitest beside the Java phase as before
   NEXUS_TEST_SHARD_DURATIONS   measured seconds per task (default: test_shard_durations.json beside this file)
   NEXUS_TEST_SHARD_DEFAULT_S   weight of a task the durations file does not know (default 60)
+  NEXUS_TEST_INTEGRATION_PARTS most parts of the integration phase (default 12: as many as the pods; 1 = one unit)
   NEXUS_TEST_SHARDS=1 with NEXUS_TEST_VITEST_POD=0 is exactly the former one-pod run.
+
+The integration phase of a whole-suite run is split by test class when the candidate's classes are known and at least two
+pods with a database fit: the Java tasks and the other phases are packed first, then the classes, longest first, onto the
+least loaded pod (split_integration). One part runs "everything except the other parts' classes", so a class the plan does
+not know still runs; hosta_test_run.py refuses a PASS in which a planned class has no report.
 
   test_shards.py measure <ui2-dir>                       per-module test wall time from the JUnit XML under <ui2-dir>
   test_shards.py plan [--tasks :a:test,...|--full <ui2-dir>] [--integration] [--vitest] [--tsc] [--pytest]
@@ -55,6 +61,8 @@ QUOTA_KEYS = {
     "limits.ephemeral-storage": ("limits", "ephemeral-storage"),
 }
 DB_CONTAINERS = ("db-password", "postgres")
+# Seconds one more integration part costs before its first test (source copy, bundle, Gradle start and compile).
+DEFAULT_PART_OVERHEAD_S = 180.0
 
 
 # ---------------------------------------------------------------------------------------------------- settings
@@ -80,6 +88,7 @@ def settings(env=None):
         "vitest_pod": _int_setting(env, "NEXUS_TEST_VITEST_POD", 1, 0, 1) == 1,
         "durations": Path(env.get("NEXUS_TEST_SHARD_DURATIONS") or DURATIONS_FILE),
         "default_s": _int_setting(env, "NEXUS_TEST_SHARD_DEFAULT_S", 60, 1, 7200),
+        "parts": _int_setting(env, "NEXUS_TEST_INTEGRATION_PARTS", 12, 1, 12),
     }
 
 
@@ -94,6 +103,21 @@ def load_durations(path):
         return {}
     return {k: float(v) for k, v in tasks.items()
             if isinstance(k, str) and isinstance(v, (int, float)) and not isinstance(v, bool) and v >= 0}
+
+
+def load_integration(path):
+    """({qualified class: seconds}, seconds a part costs before its first test) from the durations file; ({}, default)
+    when unreadable."""
+    try:
+        data = json.loads(Path(path).read_text(encoding="utf-8"))
+        classes, overhead = data.get("integration_classes"), data.get("integration_overhead_s")
+    except (OSError, ValueError, AttributeError):
+        classes, overhead = None, None
+
+    def number(value):
+        return isinstance(value, (int, float)) and not isinstance(value, bool) and value >= 0
+    return ({k: float(v) for k, v in classes.items() if number(v)} if isinstance(classes, dict) else {},
+            float(overhead) if number(overhead) else DEFAULT_PART_OVERHEAD_S)
 
 
 # ---------------------------------------------------------------------------------------------------- quantities
@@ -231,10 +255,88 @@ def pack(weights, bins):
     return [g for g in groups if g]
 
 
-def plan(scope, modules, durations, default_s, shards, quota, pod_max, template, vitest_pod=True):
+def database_pods(template, quota, pod_max, wanted):
+    """The most pods, up to `wanted`, that fit together when every one of them carries a database."""
+    with_db = pod_usage(pod_spec(template, True))
+    for n in range(max(0, wanted), 0, -1):
+        if fits([with_db] * n, quota, pod_max):
+            return n
+    return 0
+
+
+def part_weights(classes, seconds, unit_s):
+    """{class: pod seconds}: the classes' measured seconds (an unmeasured class gets the median), scaled so that together
+    they weigh what the whole phase weighs in one pod (`unit_s`) -- classes run side by side in forks there."""
+    known = sorted(seconds[c] for c in classes if c in seconds)
+    median = (known[(len(known) - 1) // 2] + known[len(known) // 2]) / 2 if known else 1.0
+    raw = {c: max(float(seconds.get(c, median)), 0.1) for c in classes}
+    scale = unit_s / sum(raw.values())
+    return {c: value * scale for c, value in raw.items()}
+
+
+def split_integration(tasks, units, extras, extras_s, classes, seconds, overhead_s, parts, pods):
+    """The plan's pods with the integration phase split by class over them, or None when fewer than two pods would get a
+    part (then the phase stays one unit). The Java tasks and the other phases (one bundle) are packed first, longest
+    first; then each class, longest first, goes where it finishes soonest, a pod's first class costing `overhead_s` more.
+    Returns [{"tasks", "extras", "classes", "load"}] without empty pods."""
+    bins = [{"tasks": [], "extras": False, "classes": [], "load": 0.0} for _ in range(pods)]
+    fixed = {t: units[t] for t in tasks}
+    if extras:
+        fixed["extras"] = extras_s
+    for name in sorted(fixed, key=lambda n: (-fixed[n], n)):
+        target = min(bins, key=lambda b: b["load"])
+        if name == "extras":
+            target["extras"] = True
+        else:
+            target["tasks"].append(name)
+        target["load"] += fixed[name]
+    weights = part_weights(classes, seconds, units[INTEGRATION_TASK])
+    for name in sorted(weights, key=lambda c: (-weights[c], c)):
+        with_part = [b for b in bins if b["classes"]]
+        open_bins = with_part if len(with_part) >= parts else bins
+        target = min(open_bins, key=lambda b: b["load"] + (0 if b["classes"] else overhead_s))
+        target["load"] += weights[name] + (0 if target["classes"] else overhead_s)
+        target["classes"].append(name)
+    if sum(1 for b in bins if b["classes"]) < 2:
+        return None
+    return [b for b in bins if b["tasks"] or b["extras"] or b["classes"]]
+
+
+def parts_plan(scope, tasks, bins):
+    """The shard scopes of split_integration's pods. The lightest part takes every class no other part names."""
+    with_part = [b for b in bins if b["classes"]]
+    rest = min(with_part, key=lambda b: b["load"])
+    elsewhere = sorted(c for b in with_part if b is not rest for c in b["classes"])
+    out = []
+    for group in bins:
+        java_tasks = [t for t in tasks if t in group["tasks"]]
+        shard = {"java": "scoped" if java_tasks else "none", "tasks": java_tasks, "integration": bool(group["classes"]),
+                 "vitest": False}
+        if group["classes"]:
+            shard["integration_part"] = {"mode": "exclude", "classes": elsewhere} if group is rest \
+                else {"mode": "include", "classes": sorted(group["classes"])}
+        if group["extras"]:
+            shard.update(extra_flags(scope))
+        out.append(shard)
+    return out
+
+
+def extra_flags(scope):
+    """The non-Java phases of a scope with what rides on them: time_shift carries its days and files, the others True."""
+    flags = {k: scope[k] for k in EXTRA_PHASES if scope.get(k)}
+    for key in ("vitest_files", "vitest_related"):
+        if "vitest" in flags and scope.get(key):
+            flags[key] = list(scope[key])
+    return flags
+
+
+def plan(scope, modules, durations, default_s, shards, quota, pod_max, template, vitest_pod=True, classes=None,
+         class_seconds=None, overhead_s=DEFAULT_PART_OVERHEAD_S, parts=12):
     """Split one validated run scope ({java, tasks, integration, vitest}) into shard scopes, each a valid scope on its
     own. `modules` lists the candidate's Java modules (for a full run). Returns {"shards": [scope, ...], "java_pods",
-    "vitest_pod", "loads": [seconds per shard], "why"}. One shard = the run as it was (nothing is split)."""
+    "vitest_pod", "loads": [seconds per shard], "why"}. One shard = the run as it was (nothing is split). With `classes`
+    (the candidate's integration test classes) a whole-suite integration phase is split into parts (split_integration);
+    the plan then also names "integration_classes" and "integration_parts"."""
     if scope["java"] == "full":
         tasks = [":%s:test" % m for m in sorted(modules) if m not in NON_SHARD_MODULES]
         if not tasks:
@@ -251,6 +353,20 @@ def plan(scope, modules, durations, default_s, shards, quota, pod_max, template,
     narrow = {k: scope[k] for k in ("compile", "test_filters") if scope.get(k)}
     if narrow:
         shards = 1   # a narrow run is one Gradle call: the compile tasks and the class filters stay with their tasks
+    if scope["integration"] and classes and not narrowed and not narrow and parts > 1:
+        extras_s = sum(float(durations.get(k, default_s)) for k in extras)
+        pods = database_pods(template, quota, pod_max, shards + (1 if extras and vitest_pod else 0))
+        java_units = {t: units[t] for t in [*tasks, INTEGRATION_TASK]}
+        bins = split_integration(tasks, java_units, bool(extras), extras_s, sorted(set(classes)), class_seconds or {},
+                                 overhead_s, parts, pods) if pods >= 2 else None
+        if bins:
+            count = sum(1 for b in bins if b["classes"])
+            return {"shards": parts_plan(scope, tasks, bins),
+                    "java_pods": sum(1 for b in bins if b["tasks"] or b["classes"]),
+                    "vitest_pod": any(b["extras"] and not b["tasks"] and not b["classes"] for b in bins),
+                    "loads": [b["load"] for b in bins], "integration_classes": sorted(set(classes)),
+                    "integration_parts": count,
+                    "why": "%d integration part(s) in %d pod(s), longest-first by measured seconds" % (count, len(bins))}
     java_pods, separate = fit_shards(template, quota, pod_max, shards, scope["integration"], bool(extras), vitest_pod)
     one = {"shards": [dict(scope)], "java_pods": 1, "vitest_pod": False,
            "loads": [sum(units.values())], "why": ""}
@@ -275,10 +391,7 @@ def plan(scope, modules, durations, default_s, shards, quota, pod_max, template,
         shards_out.append(shard)
         loads.append(sum(units[t] for t in group))
     if extras:
-        flags = {k: scope[k] for k in extras}          # time_shift carries its days and files, the others are True
-        for key in ("vitest_files", "vitest_related"):
-            if "vitest" in flags and scope.get(key):
-                flags[key] = list(scope[key])
+        flags = extra_flags(scope)
         weight = sum(float(durations.get(k, default_s)) for k in extras)
         if vitest_alone:
             shards_out.append({"java": "none", "tasks": [], "integration": False, "vitest": False, **flags})
@@ -318,6 +431,13 @@ def merge_phases(phases):
         flaky += [n for n in p.get("flaky", []) if n not in flaky]
     if flaky and merged["status"] == "PASS":
         merged["flaky"] = flaky[:MAX_FAILED]
+    timed = [p for p in phases if "classes" in p]
+    if timed:
+        classes = {}
+        for p in timed:
+            for name, seconds in p["classes"].items():
+                classes[name] = classes.get(name, 0) + seconds
+        merged.update(classes=classes, window_s=max(p["window_s"] for p in timed), db_s=sum(p["db_s"] for p in timed))
     return merged
 
 

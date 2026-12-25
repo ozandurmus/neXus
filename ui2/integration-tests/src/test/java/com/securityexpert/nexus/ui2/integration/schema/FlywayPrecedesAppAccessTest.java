@@ -30,7 +30,7 @@ class FlywayPrecedesAppAccessTest {
 
     @Test
     void noUi2AppConnectionSucceedsBeforeFlywayMigrateReturns() throws SQLException {
-        try (Ui2PostgresFixture fixture = Ui2PostgresFixture.create("flyway_precedes")) {
+        try (Ui2PostgresFixture fixture = Ui2PostgresFixture.createForMigration("flyway_precedes")) {
             // 1. ui2_migrate can connect to the fresh, empty database.
             try (Connection migrate = fixture.migrateConnection()) {
                 assertEquals(Ui2PostgresFixture.MIGRATE_ROLE, currentUser(migrate));
