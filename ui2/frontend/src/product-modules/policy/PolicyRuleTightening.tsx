@@ -1,6 +1,6 @@
-import { useEffect, useRef, useState } from "react";
-import { Alert, Box, Button, Checkbox, FormControlLabel, MenuItem, Radio, RadioGroup, Stack, Table, TableBody, TableCell, TableHead, TableRow, TextField, Typography } from "@mui/material";
-import { listOfflineAnalyses, tightenRule, type RuleTighteningResult, type TighteningRule } from "../../auth/adminApi";
+import { createContext, useContext, useEffect, useRef, useState } from "react";
+import { Alert, Box, Button, Checkbox, Dialog, DialogActions, DialogContent, DialogTitle, FormControlLabel, MenuItem, Radio, RadioGroup, Stack, Table, TableBody, TableCell, TableHead, TableRow, TextField, Typography } from "@mui/material";
+import { listOfflineAnalyses, sendTighteningToCleanup, tightenRule, type RuleTighteningResult, type TighteningRule } from "../../auth/adminApi";
 import { FILE_HINT, NO_PREVIEW_NOTE, PLAIN_PREVIEW_BYTES, csvText, gzipPreviewText, isCsvName, isGzipName, parsePreview, suggestMapping, type OfflineField } from "./offlineCsv";
 import { isPolicyBusy, POLICY_BUSY_MESSAGE } from "./PolicyRuleViewer";
 import { downloadText } from "../../ui-kit/csv";
@@ -73,12 +73,128 @@ export function optionRules(result: RuleTighteningResult, option: Option): reado
 export const tighteningCsv = (rules: readonly Cells[]) =>
   csvText([["Position", "Source", "Destination", "Service"], ...rules.map((r, i) => [String(i + 1), r.source.join(" "), r.destination.join(" "), r.service.join(" ")])]);
 
-function Result({ result }: { readonly result: RuleTighteningResult }) {
+/** Opens one cleanup run on the screen that holds the cleanup runs panel; null where there is none. */
+export const OpenCleanupRunContext = createContext<((runId: string) => void) | null>(null);
+
+/** The closed refusals of the send route; any other answer keeps the upload's own failure text. */
+const SEND_WORDS: Readonly<Record<string, string>> = {
+  ADMIN_REQUIRED: "Your role may not upload a log.",
+  PROPOSAL_WRITE_NOT_PERMITTED: "Your role may not start a cleanup run.",
+  UPLOADED_LOG_NARROWING_OFF: "Narrowing from an uploaded log is switched off.",
+  RESULT_CHANGED: "The result is no longer the one you chose from. Run the analysis again.",
+  REASON_REQUIRED: "The evidence has gaps; give a reason.",
+  REASON_INVALID: "A reason has 10 to 2000 characters.",
+  PLAN_TOO_LARGE: "The chosen rules are too long for one plan. Choose fewer rules.",
+  CHOICE_INVALID: "The choice was not accepted. Run the analysis again.",
+  POSITIONS_INVALID: "The ticked rules were not accepted. Run the analysis again.",
+  SINGLE_RULE_NOT_SELECTABLE: "One rule cannot be chosen: it would open traffic that was not observed, or is too long to write.",
+  NO_PROPOSED_RULES: "This log gives no rules that can be sent.",
+  NOT_ELIGIBLE: "This rule cannot be narrowed from the stored policy.",
+  NO_TRAFFIC_OBSERVED: "The log holds no usable traffic of this rule.",
+  MANUAL_REVIEW_REQUIRED: "An exact result is too large; review the rule by hand.",
+  VALIDATION_FAILED: "The proposal did not pass its own check and is withheld.",
+  RULE_CHANGED: "The broad rule or its objects changed in the stored policy. Run the analysis again.",
+  BROAD_RULE_GONE: "The broad rule is no longer in the stored policy.",
+  DISABLED_RULE: "The broad rule is disabled in the stored policy.",
+  TIMED_RULE: "The broad rule has a time limit, so it cannot be narrowed here.",
+  OBJECTS_NOT_RESOLVED: "The objects of the broad rule cannot be resolved, so a later change of them would not be seen.",
+  CLEANUP_WAIT_INVALID: "The waiting period is 1 to 90 days.",
+  CLEANUP_POLICY_NOT_FOUND: "No stored collection of this policy was found.",
+  POLICY_NOT_FOUND: "No stored collection of this policy was found.",
+  CLEANUP_VENDOR_UNSUPPORTED: "Cleanup runs are recorded for Check Point and Palo Alto only.",
+  SNAPSHOT_NOT_COMPLETE: "The stored policy is not completely collected.",
+};
+function sendFailure(failure: unknown): string {
+  const { status, body } = failure as { status?: number; body?: { code?: string; error?: string } };
+  if (isPolicyBusy(failure)) return POLICY_BUSY_MESSAGE;
+  const words = SEND_WORDS[body?.code ?? body?.error ?? ""];
+  if (words) return words;
+  return status === 429 ? "Another analysis is running. Retry shortly."
+    : status === 0 ? "The request timed out. The run may still have been created; check Cleanup runs before you send again."
+    : `Upload rejected. ${body?.error ?? "Check the CSV and column mapping."}`;
+}
+
+/** The result together with the file and columns that produced it: later changes of the form never reach the send. */
+interface Analysed { readonly file: File; readonly mapping: Record<string, string>; readonly result: RuleTighteningResult }
+interface Target { readonly policy: string; readonly ruleId: string; readonly broadRule: string }
+
+function SendToApproval({ analysed, target, option, positions, gaps }: {
+  readonly analysed: Analysed; readonly target: Target; readonly option: Option; readonly positions: readonly number[]; readonly gaps: readonly string[];
+}) {
+  const { file, mapping, result } = analysed;
+  const openRun = useContext(OpenCleanupRunContext);
+  const [open, setOpen] = useState(false), [reason, setReason] = useState(""), [wait, setWait] = useState("");
+  const [busy, setBusy] = useState(false), [error, setError] = useState(""), [runId, setRunId] = useState("");
+  const sending = useRef(false);
+  const several = result.proposedRules ?? [];
+  const count = option === "single" ? 1 : positions.length;
+  const total = result.distinctFlows ?? 0;
+  const leftOut = option === "single" ? 0 : total - several.reduce((sum, r, i) => positions.includes(i + 1) ? sum + r.distinctFlows : sum, 0);
+  const partial = option === "several" && positions.length < several.length;
+  const required = (result.evidenceGaps?.length ?? 0) > 0 || result.status === "INSUFFICIENT_EVIDENCE";
+  const text = reason.trim();
+  const reasonFits = text === "" ? !required : text.length >= 10 && text.length <= 2000;
+  const waitFits = wait === "" || (/^\d{1,2}$/.test(wait) && Number(wait) >= 1 && Number(wait) <= 90);
+
+  const send = async () => {
+    if (sending.current || !reasonFits || !waitFits || count === 0) return;
+    sending.current = true;
+    setBusy(true); setError("");
+    try {
+      const answer = await sendTighteningToCleanup(target.policy, target.ruleId, file, mapping, {
+        choice: option === "single" ? "SINGLE" : "SEVERAL", resultSha256: result.resultSha256 ?? "",
+        ...(option === "several" ? { positions } : {}), ...(text ? { reason: text } : {}), ...(wait ? { waitDays: Number(wait) } : {}),
+      });
+      if (!answer?.cleanupRun?.runId) setError("The answer could not be read. Check Cleanup runs before you send again.");
+      else { setRunId(answer.cleanupRun.runId); setOpen(false); }
+    } catch (failure) {
+      setError(sendFailure(failure));
+    } finally { sending.current = false; setBusy(false); }
+  };
+
+  if (runId) return <Alert severity="success" sx={{ mt: 1 }}
+    action={openRun ? <Button size="small" color="inherit" onClick={() => openRun(runId)}>Open cleanup run</Button> : undefined}>
+    Sent to approval: a cleanup run was created. Nothing was changed on the firewall.
+  </Alert>;
+  return <>
+    <Button size="small" variant="contained" sx={{ mt: 1, ml: 1 }} disabled={count === 0} onClick={() => { setError(""); setOpen(true); }}>Send to approval</Button>
+    <Dialog open={open} onClose={() => { if (!busy) setOpen(false); }} fullWidth maxWidth="sm" aria-labelledby="tightening-send-title">
+      <DialogTitle id="tightening-send-title">Send to approval</DialogTitle>
+      <DialogContent>
+        <Typography variant="body2">{count === 1 ? "1 new rule" : `${count} new rules`} for the broad rule {target.broadRule}.</Typography>
+        <Typography variant="body2" sx={{ mt: 1 }}>Overwatch changes nothing on the firewall. An administrator adds the rules by hand after the approval.</Typography>
+        {partial && <Alert severity="warning" sx={{ mt: 1 }}>
+          Not all proposed rules are chosen: {leftOut} of {total} observed source, destination and port combinations are left out. The new rules do not allow them.</Alert>}
+        {gaps.length > 0 && <Box component="ul" aria-label="Evidence gaps" sx={{ m: 0, mt: 1, pl: 2.5 }}>
+          {gaps.map(code => <li key={code}><Typography variant="body2">{reasonWords(code)}</Typography></li>)}</Box>}
+        <TextField size="small" fullWidth multiline minRows={2} label="Reason" required={required} disabled={busy} value={reason} sx={{ mt: 2 }}
+          onChange={e => setReason(e.target.value)} error={text !== "" && !reasonFits}
+          helperText={required ? "10 to 2000 characters; needed because the evidence has gaps" : "Optional, 10 to 2000 characters"} />
+        <TextField size="small" type="number" label="Waiting days" disabled={busy} value={wait} sx={{ mt: 2 }}
+          onChange={e => setWait(e.target.value)} error={!waitFits} helperText="1 to 90; empty uses the default" />
+        {busy && <Typography role="status" variant="body2" sx={{ mt: 1 }}>Sending… the file is uploaded and calculated again, which may take several minutes.</Typography>}
+        {error && <Alert severity="error" sx={{ mt: 1 }}>{error}</Alert>}
+      </DialogContent>
+      <DialogActions>
+        <Button size="small" disabled={busy} onClick={() => setOpen(false)}>Cancel</Button>
+        <Button size="small" variant="contained" disabled={busy || !reasonFits || !waitFits || count === 0} onClick={() => void send()}>Send</Button>
+      </DialogActions>
+    </Dialog>
+  </>;
+}
+
+function Result({ analysed, target }: { readonly analysed: Analysed; readonly target: Target }) {
+  const { result } = analysed;
   const [option, setOption] = useState<Option>("several");
+  const [unticked, setUnticked] = useState<ReadonlySet<number>>(() => new Set());
   const several = result.proposedRules ?? [], one = result.singleRule;
   const rules = optionRules(result, option);
   const exactInOne = several.length === 1;
   const gaps = [...new Set([...result.reasons, ...(result.evidenceGaps ?? [])])];
+  const canSend = result.canSendToCleanup === true;
+  const ticking = canSend && option === "several";
+  const positions = several.map((_r, i) => i + 1).filter(p => !unticked.has(p));
+  const tick = (position: number, on: boolean) => setUnticked(prev => { const next = new Set(prev); if (on) next.delete(position); else next.add(position); return next; });
   return <Box role="region" aria-label="Narrower rules" data-tightening-status={result.status} sx={{ mt: 1.5 }}>
     <Alert severity={result.status === "PROVISIONAL_RECOMMENDATION" ? "info" : "warning"}>{STATUS_WORDS[result.status] ?? "UNKNOWN result."}</Alert>
     {gaps.length > 0 && <Box component="ul" aria-label="What limits this result" sx={{ m: 0, mt: 1, pl: 2.5 }}>
@@ -93,11 +209,14 @@ function Result({ result }: { readonly result: RuleTighteningResult }) {
           label={`One rule: ${one?.selectable ? "opens only what was observed" : `not available, it would open ${wholeNumber(one?.unobservedCombinations)} combinations that were not observed`}`} />
       </RadioGroup>}
       <Box sx={{ overflowX: "auto", mt: 1 }}><Table size="small" aria-label="Proposed rules">
-        <TableHead><TableRow>{["#", "Source", "Destination", "Service"].map(t => <TableCell key={t}>{t}</TableCell>)}</TableRow></TableHead>
-        <TableBody>{rules.map((r, i) => <TableRow key={i}><TableCell>{i + 1}</TableCell>
+        <TableHead><TableRow>{ticking && <TableCell>Send</TableCell>}{["#", "Source", "Destination", "Service"].map(t => <TableCell key={t}>{t}</TableCell>)}</TableRow></TableHead>
+        <TableBody>{rules.map((r, i) => <TableRow key={i}>
+          {ticking && <TableCell padding="checkbox"><Checkbox size="small" checked={!unticked.has(i + 1)} inputProps={{ "aria-label": `Send rule ${i + 1}` }}
+            onChange={e => tick(i + 1, e.target.checked)} /></TableCell>}<TableCell>{i + 1}</TableCell>
           {[r.source, r.destination, r.service].map((cell, j) => <TableCell key={j} sx={{ overflowWrap: "anywhere", verticalAlign: "top" }}>{cell.join(", ")}</TableCell>)}</TableRow>)}</TableBody>
       </Table></Box>
       <Button size="small" variant="outlined" sx={{ mt: 1 }} onClick={() => downloadText("narrower-rules.csv", tighteningCsv(rules))}>Export rules (CSV)</Button>
+      {canSend && <SendToApproval analysed={analysed} target={target} option={option} positions={positions} gaps={gaps} />}
       {result.placement && <Typography variant="body2" sx={{ mt: 1 }}>Where to write them: {result.placement}</Typography>}
       {result.afterRemoval && <Typography variant="body2" sx={{ mt: 0.5 }}>If the original rule is removed later: {REMOVAL_WORDS[result.afterRemoval.outcome] ?? "UNKNOWN."}</Typography>}
     </>}
@@ -106,15 +225,16 @@ function Result({ result }: { readonly result: RuleTighteningResult }) {
 }
 
 /**
- * "Narrow this rule" on the detail of a broad rule: one log file in, exact narrower rules out. The file, its rows and the answer are
- * never stored, and nothing contacts a device or enters a change list. Shown only when the server says this user may upload a log.
+ * "Narrow this rule" on the detail of a broad rule: one log file in, exact narrower rules out. The file and its rows are never stored;
+ * the chosen rules are stored only when they are sent to approval. Nothing contacts a device or enters a change list. Shown only when
+ * the server says this user may upload a log.
  */
-export function PolicyRuleTightening({ policy, ruleId }: { readonly policy: string; readonly ruleId: string }) {
+export function PolicyRuleTightening({ policy, ruleId, ruleName }: { readonly policy: string; readonly ruleId: string; readonly ruleName?: string }) {
   // The policy the server said this user may upload a log for; the role planes are wider than that permission.
   const [managed, setManaged] = useState<string | null>(null);
   const [open, setOpen] = useState(false), [file, setFile] = useState<File | null>(null), [headers, setHeaders] = useState<string[]>([]), [note, setNote] = useState("");
   const [mapping, setMapping] = useState<Mapping>({}), [confirmed, setConfirmed] = useState(false);
-  const [busy, setBusy] = useState(false), [error, setError] = useState(""), [result, setResult] = useState<RuleTighteningResult | null>(null);
+  const [busy, setBusy] = useState(false), [error, setError] = useState(""), [analysed, setAnalysed] = useState<Analysed | null>(null);
   const request = useRef(0);
   useEffect(() => () => { request.current++; }, []);
   useEffect(() => {
@@ -127,7 +247,7 @@ export function PolicyRuleTightening({ policy, ruleId }: { readonly policy: stri
 
   const choose = async (selected?: File) => {
     const mine = ++request.current;
-    setFile(null); setHeaders([]); setNote(""); setMapping({}); setConfirmed(false); setError(""); setResult(null);
+    setFile(null); setHeaders([]); setNote(""); setMapping({}); setConfirmed(false); setError(""); setAnalysed(null);
     if (!selected) return;
     if (!isCsvName(selected.name) || !selected.size || selected.size > 100_000_000) { setError(`${FILE_HINT}.`); return; }
     try {
@@ -143,12 +263,13 @@ export function PolicyRuleTightening({ policy, ruleId }: { readonly policy: stri
   const submit = async () => {
     if (!file || !confirmed || !complete(mapping) || busy) return;
     const mine = ++request.current;
-    setBusy(true); setError(""); setResult(null);
+    setBusy(true); setError(""); setAnalysed(null);
+    const columns = picked(mapping);
     try {
-      const answer = await tightenRule(policy, ruleId, file, picked(mapping));
+      const answer = await tightenRule(policy, ruleId, file, columns);
       if (request.current !== mine) return;
       if (typeof answer?.status !== "string" || !Array.isArray(answer.reasons) || !Array.isArray(answer.limitations)) setError("The answer could not be read.");
-      else setResult(answer);
+      else setAnalysed({ file, mapping: columns, result: answer });
     } catch (failure) {
       if (request.current !== mine) return;
       const { status, body } = failure as { status?: number; body?: { error?: string } };
@@ -160,7 +281,7 @@ export function PolicyRuleTightening({ policy, ruleId }: { readonly policy: stri
 
   if (!open) return <Button size="small" variant="outlined" sx={{ mt: 1.5 }} onClick={() => setOpen(true)}>Narrow this rule from a log</Button>;
   return <Box role="group" aria-label="Narrow this rule from a log" sx={{ mt: 1.5, p: 1.5, border: `1px solid ${m3.outlineVar}`, borderRadius: 2 }}>
-    <Typography variant="body2">Upload a traffic log that names this rule. Nothing is sent to a device, and the file and the result are never saved.</Typography>
+    <Typography variant="body2">Upload a traffic log that names this rule. Nothing is sent to a device, and the file is never saved. The chosen rules are saved only when you send them to approval.</Typography>
     <Stack direction="row" gap={1.5} flexWrap="wrap" alignItems="center" sx={{ mt: 1 }}>
       <Button component="label" role={undefined} variant="outlined" size="small" disabled={busy}>Choose log export
         <input aria-label="Traffic log CSV file" type="file" accept=".csv,.csv.gz,text/csv" hidden onChange={e => { void choose(e.target.files?.[0]); e.target.value = ""; }} /></Button>
@@ -181,6 +302,6 @@ export function PolicyRuleTightening({ policy, ruleId }: { readonly policy: stri
     </>}
     {busy && <Typography role="status" variant="body2" sx={{ mt: 1 }}>Analysing… a large log may take several minutes.</Typography>}
     {error && <Alert severity="error" sx={{ mt: 1 }}>{error}</Alert>}
-    {result && <Result result={result} />}
+    {analysed && <Result analysed={analysed} target={{ policy, ruleId, broadRule: ruleName || ruleId }} />}
   </Box>;
 }

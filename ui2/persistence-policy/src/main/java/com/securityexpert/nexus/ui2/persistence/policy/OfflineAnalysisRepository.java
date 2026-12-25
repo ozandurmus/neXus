@@ -19,7 +19,9 @@ public final class OfflineAnalysisRepository {
         return transactions.inTransaction(db -> db.fetch("select jsonb_build_object('id', analysis_id, 'policyId', policy_id, "
             + "'createdAt', created_at, 'fileName', file_name, 'uploader', uploader, 'rowCount', aggregates->'rowCount', "
             + "'periodStart', aggregates->'periodStart', 'periodEnd', aggregates->'periodEnd')::text as result "
-            + "from policy_offline_analysis where policy_id = {0} order by created_at desc, analysis_id limit 50 offset {1}", policy, (long) page * 50)
+            // A stored rule-tightening choice belongs to its cleanup run, not to this list.
+            + "from policy_offline_analysis where policy_id = {0} and aggregates->>'mode' is distinct from 'RULE_TIGHTENING_CHOICE' "
+            + "order by created_at desc, analysis_id limit 50 offset {1}", policy, (long) page * 50)
             .map(row -> row.get("result", String.class)));
     }
     /** The analyses one upload was split into (ROU ledger amendment D17): they share the upload id kept in their aggregates. */

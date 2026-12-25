@@ -30,6 +30,7 @@ import type { PolicyReportTarget } from "./policyReportRun";
 import { BasketDrawerPanel, ChangeListPanel, CpUnusedCaveatNotice, InsightDetail, UsageGapsNote, type BasketProposalMeta } from "./PolicyInsightDetail";
 import { PolicyProposalPanel, PolicySubsetProposalPreview } from "./PolicyProposalPanel";
 import { PolicyCleanupRunsPanel } from "./PolicyCleanupRunsPanel";
+import { OpenCleanupRunContext } from "./PolicyRuleTightening";
 import { PolicyWhatIfPanel } from "./PolicyWhatIfPanel";
 import { PolicyRuleOrderingPanel } from "./PolicyRuleOrderingPanel";
 import { PolicyHygieneTab } from "./PolicyHygieneTab";
@@ -418,6 +419,8 @@ export function PolicyInsightsTab({
   const [proposalsDrawerOpen, setProposalsDrawerOpen] = useState(false);
   // Cleanup runs are read only when the operator opens them.
   const [cleanupRunsOpen, setCleanupRunsOpen] = useState(false);
+  /** A run to show in the cleanup runs panel; a new object each time, so the same run can be asked for again. */
+  const [runRequest, setRunRequest] = useState<{ policy: string; runId: string } | null>(null);
   const [drawerProposalId, setDrawerProposalId] = useState<string | null>(null);
   const [loadingDrawerDetail, setLoadingDrawerDetail] = useState(false);
   const proposalDetailsRef = useRef<Map<string, StoredProposalDetail>>(new Map());
@@ -2143,7 +2146,7 @@ export function PolicyInsightsTab({
       </Box>
 
       <Stack direction="row" gap={1} alignItems="center" justifyContent="flex-end" flexWrap="wrap" sx={{ mb: 1 }}>
-        <Button size="small" variant="outlined" data-toggle-cleanup-runs aria-expanded={cleanupRunsOpen} onClick={() => setCleanupRunsOpen((open) => !open)}>
+        <Button size="small" variant="outlined" data-toggle-cleanup-runs aria-expanded={cleanupRunsOpen} onClick={() => { setRunRequest(null); setCleanupRunsOpen((open) => !open); }}>
           Cleanup runs
         </Button>
         <Button
@@ -2156,7 +2159,7 @@ export function PolicyInsightsTab({
         </Button>
       </Stack>
 
-      {cleanupRunsOpen && <PolicyCleanupRunsPanel policyId={policy} />}
+      {cleanupRunsOpen && <PolicyCleanupRunsPanel policyId={policy} openRun={runRequest?.policy === policy ? runRequest : null} />}
 
       {mayWrite && !legacyMigrated && (changes.length > 0 || legacyClientDrafts.length > 0) && (
         <LegacyChangeListImportBanner
@@ -2624,6 +2627,7 @@ export function PolicyInsightsTab({
         <Box role="dialog" aria-modal="true"
           aria-label={panel === "changes" ? "Change list" : panel === "basket" ? "Proposal basket" : "Insight detail"}
           sx={{ p: { xs: 2, md: 3 }, overflowWrap: "anywhere" }}>
+          <OpenCleanupRunContext.Provider value={runId => { returnFocus.current = null; close(); setRunRequest({ policy, runId }); setCleanupRunsOpen(true); }}>
           {panel === "detail" && selected && <InsightDetail key={selected} policy={policy} vendor={data.vendor} insightId={selected} days={days} openRule={openRule} openObject={openObject}
             planned={changes.find(c => c.insightId === selected)} changeCount={changes.length} addChange={addChange} removeChange={removeChange}
             showChanges={() => setPanel("changes")} close={close}
@@ -2633,6 +2637,7 @@ export function PolicyInsightsTab({
             onChooseBasketOption={chooseBasketOption}
             onUpdateBasketReason={updateReason}
             onClearBasketRule={removeRuleFromBasket} />}
+          </OpenCleanupRunContext.Provider>
           {panel === "changes" && <ChangeListPanel items={changes} remove={removeChange} exportText={() => exportList("txt")} exportCsv={() => exportList("csv")}
             onImportAndClear={mayWrite ? () => void handleImportAndClearLegacy() : undefined} importBusy={proposalBusy}
             back={selected && returnFocus.current !== changesButton.current ? () => setPanel("detail") : undefined} close={close} />}
