@@ -3,11 +3,14 @@ import { ThemeProvider } from "@mui/material/styles";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { GenericDevicesPanel } from "../src/product-modules/operations/GenericDevicesPanel";
+import { TABLE_MIN_WIDTH, genericColumns } from "../src/product-modules/operations/generic/columns";
+import { SIDEBAR_PX } from "../src/app-shell/NavigationRail";
+import { fitColumns } from "../src/ui-kit/fitColumns";
 import { TILES } from "../src/product-modules/operations/generic/model";
 import { m3Theme } from "../src/theme/m3Theme";
 import { formatStamp } from "../src/ui-kit/time";
 import { SessionContext } from "../src/ui-kit/gateContext";
-import type { GenericReadView } from "../src/auth/adminApi";
+import type { GenericDeviceRow, GenericReadView } from "../src/auth/adminApi";
 import { readFacts } from "../src/product-modules/operations/genericReadWords";
 
 const ago = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
@@ -327,3 +330,40 @@ describe("a switch without HSRP", () => {
   });
 });
 
+
+describe("the table's columns and product drawings", () => {
+  const columns = genericColumns({ selected: new Set(), toggle: () => undefined, all: "none", toggleAll: () => undefined },
+    () => undefined);
+
+  it("keeps every header whole with no sideways scroll at 1366, 1600 and 1920 px", () => {
+    for (const screenWidth of [1366, 1600, 1920]) {
+      // Beside the expanded rail: the page padding (64) and a classic scroll bar (16) are not the table's.
+      const width = screenWidth - SIDEBAR_PX - 64 - 16;
+      expect(width).toBeGreaterThanOrEqual(TABLE_MIN_WIDTH);
+      const { shown } = fitColumns(columns, width);
+      expect(shown.map((c) => c.header)).toContain("Complete read");
+      // The actions and detail columns take 80; the name, the one column without a width, takes the rest.
+      const fixed = shown.reduce((sum, c) => sum + (typeof c.width === "number" ? c.width : 0), 80);
+      expect(width - fixed).toBeGreaterThanOrEqual(150);
+      for (const c of shown) {
+        if (typeof c.header !== "string") continue;
+        // An upper-case header letter is about 8.2 px; the gutters take 16 and a sort arrow 22.
+        expect([c.header, Math.ceil(c.header.length * 8.2) + 16 + (c.sort ? 22 : 0) <= Number(c.width ?? width - fixed)])
+          .toEqual([c.header, true]);
+      }
+    }
+  });
+
+  it("draws each product of the table with its own shape", () => {
+    const name = columns.find((c) => c.key === "name")!;
+    const shapes = ["cisco_nxos", "cisco_iosxr", "cisco_apic", "citrix_adc", "f5_bigip"].map((vendor, n) => {
+      const { container, unmount } = render(
+        <ThemeProvider theme={m3Theme}>{name.render(row(n, { vendor }) as unknown as GenericDeviceRow, n)}</ThemeProvider>);
+      // Colours are taken out: the shapes themselves have to differ.
+      const shape = container.querySelector("svg[data-icon]")!.innerHTML.replace(/ (fill|stroke)="[^"]*"/g, "");
+      unmount();
+      return shape;
+    });
+    expect(new Set(shapes).size).toBe(shapes.length);
+  });
+});

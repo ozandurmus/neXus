@@ -31,10 +31,11 @@ const sorted = (key: string, words?: { readonly asc: string; readonly desc: stri
 };
 /**
  * Fixed widths (PO 2026-12-25): the name is the one column without a width, so it takes the free width of the table.
- * At {@link TABLE_MIN_WIDTH} it still shows 28 characters. "Next planned read" and "Read from the device" are in the row's
- * detail at every width, and on the device's own page.
+ * {@link TABLE_MIN_WIDTH} fits beside the expanded rail on a 1366 px screen, so no sideways scroll bar appears there. Below the
+ * table's compact width "Last good read" (priority 2) is in the row's detail. "Next planned read" and "Read from the device"
+ * are in the detail at every width, and on the device's own page.
  */
-export const TABLE_MIN_WIDTH = 1288;
+export const TABLE_MIN_WIDTH = 1040;
 
 const BY_AGE = { asc: "oldest first", desc: "newest first" };
 const BY_STATE = { asc: "worst first", desc: "best first" };
@@ -67,21 +68,21 @@ export function genericColumns(selection: RowSelection, open: (deviceId: string)
         </Box>
       ),
     },
-    { key: "kind", header: "Kind", width: 96, sort: sorted("kind"), render: (d) => kindLabel(d.vendor) },
+    { key: "kind", header: "Kind", width: 96, wrap: true, sort: sorted("kind"), render: (d) => kindLabel(d.vendor) },
     {
-      key: "connection", header: "Connection", width: 150, sort: sorted("connection", BY_STATE),
+      key: "connection", header: "Connection", width: 166, sort: sorted("connection", BY_STATE),
       render: (d) => <Chip {...connectionWord(d)} />,
     },
     {
-      key: "checked", header: "Last check", width: 140, sort: sorted("checked", BY_AGE),
+      key: "checked", header: "Last check", width: 140, wrap: true, sort: sorted("checked", BY_AGE),
       render: (d) => (d.check_requested ? `${lastCheckWords(d)} (check requested)` : lastCheckWords(d)),
     },
     {
-      key: "read-at", header: "Last good read", width: 148, sort: sorted("read-at", BY_AGE),
+      key: "read-at", header: "Last good read", width: 156, priority: 2, sort: sorted("read-at", BY_AGE),
       render: (d) => (d.last_successful_read_at ? relativeAge(d.last_successful_read_at) : d.read_supported ? "never read" : "—"),
     },
     {
-      key: "complete-at", header: "Last complete read", width: 160,
+      key: "complete-at", header: "Complete read", width: 150,
       render: (d) => (
         <Box component="span" sx={{ display: "inline-flex", alignItems: "center", gap: 0.75 }}>
           {completeReadWords(d)}
