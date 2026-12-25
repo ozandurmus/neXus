@@ -87,9 +87,17 @@ public final class FabricModel {
     public record Policy(boolean contractsRead, boolean complete, List<Group> groups, List<Relation> relations,
             Map<String, Contract> contracts, List<Clause> clauses, Map<String, List<FilterEntry>> filters,
             Map<String, Graph> graphs, List<Instance> instances, List<Selection> selections,
-            Map<String, Redirect> redirects) {
+            Map<String, Redirect> redirects, Addressing addressing) {
         public static final Policy NOT_READ = new Policy(false, false, List.of(), List.of(), Map.of(), List.of(),
                 Map.of(), Map.of(), List.of(), List.of(), Map.of());
+
+        public Policy(boolean contractsRead, boolean complete, List<Group> groups, List<Relation> relations,
+                Map<String, Contract> contracts, List<Clause> clauses, Map<String, List<FilterEntry>> filters,
+                Map<String, Graph> graphs, List<Instance> instances, List<Selection> selections,
+                Map<String, Redirect> redirects) {
+            this(contractsRead, complete, groups, relations, contracts, clauses, filters, graphs, instances, selections,
+                    redirects, Addressing.NOT_READ);
+        }
 
         public Policy {
             groups = List.copyOf(groups);
@@ -101,7 +109,38 @@ public final class FabricModel {
             instances = List.copyOf(instances);
             selections = List.copyOf(selections);
             redirects = Map.copyOf(redirects);
+            Objects.requireNonNull(addressing, "addressing");
         }
+    }
+
+    /**
+     * The stored subnets an address can name a group by (ACI-contracts amendment 2026-12-25 §3.2).
+     *
+     * @param bridgeDomainsRead true when A2 and A3 were read: bridge domains, EPGs and their subnets
+     * @param externalsRead     true when A4 and A5 were read: L3Outs, external EPGs and their prefixes
+     */
+    public record Addressing(boolean bridgeDomainsRead, boolean externalsRead, List<BridgeDomain> bridgeDomains,
+            List<ExternalPrefix> externalPrefixes) {
+        public static final Addressing NOT_READ = new Addressing(false, false, List.of(), List.of());
+
+        public Addressing {
+            bridgeDomains = List.copyOf(bridgeDomains);
+            externalPrefixes = List.copyOf(externalPrefixes);
+        }
+    }
+
+    /** One bridge domain of a VRF: the subnets stored on it or on one of its EPGs, and every EPG of it. */
+    public record BridgeDomain(String vrfKey, List<String> networks, List<String> epgKeys) {
+        public BridgeDomain {
+            networks = List.copyOf(networks);
+            epgKeys = List.copyOf(epgKeys);
+        }
+    }
+
+    /**
+     * A prefix of an external EPG that classifies ({@code import-security}) or has a flag that was not understood.
+     */
+    public record ExternalPrefix(String groupKey, String network, boolean unknownFlag) {
     }
 
     public enum GroupKind { EPG, EXTERNAL_EPG, VZANY }

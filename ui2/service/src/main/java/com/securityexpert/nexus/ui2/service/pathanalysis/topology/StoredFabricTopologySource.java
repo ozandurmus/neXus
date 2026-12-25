@@ -118,6 +118,7 @@ public final class StoredFabricTopologySource implements FabricTopologySource {
         Map<String, List<FabricModel.Gateway>> gateways = new LinkedHashMap<>();
         Map<String, List<String>> learned = new LinkedHashMap<>();
         Map<String, List<String>> shared = new LinkedHashMap<>();
+        List<FabricModel.ExternalPrefix> externalPrefixes = new ArrayList<>();
         boolean incomplete = !routesRead;
         for (Map<String, String> row : s.rows("ts_aci_subnet")) {
             String owner = row.get("owner_key");
@@ -129,6 +130,9 @@ public final class StoredFabricTopologySource implements FabricTopologySource {
                 // A prefix that classifies or imports says a network lies behind the L3Out; export-only says nothing.
                 if (has(flags, "import-security") || has(flags, "shared-security") || has(flags, "UNKNOWN")) {
                     externalNetworks.computeIfAbsent(owner, k -> new ArrayList<>()).add(network);
+                }
+                if (has(flags, "import-security") || has(flags, "UNKNOWN")) {
+                    externalPrefixes.add(new FabricModel.ExternalPrefix(owner, network, has(flags, "UNKNOWN")));
                 }
                 if (vrf != null && (has(flags, "import-security") || has(flags, "import-rtctrl")
                         || has(flags, "shared-security") || has(flags, "UNKNOWN"))) {
@@ -276,8 +280,21 @@ public final class StoredFabricTopologySource implements FabricTopologySource {
                 new FabricModel.Redirect(String.valueOf(r.get("threshold_enabled")), String.valueOf(r.get("down_action")),
                         String.valueOf(r.get("destination_type")), destinations.getOrDefault(r.get("policy_key"), List.of()))));
 
+        List<FabricModel.BridgeDomain> domains = new ArrayList<>();
+        bridgeDomains.forEach((key, row) -> {
+            if (row.get("parent_key") == null) {
+                return;
+            }
+            List<String> members = epgs.keySet().stream().filter(e -> key.equals(epgs.get(e).get("parent_key"))).toList();
+            List<String> networks = new ArrayList<>(bdNetworks.getOrDefault(key, List.of()));
+            members.forEach(e -> networks.addAll(epgNetworks.getOrDefault(e, List.of())));
+            domains.add(new FabricModel.BridgeDomain(row.get("parent_key"), networks, members));
+        });
+        var addressing = new FabricModel.Addressing(read.containsAll(List.of(Request.A2, Request.A3)),
+                read.containsAll(List.of(Request.A4, Request.A5)), domains, externalPrefixes);
+
         var policy = new FabricModel.Policy(read.contains(Request.A8), read.containsAll(REDIRECT), groups, relations,
-                contracts, clauses, filters, graphs, instances, selections, redirects);
+                contracts, clauses, filters, graphs, instances, selections, redirects, addressing);
         return new FabricModel.Facts(deviceId, name, oldest, built, policy, flags,
                 stamp(s.classes().entrySet().stream()
                         .collect(Collectors.toMap(Map.Entry::getKey, e -> e.getValue().readAt()))));

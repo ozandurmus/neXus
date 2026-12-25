@@ -302,6 +302,53 @@ class PathEngineFabricTest {
         assertEquals(FabricRedirect.Outcome.NONE, outcome(fabric, "192.0.2.70", "192.0.2.100"));
     }
 
+    // ---- which groups an address may belong to (ACI-contracts amendment 2026-12-25 §3.2) ----------------------------
+
+    /** "db" shares the web bridge domain; web has a narrower subnet of its own and alone has the redirect contract. */
+    @Test
+    void aNarrowerEpgSubnetKeepsItsSiblingsACandidate() {
+        Fabric fabric = redirecting("192.0.2.10").epg("db", "web").epgSubnet("web", "192.0.2.64/28", "192.0.2.66");
+        assertEquals(FABRIC_REDIRECT_SELECTOR_AMBIGUOUS, outcome(fabric, "192.0.2.70", "192.0.2.100").unknown());
+        // Every EPG of the domain under the same contract: the redirect holds.
+        assertRedirect(fabric.consumes(epgKey("db"), "contract"), "192.0.2.70", "192.0.2.100");
+    }
+
+    @Test
+    void theStoredRowsNameTheBridgeDomainsAndTheClassifyingPrefixes() {
+        Fabric fabric = webAndApp("enforced").epg("db", "web").epgSubnet("db", "192.0.2.80/28", "192.0.2.81")
+                .l3Out("red", "in").external("in", "198.51.100.0/24", "import-security")
+                .external("in", "203.0.113.0/24", "export-rtctrl").external("in", "203.0.113.128/25", "UNKNOWN");
+        FabricModel.Addressing addressing = fabric.source().load().get(0).policy().addressing();
+        assertTrue(addressing.bridgeDomainsRead() && addressing.externalsRead());
+        // web holds web and db, app holds app, svc holds no EPG.
+        assertEquals(List.of(0, 1, 2),
+                addressing.bridgeDomains().stream().map(d -> d.epgKeys().size()).sorted().toList());
+        assertEquals(List.of(false, true),
+                addressing.externalPrefixes().stream().map(FabricModel.ExternalPrefix::unknownFlag).toList());
+        FabricModel.BridgeDomain web = addressing.bridgeDomains().stream()
+                .filter(d -> d.networks().contains("192.0.2.64/27")).findFirst().orElseThrow();
+        assertEquals(List.of("192.0.2.64/27", "192.0.2.80/28"), web.networks());
+        assertEquals(2, web.epgKeys().size());
+        assertFalse(fabric.without(Request.A5).source().load().get(0).policy().addressing().externalsRead());
+    }
+
+    /** Which term is consumer-to-provider is not stated: a filter on one term only is never taken as either. */
+    @Test
+    void aOneDirectionTermIsReadBothWays() {
+        for (String direction : List.of("IN", "OUT")) {
+            Fabric graph = redirecting("192.0.2.10").terms("contract", direction);
+            assertEquals(FABRIC_REDIRECT_DIRECTION_UNPROVEN,
+                    outcome(graph, "192.0.2.70", "192.0.2.100").unknown(), direction);
+            Fabric beside = redirecting("192.0.2.10").filterContract("direct", 443, "permit")
+                    .consumes(epgKey("web"), "direct").provides(epgKey("app"), "direct").terms("direct", direction);
+            assertEquals(FABRIC_CONTRACT_PRIORITY_UNPROVEN,
+                    outcome(beside, "192.0.2.70", "192.0.2.100").unknown(), direction);
+        }
+        Fabric otherPort = redirecting("192.0.2.10").filterContract("direct", 8443, "permit")
+                .consumes(epgKey("web"), "direct").provides(epgKey("app"), "direct").terms("direct", "OUT");
+        assertRedirect(otherPort, "192.0.2.70", "192.0.2.100");
+    }
+
     private static Fabric webAndApp(String enforcement) {
         return new Fabric().vrf("red", enforcement)
                 .bridgeDomain("red", "web", "192.0.2.64/27", "192.0.2.65")
@@ -545,6 +592,28 @@ class PathEngineFabricTest {
         /** An EPG of the bridge domain of the same name. */
         Fabric epg(String name) {
             return object(Request.A3, "EPG", Namespace.EPG, name, seal(Namespace.BRIDGE_DOMAIN, name).key(), null, null);
+        }
+
+        /** A further EPG of another bridge domain's name. */
+        Fabric epg(String name, String bridgeDomain) {
+            return object(Request.A3, "EPG", Namespace.EPG, name, seal(Namespace.BRIDGE_DOMAIN, bridgeDomain).key(),
+                    null, null);
+        }
+
+        Fabric epgSubnet(String epg, String network, String gateway) {
+            return add(Request.A3, new TopologyRow.AciSubnet("EPG", seal(Namespace.EPG, epg).key(), network, gateway,
+                    List.of("private")));
+        }
+
+        /** Moves the filters of a contract from the subject itself to one term. */
+        Fabric terms(String contract, String direction) {
+            var key = seal(Namespace.CONTRACT, contract).key();
+            var filter = seal(Namespace.FILTER, contract).key();
+            rows.get(Request.A8).removeIf(row -> row instanceof TopologyRow.ContractClause clause
+                    && key.hex().equals(clause.columns().get("contract_key"))
+                    && "FILTER".equals(clause.columns().get("kind")));
+            return add(Request.A8, new TopologyRow.ContractClause(key, seal(Namespace.SUBJECT, contract).key(), "FILTER",
+                    direction, filter, "permit", "yes", null));
         }
 
         Fabric l3Out(String vrf, String name) {

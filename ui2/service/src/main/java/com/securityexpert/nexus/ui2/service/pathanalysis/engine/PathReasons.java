@@ -72,6 +72,10 @@ public final class PathReasons {
     public static final String FABRIC_CONTRACT_NOT_READ = "FABRIC_CONTRACT_NOT_READ";
     /** A filter, scope, term or flag cannot be decided. */
     public static final String FABRIC_CONTRACT_NOT_EVALUABLE = "FABRIC_CONTRACT_NOT_EVALUABLE";
+    /** The groups the two addresses may belong to do not answer alike (ACI-contracts amendment §3.2). */
+    public static final String FABRIC_GROUP_AMBIGUOUS = "FABRIC_GROUP_AMBIGUOUS";
+    /** No stored group of the side holds the address. */
+    public static final String FABRIC_GROUP_NOT_FOUND = "FABRIC_GROUP_NOT_FOUND";
     /** Several redirect destinations: which one a flow hashes to, in either direction, is not established. */
     public static final String PBR_HASH_SYMMETRY_UNVERIFIED = "PBR_HASH_SYMMETRY_UNVERIFIED";
     /** A failed redirect destination may let traffic pass without the firewall. */
