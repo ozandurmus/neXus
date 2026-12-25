@@ -535,6 +535,16 @@ describe("Which destinations answered", () => {
     expect(sent[0].mapping).not.toHaveProperty("leaveOutUnanswered");
   });
 
+  it.each<[string, Partial<RuleTighteningResult>]>([
+    ["the rule cannot be narrowed", { status: "NOT_ELIGIBLE", distinctFlows: undefined, proposedRules: undefined, singleRule: undefined }],
+    ["the log holds no traffic of the rule", { status: "NO_TRAFFIC_OBSERVED", distinctFlows: 0, proposedRules: undefined, singleRule: undefined }],
+    ["there are too many flows to analyse", { status: "MANUAL_REVIEW_REQUIRED", reasons: ["FLOW_LIMIT_EXCEEDED"], proposedRules: undefined, singleRule: undefined }],
+  ])("does not ask for the column when %s", async (_name, over) => {
+    mountReplies(ok(answer(over)));
+    await start("src,dst,dport,proto,rule,time");
+    expect(screen.queryByText(/Map the reply packets column/)).toBeNull();
+  });
+
   it("shows nothing for a malformed answer", async () => {
     const bad = { leftOut: "no" } as unknown as Replies;
     expect(readReplies(answer({ replies: bad }))).toBeNull();

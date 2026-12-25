@@ -219,6 +219,8 @@ function Result({ analysed, target, busy, onLeaveOut }: {
 }) {
   const { result } = analysed;
   const replies = readReplies(result);
+  // Asking for the column helps only when this rule has traffic that could be analysed.
+  const couldAsk = !result.replies && !analysed.mapping.replies && (result.distinctFlows ?? 0) > 0 && !result.reasons.includes("FLOW_LIMIT_EXCEEDED");
   const narrowing = readNarrowing(result);
   const [selected, setSelected] = useState(() => narrowing?.recommended ?? "");
   const [option, setOption] = useState<Option>("several");
@@ -249,7 +251,7 @@ function Result({ analysed, target, busy, onLeaveOut }: {
     {result.evidence && <Typography variant="body2" sx={{ mt: 1 }}>Traffic on {result.evidence.observedDays} days · {result.distinctFlows ?? "UNKNOWN"} different source, destination and port combinations
       {typeof result.flowsSeenOnOneDay === "number" ? ` · ${result.flowsSeenOnOneDay} of them seen on one day only` : ""}.</Typography>}
     {replies ? <RepliesBlock replies={replies} busy={busy} onLeaveOut={onLeaveOut} />
-      : !result.replies && !analysed.mapping.replies && <Typography variant="caption" display="block" sx={{ mt: 1, color: m3.onSurfaceVar }}>Map the reply packets column to see destinations that never answered.</Typography>}
+      : couldAsk && <Typography variant="caption" display="block" sx={{ mt: 1, color: m3.onSurfaceVar }}>Map the reply packets column to see destinations that never answered.</Typography>}
     {narrowing && <NarrowingChoice narrowing={narrowing} selected={chosen?.id ?? ""} onSelect={setSelected} />}
     {tableShown && <>
       {narrowing && part && <Alert severity="warning" sx={{ mt: 1 }}>{openCellsWarning(narrowing, part)}</Alert>}
