@@ -54,7 +54,4 @@ public interface SwitchConfigRepository {
     }
 
     Optional<LastJob> lastJob(String deviceId, List<String> jobTypes);
-
-    /** Every registered Cisco NX-OS switch, whatever its state: the approval of the text read covers exactly one. */
-    int registeredSwitches();
 }

@@ -68,10 +68,4 @@ public final class JooqSwitchConfigRepository implements SwitchConfigRepository 
                 .stream().findFirst().map(r -> new LastJob(r.get("job_type", String.class), r.get("state", String.class),
                         Optional.ofNullable(r.get("terminal_reason", String.class)))));
     }
-
-    @Override
-    public int registeredSwitches() {
-        return transactions.inTransaction(dsl -> dsl.fetchOne(
-                "select count(*)::int as n from devices where vendor_hint = 'cisco_nxos'").get("n", Integer.class));
-    }
 }

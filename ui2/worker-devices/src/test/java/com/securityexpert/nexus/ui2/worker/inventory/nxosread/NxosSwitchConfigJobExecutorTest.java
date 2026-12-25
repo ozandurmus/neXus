@@ -64,11 +64,12 @@ import com.securityexpert.nexus.ui2.platform.DeviceEnrollmentState;
 /**
  * The configuration text read against a scripted NX-OS shell and an in-memory artefact store: no socket or device contact;
  * synthetic names and addresses only, and the secret-shaped value is built at run time. Proves the one literal, what a cut
- * answer and a wrong host key leave, that other devices and a second switch are refused, the ten kept versions and that the
+ * answer and a wrong host key leave, that other devices and a switch the approval does not name are refused, the ten kept versions and that the
  * same text adds none.
  */
 class NxosSwitchConfigJobExecutorTest {
 
+    private static final String SWITCH = UUID.randomUUID().toString();
     private static final String SECRET = "Zx" + UUID.randomUUID().toString().replace("-", "");
 
     private static String configuration(String time, String description) {
@@ -148,7 +149,6 @@ class NxosSwitchConfigJobExecutorTest {
 
     private static final class Versions implements SwitchConfigRepository {
         final List<Version> rows = new ArrayList<>();
-        int switches = 1;
 
         @Override public List<Version> versions(String deviceId) {
             return rows.stream().filter(v -> v.deviceId().equals(deviceId))
@@ -162,7 +162,6 @@ class NxosSwitchConfigJobExecutorTest {
         }
         @Override public void delete(String versionId) { rows.removeIf(v -> v.versionId().equals(versionId)); }
         @Override public Optional<LastJob> lastJob(String deviceId, List<String> jobTypes) { return Optional.empty(); }
-        @Override public int registeredSwitches() { return switches; }
     }
 
     private static final List<GateRow> FIXTURE = GateRegistryFixtureLoader.loadFromStream(NxosSwitchConfigJobExecutorTest.class
@@ -174,6 +173,7 @@ class NxosSwitchConfigJobExecutorTest {
     private final Shell shell = new Shell();
     private final Store store = new Store();
     private final Versions versions = new Versions();
+    private String approved = SWITCH;
     private Instant now = Instant.parse("2026-12-24T10:00:00Z");
     private String finalState;
     private String finalReason;
@@ -190,20 +190,20 @@ class NxosSwitchConfigJobExecutorTest {
         when(attempts.insertPreContact(anyString(), anyLong(), anyInt(), anyString(), anyString(), anyInt())).thenReturn("attempt-1");
         when(attempts.markBoundaryCrossed(anyString(), anyLong())).thenReturn(true);
         when(attempts.writeOutcome(anyString(), anyLong(), anyString(), any(), anyBoolean(), any(), any(), any())).thenReturn(true);
-        when(devices.findEndpointByDeviceId("sw-1")).thenReturn(Optional.of(
-                new EndpointRecord("endpoint-1", "sw-1", "ssh_exec", "192.0.2.10", Instant.EPOCH)));
+        when(devices.findEndpointByDeviceId(SWITCH)).thenReturn(Optional.of(
+                new EndpointRecord("endpoint-1", SWITCH, "ssh_exec", "192.0.2.10", Instant.EPOCH)));
         device("cisco_nxos", DeviceEnrollmentState.ENROLLED);
     }
 
     private void device(String vendor, DeviceEnrollmentState state) {
-        when(devices.find("sw-1")).thenReturn(Optional.of(new DeviceRecord("sw-1", "gateway", vendor, "manual_registration",
+        when(devices.find(SWITCH)).thenReturn(Optional.of(new DeviceRecord(SWITCH, "gateway", vendor, "manual_registration",
                 Instant.EPOCH, false, state, false, "credential-ref")));
     }
 
     private void read() {
         GateRegistryPort gates = key -> FIXTURE.stream().filter(r -> r.key().equals(key)).toList();
         new NxosSwitchConfigJobExecutor(leases, attempts, devices, shell, gates, versions, store,
-                Clock.fixed(now, ZoneOffset.UTC)).read("job-1", 1, "sw-1", "192.0.2.10", 22, "credential-ref");
+                Clock.fixed(now, ZoneOffset.UTC), approved).read("job-1", 1, SWITCH, "192.0.2.10", 22, "credential-ref");
         now = now.plusSeconds(60);
     }
 
@@ -290,7 +290,7 @@ class NxosSwitchConfigJobExecutorTest {
     }
 
     @Test
-    void anotherDeviceADraftSwitchAndASecondSwitchAreRefusedWithoutAConnection() {
+    void anotherDeviceADraftSwitchAndASwitchTheApprovalDoesNotNameAreRefusedWithoutAConnection() {
         device("cisco_apic", DeviceEnrollmentState.ENROLLED);
         read();
         assertEquals("REJECTED", finalState);
@@ -298,10 +298,14 @@ class NxosSwitchConfigJobExecutorTest {
         read();
         assertEquals("REJECTED", finalState);
         device("cisco_nxos", DeviceEnrollmentState.ENROLLED);
-        versions.switches = 2;
-        read();
-        assertEquals("REJECTED", finalState);
-        assertEquals("APPROVAL_COVERS_ONE_SWITCH", finalReason);
+        for (String setting : new String[] {UUID.randomUUID().toString(), null, "", "not-a-device-id"}) {
+            approved = setting;
+            finalState = null;
+            finalReason = null;
+            read();
+            assertEquals("REJECTED", finalState, String.valueOf(setting));
+            assertEquals("APPROVAL_COVERS_ONE_SWITCH", finalReason, String.valueOf(setting));
+        }
         assertEquals(0, shell.connects);
     }
 
