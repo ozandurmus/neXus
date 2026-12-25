@@ -11,11 +11,12 @@ import { m3 } from "../../theme/m3Theme";
 import { TYPE } from "../../theme/tokens";
 import { describeApiError } from "../../ui-kit/apiErrorText";
 import { PLANE_OPERATIONS } from "../../ui-kit/gateContext";
-import { M3Button, StatusChip } from "../../ui-kit/M3Widgets";
+import { M3Button, M3Tabs, StatusChip } from "../../ui-kit/M3Widgets";
 import { vendorLabel } from "../../ui-kit/presenters";
 import { RestrictedPanel, StatePanel, isRestricted } from "../../ui-kit/States";
 import { formatStamp, relativeAge } from "../../ui-kit/time";
 import { useFetchOnMount } from "../../ui-kit/useFetchOnMount";
+import { GenericDeviceConfigurationTab } from "./GenericDeviceConfigurationTab";
 import { connectionWord, lastCheckWords } from "./GenericDevicesPanel";
 import { jobRunning, jobWords } from "./genericReadWords";
 
@@ -86,7 +87,14 @@ export function GenericDevicePage({ deviceId }: { readonly deviceId: string }) {
         <M3Button emphasis="text" onClick={refresh}>Refresh</M3Button>
       </Stack>
       {notice && <Typography role="status" variant="body2">{notice}</Typography>}
-      <GenericDeviceTableList deviceId={deviceId} tables={data.tables} limit={data.limit} />
+      {d.vendor === "cisco_nxos" ? (
+        <M3Tabs ariaLabel="Device data" tabs={[
+          { label: "Read data", panel: <GenericDeviceTableList deviceId={deviceId} tables={data.tables} limit={data.limit} /> },
+          { label: "Configuration", panel: <GenericDeviceConfigurationTab deviceId={deviceId} /> },
+        ]} />
+      ) : (
+        <GenericDeviceTableList deviceId={deviceId} tables={data.tables} limit={data.limit} />
+      )}
     </Stack>
   );
 }

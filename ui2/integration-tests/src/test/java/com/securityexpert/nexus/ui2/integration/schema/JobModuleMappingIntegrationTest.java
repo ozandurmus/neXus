@@ -84,7 +84,8 @@ class JobModuleMappingIntegrationTest {
                     com.securityexpert.nexus.ui2.jobs.diagnostic.CitrixAdcCommandMeasurement.CAPABILITY),
             "configuration", List.of(ConfigurationCapabilityIds.CP_CONFIGURATION_COLLECT, ConfigurationCapabilityIds.PAN_CONFIGURATION_COLLECT,
                     ConfigurationCapabilityIds.FGT_CONFIGURATION_COLLECT, ConfigurationCapabilityIds.ASA_CONFIGURATION_COLLECT,
-                    ConfigurationCapabilityIds.PROXYSG_CONFIGURATION_COLLECT),
+                    ConfigurationCapabilityIds.PROXYSG_CONFIGURATION_COLLECT,
+                    com.securityexpert.nexus.ui2.jobs.switchread.NxosSwitchConfigRead.CAPABILITY),
             "packet_analysis", List.of(PacketAnalysisJob.CAPABILITY),
             "script_runner", List.of(ScriptExecutionJob.CAPABILITY));
 

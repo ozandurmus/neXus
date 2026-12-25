@@ -149,6 +149,7 @@ class AuditCoverageCompletenessTest {
             Map.entry("switch_vdc", "V442: collected answers of a switch read job, never operator-written; the jobs row is audited"),
             Map.entry("switch_hsrp_group", "V442: collected answers of a switch read job, never operator-written; the jobs row is audited"),
             Map.entry("switch_route_detail", "V442: collected answers of a switch read job, never operator-written; the jobs row is audited"),
+            Map.entry("switch_config_version", "V445: references to stored configuration artefacts written by a read job, never operator-written; the jobs row is audited"),
             Map.entry("topology_source_read_request", "V439: collected answers of a topology source read, never operator-written; the run is audited"),
             Map.entry("topology_source_class_read", "V439: collected answers of a topology source read, never operator-written; the run is audited"),
             Map.entry("ts_aci_object", "V439: collected answers of a topology source read, never operator-written; the run is audited"),

@@ -64,6 +64,7 @@
   "/api/v2/fgt-failover/units/synthetic-ref",
   "/api/v2/generic-devices",
   "/api/v2/generic-devices/synthetic-ref",
+  "/api/v2/generic-devices/synthetic-ref/configuration",
   "/api/v2/ipam/dc-networks",
   "/api/v2/ipam/dc-networks/lookup",
   "/api/v2/ipam/label-mapping",

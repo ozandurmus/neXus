@@ -76,6 +76,7 @@ public final class WorkerClaimLoop {
             ConfigurationCapabilityIds.FGT_CONFIGURATION_COLLECT,
             ConfigurationCapabilityIds.ASA_CONFIGURATION_COLLECT,
             ConfigurationCapabilityIds.PROXYSG_CONFIGURATION_COLLECT,
+            com.securityexpert.nexus.ui2.jobs.switchread.NxosSwitchConfigRead.CAPABILITY,
             InventoryCapabilityIds.CP_INVENTORY_COLLECT, InventoryCapabilityIds.PAN_INVENTORY_COLLECT, InventoryCapabilityIds.HTTPS_INVENTORY_COLLECT,
             JobAdmissionService.FMG_INTERFACE_DETAIL,
             ConfigurationCapabilityIds.CP_CONFIGURATION_COLLECT, ConfigurationCapabilityIds.PAN_CONFIGURATION_COLLECT,
@@ -282,6 +283,12 @@ public final class WorkerClaimLoop {
     private com.securityexpert.nexus.ui2.worker.inventory.nxosread.NxosSwitchJobExecutor nxosSwitchExecutor;
     public WorkerClaimLoop withNxosSwitch(com.securityexpert.nexus.ui2.worker.inventory.nxosread.NxosSwitchJobExecutor executor) {
         this.nxosSwitchExecutor = executor; return this;
+    }
+    private com.securityexpert.nexus.ui2.worker.inventory.nxosread.NxosSwitchConfigJobExecutor nxosSwitchConfigExecutor;
+    /** The configuration text read of the one registered switch (PO 2026-12-24, V445). */
+    public WorkerClaimLoop withNxosSwitchConfig(
+            com.securityexpert.nexus.ui2.worker.inventory.nxosread.NxosSwitchConfigJobExecutor executor) {
+        this.nxosSwitchConfigExecutor = executor; return this;
     }
     public WorkerClaimLoop withNexusCommandMeasurement(
             com.securityexpert.nexus.ui2.worker.diagnostic.NexusCommandMeasurementJobExecutor executor) {
@@ -897,6 +904,18 @@ public final class WorkerClaimLoop {
                             hostOf(endpoint.addressRef()), portOf(endpoint.addressRef()), device.credentialReferenceId());
                 } else {
                     nxosSwitchExecutor.read(claimed.jobId(), claimed.leaseEpoch(), job.targetDeviceId(),
+                            hostOf(endpoint.addressRef()), portOf(endpoint.addressRef()), device.credentialReferenceId());
+                }
+                return true;
+            }
+            // Its own job and executor, so a failure of the text read never touches the eight-command read.
+            if (com.securityexpert.nexus.ui2.jobs.switchread.NxosSwitchConfigRead.CAPABILITY.equals(job.capabilityId())) {
+                if (nxosSwitchConfigExecutor == null) {
+                    leaseRepository.transitionState(claimed.jobId(), claimed.leaseEpoch(), com.securityexpert.nexus.ui2.jobs.JobState.CLAIMED,
+                            com.securityexpert.nexus.ui2.jobs.JobState.REJECTED, "system:worker", "nxos_configuration_claim_check",
+                            "EXECUTOR_UNAVAILABLE");
+                } else {
+                    nxosSwitchConfigExecutor.read(claimed.jobId(), claimed.leaseEpoch(), job.targetDeviceId(),
                             hostOf(endpoint.addressRef()), portOf(endpoint.addressRef()), device.credentialReferenceId());
                 }
                 return true;

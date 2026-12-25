@@ -270,6 +270,81 @@ export function readGenericDevice(deviceId: string, query: GenericTableQuery = {
   return call(`/api/v2/generic-devices/${encodeURIComponent(deviceId)}${suffix ? `?${suffix}` : ""}`, "GET");
 }
 
+export type SwitchConfigSectionKey = "interfaces" | "vrfs" | "routes" | "access_lists" | "other";
+
+export interface SwitchConfigVersion {
+  readonly version_id: string;
+  readonly first_read_at: string;
+  readonly last_read_at: string;
+  readonly line_count: number;
+}
+
+/** A switch's stored configuration (PO 2026-12-24). An aiview session gets `sections` alone. */
+export interface SwitchConfigOverview {
+  readonly sections: ReadonlyArray<{ readonly section: SwitchConfigSectionKey; readonly line_count: number }>;
+  readonly versions?: readonly SwitchConfigVersion[];
+  readonly version?: SwitchConfigVersion | null;
+  readonly withheld_values?: number | null;
+  readonly withheld_lines?: number | null;
+  readonly last_read_job?: { readonly state: string; readonly reason: string | null } | null;
+  readonly read_blocked?: string | null;
+}
+
+/** One line with secret values already withheld by the service; `n` is its line number in the stored text. */
+export interface SwitchConfigLine {
+  readonly n: number;
+  readonly section: SwitchConfigSectionKey;
+  readonly text: string;
+}
+
+export interface SwitchConfigText {
+  readonly total: number;
+  readonly offset: number;
+  readonly limit: number;
+  readonly lines: readonly SwitchConfigLine[];
+}
+
+export interface SwitchConfigComparison {
+  readonly ordered: boolean;
+  readonly added: number;
+  readonly removed: number;
+  readonly more: number;
+  readonly changes: ReadonlyArray<SwitchConfigLine & { readonly change: "added" | "removed" }>;
+}
+
+export interface SwitchConfigTextQuery {
+  readonly version?: string;
+  readonly section?: string;
+  readonly filter?: string;
+  readonly offset?: number;
+  readonly limit?: number;
+}
+
+function switchConfigPath(deviceId: string): string {
+  return `/api/v2/generic-devices/${encodeURIComponent(deviceId)}/configuration`;
+}
+
+function withParams(path: string, query: object): string {
+  const params = new URLSearchParams();
+  for (const [name, value] of Object.entries(query)) {
+    if (value !== undefined && value !== "") params.set(name, String(value));
+  }
+  const suffix = params.toString();
+  return suffix ? `${path}?${suffix}` : path;
+}
+
+export function readSwitchConfiguration(deviceId: string, version?: string): Promise<SwitchConfigOverview> {
+  return call(withParams(switchConfigPath(deviceId), { version }), "GET");
+}
+
+export function readSwitchConfigurationText(deviceId: string, query: SwitchConfigTextQuery = {}): Promise<SwitchConfigText> {
+  return call(withParams(`${switchConfigPath(deviceId)}/text`, query), "GET");
+}
+
+export function compareSwitchConfiguration(deviceId: string, from: string, to: string): Promise<SwitchConfigComparison> {
+  return call(withParams(`${switchConfigPath(deviceId)}/compare`, { from, to }), "GET");
+}
+
 /**
  * Inventory read model (NXS-LOCAL-0160): the READ CONTRACT shared with
  * NXS-LOCAL-0159's persistence layer. `collected_at` is `null` until a

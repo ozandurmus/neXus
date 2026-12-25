@@ -317,6 +317,11 @@ public class DeviceCompositionConfiguration {
                 confirmCapability(com.securityexpert.nexus.ui2.jobs.switchread.NxosSwitchRead.CAPABILITY,
                         com.securityexpert.nexus.ui2.jobs.switchread.NxosSwitchRead.VENDOR,
                         com.securityexpert.nexus.ui2.jobs.switchread.NxosSwitchRead.PLATFORM_ROLE_SCOPE, TransportKind.SSH_EXEC),
+                // Configuration text read of the one registered switch (PO 2026-12-24, V445): a placeholder step; the worker's
+                // NxosSwitchConfigJobExecutor resolves the one signed-off gate row before it sends anything.
+                confirmCapability(com.securityexpert.nexus.ui2.jobs.switchread.NxosSwitchConfigRead.CAPABILITY,
+                        com.securityexpert.nexus.ui2.jobs.switchread.NxosSwitchConfigRead.VENDOR,
+                        com.securityexpert.nexus.ui2.jobs.switchread.NxosSwitchConfigRead.PLATFORM_ROLE_SCOPE, TransportKind.SSH_EXEC),
                 // One-time Check Point hit-count retention measurement (PO 2026-12-16, V405): placeholder steps like the Nexus measurement;
                 // the worker resolves the MEASUREMENT_ONLY row against the live registry and refuses before any session when the
                 // domain setting is empty.
