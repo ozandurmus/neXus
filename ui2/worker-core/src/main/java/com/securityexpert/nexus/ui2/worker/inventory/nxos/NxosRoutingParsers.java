@@ -2,6 +2,7 @@ package com.securityexpert.nexus.ui2.worker.inventory.nxos;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.function.Predicate;
 import java.util.regex.Pattern;
@@ -36,7 +37,7 @@ public final class NxosRoutingParsers {
 
     public record Interfaces(List<Interface> interfaces) {}
 
-    public enum RouteSource { DIRECT, LOCAL, STATIC, HSRP, OSPF, BGP }
+    public enum RouteSource { DIRECT, LOCAL, STATIC, HSRP, OSPF, BGP, EIGRP }
 
     public enum NextHopKind { ADDRESS, INTERFACE, NULL, NEXT_HOP_OTHER_CONTEXT }
 
@@ -70,7 +71,12 @@ public final class NxosRoutingParsers {
     private static final Map<String, Boolean> FLAGS = Map.of("TRUE", true, "true", true, "FALSE", false, "false", false);
     private static final Map<String, RouteSource> SOURCES = Map.of("direct", RouteSource.DIRECT, "local", RouteSource.LOCAL,
             "static", RouteSource.STATIC, "hsrp", RouteSource.HSRP);
-    private static final Pattern TAGGED_SOURCE = Pattern.compile("(ospf|bgp)-[A-Za-z0-9_.:-]{1,64}");
+    /**
+     * A routing process is named {@code <protocol>-<tag>}. EIGRP's spelling ({@code eigrp-19}, with "internal" at
+     * preference 90 and "external" at 170) is in Cisco's "Configure Route Redistribution on Nexus Switches" (document
+     * 220615). The word alone decides, never the preference.
+     */
+    private static final Pattern TAGGED_SOURCE = Pattern.compile("(ospf|bgp|eigrp)-[A-Za-z0-9_.:-]{1,64}");
     private static final long MAX_U32 = 0xFFFF_FFFFL;
 
     public static NxosRead<Vrfs> vrfs(String text) {
@@ -189,7 +195,7 @@ public final class NxosRoutingParsers {
         if (exact != null) return NxosValue.of(exact);
         var tagged = TAGGED_SOURCE.matcher(name.value());
         if (!tagged.matches()) return NxosValue.unknown(Unknown.UNKNOWN_WORD);
-        return NxosValue.of(tagged.group(1).equals("ospf") ? RouteSource.OSPF : RouteSource.BGP);
+        return NxosValue.of(RouteSource.valueOf(tagged.group(1).toUpperCase(Locale.ROOT)));
     }
 
     private static NxosValue<String> shaped(NxosValue<String> value, Predicate<String> shape) {

@@ -8,6 +8,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
+import java.util.StringJoiner;
 import java.util.UUID;
 
 import com.securityexpert.nexus.ui2.persistence.device.inventory.InventoryAddress;
@@ -31,8 +32,12 @@ final class NxosSwitchFacts {
     static final String UNKNOWN_CONTEXT = "(unknown)";
     private static final int MAX_CONTEXT = 128;
 
-    /** What one class holds: the entries read and the entries left out. */
-    record Counted(int items, int skipped) {}
+    /** What one class holds: the entries read, the entries left out and, for routes, why ({@code null}: nothing to say). */
+    record Counted(int items, int skipped, String reason) {
+        Counted(int items, int skipped) {
+            this(items, skipped, null);
+        }
+    }
 
     private final Map<String, List<InventoryInterface>> interfaces = new LinkedHashMap<>();
     private final Map<String, List<InventoryRoute>> routes = new LinkedHashMap<>();
@@ -106,25 +111,37 @@ final class NxosSwitchFacts {
         return new Counted(stored, skipped);
     }
 
-    /** {@code items} counts prefixes; a VRF without a readable route table is one skipped entry, not "no routes". */
+    /**
+     * {@code items} counts prefixes; a VRF without a readable route table is one skipped entry, not "no routes". The
+     * reason counts what was skipped by case, and the stored paths whose source is not known; never the source word
+     * itself, whose tag may name the environment.
+     */
     Counted routes(NxosRoutingParsers.Routes read) {
         int prefixes = 0;
-        int skipped = 0;
+        int unreadTables = 0;
+        int unreadPrefixes = 0;
+        int noPath = 0;
+        int unknownSources = 0;
         for (var table : read.vrfs()) {
             if (!table.routes().known()) {
-                skipped++;
+                unreadTables++;
                 continue;
             }
             Optional<String> vrf = value(table.vrf());
             for (var route : table.routes().value()) {
-                if (!route.prefix().known() || route.paths().isEmpty()) {
-                    skipped++;
+                if (!route.prefix().known()) {
+                    unreadPrefixes++;
+                    continue;
+                }
+                if (route.paths().isEmpty()) {
+                    noPath++;
                     continue;
                 }
                 prefixes++;
                 Optional<Boolean> ecmp = value(route.ecmp());
                 for (var path : route.paths()) {
                     String routeId = id();
+                    if (!path.source().known()) unknownSources++;
                     routes.computeIfAbsent(context(table.vrf()), k -> new ArrayList<>()).add(new InventoryRoute(routeId,
                             route.prefix().value(), value(path.nextHop()), value(path.outInterface()), protocol(path.source()),
                             vrf, value(path.best()), ecmp, value(path.metric()), nextHopKind(path.kind())));
@@ -134,7 +151,19 @@ final class NxosSwitchFacts {
                 }
             }
         }
-        return new Counted(prefixes, skipped);
+        return new Counted(prefixes, unreadTables + unreadPrefixes + noPath, routeReason(unreadTables, unreadPrefixes,
+                noPath, unknownSources));
+    }
+
+    /** At most 60 characters of {@code [A-Z0-9_]} (the stored reason's shape) for any answer the parser accepts. */
+    private static String routeReason(int unreadTables, int unreadPrefixes, int noPath, int unknownSources) {
+        StringJoiner reason = new StringJoiner("_");
+        reason.setEmptyValue("");
+        if (unreadTables > 0) reason.add("VRF_UNREAD_" + unreadTables);
+        if (unreadPrefixes > 0) reason.add("PREFIX_" + unreadPrefixes);
+        if (noPath > 0) reason.add("NOPATH_" + noPath);
+        if (unknownSources > 0) reason.add("SOURCE_" + unknownSources);
+        return reason.length() == 0 ? null : reason.toString();
     }
 
     Counted hsrp(NxosHsrpBriefParser.Groups read) {
@@ -207,6 +236,7 @@ final class NxosSwitchFacts {
             case STATIC -> InventoryRoute.PROTOCOL_STATIC;
             case OSPF -> InventoryRoute.PROTOCOL_OSPF;
             case BGP -> InventoryRoute.PROTOCOL_BGP;
+            case EIGRP -> InventoryRoute.PROTOCOL_EIGRP;
             case LOCAL, HSRP -> InventoryRoute.PROTOCOL_UNKNOWN;
         };
     }
