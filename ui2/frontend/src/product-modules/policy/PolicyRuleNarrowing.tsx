@@ -10,15 +10,19 @@ type CellReport = Narrowing["cells"][number];
 
 const record = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
 const texts = (value: unknown): boolean => Array.isArray(value) && value.every(item => typeof item === "string");
-const openOrTexts = (value: unknown): boolean => value === null || value === undefined || texts(value);
+const CELL_KEYS = [["SOURCE", "source"], ["DESTINATION", "destination"], ["SERVICE", "service"]] as const;
+/** A narrowed cell must hold its values and every other cell must be open, so that a lost value never reads as "as in the rule today". */
+const goodRule = (rule: unknown, cells: readonly string[]) => record(rule) && CELL_KEYS.every(([cell, key]) => {
+  const value = rule[key];
+  return cells.includes(cell) ? Array.isArray(value) && value.length > 0 && texts(value) : value === null || value === undefined;
+});
 const goodCell = (cell: unknown) => record(cell) && typeof cell.cell === "string" && typeof cell.verdict === "string"
   && typeof cell.observedValues === "number" && typeof cell.lateValues === "number";
 const goodOption = (option: unknown) => record(option) && typeof option.id === "string" && texts(option.cells)
   && typeof option.exact === "boolean" && typeof option.available === "boolean"
-  && (option.rules === undefined || option.rules === null || (Array.isArray(option.rules)
-    && option.rules.every(rule => record(rule) && openOrTexts(rule.source) && openOrTexts(rule.destination) && openOrTexts(rule.service))))
   // A part that is offered must come with its rules; the exact one uses the rules of the result itself.
-  && (!option.available || option.exact || (Array.isArray(option.rules) && option.rules.length > 0));
+  && (!option.available || option.exact || (Array.isArray(option.rules) && option.rules.length > 0
+    && option.rules.every(rule => goodRule(rule, option.cells as string[]))));
 
 /** The server's choices; null when there are none or the answer is not in the expected form, so that the screen stays as without them. */
 export function readNarrowing(result: RuleTighteningResult): Narrowing | null {

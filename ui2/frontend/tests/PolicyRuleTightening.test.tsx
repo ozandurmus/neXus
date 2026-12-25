@@ -393,6 +393,45 @@ describe("What to narrow", () => {
     expect(radio(/^Destination only/).checked).toBe(true);
   });
 
+  const withRule = (rule: object) => {
+    const value = narrowing(true);
+    value.options[1] = option(["DESTINATION"], { rules: [rule as never] });
+    return value;
+  };
+  const without = (key: "source" | "destination") => { const rule: Record<string, unknown> = openRule(1, "198.51.100.10/32"); delete rule[key]; return rule; };
+
+  it.each([
+    ["a narrowed cell is null", { ...openRule(1, "198.51.100.10/32"), destination: null }],
+    ["a narrowed cell is absent", without("destination")],
+    ["a narrowed cell is empty", { ...openRule(1, "198.51.100.10/32"), destination: [] }],
+    ["a cell that is not narrowed carries values", { ...openRule(1, "198.51.100.10/32"), source: ["192.0.2.10/32"] }],
+  ])("counts the choices as missing when %s", async (_name, rule) => {
+    mount(answer({ narrowing: withRule(rule) }));
+    await analyse();
+    await screen.findByRole("table", { name: "Proposed rules" });
+    expect(screen.queryByRole("radiogroup", { name: "What to narrow" })).toBeNull();
+    expect(screen.queryByText("As in the rule today")).toBeNull();
+  });
+
+  it("accepts an absent key for a cell that is not narrowed", async () => {
+    mount(answer({ narrowing: withRule(without("source")) }));
+    await analyse();
+    const table = await screen.findByRole("table", { name: "Proposed rules" });
+    expect(within(table).getAllByText("As in the rule today")).toHaveLength(2);
+  });
+
+  it("does not speak of rules below while only the exact option is offered and nothing is selected", async () => {
+    const value = narrowing(true, "");
+    value.options = [value.options[0]];
+    mount(answer({ narrowing: value }));
+    await analyse();
+    await screen.findByRole("radiogroup", { name: "What to narrow" });
+    const region = screen.getByRole("region", { name: "Narrower rules" }).textContent;
+    expect(region).toContain("Choose what to narrow below.");
+    expect(region).not.toContain("rules below");
+    expect(screen.queryByRole("table")).toBeNull();
+  });
+
   it("words growth and unknown values without guessing", () => {
     expect(cellSentence(cell("SOURCE", { verdict: "KEEP", reason: "STILL_GROWING", observedValues: 340, lateValues: 60, growth: "GROWING" })))
       .toBe("Source: 340 different values, 60 of them first seen in the last quarter of the period. Better left as it is: new ones keep appearing.");

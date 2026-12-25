@@ -190,10 +190,10 @@ function SendToApproval({ analysed, target, option, positions, gaps, runId, onSe
   </>;
 }
 
-/** The status text while part options are offered: the usual words speak of exact rules, which the table then does not hold. */
-function partStatusWords(status: string, selected: boolean): string | undefined {
-  if (status === "MANUAL_REVIEW_REQUIRED") return "Narrowing everything needs more than the limit allows. You can narrow part of the rule below.";
-  if (status === "VALIDATION_FAILED") return "The proposal that narrows everything did not pass its own check and is withheld. You can narrow part of the rule below.";
+/** The status text while a choice is open or a part is chosen: the usual words speak of rules below, which the table then does not hold. */
+function choiceStatusWords(status: string, selected: boolean, partAvailable: boolean): string | undefined {
+  if (partAvailable && status === "MANUAL_REVIEW_REQUIRED") return "Narrowing everything needs more than the limit allows. You can narrow part of the rule below.";
+  if (partAvailable && status === "VALIDATION_FAILED") return "The proposal that narrows everything did not pass its own check and is withheld. You can narrow part of the rule below.";
   const shown = selected ? "The rules below narrow only part of the rule." : "Choose what to narrow below.";
   if (status === "INSUFFICIENT_EVIDENCE") return `The evidence has gaps. ${shown}`;
   return status === "PROVISIONAL_RECOMMENDATION" ? `${shown} A person still has to review the result.` : undefined;
@@ -220,8 +220,9 @@ function Result({ analysed, target }: { readonly analysed: Analysed; readonly ta
   const positions = several.map((_r, i) => i + 1).filter(p => !unticked.has(p));
   const exported = ticking ? positions.length : rules.length;
   const tick = (position: number, on: boolean) => setUnticked(prev => { const next = new Set(prev); if (on) next.delete(position); else next.add(position); return next; });
-  const partOffered = !exact && narrowing !== null && narrowing.options.some(o => o.available && !o.exact);
-  const statusWords = (partOffered ? partStatusWords(result.status, part !== undefined) : undefined) ?? STATUS_WORDS[result.status] ?? "UNKNOWN result.";
+  const available = narrowing?.options.filter(o => o.available) ?? [];
+  const statusWords = (!exact && available.length > 0 ? choiceStatusWords(result.status, part !== undefined, available.some(o => !o.exact)) : undefined)
+    ?? STATUS_WORDS[result.status] ?? "UNKNOWN result.";
   return <Box role="region" aria-label="Narrower rules" data-tightening-status={result.status} sx={{ mt: 1.5 }}>
     <Alert severity={result.status === "PROVISIONAL_RECOMMENDATION" && exact ? "info" : "warning"}>{statusWords}</Alert>
     {gaps.length > 0 && <Box component="ul" aria-label="What limits this result" sx={{ m: 0, mt: 1, pl: 2.5 }}>
