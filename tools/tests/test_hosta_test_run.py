@@ -822,7 +822,7 @@ if [ "$mode" = offline ]; then echo "No cached version of x:y:1 available for of
 # report directory (as Gradle does), logs "rerun <module> <class>" to $FAKE_LOG.rerun and passes only for a class listed in
 # FAKE_RERUN_PASS (default none: a repeat failure). FAKE_FAIL_CLASSES names the classes failing in `fail` mode (default BetaTest).
 rerun_class=""; prev=""
-for a in "$@"; do [ "$prev" = --tests ] && rerun_class=$a; prev=$a; done
+case " $* " in *" --continue "*) ;; *) for a in "$@"; do [ "$prev" = --tests ] && rerun_class=$a; prev=$a; done ;; esac
 report() {  # module class failures
   printf '<testsuite name="%s" tests="1" failures="%s" errors="0" skipped="0"><testcase classname="%s" name="%s"%s</testsuite>\n' \
     "$2" "$3" "$2" "$([ "$3" = 0 ] && echo works\(\) || echo breaks\(\))" \

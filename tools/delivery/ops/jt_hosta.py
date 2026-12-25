@@ -31,6 +31,9 @@ printed when it ran them on the Mac. A runner that answers no governance phase f
 `--governance-only` is the smoke of a reused harness report (shipq3.sh): no Java, vitest or tsc, only that phase; it exits 1
 on a failed governance phase (the Java/vitest runs always exit 0 on a verdict, jt.sh reads the printed lines).
 
+A `partial` scope (PO 2026-12-25, pretest_partial.py) becomes one call with `--compile`, `--test-classes` and
+`--vitest-files`; a runner that does not know those flags gets the full run.
+
 Integration is not part of the pretest (the ship's own integration step runs it). A project/ change adds :service:test
 to a scoped run (ProjectPlanReaderTest; the pod cannot filter tests).
 Priority (ship failure class 52, 2026-12-10): the call carries NEXUS_TEST_ORIGIN=pretest, so its Jobs are labelled
@@ -68,12 +71,25 @@ def plan_for(scope: dict, project_plan_reader: bool, governance: bool = False, g
     if governance_only:
         return {"java": "none", "tasks": [], "vitest": False, "tsc": False, "governance": True}
     extra = {"governance": True} if governance else {}
+    if scope.get("scope") == "partial":   # pretest_partial.py: compile, named classes, named vitest files
+        return {"java": "scoped", "tasks": list(scope["gradle_tasks"]), "vitest": bool(scope.get("vitest_files")),
+                "tsc": bool(scope.get("tsc")), "compile": list(scope.get("compile") or []),
+                "test_classes": ["%s=%s" % (task, name) for task, names in (scope.get("test_filters") or {}).items()
+                                 for name in names],
+                "vitest_files": list(scope.get("vitest_files") or []), **extra}
     if scope.get("scope") == "scoped" and scope.get("gradle_tasks"):
         tasks = list(scope["gradle_tasks"])
         if project_plan_reader and ":service:test" not in tasks:
             tasks.append(":service:test")
         return {"java": "scoped", "tasks": tasks, "vitest": bool(scope.get("frontend")), "tsc": bool(scope.get("frontend")), **extra}
     return {"java": "full", "tasks": [], "vitest": True, "tsc": True, **extra}
+
+
+def supports_partial(script: Path) -> bool:
+    try:
+        return "--test-classes" in script.read_text(encoding="utf-8")
+    except OSError:
+        return False
 
 
 def last_json(text: str) -> dict:
@@ -119,6 +135,9 @@ def call(worktree: Path, base: str, plan: dict, timeout_s: int, script: Path | N
         argv.append("--tsc")
     if plan.get("governance"):
         argv.append("--governance")
+    for flag, key in (("--compile", "compile"), ("--test-classes", "test_classes"), ("--vitest-files", "vitest_files")):
+        if plan.get(key):
+            argv += [flag, ",".join(plan[key])]
     try:
         done = subprocess.run(argv, capture_output=True, text=True, timeout=timeout_s + 120, stdin=subprocess.DEVNULL,
                               env={**os.environ, **PRETEST_ENV})
@@ -190,6 +209,8 @@ def verdict_lines(result: dict, governance: bool = False, plan: dict | None = No
 def run(worktree: Path, scope: dict, base: str, project_plan_reader: bool, out=sys.stdout, script: Path | None = None,
         governance: bool = False, governance_only: bool = False, smoke: bool = False) -> int:
     governance = governance or governance_only or smoke
+    if scope.get("scope") == "partial" and not supports_partial(script or runner_path(worktree)):
+        scope = {}                        # a tree whose runner cannot narrow runs everything (fail closed)
     plan = plan_for(scope, project_plan_reader, governance, governance_only or smoke)
     timeout_s = int(os.environ.get("NEXUS_PRETEST_HOSTA_TIMEOUT_S") or DEFAULT_TIMEOUT_S)
     started = time.time()
@@ -213,7 +234,7 @@ def run(worktree: Path, scope: dict, base: str, project_plan_reader: bool, out=s
         return 1 if (governance_only or smoke) and any(line.startswith("tools-FAIL") for line in verdict) else 0
     label = "SMOKE-CARRIER" if (smoke or governance_only) else "PRETEST-CARRIER"
     print("%s carrier=infra duration_s=%d reason=%s" % (
-        duration, "; ".join(attempts or [problem["detail"]]).replace("\n", " ")[:300]), file=out)
+        label, duration, "; ".join(attempts or [problem["detail"]]).replace("\n", " ")[:300]), file=out)
     if governance_only or smoke:
         print("FAIL INFRA HOST-A could not run the governance smoke (carrier=infra; no Mac fallback, not a test result)", file=out)
     return 10
