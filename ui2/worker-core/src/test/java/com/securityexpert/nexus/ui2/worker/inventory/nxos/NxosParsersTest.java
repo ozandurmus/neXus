@@ -152,6 +152,22 @@ class NxosParsersTest {
     }
 
     @Test
+    void readsEigrpByItsWordForInternalAndExternalPathsAndLeavesAnUnlistedWordUnknown() {
+        var routes = NxosRoutingParsers.routes("""
+                {"TABLE_vrf":{"ROW_vrf":{"vrf-name-out":"default","TABLE_addrf":{"ROW_addrf":{"addrf":"ipv4",
+                 "TABLE_prefix":{"ROW_prefix":{"ipprefix":"198.51.100.0/24","TABLE_path":{"ROW_path":[
+                    {"ipnexthop":"192.0.2.1","clientname":"eigrp-19","type":"internal","pref":"90"},
+                    {"ipnexthop":"192.0.2.3","clientname":"eigrp-TANGO","type":"external","pref":"170"},
+                    {"ipnexthop":"192.0.2.5","clientname":"mystery-19","pref":"90"},
+                    {"ipnexthop":"192.0.2.7","clientname":"eigrp","pref":"170"}]}}}}}}}}""");
+        var paths = routes.value().vrfs().get(0).routes().value().get(0).paths();
+        assertEquals(NxosRoutingParsers.RouteSource.EIGRP, paths.get(0).source().value());
+        assertEquals(NxosRoutingParsers.RouteSource.EIGRP, paths.get(1).source().value());
+        assertEquals(Unknown.UNKNOWN_WORD, paths.get(2).source().unknown(), "the preference never decides");
+        assertEquals(Unknown.UNKNOWN_WORD, paths.get(3).source().unknown(), "a process word without a tag is not listed");
+    }
+
+    @Test
     void readsTheDocumentedHsrpTable() {
         var groups = NxosHsrpBriefParser.parse(HSRP).value().groups();
         assertEquals(3, groups.size());

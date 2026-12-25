@@ -313,6 +313,14 @@ class AiviewNonGetRoutesSweepTest {
                         + "(409) before any job",
                 Set.of(403, 409), c -> List.of(Req.json("POST", "/api/v2/diagnostics",
                         Map.of("device_id", UNKNOWN_ID, "gate_id", "gate-" + UNKNOWN_ID, "parameter", c.e.cpMemberA().hostname())))));
+        TABLE.put("POST /api/v2/generic-device-reads/*", Row.fire(
+                "NOT COVERED: reading a registered switch or APIC would queue a device read (PO 2026-12-25); an unknown device "
+                        + "id is refused (404, a fixed code) before any job",
+                404, c -> List.of(Req.bare("POST", "/api/v2/generic-device-reads/" + UNKNOWN_ID))));
+        TABLE.put("POST /api/v2/access-path-reports/runs/*/comparisons", Row.fire(
+                "NOT COVERED: the seed holds no finished path report run to compare (PO 2026-12-25); an unknown run id is "
+                        + "refused. The masked answer of a real comparison is checked by PathComparisonServiceTest",
+                404, c -> List.of(Req.bare("POST", "/api/v2/access-path-reports/runs/" + UNKNOWN_ID + "/comparisons"))));
         TABLE.put("POST /api/v2/diagnostics/system-log-measurements/start", Row.skip(
                 "starts a system-log measurement on every enrolled firewall of the seed (real work against devices)"));
         TABLE.put("POST /api/v2/diagnostics/system-log-measurements/spike-layout-review", Row.fire(

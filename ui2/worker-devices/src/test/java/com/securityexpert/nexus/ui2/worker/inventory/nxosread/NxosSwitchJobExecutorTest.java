@@ -218,6 +218,34 @@ class NxosSwitchJobExecutorTest {
     }
 
     @Test
+    void theRouteRowSaysWhatWasSkippedAndHowManyPathsHaveNoKnownSource() {
+        device(DeviceEnrollmentState.ENROLLED, "SYN0CHASSIS1");
+        String routes = """
+                {"TABLE_vrf":{"ROW_vrf":[
+                  {"vrf-name-out":"default","TABLE_addrf":{"ROW_addrf":{"addrf":"ipv4","TABLE_prefix":{"ROW_prefix":[
+                     {"ipprefix":"198.51.100.0/24","TABLE_path":{"ROW_path":[
+                        {"ipnexthop":"192.0.2.1","clientname":"eigrp-19","pref":"90"},
+                        {"ipnexthop":"192.0.2.3","clientname":"mystery-TANGO","pref":"170"}]}},
+                     {"ipprefix":"not-a-prefix","TABLE_path":{"ROW_path":{"clientname":"static"}}}]}}}},
+                  {"vrf-name-out":"VRF-TANGO"}]}}""";
+        shell.answer = command -> command.startsWith("show ip route") ? routes : SWITCH.get(command);
+        read();
+
+        SwitchReadRepository.Run run = saved();
+        var row = run.rows().stream().filter(r -> r.rowId().equals("N6")).findFirst().orElseThrow();
+        assertEquals("OK", row.outcome());
+        assertEquals(2, row.skippedCount());
+        assertEquals(Optional.of("VRF_UNREAD_1_PREFIX_1_SOURCE_1"), row.reason(), "counts only, never the word or its tag");
+        assertEquals(List.of(Optional.of("eigrp"), Optional.empty()),
+                run.routeDetails().stream().map(SwitchReadRepository.RouteDetail::source).toList());
+        ArgumentCaptor<InventoryRun> stored = ArgumentCaptor.forClass(InventoryRun.class);
+        verify(inventory).recordRun(stored.capture(), anyString(), anyString());
+        assertEquals(List.of("eigrp", "unknown"), stored.getValue().contexts().stream()
+                .filter(c -> c.context().equals("default")).findFirst().orElseThrow()
+                .routes().stream().map(r -> r.protocol()).toList());
+    }
+
+    @Test
     void theEightLiteralsAreSentInOrderOnceOnOneSessionAndTheFactsAreStored() {
         device(DeviceEnrollmentState.ENROLLED, "SYN0CHASSIS1");
         read();

@@ -290,7 +290,7 @@ public final class NxosSwitchJobExecutor {
                 }
             }
             state.rows.add(NxosSwitchFacts.outcome(row.name(), counted == null ? SwitchReadRepository.ROW_NOT_READ
-                    : SwitchReadRepository.ROW_OK, counted == null ? notRead : null, counted, clock.instant()));
+                    : SwitchReadRepository.ROW_OK, counted == null ? notRead : counted.reason(), counted, clock.instant()));
             if (answer.lost()) throw new Abort(JobState.FAILED, "SESSION_LOST");
             // Identity is read first: judged right after N2, before anything else is read.
             if (row == Row.N2) {
