@@ -76,6 +76,30 @@ describe("Generic Devices", () => {
     expect(within(apic).getByRole("button", { name: "Read now" })).toBeInTheDocument();
   });
 
+  it("names a NetScaler's requests as its own, keeps 'no objects returned' apart from zero and its identity UNKNOWN", async () => {
+    const ago = new Date(Date.now() - 3 * 3_600_000).toISOString();
+    const devices = [row(1, {
+      vendor: "citrix_adc", name: "LB-TANGO-01", enrollment_state: "ENROLLED", read_supported: true,
+      read: {
+        state: "PARTIAL", finished_at: ago,
+        rows: [{ row: "N7", outcome: "OK", reason: null }, { row: "N9", outcome: "NOT_READ", reason: "NO_OBJECTS_RETURNED" },
+          { row: "N11a", outcome: "NOT_READ", reason: "HTTP_ERROR" }],
+        classes: [{ row: "N7", items: 5, skipped: 0, read_at: ago }],
+      },
+    })];
+    vi.stubGlobal("fetch", vi.fn(() => Promise.resolve(
+      new Response(JSON.stringify({ devices, total: 1, check_interval_minutes: 60 }), { status: 200 }))));
+    render(<ThemeProvider theme={m3Theme}><GenericDevicesPanel /></ThemeProvider>);
+
+    const unit = await screen.findByTestId("generic-row-dev-1");
+    expect(within(unit).getByText("confirmed, unit identity UNKNOWN")).toBeInTheDocument();
+    expect(within(unit).getByText("routes: 5")).toBeInTheDocument();
+    expect(within(unit).getByText("load balancing virtual servers: not read (no objects returned, not confirmed empty)"))
+      .toBeInTheDocument();
+    expect(within(unit).getByText("service group bindings: not read (request refused)")).toBeInTheDocument();
+    expect(within(unit).queryByText(/HSRP|: 0/)).toBeNull();
+  });
+
   it("confirms a draft switch, reads an enrolled one, warns on a changed identity and never shows an unread class as zero", async () => {
     const ago = new Date(Date.now() - 2 * 3_600_000).toISOString();
     const devices = [

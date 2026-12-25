@@ -62,6 +62,7 @@ public final class WorkerClaimLoop {
             com.securityexpert.nexus.ui2.jobs.diagnostic.NexusCommandMeasurement.CAPABILITY,
             com.securityexpert.nexus.ui2.jobs.diagnostic.ApicCommandMeasurement.CAPABILITY,
             com.securityexpert.nexus.ui2.jobs.diagnostic.ApicRead.CAPABILITY, ConfirmCapabilityIds.DEVICE_CONFIRM_CISCO_APIC,
+            com.securityexpert.nexus.ui2.jobs.diagnostic.NetscalerRead.CAPABILITY, ConfirmCapabilityIds.DEVICE_CONFIRM_CITRIX_ADC,
             com.securityexpert.nexus.ui2.jobs.diagnostic.CpHitCountRetentionMeasurement.CAPABILITY,
             com.securityexpert.nexus.ui2.jobs.diagnostic.F5BigIpCommandMeasurement.CAPABILITY,
             com.securityexpert.nexus.ui2.jobs.diagnostic.F5BigIpSshMeasurement.CAPABILITY,
@@ -304,6 +305,14 @@ public final class WorkerClaimLoop {
         return this;
     }
 
+    private com.securityexpert.nexus.ui2.worker.diagnostic.NetscalerSourceJobExecutor netscalerSourceExecutor;
+
+    /** The NetScaler enrolment confirm and the regular read (contract 2026-12-24 lanes N5 and N6). */
+    public WorkerClaimLoop withNetscalerSource(com.securityexpert.nexus.ui2.worker.diagnostic.NetscalerSourceJobExecutor executor) {
+        this.netscalerSourceExecutor = executor;
+        return this;
+    }
+
     public WorkerClaimLoop withApicCommandMeasurement(
             com.securityexpert.nexus.ui2.worker.diagnostic.ApicCommandMeasurementJobExecutor executor) {
         this.apicCommandMeasurementExecutor=executor; return this;
@@ -489,6 +498,7 @@ public final class WorkerClaimLoop {
             || capability.equals(com.securityexpert.nexus.ui2.jobs.diagnostic.NexusCommandMeasurement.CAPABILITY)
             || capability.equals(com.securityexpert.nexus.ui2.jobs.diagnostic.ApicCommandMeasurement.CAPABILITY)
             || capability.equals(com.securityexpert.nexus.ui2.jobs.diagnostic.ApicRead.CAPABILITY)
+            || capability.equals(com.securityexpert.nexus.ui2.jobs.diagnostic.NetscalerRead.CAPABILITY)
             || capability.equals(com.securityexpert.nexus.ui2.jobs.diagnostic.CpHitCountRetentionMeasurement.CAPABILITY)
             || capability.equals(com.securityexpert.nexus.ui2.jobs.diagnostic.F5BigIpCommandMeasurement.CAPABILITY)
             || capability.equals(com.securityexpert.nexus.ui2.jobs.diagnostic.F5BigIpSshMeasurement.CAPABILITY)
@@ -951,6 +961,21 @@ public final class WorkerClaimLoop {
                             hostOf(endpoint.addressRef()), httpsPortOf(endpoint.addressRef()), device.credentialReferenceId());
                 } else {
                     apicSourceExecutor.read(claimed.jobId(), claimed.leaseEpoch(), job.targetDeviceId(),
+                            hostOf(endpoint.addressRef()), httpsPortOf(endpoint.addressRef()), device.credentialReferenceId());
+                }
+                return true;
+            }
+            if (com.securityexpert.nexus.ui2.jobs.diagnostic.NetscalerRead.CAPABILITY.equals(job.capabilityId())
+                    || ConfirmCapabilityIds.DEVICE_CONFIRM_CITRIX_ADC.equals(job.capabilityId())) {
+                if (netscalerSourceExecutor == null) {
+                    leaseRepository.transitionState(claimed.jobId(), claimed.leaseEpoch(), com.securityexpert.nexus.ui2.jobs.JobState.CLAIMED,
+                            com.securityexpert.nexus.ui2.jobs.JobState.REJECTED, "system:worker", "netscaler_read_claim_check",
+                            "EXECUTOR_UNAVAILABLE");
+                } else if (ConfirmCapabilityIds.DEVICE_CONFIRM_CITRIX_ADC.equals(job.capabilityId())) {
+                    netscalerSourceExecutor.confirm(claimed.jobId(), claimed.leaseEpoch(), job.targetDeviceId(),
+                            hostOf(endpoint.addressRef()), httpsPortOf(endpoint.addressRef()), device.credentialReferenceId());
+                } else {
+                    netscalerSourceExecutor.read(claimed.jobId(), claimed.leaseEpoch(), job.targetDeviceId(),
                             hostOf(endpoint.addressRef()), httpsPortOf(endpoint.addressRef()), device.credentialReferenceId());
                 }
                 return true;

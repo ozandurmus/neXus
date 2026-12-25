@@ -550,6 +550,13 @@ public final class Ui2WorkerMain {
                 new com.securityexpert.nexus.ui2.worker.diagnostic.PinnedApicRestChannel(measurementPin, panCredentialResolver), gateRegistry,
                 new com.securityexpert.nexus.ui2.persistence.topology.JooqTopologySourceRepository(transactionBoundary),
                 java.util.HexFormat.of().parseHex(hostnameFingerprint.ofContent("topology-source-seal-v1", new byte[0], 0, 0)));
+        // NetScaler enrolment confirm and regular read (contract 2026-12-24 lanes N5 and N6, V446), started by hand only;
+        // names are sealed under the same derived key as the APIC's.
+        var netscalerSourceExecutor = new com.securityexpert.nexus.ui2.worker.diagnostic.NetscalerSourceJobExecutor(
+                leaseRepository, attemptRepository, deviceRepository,
+                new com.securityexpert.nexus.ui2.worker.diagnostic.PinnedCitrixAdcRestChannel(measurementPin, panCredentialResolver), gateRegistry,
+                new com.securityexpert.nexus.ui2.persistence.topology.JooqTopologySourceRepository(transactionBoundary),
+                java.util.HexFormat.of().parseHex(hostnameFingerprint.ofContent("topology-source-seal-v1", new byte[0], 0, 0)));
         // Path analysis stage A6: the approved vendor matchers for one computed hop (V188), trusted SSH or the PAN API key.
         var pathValidationExecutor = new com.securityexpert.nexus.ui2.worker.pathvalidation.PathValidationJobExecutor(
                 leaseRepository, attemptRepository, deviceRepository, deviceInventoryRepository, platformFactsRepository,
@@ -648,6 +655,7 @@ public final class Ui2WorkerMain {
                     .withCpHitCountRetentionMeasurement(cpHitCountRetentionExecutor)
                     .withApicCommandMeasurement(apicCommandMeasurementExecutor)
                     .withApicSource(apicSourceExecutor)
+                    .withNetscalerSource(netscalerSourceExecutor)
                     .withCredentialCanary(credentialCanaryExecutor)
                     .withPathValidation(pathValidationExecutor)
                     .withStaticRoutePreview(staticRoutePreviewExecutor)

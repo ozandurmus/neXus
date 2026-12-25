@@ -26,7 +26,7 @@ import com.securityexpert.nexus.ui2.service.device.ApicSourceJobs;
 import com.securityexpert.nexus.ui2.service.security.ActionRegistry;
 import com.securityexpert.nexus.ui2.service.security.GateChainInterceptor;
 
-/** "Read now": a DRAFT switch or APIC is confirmed, an enrolled one is read, nothing else starts a job. */
+/** "Read now": a DRAFT switch, APIC or NetScaler is confirmed, an enrolled one is read, nothing else starts a job. */
 class GenericDeviceReadControllerTest {
 
     private final DeviceRepository devices = mock(DeviceRepository.class);
@@ -85,12 +85,34 @@ class GenericDeviceReadControllerTest {
     }
 
     @Test
+    void aNetscalerIsConfirmedThenReadUnderTheSameRunLimits() {
+        device("draft", "citrix_adc", DeviceEnrollmentState.DRAFT, false);
+        device("ready", "citrix_adc", DeviceEnrollmentState.ENROLLED, false);
+        when(admission.submit(anyString(), anyString(), anyString(), anyString(), anyString()))
+                .thenReturn(new AdmissionResult.Admitted("job-1"));
+        when(apicJobs.running("ready")).thenReturn(true);
+        assertEquals("RUN_ALREADY_ACTIVE", controller.read("ready", request()).getBody().get("error"));
+        when(apicJobs.running("ready")).thenReturn(false);
+        when(apicJobs.activeReads()).thenReturn(2);
+        assertEquals("SOURCE_RUN_LIMIT_REACHED", controller.read("ready", request()).getBody().get("error"));
+        verify(admission, never()).submit(anyString(), anyString(), anyString(), anyString(), anyString());
+
+        assertEquals("CONFIRM_REQUESTED", controller.read("draft", request()).getBody().get("outcome"));
+        verify(admission).submit(eq("device_confirm_citrix_adc"), eq("draft"), startsWith("device_confirm_citrix_adc:draft:"),
+                eq("synthetic-actor"), eq(ActionRegistry.GENERIC_DEVICE_READ_RUN));
+        when(apicJobs.activeReads()).thenReturn(1);
+        assertEquals("READ_REQUESTED", controller.read("ready", request()).getBody().get("outcome"));
+        verify(admission).submit(eq("netscaler_topology_read"), eq("ready"), startsWith("netscaler_topology_read:ready:"),
+                eq("synthetic-actor"), eq(ActionRegistry.GENERIC_DEVICE_READ_RUN));
+    }
+
+    @Test
     void anotherKindADisabledDeviceOrAFirewallStartsNothing() {
-        device("adc", "citrix_adc", DeviceEnrollmentState.DRAFT, false);
+        device("lb", "f5_bigip", DeviceEnrollmentState.DRAFT, false);
         device("off", "cisco_nxos", DeviceEnrollmentState.ENROLLED, true);
         device("fw", "check_point", DeviceEnrollmentState.ENROLLED, false);
 
-        assertEquals("NO_REGULAR_READ_FOR_THIS_KIND", controller.read("adc", request()).getBody().get("error"));
+        assertEquals("NO_REGULAR_READ_FOR_THIS_KIND", controller.read("lb", request()).getBody().get("error"));
         assertEquals("DEVICE_DISABLED", controller.read("off", request()).getBody().get("error"));
         assertEquals("NOT_A_GENERIC_DEVICE", controller.read("fw", request()).getBody().get("error"));
         verify(admission, never()).submit(anyString(), anyString(), anyString(), anyString(), anyString());
