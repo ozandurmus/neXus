@@ -2,7 +2,7 @@ import { createContext, useContext, useEffect, useRef, useState } from "react";
 import { Alert, Box, Button, Checkbox, Dialog, DialogActions, DialogContent, DialogTitle, FormControlLabel, MenuItem, Radio, RadioGroup, Stack, Table, TableBody, TableCell, TableHead, TableRow, TextField, Typography } from "@mui/material";
 import { listOfflineAnalyses, sendTighteningToCleanup, tightenRule, type RuleTighteningResult, type TighteningRule } from "../../auth/adminApi";
 import { FILE_HINT, NO_PREVIEW_NOTE, PLAIN_PREVIEW_BYTES, csvText, gzipPreviewText, isCsvName, isGzipName, parsePreview, suggestMapping, type OfflineField } from "./offlineCsv";
-import { isPolicyBusy, POLICY_BUSY_MESSAGE } from "./PolicyRuleViewer";
+import { isPolicyBusy, POLICY_BUSY_MESSAGE } from "./policyBusy";
 import { downloadText } from "../../ui-kit/csv";
 import { m3 } from "../../theme/m3Theme";
 
@@ -70,8 +70,10 @@ export function optionRules(result: RuleTighteningResult, option: Option): reado
   const one = result.singleRule;
   return one?.selectable && one.source && one.destination && one.service ? [{ source: one.source, destination: one.destination, service: one.service }] : [];
 }
-export const tighteningCsv = (rules: readonly Cells[]) =>
-  csvText([["Position", "Source", "Destination", "Service"], ...rules.map((r, i) => [String(i + 1), r.source.join(" "), r.destination.join(" "), r.service.join(" ")])]);
+/** With `positions`, only those rules are written; each keeps the number it has on screen. */
+export const tighteningCsv = (rules: readonly Cells[], positions?: readonly number[]) =>
+  csvText([["Position", "Source", "Destination", "Service"], ...rules.flatMap((r, i) => positions && !positions.includes(i + 1)
+    ? [] : [[String(i + 1), r.source.join(" "), r.destination.join(" "), r.service.join(" ")]])]);
 
 /** Opens one cleanup run on the screen that holds the cleanup runs panel; null where there is none. */
 export const OpenCleanupRunContext = createContext<((runId: string) => void) | null>(null);
@@ -155,6 +157,7 @@ function SendToApproval({ analysed, target, option, positions, gaps }: {
   if (runId) return <Alert severity="success" sx={{ mt: 1 }}
     action={openRun ? <Button size="small" color="inherit" onClick={() => openRun(runId)}>Open cleanup run</Button> : undefined}>
     Sent to approval: a cleanup run was created. Nothing was changed on the firewall.
+    {openRun ? null : " You find the run under Policy, Insights tab, Cleanup runs."}
   </Alert>;
   return <>
     <Button size="small" variant="contained" sx={{ mt: 1, ml: 1 }} disabled={count === 0} onClick={() => { setError(""); setOpen(true); }}>Send to approval</Button>
@@ -194,6 +197,7 @@ function Result({ analysed, target }: { readonly analysed: Analysed; readonly ta
   const canSend = result.canSendToCleanup === true;
   const ticking = canSend && option === "several";
   const positions = several.map((_r, i) => i + 1).filter(p => !unticked.has(p));
+  const exported = ticking ? positions.length : rules.length;
   const tick = (position: number, on: boolean) => setUnticked(prev => { const next = new Set(prev); if (on) next.delete(position); else next.add(position); return next; });
   return <Box role="region" aria-label="Narrower rules" data-tightening-status={result.status} sx={{ mt: 1.5 }}>
     <Alert severity={result.status === "PROVISIONAL_RECOMMENDATION" ? "info" : "warning"}>{STATUS_WORDS[result.status] ?? "UNKNOWN result."}</Alert>
@@ -215,7 +219,9 @@ function Result({ analysed, target }: { readonly analysed: Analysed; readonly ta
             onChange={e => tick(i + 1, e.target.checked)} /></TableCell>}<TableCell>{i + 1}</TableCell>
           {[r.source, r.destination, r.service].map((cell, j) => <TableCell key={j} sx={{ overflowWrap: "anywhere", verticalAlign: "top" }}>{cell.join(", ")}</TableCell>)}</TableRow>)}</TableBody>
       </Table></Box>
-      <Button size="small" variant="outlined" sx={{ mt: 1 }} onClick={() => downloadText("narrower-rules.csv", tighteningCsv(rules))}>Export rules (CSV)</Button>
+      <Button size="small" variant="outlined" sx={{ mt: 1 }} disabled={ticking && exported === 0}
+        onClick={() => downloadText("narrower-rules.csv", tighteningCsv(rules, ticking ? positions : undefined))}>
+        {exported < rules.length ? `Export ${exported} of ${rules.length} rules (CSV)` : "Export rules (CSV)"}</Button>
       {canSend && <SendToApproval analysed={analysed} target={target} option={option} positions={positions} gaps={gaps} />}
       {result.placement && <Typography variant="body2" sx={{ mt: 1 }}>Where to write them: {result.placement}</Typography>}
       {result.afterRemoval && <Typography variant="body2" sx={{ mt: 0.5 }}>If the original rule is removed later: {REMOVAL_WORDS[result.afterRemoval.outcome] ?? "UNKNOWN."}</Typography>}
