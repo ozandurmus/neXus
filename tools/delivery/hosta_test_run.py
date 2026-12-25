@@ -239,7 +239,8 @@ def build_scope(repo, base, java, integration, vitest, scope_of=None, tasks=None
             tasks, compile_tasks = related["tasks"], related["compile"]
             test_classes = ["%s=%s" % (task, name) for task, names in related["test_filters"].items() for name in names]
             vitest = vitest or bool(wide.get("frontend"))
-            vitest_related = None if not wide.get("frontend") else related["vitest_related"]
+            if wide.get("frontend"):
+                vitest_files, vitest_related = related.get("vitest_files"), related.get("vitest_related")
     extras = {k: True for k, on in (("tsc", tsc), ("pytest", pytest_phase), ("governance", governance), ("build", build))
               if on}
     if pytest_targets:

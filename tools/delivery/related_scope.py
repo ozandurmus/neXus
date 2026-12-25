@@ -10,8 +10,9 @@ answer sits under the verdict's `related` key, so a reader that does not know it
             its name. Always: the architecture suite, the authorisation and route tests, the masked-session sweeps, the
             tests that boot an application context or walk the source tree, and for a migration the migration tests.
             Every module of the wide selection still compiles its tests.
-  Frontend  `vitest related` over the changed files, plus the sweep, role, route and source-walking tests; the build and
-            the type check stay whole.
+  Frontend  the test files that reach a changed file over imports without passing through the shell and route table
+            (SHELL_FILES; G2858), plus the sweep, role, route, shell and source-walking tests, run as plain files. Where
+            that walk cannot answer: `vitest related` over the changed files. The build and the type check stay whole.
   Wide      (fail closed) a changed build file, shared test fixture, resource, configuration property, deleted or renamed
             class that is still mentioned, generated code, a path no rule knows, any error here; the switch file
             $NEXUS_OPS_STATE/RELATED_TESTS_OFF (default ~/Codo/ops-scripts); and while the nightly full run on main is older
@@ -23,6 +24,7 @@ import datetime as dt
 import json
 import os
 from pathlib import Path
+import posixpath
 import re
 import subprocess
 import sys
@@ -66,10 +68,38 @@ FRONTEND_CODE_RE = re.compile(r"\.(?:tsx?|jsx?|mjs|cjs)$")
 # What the pod accepts as a `vitest related` argument (hosta_test_run_remote.VITEST_RELATED_FILE is the same rule).
 VITEST_ARG_RE = re.compile(r"(?:src|tests|e2e)/[A-Za-z0-9_./@-]{1,200}\.(?:tsx?|jsx?|mjs|cjs|css|json|svg)")
 VITEST_TEST_RE = re.compile(r"(?:tests|src/product-modules/[a-z0-9-]+/tests)/.+\.test\.tsx?")
+# What the pod accepts as a plain test file (hosta_test_run_remote.VITEST_FILE is the same rule).
+VITEST_PLAIN_RE = re.compile(r"(?:tests|src/product-modules/[a-z0-9-]+/tests)/[A-Za-z0-9_./-]{1,200}\.test\.tsx?")
 FRONTEND_TEST_DIR_RE = re.compile(r"ui2/frontend/(?:tests|src/product-modules/[a-z0-9-]+/tests)/")
 FRONTEND_ALWAYS_NAME_RE = re.compile(r"mask|aiview|viewer|replay|role|rbac|permission|authoriz|authgate|route|nav|"
                                      r"module(?:fence|boundary|map)", re.I)
 FRONTEND_WALK_RE = re.compile(r"\breaddirSync\b|\breaddir\s*\(|import\.meta\.glob")
+
+# The import walk (G2858; measured in PO_DECISION_RECORD_2026_12_25_DAYTIME_TESTS_OF_THE_CHANGE.md, "Evidence").
+# Paths are ui2/frontend relative. The walk does not pass through a shell file: every test that renders the application
+# would count for every screen.
+SHELL_FILES = {
+    "src/main.tsx": "the bundle entry: it mounts the whole application",
+    "src/App.tsx": "the route table: it imports every screen and preview",
+}
+# A re-export file that most tests import is followed by name, not stopped: an importer reaches only the files whose
+# export names it mentions.
+NAMED_BARRELS = {
+    "src/auth/adminApi.ts": "re-exports every module's API client; a test of one screen would reach all of them",
+}
+SETUP_FILES = ("tests/setup.ts",)     # vite.config.ts setupFiles: every test loads it
+WALKED_DIRS = ("src/", "tests/", "e2e/")
+CODE_SUFFIXES = (".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs")
+STATEMENT_RE = re.compile(r"""(?:^|;)[ \t]*(import|export)\b([^;'"]*?)\bfrom\s*["']([^"'\n]+)["']""", re.M)
+SIDE_IMPORT_RE = re.compile(r"""(?:^|;)[ \t]*import\s*["']([^"'\n]+)["']""", re.M)
+CALL_IMPORT_RE = re.compile(r"""(?<![\w$])(typeof\s+)?(import|require|vi\.(?:mock|doMock|importActual|importMock))"""
+                            r"""\s*(?:<(?:[^;()<>]|\([^()\n]*\)|<[^<>]*>)*>)?\(\s*["'`]([^"'`$\n]+)["'`]""")
+URL_IMPORT_RE = re.compile(r"""\bnew\s+URL\(\s*["']([^"'\n]+)["']\s*,\s*import\.meta\.url""")
+# No blank before the bracket: screen text such as "the last import (left out)" is not a call.
+VARIABLE_IMPORT_RE = re.compile(r"""(?<![\w$.])import\(\s*(?:(?!["'`\s])|`[^`]*\$\{)""")
+GLOB_RE = re.compile(r"\bimport\.meta\.glob")
+COMMENT_RE = re.compile(r"""("(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|`(?:\\.|[^`\\])*`)|//[^\n]*|/\*.*?\*/""", re.S)
+IDENTIFIER_RE = re.compile(r"[A-Za-z_$][\w$]*")
 
 NIGHTLY_WORKFLOW = "validation.yml"
 NIGHTLY_JOB = "full-regression"      # the job that runs `tools/delivery/nightly_regression.py result`
@@ -79,6 +109,10 @@ NIGHTLY_MAX_AGE_H = 48
 
 class Wide(Exception):
     """The related selection cannot be trusted for this change: today's wide selection runs."""
+
+
+class GiveUp(Exception):
+    """The import walk cannot answer for this change: `vitest related` over the changed files, as before G2858."""
 
 
 # ---------------------------------------------------------------------------------------------- the two switches
@@ -196,6 +230,222 @@ def literal_readers(files: dict[str, str], names: set[str]) -> set[str]:
         return set()
     wanted = re.compile(r"""["'`/](?:%s)["'`?]""" % "|".join(map(re.escape, sorted(names))))
     return {key for key, text in files.items() if wanted.search(text)}
+
+
+# ---------------------------------------------------------------------------------------------- the frontend import walk
+
+def _code_only(text: str) -> str:
+    """`text` without comments; strings stay."""
+    return COMMENT_RE.sub(lambda m: m.group(1) or " ", text)
+
+
+def _top_level(text: str) -> str:
+    """The rest of one declaration with everything inside brackets and strings left out."""
+    out, depth = [], 0
+    for ch in re.sub(r""""(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'""", '""', text[:20000]):
+        if ch in "([{":
+            depth += 1
+        elif ch in ")]}":
+            depth -= 1
+            if depth < 0:
+                break
+        elif depth == 0:
+            if ch == ";" or (ch == "\n" and not "".join(out).rstrip().endswith(",")):
+                break
+            out.append(ch)
+    return "".join(out)
+
+
+class ImportWalk:
+    """Who imports what under ui2/frontend, read lazily; `deps` is the set of files a file leads to."""
+
+    def __init__(self, front: Path):
+        self.front = front
+        self._texts: dict[str, str] = {}
+        self._deps: dict[str, set[str]] = {}
+        self._barrels: dict[str, tuple | None] = {}
+
+    def text(self, path: str) -> str:
+        if path not in self._texts:
+            self._texts[path] = (self.front / path).read_text(encoding="utf-8", errors="replace")
+        return self._texts[path]
+
+    def resolve(self, importer: str, spec: str) -> str | None:
+        """The file a relative or root specifier names (query dropped, so `?raw` counts), "" for a package, None when
+        no such file exists."""
+        clean = spec.split("?")[0].split("#")[0]
+        if not clean.startswith((".", "/")):
+            return ""
+        base = posixpath.normpath(clean.lstrip("/") if clean.startswith("/")
+                                  else posixpath.join(posixpath.dirname(importer), clean))
+        candidates = [base] + [base + s for s in CODE_SUFFIXES + (".d.ts",)] + [base + "/index" + s for s in CODE_SUFFIXES]
+        if base.endswith((".js", ".jsx")):
+            candidates += [base.rsplit(".", 1)[0] + s for s in (".ts", ".tsx")]
+        return next((c for c in candidates if (self.front / c).is_file()), None)
+
+    def imports(self, path: str) -> list[tuple[str, str, str]]:
+        """(kind, clause, target) of every value import of `path`; kind is import, export, side, dynamic or mock."""
+        text = self.text(path)
+        found = []
+        for keyword, clause, spec in STATEMENT_RE.findall(text):
+            if not re.match(r"\s*type(?:\s+[\w$*{]|\s*[{*])", clause):     # `import type` never runs
+                found.append((keyword, clause, spec))
+        found += [("side", "", spec) for spec in SIDE_IMPORT_RE.findall(text)]
+        for typed, call, spec in CALL_IMPORT_RE.findall(text):
+            if not typed:
+                found.append(("dynamic" if call in ("import", "require") else "mock", "", spec))
+        out = []
+        for kind, clause, spec in found:
+            target = self.resolve(path, spec)
+            if target is None:
+                raise GiveUp("unresolved import %s in %s" % (spec[:80], path))
+            if target:
+                out.append((kind, clause, target))
+        out += [("dynamic", "", t) for t in (self.resolve(path, s) for s in URL_IMPORT_RE.findall(text)) if t]
+        return out
+
+    def exports(self, path: str, seen: frozenset = frozenset()) -> tuple[set, set, bool]:
+        """(value names, type names, opaque) that `path` exports; opaque = a form this reader does not know."""
+        code = _code_only(self.text(path))
+        values, types, opaque = set(), set(), False
+        for start in re.finditer(r"(?:^|;)[ \t]*export\b", code, re.M):
+            rest = code[start.end():]
+            listed = re.match(r"\s*(type\s+)?\{([^}]*)\}", rest)
+            star = re.match(r"""\s*(?:type\s+)?\*\s*from\s*["']([^"']+)["']""", rest)
+            declared = re.match(r"\s+(?:declare\s+)?(?:(?:async\s+)?function\b\s*\*?|(?:abstract\s+)?class\s|"
+                                r"(?:const\s+)?enum\s|((?:const|let|var)\s))\s*([\w$]+)", rest)
+            typed = re.match(r"\s+(?:declare\s+)?(?:type|interface)\s+([\w$]+)", rest)
+            spaced = re.match(r"\s*\*\s*as\s+([\w$]+)\s+from\b", rest)
+            if listed:
+                for item in filter(None, (i.strip() for i in listed.group(2).split(","))):
+                    kind = types if listed.group(1) or item.startswith("type ") else values
+                    kind.add(item.split()[-1])
+            elif star:
+                target = self.resolve(path, star.group(1))
+                if not target or target in seen:
+                    opaque = opaque or not target
+                    continue
+                more = self.exports(target, seen | {path})
+                values, types, opaque = values | more[0], types | more[1], opaque or more[2]
+            elif declared:
+                values.add(declared.group(2))
+                if declared.group(1):                   # `export const a = 1, b = 2`
+                    values.update(re.findall(r",\s*([\w$]+)\s*(?::[^=,]*)?=(?!>)", _top_level(rest[declared.end():])))
+            elif typed:
+                types.add(typed.group(1))
+            elif spaced:
+                values.add(spaced.group(1))
+            elif not re.match(r"\s+default\b", rest):
+                opaque = True
+        return values, types, opaque
+
+    def barrel(self, path: str) -> tuple | None:
+        """For a file of re-exports alone: (targets, {value name: targets}, type names, opaque targets); else None."""
+        if path not in self._barrels:
+            statement = re.compile(r"""export\s+(type\s+)?(\*|\{[^}]*\})\s*from\s*["']([^"']+)["']\s*;?""")
+            code = _code_only(self.text(path))
+            if statement.sub("", code).strip():
+                self._barrels[path] = None
+                return None
+            targets, owners, types, opaque = set(), {}, set(), set()
+            for type_only, what, spec in statement.findall(code):
+                target = self.resolve(path, spec)
+                if not target:
+                    raise GiveUp("unresolved import %s in %s" % (spec[:80], path))
+                targets.add(target)
+                if what == "*":
+                    values, more_types, unknown = self.exports(target)
+                    if unknown:
+                        opaque.add(target)
+                else:
+                    items = [i.strip() for i in what[1:-1].split(",") if i.strip()]
+                    values = {i.split()[-1] for i in items if not i.startswith("type ")}
+                    more_types = {i.split()[-1] for i in items if i.startswith("type ")}
+                if type_only:
+                    values, more_types = set(), more_types | values
+                types |= more_types
+                for name in values:
+                    owners.setdefault(name, set()).add(target)
+            self._barrels[path] = (targets, owners, types, opaque)
+        return self._barrels[path]
+
+    def by_name(self, barrel: str, importer: str, kind: str, clause: str) -> set[str]:
+        """What `importer` reaches through a named barrel: the targets whose export names it mentions, all of them when
+        it can use a name without writing it."""
+        parts = self.barrel(barrel)
+        if parts is None:
+            return {barrel}
+        targets, owners, types, opaque = parts
+        everything = targets | {barrel}
+        if kind in ("export", "side", "dynamic"):
+            return everything
+        code = _code_only(self.text(importer))
+        space = re.search(r"\*\s*as\s+([\w$]+)", clause)
+        if space and re.search(r"(?<![\w$.])%s\s*\[|Object\.\w+\(\s*%s\b" % ((re.escape(space.group(1)),) * 2), code):
+            return everything
+        listed = re.search(r"\{([^}]*)\}", clause)
+        for item in filter(None, (i.strip() for i in (listed.group(1) if listed else "").split(","))):
+            if not item.startswith("type ") and item.split()[0] not in owners and item.split()[0] not in types:
+                return everything
+        if kind == "import" and re.match(r"\s*[\w$]+\s*(?:,|$)", clause):      # a default import: nothing to follow
+            return everything
+        mentioned = set(IDENTIFIER_RE.findall(code))
+        return {barrel} | opaque | {t for name in mentioned & set(owners) for t in owners[name]}
+
+    def deps(self, path: str) -> set[str]:
+        if path not in self._deps:
+            found: set[str] = set()
+            barrel = path in NAMED_BARRELS and self.barrel(path) is not None     # its importers lead past it
+            if not barrel and path not in SHELL_FILES and path.startswith(WALKED_DIRS) and path.endswith(CODE_SUFFIXES):
+                code = _code_only(self.text(path))
+                if VARIABLE_IMPORT_RE.search(code):
+                    raise GiveUp("an import of a computed name in %s" % path)
+                if GLOB_RE.search(code) and not re.search(r"\.test\.tsx?$", path):   # such a test always runs
+                    raise GiveUp("import.meta.glob in %s" % path)
+                for kind, clause, target in self.imports(path):
+                    found |= self.by_name(target, path, kind, clause) if target in NAMED_BARRELS else {target}
+            self._deps[path] = found
+        return self._deps[path]
+
+    def reaching(self, roots, targets: set[str]) -> set[str]:
+        """The `roots` that are, or lead to, one of `targets`."""
+        seen, todo, back = set(roots), list(roots), {}
+        while todo:
+            path = todo.pop()
+            for dep in self.deps(path):
+                back.setdefault(dep, set()).add(path)
+                if dep not in seen:
+                    seen.add(dep)
+                    todo.append(dep)
+        found = set(targets) & seen
+        todo = list(found)
+        while todo:
+            for path in back.get(todo.pop(), ()):
+                if path not in found:
+                    found.add(path)
+                    todo.append(path)
+        return found & set(roots)
+
+    def shell_test(self, path: str) -> bool:
+        """A test of the shell itself: it imports a shell file and no product module's code."""
+        text = self.text(path)
+        specs = [spec for _k, _c, spec in STATEMENT_RE.findall(text)] + SIDE_IMPORT_RE.findall(text)
+        direct = {self.resolve(path, spec) for spec in specs}
+        return bool(direct & set(SHELL_FILES)) and not any(str(d).startswith("src/product-modules/") for d in direct)
+
+
+def walked_tests(walk: ImportWalk, tests: dict[str, str], changed: list[str]) -> set[str]:
+    """The test files related to the changed ui2/frontend paths over imports; GiveUp when the walk cannot answer."""
+    for path in changed:
+        if path in SHELL_FILES or path in NAMED_BARRELS:
+            raise GiveUp("a listed shell or re-export file changed: %s" % path)
+        if not path.endswith(CODE_SUFFIXES):
+            raise GiveUp("a changed file that is not code: %s" % path)
+    setup = [p for p in SETUP_FILES if (walk.front / p).is_file()]
+    found = walk.reaching(list(tests) + setup, set(changed))
+    if found & set(setup):
+        raise GiveUp("the test setup reaches a changed file")
+    return found
 
 
 # ---------------------------------------------------------------------------------------------- the selection
@@ -331,8 +581,9 @@ def java_plan(change: dict, sources: Sources, wide: dict, modules: list[str]) ->
             "compile": [":%s:testClasses" % m for m in modules if m in compiled]}
 
 
-def vitest_selection(change: dict, repo: Path) -> list[str]:
-    """The `vitest related` arguments (ui2/frontend relative): the changed files and the tests that always run."""
+def vitest_selection(change: dict, repo: Path) -> tuple[list[str], list[str], str]:
+    """(test files to run, `vitest related` arguments, why the import walk gave up), ui2/frontend relative. One of the
+    two lists is filled: the walk's plain test files, or the changed files and the tests that always run."""
     front = repo / FRONTEND.rstrip("/")
     tests = {}
     for pattern in ("tests/**/*.test.ts*", "src/product-modules/*/tests/**/*.test.ts*"):
@@ -340,9 +591,12 @@ def vitest_selection(change: dict, repo: Path) -> list[str]:
             relative = file.relative_to(front).as_posix()
             if VITEST_TEST_RE.fullmatch(relative):
                 tests[relative] = file.read_text(encoding="utf-8", errors="replace")
+    walk = ImportWalk(front)
     always = {path for path, text in tests.items()
-              if FRONTEND_ALWAYS_NAME_RE.search(path.rsplit("/", 1)[1].split(".")[0]) or FRONTEND_WALK_RE.search(text)}
+              if FRONTEND_ALWAYS_NAME_RE.search(path.rsplit("/", 1)[1].split(".")[0]) or FRONTEND_WALK_RE.search(text)
+              or walk.shell_test(path)}
     selected = set(always)
+    changed: list[str] = []
     code_names, other_names = set(), set()
     for relative, status in change["frontend"]:
         name = relative.rsplit("/", 1)[1]
@@ -362,16 +616,27 @@ def vitest_selection(change: dict, repo: Path) -> list[str]:
         if not VITEST_ARG_RE.fullmatch(relative):
             raise Wide("changed resource read by name: ui2/frontend/%s" % relative)
         selected.add(relative)
+        changed.append(relative)
     named = literal_readers(tests, other_names)
     if named:
         raise Wide("changed resource read by name (%s)" % sorted(named)[0])
     reads = {path: text for path, text in tests.items() if "readFileSync" in text or "?raw" in text}
-    selected |= literal_readers(reads, code_names)
+    readers = literal_readers(reads, code_names)
+    selected |= readers
+    gave_up = ""
+    try:
+        files = always | readers | walked_tests(walk, tests, changed)
+        odd = next((f for f in sorted(files) if not VITEST_PLAIN_RE.fullmatch(f)), None)
+        if odd:
+            raise GiveUp("a test file name the pod does not take: %s" % odd)
+        selected = files
+    except GiveUp as reason:
+        files, gave_up = None, str(reason)[:160]
     if len(selected) > MAX_VITEST_FILES:
         raise Wide("the related selection has more than %d frontend files" % MAX_VITEST_FILES)
     if not selected:
         raise Wide("no frontend test to run")
-    return sorted(selected)
+    return ([], sorted(selected), gave_up) if files is None else (sorted(files), [], "")
 
 
 def select_paths(wide: dict, repo: Path, base: str, head: str = "HEAD") -> dict:
@@ -384,13 +649,15 @@ def select_paths(wide: dict, repo: Path, base: str, head: str = "HEAD") -> dict:
     sources = Sources(repo)
     change = classify(statuses, repo, module_map, sources, base, head)
     result = java_plan(change, sources, wide, modules)
-    result["vitest_related"] = vitest_selection(change, repo) if wide.get("frontend") else []
+    files, related, gave_up = vitest_selection(change, repo) if wide.get("frontend") else ([], [], "")
+    result.update(vitest_files=files, vitest_related=related, vitest_walk=gave_up)
     return result
 
 
 def select(wide: dict, repo: Path, base: str, head: str = "HEAD", run=subprocess.run, now=None, env=None) -> dict:
     """The `related` entry of a pretest_scope verdict `wide`: {"on": True, "why", "nightly", "tasks", "test_filters",
-    "compile", "test_classes", "vitest_related"} or {"on": False, "why", "nightly"} (run the wide set). Never raises."""
+    "compile", "test_classes", "vitest_files", "vitest_related", "vitest_walk"} or {"on": False, "why", "nightly"} (run
+    the wide set). Never raises."""
     nightly = "nightly: not asked"
     try:
         if switch_path(env).exists():
@@ -403,6 +670,8 @@ def select(wide: dict, repo: Path, base: str, head: str = "HEAD", run=subprocess
         return {"on": False, "why": str(reason)[:200], "nightly": nightly}
     except Exception as error:  # fail closed: any doubt runs the wide set
         return {"on": False, "why": "selection error: %s %s" % (type(error).__name__, str(error)[:120]), "nightly": nightly}
-    why = "related: %d Java test class(es) in %d task(s), %d frontend file(s)" % (
-        found["test_classes"], len(found["tasks"]), len(found["vitest_related"]))
+    front = "%d frontend test file(s)" % len(found["vitest_files"])
+    if found["vitest_related"]:
+        front = "`vitest related` over %d frontend file(s) (%s)" % (len(found["vitest_related"]), found["vitest_walk"])
+    why = "related: %d Java test class(es) in %d task(s), %s" % (found["test_classes"], len(found["tasks"]), front)
     return {"on": True, "why": why, "nightly": nightly, **found}

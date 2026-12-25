@@ -181,12 +181,14 @@ def test_a_module_that_is_nearly_all_selected_runs_whole_and_nested_classes_are_
 
 # ---- frontend ---------------------------------------------------------------------------------------------------------
 
-def test_the_frontend_gets_the_changed_files_the_sweeps_and_the_readers_by_name(repo):
+def test_the_frontend_gets_the_related_test_files_the_sweeps_and_the_readers_by_name(repo):
     repo.write("ui2/frontend/src/Panel.tsx", "export const Panel = 2;\n")
     repo.write("ui2/frontend/src/Page.tsx", "export const Page = 2;\n")
     repo.commit()
-    assert repo.select()["vitest_related"] == ["src/Page.tsx", "src/Panel.tsx", "tests/lint.test.ts",
-                                               "tests/previewMasking.test.ts", "tests/words.test.ts"]
+    selection = repo.select()
+    assert selection["vitest_files"] == ["tests/Panel.test.tsx", "tests/lint.test.ts",
+                                         "tests/previewMasking.test.ts", "tests/words.test.ts"]
+    assert selection["vitest_related"] == [] and selection["vitest_walk"] == ""
 
 
 @pytest.mark.parametrize("path,text,why", [
@@ -214,6 +216,123 @@ def test_a_style_a_test_reads_and_a_deleted_file_that_is_still_imported_are_wide
     repo.commit()
     with pytest.raises(related_scope.Wide, match="still imported"):
         repo.select()
+
+
+# ---- the import walk (G2858) ------------------------------------------------------------------------------------------
+
+SWEEPS = ["tests/lint.test.ts", "tests/previewMasking.test.ts"]
+
+
+def walk_tree(repo):
+    """A shell, a re-export file and two module API clients; committed and tagged as the base."""
+    front = {
+        "src/Leaf.tsx": "export const Leaf = 1;\n",
+        "src/Middle.tsx": "import { Leaf } from './Leaf';\nexport const Middle = Leaf;\n",
+        "src/Lazy.tsx": "export const load = () => import('./Leaf');\n",
+        "src/App.tsx": "const Screen = () => import('./Middle');\nexport const App = Screen;\n",
+        "src/product-modules/policy/Screen.tsx": "export const Screen = 1;\n",
+        "src/auth/adminApi.ts": "/** barrel */\nexport { call } from './apiClient';\n"
+                                "export * from '../modules/policy/api';\nexport * from '../modules/backup/api';\n",
+        "src/auth/apiClient.ts": "export function call(path: string, mode = 'a') { return path + mode; }\n",
+        "src/modules/policy/api.ts": "export interface Rule { id: string }\n"
+                                     "export async function listRules(type = 'x', days = 1) { return type + days; }\n",
+        "src/modules/backup/api.ts": "export const listBackups = 1, restoreBackup = 2;\n",
+        "tests/Leaf.test.tsx": "import { Leaf } from '../src/Leaf';\n",
+        "tests/TwoSteps.test.tsx": "import { Middle } from '../src/Middle';\n",
+        "tests/ShellOnly.test.tsx": "import { App } from '../src/App';\n"
+                                    "import '../src/product-modules/policy/Screen';\n",
+        "tests/ShellAndDirect.test.tsx": "import { App } from '../src/App';\nimport '../src/Leaf';\n"
+                                         "import '../src/product-modules/policy/Screen';\n",
+        "tests/Shell.test.tsx": "import { App } from '../src/App';\n",
+        "tests/Dynamic.test.tsx": "import { load } from '../src/Lazy';\n",
+        "tests/Raw.test.tsx": "import text from '../src/Leaf.tsx?raw';\n",
+        "tests/TypeOnly.test.tsx": "import type { Leaf } from '../src/Leaf';\n// the last import (left out)\n",
+        "tests/Rules.test.tsx": "import { listRules, type Rule } from '../src/auth/adminApi';\n",
+        "tests/Backups.test.tsx": "import * as api from '../src/auth/adminApi';\nvi.spyOn(api, 'restoreBackup');\n",
+        "tests/Mocked.test.tsx": "vi.mock('../src/auth/adminApi', () => ({ listBackups: 1 }));\n",
+        "tests/Calls.test.tsx": "import { call } from '../src/auth/adminApi';\nconst type = call('days');\n",
+    }
+    for path, text in front.items():
+        repo.write("ui2/frontend/" + path, text)
+    repo.commit()
+    repo.git("tag", "-f", "base")
+
+
+def walked(repo, path, text):
+    repo.write("ui2/frontend/" + path, text)
+    repo.commit()
+    selection = repo.select()
+    assert selection["vitest_related"] == [], selection["vitest_walk"]
+    return [f for f in selection["vitest_files"] if f not in SWEEPS]
+
+
+def test_the_walk_takes_direct_two_step_dynamic_and_raw_imports_and_stops_at_the_shell(repo):
+    walk_tree(repo)
+    assert walked(repo, "src/Leaf.tsx", "export const Leaf = 2;\n") == [
+        "tests/Dynamic.test.tsx", "tests/Leaf.test.tsx", "tests/Raw.test.tsx",
+        "tests/Shell.test.tsx",                     # a test of the shell itself always runs
+        "tests/ShellAndDirect.test.tsx", "tests/TwoSteps.test.tsx"]      # not ShellOnly, not TypeOnly
+
+
+def test_a_re_export_file_is_followed_by_the_names_an_importer_mentions(repo):
+    walk_tree(repo)
+    found = walked(repo, "src/modules/policy/api.ts", "export const listRules = 2;\n")
+    assert found == ["tests/Rules.test.tsx", "tests/Shell.test.tsx"]      # "type" and "days" are not its exports
+    repo.git("tag", "-f", "base")
+    found = walked(repo, "src/modules/backup/api.ts", "export const listBackups = 3, restoreBackup = 4;\n")
+    assert found == ["tests/Backups.test.tsx", "tests/Mocked.test.tsx", "tests/Shell.test.tsx"]
+
+
+@pytest.mark.parametrize("importer", [
+    "import * as api from '../src/auth/adminApi';\nObject.keys(api);\n",
+    "import * as api from '../src/auth/adminApi';\nconst f = api[name];\n",
+    "import { somethingUnknown } from '../src/auth/adminApi';\n",
+    "const api = await import('../src/auth/adminApi');\n",
+])
+def test_an_importer_that_can_use_any_name_gets_everything_behind_the_re_export_file(repo, importer):
+    walk_tree(repo)
+    repo.write("ui2/frontend/tests/Any.test.tsx", importer)
+    repo.commit()
+    repo.git("tag", "-f", "base")
+    assert "tests/Any.test.tsx" in walked(repo, "src/modules/backup/api.ts", "export const listBackups = 5;\n")
+
+
+@pytest.mark.parametrize("path,text,why", [
+    ("src/App.tsx", "export const App = 2;\n", "listed shell or re-export file changed"),
+    ("src/auth/adminApi.ts", "export * from '../modules/policy/api';\n", "listed shell or re-export file changed"),
+    ("src/Leaf.tsx", "import './Nope';\nexport const Leaf = 2;\n", "unresolved import"),
+    ("src/Leaf.tsx", "export const Leaf = (name: string) => import(name);\n", "computed name"),
+    ("src/Leaf.tsx", "export const Leaf = import.meta.glob('./*.ts');\n", "import.meta.glob"),
+    ("src/theme.css", "a { b: c }\n", "not code"),
+])
+def test_where_the_walk_gives_up_vitest_related_runs_as_before(repo, path, text, why):
+    walk_tree(repo)
+    repo.write("ui2/frontend/" + path, text)
+    repo.commit()
+    selection = repo.select()
+    assert selection["vitest_files"] == [] and why in selection["vitest_walk"]
+    assert "ui2/frontend/" + path in ["ui2/frontend/" + f for f in selection["vitest_related"]]
+    assert set(SWEEPS) <= set(selection["vitest_related"])
+
+
+def test_a_test_setup_that_reaches_the_change_keeps_the_wider_behaviour(repo):
+    walk_tree(repo)
+    repo.write("ui2/frontend/tests/setup.ts", "import '../src/Middle';\n")
+    repo.commit()
+    repo.git("tag", "-f", "base")
+    repo.write("ui2/frontend/src/Leaf.tsx", "export const Leaf = 3;\n")
+    repo.commit()
+    assert "test setup" in repo.select()["vitest_walk"]
+
+
+def test_the_listed_files_exist_and_the_walk_reads_the_whole_live_frontend():
+    front = ROOT / "ui2" / "frontend"
+    for path in list(related_scope.SHELL_FILES) + list(related_scope.NAMED_BARRELS) + list(related_scope.SETUP_FILES):
+        assert (front / path).is_file(), path
+    walk = related_scope.ImportWalk(front)
+    assert all(walk.barrel(path) is not None and not walk.barrel(path)[3] for path in related_scope.NAMED_BARRELS)
+    tests = [f.relative_to(front).as_posix() for f in front.glob("tests/**/*.test.ts*")]
+    walk.reaching(tests, set())           # an import the walk cannot follow would make every frontend change wider
 
 
 # ---- wide, fail closed ------------------------------------------------------------------------------------------------
@@ -357,6 +476,11 @@ def test_java_scoped_without_narrow_arguments_takes_the_related_selection(monkey
     monkeypatch.setattr(pretest_scope, "related_of", lambda *a: RELATED)
     scope, _ = driver.build_scope(ROOT, "origin/main", "scoped", False, False)
     assert scope["java"] == "scoped" and scope["tasks"] == RELATED["tasks"] and scope["vitest_related"]
+    plain = dict(RELATED, vitest_related=[], vitest_files=["tests/A.test.tsx"])
+    monkeypatch.setattr(pretest_scope, "related_of", lambda *a: plain)
+    scope, _ = driver.build_scope(ROOT, "origin/main", "scoped", False, False)
+    assert scope["vitest"] and scope["vitest_files"] == ["tests/A.test.tsx"] and "vitest_related" not in scope
+    assert jt_hosta.plan_for(dict(wide, related=plain), False)["vitest_files"] == ["tests/A.test.tsx"]
     monkeypatch.setattr(pretest_scope, "related_of", lambda *a: {"on": False, "why": "red"})
     scope, _ = driver.build_scope(ROOT, "origin/main", "scoped", False, False)
     assert scope == {"java": "full", "tasks": [], "integration": False, "vitest": False}
