@@ -14,11 +14,13 @@ import { m3 } from "../../../theme/m3Theme";
 import { RADIUS } from "../../../theme/tokens";
 import { TopologyRebuildAction } from "../pathanalysis/TopologyRebuildAction";
 import { MapCanvas, ShapeOutline } from "./MapCanvas";
+import { MapClosedGroup } from "./MapClosedGroup";
 import { MapList } from "./MapList";
 import { MapSidePanel } from "./MapSidePanel";
 import { MapTrace, type Traced } from "./MapTrace";
+import { canvasShape, layoutDrawing, placeOpened } from "./mapLayout";
 import {
-  DEVICE_TYPE_WORD, buildDrawing, buildModel, layoutDrawing, pathOverlay, search, visibleIds, type DeviceType, type MapUnit,
+  DEVICE_TYPE_WORD, buildDrawing, buildModel, openDrawing, pathOverlay, search, visibleIds, type DeviceType, type MapUnit,
 } from "./mapModel";
 
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
@@ -67,7 +69,9 @@ function Legend() {
           <Typography variant="caption" sx={{ color: m3.onSurfaceVar }}>{word}</Typography>
         </Stack>
       ))}
-      <Typography variant="caption" sx={{ color: m3.onSurfaceVar }}>Lines are shared networks; a network only one unit is on is counted on the unit.</Typography>
+      <Typography variant="caption" sx={{ color: m3.onSurfaceVar }}>
+        Lines are shared networks and exits. A network only one unit is on, and an exit only one unit uses, are counted on the unit; choosing it draws its exits. A dotted line joins a point that stands for the same address on several networks (not proven to be one device).
+      </Typography>
     </Stack>
   );
 }
@@ -114,8 +118,10 @@ export function NetworkMapPanel() {
 function BuiltMap({ data, reload }: { readonly data: TopologyMapResponse; readonly reload: () => void }) {
   const model = useMemo(() => buildModel(data), [data]);
   const drawing = useMemo(() => buildDrawing(model), [model]);
-  // Laid out once on everything, so that a filter hides without moving what stays.
-  const positions = useMemo(() => layoutDrawing(drawing), [drawing]);
+  // The rows follow the shape of the window the map was opened in; choosing or resizing later moves nothing.
+  const [shape] = useState(() => canvasShape(window.innerWidth, window.innerHeight));
+  // Laid out once on the start drawing, so that a filter or a choice does not move what stays.
+  const layout = useMemo(() => layoutDrawing(drawing, shape.width / shape.height), [drawing, shape]);
   const [view, setView] = useState<"map" | "list">("map");
   const [query, setQuery] = useState("");
   const [vendors, setVendors] = useState<readonly string[]>([]);
@@ -130,12 +136,24 @@ function BuiltMap({ data, reload }: { readonly data: TopologyMapResponse; readon
   const visible = useMemo(() => {
     const passes = (unit: MapUnit) => (vendors.length === 0 || vendors.includes(unit.vendor))
       && (labelValues.length === 0 || unit.deviceIds.some((id) => passesLabelFilter(labels, "DEVICE", id, labelValues)));
-    return visibleIds(model, drawing, passes, overlay?.unitIds);
-  }, [model, drawing, vendors, labels, labelValues, overlay]);
+    return visibleIds(model, passes, overlay?.unitIds);
+  }, [model, vendors, labels, labelValues, overlay]);
   const matches = useMemo(() => found.matches.filter((id) => visible.has(id)), [found, visible]);
   const hiddenMatches = found.matches.length - matches.length;
   const shownUnits = model.units.filter((u) => visible.has(u.id)).length;
   const allVendors = [...new Set(model.units.map((u) => u.vendor))].sort();
+  const opened = useMemo(() => openDrawing(model, drawing, {
+    ids: [...matches.filter((id) => model.pointById.has(id)), ...(overlay ? [...overlay.unitIds, ...(overlay.leavesTo ? [overlay.leavesTo] : [])] : [])],
+    chosen: selected,
+  }), [model, drawing, matches, overlay, selected]);
+  const positions = useMemo(() => placeOpened(layout.positions, opened), [layout, opened]);
+  // The closed group opens by itself when a search finds one of its units or a filter is on; the reader's own click wins.
+  const closed = drawing.closed.filter((id) => visible.has(id));
+  const filtered = vendors.length > 0 || labelValues.length > 0;
+  const foundClosed = closed.some((id) => matches.includes(id) || (drawing.hidden.get(id) ?? []).some((p) => matches.includes(p)));
+  const groupKey = JSON.stringify([query.trim(), vendors, labelValues]);
+  const [toggled, setToggled] = useState<{ readonly key: string; readonly open: boolean } | null>(null);
+  const groupOpen = toggled?.key === groupKey ? toggled.open : closed.length > 0 && (foundClosed || filtered);
 
   return (
     <Stack spacing={1.5} data-testid="network-map">
@@ -188,13 +206,17 @@ function BuiltMap({ data, reload }: { readonly data: TopologyMapResponse; readon
         {model.units.length === 0 ? (
           <StatePanel variant="empty" title="No unit in the snapshot" body="The topology was built from no firewall inventory, so there is nothing to draw." />
         ) : view === "map" ? (
-          <MapCanvas model={model} drawing={drawing} positions={positions} visible={visible} selected={selected}
-            matches={matches} overlay={overlay} onSelect={setSelected} />
+          <MapCanvas model={model} drawing={opened} positions={positions} visible={visible} selected={selected}
+            matches={matches} overlay={overlay} onSelect={setSelected} layout={layout} shape={shape} />
         ) : (
           <MapList model={model} visible={visible} selected={selected} matches={matches} overlay={overlay} onSelect={setSelected} />
         )}
         {selected ? <MapSidePanel model={model} selected={selected} labels={labels} onSelect={setSelected} /> : null}
       </Box>
+      {view === "map" ? (
+        <MapClosedGroup model={model} ids={closed} total={drawing.closed.length} hidden={drawing.hidden} matches={matches}
+          selected={selected} open={groupOpen} onToggle={(open) => setToggled({ key: groupKey, open })} onSelect={setSelected} />
+      ) : null}
       <Legend />
     </Stack>
   );
