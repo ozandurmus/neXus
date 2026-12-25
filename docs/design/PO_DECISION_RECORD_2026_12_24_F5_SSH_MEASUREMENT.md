@@ -13,7 +13,9 @@ and it is not edited in place.
 prompt, no secret-shaped property; S8, S9 and S10 were `EMPTY`. The names and counts are read into
 `F5_REGULAR_READ_CONTRACT_2026_12_25.md` (DRAFT) section 1. This approves nothing further.
 
-No regular read is approved. No collection, schedule or capability step may issue these commands.
+**Note 2026-12-25 (regular read).** Approved separately by `PO_DECISION_RECORD_2026_12_25_F5_REGULAR_READ.md`.
+
+This record approves no regular read. Under it, no collection, schedule or capability step may issue these commands.
 
 ## 1. Why
 

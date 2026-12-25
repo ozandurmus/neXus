@@ -11,7 +11,46 @@ export const isUndecided = (value: SourceReachResult | null) =>
   value === "UNKNOWN" || value === "TO_BE_CHECKED" || value === "NOT_THROUGH_ENTRY";
 
 /** The firewall the destination sits behind, or one the path crosses on the way there. */
-const isOnPath = (row: SourceReachRow, policyId: string) => row.behind === policyId || row.crossed.includes(policyId);
+export const isOnPath = (row: SourceReachRow, policyId: string) => row.behind === policyId || row.crossed.includes(policyId);
+
+/** One of the two groups: the rows the source address decides, or the ones that also need a user. */
+export function groupOf(answer: SourceReachAnswer, needsUser: boolean): SourceReachAnswer {
+  return { ...answer, rows: answer.rows.filter(row => row.needsUser === needsUser), moreRows: needsUser ? answer.userMoreRows : answer.moreRows };
+}
+
+const rowKey = (group: number, row: SourceReachRow) =>
+  [group, row.ruleId, row.destination, row.addresses, row.services.join(",")].join("\u0000");
+
+const earliest = (stamps: readonly (string | null)[]) => stamps.reduce<string | null>((oldest, stamp) =>
+  stamp !== null && !Number.isNaN(Date.parse(stamp)) && (oldest === null || Date.parse(stamp) < Date.parse(oldest)) ? stamp : oldest, null);
+
+/**
+ * An answer of every firewall that came in parts: the later part states the results and counts over both, the earlier
+ * one adds the cells of the firewalls it compared.
+ */
+export function mergeParts(earlier: SourceReachAnswer, later: SourceReachAnswer): SourceReachAnswer {
+  const offset = later.cells.length;
+  const cells = [...later.cells, ...earlier.cells];
+  const before = new Map(earlier.rows.map(row => [rowKey(row.group, row), row]));
+  const groupBefore = later.groups.map(group => earlier.groups.findIndex(old =>
+    old.entryPolicyId === group.entryPolicyId && group.sources.every(source => old.sources.includes(source))));
+  const rows = later.rows.map(row => {
+    const old = before.get(rowKey(groupBefore[row.group] ?? -1, row));
+    if (!old) return row;
+    const have = new Set(row.others.map(index => cells[index]?.policyId));
+    const added = old.others.filter(index => !have.has(earlier.cells[index]?.policyId)).map(index => index + offset);
+    return { ...row, others: [...row.others, ...added] };
+  });
+  const columns = [...later.columns, ...earlier.columns.filter(column => !later.columns.some(c => c.policyId === column.policyId))]
+    .sort((a, b) => Number(a.destinationsBehind === 0) - Number(b.destinationsBehind === 0) || a.label.localeCompare(b.label));
+  return {
+    ...later, rows, cells, columns,
+    policiesNotRead: [...new Set([...earlier.policiesNotRead, ...later.policiesNotRead])].sort(),
+    oldestSnapshot: earliest(columns.map(column => column.collectedAt)),
+    snapshotsUsed: columns.length,
+    snapshotsOfUnknownAge: columns.filter(column => column.collectedAt === null || Number.isNaN(Date.parse(column.collectedAt))).length,
+  };
+}
 
 export const STATE_WORD: Readonly<Record<SourceReachRow["state"], string>> = {
   COMPARED: "compared", ICMP_ONLY: "ICMP only", MULTICAST: "multicast destination", SOURCE_SUBNET: "the source's own network",
@@ -46,7 +85,7 @@ export function slot(answer: SourceReachAnswer, row: SourceReachRow, policyId: s
   if (scope === "behind" && !isOnPath(row, policyId)) return { kind: "not-in-front" };
   const found = row.others.map(index => answer.cells[index]).find(cell => cell?.policyId === policyId);
   if (found) return { kind: "cell", cell: found };
-  return !answer.allFirewalls && !isOnPath(row, policyId) ? { kind: "not-evaluated" } : { kind: "not-read" };
+  return (!answer.allFirewalls || answer.resume !== undefined) && !isOnPath(row, policyId) ? { kind: "not-evaluated" } : { kind: "not-read" };
 }
 
 const isProblem = (value: SourceReachResult | null | undefined) => value === "BLOCKED" || value === "PARTLY";

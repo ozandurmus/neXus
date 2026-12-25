@@ -2,10 +2,10 @@
 
 ## Status
 
-**DRAFT -- DO NOT FREEZE.** Approves no command, gate row, frequency, command context, credential use, migration or
-code; the Product Owner decides (section 10). `PO_DECISION_RECORD_2026_12_24_F5_SSH_MEASUREMENT.md` ("MR") approved one
-measurement only: no collection or schedule may issue these commands. Written 2026-12-25, document only; no device was
-contacted to write it.
+**FROZEN -- PO APPROVED 2026-12-25** by `PO_DECISION_RECORD_2026_12_25_F5_REGULAR_READ.md` (RATIFIED), which answers D-1 to
+D-5 with the recommendation of section 10. What this text marks `UNKNOWN` stays `UNKNOWN`: freezing settles no vendor
+semantic. Written 2026-12-25, document only; no device was contacted to write it.
+`PO_DECISION_RECORD_2026_12_24_F5_SSH_MEASUREMENT.md` ("MR") approved one measurement only.
 
 Inputs: MR (second run, 2026-12-25); `TOPOLOGY_SOURCES_DESIGN_2026_11_14.md` (DRAFT, "TS"); the pattern of
 `NETSCALER_REGULAR_READ_CONTRACT_2026_12_24.md` (DRAFT); vendor sources of section 11 ([V1]...).
@@ -60,7 +60,7 @@ Trace uses the data only after the load-balancer semantics freeze (TS step T1) a
   sync is off by default [V11]. So one member's answer is never stored as the other's. The same floating address and
   route domain on two units is a **candidate** pair only: shown, never merged; a hop through it carries
   `LB_PAIR_SYNC_NOT_READ`; differing virtual servers make it `UNKNOWN`. This departs from 2026-11-14 Q6 (X-3, D-4).
-- Identity and HA reads would be a separate, unmeasured proposal; this draft proposes no literal for them.
+- Identity and HA reads would be a separate, unmeasured proposal; this contract proposes no literal for them.
 
 ## 4. The regular read set
 
@@ -114,7 +114,7 @@ regular gate rows are new signed-off rows under their own platform scope; the me
 Manual runs only (a `security_admin`, existing business-hours acknowledgement) until the unit kind is
 `REAL_ENV_VALIDATED`; then one scheduled run per unit per day in the 06:00 Europe/Istanbul job window, plus manual runs.
 No unit starts at or after 08:00; it is recorded `NOT_RUN (WINDOW_CLOSED)` (two at once allows about 94 s per unit).
-aiview is not named for this read by the 2026-12-25 record; that needs its own line.
+aiview: section 4 of the approving record.
 
 ## 5. Reading an answer
 
@@ -188,7 +188,7 @@ bodies, profiles, persistence, certificates, member or server health, `creation-
 
 | # | Between | Finding |
 | --- | --- | --- |
-| X-1 | TS 2.3, 3.3 (DRAFT) and 2026-11-14 Q4 (RATIFIED) vs this draft | They describe HTTPS REST with CA validation; SSH has a host key instead |
+| X-1 | TS 2.3, 3.3 (DRAFT) and 2026-11-14 Q4 (RATIFIED) vs this contract | They describe HTTPS REST with CA validation; SSH has a host key instead |
 | X-2 | 2026-11-14 Q11 (RATIFIED: versions are not read) vs S1 | S1 reads the version; keeping major.minor needs D-1 to say so |
 | X-3 | 2026-11-14 Q6 (RATIFIED: one unit per pair is read) vs section 3 | Pairs cannot be told from the reads; D-4 |
 | X-4 | MR section 3 (a changed key sends nothing) vs 2026-12-23 SSH record (read jobs follow the stored `WARN` / `STRICT` mode) | The measurement job runs on the read transport, so `WARN` may connect; D-2 |
@@ -217,7 +217,7 @@ by the lane. Gate rows and fixtures are guarded paths (held for release).
 Order: D-1 to D-5; R1-R4; R5-R9; V1 any time after D-5; R10 after V1; R11 last. Value formats (ports, `%`, partition
 prefixes) are confirmed on the first real reads, comparing locally with what the network team sees.
 
-## 10. Decisions for the Product Owner
+## 10. Decisions for the Product Owner (answered 2026-12-25: yes to all five)
 
 | # | Question in plain words | Recommendation |
 | --- | --- | --- |

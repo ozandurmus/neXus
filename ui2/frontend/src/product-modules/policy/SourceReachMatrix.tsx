@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useMemo, useState, type ReactNode } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   Box, Button, ButtonBase, Checkbox, Dialog, DialogActions, DialogContent, DialogTitle, FormControlLabel, Stack, Table,
   TableBody, TableCell, TableHead, TableRow, TextField, ToggleButton, ToggleButtonGroup, Typography,
@@ -11,7 +11,8 @@ import { navigateTo } from "../../app-shell/urlParams";
 import { m3 } from "../../theme/m3Theme";
 import { RADIUS, UNKNOWN_HATCH } from "../../theme/tokens";
 import {
-  DEFAULT_FILTER, STATE_WORD, VALUE_WORD, isUndecided, slot, visibleColumns, visibleRows, type MatrixColumn, type MatrixFilter,
+  DEFAULT_FILTER, STATE_WORD, VALUE_WORD, isOnPath, isUndecided, slot, visibleColumns, visibleRows,
+  type MatrixColumn, type MatrixFilter,
 } from "./sourceReachModel";
 
 /** Rows drawn at first and added by "Show more": a wide matrix of many rows stays usable. */
@@ -60,6 +61,7 @@ function PortDialog({ selected, onClose }: { readonly selected: Selected; readon
     <Dialog open onClose={onClose} maxWidth="md" fullWidth aria-labelledby="source-reach-ports-title">
       <DialogTitle id="source-reach-ports-title">{destination} at {policy}: {VALUE_WORD[cell.value]}</DialogTitle>
       <DialogContent>
+        {cell.layerWords ? <Typography variant="body2" sx={{ mb: 1 }}>{cell.layerWords}</Typography> : null}
         {cell.ports.length === 0 ? (
           <Typography variant="body2">Unknown for every port: {cell.reasons.join(", ") || "no reason was recorded"}.</Typography>
         ) : (
@@ -113,6 +115,19 @@ function behindWords(answer: SourceReachAnswer, row: SourceReachRow): string {
   return column ? `Behind ${column.label}` : "Behind a firewall whose policy could not be read";
 }
 
+/** Where a later ordered layer is why a row is not known: what the layers of the entry policy and the way's firewalls say. */
+function layerLines(answer: SourceReachAnswer, row: SourceReachRow): string[] {
+  if (row.result !== "UNKNOWN") return [];
+  const entry = row.entry === null ? undefined : answer.cells[row.entry];
+  const lines = entry?.layerWords ? [`Entry policy: ${entry.layerWords}`] : [];
+  row.others.map(index => answer.cells[index]).forEach(cell => {
+    if (cell?.layerWords && isOnPath(row, cell.policyId)) {
+      lines.push(`${answer.columns.find(c => c.policyId === cell.policyId)?.label ?? "Firewall on the path"}: ${cell.layerWords}`);
+    }
+  });
+  return lines;
+}
+
 function MatrixRow({ answer, row, columns, filter, open }: {
   readonly answer: SourceReachAnswer; readonly row: SourceReachRow; readonly columns: readonly MatrixColumn[];
   readonly filter: MatrixFilter; readonly open: (selected: Selected) => void;
@@ -125,6 +140,7 @@ function MatrixRow({ answer, row, columns, filter, open }: {
         <Typography variant="body2" sx={{ fontWeight: 600, overflowWrap: "anywhere" }}>{row.destination}</Typography>
         <Muted>{[row.addresses, row.services.join(", ")].filter(Boolean).join(" · ")}</Muted>
         <Typography variant="caption" sx={{ display: "block", color: m3.onSurfaceVar }}>{behindWords(answer, row)}</Typography>
+        {layerLines(answer, row).map(line => <Typography key={line} variant="caption" sx={{ display: "block" }}>{line}</Typography>)}
       </TableCell>
       <TableCell>{row.result === null ? <Muted>not compared: {STATE_WORD[row.state]}</Muted> : <ValueChip value={row.result} />}</TableCell>
       <TableCell>
@@ -150,8 +166,11 @@ function MatrixRow({ answer, row, columns, filter, open }: {
   );
 }
 
-export function SourceReachMatrix({ answer, waiting, evaluateAll }: {
+export function SourceReachMatrix({ answer, waiting, evaluateAll, label = "Source reach matrix", emptyText }: {
   readonly answer: SourceReachAnswer;
+  readonly label?: string;
+  /** Why there is no row at all, where the usual words would not be true. */
+  readonly emptyText?: string;
   /** Another computation of this answer is under way; all firewalls are asked for after it. */
   readonly waiting: boolean;
   readonly evaluateAll: () => void;
@@ -166,8 +185,10 @@ export function SourceReachMatrix({ answer, waiting, evaluateAll }: {
   const change = (next: Partial<MatrixFilter>) => { setFilter(previous => ({ ...previous, ...next })); setLimit(ROW_STEP); };
   const wantsAll = filter.scope === "all" && !answer.allFirewalls;
   // Asked once per answer: a failed request is asked again only when "All firewalls" is chosen again.
+  const askedFor = useRef<SourceReachAnswer | null>(null);
   useEffect(() => {
-    if (wantsAll && !waiting) evaluateAll();
+    if (!wantsAll) askedFor.current = null;
+    else if (!waiting && askedFor.current !== answer) { askedFor.current = answer; evaluateAll(); }
   }, [wantsAll, waiting, answer]); // eslint-disable-line react-hooks/exhaustive-deps
 
   return (
@@ -189,12 +210,12 @@ export function SourceReachMatrix({ answer, waiting, evaluateAll }: {
       </Typography>
       {rows.length === 0 ? (
         <Typography variant="body2" data-testid="source-reach-no-rows">
-          {answer.rows.length === 0 ? "No destination: no permit rule of the entry policy names one for these sources." : "No row matches the filters."}
+          {answer.rows.length === 0 ? emptyText ?? "No destination: no permit rule of the entry policy names one for these sources." : "No row matches the filters."}
         </Typography>
       ) : (
-        <Box data-testid="source-reach-scroll" tabIndex={0} role="region" aria-label="Source reach matrix, scrolls sideways"
+        <Box data-testid="source-reach-scroll" tabIndex={0} role="region" aria-label={`${label}, scrolls sideways`}
           sx={{ overflow: "auto", maxWidth: "100%", minWidth: 0, maxHeight: 600, border: `1px solid ${m3.outlineVar}`, borderRadius: `${RADIUS.card}px`, bgcolor: m3.scLowest }}>
-          <Table size="small" stickyHeader aria-label="Source reach matrix">
+          <Table size="small" stickyHeader aria-label={label}>
             <TableHead>
               <TableRow>
                 <TableCell sx={{ position: "sticky", left: 0, zIndex: 3, bgcolor: m3.scLow }}>Destination</TableCell>

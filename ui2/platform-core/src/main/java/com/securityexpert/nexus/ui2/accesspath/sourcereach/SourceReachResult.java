@@ -51,10 +51,13 @@ public record SourceReachResult(List<SourceAnswer> sources) {
      * @param problem                   why this source has no rows at all ({@code null}: it was evaluated)
      * @param entryRules                permit rules of the entry policy that match the source
      * @param destinationAnyLeftOut     how many of them have destination ANY and are therefore in no row
-     * @param rowsLeftOut               rows beyond the row limit
+     * @param rowsLeftOut               rows beyond the row limit, of rules that need no user
+     * @param userEntryRules            how many of {@code entryRules} also need a user ({@link Row#needsUser})
+     * @param userDestinationAnyLeftOut how many of {@code destinationAnyLeftOut} also need a user
+     * @param userRowsLeftOut           rows beyond the row limit, of rules that also need a user
      */
     public record SourceAnswer(String source, String problem, int entryRules, int destinationAnyLeftOut, List<Row> rows,
-            int rowsLeftOut) {
+            int rowsLeftOut, int userEntryRules, int userDestinationAnyLeftOut, int userRowsLeftOut) {
     }
 
     /** A rule, by the identity its own policy stored. */
@@ -70,17 +73,43 @@ public record SourceReachResult(List<SourceAnswer> sources) {
      * @param services     the ports of the rule that are compared
      * @param entry        what the entry policy itself decides, in its own order; {@code null} unless {@code COMPARED}
      * @param others       one cell per other policy; empty unless {@code COMPARED}
+     * @param needsUser    the rule also needs a user: the source address alone does not decide it
      */
     public record Row(RuleRef entryRule, boolean sourceProven, String destination, String addresses, List<String> services,
-            RowState state, Cell entry, List<Cell> others) {
+            RowState state, Cell entry, List<Cell> others, boolean needsUser) {
+
+        public Row(RuleRef entryRule, boolean sourceProven, String destination, String addresses, List<String> services,
+                RowState state, Cell entry, List<Cell> others) {
+            this(entryRule, sourceProven, destination, addresses, services, state, entry, others, false);
+        }
     }
 
     /**
      * @param reasons why something is UNKNOWN; empty otherwise
      * @param ports   each port result with the rule that decided it
+     * @param layers  where an ordered layer after the first is why the answer is UNKNOWN: what each layer says; else empty
      */
     public record Cell(String policyId, String policyName, CellValue value, String basis, List<String> reasons,
-            List<PortResult> ports) {
+            List<PortResult> ports, List<Layer> layers) {
+
+        public Cell(String policyId, String policyName, CellValue value, String basis, List<String> reasons,
+                List<PortResult> ports) {
+            this(policyId, policyName, value, basis, reasons, ports, List.of());
+        }
+    }
+
+    /**
+     * What one ordered layer says of what reached it. No layer without a matching rule is taken as accept or drop beyond
+     * what its own rules give.
+     *
+     * @param number          from 1
+     * @param permits         the rules by which it permits, in the order met
+     * @param drops           the rules by which it drops
+     * @param droppedNoRule   a part is dropped because no rule of the layer matches
+     * @param unknown         why a part is not known; empty when the layer is known
+     */
+    public record Layer(int number, String name, List<RuleRef> permits, List<RuleRef> drops, boolean droppedNoRule,
+            List<String> unknown) {
     }
 
     /**

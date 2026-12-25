@@ -12,13 +12,14 @@ const port = (verdict: "PASSES" | "DROPPED", ports: string, rule: string) => ({
 const cell = (policyId: string, value: SourceReachValue, ports: ReturnType<typeof port>[] = []) =>
   ({ policyId, value, reasons: value === "UNKNOWN" ? ["zone evidence not collected"] : [], ports });
 const row = (destination: string, result: SourceReachResult, behind: string | null, others: number[]): SourceReachRow => ({
-  group: 0, ruleId: "entry-id/web", ruleNumber: "12", ruleName: "RULE-WEB", section: "", sourceProven: true, destination,
+  group: 0, ruleId: "entry-id/web", ruleNumber: "12", ruleName: "RULE-WEB", section: "", sourceProven: true, needsUser: false, destination,
   addresses: "198.51.100.7", services: ["tcp/443", "tcp/8080"], state: "COMPARED", result, behind, crossed: [], firewallNote: null, entry: 0, others,
 });
 
 const answer: SourceReachAnswer = {
   computedAt: "2026-12-24T10:00:00Z", limitation: "",
-  counts: { reachable: 0, partly: 1, blocked: 0, undecided: 1, notCompared: 0 },
+  counts: { reachable: 0, partly: 1, blocked: 0, undecided: 1, notCompared: 0, reasons: [] },
+  userCounts: { reachable: 0, partly: 0, blocked: 0, undecided: 0, notCompared: 0, reasons: [], rows: 0 }, userMoreRows: 0,
   oldestSnapshot: "2026-12-20T10:00:00Z", snapshotsUsed: 3, snapshotsOfUnknownAge: 0,
   oldestInventory: "2026-12-23T10:00:00Z", firewallsWithoutInventory: 0, firewallsInPolicies: 3,
   columns: [
@@ -26,7 +27,7 @@ const answer: SourceReachAnswer = {
     { policyId: "other-id", label: "POL-OTHER [FW-BRAVO-02]", destinationsBehind: 0, collectedAt: "2026-12-21T10:00:00Z" },
   ],
   groups: [{ sources: ["192.0.2.10"], entryPolicyId: "entry-id", entryPolicy: "POL-ENTRY [FW-JULIET-06]", entryRules: 1,
-    destinationAnyRules: 0, destinationsNotComputed: 0 }],
+    destinationAnyRules: 0, destinationsNotComputed: 0, userEntryRules: 0, userDestinationAnyRules: 0, userDestinationsNotComputed: 0 }],
   rows: [row("SRV-WEB", "PARTLY", "edge-id", [1, 2]), row("SRV-LOST", "UNKNOWN", null, [3, 2])],
   cells: [
     cell("entry-id", "PASSES", [port("PASSES", "tcp/443", "RULE-ENTRY")]),
@@ -48,7 +49,7 @@ const toAsk: SourceReachAnswer = {
 };
 const asked: SourceReachAnswer = {
   ...answer,
-  counts: { reachable: 1, partly: 1, blocked: 0, undecided: 0, notCompared: 0 },
+  counts: { reachable: 1, partly: 1, blocked: 0, undecided: 0, notCompared: 0, reasons: [] },
   rows: [answer.rows[0], {
     ...answer.rows[1], result: "NO_OTHER_FIREWALL", firewallNote: "Firewall in front: Tufin's opinion: no other firewall",
   }],
@@ -114,7 +115,7 @@ describe("Source reach", () => {
     expect(await screen.findByRole("group", { name: "destinations partly reachable: 1" })).toBeInTheDocument();
     expect(screen.getByRole("group", { name: "destinations reachable: 0" })).toBeInTheDocument();
     expect(screen.getByRole("group", { name: "destinations blocked: 0" })).toBeInTheDocument();
-    expect(screen.getByRole("group", { name: "destinations undecided: 1" })).toBeInTheDocument();
+    expect(screen.getByRole("group", { name: "destinations not known: 1" })).toBeInTheDocument();
     expect(screen.getByTestId("source-reach-limitation")).toHaveTextContent(SOURCE_REACH_LIMITATION);
     expect(screen.getByTestId("source-reach-limitation")).toHaveTextContent(/Oldest policy snapshot used: \d+ d ago/);
     expect(headers().some(h => h.startsWith("POL-EDGE"))).toBe(true);
@@ -228,7 +229,7 @@ describe("Source reach", () => {
 
   it("offers the candidate entry policies as choices and runs again with the chosen one", async () => {
     const open: SourceReachAnswer = { ...answer, groups: [], rows: [], cells: [], columns: [],
-      counts: { reachable: 0, partly: 0, blocked: 0, undecided: 0, notCompared: 0 },
+      counts: { reachable: 0, partly: 0, blocked: 0, undecided: 0, notCompared: 0, reasons: [] },
       unresolved: [{ source: "192.0.2.10", why: "SEVERAL_OWNERS", message: "several policies have a firewall with an interface on its network",
         candidates: [{ policyId: "entry-id", label: "POL-ENTRY [FW-JULIET-06]" }], moreCandidates: 0 }] };
     const calls = stub(body => json(body.policyId ? answer : open));
@@ -243,7 +244,7 @@ describe("Source reach", () => {
   });
 
   it("says what an empty answer means", async () => {
-    stub(() => json({ ...answer, rows: [], cells: [], counts: { reachable: 0, partly: 0, blocked: 0, undecided: 0, notCompared: 0 },
+    stub(() => json({ ...answer, rows: [], cells: [], counts: { reachable: 0, partly: 0, blocked: 0, undecided: 0, notCompared: 0, reasons: [] },
       groups: [{ ...answer.groups[0], entryRules: 0, destinationAnyRules: 2 }] }));
     await show();
     expect(await screen.findByText(/no permit rule of POL-ENTRY \[FW-JULIET-06\] matches/)).toBeInTheDocument();
@@ -298,5 +299,56 @@ describe("Source reach", () => {
     expect(screen.getByRole("button", { name: "Show" })).toBeDisabled();
     await waitFor(() => expect(calls.length).toBeGreaterThan(0));
     expect(calls.some(c => c.path.endsWith("/source-reach"))).toBe(false);
+  });
+
+  it("keeps the rules for named users closed, apart from the numbers, and says the most frequent reasons", async () => {
+    const userRow: SourceReachRow = { ...row("SRV-STAFF", "UNKNOWN", null, []), ruleId: "entry-id/staff", ruleNumber: "3",
+      needsUser: true, sourceProven: false };
+    stub(() => json({ ...answer, rows: [...answer.rows, userRow],
+      counts: { ...answer.counts, reasons: [{ reason: "zone evidence not collected", rows: 1 }] },
+      userCounts: { ...answer.userCounts, undecided: 1, rows: 4, reasons: [{ reason: "user or category constraint", rows: 1 }] },
+      groups: [{ ...answer.groups[0], userEntryRules: 1, userDestinationsNotComputed: 3 }] }));
+    await show();
+    expect(await screen.findByTestId("source-reach-reasons")).toHaveTextContent("Not known, most often: zone evidence not collected (1).");
+    expect(screen.getByRole("group", { name: "destinations not known: 1" })).toBeInTheDocument();
+    const apart = screen.getByRole("region", { name: "Rules for named users only" });
+    expect(apart).toHaveTextContent("4 destinations, +3 of them not computed");
+    expect(apart).toHaveTextContent("These rules apply only to the named users; the address alone does not decide them.");
+    expect(screen.queryByText("SRV-STAFF")).not.toBeInTheDocument();
+    fireEvent.click(within(apart).getByRole("button", { name: "Show named-user rules" }));
+    const table = within(apart).getByRole("table", { name: "Source reach matrix, named users" });
+    expect(table).toHaveTextContent("SRV-STAFF");
+    expect(table).not.toHaveTextContent("SRV-WEB");
+    expect(matrix()).not.toHaveTextContent("SRV-STAFF");
+  });
+
+  it("says per layer what is known under a row a later layer leaves not known", async () => {
+    const words = "Layer 1 permits by rule 5. Layer 2 (Apps): not known, dynamic or unsupported object type.";
+    stub(() => json({ ...answer, rows: [answer.rows[1]], cells: [{ ...answer.cells[0], value: "UNKNOWN", layerWords: words },
+      ...answer.cells.slice(1)] }));
+    await show();
+    expect(await screen.findByText(`Entry policy: ${words}`)).toBeInTheDocument();
+  });
+
+  it("asks for the policies a time-limited answer did not evaluate and joins the two parts", async () => {
+    const first: SourceReachAnswer = { ...answer, policiesNotEvaluated: ["POL-OTHER [FW-BRAVO-02]"], resume: "v1.token",
+      evaluatedPolicyIds: ["edge-id"], columns: [answer.columns[0]],
+      rows: [{ ...answer.rows[0], others: [1] }, { ...answer.rows[1], others: [3] }] };
+    const rest: SourceReachAnswer = { ...answer, rows: [{ ...answer.rows[0], others: [1] }, { ...answer.rows[1], others: [1] }],
+      cells: [answer.cells[0], answer.cells[2]], columns: [answer.columns[1]] };
+    const calls = stub(body => json(body.resume ? rest : body.allFirewalls ? first : { ...first, allFirewalls: false, resume: undefined }));
+    await show();
+    await screen.findByRole("table", { name: "Source reach matrix" });
+    fireEvent.click(screen.getByRole("button", { name: "All firewalls" }));
+    expect(await screen.findByTestId("source-reach-not-evaluated"))
+      .toHaveTextContent("1 of 3 firewall policies are not evaluated yet: POL-OTHER [FW-BRAVO-02].");
+    fireEvent.click(screen.getByRole("button", { name: "Evaluate the remaining 1 policies" }));
+    await waitFor(() => expect(headers().some(h => h.startsWith("POL-OTHER"))).toBe(true));
+    expect(headers().some(h => h.startsWith("POL-EDGE"))).toBe(true);
+    expect(screen.queryByTestId("source-reach-not-evaluated")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "SRV-WEB at POL-EDGE [FW-TANGO-04]: partly. Show ports" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "SRV-WEB at POL-OTHER [FW-BRAVO-02]: blocked. Show ports" })).toBeInTheDocument();
+    expect(calls.filter(c => c.path.endsWith("/source-reach")).at(-1)?.body)
+      .toEqual({ sources: "192.0.2.10", allFirewalls: true, answeredPolicies: ["edge-id"], resume: "v1.token" });
   });
 });

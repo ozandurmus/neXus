@@ -80,6 +80,12 @@ final class SourceReachFirewalls {
     private final Map<String, String> labels;
     private final SourceReachReportBuilder.Masking mask;
     private final Set<Access> wanted = new LinkedHashSet<>();
+    /** Policies an answer that comes in parts has not compared yet. */
+    private Set<String> notEvaluated = Set.of();
+
+    void notEvaluated(Set<String> policies) {
+        notEvaluated = policies;
+    }
 
     SourceReachFirewalls(SourceReachPaths.UnitPolicies unitPolicies, List<SourceReachReportBuilder.Network> networks,
             DcNetworkLookup table, SourceReachTufin tufin, Map<String, String> labels, SourceReachReportBuilder.Masking mask) {
@@ -292,7 +298,8 @@ final class SourceReachFirewalls {
         }
         SourceReachResult.Cell cell = policy.equals(entry) ? row.entry()
                 : row.others().stream().filter(c -> c.policyId().equals(policy)).findFirst().orElse(null);
-        return cell == null ? SourceReachPaths.unknown(policy, "its policy could not be read")
+        return cell == null ? SourceReachPaths.unknown(policy,
+                notEvaluated.contains(policy) ? "its policy is not evaluated yet" : "its policy could not be read")
                 : SourceReachPaths.decision(policy, cell, addresses, SourceReachReportBuilder::intervals);
     }
 

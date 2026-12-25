@@ -71,9 +71,17 @@ final class PreparedPolicy {
      * @param certain  what the rule matches for sure, with {@code certainPorts}
      * @param possible what it could match, with {@code possiblePorts}
      * @param reason   why the part that is possible but not certain might not apply; said when it leaves a piece UNKNOWN
+     * @param source   the source addresses of the rule's source cell alone, without its other conditions
+     * @param userOnly the rule has a user or identity condition beside its source cell
      */
     record Match(Rule rule, RuleRef ref, Action action, List<Box> certain, List<Box> possible, PortSet certainPorts,
-            PortSet possiblePorts, String reason, Addresses destination, Services services) {
+            PortSet possiblePorts, String reason, Addresses destination, Services services, Addresses source,
+            boolean userOnly) {
+
+        /** Whether the source address alone does not decide the rule for this source: a user is needed too. */
+        boolean needsUser(Intervals asked) {
+            return userOnly || source.problems().contains(PolicyObjects.USER) && !source.lower().covers(asked);
+        }
     }
 
     /** One protocol; ICMP and the other IP protocols have no ports and stand as one value each. */
@@ -165,6 +173,8 @@ final class PreparedPolicy {
     final PolicyObjects objects;
     /** The ordered layers; every vendor but Check Point has one. */
     final List<Layer> layers = new ArrayList<>();
+    /** The name of each ordered layer, in the order of {@link #layers}; blank where the policy names none. */
+    final List<String> layerNames = new ArrayList<>();
     /** Check Point inline layers by the id of their parent rule. */
     final Map<String, Layer> inline = new HashMap<>();
     /** Collected Palo Alto default overrides, after every rule. */
@@ -258,14 +268,20 @@ final class PreparedPolicy {
                 layer.add(Map.entry(section, rule));
             }
         }
-        for (var layer : ordered) layers.add(new Layer(matches(layer), end(layer.stream().map(Map.Entry::getKey).distinct().toList())));
+        for (var layer : ordered) {
+            layers.add(new Layer(matches(layer), end(layer.stream().map(Map.Entry::getKey).distinct().toList())));
+            layerNames.add(layer.isEmpty() ? ""
+                    : String.join(" ", layer.get(0).getValue().extras().getOrDefault("layer-name", List.of())));
+        }
         children.forEach((parent, layer) -> inline.put(parent,
                 new Layer(matches(layer), end(layer.stream().map(Map.Entry::getKey).distinct().toList()))));
         // A layer without any rule holds no rule to group it by, and its end still decides.
         for (List<Section> empty : snapshot.emptyLayers()) {
             Layer layer = new Layer(List.of(), end(empty));
-            if (empty.get(0).parentRuleId() == null) layers.add(layer);
-            else inline.putIfAbsent(empty.get(0).parentRuleId(), layer);
+            if (empty.get(0).parentRuleId() == null) {
+                layers.add(layer);
+                layerNames.add("");
+            } else inline.putIfAbsent(empty.get(0).parentRuleId(), layer);
         }
         if (layers.isEmpty() && problem == null) problem = LAYERS_UNPROVEN;
     }
@@ -330,7 +346,16 @@ final class PreparedPolicy {
         why.addAll(destination.problems());
         why.addAll(services.problems());
         return new Match(rule, ref(section, rule), action, certain, possible, services.lower(), services.upper(),
-                why.isEmpty() ? ZONE_REQUIRED : why.get(0), destination, services);
+                why.isEmpty() ? ZONE_REQUIRED : why.get(0), destination, services, source, userCondition(rule));
+    }
+
+    /** A condition on who the user is; a URL category is none. */
+    private boolean userCondition(Rule rule) {
+        String vendor = vendor();
+        List<String> user = rule.extras().get("source-user");
+        return user != null && !user.equals(List.of("any"))
+                || vendor.equals("ASA") && (rule.extras().containsKey("user") || rule.extras().containsKey("security-group"))
+                || vendor.equals("FGT") && rule.extras().containsKey("user");
     }
 
     /** Everything a packet must also meet: with such a condition the rule never matches for sure. */
@@ -452,7 +477,7 @@ final class PreparedPolicy {
                     String.join(",", rule.extras().getOrDefault("rule-type", List.of("universal"))), certain, possible);
             defaults.add(new Match(rule, ref(entry.getKey(), rule), PERMIT.contains(rule.action()) ? Action.PERMIT : Action.DROP,
                     certain, possible, PortSet.ALL, PortSet.ALL, PAN_DEFAULT_RULE_OVERRIDE, Addresses.exact(FULL),
-                    Services.exact(PortSet.ALL)));
+                    Services.exact(PortSet.ALL), Addresses.exact(FULL), false));
         }
     }
 
@@ -466,8 +491,12 @@ final class PreparedPolicy {
 
     // ------------------------------------------------------------------ first match
 
-    /** What this policy decides for every source, destination and port asked; each of them ends up in exactly one result. */
-    List<Decided> decide(Intervals source, Intervals destination, PortSet ports, Budget budget) {
+    /**
+     * What this policy decides for every source, destination and port asked; each of them ends up in exactly one result.
+     *
+     * @param byLayer where given, takes what each ordered layer says on its own of what reached it, one list per layer
+     */
+    List<Decided> decide(Intervals source, Intervals destination, PortSet ports, Budget budget, List<List<Decided>> byLayer) {
         List<Decided> out = new ArrayList<>();
         List<Decided> passing = new ArrayList<>();
         for (Protocol protocol : Protocol.values()) {
@@ -482,9 +511,12 @@ final class PreparedPolicy {
         // Every ordered layer must pass; a drop anywhere is a drop, else the first UNKNOWN stays.
         for (Layer layer : layers) {
             List<Decided> next = new ArrayList<>();
+            List<Decided> own = new ArrayList<>();
+            if (byLayer != null) byLayer.add(own);
             for (Decided before : passing) {
                 List<Decided> here = new ArrayList<>();
                 layer(layer, new Open(before.piece(), List.of()), here, 0, budget);
+                own.addAll(here);
                 for (Decided d : here) {
                     if (d.verdict() == PortVerdict.DROPPED) out.add(d);
                     else if (before.verdict() == PortVerdict.UNKNOWN) {

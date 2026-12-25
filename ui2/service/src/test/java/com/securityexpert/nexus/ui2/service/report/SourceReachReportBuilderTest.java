@@ -18,6 +18,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import org.apache.poi.ss.usermodel.FillPatternType;
@@ -64,6 +65,8 @@ class SourceReachReportBuilderTest {
         private final Map<String, PolicySnapshot.PolicyObject> objects = new LinkedHashMap<>();
         private final List<PolicySnapshot.Rule> rules = new ArrayList<>();
         private final List<PolicySnapshot.Target> targets = new ArrayList<>();
+        private final List<PolicySnapshot.Section> closed = new ArrayList<>();
+        private String layer = "Network";
 
         Policy(String id, String vendor) {
             this.id = id;
@@ -99,8 +102,25 @@ class SourceReachReportBuilderTest {
             rules.add(new PolicySnapshot.Rule(id + "/" + name, name, rules.size() + 1, name, true,
                     new PolicySnapshot.Cell(source, false), new PolicySnapshot.Cell(destination, false),
                     new PolicySnapshot.Cell(service, false), new PolicySnapshot.Cell(List.of(), false), action, "", "",
-                    Map.of("install-on", List.of("any"), "time", List.of("any"), "layer-name", List.of("Network"))));
+                    Map.of("install-on", List.of("any"), "time", List.of("any"), "layer-name", List.of(layer))));
             return this;
+        }
+
+        /** Closes the rules so far into one ordered layer and starts the next, its rules numbered from 1. */
+        Policy nextLayer(String name) {
+            // A name of its own: adjacent sections of one name are one section split over pages.
+            closed.add(new PolicySnapshot.Section("section-" + id + closed.size(), "synthetic-raw-section-" + closed.size(),
+                    "CP access layer", null, List.copyOf(rules)));
+            rules.clear();
+            layer = name;
+            return this;
+        }
+
+        /** A role of named users on any network: the source address never proves it. */
+        String role(String name) {
+            objects.put(name, new PolicySnapshot.PolicyObject(name, name, "access-role", List.of(), List.of("networks: any"),
+                    "DYNAMIC"));
+            return name;
         }
 
         Policy cleanup() {
@@ -108,10 +128,11 @@ class SourceReachReportBuilderTest {
         }
 
         PolicySnapshot snapshot(String name) {
+            List<PolicySnapshot.Section> sections = new ArrayList<>(closed);
+            sections.add(new PolicySnapshot.Section("section-" + id, "synthetic-raw-section", "CP access layer", null, rules));
             return new PolicySnapshot(new PolicySnapshot.Metadata(id, "source", "synthetic-raw-manager", vendor, "container",
                     "synthetic-raw-domain", name, "2026-11-05T06:00:00Z", "", targets),
-                    List.of(new PolicySnapshot.Section("section-" + id, "synthetic-raw-section", "CP access layer", null, rules)),
-                    objects);
+                    sections, objects);
         }
     }
 
@@ -757,7 +778,8 @@ class SourceReachReportBuilderTest {
     void theScreenHasTheCountsTheHoldingFirewallFirstAndTheDecidingRuleOfEachPort() {
         Map<String, Object> answer = screen(twoFirewalls("CP"), CLIENT, null, false);
 
-        assertEquals(Map.of("reachable", 0, "partly", 1, "blocked", 0, "undecided", 0, "notCompared", 0), counts(answer));
+        assertEquals(Map.of("reachable", 0, "partly", 1, "blocked", 0, "undecided", 0, "notCompared", 0, "reasons", List.of()),
+                counts(answer));
         assertEquals("2026-11-05T06:00:00Z", answer.get("oldestSnapshot"));
         assertEquals(EDGE, list(answer, "columns").get(0).get("policyId"));
         assertEquals(1, list(answer, "columns").get(0).get("destinationsBehind"));
@@ -1683,5 +1705,198 @@ class SourceReachReportBuilderTest {
         assertEquals(8 + 101, table(doc, SourceReachReportBuilder.MATRIX).columns().size());
         assertEquals(250, table(doc, SourceReachReportBuilder.SUMMARY).rows().size());
         assertEquals("PASSES", value(doc, SourceReachReportBuilder.SUMMARY, 0, "result"));
+    }
+
+    // ------------------------------------------------------------------ rules for named users, layers and parts
+
+    /** An entry policy with one rule of named users before one the address proves. */
+    private Estate userAndAddressRules() {
+        Policy entry = new Policy(ENTRY, "CP").on("dev-a", ReportFixtures.HOST_A);
+        entry.rule("synthetic-raw-rule-staff", "Accept", List.of(entry.role("synthetic-raw-role")),
+                List.of(entry.host("synthetic-raw-host-files", "203.0.113.218")), List.of(entry.tcp("445")));
+        entry.rule("synthetic-raw-rule-web", "Accept", List.of(entry.host("synthetic-raw-host-client", CLIENT)),
+                List.of(entry.host("synthetic-raw-host-server", SERVER)), List.of(entry.tcp("443")));
+        return new Estate().device("dev-a", ReportFixtures.HOST_A, "192.0.2.1/24")
+                .device("dev-c", ReportFixtures.HOST_C, "198.51.100.1/24")
+                .add("synthetic-raw-policy-entry", entry.cleanup())
+                .add("synthetic-raw-policy-edge", edgePolicy("CP"));
+    }
+
+    @Test
+    void theScreenCountsTheRulesTheAddressDecidesAndKeepsTheOnesForNamedUsersApart() {
+        Map<String, Object> answer = screen(userAndAddressRules(), CLIENT, null, false);
+
+        assertEquals(List.of(false, true), list(answer, "rows").stream().map(r -> r.get("needsUser")).toList());
+        assertEquals("2", list(answer, "rows").get(0).get("ruleNumber"));
+        assertEquals(1, counts(answer).get("reachable"));
+        assertEquals(0, counts(answer).get("undecided"));
+        Map<?, ?> users = (Map<?, ?>) answer.get("userCounts");
+        assertEquals(1, users.get("rows"));
+        assertEquals(1, users.get("undecided"));
+        assertEquals(0, users.get("reachable"));
+        assertEquals(List.of(Map.of("reason", "user or category constraint", "rows", 1)), users.get("reasons"));
+        assertEquals(2, list(answer, "groups").get(0).get("entryRules"));
+        assertEquals(1, list(answer, "groups").get(0).get("userEntryRules"));
+    }
+
+    @Test
+    void theReportListsTheNamedUserRulesAfterTheOthersInEverySheet() {
+        ReportDocument doc = userAndAddressRules().raw(CLIENT, null);
+
+        for (String id : List.of(SourceReachReportBuilder.PATHS, SourceReachReportBuilder.SUMMARY,
+                SourceReachReportBuilder.MATRIX, SourceReachReportBuilder.PORTS)) {
+            List<String> applies = new ArrayList<>();
+            for (int i = 0; i < table(doc, id).rows().size(); i++) applies.add(value(doc, id, i, "applies_to"));
+            assertEquals("the source address", applies.get(0), id);
+            assertEquals("named users only", applies.get(applies.size() - 1), id);
+            assertEquals(applies.stream().sorted(Collections.reverseOrder()).toList(), applies, id);
+        }
+        assertTrue(doc.notices().stream().anyMatch(n -> n.contains("apply only to the named users")), doc.notices().toString());
+    }
+
+    @Test
+    void aLaterLayerThatIsNotKnownSaysWhatEachLayerSays() {
+        Policy entry = entryPolicy().nextLayer("synthetic-raw-layer-apps");
+        entry.objects.put("synthetic-raw-dynamic", new PolicySnapshot.PolicyObject("synthetic-raw-dynamic",
+                "synthetic-raw-dynamic", "dynamic-object", List.of(), List.of(), "DYNAMIC"));
+        entry.rule("synthetic-raw-rule-apps", "Accept", List.of("any"), List.of("synthetic-raw-dynamic"), List.of("any"));
+        Estate estate = new Estate().device("dev-a", ReportFixtures.HOST_A, "192.0.2.1/24")
+                .add("synthetic-raw-policy-entry", entry);
+
+        Map<String, Object> answer = screen(estate, CLIENT, null, false);
+
+        Map<String, Object> row = list(answer, "rows").stream()
+                .filter(r -> "synthetic-raw-host-server".equals(r.get("destination"))).findFirst().orElseThrow();
+        assertEquals("UNKNOWN", row.get("result"));
+        String words = "Layer 1 permits by rule 1. Layer 2 (synthetic-raw-layer-apps): not known, "
+                + "dynamic or unsupported object type.";
+        assertEquals(words, list(answer, "cells").get((Integer) row.get("entry")).get("layerWords"));
+        ReportDocument doc = estate.raw(CLIENT, null);
+        assertTrue(table(doc, SourceReachReportBuilder.PORTS).rows().stream()
+                .anyMatch(line -> line.stream().anyMatch(c -> c.text().contains(words))), words);
+        assertTrue(value(doc, SourceReachReportBuilder.SUMMARY, 0, "unknown").contains(words));
+        // A masked view hides the layer's name and keeps what is said of it.
+        Map<String, Object> masked = screen(estate, CLIENT, null, true);
+        String hidden = list(masked, "cells").stream().map(c -> String.valueOf(c.get("layerWords")))
+                .filter(w -> w.startsWith("Layer 1")).findFirst().orElseThrow();
+        assertFalse(hidden.contains("synthetic-raw"), hidden);
+        assertTrue(hidden.contains("): not known, dynamic or unsupported object type."), hidden);
+    }
+
+    /**
+     * Two sources and two destinations no firewall is known for: {@code first} drops one of them for both, {@code last}
+     * drops everything of the second source. {@code first} is compared first.
+     */
+    private Estate partsEstate() {
+        Policy entry = new Policy(ENTRY, "CP").on("dev-a", ReportFixtures.HOST_A);
+        entry.rule("synthetic-raw-rule-web", "Accept",
+                List.of(entry.host("synthetic-raw-host-client", CLIENT), entry.host("synthetic-raw-host-client2", CLIENT_2)),
+                List.of(entry.host("synthetic-raw-host-x", "203.0.113.7"), entry.host("synthetic-raw-host-y", "203.0.113.8")),
+                List.of(entry.tcp("443")));
+        Policy first = new Policy("first-id", "CP").on("dev-first", "FW-TANGO-01");
+        first.rule("synthetic-raw-rule-x", "Drop", List.of("any"),
+                List.of(first.host("synthetic-raw-host-x", "203.0.113.7")), List.of("any"));
+        first.rule("synthetic-raw-rule-pass-first", "Accept", List.of("any"), List.of("any"), List.of("any"));
+        Policy middle = new Policy("middle-id", "CP").on("dev-middle", "FW-TANGO-02");
+        middle.rule("synthetic-raw-rule-pass-middle", "Accept", List.of("any"), List.of("any"), List.of("any"));
+        Policy last = new Policy("last-id", "CP").on("dev-last", "FW-TANGO-03");
+        last.rule("synthetic-raw-rule-second", "Drop", List.of(last.host("synthetic-raw-host-client2", CLIENT_2)),
+                List.of("any"), List.of("any"));
+        last.rule("synthetic-raw-rule-pass-last", "Accept", List.of("any"), List.of("any"), List.of("any"));
+        return new Estate().device("dev-a", ReportFixtures.HOST_A, "192.0.2.1/24")
+                .device("dev-first", "FW-TANGO-01", "198.18.1.1/24").device("dev-middle", "FW-TANGO-02", "198.18.2.1/24")
+                .device("dev-last", "FW-TANGO-03", "198.18.3.1/24")
+                .add("synthetic-raw-policy-1-entry", entry.cleanup()).add("synthetic-raw-policy-2-first", first)
+                .add("synthetic-raw-policy-3-middle", middle).add("synthetic-raw-policy-4-last", last);
+    }
+
+    private static Map<String, Object> part(Estate estate, String sources, boolean late,
+            SourceReachView.Earlier earlier) {
+        return SourceReachView.of(estate, estate.data.devices, sources, null, List.of(), false, true, 1, ReportFixtures.NOW,
+                () -> { }, () -> late, earlier);
+    }
+
+    @SuppressWarnings("unchecked")
+    private static SourceReachView.Earlier after(Map<String, Object> part) {
+        return new SourceReachView.Earlier(Set.copyOf((List<String>) part.get("evaluatedPolicyIds")),
+                (String) part.get("resume"));
+    }
+
+    /** Per source, destination and policy what the cells of these parts say. */
+    private static Map<String, Object> cellsOf(List<Map<String, Object>> parts) {
+        Map<String, Object> out = new java.util.TreeMap<>();
+        for (Map<String, Object> answer : parts) {
+            for (Map<String, Object> row : list(answer, "rows")) {
+                Map<String, Object> group = list(answer, "groups").get((Integer) row.get("group"));
+                for (Object source : (List<?>) group.get("sources")) {
+                    for (Object index : (List<?>) row.get("others")) {
+                        Map<String, Object> cell = list(answer, "cells").get((Integer) index);
+                        out.put(source + " " + row.get("destination") + " " + cell.get("policyId"), cell);
+                    }
+                }
+            }
+        }
+        return out;
+    }
+
+    private static List<String> results(Map<String, Object> answer) {
+        return list(answer, "rows").stream().flatMap(row -> ((List<?>) list(answer, "groups")
+                .get((Integer) row.get("group")).get("sources")).stream()
+                .map(source -> source + " " + row.get("destination") + " " + row.get("result"))).sorted().toList();
+    }
+
+    @Test
+    void aPartialMatrixAndTheRequestForTheRestTogetherEqualTheWholeOne() {
+        Estate estate = partsEstate();
+        String sources = CLIENT + " " + CLIENT_2;
+        Map<String, Object> whole = part(estate, sources, false, null);
+        assertFalse(whole.containsKey("resume"));
+
+        Map<String, Object> first = part(estate, sources, true, null);
+
+        assertEquals(2, ((List<?>) first.get("policiesNotEvaluated")).size());
+        assertEquals(List.of("first-id"), first.get("evaluatedPolicyIds"));
+        assertTrue(results(first).stream().allMatch(r -> r.endsWith("UNKNOWN")), results(first).toString());
+
+        estate.loads.clear();
+        Map<String, Object> rest = part(estate, sources, false, after(first));
+
+        assertEquals(List.of(ENTRY, "last-id", "middle-id"), estate.loads.stream().sorted().toList());
+        assertFalse(rest.containsKey("resume"));
+        assertEquals(results(whole), results(rest));
+        assertEquals(counts(whole), counts(rest));
+        assertEquals(1, counts(rest).get("reachable"), "what the first part's firewall dropped stays not known");
+        assertEquals(list(whole, "groups"), list(rest, "groups"));
+        assertEquals(cellsOf(List.of(whole)), cellsOf(List.of(first, rest)));
+
+        // One policy at a time: every part adds one, and the last one says what the whole matrix says.
+        Map<String, Object> next = part(estate, sources, true, after(first));
+        assertEquals(List.of("first-id", "middle-id"), next.get("evaluatedPolicyIds"));
+        Map<String, Object> last = part(estate, sources, true, after(next));
+        assertFalse(last.containsKey("resume"));
+        assertEquals(results(whole), results(last));
+        assertEquals(cellsOf(List.of(whole)), cellsOf(List.of(first, next, last)));
+    }
+
+    @Test
+    void theRestOfAnAnswerIsRefusedWhenItIsNoneOrTheRulesChanged() {
+        Estate estate = partsEstate();
+        Map<String, Object> first = part(estate, CLIENT, true, null);
+
+        ReportService.Refusal broken = assertThrows(ReportService.Refusal.class,
+                () -> part(estate, CLIENT, false, new SourceReachView.Earlier(Set.of(), "v1.nothing")));
+        assertEquals("BAD_REQUEST", broken.code());
+        ReportService.Refusal changed = assertThrows(ReportService.Refusal.class,
+                () -> part(estate, CLIENT + " " + CLIENT_2, false, after(first)));
+        assertEquals("SOURCE_REACH_CHANGED", changed.code());
+    }
+
+    @Test
+    void aTimeLimitBeforeAnyPolicyIsComparedEndsThePartialAnswerToo() {
+        Estate estate = partsEstate();
+        assertThrows(SourceReachView.TimeUp.class, () -> SourceReachView.of(estate, estate.data.devices, CLIENT, null,
+                List.of(), false, true, 1, ReportFixtures.NOW, () -> {
+                    if (!estate.loads.isEmpty()) throw new SourceReachView.TimeUp();
+                }, () -> false, null));
     }
 }
