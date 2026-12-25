@@ -407,6 +407,59 @@ export interface TopologyMapCounts {
   readonly units_without_collected_at: number;
   readonly oldest_collected_at: string | null;
 }
+/** What stands between the firewalls, when path records or a device read say so (`middle` of the map answer). */
+export interface TopologyMiddleDevice {
+  readonly id: string;
+  readonly kind: "switch" | "router" | "aci" | "load_balancer" | "other" | string;
+  readonly vendor: string;
+  readonly name: string;
+  readonly members: readonly string[];
+  /** Several hops drawn as one object: a drawing choice, not a proven pair. */
+  readonly shown_together: boolean;
+  readonly site: string | null;
+  readonly evidence: "PATH_RECORDS" | "DEVICE_READ" | string;
+  readonly records: number;
+  readonly read_at: string | null;
+}
+export interface TopologyMiddleGateway {
+  readonly id: string;
+  readonly device_id: string;
+  readonly address: string;
+  readonly network: string | null;
+  /** A public address. */
+  readonly outside: boolean;
+  readonly records: number;
+  /** Records that name another device for this gateway. */
+  readonly against: number;
+}
+export interface TopologyMiddleAttachment {
+  readonly gateway_id: string;
+  readonly node_id: string;
+  readonly address: string | null;
+  readonly other_addresses: readonly string[];
+  readonly interface_name: string | null;
+  readonly route_count: number;
+  readonly default_route: boolean;
+}
+export interface TopologyMiddle {
+  readonly status: "BUILT" | "NONE" | string;
+  readonly records: number;
+  readonly oldest_record_at: string | null;
+  readonly newest_record_at: string | null;
+  readonly devices: readonly TopologyMiddleDevice[];
+  readonly gateways: readonly TopologyMiddleGateway[];
+  readonly attachments: readonly TopologyMiddleAttachment[];
+  /** `a` is a middle id, `b` a middle id or a map node id. */
+  readonly links: readonly { readonly a: string; readonly b: string; readonly records: number }[];
+  readonly unit_sites: readonly { readonly node_id: string; readonly site: string }[];
+  readonly standby_copies: readonly {
+    readonly node_ids: readonly string[];
+    readonly of_node_ids: readonly string[];
+    readonly same_addresses: number;
+    readonly addresses: number;
+  }[];
+  readonly cut: { readonly devices: number; readonly gateways: number; readonly attachments: number; readonly links: number };
+}
 export interface TopologyMapResponse {
   readonly status: "BUILT" | "NOT_BUILT" | string;
   readonly snapshot_id?: string;
@@ -417,6 +470,8 @@ export interface TopologyMapResponse {
   readonly networks: readonly TopologyMapNetwork[];
   readonly links: readonly TopologyMapLink[];
   readonly exits: readonly TopologyMapExit[];
+  /** Absent on an older server. */
+  readonly middle?: TopologyMiddle;
 }
 export interface TopologyMapRoute {
   readonly destination: string;
