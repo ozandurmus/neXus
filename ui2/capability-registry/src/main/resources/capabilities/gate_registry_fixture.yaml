@@ -8269,6 +8269,22 @@ gates:
     secret_output_risk: "the answer is held in memory only, parsed and discarded; host name, MAC addresses, counters, descriptions, route tags and peer addresses are not stored; a secret-shaped answer is not read"
     safe_telemetry_fields: ["outcome", "reason", "itemCount", "skippedCount", "sizeBytes", "lineCount"]
     source_document_pointer: "docs/design/SWITCH_AND_ACI_REGULAR_READ_CONTRACT_2026_12_24.md section 3.1 row N7; docs/design/PO_DECISION_RECORD_2026_12_24_NETWORK_AND_LOAD_BALANCER_REGULAR_READS.md (RATIFIED; PO APPROVED 2026-12-24, chat)"
+  - gate_id: "nxos_config_c1"
+    vendor: "cisco_nxos"
+    platform_role_scope: "cisco_nxos_switch_config"
+    shell_context: "exec"
+    transport_kind: "SSH_INTERACTIVE"
+    canonical_command_key: "show running-config"
+    action_class: "read"
+    sign_off_state: "SIGNED_OFF"
+    timeout_s: 300
+    retry_rule: "none"
+    max_frequency: "manual only: issued by the nxos_configuration_read job, each started by hand by a security_admin, on the one registered switch; no schedule"
+    session_reuse_rule: "one SSH session per run, the persistent interactive shell, EXEC mode, no enable, no terminal setting, pager answered with a space; the literal sent once"
+    unsupported_behavior_ref: "refused, timed out, session lost, over 32 MiB or not recognisable as a configuration -> the job fails, the answer is not complete and nothing stored is replaced; no retry"
+    secret_output_risk: "the whole answer holds secrets: it is written only to the encrypted artefact store, never to a log, transcript, audit row or column; every reader gets the masked text only"
+    safe_telemetry_fields: ["outcome", "reason", "sizeBytes", "lineCount"]
+    source_document_pointer: "docs/design/PO_DECISION_RECORD_2026_12_24_SWITCH_CONFIGURATION_TEXT.md (RATIFIED; PO APPROVED 2026-12-24, chat)"
   - gate_id: "apic_read_a0a"
     vendor: "cisco_apic"
     platform_role_scope: "cisco_apic_topology_source"

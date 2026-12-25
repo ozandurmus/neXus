@@ -40,6 +40,11 @@ public final class DevicesRoutes {
             Map.entry("GET /api/v2/generic-devices", ActionRegistry.DEVICE_READ),
             // One Generic Device with the tables of what was read (stored data only).
             Map.entry("GET /api/v2/generic-devices/*", ActionRegistry.DEVICE_READ),
+            // A switch's stored configuration: section names and line counts like the page itself; the masked text and the
+            // comparison of two versions like a stored firewall configuration's text.
+            Map.entry("GET /api/v2/generic-devices/*/configuration", ActionRegistry.DEVICE_READ),
+            Map.entry("GET /api/v2/generic-devices/*/configuration/text", ActionRegistry.DEVICE_CONFIGURATION_TEXT_READ),
+            Map.entry("GET /api/v2/generic-devices/*/configuration/compare", ActionRegistry.DEVICE_CONFIGURATION_TEXT_READ),
             Map.entry("GET /devices", ActionRegistry.DEVICE_READ),
             Map.entry("GET /devices/*", ActionRegistry.DEVICE_READ),
             // NXS-LOCAL-0160 "Routes": the id segment is not the route's
