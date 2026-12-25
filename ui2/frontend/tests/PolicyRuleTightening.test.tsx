@@ -400,7 +400,7 @@ describe("What to narrow", () => {
   };
   const without = (key: "source" | "destination") => { const rule: Record<string, unknown> = openRule(1, "198.51.100.10/32"); delete rule[key]; return rule; };
 
-  it.each([
+  it.each<[string, object]>([
     ["a narrowed cell is null", { ...openRule(1, "198.51.100.10/32"), destination: null }],
     ["a narrowed cell is absent", without("destination")],
     ["a narrowed cell is empty", { ...openRule(1, "198.51.100.10/32"), destination: [] }],

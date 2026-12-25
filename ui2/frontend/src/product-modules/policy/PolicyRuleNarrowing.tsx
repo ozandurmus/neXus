@@ -13,7 +13,7 @@ const texts = (value: unknown): boolean => Array.isArray(value) && value.every(i
 const CELL_KEYS = [["SOURCE", "source"], ["DESTINATION", "destination"], ["SERVICE", "service"]] as const;
 /** A narrowed cell must hold its values and every other cell must be open, so that a lost value never reads as "as in the rule today". */
 const goodRule = (rule: unknown, cells: readonly string[]) => record(rule) && CELL_KEYS.every(([cell, key]) => {
-  const value = rule[key];
+  const value = (rule as Record<string, unknown>)[key];
   return cells.includes(cell) ? Array.isArray(value) && value.length > 0 && texts(value) : value === null || value === undefined;
 });
 const goodCell = (cell: unknown) => record(cell) && typeof cell.cell === "string" && typeof cell.verdict === "string"
