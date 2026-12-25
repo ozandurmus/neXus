@@ -26,8 +26,10 @@ public final class PolicyInsightCounts {
      * silently; a change here makes every current collection due again under the new version.
      * Version 2 (PO 2026-12-23): I10 is offered on the vendor's last-hit date or a vendor rule date, not only after Overwatch's own
      * observation days, so the unused counts of version 1 mean something else.
+     * Version 3 (2026-12-25): a Palo Alto rule is judged over its own firewalls and those of the child device groups, so the
+     * counts of version 2 mean something else.
      */
-    public static final int DEFINITION_VERSION = 2;
+    public static final int DEFINITION_VERSION = 3;
 
     /** Engine sentence or word -> closed reason code; one constant (contract U3), enumerated from source. */
     static final Map<String, String> REASON_CODES = reasonCodes();
@@ -48,6 +50,8 @@ public final class PolicyInsightCounts {
         m.put(PolicyInsights.I11_LEDGER_PAN, "LEDGER_OBJECT_NOT_EVALUATED_PAN");
         m.put("Hit counts were not collected or are invalid.", "HITS_NOT_COLLECTED");
         m.put(PolicyInsights.HITS_TARGET_MISSING, "HITS_TARGET_MISSING");
+        // No stored code of its own: the reason column is closed by a database check, and a rule no firewall lists has no counter.
+        m.put(PolicyHygiene.NOT_ON_FIREWALL_YET, "HITS_NOT_COLLECTED");
         m.put(PolicyInsights.I11_NOT_COLLECTED, "OBJECT_INVENTORY_NOT_COLLECTED");
         m.put(PolicyInsights.I12_NOT_COMPARABLE, "OBJECTS_NOT_COMPARABLE");
         m.put(PanObjectInsights.SCOPE_FAILED, "PAN_SCOPE_FAILED");

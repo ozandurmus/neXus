@@ -312,6 +312,12 @@ public final class PolicyPrivacy {
             return PolicyInsights.INSTALL_ON_UNKNOWN.equals(text) || PolicyInsights.INSTALL_ON_POLICY_TARGETS.equals(text) ? text : "UNKNOWN";
         if (key.equals("counterWindow")) return text.equals(PolicyHygiene.COUNTERS_AS_REPORTED) ? text : "Counter window unknown.";
         if (key.equals("narrowState")) return java.util.Arrays.stream(PolicyInsightsObservedNarrower.CellState.values()).anyMatch(w -> w.name().equals(text)) ? text : "UNKNOWN";
+        if (key.equals("missingGroups") || key.equals("viaGroup")) return names.maskDomainName(text);
+        if (key.equals("counterState")) return com.securityexpert.nexus.ui2.policy.PolicySnapshot.HitCounts.NOT_ON_FIREWALL.equals(text) ? text : "UNKNOWN";
+        if (key.equals("evidence")) {
+            String gap = PanDescendantHits.maskedGap(text, name -> names.maskDeviceName(name, null), names::maskDomainName);
+            if (gap != null) return gap;
+        }
         if (key.equals("evidence")) return HYGIENE_EVIDENCE.contains(text) || PolicyInsights.EVIDENCE.contains(text) || PolicyZeroHits.isSentence(text) || PolicyInsightsObservedNarrower.isWindowSentence(text) || HYGIENE_REASONS.stream().anyMatch(r -> text.equals("Shadowing: " + r + ".")) || permissivenessReason(text)
             ? text : "Evidence withheld in AIView.";
 

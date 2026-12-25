@@ -231,6 +231,8 @@ final class PolicyRulesCsv {
         if (!(counters instanceof Map<?, ?> counts)) return new String[] {"UNKNOWN", "UNKNOWN", "UNKNOWN"};
         Object count = counts.get("hits");
         String last = text(counts.get("lastHit")), collected = text(counts.get("collectedAt"));
+        if (com.securityexpert.nexus.ui2.policy.PolicySnapshot.HitCounts.NOT_ON_FIREWALL.equals(counts.get("counterState")))
+            return new String[] {"Not on the firewall yet", "Not on the firewall yet", collected.isEmpty() ? "UNKNOWN" : collected};
         String hits = count instanceof Number n ? String.valueOf(n.longValue()) : "UNKNOWN";
         boolean none = PolicyZeroHits.applies(count, last);
         return new String[] {hits, none ? zeroHits : last.isEmpty() ? "UNKNOWN" : last, collected.isEmpty() ? "UNKNOWN" : collected};

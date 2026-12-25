@@ -211,10 +211,11 @@ public class PolicyHygieneFleetSummary {
     }
 
     /** One stored container as the catalog presents it (source + container id); its snapshots are the catalog's policies. */
-    private record Container(String sourceId, String sourceName, String vendor, String containerId, String containerName, List<Metadata> snapshots) {
+    private record Container(String sourceId, String sourceName, String vendor, String containerId, String containerName, List<Metadata> snapshots,
+            String treeMarker) {
         String key() { return sourceId + "\u0000" + containerId; }
         String fingerprint() {
-            return snapshots.stream().map(m -> m.id() + "|" + m.collectedAt() + "|" + m.artefactRef()).sorted().reduce("", (a, b) -> a + b + ";");
+            return snapshots.stream().map(m -> m.id() + "|" + m.collectedAt() + "|" + m.artefactRef()).sorted().reduce("", (a, b) -> a + b + ";") + treeMarker;
         }
         String snapshotAt() {
             return snapshots.stream().map(Metadata::collectedAt).filter(Objects::nonNull).max(Comparator.naturalOrder()).orElse("");
@@ -222,7 +223,7 @@ public class PolicyHygieneFleetSummary {
         /** The container with the kept policies only, for what a row shows; its key and fingerprint stay those of the whole one. */
         Container only(Set<String> keep) {
             return keep == null ? this : new Container(sourceId, sourceName, vendor, containerId, containerName,
-                snapshots.stream().filter(m -> keep.contains(m.id())).toList());
+                snapshots.stream().filter(m -> keep.contains(m.id())).toList(), treeMarker);
         }
     }
     private static boolean matches(Container container, Set<String> keep) {
@@ -231,8 +232,22 @@ public class PolicyHygieneFleetSummary {
     private List<Container> containers() {
         Map<String, List<Metadata>> groups = new LinkedHashMap<>();
         for (var m : policies.catalog()) groups.computeIfAbsent(m.sourceId() + "\u0000" + m.containerId(), k -> new ArrayList<>()).add(m);
+        Map<String, Map<String, Set<String>>> trees = new HashMap<>();
         return groups.values().stream().map(g -> new Container(g.get(0).sourceId(), g.get(0).sourceName(), g.get(0).vendor(),
-            g.get(0).containerId(), g.get(0).containerName(), List.copyOf(g))).toList();
+            g.get(0).containerId(), g.get(0).containerName(), List.copyOf(g), treeMarker(g.get(0), groups, trees))).toList();
+    }
+    /**
+     * A Palo Alto group's counters are judged over its device-group tree, so a newer snapshot of another group of that tree
+     * makes this container's counts stale too.
+     */
+    private String treeMarker(Metadata metadata, Map<String, List<Metadata>> groups, Map<String, Map<String, Set<String>>> trees) {
+        if (!"PAN".equals(metadata.vendor())) return "";
+        var tree = trees.computeIfAbsent(metadata.sourceId(), policies::panTrees).getOrDefault(metadata.containerId(), Set.of());
+        var marker = new StringBuilder();
+        for (String container : new TreeSet<>(tree))
+            for (var m : groups.getOrDefault(metadata.sourceId() + "\u0000" + container, List.of()))
+                marker.append(container).append('@').append(m.collectedAt()).append(';');
+        return marker.toString();
     }
 
     /** Analyses the first container whose snapshots changed since the last pass; false when every container is current. */
