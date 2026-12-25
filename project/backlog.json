@@ -1052,6 +1052,15 @@
       "priority": "P2",
       "target": "PO 2026-12-24",
       "note": ""
+    },
+    {
+      "id": "tdb_recurring_a84ea83af236",
+      "category": "technical_debt",
+      "title": "TDB-P2: Cisco NX-OS switch confirm cannot open TCP to the SSH port from the worker; the job records one code for timeout, refused and no route",
+      "status": "planned",
+      "priority": "P2",
+      "target": "",
+      "note": ""
     }
   ]
 }
