@@ -1,0 +1,268 @@
+/**
+ * The simple Network map's pure model: one box per firewall device or cluster, the switches, load balancers and ACI
+ * fabrics between them, and which firewall connects where. Everything is read from `middle` and `nodes` of the map
+ * answer; nothing here infers a connection or a name of its own. A box is keyed by `cluster_member_ref`, else the first
+ * member's device id, never by a hostname.
+ */
+import type {
+  TopologyMapNode, TopologyMapResponse, TopologyMiddle, TopologyMiddleDevice, TopologyMiddleGateway,
+} from "../../../auth/adminApi";
+
+export const byText = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
+
+/** The middle part of the answer when it can be drawn; null for NONE, absent (an older server) or a shape that is not it. */
+export function usableMiddle(data: TopologyMapResponse): TopologyMiddle | null {
+  const m = data.middle;
+  const lists = m && [m.devices, m.gateways, m.attachments, m.links, m.unit_sites, m.standby_copies];
+  return m && m.status === "BUILT" && lists!.every(Array.isArray) ? m : null;
+}
+
+/** One connection of a firewall box to a middle device. */
+export interface FwConnection {
+  readonly deviceId: string;
+  /** Null: a link without a gateway address. */
+  readonly gatewayId: string | null;
+  readonly nodeId: string;
+  readonly address: string | null;
+  readonly otherAddresses: readonly string[];
+  readonly interfaceName: string | null;
+  readonly routeCount: number;
+  readonly defaultRoute: boolean;
+  readonly records: number;
+}
+
+export interface FwUnit {
+  readonly nodeId: string;
+  readonly context: string | null;
+}
+
+export interface StandbyNote {
+  readonly names: readonly string[];
+  readonly sameAddresses: number;
+  readonly addresses: number;
+}
+
+export interface FwBox {
+  readonly key: string;
+  readonly name: string;
+  readonly vendor: string;
+  readonly memberNames: readonly string[];
+  readonly memberCount: number;
+  readonly clustered: boolean;
+  readonly units: readonly FwUnit[];
+  readonly site: string | null;
+  readonly standby: StandbyNote | null;
+  readonly connections: readonly FwConnection[];
+}
+
+export interface DeviceLink { readonly a: string; readonly b: string; readonly records: number }
+
+export interface SwitchModel {
+  readonly boxes: readonly FwBox[];
+  readonly boxByKey: ReadonlyMap<string, FwBox>;
+  readonly devices: ReadonlyMap<string, TopologyMiddleDevice>;
+  readonly gateways: ReadonlyMap<string, TopologyMiddleGateway>;
+  /** Links between two middle devices, once per pair. */
+  readonly links: readonly DeviceLink[];
+  /** middle device id -> keys of the firewall boxes connected to it, in box order. */
+  readonly connected: ReadonlyMap<string, readonly string[]>;
+}
+
+/** The port a connection ends on: its gateway, or the device's "gateway unknown" port. */
+export const portKey = (deviceId: string, gatewayId: string | null) => gatewayId ?? `none:${deviceId}`;
+
+const boxKeyOf = (node: TopologyMapNode) => node.cluster_member_ref ?? node.members[0]?.device_id ?? node.node_id;
+
+function nameOf(node: TopologyMapNode): string | null {
+  const active = node.members.find((m) => m.device_id === node.active_member_device_id);
+  return (active ?? node.members[0])?.hostname ?? node.members.find((m) => m.hostname)?.hostname ?? null;
+}
+
+export function buildSwitchModel(data: TopologyMapResponse, middle: TopologyMiddle): SwitchModel {
+  const devices = new Map([...middle.devices].sort((a, b) => byText(`${a.name}|${a.id}`, `${b.name}|${b.id}`)).map((d) => [d.id, d]));
+  const gateways = new Map([...middle.gateways].filter((g) => devices.has(g.device_id))
+    .sort((a, b) => byText(`${a.address}|${a.id}`, `${b.address}|${b.id}`)).map((g) => [g.id, g]));
+  const nodes = [...data.nodes].sort((a, b) =>
+    byText(`${a.context ?? ""}|${a.routing_context ?? ""}|${a.node_id}`, `${b.context ?? ""}|${b.routing_context ?? ""}|${b.node_id}`));
+  const nodeById = new Map(nodes.map((n) => [n.node_id, n]));
+
+  // A standby copy is not drawn, unless none of the units it copies is on the map: then it stays visible.
+  const copies = middle.standby_copies.filter((c) => c.of_node_ids.some((id) => nodeById.has(id) && !c.node_ids.includes(id)));
+  const hidden = new Set(copies.flatMap((c) => c.node_ids));
+  const grouped = new Map<string, TopologyMapNode[]>();
+  for (const node of nodes) {
+    if (hidden.has(node.node_id)) continue;
+    const key = boxKeyOf(node);
+    const list = grouped.get(key);
+    if (list) list.push(node); else grouped.set(key, [node]);
+  }
+  const keyOfNode = new Map([...grouped].flatMap(([key, list]) => list.map((n) => [n.node_id, key] as const)));
+
+  const standby = new Map<string, StandbyNote>();
+  for (const copy of copies) {
+    const names = [...new Set(copy.node_ids.map((id) => nodeById.get(id)).filter((n): n is TopologyMapNode => !!n)
+      .map((n) => nameOf(n) ?? "name UNKNOWN"))].sort(byText);
+    for (const id of copy.of_node_ids) {
+      const key = keyOfNode.get(id);
+      if (key) standby.set(key, { names, sameAddresses: copy.same_addresses, addresses: copy.addresses });
+    }
+  }
+
+  const connections = new Map<string, FwConnection[]>();
+  const add = (nodeId: string, connection: FwConnection) => {
+    const key = keyOfNode.get(nodeId);
+    if (!key) return;
+    const list = connections.get(key);
+    if (list) list.push(connection); else connections.set(key, [connection]);
+  };
+  for (const a of middle.attachments) {
+    const gateway = gateways.get(a.gateway_id);
+    if (!gateway) continue;
+    add(a.node_id, {
+      deviceId: gateway.device_id, gatewayId: gateway.id, nodeId: a.node_id, address: a.address, otherAddresses: a.other_addresses ?? [],
+      interfaceName: a.interface_name, routeCount: a.route_count, defaultRoute: a.default_route, records: gateway.records,
+    });
+  }
+  const pairs = new Map<string, DeviceLink>();
+  for (const link of middle.links) {
+    if (!devices.has(link.a)) continue;
+    if (devices.has(link.b)) {
+      if (link.a === link.b) continue;
+      const [a, b] = [link.a, link.b].sort(byText);
+      const before = pairs.get(`${a}|${b}`);
+      pairs.set(`${a}|${b}`, { a, b, records: (before?.records ?? 0) + link.records });
+    } else {
+      const key = keyOfNode.get(link.b);
+      // A link that only repeats an attachment adds no connection.
+      if (key && !(connections.get(key) ?? []).some((c) => c.deviceId === link.a)) {
+        add(link.b, {
+          deviceId: link.a, gatewayId: null, nodeId: link.b, address: null, otherAddresses: [], interfaceName: null,
+          routeCount: 0, defaultRoute: false, records: link.records,
+        });
+      }
+    }
+  }
+
+  const siteOfNode = new Map([...middle.unit_sites].sort((a, b) => byText(a.site, b.site)).reverse().map((s) => [s.node_id, s.site]));
+  const boxes = [...grouped].map(([key, list]): FwBox => {
+    const members = new Map(list.flatMap((n) => n.members).map((m) => [m.device_id, m.hostname]));
+    const named = list.map(nameOf).find((n): n is string => !!n);
+    return {
+      key,
+      name: named ?? "Name UNKNOWN",
+      vendor: list[0].vendor,
+      memberNames: [...new Set([...members.values()].filter((h): h is string => !!h))].sort(byText),
+      memberCount: members.size,
+      clustered: members.size > 1 || list.some((n) => !!n.cluster_member_ref),
+      units: list.map((n) => ({ nodeId: n.node_id, context: n.context && n.context !== "physical" ? n.context : null })),
+      site: list.map((n) => siteOfNode.get(n.node_id)).filter((s): s is string => !!s).sort(byText)[0] ?? null,
+      standby: standby.get(key) ?? null,
+      connections: (connections.get(key) ?? []).sort((a, b) => b.routeCount - a.routeCount
+        || byText(`${gateways.get(a.gatewayId ?? "")?.address ?? "~"}|${a.address ?? ""}`, `${gateways.get(b.gatewayId ?? "")?.address ?? "~"}|${b.address ?? ""}`)
+        || byText(a.nodeId, b.nodeId)),
+    };
+  }).sort((a, b) => byText(`${a.name}|${a.key}`, `${b.name}|${b.key}`));
+
+  const connected = new Map<string, string[]>();
+  for (const box of boxes) {
+    for (const id of new Set(box.connections.map((c) => c.deviceId))) {
+      const list = connected.get(id);
+      if (list) list.push(box.key); else connected.set(id, [box.key]);
+    }
+  }
+  const links = [...pairs.values()].sort((x, y) => byText(`${x.a}|${x.b}`, `${y.a}|${y.b}`));
+  return { boxes, boxByKey: new Map(boxes.map((b) => [b.key, b])), devices, gateways, links, connected };
+}
+
+// ---- sites ----------------------------------------------------------------------------------------------------------
+
+/** One site with what is drawn in it; `site` null when no record names one. */
+export interface SiteGroup {
+  readonly site: string | null;
+  readonly boxKeys: ReadonlySet<string>;
+  readonly deviceIds: ReadonlySet<string>;
+}
+
+export const SITE_UNKNOWN = "Site unknown";
+export const siteWord = (site: string | null) => site ?? SITE_UNKNOWN;
+
+/**
+ * The sites, the one with the most devices first. A device without a site takes the site most of its firewalls name. A
+ * firewall belongs to the site of a device it connects to: its own site when one is there, else its busiest device's.
+ * Firewalls with no known middle device are in no site: they stand in their own box.
+ */
+export function siteGroups(model: SwitchModel): readonly SiteGroup[] {
+  const siteOfDevice = new Map<string, string | null>();
+  for (const device of model.devices.values()) {
+    let site = device.site;
+    if (!site) {
+      const votes = new Map<string, number>();
+      for (const key of model.connected.get(device.id) ?? []) {
+        const s = model.boxByKey.get(key)!.site;
+        if (s) votes.set(s, (votes.get(s) ?? 0) + 1);
+      }
+      site = [...votes].sort((a, b) => b[1] - a[1] || byText(a[0], b[0]))[0]?.[0] ?? null;
+    }
+    siteOfDevice.set(device.id, site);
+  }
+  const groups = new Map<string | null, { boxKeys: Set<string>; deviceIds: Set<string> }>();
+  const group = (site: string | null) => {
+    let g = groups.get(site);
+    if (!g) groups.set(site, g = { boxKeys: new Set(), deviceIds: new Set() });
+    return g;
+  };
+  for (const [id, site] of siteOfDevice) group(site).deviceIds.add(id);
+  for (const box of model.boxes) {
+    if (box.connections.length === 0) continue;
+    const here = box.site && box.connections.some((c) => siteOfDevice.get(c.deviceId) === box.site);
+    group(here ? box.site : siteOfDevice.get(box.connections[0].deviceId) ?? null).boxKeys.add(box.key);
+  }
+  const size = (g: SiteGroup) => g.boxKeys.size + g.deviceIds.size;
+  return [...groups].map(([site, g]) => ({ site, ...g }))
+    .sort((a, b) => Number(a.site === null) - Number(b.site === null) || size(b) - size(a) || byText(a.site ?? "", b.site ?? ""));
+}
+
+// ---- words ----------------------------------------------------------------------------------------------------------
+
+export const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+
+/** "switch pair", "ACI fabric": what a middle device is called. Two or more members drawn together are not called a pair. */
+export function kindWord(device: TopologyMiddleDevice): string {
+  const base = device.kind === "switch" ? "switch" : device.kind === "router" ? "router"
+    : device.kind === "aci" ? "ACI fabric" : device.kind === "load_balancer" ? "load balancer" : "device";
+  if (device.kind === "aci" || device.members.length !== 2) return base;
+  return device.shown_together ? base : `${base} pair`;
+}
+
+/** What hangs on a middle device: "2 switches, 15 firewalls, 3 load balancer pairs". */
+export function hangsOn(model: SwitchModel, device: TopologyMiddleDevice): string {
+  const linked = model.links.filter((l) => l.a === device.id || l.b === device.id)
+    .map((l) => model.devices.get(l.a === device.id ? l.b : l.a)!);
+  const balancers = linked.filter((d) => d.kind === "load_balancer");
+  const pairs = balancers.length > 0 && balancers.every((d) => d.members.length === 2 && !d.shown_together);
+  const fabrics = linked.filter((d) => d.kind === "aci").length;
+  const members = device.members.length;
+  const memberNoun = device.kind === "switch" ? ["switch", "switches"] : device.kind === "router" ? ["router", "routers"]
+    : device.kind === "load_balancer" ? ["load balancer", "load balancers"] : ["device", "devices"];
+  return [
+    members > 1 ? plural(members, memberNoun[0], memberNoun[1]) : null,
+    plural(model.connected.get(device.id)?.length ?? 0, "firewall"),
+    balancers.length ? plural(balancers.length, pairs ? "load balancer pair" : "load balancer") : null,
+    fabrics ? plural(fabrics, "ACI fabric") : null,
+  ].filter(Boolean).join(", ");
+}
+
+/** The short form of an address at a firewall's end of a line: ".139". An address that is not IPv4 is shown as it came. */
+export function shortAddress(address: string | null): string {
+  if (!address) return "?";
+  const host = address.split("/")[0];
+  return /^\d{1,3}(\.\d{1,3}){3}$/.test(host) ? host.slice(host.lastIndexOf(".")) : host;
+}
+
+/** The addresses of one box towards one device, those on the drawn port first, each once. */
+export function addressesTowards(box: FwBox, deviceId: string, port: string): readonly (string | null)[] {
+  const mine = box.connections.filter((c) => c.deviceId === deviceId);
+  const ordered = [...mine.filter((c) => portKey(deviceId, c.gatewayId) === port), ...mine.filter((c) => portKey(deviceId, c.gatewayId) !== port)];
+  const seen = [...new Set(ordered.map((c) => c.address).filter((a): a is string => !!a))];
+  return seen.length ? seen : [null];
+}

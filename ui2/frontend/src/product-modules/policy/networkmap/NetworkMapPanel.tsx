@@ -18,6 +18,8 @@ import { MapClosedGroup } from "./MapClosedGroup";
 import { MapList } from "./MapList";
 import { MapSidePanel } from "./MapSidePanel";
 import { MapTrace, type Traced } from "./MapTrace";
+import { SwitchView } from "./SwitchView";
+import { usableMiddle } from "./switchModel";
 import { canvasShape, layoutDrawing, placeOpened } from "./mapLayout";
 import {
   DEVICE_TYPE_WORD, buildDrawing, buildModel, openDrawing, pathOverlay, search, visibleIds, type DeviceType, type MapUnit,
@@ -51,6 +53,29 @@ export function gapLines(data: TopologyMapResponse): string[] {
     lines.push(`The drawing is cut to its size limit: +${cut.units} more units, +${cut.networks} more networks, +${cut.links} more interface links, +${cut.exits} more leaving places are not shown.`);
   }
   return lines;
+}
+
+/** Why there is no simple view, when there is none. */
+export const noSimpleLine = (data: TopologyMapResponse) => data.middle?.status === "NONE"
+  ? "No simple view: no path record and no device read says what stands between the firewalls."
+  : "No simple view: this server does not say what stands between the firewalls.";
+
+/** A two-way (or more) switch; the chosen one is pressed. */
+function Switch<T extends string>({ label, options, value, onChange }: {
+  readonly label: string; readonly options: readonly (readonly [T, string])[]; readonly value: T; readonly onChange: (value: T) => void;
+}) {
+  return (
+    <Box role="group" aria-label={label} sx={{ display: "inline-flex" }}>
+      {options.map(([v, word], i) => (
+        <Box key={v} component="button" type="button" aria-pressed={value === v} onClick={() => onChange(v)}
+          sx={{ font: "inherit", fontSize: 13, px: 2, height: 36, cursor: "pointer", border: `1px solid ${m3.outlineVar}`,
+            bgcolor: value === v ? m3.secondaryContainer : "transparent", color: value === v ? m3.onSecondaryContainer : m3.onSurface,
+            borderRadius: i === 0 ? `${RADIUS.button}px 0 0 ${RADIUS.button}px` : `0 ${RADIUS.button}px ${RADIUS.button}px 0` }}>
+          {word}
+        </Box>
+      ))}
+    </Box>
+  );
 }
 
 const LEGEND: readonly (readonly [DeviceType | "network" | "exit", string])[] = [
@@ -128,6 +153,9 @@ function BuiltMap({ data, reload }: { readonly data: TopologyMapResponse; readon
   const [selected, setSelected] = useState<string | null>(null);
   const [traced, setTraced] = useState<Traced | null>(null);
   const labels = useApprovedLabels();
+  const middle = usableMiddle(data);
+  const [detail, setDetail] = useState<"simple" | "detailed">("simple");
+  const simple = !!middle && detail === "simple";
   const [labelValues, setLabelValues] = useLabelFilter();
 
   const stale = !!traced && traced.result.snapshot_id !== data.snapshot_id;
@@ -155,14 +183,35 @@ function BuiltMap({ data, reload }: { readonly data: TopologyMapResponse; readon
   const [toggled, setToggled] = useState<{ readonly key: string; readonly open: boolean } | null>(null);
   const groupOpen = toggled?.key === groupKey ? toggled.open : closed.length > 0 && (foundClosed || filtered);
 
-  return (
-    <Stack spacing={1.5} data-testid="network-map">
+  const head = (
+    <>
       <Box>
         <Typography variant="body2" data-testid="map-counts" title={data.built_at ? `Built ${formatStamp(data.built_at)}` : undefined}>
           {countsLine(data)}
         </Typography>
         {gapLines(data).map((line) => <Typography key={line} variant="caption" sx={{ display: "block", color: m3.onSurfaceVar }}>{line}</Typography>)}
       </Box>
+      {middle ? (
+        <Stack direction="row" spacing={1.5} alignItems="center">
+          <Switch label="Simple or detailed" options={[["simple", "Simple"], ["detailed", "Detailed"]]} value={detail} onChange={setDetail} />
+          {simple ? <button type="button" onClick={reload}>Reload</button> : null}
+        </Stack>
+      ) : <Typography variant="body2" data-testid="map-no-simple" sx={{ color: m3.onSurfaceVar }}>{noSimpleLine(data)}</Typography>}
+    </>
+  );
+
+  if (simple) {
+    return (
+      <Stack spacing={1.5} data-testid="network-map">
+        {head}
+        <SwitchView data={data} middle={middle} mapModel={model} labels={labels} />
+      </Stack>
+    );
+  }
+
+  return (
+    <Stack spacing={1.5} data-testid="network-map">
+      {head}
 
       <MapTrace model={model} traced={traced} overlay={overlay} onTraced={setTraced} onSelect={setSelected} />
       {stale ? (
@@ -174,16 +223,7 @@ function BuiltMap({ data, reload }: { readonly data: TopologyMapResponse; readon
       <Stack direction="row" spacing={1.5} alignItems="center" flexWrap="wrap" useFlexGap>
         <TextField size="small" label="Search name, address or network" value={query} sx={{ minWidth: 280 }}
           onChange={(e) => { setQuery(e.target.value); setSelected(null); }} />
-        <Box role="group" aria-label="Map or list" sx={{ display: "inline-flex" }}>
-          {(["map", "list"] as const).map((v) => (
-            <Box key={v} component="button" type="button" aria-pressed={view === v} onClick={() => setView(v)}
-              sx={{ font: "inherit", fontSize: 13, px: 2, height: 36, cursor: "pointer", border: `1px solid ${m3.outlineVar}`,
-                bgcolor: view === v ? m3.secondaryContainer : "transparent", color: view === v ? m3.onSecondaryContainer : m3.onSurface,
-                borderRadius: v === "map" ? `${RADIUS.button}px 0 0 ${RADIUS.button}px` : `0 ${RADIUS.button}px ${RADIUS.button}px 0` }}>
-              {v === "map" ? "Map" : "List"}
-            </Box>
-          ))}
-        </Box>
+        <Switch label="Map or list" options={[["map", "Map"], ["list", "List"]]} value={view} onChange={setView} />
         <Stack direction="row" spacing={0.75} role="group" aria-label="Vendor filter" flexWrap="wrap" useFlexGap>
           {allVendors.map((v) => {
             const on = vendors.includes(v);
