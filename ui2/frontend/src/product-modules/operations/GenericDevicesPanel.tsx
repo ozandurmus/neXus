@@ -47,8 +47,8 @@ function lastCheckWords(d: GenericDeviceRow): string {
 /**
  * Operations > Device health > Generic Devices (PO 2026-12-24): switches, ACI, NetScaler and F5, kept out of Inventory, with
  * whether Overwatch can reach each one. The check opens a connection and closes it: no login and no command. "Check now" only
- * queues a check for the worker. A Cisco Nexus switch can also be confirmed and read, by hand only; the list shows counts, never
- * the names or addresses read.
+ * queues a check for the worker. A Cisco Nexus switch and a Cisco APIC can also be confirmed and read, by hand only; the list
+ * shows counts, never the names or addresses read.
  */
 export function GenericDevicesPanel() {
   const { data, error, rawError, refresh } = useFetchOnMount<GenericDevicesAnswer>(listGenericDevices, describeApiError);
@@ -88,7 +88,7 @@ export function GenericDevicesPanel() {
   return (
     <Stack spacing={1.5} data-testid="generic-devices-panel">
       <Typography variant="body2" sx={{ color: m3.onSurfaceVar }}>
-        {`Switches, ACI, NetScaler and F5. Each enabled device gets one connection check every ${data.check_interval_minutes} minutes: a connection is opened and closed, with no login and no command. Two failed checks in a row turn a device to "not reachable". A Cisco Nexus switch is read only when someone starts it here.`}
+        {`Switches, ACI, NetScaler and F5. Each enabled device gets one connection check every ${data.check_interval_minutes} minutes: a connection is opened and closed, with no login and no command. Two failed checks in a row turn a device to "not reachable". A Cisco Nexus switch or a Cisco APIC is read only when someone starts it here.`}
       </Typography>
       <Stack direction="row" spacing={1.5} alignItems="center" flexWrap="wrap" useFlexGap>
         <Typography variant="body2" data-testid="generic-count">{`${data.total} generic device${data.total === 1 ? "" : "s"}`}</Typography>
@@ -147,7 +147,7 @@ export function GenericDevicesPanel() {
   );
 }
 
-/** Identity and counts of one switch; other kinds have no regular read. */
+/** Identity and counts of one switch or APIC; other kinds have no regular read. */
 function ReadCell({ device }: { readonly device: GenericDeviceRow }) {
   if (!device.read_supported) return <>no regular read</>;
   const job = jobWords(device);
@@ -156,6 +156,8 @@ function ReadCell({ device }: { readonly device: GenericDeviceRow }) {
     <Stack spacing={0.25}>
       {device.identity_warning && <span><StatusChip tone="warn" dense label="identity changed" /></span>}
       {device.enrollment_state === "DRAFT" && <Typography variant="caption">identity not confirmed</Typography>}
+      {device.vendor === "cisco_apic" && device.enrollment_state !== "DRAFT"
+        && <Typography variant="caption">confirmed, fabric identity UNKNOWN</Typography>}
       {job && <Typography variant="caption">{job}</Typography>}
       {facts.map((fact) => <Typography key={fact} variant="caption">{fact}</Typography>)}
     </Stack>

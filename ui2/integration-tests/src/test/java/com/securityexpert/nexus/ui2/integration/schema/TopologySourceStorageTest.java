@@ -32,6 +32,7 @@ import com.securityexpert.nexus.ui2.persistence.topology.TopologyNameSealer;
 import com.securityexpert.nexus.ui2.persistence.topology.TopologyNameSealer.Namespace;
 import com.securityexpert.nexus.ui2.persistence.topology.TopologyNameSealer.Sealed;
 import com.securityexpert.nexus.ui2.persistence.topology.TopologyRow;
+import com.securityexpert.nexus.ui2.persistence.topology.TopologySourceRepository.ClassCount;
 import com.securityexpert.nexus.ui2.persistence.topology.TopologySourceRepository.Outcome;
 import com.securityexpert.nexus.ui2.persistence.topology.TopologySourceRepository.Request;
 import com.securityexpert.nexus.ui2.persistence.topology.TopologySourceRepository.RequestResult;
@@ -291,6 +292,11 @@ class TopologySourceStorageTest {
         assertEquals(RunState.FAILED, repository.finishRun(ACTOR, failed, fourth, "AUTH_FAILED", List.of()));
         assertEquals("AUTH_FAILED", repository.latestRun(apic).orElseThrow().failureCode());
         assertEquals(List.of("203.0.113.128/25"), destinations(apic));
+        // The counts beside a device: one entry per class ever read completely, each with its own age.
+        var counts = repository.classCounts(apic);
+        assertEquals(repository.read(apic).classes().keySet(), counts.stream()
+                .map(ClassCount::request).collect(java.util.stream.Collectors.toSet()));
+        assertEquals(second, counts.stream().filter(c -> c.request() == Request.A7).findFirst().orElseThrow().readAt());
     }
 
     @Test

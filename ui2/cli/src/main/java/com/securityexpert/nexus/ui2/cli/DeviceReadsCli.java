@@ -46,7 +46,7 @@ final class DeviceReadsCli {
         System.out.println("  " + USAGE_PROJECT_PLAN + "                               Administration > Project plan (GET /project-plan; the server's body, printed unchanged)");
         System.out.println("  " + USAGE_GENERIC_DEVICES + "                            Device health > Generic Devices (GET /api/v2/generic-devices; printed unchanged)");
         System.out.println("  " + USAGE_GENERIC_DEVICE_CHECK + "   Ask for a connection check now (POST /api/v2/generic-device-checks/{deviceId}; no login, no command)");
-        System.out.println("  " + USAGE_GENERIC_DEVICE_READ + "    Confirm a DRAFT switch or read an enrolled one (POST /api/v2/generic-device-reads/{deviceId}; security_admin)");
+        System.out.println("  " + USAGE_GENERIC_DEVICE_READ + "    Confirm a DRAFT switch or APIC, or read an enrolled one (POST /api/v2/generic-device-reads/{deviceId}; security_admin)");
     }
 
     /** @return exit code, or -1 when {@code args[0]} is not one of these commands */

@@ -61,6 +61,7 @@ public final class WorkerClaimLoop {
             com.securityexpert.nexus.ui2.jobs.systemlog.CpSpikeLayoutReview.CAPABILITY,
             com.securityexpert.nexus.ui2.jobs.diagnostic.NexusCommandMeasurement.CAPABILITY,
             com.securityexpert.nexus.ui2.jobs.diagnostic.ApicCommandMeasurement.CAPABILITY,
+            com.securityexpert.nexus.ui2.jobs.diagnostic.ApicRead.CAPABILITY, ConfirmCapabilityIds.DEVICE_CONFIRM_CISCO_APIC,
             com.securityexpert.nexus.ui2.jobs.diagnostic.CpHitCountRetentionMeasurement.CAPABILITY,
             com.securityexpert.nexus.ui2.jobs.diagnostic.F5BigIpCommandMeasurement.CAPABILITY,
             com.securityexpert.nexus.ui2.jobs.diagnostic.F5BigIpSshMeasurement.CAPABILITY,
@@ -288,6 +289,14 @@ public final class WorkerClaimLoop {
     }
     private com.securityexpert.nexus.ui2.worker.diagnostic.ApicCommandMeasurementJobExecutor apicCommandMeasurementExecutor;
     /** Cisco ACI APIC read-only request measurement (PO 2026-12-17, V410): every row off until the server setting names it. */
+    private com.securityexpert.nexus.ui2.worker.diagnostic.ApicSourceJobExecutor apicSourceExecutor;
+
+    /** The Cisco ACI APIC enrolment confirm and the regular read (contract 2026-12-24 lane A4). */
+    public WorkerClaimLoop withApicSource(com.securityexpert.nexus.ui2.worker.diagnostic.ApicSourceJobExecutor executor) {
+        this.apicSourceExecutor = executor;
+        return this;
+    }
+
     public WorkerClaimLoop withApicCommandMeasurement(
             com.securityexpert.nexus.ui2.worker.diagnostic.ApicCommandMeasurementJobExecutor executor) {
         this.apicCommandMeasurementExecutor=executor; return this;
@@ -472,6 +481,7 @@ public final class WorkerClaimLoop {
             || capability.equals(com.securityexpert.nexus.ui2.jobs.systemlog.CpSpikeLayoutReview.CAPABILITY)
             || capability.equals(com.securityexpert.nexus.ui2.jobs.diagnostic.NexusCommandMeasurement.CAPABILITY)
             || capability.equals(com.securityexpert.nexus.ui2.jobs.diagnostic.ApicCommandMeasurement.CAPABILITY)
+            || capability.equals(com.securityexpert.nexus.ui2.jobs.diagnostic.ApicRead.CAPABILITY)
             || capability.equals(com.securityexpert.nexus.ui2.jobs.diagnostic.CpHitCountRetentionMeasurement.CAPABILITY)
             || capability.equals(com.securityexpert.nexus.ui2.jobs.diagnostic.F5BigIpCommandMeasurement.CAPABILITY)
             || capability.equals(com.securityexpert.nexus.ui2.jobs.diagnostic.F5BigIpSshMeasurement.CAPABILITY)
@@ -908,6 +918,21 @@ public final class WorkerClaimLoop {
                 } else {
                     apicCommandMeasurementExecutor.execute(claimed.jobId(),claimed.leaseEpoch(),job.targetDeviceId(),
                         hostOf(endpoint.addressRef()),httpsPortOf(endpoint.addressRef()),device.credentialReferenceId());
+                }
+                return true;
+            }
+            if (com.securityexpert.nexus.ui2.jobs.diagnostic.ApicRead.CAPABILITY.equals(job.capabilityId())
+                    || ConfirmCapabilityIds.DEVICE_CONFIRM_CISCO_APIC.equals(job.capabilityId())) {
+                if (apicSourceExecutor == null) {
+                    leaseRepository.transitionState(claimed.jobId(), claimed.leaseEpoch(), com.securityexpert.nexus.ui2.jobs.JobState.CLAIMED,
+                            com.securityexpert.nexus.ui2.jobs.JobState.REJECTED, "system:worker", "apic_read_claim_check",
+                            "EXECUTOR_UNAVAILABLE");
+                } else if (ConfirmCapabilityIds.DEVICE_CONFIRM_CISCO_APIC.equals(job.capabilityId())) {
+                    apicSourceExecutor.confirm(claimed.jobId(), claimed.leaseEpoch(), job.targetDeviceId(),
+                            hostOf(endpoint.addressRef()), httpsPortOf(endpoint.addressRef()), device.credentialReferenceId());
+                } else {
+                    apicSourceExecutor.read(claimed.jobId(), claimed.leaseEpoch(), job.targetDeviceId(),
+                            hostOf(endpoint.addressRef()), httpsPortOf(endpoint.addressRef()), device.credentialReferenceId());
                 }
                 return true;
             }

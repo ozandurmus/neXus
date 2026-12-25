@@ -160,12 +160,32 @@ public final class JooqTopologySourceRepository implements TopologySourceReposit
 
     @Override
     public Optional<Run> latestRun(String deviceId) {
+        return newestRun(deviceId, "");
+    }
+
+    @Override
+    public Optional<Run> latestCompleteRun(String deviceId) {
+        return newestRun(deviceId, "and state = 'COMPLETE' ");
+    }
+
+    /** {@code filter} is a fixed clause of this class, never a value from a caller. */
+    private Optional<Run> newestRun(String deviceId, String filter) {
         return transactions.inTransaction(db -> Optional.ofNullable(db.fetchOne(
                         "select run_id, source_kind, state, failure_code, started_at, finished_at from topology_source_read_run "
-                                + "where device_id = ? order by started_at desc, run_id desc limit 1", deviceId))
+                                + "where device_id = ? " + filter + "order by started_at desc, run_id desc limit 1", deviceId))
                 .map(r -> new Run(r.get("run_id", String.class), SourceKind.valueOf(r.get("source_kind", String.class)),
                         RunState.valueOf(r.get("state", String.class)), r.get("failure_code", String.class),
                         r.get("started_at", OffsetDateTime.class).toInstant(), instant(r, "finished_at"))));
+    }
+
+    @Override
+    public List<ClassCount> classCounts(String deviceId) {
+        return transactions.inTransaction(db -> db.fetch("select c.request_id, c.read_at, r.object_count "
+                        + "from topology_source_class_read c left join topology_source_read_request r "
+                        + "on r.run_id = c.run_id and r.request_id = c.request_id where c.device_id = ?", deviceId)
+                .map(r -> new ClassCount(Request.valueOf(r.get("request_id", String.class)),
+                        r.get("object_count", Integer.class), r.get("read_at", OffsetDateTime.class).toInstant())).stream()
+                .sorted(java.util.Comparator.comparing(ClassCount::request)).toList());
     }
 
     @Override
