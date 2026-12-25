@@ -3,139 +3,274 @@ import { ThemeProvider } from "@mui/material/styles";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { GenericDevicesPanel } from "../src/product-modules/operations/GenericDevicesPanel";
+import { TILES } from "../src/product-modules/operations/generic/model";
 import { m3Theme } from "../src/theme/m3Theme";
+import { SessionContext } from "../src/ui-kit/gateContext";
+
+const ago = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
 
 const row = (n: number, over: Record<string, unknown> = {}) => ({
-  device_id: `dev-${n}`, name: `SW-TANGO-0${n}`, vendor: "cisco_nxos", disabled: false, connection_state: "REACHABLE",
-  last_check_result: "REACHABLE", last_checked_at: new Date(Date.now() - 5 * 60_000).toISOString(), state_changed_at: null,
+  device_id: `dev-${n}`, name: `SW-TANGO-${String(n).padStart(2, "0")}`, vendor: "cisco_nxos", disabled: false,
+  connection_state: "REACHABLE", last_check_result: "REACHABLE", last_checked_at: ago(5), state_changed_at: null,
   check_requested: false, last_successful_read_at: null, enrollment_state: "DRAFT", read_supported: false,
   identity_warning: false, last_job: null, read: null, ...over,
 });
 
-afterEach(() => vi.unstubAllGlobals());
+const enrolled = (n: number, over: Record<string, unknown> = {}) =>
+  row(n, { read_supported: true, enrollment_state: "ENROLLED", last_successful_read_at: ago(120), ...over });
 
-describe("Generic Devices", () => {
-  it("shows the state, the last check with its age and 'never read', never UNKNOWN or a failure as reachable, and asks for a check", async () => {
-    const devices = [
-      row(1),
-      row(2, { vendor: "cisco_apic", connection_state: "NOT_REACHABLE", last_check_result: "CERTIFICATE_CHANGED" }),
-      row(3, { vendor: "f5_bigip", connection_state: "UNKNOWN", last_check_result: null, last_checked_at: null }),
-      row(4, { vendor: "citrix_adc", last_check_result: "TIMEOUT" }),
-    ];
-    const posted: string[] = [];
-    vi.stubGlobal("fetch", vi.fn((url: string, init?: RequestInit) => {
-      if (init?.method === "POST") {
-        posted.push(url);
-        return Promise.resolve(new Response(JSON.stringify({ outcome: "REQUESTED" }), { status: 202 }));
-      }
-      return Promise.resolve(new Response(JSON.stringify({ devices, total: 4, check_interval_minutes: 60 }), { status: 200 }));
-    }));
-    render(<ThemeProvider theme={m3Theme}><GenericDevicesPanel /></ThemeProvider>);
+/** A mixed estate: one of each state the tiles count. */
+const estate = () => [
+  enrolled(1),
+  row(2, { vendor: "cisco_apic", connection_state: "NOT_REACHABLE", last_check_result: "CERTIFICATE_CHANGED", read_supported: true }),
+  row(3, { vendor: "f5_bigip", connection_state: "UNKNOWN", last_check_result: null, last_checked_at: null }),
+  row(4, { vendor: "citrix_adc", last_check_result: "TIMEOUT" }),
+  row(5, { read_supported: true }),
+  enrolled(6, { read: { state: "PARTIAL", finished_at: ago(180), rows: [], classes: [] } }),
+  enrolled(7, { last_successful_read_at: null, last_job: { kind: "read", state: "FAILED", reason: "AUTH_FAILED" } }),
+  row(8, { disabled: true, vendor: "f5_bigip" }),
+];
 
-    const first = await screen.findByTestId("generic-row-dev-1");
-    expect(within(first).getByText("Cisco Nexus switch")).toBeInTheDocument();
-    expect(within(first).getByText("reachable · 5 min ago")).toBeInTheDocument();
-    expect(within(first).getByText("never read")).toBeInTheDocument();
-    expect(within(screen.getByTestId("generic-row-dev-2")).getByText("not reachable")).toBeInTheDocument();
-    expect(within(screen.getByTestId("generic-row-dev-2")).getByText("certificate changed · 5 min ago")).toBeInTheDocument();
-    const never = screen.getByTestId("generic-row-dev-3");
+/** Serves the list from `devices`; a POST is recorded and handled by `onPost`. */
+function serve(devices: Record<string, unknown>[], onPost?: (url: string) => void) {
+  const posted: string[] = [];
+  vi.stubGlobal("fetch", vi.fn((url: string, init?: RequestInit) => {
+    if (url === "/session/status") return Promise.resolve(new Response("{}", { status: 200 }));
+    if (init?.method === "POST") {
+      posted.push(url);
+      onPost?.(url);
+      return Promise.resolve(new Response(JSON.stringify({ outcome: "REQUESTED", job_id: "job-1" }), { status: 202 }));
+    }
+    return Promise.resolve(new Response(
+      JSON.stringify({ devices, total: devices.length, check_interval_minutes: 60 }), { status: 200 }));
+  }));
+  return posted;
+}
+
+function open(search = "?tab=generic-devices", permissions?: string[]) {
+  window.history.replaceState(null, "", search);
+  const panel = <GenericDevicesPanel pollMs={5} refreshMs={60_000} />;
+  return render(
+    <ThemeProvider theme={m3Theme}>
+      {permissions ? (
+        <SessionContext.Provider value={{ displayName: "viewer", roleTokens: [], permissions, onSignOut: () => undefined }}>
+          {panel}
+        </SessionContext.Provider>
+      ) : panel}
+    </ThemeProvider>);
+}
+
+const table = () => screen.getByRole("table", { name: "Generic devices" });
+const dataRows = () => [...table().querySelectorAll("tbody tr")].filter((tr) => tr.querySelector('input[type="checkbox"]'));
+const names = () => dataRows().map((tr) => tr.querySelector("button")!.textContent);
+const rowOf = (name: string) => within(table()).getByRole("button", { name }).closest("tr")!;
+/** Clicks a control once it is enabled: a click on a disabled one is dropped without an error. */
+async function press(element: HTMLElement) {
+  await waitFor(() => expect(element).toBeEnabled());
+  fireEvent.click(element);
+}
+
+const select = (name: string) => press(screen.getByRole("checkbox", { name: `Select ${name}` }));
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  window.history.replaceState(null, "", "/");
+});
+
+describe("Generic Devices list", () => {
+  it("shows the state and the last check with its age, never UNKNOWN or a failure as reachable, and checks from the row menu", async () => {
+    const posted = serve(estate());
+    open();
+    await screen.findByRole("table", { name: "Generic devices" });
+
+    expect(within(rowOf("SW-TANGO-01")).getByText("Cisco switch")).toBeInTheDocument();
+    expect(within(rowOf("SW-TANGO-01")).getByText("reachable · 5 min ago")).toBeInTheDocument();
+    expect(within(rowOf("SW-TANGO-02")).getByText("not reachable")).toBeInTheDocument();
+    expect(within(rowOf("SW-TANGO-02")).getByText("certificate changed · 5 min ago")).toBeInTheDocument();
+    const never = rowOf("SW-TANGO-03");
     expect(within(never).getByText("UNKNOWN")).toBeInTheDocument();
     expect(within(never).getByText("never checked")).toBeInTheDocument();
+    expect(within(never).getByText("no regular read")).toBeInTheDocument();
     expect(within(never).queryByText("reachable")).toBeNull();
-    expect(within(screen.getByTestId("generic-row-dev-4")).getByText("last check failed")).toBeInTheDocument();
-    expect(screen.getByTestId("generic-count")).toHaveTextContent("4 generic devices");
+    expect(within(rowOf("SW-TANGO-04")).getByText("last check failed")).toBeInTheDocument();
+    expect(screen.getByTestId("generic-count")).toHaveTextContent("8 generic devices");
 
-    await waitFor(() => expect(within(first).getByRole("button", { name: "Check now" })).toBeEnabled());
-    fireEvent.click(within(first).getByRole("button", { name: "Check now" }));
-    expect(await screen.findByText("Check requested. Refresh in a moment to see the result.")).toBeInTheDocument();
+    await press(within(rowOf("SW-TANGO-01")).getByRole("button", { name: "Actions for row dev-1" }));
+    await press(screen.getByRole("menuitem", { name: "Check now" }));
+    expect(await screen.findByText("Check requested. The list refreshes by itself.")).toBeInTheDocument();
     expect(posted).toEqual(["/api/v2/generic-device-checks/dev-1"]);
   });
 
-  it("shows an APIC with its class counts and why a class was not read, and never calls its fabric identity known", async () => {
-    const ago = new Date(Date.now() - 3 * 3_600_000).toISOString();
-    const devices = [row(1, {
-      vendor: "cisco_apic", name: "FAB-TANGO-01", enrollment_state: "ENROLLED", read_supported: true,
-      last_job: { kind: "read", state: "COMPLETED", reason: "APIC_READ_PARTIAL" },
-      read: {
-        state: "PARTIAL", finished_at: ago,
-        rows: [{ row: "A1", outcome: "OK", reason: null }, { row: "A7", outcome: "NOT_READ", reason: "HTTP_ERROR" },
-          { row: "A13", outcome: "NOT_READ", reason: "TRUNCATED" }],
-        classes: [{ row: "A1", items: 4, skipped: 0, read_at: ago }],
-      },
-    })];
-    vi.stubGlobal("fetch", vi.fn(() => Promise.resolve(
-      new Response(JSON.stringify({ devices, total: 1, check_interval_minutes: 60 }), { status: 200 }))));
-    render(<ThemeProvider theme={m3Theme}><GenericDevicesPanel /></ThemeProvider>);
+  it("counts on every tile exactly the rows its filter shows, under the search and kind too", async () => {
+    serve(estate());
+    open();
+    await screen.findByRole("table", { name: "Generic devices" });
+    const count = (id: string) => Number(screen.getByTestId(`generic-tile-${id}`).querySelector("[data-tile-count]")!.textContent);
+    const expected: Record<string, number> = { all: 8, reachable: 4, unreachable: 1, unconfirmed: 2, "never-read": 3, "read-problem": 2 };
 
-    const apic = await screen.findByTestId("generic-row-dev-1");
-    expect(within(apic).getByText("confirmed, fabric identity UNKNOWN")).toBeInTheDocument();
-    expect(within(apic).getByText("VRFs: 4")).toBeInTheDocument();
-    expect(within(apic).getByText("static routes: not read (request refused)")).toBeInTheDocument();
-    expect(within(apic).getByText("redirect policies: not read (truncated)")).toBeInTheDocument();
-    expect(within(apic).getByText(/never read/)).toHaveTextContent("never read (partial)");
-    expect(within(apic).getByRole("button", { name: "Read now" })).toBeInTheDocument();
+    for (const tile of TILES) {
+      expect([tile.id, count(tile.id)]).toEqual([tile.id, expected[tile.id]]);
+      await press(screen.getByTestId(`generic-tile-${tile.id}`));
+      // Clicking "All" while it is selected keeps it.
+      await waitFor(() => expect(dataRows()).toHaveLength(expected[tile.id]));
+      if (tile.id !== "all") {
+        expect(window.location.search).toContain(`gd_tile=${tile.id}`);
+        await press(screen.getByTestId(`generic-tile-${tile.id}`));
+        await waitFor(() => expect(dataRows()).toHaveLength(8));
+      }
+    }
+
+    await press(screen.getByRole("button", { name: "F5" }));
+    await waitFor(() => expect(dataRows()).toHaveLength(2));
+    expect(count("all")).toBe(2);
+    expect(count("reachable")).toBe(0);
+    expect(window.location.search).toContain("gd_kind=f5_bigip");
   });
 
-  it("names a NetScaler's requests as its own, keeps 'no objects returned' apart from zero and its identity UNKNOWN", async () => {
-    const ago = new Date(Date.now() - 3 * 3_600_000).toISOString();
-    const devices = [row(1, {
-      vendor: "citrix_adc", name: "LB-TANGO-01", enrollment_state: "ENROLLED", read_supported: true,
-      read: {
-        state: "PARTIAL", finished_at: ago,
-        rows: [{ row: "N7", outcome: "OK", reason: null }, { row: "N9", outcome: "NOT_READ", reason: "NO_OBJECTS_RETURNED" },
-          { row: "N11a", outcome: "NOT_READ", reason: "HTTP_ERROR" }],
-        classes: [{ row: "N7", items: 5, skipped: 0, read_at: ago }],
-      },
-    })];
-    vi.stubGlobal("fetch", vi.fn(() => Promise.resolve(
-      new Response(JSON.stringify({ devices, total: 1, check_interval_minutes: 60 }), { status: 200 }))));
-    render(<ThemeProvider theme={m3Theme}><GenericDevicesPanel /></ThemeProvider>);
+  it("orders what needs attention first, then by name, and keeps search, kind and sort in the address", async () => {
+    serve(estate());
+    open();
+    await screen.findByRole("table", { name: "Generic devices" });
+    // Not reachable; identity not confirmed; failed or partial read; the rest; disabled.
+    expect(names()).toEqual(["SW-TANGO-02", "SW-TANGO-05", "SW-TANGO-06", "SW-TANGO-07", "SW-TANGO-01", "SW-TANGO-03",
+      "SW-TANGO-04", "SW-TANGO-08"]);
+    // The kinds come from the data.
+    for (const kind of ["Cisco ACI", "Cisco switch", "F5", "NetScaler"]) {
+      expect(screen.getByRole("button", { name: kind })).toBeInTheDocument();
+    }
 
-    const unit = await screen.findByTestId("generic-row-dev-1");
-    expect(within(unit).getByText("confirmed, unit identity UNKNOWN")).toBeInTheDocument();
-    expect(within(unit).getByText("routes: 5")).toBeInTheDocument();
-    expect(within(unit).getByText("load balancing virtual servers: not read (no objects returned, not confirmed empty)"))
-      .toBeInTheDocument();
-    expect(within(unit).getByText("service group bindings: not read (request refused)")).toBeInTheDocument();
-    expect(within(unit).queryByText(/HSRP|: 0/)).toBeNull();
+    await press(within(table()).getByText("Name"));
+    await waitFor(() => expect(window.location.search).toContain("gd_sort=name%3Aasc"));
+    expect(names()).toEqual([1, 2, 3, 4, 5, 6, 7, 8].map((n) => `SW-TANGO-0${n}`));
+    await press(within(table()).getByText("Name"));
+    await waitFor(() => expect(names()[0]).toBe("SW-TANGO-08"));
+
+    fireEvent.change(screen.getByLabelText("Search"), { target: { value: "netscaler" } });
+    await waitFor(() => expect(names()).toEqual(["SW-TANGO-04"]));
+    expect(window.location.search).toContain("gd_q=netscaler");
   });
 
-  it("confirms a draft switch, reads an enrolled one, warns on a changed identity and never shows an unread class as zero", async () => {
-    const ago = new Date(Date.now() - 2 * 3_600_000).toISOString();
-    const devices = [
-      row(1, { read_supported: true, last_job: { kind: "confirm", state: "FAILED", reason: "CHASSIS_SERIAL_NOT_READ" } }),
-      row(2, {
-        read_supported: true, enrollment_state: "ENROLLED", identity_warning: true, last_successful_read_at: ago,
+  it("opens a shared view from the address", async () => {
+    serve(estate());
+    open("?tab=generic-devices&gd_tile=read-problem&gd_sort=name%3Adesc&gd_q=tango");
+    await screen.findByRole("table", { name: "Generic devices" });
+    expect(names()).toEqual(["SW-TANGO-07", "SW-TANGO-06"]);
+    expect(screen.getByTestId("generic-tile-read-problem")).toHaveAttribute("aria-pressed", "true");
+  });
+
+  it("shows two or three counts of a kind, the rest as '+N more', never an unread class as zero", async () => {
+    const at = ago(180);
+    serve([
+      enrolled(1, {
+        vendor: "cisco_apic",
         read: {
-          state: "PARTIAL", finished_at: ago,
-          rows: [{ row: "N4", outcome: "OK", reason: null }, { row: "N5", outcome: "NOT_READ", reason: "COMMAND_REFUSED" },
-            { row: "N6", outcome: "NOT_READ", reason: "TIMED_OUT" }],
-          classes: [{ row: "N4", items: 3, skipped: 1, read_at: ago }, { row: "N6", items: 40, skipped: 0, read_at: ago }],
+          state: "PARTIAL", finished_at: at,
+          rows: [{ row: "A1", outcome: "OK", reason: null }, { row: "A7", outcome: "NOT_READ", reason: "HTTP_ERROR" },
+            { row: "A13", outcome: "NOT_READ", reason: "TRUNCATED" }],
+          classes: [{ row: "A1", items: 4, skipped: 0, read_at: at }],
         },
       }),
-    ];
-    const posted: string[] = [];
-    vi.stubGlobal("fetch", vi.fn((url: string, init?: RequestInit) => {
-      if (init?.method === "POST") {
-        posted.push(url);
-        return Promise.resolve(new Response(JSON.stringify({ outcome: "READ_REQUESTED", job_id: "job-1" }), { status: 202 }));
-      }
-      return Promise.resolve(new Response(JSON.stringify({ devices, total: 2, check_interval_minutes: 60 }), { status: 200 }));
-    }));
-    render(<ThemeProvider theme={m3Theme}><GenericDevicesPanel /></ThemeProvider>);
+      enrolled(2, {
+        vendor: "citrix_adc",
+        read: {
+          state: "PARTIAL", finished_at: at,
+          rows: [{ row: "N7", outcome: "OK", reason: null }, { row: "N9", outcome: "NOT_READ", reason: "NO_OBJECTS_RETURNED" },
+            { row: "N11a", outcome: "NOT_READ", reason: "HTTP_ERROR" }],
+          classes: [{ row: "N7", items: 5, skipped: 0, read_at: at }],
+        },
+      }),
+      enrolled(3, {
+        identity_warning: true,
+        read: {
+          state: "PARTIAL", finished_at: at,
+          rows: [{ row: "N4", outcome: "OK", reason: null }, { row: "N5", outcome: "NOT_READ", reason: "COMMAND_REFUSED" },
+            { row: "N6", outcome: "NOT_READ", reason: "TIMED_OUT" }],
+          classes: [{ row: "N4", items: 3, skipped: 1, read_at: at }, { row: "N6", items: 40, skipped: 0, read_at: at }],
+        },
+      }),
+    ]);
+    open();
+    await screen.findByRole("table", { name: "Generic devices" });
 
-    const draft = await screen.findByTestId("generic-row-dev-1");
-    expect(within(draft).getByRole("button", { name: "Confirm identity" })).toBeInTheDocument();
-    expect(within(draft).getByText(/the chassis serial could not be read/)).toBeInTheDocument();
-    const enrolled = screen.getByTestId("generic-row-dev-2");
-    expect(within(enrolled).getByText("identity changed")).toBeInTheDocument();
-    expect(within(enrolled).getByText("VRFs: 3, 1 not readable")).toBeInTheDocument();
-    expect(within(enrolled).getByText("interfaces: not read (command refused)")).toBeInTheDocument();
-    expect(within(enrolled).getByText("route prefixes: 40, read 2 h ago, not read this run")).toBeInTheDocument();
-    expect(within(enrolled).queryByText(/: 0/)).toBeNull();
+    expect(within(rowOf("SW-TANGO-01")).getByText("VRFs: 4 · +2 more")).toBeInTheDocument();
+    expect(within(rowOf("SW-TANGO-01")).getByTitle("confirmed, fabric identity UNKNOWN")).toBeInTheDocument();
+    expect(within(rowOf("SW-TANGO-02")).getByText("virtual servers: not read · routes: 5 · +1 more")).toBeInTheDocument();
+    const nexus = rowOf("SW-TANGO-03");
+    expect(within(nexus).getByText("VRFs: 3, 1 not readable · interfaces: not read · route prefixes: 40 (earlier read)"))
+      .toBeInTheDocument();
+    expect(within(nexus).getByText("identity changed")).toBeInTheDocument();
+    expect(within(nexus).getByText("partial · 3 h ago")).toBeInTheDocument();
+    expect(table().textContent).not.toMatch(/: 0\b/);
+  });
 
-    fireEvent.click(within(enrolled).getByRole("button", { name: "Read now" }));
-    expect(await screen.findByText("Read started. Refresh in a moment to see the result.")).toBeInTheDocument();
-    expect(posted).toEqual(["/api/v2/generic-device-reads/dev-2"]);
+  it("says per action how many of the selected can take it and why the others cannot", async () => {
+    serve([...estate(), enrolled(9, { check_requested: true, last_job: { kind: "read", state: "EXECUTING", reason: null } })]);
+    open();
+    await screen.findByRole("table", { name: "Generic devices" });
+    for (const n of [1, 3, 5, 8, 9]) await select(`SW-TANGO-0${n}`);
+
+    expect(screen.getByTestId("generic-selected-count")).toHaveTextContent("5 selected");
+    expect(screen.getByTestId("generic-eligible-check")).toHaveTextContent("Check connection: 3 of 5 can");
+    expect(screen.getByTestId("generic-eligible-check")).toHaveTextContent("disabled (1)");
+    expect(screen.getByTestId("generic-eligible-check")).toHaveTextContent("a check is already waiting (1)");
+    const confirm = screen.getByTestId("generic-eligible-confirm");
+    expect(confirm).toHaveTextContent("Confirm identity: 1 of 5 can");
+    expect(confirm).toHaveTextContent("already confirmed (2)");
+    expect(confirm).toHaveTextContent("no regular read for this kind (1)");
+    const read = screen.getByTestId("generic-eligible-read");
+    expect(read).toHaveTextContent("Read now: 1 of 5 can");
+    expect(read).toHaveTextContent("identity not confirmed (1)");
+    expect(read).toHaveTextContent("a job is running (1)");
+
+    await press(screen.getByRole("checkbox", { name: "Select all shown" }));
+    expect(screen.getByTestId("generic-selected-count")).toHaveTextContent("9 selected");
+    await press(screen.getByRole("button", { name: "F5" }));
+    await waitFor(() => expect(screen.getByTestId("generic-selected-count")).toHaveTextContent("7 not shown"));
+  });
+
+  it("asks once with the action and number, runs it, and stops by itself after two refused logins", async () => {
+    const devices: Record<string, unknown>[] = [1, 2, 3, 4, 5, 6, 7].map((n) => enrolled(n));
+    const posted = serve(devices, (url) => {
+      const index = devices.findIndex((d) => url.endsWith(`/${String(d.device_id)}`));
+      const reason = index < 2 ? "AUTH_FAILED" : null;
+      devices[index] = { ...devices[index], last_job: { kind: "read", state: reason ? "FAILED" : "COMPLETED", reason } };
+    });
+    open();
+    await screen.findByRole("table", { name: "Generic devices" });
+    await press(screen.getByRole("checkbox", { name: "Select all shown" }));
+    await press(await screen.findByRole("button", { name: "Read now" }));
+    const dialog = screen.getByRole("dialog");
+    expect(dialog).toHaveTextContent("Read now: 7 devices");
+    await press(within(dialog).getByRole("button", { name: "Start" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "The account was refused by 2 devices. Nothing more was sent, so that it is not locked.");
+    await waitFor(() => expect(screen.getByTestId("generic-bulk-counts"))
+      .toHaveTextContent("waiting 0 · running 0 · done 3 · failed 2 · not sent 2"));
+    expect(posted).toHaveLength(5);
+    expect(within(screen.getByRole("list", { name: "Failures" })).getByText("SW-TANGO-01: login failed")).toBeInTheDocument();
+  });
+
+  it("lists a router under its own kind, with the router drawing and no regular read", async () => {
+    serve([enrolled(1), row(2, { vendor: "cisco_iosxr" })]);
+    open();
+    await screen.findByRole("table", { name: "Generic devices" });
+    expect(screen.getByRole("button", { name: "IOS XR router" })).toBeInTheDocument();
+    const router = rowOf("SW-TANGO-02");
+    expect(router.querySelector('[data-icon="router"]')).not.toBeNull();
+    expect(within(router).getByText("no regular read")).toBeInTheDocument();
+  });
+
+  it("works on a masked session as the answer gives it, with the actions locked for a role without the plane", async () => {
+    serve([row(1, { name: "FW-TANGO-04", read_supported: true })]);
+    open("?tab=generic-devices&gd_q=tango-04", ["Read"]);
+    await screen.findByRole("table", { name: "Generic devices" });
+    expect(names()).toEqual(["FW-TANGO-04"]);
+    await press(within(rowOf("FW-TANGO-04")).getByRole("button", { name: "Actions for row dev-1" }));
+    for (const item of [/Check now/, /Confirm identity/, /Read now/]) {
+      expect(screen.getByRole("menuitem", { name: item })).toHaveAttribute("aria-disabled", "true");
+    }
+    expect(screen.getByRole("menuitem", { name: "Open" })).not.toHaveAttribute("aria-disabled", "true");
+    expect(document.body.textContent).not.toMatch(/192\.0\.2\./);
   });
 });
