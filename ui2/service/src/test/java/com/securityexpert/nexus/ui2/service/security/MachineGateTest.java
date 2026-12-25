@@ -147,4 +147,27 @@ class MachineGateTest {
         assertTrue(gate.machineWriteRefusal(Optional.of(cookie), "POST", now, ActionRegistry.DEVICE_REGISTER).isPresent());
         assertTrue(gate.machineWriteRefusal(Optional.of(cookie), "POST", now, ActionRegistry.DEVICE_DELETE).isPresent());
     }
+
+    @Test
+    void theApprovedReadStartsPassTheMachineGuardButTheConfigurationTextAndTufinRunsStayRefused() {
+        // PO 2026-12-25: aiview starts the approved device reads and the stored path comparison.
+        String cookie = "synthetic-cookie";
+        Instant now = Instant.parse("2026-12-25T21:00:00Z");
+        var sessions = mock(SessionRepository.class);
+        var machine = new SessionRecord(SessionHasher.hash(cookie), "synthetic-actor", "synthetic-csrf",
+                SessionState.ACTIVE, now.minusSeconds(10), now.minusSeconds(10), now.plusSeconds(600),
+                now.plusSeconds(1800), Optional.empty(), Optional.empty(), Optional.empty(), true);
+        when(sessions.findBySessionId(anyString(), eq(now))).thenReturn(Optional.of(machine));
+        var gate = new GateChain(sessions, new ActionRegistry(), mock(RbacEvaluator.class),
+                mock(com.securityexpert.nexus.ui2.persistence.identity.AuthzDecisionRepository.class));
+        for (String open : new String[] {ActionRegistry.FMG_DIAGNOSTIC_RUN, ActionRegistry.GENERIC_DEVICE_READ_RUN,
+                ActionRegistry.ACCESS_PATH_COMPARISON_RUN}) {
+            assertTrue(gate.machineWriteRefusal(Optional.of(cookie), "POST", now, open).isEmpty(), open);
+            assertTrue(gate.machineWriteRefusal(Optional.of(cookie), "DELETE", now, open).isPresent(), open);
+        }
+        for (String closed : new String[] {ActionRegistry.GENERIC_DEVICE_CONFIGURATION_READ_RUN,
+                ActionRegistry.ACCESS_PATH_REPORT_RUN}) {
+            assertTrue(gate.machineWriteRefusal(Optional.of(cookie), "POST", now, closed).isPresent(), closed);
+        }
+    }
 }

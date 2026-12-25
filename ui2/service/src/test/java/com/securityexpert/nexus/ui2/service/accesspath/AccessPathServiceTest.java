@@ -246,6 +246,10 @@ class AccessPathServiceTest {
         assertEquals(java.util.Set.of(RoleToken.SECURITY_ADMIN), java.util.Set.copyOf(settings));
         var run = actions.find(ActionRegistry.ACCESS_PATH_REPORT_RUN).orElseThrow().requiredRoleTokens();
         assertEquals(java.util.Set.of(RoleToken.SECURITY_ADMIN, RoleToken.OPERATION_ADMIN), java.util.Set.copyOf(run));
+        // PO 2026-12-25: aiview compares stored results, and still never starts, cancels or retires a Tufin run.
+        var compare = actions.find(ActionRegistry.ACCESS_PATH_COMPARISON_RUN).orElseThrow().requiredRoleTokens();
+        assertEquals(java.util.Set.of(RoleToken.SECURITY_ADMIN, RoleToken.OPERATION_ADMIN, RoleToken.REPLAY_VIEWER),
+                java.util.Set.copyOf(compare));
         var read = actions.find(ActionRegistry.ACCESS_PATH_REPORT_READ).orElseThrow().requiredRoleTokens();
         assertFalse(read.contains(RoleToken.OPERATOR));
     }

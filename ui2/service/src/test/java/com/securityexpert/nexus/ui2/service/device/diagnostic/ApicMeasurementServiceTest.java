@@ -106,7 +106,7 @@ class ApicMeasurementServiceTest {
     }
 
     @Test
-    void theControllerAdmitsTheTypedIntentForASecurityAdminOnly() {
+    void theControllerAdmitsTheTypedIntentForASecurityAdminOrAiview() {
         var rbac = mock(RbacEvaluator.class);
         var apic = mock(ApicMeasurementService.class);
         var nexus = mock(NexusMeasurementService.class);
@@ -117,9 +117,6 @@ class ApicMeasurementServiceTest {
         Map<String, Object> body = Map.of("job_type", ApicCommandMeasurement.CAPABILITY, "device_id", "device-1",
                 "request_id", REQUEST);
 
-        // aiview: refused, even though the route admits it for the class 0 diagnostic reads
-        when(rbac.evaluate(eq("synthetic-actor"), any(), any())).thenReturn(decision(AuthzOutcome.PERMITTED));
-        assertEquals(403, controller.run(body, request(true)).getStatusCode().value());
         // not a security_admin
         when(rbac.evaluate(eq("synthetic-actor"), any(), any())).thenReturn(decision(AuthzOutcome.DENIED));
         assertEquals(403, controller.run(body, request(false)).getStatusCode().value());
@@ -137,6 +134,9 @@ class ApicMeasurementServiceTest {
         var response = controller.run(body, request(false));
         assertEquals(202, response.getStatusCode().value());
         verify(apic).submit("device-1", REQUEST, "synthetic-actor");
+        // aiview starts it too, without being a security_admin (PO 2026-12-25)
+        when(rbac.evaluate(eq("synthetic-actor"), any(), any())).thenReturn(decision(AuthzOutcome.DENIED));
+        assertEquals(202, controller.run(body, request(true)).getStatusCode().value());
         verifyNoInteractions(nexus);
     }
 

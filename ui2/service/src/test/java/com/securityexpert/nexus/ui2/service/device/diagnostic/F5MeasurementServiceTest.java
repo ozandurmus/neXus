@@ -102,7 +102,7 @@ class F5MeasurementServiceTest {
     }
 
     @Test
-    void theControllerAdmitsTheTypedIntentForASecurityAdminOnly() {
+    void theControllerAdmitsTheTypedIntentForASecurityAdminOrAiview() {
         var rbac = mock(RbacEvaluator.class);
         var f5 = mock(F5MeasurementService.class);
         var nexus = mock(NexusMeasurementService.class);
@@ -113,9 +113,6 @@ class F5MeasurementServiceTest {
         Map<String, Object> body = Map.of("job_type", F5BigIpCommandMeasurement.CAPABILITY, "device_id", "device-1",
                 "request_id", REQUEST);
 
-        // aiview: refused, even though the route admits it for the class 0 diagnostic reads
-        when(rbac.evaluate(eq("synthetic-actor"), any(), any())).thenReturn(decision(AuthzOutcome.PERMITTED));
-        assertEquals(403, controller.run(body, request(true)).getStatusCode().value());
         // not a security_admin
         when(rbac.evaluate(eq("synthetic-actor"), any(), any())).thenReturn(decision(AuthzOutcome.DENIED));
         assertEquals(403, controller.run(body, request(false)).getStatusCode().value());
@@ -133,6 +130,9 @@ class F5MeasurementServiceTest {
         var response = controller.run(body, request(false));
         assertEquals(202, response.getStatusCode().value());
         verify(f5).submit("device-1", REQUEST, "synthetic-actor");
+        // aiview starts it too, without being a security_admin (PO 2026-12-25)
+        when(rbac.evaluate(eq("synthetic-actor"), any(), any())).thenReturn(decision(AuthzOutcome.DENIED));
+        assertEquals(202, controller.run(body, request(true)).getStatusCode().value());
         verifyNoInteractions(nexus);
     }
 
@@ -198,8 +198,6 @@ class F5MeasurementServiceTest {
         Map<String, Object> body = Map.of("job_type", F5BigIpSshMeasurement.CAPABILITY, "device_id", "device-1",
                 "request_id", REQUEST);
 
-        when(rbac.evaluate(eq("synthetic-actor"), any(), any())).thenReturn(decision(AuthzOutcome.PERMITTED));
-        assertEquals(403, controller.run(body, request(true)).getStatusCode().value());
         when(rbac.evaluate(eq("synthetic-actor"), any(), any())).thenReturn(decision(AuthzOutcome.DENIED));
         assertEquals(403, controller.run(body, request(false)).getStatusCode().value());
         when(rbac.evaluate(eq("synthetic-actor"), any(), any())).thenReturn(decision(AuthzOutcome.PERMITTED));
@@ -209,6 +207,8 @@ class F5MeasurementServiceTest {
 
         assertEquals(202, controller.run(body, request(false)).getStatusCode().value());
         verify(f5).submitSsh("device-1", REQUEST, "synthetic-actor");
+        when(rbac.evaluate(eq("synthetic-actor"), any(), any())).thenReturn(decision(AuthzOutcome.DENIED));
+        assertEquals(202, controller.run(body, request(true)).getStatusCode().value());
         verify(f5, org.mockito.Mockito.never()).submit(any(), any(), any());
     }
 }

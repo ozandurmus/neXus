@@ -314,6 +314,8 @@ public final class GateChain {
                 || ActionRegistry.DEVICE_INVENTORY_COLLECT.equals(actionId)
                 || ActionRegistry.DEVICE_CONFIGURATION_COLLECT.equals(actionId)
                 || ActionRegistry.DISCOVERY_RUN_START.equals(actionId)
+                || ActionRegistry.GENERIC_DEVICE_READ_RUN.equals(actionId)
+                || ActionRegistry.ACCESS_PATH_COMPARISON_RUN.equals(actionId)
                 || ActionRegistry.SYSTEM_LOG_MEASURE_START.equals(actionId)
                 || ActionRegistry.POLICY_READ.equals(actionId)
                 || ActionRegistry.PATH_ANALYSIS_READ.equals(actionId)

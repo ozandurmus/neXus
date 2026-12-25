@@ -48,7 +48,7 @@ public final class ReportingRoutes {
             // Path check: a finished Tufin run compared with the paths Overwatch finds for the same pairs.
             Map.entry("GET /api/v2/access-path-reports/comparisons", ActionRegistry.ACCESS_PATH_REPORT_READ),
             Map.entry("GET /api/v2/access-path-reports/comparisons/*", ActionRegistry.ACCESS_PATH_REPORT_READ),
-            Map.entry("POST /api/v2/access-path-reports/runs/*/comparisons", ActionRegistry.ACCESS_PATH_REPORT_RUN),
+            Map.entry("POST /api/v2/access-path-reports/runs/*/comparisons", ActionRegistry.ACCESS_PATH_COMPARISON_RUN),
             Map.entry("GET /api/v2/access-path-reports/settings", ActionRegistry.ACCESS_PATH_SETTINGS),
             Map.entry("PUT /api/v2/access-path-reports/settings", ActionRegistry.ACCESS_PATH_SETTINGS),
             Map.entry("POST /api/v2/access-path-reports/settings/certificate", ActionRegistry.ACCESS_PATH_SETTINGS),
