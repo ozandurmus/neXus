@@ -87,8 +87,10 @@ public final class DeviceAddSingleService {
     /**
      * Cisco ACI APIC read-only over its REST API (HTTPS) with an api_password credential by reference (PO 2026-12-17;
      * ACI_APIC_COMMAND_GATE_PROPOSAL_2026_12_16.md section 1): role management_server only (a fabric controller, not in the data
-     * path). No confirm capability exists, so the controller is registered DRAFT with no job, exactly like cisco_nxos; EC-J1 and
-     * its 2026-12-23 successor (its own measurement only) apply the same way. Kept outside VENDOR_MAPPINGS on purpose: that map is a ten-entry Map.of.
+     * path). The controller is registered DRAFT with no job: its enrolment confirm ({@code device_confirm_cisco_apic},
+     * SWITCH_AND_ACI_REGULAR_READ_CONTRACT_2026_12_24.md 4.2) is started by hand from the Generic Devices list or the command
+     * line, never by registration; EC-J1 and its 2026-12-23 successor apply the same way. Kept outside VENDOR_MAPPINGS on
+     * purpose: that map is a ten-entry Map.of.
      */
     static final String APIC = "cisco_apic";
 
@@ -150,7 +152,10 @@ public final class DeviceAddSingleService {
     /** V64: a device's second secret (Radware's export passphrase), set in the same transaction as the device. */
     private com.securityexpert.nexus.ui2.persistence.device.DeviceSecretReferenceRepository secrets;
 
-    /** A vendor registered without an enrollment confirm (Cisco NX-OS, F5 BIG-IP, Cisco APIC, Citrix ADC today): there is no confirm to retry. */
+    /**
+     * A vendor whose registration admits no enrollment confirm (Cisco NX-OS, F5 BIG-IP, Citrix ADC, and Cisco APIC, whose
+     * confirm is started by hand): there is no confirm to retry.
+     */
     static final String REASON_CONFIRM_NOT_AVAILABLE = "confirm_not_available_for_vendor";
 
     /** Radware only: the backup is refused without the export passphrase, so the device is refused without it too. */

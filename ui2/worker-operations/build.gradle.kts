@@ -3,6 +3,8 @@ dependencies {
     api(project(":worker-core"))
     implementation(project(":persistence-failover"))
     implementation(project(":persistence-diagnostics"))
+    // The topology source storage (V439) the Cisco ACI APIC read writes.
+    implementation(project(":persistence-devices"))
     // Tufin rule queries: which firewalls a collected policy is bound to (read only).
     implementation(project(":persistence-policy"))
     implementation(project(":packet-analysis"))

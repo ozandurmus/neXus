@@ -70,5 +70,7 @@ class DiscoveryRefreshSchedulerTest {
         assertTrue(close.contains("'CANCELLED'"));
         assertTrue(!close.contains("'EXECUTING'") && !close.contains("'REQUESTED'") && !close.contains("'CLAIMED'"));
         assertTrue(statements.get(1).contains("x.finished_at is null"));
+        // An enrolled APIC is a management_server: the Generic Devices are excluded from the targets.
+        assertTrue(statements.get(1).contains("d.vendor_hint not in ('cisco_apic', 'cisco_nxos', 'citrix_adc', 'f5_bigip')"));
     }
 }

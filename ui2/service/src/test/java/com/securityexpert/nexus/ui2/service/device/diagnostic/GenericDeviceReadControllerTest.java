@@ -20,15 +20,17 @@ import com.securityexpert.nexus.ui2.jobs.admission.JobAdmissionService;
 import com.securityexpert.nexus.ui2.persistence.device.DeviceRecord;
 import com.securityexpert.nexus.ui2.persistence.device.DeviceRepository;
 import com.securityexpert.nexus.ui2.platform.DeviceEnrollmentState;
+import com.securityexpert.nexus.ui2.service.device.ApicSourceJobs;
 import com.securityexpert.nexus.ui2.service.security.ActionRegistry;
 import com.securityexpert.nexus.ui2.service.security.GateChainInterceptor;
 
-/** "Read now": a DRAFT switch is confirmed, an enrolled one is read, nothing else starts a job. */
+/** "Read now": a DRAFT switch or APIC is confirmed, an enrolled one is read, nothing else starts a job. */
 class GenericDeviceReadControllerTest {
 
     private final DeviceRepository devices = mock(DeviceRepository.class);
     private final JobAdmissionService admission = mock(JobAdmissionService.class);
-    private final GenericDeviceReadController controller = new GenericDeviceReadController(devices, admission);
+    private final ApicSourceJobs apicJobs = mock(ApicSourceJobs.class);
+    private final GenericDeviceReadController controller = new GenericDeviceReadController(devices, admission, apicJobs);
 
     private void device(String id, String vendor, DeviceEnrollmentState state, boolean disabled) {
         when(devices.find(id)).thenReturn(Optional.of(new DeviceRecord(id, "gateway", vendor, "manual_registration",
@@ -58,12 +60,35 @@ class GenericDeviceReadControllerTest {
     }
 
     @Test
+    void anApicIsConfirmedThenReadWithOneRunPerUnitAndAtMostTwoReadsAtOnce() {
+        device("draft", "cisco_apic", DeviceEnrollmentState.DRAFT, false);
+        device("ready", "cisco_apic", DeviceEnrollmentState.ENROLLED, false);
+        when(admission.submit(anyString(), anyString(), anyString(), anyString(), anyString()))
+                .thenReturn(new AdmissionResult.Admitted("job-1"));
+        when(apicJobs.running("ready")).thenReturn(true);
+        assertEquals("RUN_ALREADY_ACTIVE", controller.read("ready", request()).getBody().get("error"));
+        when(apicJobs.running("ready")).thenReturn(false);
+        when(apicJobs.activeReads()).thenReturn(2);
+        assertEquals("SOURCE_RUN_LIMIT_REACHED", controller.read("ready", request()).getBody().get("error"));
+        verify(admission, never()).submit(anyString(), anyString(), anyString(), anyString(), anyString());
+
+        // A confirm is no source run.
+        assertEquals("CONFIRM_REQUESTED", controller.read("draft", request()).getBody().get("outcome"));
+        verify(admission).submit(eq("device_confirm_cisco_apic"), eq("draft"), startsWith("device_confirm_cisco_apic:draft:"),
+                eq("synthetic-actor"), eq(ActionRegistry.GENERIC_DEVICE_READ_RUN));
+        when(apicJobs.activeReads()).thenReturn(1);
+        assertEquals("READ_REQUESTED", controller.read("ready", request()).getBody().get("outcome"));
+        verify(admission).submit(eq("apic_topology_read"), eq("ready"), startsWith("apic_topology_read:ready:"),
+                eq("synthetic-actor"), eq(ActionRegistry.GENERIC_DEVICE_READ_RUN));
+    }
+
+    @Test
     void anotherKindADisabledDeviceOrAFirewallStartsNothing() {
-        device("apic", "cisco_apic", DeviceEnrollmentState.DRAFT, false);
+        device("adc", "citrix_adc", DeviceEnrollmentState.DRAFT, false);
         device("off", "cisco_nxos", DeviceEnrollmentState.ENROLLED, true);
         device("fw", "check_point", DeviceEnrollmentState.ENROLLED, false);
 
-        assertEquals("NO_REGULAR_READ_FOR_THIS_KIND", controller.read("apic", request()).getBody().get("error"));
+        assertEquals("NO_REGULAR_READ_FOR_THIS_KIND", controller.read("adc", request()).getBody().get("error"));
         assertEquals("DEVICE_DISABLED", controller.read("off", request()).getBody().get("error"));
         assertEquals("NOT_A_GENERIC_DEVICE", controller.read("fw", request()).getBody().get("error"));
         verify(admission, never()).submit(anyString(), anyString(), anyString(), anyString(), anyString());

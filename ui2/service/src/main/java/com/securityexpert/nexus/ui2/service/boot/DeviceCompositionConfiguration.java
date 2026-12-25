@@ -340,6 +340,14 @@ public class DeviceCompositionConfiguration {
                 confirmCapability(com.securityexpert.nexus.ui2.jobs.diagnostic.ApicCommandMeasurement.CAPABILITY,
                         com.securityexpert.nexus.ui2.jobs.diagnostic.ApicCommandMeasurement.VENDOR,
                         com.securityexpert.nexus.ui2.jobs.diagnostic.ApicCommandMeasurement.PLATFORM_ROLE_SCOPE, TransportKind.HTTPS),
+                // Cisco ACI APIC confirm and regular read (contract 2026-12-24 lane A4, V443): placeholder steps; the worker resolves
+                // each of the sixteen SIGNED_OFF gate rows against the live registry right before it sends the request.
+                confirmCapability(ConfirmCapabilityIds.DEVICE_CONFIRM_CISCO_APIC,
+                        com.securityexpert.nexus.ui2.jobs.diagnostic.ApicRead.VENDOR,
+                        com.securityexpert.nexus.ui2.jobs.diagnostic.ApicRead.PLATFORM_ROLE_SCOPE, TransportKind.HTTPS),
+                confirmCapability(com.securityexpert.nexus.ui2.jobs.diagnostic.ApicRead.CAPABILITY,
+                        com.securityexpert.nexus.ui2.jobs.diagnostic.ApicRead.VENDOR,
+                        com.securityexpert.nexus.ui2.jobs.diagnostic.ApicRead.PLATFORM_ROLE_SCOPE, TransportKind.HTTPS),
                 // Citrix ADC command measurement (PO 2026-12-23, V421): placeholder steps like the Nexus measurement; the worker
                 // resolves each enabled MEASUREMENT_ONLY row against the live registry, and refuses before any contact when none is
                 // enabled.

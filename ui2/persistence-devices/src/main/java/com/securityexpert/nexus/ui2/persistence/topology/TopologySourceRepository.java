@@ -142,6 +142,16 @@ public interface TopologySourceRepository {
 
     Optional<Run> latestRun(String deviceId);
 
+    /** The newest run of this source in which every read answered; empty when there is none. */
+    Optional<Run> latestCompleteRun(String deviceId);
+
+    /** How many objects the last complete answer of one request held, and its age. */
+    record ClassCount(Request request, Integer objects, Instant readAt) {
+    }
+
+    /** One entry per request that was ever read completely; a missing one was never read, which is not zero. */
+    List<ClassCount> classCounts(String deviceId);
+
     /** The outcomes of one run, by request. */
     Map<Request, Outcome> outcomes(String runId);
 

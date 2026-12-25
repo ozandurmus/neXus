@@ -61,7 +61,7 @@ public final class AciJoin<T extends Identified> {
     }
 
     /** The {@code dn} up to the last {@code /} outside brackets ({@code rt-[192.0.2.0/24]} is one part). */
-    static String parent(String dn) {
+    public static String parent(String dn) {
         int depth = 0;
         for (int i = dn.length() - 1; i >= 0; i--) {
             char c = dn.charAt(i);

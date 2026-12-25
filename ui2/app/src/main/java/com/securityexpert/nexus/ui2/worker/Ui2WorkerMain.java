@@ -538,6 +538,13 @@ public final class Ui2WorkerMain {
                 new com.securityexpert.nexus.ui2.worker.diagnostic.PinnedApicRestChannel(measurementPin, panCredentialResolver), gateRegistry,
                 new com.securityexpert.nexus.ui2.persistence.diagnostic.JooqSystemLogMeasurementRepository(transactionBoundary),
                 com.securityexpert.nexus.ui2.jobs.diagnostic.ApicCommandMeasurement.Settings.fromEnvironment());
+        // Cisco ACI APIC enrolment confirm and regular read (contract 2026-12-24 lane A4, V443), started by hand only. Names
+        // and object ids are sealed under a key derived, with its own domain, from the hostname fingerprint key.
+        var apicSourceExecutor = new com.securityexpert.nexus.ui2.worker.diagnostic.ApicSourceJobExecutor(
+                leaseRepository, attemptRepository, deviceRepository,
+                new com.securityexpert.nexus.ui2.worker.diagnostic.PinnedApicRestChannel(measurementPin, panCredentialResolver), gateRegistry,
+                new com.securityexpert.nexus.ui2.persistence.topology.JooqTopologySourceRepository(transactionBoundary),
+                java.util.HexFormat.of().parseHex(hostnameFingerprint.ofContent("topology-source-seal-v1", new byte[0], 0, 0)));
         // Path analysis stage A6: the approved vendor matchers for one computed hop (V188), trusted SSH or the PAN API key.
         var pathValidationExecutor = new com.securityexpert.nexus.ui2.worker.pathvalidation.PathValidationJobExecutor(
                 leaseRepository, attemptRepository, deviceRepository, deviceInventoryRepository, platformFactsRepository,
@@ -634,6 +641,7 @@ public final class Ui2WorkerMain {
                     .withCitrixAdcCommandMeasurement(citrixAdcCommandMeasurementExecutor)
                     .withCpHitCountRetentionMeasurement(cpHitCountRetentionExecutor)
                     .withApicCommandMeasurement(apicCommandMeasurementExecutor)
+                    .withApicSource(apicSourceExecutor)
                     .withCredentialCanary(credentialCanaryExecutor)
                     .withPathValidation(pathValidationExecutor)
                     .withStaticRoutePreview(staticRoutePreviewExecutor)

@@ -51,6 +51,31 @@ describe("Generic Devices", () => {
     expect(posted).toEqual(["/api/v2/generic-device-checks/dev-1"]);
   });
 
+  it("shows an APIC with its class counts and why a class was not read, and never calls its fabric identity known", async () => {
+    const ago = new Date(Date.now() - 3 * 3_600_000).toISOString();
+    const devices = [row(1, {
+      vendor: "cisco_apic", name: "FAB-TANGO-01", enrollment_state: "ENROLLED", read_supported: true,
+      last_job: { kind: "read", state: "COMPLETED", reason: "APIC_READ_PARTIAL" },
+      read: {
+        state: "PARTIAL", finished_at: ago,
+        rows: [{ row: "A1", outcome: "OK", reason: null }, { row: "A7", outcome: "NOT_READ", reason: "HTTP_ERROR" },
+          { row: "A13", outcome: "NOT_READ", reason: "TRUNCATED" }],
+        classes: [{ row: "A1", items: 4, skipped: 0, read_at: ago }],
+      },
+    })];
+    vi.stubGlobal("fetch", vi.fn(() => Promise.resolve(
+      new Response(JSON.stringify({ devices, total: 1, check_interval_minutes: 60 }), { status: 200 }))));
+    render(<ThemeProvider theme={m3Theme}><GenericDevicesPanel /></ThemeProvider>);
+
+    const apic = await screen.findByTestId("generic-row-dev-1");
+    expect(within(apic).getByText("confirmed, fabric identity UNKNOWN")).toBeInTheDocument();
+    expect(within(apic).getByText("VRFs: 4")).toBeInTheDocument();
+    expect(within(apic).getByText("static routes: not read (request refused)")).toBeInTheDocument();
+    expect(within(apic).getByText("redirect policies: not read (truncated)")).toBeInTheDocument();
+    expect(within(apic).getByText(/never read/)).toHaveTextContent("never read (partial)");
+    expect(within(apic).getByRole("button", { name: "Read now" })).toBeInTheDocument();
+  });
+
   it("confirms a draft switch, reads an enrolled one, warns on a changed identity and never shows an unread class as zero", async () => {
     const ago = new Date(Date.now() - 2 * 3_600_000).toISOString();
     const devices = [

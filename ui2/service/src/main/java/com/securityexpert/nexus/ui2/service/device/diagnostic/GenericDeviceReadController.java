@@ -3,6 +3,7 @@ package com.securityexpert.nexus.ui2.service.device.diagnostic;
 import java.util.Map;
 import java.util.UUID;
 
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -12,11 +13,14 @@ import org.springframework.web.bind.annotation.RestController;
 import com.securityexpert.nexus.ui2.jobs.admission.AdmissionResult;
 import com.securityexpert.nexus.ui2.jobs.admission.ConfirmCapabilityIds;
 import com.securityexpert.nexus.ui2.jobs.admission.JobAdmissionService;
+import com.securityexpert.nexus.ui2.jobs.diagnostic.ApicRead;
 import com.securityexpert.nexus.ui2.jobs.switchread.NxosSwitchRead;
+import com.securityexpert.nexus.ui2.persistence.TransactionBoundary;
 import com.securityexpert.nexus.ui2.persistence.device.DeviceRecord;
 import com.securityexpert.nexus.ui2.persistence.device.DeviceRepository;
 import com.securityexpert.nexus.ui2.persistence.device.GenericDevices;
 import com.securityexpert.nexus.ui2.platform.DeviceEnrollmentState;
+import com.securityexpert.nexus.ui2.service.device.ApicSourceJobs;
 import com.securityexpert.nexus.ui2.service.security.ActionRegistry;
 import com.securityexpert.nexus.ui2.service.security.GateChainInterceptor;
 
@@ -26,17 +30,26 @@ import jakarta.servlet.http.HttpServletRequest;
  * "Read now" on one Generic Device, by hand only (PO 2026-12-24). A switch that is still {@code DRAFT} gets the enrollment
  * confirm (identity: {@code show version} and {@code show inventory}); an enrolled one gets the regular read. The job is queued
  * for the worker: the service contacts no device. Admission applies the job window and the business-hours acknowledgement.
- * Only a Cisco NX-OS switch has a regular read today.
+ * A Cisco APIC works the same way (SWITCH_AND_ACI_REGULAR_READ_CONTRACT_2026_12_24.md 3.2, 3.3 and 4.2): its confirm is a login
+ * and one page of one read, and at most {@value ApicRead#MAX_CONCURRENT_RUNS} APIC reads run at once, one per unit. The other
+ * kinds have no regular read.
  */
 @RestController
 public final class GenericDeviceReadController {
 
     private final DeviceRepository devices;
     private final JobAdmissionService admission;
+    private final ApicSourceJobs apicJobs;
 
-    public GenericDeviceReadController(DeviceRepository devices, JobAdmissionService admission) {
+    @Autowired
+    public GenericDeviceReadController(DeviceRepository devices, JobAdmissionService admission, TransactionBoundary transactions) {
+        this(devices, admission, ApicSourceJobs.of(transactions));
+    }
+
+    GenericDeviceReadController(DeviceRepository devices, JobAdmissionService admission, ApicSourceJobs apicJobs) {
         this.devices = devices;
         this.admission = admission;
+        this.apicJobs = apicJobs;
     }
 
     @PostMapping("/api/v2/generic-device-reads/{deviceId}")
@@ -45,14 +58,17 @@ public final class GenericDeviceReadController {
         if (device == null) {
             return ResponseEntity.status(HttpStatus.NOT_FOUND).body(Map.of("error", "NOT_A_GENERIC_DEVICE"));
         }
-        if (!NxosSwitchRead.VENDOR.equals(device.vendorHint())) {
-            return ResponseEntity.status(HttpStatus.CONFLICT).body(Map.of("error", "NO_REGULAR_READ_FOR_THIS_KIND"));
-        }
-        if (device.disabled()) {
-            return ResponseEntity.status(HttpStatus.CONFLICT).body(Map.of("error", "DEVICE_DISABLED"));
-        }
+        boolean apic = ApicRead.VENDOR.equals(device.vendorHint());
+        if (!apic && !NxosSwitchRead.VENDOR.equals(device.vendorHint())) return refused("NO_REGULAR_READ_FOR_THIS_KIND");
+        if (device.disabled()) return refused("DEVICE_DISABLED");
         boolean draft = device.enrollmentState() == DeviceEnrollmentState.DRAFT;
-        String capability = draft ? ConfirmCapabilityIds.DEVICE_CONFIRM_CISCO_NXOS : NxosSwitchRead.CAPABILITY;
+        if (apic) {
+            if (!draft && !device.enrollmentState().permitsReadCollection()) return refused("DEVICE_NOT_ENROLLED");
+            if (apicJobs.running(deviceId)) return refused("RUN_ALREADY_ACTIVE");
+            if (!draft && apicJobs.activeReads() >= ApicRead.MAX_CONCURRENT_RUNS) return refused("SOURCE_RUN_LIMIT_REACHED");
+        }
+        String capability = apic ? (draft ? ConfirmCapabilityIds.DEVICE_CONFIRM_CISCO_APIC : ApicRead.CAPABILITY)
+                : draft ? ConfirmCapabilityIds.DEVICE_CONFIRM_CISCO_NXOS : NxosSwitchRead.CAPABILITY;
         String actor = (String) request.getAttribute(GateChainInterceptor.ACTOR_FINGERPRINT_ATTRIBUTE);
         AdmissionResult result = admission.submit(capability, deviceId, capability + ":" + deviceId + ":" + UUID.randomUUID(),
                 actor, ActionRegistry.GENERIC_DEVICE_READ_RUN);
@@ -63,6 +79,10 @@ public final class GenericDeviceReadController {
             case AdmissionResult.Refused refused -> ResponseEntity.status(HttpStatus.CONFLICT)
                     .body(Map.of("error", refused.code(), "message", refused.reason()));
         };
+    }
+
+    private static ResponseEntity<Map<String, Object>> refused(String code) {
+        return ResponseEntity.status(HttpStatus.CONFLICT).body(Map.of("error", code));
     }
 
     private static ResponseEntity<Map<String, Object>> accepted(String outcome, String jobId) {
