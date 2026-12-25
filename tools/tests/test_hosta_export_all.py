@@ -2,6 +2,8 @@
 import os, re, stat, subprocess, textwrap
 from pathlib import Path
 
+import pytest
+
 SCRIPT = Path(__file__).resolve().parents[2] / "scripts" / "hosta_export_all.sh"
 
 STUB = textwrap.dedent("""\
@@ -110,3 +112,81 @@ def test_pb_only_recipients_file_never_an_identity_and_no_secret_echo():
     for line in PB_TEXT.splitlines():
         if line.lstrip().startswith("echo") and "backup aborted" not in line:
             assert "secret" not in line.lower() or "$S" not in line
+
+
+# --- platform backup script run end to end with stubs: the dump, its check, the archive ---
+PB_KUBECTL = textwrap.dedent("""\
+    #!/bin/bash
+    echo "$*" >> "$STUB_LOG"
+    case "$*" in
+      *pg_dumpall*) echo "CREATE ROLE synthetic;" ;;
+      *"pg_restore --list"*) exec sh -c "${@: -1}" ;;
+      *"exec ui2-db-0"*pg_dump*) exec sh -c "${@: -1}" ;;
+      *"get secret "*) echo "data: {}" ;;
+    esac
+""")
+PB_PG_DUMP = textwrap.dedent("""\
+    #!/bin/bash
+    case "$DUMP_MODE" in
+      good) printf 'PGDMP-toc\\n'; head -c 70000000 /dev/zero ;;
+      empty) ;;
+      junk) echo "not a dump" ;;
+      nodata) echo "PGDMP-schema-only" ;;
+      fail) printf 'PGDMP-toc\\n'; echo "pg_dump: error: synthetic" >&2; exit 1 ;;
+    esac
+""")
+# Reads only the first line, like the real one reads only the table of contents.
+PB_PG_RESTORE = textwrap.dedent("""\
+    #!/bin/bash
+    read -r first
+    case "$first" in
+      PGDMP-toc) echo "1; 0 1 TABLE DATA public t u" ;;
+      PGDMP-schema-only) echo "1; 0 1 TABLE public t u" ;;
+      *) echo "pg_restore: error: input file does not appear to be a valid archive" >&2; exit 1 ;;
+    esac
+""")
+
+
+def run_pb(tmp_path, mode):
+    bindir, out, k3s = tmp_path / "bin", tmp_path / "out", tmp_path / "k3s"
+    for d in (bindir, out, k3s):
+        d.mkdir()
+    stubs = {
+        "kubectl": PB_KUBECTL, "pg_dump": PB_PG_DUMP, "pg_restore": PB_PG_RESTORE,
+        "age": "#!/bin/sh\ncat\n",
+        "tar": "#!/bin/sh\necho \"tar $*\" >> \"$STUB_LOG\"\necho archive\n",
+        "sqlite3": "#!/bin/sh\n", "cp": "#!/bin/sh\n", "cpio": "#!/bin/sh\ncat >/dev/null\n",
+    }
+    for name, body in stubs.items():
+        (bindir / name).write_text(body)
+        (bindir / name).chmod(0o755)
+    # Only the fixed host paths are redirected; every command line stays as shipped.
+    text = PB_TEXT.replace("OUT=/var/backups/nexus; K3S=/var/lib/rancher/k3s/server", f"OUT={out}; K3S={k3s}")
+    text = text.replace("cd /etc/nexus &&", f"cd {k3s} &&")
+    assert str(out) in text and f"cd {k3s} &&" in text
+    log = tmp_path / "calls.log"
+    env = {"PATH": f"{bindir}:/usr/bin:/bin", "HOME": str(tmp_path), "STUB_LOG": str(log), "DUMP_MODE": mode}
+    r = subprocess.run(["bash", "-c", text], env=env, capture_output=True, text=True, timeout=120)
+    return r, log.read_text(), sorted(p.name for p in out.iterdir())
+
+
+def test_pb_good_dump_writes_one_archive_without_any_error(tmp_path):
+    r, calls, files = run_pb(tmp_path, "good")
+    assert r.returncode == 0, r.stderr
+    assert r.stderr == ""
+    assert len(files) == 1 and re.fullmatch(r"nexus-platform-\d{8}T\d{6}Z\.tar\.gz\.age", files[0])
+    assert "-Fc -Z zstd:3" in calls
+    assert re.search(r"^tar -C \S+ -cf - \.$", calls, re.M), "tar does not compress; gzip -1 does"
+
+
+@pytest.mark.parametrize("mode,reason", [
+    ("empty", "empty database dump"),
+    ("junk", "not readable by pg_restore"),
+    ("nodata", "lists no table data"),
+    ("fail", "pg_dump: error"),
+])
+def test_pb_bad_dump_fails_the_run_and_leaves_no_archive(tmp_path, mode, reason):
+    r, _, files = run_pb(tmp_path, mode)
+    assert r.returncode != 0
+    assert reason in r.stderr
+    assert files == [], "no archive and the work dir is removed"
