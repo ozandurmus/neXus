@@ -7,9 +7,13 @@ import type { PathResult, TopologyMapNode, TopologyMapResponse } from "../src/au
 import * as labelsApi from "../src/modules/platform-shared/labelsApi";
 import { parseTraceIngress, traceFromUnitHref } from "../src/contracts/traceTupleLink";
 import { NetworkMapPanel, countsLine, gapLines } from "../src/product-modules/policy/networkmap/NetworkMapPanel";
-import { mapEdges } from "../src/product-modules/policy/networkmap/MapCanvas";
+import { NAMED_POINTS, mapEdges, mapNodes } from "../src/product-modules/policy/networkmap/MapCanvas";
 import {
-  buildDrawing, buildModel, deviceType, exitId, junctionId, layoutDrawing, neighbourhood, pathOverlay, search, visibleIds,
+  COLUMN_WIDTH, READABLE_ZOOM, firstViewport, layoutDrawing,
+} from "../src/product-modules/policy/networkmap/mapLayout";
+import {
+  SAME_ADDRESS_WORDS, buildDrawing, buildModel, deviceType, exitId, junctionId, neighbourhood, openDrawing, pathOverlay, search,
+  visibleIds,
 } from "../src/product-modules/policy/networkmap/mapModel";
 
 vi.mock("../src/auth/adminApi", async (importOriginal) => ({
@@ -126,7 +130,8 @@ describe("the drawing model", () => {
   const drawing = buildDrawing(model);
 
   it("draws devices and the links between them, folds a network of one device into its count, and keeps unread places apart", () => {
-    expect(drawing.nodes.map((n) => n.id).sort()).toEqual([EXIT, junctionId("ts-lan"), "tn-a", "tn-b", "tn-s", "tn-z"].sort());
+    expect(drawing.nodes.map((n) => n.id).sort()).toEqual([EXIT, junctionId("ts-lan"), "tn-a", "tn-b", "tn-s"].sort());
+    expect(drawing.closed).toEqual(["tn-z"]);
     expect(drawing.edges.filter((e) => e.kind === "pair")).toMatchObject([{ segmentIds: ["ts-p2p"] }]);
     expect(drawing.edges.filter((e) => e.kind === "junction")).toHaveLength(3);
     expect(drawing.edges.filter((e) => e.kind === "exit")).toMatchObject([{ a: "tn-b", b: EXIT }]);
@@ -139,8 +144,8 @@ describe("the drawing model", () => {
     const shuffled = buildModel({
       ...SNAPSHOT, nodes: [...SNAPSHOT.nodes].reverse(), networks: [...SNAPSHOT.networks].reverse(), links: [...SNAPSHOT.links].reverse(),
     });
-    const one = layoutDrawing(drawing);
-    const two = layoutDrawing(buildDrawing(shuffled));
+    const one = layoutDrawing(drawing).positions;
+    const two = layoutDrawing(buildDrawing(shuffled)).positions;
     expect(new Map([...two].sort())).toEqual(new Map([...one].sort()));
     expect(new Set([...one.values()].map((p) => `${p.x},${p.y}`)).size).toBe(drawing.nodes.length);
   });
@@ -158,9 +163,9 @@ describe("the drawing model", () => {
   it("lights a chosen node's neighbours and keeps filtered-out units out with their places", () => {
     expect([...neighbourhood(model, "tn-s")].sort()).toEqual([junctionId("ts-lan"), "tn-a", "tn-b", "tn-s"].sort());
     expect(neighbourhood(model, "tn-z").size).toBe(1);
-    const only = visibleIds(model, drawing, (u) => u.vendor === "check_point");
+    const only = visibleIds(model, (u) => u.vendor === "check_point");
     expect([...only].sort()).toEqual([junctionId("ts-lan"), "tn-a"].sort());
-    expect(visibleIds(model, drawing, () => false, new Set(["tn-b"])).has(EXIT)).toBe(true);
+    expect(visibleIds(model, () => false, new Set(["tn-b"])).has(EXIT)).toBe(true);
   });
 
   it("lays a path over the map in hop order, to where it leaves the known network", () => {
@@ -192,7 +197,9 @@ describe("the Network map screen", () => {
     expect(await screen.findByTestId("map-node-tn-a")).toHaveTextContent("FW-TANGO-04");
     expect(screen.getByTestId("map-node-tn-a").querySelector("[data-shape]")).toHaveAttribute("data-shape", "firewall");
     expect(screen.getByTestId("map-node-tn-s").querySelector("[data-shape]")).toHaveAttribute("data-shape", "switch");
-    expect(screen.getByTestId(`map-node-${EXIT}`)).toHaveTextContent("Unread device · 7 routes");
+    expect(screen.getByTestId(`map-node-${EXIT}`)).toHaveTextContent("7 routes · 1 firewall");
+    expect(screen.queryByTestId("map-node-tn-z")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /1 unit with no known connection/ })).toHaveAttribute("aria-expanded", "false");
     expect(screen.getByTestId("map-node-tn-a")).toHaveTextContent("1 own network");
     expect(screen.getByTestId("map-counts")).toHaveTextContent("1 place where paths leave the known network");
   });
@@ -220,7 +227,6 @@ describe("the Network map screen", () => {
     fireEvent.click(await screen.findByTestId("map-node-tn-b"));
     expect(stateOf("tn-b")).toBe("selected");
     expect(stateOf("tn-a")).toBe("neighbour");
-    expect(stateOf("tn-z")).toBe("faded");
     const panel = within(screen.getByTestId("map-panel"));
     expect(panel.getByRole("heading", { name: "FW-JULIET-06" })).toBeInTheDocument();
     expect(panel.getByText(/data read/)).toHaveTextContent("3 d ago");
@@ -235,13 +241,15 @@ describe("the Network map screen", () => {
     expect(panel.getByRole("table", { name: "Routes" })).not.toHaveTextContent("198.51.100.254");
     fireEvent.click(panel.getByRole("button", { name: "Close the panel" }));
     expect(screen.queryByTestId("map-panel")).not.toBeInTheDocument();
-    expect(stateOf("tn-z")).toBe("normal");
+    expect(stateOf("tn-a")).toBe("normal");
   });
 
   it("says routes are UNKNOWN when none were read, and that no policy names the device", async () => {
     getRoutes.mockResolvedValue({ snapshot_id: "tps-1", node_id: "tn-z", total: 0, cut: 0, routes: [] });
     themed();
-    fireEvent.click(await screen.findByTestId("map-node-tn-z"));
+    fireEvent.click(await screen.findByRole("button", { name: /with no known connection/ }));
+    fireEvent.click(screen.getByRole("button", { name: "FW-MIKE-09" }));
+    expect(await screen.findByTestId("map-node-tn-z")).toHaveAttribute("data-state", "selected");
     expect(await screen.findByText("Routes UNKNOWN: none were read for this unit.")).toBeInTheDocument();
     expect(await screen.findByText("No stored policy names this device.")).toBeInTheDocument();
     expect(screen.getByText("Interfaces UNKNOWN: none were read for this unit.")).toBeInTheDocument();
@@ -264,10 +272,10 @@ describe("the Network map screen", () => {
     expect(summary).toHaveTextContent("Leaves the known network after FW-JULIET-06");
     expect(stateOf("tn-a")).toBe("path");
     expect(stateOf(EXIT)).toBe("path");
-    expect(stateOf("tn-z")).toBe("faded");
+    expect(stateOf("tn-s")).toBe("faded");
     expect(screen.getByTestId("map-node-tn-b")).toHaveTextContent("Hop 2 · Leaves the known network");
     fireEvent.click(screen.getByRole("button", { name: "Clear path" }));
-    expect(stateOf("tn-z")).toBe("normal");
+    expect(stateOf("tn-s")).toBe("normal");
   });
 
   it("marks where a path is blocked, in words as well as colour", async () => {
@@ -342,6 +350,223 @@ describe("the Network map screen", () => {
     getTopologyMap.mockRejectedValue({ status: 403, message: "ACTION_REFUSED" });
     themed();
     expect(await screen.findByText(/This account cannot view or change it/)).toBeInTheDocument();
+  });
+});
+
+/**
+ * The shape of the live map (counts only): 225 units, 705 networks of which 588 hold one unit, 326 exit rows of which 271
+ * are one unit's, 45 two units' and 10 three units', 91 units with no line. Units 0..88 form the groups that share
+ * networks; units 0..59 use the shared and equal-address exits; every unit up to 133 has a default exit of its own.
+ */
+function measuredShape(): TopologyMapResponse {
+  const name = (i: number) => `FW-TANGO-${String(i).padStart(3, "0")}`;
+  const nodes = Array.from({ length: 225 }, (_, i) => node(`tn-${i}`, "check_point", name(i), { context: "physical" }));
+  const networks: TopologyMapResponse["networks"][number][] = [];
+  const shared = (ids: number[]) => networks.push(net(`ts-${networks.length}`, `192.0.2.${networks.length % 64 * 4}/30`, ids.map((i) => `tn-${i}`)));
+  const groups = [34, 15, 4, 3, 3, ...Array<number>(15).fill(2)];
+  let start = 0;
+  const paths: [number, number][] = [];
+  for (const size of groups) {
+    for (let i = 1; i < size; i++) paths.push([start + i - 1, start + i]);
+    start += size;
+  }
+  paths.forEach(shared);
+  for (let i = 0; paths.length + i < 105; i++) shared(paths[i % paths.length]);
+  for (let i = 0; i < 8; i++) shared([3 * i, 3 * i + 1, 3 * i + 2]);
+  for (let i = 0; i < 4; i++) shared([34 + 3 * i, 35 + 3 * i, 36 + 3 * i]);
+  for (let i = 0; i < 588; i++) networks.push(net(`ts-own-${i}`, `203.0.113.${i % 64 * 4}/30`, [`tn-${i % 225}`]));
+
+  const exits: TopologyMapResponse["exits"][number][] = [];
+  const address = (n: number) => (n < 256 ? `198.51.100.${n}` : `192.0.2.${n - 256}`);
+  let next = 0;
+  const row = (at: string, units: number[], defaultRoute = false, routes = 1) => exits.push({
+    address: at, network: `203.0.113.${exits.length % 250}/32`, route_count: routes, firewall_count: units.length,
+    default_route: defaultRoute, vsx_link: false, share_percent: 0.1, segment_id: `es-${exits.length}`,
+    node_ids: units.map((u) => `tn-${u}`),
+  });
+  for (let i = 0; i < 45; i++) row(address(next++), [2 * i % 60, (2 * i + 1) % 60], false, 100 + i);
+  for (let j = 0; j < 10; j++) row(address(next++), [3 * j % 60, (3 * j + 1) % 60, (3 * j + 2) % 60], false, 10);
+  // 20 addresses that two units each use on a network of their own.
+  for (let k = 0; k < 20; k++) {
+    const at = address(next++);
+    row(at, [2 * k % 60], false, 3);
+    row(at, [(2 * k + 1) % 60], false, 4);
+  }
+  for (let u = 0; u < 134; u++) row(address(next++), [u], true);
+  for (let u = 134; u < 225; u++) row(address(next++), [u]);
+  for (let u = 89; u < 95; u++) row(address(next++), [u]);
+  return { ...SNAPSHOT, nodes, networks, links: [], exits };
+}
+
+describe("a map of the measured shape", () => {
+  const data = measuredShape();
+  const model = buildModel(data);
+  const drawing = buildDrawing(model);
+  const layout = layoutDrawing(drawing, 2);
+  const kinds = (kind: string) => drawing.nodes.filter((n) => n.kind === kind).length;
+
+  it("has the measured counts", () => {
+    expect([data.nodes.length, data.networks.length, data.exits.length]).toEqual([225, 705, 326]);
+    expect(data.networks.filter((n) => n.node_ids.length === 1)).toHaveLength(588);
+    expect([1, 2, 3].map((n) => data.exits.filter((e) => e.node_ids.length === n).length)).toEqual([271, 45, 10]);
+  });
+
+  it("starts with far fewer boxes: one unit's own exit is a count, a default exit stays only where no other is drawn", () => {
+    // Before this build every unit, junction and exit row was a box.
+    const before = data.nodes.length + data.networks.filter((n) => n.node_ids.length > 2).length + data.exits.length;
+    expect(before).toBe(563);
+    expect([kinds("unit"), kinds("network"), kinds("exit")]).toEqual([134, 12, 75 + 74]);
+    expect(drawing.nodes).toHaveLength(295);
+    expect(drawing.closed).toHaveLength(91);
+    expect(drawing.hidden.get("tn-0")).toHaveLength(1);
+    expect(drawing.nodes.some((n) => n.id === exitId("es-95", data.exits[95].address))).toBe(false);
+    expect(model.unitById.get("tn-200")?.exitCount).toBe(1);
+  });
+
+  it("draws an address two or more units use on different networks as one point, and says it is not one device", () => {
+    const merged = model.points.filter((p) => p.merged);
+    expect(merged).toHaveLength(20);
+    expect(merged[0]).toMatchObject({ routeCount: 7, firewallCount: 2 });
+    expect(merged[0].nodeIds).toHaveLength(2);
+    const shown = mapNodes({
+      model, drawing, positions: layout.positions, visible: new Set(drawing.nodes.map((n) => n.id)), selected: null, matches: [], overlay: null,
+    });
+    const point = shown.find((n) => n.id === merged[0].id)!;
+    expect(point.data.note).toBe(SAME_ADDRESS_WORDS);
+    expect(point.data.detail).toBe("7 routes · 2 firewalls");
+    const exits = shown.filter((n) => n.data.shape === "exit");
+    expect(exits.filter((n) => n.data.named)).toHaveLength(NAMED_POINTS);
+    const busiest = exits.find((n) => n.data.detail.startsWith("144 routes"))!;
+    const quiet = exits.find((n) => n.data.detail === "1 route · 1 firewall")!;
+    expect(busiest.data.size.width).toBeGreaterThan(quiet.data.size.width);
+    const edges = mapEdges({ model, drawing, visible: new Set(drawing.nodes.map((n) => n.id)), selected: null, overlay: null });
+    expect(edges.find((e) => e.target === merged[0].id)?.style?.strokeDasharray).toBe("2 5");
+    // The server's rows are untouched: the path query and the list of rows still see one network each.
+    expect(model.exits).toHaveLength(326);
+  });
+
+  it("does not merge one unit's own uses of an address, nor anything that is not an address", () => {
+    const rows = [
+      { ...SNAPSHOT.exits[0] },
+      { ...SNAPSHOT.exits[0], segment_id: "ts-lone", node_ids: ["tn-b"] },
+      { ...SNAPSHOT.exits[0], address: "[REDACTED_IP]", segment_id: "ts-p2p", node_ids: ["tn-a"] },
+      { ...SNAPSHOT.exits[0], address: "[REDACTED_IP]", segment_id: "ts-lan", node_ids: ["tn-s"] },
+    ];
+    expect(buildModel({ ...SNAPSHOT, exits: rows }).points.map((p) => p.merged)).toEqual([false, false, false, false]);
+  });
+
+  it("draws the chosen unit's own exits without moving what was there", () => {
+    const opened = openDrawing(model, drawing, { ids: [], chosen: "tn-200" });
+    expect(opened.nodes.length).toBe(drawing.nodes.length + 2);
+    expect(neighbourhood(model, "tn-200").size).toBe(2);
+    expect(openDrawing(model, drawing, { ids: [], chosen: null })).toBe(drawing);
+  });
+
+  it("puts the same boxes at the same places whatever order the data arrives in, the largest group first", () => {
+    const again = buildModel({ ...data, nodes: [...data.nodes].reverse(), networks: [...data.networks].reverse(), exits: [...data.exits].reverse() });
+    const two = layoutDrawing(buildDrawing(again), 2);
+    expect(new Map([...two.positions].sort())).toEqual(new Map([...layout.positions].sort()));
+    expect(new Set([...layout.positions.values()].map((p) => `${p.x},${p.y}`)).size).toBe(drawing.nodes.length);
+    expect(layout.groups[0].units).toBe(Math.max(...layout.groups.map((g) => g.units)));
+  });
+
+  it("keeps the units that hang on one point together under it, in rows the shape of the canvas", () => {
+    const units = Array.from({ length: 24 }, (_, i) => node(`tn-${i}`, "check_point", `FW-TANGO-${i}`));
+    const one = buildModel({ ...SNAPSHOT, nodes: units, networks: [], links: [], exits: [{ ...SNAPSHOT.exits[0], node_ids: units.map((u) => u.node_id) }] });
+    const laid = layoutDrawing(buildDrawing(one), 2);
+    const point = laid.positions.get(EXIT)!;
+    const under = units.map((u) => laid.positions.get(u.node_id)!);
+    expect(under.every((p) => p.y > point.y)).toBe(true);
+    const columns = new Set(under.map((p) => p.x)).size;
+    const rows = new Set(under.map((p) => p.y)).size;
+    expect(columns * rows).toBeGreaterThanOrEqual(24);
+    expect(columns * rows).toBeLessThan(24 + columns);
+    expect(laid.groups[0].width / laid.groups[0].height).toBeGreaterThan(1.2);
+    expect(laid.groups[0].width / laid.groups[0].height).toBeLessThan(3.5);
+    expect(laid.groups[0].width).toBe(columns * COLUMN_WIDTH);
+  });
+
+  it("opens on the largest group at a zoom where names can be read", () => {
+    const view = firstViewport(layout, { width: 1200, height: 700 });
+    expect(view.zoom).toBe(READABLE_ZOOM);
+    expect(13 * view.zoom).toBeGreaterThanOrEqual(11);
+    const root = layout.positions.get(layout.groups[0].root)!;
+    const x = root.x * view.zoom + view.x;
+    const y = root.y * view.zoom + view.y;
+    expect(x).toBeGreaterThanOrEqual(0);
+    expect(x).toBeLessThan(1200);
+    expect(y).toBeGreaterThanOrEqual(0);
+    expect(y).toBeLessThan(700);
+    const small = firstViewport(layoutDrawing(buildDrawing(buildModel(SNAPSHOT))), { width: 1200, height: 700 });
+    expect(small.zoom).toBe(1);
+  });
+
+  const scale = () => Number(/scale\(([\d.]+)\)/.exec(document.querySelector<HTMLElement>(".react-flow__viewport")!.style.transform)![1]);
+
+  it("zooms by the wheel and the buttons, and draws only shapes and the busiest points' names far out", async () => {
+    getTopologyMap.mockResolvedValue(data);
+    themed();
+    await waitFor(() => expect(document.querySelectorAll('[data-testid^="map-node-tn-"]')).toHaveLength(134));
+    expect(scale()).toBeCloseTo(READABLE_ZOOM, 3);
+    expect(screen.getByTestId("map-node-tn-0")).toHaveTextContent("FW-TANGO-000");
+    fireEvent.wheel(document.querySelector(".react-flow__renderer")!, { deltaY: 1500 });
+    await waitFor(() => expect(scale()).toBeLessThan(0.2));
+    expect(screen.getByTestId("map-node-tn-0").textContent).toBe("");
+    const names = [...document.querySelectorAll('[data-testid^="map-node-exit:"]')].filter((n) => n.textContent !== "");
+    expect(names).toHaveLength(NAMED_POINTS);
+    const far = scale();
+    fireEvent.click(screen.getByRole("button", { name: /zoom in/i }));
+    await waitFor(() => expect(scale()).toBeGreaterThan(far));
+    expect(screen.getByRole("button", { name: "Show all" })).toBeInTheDocument();
+  });
+
+  it("lists the units with no known connection in one closed group that search and filters open", async () => {
+    getTopologyMap.mockResolvedValue(data);
+    themed();
+    const header = await screen.findByRole("button", { name: /91 units with no known connection/ });
+    expect(header).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByRole("table", { name: "Units with no known connection" })).not.toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText("Search name, address or network"), { target: { value: "TANGO-200" } });
+    expect(header).toHaveAttribute("aria-expanded", "true");
+    const rows = within(screen.getByRole("table", { name: "Units with no known connection" })).getAllByRole("row");
+    expect(rows[1]).toHaveTextContent("FW-TANGO-200");
+    expect(rows[1]).toHaveTextContent("match");
+    fireEvent.click(header);
+    expect(header).toHaveAttribute("aria-expanded", "false");
+    fireEvent.change(screen.getByLabelText("Search name, address or network"), { target: { value: "" } });
+    fireEvent.click(screen.getByRole("button", { name: "Check Point" }));
+    expect(header).toHaveAttribute("aria-expanded", "true");
+  });
+
+  it("finds an exit that is not drawn and draws it", async () => {
+    getTopologyMap.mockResolvedValue(data);
+    themed();
+    await screen.findByRole("button", { name: /with no known connection/ });
+    const hidden = data.exits[data.exits.length - 7];
+    expect(hidden.node_ids).toEqual(["tn-224"]);
+    fireEvent.change(screen.getByLabelText("Search name, address or network"), { target: { value: hidden.address } });
+    expect(await screen.findByTestId(`map-node-${exitId(hidden.segment_id, hidden.address)}`)).toHaveAttribute("data-state", "match");
+    expect(stateOf("tn-224")).toBe("normal");
+    expect(screen.getByRole("button", { name: /with no known connection/ })).toHaveAttribute("aria-expanded", "true");
+  });
+
+  it("shows a masked session the same grouping over what the server masked", async () => {
+    vi.mocked(api.responsesAreMasked).mockReturnValue(true);
+    const masked = [
+      { ...SNAPSHOT.exits[0], address: "192.0.2.200", node_ids: ["tn-a"], segment_id: "ts-lone" },
+      { ...SNAPSHOT.exits[0], address: "192.0.2.200", node_ids: ["tn-b"], segment_id: "ts-out" },
+    ];
+    getTopologyMap.mockResolvedValue({
+      ...SNAPSHOT, exits: masked,
+      nodes: SNAPSHOT.nodes.map((n, i) => ({ ...n, members: n.members.map((m) => ({ ...m, hostname: `FW-ROMEO-0${i + 1}` })) })),
+    });
+    themed();
+    const point = await screen.findByTestId("map-node-exit:*|192.0.2.200");
+    expect(point).toHaveTextContent("14 routes · 2 firewalls");
+    expect(point).toHaveTextContent(SAME_ADDRESS_WORDS);
+    fireEvent.click(point);
+    expect(screen.getByRole("table", { name: "Networks of this address" })).toBeInTheDocument();
+    expect(within(screen.getByTestId("map-panel")).getByRole("button", { name: "FW-ROMEO-01" })).toBeInTheDocument();
   });
 });
 
