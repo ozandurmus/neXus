@@ -103,7 +103,7 @@ public final class SourceReachView {
             tableUnread = true;
         }
         SourceReachTufin tufin = new SourceReachTufin(source.tufinAnswers(tufinRuns),
-                () -> SourceReachReportBuilder.ruleUids(source, located.firewalls(), workers, checkpoint));
+                () -> SourceReachReportBuilder.tufinRules(source, located.firewalls(), workers, checkpoint));
         SourceReachFirewalls firewalls = new SourceReachFirewalls(unitPolicies, located.networks(), table, tufin, labels,
                 mask);
 
@@ -151,7 +151,8 @@ public final class SourceReachView {
                     for (SourceReachPaths.Line line : lines.getOrDefault(index, List.of())) {
                         if (row.state() != RowState.COMPARED) continue;
                         var resolved = firewalls.resolve(group, followed.get(g).sources().get(0), line);
-                        values.add(value(resolved.result(), row, entry, comparedWithAll(row, entry, computed)));
+                        values.add(value(resolved.result(), row, entry,
+                                comparedWithAll(row, entry, computed) && !resolved.finding().untied()));
                         String behind = behind(resolved, entry, firewalls);
                         holding.add(behind);
                         crossed.addAll(resolved.finding().policies());

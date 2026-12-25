@@ -53,6 +53,7 @@ import com.securityexpert.nexus.ui2.persistence.device.inventory.VirtualSystemLo
 import com.securityexpert.nexus.ui2.persistence.ipam.DcNetworkRepository;
 import com.securityexpert.nexus.ui2.policy.PolicySnapshot;
 import com.securityexpert.nexus.ui2.service.accesspath.AccessPathService;
+import com.securityexpert.nexus.ui2.service.accesspath.TufinFirewallTie;
 import com.securityexpert.nexus.ui2.service.ipam.DcNetworkLookup;
 import com.securityexpert.nexus.ui2.service.pathanalysis.query.RouteFollower;
 import com.securityexpert.nexus.ui2.service.pathanalysis.topology.TopologyGraph;
@@ -802,25 +803,28 @@ public final class SourceReachReportBuilder implements ReportBuilder {
                 SourceReachReportBuilder::intervals);
     }
 
-    /** The vendor rule UIDs of every firewall policy, to tell which stored policy a firewall of Tufin runs. */
-    static Map<String, Set<String>> ruleUids(Source source, List<PolicySnapshot.Metadata> firewalls, int threads,
+    /** The rule UIDs and names of every firewall policy, to tell which stored policy a firewall of Tufin runs. */
+    static Map<String, TufinFirewallTie.Rules> tufinRules(Source source, List<PolicySnapshot.Metadata> firewalls, int threads,
             Runnable checkpoint) {
-        List<Optional<Set<String>>> read = each(firewalls.size(), threads, i -> {
+        List<Optional<TufinFirewallTie.Rules>> read = each(firewalls.size(), threads, i -> {
             checkpoint.run();
             return source.find(firewalls.get(i).id()).map(snapshot -> {
-                Set<String> uids = new LinkedHashSet<>();
+                List<String> uids = new ArrayList<>();
+                List<String> names = new ArrayList<>();
                 for (PolicySnapshot.Section section : snapshot.sections()) {
                     if (PolicySnapshot.rulebaseKind(snapshot.metadata(), section) == PolicySnapshot.RulebaseKind.NAT) continue;
-                    section.rules().stream().map(PolicySnapshot.Rule::uuid).filter(u -> u != null && !u.isBlank())
-                            .forEach(uids::add);
+                    section.rules().forEach(rule -> {
+                        uids.add(rule.uuid());
+                        names.add(rule.name());
+                    });
                 }
-                return uids;
+                return TufinFirewallTie.Rules.of("PAN".equals(snapshot.metadata().vendor()), uids, names);
             });
         });
-        Map<String, Set<String>> out = new LinkedHashMap<>();
+        Map<String, TufinFirewallTie.Rules> out = new LinkedHashMap<>();
         for (int i = 0; i < firewalls.size(); i++) {
             String id = firewalls.get(i).id();
-            read.get(i).ifPresent(uids -> out.put(id, uids));
+            read.get(i).ifPresent(rules -> out.put(id, rules));
         }
         return out;
     }
@@ -904,7 +908,7 @@ public final class SourceReachReportBuilder implements ReportBuilder {
 
         List<String> tufinRuns = ctx.parameters().tufinRunIds();
         SourceReachTufin tufin = new SourceReachTufin(source.tufinAnswers(tufinRuns),
-                () -> ruleUids(source, firewalls, 1, () -> { }));
+                () -> tufinRules(source, firewalls, 1, () -> { }));
         SourceReachFirewalls behindFirewalls = new SourceReachFirewalls(unitPolicies, networks, table, tufin, labels, mask);
 
         Writer writer = new Writer(mask, labels, networks);

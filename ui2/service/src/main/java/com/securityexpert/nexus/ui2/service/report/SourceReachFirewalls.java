@@ -53,7 +53,15 @@ final class SourceReachFirewalls {
      * {@code words}: which they are and who says so, with the names as this view writes them; empty for a proven walk,
      * whose units the writer names.
      */
-    record Finding(Kind kind, List<String> policies, By by, String words) {
+    /**
+     * {@code untied}: Tufin names a firewall that is no stored policy's, so what every stored policy says does not answer
+     * for the row.
+     */
+    record Finding(Kind kind, List<String> policies, By by, String words, boolean untied) {
+
+        Finding(Kind kind, List<String> policies, By by, String words) {
+            this(kind, policies, by, words, false);
+        }
     }
 
     enum By { ROUTE_WALK, STORED, TUFIN }
@@ -336,8 +344,11 @@ final class SourceReachFirewalls {
         if (unasked) return unknown("not asked in Tufin");
         for (SourceReachTufin.Said answer : said) {
             if (answer.kind() == SourceReachTufin.Kind.NOT_KNOWN) {
-                return unknown(answer.why() + (answer.unmatched().isEmpty() ? "" : " (" + answer.unmatched().stream()
-                        .map(n -> mask.firewall(n, null, null)).collect(Collectors.joining(", ")) + ")"));
+                if (answer.unmatched().isEmpty()) return unknown(answer.why());
+                String passes = answer.policies().isEmpty() ? "" : "; its path passes " + names(answer.policies());
+                Finding found = unknown(answer.why() + passes + "; not tied to a stored policy: " + answer.unmatched()
+                        .stream().map(n -> mask.firewall(n, null, null)).collect(Collectors.joining(", ")));
+                return new Finding(found.kind(), found.policies(), found.by(), found.words(), true);
             }
         }
         var first = said.get(0);
