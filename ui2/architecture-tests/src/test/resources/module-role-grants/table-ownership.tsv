@@ -124,6 +124,7 @@ ts_binding	devices	OWNED	service,diagnostics,worker_general	V439; granted by its
 ts_backend_group	devices	OWNED	service,diagnostics,worker_general	V439; granted by its own migration
 ts_backend	devices	OWNED	service,diagnostics,worker_general	V439; granted by its own migration
 ts_lb_setting	devices	OWNED	service,diagnostics,worker_general	V439; granted by its own migration
+ts_route_domain	devices	OWNED	service,diagnostics,worker_general	V451; granted by its own migration
 switch_read_run	devices	OWNED	service,inventory,worker_general	V442; granted by its own migration; written by the switch read job, read by the Generic Devices route
 switch_read_row	devices	OWNED	service,inventory,worker_general	V442; granted by its own migration; written by the switch read job, read by the Generic Devices route
 switch_vrf	devices	OWNED	service,inventory,worker_general	V442; granted by its own migration; written by the switch read job, read by the Generic Devices route

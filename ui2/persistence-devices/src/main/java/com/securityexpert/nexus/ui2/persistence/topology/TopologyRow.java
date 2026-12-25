@@ -8,7 +8,7 @@ import com.securityexpert.nexus.ui2.persistence.topology.TopologyNameSealer.Key;
 import com.securityexpert.nexus.ui2.persistence.topology.TopologyNameSealer.Sealed;
 
 /**
- * One parsed row of a topology source (V439 tables). Names enter only as {@link Sealed} or {@link Key}; a closed word is the
+ * One parsed row of a topology source (V439 and V451 tables). Names enter only as {@link Sealed} or {@link Key}; a closed word is the
  * word the schema lists, and a value the parser does not know is {@code UNKNOWN} (yes/no columns: {@code unknown}). Null is
  * unknown, never a default.
  */
@@ -235,6 +235,110 @@ public sealed interface TopologyRow {
             return map("use_source_ip", useSourceIp, "use_subnet_ip", useSubnetIp, "layer3_mode", layer3Mode,
                     "cluster_address", clusterAddress);
         }
+    }
+
+    // ---- F5 BIG-IP (V451). Pools and their members use BackendGroup-shaped tables; the virtual server's pool is a Binding
+    // of kind SERVICE_GROUP, a SNAT pool's members are Bindings of kind SNAT_TRANSLATION. ---------------------------------
+
+    /** S1: the major.minor number of the software, nothing else of the version table. */
+    record SoftwareVersion(String majorMinor) implements TopologyRow {
+        public String table() {
+            return "ts_lb_setting";
+        }
+
+        public Map<String, Object> columns() {
+            return map("software_version", majorMinor);
+        }
+    }
+
+    /** S3. {@code vlans} null: unknown; empty: none listed. */
+    record RouteDomain(Integer td, Integer parentTd, String strict, List<Key> vlans) implements TopologyRow {
+        public String table() {
+            return "ts_route_domain";
+        }
+
+        public Map<String, Object> columns() {
+            return map("td", td, "parent_td", parentTd, "strict", strict, "vlan_keys", hexes(vlans));
+        }
+    }
+
+    /** S4. {@code address} carries its prefix length, or is null: a host address is never read as a /32 by default. */
+    record SelfAddress(String address, Integer td, String floating, Key vlan, Key trafficGroup) implements TopologyRow {
+        public SelfAddress {
+            if (address != null && address.indexOf('/') < 0) {
+                throw new IllegalArgumentException("a self address is stored with its prefix length");
+            }
+        }
+
+        public String table() {
+            return "ts_address";
+        }
+
+        public Map<String, Object> columns() {
+            return map("role", "LB_SELF", "address", address, "td", td, "floating", floating, "vlan_key", hex(vlan),
+                    "traffic_group_key", hex(trafficGroup));
+        }
+    }
+
+    /** S6: a route of the device's own table. A configured route (S5) is a {@link Route}. */
+    record DeviceTableRoute(Integer td, String destination, String nextHopKind, String nextHop) implements TopologyRow {
+        public String table() {
+            return "ts_route";
+        }
+
+        public Map<String, Object> columns() {
+            return map("td", td, "destination", destination, "next_hop_kind", nextHopKind, "next_hop", nextHop,
+                    "evidence_grade", "DEVICE_TABLE");
+        }
+    }
+
+    /** S7. {@code protocol} is stored in {@code service_type}; {@code port} null: unknown. */
+    record F5VirtualServer(Sealed server, String kind, Integer td, String address, String mask, Integer port, String protocol,
+            String sourceNetwork, String enabled, String translateAddress, String translatePort, String vlanMode,
+            List<Key> vlans, String poolPresent, String sourceTranslation, Key snatPool, String rulesPresent,
+            String policiesPresent) implements TopologyRow {
+        public String table() {
+            return "ts_virtual_server";
+        }
+
+        public Map<String, Object> columns() {
+            Map<String, Object> columns = map("server_key", hex(server), "label", label(server), "kind", kind, "td", td,
+                    "address", address, "ip_mask", mask, "port", port, "service_type", protocol,
+                    "source_network", sourceNetwork, "enabled", enabled, "translate_address", translateAddress,
+                    "translate_port", translatePort, "vlan_mode", vlanMode, "vlan_keys", hexes(vlans),
+                    "pool_present", poolPresent, "source_translation", sourceTranslation, "snat_pool_key", hex(snatPool),
+                    "rules_present", rulesPresent, "policies_present", policiesPresent);
+            // What V439 requires of a virtual server and no F5 row reads.
+            columns.putAll(map("listen_policy", "unknown", "backup_server", "unknown", "content_switching", "unknown",
+                    "net_profile", "unknown"));
+            return columns;
+        }
+    }
+
+    /** S8: one pool; its members are {@link Backend} entries of the same key. */
+    record F5Pool(Sealed pool, String allowSnat) implements TopologyRow {
+        public String table() {
+            return "ts_backend_group";
+        }
+
+        public Map<String, Object> columns() {
+            return map("group_kind", "SERVICE_GROUP", "group_key", hex(pool), "label", label(pool), "allow_snat", allowSnat);
+        }
+    }
+
+    /** S10: the address of one SNAT translation object. */
+    record SnatTranslation(Key translation, Integer td, String address) implements TopologyRow {
+        public String table() {
+            return "ts_address_set";
+        }
+
+        public Map<String, Object> columns() {
+            return map("set_kind", "LB_SNAT_TRANSLATION", "set_key", hex(translation), "td", td, "address", address);
+        }
+    }
+
+    private static String[] hexes(List<Key> keys) {
+        return keys == null ? null : keys.stream().map(Key::hex).toArray(String[]::new);
     }
 
     private static String hex(Key key) {
