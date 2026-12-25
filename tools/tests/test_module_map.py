@@ -164,12 +164,20 @@ def test_a_shared_contract_path_runs_the_full_suite_and_deploys_every_target(pat
 
 # ui2/integration-tests/ and ui2/architecture-tests/ are no longer unmapped: the map's test_scopes section covers them
 # (tools/tests/test_pretest_test_scopes.py).
-@pytest.mark.parametrize("path", ["ui2/MODULE_MAP.yaml", "ui2/Containerfile", "ui2/integration-testsx/build.gradle.kts",
+@pytest.mark.parametrize("path", ["ui2/Containerfile", "ui2/integration-testsx/build.gradle.kts",
                                   "deploy/ui2/52-worker-deployment.yaml",
                                   "ui2/frontend/package.json", "ui2/newmodule/src/A.java"])
 def test_an_unmapped_path_runs_the_full_suite_and_deploys_every_target(path):
     assert ps.scope_for([WORKER_POLICY, path], ROOT)["scope"] == "full"
     assert sa.deploy_plan([WORKER_POLICY, path])["all"]
+
+
+def test_a_module_map_change_runs_the_full_suite_and_adds_no_target():
+    # The map is in no image; only the delivery tools, the tests and the frontend check read it.
+    assert ps.scope_for([WORKER_POLICY, "ui2/MODULE_MAP.yaml"], ROOT)["scope"] == "full"
+    plan = sa.deploy_plan([WORKER_POLICY, "ui2/MODULE_MAP.yaml"])
+    assert not plan["all"] and plan["targets"] == ("policy",)
+    assert sa.deploy_plan(["ui2/MODULE_MAP.yaml"])["no_runtime"] is True
 
 
 # ------------------------------------------------------------------------- path sets -> modules, tests, targets

@@ -674,6 +674,12 @@ NO_RUNTIME_PREFIXES = ("tools/", "docs/", "project/", "relay/", "deploy/hosta/")
 # Gradle test modules nothing depends on and no image contains (module independence phase 2, step 1, D6; D20261206-40 rolled
 # 8 of 8 workloads for ui2/integration-tests/build.gradle.kts).
 NO_RUNTIME_TEST_MODULES = ("ui2/architecture-tests/", "ui2/integration-tests/")
+# Setting files in no image (D20261225-08 rolled 8 of 8 for .gitattributes). Exact names only: run_build.sh tars ui2,
+# project and docs as the build context and no rolled-out Containerfile copies these (requirements-dev.txt goes only into
+# the test-runner image, which no ship rolls out). .dockerignore is not listed: it decides what enters the image.
+# ui2/MODULE_MAP.yaml is read by the delivery tools, the tests and the frontend check only; its test scope stays "full".
+NO_RUNTIME_FILES = (".gitattributes", ".gitignore", ".gitleaks.toml", "pytest.ini", "requirements-dev.txt",
+                    "ui2/MODULE_MAP.yaml")
 FASTPATH_MAX_FILES = 400
 # A full-regression check runs longer than 15 min (PR 705, 2026-11-03); NEXUS_CHECKS_TIMEOUT_S overrides.
 CHECKS_TIMEOUT_S = int(os.environ.get("NEXUS_CHECKS_TIMEOUT_S", str(45 * 60)))
@@ -705,10 +711,12 @@ def is_docs_path(path: str) -> bool:
 def is_no_runtime_path(path: str) -> bool:
     """True when `path` is in no image the ship rolls out: tools/, docs/, project/, relay/, any *.md, or test-only
     sources (src/test/, frontend *.test.ts(x), tools/tests/), and the two Gradle test modules architecture-tests and
-    integration-tests (their build files too). Callers check the image-baked project files first."""
+    integration-tests (their build files too), and the exact NO_RUNTIME_FILES. Callers check the image-baked project files
+    first."""
     if not path or path.startswith("/") or "\\" in path or any(part in ("", ".", "..") for part in path.split("/")):
         return False
-    if path.startswith(NO_RUNTIME_PREFIXES + NO_RUNTIME_TEST_MODULES) or path.lower().endswith(".md"):
+    if path in NO_RUNTIME_FILES or path.startswith(NO_RUNTIME_PREFIXES + NO_RUNTIME_TEST_MODULES) \
+            or path.lower().endswith(".md"):
         return True
     if path.startswith("ui2/") and ("/src/test/" in path
                                     or (path.startswith("ui2/frontend/") and path.endswith((".test.ts", ".test.tsx")))):

@@ -18,7 +18,7 @@ CORE = "persistence"
 # The package -> slice table of step 4b (docs/design/MODULE_INDEPENDENCE_PHASE2_2026_12_07.md section 4, row 4b).
 SLICES = {
     "persistence-policy": {"policy", "zonematrix", "changes"},
-    "persistence-devices": {"discovery", "lifecycle", "topology"},
+    "persistence-devices": {"device/switchread", "discovery", "lifecycle", "topology"},
     "persistence-configuration": {"device/configuration"},
     "persistence-failover": {"failover"},
     "persistence-diagnostics": {"diagnostic", "supportbundle", "snmp", "logdetect", "staticroute", "pathvalidation", "rouledger",
