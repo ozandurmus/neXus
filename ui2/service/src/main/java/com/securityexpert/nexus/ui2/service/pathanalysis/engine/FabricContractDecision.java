@@ -25,8 +25,9 @@ import com.securityexpert.nexus.ui2.service.policy.HopPolicyEvaluator.Tuple;
  * 2026-12-25 §4 and §5, lane L2). Pure; APIC intent, never the rules on a leaf. Both the first packet and the reply must
  * pass. Where a value is unknown, every reading of it is evaluated and only a common answer is used.
  *
- * <p>It answers from the rules that were read. It does not apply the rule of proof of §2 (taboo, inheritance, labels,
- * ESGs and the other unread constructs) or the age of the evidence: no answer may be shown before those are applied.</p>
+ * <p>It answers from the rules that were read. {@link FabricContractProof} applies the rule of proof of §2 (taboo,
+ * inheritance, labels, ESGs and the other unread constructs) and the age of the evidence: no answer may be shown before
+ * those are applied.</p>
  */
 final class FabricContractDecision {
     private FabricContractDecision() {
@@ -189,7 +190,7 @@ final class FabricContractDecision {
         return Decision.unknown(FABRIC_CONTRACT_NOT_EVALUABLE);
     }
 
-    private static Group group(FabricModel.Policy policy, String vrfKey, String key) {
+    static Group group(FabricModel.Policy policy, String vrfKey, String key) {
         return policy.groups().stream()
                 .filter(g -> g.kind() != GroupKind.VZANY && g.key().equals(key) && Objects.equals(g.vrfKey(), vrfKey))
                 .findFirst().orElse(null);

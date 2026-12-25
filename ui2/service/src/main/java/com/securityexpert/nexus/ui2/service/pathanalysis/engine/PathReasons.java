@@ -72,6 +72,8 @@ public final class PathReasons {
     public static final String FABRIC_CONTRACT_NOT_READ = "FABRIC_CONTRACT_NOT_READ";
     /** A filter, scope, term or flag cannot be decided. */
     public static final String FABRIC_CONTRACT_NOT_EVALUABLE = "FABRIC_CONTRACT_NOT_EVALUABLE";
+    /** A class or count behind a contract answer is older than the freshness limit or not from the latest run. */
+    public static final String FABRIC_CONTRACT_EVIDENCE_STALE = "FABRIC_CONTRACT_EVIDENCE_STALE";
     /** The groups the two addresses may belong to do not answer alike (ACI-contracts amendment §3.2). */
     public static final String FABRIC_GROUP_AMBIGUOUS = "FABRIC_GROUP_AMBIGUOUS";
     /** No stored group of the side holds the address. */
@@ -168,6 +170,8 @@ public final class PathReasons {
     public static final String FABRIC_EVIDENCE_STALE = "FABRIC_EVIDENCE_STALE";
     public static final String FABRIC_EVIDENCE_INCOMPLETE = "FABRIC_EVIDENCE_INCOMPLETE";
     public static final String FABRIC_VRF_UNENFORCED = "FABRIC_VRF_UNENFORCED";
+    /** A decided contract answer is APIC configuration intent, not the rules programmed on a leaf. */
+    public static final String FABRIC_CONTRACTS_FROM_APIC_INTENT = "FABRIC_CONTRACTS_FROM_APIC_INTENT";
     /** The hop's next unit comes from a service graph and redirect policy the APIC declares. */
     public static final String FABRIC_REDIRECT_FROM_APIC_INTENT = "FABRIC_REDIRECT_FROM_APIC_INTENT";
 
