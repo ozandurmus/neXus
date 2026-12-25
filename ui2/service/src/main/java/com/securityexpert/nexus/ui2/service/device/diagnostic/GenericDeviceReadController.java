@@ -33,6 +33,7 @@ import com.securityexpert.nexus.ui2.platform.DeviceEnrollmentState;
 import com.securityexpert.nexus.ui2.platform.OverwatchEnv;
 import com.securityexpert.nexus.ui2.service.device.ApicSourceJobs;
 import com.securityexpert.nexus.ui2.service.security.ActionRegistry;
+import com.securityexpert.nexus.ui2.service.privacy.PrivacyMaskingResponseBodyAdvice;
 import com.securityexpert.nexus.ui2.service.security.GateChainInterceptor;
 
 import jakarta.servlet.http.HttpServletRequest;
@@ -47,9 +48,10 @@ import jakarta.servlet.http.HttpServletRequest;
  * {@code nsmode} read and a logout. A {@code DRAFT} F5 BIG-IP gets its confirm (F5_REGULAR_READ_CONTRACT_2026_12_25.md 3):
  * one login with the registered account and one version command; one unit alone until one of that account's units is
  * enrolled, then at most {@value F5BigIpRead#MAX_CONCURRENT_RUNS} at once. An enrolled one gets the regular read: one unit
- * per start, refused while another F5 login of the same credential reference runs, and refused while that reference's
- * credential failure alert is open (a login was refused). The alert is closed by a login that succeeds; while it is open a
- * confirm starts alone. The other kinds have no read.
+ * per start, refused while another F5 login of the same credential reference runs. While that reference's credential failure
+ * alert is open (a login was refused) the masked persona starts no read, and a {@code security_admin} starts one unit alone:
+ * the login that succeeds closes the alert (contract 4.3). While it is open a confirm starts alone too. The other kinds have
+ * no read.
  */
 @RestController
 public final class GenericDeviceReadController {
@@ -132,8 +134,9 @@ public final class GenericDeviceReadController {
                 int limit = !held && anF5UnitHasLoggedIn(reference) ? F5BigIpRead.MAX_CONCURRENT_RUNS : 1;
                 if (apicJobs.activeF5Logins() >= limit) return refused("SOURCE_RUN_LIMIT_REACHED");
             } else {
-                // The account is shared: after a refused login no read sends its password (lockout, contract 4.3).
-                if (held) return refused("F5_CREDENTIAL_HOLD");
+                // The account is shared: after a refused login only a person may try it again, on one unit (contract 4.3).
+                if (held && PrivacyMaskingResponseBodyAdvice.isReplayViewer(request)) return refused("F5_CREDENTIAL_HOLD");
+                if (held && apicJobs.activeF5Logins() > 0) return refused("SOURCE_RUN_LIMIT_REACHED");
                 if (apicJobs.f5LoginRunning(reference)) return refused("F5_CREDENTIAL_IN_USE");
             }
         }

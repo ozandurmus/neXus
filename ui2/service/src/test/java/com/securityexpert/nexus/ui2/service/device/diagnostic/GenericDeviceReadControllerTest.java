@@ -142,7 +142,7 @@ class GenericDeviceReadControllerTest {
     }
 
     @Test
-    void anEnrolledF5IsReadOneUnitPerStartAndNeverAfterARefusedLoginOfItsAccount() {
+    void anEnrolledF5IsReadOneUnitPerStartAndAfterARefusedLoginOnlyByAPersonOnOneUnit() {
         device("lb-in", "f5_bigip", DeviceEnrollmentState.ENROLLED, false);
         device("lb-draft", "f5_bigip", DeviceEnrollmentState.DRAFT, false);
         CredentialFailureAlertRepository alerts = mock(CredentialFailureAlertRepository.class);
@@ -157,8 +157,14 @@ class GenericDeviceReadControllerTest {
         assertEquals("F5_CREDENTIAL_IN_USE", holding.read("lb-in", request()).getBody().get("error"));
         when(apicJobs.f5LoginRunning("cred-1")).thenReturn(false);
         when(alerts.hasOpenAlert("cred-1")).thenReturn(true);
-        assertEquals("F5_CREDENTIAL_HOLD", holding.read("lb-in", request()).getBody().get("error"));
+        var masked = request();
+        masked.setAttribute(GateChainInterceptor.IS_REPLAY_VIEWER_ATTRIBUTE, true);
+        assertEquals("F5_CREDENTIAL_HOLD", holding.read("lb-in", masked).getBody().get("error"));
+        when(apicJobs.activeF5Logins()).thenReturn(1);
+        assertEquals("SOURCE_RUN_LIMIT_REACHED", holding.read("lb-in", request()).getBody().get("error"));
         verify(admission, never()).submit(anyString(), anyString(), anyString(), anyString(), anyString());
+        when(apicJobs.activeF5Logins()).thenReturn(0);
+        assertEquals("READ_REQUESTED", holding.read("lb-in", request()).getBody().get("outcome"));
 
         // While held, the confirm stays open by hand, one unit alone, also when a unit of the account has logged in.
         device("lb-other", "f5_bigip", DeviceEnrollmentState.ENROLLED, false);
@@ -170,7 +176,7 @@ class GenericDeviceReadControllerTest {
 
         when(alerts.hasOpenAlert("cred-1")).thenReturn(false);
         assertEquals("READ_REQUESTED", holding.read("lb-in", request()).getBody().get("outcome"));
-        verify(admission).submit(eq("f5_bigip_topology_read"), eq("lb-in"), startsWith("f5_bigip_topology_read:lb-in:"),
+        verify(admission, org.mockito.Mockito.times(2)).submit(eq("f5_bigip_topology_read"), eq("lb-in"), startsWith("f5_bigip_topology_read:lb-in:"),
                 eq("synthetic-actor"), eq(ActionRegistry.GENERIC_DEVICE_READ_RUN));
     }
 

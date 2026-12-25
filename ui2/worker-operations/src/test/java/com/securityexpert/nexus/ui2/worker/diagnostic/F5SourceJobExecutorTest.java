@@ -529,13 +529,19 @@ class F5SourceJobExecutorTest {
     }
 
     @Test
-    void aHeldOrBusyCredentialAndAUnitThatIsNotEnrolledAreRefusedWithoutContact() {
+    void aReadStartedByHandWhileTheAccountIsHeldLogsInOnceAndClosesTheAlert() {
         enrolledUnit();
         when(alerts.hasOpenAlert("credential-ref")).thenReturn(true);
-        read();
-        assertRefused("F5_CREDENTIAL_HOLD");
 
-        when(alerts.hasOpenAlert("credential-ref")).thenReturn(false);
+        read();
+
+        assertEquals(1, device.passwordChecks.get());
+        verify(alerts).closeOnSuccess("credential-ref");
+    }
+
+    @Test
+    void aBusyCredentialAndAUnitThatIsNotEnrolledAreRefusedWithoutContact() {
+        enrolledUnit();
         credentialInUse = true;
         read();
         assertRefused("F5_CREDENTIAL_IN_USE");
