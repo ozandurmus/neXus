@@ -9,21 +9,23 @@ import { NetworkMapPanel } from "./networkmap/NetworkMapPanel";
 import { PathAnalysisPanel } from "./PathAnalysisScreen";
 import { PolicyLookupTab } from "./PolicyLookupTab";
 import { policyFailureText } from "./PolicyRuleViewer";
+import { SourceReachPanel } from "./SourceReachPanel";
 
 /**
  * Trace (UI review 2026-11-05, C3; Argon R-20, Fable on section 2.2): "can A reach B" has two honest answers and one
  * screen now asks both. **Topology path** is the existing Path analysis (hop by hop across the held topology);
  * **Policy rule lookup** is the existing Policy > Lookup (which rule of one stored policy decides the flow);
- * **Network map** (PO 2026-12-24) draws the held topology and lays a traced path over it. The mode is
- * part of the address (`?screen=trace&mode=path|lookup|map`), so each is a shareable link, and the old
+ * **Source reach** (PO 2026-12-24) asks the open question, everything a source reaches by the rules;
+ * **Network map** (PO 2026-12-24) draws the held topology and lays a traced path over it. The mode is part of the address
+ * (`?screen=trace&mode=path|lookup|reach|map`), so each is a shareable link, and the old
  * `?screen=path_analysis` and `?screen=policy&tab=lookup` addresses land here (see `legacyRoutes`). Advanced fields of
- * both forms are collapsed. Nothing is sent to a device in either mode.
+ * the flow forms are collapsed. Nothing is sent to a device in either mode.
  */
-export const TRACE_MODES = ["path", "lookup", "map"] as const;
+export const TRACE_MODES = ["path", "lookup", "reach", "map"] as const;
 export type TraceMode = (typeof TRACE_MODES)[number];
 
 export function traceModeFromUrl(value: string | null): TraceMode {
-  return value === "lookup" || value === "map" ? value : "path";
+  return TRACE_MODES.find(mode => mode === value) ?? "path";
 }
 
 export function TraceScreen() {
@@ -37,11 +39,12 @@ export function TraceScreen() {
   return (
     <ScreenRoot screenType="tool">
       <ScreenHeader title="Trace"
-        subtitle="Follow one flow: the topology path hop by hop, the rule of one stored policy that decides it, or the network map. Management intent from stored evidence, never observed traffic; nothing is sent to a device." />
+        subtitle="Follow one flow: the topology path hop by hop, or the rule of one stored policy that decides it; see everything a source reaches by the rules, or the network map. Management intent from stored evidence, never observed traffic; nothing is sent to a device." />
       <M3Tabs ariaLabel="Trace modes" keepMounted value={TRACE_MODES.indexOf(mode)} onChange={select}
         tabs={[
           { label: "Topology path", panel: <PathAnalysisPanel /> },
           { label: "Policy rule lookup", panel: <PolicyLookupMode /> },
+          { label: "Source reach", panel: <SourceReachPanel /> },
           { label: "Network map", panel: <NetworkMapPanel /> },
         ]} />
     </ScreenRoot>

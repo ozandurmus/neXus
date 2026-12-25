@@ -208,6 +208,11 @@ class AiviewNonGetRoutesSweepTest {
                                     "service", "tcp/443", "target", c.e.cpMemberA().hostname(), "context", c.e.cluster()))
                                     .typedRaw());
                 }));
+        TABLE.put("POST /api/v2/policy/source-reach", Row.fire(
+                "the source reach answer over the seeded policies for one raw seeded address: a masked viewer gets it in "
+                        + "the report's pseudonyms, the typed address included",
+                200, c -> List.of(Req.json("POST", "/api/v2/policy/source-reach",
+                        Map.of("sources", c.e.objectAddress())).typedRaw())));
         TABLE.put("POST /api/v2/policy/policies/*/proposals/preview", Row.fire(
                 "stateless interactive subset reorder and merge preview on the seeded policy: one request with the seeded "
                         + "rule id and acrossSections=true, and one carrying raw seeded rule name, hostname and management "

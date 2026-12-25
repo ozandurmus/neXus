@@ -211,6 +211,65 @@ export function listGenericDevices(): Promise<GenericDevicesAnswer> {
   return call("/api/v2/generic-devices", "GET");
 }
 
+/** A value of one table cell; null is "not applicable", an unreadable value is the word UNKNOWN. */
+export type GenericCell = string | number | null;
+
+export interface GenericColumn {
+  readonly key: string;
+  readonly label: string;
+}
+
+export interface GenericTableRow {
+  readonly [key: string]: GenericCell | ReadonlyArray<Readonly<Record<string, GenericCell>>> | undefined;
+  /** The rows that open under this one (a virtual server's real servers). */
+  readonly children?: ReadonlyArray<Readonly<Record<string, GenericCell>>>;
+  readonly children_note?: string | null;
+}
+
+/** One kind of fact of one device. NOT_READ has no total: it is never shown as empty or as zero. */
+export interface GenericDeviceTable {
+  readonly key: string;
+  readonly title: string;
+  readonly state: "READ" | "NOT_READ";
+  readonly read_at: string | null;
+  readonly skipped: number;
+  readonly note: string | null;
+  readonly columns: readonly GenericColumn[];
+  readonly child_columns: readonly GenericColumn[];
+  readonly total: number | null;
+  readonly matched: number | null;
+  readonly offset: number;
+  readonly rows: readonly GenericTableRow[];
+}
+
+export interface GenericDeviceDetail {
+  readonly device: GenericDeviceRow & { readonly model: string | null; readonly software_version: string | null };
+  readonly last_read: {
+    readonly state: "RUNNING" | "COMPLETE" | "PARTIAL" | "FAILED";
+    readonly finished_at: string | null;
+    readonly could_not_read: ReadonlyArray<{ readonly part: string; readonly reason: string }>;
+  } | null;
+  readonly limit: number;
+  readonly tables: readonly GenericDeviceTable[];
+}
+
+export interface GenericTableQuery {
+  readonly table?: string;
+  readonly filter?: string;
+  readonly offset?: number;
+  readonly limit?: number;
+}
+
+/** One Generic Device and what was read of it; the service filters and pages the tables. */
+export function readGenericDevice(deviceId: string, query: GenericTableQuery = {}): Promise<GenericDeviceDetail> {
+  const params = new URLSearchParams();
+  for (const [name, value] of Object.entries(query)) {
+    if (value !== undefined && value !== "") params.set(name, String(value));
+  }
+  const suffix = params.toString();
+  return call(`/api/v2/generic-devices/${encodeURIComponent(deviceId)}${suffix ? `?${suffix}` : ""}`, "GET");
+}
+
 /**
  * Inventory read model (NXS-LOCAL-0160): the READ CONTRACT shared with
  * NXS-LOCAL-0159's persistence layer. `collected_at` is `null` until a

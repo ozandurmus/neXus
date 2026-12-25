@@ -21,10 +21,13 @@ import com.securityexpert.nexus.ui2.persistence.JooqTransactionBoundary;
 import com.securityexpert.nexus.ui2.persistence.TransactionBoundary;
 import com.securityexpert.nexus.ui2.persistence.device.JooqDeviceRepository;
 import com.securityexpert.nexus.ui2.persistence.device.JooqDeviceSoftwareHistoryRepository;
+import com.securityexpert.nexus.ui2.persistence.device.inventory.InventoryAddress;
 import com.securityexpert.nexus.ui2.persistence.device.inventory.InventoryContext;
+import com.securityexpert.nexus.ui2.persistence.device.inventory.InventoryInterface;
 import com.securityexpert.nexus.ui2.persistence.device.inventory.InventoryRoute;
 import com.securityexpert.nexus.ui2.persistence.device.inventory.InventoryRun;
 import com.securityexpert.nexus.ui2.persistence.device.inventory.JooqDeviceInventoryRepository;
+import com.securityexpert.nexus.ui2.persistence.device.switchread.JooqSwitchFactsReader;
 import com.securityexpert.nexus.ui2.persistence.device.switchread.JooqSwitchReadRepository;
 import com.securityexpert.nexus.ui2.persistence.device.switchread.SwitchReadRepository;
 import com.securityexpert.nexus.ui2.persistence.report.JooqReportReadRepository;
@@ -73,12 +76,16 @@ class NxosSwitchReadPostgresTest {
             String routeId = Ui2Rows.opaqueId("route");
             String runId = Ui2Rows.opaqueId("run");
             String jobId = Ui2Rows.insertJob(db, nexus);
+            var vlan = new InventoryInterface(Ui2Rows.opaqueId("if"), "Vlan10", Optional.empty(), InventoryInterface.KIND_VLAN,
+                    InventoryInterface.STATE_UP, List.of(new InventoryAddress(Ui2Rows.opaqueId("addr"), "192.0.2.130/25",
+                            InventoryAddress.FAMILY_IPV4, InventoryAddress.ROLE_MEMBER)));
             inventory.recordRun(new InventoryRun(runId, nexus, jobId, first, 1, List.of(new InventoryContext("VRF-TANGO",
-                    List.of(), List.of(new InventoryRoute(routeId, "198.51.100.0/24", Optional.of("192.0.2.1"),
+                    List.of(vlan), List.of(new InventoryRoute(routeId, "198.51.100.0/24", Optional.of("192.0.2.1"),
                             Optional.empty(), InventoryRoute.PROTOCOL_STATIC, Optional.of("VRF-TANGO"))))), List.of()),
                     "system:worker", "nxos_switch_read");
             reads.save(new SwitchReadRepository.Run("read-1", nexus, jobId, Optional.of(runId), first, first, "COMPLETE",
-                    List.of(row("N4", "OK", null, 1, first), row("N6", "OK", null, 1, first)),
+                    List.of(row("N4", "OK", null, 1, first), row("N5", "OK", null, 1, first), row("N6", "OK", null, 1, first),
+                            row("N7", "OK", null, 1, first), row("N10", "OK", null, 1, first)),
                     List.of(new SwitchReadRepository.Vrf("VRF-TANGO", "up")),
                     List.of(new SwitchReadRepository.Feature("hsrp", "enabled")),
                     List.of(new SwitchReadRepository.Vdc(Optional.of("1"), "active")),
@@ -89,8 +96,24 @@ class NxosSwitchReadPostgresTest {
 
             Instant second = first.plus(30, ChronoUnit.MINUTES);
             reads.save(new SwitchReadRepository.Run("read-2", nexus, jobId, Optional.empty(), second, second, "PARTIAL",
-                    List.of(row("N4", "OK", null, 2, second), row("N6", "NOT_READ", "TIMED_OUT", null, second)), List.of(),
+                    List.of(row("N4", "OK", null, 2, second), row("N6", "NOT_READ", "TIMED_OUT", null, second)),
+                    List.of(new SwitchReadRepository.Vrf("VRF-ROMEO", "up"), new SwitchReadRepository.Vrf("VRF-TANGO", "up")),
                     List.of(), List.of(), List.of(), List.of()), "system:worker", "nxos_switch_read");
+
+            // The device page reads each class from the newest run that read it (N4 from the second run, the rest from the first).
+            var facts = new JooqSwitchFactsReader(tx).facts(nexus);
+            assertEquals(second, facts.classes().get("N4").readAt());
+            assertEquals(first, facts.classes().get("N6").readAt());
+            assertEquals(List.of("VRF-ROMEO", "VRF-TANGO"), facts.vrfs().stream().map(SwitchReadRepository.Vrf::name).toList());
+            assertEquals(List.of("hsrp"), facts.features().stream().map(SwitchReadRepository.Feature::feature).toList());
+            assertEquals(Optional.of("192.0.2.129"), facts.hsrpGroups().get(0).virtualAddress());
+            assertEquals("Vlan10", facts.interfaces().get(0).name());
+            assertEquals(List.of("192.0.2.130/25"), facts.interfaces().get(0).addresses());
+            var route = facts.routes().get(0);
+            assertEquals("198.51.100.0/24", route.destination());
+            assertEquals("static", route.source());
+            assertEquals(1L, route.preference());
+            assertTrue(new JooqSwitchFactsReader(tx).facts(firewall).classes().isEmpty(), "never read is not read and empty");
 
             var summary = reads.summaries(List.of(nexus, firewall)).get(nexus);
             assertEquals(1, reads.summaries(List.of(nexus, firewall)).size(), "no run, no summary");

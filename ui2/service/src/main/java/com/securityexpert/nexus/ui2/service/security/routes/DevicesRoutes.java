@@ -38,6 +38,8 @@ public final class DevicesRoutes {
             // suffix, matched only after an exact-route lookup misses.
             // Generic Devices: switches, ACI, NetScaler and F5 with their connection state.
             Map.entry("GET /api/v2/generic-devices", ActionRegistry.DEVICE_READ),
+            // One Generic Device with the tables of what was read (stored data only).
+            Map.entry("GET /api/v2/generic-devices/*", ActionRegistry.DEVICE_READ),
             Map.entry("GET /devices", ActionRegistry.DEVICE_READ),
             Map.entry("GET /devices/*", ActionRegistry.DEVICE_READ),
             // NXS-LOCAL-0160 "Routes": the id segment is not the route's

@@ -3,9 +3,7 @@ package com.securityexpert.nexus.ui2.service.boot;
 import com.securityexpert.nexus.ui2.platform.OverwatchEnv;
 
 import java.time.Clock;
-import java.util.List;
 import java.util.Map;
-import java.util.Optional;
 import java.util.logging.Logger;
 
 import org.springframework.beans.factory.ObjectProvider;
@@ -15,12 +13,10 @@ import org.springframework.context.annotation.Configuration;
 import com.securityexpert.nexus.ui2.persistence.TransactionBoundary;
 import com.securityexpert.nexus.ui2.persistence.device.DeviceRepository;
 import com.securityexpert.nexus.ui2.persistence.device.inventory.DeviceInventoryRepository;
-import com.securityexpert.nexus.ui2.persistence.device.inventory.InventoryRun;
 import com.securityexpert.nexus.ui2.persistence.report.JooqReportReadRepository;
 import com.securityexpert.nexus.ui2.persistence.report.JooqReportRunStore;
 import com.securityexpert.nexus.ui2.persistence.report.JooqReportSettingsRepository;
 import com.securityexpert.nexus.ui2.persistence.zonematrix.ZoneMatrixRepository;
-import com.securityexpert.nexus.ui2.policy.PolicySnapshot;
 import com.securityexpert.nexus.ui2.service.failover.CpFailoverService;
 import com.securityexpert.nexus.ui2.service.lifecycle.LifecycleService;
 import com.securityexpert.nexus.ui2.service.privacy.ReportProjectionMasker;
@@ -98,8 +94,8 @@ public class ReportConfiguration {
                                 policyCleanupRuns.getIfAvailable()))
                         .withAccessPath(accessPathSource(accessPath.getIfAvailable()))
                         .withRuleQueries(ruleQuerySource(ruleQueries.getIfAvailable()))
-                        .withSourceReach(sourceReachSource(policyQueries.getIfAvailable(), inventory.getIfAvailable(), names,
-                                addresses)),
+                        .withSourceReach(SourceReachReportBuilder.Source.of(policyQueries.getIfAvailable(),
+                                inventory.getIfAvailable(), names, addresses)),
                 new JooqReportRunStore(transactionBoundary), reportStore(artefactStoreAccess, transactionBoundary),
                 new ReportDocumentMasker(new ReportProjectionMasker(names, addresses)), executor,
                 new ReportAccess(rbac, registry), Clock.systemUTC(),
@@ -142,33 +138,6 @@ public class ReportConfiguration {
             @Override
             public Map<String, Object> export(String runId, boolean masked) {
                 return service.export(runId, masked);
-            }
-        };
-    }
-
-    /** The SRC-01 source over the stored policies and inventory; {@code null} without both (the report then fails closed). */
-    static SourceReachReportBuilder.Source sourceReachSource(PolicyQueryService policies, DeviceInventoryRepository inventory,
-            TopologyNamePseudonymizer names, SubnetPreservingIpMasker addresses) {
-        if (policies == null || inventory == null) return null;
-        return new SourceReachReportBuilder.Source() {
-            @Override
-            public List<PolicySnapshot.Metadata> catalog() {
-                return policies.catalog();
-            }
-
-            @Override
-            public Optional<PolicySnapshot> find(String policyId) {
-                return policies.find(policyId);
-            }
-
-            @Override
-            public List<InventoryRun> latestInventory(List<String> deviceIds) {
-                return deviceIds.isEmpty() ? List.of() : inventory.findLatestRuns(deviceIds);
-            }
-
-            @Override
-            public SourceReachReportBuilder.Masking masking() {
-                return SourceReachReportBuilder.Masking.of(names, addresses);
             }
         };
     }

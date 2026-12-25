@@ -1,4 +1,5 @@
-import { useState } from "react";
+import { useState, type MouseEvent } from "react";
+import Link from "@mui/material/Link";
 import Stack from "@mui/material/Stack";
 import Table from "@mui/material/Table";
 import TableBody from "@mui/material/TableBody";
@@ -11,6 +12,7 @@ import {
   listGenericDevices, requestGenericDeviceCheck, requestGenericDeviceRead, type GenericConnectionResult, type GenericDeviceRow,
   type GenericDevicesAnswer,
 } from "../../auth/adminApi";
+import { writeUrlParams } from "../../app-shell/urlParams";
 import { describeApiError } from "../../ui-kit/apiErrorText";
 import { PLANE_OPERATIONS } from "../../ui-kit/gateContext";
 import { M3Button, StatusChip } from "../../ui-kit/M3Widgets";
@@ -39,7 +41,7 @@ export function connectionWord(d: GenericDeviceRow): { readonly tone: Tone; read
   return d.last_check_result === "REACHABLE" ? { tone: "ok", word: "reachable" } : { tone: "warn", word: "last check failed" };
 }
 
-function lastCheckWords(d: GenericDeviceRow): string {
+export function lastCheckWords(d: GenericDeviceRow): string {
   if (!d.last_check_result || !d.last_checked_at) return "never checked";
   return `${RESULT_WORDS[d.last_check_result] ?? "UNKNOWN"} · ${relativeAge(d.last_checked_at)}`;
 }
@@ -115,8 +117,9 @@ export function GenericDevicesPanel() {
               const state = connectionWord(d);
               const name = d.name ?? "UNKNOWN name";
               return (
-                <TableRow key={d.device_id} data-testid={`generic-row-${d.device_id}`}>
-                  <TableCell>{name}</TableCell>
+                <TableRow key={d.device_id} data-testid={`generic-row-${d.device_id}`} hover sx={{ cursor: "pointer" }}
+                  onClick={(event) => openFromRow(event, d.device_id)}>
+                  <TableCell><Link component="button" type="button" onClick={() => openDevice(d.device_id)}>{name}</Link></TableCell>
                   <TableCell>{vendorLabel(d.vendor)}</TableCell>
                   <TableCell><StatusChip tone={state.tone} dense label={state.word} /></TableCell>
                   <TableCell>{d.check_requested ? `${lastCheckWords(d)} (check requested)` : lastCheckWords(d)}</TableCell>
@@ -145,6 +148,16 @@ export function GenericDevicesPanel() {
       )}
     </Stack>
   );
+}
+
+/** The page of one device, at its own address. */
+function openDevice(deviceId: string): void {
+  writeUrlParams({ generic_device: deviceId }, "push");
+}
+
+/** A click anywhere on the row opens the device; its buttons and links keep their own meaning. */
+function openFromRow(event: MouseEvent, deviceId: string): void {
+  if (!(event.target as HTMLElement).closest("button, a")) openDevice(deviceId);
 }
 
 /** Identity and counts of one switch or APIC; other kinds have no regular read. */
