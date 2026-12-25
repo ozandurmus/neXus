@@ -25,6 +25,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.function.Function;
 
 import org.junit.jupiter.api.Test;
@@ -36,6 +37,7 @@ import com.securityexpert.nexus.ui2.persistence.accesspath.AccessPathStore;
 import com.securityexpert.nexus.ui2.persistence.accesspath.PathComparisonStore;
 import com.securityexpert.nexus.ui2.platform.AuthzOutcome;
 import com.securityexpert.nexus.ui2.service.pathanalysis.query.PathFirewallRules;
+import com.securityexpert.nexus.ui2.service.pathanalysis.engine.PathResult;
 import com.securityexpert.nexus.ui2.service.pathanalysis.query.PathQueryService;
 import com.securityexpert.nexus.ui2.service.pathanalysis.topology.TopologyGraph;
 import com.securityexpert.nexus.ui2.service.privacy.SubnetPreservingIpMasker;
@@ -51,6 +53,8 @@ class PathComparisonServiceTest {
     /** Our own hostnames of the two firewalls: synthetic, and not pseudonym shaped so the masked view must change them. */
     private static final String HOST_T04 = "synthetic-edge-alpha";
     private static final String HOST_B02 = "synthetic-edge-bravo";
+    private static final String HOST_SWITCH = "synthetic-core-charlie";
+    private static final String HOST_FABRIC = "synthetic-apic-delta";
 
     private final TopologyGraph graph = PathCheckFixtures.graph();
     private final AccessPathStore runs = mock(AccessPathStore.class);
@@ -58,7 +62,8 @@ class PathComparisonServiceTest {
 
     private PathComparisonService service(Function<PathQueryService.Request, PathQueryService.Outcome> query,
             Optional<TopologyGraph> held) {
-        Map<String, String> names = Map.of("dev-t04", HOST_T04, "dev-b02", HOST_B02);
+        Map<String, String> names = Map.of("dev-t04", HOST_T04, "dev-b02", HOST_B02, "dev-sw",
+                HOST_SWITCH, "dev-apic", HOST_FABRIC);
         return new PathComparisonService(runs, store, query, () -> held, new PathFirewallRules(PathCheckFixtures.catalog()),
                 id -> Optional.ofNullable(names.get(id)), new TopologyNamePseudonymizer(new byte[32]),
                 new SubnetPreservingIpMasker(new byte[32]));
@@ -154,9 +159,10 @@ class PathComparisonServiceTest {
         assertEquals(200, response.getStatusCode().value());
         assertTrue(response.getBody().masked());
         String body = json(response.getBody().body());
-        for (String raw : List.of(CLIENT, SERVER, BEHIND_SWITCH, HOST_T04, HOST_B02, "dev-t04")) {
+        for (String raw : List.of(CLIENT, SERVER, BEHIND_SWITCH, HOST_T04, HOST_B02)) {
             assertFalse(body.contains(raw), raw);
         }
+        assertTrue(body.contains("dev-t04"), "the opaque device reference stays");
     }
 
     @Test
@@ -167,10 +173,105 @@ class PathComparisonServiceTest {
         String id = store.comparisons(10).get(0).comparisonId();
         String masked = json(service().comparison(id, true)) + json(service().list(true));
 
-        for (String raw : List.of(CLIENT, SERVER, BEHIND_SWITCH, HOST_T04, HOST_B02, "dev-t04", "synthetic query name")) {
+        for (String raw : List.of(CLIENT, SERVER, BEHIND_SWITCH, HOST_T04, HOST_B02, "synthetic query name")) {
             assertFalse(masked.contains(raw), raw);
         }
+        assertTrue(masked.contains("dev-t04"), "the opaque device reference stays");
         assertTrue(masked.contains("OVERWATCH_UNDECIDED"));
+    }
+
+    /**
+     * The client network served by two start candidates: FW-TANGO-04, whose branch stops at a switch, and a fabric VRF,
+     * whose branch stops at itself. The switch and fabric hops are made from a real hop of the engine.
+     */
+    private PathResult ambiguousStart(String source, String destination) {
+        PathResult real = PathCheckFixtures.path(graph, source, destination);
+        PathResult.Branch firewallBranch = real.branches().get(0);
+        PathResult.Hop template = firewallBranch.hops().get(0);
+        PathResult.Hop fabricHop = hop(template, "tn-fabric", "FABRIC_VRF", "dev-apic");
+        List<PathResult.Branch> branches = List.of(
+                branch(firewallBranch, "b1", "ROUTE_NOT_IN_TABLE", List.of(template,
+                        hop(template, "tn-switch", "ROUTER", "dev-sw"))),
+                branch(firewallBranch, "b2", "NO_ROUTE", List.of(fabricHop)));
+        var ingress = new PathResult.Ingress("INFERRED", "AMBIGUOUS_INGRESS",
+                List.of(new PathResult.IngressCandidate(template.nodeId(), Optional.empty(), Optional.empty()),
+                        new PathResult.IngressCandidate("tn-fabric", Optional.empty(), Optional.empty())));
+        return new PathResult(real.query(), real.topologySnapshotId(), real.computedAt(), "UNKNOWN", "AMBIGUOUS_INGRESS",
+                false, List.of(), List.of(), ingress, branches, false, false, Optional.empty(), real.executiveSummary(),
+                real.limitations());
+    }
+
+    private static PathResult.Branch branch(PathResult.Branch like, String id, String reason, List<PathResult.Hop> hops) {
+        return new PathResult.Branch(id, "UNKNOWN", reason, reason, hops, like.returnPath(), List.of(), List.of(),
+                Optional.empty());
+    }
+
+    private static PathResult.Hop hop(PathResult.Hop like, String nodeId, String kind, String deviceId) {
+        return new PathResult.Hop(like.index(), nodeId, kind, like.vendor(), "physical", Optional.empty(),
+                Optional.of(deviceId), like.ingress(), like.egress(), like.packetIn(), like.packetOut(), Optional.empty(),
+                Optional.empty(), Optional.empty(), Optional.empty(), false, Optional.empty(), "UNKNOWN", "UNKNOWN",
+                "NO_ROUTE", List.of("NO_ROUTE"), List.of(), List.of(), Set.of(), Optional.empty(), Optional.empty());
+    }
+
+    @Test
+    void anAmbiguousStartNamesEveryCandidateAndWhereItsBranchEnds() {
+        stored("DONE", List.of(pair(1, CLIENT, SERVER, "OPEN_ROUTE", route(T04, B02), bothPermit()),
+                pair(2, CLIENT, SERVER, "BLOCKED", route(T04, B02), bothPermit())));
+        PathComparisonService service = service(request -> new PathQueryService.Computed(
+                ambiguousStart(request.source(), request.destination()), Map.of()), Optional.of(graph));
+        Map<String, Object> body = service.compare("operator", RUN, false);
+
+        assertEquals(Map.of("AMBIGUOUS_INGRESS", 2), at(body, "summary", "reasons", "OVERWATCH_UNDECIDED"));
+        assertEquals((Object) 2, at(body, "summary", "ambiguousStart", "pairs"));
+        assertEquals((Object) 4, at(body, "summary", "ambiguousStart", "branchEnds"));
+        assertEquals(Map.of("ROUTE_NOT_IN_TABLE", 2, "NO_ROUTE", 2),
+                at(body, "summary", "ambiguousStart", "branchEndReasons"));
+        List<Map<String, Object>> rows = at(body, "pairs");
+        assertNull(rows.get(0).get("stoppedAt"), "no candidate is preferred");
+        List<Map<String, Object>> starts = at(rows.get(0), "startCandidates");
+        assertEquals(List.of("FIREWALL", "FABRIC"),
+                starts.stream().map(c -> this.<String>field(c, "start", "kind")).toList());
+        assertEquals(List.of("dev-t04", "dev-apic"),
+                starts.stream().map(c -> this.<String>field(c, "start", "deviceId")).toList());
+        List<Map<String, Object>> first = at(starts.get(0), "ends");
+        assertEquals("ROUTE_NOT_IN_TABLE", first.get(0).get("reason"));
+        assertEquals("SWITCH", at(first.get(0), "at", "kind"));
+        assertEquals(HOST_SWITCH, at(first.get(0), "at", "name"));
+        List<Map<String, Object>> second = at(starts.get(1), "ends");
+        assertEquals("NO_ROUTE", second.get(0).get("reason"));
+        assertEquals("FABRIC", at(second.get(0), "at", "kind"));
+        assertEquals(HOST_FABRIC, at(second.get(0), "at", "name"));
+
+        String masked = json(service.comparison(store.comparisons(1).get(0).comparisonId(), true));
+        for (String raw : List.of(CLIENT, SERVER, HOST_T04, HOST_SWITCH, HOST_FABRIC)) {
+            assertFalse(masked.contains(raw), raw);
+        }
+        assertTrue(masked.contains("dev-apic"), "references stay");
+    }
+
+    private <T> T field(Map<String, Object> body, String... path) {
+        return at(body, path);
+    }
+
+    @Test
+    void aWalkStoppingAtASwitchNamesTheSwitchAndNoFirewall() {
+        stored("DONE", List.of(pair(1, CLIENT, SERVER, "OPEN_ROUTE", route(T04, B02), bothPermit())));
+        PathComparisonService service = service(request -> {
+            PathResult made = ambiguousStart(request.source(), request.destination());
+            PathResult one = new PathResult(made.query(), made.topologySnapshotId(), made.computedAt(), "UNKNOWN",
+                    "ROUTE_NOT_IN_TABLE", false, List.of(), List.of(), new PathResult.Ingress("INFERRED", "RESOLVED",
+                            made.ingress().candidates().subList(0, 1)), made.branches().subList(0, 1), false, false,
+                    Optional.empty(), made.executiveSummary(), made.limitations());
+            return new PathQueryService.Computed(one, Map.of());
+        }, Optional.of(graph));
+        Map<String, Object> body = service.compare("operator", RUN, false);
+
+        List<Map<String, Object>> rows = at(body, "pairs");
+        assertNull(rows.get(0).get("startCandidates"));
+        assertNull(at(rows.get(0), "stoppedAt", "lastFirewall"));
+        assertEquals("SWITCH", at(rows.get(0), "stoppedAt", "lastNode", "kind"));
+        assertEquals(HOST_SWITCH, at(rows.get(0), "stoppedAt", "lastNode", "name"));
+        assertEquals((Object) 0, at(body, "summary", "ambiguousStart", "pairs"));
     }
 
     @Test

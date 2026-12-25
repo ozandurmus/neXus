@@ -1,6 +1,7 @@
 package com.securityexpert.nexus.ui2.service.accesspath;
 
 import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -246,7 +247,7 @@ final class PathComparator {
         Tufin tufin = tufin(pair, answer(pair.detailJson()));
         return new PairOutcome(pair.pairNo(), NOT_EVALUABLE, reason, NOT_EVALUABLE, PAIR_NOT_COMPARED, NOT_EVALUABLE,
                 PAIR_NOT_COMPARED, NOT_EVALUABLE, null, pair.verdict(), false, tufin.verdict() != null, null, null, null, false,
-                pair.excludedUserRules() > 0);
+                pair.excludedUserRules() > 0, null, null);
     }
 
     /** Tufin's side of one pair: the decided verdict ({@code ALLOWED} or {@code DENIED}), else why there is none. */
@@ -275,16 +276,18 @@ final class PathComparator {
 
     /**
      * {@code byNode}: the firewalls of the snapshot the result was computed on; {@code newestEvidence}: the newest inventory
-     * read of the whole estate, used when the walk has no hop.
+     * read of the whole estate, used when the walk has no hop. {@code graph}: the snapshot itself, for the start candidates.
      */
-    static PairOutcome compare(AccessPathStore.Pair pair, PathResult result, Map<String, Firewall> byNode,
-            Correlation correlation, Instant newestEvidence) {
+    static PairOutcome compare(AccessPathStore.Pair pair, PathResult result, TopologyGraph graph,
+            Map<String, Firewall> byNode, Correlation correlation, Instant newestEvidence) {
         TufinAnswer answer = answer(pair.detailJson());
         Tufin tufin = tufin(pair, answer);
         boolean ours = PathReasons.ALLOWED.equals(result.verdict()) || PathReasons.DENIED.equals(result.verdict());
         boolean theirs = tufin.verdict() != null;
         boolean old = old(pair.readAt(), result, byNode, newestEvidence);
-        Stop stop = ours ? Stop.NONE : stop(result, byNode);
+        // An ambiguous start: every candidate's end is named and none of them speaks for the pair.
+        boolean ambiguous = !ours && PathReasons.AMBIGUOUS_INGRESS.equals(result.reason());
+        Stop stop = ours || ambiguous ? Stop.NONE : stop(result, byNode);
         Level path = Level.open(PAIR_NOT_COMPARED);
         Level rule = Level.open(PAIR_NOT_COMPARED);
         Level verdict = Level.open(PAIR_NOT_COMPARED);
@@ -292,7 +295,7 @@ final class PathComparator {
         String reason;
         if (!ours) {
             outcome = OVERWATCH_UNDECIDED;
-            reason = stop.reason();
+            reason = ambiguous ? PathReasons.AMBIGUOUS_INGRESS : stop.reason();
         } else if (!theirs) {
             outcome = TUFIN_UNDECIDED;
             reason = tufin.reason();
@@ -317,7 +320,8 @@ final class PathComparator {
         }
         return new PairOutcome(pair.pairNo(), outcome, reason, path.outcome(), path.reason(), rule.outcome(), rule.reason(),
                 verdict.outcome(), result.verdict(), pair.verdict(), ours, theirs, stop.deviceId(), stop.context(),
-                stop.nextUnread(), old, pair.excludedUserRules() > 0);
+                stop.nextUnread(), old, pair.excludedUserRules() > 0, stop.kind(),
+                ambiguous ? json(candidates(result, graph, byNode)) : null);
     }
 
     // ---- L1 -----------------------------------------------------------------------------------------------------
@@ -468,9 +472,26 @@ final class PathComparator {
 
     // ---- where the Overwatch walk stopped -----------------------------------------------------------------------
 
+    static final String FIREWALL = "FIREWALL";
+    static final String SWITCH = "SWITCH";
+    static final String FABRIC = "FABRIC";
+    /** A start candidate the walk did not trace: there is no branch to say where it ends. */
+    static final String NOT_TRACED = "NOT_TRACED";
+
     /** {@code nextUnread}: {@code YES} when the route goes on to an address no enrolled and read device holds. */
-    private record Stop(String reason, String deviceId, String context, String nextUnread) {
-        private static final Stop NONE = new Stop(null, null, null, null);
+    private record Stop(String reason, String deviceId, String context, String kind, String nextUnread) {
+        private static final Stop NONE = new Stop(null, null, null, null, null);
+    }
+
+    /** A unit of the snapshot by what is stored of it: its kind and opaque device id, never a name. */
+    record UnitRef(String kind, String deviceId, String context) {
+    }
+
+    /** Where one branch of a start candidate ends; {@code at} is {@code null} when the branch has no hop. */
+    record BranchEnd(String verdict, String reason, UnitRef at, String nextHopIsUnreadDevice) {
+    }
+
+    record StartCandidate(String nodeId, UnitRef unit, List<BranchEnd> ends) {
     }
 
     private static Stop stop(PathResult result, Map<String, Firewall> byNode) {
@@ -481,11 +502,17 @@ final class PathComparator {
                 .filter(b -> PathReasons.EXITS_KNOWN_TOPOLOGY.equals(b.termination())).findFirst()
                 .orElse(open.isEmpty() ? null : open.get(0));
         if (branch == null || branch.hops().isEmpty()) {
-            return new Stop(result.reason(), null, null, "NOT_KNOWN");
+            return new Stop(result.reason(), null, null, null, "NOT_KNOWN");
         }
-        PathResult.Hop last = branch.hops().get(branch.hops().size() - 1);
+        BranchEnd end = end(branch, byNode);
+        return new Stop(end.reason(), end.at().deviceId(), end.at().context(), end.at().kind(), end.nextHopIsUnreadDevice());
+    }
+
+    private static BranchEnd end(PathResult.Branch branch, Map<String, Firewall> byNode) {
         String reason = branch.reason();
         String nextUnread = "NOT_KNOWN";
+        if (branch.hops().isEmpty()) return new BranchEnd(branch.verdict(), reason, null, nextUnread);
+        PathResult.Hop last = branch.hops().get(branch.hops().size() - 1);
         PathResult.Hop at = last;
         if (PathReasons.EXITS_KNOWN_TOPOLOGY.equals(branch.termination())) {
             if (last.route().flatMap(PathResult.RouteUsed::nextHop).isPresent()) nextUnread = "YES";
@@ -498,8 +525,58 @@ final class PathComparator {
             }
         }
         Firewall firewall = byNode.get(at.nodeId());
-        return new Stop(reason, firewall == null ? null : firewall.deviceId(), firewall == null ? null : firewall.context(),
-                nextUnread);
+        UnitRef unit = firewall != null ? new UnitRef(FIREWALL, firewall.deviceId(), firewall.context()) : unit(at);
+        return new BranchEnd(branch.verdict(), reason, unit, nextUnread);
+    }
+
+    private static UnitRef unit(PathResult.Hop hop) {
+        return new UnitRef(kind(hop.nodeKind()), hop.deviceId().orElse(null), hop.context());
+    }
+
+    private static String kind(String nodeKind) {
+        if (TopologyGraph.NodeKind.ROUTER.name().equals(nodeKind)) return SWITCH;
+        if (TopologyGraph.NodeKind.FABRIC_VRF.name().equals(nodeKind)) return FABRIC;
+        return FIREWALL;
+    }
+
+    /** Every start candidate in the answer's order, each with the distinct ends of the branches that begin at it. */
+    private static List<StartCandidate> candidates(PathResult result, TopologyGraph graph, Map<String, Firewall> byNode) {
+        List<StartCandidate> out = new ArrayList<>();
+        Set<String> seen = new LinkedHashSet<>();
+        for (PathResult.IngressCandidate candidate : result.ingress().candidates()) {
+            if (!seen.add(candidate.nodeId())) continue;
+            List<PathResult.Branch> own = result.branches().stream()
+                    .filter(b -> !b.hops().isEmpty() && b.hops().get(0).nodeId().equals(candidate.nodeId())).toList();
+            Set<BranchEnd> ends = new LinkedHashSet<>();
+            own.forEach(b -> ends.add(end(b, byNode)));
+            if (ends.isEmpty()) ends.add(new BranchEnd(PathReasons.UNKNOWN, NOT_TRACED, null, "NOT_KNOWN"));
+            Firewall firewall = byNode.get(candidate.nodeId());
+            // A traced candidate is what its first hop says; one that was not traced is read from the snapshot.
+            UnitRef unit = firewall != null ? new UnitRef(FIREWALL, firewall.deviceId(), firewall.context())
+                    : own.isEmpty() ? graph.node(candidate.nodeId()).map(n -> new UnitRef(kind(n.kind().name()),
+                            n.activeMemberDeviceId().orElse(null), n.context())).orElse(null)
+                    : unit(own.get(0).hops().get(0));
+            out.add(new StartCandidate(candidate.nodeId(), unit, List.copyOf(ends)));
+        }
+        return out;
+    }
+
+    private static String json(List<StartCandidate> candidates) {
+        try {
+            return MAPPER.writeValueAsString(candidates);
+        } catch (IOException impossible) {
+            throw new UncheckedIOException(impossible);
+        }
+    }
+
+    /** The stored start candidates of a pair; empty when the start was not ambiguous. */
+    static List<StartCandidate> startCandidates(PairOutcome pair) {
+        if (pair.startCandidates() == null) return List.of();
+        try {
+            return List.of(MAPPER.readValue(pair.startCandidates(), StartCandidate[].class));
+        } catch (IOException unreadable) {
+            throw new UncheckedIOException(unreadable);
+        }
     }
 
     // ---- age ----------------------------------------------------------------------------------------------------

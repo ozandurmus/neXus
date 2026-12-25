@@ -37,7 +37,7 @@ class PathComparatorTest {
 
     private PairOutcome compare(AccessPathStore.Pair pair) {
         PathResult result = PathCheckFixtures.path(graph, pair.sourceIp(), pair.destinationIp());
-        return PathComparator.compare(pair, result, firewalls,
+        return PathComparator.compare(pair, result, graph, firewalls,
                 PathComparator.correlate(List.of(pair), firewalls.values()), Instant.parse("2026-11-04T06:00:00Z"));
     }
 
@@ -139,7 +139,7 @@ class PathComparatorTest {
                     f.routesAt()));
         });
         PathResult result = PathCheckFixtures.path(graph, pair.sourceIp(), pair.destinationIp());
-        return PathComparator.compare(pair, result, renamed,
+        return PathComparator.compare(pair, result, graph, renamed,
                 PathComparator.correlate(List.of(pair), renamed.values()), Instant.parse("2026-11-04T06:00:00Z"));
     }
 

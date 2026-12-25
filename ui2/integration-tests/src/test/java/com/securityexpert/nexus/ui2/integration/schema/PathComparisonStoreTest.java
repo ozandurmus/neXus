@@ -39,7 +39,8 @@ class PathComparisonStoreTest {
     private static PathComparisonStore.PairOutcome outcome(String value) {
         return new PathComparisonStore.PairOutcome(1, value, "SYNTHETIC_REASON", "NOT_EVALUABLE", "PAIR_NOT_COMPARED",
                 "NOT_EVALUABLE", null, "NOT_EVALUABLE", "UNKNOWN", "OPEN_ROUTE", false, true, "dev-synthetic", "physical",
-                "YES", true, false);
+                "YES", true, false, "SWITCH",
+                "[{\"nodeId\":\"tn-synthetic\"}]");
     }
 
     @Test
