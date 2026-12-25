@@ -116,6 +116,11 @@ function leftOut(answer: SourceReachAnswer): string[] {
   }
   if (answer.sourcesBeyondLimit > 0) notes.push(`One answer takes ${answer.maxSources} addresses; ${answer.sourcesBeyondLimit} more were not run.`);
   if (answer.policiesNotRead.length > 0) notes.push(`Stored policies that could not be read: ${answer.policiesNotRead.join(", ")}.`);
+  const unknown = answer.policiesWithoutNetworks;
+  if (unknown.length > 0) {
+    const named = unknown.slice(0, 20).join(", ") + (unknown.length > 20 ? `, +${unknown.length - 20} more` : "");
+    notes.push(`${unknown.length} of ${answer.firewallPolicies} firewall policies have no known network: ${named}. An address or destination behind them is not found; that is not proof that no firewall holds it.`);
+  }
   if (answer.firewallsWithoutInventory > 0) {
     notes.push(`No inventory is stored for ${answer.firewallsWithoutInventory} of ${answer.firewallsInPolicies} policy firewalls, so what sits behind them is not known.`);
   }
