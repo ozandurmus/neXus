@@ -1992,8 +1992,12 @@ export interface SourceReachAnswer {
   /** Firewall policies no interface network is known of, out of {@link firewallPolicies}. */
   policiesWithoutNetworks: string[];
   firewallPolicies: number;
+  /** False: each destination is compared with the firewalls on its known path only. */
+  allFirewalls: boolean;
+  /** Firewall policies not read for this answer. */
+  policiesNotEvaluated: string[];
 }
 
 /** A read: a POST only so that the addresses stay out of the request line. Nothing is stored. */
-export const getSourceReach = (query: { sources: string; policyId?: string; tufinRuns?: string }) =>
+export const getSourceReach = (query: { sources: string; policyId?: string; tufinRuns?: string; allFirewalls?: boolean }) =>
   call<SourceReachAnswer>("/api/v2/policy/source-reach", "POST", query);

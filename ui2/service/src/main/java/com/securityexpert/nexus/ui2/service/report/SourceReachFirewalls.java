@@ -64,6 +64,8 @@ final class SourceReachFirewalls {
     }
 
     private final Map<String, List<String>> unitPolicies;
+    private final Map<String, String> unitWhy;
+    private final Map<String, String> policyWhy;
     private final List<SourceReachReportBuilder.Network> networks;
     private final DcNetworkLookup table;
     private final SourceReachTufin tufin;
@@ -71,14 +73,30 @@ final class SourceReachFirewalls {
     private final SourceReachReportBuilder.Masking mask;
     private final Set<Access> wanted = new LinkedHashSet<>();
 
-    SourceReachFirewalls(Map<String, List<String>> unitPolicies, List<SourceReachReportBuilder.Network> networks,
+    SourceReachFirewalls(SourceReachPaths.UnitPolicies unitPolicies, List<SourceReachReportBuilder.Network> networks,
             DcNetworkLookup table, SourceReachTufin tufin, Map<String, String> labels, SourceReachReportBuilder.Masking mask) {
-        this.unitPolicies = unitPolicies;
+        this.unitPolicies = unitPolicies.byUnit();
+        this.unitWhy = unitPolicies.unitWhy();
+        this.policyWhy = unitPolicies.policyWhy();
         this.networks = networks;
         this.table = table;
         this.tufin = tufin;
         this.labels = labels;
         this.mask = mask;
+    }
+
+    /** The words of a line that has no walk; a virtual entry firewall that ties to no unit says why. */
+    String problemWords(Problem problem, String entry) {
+        String why = problem == Problem.ENTRY_NOT_IN_TOPOLOGY ? policyWhy.get(entry) : null;
+        return why == null ? problem.words : problem.words + ": " + why;
+    }
+
+    /** Why a unit of this line's walk has no policy, where a virtual system's name is the reason; empty: it is not. */
+    List<String> unitReasons(Line line, String entry) {
+        if (line.walk() == null) return List.of();
+        return line.walk().ways().stream().flatMap(w -> w.units().stream())
+                .filter(u -> !u.routingOnly() && policyOf(u.nodeId(), entry) == null)
+                .map(u -> unitWhy.get(u.nodeId())).filter(Objects::nonNull).distinct().toList();
     }
 
     /** The accesses the lines resolved so far need from Tufin and have not asked it for. */
@@ -130,9 +148,7 @@ final class SourceReachFirewalls {
         }
         List<Judged> walked = line.walk() == null ? List.of()
                 : line.walk().ways().stream().map(way -> judge(way, entry, row, line.addresses())).toList();
-        boolean leaves = line.walk() == null
-                ? line.problem() == Problem.NO_TOPOLOGY || line.problem() == Problem.ENTRY_NOT_IN_TOPOLOGY
-                        || line.problem() == Problem.ENTRY_UNIT_UNPROVEN
+        boolean leaves = line.walk() == null ? leaves(line.problem())
                 : walked.stream().anyMatch(SourceReachFirewalls::leaves);
         if (!leaves) return byWalk(entry, line, walked);
 
@@ -164,6 +180,33 @@ final class SourceReachFirewalls {
         if (result == Result.WORKS && found.kind() == Kind.NO_OTHER && crossed.isEmpty()) result = Result.NO_OTHER_FIREWALL;
         if (result == Result.WORKS && line.walk() != null && line.walk().returnDiffers()) result = Result.TO_BE_CHECKED;
         return new Resolved(result, judged, found, true, null);
+    }
+
+    /**
+     * Every policy beside the entry one whose cell {@link #resolve} could read for this line, whatever the cells say: the
+     * ones of the units on the walked ways and, where a way may leave the known topology, the ones named for it. Ask a
+     * separate instance: it collects Tufin accesses as resolving does.
+     */
+    Set<String> mayAsk(String entry, String source, Row row, Line line) {
+        Set<String> out = new LinkedHashSet<>();
+        boolean leaves = line.walk() == null && leaves(line.problem());
+        if (line.walk() != null) {
+            for (Way way : line.walk().ways()) {
+                for (var unit : way.units()) {
+                    String policy = unit.routingOnly() ? null : policyOf(unit.nodeId(), entry);
+                    if (policy != null) out.add(policy);
+                }
+                leaves |= way.end() == End.LEAVES_TOPOLOGY && way.units().stream().allMatch(u -> u.doubts().isEmpty());
+            }
+        }
+        if (leaves) out.addAll(find(entry, source, row, line.addresses()).policies());
+        out.remove(entry);
+        return out;
+    }
+
+    private static boolean leaves(Problem problem) {
+        return problem == Problem.NO_TOPOLOGY || problem == Problem.ENTRY_NOT_IN_TOPOLOGY
+                || problem == Problem.ENTRY_UNIT_UNPROVEN;
     }
 
     private static boolean leaves(Judged way) {
@@ -234,8 +277,10 @@ final class SourceReachFirewalls {
     private Decision decide(String nodeId, String entry, Row row, Intervals addresses) {
         String policy = policyOf(nodeId, entry);
         if (policy == null) {
-            return SourceReachPaths.unknown(null, unitPolicies.getOrDefault(nodeId, List.of()).isEmpty()
-                    ? "no stored policy is proven for this firewall" : "several stored policies name this firewall");
+            String why = unitWhy.get(nodeId);
+            return SourceReachPaths.unknown(null, !unitPolicies.getOrDefault(nodeId, List.of()).isEmpty()
+                    ? "several stored policies name this firewall"
+                    : "no stored policy is proven for this firewall" + (why == null ? "" : ": " + why));
         }
         SourceReachResult.Cell cell = policy.equals(entry) ? row.entry()
                 : row.others().stream().filter(c -> c.policyId().equals(policy)).findFirst().orElse(null);

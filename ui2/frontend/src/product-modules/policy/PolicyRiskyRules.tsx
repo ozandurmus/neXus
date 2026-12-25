@@ -51,19 +51,28 @@ function markWords(row: RiskyRuleRow, id: RiskyList) {
   return `${mark}: ${row.riskyPorts.map(port => PORT_WORDS[port] ?? "UNKNOWN").join(", ")}`;
 }
 
+/** The two counts the Insights card shows; null is a count that is not known, never zero. */
+export interface RiskyCounts { readonly broad: number | null; readonly anySource: number | null }
+export const UNKNOWN_RISKY_COUNTS: RiskyCounts = { broad: null, anySource: null };
+
 /**
  * "Risky rules" of one opened package (PO 2026-12-23): six lists of enabled accept rules, each with its count and the rules
  * it could not evaluate. Read-only; a mark is an observation, never a violation, and nothing is proposed here.
  */
-export function PolicyRiskyRules({ policy, policyIds, days, openRule }: { policy: string; policyIds?: readonly string[]; days: number; openRule: (id: string, days: number) => void }) {
+export function PolicyRiskyRules({ policy, policyIds, days, openRule, onCounts }: {
+  policy: string; policyIds?: readonly string[]; days: number; openRule: (id: string, days: number) => void;
+  /** Told the counts whenever they change, and that they are unknown when this goes away. Must be a stable function. */
+  onCounts?: (counts: RiskyCounts) => void;
+}) {
   const labelRead = useApprovedLabels();
   const [labelValues, setLabelValues] = useLabelFilter();
   const labels = formatLabelFilter(labelValues) ?? "";
   const [list, setList] = useState<RiskyList>("ANY_SOURCE"), [state, setState] = useState<RiskyState>("MEMBERS");
   const [page, setPage] = useState(0), [text, setText] = useState(""), [query, setQuery] = useState("");
-  const [answered, setAnswered] = useState<{ labels: string; data: RiskyRulesPage } | null>(null), [error, setError] = useState(""), [revision, setRevision] = useState(0);
-  // An answer belongs to the label filter it was asked for: another filter never shows its counts.
-  const data = answered && answered.labels === labels ? answered.data : null;
+  const [answered, setAnswered] = useState<{ key: string; data: RiskyRulesPage } | null>(null), [error, setError] = useState(""), [revision, setRevision] = useState(0);
+  // An answer belongs to the policy and label filter it was asked for: another one never shows its counts.
+  const answerKey = JSON.stringify([policy, labels]);
+  const data = answered && answered.key === answerKey ? answered.data : null;
   const [exporting, setExporting] = useState(false), [exportError, setExportError] = useState("");
 
   useEffect(() => {
@@ -79,7 +88,7 @@ export function PolicyRiskyRules({ policy, policyIds, days, openRule }: { policy
         if (!live) return;
         // An answer without its counts is unreadable, never an empty result; so is one that does not say it was filtered.
         const left = answer?.labelFilter?.policyMatches === false;
-        if (answer && (!labels || answer.labelFilter) && (answer.supported === false || left || Array.isArray(answer.lists))) setAnswered({ labels, data: answer });
+        if (answer && (!labels || answer.labelFilter) && (answer.supported === false || left || Array.isArray(answer.lists))) setAnswered({ key: JSON.stringify([policy, labels]), data: answer });
         else { setAnswered(null); setError("Risky rules could not be read."); }
       },
       failure => { if (live) { setAnswered(null); setError(labelRefusalText(failure) ?? policyFailureText(failure, "Risky rules could not be read.")); } },
@@ -106,6 +115,13 @@ export function PolicyRiskyRules({ policy, policyIds, days, openRule }: { policy
   const current = data && data.riskList === list && data.riskState === state && data.page === page ? data : null;
   const names = new Map((current?.objects ?? []).map(object => [object.id, object.name]));
   const users = data?.vendor !== "CP";
+  const countOf = (id: RiskyList) => {
+    const count = data?.supported && !outside ? counts.get(id)?.count : undefined;
+    return typeof count === "number" ? count : null;
+  };
+  const broadCount = countOf("BROAD_ACCESS"), anySourceCount = countOf("ANY_SOURCE");
+  useEffect(() => { onCounts?.({ broad: broadCount, anySource: anySourceCount }); }, [onCounts, broadCount, anySourceCount]);
+  useEffect(() => () => onCounts?.(UNKNOWN_RISKY_COUNTS), [onCounts]);
   const total = current?.total ?? 0, pageSize = current?.pageSize ?? 100, pages = Math.max(1, Math.ceil(total / pageSize));
 
   return <Box component="section" aria-label="Risky rules" data-risky-rules sx={{ my: 2 }}>

@@ -1,0 +1,1865 @@
+{
+  "about": "The ships D20261225-20..39 whose release step ran the whole selection again (G2817): the ui2/, project/ and manifest paths each side changed, the reason logged then, and what runs now. Repository paths only.",
+  "cases": [
+    {
+      "ship": "D20261225-20",
+      "seconds_full": 215,
+      "logged_reason": "G2784-D59-source-reach-follows-the-routes: report is not a PASS for the shipped tree b2450aa2afb3 (tree, manifest or verdict differ; a shared or build path moved (ui2/frontend/src/auth/adminApiPathAnalysis.ts))",
+      "items": [
+        {
+          "changed_files": [
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/boot/ReportConfiguration.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/pathanalysis/query/RouteFollower.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/report/ReportTemplate.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/report/SourceReachPaths.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/report/SourceReachReportBuilder.java",
+            "ui2/service/src/test/java/com/securityexpert/nexus/ui2/service/report/SourceReachReportBuilderTest.java"
+          ],
+          "main_changed": [
+            "ui2/frontend/src/auth/adminApiPathAnalysis.ts",
+            "ui2/frontend/src/product-modules/policy/pathanalysis/HopUnit.tsx",
+            "ui2/frontend/src/product-modules/policy/pathanalysis/PathResultView.tsx",
+            "ui2/frontend/src/product-modules/policy/pathanalysis/pathValidationWords.ts",
+            "ui2/frontend/src/product-modules/policy/pathanalysis/pathWords.ts",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/accesspath/PathComparator.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/pathanalysis/engine/FabricRedirect.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/pathanalysis/engine/PathEngine.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/pathanalysis/engine/PathReasons.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/pathanalysis/engine/PathResult.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/pathanalysis/query/CutoverPathTargets.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/pathanalysis/query/PathResultView.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/pathanalysis/topology/FabricModel.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/pathanalysis/topology/FabricTopologySource.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/pathanalysis/topology/StoredFabricTopologySource.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/pathanalysis/topology/TopologyBuilder.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/pathanalysis/topology/TopologyConfiguration.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/pathanalysis/topology/TopologyExits.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/pathanalysis/topology/TopologyGraph.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/pathanalysis/topology/TopologyInput.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/pathanalysis/topology/TopologyService.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/pathanalysis/validation/PathValidationPlanner.java",
+            "ui2/service/src/main/resources/application.yml",
+            "ui2/service/src/test/java/com/securityexpert/nexus/ui2/service/pathanalysis/engine/PathEngineFabricTest.java"
+          ]
+        },
+        {
+          "changed_files": [
+            "docs/design/PO_DECISION_RECORD_2026_12_23_TUFIN_DIRECT_QUERY.md",
+            "ui2/worker-operations/src/main/java/com/securityexpert/nexus/ui2/worker/accesspath/InterfaceBindings.java",
+            "ui2/worker-operations/src/test/java/com/securityexpert/nexus/ui2/worker/accesspath/TufinRuleQueryRunnerTest.java"
+          ],
+          "main_changed": [
+            "ui2/frontend/src/auth/adminApiPathAnalysis.ts",
+            "ui2/frontend/src/product-modules/policy/pathanalysis/HopUnit.tsx",
+            "ui2/frontend/src/product-modules/policy/pathanalysis/PathResultView.tsx",
+            "ui2/frontend/src/product-modules/policy/pathanalysis/pathValidationWords.ts",
+            "ui2/frontend/src/product-modules/policy/pathanalysis/pathWords.ts",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/accesspath/PathComparator.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/pathanalysis/engine/FabricRedirect.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/pathanalysis/engine/PathEngine.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/pathanalysis/engine/PathReasons.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/pathanalysis/engine/PathResult.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/pathanalysis/query/CutoverPathTargets.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/pathanalysis/query/PathResultView.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/pathanalysis/topology/FabricModel.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/pathanalysis/topology/FabricTopologySource.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/pathanalysis/topology/StoredFabricTopologySource.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/pathanalysis/topology/TopologyBuilder.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/pathanalysis/topology/TopologyConfiguration.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/pathanalysis/topology/TopologyExits.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/pathanalysis/topology/TopologyGraph.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/pathanalysis/topology/TopologyInput.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/pathanalysis/topology/TopologyService.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/pathanalysis/validation/PathValidationPlanner.java",
+            "ui2/service/src/main/resources/application.yml",
+            "ui2/service/src/test/java/com/securityexpert/nexus/ui2/service/pathanalysis/engine/PathEngineFabricTest.java"
+          ]
+        }
+      ],
+      "expect": {
+        "now": "partial",
+        "scope": "scoped",
+        "compile": 4,
+        "test_filters": {
+          ":service:test": [
+            "com.securityexpert.nexus.ui2.service.pathanalysis.engine.PathEngineFabricTest",
+            "com.securityexpert.nexus.ui2.service.report.SourceReachReportBuilderTest"
+          ],
+          ":worker-operations:test": [
+            "com.securityexpert.nexus.ui2.worker.accesspath.TufinRuleQueryRunnerTest"
+          ]
+        },
+        "vitest_files": [],
+        "tsc": true
+      },
+      "gradle_tasks": [
+        ":service:test",
+        ":worker-operations:test",
+        ":app:test",
+        ":architecture-tests:test"
+      ],
+      "compile_tasks": []
+    },
+    {
+      "ship": "D20261225-21",
+      "seconds_full": 721,
+      "logged_reason": "G2792-D67-rule-queries-use-known-application-default-ports: report is not a PASS for the shipped tree 74a9643a0869 (tree, manifest or verdict differ; a shared or build path moved (ui2/frontend/src/auth/adminApiPathAnalysis.ts))",
+      "items": [
+        {
+          "changed_files": [
+            "docs/design/TOPOLOGY_CONFLICTS_RCA_2026_11_06.md",
+            "ui2/persistence/src/main/java/com/securityexpert/nexus/ui2/persistence/device/inventory/RouteNetworks.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/pathanalysis/topology/TopologyBuilder.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/report/SourceReachReportBuilder.java",
+            "ui2/service/src/test/java/com/securityexpert/nexus/ui2/service/pathanalysis/engine/PathEngineRouteWithoutNextHopTest.java",
+            "ui2/service/src/test/java/com/securityexpert/nexus/ui2/service/pathanalysis/topology/TopologyRouteWithoutNextHopPrefixTest.java",
+            "ui2/service/src/test/java/com/securityexpert/nexus/ui2/service/report/SourceReachReportBuilderTest.java",
+            "ui2/worker-operations/src/main/java/com/securityexpert/nexus/ui2/worker/accesspath/InventoryEstateFacts.java",
+            "ui2/worker-operations/src/test/java/com/securityexpert/nexus/ui2/worker/accesspath/TufinRuleQueryNamesTest.java"
+          ],
+          "main_changed": [
+            "ui2/frontend/src/auth/adminApiPathAnalysis.ts",
+            "ui2/frontend/src/product-modules/policy/pathanalysis/HopUnit.tsx",
+            "ui2/frontend/src/product-modules/policy/pathanalysis/PathResultView.tsx",
+            "ui2/frontend/src/product-modules/policy/pathanalysis/pathValidationWords.ts",
+            "ui2/frontend/src/product-modules/policy/pathanalysis/pathWords.ts",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/accesspath/PathComparator.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/pathanalysis/engine/FabricRedirect.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/pathanalysis/engine/PathEngine.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/pathanalysis/engine/PathReasons.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/pathanalysis/engine/PathResult.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/pathanalysis/query/CutoverPathTargets.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/pathanalysis/query/PathResultView.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/pathanalysis/topology/FabricModel.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/pathanalysis/topology/FabricTopologySource.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/pathanalysis/topology/StoredFabricTopologySource.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/pathanalysis/topology/TopologyBuilder.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/pathanalysis/topology/TopologyConfiguration.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/pathanalysis/topology/TopologyExits.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/pathanalysis/topology/TopologyGraph.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/pathanalysis/topology/TopologyInput.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/pathanalysis/topology/TopologyService.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/pathanalysis/validation/PathValidationPlanner.java",
+            "ui2/service/src/main/resources/application.yml",
+            "ui2/service/src/test/java/com/securityexpert/nexus/ui2/service/pathanalysis/engine/PathEngineFabricTest.java"
+          ]
+        },
+        {
+          "changed_files": [
+            "ui2/frontend/src/app-shell/reports/tufin/RuleQueryRunView.tsx",
+            "ui2/frontend/src/modules/reporting/ruleQueryApi.ts",
+            "ui2/frontend/tests/TufinRuleQuery.test.tsx",
+            "ui2/integration-tests/src/test/java/com/securityexpert/nexus/ui2/integration/schema/PanApplicationObjectsSchemaTest.java",
+            "ui2/persistence-policy/src/main/java/com/securityexpert/nexus/ui2/persistence/policy/PolicySnapshotRepository.java",
+            "ui2/platform-core/src/main/java/com/securityexpert/nexus/ui2/accesspath/rulequery/ApplicationDefaultPorts.java",
+            "ui2/platform-core/src/main/java/com/securityexpert/nexus/ui2/accesspath/rulequery/ObjectBook.java",
+            "ui2/platform-core/src/main/java/com/securityexpert/nexus/ui2/accesspath/rulequery/RuleQueryEvaluator.java",
+            "ui2/platform-core/src/main/java/com/securityexpert/nexus/ui2/accesspath/rulequery/RuleQueryResult.java",
+            "ui2/platform-core/src/main/java/com/securityexpert/nexus/ui2/accesspath/sourcereach/PanoramaDefaultPorts.java",
+            "ui2/platform-core/src/main/java/com/securityexpert/nexus/ui2/accesspath/sourcereach/PolicyObjects.java",
+            "ui2/platform-core/src/test/java/com/securityexpert/nexus/ui2/accesspath/rulequery/RuleQueryEvaluatorTest.java",
+            "ui2/platform-core/src/test/java/com/securityexpert/nexus/ui2/accesspath/sourcereach/PanoramaDefaultPortsTest.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/accesspath/TufinRuleQueryService.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/report/ExposureReportBuilder.java",
+            "ui2/service/src/test/java/com/securityexpert/nexus/ui2/service/accesspath/TufinRuleQueryServiceTest.java",
+            "ui2/service/src/test/java/com/securityexpert/nexus/ui2/service/report/ExposureReportBuilderTest.java",
+            "ui2/worker-operations/src/main/java/com/securityexpert/nexus/ui2/worker/accesspath/TufinRuleQueryRunner.java",
+            "ui2/worker-operations/src/test/java/com/securityexpert/nexus/ui2/worker/accesspath/TufinRuleQueryRunnerTest.java"
+          ],
+          "main_changed": [
+            "ui2/frontend/src/auth/adminApiPathAnalysis.ts",
+            "ui2/frontend/src/product-modules/policy/pathanalysis/HopUnit.tsx",
+            "ui2/frontend/src/product-modules/policy/pathanalysis/PathResultView.tsx",
+            "ui2/frontend/src/product-modules/policy/pathanalysis/pathValidationWords.ts",
+            "ui2/frontend/src/product-modules/policy/pathanalysis/pathWords.ts",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/accesspath/PathComparator.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/pathanalysis/engine/FabricRedirect.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/pathanalysis/engine/PathEngine.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/pathanalysis/engine/PathReasons.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/pathanalysis/engine/PathResult.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/pathanalysis/query/CutoverPathTargets.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/pathanalysis/query/PathResultView.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/pathanalysis/topology/FabricModel.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/pathanalysis/topology/FabricTopologySource.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/pathanalysis/topology/StoredFabricTopologySource.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/pathanalysis/topology/TopologyBuilder.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/pathanalysis/topology/TopologyConfiguration.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/pathanalysis/topology/TopologyExits.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/pathanalysis/topology/TopologyGraph.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/pathanalysis/topology/TopologyInput.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/pathanalysis/topology/TopologyService.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/pathanalysis/validation/PathValidationPlanner.java",
+            "ui2/service/src/main/resources/application.yml",
+            "ui2/service/src/test/java/com/securityexpert/nexus/ui2/service/pathanalysis/engine/PathEngineFabricTest.java"
+          ]
+        }
+      ],
+      "expect": {
+        "now": "partial",
+        "scope": "full",
+        "compile": 28,
+        "test_filters": {
+          ":platform-core:test": [
+            "com.securityexpert.nexus.ui2.accesspath.rulequery.RuleQueryEvaluatorTest",
+            "com.securityexpert.nexus.ui2.accesspath.sourcereach.PanoramaDefaultPortsTest"
+          ],
+          ":service:test": [
+            "com.securityexpert.nexus.ui2.service.accesspath.TufinRuleQueryServiceTest",
+            "com.securityexpert.nexus.ui2.service.pathanalysis.engine.PathEngineFabricTest",
+            "com.securityexpert.nexus.ui2.service.pathanalysis.engine.PathEngineRouteWithoutNextHopTest",
+            "com.securityexpert.nexus.ui2.service.pathanalysis.topology.TopologyBuilderGoldenTest",
+            "com.securityexpert.nexus.ui2.service.pathanalysis.topology.TopologyBuilderTest",
+            "com.securityexpert.nexus.ui2.service.pathanalysis.topology.TopologyRouteWithoutNextHopPrefixTest",
+            "com.securityexpert.nexus.ui2.service.report.ExposureReportBuilderTest",
+            "com.securityexpert.nexus.ui2.service.report.SourceReachReportBuilderTest"
+          ],
+          ":worker-operations:test": [
+            "com.securityexpert.nexus.ui2.worker.accesspath.TufinRuleQueryNamesTest",
+            "com.securityexpert.nexus.ui2.worker.accesspath.TufinRuleQueryRunnerTest"
+          ]
+        },
+        "vitest_files": [
+          "tests/TufinRuleQuery.test.tsx"
+        ],
+        "tsc": true
+      },
+      "gradle_tasks": [],
+      "compile_tasks": []
+    },
+    {
+      "ship": "D20261225-22",
+      "seconds_full": 319,
+      "logged_reason": "G2802-D77-tufin-inside-direction-is-inbound: report is not a PASS for the shipped tree 94928f929a28 (tree, manifest or verdict differ; main or another item also changed 1 of the lane's files)",
+      "items": [
+        {
+          "changed_files": [
+            "docs/design/PO_DECISION_RECORD_2026_12_23_TUFIN_DIRECT_QUERY.md",
+            "ui2/worker-operations/src/main/java/com/securityexpert/nexus/ui2/worker/accesspath/InterfaceBindings.java",
+            "ui2/worker-operations/src/test/java/com/securityexpert/nexus/ui2/worker/accesspath/TufinRuleQueryRunnerTest.java"
+          ],
+          "main_changed": [
+            "ui2/frontend/src/app-shell/reports/tufin/RuleQueryRunView.tsx",
+            "ui2/frontend/src/auth/adminApiPathAnalysis.ts",
+            "ui2/frontend/src/modules/reporting/ruleQueryApi.ts",
+            "ui2/frontend/src/product-modules/policy/pathanalysis/HopUnit.tsx",
+            "ui2/frontend/src/product-modules/policy/pathanalysis/PathResultView.tsx",
+            "ui2/frontend/src/product-modules/policy/pathanalysis/pathValidationWords.ts",
+            "ui2/frontend/src/product-modules/policy/pathanalysis/pathWords.ts",
+            "ui2/frontend/tests/TufinRuleQuery.test.tsx",
+            "ui2/integration-tests/src/test/java/com/securityexpert/nexus/ui2/integration/schema/PanApplicationObjectsSchemaTest.java",
+            "ui2/persistence-policy/src/main/java/com/securityexpert/nexus/ui2/persistence/policy/PolicySnapshotRepository.java",
+            "ui2/persistence/src/main/java/com/securityexpert/nexus/ui2/persistence/device/inventory/RouteNetworks.java",
+            "ui2/platform-core/src/main/java/com/securityexpert/nexus/ui2/accesspath/rulequery/ApplicationDefaultPorts.java",
+            "ui2/platform-core/src/main/java/com/securityexpert/nexus/ui2/accesspath/rulequery/ObjectBook.java",
+            "ui2/platform-core/src/main/java/com/securityexpert/nexus/ui2/accesspath/rulequery/RuleQueryEvaluator.java",
+            "ui2/platform-core/src/main/java/com/securityexpert/nexus/ui2/accesspath/rulequery/RuleQueryResult.java",
+            "ui2/platform-core/src/main/java/com/securityexpert/nexus/ui2/accesspath/sourcereach/PanoramaDefaultPorts.java",
+            "ui2/platform-core/src/main/java/com/securityexpert/nexus/ui2/accesspath/sourcereach/PolicyObjects.java",
+            "ui2/platform-core/src/test/java/com/securityexpert/nexus/ui2/accesspath/rulequery/RuleQueryEvaluatorTest.java",
+            "ui2/platform-core/src/test/java/com/securityexpert/nexus/ui2/accesspath/sourcereach/PanoramaDefaultPortsTest.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/accesspath/PathComparator.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/accesspath/TufinRuleQueryService.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/pathanalysis/engine/FabricRedirect.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/pathanalysis/engine/PathEngine.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/pathanalysis/engine/PathReasons.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/pathanalysis/engine/PathResult.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/pathanalysis/query/CutoverPathTargets.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/pathanalysis/query/PathResultView.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/pathanalysis/topology/FabricModel.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/pathanalysis/topology/FabricTopologySource.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/pathanalysis/topology/StoredFabricTopologySource.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/pathanalysis/topology/TopologyBuilder.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/pathanalysis/topology/TopologyConfiguration.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/pathanalysis/topology/TopologyExits.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/pathanalysis/topology/TopologyGraph.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/pathanalysis/topology/TopologyInput.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/pathanalysis/topology/TopologyService.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/pathanalysis/validation/PathValidationPlanner.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/report/ExposureReportBuilder.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/report/SourceReachReportBuilder.java",
+            "ui2/service/src/main/resources/application.yml",
+            "ui2/service/src/test/java/com/securityexpert/nexus/ui2/service/accesspath/TufinRuleQueryServiceTest.java",
+            "ui2/service/src/test/java/com/securityexpert/nexus/ui2/service/pathanalysis/engine/PathEngineFabricTest.java",
+            "ui2/service/src/test/java/com/securityexpert/nexus/ui2/service/pathanalysis/engine/PathEngineRouteWithoutNextHopTest.java",
+            "ui2/service/src/test/java/com/securityexpert/nexus/ui2/service/pathanalysis/topology/TopologyRouteWithoutNextHopPrefixTest.java",
+            "ui2/service/src/test/java/com/securityexpert/nexus/ui2/service/report/ExposureReportBuilderTest.java",
+            "ui2/service/src/test/java/com/securityexpert/nexus/ui2/service/report/SourceReachReportBuilderTest.java",
+            "ui2/worker-operations/src/main/java/com/securityexpert/nexus/ui2/worker/accesspath/InventoryEstateFacts.java",
+            "ui2/worker-operations/src/main/java/com/securityexpert/nexus/ui2/worker/accesspath/TufinRuleQueryRunner.java",
+            "ui2/worker-operations/src/test/java/com/securityexpert/nexus/ui2/worker/accesspath/TufinRuleQueryNamesTest.java",
+            "ui2/worker-operations/src/test/java/com/securityexpert/nexus/ui2/worker/accesspath/TufinRuleQueryRunnerTest.java"
+          ]
+        }
+      ],
+      "expect": {
+        "now": "partial",
+        "scope": "scoped",
+        "compile": 4,
+        "test_filters": {
+          ":platform-core:test": [
+            "com.securityexpert.nexus.ui2.accesspath.rulequery.RuleQueryEvaluatorTest",
+            "com.securityexpert.nexus.ui2.accesspath.sourcereach.PanoramaDefaultPortsTest"
+          ],
+          ":service:test": [
+            "com.securityexpert.nexus.ui2.service.accesspath.TufinRuleQueryServiceTest",
+            "com.securityexpert.nexus.ui2.service.pathanalysis.engine.PathEngineFabricTest",
+            "com.securityexpert.nexus.ui2.service.pathanalysis.engine.PathEngineRouteWithoutNextHopTest",
+            "com.securityexpert.nexus.ui2.service.pathanalysis.topology.TopologyRouteWithoutNextHopPrefixTest",
+            "com.securityexpert.nexus.ui2.service.report.ExposureReportBuilderTest",
+            "com.securityexpert.nexus.ui2.service.report.SourceReachReportBuilderTest"
+          ],
+          ":worker-operations:test": [
+            "com.securityexpert.nexus.ui2.worker.accesspath.TufinRuleQueryNamesTest",
+            "com.securityexpert.nexus.ui2.worker.accesspath.TufinRuleQueryRunnerTest"
+          ]
+        },
+        "vitest_files": [
+          "tests/TufinRuleQuery.test.tsx"
+        ],
+        "tsc": true
+      },
+      "gradle_tasks": [
+        ":worker-operations:test",
+        ":app:test",
+        ":architecture-tests:test"
+      ],
+      "compile_tasks": []
+    },
+    {
+      "ship": "D20261225-23",
+      "seconds_full": 702,
+      "logged_reason": "G2784-D59-source-reach-follows-the-routes: report is not a PASS for the shipped tree fcb6f4b6c791 (tree, manifest or verdict differ; main or another item also changed 2 of the lane's files)",
+      "items": [
+        {
+          "changed_files": [
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/boot/ReportConfiguration.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/pathanalysis/query/RouteFollower.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/report/ReportTemplate.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/report/SourceReachPaths.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/report/SourceReachReportBuilder.java",
+            "ui2/service/src/test/java/com/securityexpert/nexus/ui2/service/report/SourceReachReportBuilderTest.java"
+          ],
+          "main_changed": [
+            "ui2/frontend/src/app-shell/reports/tufin/RuleQueryRunView.tsx",
+            "ui2/frontend/src/auth/adminApiPathAnalysis.ts",
+            "ui2/frontend/src/modules/reporting/ruleQueryApi.ts",
+            "ui2/frontend/src/product-modules/policy/pathanalysis/HopUnit.tsx",
+            "ui2/frontend/src/product-modules/policy/pathanalysis/PathResultView.tsx",
+            "ui2/frontend/src/product-modules/policy/pathanalysis/pathValidationWords.ts",
+            "ui2/frontend/src/product-modules/policy/pathanalysis/pathWords.ts",
+            "ui2/frontend/tests/TufinRuleQuery.test.tsx",
+            "ui2/integration-tests/src/test/java/com/securityexpert/nexus/ui2/integration/schema/PanApplicationObjectsSchemaTest.java",
+            "ui2/persistence-policy/src/main/java/com/securityexpert/nexus/ui2/persistence/policy/PolicySnapshotRepository.java",
+            "ui2/persistence/src/main/java/com/securityexpert/nexus/ui2/persistence/device/inventory/RouteNetworks.java",
+            "ui2/platform-core/src/main/java/com/securityexpert/nexus/ui2/accesspath/rulequery/ApplicationDefaultPorts.java",
+            "ui2/platform-core/src/main/java/com/securityexpert/nexus/ui2/accesspath/rulequery/ObjectBook.java",
+            "ui2/platform-core/src/main/java/com/securityexpert/nexus/ui2/accesspath/rulequery/RuleQueryEvaluator.java",
+            "ui2/platform-core/src/main/java/com/securityexpert/nexus/ui2/accesspath/rulequery/RuleQueryResult.java",
+            "ui2/platform-core/src/main/java/com/securityexpert/nexus/ui2/accesspath/sourcereach/PanoramaDefaultPorts.java",
+            "ui2/platform-core/src/main/java/com/securityexpert/nexus/ui2/accesspath/sourcereach/PolicyObjects.java",
+            "ui2/platform-core/src/test/java/com/securityexpert/nexus/ui2/accesspath/rulequery/RuleQueryEvaluatorTest.java",
+            "ui2/platform-core/src/test/java/com/securityexpert/nexus/ui2/accesspath/sourcereach/PanoramaDefaultPortsTest.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/accesspath/PathComparator.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/accesspath/TufinRuleQueryService.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/pathanalysis/engine/FabricRedirect.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/pathanalysis/engine/PathEngine.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/pathanalysis/engine/PathReasons.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/pathanalysis/engine/PathResult.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/pathanalysis/query/CutoverPathTargets.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/pathanalysis/query/PathResultView.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/pathanalysis/topology/FabricModel.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/pathanalysis/topology/FabricTopologySource.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/pathanalysis/topology/StoredFabricTopologySource.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/pathanalysis/topology/TopologyBuilder.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/pathanalysis/topology/TopologyConfiguration.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/pathanalysis/topology/TopologyExits.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/pathanalysis/topology/TopologyGraph.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/pathanalysis/topology/TopologyInput.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/pathanalysis/topology/TopologyService.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/pathanalysis/validation/PathValidationPlanner.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/report/ExposureReportBuilder.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/report/SourceReachReportBuilder.java",
+            "ui2/service/src/main/resources/application.yml",
+            "ui2/service/src/test/java/com/securityexpert/nexus/ui2/service/accesspath/TufinRuleQueryServiceTest.java",
+            "ui2/service/src/test/java/com/securityexpert/nexus/ui2/service/pathanalysis/engine/PathEngineFabricTest.java",
+            "ui2/service/src/test/java/com/securityexpert/nexus/ui2/service/pathanalysis/engine/PathEngineRouteWithoutNextHopTest.java",
+            "ui2/service/src/test/java/com/securityexpert/nexus/ui2/service/pathanalysis/topology/TopologyRouteWithoutNextHopPrefixTest.java",
+            "ui2/service/src/test/java/com/securityexpert/nexus/ui2/service/report/ExposureReportBuilderTest.java",
+            "ui2/service/src/test/java/com/securityexpert/nexus/ui2/service/report/SourceReachReportBuilderTest.java",
+            "ui2/worker-operations/src/main/java/com/securityexpert/nexus/ui2/worker/accesspath/InterfaceBindings.java",
+            "ui2/worker-operations/src/main/java/com/securityexpert/nexus/ui2/worker/accesspath/InventoryEstateFacts.java",
+            "ui2/worker-operations/src/main/java/com/securityexpert/nexus/ui2/worker/accesspath/TufinRuleQueryRunner.java",
+            "ui2/worker-operations/src/test/java/com/securityexpert/nexus/ui2/worker/accesspath/TufinRuleQueryNamesTest.java",
+            "ui2/worker-operations/src/test/java/com/securityexpert/nexus/ui2/worker/accesspath/TufinRuleQueryRunnerTest.java"
+          ]
+        },
+        {
+          "changed_files": [
+            "ui2/frontend/src/product-modules/policy/networkmap/MapCanvas.tsx",
+            "ui2/frontend/src/product-modules/policy/networkmap/MapClosedGroup.tsx",
+            "ui2/frontend/src/product-modules/policy/networkmap/MapList.tsx",
+            "ui2/frontend/src/product-modules/policy/networkmap/MapSidePanel.tsx",
+            "ui2/frontend/src/product-modules/policy/networkmap/NetworkMapPanel.tsx",
+            "ui2/frontend/src/product-modules/policy/networkmap/mapLayout.ts",
+            "ui2/frontend/src/product-modules/policy/networkmap/mapModel.ts",
+            "ui2/frontend/tests/NetworkMap.test.tsx"
+          ],
+          "main_changed": [
+            "ui2/frontend/src/app-shell/reports/tufin/RuleQueryRunView.tsx",
+            "ui2/frontend/src/modules/reporting/ruleQueryApi.ts",
+            "ui2/frontend/tests/TufinRuleQuery.test.tsx",
+            "ui2/integration-tests/src/test/java/com/securityexpert/nexus/ui2/integration/schema/PanApplicationObjectsSchemaTest.java",
+            "ui2/persistence-policy/src/main/java/com/securityexpert/nexus/ui2/persistence/policy/PolicySnapshotRepository.java",
+            "ui2/persistence/src/main/java/com/securityexpert/nexus/ui2/persistence/device/inventory/RouteNetworks.java",
+            "ui2/platform-core/src/main/java/com/securityexpert/nexus/ui2/accesspath/rulequery/ApplicationDefaultPorts.java",
+            "ui2/platform-core/src/main/java/com/securityexpert/nexus/ui2/accesspath/rulequery/ObjectBook.java",
+            "ui2/platform-core/src/main/java/com/securityexpert/nexus/ui2/accesspath/rulequery/RuleQueryEvaluator.java",
+            "ui2/platform-core/src/main/java/com/securityexpert/nexus/ui2/accesspath/rulequery/RuleQueryResult.java",
+            "ui2/platform-core/src/main/java/com/securityexpert/nexus/ui2/accesspath/sourcereach/PanoramaDefaultPorts.java",
+            "ui2/platform-core/src/main/java/com/securityexpert/nexus/ui2/accesspath/sourcereach/PolicyObjects.java",
+            "ui2/platform-core/src/test/java/com/securityexpert/nexus/ui2/accesspath/rulequery/RuleQueryEvaluatorTest.java",
+            "ui2/platform-core/src/test/java/com/securityexpert/nexus/ui2/accesspath/sourcereach/PanoramaDefaultPortsTest.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/accesspath/TufinRuleQueryService.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/pathanalysis/topology/TopologyBuilder.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/report/ExposureReportBuilder.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/report/SourceReachReportBuilder.java",
+            "ui2/service/src/test/java/com/securityexpert/nexus/ui2/service/accesspath/TufinRuleQueryServiceTest.java",
+            "ui2/service/src/test/java/com/securityexpert/nexus/ui2/service/pathanalysis/engine/PathEngineRouteWithoutNextHopTest.java",
+            "ui2/service/src/test/java/com/securityexpert/nexus/ui2/service/pathanalysis/topology/TopologyRouteWithoutNextHopPrefixTest.java",
+            "ui2/service/src/test/java/com/securityexpert/nexus/ui2/service/report/ExposureReportBuilderTest.java",
+            "ui2/service/src/test/java/com/securityexpert/nexus/ui2/service/report/SourceReachReportBuilderTest.java",
+            "ui2/worker-operations/src/main/java/com/securityexpert/nexus/ui2/worker/accesspath/InterfaceBindings.java",
+            "ui2/worker-operations/src/main/java/com/securityexpert/nexus/ui2/worker/accesspath/InventoryEstateFacts.java",
+            "ui2/worker-operations/src/main/java/com/securityexpert/nexus/ui2/worker/accesspath/TufinRuleQueryRunner.java",
+            "ui2/worker-operations/src/test/java/com/securityexpert/nexus/ui2/worker/accesspath/TufinRuleQueryNamesTest.java",
+            "ui2/worker-operations/src/test/java/com/securityexpert/nexus/ui2/worker/accesspath/TufinRuleQueryRunnerTest.java"
+          ]
+        }
+      ],
+      "expect": {
+        "now": "partial",
+        "scope": "scoped",
+        "compile": 4,
+        "test_filters": {
+          ":platform-core:test": [
+            "com.securityexpert.nexus.ui2.accesspath.rulequery.RuleQueryEvaluatorTest",
+            "com.securityexpert.nexus.ui2.accesspath.sourcereach.PanoramaDefaultPortsTest"
+          ],
+          ":service:test": [
+            "com.securityexpert.nexus.ui2.service.accesspath.TufinRuleQueryServiceTest",
+            "com.securityexpert.nexus.ui2.service.pathanalysis.engine.PathEngineFabricTest",
+            "com.securityexpert.nexus.ui2.service.pathanalysis.engine.PathEngineRouteWithoutNextHopTest",
+            "com.securityexpert.nexus.ui2.service.pathanalysis.topology.TopologyRouteWithoutNextHopPrefixTest",
+            "com.securityexpert.nexus.ui2.service.report.ExposureReportBuilderTest",
+            "com.securityexpert.nexus.ui2.service.report.SourceReachReportBuilderTest"
+          ],
+          ":worker-operations:test": [
+            "com.securityexpert.nexus.ui2.worker.accesspath.TufinRuleQueryNamesTest",
+            "com.securityexpert.nexus.ui2.worker.accesspath.TufinRuleQueryRunnerTest"
+          ]
+        },
+        "vitest_files": [
+          "tests/NetworkMap.test.tsx",
+          "tests/TufinRuleQuery.test.tsx"
+        ],
+        "tsc": true
+      },
+      "gradle_tasks": [
+        ":service:test",
+        ":app:test",
+        ":architecture-tests:test"
+      ],
+      "compile_tasks": []
+    },
+    {
+      "ship": "D20261225-24",
+      "seconds_full": 1489,
+      "logged_reason": "G2803-D78-platform-backup-keeps-five: HELD report does not cover tree 1e24bf536b92; a shared or build path moved (ui2/frontend/src/auth/adminApiPathAnalysis.ts)",
+      "items": [
+        {
+          "changed_files": [
+            "deploy/hosta/nexus-platform-backup.sh",
+            "docs/operations/HOST_A_RUNBOOK.md"
+          ],
+          "main_changed": [
+            "ui2/frontend/src/app-shell/reports/tufin/RuleQueryRunView.tsx",
+            "ui2/frontend/src/auth/adminApiPathAnalysis.ts",
+            "ui2/frontend/src/modules/reporting/ruleQueryApi.ts",
+            "ui2/frontend/src/product-modules/policy/networkmap/MapCanvas.tsx",
+            "ui2/frontend/src/product-modules/policy/networkmap/MapClosedGroup.tsx",
+            "ui2/frontend/src/product-modules/policy/networkmap/MapList.tsx",
+            "ui2/frontend/src/product-modules/policy/networkmap/MapSidePanel.tsx",
+            "ui2/frontend/src/product-modules/policy/networkmap/NetworkMapPanel.tsx",
+            "ui2/frontend/src/product-modules/policy/networkmap/mapLayout.ts",
+            "ui2/frontend/src/product-modules/policy/networkmap/mapModel.ts",
+            "ui2/frontend/src/product-modules/policy/pathanalysis/HopUnit.tsx",
+            "ui2/frontend/src/product-modules/policy/pathanalysis/PathResultView.tsx",
+            "ui2/frontend/src/product-modules/policy/pathanalysis/pathValidationWords.ts",
+            "ui2/frontend/src/product-modules/policy/pathanalysis/pathWords.ts",
+            "ui2/frontend/tests/NetworkMap.test.tsx",
+            "ui2/frontend/tests/TufinRuleQuery.test.tsx",
+            "ui2/integration-tests/src/test/java/com/securityexpert/nexus/ui2/integration/schema/PanApplicationObjectsSchemaTest.java",
+            "ui2/persistence-policy/src/main/java/com/securityexpert/nexus/ui2/persistence/policy/PolicySnapshotRepository.java",
+            "ui2/persistence/src/main/java/com/securityexpert/nexus/ui2/persistence/device/inventory/RouteNetworks.java",
+            "ui2/platform-core/src/main/java/com/securityexpert/nexus/ui2/accesspath/rulequery/ApplicationDefaultPorts.java",
+            "ui2/platform-core/src/main/java/com/securityexpert/nexus/ui2/accesspath/rulequery/ObjectBook.java",
+            "ui2/platform-core/src/main/java/com/securityexpert/nexus/ui2/accesspath/rulequery/RuleQueryEvaluator.java",
+            "ui2/platform-core/src/main/java/com/securityexpert/nexus/ui2/accesspath/rulequery/RuleQueryResult.java",
+            "ui2/platform-core/src/main/java/com/securityexpert/nexus/ui2/accesspath/sourcereach/PanoramaDefaultPorts.java",
+            "ui2/platform-core/src/main/java/com/securityexpert/nexus/ui2/accesspath/sourcereach/PolicyObjects.java",
+            "ui2/platform-core/src/test/java/com/securityexpert/nexus/ui2/accesspath/rulequery/RuleQueryEvaluatorTest.java",
+            "ui2/platform-core/src/test/java/com/securityexpert/nexus/ui2/accesspath/sourcereach/PanoramaDefaultPortsTest.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/accesspath/PathComparator.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/accesspath/TufinRuleQueryService.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/boot/ReportConfiguration.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/pathanalysis/engine/FabricRedirect.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/pathanalysis/engine/PathEngine.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/pathanalysis/engine/PathReasons.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/pathanalysis/engine/PathResult.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/pathanalysis/query/CutoverPathTargets.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/pathanalysis/query/PathResultView.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/pathanalysis/query/RouteFollower.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/pathanalysis/topology/FabricModel.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/pathanalysis/topology/FabricTopologySource.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/pathanalysis/topology/StoredFabricTopologySource.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/pathanalysis/topology/TopologyBuilder.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/pathanalysis/topology/TopologyConfiguration.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/pathanalysis/topology/TopologyExits.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/pathanalysis/topology/TopologyGraph.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/pathanalysis/topology/TopologyInput.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/pathanalysis/topology/TopologyService.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/pathanalysis/validation/PathValidationPlanner.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/report/ExposureReportBuilder.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/report/ReportTemplate.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/report/SourceReachPaths.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/report/SourceReachReportBuilder.java",
+            "ui2/service/src/main/resources/application.yml",
+            "ui2/service/src/test/java/com/securityexpert/nexus/ui2/service/accesspath/TufinRuleQueryServiceTest.java",
+            "ui2/service/src/test/java/com/securityexpert/nexus/ui2/service/pathanalysis/engine/PathEngineFabricTest.java",
+            "ui2/service/src/test/java/com/securityexpert/nexus/ui2/service/pathanalysis/engine/PathEngineRouteWithoutNextHopTest.java",
+            "ui2/service/src/test/java/com/securityexpert/nexus/ui2/service/pathanalysis/topology/TopologyRouteWithoutNextHopPrefixTest.java",
+            "ui2/service/src/test/java/com/securityexpert/nexus/ui2/service/report/ExposureReportBuilderTest.java",
+            "ui2/service/src/test/java/com/securityexpert/nexus/ui2/service/report/SourceReachReportBuilderTest.java",
+            "ui2/worker-operations/src/main/java/com/securityexpert/nexus/ui2/worker/accesspath/InterfaceBindings.java",
+            "ui2/worker-operations/src/main/java/com/securityexpert/nexus/ui2/worker/accesspath/InventoryEstateFacts.java",
+            "ui2/worker-operations/src/main/java/com/securityexpert/nexus/ui2/worker/accesspath/TufinRuleQueryRunner.java",
+            "ui2/worker-operations/src/test/java/com/securityexpert/nexus/ui2/worker/accesspath/TufinRuleQueryNamesTest.java",
+            "ui2/worker-operations/src/test/java/com/securityexpert/nexus/ui2/worker/accesspath/TufinRuleQueryRunnerTest.java"
+          ]
+        },
+        {
+          "changed_files": [
+            "docs/repo_inventory.csv",
+            "tools/delivery/ops/ship-runner.sh",
+            "tools/delivery/ops/shipq3.sh",
+            "tools/delivery/standalone_orchestrate.py",
+            "tools/tests/test_deploy_dirty_host_tree.py"
+          ],
+          "main_changed": [
+            "ui2/frontend/src/product-modules/policy/networkmap/MapCanvas.tsx",
+            "ui2/frontend/src/product-modules/policy/networkmap/MapClosedGroup.tsx",
+            "ui2/frontend/src/product-modules/policy/networkmap/MapList.tsx",
+            "ui2/frontend/src/product-modules/policy/networkmap/MapSidePanel.tsx",
+            "ui2/frontend/src/product-modules/policy/networkmap/NetworkMapPanel.tsx",
+            "ui2/frontend/src/product-modules/policy/networkmap/mapLayout.ts",
+            "ui2/frontend/src/product-modules/policy/networkmap/mapModel.ts",
+            "ui2/frontend/tests/NetworkMap.test.tsx",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/boot/ReportConfiguration.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/pathanalysis/query/RouteFollower.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/report/ReportTemplate.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/report/SourceReachPaths.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/report/SourceReachReportBuilder.java",
+            "ui2/service/src/test/java/com/securityexpert/nexus/ui2/service/report/SourceReachReportBuilderTest.java"
+          ]
+        }
+      ],
+      "expect": {
+        "now": "partial",
+        "scope": "full",
+        "compile": 28,
+        "test_filters": {
+          ":platform-core:test": [
+            "com.securityexpert.nexus.ui2.accesspath.rulequery.RuleQueryEvaluatorTest",
+            "com.securityexpert.nexus.ui2.accesspath.sourcereach.PanoramaDefaultPortsTest"
+          ],
+          ":service:test": [
+            "com.securityexpert.nexus.ui2.service.accesspath.TufinRuleQueryServiceTest",
+            "com.securityexpert.nexus.ui2.service.pathanalysis.engine.PathEngineFabricTest",
+            "com.securityexpert.nexus.ui2.service.pathanalysis.engine.PathEngineRouteWithoutNextHopTest",
+            "com.securityexpert.nexus.ui2.service.pathanalysis.topology.TopologyRouteWithoutNextHopPrefixTest",
+            "com.securityexpert.nexus.ui2.service.report.ExposureReportBuilderTest",
+            "com.securityexpert.nexus.ui2.service.report.SourceReachReportBuilderTest"
+          ],
+          ":worker-operations:test": [
+            "com.securityexpert.nexus.ui2.worker.accesspath.TufinRuleQueryNamesTest",
+            "com.securityexpert.nexus.ui2.worker.accesspath.TufinRuleQueryRunnerTest"
+          ]
+        },
+        "vitest_files": [
+          "tests/NetworkMap.test.tsx",
+          "tests/TufinRuleQuery.test.tsx"
+        ],
+        "tsc": true
+      },
+      "gradle_tasks": [],
+      "compile_tasks": []
+    },
+    {
+      "ship": "D20261225-26",
+      "seconds_full": 800,
+      "logged_reason": "G2776-D51-netscaler-answer-parsers: report is not a PASS for the shipped tree 22818a73bdd4 (tree, manifest or verdict differ; a shared or build path moved (ui2/integration-tests/src/test/java/com/securityexpert/nexus/ui2/integration/sch))",
+      "items": [
+        {
+          "changed_files": [
+            "ui2/worker-core/src/main/java/com/securityexpert/nexus/ui2/worker/inventory/netscaler/Named.java",
+            "ui2/worker-core/src/main/java/com/securityexpert/nexus/ui2/worker/inventory/netscaler/NitroAnswer.java",
+            "ui2/worker-core/src/main/java/com/securityexpert/nexus/ui2/worker/inventory/netscaler/NitroBackendParsers.java",
+            "ui2/worker-core/src/main/java/com/securityexpert/nexus/ui2/worker/inventory/netscaler/NitroJoin.java",
+            "ui2/worker-core/src/main/java/com/securityexpert/nexus/ui2/worker/inventory/netscaler/NitroName.java",
+            "ui2/worker-core/src/main/java/com/securityexpert/nexus/ui2/worker/inventory/netscaler/NitroNetworkParsers.java",
+            "ui2/worker-core/src/main/java/com/securityexpert/nexus/ui2/worker/inventory/netscaler/NitroRead.java",
+            "ui2/worker-core/src/main/java/com/securityexpert/nexus/ui2/worker/inventory/netscaler/NitroValue.java",
+            "ui2/worker-core/src/main/java/com/securityexpert/nexus/ui2/worker/inventory/netscaler/NitroVirtualServerParsers.java",
+            "ui2/worker-core/src/test/java/com/securityexpert/nexus/ui2/worker/inventory/netscaler/NitroParsersTest.java"
+          ],
+          "main_changed": [
+            "ui2/cli/src/main/java/com/securityexpert/nexus/ui2/cli/PathTopologyCli.java",
+            "ui2/cli/src/test/java/com/securityexpert/nexus/ui2/cli/PathTopologyCliParityTest.java",
+            "ui2/frontend/src/modules/policy/api.ts",
+            "ui2/frontend/src/product-modules/policy/PolicyCleanupLogStages.tsx",
+            "ui2/frontend/src/product-modules/policy/PolicyCleanupRunsPanel.tsx",
+            "ui2/frontend/src/product-modules/policy/PolicyInsightDetail.tsx",
+            "ui2/frontend/src/product-modules/policy/PolicyInsightsTab.tsx",
+            "ui2/frontend/src/product-modules/policy/PolicyRuleTightening.tsx",
+            "ui2/frontend/src/product-modules/policy/policyCleanupRunApi.ts",
+            "ui2/frontend/tests/PolicyCleanupRunsPanel.test.tsx",
+            "ui2/frontend/tests/PolicyRuleTightening.test.tsx",
+            "ui2/integration-tests/src/test/java/com/securityexpert/nexus/ui2/integration/schema/OfflineAnalysisSchemaTest.java",
+            "ui2/persistence-policy/src/main/java/com/securityexpert/nexus/ui2/persistence/policy/OfflineAnalysisRepository.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/policy/OfflineAnalysisController.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/policy/OfflineAnalysisService.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/policy/OfflineMultipartConfiguration.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/policy/PolicyCleanupLogFlows.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/policy/PolicyCleanupRunConfiguration.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/policy/PolicyCleanupRunPrivacy.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/policy/PolicyCleanupRunService.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/policy/PolicyCleanupUploadedLog.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/report/PolicyCleanupReportSection.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/security/routes/PolicyRoutes.java",
+            "ui2/service/src/test/java/com/securityexpert/nexus/ui2/service/policy/PolicyCleanupRunStep11Test.java",
+            "ui2/service/src/test/java/com/securityexpert/nexus/ui2/service/policy/PolicyCleanupUploadedLogTest.java",
+            "ui2/service/src/test/java/com/securityexpert/nexus/ui2/service/security/OfflineAnalysisRawViewApiTest.java",
+            "ui2/service/src/test/resources/authorization/route-authorization-decision-table.golden.txt",
+            "ui2/service/src/test/resources/authorization/route-authorization-policy.golden.txt"
+          ]
+        }
+      ],
+      "expect": {
+        "now": "partial",
+        "scope": "full",
+        "compile": 28,
+        "test_filters": {
+          ":service:test": [
+            "com.securityexpert.nexus.ui2.service.policy.PolicyCleanupRunStep11Test",
+            "com.securityexpert.nexus.ui2.service.policy.PolicyCleanupUploadedLogTest",
+            "com.securityexpert.nexus.ui2.service.security.OfflineAnalysisRawViewApiTest"
+          ],
+          ":worker-core:test": [
+            "com.securityexpert.nexus.ui2.worker.inventory.netscaler.NitroParsersTest"
+          ],
+          ":cli:test": [
+            "com.securityexpert.nexus.ui2.cli.PathTopologyCliParityTest"
+          ]
+        },
+        "vitest_files": [
+          "tests/PolicyCleanupRunsPanel.test.tsx",
+          "tests/PolicyRuleTightening.test.tsx"
+        ],
+        "tsc": true
+      },
+      "gradle_tasks": [],
+      "compile_tasks": []
+    },
+    {
+      "ship": "D20261225-27",
+      "seconds_full": 995,
+      "logged_reason": "G2791-D66-switch-configuration-text: HELD report does not cover tree 45d7bdfb69df; HELD report has more open than its guarded paths, or another profile or manifest",
+      "items": [
+        {
+          "changed_files": [
+            "docs/design/DECISION_RECORD_SUCCESSOR_INDEX.md",
+            "docs/design/NEXUS_CLI.md",
+            "docs/design/PO_DECISION_RECORD_2026_12_24_SWITCH_CONFIGURATION_TEXT.md",
+            "tools/security/aiview_leak_audit/routes.json",
+            "ui2/app/src/main/java/com/securityexpert/nexus/ui2/worker/Ui2WorkerMain.java",
+            "ui2/app/src/main/java/com/securityexpert/nexus/ui2/worker/confirm/WorkerClaimLoop.java",
+            "ui2/app/src/test/java/com/securityexpert/nexus/ui2/worker/JobTypeModuleMappingTest.java",
+            "ui2/architecture-tests/src/test/java/com/securityexpert/nexus/ui2/architecture/PathValidationFenceTest.java",
+            "ui2/architecture-tests/src/test/resources/module-role-grants/table-ownership.tsv",
+            "ui2/capability-registry/src/main/resources/capabilities/gate_registry_fixture.yaml",
+            "ui2/cli/src/main/java/com/securityexpert/nexus/ui2/cli/DeviceReadsCli.java",
+            "ui2/cli/src/test/java/com/securityexpert/nexus/ui2/cli/DeviceReadsCliTest.java",
+            "ui2/frontend/e2e/every-tab.spec.ts",
+            "ui2/frontend/src/app-shell/tabCoverage.ts",
+            "ui2/frontend/src/modules/devices/api.ts",
+            "ui2/frontend/src/modules/operations/api.ts",
+            "ui2/frontend/src/product-modules/operations/GenericDeviceConfigurationTab.tsx",
+            "ui2/frontend/src/product-modules/operations/GenericDevicePage.tsx",
+            "ui2/frontend/tests/GenericDeviceConfiguration.test.tsx",
+            "ui2/integration-tests/src/test/java/com/securityexpert/nexus/ui2/integration/device/NxosSwitchConfigPostgresTest.java",
+            "ui2/integration-tests/src/test/java/com/securityexpert/nexus/ui2/integration/schema/AuditCoverageCompletenessTest.java",
+            "ui2/integration-tests/src/test/java/com/securityexpert/nexus/ui2/integration/schema/JobModuleMappingIntegrationTest.java",
+            "ui2/job-engine/src/main/java/com/securityexpert/nexus/ui2/jobs/switchread/NxosSwitchConfigRead.java",
+            "ui2/job-engine/src/test/java/com/securityexpert/nexus/ui2/jobs/switchread/NxosSwitchConfigReadGateTest.java",
+            "ui2/persistence-devices/src/main/java/com/securityexpert/nexus/ui2/persistence/device/switchread/JooqSwitchConfigRepository.java",
+            "ui2/persistence-devices/src/main/java/com/securityexpert/nexus/ui2/persistence/device/switchread/SwitchConfigRepository.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/boot/DeviceCompositionConfiguration.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/device/GenericDeviceConfigurationController.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/device/GenericDeviceController.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/device/NxosConfigCompare.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/device/NxosConfigMasker.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/device/diagnostic/GenericDeviceReadController.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/security/routes/DevicesRoutes.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/security/routes/OperationsRoutes.java",
+            "ui2/service/src/main/resources/db/migration/V445__nxos_configuration_read.sql",
+            "ui2/service/src/test/java/com/securityexpert/nexus/ui2/service/device/GenericDeviceConfigurationControllerTest.java",
+            "ui2/service/src/test/java/com/securityexpert/nexus/ui2/service/device/NxosConfigCompareTest.java",
+            "ui2/service/src/test/java/com/securityexpert/nexus/ui2/service/device/NxosConfigMaskerTest.java",
+            "ui2/service/src/test/java/com/securityexpert/nexus/ui2/service/device/diagnostic/GenericDeviceReadControllerTest.java",
+            "ui2/service/src/test/resources/authorization/route-authorization-decision-table.golden.txt",
+            "ui2/service/src/test/resources/authorization/route-authorization-devices.golden.txt",
+            "ui2/service/src/test/resources/authorization/route-authorization-operations.golden.txt",
+            "ui2/worker-devices/src/main/java/com/securityexpert/nexus/ui2/worker/inventory/nxosread/NxosSwitchConfigJobExecutor.java",
+            "ui2/worker-devices/src/test/java/com/securityexpert/nexus/ui2/worker/inventory/nxosread/NxosSwitchConfigJobExecutorTest.java"
+          ],
+          "main_changed": [
+            "docs/design/NEXUS_CLI.md",
+            "ui2/cli/src/main/java/com/securityexpert/nexus/ui2/cli/PathTopologyCli.java",
+            "ui2/cli/src/test/java/com/securityexpert/nexus/ui2/cli/PathTopologyCliParityTest.java",
+            "ui2/frontend/src/modules/policy/api.ts",
+            "ui2/frontend/src/product-modules/policy/PolicyCleanupLogStages.tsx",
+            "ui2/frontend/src/product-modules/policy/PolicyCleanupRunsPanel.tsx",
+            "ui2/frontend/src/product-modules/policy/PolicyInsightDetail.tsx",
+            "ui2/frontend/src/product-modules/policy/PolicyInsightsTab.tsx",
+            "ui2/frontend/src/product-modules/policy/PolicyRuleTightening.tsx",
+            "ui2/frontend/src/product-modules/policy/networkmap/MapCanvas.tsx",
+            "ui2/frontend/src/product-modules/policy/networkmap/MapClosedGroup.tsx",
+            "ui2/frontend/src/product-modules/policy/networkmap/MapList.tsx",
+            "ui2/frontend/src/product-modules/policy/networkmap/MapSidePanel.tsx",
+            "ui2/frontend/src/product-modules/policy/networkmap/NetworkMapPanel.tsx",
+            "ui2/frontend/src/product-modules/policy/networkmap/mapLayout.ts",
+            "ui2/frontend/src/product-modules/policy/networkmap/mapModel.ts",
+            "ui2/frontend/src/product-modules/policy/policyCleanupRunApi.ts",
+            "ui2/frontend/tests/NetworkMap.test.tsx",
+            "ui2/frontend/tests/PolicyCleanupRunsPanel.test.tsx",
+            "ui2/frontend/tests/PolicyRuleTightening.test.tsx",
+            "ui2/integration-tests/src/test/java/com/securityexpert/nexus/ui2/integration/schema/OfflineAnalysisSchemaTest.java",
+            "ui2/persistence-policy/src/main/java/com/securityexpert/nexus/ui2/persistence/policy/OfflineAnalysisRepository.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/boot/ReportConfiguration.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/pathanalysis/query/RouteFollower.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/policy/OfflineAnalysisController.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/policy/OfflineAnalysisService.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/policy/OfflineMultipartConfiguration.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/policy/PolicyCleanupLogFlows.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/policy/PolicyCleanupRunConfiguration.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/policy/PolicyCleanupRunPrivacy.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/policy/PolicyCleanupRunService.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/policy/PolicyCleanupUploadedLog.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/report/PolicyCleanupReportSection.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/report/ReportTemplate.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/report/SourceReachPaths.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/report/SourceReachReportBuilder.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/security/routes/PolicyRoutes.java",
+            "ui2/service/src/test/java/com/securityexpert/nexus/ui2/service/policy/PolicyCleanupRunStep11Test.java",
+            "ui2/service/src/test/java/com/securityexpert/nexus/ui2/service/policy/PolicyCleanupUploadedLogTest.java",
+            "ui2/service/src/test/java/com/securityexpert/nexus/ui2/service/report/SourceReachReportBuilderTest.java",
+            "ui2/service/src/test/java/com/securityexpert/nexus/ui2/service/security/OfflineAnalysisRawViewApiTest.java",
+            "ui2/service/src/test/resources/authorization/route-authorization-decision-table.golden.txt",
+            "ui2/service/src/test/resources/authorization/route-authorization-policy.golden.txt"
+          ]
+        }
+      ],
+      "expect": {
+        "now": "full",
+        "why": "held"
+      }
+    },
+    {
+      "ship": "D20261225-28",
+      "seconds_full": 917,
+      "logged_reason": "G2776-D51-netscaler-answer-parsers: report is not a PASS for the shipped tree 3ca8612f116a (tree, manifest or verdict differ; a shared or build path moved (ui2/app/src/main/java/com/securityexpert/nexus/ui2/worker/Ui2WorkerMain.java))",
+      "items": [
+        {
+          "changed_files": [
+            "ui2/worker-core/src/main/java/com/securityexpert/nexus/ui2/worker/inventory/netscaler/Named.java",
+            "ui2/worker-core/src/main/java/com/securityexpert/nexus/ui2/worker/inventory/netscaler/NitroAnswer.java",
+            "ui2/worker-core/src/main/java/com/securityexpert/nexus/ui2/worker/inventory/netscaler/NitroBackendParsers.java",
+            "ui2/worker-core/src/main/java/com/securityexpert/nexus/ui2/worker/inventory/netscaler/NitroJoin.java",
+            "ui2/worker-core/src/main/java/com/securityexpert/nexus/ui2/worker/inventory/netscaler/NitroName.java",
+            "ui2/worker-core/src/main/java/com/securityexpert/nexus/ui2/worker/inventory/netscaler/NitroNetworkParsers.java",
+            "ui2/worker-core/src/main/java/com/securityexpert/nexus/ui2/worker/inventory/netscaler/NitroRead.java",
+            "ui2/worker-core/src/main/java/com/securityexpert/nexus/ui2/worker/inventory/netscaler/NitroValue.java",
+            "ui2/worker-core/src/main/java/com/securityexpert/nexus/ui2/worker/inventory/netscaler/NitroVirtualServerParsers.java",
+            "ui2/worker-core/src/test/java/com/securityexpert/nexus/ui2/worker/inventory/netscaler/NitroParsersTest.java"
+          ],
+          "main_changed": [
+            "ui2/app/src/main/java/com/securityexpert/nexus/ui2/worker/Ui2WorkerMain.java",
+            "ui2/app/src/main/java/com/securityexpert/nexus/ui2/worker/confirm/WorkerClaimLoop.java",
+            "ui2/app/src/test/java/com/securityexpert/nexus/ui2/worker/JobTypeModuleMappingTest.java",
+            "ui2/architecture-tests/src/test/java/com/securityexpert/nexus/ui2/architecture/PathValidationFenceTest.java",
+            "ui2/architecture-tests/src/test/resources/module-role-grants/table-ownership.tsv",
+            "ui2/capability-registry/src/main/resources/capabilities/gate_registry_fixture.yaml",
+            "ui2/cli/src/main/java/com/securityexpert/nexus/ui2/cli/DeviceReadsCli.java",
+            "ui2/cli/src/main/java/com/securityexpert/nexus/ui2/cli/PathTopologyCli.java",
+            "ui2/cli/src/test/java/com/securityexpert/nexus/ui2/cli/DeviceReadsCliTest.java",
+            "ui2/cli/src/test/java/com/securityexpert/nexus/ui2/cli/PathTopologyCliParityTest.java",
+            "ui2/frontend/e2e/every-tab.spec.ts",
+            "ui2/frontend/src/app-shell/tabCoverage.ts",
+            "ui2/frontend/src/modules/devices/api.ts",
+            "ui2/frontend/src/modules/operations/api.ts",
+            "ui2/frontend/src/modules/policy/api.ts",
+            "ui2/frontend/src/product-modules/operations/GenericDeviceConfigurationTab.tsx",
+            "ui2/frontend/src/product-modules/operations/GenericDevicePage.tsx",
+            "ui2/frontend/src/product-modules/policy/PolicyCleanupLogStages.tsx",
+            "ui2/frontend/src/product-modules/policy/PolicyCleanupRunsPanel.tsx",
+            "ui2/frontend/src/product-modules/policy/PolicyInsightDetail.tsx",
+            "ui2/frontend/src/product-modules/policy/PolicyInsightsTab.tsx",
+            "ui2/frontend/src/product-modules/policy/PolicyRuleTightening.tsx",
+            "ui2/frontend/src/product-modules/policy/policyCleanupRunApi.ts",
+            "ui2/frontend/tests/GenericDeviceConfiguration.test.tsx",
+            "ui2/frontend/tests/PolicyCleanupRunsPanel.test.tsx",
+            "ui2/frontend/tests/PolicyRuleTightening.test.tsx",
+            "ui2/integration-tests/src/test/java/com/securityexpert/nexus/ui2/integration/device/NxosSwitchConfigPostgresTest.java",
+            "ui2/integration-tests/src/test/java/com/securityexpert/nexus/ui2/integration/schema/AuditCoverageCompletenessTest.java",
+            "ui2/integration-tests/src/test/java/com/securityexpert/nexus/ui2/integration/schema/JobModuleMappingIntegrationTest.java",
+            "ui2/integration-tests/src/test/java/com/securityexpert/nexus/ui2/integration/schema/OfflineAnalysisSchemaTest.java",
+            "ui2/job-engine/src/main/java/com/securityexpert/nexus/ui2/jobs/switchread/NxosSwitchConfigRead.java",
+            "ui2/job-engine/src/test/java/com/securityexpert/nexus/ui2/jobs/switchread/NxosSwitchConfigReadGateTest.java",
+            "ui2/persistence-devices/src/main/java/com/securityexpert/nexus/ui2/persistence/device/switchread/JooqSwitchConfigRepository.java",
+            "ui2/persistence-devices/src/main/java/com/securityexpert/nexus/ui2/persistence/device/switchread/SwitchConfigRepository.java",
+            "ui2/persistence-policy/src/main/java/com/securityexpert/nexus/ui2/persistence/policy/OfflineAnalysisRepository.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/boot/DeviceCompositionConfiguration.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/device/GenericDeviceConfigurationController.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/device/GenericDeviceController.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/device/NxosConfigCompare.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/device/NxosConfigMasker.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/device/diagnostic/GenericDeviceReadController.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/policy/OfflineAnalysisController.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/policy/OfflineAnalysisService.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/policy/OfflineMultipartConfiguration.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/policy/PolicyCleanupLogFlows.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/policy/PolicyCleanupRunConfiguration.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/policy/PolicyCleanupRunPrivacy.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/policy/PolicyCleanupRunService.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/policy/PolicyCleanupUploadedLog.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/report/PolicyCleanupReportSection.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/security/routes/DevicesRoutes.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/security/routes/OperationsRoutes.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/security/routes/PolicyRoutes.java",
+            "ui2/service/src/main/resources/db/migration/V445__nxos_configuration_read.sql",
+            "ui2/service/src/test/java/com/securityexpert/nexus/ui2/service/device/GenericDeviceConfigurationControllerTest.java",
+            "ui2/service/src/test/java/com/securityexpert/nexus/ui2/service/device/NxosConfigCompareTest.java",
+            "ui2/service/src/test/java/com/securityexpert/nexus/ui2/service/device/NxosConfigMaskerTest.java",
+            "ui2/service/src/test/java/com/securityexpert/nexus/ui2/service/device/diagnostic/GenericDeviceReadControllerTest.java",
+            "ui2/service/src/test/java/com/securityexpert/nexus/ui2/service/policy/PolicyCleanupRunStep11Test.java",
+            "ui2/service/src/test/java/com/securityexpert/nexus/ui2/service/policy/PolicyCleanupUploadedLogTest.java",
+            "ui2/service/src/test/java/com/securityexpert/nexus/ui2/service/security/OfflineAnalysisRawViewApiTest.java",
+            "ui2/service/src/test/resources/authorization/route-authorization-decision-table.golden.txt",
+            "ui2/service/src/test/resources/authorization/route-authorization-devices.golden.txt",
+            "ui2/service/src/test/resources/authorization/route-authorization-operations.golden.txt",
+            "ui2/service/src/test/resources/authorization/route-authorization-policy.golden.txt",
+            "ui2/worker-devices/src/main/java/com/securityexpert/nexus/ui2/worker/inventory/nxosread/NxosSwitchConfigJobExecutor.java",
+            "ui2/worker-devices/src/test/java/com/securityexpert/nexus/ui2/worker/inventory/nxosread/NxosSwitchConfigJobExecutorTest.java"
+          ]
+        }
+      ],
+      "expect": {
+        "now": "full",
+        "why": "migration"
+      }
+    },
+    {
+      "ship": "D20261225-29",
+      "seconds_full": 806,
+      "logged_reason": "G2801-D76-source-reach-knows-virtual-firewalls: report is not a PASS for the shipped tree 361db7db87ec (tree, manifest or verdict differ; main or another item also changed 1 of the lane's files)",
+      "items": [
+        {
+          "changed_files": [
+            "ui2/frontend/src/modules/policy/api.ts",
+            "ui2/frontend/src/product-modules/policy/SourceReachPanel.tsx",
+            "ui2/frontend/tests/SourceReachScreen.test.tsx",
+            "ui2/persistence/src/main/java/com/securityexpert/nexus/ui2/persistence/device/inventory/VirtualSystemLookup.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/report/SourceReachReportBuilder.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/report/SourceReachView.java",
+            "ui2/service/src/test/java/com/securityexpert/nexus/ui2/service/report/SourceReachReportBuilderTest.java",
+            "ui2/worker-operations/src/main/java/com/securityexpert/nexus/ui2/worker/accesspath/InventoryEstateFacts.java"
+          ],
+          "main_changed": [
+            "ui2/app/src/main/java/com/securityexpert/nexus/ui2/worker/Ui2WorkerMain.java",
+            "ui2/app/src/main/java/com/securityexpert/nexus/ui2/worker/confirm/WorkerClaimLoop.java",
+            "ui2/app/src/test/java/com/securityexpert/nexus/ui2/worker/JobTypeModuleMappingTest.java",
+            "ui2/architecture-tests/src/test/java/com/securityexpert/nexus/ui2/architecture/PathValidationFenceTest.java",
+            "ui2/architecture-tests/src/test/resources/module-role-grants/table-ownership.tsv",
+            "ui2/capability-registry/src/main/resources/capabilities/gate_registry_fixture.yaml",
+            "ui2/cli/src/main/java/com/securityexpert/nexus/ui2/cli/DeviceReadsCli.java",
+            "ui2/cli/src/main/java/com/securityexpert/nexus/ui2/cli/PathTopologyCli.java",
+            "ui2/cli/src/test/java/com/securityexpert/nexus/ui2/cli/DeviceReadsCliTest.java",
+            "ui2/cli/src/test/java/com/securityexpert/nexus/ui2/cli/PathTopologyCliParityTest.java",
+            "ui2/frontend/e2e/every-tab.spec.ts",
+            "ui2/frontend/src/app-shell/tabCoverage.ts",
+            "ui2/frontend/src/modules/devices/api.ts",
+            "ui2/frontend/src/modules/operations/api.ts",
+            "ui2/frontend/src/modules/policy/api.ts",
+            "ui2/frontend/src/product-modules/operations/GenericDeviceConfigurationTab.tsx",
+            "ui2/frontend/src/product-modules/operations/GenericDevicePage.tsx",
+            "ui2/frontend/src/product-modules/policy/PolicyCleanupLogStages.tsx",
+            "ui2/frontend/src/product-modules/policy/PolicyCleanupRunsPanel.tsx",
+            "ui2/frontend/src/product-modules/policy/PolicyInsightDetail.tsx",
+            "ui2/frontend/src/product-modules/policy/PolicyInsightsTab.tsx",
+            "ui2/frontend/src/product-modules/policy/PolicyRuleTightening.tsx",
+            "ui2/frontend/src/product-modules/policy/policyCleanupRunApi.ts",
+            "ui2/frontend/tests/GenericDeviceConfiguration.test.tsx",
+            "ui2/frontend/tests/PolicyCleanupRunsPanel.test.tsx",
+            "ui2/frontend/tests/PolicyRuleTightening.test.tsx",
+            "ui2/integration-tests/src/test/java/com/securityexpert/nexus/ui2/integration/device/NxosSwitchConfigPostgresTest.java",
+            "ui2/integration-tests/src/test/java/com/securityexpert/nexus/ui2/integration/schema/AuditCoverageCompletenessTest.java",
+            "ui2/integration-tests/src/test/java/com/securityexpert/nexus/ui2/integration/schema/JobModuleMappingIntegrationTest.java",
+            "ui2/integration-tests/src/test/java/com/securityexpert/nexus/ui2/integration/schema/OfflineAnalysisSchemaTest.java",
+            "ui2/job-engine/src/main/java/com/securityexpert/nexus/ui2/jobs/switchread/NxosSwitchConfigRead.java",
+            "ui2/job-engine/src/test/java/com/securityexpert/nexus/ui2/jobs/switchread/NxosSwitchConfigReadGateTest.java",
+            "ui2/persistence-devices/src/main/java/com/securityexpert/nexus/ui2/persistence/device/switchread/JooqSwitchConfigRepository.java",
+            "ui2/persistence-devices/src/main/java/com/securityexpert/nexus/ui2/persistence/device/switchread/SwitchConfigRepository.java",
+            "ui2/persistence-policy/src/main/java/com/securityexpert/nexus/ui2/persistence/policy/OfflineAnalysisRepository.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/boot/DeviceCompositionConfiguration.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/device/GenericDeviceConfigurationController.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/device/GenericDeviceController.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/device/NxosConfigCompare.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/device/NxosConfigMasker.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/device/diagnostic/GenericDeviceReadController.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/policy/OfflineAnalysisController.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/policy/OfflineAnalysisService.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/policy/OfflineMultipartConfiguration.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/policy/PolicyCleanupLogFlows.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/policy/PolicyCleanupRunConfiguration.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/policy/PolicyCleanupRunPrivacy.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/policy/PolicyCleanupRunService.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/policy/PolicyCleanupUploadedLog.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/report/PolicyCleanupReportSection.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/security/routes/DevicesRoutes.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/security/routes/OperationsRoutes.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/security/routes/PolicyRoutes.java",
+            "ui2/service/src/main/resources/db/migration/V445__nxos_configuration_read.sql",
+            "ui2/service/src/test/java/com/securityexpert/nexus/ui2/service/device/GenericDeviceConfigurationControllerTest.java",
+            "ui2/service/src/test/java/com/securityexpert/nexus/ui2/service/device/NxosConfigCompareTest.java",
+            "ui2/service/src/test/java/com/securityexpert/nexus/ui2/service/device/NxosConfigMaskerTest.java",
+            "ui2/service/src/test/java/com/securityexpert/nexus/ui2/service/device/diagnostic/GenericDeviceReadControllerTest.java",
+            "ui2/service/src/test/java/com/securityexpert/nexus/ui2/service/policy/PolicyCleanupRunStep11Test.java",
+            "ui2/service/src/test/java/com/securityexpert/nexus/ui2/service/policy/PolicyCleanupUploadedLogTest.java",
+            "ui2/service/src/test/java/com/securityexpert/nexus/ui2/service/security/OfflineAnalysisRawViewApiTest.java",
+            "ui2/service/src/test/resources/authorization/route-authorization-decision-table.golden.txt",
+            "ui2/service/src/test/resources/authorization/route-authorization-devices.golden.txt",
+            "ui2/service/src/test/resources/authorization/route-authorization-operations.golden.txt",
+            "ui2/service/src/test/resources/authorization/route-authorization-policy.golden.txt",
+            "ui2/worker-core/src/main/java/com/securityexpert/nexus/ui2/worker/inventory/netscaler/Named.java",
+            "ui2/worker-core/src/main/java/com/securityexpert/nexus/ui2/worker/inventory/netscaler/NitroAnswer.java",
+            "ui2/worker-core/src/main/java/com/securityexpert/nexus/ui2/worker/inventory/netscaler/NitroBackendParsers.java",
+            "ui2/worker-core/src/main/java/com/securityexpert/nexus/ui2/worker/inventory/netscaler/NitroJoin.java",
+            "ui2/worker-core/src/main/java/com/securityexpert/nexus/ui2/worker/inventory/netscaler/NitroName.java",
+            "ui2/worker-core/src/main/java/com/securityexpert/nexus/ui2/worker/inventory/netscaler/NitroNetworkParsers.java",
+            "ui2/worker-core/src/main/java/com/securityexpert/nexus/ui2/worker/inventory/netscaler/NitroRead.java",
+            "ui2/worker-core/src/main/java/com/securityexpert/nexus/ui2/worker/inventory/netscaler/NitroValue.java",
+            "ui2/worker-core/src/main/java/com/securityexpert/nexus/ui2/worker/inventory/netscaler/NitroVirtualServerParsers.java",
+            "ui2/worker-core/src/test/java/com/securityexpert/nexus/ui2/worker/inventory/netscaler/NitroParsersTest.java",
+            "ui2/worker-devices/src/main/java/com/securityexpert/nexus/ui2/worker/inventory/nxosread/NxosSwitchConfigJobExecutor.java",
+            "ui2/worker-devices/src/test/java/com/securityexpert/nexus/ui2/worker/inventory/nxosread/NxosSwitchConfigJobExecutorTest.java"
+          ]
+        }
+      ],
+      "expect": {
+        "now": "full",
+        "why": "migration"
+      }
+    },
+    {
+      "ship": "D20261225-30",
+      "seconds_full": 556,
+      "logged_reason": "G2776-D15-peer-fg609-narrowing-entry: report is not a PASS for the shipped tree 38d80f558e1d (tree, manifest or verdict differ; a shared or build path moved (ui2/app/src/main/java/com/securityexpert/nexus/ui2/worker/Ui2WorkerMain.java))",
+      "items": [
+        {
+          "changed_files": [
+            "docs/design/RULE_TIGHTENING_FROM_LOG_DRAFT_2026_12_24.md",
+            "ui2/frontend/src/product-modules/policy/PolicyRuleTightening.tsx",
+            "ui2/frontend/src/product-modules/policy/PolicyRuleViewer.tsx",
+            "ui2/frontend/src/product-modules/policy/PolicyScreen.tsx",
+            "ui2/frontend/src/product-modules/policy/narrowingEligibility.ts",
+            "ui2/frontend/src/product-modules/policy/policyBusy.ts",
+            "ui2/frontend/tests/PolicyRuleNarrowingEntry.test.tsx",
+            "ui2/frontend/tests/PolicyRuleTightening.test.tsx"
+          ],
+          "main_changed": [
+            "ui2/app/src/main/java/com/securityexpert/nexus/ui2/worker/Ui2WorkerMain.java",
+            "ui2/app/src/main/java/com/securityexpert/nexus/ui2/worker/confirm/WorkerClaimLoop.java",
+            "ui2/app/src/test/java/com/securityexpert/nexus/ui2/worker/JobTypeModuleMappingTest.java",
+            "ui2/architecture-tests/src/test/java/com/securityexpert/nexus/ui2/architecture/PathValidationFenceTest.java",
+            "ui2/architecture-tests/src/test/resources/module-role-grants/table-ownership.tsv",
+            "ui2/capability-registry/src/main/resources/capabilities/gate_registry_fixture.yaml",
+            "ui2/cli/src/main/java/com/securityexpert/nexus/ui2/cli/DeviceReadsCli.java",
+            "ui2/cli/src/test/java/com/securityexpert/nexus/ui2/cli/DeviceReadsCliTest.java",
+            "ui2/frontend/e2e/every-tab.spec.ts",
+            "ui2/frontend/src/app-shell/tabCoverage.ts",
+            "ui2/frontend/src/modules/devices/api.ts",
+            "ui2/frontend/src/modules/operations/api.ts",
+            "ui2/frontend/src/product-modules/operations/GenericDeviceConfigurationTab.tsx",
+            "ui2/frontend/src/product-modules/operations/GenericDevicePage.tsx",
+            "ui2/frontend/tests/GenericDeviceConfiguration.test.tsx",
+            "ui2/integration-tests/src/test/java/com/securityexpert/nexus/ui2/integration/device/NxosSwitchConfigPostgresTest.java",
+            "ui2/integration-tests/src/test/java/com/securityexpert/nexus/ui2/integration/schema/AuditCoverageCompletenessTest.java",
+            "ui2/integration-tests/src/test/java/com/securityexpert/nexus/ui2/integration/schema/JobModuleMappingIntegrationTest.java",
+            "ui2/job-engine/src/main/java/com/securityexpert/nexus/ui2/jobs/switchread/NxosSwitchConfigRead.java",
+            "ui2/job-engine/src/test/java/com/securityexpert/nexus/ui2/jobs/switchread/NxosSwitchConfigReadGateTest.java",
+            "ui2/persistence-devices/src/main/java/com/securityexpert/nexus/ui2/persistence/device/switchread/JooqSwitchConfigRepository.java",
+            "ui2/persistence-devices/src/main/java/com/securityexpert/nexus/ui2/persistence/device/switchread/SwitchConfigRepository.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/boot/DeviceCompositionConfiguration.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/device/GenericDeviceConfigurationController.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/device/GenericDeviceController.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/device/NxosConfigCompare.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/device/NxosConfigMasker.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/device/diagnostic/GenericDeviceReadController.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/security/routes/DevicesRoutes.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/security/routes/OperationsRoutes.java",
+            "ui2/service/src/main/resources/db/migration/V445__nxos_configuration_read.sql",
+            "ui2/service/src/test/java/com/securityexpert/nexus/ui2/service/device/GenericDeviceConfigurationControllerTest.java",
+            "ui2/service/src/test/java/com/securityexpert/nexus/ui2/service/device/NxosConfigCompareTest.java",
+            "ui2/service/src/test/java/com/securityexpert/nexus/ui2/service/device/NxosConfigMaskerTest.java",
+            "ui2/service/src/test/java/com/securityexpert/nexus/ui2/service/device/diagnostic/GenericDeviceReadControllerTest.java",
+            "ui2/service/src/test/resources/authorization/route-authorization-decision-table.golden.txt",
+            "ui2/service/src/test/resources/authorization/route-authorization-devices.golden.txt",
+            "ui2/service/src/test/resources/authorization/route-authorization-operations.golden.txt",
+            "ui2/worker-core/src/main/java/com/securityexpert/nexus/ui2/worker/inventory/netscaler/Named.java",
+            "ui2/worker-core/src/main/java/com/securityexpert/nexus/ui2/worker/inventory/netscaler/NitroAnswer.java",
+            "ui2/worker-core/src/main/java/com/securityexpert/nexus/ui2/worker/inventory/netscaler/NitroBackendParsers.java",
+            "ui2/worker-core/src/main/java/com/securityexpert/nexus/ui2/worker/inventory/netscaler/NitroJoin.java",
+            "ui2/worker-core/src/main/java/com/securityexpert/nexus/ui2/worker/inventory/netscaler/NitroName.java",
+            "ui2/worker-core/src/main/java/com/securityexpert/nexus/ui2/worker/inventory/netscaler/NitroNetworkParsers.java",
+            "ui2/worker-core/src/main/java/com/securityexpert/nexus/ui2/worker/inventory/netscaler/NitroRead.java",
+            "ui2/worker-core/src/main/java/com/securityexpert/nexus/ui2/worker/inventory/netscaler/NitroValue.java",
+            "ui2/worker-core/src/main/java/com/securityexpert/nexus/ui2/worker/inventory/netscaler/NitroVirtualServerParsers.java",
+            "ui2/worker-core/src/test/java/com/securityexpert/nexus/ui2/worker/inventory/netscaler/NitroParsersTest.java",
+            "ui2/worker-devices/src/main/java/com/securityexpert/nexus/ui2/worker/inventory/nxosread/NxosSwitchConfigJobExecutor.java",
+            "ui2/worker-devices/src/test/java/com/securityexpert/nexus/ui2/worker/inventory/nxosread/NxosSwitchConfigJobExecutorTest.java"
+          ]
+        }
+      ],
+      "expect": {
+        "now": "full",
+        "why": "migration"
+      }
+    },
+    {
+      "ship": "D20261225-31",
+      "seconds_full": 990,
+      "logged_reason": "G2801-D76-source-reach-knows-virtual-firewalls: report is not a PASS for the shipped tree ba9e106baf78 (tree, manifest or verdict differ; main or another item also changed 1 of the lane's files)",
+      "items": [
+        {
+          "changed_files": [
+            "ui2/frontend/src/modules/policy/api.ts",
+            "ui2/frontend/src/product-modules/policy/SourceReachPanel.tsx",
+            "ui2/frontend/tests/SourceReachScreen.test.tsx",
+            "ui2/persistence/src/main/java/com/securityexpert/nexus/ui2/persistence/device/inventory/VirtualSystemLookup.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/report/SourceReachReportBuilder.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/report/SourceReachView.java",
+            "ui2/service/src/test/java/com/securityexpert/nexus/ui2/service/report/SourceReachReportBuilderTest.java",
+            "ui2/worker-operations/src/main/java/com/securityexpert/nexus/ui2/worker/accesspath/InventoryEstateFacts.java"
+          ],
+          "main_changed": [
+            "ui2/app/src/main/java/com/securityexpert/nexus/ui2/worker/Ui2WorkerMain.java",
+            "ui2/app/src/main/java/com/securityexpert/nexus/ui2/worker/confirm/WorkerClaimLoop.java",
+            "ui2/app/src/test/java/com/securityexpert/nexus/ui2/worker/JobTypeModuleMappingTest.java",
+            "ui2/architecture-tests/src/test/java/com/securityexpert/nexus/ui2/architecture/PathValidationFenceTest.java",
+            "ui2/architecture-tests/src/test/resources/module-role-grants/table-ownership.tsv",
+            "ui2/capability-registry/src/main/resources/capabilities/gate_registry_fixture.yaml",
+            "ui2/cli/src/main/java/com/securityexpert/nexus/ui2/cli/DeviceReadsCli.java",
+            "ui2/cli/src/main/java/com/securityexpert/nexus/ui2/cli/PathTopologyCli.java",
+            "ui2/cli/src/test/java/com/securityexpert/nexus/ui2/cli/DeviceReadsCliTest.java",
+            "ui2/cli/src/test/java/com/securityexpert/nexus/ui2/cli/PathTopologyCliParityTest.java",
+            "ui2/frontend/e2e/every-tab.spec.ts",
+            "ui2/frontend/src/app-shell/tabCoverage.ts",
+            "ui2/frontend/src/modules/devices/api.ts",
+            "ui2/frontend/src/modules/operations/api.ts",
+            "ui2/frontend/src/modules/policy/api.ts",
+            "ui2/frontend/src/product-modules/operations/GenericDeviceConfigurationTab.tsx",
+            "ui2/frontend/src/product-modules/operations/GenericDevicePage.tsx",
+            "ui2/frontend/src/product-modules/policy/PolicyCleanupLogStages.tsx",
+            "ui2/frontend/src/product-modules/policy/PolicyCleanupRunsPanel.tsx",
+            "ui2/frontend/src/product-modules/policy/PolicyInsightDetail.tsx",
+            "ui2/frontend/src/product-modules/policy/PolicyInsightsTab.tsx",
+            "ui2/frontend/src/product-modules/policy/PolicyRuleTightening.tsx",
+            "ui2/frontend/src/product-modules/policy/PolicyRuleViewer.tsx",
+            "ui2/frontend/src/product-modules/policy/PolicyScreen.tsx",
+            "ui2/frontend/src/product-modules/policy/narrowingEligibility.ts",
+            "ui2/frontend/src/product-modules/policy/policyBusy.ts",
+            "ui2/frontend/src/product-modules/policy/policyCleanupRunApi.ts",
+            "ui2/frontend/tests/GenericDeviceConfiguration.test.tsx",
+            "ui2/frontend/tests/PolicyCleanupRunsPanel.test.tsx",
+            "ui2/frontend/tests/PolicyRuleNarrowingEntry.test.tsx",
+            "ui2/frontend/tests/PolicyRuleTightening.test.tsx",
+            "ui2/integration-tests/src/test/java/com/securityexpert/nexus/ui2/integration/device/NxosSwitchConfigPostgresTest.java",
+            "ui2/integration-tests/src/test/java/com/securityexpert/nexus/ui2/integration/schema/AuditCoverageCompletenessTest.java",
+            "ui2/integration-tests/src/test/java/com/securityexpert/nexus/ui2/integration/schema/JobModuleMappingIntegrationTest.java",
+            "ui2/integration-tests/src/test/java/com/securityexpert/nexus/ui2/integration/schema/OfflineAnalysisSchemaTest.java",
+            "ui2/job-engine/src/main/java/com/securityexpert/nexus/ui2/jobs/switchread/NxosSwitchConfigRead.java",
+            "ui2/job-engine/src/test/java/com/securityexpert/nexus/ui2/jobs/switchread/NxosSwitchConfigReadGateTest.java",
+            "ui2/persistence-devices/src/main/java/com/securityexpert/nexus/ui2/persistence/device/switchread/JooqSwitchConfigRepository.java",
+            "ui2/persistence-devices/src/main/java/com/securityexpert/nexus/ui2/persistence/device/switchread/SwitchConfigRepository.java",
+            "ui2/persistence-policy/src/main/java/com/securityexpert/nexus/ui2/persistence/policy/OfflineAnalysisRepository.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/boot/DeviceCompositionConfiguration.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/device/GenericDeviceConfigurationController.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/device/GenericDeviceController.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/device/NxosConfigCompare.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/device/NxosConfigMasker.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/device/diagnostic/GenericDeviceReadController.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/policy/OfflineAnalysisController.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/policy/OfflineAnalysisService.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/policy/OfflineMultipartConfiguration.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/policy/PolicyCleanupLogFlows.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/policy/PolicyCleanupRunConfiguration.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/policy/PolicyCleanupRunPrivacy.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/policy/PolicyCleanupRunService.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/policy/PolicyCleanupUploadedLog.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/report/PolicyCleanupReportSection.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/security/routes/DevicesRoutes.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/security/routes/OperationsRoutes.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/security/routes/PolicyRoutes.java",
+            "ui2/service/src/main/resources/db/migration/V445__nxos_configuration_read.sql",
+            "ui2/service/src/test/java/com/securityexpert/nexus/ui2/service/device/GenericDeviceConfigurationControllerTest.java",
+            "ui2/service/src/test/java/com/securityexpert/nexus/ui2/service/device/NxosConfigCompareTest.java",
+            "ui2/service/src/test/java/com/securityexpert/nexus/ui2/service/device/NxosConfigMaskerTest.java",
+            "ui2/service/src/test/java/com/securityexpert/nexus/ui2/service/device/diagnostic/GenericDeviceReadControllerTest.java",
+            "ui2/service/src/test/java/com/securityexpert/nexus/ui2/service/policy/PolicyCleanupRunStep11Test.java",
+            "ui2/service/src/test/java/com/securityexpert/nexus/ui2/service/policy/PolicyCleanupUploadedLogTest.java",
+            "ui2/service/src/test/java/com/securityexpert/nexus/ui2/service/security/OfflineAnalysisRawViewApiTest.java",
+            "ui2/service/src/test/resources/authorization/route-authorization-decision-table.golden.txt",
+            "ui2/service/src/test/resources/authorization/route-authorization-devices.golden.txt",
+            "ui2/service/src/test/resources/authorization/route-authorization-operations.golden.txt",
+            "ui2/service/src/test/resources/authorization/route-authorization-policy.golden.txt",
+            "ui2/worker-core/src/main/java/com/securityexpert/nexus/ui2/worker/inventory/netscaler/Named.java",
+            "ui2/worker-core/src/main/java/com/securityexpert/nexus/ui2/worker/inventory/netscaler/NitroAnswer.java",
+            "ui2/worker-core/src/main/java/com/securityexpert/nexus/ui2/worker/inventory/netscaler/NitroBackendParsers.java",
+            "ui2/worker-core/src/main/java/com/securityexpert/nexus/ui2/worker/inventory/netscaler/NitroJoin.java",
+            "ui2/worker-core/src/main/java/com/securityexpert/nexus/ui2/worker/inventory/netscaler/NitroName.java",
+            "ui2/worker-core/src/main/java/com/securityexpert/nexus/ui2/worker/inventory/netscaler/NitroNetworkParsers.java",
+            "ui2/worker-core/src/main/java/com/securityexpert/nexus/ui2/worker/inventory/netscaler/NitroRead.java",
+            "ui2/worker-core/src/main/java/com/securityexpert/nexus/ui2/worker/inventory/netscaler/NitroValue.java",
+            "ui2/worker-core/src/main/java/com/securityexpert/nexus/ui2/worker/inventory/netscaler/NitroVirtualServerParsers.java",
+            "ui2/worker-core/src/test/java/com/securityexpert/nexus/ui2/worker/inventory/netscaler/NitroParsersTest.java",
+            "ui2/worker-devices/src/main/java/com/securityexpert/nexus/ui2/worker/inventory/nxosread/NxosSwitchConfigJobExecutor.java",
+            "ui2/worker-devices/src/test/java/com/securityexpert/nexus/ui2/worker/inventory/nxosread/NxosSwitchConfigJobExecutorTest.java"
+          ]
+        }
+      ],
+      "expect": {
+        "now": "full",
+        "why": "migration"
+      }
+    },
+    {
+      "ship": "D20261225-32",
+      "seconds_full": 1075,
+      "logged_reason": "G2810-D85-switch-chassis-name-in-quotes: report is not a PASS for the shipped tree c5e10b1c5413 (tree, manifest or verdict differ; a shared or build path moved (ui2/persistence/src/main/java/com/securityexpert/nexus/ui2/persistence/device/in))",
+      "items": [
+        {
+          "changed_files": [
+            "ui2/worker-core/src/main/java/com/securityexpert/nexus/ui2/worker/inventory/nxos/NxosDeviceParsers.java",
+            "ui2/worker-core/src/test/java/com/securityexpert/nexus/ui2/worker/inventory/nxos/NxosParsersTest.java",
+            "ui2/worker-devices/src/main/java/com/securityexpert/nexus/ui2/worker/inventory/nxosread/NxosSwitchJobExecutor.java"
+          ],
+          "main_changed": [
+            "ui2/frontend/src/modules/policy/api.ts",
+            "ui2/frontend/src/product-modules/policy/PolicyRuleTightening.tsx",
+            "ui2/frontend/src/product-modules/policy/PolicyRuleViewer.tsx",
+            "ui2/frontend/src/product-modules/policy/PolicyScreen.tsx",
+            "ui2/frontend/src/product-modules/policy/SourceReachPanel.tsx",
+            "ui2/frontend/src/product-modules/policy/narrowingEligibility.ts",
+            "ui2/frontend/src/product-modules/policy/policyBusy.ts",
+            "ui2/frontend/tests/PolicyRuleNarrowingEntry.test.tsx",
+            "ui2/frontend/tests/PolicyRuleTightening.test.tsx",
+            "ui2/frontend/tests/SourceReachScreen.test.tsx",
+            "ui2/persistence/src/main/java/com/securityexpert/nexus/ui2/persistence/device/inventory/VirtualSystemLookup.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/report/SourceReachReportBuilder.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/report/SourceReachView.java",
+            "ui2/service/src/test/java/com/securityexpert/nexus/ui2/service/report/SourceReachReportBuilderTest.java",
+            "ui2/worker-operations/src/main/java/com/securityexpert/nexus/ui2/worker/accesspath/InventoryEstateFacts.java"
+          ]
+        }
+      ],
+      "expect": {
+        "now": "partial",
+        "scope": "full",
+        "compile": 27,
+        "test_filters": {
+          ":service:test": [
+            "com.securityexpert.nexus.ui2.service.report.SourceReachReportBuilderTest"
+          ],
+          ":worker-core:test": [
+            "com.securityexpert.nexus.ui2.worker.inventory.nxos.NxosParsersTest"
+          ]
+        },
+        "vitest_files": [
+          "tests/PolicyRuleNarrowingEntry.test.tsx",
+          "tests/PolicyRuleTightening.test.tsx",
+          "tests/SourceReachScreen.test.tsx"
+        ],
+        "tsc": true
+      },
+      "gradle_tasks": [],
+      "compile_tasks": []
+    },
+    {
+      "ship": "D20261225-33",
+      "seconds_full": 562,
+      "logged_reason": "G2811-D86-aiview-starts-approved-reads: HELD report does not cover tree 63ff404617a4; a shared or build path moved (ui2/worker-core/src/main/java/com/securityexpert/nexus/ui2/worker/inventory/nxos)",
+      "items": [
+        {
+          "changed_files": [
+            "docs/design/DECISION_RECORD_SUCCESSOR_INDEX.md",
+            "docs/design/NEXUS_CLI.md",
+            "docs/design/PO_DECISION_RECORD_2026_12_25_AIVIEW_STARTS_APPROVED_READS.md",
+            "ui2/architecture-tests/src/test/java/com/securityexpert/nexus/ui2/architecture/AiviewDiagnosticReadOnlyTest.java",
+            "ui2/cli/src/main/java/com/securityexpert/nexus/ui2/cli/DeviceReadsCli.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/accesspath/PathComparisonController.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/accesspath/PathComparisonService.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/device/diagnostic/DiagnosticController.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/device/diagnostic/GenericDeviceReadController.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/security/ActionRegistry.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/security/GateChain.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/security/routes/OperationsRoutes.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/security/routes/ReportingRoutes.java",
+            "ui2/service/src/test/java/com/securityexpert/nexus/ui2/service/accesspath/AccessPathServiceTest.java",
+            "ui2/service/src/test/java/com/securityexpert/nexus/ui2/service/accesspath/PathComparisonServiceTest.java",
+            "ui2/service/src/test/java/com/securityexpert/nexus/ui2/service/device/diagnostic/ApicMeasurementServiceTest.java",
+            "ui2/service/src/test/java/com/securityexpert/nexus/ui2/service/device/diagnostic/CitrixAdcMeasurementServiceTest.java",
+            "ui2/service/src/test/java/com/securityexpert/nexus/ui2/service/device/diagnostic/F5MeasurementServiceTest.java",
+            "ui2/service/src/test/java/com/securityexpert/nexus/ui2/service/device/diagnostic/GenericDeviceReadControllerTest.java",
+            "ui2/service/src/test/java/com/securityexpert/nexus/ui2/service/security/MachineGateTest.java",
+            "ui2/service/src/test/resources/authorization/route-authorization-decision-table.golden.txt",
+            "ui2/service/src/test/resources/authorization/route-authorization-operations.golden.txt",
+            "ui2/service/src/test/resources/authorization/route-authorization-reporting.golden.txt"
+          ],
+          "main_changed": [
+            "ui2/worker-core/src/main/java/com/securityexpert/nexus/ui2/worker/inventory/nxos/NxosDeviceParsers.java",
+            "ui2/worker-core/src/test/java/com/securityexpert/nexus/ui2/worker/inventory/nxos/NxosParsersTest.java",
+            "ui2/worker-devices/src/main/java/com/securityexpert/nexus/ui2/worker/inventory/nxosread/NxosSwitchJobExecutor.java"
+          ]
+        }
+      ],
+      "expect": {
+        "now": "partial",
+        "scope": "scoped",
+        "compile": 4,
+        "test_filters": {
+          ":service:test": [
+            "com.securityexpert.nexus.ui2.service.accesspath.AccessPathServiceTest",
+            "com.securityexpert.nexus.ui2.service.accesspath.PathComparisonServiceTest",
+            "com.securityexpert.nexus.ui2.service.device.diagnostic.ApicMeasurementServiceTest",
+            "com.securityexpert.nexus.ui2.service.device.diagnostic.CitrixAdcMeasurementServiceTest",
+            "com.securityexpert.nexus.ui2.service.device.diagnostic.F5MeasurementServiceTest",
+            "com.securityexpert.nexus.ui2.service.device.diagnostic.GenericDeviceReadControllerTest",
+            "com.securityexpert.nexus.ui2.service.security.MachineGateTest"
+          ],
+          ":worker-core:test": [
+            "com.securityexpert.nexus.ui2.worker.inventory.nxos.NxosParsersTest"
+          ]
+        },
+        "vitest_files": [],
+        "tsc": false
+      },
+      "gradle_tasks": [
+        ":service:test",
+        ":app:test",
+        ":cli:test",
+        ":architecture-tests:test"
+      ],
+      "compile_tasks": []
+    },
+    {
+      "ship": "D20261225-34",
+      "seconds_full": 983,
+      "logged_reason": "G2813-D88-uncertain-rule-does-not-hide-the-answer: report is not a PASS for the shipped tree 2642390e90ac (tree, manifest or verdict differ; a shared or build path moved (ui2/architecture-tests/src/test/java/com/securityexpert/nexus/ui2/architecture/A))",
+      "items": [
+        {
+          "changed_files": [
+            "ui2/platform-core/src/main/java/com/securityexpert/nexus/ui2/accesspath/sourcereach/PreparedPolicy.java",
+            "ui2/platform-core/src/main/java/com/securityexpert/nexus/ui2/accesspath/sourcereach/SourceReachResult.java",
+            "ui2/platform-core/src/test/java/com/securityexpert/nexus/ui2/accesspath/sourcereach/SourceReachEvaluatorTest.java"
+          ],
+          "main_changed": [
+            "ui2/architecture-tests/src/test/java/com/securityexpert/nexus/ui2/architecture/AiviewDiagnosticReadOnlyTest.java",
+            "ui2/cli/src/main/java/com/securityexpert/nexus/ui2/cli/DeviceReadsCli.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/accesspath/PathComparisonController.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/accesspath/PathComparisonService.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/device/diagnostic/DiagnosticController.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/device/diagnostic/GenericDeviceReadController.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/security/ActionRegistry.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/security/GateChain.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/security/routes/OperationsRoutes.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/security/routes/ReportingRoutes.java",
+            "ui2/service/src/test/java/com/securityexpert/nexus/ui2/service/accesspath/AccessPathServiceTest.java",
+            "ui2/service/src/test/java/com/securityexpert/nexus/ui2/service/accesspath/PathComparisonServiceTest.java",
+            "ui2/service/src/test/java/com/securityexpert/nexus/ui2/service/device/diagnostic/ApicMeasurementServiceTest.java",
+            "ui2/service/src/test/java/com/securityexpert/nexus/ui2/service/device/diagnostic/CitrixAdcMeasurementServiceTest.java",
+            "ui2/service/src/test/java/com/securityexpert/nexus/ui2/service/device/diagnostic/F5MeasurementServiceTest.java",
+            "ui2/service/src/test/java/com/securityexpert/nexus/ui2/service/device/diagnostic/GenericDeviceReadControllerTest.java",
+            "ui2/service/src/test/java/com/securityexpert/nexus/ui2/service/security/MachineGateTest.java",
+            "ui2/service/src/test/resources/authorization/route-authorization-decision-table.golden.txt",
+            "ui2/service/src/test/resources/authorization/route-authorization-operations.golden.txt",
+            "ui2/service/src/test/resources/authorization/route-authorization-reporting.golden.txt",
+            "ui2/worker-core/src/main/java/com/securityexpert/nexus/ui2/worker/inventory/nxos/NxosDeviceParsers.java",
+            "ui2/worker-core/src/test/java/com/securityexpert/nexus/ui2/worker/inventory/nxos/NxosParsersTest.java",
+            "ui2/worker-devices/src/main/java/com/securityexpert/nexus/ui2/worker/inventory/nxosread/NxosSwitchJobExecutor.java"
+          ]
+        }
+      ],
+      "expect": {
+        "now": "partial",
+        "scope": "full",
+        "compile": 27,
+        "test_filters": {
+          ":platform-core:test": [
+            "com.securityexpert.nexus.ui2.accesspath.sourcereach.SourceReachEvaluatorTest"
+          ],
+          ":service:test": [
+            "com.securityexpert.nexus.ui2.service.accesspath.AccessPathServiceTest",
+            "com.securityexpert.nexus.ui2.service.accesspath.PathComparisonServiceTest",
+            "com.securityexpert.nexus.ui2.service.device.diagnostic.ApicMeasurementServiceTest",
+            "com.securityexpert.nexus.ui2.service.device.diagnostic.CitrixAdcMeasurementServiceTest",
+            "com.securityexpert.nexus.ui2.service.device.diagnostic.F5MeasurementServiceTest",
+            "com.securityexpert.nexus.ui2.service.device.diagnostic.GenericDeviceReadControllerTest",
+            "com.securityexpert.nexus.ui2.service.security.MachineGateTest"
+          ],
+          ":worker-core:test": [
+            "com.securityexpert.nexus.ui2.worker.inventory.nxos.NxosParsersTest"
+          ]
+        },
+        "vitest_files": [],
+        "tsc": false
+      },
+      "gradle_tasks": [],
+      "compile_tasks": []
+    },
+    {
+      "ship": "D20261225-35",
+      "seconds_full": 560,
+      "logged_reason": "G2780-D19-peer-fg609-insights-pages: report is not a PASS for the shipped tree be0b70ad96d9 (tree, manifest or verdict differ; a shared or build path moved (ui2/architecture-tests/src/test/java/com/securityexpert/nexus/ui2/architecture/A))",
+      "items": [
+        {
+          "changed_files": [
+            "ui2/frontend/src/product-modules/policy/PolicyInsightsTab.tsx",
+            "ui2/frontend/src/product-modules/policy/insightPages.ts",
+            "ui2/frontend/tests/PolicyInsightsPaging.test.tsx"
+          ],
+          "main_changed": [
+            "ui2/architecture-tests/src/test/java/com/securityexpert/nexus/ui2/architecture/AiviewDiagnosticReadOnlyTest.java",
+            "ui2/cli/src/main/java/com/securityexpert/nexus/ui2/cli/DeviceReadsCli.java",
+            "ui2/platform-core/src/main/java/com/securityexpert/nexus/ui2/accesspath/sourcereach/PreparedPolicy.java",
+            "ui2/platform-core/src/main/java/com/securityexpert/nexus/ui2/accesspath/sourcereach/SourceReachResult.java",
+            "ui2/platform-core/src/test/java/com/securityexpert/nexus/ui2/accesspath/sourcereach/SourceReachEvaluatorTest.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/accesspath/PathComparisonController.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/accesspath/PathComparisonService.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/device/diagnostic/DiagnosticController.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/device/diagnostic/GenericDeviceReadController.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/security/ActionRegistry.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/security/GateChain.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/security/routes/OperationsRoutes.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/security/routes/ReportingRoutes.java",
+            "ui2/service/src/test/java/com/securityexpert/nexus/ui2/service/accesspath/AccessPathServiceTest.java",
+            "ui2/service/src/test/java/com/securityexpert/nexus/ui2/service/accesspath/PathComparisonServiceTest.java",
+            "ui2/service/src/test/java/com/securityexpert/nexus/ui2/service/device/diagnostic/ApicMeasurementServiceTest.java",
+            "ui2/service/src/test/java/com/securityexpert/nexus/ui2/service/device/diagnostic/CitrixAdcMeasurementServiceTest.java",
+            "ui2/service/src/test/java/com/securityexpert/nexus/ui2/service/device/diagnostic/F5MeasurementServiceTest.java",
+            "ui2/service/src/test/java/com/securityexpert/nexus/ui2/service/device/diagnostic/GenericDeviceReadControllerTest.java",
+            "ui2/service/src/test/java/com/securityexpert/nexus/ui2/service/security/MachineGateTest.java",
+            "ui2/service/src/test/resources/authorization/route-authorization-decision-table.golden.txt",
+            "ui2/service/src/test/resources/authorization/route-authorization-operations.golden.txt",
+            "ui2/service/src/test/resources/authorization/route-authorization-reporting.golden.txt"
+          ]
+        }
+      ],
+      "expect": {
+        "now": "partial",
+        "scope": "scoped",
+        "compile": 1,
+        "test_filters": {
+          ":platform-core:test": [
+            "com.securityexpert.nexus.ui2.accesspath.sourcereach.SourceReachEvaluatorTest"
+          ],
+          ":service:test": [
+            "com.securityexpert.nexus.ui2.service.accesspath.AccessPathServiceTest",
+            "com.securityexpert.nexus.ui2.service.accesspath.PathComparisonServiceTest",
+            "com.securityexpert.nexus.ui2.service.device.diagnostic.ApicMeasurementServiceTest",
+            "com.securityexpert.nexus.ui2.service.device.diagnostic.CitrixAdcMeasurementServiceTest",
+            "com.securityexpert.nexus.ui2.service.device.diagnostic.F5MeasurementServiceTest",
+            "com.securityexpert.nexus.ui2.service.device.diagnostic.GenericDeviceReadControllerTest",
+            "com.securityexpert.nexus.ui2.service.security.MachineGateTest"
+          ]
+        },
+        "vitest_files": [
+          "tests/PolicyInsightsPaging.test.tsx"
+        ],
+        "tsc": true
+      },
+      "gradle_tasks": [
+        ":architecture-tests:test"
+      ],
+      "compile_tasks": []
+    },
+    {
+      "ship": "D20261225-36",
+      "seconds_full": 727,
+      "logged_reason": "G2805-D80-map-names-the-devices-between-the-firewalls: report is not a PASS for the shipped tree 2f91d5dd8ee1 (tree, manifest or verdict differ; a shared or build path moved (ui2/architecture-tests/src/test/java/com/securityexpert/nexus/ui2/architecture/A))",
+      "items": [
+        {
+          "changed_files": [
+            "ui2/cli/src/main/java/com/securityexpert/nexus/ui2/cli/PathTopologyCli.java",
+            "ui2/cli/src/test/java/com/securityexpert/nexus/ui2/cli/PathTopologyCliParityTest.java",
+            "ui2/integration-tests/src/test/java/com/securityexpert/nexus/ui2/integration/schema/AccessPathStoreTest.java",
+            "ui2/persistence-diagnostics/src/main/java/com/securityexpert/nexus/ui2/persistence/accesspath/AccessPathStore.java",
+            "ui2/persistence-diagnostics/src/main/java/com/securityexpert/nexus/ui2/persistence/accesspath/JooqAccessPathStore.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/accesspath/PathMiddle.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/accesspath/PathMiddleService.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/boot/AccessPathConfiguration.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/pathanalysis/query/PathFirewallRules.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/pathanalysis/topology/MapMiddleSource.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/pathanalysis/topology/TopologyBuilder.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/pathanalysis/topology/TopologyGraph.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/pathanalysis/topology/TopologyView.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/policy/TopologyController.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/privacy/AlreadyProjected.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/privacy/PrivacyMaskingResponseBodyAdvice.java",
+            "ui2/service/src/test/java/com/securityexpert/nexus/ui2/service/accesspath/PathMiddleTest.java",
+            "ui2/service/src/test/java/com/securityexpert/nexus/ui2/service/security/TopologySecurityRouteTest.java"
+          ],
+          "main_changed": [
+            "ui2/architecture-tests/src/test/java/com/securityexpert/nexus/ui2/architecture/AiviewDiagnosticReadOnlyTest.java",
+            "ui2/cli/src/main/java/com/securityexpert/nexus/ui2/cli/DeviceReadsCli.java",
+            "ui2/frontend/src/product-modules/policy/PolicyInsightsTab.tsx",
+            "ui2/frontend/src/product-modules/policy/insightPages.ts",
+            "ui2/frontend/tests/PolicyInsightsPaging.test.tsx",
+            "ui2/platform-core/src/main/java/com/securityexpert/nexus/ui2/accesspath/sourcereach/PreparedPolicy.java",
+            "ui2/platform-core/src/main/java/com/securityexpert/nexus/ui2/accesspath/sourcereach/SourceReachResult.java",
+            "ui2/platform-core/src/test/java/com/securityexpert/nexus/ui2/accesspath/sourcereach/SourceReachEvaluatorTest.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/accesspath/PathComparisonController.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/accesspath/PathComparisonService.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/device/diagnostic/DiagnosticController.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/device/diagnostic/GenericDeviceReadController.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/security/ActionRegistry.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/security/GateChain.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/security/routes/OperationsRoutes.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/security/routes/ReportingRoutes.java",
+            "ui2/service/src/test/java/com/securityexpert/nexus/ui2/service/accesspath/AccessPathServiceTest.java",
+            "ui2/service/src/test/java/com/securityexpert/nexus/ui2/service/accesspath/PathComparisonServiceTest.java",
+            "ui2/service/src/test/java/com/securityexpert/nexus/ui2/service/device/diagnostic/ApicMeasurementServiceTest.java",
+            "ui2/service/src/test/java/com/securityexpert/nexus/ui2/service/device/diagnostic/CitrixAdcMeasurementServiceTest.java",
+            "ui2/service/src/test/java/com/securityexpert/nexus/ui2/service/device/diagnostic/F5MeasurementServiceTest.java",
+            "ui2/service/src/test/java/com/securityexpert/nexus/ui2/service/device/diagnostic/GenericDeviceReadControllerTest.java",
+            "ui2/service/src/test/java/com/securityexpert/nexus/ui2/service/security/MachineGateTest.java",
+            "ui2/service/src/test/resources/authorization/route-authorization-decision-table.golden.txt",
+            "ui2/service/src/test/resources/authorization/route-authorization-operations.golden.txt",
+            "ui2/service/src/test/resources/authorization/route-authorization-reporting.golden.txt"
+          ]
+        }
+      ],
+      "expect": {
+        "now": "partial",
+        "scope": "scoped",
+        "compile": 7,
+        "test_filters": {
+          ":platform-core:test": [
+            "com.securityexpert.nexus.ui2.accesspath.sourcereach.SourceReachEvaluatorTest"
+          ],
+          ":service:test": [
+            "com.securityexpert.nexus.ui2.service.accesspath.AccessPathServiceTest",
+            "com.securityexpert.nexus.ui2.service.accesspath.PathComparisonServiceTest",
+            "com.securityexpert.nexus.ui2.service.accesspath.PathMiddleTest",
+            "com.securityexpert.nexus.ui2.service.device.diagnostic.ApicMeasurementServiceTest",
+            "com.securityexpert.nexus.ui2.service.device.diagnostic.CitrixAdcMeasurementServiceTest",
+            "com.securityexpert.nexus.ui2.service.device.diagnostic.F5MeasurementServiceTest",
+            "com.securityexpert.nexus.ui2.service.device.diagnostic.GenericDeviceReadControllerTest",
+            "com.securityexpert.nexus.ui2.service.security.MachineGateTest",
+            "com.securityexpert.nexus.ui2.service.security.TopologySecurityRouteTest"
+          ],
+          ":cli:test": [
+            "com.securityexpert.nexus.ui2.cli.PathTopologyCliParityTest"
+          ]
+        },
+        "vitest_files": [
+          "tests/PolicyInsightsPaging.test.tsx"
+        ],
+        "tsc": true
+      },
+      "gradle_tasks": [
+        ":persistence-diagnostics:test",
+        ":service:test",
+        ":worker-operations:test",
+        ":app:test",
+        ":cli:test",
+        ":architecture-tests:test"
+      ],
+      "compile_tasks": [
+        ":integration-tests:compileTestJava"
+      ]
+    },
+    {
+      "ship": "D20261225-37",
+      "seconds_full": 667,
+      "logged_reason": "G2806-D81-network-map-simple-view-with-switches: report is not a PASS for the shipped tree eb61b45bb911 (tree, manifest or verdict differ; a shared or build path moved (ui2/integration-tests/src/test/java/com/securityexpert/nexus/ui2/integration/sch))",
+      "items": [
+        {
+          "changed_files": [
+            "ui2/frontend/src/auth/adminApiPathAnalysis.ts",
+            "ui2/frontend/src/product-modules/policy/networkmap/NetworkMapPanel.tsx",
+            "ui2/frontend/src/product-modules/policy/networkmap/SwitchCard.tsx",
+            "ui2/frontend/src/product-modules/policy/networkmap/SwitchIcons.tsx",
+            "ui2/frontend/src/product-modules/policy/networkmap/SwitchView.tsx",
+            "ui2/frontend/src/product-modules/policy/networkmap/switchLayout.ts",
+            "ui2/frontend/src/product-modules/policy/networkmap/switchModel.ts",
+            "ui2/frontend/tests/NetworkMapSwitches.test.tsx"
+          ],
+          "main_changed": [
+            "ui2/cli/src/main/java/com/securityexpert/nexus/ui2/cli/PathTopologyCli.java",
+            "ui2/cli/src/test/java/com/securityexpert/nexus/ui2/cli/PathTopologyCliParityTest.java",
+            "ui2/frontend/src/product-modules/policy/PolicyInsightsTab.tsx",
+            "ui2/frontend/src/product-modules/policy/insightPages.ts",
+            "ui2/frontend/tests/PolicyInsightsPaging.test.tsx",
+            "ui2/integration-tests/src/test/java/com/securityexpert/nexus/ui2/integration/schema/AccessPathStoreTest.java",
+            "ui2/persistence-diagnostics/src/main/java/com/securityexpert/nexus/ui2/persistence/accesspath/AccessPathStore.java",
+            "ui2/persistence-diagnostics/src/main/java/com/securityexpert/nexus/ui2/persistence/accesspath/JooqAccessPathStore.java",
+            "ui2/platform-core/src/main/java/com/securityexpert/nexus/ui2/accesspath/sourcereach/PreparedPolicy.java",
+            "ui2/platform-core/src/main/java/com/securityexpert/nexus/ui2/accesspath/sourcereach/SourceReachResult.java",
+            "ui2/platform-core/src/test/java/com/securityexpert/nexus/ui2/accesspath/sourcereach/SourceReachEvaluatorTest.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/accesspath/PathMiddle.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/accesspath/PathMiddleService.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/boot/AccessPathConfiguration.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/pathanalysis/query/PathFirewallRules.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/pathanalysis/topology/MapMiddleSource.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/pathanalysis/topology/TopologyBuilder.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/pathanalysis/topology/TopologyGraph.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/pathanalysis/topology/TopologyView.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/policy/TopologyController.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/privacy/AlreadyProjected.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/privacy/PrivacyMaskingResponseBodyAdvice.java",
+            "ui2/service/src/test/java/com/securityexpert/nexus/ui2/service/accesspath/PathMiddleTest.java",
+            "ui2/service/src/test/java/com/securityexpert/nexus/ui2/service/security/TopologySecurityRouteTest.java"
+          ]
+        }
+      ],
+      "expect": {
+        "now": "partial",
+        "scope": "scoped",
+        "compile": 2,
+        "test_filters": {
+          ":platform-core:test": [
+            "com.securityexpert.nexus.ui2.accesspath.sourcereach.SourceReachEvaluatorTest"
+          ],
+          ":service:test": [
+            "com.securityexpert.nexus.ui2.service.accesspath.PathMiddleTest",
+            "com.securityexpert.nexus.ui2.service.security.TopologySecurityRouteTest"
+          ],
+          ":cli:test": [
+            "com.securityexpert.nexus.ui2.cli.PathTopologyCliParityTest"
+          ]
+        },
+        "vitest_files": [
+          "tests/NetworkMapSwitches.test.tsx",
+          "tests/PolicyInsightsPaging.test.tsx"
+        ],
+        "tsc": true
+      },
+      "gradle_tasks": [
+        ":architecture-tests:test"
+      ],
+      "compile_tasks": []
+    },
+    {
+      "ship": "D20261225-38",
+      "seconds_full": 1040,
+      "logged_reason": "G2763-D38-source-reach-asks-tufin-for-unknown-paths: report is not a PASS for the shipped tree 025ae647a944 (tree, manifest or verdict differ; a shared or build path moved (ui2/architecture-tests/src/test/java/com/securityexpert/nexus/ui2/architecture/A))",
+      "items": [
+        {
+          "changed_files": [
+            "ui2/frontend/src/app-shell/reports/ReportsScreen.tsx",
+            "ui2/frontend/src/modules/policy/api.ts",
+            "ui2/frontend/src/modules/reporting/api.ts",
+            "ui2/frontend/src/modules/reporting/askTufin.ts",
+            "ui2/frontend/src/product-modules/policy/SourceReachMatrix.tsx",
+            "ui2/frontend/src/product-modules/policy/SourceReachPanel.tsx",
+            "ui2/frontend/src/product-modules/policy/sourceReachExport.ts",
+            "ui2/frontend/src/product-modules/policy/sourceReachModel.ts",
+            "ui2/frontend/tests/ReportsSourceReachParameters.test.tsx",
+            "ui2/frontend/tests/SourceReachScreen.test.tsx",
+            "ui2/frontend/tests/askTufin.test.ts",
+            "ui2/platform-core/src/main/java/com/securityexpert/nexus/ui2/accesspath/AccessPathInput.java",
+            "ui2/platform-core/src/test/java/com/securityexpert/nexus/ui2/accesspath/AccessPathInputTest.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/accesspath/AccessPathService.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/boot/ReportConfiguration.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/policy/SourceReachController.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/report/ReportParameters.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/report/ReportsController.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/report/SourceReachFirewalls.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/report/SourceReachPaths.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/report/SourceReachReportBuilder.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/report/SourceReachTufin.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/report/SourceReachView.java",
+            "ui2/service/src/test/java/com/securityexpert/nexus/ui2/service/report/SourceReachReportBuilderTest.java"
+          ],
+          "main_changed": [
+            "ui2/architecture-tests/src/test/java/com/securityexpert/nexus/ui2/architecture/AiviewDiagnosticReadOnlyTest.java",
+            "ui2/cli/src/main/java/com/securityexpert/nexus/ui2/cli/DeviceReadsCli.java",
+            "ui2/cli/src/main/java/com/securityexpert/nexus/ui2/cli/PathTopologyCli.java",
+            "ui2/cli/src/test/java/com/securityexpert/nexus/ui2/cli/PathTopologyCliParityTest.java",
+            "ui2/frontend/src/auth/adminApiPathAnalysis.ts",
+            "ui2/frontend/src/product-modules/policy/PolicyInsightsTab.tsx",
+            "ui2/frontend/src/product-modules/policy/insightPages.ts",
+            "ui2/frontend/src/product-modules/policy/networkmap/NetworkMapPanel.tsx",
+            "ui2/frontend/src/product-modules/policy/networkmap/SwitchCard.tsx",
+            "ui2/frontend/src/product-modules/policy/networkmap/SwitchIcons.tsx",
+            "ui2/frontend/src/product-modules/policy/networkmap/SwitchView.tsx",
+            "ui2/frontend/src/product-modules/policy/networkmap/switchLayout.ts",
+            "ui2/frontend/src/product-modules/policy/networkmap/switchModel.ts",
+            "ui2/frontend/tests/NetworkMapSwitches.test.tsx",
+            "ui2/frontend/tests/PolicyInsightsPaging.test.tsx",
+            "ui2/integration-tests/src/test/java/com/securityexpert/nexus/ui2/integration/schema/AccessPathStoreTest.java",
+            "ui2/persistence-diagnostics/src/main/java/com/securityexpert/nexus/ui2/persistence/accesspath/AccessPathStore.java",
+            "ui2/persistence-diagnostics/src/main/java/com/securityexpert/nexus/ui2/persistence/accesspath/JooqAccessPathStore.java",
+            "ui2/platform-core/src/main/java/com/securityexpert/nexus/ui2/accesspath/sourcereach/PreparedPolicy.java",
+            "ui2/platform-core/src/main/java/com/securityexpert/nexus/ui2/accesspath/sourcereach/SourceReachResult.java",
+            "ui2/platform-core/src/test/java/com/securityexpert/nexus/ui2/accesspath/sourcereach/SourceReachEvaluatorTest.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/accesspath/PathComparisonController.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/accesspath/PathComparisonService.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/accesspath/PathMiddle.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/accesspath/PathMiddleService.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/boot/AccessPathConfiguration.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/device/diagnostic/DiagnosticController.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/device/diagnostic/GenericDeviceReadController.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/pathanalysis/query/PathFirewallRules.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/pathanalysis/topology/MapMiddleSource.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/pathanalysis/topology/TopologyBuilder.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/pathanalysis/topology/TopologyGraph.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/pathanalysis/topology/TopologyView.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/policy/TopologyController.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/privacy/AlreadyProjected.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/privacy/PrivacyMaskingResponseBodyAdvice.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/security/ActionRegistry.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/security/GateChain.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/security/routes/OperationsRoutes.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/security/routes/ReportingRoutes.java",
+            "ui2/service/src/test/java/com/securityexpert/nexus/ui2/service/accesspath/AccessPathServiceTest.java",
+            "ui2/service/src/test/java/com/securityexpert/nexus/ui2/service/accesspath/PathComparisonServiceTest.java",
+            "ui2/service/src/test/java/com/securityexpert/nexus/ui2/service/accesspath/PathMiddleTest.java",
+            "ui2/service/src/test/java/com/securityexpert/nexus/ui2/service/device/diagnostic/ApicMeasurementServiceTest.java",
+            "ui2/service/src/test/java/com/securityexpert/nexus/ui2/service/device/diagnostic/CitrixAdcMeasurementServiceTest.java",
+            "ui2/service/src/test/java/com/securityexpert/nexus/ui2/service/device/diagnostic/F5MeasurementServiceTest.java",
+            "ui2/service/src/test/java/com/securityexpert/nexus/ui2/service/device/diagnostic/GenericDeviceReadControllerTest.java",
+            "ui2/service/src/test/java/com/securityexpert/nexus/ui2/service/security/MachineGateTest.java",
+            "ui2/service/src/test/java/com/securityexpert/nexus/ui2/service/security/TopologySecurityRouteTest.java",
+            "ui2/service/src/test/resources/authorization/route-authorization-decision-table.golden.txt",
+            "ui2/service/src/test/resources/authorization/route-authorization-operations.golden.txt",
+            "ui2/service/src/test/resources/authorization/route-authorization-reporting.golden.txt"
+          ]
+        },
+        {
+          "changed_files": [
+            "tools/delivery/hosta_test_run_remote.py",
+            "tools/delivery/ops/seat_intake.py",
+            "tools/tests/test_delivery_ops_seat_intake.py",
+            "tools/tests/test_hosta_test_origin.py"
+          ],
+          "main_changed": [
+            "ui2/cli/src/main/java/com/securityexpert/nexus/ui2/cli/PathTopologyCli.java",
+            "ui2/cli/src/test/java/com/securityexpert/nexus/ui2/cli/PathTopologyCliParityTest.java",
+            "ui2/frontend/src/auth/adminApiPathAnalysis.ts",
+            "ui2/frontend/src/product-modules/policy/PolicyInsightsTab.tsx",
+            "ui2/frontend/src/product-modules/policy/insightPages.ts",
+            "ui2/frontend/src/product-modules/policy/networkmap/NetworkMapPanel.tsx",
+            "ui2/frontend/src/product-modules/policy/networkmap/SwitchCard.tsx",
+            "ui2/frontend/src/product-modules/policy/networkmap/SwitchIcons.tsx",
+            "ui2/frontend/src/product-modules/policy/networkmap/SwitchView.tsx",
+            "ui2/frontend/src/product-modules/policy/networkmap/switchLayout.ts",
+            "ui2/frontend/src/product-modules/policy/networkmap/switchModel.ts",
+            "ui2/frontend/tests/NetworkMapSwitches.test.tsx",
+            "ui2/frontend/tests/PolicyInsightsPaging.test.tsx",
+            "ui2/integration-tests/src/test/java/com/securityexpert/nexus/ui2/integration/schema/AccessPathStoreTest.java",
+            "ui2/persistence-diagnostics/src/main/java/com/securityexpert/nexus/ui2/persistence/accesspath/AccessPathStore.java",
+            "ui2/persistence-diagnostics/src/main/java/com/securityexpert/nexus/ui2/persistence/accesspath/JooqAccessPathStore.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/accesspath/PathMiddle.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/accesspath/PathMiddleService.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/boot/AccessPathConfiguration.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/pathanalysis/query/PathFirewallRules.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/pathanalysis/topology/MapMiddleSource.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/pathanalysis/topology/TopologyBuilder.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/pathanalysis/topology/TopologyGraph.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/pathanalysis/topology/TopologyView.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/policy/TopologyController.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/privacy/AlreadyProjected.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/privacy/PrivacyMaskingResponseBodyAdvice.java",
+            "ui2/service/src/test/java/com/securityexpert/nexus/ui2/service/accesspath/PathMiddleTest.java",
+            "ui2/service/src/test/java/com/securityexpert/nexus/ui2/service/security/TopologySecurityRouteTest.java"
+          ]
+        }
+      ],
+      "expect": {
+        "now": "partial",
+        "scope": "full",
+        "compile": 28,
+        "test_filters": {
+          ":platform-core:test": [
+            "com.securityexpert.nexus.ui2.accesspath.AccessPathInputTest",
+            "com.securityexpert.nexus.ui2.accesspath.sourcereach.SourceReachEvaluatorTest"
+          ],
+          ":service:test": [
+            "com.securityexpert.nexus.ui2.service.accesspath.AccessPathServiceTest",
+            "com.securityexpert.nexus.ui2.service.accesspath.PathComparisonServiceTest",
+            "com.securityexpert.nexus.ui2.service.accesspath.PathMiddleTest",
+            "com.securityexpert.nexus.ui2.service.device.diagnostic.ApicMeasurementServiceTest",
+            "com.securityexpert.nexus.ui2.service.device.diagnostic.CitrixAdcMeasurementServiceTest",
+            "com.securityexpert.nexus.ui2.service.device.diagnostic.F5MeasurementServiceTest",
+            "com.securityexpert.nexus.ui2.service.device.diagnostic.GenericDeviceReadControllerTest",
+            "com.securityexpert.nexus.ui2.service.report.SourceReachReportBuilderTest",
+            "com.securityexpert.nexus.ui2.service.security.MachineGateTest",
+            "com.securityexpert.nexus.ui2.service.security.TopologySecurityRouteTest"
+          ],
+          ":cli:test": [
+            "com.securityexpert.nexus.ui2.cli.PathTopologyCliParityTest"
+          ]
+        },
+        "vitest_files": [
+          "tests/NetworkMapSwitches.test.tsx",
+          "tests/PolicyInsightsPaging.test.tsx",
+          "tests/ReportsSourceReachParameters.test.tsx",
+          "tests/SourceReachScreen.test.tsx",
+          "tests/askTufin.test.ts"
+        ],
+        "tsc": true
+      },
+      "gradle_tasks": [],
+      "compile_tasks": []
+    },
+    {
+      "ship": "D20261225-39",
+      "seconds_full": 1002,
+      "logged_reason": "G2782-D21-peer-fg609-narrowing-answers: report is not a PASS for the shipped tree 934d4bdc6987 (tree, manifest or verdict differ; main or another item also changed 1 of the lane's files)",
+      "items": [
+        {
+          "changed_files": [
+            "docs/design/RULE_TIGHTENING_FROM_LOG_DRAFT_2026_12_24.md",
+            "ui2/frontend/src/modules/policy/api.ts",
+            "ui2/frontend/src/product-modules/policy/PolicyRuleNarrowing.tsx",
+            "ui2/frontend/src/product-modules/policy/PolicyRuleReplies.tsx",
+            "ui2/frontend/src/product-modules/policy/PolicyRuleTightening.tsx",
+            "ui2/frontend/src/product-modules/policy/offlineCsv.ts",
+            "ui2/frontend/tests/PolicyRuleTightening.test.tsx",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/policy/RuleTighteningAnalysis.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/policy/RuleTighteningCells.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/policy/RuleTighteningReplies.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/policy/RuleTighteningValidator.java",
+            "ui2/service/src/test/java/com/securityexpert/nexus/ui2/service/policy/OfflineAnalysisControllerTest.java",
+            "ui2/service/src/test/java/com/securityexpert/nexus/ui2/service/policy/PolicyCleanupUploadedLogTest.java",
+            "ui2/service/src/test/java/com/securityexpert/nexus/ui2/service/policy/RuleTighteningAnalysisTest.java",
+            "ui2/service/src/test/java/com/securityexpert/nexus/ui2/service/policy/RuleTighteningTest.java"
+          ],
+          "main_changed": [
+            "ui2/cli/src/main/java/com/securityexpert/nexus/ui2/cli/PathTopologyCli.java",
+            "ui2/cli/src/test/java/com/securityexpert/nexus/ui2/cli/PathTopologyCliParityTest.java",
+            "ui2/frontend/src/app-shell/reports/ReportsScreen.tsx",
+            "ui2/frontend/src/auth/adminApiPathAnalysis.ts",
+            "ui2/frontend/src/modules/policy/api.ts",
+            "ui2/frontend/src/modules/reporting/api.ts",
+            "ui2/frontend/src/modules/reporting/askTufin.ts",
+            "ui2/frontend/src/product-modules/policy/PolicyInsightsTab.tsx",
+            "ui2/frontend/src/product-modules/policy/SourceReachMatrix.tsx",
+            "ui2/frontend/src/product-modules/policy/SourceReachPanel.tsx",
+            "ui2/frontend/src/product-modules/policy/insightPages.ts",
+            "ui2/frontend/src/product-modules/policy/networkmap/NetworkMapPanel.tsx",
+            "ui2/frontend/src/product-modules/policy/networkmap/SwitchCard.tsx",
+            "ui2/frontend/src/product-modules/policy/networkmap/SwitchIcons.tsx",
+            "ui2/frontend/src/product-modules/policy/networkmap/SwitchView.tsx",
+            "ui2/frontend/src/product-modules/policy/networkmap/switchLayout.ts",
+            "ui2/frontend/src/product-modules/policy/networkmap/switchModel.ts",
+            "ui2/frontend/src/product-modules/policy/sourceReachExport.ts",
+            "ui2/frontend/src/product-modules/policy/sourceReachModel.ts",
+            "ui2/frontend/tests/NetworkMapSwitches.test.tsx",
+            "ui2/frontend/tests/PolicyInsightsPaging.test.tsx",
+            "ui2/frontend/tests/ReportsSourceReachParameters.test.tsx",
+            "ui2/frontend/tests/SourceReachScreen.test.tsx",
+            "ui2/frontend/tests/askTufin.test.ts",
+            "ui2/integration-tests/src/test/java/com/securityexpert/nexus/ui2/integration/schema/AccessPathStoreTest.java",
+            "ui2/persistence-diagnostics/src/main/java/com/securityexpert/nexus/ui2/persistence/accesspath/AccessPathStore.java",
+            "ui2/persistence-diagnostics/src/main/java/com/securityexpert/nexus/ui2/persistence/accesspath/JooqAccessPathStore.java",
+            "ui2/platform-core/src/main/java/com/securityexpert/nexus/ui2/accesspath/AccessPathInput.java",
+            "ui2/platform-core/src/test/java/com/securityexpert/nexus/ui2/accesspath/AccessPathInputTest.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/accesspath/AccessPathService.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/accesspath/PathMiddle.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/accesspath/PathMiddleService.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/boot/AccessPathConfiguration.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/boot/ReportConfiguration.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/pathanalysis/query/PathFirewallRules.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/pathanalysis/topology/MapMiddleSource.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/pathanalysis/topology/TopologyBuilder.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/pathanalysis/topology/TopologyGraph.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/pathanalysis/topology/TopologyView.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/policy/SourceReachController.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/policy/TopologyController.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/privacy/AlreadyProjected.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/privacy/PrivacyMaskingResponseBodyAdvice.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/report/ReportParameters.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/report/ReportsController.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/report/SourceReachFirewalls.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/report/SourceReachPaths.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/report/SourceReachReportBuilder.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/report/SourceReachTufin.java",
+            "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/report/SourceReachView.java",
+            "ui2/service/src/test/java/com/securityexpert/nexus/ui2/service/accesspath/PathMiddleTest.java",
+            "ui2/service/src/test/java/com/securityexpert/nexus/ui2/service/report/SourceReachReportBuilderTest.java",
+            "ui2/service/src/test/java/com/securityexpert/nexus/ui2/service/security/TopologySecurityRouteTest.java"
+          ]
+        }
+      ],
+      "expect": {
+        "now": "partial",
+        "scope": "scoped",
+        "compile": 4,
+        "test_filters": {
+          ":platform-core:test": [
+            "com.securityexpert.nexus.ui2.accesspath.AccessPathInputTest"
+          ],
+          ":service:test": [
+            "com.securityexpert.nexus.ui2.service.accesspath.PathMiddleTest",
+            "com.securityexpert.nexus.ui2.service.policy.OfflineAnalysisControllerTest",
+            "com.securityexpert.nexus.ui2.service.policy.PolicyCleanupUploadedLogTest",
+            "com.securityexpert.nexus.ui2.service.policy.RuleTighteningAnalysisTest",
+            "com.securityexpert.nexus.ui2.service.policy.RuleTighteningTest",
+            "com.securityexpert.nexus.ui2.service.report.SourceReachReportBuilderTest",
+            "com.securityexpert.nexus.ui2.service.security.TopologySecurityRouteTest"
+          ],
+          ":cli:test": [
+            "com.securityexpert.nexus.ui2.cli.PathTopologyCliParityTest"
+          ]
+        },
+        "vitest_files": [
+          "tests/NetworkMapSwitches.test.tsx",
+          "tests/PolicyInsightsPaging.test.tsx",
+          "tests/PolicyRuleTightening.test.tsx",
+          "tests/ReportsSourceReachParameters.test.tsx",
+          "tests/SourceReachScreen.test.tsx",
+          "tests/askTufin.test.ts"
+        ],
+        "tsc": true
+      },
+      "gradle_tasks": [
+        ":service:test",
+        ":app:test",
+        ":architecture-tests:test"
+      ],
+      "compile_tasks": []
+    }
+  ]
+}

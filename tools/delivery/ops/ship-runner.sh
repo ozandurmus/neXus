@@ -1018,7 +1018,16 @@ ship_iteration() {
 }
 
 # ship_housekeeping: the expensive passes, after the start attempt and rate-limited (loop speed, lane G1646).
+# nightly_ci_check: once a day, one ALERT line when the latest scheduled GitHub run (the nightly full regression) did not
+# succeed (nightly_ci_alert.py; setting nightly_ci_check_at, "off" disables). A warning only, never a gate.
+nightly_ci_check() {
+  local line
+  line=$(python3 "$OPS_DIR/nightly_ci_alert.py" "$OPS_STATE" "$REPO" "$(ops_setting nightly_ci_check_at 12:00)" 2>/dev/null)
+  [ -n "$line" ] && log "$line"
+  return 0
+}
 ship_housekeeping() {
+  nightly_ci_check
   [ -e "$SQ/PAUSED" ] && return 0
   supersede_due && timed supersede supersede_duplicates
   timed scan scan_conflicts

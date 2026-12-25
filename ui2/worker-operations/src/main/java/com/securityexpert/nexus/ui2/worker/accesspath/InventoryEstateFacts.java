@@ -33,8 +33,8 @@ import com.securityexpert.nexus.ui2.persistence.runtime.EndpointAddress;
 /**
  * The inventory side of a rule query. A Tufin firewall is found by its exact name: the device's observed hostname, else the
  * cluster of that name (all its members), else the declared name, else the management address the Tufin device list carries
- * for it. A name or address two unrelated devices carry finds none. A Check Point virtual system none of these finds is found
- * by the name its gateways report for it. The firewalls of a policy are those
+ * for it. A name or address two unrelated devices carry finds none. A Check Point virtual system none of these finds, or one
+ * a policy is bound to, is found by the name its gateways report for it. The firewalls of a policy are those
  * {@link PolicyBindings} names, each in the virtual system it is bound in. Lives for one run.
  */
 final class InventoryEstateFacts implements EstateFacts {
@@ -79,7 +79,7 @@ final class InventoryEstateFacts implements EstateFacts {
         }
         if (found.isEmpty()) found = byAddress(name, family, ofVendor);
         if (found.isEmpty()) {
-            return family == FirewallContext.Family.CHECK_POINT ? virtualSystem(name, ofVendor)
+            return family == FirewallContext.Family.CHECK_POINT ? virtualSystem(name)
                     : Facts.missing("NOT_IN_INVENTORY");
         }
         return facts(found);
@@ -89,20 +89,28 @@ final class InventoryEstateFacts implements EstateFacts {
      * The networks of a virtual system found by {@link VirtualSystemLookup}. The installed policy stays unknown: what is
      * stored of a gateway is its own, not its virtual system's.
      */
-    private Facts virtualSystem(String name, List<DeviceSummaryRecord> checkPoint) {
-        // Every virtual system name of the Check Point gateways' latest runs; read once per run of a query.
-        if (virtualSystems == null) virtualSystems = new VirtualSystemLookup(checkPoint, inventory::findLatestRun);
+    private Facts virtualSystem(String name) {
         Set<String> networks = new LinkedHashSet<>();
         Set<String> outside = new LinkedHashSet<>();
         outside.add("outside");
         Map<String, Boolean> zones = new HashMap<>();
         Instant oldest = null;
-        for (VirtualSystemLookup.Held held : virtualSystems.find(name)) {
+        for (VirtualSystemLookup.Held held : virtualSystems().find(name)) {
             context(held.context(), networks, outside, zones);
             if (oldest == null || held.collectedAt().isBefore(oldest)) oldest = held.collectedAt();
         }
         if (oldest == null) return Facts.missing("NOT_IN_INVENTORY");
         return new Facts(null, new ArrayList<>(networks), outside, zones, null, oldest, true);
+    }
+
+    /** Every virtual system name of the Check Point gateways' latest runs; read once per run of a query. */
+    private VirtualSystemLookup virtualSystems() {
+        if (virtualSystems == null) {
+            virtualSystems = new VirtualSystemLookup(
+                    all().stream().filter(d -> vendor(d.vendorHint(), FirewallContext.Family.CHECK_POINT)).toList(),
+                    inventory::findLatestRun);
+        }
+        return virtualSystems;
     }
 
     private static boolean several(List<DeviceSummaryRecord> found) {
@@ -229,13 +237,22 @@ final class InventoryEstateFacts implements EstateFacts {
             Set<String> own = new LinkedHashSet<>();
             Set<String> exits = new LinkedHashSet<>();
             Map<String, Boolean> memberZones = new HashMap<>();
-            if (run != null) {
+            Instant at = null;
+            // A Check Point target that may stand for a virtual system: the networks its gateways hold for that name.
+            List<VirtualSystemLookup.Held> held = family == FirewallContext.Family.CHECK_POINT && !target.name().isBlank()
+                    && (run == null || !target.context().isEmpty()) ? virtualSystems().find(target.name()) : List.of();
+            for (VirtualSystemLookup.Held member : held) {
+                context(member.context(), own, exits, memberZones);
+                if (at == null || member.collectedAt().isBefore(at)) at = member.collectedAt();
+            }
+            if (held.isEmpty() && run != null) {
+                at = run.collectedAt();
                 for (InventoryContext context : run.contexts()) {
                     if (bound(context.context(), target.context(), family)) context(context, own, exits, memberZones);
                 }
             }
             if (own.isEmpty()) unknown++;
-            else if (oldest == null || run.collectedAt().isBefore(oldest)) oldest = run.collectedAt();
+            else if (oldest == null || at.isBefore(oldest)) oldest = at;
             networks.addAll(own);
             outside.addAll(exits);
             memberZones.forEach((zone, external) -> {

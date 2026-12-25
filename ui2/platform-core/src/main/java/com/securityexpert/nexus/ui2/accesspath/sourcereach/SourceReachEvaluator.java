@@ -28,6 +28,7 @@ import com.securityexpert.nexus.ui2.accesspath.sourcereach.SourceReachResult.Sou
  */
 public final class SourceReachEvaluator {
 
+    /** The rows a caller that names no limit gets per source. */
     public static final int MAX_ROWS = 2000;
     public static final String SOURCE_NOT_READABLE = "SOURCE_NOT_READABLE";
 
@@ -47,22 +48,116 @@ public final class SourceReachEvaluator {
      * caller with a time limit can end the computation by throwing from it.
      */
     public static SourceReachResult evaluate(SourceReachInput input, Runnable checkpoint) {
-        checkpoint.run();
-        PreparedPolicy entry = new PreparedPolicy(input.entry(), input.asOf());
-        List<PreparedPolicy> others = input.others().stream()
-                .filter(p -> !p.snapshot().metadata().id().equals(entry.id))
+        Reach reach = reach(input, checkpoint);
+        String entry = input.entry().snapshot().metadata().id();
+        List<Second> others = input.others().stream()
+                .filter(p -> !p.snapshot().metadata().id().equals(entry))
                 .map(p -> {
                     checkpoint.run();
-                    return new PreparedPolicy(p, input.asOf());
+                    return new Second(p, input.asOf());
                 }).toList();
         List<SourceAnswer> answers = new ArrayList<>();
-        for (String text : input.sources()) {
-            var source = Intervals.network(text);
-            answers.add(source.isEmpty()
-                    ? new SourceAnswer(text, SOURCE_NOT_READABLE, 0, 0, List.of(), 0)
-                    : new Run(input, entry, others, text.strip(), source.get(), checkpoint).answer(text));
+        for (int s = 0; s < reach.sources().size(); s++) {
+            SourceAnswer answer = reach.sources().get(s);
+            List<Row> rows = new ArrayList<>();
+            for (int r = 0; r < answer.rows().size(); r++) {
+                Row row = answer.rows().get(r);
+                Question question = reach.questions().get(s).get(r);
+                rows.add(question == null ? row : new Row(row.entryRule(), row.sourceProven(), row.destination(),
+                        row.addresses(), row.services(), row.state(), row.entry(),
+                        others.stream().map(p -> p.cell(question, input.workLimit(), checkpoint)).toList()));
+            }
+            answers.add(new SourceAnswer(answer.source(), answer.problem(), answer.entryRules(),
+                    answer.destinationAnyLeftOut(), rows, answer.rowsLeftOut()));
         }
         return new SourceReachResult(answers);
+    }
+
+    /**
+     * The first half of {@link #evaluate}: the rows of each source with the entry policy's answer alone ({@code others} of
+     * the input are not read), and per row what another policy is asked. A caller that compares the rows with one policy
+     * after the other, or with some of them only, gets from {@link Second#cell} the cells {@link #evaluate} would.
+     */
+    public static Reach reach(SourceReachInput input, Runnable checkpoint) {
+        checkpoint.run();
+        PreparedPolicy entry = new PreparedPolicy(input.entry(), input.asOf());
+        List<SourceAnswer> answers = new ArrayList<>();
+        List<List<Question>> questions = new ArrayList<>();
+        for (String text : input.sources()) {
+            var source = Intervals.network(text);
+            if (source.isEmpty()) {
+                answers.add(new SourceAnswer(text, SOURCE_NOT_READABLE, 0, 0, List.of(), 0));
+                questions.add(List.of());
+                continue;
+            }
+            Run run = new Run(input, entry, text.strip(), source.get(), checkpoint);
+            answers.add(run.answer(text));
+            questions.add(run.questions);
+        }
+        return new Reach(answers, questions);
+    }
+
+    /**
+     * @param sources   one answer per source; a row's {@code others} is empty
+     * @param questions per source, one per row in the rows' order; {@code null} for a row that is not compared
+     */
+    public record Reach(List<SourceAnswer> sources, List<List<Question>> questions) {
+    }
+
+    /** What one row asks of a second policy; where {@code reason} is given the answer is UNKNOWN for it. */
+    public static final class Question {
+        private final Intervals source;
+        private final Intervals destination;
+        private final PortSet ports;
+        private final String reason;
+
+        private Question(Intervals source, Intervals destination, PortSet ports, String reason) {
+            this.source = source;
+            this.destination = destination;
+            this.ports = ports;
+            this.reason = reason;
+        }
+    }
+
+    /** A second policy, its rules read once. One instance is used by one thread at a time. */
+    public static final class Second {
+        private final PreparedPolicy policy;
+
+        public Second(SourceReachInput.Policy policy, java.time.Instant asOf) {
+            this.policy = new PreparedPolicy(policy, asOf);
+        }
+
+        public Cell cell(Question question, int workLimit, Runnable checkpoint) {
+            return question.reason != null ? unknown(policy, question.reason)
+                    : SourceReachEvaluator.cell(policy, question.source, question.destination, question.ports, workLimit,
+                            checkpoint);
+        }
+    }
+
+    private static Cell unknown(PreparedPolicy policy, String reason) {
+        return new Cell(policy.id, policy.name, CellValue.UNKNOWN, SourceReachResult.BASIS, List.of(reason), List.of());
+    }
+
+    private static Cell cell(PreparedPolicy policy, Intervals source, Intervals destination, PortSet ports, int workLimit,
+            Runnable checkpoint) {
+        checkpoint.run();
+        List<Decided> decided;
+        try {
+            decided = policy.decide(source, destination, ports, new PreparedPolicy.Budget(workLimit));
+        } catch (PreparedPolicy.WorkLimit limit) {
+            return unknown(policy, PreparedPolicy.WORK_LIMIT);
+        }
+        Set<String> reasons = new LinkedHashSet<>();
+        boolean passes = false;
+        boolean dropped = false;
+        for (Decided d : decided) {
+            passes |= d.verdict() == PortVerdict.PASSES;
+            dropped |= d.verdict() == PortVerdict.DROPPED;
+            if (d.verdict() == PortVerdict.UNKNOWN) reasons.add(d.reason());
+        }
+        CellValue value = !reasons.isEmpty() ? CellValue.UNKNOWN : passes && dropped ? CellValue.PARTLY
+                : passes ? CellValue.PASSES : CellValue.BLOCKED;
+        return new Cell(policy.id, policy.name, value, SourceReachResult.BASIS, List.copyOf(reasons), results(decided));
     }
 
     /** What an inline layer's rules are limited to by the rules above them. */
@@ -73,21 +168,19 @@ public final class SourceReachEvaluator {
     private static final class Run {
         private final SourceReachInput input;
         private final PreparedPolicy entry;
-        private final List<PreparedPolicy> others;
         private final Intervals source;
         private final Intervals ownSubnets;
         private final Runnable checkpoint;
         private final List<Row> rows = new ArrayList<>();
+        private final List<Question> questions = new ArrayList<>();
         private int entryRules;
         private int destinationAny;
         private int rowsLeftOut;
 
-        Run(SourceReachInput input, PreparedPolicy entry, List<PreparedPolicy> others, String text, Intervals source,
-                Runnable checkpoint) {
+        Run(SourceReachInput input, PreparedPolicy entry, String text, Intervals source, Runnable checkpoint) {
             this.checkpoint = checkpoint;
             this.input = input;
             this.entry = entry;
-            this.others = others;
             this.source = source;
             List<Intervals> own = new ArrayList<>();
             if (text.indexOf('/') >= 0) own.add(source);
@@ -159,7 +252,7 @@ public final class SourceReachEvaluator {
             if (unreadable) {
                 String reason = addresses.problems().stream().findFirst().orElse(PolicyObjects.UNRESOLVED_OBJECT);
                 row(() -> new Row(rule, proven, leaf.name(), "", services, RowState.COMPARED, unknown(entry, reason),
-                        others.stream().map(p -> unknown(p, reason)).toList()));
+                        List.of()), new Question(null, null, null, reason));
                 return;
             }
             Intervals set = addresses.upper();
@@ -176,44 +269,21 @@ public final class SourceReachEvaluator {
                 return;
             }
             row(() -> new Row(rule, proven, leaf.name(), rest.text(), services, RowState.COMPARED,
-                    serviceProblem == null ? cell(entry, rest, ports) : unknown(entry, serviceProblem),
-                    others.stream().map(p -> serviceProblem == null ? cell(p, rest, ports) : unknown(p, serviceProblem))
-                            .toList()));
+                    serviceProblem == null ? cell(entry, source, rest, ports, input.workLimit(), checkpoint)
+                            : unknown(entry, serviceProblem), List.of()),
+                    new Question(source, rest, ports, serviceProblem));
         }
 
         private void state(RuleRef rule, boolean proven, Leaf leaf, Intervals addresses, List<String> services, RowState state) {
-            row(() -> new Row(rule, proven, leaf.name(), addresses.text(), services, state, null, List.of()));
+            row(() -> new Row(rule, proven, leaf.name(), addresses.text(), services, state, null, List.of()), null);
         }
 
         /** A row beyond the limit is counted and not computed. */
-        private void row(java.util.function.Supplier<Row> row) {
-            if (rows.size() < MAX_ROWS) rows.add(row.get());
-            else rowsLeftOut++;
-        }
-
-        private static Cell unknown(PreparedPolicy policy, String reason) {
-            return new Cell(policy.id, policy.name, CellValue.UNKNOWN, SourceReachResult.BASIS, List.of(reason), List.of());
-        }
-
-        private Cell cell(PreparedPolicy policy, Intervals destination, PortSet ports) {
-            checkpoint.run();
-            List<Decided> decided;
-            try {
-                decided = policy.decide(source, destination, ports, new PreparedPolicy.Budget(input.workLimit()));
-            } catch (PreparedPolicy.WorkLimit limit) {
-                return unknown(policy, PreparedPolicy.WORK_LIMIT);
-            }
-            Set<String> reasons = new LinkedHashSet<>();
-            boolean passes = false;
-            boolean dropped = false;
-            for (Decided d : decided) {
-                passes |= d.verdict() == PortVerdict.PASSES;
-                dropped |= d.verdict() == PortVerdict.DROPPED;
-                if (d.verdict() == PortVerdict.UNKNOWN) reasons.add(d.reason());
-            }
-            CellValue value = !reasons.isEmpty() ? CellValue.UNKNOWN : passes && dropped ? CellValue.PARTLY
-                    : passes ? CellValue.PASSES : CellValue.BLOCKED;
-            return new Cell(policy.id, policy.name, value, SourceReachResult.BASIS, List.copyOf(reasons), results(decided));
+        private void row(java.util.function.Supplier<Row> row, Question question) {
+            if (rows.size() < input.rowLimit()) {
+                rows.add(row.get());
+                questions.add(question);
+            } else rowsLeftOut++;
         }
     }
 
