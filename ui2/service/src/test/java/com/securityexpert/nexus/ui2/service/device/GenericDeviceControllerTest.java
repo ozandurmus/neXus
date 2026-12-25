@@ -205,6 +205,32 @@ class GenericDeviceControllerTest {
     }
 
     @Test
+    void aConfirmedSwitchShowsItsNextReadAndTheAgeAndStalenessOfTheCompleteOne() {
+        var enrolled = new DeviceSummaryRecord("dev-5", "gateway", "cisco_nxos", DeviceEnrollmentState.ENROLLED,
+                Optional.of(HOST), Optional.empty(), Optional.empty(), Optional.empty(), Optional.empty(), Optional.empty(),
+                Optional.empty(), Optional.empty(), Optional.empty(), Optional.of(ADDRESS), Optional.of(ADDRESS));
+        when(devices.listGeneric()).thenReturn(List.of(enrolled, summary("dev-2", Optional.empty())));
+        var complete = Instant.parse("2026-12-23T03:01:00Z"); // 06:01 Istanbul
+        when(switchReads.latestCompleteReadAt("dev-5")).thenReturn(Optional.of(complete));
+        var now = java.time.Clock.fixed(Instant.parse("2026-12-25T09:00:00Z"), java.time.ZoneOffset.UTC);
+
+        for (boolean on : new boolean[] {true, false}) {
+            var rows = rows(new GenericDeviceController(devices, DeviceDeclaredNameRepository.NONE, connections,
+                    new TopologyNamePseudonymizer(new byte[32]), switchReads, jobs, sources, family -> on, now)
+                    .list(request(false)).getBody());
+            var row = rows.get(0);
+            assertEquals(complete.toString(), row.get("last_complete_read_at"));
+            assertEquals(true, row.get("read_stale"), "the read of 24 December was missed more than 24 hours ago");
+            assertEquals(on ? "2026-12-26T03:00:00Z" : null, row.get("next_scheduled_read_at"));
+            assertEquals(!on, row.get("scheduled_reads_off"));
+            // A draft, disabled switch has no planned read and no age.
+            assertNull(rows.get(1).get("next_scheduled_read_at"));
+            assertNull(rows.get(1).get("last_complete_read_at"));
+            assertNull(rows.get(1).get("read_stale"));
+        }
+    }
+
+    @Test
     void theReplayViewerGetsPseudonymsAndNoAddress() {
         var response = controller.list(request(true)).getBody();
         String all = response.body().toString();

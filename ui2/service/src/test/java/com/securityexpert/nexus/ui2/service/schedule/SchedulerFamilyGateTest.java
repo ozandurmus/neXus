@@ -24,6 +24,7 @@ import com.securityexpert.nexus.ui2.persistence.artefact.BackupPolicyRepository;
 import com.securityexpert.nexus.ui2.platform.JobWindowPolicy;
 import com.securityexpert.nexus.ui2.service.device.backup.BackupCollectService;
 import com.securityexpert.nexus.ui2.service.device.backup.BackupScheduler;
+import com.securityexpert.nexus.ui2.service.device.GenericDailyReadService;
 import com.securityexpert.nexus.ui2.service.device.configuration.ConfigurationCollectService;
 import com.securityexpert.nexus.ui2.service.device.configuration.ConfigurationRefreshScheduler;
 import com.securityexpert.nexus.ui2.service.device.diagnostic.SystemLogCollectionScheduler;
@@ -54,12 +55,16 @@ class SchedulerFamilyGateTest {
         var collect = mock(InventoryCollectService.class);
         when(collect.requestCollectAll(anyString())).thenReturn(new InventoryCollectService.BulkOutcome(1, 1, 0));
         var toggle = new Toggle(ScheduledJobFamily.NIGHTLY_INVENTORY);
-        var scheduler = new NightlyInventoryScheduler(collect, toggle);
+        var generic = mock(GenericDailyReadService.class);
+        var scheduler = new NightlyInventoryScheduler(collect, toggle, generic);
         scheduler.nightly();
-        verifyNoInteractions(collect);
+        scheduler.genericDailyRead();
+        verifyNoInteractions(collect, generic);
         toggle.on.set(true);
         scheduler.nightly();
         verify(collect).requestCollectAll(NightlyInventoryScheduler.ACTOR);
+        scheduler.genericDailyRead();
+        verify(generic).submitDue(NightlyInventoryScheduler.ACTOR);
     }
 
     @Test

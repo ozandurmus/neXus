@@ -38,8 +38,8 @@ const PAGE_SIZES = [50, 100, 200] as const;
  * Operations > Device health > Generic Devices (PO 2026-12-24): switches, routers, ACI, NetScaler and F5, kept out of Inventory, with
  * whether Overwatch can reach each one. Counted tiles, search, kind filters and sorting (all in the address), one compact row
  * per device and the same three actions for one device or many: the connection check (opens a connection and closes it: no
- * login and no command), the identity confirmation and the read of a Cisco Nexus switch, a Cisco APIC or a NetScaler, by hand
- * only. Every request is the per-device one, so each device keeps its own admission, job and audit line.
+ * login and no command), the identity confirmation and the read of a Cisco Nexus switch, a Cisco APIC or a NetScaler. The read
+ * also runs once a day on its own. Every request is the per-device one, so each device keeps its own admission, job and audit line.
  */
 export function GenericDevicesPanel({ pollMs = 3000, refreshMs = 5000 }: { readonly pollMs?: number; readonly refreshMs?: number }) {
   const { data, error, rawError, reload, refresh } = useGenericDevices();
@@ -164,7 +164,7 @@ export function GenericDevicesPanel({ pollMs = 3000, refreshMs = 5000 }: { reado
   return (
     <Stack spacing={1.5} data-testid="generic-devices-panel">
       <Typography variant="body2" sx={{ color: m3.onSurfaceVar }}>
-        {`Switches, routers, ACI, NetScaler and F5. Each enabled device gets one connection check every ${data.check_interval_minutes} minutes: a connection is opened and closed, with no login and no command. Two failed checks in a row turn a device to "not reachable". A Cisco Nexus switch, a Cisco APIC or a NetScaler is read only when someone starts it here.`}
+        {`Switches, routers, ACI, NetScaler and F5. Each enabled device gets one connection check every ${data.check_interval_minutes} minutes: a connection is opened and closed, with no login and no command. Two failed checks in a row turn a device to "not reachable". A confirmed Cisco Nexus switch, Cisco APIC or NetScaler is read once a day at 06:00 (Europe/Istanbul) and when someone starts it here; its data is stale 24 hours after a missed scheduled read. F5 has no scheduled read.`}
       </Typography>
       <Stack direction="row" spacing={1.5} alignItems="center" flexWrap="wrap" useFlexGap>
         <Typography variant="body2" data-testid="generic-count">
@@ -193,7 +193,7 @@ export function GenericDevicesPanel({ pollMs = 3000, refreshMs = 5000 }: { reado
               onClear={() => setSelected(new Set())} onStart={start} />
           )}
           <Box sx={{ overflowX: "auto" }}>
-            <Box sx={{ minWidth: 1360 }}>
+            <Box sx={{ minWidth: 1730 }}>
               <DataTable<GenericDeviceRow> ariaLabel="Generic devices" testId="generic-table" maxHeight="70vh"
                 columns={genericColumns(selection, open)} rows={shown.slice(offset, offset + size)} rowKey={(d) => d.device_id}
                 actions={rowMenu} onRowClick={(d) => open(d.device_id)} sort={sort}

@@ -1,5 +1,5 @@
 import type { GenericDeviceRow, GenericReadView } from "../../auth/adminApi";
-import { relativeAge } from "../../ui-kit/time";
+import { formatStamp, relativeAge } from "../../ui-kit/time";
 
 /** What each command row of a switch read (N) or request of an APIC read (A) holds; only the classes with a count are listed beside a device. */
 const ROW_NAMES: Readonly<Record<string, string>> = {
@@ -48,6 +48,21 @@ export function reasonWords(reason: string | null): string {
 }
 
 const TERMINAL = new Set(["COMPLETED", "FAILED", "REJECTED", "CANCELLED", "OUTCOME_UNKNOWN", "RECONCILED"]);
+
+/** The age of the last read that answered every class; a read that answered only some is not one. */
+export function completeReadWords(d: GenericDeviceRow): string {
+  if (!d.read_supported) return "—";
+  return d.last_complete_read_at ? relativeAge(d.last_complete_read_at) : "no complete read";
+}
+
+/** The next daily read, or why none is planned. */
+export function plannedReadWords(d: GenericDeviceRow): string {
+  if (d.next_scheduled_read_at) return formatStamp(d.next_scheduled_read_at);
+  if (!d.read_supported) return "no scheduled read";
+  if (d.disabled) return "none: disabled";
+  if (d.enrollment_state === "DRAFT") return "none: identity not confirmed";
+  return d.scheduled_reads_off ? "none: scheduled reads are off" : "none";
+}
 
 export function jobRunning(d: GenericDeviceRow): boolean {
   return !!d.last_job && !TERMINAL.has(d.last_job.state);

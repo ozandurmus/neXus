@@ -1,10 +1,12 @@
 package com.securityexpert.nexus.ui2.service.device;
 
+import java.time.Clock;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.regex.Pattern;
 
@@ -36,6 +38,8 @@ import com.securityexpert.nexus.ui2.persistence.jobrecords.JobRow;
 import com.securityexpert.nexus.ui2.persistence.topology.JooqTopologySourceRepository;
 import com.securityexpert.nexus.ui2.persistence.topology.TopologySourceRepository;
 import com.securityexpert.nexus.ui2.service.privacy.PrivacyMaskingResponseBodyAdvice;
+import com.securityexpert.nexus.ui2.service.schedule.FamilySwitch;
+import com.securityexpert.nexus.ui2.service.schedule.ScheduledJobFamily;
 import com.securityexpert.nexus.ui2.service.privacy.TopologyNamePseudonymizer;
 
 import jakarta.servlet.http.HttpServletRequest;
@@ -58,19 +62,31 @@ public final class GenericDeviceController {
     private final TopologySourceRepository sources;
     /** Null only where no configuration read exists (older tests). */
     private SwitchConfigRepository configurations;
+    private final FamilySwitch switches;
+    private final Clock clock;
     private static final Pattern CLOSED_CODE = Pattern.compile("[A-Z][A-Z0-9_]{0,59}");
 
     @Autowired
     public GenericDeviceController(DeviceRepository devices, DeviceDeclaredNameRepository declaredNames,
-            TransactionBoundary transactions, TopologyNamePseudonymizer names, JobRecordDao jobs) {
+            TransactionBoundary transactions, TopologyNamePseudonymizer names, JobRecordDao jobs, FamilySwitch switches) {
         this(devices, declaredNames, new JooqGenericDeviceConnectionRepository(transactions), names,
-                new JooqSwitchReadRepository(transactions), jobs, new JooqTopologySourceRepository(transactions));
+                new JooqSwitchReadRepository(transactions), jobs, new JooqTopologySourceRepository(transactions), switches,
+                Clock.systemUTC());
         this.configurations = new JooqSwitchConfigRepository(transactions);
     }
 
     GenericDeviceController(DeviceRepository devices, DeviceDeclaredNameRepository declaredNames,
             GenericDeviceConnectionRepository connections, TopologyNamePseudonymizer names, SwitchReadRepository switchReads,
             JobRecordDao jobs, TopologySourceRepository sources) {
+        this(devices, declaredNames, connections, names, switchReads, jobs, sources, FamilySwitch.ALWAYS_ON,
+                Clock.systemUTC());
+    }
+
+    GenericDeviceController(DeviceRepository devices, DeviceDeclaredNameRepository declaredNames,
+            GenericDeviceConnectionRepository connections, TopologyNamePseudonymizer names, SwitchReadRepository switchReads,
+            JobRecordDao jobs, TopologySourceRepository sources, FamilySwitch switches, Clock clock) {
+        this.switches = switches;
+        this.clock = clock;
         this.sources = sources;
         this.devices = devices;
         this.declaredNames = declaredNames;
@@ -90,6 +106,8 @@ public final class GenericDeviceController {
         List<DeviceSummaryRecord> generic = devices.listGeneric();
         var reads = switchReads.summaries(generic.stream().filter(d -> NxosSwitchRead.VENDOR.equals(d.vendorHint()))
                 .map(DeviceSummaryRecord::deviceId).toList());
+        Instant now = clock.instant();
+        boolean schedulingOn = switches.isOn(ScheduledJobFamily.NIGHTLY_INVENTORY);
         for (DeviceSummaryRecord device : generic) {
             String known = device.observedHostname().orElseGet(() -> declared.containsKey(device.deviceId())
                     ? declared.get(device.deviceId()).name() : null);
@@ -99,7 +117,8 @@ public final class GenericDeviceController {
             row.put("name", masked ? pseudonym(known, device) : known != null ? known : device.managementIp().orElse(null));
             row.put("vendor", device.vendorHint());
             // The summary row does not carry the flag; these lists are short.
-            row.put("disabled", devices.find(device.deviceId()).map(DeviceRecord::disabled).orElse(false));
+            boolean disabled = devices.find(device.deviceId()).map(DeviceRecord::disabled).orElse(false);
+            row.put("disabled", disabled);
             // Never checked stays UNKNOWN; it is never shown as reachable.
             row.put("connection_state", state == null ? "UNKNOWN" : state.state().name());
             row.put("last_check_result", state == null ? null : state.lastResult().name());
@@ -117,6 +136,7 @@ public final class GenericDeviceController {
             row.put("last_job", readSupported ? lastJob(device.deviceId()) : null);
             row.put("last_successful_read_at", (source ? sources.latestCompleteRun(device.deviceId())
                     .map(TopologySourceRepository.Run::finishedAt) : read.lastReadAt()).map(Instant::toString).orElse(null));
+            putSchedule(row, device, source, disabled, schedulingOn, now);
             row.put("read", source ? sourceReadView(device.deviceId())
                     : read.lastRun().map(last -> readView(last, read.classes())).orElse(null));
             rows.add(row);
@@ -126,6 +146,24 @@ public final class GenericDeviceController {
         body.put("total", rows.size());
         body.put("check_interval_minutes", GenericDeviceConnectionRepository.INTERVAL.toMinutes());
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(new GenericDeviceResponse(masked, body));
+    }
+
+    /**
+     * The daily read of this unit: the age of the last complete read, whether it is stale, and the next planned read. Null
+     * next read for a unit that is not scheduled; {@code scheduled_reads_off} says the switch is the reason.
+     */
+    private void putSchedule(Map<String, Object> row, DeviceSummaryRecord device, boolean source, boolean disabled,
+            boolean schedulingOn, Instant now) {
+        boolean kind = GenericDailyReadSchedule.capability(device.vendorHint()).isPresent();
+        Optional<Instant> complete = !kind ? Optional.empty() : source
+                ? sources.latestCompleteRun(device.deviceId()).map(TopologySourceRepository.Run::finishedAt)
+                : switchReads.latestCompleteReadAt(device.deviceId());
+        boolean scheduled = GenericDailyReadSchedule.scheduled(device.vendorHint(), device.enrollmentState(), disabled);
+        row.put("last_complete_read_at", complete.map(Instant::toString).orElse(null));
+        row.put("read_stale", GenericDailyReadSchedule.stale(complete, disabled, now).orElse(null));
+        row.put("next_scheduled_read_at", scheduled && schedulingOn
+                ? GenericDailyReadSchedule.nextPlanned(complete, now).toString() : null);
+        row.put("scheduled_reads_off", scheduled && !schedulingOn);
     }
 
     /** Counts and closed codes only: no VRF, interface, address or peer leaves through this list. */

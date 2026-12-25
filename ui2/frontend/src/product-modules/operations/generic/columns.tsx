@@ -9,7 +9,7 @@ import type { DataColumn } from "../../../ui-kit/DataTable";
 import { StatusChip } from "../../../ui-kit/M3Widgets";
 import { relativeAge } from "../../../ui-kit/time";
 import type { Tone } from "../../../ui-kit/tone";
-import { keyCounts } from "../genericReadWords";
+import { completeReadWords, keyCounts, plannedReadWords } from "../genericReadWords";
 import { SORT_COLUMNS, connectionWord, kindLabel, lastCheckWords, readState } from "./model";
 
 const SHAPES: Readonly<Record<string, ProductShape>> = {
@@ -72,6 +72,16 @@ export function genericColumns(selection: RowSelection, open: (deviceId: string)
       key: "read-at", header: "Last successful read", width: 150, sort: sorted("read-at", BY_AGE),
       render: (d) => (d.last_successful_read_at ? relativeAge(d.last_successful_read_at) : d.read_supported ? "never read" : "—"),
     },
+    {
+      key: "complete-at", header: "Last complete read", width: 170,
+      render: (d) => (
+        <Box component="span" sx={{ display: "inline-flex", alignItems: "center", gap: 0.75 }}>
+          {completeReadWords(d)}
+          {d.read_stale && <StatusChip tone="warn" dense label="stale" />}
+        </Box>
+      ),
+    },
+    { key: "next-read", header: "Next planned read", width: 200, render: (d) => plannedReadWords(d) },
     {
       key: "read", header: "Read result", width: 210, sort: sorted("read", BY_STATE), title: (d) => readState(d).detail ?? undefined,
       render: (d) => {

@@ -191,6 +191,11 @@ export interface GenericDeviceRow {
   readonly identity_warning: boolean;
   readonly last_job: { readonly kind: "confirm" | "read"; readonly state: string; readonly reason: string | null } | null;
   readonly read: GenericReadView | null;
+  /** The daily read: newest run that answered every class, whether it is stale, and the next planned one. */
+  readonly last_complete_read_at?: string | null;
+  readonly read_stale?: boolean | null;
+  readonly next_scheduled_read_at?: string | null;
+  readonly scheduled_reads_off?: boolean;
 }
 
 /** The regular read of a switch, an APIC or a NetScaler: counts and closed codes only. A class keeps the age of the read it came from. */
