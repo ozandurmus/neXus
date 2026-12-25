@@ -55,7 +55,7 @@ final class RuleTighteningAnalysis {
     }
     static final String CAUTION = "Observed traffic is not authorized traffic, and traffic that was not observed is not proven unnecessary."
         + " The application owner and network security decide. No changes are applied.";
-    static final String SCOPE = "Source, destination and service are narrowed together. Application, zones, users, install targets, security profiles and logging are"
+    static final String SCOPE = "Only source, destination and service can be narrowed. Application, zones, users, install targets, security profiles and logging are"
         + " carried over from the original rule unchanged and stay as broad as they are. NAT, routing and the vendor's implicit rules are not evaluated.";
     static final String PLACEMENT = "Directly above the original rule, which stays enabled and logged until its remaining traffic was reviewed.";
     static final List<String> LIMITATIONS = List.of(CAUTION, SCOPE);
@@ -63,13 +63,18 @@ final class RuleTighteningAnalysis {
     private static final int WORK = 250_000;
     private static final String PASS = RuleTighteningValidator.PASS;
 
-    private static final class Seen {
+    /** What a relation, or a proposed rule, rests on. */
+    static final class Seen {
         long count; Instant first, last;
         void add(long n, Instant time) {
             count += n;
             if (time == null) return;
             if (first == null || time.isBefore(first)) first = time;
             if (last == null || time.isAfter(last)) last = time;
+        }
+        void add(Seen other) {
+            add(other.count, other.first);
+            if (other.last != null) add(0, other.last);
         }
         boolean oneDay() { return first != null && day(first).equals(day(last)); }
     }
@@ -80,6 +85,8 @@ final class RuleTighteningAnalysis {
     static Map<String, Object> analyze(PolicySnapshot snapshot, InputStream input, Map<String, String> mapping, String ruleId, Limits limits) throws IOException {
         if (ruleId == null || ruleId.isBlank()) throw new IllegalArgumentException("RULE_REQUIRED: name the rule to analyse");
         if (!mapping.containsKey("rule")) throw new IllegalArgumentException("CSV_MAPPING: a rule identity column is required");
+        var fields = new HashMap<>(mapping);
+        RuleTighteningReplies replies = RuleTighteningReplies.take(fields);
         Target target = target(snapshot, ruleId); Rule rule = target.rule();
         var out = new LinkedHashMap<String, Object>();
         out.put("mode", "RULE_TIGHTENING"); out.put("policyId", snapshot.metadata().id()); out.put("collectedAt", snapshot.metadata().collectedAt());
@@ -92,7 +99,8 @@ final class RuleTighteningAnalysis {
         Map<Flow, Seen> flows = new HashMap<>(); Set<LocalDate> days = new HashSet<>();
         long rows = 0, invalid = 0, accepted = 0, otherRule = 0, unknownRule = 0, unknownInside = 0, unidentified = 0, notAccepted = 0, unrecognised = 0, unsupported = 0, outside = 0, untimed = 0;
         Instant first = null, last = null;
-        var csv = new OfflineCsv(input, OfflineCsv.MAX_BYTES); var headers = csv.next(); var columns = OfflineCsv.mapping(headers, mapping);
+        var csv = new OfflineCsv(input, OfflineCsv.MAX_BYTES); var headers = csv.next(); var columns = OfflineCsv.mapping(headers, fields);
+        if (replies != null) replies.resolve(headers, columns);
         List<String> row;
         while ((row = csv.next()) != null) {
             if (++rows > OfflineCsv.MAX_ROWS) throw new IllegalArgumentException("CSV_ROW_LIMIT: maximum 2000000 rows");
@@ -129,20 +137,40 @@ final class RuleTighteningAnalysis {
             accepted++;
             if (time == null) untimed++;
             else { days.add(day(time)); if (first == null || time.isBefore(first)) first = time; if (last == null || time.isAfter(last)) last = time; }
-            flows.computeIfAbsent(new Flow(from, to, port + (protocol.equals("udp") ? RuleTightening.UDP_OFFSET : 0)), k -> new Seen()).add(count, time);
+            var flow = new Flow(from, to, port + (protocol.equals("udp") ? RuleTightening.UDP_OFFSET : 0));
+            flows.computeIfAbsent(flow, k -> new Seen()).add(count, time);
+            if (replies != null) replies.add(row, flow, time);
             if (flows.size() > limits.maxFlows()) {
                 out.put("distinctFlows", flows.size());
                 return end(out, Status.MANUAL_REVIEW_REQUIRED, List.of("FLOW_LIMIT_EXCEEDED"));
             }
         }
         if (rows == 0) throw new IllegalArgumentException("CSV_EMPTY: at least one data row is required");
+        Map<String, Object> answers = null; long leftOut = 0;
+        if (replies != null && !flows.isEmpty()) {
+            answers = replies.describe(flows);
+            if (replies.leaveOut()) {
+                var removed = replies.remove(flows);
+                // Everything from here on rests on the rows that remain, the observed days and the period included.
+                if (removed.rows() > 0) {
+                    leftOut = removed.rows(); accepted -= removed.rows(); untimed -= removed.untimed(); days = removed.days();
+                    first = null; last = null;
+                    for (Seen seen : flows.values()) {
+                        if (seen.first != null && (first == null || seen.first.isBefore(first))) first = seen.first;
+                        if (seen.last != null && (last == null || seen.last.isAfter(last))) last = seen.last;
+                    }
+                }
+            }
+        }
         var evidence = new LinkedHashMap<String, Object>();
         evidence.put("rowCount", rows); evidence.put("ruleRows", accepted); evidence.put("otherRuleRows", otherRule); evidence.put("unknownRuleRows", unknownRule);
         evidence.put("unknownRuleRowsInside", unknownInside); evidence.put("unrecognisedActionRows", unrecognised);
         evidence.put("unidentifiedRows", unidentified); evidence.put("notAcceptedRows", notAccepted); evidence.put("unsupportedRows", unsupported);
         evidence.put("outsideRuleRows", outside); evidence.put("invalidRows", invalid); evidence.put("observedDays", days.size());
         evidence.put("periodStart", first == null ? "" : first.toString()); evidence.put("periodEnd", last == null ? "" : last.toString());
+        if (replies != null) evidence.put("leftOutRows", leftOut);
         out.put("evidence", evidence); out.put("distinctFlows", flows.size());
+        if (answers != null) out.put("replies", answers);
         List<String> gaps = new ArrayList<>();
         if (invalid > 0) gaps.add("INVALID_ROWS");
         if (unidentified > 0) gaps.add("ROWS_WITHOUT_RULE_IDENTITY");
@@ -152,18 +180,22 @@ final class RuleTighteningAnalysis {
         if (outside > 0) gaps.add("FLOWS_OUTSIDE_STORED_RULE");
         if (untimed > 0 || days.size() < limits.minDays()) gaps.add("OBSERVATION_TOO_SHORT");
         gaps.addAll(versionGaps(snapshot, rule, first, last));
+        if (leftOut > 0) gaps.add(RuleTighteningReplies.GAP);
         out.put("evidenceGaps", gaps);
-        if (flows.isEmpty()) return end(out, Status.NO_TRAFFIC_OBSERVED, List.of("NO_FLOW_OF_THIS_RULE"));
+        if (flows.isEmpty()) return end(out, Status.NO_TRAFFIC_OBSERVED, List.of(leftOut > 0 ? RuleTighteningReplies.NOTHING_LEFT : "NO_FLOW_OF_THIS_RULE"));
 
+        out.put("combinationsBefore", combinations(eligible.match()).toString());
         var synthesis = RuleTightening.synthesize(flows.keySet(), limits);
         out.put("rulesNeeded", synthesis.rulesNeeded());
+        // Also when the three cells together end without a proposal: narrowing only some of them may still be possible.
+        out.put("narrowing", RuleTighteningCells.evaluate(flows, days, untimed > 0, eligible.match(), eligible.box(), synthesis, limits));
         if (!synthesis.withinLimits()) return end(out, Status.MANUAL_REVIEW_REQUIRED, List.of("RULE_EXPANSION_LIMIT_EXCEEDED"));
         var checks = RuleTighteningValidator.validate(synthesis.rules(), flows.keySet(), eligible.box());
         out.put("checks", checks.stream().map(RuleTighteningAnalysis::view).toList());
         if (checks.stream().anyMatch(c -> !c.result().equals(PASS)))
             return end(out, Status.VALIDATION_FAILED, checks.stream().filter(c -> !c.result().equals(PASS)).map(RuleTighteningValidator.Check::name).toList());
         out.put("proposedRules", view(synthesis.rules(), flows)); out.put("placement", PLACEMENT);
-        out.put("combinationsBefore", combinations(eligible.match()).toString()); out.put("combinationsAfter", RuleTighteningValidator.size(synthesis.rules()).toString());
+        out.put("combinationsAfter", RuleTighteningValidator.size(synthesis.rules()).toString());
         out.put("singleRule", singleRule(flows.keySet(), limits));
         // How many relations rest on a single day: each may be a one-time access or a rare but needed one.
         out.put("flowsSeenOnOneDay", flows.values().stream().filter(Seen::oneDay).count());
@@ -267,19 +299,22 @@ final class RuleTighteningAnalysis {
     private static Instant instant(String value) {
         try { return value == null ? null : Instant.parse(value); } catch (java.time.format.DateTimeParseException unreadable) { return null; }
     }
-    private static LocalDate day(Instant time) { return time.atZone(ZoneOffset.UTC).toLocalDate(); }
+    static LocalDate day(Instant time) { return time.atZone(ZoneOffset.UTC).toLocalDate(); }
 
     /** Combinations of IPv4 source x IPv4 destination x tcp or udp port the original rule allows; other protocols of an any service are not counted. */
     private static BigInteger combinations(Match match) {
         BigInteger total = BigInteger.ONE;
-        for (int i = 0; i < 3; i++) {
-            Selector selector = match.selectors().get(i); BigInteger size = BigInteger.ZERO;
-            if (selector.any()) size = BigInteger.valueOf(i == 2 ? 2 * RuleTightening.UDP_OFFSET : 1L << 32);
-            else for (var family : selector.ranges().entrySet()) if (i < 2 || Set.of("tcp", "udp").contains(family.getKey()))
-                for (var range : family.getValue()) size = size.add(BigInteger.valueOf(range.end() - range.start() + 1));
-            total = total.multiply(size);
-        }
+        for (int i = 0; i < 3; i++) total = total.multiply(cellSize(match, i));
         return total;
+    }
+    /** How many values one cell of the original rule allows, as {@link #combinations} counts them. */
+    static BigInteger cellSize(Match match, int cell) {
+        Selector selector = match.selectors().get(cell);
+        if (selector.any()) return BigInteger.valueOf(cell == 2 ? 2 * RuleTightening.UDP_OFFSET : 1L << 32);
+        BigInteger size = BigInteger.ZERO;
+        for (var family : selector.ranges().entrySet()) if (cell < 2 || Set.of("tcp", "udp").contains(family.getKey()))
+            for (var range : family.getValue()) size = size.add(BigInteger.valueOf(range.end()).subtract(BigInteger.valueOf(range.start())).add(BigInteger.ONE));
+        return size;
     }
 
     /**
@@ -320,18 +355,21 @@ final class RuleTighteningAnalysis {
         }
         flows.forEach((flow, seen) -> {
             for (int i = 0; i < boxes.size(); i++) if (in(boxes.get(i).get(0), flow.source()) && in(boxes.get(i).get(1), flow.destination()) && in(boxes.get(i).get(2), flow.service())) {
-                relations[i]++; totals.get(i).add(seen.count, seen.first); if (seen.last != null) totals.get(i).add(0, seen.last); break;
+                relations[i]++; totals.get(i).add(seen); break;
             }
         });
         var out = new ArrayList<Map<String, Object>>();
         for (int i = 0; i < rules.size(); i++) {
-            var view = new LinkedHashMap<String, Object>(); Seen total = totals.get(i);
+            var view = new LinkedHashMap<String, Object>();
             view.put("position", i + 1); view.put("source", rules.get(i).source()); view.put("destination", rules.get(i).destination()); view.put("service", rules.get(i).service());
-            view.put("distinctFlows", relations[i]); view.put("flowCount", total.count);
-            view.put("firstSeen", total.first == null ? "" : total.first.toString()); view.put("lastSeen", total.last == null ? "" : total.last.toString());
+            basis(view, relations[i], totals.get(i));
             out.add(view);
         }
         return out;
+    }
+    static void basis(Map<String, Object> view, long relations, Seen total) {
+        view.put("distinctFlows", relations); view.put("flowCount", total.count);
+        view.put("firstSeen", total.first == null ? "" : total.first.toString()); view.put("lastSeen", total.last == null ? "" : total.last.toString());
     }
     private static boolean in(List<PolicyInsightsObservedNarrower.Range> ranges, long value) {
         for (var r : ranges) if (value >= r.start() && value <= r.end()) return true;

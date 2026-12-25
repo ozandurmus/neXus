@@ -33,7 +33,7 @@ final class RuleTighteningValidator {
     static final String INSIDE_ORIGINAL = "INSIDE_ORIGINAL_RULE", NO_NEW_COMBINATION = "NO_UNOBSERVED_COMBINATION", OBSERVED_KEPT = "OBSERVED_TRAFFIC_KEPT";
     private static final int WORK = 5_000_000;
 
-    /** {@code counterexample} is null unless the result is FAIL; {@code rule} is the 1-based proposed rule, 0 when none applies. */
+    /** {@code counterexample} is null unless the result is FAIL (and always from {@link #validateCells}); {@code rule} is the 1-based proposed rule, 0 when none applies. */
     record Check(String name, String result, int rule, Flow counterexample) {}
 
     static List<Check> validate(List<Proposed> rules, Set<Flow> observed, Box original) {
@@ -51,6 +51,47 @@ final class RuleTighteningValidator {
         Set<Flow> allowed = new HashSet<>();
         Check combinations = combinations(parsed, observed, allowed);
         return List.of(inside(parsed, original), combinations, kept(parsed, observed, allowed, combinations));
+    }
+
+    /**
+     * The same three checks for a proposal that narrows only the cells marked in {@code narrowed} (source, destination, service); the
+     * entries of the other cells are not read, as those cells stay as in the original rule. The observed relations are projected here,
+     * not taken from the synthesis: each kept cell becomes one constant, so a kept cell is never enumerated and the walk stays bounded
+     * by the number of relations. No counterexample is given, because a kept cell has no value to show.
+     */
+    static List<Check> validateCells(List<Proposed> rules, boolean[] narrowed, Set<Flow> observed, Box original) {
+        List<List<List<Range>>> parsed = new ArrayList<>();
+        try {
+            if (rules.isEmpty()) throw new IllegalArgumentException("no rule");
+            for (Proposed rule : rules) {
+                List<List<Range>> cells = new ArrayList<>(3);
+                for (int cell = 0; cell < 3; cell++) cells.add(!narrowed[cell] ? List.of(new Range(0, 0))
+                    : cell == 2 ? services(rule.service()) : addresses(cell == 0 ? rule.source() : rule.destination()));
+                parsed.add(cells);
+            }
+        } catch (RuntimeException unreadable) {
+            return List.of(new Check(INSIDE_ORIGINAL, INDETERMINATE, 0, null), new Check(NO_NEW_COMBINATION, INDETERMINATE, 0, null), new Check(OBSERVED_KEPT, INDETERMINATE, 0, null));
+        }
+        Set<Flow> projected = new HashSet<>();
+        for (Flow flow : observed) projected.add(new Flow(narrowed[0] ? flow.source() : 0, narrowed[1] ? flow.destination() : 0, narrowed[2] ? flow.service() : 0));
+        Set<Flow> allowed = new HashSet<>();
+        Check walked = combinations(parsed, projected, allowed), held = kept(parsed, projected, allowed, walked);
+        return List.of(insideCells(parsed, narrowed, original), new Check(walked.name(), walked.result(), walked.rule(), null),
+            new Check(held.name(), held.result(), held.rule(), null));
+    }
+
+    private static Check insideCells(List<List<List<Range>>> rules, boolean[] narrowed, Box original) {
+        var budget = new Budget(WORK);
+        for (int i = 0; i < rules.size(); i++) {
+            var cells = rules.get(i);
+            List<Dim> dims = new ArrayList<>(original.dims());
+            for (int cell = 0; cell < 3; cell++)
+                if (narrowed[cell]) dims.set(cell, new Dim(false, cell == 2 ? families(cells.get(cell)) : Map.of("ipv4", cells.get(cell))));
+            var outside = PolicyRegion.residual(new Box(dims), List.of(original), budget);
+            if (outside.status() != PolicyRegion.Status.PROVEN) return new Check(INSIDE_ORIGINAL, INDETERMINATE, i + 1, null);
+            if (!outside.covered()) return new Check(INSIDE_ORIGINAL, FAIL, i + 1, null);
+        }
+        return new Check(INSIDE_ORIGINAL, PASS, 0, null);
     }
 
     /** The number of source x destination x service combinations the proposed rules allow, counted per rule. */

@@ -84,6 +84,15 @@ class OfflineAnalysisControllerTest {
         var upload = request(false, mapping + "}", data, false); upload.setRequestURI("/api/v2/policy/policies/p1/rule-tightening");
         assertFalse(new OfflineMultipartConfiguration().multipartResolver().isMultipart(upload), "streamed after the gates, never spooled");
     }
+    @Test void theRepliesColumnBelongsToRuleTighteningOnly() {
+        allow(); String replies = ",\"replies\":\"ignored\"";
+        assertEquals(400, controller.upload("p1", request(false, MAPPING.replace("}", replies + "}"), DATA, false)).getStatusCode().value());
+        verifyNoInteractions(analyses);
+        String mapping = MAPPING.replace("}", ",\"rule\":\"ignored\",\"ruleId\":\"r1\"" + replies.replace("ignored", "back") + ",\"leaveOutUnanswered\":\"true\"}");
+        var response = controller.tighten("p1", request(false, mapping, "src,dst,port,proto,ignored,back\r\n192.0.2.8,198.51.100.8,443,tcp,uuid-r1,0\r\n", false));
+        assertEquals(200, response.getStatusCode().value());
+        assertEquals(List.of("ONLY_UNANSWERED_FLOWS"), ((PolicyResponse) response.getBody()).body().get("reasons"));
+    }
     @Test void streamingUploadPersistsOnlyFinishedAggregatesAndInvalidInputsPersistNothing() {
         allow(); var request = request(false, MAPPING, DATA, false);
         assertFalse(new OfflineMultipartConfiguration().multipartResolver().isMultipart(request));

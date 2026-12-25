@@ -568,6 +568,10 @@ class PolicyCleanupUploadedLogTest {
     }
 
     private MockHttpServletRequest request(boolean masked, String extra) {
+        return request(masked, extra, HEADER + FOUR);
+    }
+
+    private MockHttpServletRequest request(boolean masked, String extra, String data) {
         var request = new MockHttpServletRequest("POST", "/api/v2/policy/policies/p1/rule-tightening/cleanup-run");
         request.setAttribute(GateChainInterceptor.ACTOR_FINGERPRINT_ATTRIBUTE, ACTOR);
         request.setAttribute(GateChainInterceptor.IS_REPLAY_VIEWER_ATTRIBUTE, masked);
@@ -576,9 +580,32 @@ class PolicyCleanupUploadedLogTest {
                 + "\"time\":\"time\",\"action\":\"action\",\"ruleId\":\"r1\"" + extra + "}";
         request.setContent(("--SyntheticBoundary\r\nContent-Disposition: form-data; name=\"mapping\"\r\n\r\n" + mapping
                 + "\r\n--SyntheticBoundary\r\nContent-Disposition: form-data; name=\"file\"; filename=\"synthetic.csv\"\r\n"
-                + "Content-Type: text/csv\r\n\r\n" + HEADER + FOUR + "\r\n--SyntheticBoundary--\r\n")
+                + "Content-Type: text/csv\r\n\r\n" + data + "\r\n--SyntheticBoundary--\r\n")
                         .getBytes(StandardCharsets.UTF_8));
         return request;
+    }
+
+    @Test
+    void leftOutDestinationsReachTheRunAsAGapAndTheirListIsNotStored() {
+        String id = current.metadata().id();
+        String data = ANSWERS + FOUR.replace(",allow\n", ",allow,5\n") + answered("203.0.113.9", "198.51.100.40", 23, "tcp", LATE, "0");
+        String keys = ",\"replies\":\"back\",\"leaveOutUnanswered\":\"true\"";
+        var admin = controller(service, RoleToken.SECURITY_ADMIN);
+        String shown = (String) ((PolicyResponse) admin.tighten(id, request(false, keys, data)).getBody()).body().get("resultSha256");
+        String chosen = ",\"choice\":\"SEVERAL\",\"positions\":\"1,2\",\"reason\":\"" + REASON + "\",\"resultSha256\":\"" + shown + "\"";
+        var without = admin.sendToCleanup(id, request(false, chosen + ",\"replies\":\"back\"", data));
+        assertEquals("RESULT_CHANGED", ((Map<?, ?>) without.getBody()).get("code"));
+
+        var created = admin.sendToCleanup(id, request(false, chosen + keys, data));
+        assertEquals(201, created.getStatusCode().value(), String.valueOf(created.getBody()));
+        String stored = choices.stored.values().iterator().next();
+        assertTrue(stored.contains("UNANSWERED_LEFT_OUT"), stored);
+        assertFalse(stored.contains("198.51.100.40") || stored.contains("unansweredEndpoints"), stored);
+        String runId = runs.runs.keySet().iterator().next();
+        assertTrue(((List<?>) candidate(runId).get("warnings")).contains("UNANSWERED_LEFT_OUT"));
+        var approved = service.approveStage(ACTOR, runId, select("NARROW_RULE"));
+        assertTrue(approved.isOk(), () -> String.valueOf(approved.refusal()));
+        assertTrue(((List<?>) plan(runId).get("warnings")).contains("UNANSWERED_LEFT_OUT"));
     }
 
     @Test

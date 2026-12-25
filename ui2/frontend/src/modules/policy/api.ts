@@ -1218,12 +1218,35 @@ export interface RuleTighteningResult {
   status: string; reasons: string[]; ruleId: string; collectedAt?: string; limitations: string[]; evidenceGaps?: string[];
   distinctFlows?: number; rulesNeeded?: number; proposedRules?: TighteningRule[]; singleRule?: TighteningSingleRule; placement?: string;
   combinationsBefore?: string; combinationsAfter?: string; flowsSeenOnOneDay?: number;
-  evidence?: { observedDays: number; periodStart: string; periodEnd: string; ruleRows: number; rowCount: number };
+  evidence?: { observedDays: number; periodStart: string; periodEnd: string; ruleRows: number; rowCount: number; leftOutRows?: number };
   afterRemoval?: { outcome: string; laterAllowRules: number; undecidedRules: number; coveredByLaterAllow: boolean };
   /** Names the offered rules; sent back so that the server refuses another result. */
   resultSha256?: string;
   /** True only when the server would accept a choice into a cleanup run from this user. */
   canSendToCleanup?: boolean;
+  /**
+   * What narrowing only some of the cells gives. It may come without `proposedRules`. The option marked `exact` is the result above;
+   * in the rules of the others a null cell stays exactly as in the rule today.
+   */
+  narrowing?: {
+    cells: { cell: string; verdict: string; reason: string; observedValues: number; entries: number; growth: string; lateValues: number }[];
+    options: {
+      id: string; cells: string[]; exact: boolean; available: boolean; reason: string; rulesNeeded: number; combinationsAfter?: string;
+      rules?: (Omit<TighteningRule, "source" | "destination" | "service"> & { source: string[] | null; destination: string[] | null; service: string[] | null })[];
+    }[];
+    /** An option id, or empty when none is recommended. */
+    recommended: string;
+  };
+  /**
+   * Present only when the reply packets column was mapped. The numbers count destination and port pairs of the whole log, also when
+   * the unanswered ones are left out (`leftOut`); the list holds at most 200 of them.
+   */
+  replies?: {
+    leftOut: boolean; answered: number; unanswered: number; oneWay: number; unknown: number;
+    unansweredFlows: number; unansweredRows: number; unansweredCount: number;
+    unansweredEndpoints: { destination: string; service: string; flowCount: number; sources: number; firstSeen: string; lastSeen: string }[];
+    unansweredEndpointsTotal: number;
+  };
 }
 /** Narrower rules for one broad rule from one log file. `mapping` is the column mapping and must name the rule column. */
 export function tightenRule(policy: string, ruleId: string, file: File, mapping: Record<string, string>): Promise<RuleTighteningResult> {
