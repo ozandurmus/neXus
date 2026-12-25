@@ -22,7 +22,8 @@ const bindingAliases: Record<BindingField, string[]> = {
   layer: ["layeruuid", "layeruid"],
   device: ["serialnumber", "serial", "serialno", "deviceserial", "firewallserial"],
 };
-const normalized = (header: string) => header.toLowerCase().replace(/[^a-z0-9]/g, "");
+/** A header as the aliases are written: lower case, letters and digits only. */
+export const normalized = (header: string) => header.toLowerCase().replace(/[^a-z0-9]/g, "");
 /** Layer and serial columns by exact header alias; a header that two columns share maps nothing. */
 export function detectBindingMapping(headers: string[]): Partial<Record<BindingField, string>> {
   const mapping: Partial<Record<BindingField, string>> = {};
