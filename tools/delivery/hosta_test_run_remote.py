@@ -45,6 +45,7 @@ import sys
 import tarfile
 import tempfile
 import time
+import zlib
 
 NAMESPACE = "ui2-test"
 RUN = re.compile(r"ui2-test-run-[a-f0-9]{12}")
@@ -91,7 +92,12 @@ MAX_INTEGRATION_TESTS = 40
 COMPILE_KEY, TEST_FILTERS_KEY, VITEST_FILES_KEY = "compile", "test_filters", "vitest_files"
 COMPILE_TASK = re.compile(r":[a-z0-9-]+:testClasses")
 VITEST_FILE = re.compile(r"(?:tests|src/product-modules/[a-z0-9-]+/tests)/[A-Za-z0-9_./-]{1,200}\.test\.tsx?")
-MAX_TEST_CLASSES, MAX_VITEST_FILES = 150, 150
+# A class filter: a qualified class, or its nested classes (`Foo$*`).
+TEST_CLASS_FILTER = re.compile(INTEGRATION_TEST_CLASS.pattern + r"(?:\$\*)?")
+# The daytime related selection (PO 2026-12-25): `vitest related` over changed files (related_scope.VITEST_ARG_RE).
+VITEST_RELATED_KEY = "vitest_related"
+VITEST_RELATED_FILE = re.compile(r"(?:src|tests|e2e)/[A-Za-z0-9_./@-]{1,200}\.(?:tsx?|jsx?|mjs|cjs|css|json|svg)")
+MAX_TEST_CLASSES, MAX_VITEST_FILES = 1500, 800
 TIME_SHIFT_ENV = ("TEST_TIME_SHIFT_DAYS", "TEST_TIME_SHIFT_FILES")
 TIME_SHIFT_FILE = re.compile(r"tests/[A-Za-z0-9_./-]{1,200}\.test\.tsx?")
 MAX_TIME_SHIFT_FILES, MAX_TIME_SHIFT_DAYS = 200, 366
@@ -147,7 +153,7 @@ def validate_scope(scope):
     time_shift: {days, files}]} -> the same, or ValueError."""
     required = {"java", "tasks", "integration", "vitest"}
     optional_keys = set(OPTIONAL_FLAGS) | {TIME_SHIFT_KEY, PYTEST_TARGETS_KEY, INTEGRATION_TESTS_KEY,
-                                           COMPILE_KEY, TEST_FILTERS_KEY, VITEST_FILES_KEY}
+                                           COMPILE_KEY, TEST_FILTERS_KEY, VITEST_FILES_KEY, VITEST_RELATED_KEY}
     if not isinstance(scope, dict) or not required <= set(scope) <= required | optional_keys:
         raise ValueError("scope keys")
     if INTEGRATION_TESTS_KEY in scope:
@@ -195,11 +201,14 @@ def validate_narrow(scope):
     if TEST_FILTERS_KEY in scope:
         filters = scope[TEST_FILTERS_KEY]
         if not (scoped and isinstance(filters, dict) and filters and set(filters) <= set(scope["tasks"])
-                and all(_named(n, INTEGRATION_TEST_CLASS, MAX_TEST_CLASSES) for n in filters.values())
+                and all(_named(n, TEST_CLASS_FILTER, MAX_TEST_CLASSES) for n in filters.values())
                 and sum(map(len, filters.values())) <= MAX_TEST_CLASSES):
             raise ValueError("test filters")
     if VITEST_FILES_KEY in scope and not (scope["vitest"] and _named(scope[VITEST_FILES_KEY], VITEST_FILE, MAX_VITEST_FILES)):
         raise ValueError("vitest files")
+    if VITEST_RELATED_KEY in scope and not (scope["vitest"] and VITEST_FILES_KEY not in scope
+                                            and _named(scope[VITEST_RELATED_KEY], VITEST_RELATED_FILE, MAX_VITEST_FILES)):
+        raise ValueError("vitest related files")
 
 
 def validate_time_shift(value):
@@ -317,6 +326,7 @@ def render_job(template, name, image, scope, deadline_s, origin="lane"):
                                               for task, names in (scope.get(TEST_FILTERS_KEY) or {}).items()
                                               for name in names)
     optional["TEST_VITEST_FILES"] = " ".join(scope.get(VITEST_FILES_KEY) or [])
+    optional["TEST_VITEST_RELATED"] = " ".join(scope.get(VITEST_RELATED_KEY) or [])
     runner["env"] = [e for e in runner["env"] if e["name"] not in optional] + [
         {"name": name_, "value": value} for name_, value in optional.items()]
     if not scope["integration"]:
@@ -1006,7 +1016,7 @@ def run(name, commit, tree, deadline_s, payload, stdin, state):
     # Drain the whole bundle before any answer: an early exit must never leave the sender writing into a closed pipe.
     with open(bundle, "wb") as out:
         shutil.copyfileobj(stdin, out)
-    data = json.loads(base64.b64decode(payload, validate=True))
+    data = json.loads(zlib.decompress(base64.b64decode(payload, validate=True)))
     scope = validate_scope(data["scope"])
     state["origin"] = validate_origin(data.get("origin", "lane"))
     try:

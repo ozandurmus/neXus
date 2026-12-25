@@ -305,6 +305,10 @@ if [ -n "$ITEMS" ] && [ -d "$ITEMS" ]; then
 fi
 SCOPE=$(cd $W && python3 tools/delivery/pretest_scope.py --repo $W --base $M --branch HEAD ${LANE_ARGS[@]+"${LANE_ARGS[@]}"} 2>/dev/null)
 [ "${NEXUS_PRETEST_FULL:-0}" = 1 ] && SCOPE='{"scope": "full"}'
+# One line in the ship log: the daytime related selection or the wide set, why, and the nightly state (PO 2026-12-25).
+printf '%s' "$SCOPE" | python3 -c 'import json,sys
+r = json.load(sys.stdin).get("related") or {}
+print("TEST SELECTION %s: %s | %s" % ("related" if r.get("on") else "wide", r.get("why", "-"), r.get("nightly", "nightly: not asked")))' >> $OUT 2>/dev/null
 # NEXUS_PRETEST_FULL=1 asks for the full suite: never reuse then.
 [ "${NEXUS_PRETEST_FULL:-0}" = 1 ] && ITEMS=""
 pretest_decide $W "$ITEMS" $M "$SCOPE" >> $OUT

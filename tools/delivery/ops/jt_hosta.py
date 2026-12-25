@@ -31,6 +31,10 @@ printed when it ran them on the Mac. A runner that answers no governance phase f
 `--governance-only` is the smoke of a reused harness report (shipq3.sh): no Java, vitest or tsc, only that phase; it exits 1
 on a failed governance phase (the Java/vitest runs always exit 0 on a verdict, jt.sh reads the printed lines).
 
+A scope whose `related.on` is true (PO 2026-12-25, related_scope.py: the daytime selection the check also ran) becomes one
+call with `--tasks`, `--compile`, `--test-classes` and `--vitest-related`; a runner that does not know those flags gets the
+wide set.
+
 A `partial` scope (PO 2026-12-25, pretest_partial.py) becomes one call with `--compile`, `--test-classes` and
 `--vitest-files`; a runner that does not know those flags gets the full run.
 
@@ -54,6 +58,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 DEFAULT_TIMEOUT_S = 2700
 PRETEST_ENV = {"NEXUS_TEST_ORIGIN": "pretest"}
+PROJECT_PLAN_READER = (":service:test", "com.securityexpert.nexus.ui2.service.projectplan.ProjectPlanReaderTest")
 DEATH_REASONS = ("preempted", "pod_not_started", "runner_ended_early", "no_summary", "deadline", "session_deadline")
 
 
@@ -71,6 +76,24 @@ def plan_for(scope: dict, project_plan_reader: bool, governance: bool = False, g
     if governance_only:
         return {"java": "none", "tasks": [], "vitest": False, "tsc": False, "governance": True}
     extra = {"governance": True} if governance else {}
+    related = scope.get("related") if isinstance(scope.get("related"), dict) else {}
+    if related.get("on") and scope.get("scope") in ("scoped", "full"):
+        # The check's own selection (related_scope.py, PO 2026-12-25): the ship never demands a wider set.
+        tasks = list(related["tasks"])
+        filters = {task: list(names) for task, names in (related.get("test_filters") or {}).items()}
+        if project_plan_reader:
+            task, name = PROJECT_PLAN_READER
+            if task in filters:
+                filters[task] += [name] if name not in filters[task] else []
+            elif task not in tasks:
+                filters[task] = [name]
+            if task not in tasks:
+                tasks.append(task)
+        frontend = bool(scope.get("frontend"))
+        return {"java": "scoped", "tasks": tasks, "vitest": frontend, "tsc": frontend,
+                "compile": list(related.get("compile") or []),
+                "test_classes": ["%s=%s" % (task, name) for task, names in filters.items() for name in names],
+                "vitest_related": list(related.get("vitest_related") or []) if frontend else [], **extra}
     if scope.get("scope") == "partial":   # pretest_partial.py: compile, named classes, named vitest files
         return {"java": "scoped", "tasks": list(scope["gradle_tasks"]), "vitest": bool(scope.get("vitest_files")),
                 "tsc": bool(scope.get("tsc")), "compile": list(scope.get("compile") or []),
@@ -88,6 +111,13 @@ def plan_for(scope: dict, project_plan_reader: bool, governance: bool = False, g
 def supports_partial(script: Path) -> bool:
     try:
         return "--test-classes" in script.read_text(encoding="utf-8")
+    except OSError:
+        return False
+
+
+def supports_related(script: Path) -> bool:
+    try:
+        return "--vitest-related" in script.read_text(encoding="utf-8")
     except OSError:
         return False
 
@@ -135,7 +165,8 @@ def call(worktree: Path, base: str, plan: dict, timeout_s: int, script: Path | N
         argv.append("--tsc")
     if plan.get("governance"):
         argv.append("--governance")
-    for flag, key in (("--compile", "compile"), ("--test-classes", "test_classes"), ("--vitest-files", "vitest_files")):
+    for flag, key in (("--compile", "compile"), ("--test-classes", "test_classes"), ("--vitest-files", "vitest_files"),
+                      ("--vitest-related", "vitest_related")):
         if plan.get(key):
             argv += [flag, ",".join(plan[key])]
     try:
@@ -211,6 +242,8 @@ def run(worktree: Path, scope: dict, base: str, project_plan_reader: bool, out=s
     governance = governance or governance_only or smoke
     if scope.get("scope") == "partial" and not supports_partial(script or runner_path(worktree)):
         scope = {}                        # a tree whose runner cannot narrow runs everything (fail closed)
+    if scope.get("related") and not supports_related(script or runner_path(worktree)):
+        scope = {k: v for k, v in scope.items() if k != "related"}       # that runner runs the wide set
     plan = plan_for(scope, project_plan_reader, governance, governance_only or smoke)
     timeout_s = int(os.environ.get("NEXUS_PRETEST_HOSTA_TIMEOUT_S") or DEFAULT_TIMEOUT_S)
     started = time.time()

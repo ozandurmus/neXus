@@ -11,6 +11,7 @@ import subprocess
 import sys
 import time
 import types
+import zlib
 
 import pytest
 import yaml
@@ -119,9 +120,9 @@ def test_the_origin_is_the_argument_then_the_environment_then_lane():
 
 
 def test_the_payload_carries_the_origin_and_refuses_an_unknown_one():
-    data = json.loads(base64.b64decode(driver.payload(SCOPE)))
+    data = json.loads(zlib.decompress(base64.b64decode(driver.payload(SCOPE))))
     assert data["origin"] == "lane"
-    assert json.loads(base64.b64decode(driver.payload(SCOPE, "pretest")))["origin"] == "pretest"
+    assert json.loads(zlib.decompress(base64.b64decode(driver.payload(SCOPE, "pretest"))))["origin"] == "pretest"
     with pytest.raises(ValueError):
         driver.payload(SCOPE, "ship")
 

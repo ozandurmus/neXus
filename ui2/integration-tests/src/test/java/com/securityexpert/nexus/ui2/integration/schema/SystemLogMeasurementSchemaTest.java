@@ -155,6 +155,39 @@ class SystemLogMeasurementSchemaTest {
         }
     }
 
+    /** V448: the 13 APIC count rows exist as measurement-only gates and each may store its one projection row. */
+    @Test
+    void theApicCountRowsAreMeasurementOnlyGatesAndAcceptedSources() throws Exception {
+        try (var fixture = Ui2PostgresFixture.create("system_log_measurement_apic_count")) {
+            fixture.runFlyway();
+            try (var resource = getClass().getResourceAsStream("/db/migration/V448__apic_count_measurement.sql")) {
+                assertNotNull(resource);
+                String sql = new String(resource.readAllBytes(), StandardCharsets.UTF_8);
+                try (var db = fixture.migrateConnection(); var statement = db.createStatement()) {
+                    db.setAutoCommit(false); statement.execute(sql); statement.execute(sql); db.rollback();
+                }
+            }
+            String device, job;
+            try (var db = fixture.migrateConnection()) {
+                assertEquals("13", scalar(db, "select count(*) from gate_registry where gate_id like 'apic_measure_c%' "
+                        + "and sign_off_state='MEASUREMENT_ONLY' and action_class='read'"));
+                device = Ui2Rows.insertDevice(db, Ui2Rows.insertCredentialReference(db), "ENROLLED");
+                job = CollectionEngineRows.insertJobWithCapability(db, device, "apic_command_measurement");
+                audited(db, "update jobs set state='CLAIMED', lease_worker_id='general-synthetic', lease_epoch=1, "
+                        + "lease_expires_at=now()+interval '10 minutes' where job_id='" + job + "'");
+                audited(db, "update jobs set state='EXECUTING' where job_id='" + job + "'");
+            }
+            var repository = new JooqSystemLogMeasurementRepository(
+                    new JooqTransactionBoundary(DSL.using(fixture.appDataSource(), SQLDialect.POSTGRES)));
+            String summary = "{\"status\":\"MEASURED\",\"outcome\":\"OK\",\"countShape\":true,\"countValue\":0}";
+            for (int i = 1; i <= 13; i++) {
+                assertTrue(repository.record(job, 1, device, "cisco_apic", "apic_measure_c" + i, summary), "C" + i);
+            }
+            assertThrows(RuntimeException.class,
+                    () -> repository.record(job, 1, device, "cisco_apic", "apic_measure_c14", summary));
+        }
+    }
+
     private static String scalar(Connection db, String sql) throws SQLException {
         try (var statement = db.createStatement(); var result = statement.executeQuery(sql)) {
             assertTrue(result.next());

@@ -20,8 +20,8 @@ the highest V on origin/main, re-run reserve-migration.sh with YOUR lane name, g
 every reference (comments, tests, allowlist notes). Flyway outOfOrder is off: an older number never deploys.
 
 ## Delivery model (PO decision 2026-11-24, docs/design/PO_DECISION_RECORD_2026_11_24_DELIVERY_ORCHESTRATION.md)
-- Your work is "done" only when the tests of what you changed pass, not when you commit. The harness runs the wide set (every test
-  of the touched modules, the whole frontend suite, the affected integration classes, governance) once after you finish, so do
+- Your work is "done" only when the tests of what you changed pass, not when you commit. The harness runs the wide set (the tests
+  related to the change, the type check, governance; every test each night) once after you finish, so do
   NOT run that set yourself (PO 2026-12-24: a lane must be live in 45 minutes, no test dropped, none run twice).
 - Run on HOST-A through `python3 tools/delivery/hosta_test_run.py --repo . --commit HEAD --base origin/main` only the narrow part:
   the type check for a frontend change (`--java none --tsc`), the module you changed for Java (`--tasks :<module>:test`), only the

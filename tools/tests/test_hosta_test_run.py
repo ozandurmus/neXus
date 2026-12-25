@@ -16,6 +16,7 @@ import stat
 import subprocess
 import sys
 import time
+import zlib
 
 import pytest
 import yaml
@@ -643,7 +644,7 @@ def test_remote_command_and_payload_fit_one_argument():
     s = {"java": "full", "tasks": [], "integration": True, "vitest": True}
     command = driver.remote_command(RUN_NAME, "a" * 40, "b" * 40, 2640, driver.payload(s))
     assert len(command) < 120_000  # Linux MAX_ARG_STRLEN is 128 KiB per argument
-    data = json.loads(base64.b64decode(driver.payload(s)))
+    data = json.loads(zlib.decompress(base64.b64decode(driver.payload(s))))
     assert set(data["files"]) == set(remote.RUNNER_FILES) and data["scope"] == s
 
 

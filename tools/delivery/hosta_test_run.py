@@ -20,13 +20,16 @@ NEXUS_TEST_SHARDS=1 NEXUS_TEST_VITEST_POD=0 is the former one-Job run.
   hosta_test_run.py --repo <worktree> [--commit SHA] [--base origin/main] [--java scoped|full|none]
                     [--tasks :<module>:test,...] [--integration] [--integration-tests a.b.FooTest,...] [--vitest] [--tsc] [--pytest] [--governance]
                     [--compile :<module>:testClasses,...] [--test-classes :<module>:test=a.b.FooTest,...]
-                    [--vitest-files tests/a.test.tsx,...]
+                    [--vitest-files tests/a.test.tsx,...] [--vitest-related src/a.tsx,...]
                     [--build] [--time-shift tests/a.test.tsx,... [--time-shift-days 30]]
                     [--timeout 2700] [--origin lane|harness|pretest] [--passed-shards FILE]
 
 Narrow run (PO 2026-12-25, the ship's partial pretest; all three need --tasks): `--compile` adds compile-only Gradle tasks,
 `--test-classes` runs only the named classes of a `--tasks` task (a task not named there runs whole), `--vitest-files`
-runs only those vitest files (implies --vitest).
+runs only those vitest files (implies --vitest), `--vitest-related` runs `vitest related` over those files.
+
+Related selection (PO 2026-12-25): `--java scoped` without any of these takes pretest_scope.py's related selection when it
+is on (the narrow keys above), else the wide one.
 
 Origin (ship failure class 52, 2026-12-10): `--origin` (or NEXUS_TEST_ORIGIN; default `lane`) labels every Job of the run
 `nexus-test/origin=<origin>` so the pods in use can be counted by who asked. `pretest` (the ship pretest, jt_hosta.py) runs
@@ -74,6 +77,7 @@ import sys
 import threading
 import time
 import uuid
+import zlib
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[1]
@@ -216,14 +220,26 @@ class PassedShards:
 
 def build_scope(repo, base, java, integration, vitest, scope_of=None, tasks=None, tsc=False, pytest_phase=False,
                 governance=False, build=False, time_shift=None, pytest_targets=None, integration_tests=None,
-               compile_tasks=None, test_classes=None, vitest_files=None):
+               compile_tasks=None, test_classes=None, vitest_files=None, vitest_related=None):
     """The host-side scope object. `java scoped` follows pretest_scope.py and falls back to full exactly as it says;
     its frontend verdict turns vitest on (never off). `tasks` (the lane harness's module_tests check) names the Gradle
     test tasks outright: pretest_scope.py is not asked and the scope check below still refuses anything but
     `:<module>:test` and `:integration-tests:test`. `tsc`, `pytest_phase` and `governance` are never derived: the caller
     asks for them, and a scope without them keeps exactly its former four keys; so are `build` and `time_shift`
-    ({"days", "files"}, class 53)."""
+    ({"days", "files"}, class 53). A `java scoped` call without explicit tasks or narrow arguments takes the related
+    selection when pretest_scope.related_of offers one (PO 2026-12-25)."""
     task_scope = None
+    if java == "scoped" and scope_of is None and not (tasks or compile_tasks or test_classes or vitest_files or vitest_related):
+        paths = pretest_scope.changed_paths(Path(repo), base, "HEAD")
+        wide = pretest_scope.full("git diff failed") if paths is None else pretest_scope.scope_for(paths, Path(repo))
+        related = pretest_scope.related_of(wide, Path(repo), base) if paths is not None else {"on": False}
+        scope_of = lambda _repo, _base: wide  # noqa: E731 -- computed once
+        if related.get("on"):
+            tell("[hosta-test] test selection: %s | %s" % (related["why"], related.get("nightly", "")))
+            tasks, compile_tasks = related["tasks"], related["compile"]
+            test_classes = ["%s=%s" % (task, name) for task, names in related["test_filters"].items() for name in names]
+            vitest = vitest or bool(wide.get("frontend"))
+            vitest_related = None if not wide.get("frontend") else related["vitest_related"]
     extras = {k: True for k, on in (("tsc", tsc), ("pytest", pytest_phase), ("governance", governance), ("build", build))
               if on}
     if pytest_targets:
@@ -246,6 +262,9 @@ def build_scope(repo, base, java, integration, vitest, scope_of=None, tasks=None
     if vitest_files:
         vitest = True
         extras[remote.VITEST_FILES_KEY] = list(vitest_files)
+    if vitest_related:
+        vitest = True
+        extras[remote.VITEST_RELATED_KEY] = list(vitest_related)
     if tasks:
         if java != "scoped":
             raise ValueError("explicit tasks need a scoped java run")
@@ -282,8 +301,9 @@ def payload(scope, origin="lane"):
     import yaml  # the repository's test and tooling dependency (requirements-dev.txt)
     job, = [d for d in yaml.safe_load_all(JOB_TEMPLATE.read_text()) if d]
     files = {name: (HERE / name).read_text() for name in remote.RUNNER_FILES}
-    return base64.b64encode(json.dumps({"job": job, "files": files, "scope": scope,
-                                        "origin": remote.validate_origin(origin)}).encode()).decode()
+    text = json.dumps({"job": job, "files": files, "scope": scope, "origin": remote.validate_origin(origin)})
+    # Compressed: the whole command is one argument of at most 128 KiB, and a related selection names many classes.
+    return base64.b64encode(zlib.compress(text.encode(), 9)).decode()
 
 
 def host_code():
@@ -592,6 +612,8 @@ def main(argv=None):
     parser.add_argument("--test-classes", default="", help="comma-separated :<module>:test=qualified.Class: that task runs "
                         "only its named classes")
     parser.add_argument("--vitest-files", default="", help="comma-separated ui2/frontend vitest files: only these run")
+    parser.add_argument("--vitest-related", default="", help="comma-separated ui2/frontend files: `vitest related` runs the "
+                        "tests that import one of them (implies --vitest)")
     parser.add_argument("--build", action="store_true", help="run the frontend production build (npm run build) as a phase")
     parser.add_argument("--time-shift", default="", help="comma-separated ui2/frontend vitest files to run once more with "
                         "the clock shifted (phase time_shift)")
@@ -623,7 +645,8 @@ def main(argv=None):
                                integration_tests=[x for x in args.integration_tests.split(",") if x],
                                compile_tasks=[x for x in args.compile.split(",") if x],
                                test_classes=[x for x in args.test_classes.split(",") if x],
-                               vitest_files=[x for x in args.vitest_files.split(",") if x])
+                               vitest_files=[x for x in args.vitest_files.split(",") if x],
+                               vitest_related=[x for x in args.vitest_related.split(",") if x])
     except ValueError:
         return fail("empty_scope")
     try:

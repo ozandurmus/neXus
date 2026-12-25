@@ -58,9 +58,12 @@ MEMORY.md and the latest HANDOVER-*.md.
 - Never run tests that start, stop or signal pipeline processes beside live lanes, unless every seam is confirmed.
 
 ## 4a. Speed (PO 2026-12-24: "her bir line maks 45 dakikada", ideally 20)
-- Each test runs ONCE per change: the lane runs only the tests of what it changed, the harness runs the wide set, and the
-  ship reuses the harness report (2026-11-24 D3, 2026-12-05). A ship log line `PRETEST ran` instead of `PRETEST reused` is a
-  question to answer, not a normal state; so is `PREVIEW DB SOURCE: live`.
+- By day a change runs only its own tests: the tests that were changed, those that use the changed part directly, and those
+  one step further. Security, masking, architecture and migration tests always run. When the related tests cannot be
+  determined, the wide set runs. Every test runs each night on main. A red nightly test is fixed before new work and is
+  reported to the Product Owner the same morning. While the last two nights are not green, the wide set runs by day again.
+  No test is deleted to save time. A ship log line `PRETEST ran` instead of `PRETEST reused` is a question to answer, not a
+  normal state; so is `PREVIEW DB SOURCE: live`.
 - `ALERT SLOW` in ship-runner.log names every item over the target with its stages. Look at the longest stage the same day;
   three times the same stage is a failure class (section 3). Do not wait for the PO to notice.
 - A switch or a new mode (example: the quick harness profile of 2026-11-25) is finished only when every reader of its

@@ -35,8 +35,14 @@ import com.securityexpert.nexus.ui2.jobs.diagnostic.ApicCommandMeasurement.Row;
  * {@link ApicCommandMeasurement#BITMASKS} (anything else {@code OTHER}, never printed); present / empty / IPv4 / IPv6 / other
  * counts for the address properties; present / empty counts for the compare-only identifiers; and the secret-shape booleans.</p>
  *
+ * <p>A count row (A15, C1..C13) keeps only: outcome, HTTP status, elapsed time, size, the answer's total count,
+ * {@code countShape} and, when that is true, {@code countValue}, the class names and the secret-shape booleans. The count shape is
+ * a total of 1 and exactly one {@code moCount} object holding a number; any other readable answer is {@code SHAPE_NOT_KNOWN} and
+ * carries no number -- never 0.</p>
+ *
  * <p>Secret-output guard (proposal section 1): a property name containing {@code pwd}, {@code password}, {@code passwd},
- * {@code secret} or {@code key} (case-insensitive, anywhere in the answer), or a class the literal does not name, discards the
+ * {@code secret} or {@code key} (case-insensitive, anywhere in the answer), or a class the literal does not name
+ * ({@code moCount} on a count row apart), discards the
  * row's answer unparsed: the row is {@code UNEXPECTED_CONTENT} / {@code WITHDRAWN}, only the booleans (and the names of the
  * unexpected classes, model shape only, at most 16) remain, and the run stops. The session rows are exempt for the property
  * {@code token} only.</p>
@@ -50,7 +56,7 @@ public final class ApicMeasurementProjection {
 
     public enum Outcome {
         OK, TRUNCATED, INCONSISTENT, AUTH_FAILED, SESSION_START_FAILED, SESSION_EXPIRED, HTTP_4XX, HTTP_5XX, NOT_JSON,
-        UNEXPECTED_CONTENT, TIMEOUT, TLS_REFUSED, CHANNEL_FAILED, OVER_CAP
+        UNEXPECTED_CONTENT, TIMEOUT, TLS_REFUSED, CHANNEL_FAILED, OVER_CAP, SHAPE_NOT_KNOWN
     }
 
     /** A class or property name is listed only in this shape; anything else is counted. */
@@ -223,7 +229,11 @@ public final class ApicMeasurementProjection {
                 outcome = Outcome.INCONSISTENT;
                 return Next.ROW_ENDED;
             }
-            if (row.kind() == Kind.COUNT || !row.paged()) {
+            if (row.kind() == Kind.COUNT) {
+                outcome = pageTally.countShape() ? Outcome.OK : Outcome.SHAPE_NOT_KNOWN;
+                return Next.DONE;
+            }
+            if (!row.paged()) {
                 outcome = Outcome.OK;
                 return Next.DONE;
             }
@@ -259,6 +269,8 @@ public final class ApicMeasurementProjection {
             projection.put("elapsedMs", elapsedMs);
             if (largestPage >= 0) projection.put("sizeBucket", sizeBucket(largestPage, anyOverCap));
             projection.put("pageCount", pageCount);
+            boolean count = row.kind() == Kind.COUNT;
+            if (count) projection.put("countShape", outcome == Outcome.OK);
             if (withdrawn) {
                 projection.put("secretPresence", withdrawnTally.secret);
                 projection.put("unexpectedClassPresent", withdrawnTally.unexpectedClass);
@@ -267,9 +279,14 @@ public final class ApicMeasurementProjection {
                 return projection;
             }
             projection.put("totalCount", totalCount);
-            if (row.kind() == Kind.COUNT) projection.put("countValue", tally.countValue);
-            projection.put("objectCountByClass", new TreeMap<>(tally.objects));
             projection.put("classNamesPresent", List.copyOf(new TreeSet<>(tally.objects.keySet())));
+            if (count) {
+                if (outcome == Outcome.OK) projection.put("countValue", tally.countValue);
+                projection.put("secretPresence", tally.secret);
+                projection.put("unexpectedClassPresent", false);
+                return projection;
+            }
+            projection.put("objectCountByClass", new TreeMap<>(tally.objects));
             Map<String, Object> names = new TreeMap<>();
             for (var entry : tally.properties.entrySet()) names.put(entry.getKey(), List.copyOf(entry.getValue()));
             projection.put("propertyNamesByClass", names);
@@ -490,6 +507,12 @@ public final class ApicMeasurementProjection {
 
         boolean secretTripped() { return secret.containsValue(Boolean.TRUE); }
 
+        /** A total of 1 and exactly one {@code moCount} object that holds a number. */
+        boolean countShape() {
+            return Long.valueOf(1L).equals(totalCount) && topLevel == 1 && countValue != null
+                    && objects.equals(Map.of(ApicCommandMeasurement.COUNT_CLASS, 1L));
+        }
+
         /** True for a well-formed answer (one JSON object, nothing after it). */
         boolean parse(byte[] body) {
             try (JsonParser p = JSON.createParser(body)) {
@@ -522,7 +545,9 @@ public final class ApicMeasurementProjection {
             while (next(p) == JsonToken.FIELD_NAME) {
                 String cls = p.currentName();
                 JsonToken value = next(p);
-                boolean allowed = topLevelObject ? cls.equals(row.mainClass()) : row.subtreeClasses().contains(cls);
+                boolean allowed = topLevelObject ? cls.equals(row.mainClass())
+                        || row.kind() == Kind.COUNT && cls.equals(ApicCommandMeasurement.COUNT_CLASS)
+                        : row.subtreeClasses().contains(cls);
                 if (!allowed || depth > MAX_DEPTH) {
                     unexpected(cls);
                     namesOnly(p, secret, false);
@@ -583,7 +608,7 @@ public final class ApicMeasurementProjection {
                 } else if (ApicCommandMeasurement.PRESENCE_PROPERTIES.contains(scoped)) {
                     Map<String, Long> counts = presence.computeIfAbsent(scoped, s -> seeded(List.of("present", "empty")));
                     counts.merge(value == JsonToken.VALUE_STRING && p.getTextLength() > 0 ? "present" : "empty", 1L, Long::sum);
-                } else if (row.kind() == Kind.COUNT && cls.equals(row.mainClass()) && name.equals("count")) {
+                } else if (row.kind() == Kind.COUNT && cls.equals(ApicCommandMeasurement.COUNT_CLASS) && name.equals("count")) {
                     countValue = number(p, value);
                 }
             }

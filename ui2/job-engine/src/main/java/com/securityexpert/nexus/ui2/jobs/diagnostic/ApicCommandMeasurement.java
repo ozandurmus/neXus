@@ -22,17 +22,18 @@ import com.securityexpert.nexus.ui2.platform.OverwatchEnv;
 /**
  * Cisco ACI APIC read-only driver in measurement mode (PO 2026-12-17: onboarding order network, then load balancer, then APIC;
  * docs/design/ACI_APIC_COMMAND_GATE_PROPOSAL_2026_12_16.md sections 1-3, DRAFT; same pattern as {@link NexusCommandMeasurement}
- * and the F5 BIG-IP measurement). The closed set of the proposal's 18 request literals -- the session rows A0a, A0c, A0b and the
- * reads A1..A15 -- exactly as the proposal writes them, and the only way to resolve one.
+ * and the F5 BIG-IP measurement). The closed set of 31 request literals -- the proposal's session rows A0a, A0c, A0b and reads
+ * A1..A15, and the 13 count reads C1..C13 (PO_DECISION_RECORD_2026_12_25_ACI_CONTRACT_EVALUATION.md) -- exactly as written there,
+ * and the only way to resolve one.
  *
  * <ul>
- *   <li>Every row is a {@link SignOffState#MEASUREMENT_ONLY} gate row (V410). {@code GateResolver} resolves such a row
+ *   <li>Every row is a {@link SignOffState#MEASUREMENT_ONLY} gate row (V410; C1..C13: V448). {@code GateResolver} resolves such a row
  *       {@code UNKNOWN}, so no other job can issue it; {@link #gate} is the only resolver that accepts it, and only for the row's
  *       own gate id, literal, key, class 0 and timeout.</li>
  *   <li>A row is issuable only while the server setting {@value #ALLOWED_SETTING} names it ({@link Settings}); empty or unset
  *       (the default) means nothing runs. An unknown token, or any other row named without the session start A0a (no read can
  *       be sent without its token), makes the whole setting refuse (fail closed).</li>
- *   <li>Rows run in the proposal's issue order {@link #ISSUE_ORDER}: A0a, A15, A1..A7, A9, A10, A8, A11..A14, then A0b in a
+ *   <li>Rows run in the issue order {@link #ISSUE_ORDER}: A0a, A15, C1..C13, A1..A7, A9, A10, A8, A11..A14, then A0b in a
  *       {@code finally} path. A0c (refresh) is not in the sequence: when the setting names it (PO question AQ-3 option a) it
  *       is sent before a read once half of the login answer's {@code refreshTimeoutSeconds} has elapsed.</li>
  *   <li>A0a and A0b are the only {@code POST}s: they start and end an API session for the read account and change no fabric
@@ -73,6 +74,8 @@ public final class ApicCommandMeasurement {
     public static final String ALLOWED_SETTING = "UI2_APIC_MEASURE_ALLOWED";
     /** The page placeholder of a paged literal. */
     public static final String PAGE_PLACEHOLDER = "<N>";
+    /** The one class a count answer is expected to carry; allowed on {@link Kind#COUNT} rows only. */
+    public static final String COUNT_CLASS = "moCount";
 
     /**
      * A0a request body template, exactly as the proposal writes it. {@code <USER>} and {@code <SECRET>} are filled only by the
@@ -90,7 +93,8 @@ public final class ApicCommandMeasurement {
     private static final String Q = "&page=" + PAGE_PLACEHOLDER + "&page-size=500";
 
     /**
-     * The 18 rows of the gate proposal section 2: method, path and query exactly as the proposal writes them (unencoded), the
+     * The 18 rows of the gate proposal section 2 and the 13 count rows of the ACI contracts amendment section 7 B (C1..C13, its
+     * order, fvESg being A15): method, path and query exactly as written there (unencoded), the
      * class the read names and the classes its {@code rsp-subtree-class} names. Every class and property name is
      * {@code UNVERIFIED} until measured (proposal section 1, "Parse scope").
      */
@@ -127,7 +131,20 @@ public final class ApicCommandMeasurement {
                 + "&order-by=vnsSvcRedirectPol.dn|asc" + Q, "vnsSvcRedirectPol", List.of("vnsRedirectDest")),
         A14(Kind.READ, "GET", "/api/class/vnsGraphInst.json?rsp-subtree=children&rsp-subtree-class=vnsNodeInst"
                 + "&order-by=vnsGraphInst.dn|asc" + Q, "vnsGraphInst", List.of("vnsNodeInst")),
-        A15(Kind.COUNT, "GET", "/api/class/fvESg.json?rsp-subtree-include=count", "fvESg", List.of());
+        A15(Kind.COUNT, "GET", "/api/class/fvESg.json?rsp-subtree-include=count", "fvESg", List.of()),
+        C1(Kind.COUNT, "GET", "/api/class/fvRsProtBy.json?rsp-subtree-include=count", "fvRsProtBy", List.of()),
+        C2(Kind.COUNT, "GET", "/api/class/fvRsConsIf.json?rsp-subtree-include=count", "fvRsConsIf", List.of()),
+        C3(Kind.COUNT, "GET", "/api/class/vzRsAnyToConsIf.json?rsp-subtree-include=count", "vzRsAnyToConsIf", List.of()),
+        C4(Kind.COUNT, "GET", "/api/class/fvRsSecInherited.json?rsp-subtree-include=count", "fvRsSecInherited", List.of()),
+        C5(Kind.COUNT, "GET", "/api/class/fvRsIntraEpg.json?rsp-subtree-include=count", "fvRsIntraEpg", List.of()),
+        C6(Kind.COUNT, "GET", "/api/class/vzProvLbl.json?rsp-subtree-include=count", "vzProvLbl", List.of()),
+        C7(Kind.COUNT, "GET", "/api/class/vzConsLbl.json?rsp-subtree-include=count", "vzConsLbl", List.of()),
+        C8(Kind.COUNT, "GET", "/api/class/vzProvSubjLbl.json?rsp-subtree-include=count", "vzProvSubjLbl", List.of()),
+        C9(Kind.COUNT, "GET", "/api/class/vzConsSubjLbl.json?rsp-subtree-include=count", "vzConsSubjLbl", List.of()),
+        C10(Kind.COUNT, "GET", "/api/class/vzProvCtrctLbl.json?rsp-subtree-include=count", "vzProvCtrctLbl", List.of()),
+        C11(Kind.COUNT, "GET", "/api/class/vzConsCtrctLbl.json?rsp-subtree-include=count", "vzConsCtrctLbl", List.of()),
+        C12(Kind.COUNT, "GET", "/api/class/vzException.json?rsp-subtree-include=count", "vzException", List.of()),
+        C13(Kind.COUNT, "GET", "/api/class/l2extInstP.json?rsp-subtree-include=count", "l2extInstP", List.of());
 
         private final Kind kind;
         private final String method;
@@ -172,7 +189,7 @@ public final class ApicCommandMeasurement {
             return pathAndQuery.replace(PAGE_PLACEHOLDER, Integer.toString(page)).replace("|", "%7C").replace(",", "%2C");
         }
 
-        /** The setting token: {@code A0a}, {@code A0b}, {@code A0c}, {@code A1} .. {@code A15}. */
+        /** The setting token: {@code A0a}, {@code A0b}, {@code A0c}, {@code A1} .. {@code A15}, {@code C1} .. {@code C13}. */
         public String token() {
             return switch (this) {
                 case A0A -> "A0a";
@@ -183,7 +200,7 @@ public final class ApicCommandMeasurement {
         }
 
         public String gateId() { return "apic_measure_" + token().toLowerCase(Locale.ROOT); }
-        /** The {@code system_log_measurement.source} of this row's projection (V410). */
+        /** The {@code system_log_measurement.source} of this row's projection (V410; C1..C13: V448). */
         public String source() { return gateId(); }
 
         public CanonicalCommandKey key() {
@@ -191,8 +208,12 @@ public final class ApicCommandMeasurement {
         }
     }
 
-    /** Proposal section 2, "Issue order within the one session"; A0c is interleaved by elapsed time, not listed. */
-    public static final List<Row> ISSUE_ORDER = List.of(Row.A0A, Row.A15, Row.A1, Row.A2, Row.A3, Row.A4, Row.A5, Row.A6, Row.A7,
+    /**
+     * Proposal section 2, "Issue order within the one session", with the count rows C1..C13 behind A15; A0c is interleaved by
+     * elapsed time, not listed.
+     */
+    public static final List<Row> ISSUE_ORDER = List.of(Row.A0A, Row.A15, Row.C1, Row.C2, Row.C3, Row.C4, Row.C5, Row.C6,
+            Row.C7, Row.C8, Row.C9, Row.C10, Row.C11, Row.C12, Row.C13, Row.A1, Row.A2, Row.A3, Row.A4, Row.A5, Row.A6, Row.A7,
             Row.A9, Row.A10, Row.A8, Row.A11, Row.A12, Row.A13, Row.A14, Row.A0B);
 
     private static final List<String> BOOLEAN = List.of("true", "false", "yes", "no");
@@ -269,7 +290,7 @@ public final class ApicCommandMeasurement {
         BITMASKS = Collections.unmodifiableMap(b);
     }
 
-    /** The row of an exact literal; empty for anything that is not one of the 18 (no trimming, no case folding, no decoding). */
+    /** The row of an exact literal; empty for anything that is not one of the 31 (no trimming, no case folding, no decoding). */
     public static Optional<Row> rowForLiteral(String literal) {
         if (literal == null) return Optional.empty();
         for (Row row : Row.values()) if (row.literal().equals(literal)) return Optional.of(row);
@@ -299,7 +320,7 @@ public final class ApicCommandMeasurement {
     }
 
     /**
-     * The gate a literal may be sent under in this job: the literal is one of the 18, the setting enables its row, and its
+     * The gate a literal may be sent under in this job: the literal is one of the 31, the setting enables its row, and its
      * MEASUREMENT_ONLY row resolves. Every request goes through here.
      */
     public static Optional<GateResolution.Known> issuable(String literal, Settings settings, GateRegistryPort registry) {
@@ -335,7 +356,7 @@ public final class ApicCommandMeasurement {
             this.allowedSettingInvalid = invalid;
         }
 
-        /** Exact tokens only: {@code A0a}, {@code A0b}, {@code A0c}, {@code A1} .. {@code A15}. */
+        /** Exact tokens only: {@code A0a}, {@code A0b}, {@code A0c}, {@code A1} .. {@code A15}, {@code C1} .. {@code C13}. */
         private static Optional<Row> rowForToken(String token) {
             for (Row row : Row.values()) if (row.token().equals(token)) return Optional.of(row);
             return Optional.empty();
