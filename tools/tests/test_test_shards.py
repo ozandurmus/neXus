@@ -355,3 +355,191 @@ def test_shard_plan_falls_back_to_one_job_when_the_settings_are_bad(tmp_path):
     s = scope()
     plan = driver.shard_plan(tmp_path, "a" * 40, s, env={"NEXUS_TEST_SHARDS": "zero"})
     assert plan["shards"] == [s] and plan["why"].startswith("one Job")
+
+
+# ------------------------------------------------------------------------------------------------ integration parts
+
+PKG = "com.securityexpert.nexus.ui2.integration."
+CLASSES = [PKG + "Class%02dTest" % i for i in range(20)]
+SECONDS = {name: 5 + (i * 13) % 40 for i, name in enumerate(CLASSES)}
+UNSEEN = PKG + "BrandNewTest"
+
+
+def parts_scope(**over):
+    s = scope(tasks=[":worker:test"], integration=True, vitest=True)
+    s.update(over)
+    return s
+
+
+def parts_run(s=None, pods="2", classes=CLASSES, seconds=SECONDS, parts=12, overhead=10.0, durations=DURATIONS):
+    return shards.plan(s or parts_scope(), [], durations, 60, 3, dict(quota(), pods=pods), pod_max(), template(), True,
+                       classes=classes, class_seconds=seconds, overhead_s=overhead, parts=parts)
+
+
+def run_by(shard, candidate):
+    """The classes a shard's integration phase runs out of `candidate`, as Gradle's include/exclude patterns decide."""
+    part = shard.get("integration_part")
+    if not shard["integration"]:
+        return []
+    named = set(part["classes"]) if part else set(candidate)
+    return [c for c in candidate if (c in named) == (not part or part["mode"] == "include")]
+
+
+@pytest.mark.parametrize("pods", ["2", "3", "6"])
+def test_every_class_runs_in_exactly_one_part_and_an_unknown_one_still_runs(pods):
+    result = parts_run(pods=pods)
+    assert result["integration_parts"] >= 2 and len(result["shards"]) <= int(pods)
+    everything = CLASSES + [UNSEEN]
+    ran = [c for shard in result["shards"] for c in run_by(shard, everything)]
+    assert sorted(ran) == sorted(everything), "each class once, none left out"
+    modes = [s["integration_part"]["mode"] for s in result["shards"] if s["integration"]]
+    assert modes.count("exclude") == 1, "one part takes whatever no other part names"
+    assert sorted(t for s in result["shards"] for t in s["tasks"]) == [":worker:test"]
+    assert sum(s["vitest"] for s in result["shards"]) == 1
+    for shard in result["shards"]:
+        remote.validate_scope(dict(shard))
+        assert shard["integration"] == ("integration_part" in shard)
+    pods_used = [shards.pod_usage(shards.pod_spec(template(), s["integration"])) for s in result["shards"]]
+    assert shards.fits(pods_used, dict(quota(), pods=pods), pod_max())
+    assert parts_run(pods=pods) == result, "the same tree gives the same split, so a passed part can be taken over"
+
+
+def test_the_parts_balance_the_pods_and_an_unmeasured_class_weighs_the_median():
+    weights = shards.part_weights(["a", "b", "c", "d"], {"a": 10, "b": 30, "c": 50}, 1200)
+    assert weights["d"] == weights["b"] and sum(weights.values()) == pytest.approx(1200)
+    assert shards.part_weights(["a", "b"], {}, 100) == {"a": 50, "b": 50}
+    result = parts_run(s=scope(tasks=[], java="none", integration=True))
+    assert result["integration_parts"] == 2
+    assert max(result["loads"]) - min(result["loads"]) <= max(shards.part_weights(CLASSES, SECONDS, 320).values())
+
+
+def test_one_pod_only_keeps_the_phase_whole():
+    for plan in (parts_run(pods="1"), parts_run(parts=1), parts_run(classes=[]),
+                 parts_run(s=parts_scope(integration_tests=[CLASSES[0]])), parts_run(classes=CLASSES[:1])):
+        assert "integration_classes" not in plan
+        assert [s["integration"] for s in plan["shards"]].count(True) == 1
+        assert not any("integration_part" in s for s in plan["shards"])
+
+
+def test_more_parts_than_pods_are_cut_to_the_pods():
+    result = parts_run(pods="2", parts=12)
+    assert result["integration_parts"] == 2 and len(result["shards"]) == 2
+    assert parts_run(pods="6", parts=2)["integration_parts"] == 2
+
+
+def test_a_part_scope_outside_the_closed_form_is_refused():
+    good = {"mode": "include", "classes": CLASSES[:2]}
+    base = scope(tasks=[], java="none", integration=True)
+    remote.validate_scope(dict(base, integration_part=good))
+    for bad in (dict(base, integration_part=dict(good, mode="only")), dict(base, integration_part=dict(good, classes=[])),
+                dict(base, integration_part=dict(good, classes=["--rerun-tasks"])),
+                dict(base, integration_part=dict(good, classes=CLASSES[:1] * 2)),
+                dict(base, integration_part=good, integration_tests=CLASSES[:1]),
+                dict(base, integration=False, vitest=True, integration_part=good)):
+        with pytest.raises(ValueError):
+            remote.validate_scope(bad)
+
+
+def test_the_job_carries_the_part_to_the_pod():
+    image = "registry.kube-system.svc.cluster.local/nexus-ui2-test-runner@sha256:" + "a" * 64
+    for part in ({"mode": "exclude", "classes": CLASSES[:2]}, None):
+        s = scope(tasks=[], java="none", integration=True, **({"integration_part": part} if part else {}))
+        job = remote.render_job(template(), "ui2-test-run-" + "0" * 12, image, s, 900)
+        env = {e["name"]: e.get("value") for e in job["spec"]["template"]["spec"]["containers"][0]["env"]}
+        assert env["TEST_INTEGRATION_PART_MODE"] == (part["mode"] if part else "")
+        assert env["TEST_INTEGRATION_PART_CLASSES"] == (" ".join(part["classes"]) if part else "")
+
+
+def timed(names, **over):
+    p = phase(name="integration", skipped=0, tests=len(names), classes={n: 3 for n in names}, window_s=40, db_s=2)
+    p.update(over)
+    return p
+
+
+def part_shard(names):
+    return scope(tasks=[], java="none", integration=True, integration_part={"mode": "include", "classes": list(names)})
+
+
+def fake_parts(outcomes, calls=None):
+    def fake(repo, commit, tree, s, timeout_s, host, cancel=None, clock=None):
+        names = s["integration_part"]["classes"]
+        if calls is not None:
+            calls.append(names[0])
+        status, reported = outcomes[names[0]]
+        over = {} if status == "PASS" else {"status": "FAIL", "exit_code": 1, "failures": 1, "failed": ["Class05Test.breaks"]}
+        return result(status, summary=summary(timed(reported, **over)), run="ui2-test-run-%012d" % int(names[0][-6:-4]))
+    return fake
+
+
+def run_parts(outcomes, planned, tmp_path=None, calls=None):
+    plan_shards = [part_shard(CLASSES[:5]), part_shard(CLASSES[5:10])]
+    merged, reports = driver.run_shards(Path("."), "a" * 40, "b" * 40, plan_shards, 300, "h",
+                                        runner=fake_parts(outcomes, calls),
+                                        passed=driver.PassedShards(tmp_path / "passed.json", "b" * 40) if tmp_path else None)
+    driver.verify_parts(merged, {"integration_classes": planned, "integration_parts": 2})
+    return merged, reports
+
+
+def test_a_split_phase_merges_into_one_that_names_every_class():
+    merged, reports = run_parts({CLASSES[0]: ("PASS", CLASSES[:5]), CLASSES[5]: ("PASS", CLASSES[5:10])}, CLASSES[:10])
+    assert merged["status"] == "PASS" and driver.EXIT[merged["status"]] == 0
+    only, = merged["summary"]["phases"]
+    assert only["tests"] == 10 and sorted(only["classes"]) == CLASSES[:10] and only["db_s"] == 4
+    assert merged["integration_parts"] == {"parts": 2, "planned_classes": 10, "reported_classes": 10, "missing": []}
+    remote.validate_summary(merged["summary"])
+    assert [r["scope"]["integration_part"] for r in reports] == [{"mode": "include", "classes": 5}] * 2
+
+
+def test_a_planned_class_without_a_report_is_an_error_never_a_pass():
+    merged, _ = run_parts({CLASSES[0]: ("PASS", CLASSES[:5]), CLASSES[5]: ("PASS", CLASSES[5:9])}, CLASSES[:10])
+    assert (merged["status"], merged["reason"]) == ("ERROR", "class_missing")
+    assert merged["integration_parts"]["missing"] == [CLASSES[9]]
+    remote.validate_summary(merged["summary"])
+    assert merged["summary"]["phases"][0]["status"] == "ERROR"
+
+
+def test_a_failed_part_is_named_and_the_passed_one_is_taken_over_by_the_next_try(tmp_path):
+    calls = []
+    failed = {CLASSES[0]: ("PASS", CLASSES[:5]), CLASSES[5]: ("FAIL", CLASSES[5:10])}
+    merged, reports = run_parts(failed, CLASSES[:10], tmp_path, calls)
+    assert merged["status"] == "FAIL" and merged["summary"]["phases"][0]["failed"] == ["Class05Test.breaks"]
+    assert [r["status"] for r in reports] == ["PASS", "FAIL"]
+    calls.clear()
+    again, reports = run_parts({CLASSES[5]: ("PASS", CLASSES[5:10])}, CLASSES[:10], tmp_path, calls)
+    assert calls == [CLASSES[5]], "only the failed part runs again"
+    assert again["status"] == "PASS" and reports[0]["taken_over"] is True
+    assert again["integration_parts"]["reported_classes"] == 10
+
+
+def test_the_timing_keys_are_checked():
+    for bad in (timed(CLASSES[:1], name="java"), timed(["not a class"]), timed(CLASSES[:1], db_s=-1),
+                {k: v for k, v in timed(CLASSES[:1]).items() if k != "window_s"}):
+        with pytest.raises(ValueError):
+            remote.validate_summary(summary(bad))
+
+
+def test_the_candidate_classes_are_those_whose_source_holds_a_test(tmp_path):
+    import subprocess
+    root = tmp_path / driver.INTEGRATION_SOURCES / "com" / "securityexpert" / "it"
+    root.mkdir(parents=True)
+    (root / "AlphaTest.java").write_text("class AlphaTest {\n    @Test\n    void a() {}\n}\n")
+    (root / "BetaTest.java").write_text("class BetaTest {\n    @ParameterizedTest(name = \"x\")\n    void b() {}\n}\n")
+    (root / "BaseTest.java").write_text("public abstract class BaseTest {\n    @Test\n    void c() {}\n}\n")
+    (root / "Fixture.java").write_text("final class Fixture {\n    // @Test is only mentioned here\n}\n")
+
+    def git(*args):
+        subprocess.run(["git", "-C", str(tmp_path), "-c", "user.name=t", "-c", "user.email=t" + "@" + "example.invalid",
+                        *args], check=True, capture_output=True)
+    git("init", "-q")
+    git("add", "-A")
+    git("commit", "-qm", "x")
+    assert driver.candidate_integration_classes(tmp_path, "HEAD") == ["com.securityexpert.it.AlphaTest",
+                                                                      "com.securityexpert.it.BetaTest"]
+    assert driver.candidate_integration_classes(tmp_path, "0" * 40) == []
+
+
+def test_the_durations_of_the_parts_are_read_with_a_default(tmp_path):
+    path = tmp_path / "d.json"
+    path.write_text(json.dumps({"integration_classes": {"a.B": 3, "c.D": "x"}, "integration_overhead_s": 90}))
+    assert shards.load_integration(path) == ({"a.B": 3.0}, 90.0)
+    assert shards.load_integration(tmp_path / "none.json") == ({}, shards.DEFAULT_PART_OVERHEAD_S)

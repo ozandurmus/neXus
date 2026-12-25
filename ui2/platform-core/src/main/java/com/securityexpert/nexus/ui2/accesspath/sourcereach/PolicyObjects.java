@@ -1,5 +1,6 @@
 package com.securityexpert.nexus.ui2.accesspath.sourcereach;
 
+import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -35,7 +36,12 @@ final class PolicyObjects {
     private static final Set<String> SERVICE_TYPES = Set.of("service", "service-tcp", "service-udp");
     private static final int MAX_DEPTH = 32;
 
-    record Addresses(Intervals lower, Intervals upper, Set<String> problems) {
+    /** {@code membersRead}: the oldest day of a member-read cluster bound the set rests on; {@code null}: none. */
+    record Addresses(Intervals lower, Intervals upper, Set<String> problems, LocalDate membersRead) {
+        Addresses(Intervals lower, Intervals upper, Set<String> problems) {
+            this(lower, upper, problems, null);
+        }
+
         static Addresses exact(Intervals set) {
             return new Addresses(set, set, Set.of());
         }
@@ -45,7 +51,7 @@ final class PolicyObjects {
         }
 
         Addresses negated() {
-            return new Addresses(upper.complement(), lower.complement(), problems);
+            return new Addresses(upper.complement(), lower.complement(), problems, membersRead);
         }
     }
 
@@ -65,11 +71,24 @@ final class PolicyObjects {
     }
 
     private final PolicySnapshot snapshot;
+    private final Map<String, SourceReachInput.MemberBound> memberBounds;
+    /** The same objects without the member-read bounds; {@code this} where there is none. */
+    private final PolicyObjects unbounded;
     private final Map<String, Addresses> addresses = new HashMap<>();
     private final Map<String, Services> services = new HashMap<>();
 
     PolicyObjects(PolicySnapshot snapshot) {
+        this(snapshot, Map.of());
+    }
+
+    PolicyObjects(PolicySnapshot snapshot, Map<String, SourceReachInput.MemberBound> memberBounds) {
         this.snapshot = snapshot;
+        this.memberBounds = memberBounds;
+        this.unbounded = memberBounds.isEmpty() ? this : new PolicyObjects(snapshot);
+    }
+
+    PolicyObjects unbounded() {
+        return unbounded;
     }
 
     private PolicyObject object(String id) {
@@ -80,6 +99,8 @@ final class PolicyObjects {
 
     Addresses addresses(Cell cell) {
         if (cell.refs().isEmpty()) return Addresses.unread("missing selector");
+        // A negated cell would turn a member-read upper bound into a certain match, which it never is.
+        if (cell.negated() && unbounded != this) return unbounded.addresses(cell);
         Addresses out = union(cell.refs(), new HashSet<>());
         return cell.negated() ? out.negated() : out;
     }
@@ -88,14 +109,20 @@ final class PolicyObjects {
         List<Intervals> lower = new ArrayList<>();
         List<Intervals> upper = new ArrayList<>();
         Set<String> problems = new LinkedHashSet<>();
+        LocalDate membersRead = null;
         for (String id : ids) {
             Addresses a = address(id, path);
             lower.add(a.lower());
             upper.add(a.upper());
             problems.addAll(a.problems());
+            membersRead = older(membersRead, a.membersRead());
         }
         return new Addresses(Intervals.union(Intervals.ADDRESS_MAX, lower), Intervals.union(Intervals.ADDRESS_MAX, upper),
-                problems);
+                problems, membersRead);
+    }
+
+    static LocalDate older(LocalDate a, LocalDate b) {
+        return a == null || b != null && b.isBefore(a) ? b : a;
     }
 
     private Addresses address(String id, Set<String> path) {
@@ -120,7 +147,7 @@ final class PolicyObjects {
                 return Addresses.unread(USER);
             }
             case "gateway" -> {
-                return gateway(o);
+                return gateway(id, o);
             }
             default -> {
             }
@@ -141,31 +168,45 @@ final class PolicyObjects {
     private Addresses accessRole(PolicyObject o, Set<String> path) {
         if (!o.status().equals("DYNAMIC") || !o.members().isEmpty() || o.values().isEmpty()) return Addresses.unread(USER);
         List<Intervals> upper = new ArrayList<>();
+        LocalDate membersRead = null;
         for (String value : o.values()) {
             if (!value.startsWith("networks: ")) return Addresses.unread(USER);
             String network = value.substring("networks: ".length());
             Addresses a = network.equals("any") ? Addresses.exact(FULL) : address(network, path);
             upper.add(a.upper());
+            membersRead = older(membersRead, a.membersRead());
         }
-        return new Addresses(EMPTY, Intervals.union(Intervals.ADDRESS_MAX, upper), Set.of(USER));
+        return new Addresses(EMPTY, Intervals.union(Intervals.ADDRESS_MAX, upper), Set.of(USER), membersRead);
     }
 
-    /** A gateway object's listed addresses bound what it matches (PO decision D-1); they never prove a match. */
-    private Addresses gateway(PolicyObject o) {
-        if (!o.status().equals("RESOLVED") || !o.members().isEmpty() || !o.values().contains("gateway-addresses: complete")
-                || o.values().stream().anyMatch(v -> v.startsWith("gateway-addresses: ")
-                        && !v.equals("gateway-addresses: complete"))) {
+    /**
+     * A gateway object's listed addresses bound what it matches (PO decision D-1); they never prove a match. An object whose
+     * list is not complete is bounded by the addresses read from its members, where the caller has them.
+     */
+    private Addresses gateway(String id, PolicyObject o) {
+        if (!o.status().equals("RESOLVED") || !o.members().isEmpty() || o.values().stream()
+                .anyMatch(v -> v.startsWith("gateway-addresses: ") && !v.equals("gateway-addresses: complete"))) {
             return Addresses.unread(DYNAMIC_OBJECT);
         }
-        List<Intervals> upper = new ArrayList<>();
+        boolean complete = o.values().contains("gateway-addresses: complete");
+        SourceReachInput.MemberBound members = complete ? null : memberBounds.get(id);
+        if (!complete && members == null) return Addresses.unread(DYNAMIC_OBJECT);
+        List<String> listed = new ArrayList<>();
         for (String value : o.values()) {
-            if (!value.startsWith("gateway-ipv4: ") && !value.startsWith("ipv4-address: ")) continue;
-            var address = Intervals.address(value.substring(value.indexOf(": ") + 2));
+            if (value.startsWith("gateway-ipv4: ") || value.startsWith("ipv4-address: ")) {
+                listed.add(value.substring(value.indexOf(": ") + 2));
+            }
+        }
+        if (members != null) listed.addAll(members.addresses());
+        List<Intervals> upper = new ArrayList<>();
+        for (String value : listed) {
+            var address = Intervals.address(value);
             if (address.isEmpty()) return Addresses.unread(DYNAMIC_OBJECT);
             upper.add(Intervals.of(Intervals.ADDRESS_MAX, address.get(), address.get()));
         }
         if (upper.isEmpty()) return Addresses.unread(DYNAMIC_OBJECT);
-        return new Addresses(EMPTY, Intervals.union(Intervals.ADDRESS_MAX, upper), Set.of(DYNAMIC_OBJECT));
+        return new Addresses(EMPTY, Intervals.union(Intervals.ADDRESS_MAX, upper), Set.of(DYNAMIC_OBJECT),
+                members == null ? null : members.readOn());
     }
 
     private static Addresses leafValues(PolicyObject o) {

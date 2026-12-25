@@ -1,16 +1,19 @@
 package com.securityexpert.nexus.ui2.accesspath.sourcereach;
 
 import java.time.Instant;
+import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.function.Consumer;
+import java.util.stream.Collectors;
 
 import com.securityexpert.nexus.ui2.accesspath.rulequery.Intervals;
 import com.securityexpert.nexus.ui2.accesspath.rulequery.PortSet;
@@ -75,10 +78,12 @@ final class PreparedPolicy {
      * @param reason   why the part that is possible but not certain might not apply; said when it leaves a piece UNKNOWN
      * @param source   the source addresses of the rule's source cell alone, without its other conditions
      * @param userOnly the rule has a user or identity condition beside its source cell
+     * @param unbounded what it could match without the member-read cluster bounds; empty where it rests on none
+     * @param passedOver what is said of a part the rule is passed over for only by such a bound; else {@code null}
      */
     record Match(Rule rule, RuleRef ref, Action action, List<Box> certain, List<Box> possible, PortSet certainPorts,
             PortSet possiblePorts, String reason, Addresses destination, Services services, Addresses source,
-            boolean userOnly) {
+            boolean userOnly, List<Box> unbounded, String passedOver) {
 
         /** Whether the source address alone does not decide the rule for this source: a user is needed too. */
         boolean needsUser(Intervals asked) {
@@ -115,14 +120,24 @@ final class PreparedPolicy {
     record Piece(Intervals source, Intervals destination, Protocol protocol, Intervals ports) {
     }
 
-    record Decided(Piece piece, PortVerdict verdict, RuleRef rule, String reason) {
+    /** {@code passed}: the rules passed over for this piece by a member-read cluster bound. */
+    record Decided(Piece piece, PortVerdict verdict, RuleRef rule, String reason, Set<String> passed) {
+        Decided(Piece piece, PortVerdict verdict, RuleRef rule, String reason) {
+            this(piece, verdict, rule, reason, Set.of());
+        }
     }
+
+    /** Passed-over rules said on one result; further ones are counted. */
+    private static final int PASSED_NAMED = 3;
 
     /**
      * A part no rule has decided yet, with the rules above that might apply to all of it: the first one of each verdict, in
      * rule order, so at most three, however many rules there are.
      */
-    private record Open(Piece piece, List<Match> pending) {
+    private record Open(Piece piece, List<Match> pending, Set<String> passed) {
+        Open(Piece piece, List<Match> pending) {
+            this(piece, pending, Set.of());
+        }
 
         boolean has(PortVerdict verdict) {
             return pending.stream().anyMatch(m -> verdict(m.action()) == verdict);
@@ -131,7 +146,14 @@ final class PreparedPolicy {
         Open with(Match match) {
             List<Match> more = new ArrayList<>(pending);
             more.add(match);
-            return new Open(piece, more);
+            return new Open(piece, more, passed);
+        }
+
+        Open passing(String rule) {
+            if (passed.contains(rule)) return this;
+            Set<String> more = new LinkedHashSet<>(passed);
+            more.add(rule);
+            return new Open(piece, pending, more);
         }
     }
 
@@ -199,7 +221,7 @@ final class PreparedPolicy {
         this.asOf = asOf;
         this.id = snapshot.metadata().id();
         this.name = snapshot.metadata().name();
-        this.objects = new PolicyObjects(snapshot);
+        this.objects = new PolicyObjects(snapshot, policy.memberBounds());
         zones();
         read();
     }
@@ -348,15 +370,26 @@ final class PreparedPolicy {
         List<Box> possible = new ArrayList<>();
         // Zones that were not collected, or a rule type not known, may hold anything: the possible part must not be narrower.
         boolean anywhere = !placed || hard.contains("zone rule type constraint");
-        boxes(source, destination, anywhere || from.isEmpty() ? List.of("any") : from,
-                anywhere || to.isEmpty() ? List.of("any") : to, type, certain, possible);
+        List<String> fromZones = anywhere || from.isEmpty() ? List.of("any") : from;
+        List<String> toZones = anywhere || to.isEmpty() ? List.of("any") : to;
+        boxes(source, destination, fromZones, toZones, type, certain, possible);
         if (!hard.isEmpty()) certain = new ArrayList<>();
+        List<Box> unbounded = new ArrayList<>();
+        String passedOver = null;
+        LocalDate membersRead = PolicyObjects.older(source.membersRead(), destination.membersRead());
+        if (membersRead != null) {
+            boxes(objects.unbounded().addresses(rule.source()), objects.unbounded().addresses(rule.destination()), fromZones,
+                    toZones, type, new ArrayList<>(), unbounded);
+            passedOver = "rule " + rule.number() + " passed over: the cluster's own addresses, read from its members on "
+                    + membersRead;
+        }
         List<String> why = new ArrayList<>(hard);
         why.addAll(source.problems());
         why.addAll(destination.problems());
         why.addAll(services.problems());
         return new Match(rule, ref(section, rule), action, certain, possible, services.lower(), services.upper(),
-                why.isEmpty() ? ZONE_REQUIRED : why.get(0), destination, services, source, userCondition(rule));
+                why.isEmpty() ? ZONE_REQUIRED : why.get(0), destination, services, source, userCondition(rule), unbounded,
+                passedOver);
     }
 
     /** A condition on who the user is; a URL category is none. */
@@ -487,7 +520,7 @@ final class PreparedPolicy {
                     String.join(",", rule.extras().getOrDefault("rule-type", List.of("universal"))), certain, possible);
             defaults.add(new Match(rule, ref(entry.getKey(), rule), PERMIT.contains(rule.action()) ? Action.PERMIT : Action.DROP,
                     certain, possible, PortSet.ALL, PortSet.ALL, PAN_DEFAULT_RULE_OVERRIDE, Addresses.exact(FULL),
-                    Services.exact(PortSet.ALL), Addresses.exact(FULL), false));
+                    Services.exact(PortSet.ALL), Addresses.exact(FULL), false, List.of(), null));
         }
     }
 
@@ -527,23 +560,39 @@ final class PreparedPolicy {
                 List<Decided> here = new ArrayList<>();
                 layer(layer, new Open(before.piece(), List.of()), here, 0, budget);
                 own.addAll(here);
-                for (Decided d : here) {
+                for (Decided found : here) {
+                    Decided d = passed(found, before.passed());
                     if (d.verdict() == PortVerdict.DROPPED) out.add(d);
                     else if (before.verdict() == PortVerdict.UNKNOWN) {
-                        next.add(new Decided(d.piece(), before.verdict(), before.rule(), before.reason()));
+                        next.add(new Decided(d.piece(), before.verdict(), before.rule(), before.reason(), d.passed()));
                     } else if (d.verdict() == PortVerdict.PASSES && d.rule() == null && before.rule() != null) {
                         // A later layer that accepts the rest keeps the rule that permitted in an earlier one.
-                        next.add(new Decided(d.piece(), d.verdict(), before.rule(), before.reason()));
+                        next.add(new Decided(d.piece(), d.verdict(), before.rule(), before.reason(), d.passed()));
                     } else if (d.verdict() == PortVerdict.PASSES && d.reason() == null && before.rule() != null) {
                         // What an earlier layer said of a rule that might apply stays on the answer.
-                        next.add(new Decided(d.piece(), d.verdict(), d.rule(), before.reason()));
+                        next.add(new Decided(d.piece(), d.verdict(), d.rule(), before.reason(), d.passed()));
                     } else next.add(d);
                 }
             }
             passing = next;
         }
         out.addAll(passing);
-        return out;
+        return out.stream().map(PreparedPolicy::said).toList();
+    }
+
+    private static Decided passed(Decided d, Set<String> earlier) {
+        if (earlier.isEmpty()) return d;
+        Set<String> all = new LinkedHashSet<>(earlier);
+        all.addAll(d.passed());
+        return new Decided(d.piece(), d.verdict(), d.rule(), d.reason(), all);
+    }
+
+    /** A decided result names the rules a member-read bound passed over; an UNKNOWN one keeps its reason alone. */
+    private static Decided said(Decided d) {
+        if (d.passed().isEmpty() || d.verdict() == PortVerdict.UNKNOWN) return d;
+        String note = d.passed().stream().limit(PASSED_NAMED).collect(Collectors.joining("; "));
+        if (d.passed().size() > PASSED_NAMED) note += "; +" + (d.passed().size() - PASSED_NAMED) + " more rules passed over";
+        return new Decided(d.piece(), d.verdict(), d.rule(), d.reason() == null ? note : d.reason() + "; " + note);
     }
 
     private void layer(Layer layer, Open asked, List<Decided> out, int depth, Budget budget) {
@@ -576,12 +625,26 @@ final class PreparedPolicy {
                 }
                 left = next;
             }
+            if (match.passedOver() != null) left.replaceAll(open -> passedOver(open, match));
         }
         for (Open open : left) {
             if (layer.end() != null) settle(open, layer.end().verdict(), null, layer.end().reason(), out);
             else if (unmatched == null) settle(open, PortVerdict.DROPPED, null, SourceReachResult.NO_MATCHING_RULE, out);
             else settle(open, PortVerdict.UNKNOWN, null, unmatched, out);
         }
+    }
+
+    /** Notes on a piece the rule cannot touch, which it could without its member-read bound. */
+    private static Open passedOver(Open open, Match match) {
+        Piece piece = open.piece();
+        boolean could = match.unbounded().stream().anyMatch(box -> touches(piece, box, match.possiblePorts()));
+        boolean can = match.possible().stream().anyMatch(box -> touches(piece, box, match.possiblePorts()));
+        return could && !can ? open.passing(match.passedOver()) : open;
+    }
+
+    private static boolean touches(Piece piece, Box box, PortSet ports) {
+        return piece.source().intersects(box.source()) && piece.destination().intersects(box.destination())
+                && piece.ports().intersects(piece.protocol().of(ports));
     }
 
     private void decided(Match match, Open hit, List<Decided> out, int depth, Budget budget) {
@@ -607,7 +670,7 @@ final class PreparedPolicy {
     private static void settle(Open open, PortVerdict verdict, RuleRef rule, String reason, List<Decided> out) {
         for (Match earlier : open.pending()) {
             if (verdict == PortVerdict.UNKNOWN || verdict(earlier.action()) != verdict) {
-                out.add(new Decided(open.piece(), PortVerdict.UNKNOWN, earlier.ref(), earlier.reason()));
+                out.add(new Decided(open.piece(), PortVerdict.UNKNOWN, earlier.ref(), earlier.reason(), open.passed()));
                 return;
             }
         }
@@ -615,7 +678,7 @@ final class PreparedPolicy {
             String note = "earlier rule " + open.pending().get(0).ref().number() + " might apply too";
             reason = reason == null ? note : reason + "; " + note;
         }
-        out.add(new Decided(open.piece(), verdict, rule, reason));
+        out.add(new Decided(open.piece(), verdict, rule, reason, open.passed()));
     }
 
     /** Hands the part of the piece the box takes to {@code hit} and adds the rest to {@code rest}. */
@@ -632,12 +695,12 @@ final class PreparedPolicy {
         keep(rest, open, piece.source().minus(box.source()), piece.destination(), piece.ports());
         keep(rest, open, source, piece.destination().minus(box.destination()), piece.ports());
         keep(rest, open, source, destination, piece.ports().minus(taken));
-        hit.accept(new Open(new Piece(source, destination, piece.protocol(), taken), open.pending()));
+        hit.accept(new Open(new Piece(source, destination, piece.protocol(), taken), open.pending(), open.passed()));
     }
 
     private static void keep(List<Open> out, Open of, Intervals source, Intervals destination, Intervals ports) {
         if (!source.isEmpty() && !destination.isEmpty() && !ports.isEmpty()) {
-            out.add(new Open(new Piece(source, destination, of.piece().protocol(), ports), of.pending()));
+            out.add(new Open(new Piece(source, destination, of.piece().protocol(), ports), of.pending(), of.passed()));
         }
     }
 }

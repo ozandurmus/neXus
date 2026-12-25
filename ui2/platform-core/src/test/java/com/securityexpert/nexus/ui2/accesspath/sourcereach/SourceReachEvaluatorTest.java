@@ -856,4 +856,76 @@ class SourceReachEvaluatorTest {
         assertEquals(List.of("dynamic or unsupported object type"), cell.layers().get(1).unknown());
         assertTrue(cell.layers().get(1).permits().isEmpty() && cell.layers().get(1).drops().isEmpty());
     }
+
+    // ------------------------------------------------------------------ a cluster object read from its members
+
+    private static final String MEMBERS_NOTE =
+            "rule 1 passed over: the cluster's own addresses, read from its members on 2026-12-25";
+
+    /** A stealth rule naming two complete member objects and the cluster object (or all but it), then a permit. */
+    private static Fixture stealthed(boolean negated) {
+        Fixture policy = cp("FW-TANGO-04");
+        for (int i = 1; i <= 2; i++) {
+            policy.object("member-" + i, "gateway", List.of(), List.of("ipv4-address: 192.0.2.10" + i,
+                    "gateway-ipv4: 192.0.2.10" + i, "gateway-addresses: complete"), "RESOLVED");
+        }
+        policy.object("cluster", "gateway", List.of(), List.of("ipv4-address: 192.0.2.100"), "RESOLVED");
+        PolicySnapshot.Cell protectedCell = negated ? not("cluster") : cell("member-1", "member-2", "cluster");
+        policy.rule("stealth", "Drop", cell("any"), protectedCell, cell("any"), Map.of(), true);
+        return policy.rule("web", "Accept", "any", "any", policy.tcp("443"));
+    }
+
+    /** What that policy says of traffic to one address or /24 network the entry policy permits. */
+    private static Cell behindStealth(Fixture other, String destination, boolean bounded) {
+        Map<String, SourceReachInput.MemberBound> bounds = bounded ? Map.of("cluster", new SourceReachInput.MemberBound(
+                List.of("192.0.2.100", "192.0.2.101", "192.0.2.102", "203.0.113.1", "203.0.113.2"),
+                java.time.LocalDate.parse("2026-12-25"))) : Map.of();
+        Fixture entry = cp("FW-ALFA-01");
+        String target = destination.endsWith("/24")
+                ? entry.net("target", destination.substring(0, destination.length() - 3), 24)
+                : entry.host("target", destination);
+        entry.rule("permit", "Accept", entry.host("client", SOURCE), target, entry.tcp("443"));
+        return SourceReachEvaluator.evaluate(new SourceReachInput(List.of(SOURCE), entry.policy(),
+                List.of(new SourceReachInput.Policy(other.snapshot(), null, null, bounds)))).sources().get(0).rows().get(0)
+                .others().get(0);
+    }
+
+    @Test
+    void aClusterObjectReadFromItsMembersPassesTheStealthRuleOverForAnotherDestination() {
+        Cell unread = behindStealth(stealthed(false), "198.51.100.20", false);
+        assertEquals(CellValue.UNKNOWN, unread.value());
+        assertEquals(List.of("dynamic or unsupported object type"), unread.reasons());
+
+        Cell read = behindStealth(stealthed(false), "198.51.100.20", true);
+
+        assertEquals(CellValue.PASSES, read.value());
+        assertEquals("web", result(read, "tcp/443").rule().name());
+        assertEquals(MEMBERS_NOTE, result(read, "tcp/443").reason());
+    }
+
+    @Test
+    void aDestinationThatIsOrHoldsOneOfTheClustersAddressesStaysUnknown() {
+        // The virtual address, and an address only a member's inventory holds.
+        for (String address : List.of("192.0.2.100", "203.0.113.2")) {
+            Cell cell = behindStealth(stealthed(false), address, true);
+            assertEquals(CellValue.UNKNOWN, cell.value(), address);
+            assertEquals(List.of("dynamic or unsupported object type"), cell.reasons(), address);
+            assertEquals("stealth", result(cell, "tcp/443").rule().name(), address);
+        }
+
+        Cell wide = behindStealth(stealthed(false), "203.0.113.0/24", true);
+
+        assertEquals(CellValue.UNKNOWN, wide.value());
+        // Only the two addresses of the bound are in doubt; the rest of the network is passed over to the permit.
+        assertEquals("203.0.113.1 - 203.0.113.2", wide.ports().stream().filter(p -> p.verdict() == PortVerdict.UNKNOWN)
+                .findFirst().orElseThrow().addresses());
+        assertEquals(MEMBERS_NOTE, wide.ports().stream().filter(p -> p.verdict() == PortVerdict.PASSES).findFirst()
+                .orElseThrow().reason());
+    }
+
+    @Test
+    void aNegatedClusterObjectTakesNoBoundFromItsMembers() {
+        // A certain drop of everything but the cluster would need the bound to prove a match.
+        assertEquals(CellValue.UNKNOWN, behindStealth(stealthed(true), "198.51.100.20", true).value());
+    }
 }

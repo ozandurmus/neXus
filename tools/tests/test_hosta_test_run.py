@@ -933,6 +933,24 @@ def test_pod_runs_only_the_named_integration_classes(pod):
 
 
 @pytest.mark.skipif(JAVA is None, reason="no JDK on this machine")
+@pytest.mark.parametrize("mode", ["include", "exclude"])
+def test_pod_runs_one_part_of_the_integration_phase_through_class_file_patterns(pod, mode):
+    code, summary, stdout = run_pod(pod, TEST_INTEGRATION_PART_MODE=mode,
+                                    TEST_INTEGRATION_PART_CLASSES="com.securityexpert.it.ATest")
+    assert code == 0, stdout
+    args = Path(str(pod["calls"]) + ".args").read_text().splitlines()
+    integration, = [line for line in args if line.startswith("integration ")]
+    assert "--init-script" in integration and "--tests" not in integration
+    assert all("--init-script" not in line for line in args if line.startswith("java "))
+    scratch = Path(pod["env"]["TEST_SCRATCH"])
+    assert (scratch / "integration-part.txt").read_text().splitlines() == [
+        "com/securityexpert/it/ATest.class", "com/securityexpert/it/ATest$*.class"]
+    assert "            %s(new File(" % mode in (scratch / "integration-part.gradle").read_text()
+    assert run_pod(pod, TEST_INTEGRATION_PART_MODE="other", TEST_INTEGRATION_PART_CLASSES="com.securityexpert.it.ATest")[0] == 2
+    assert run_pod(pod, TEST_INTEGRATION_PART_MODE=mode, TEST_INTEGRATION_PART_CLASSES="--rerun-tasks")[0] == 2
+
+
+@pytest.mark.skipif(JAVA is None, reason="no JDK on this machine")
 def test_pod_fail_names_the_test_and_never_its_message(pod):
     code, summary, stdout = run_pod(pod, FAKE_GRADLE_MODE="fail")
     assert code == 1 and summary["status"] == "FAIL"

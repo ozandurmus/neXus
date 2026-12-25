@@ -26,8 +26,9 @@ public record SourceReachResult(List<SourceAnswer> sources) {
     /** A port reason with the layer name it may carry passed through the caller's section-name projection. */
     public static String projectedReason(String reason, java.util.function.UnaryOperator<String> section) {
         if (reason == null || !reason.startsWith(END_OF_LAYER)) return reason;
-        int note = reason.lastIndexOf("; earlier rule ");
-        int end = note < 0 ? reason.length() : note;
+        int passed = reason.indexOf("; rule ");
+        int note = reason.lastIndexOf("; earlier rule ", passed < 0 ? reason.length() : passed);
+        int end = note >= 0 ? note : passed >= 0 ? passed : reason.length();
         return END_OF_LAYER + section.apply(reason.substring(END_OF_LAYER.length(), end)) + reason.substring(end);
     }
 

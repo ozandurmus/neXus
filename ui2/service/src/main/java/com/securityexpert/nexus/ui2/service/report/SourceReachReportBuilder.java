@@ -44,6 +44,7 @@ import com.securityexpert.nexus.ui2.accesspath.sourcereach.SourceReachResult.Row
 import com.securityexpert.nexus.ui2.accesspath.sourcereach.SourceReachResult.RowState;
 import com.securityexpert.nexus.ui2.accesspath.sourcereach.SourceReachResult.RuleRef;
 import com.securityexpert.nexus.ui2.persistence.accesspath.AccessPathStore;
+import com.securityexpert.nexus.ui2.persistence.device.inventory.ClusterMemberRun;
 import com.securityexpert.nexus.ui2.persistence.device.DeviceSummaryRecord;
 import com.securityexpert.nexus.ui2.persistence.device.inventory.DeviceInventoryRepository;
 import com.securityexpert.nexus.ui2.persistence.device.inventory.InventoryAddress;
@@ -99,6 +100,11 @@ public final class SourceReachReportBuilder implements ReportBuilder {
         /** The newest inventory run of each of these devices that has one. */
         List<InventoryRun> latestInventory(List<String> deviceIds);
 
+        /** The members' latest inventory runs of every cluster, for the bound of a cluster object. */
+        default List<ClusterMemberRun> clusterMemberRuns() {
+            return List.of();
+        }
+
         /** The pseudonyms of a masked view. */
         Masking masking();
 
@@ -138,6 +144,11 @@ public final class SourceReachReportBuilder implements ReportBuilder {
                 }
 
                 @Override
+                public List<ClusterMemberRun> clusterMemberRuns() {
+                    return inventory.findClusterMemberRuns();
+                }
+
+                @Override
                 public Masking masking() {
                     return Masking.of(names, addresses);
                 }
@@ -167,6 +178,11 @@ public final class SourceReachReportBuilder implements ReportBuilder {
                 @Override
                 public List<InventoryRun> latestInventory(List<String> deviceIds) {
                     return stored.latestInventory(deviceIds);
+                }
+
+                @Override
+                public List<ClusterMemberRun> clusterMemberRuns() {
+                    return stored.clusterMemberRuns();
                 }
 
                 @Override
@@ -646,6 +662,7 @@ public final class SourceReachReportBuilder implements ReportBuilder {
         List<NoEntry> noEntry = new ArrayList<>(located.noEntry());
         Set<String> unavailable = new LinkedHashSet<>();
         Map<SourceReachResult.Cell, SourceReachResult.Cell> cells = new ConcurrentHashMap<>();
+        SourceReachClusterBounds clusters = new SourceReachClusterBounds(source::clusterMemberRuns, now);
 
         List<Entered> entered = new ArrayList<>();
         for (var chosen : located.byEntry().entrySet()) {
@@ -660,7 +677,7 @@ public final class SourceReachReportBuilder implements ReportBuilder {
             List<String> subnets = located.subnets().getOrDefault(chosen.getKey(), List.of()).stream().map(Intervals::text)
                     .distinct().toList();
             var reach = SourceReachEvaluator.reach(new SourceReachInput(chosen.getValue(),
-                    new SourceReachInput.Policy(entry.get()), List.of(), subnets, now, SourceReachInput.DEFAULT_WORK,
+                    clusters.input(entry.get()), List.of(), subnets, now, SourceReachInput.DEFAULT_WORK,
                     rowLimit), checkpoint);
             List<List<Set<String>>> wanted = null;
             if (needs != null && partial == null) {
@@ -694,9 +711,9 @@ public final class SourceReachReportBuilder implements ReportBuilder {
         AtomicInteger added = new AtomicInteger();
         List<Optional<Compared>> compared = each(others.size(), threads, i -> {
             String id = others.get(i).id();
-            if (partial == null) return compare(source, id, held, entered, now, cells, checkpoint);
+            if (partial == null) return compare(source, id, held, entered, now, clusters, cells, checkpoint);
             try {
-                var found = compare(source, id, held, entered, now, cells, () -> {
+                var found = compare(source, id, held, entered, now, clusters, cells, () -> {
                     if (added.get() > 0 && partial.late().getAsBoolean()) throw new SourceReachView.TimeUp();
                     checkpoint.run();
                 });
@@ -770,14 +787,14 @@ public final class SourceReachReportBuilder implements ReportBuilder {
 
     /** Reads and prepares one other policy and compares it with the rows that ask it; empty: it could not be read. */
     private static Optional<Compared> compare(Source source, String policyId, Map<String, PolicySnapshot> held,
-            List<Entered> entered, Instant now, Map<SourceReachResult.Cell, SourceReachResult.Cell> cells,
-            Runnable checkpoint) {
+            List<Entered> entered, Instant now, SourceReachClusterBounds clusters,
+            Map<SourceReachResult.Cell, SourceReachResult.Cell> cells, Runnable checkpoint) {
         checkpoint.run();
         PolicySnapshot snapshot = held.get(policyId);
         if (snapshot == null) snapshot = source.find(policyId).orElse(null);
         if (snapshot == null) return Optional.empty();
         checkpoint.run();
-        var second = new SourceReachEvaluator.Second(new SourceReachInput.Policy(snapshot), now);
+        var second = new SourceReachEvaluator.Second(clusters.input(snapshot), now);
         List<SourceReachResult.Cell[][]> out = new ArrayList<>();
         long comparisons = 0;
         for (Entered entry : entered) {

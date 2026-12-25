@@ -27,7 +27,7 @@ class FlywaySecondApplyIsNoOpTest {
 
     @Test
     void secondMigrateCallExecutesZeroMigrationsAndLeavesTheHistoryUnchanged() throws SQLException {
-        try (Ui2PostgresFixture fixture = Ui2PostgresFixture.create("second_apply")) {
+        try (Ui2PostgresFixture fixture = Ui2PostgresFixture.createForMigration("second_apply")) {
             MigrateResult first = fixture.runFlyway();
             assertTrue(first.migrationsExecuted > 0,
                     "the first migrate() applied nothing, so a zero on the second would prove nothing");

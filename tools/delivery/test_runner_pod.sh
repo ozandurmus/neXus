@@ -10,6 +10,9 @@
 #   TEST_VITEST_RELATED               changed ui2/frontend files: the vitest phase is `vitest related` (daytime selection)
 #   TEST_INTEGRATION  0 | 1                    :integration-tests:test against the sidecar
 #   TEST_INTEGRATION_TESTS "a.b.FooTest ..."   empty (the whole suite) or the only classes the integration phase runs
+#   TEST_INTEGRATION_PART_MODE include|exclude with TEST_INTEGRATION_PART_CLASSES "a.b.FooTest ...": one part of a split
+#   TEST_INTEGRATION_PART_CLASSES              integration phase runs only those classes, or every class but them (an init
+#                                              script adds the class-file patterns to :integration-tests:test)
 #   TEST_VITEST       0 | 1                    vitest run in ui2/frontend
 #   TEST_TSC          0 | 1                    `tsc --noEmit -p .` in ui2/frontend (the frontend_tsc check; phase `tsc`)
 #   TEST_PYTEST       0 | 1                    the Python tooling regression (checks.yaml live_tooling_regression: every test
@@ -154,6 +157,18 @@ for name in ${TEST_INTEGRATION_TESTS:-}; do
   integration_filter+=(--tests "$name")
 done
 
+part_mode=${TEST_INTEGRATION_PART_MODE:-}
+part_classes=()
+read -r -a part_classes <<<"${TEST_INTEGRATION_PART_CLASSES:-}" || true
+if [ -n "$part_mode" ] || [ "${#part_classes[@]}" -gt 0 ]; then
+  case "$part_mode" in include|exclude) ;; *) error_line ERROR bad_scope; exit 2 ;; esac
+  [ "${TEST_INTEGRATION:-0}" = 1 ] && [ "${#part_classes[@]}" -gt 0 ] && [ "${#integration_filter[@]}" -eq 0 ] \
+    || { error_line ERROR bad_scope; exit 2; }
+  for name in "${part_classes[@]}"; do
+    [[ "$name" =~ ^com\.securityexpert\.([A-Za-z0-9_]+\.)*[A-Z][A-Za-z0-9_]*$ ]] || { error_line ERROR bad_scope; exit 2; }
+  done
+fi
+
 # The image must have been seeded from exactly these dependency files; otherwise nothing runs.
 if [ ! -s "$seed" ] || ! fingerprint "$workspace" | cmp -s - "$seed"; then
   error_line IMAGE_STALE dependency_files_changed
@@ -235,7 +250,7 @@ if [ "${TEST_PYTEST:-0}" = 1 ] || [ "${TEST_GOVERNANCE:-0}" = 1 ]; then
   chmod 0700 "$py_tmp"
   chmod g-s "$py_tmp" 2>/dev/null || true
   printf '[safe]\n\tdirectory = *\n' > "$scratch/gitconfig"
-  py_unset=(-u TEST_COMPILE_TASKS -u TEST_CLASS_FILTERS -u TEST_VITEST_FILES -u TEST_VITEST_RELATED -u TEST_BUILD -u TEST_TIME_SHIFT_DAYS -u TEST_TIME_SHIFT_FILES -u TEST_PYTEST_TARGETS -u TEST_JAVA -u TEST_GRADLE_TASKS -u TEST_INTEGRATION -u TEST_INTEGRATION_TESTS -u TEST_VITEST -u TEST_TSC -u TEST_PYTEST -u TEST_GOVERNANCE -u TEST_CPU_LIMIT -u TEST_VITEST_POOL -u TEST_PYTHON -u TEST_WORKSPACE -u TEST_RUNNER_SEED -u TEST_SCRATCH -u TEST_GRADLE_BIN -u TEST_NODE_MODULES -u GRADLE_USER_HOME -u GRADLE_RO_DEP_CACHE -u USER -u LOGNAME -u LNAME -u USERNAME)
+  py_unset=(-u TEST_INTEGRATION_PART_MODE -u TEST_INTEGRATION_PART_CLASSES -u TEST_COMPILE_TASKS -u TEST_CLASS_FILTERS -u TEST_VITEST_FILES -u TEST_VITEST_RELATED -u TEST_BUILD -u TEST_TIME_SHIFT_DAYS -u TEST_TIME_SHIFT_FILES -u TEST_PYTEST_TARGETS -u TEST_JAVA -u TEST_GRADLE_TASKS -u TEST_INTEGRATION -u TEST_INTEGRATION_TESTS -u TEST_VITEST -u TEST_TSC -u TEST_PYTEST -u TEST_GOVERNANCE -u TEST_CPU_LIMIT -u TEST_VITEST_POOL -u TEST_PYTHON -u TEST_WORKSPACE -u TEST_RUNNER_SEED -u TEST_SCRATCH -u TEST_GRADLE_BIN -u TEST_NODE_MODULES -u GRADLE_USER_HOME -u GRADLE_RO_DEP_CACHE -u USER -u LOGNAME -u LNAME -u USERNAME)
   pytest_base=("$python_bin" -m pytest -q -p no:cacheprovider -o junit_family=xunit2)
   if [ ! -e "$workspace/.git" ] && command -v git >/dev/null 2>&1; then
     at=@
@@ -362,9 +377,27 @@ if [ "${#tasks[@]}" -gt 0 ]; then
   rm -f "$scratch/compile-failed"
   run_phase java "$scratch/java.log" "${java_dirs[@]}" -- java_gradle &
 fi
+# One part of the integration phase: the class files of the named classes (and their nested ones) in or out of the task.
+# The patterns are read from a file, so their number is no limit of the script language.
+integration_part=()
+if [ -n "$part_mode" ]; then
+  for name in "${part_classes[@]}"; do
+    printf '%s.class\n%s$*.class\n' "${name//.//}" "${name//.//}"
+  done >"$scratch/integration-part.txt"
+  cat >"$scratch/integration-part.gradle" <<GRADLE
+allprojects {
+    tasks.withType(Test).configureEach {
+        if (path == ':integration-tests:test') {
+            $part_mode(new File('$scratch/integration-part.txt').readLines())
+        }
+    }
+}
+GRADLE
+  integration_part=(--init-script "$scratch/integration-part.gradle")
+fi
 if [ "${TEST_INTEGRATION:-0}" = 1 ]; then
   run_phase integration "$scratch/integration.log" "$integration_ui2/integration-tests/build/test-results/test" -- \
-    in_dir "$integration_ui2" env GRADLE_USER_HOME="$gradle_home/integration" "${gradle[@]}" :integration-tests:test ${integration_filter[@]+"${integration_filter[@]}"} &
+    in_dir "$integration_ui2" env GRADLE_USER_HOME="$gradle_home/integration" "${gradle[@]}" :integration-tests:test ${integration_filter[@]+"${integration_filter[@]}"} ${integration_part[@]+"${integration_part[@]}"} &
 fi
 if [ "${TEST_VITEST:-0}" = 1 ]; then
   [ -d "$ui2/frontend" ] || { error_line ERROR no_source; exit 2; }
