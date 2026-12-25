@@ -231,6 +231,8 @@ finish_batch() {
     infra=0
     return 0
   fi
+  # A dirty host checkout or a deploy that changed nothing (shipq3.sh): a person looks at the host; no lane is at fault.
+  if grep -qE '^(HOST_TREE_DIRTY|NOTHING_APPLIED) ' "$OUT" 2>/dev/null; then host_stop "$ID"; return 0; fi
   why=$(grep -E '^FAILED|not merged|did not pass|could not open the pull request|git push .* failed|HTTP (408|429|5[0-9][0-9])|Too Many Requests|RPC failed|remote end hung up|unexpected disconnect|Could not resolve host' "$OUT" | tail -3 | tr '\n' ' ' | cut -c1-400); log "FAILED batch/$ID: $why"
   # A download broke off during the deploy's image build (shipq3.sh, the fixed word): nothing was rolled out.
   if grep -q '^ENV_FAILURE .*IMAGE_TRANSFER_FAULT' "$OUT" 2>/dev/null; then image_transfer_failure; return 0; fi
@@ -297,6 +299,27 @@ image_transfer_failure() {
     fi
   done
   count_environment_failure
+}
+# host_stop <ID>: finish_batch's ok[]/names[] (back in the queue) after HOST_TREE_DIRTY or NOTHING_APPLIED. The runner
+# pauses with the reason; no blame, no fix lane, no revert, and the host checkout is never touched. HOST_TREE_DIRTY merged
+# nothing: the items stay queued. NOTHING_APPLIED merged but did not deploy: the items go to held/ (queued, they would
+# reach done/ as "already on main" without a deploy).
+host_stop() {
+  local ID=$1 reason i
+  infra=0
+  reason=$(grep -E '^(HOST_TREE_DIRTY|NOTHING_APPLIED) ' "$L/ship-$ID.out" | tail -1 | cut -c1-300)
+  if [[ "$reason" == NOTHING_APPLIED* ]]; then
+    reason="$reason (see logs/ship-$ID.log); fix the cause on the host, the next deploy carries the change"
+    mkdir -p "$SQ/held"
+    for i in "${!ok[@]}"; do
+      stamp_entry "${ok[$i]}" not_deployed_at; mv "${ok[$i]}" "$SQ/held/"
+      log "HELD ${names[$i]}: merged, not deployed; not at fault; no fix lane, no revert"
+    done
+  else
+    log "batch/$ID not merged; items stay queued; no lane at fault: ${names[*]}"
+  fi
+  pause_pipeline "$SQ/PAUSED" "$reason"
+  log "PAUSED: $reason"
 }
 # requeue_once <entry>: mark a queued entry as re-queued once, keeping its place in the queue (mtime).
 requeue_once() {
