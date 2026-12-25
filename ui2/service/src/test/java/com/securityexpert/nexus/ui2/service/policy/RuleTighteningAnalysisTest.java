@@ -143,6 +143,211 @@ class RuleTighteningAnalysisTest {
         assertEquals("MANUAL_REVIEW_REQUIRED", flows.get("status")); assertEquals(List.of("FLOW_LIMIT_EXCEEDED"), flows.get("reasons")); assertFalse(flows.containsKey("proposedRules"));
     }
 
+    static final Limits LARGE = new Limits(10_000, 50, 200, 2);
+    static Map<?, ?> narrowing(Map<String, Object> result) { return (Map<?, ?>) result.get("narrowing"); }
+    static Map<?, ?> cellView(Map<String, Object> result, int index) { return (Map<?, ?>) ((List<?>) narrowing(result).get("cells")).get(index); }
+    static List<String> ids(Map<String, Object> result) {
+        return ((List<?>) narrowing(result).get("options")).stream().map(o -> (String) ((Map<?, ?>) o).get("id")).toList();
+    }
+    static Map<?, ?> option(Map<String, Object> result, String id) {
+        return ((List<?>) narrowing(result).get("options")).stream().<Map<?, ?>>map(o -> (Map<?, ?>) o).filter(o -> id.equals(o.get("id"))).findFirst().orElseThrow();
+    }
+    static Map<?, ?> firstRule(Map<?, ?> option) { return (Map<?, ?>) ((List<?>) option.get("rules")).get(0); }
+    static String day(int day) { return "2026-10-0" + day + "T10:00:00Z"; }
+
+    @Test void anInternetFacingRuleCanStillNarrowItsDestination() throws Exception {
+        var rows = new StringBuilder();
+        // Every second address, so that no two sources share a block.
+        for (int i = 0; i < 1200; i++) rows.append(row("10.0." + (i * 2 / 256) + "." + (i * 2 % 256), "198.51.100." + (10 * (1 + i % 3)), 443, EARLY));
+        var snapshot = pan(dated(rule("r1", "any", "port", "allow", true)));
+        var result = RuleTighteningAnalysis.analyze(snapshot, csv(HEADER + rows), mapping(), "r1", LARGE);
+        assertEquals("MANUAL_REVIEW_REQUIRED", result.get("status"), result.get("reasons").toString());
+        assertEquals(List.of("RULE_EXPANSION_LIMIT_EXCEEDED"), result.get("reasons")); assertFalse(result.containsKey("proposedRules"));
+        assertEquals("18446744073709551616", result.get("combinationsBefore"));
+        assertEquals("TOO_MANY_VALUES", cellView(result, 0).get("reason")); assertEquals(1200, cellView(result, 0).get("observedValues"));
+        assertEquals(1200, cellView(result, 0).get("entries"));
+        assertEquals("NARROW", cellView(result, 1).get("verdict")); assertEquals("ALREADY_NARROW", cellView(result, 2).get("reason"));
+        assertEquals(List.of("SOURCE", "DESTINATION", "SOURCE+DESTINATION"), ids(result));
+        assertEquals("DESTINATION", narrowing(result).get("recommended"));
+        var best = option(result, "DESTINATION");
+        assertEquals(true, best.get("available")); assertEquals(false, best.get("exact")); assertEquals("12884901888", best.get("combinationsAfter"));
+        var rule = firstRule(best);
+        assertTrue(rule.containsKey("source")); assertNull(rule.get("source")); assertTrue(rule.containsKey("service")); assertNull(rule.get("service"));
+        assertEquals(List.of("198.51.100.10/32", "198.51.100.20/32", "198.51.100.30/32"), rule.get("destination"));
+        assertEquals(1200L, rule.get("distinctFlows")); assertEquals(1200L, rule.get("flowCount"));
+        var source = option(result, "SOURCE");
+        assertEquals(false, source.get("available")); assertEquals("RULE_EXPANSION_LIMIT_EXCEEDED", source.get("reason"));
+        assertFalse(source.containsKey("rules")); assertFalse(source.containsKey("combinationsAfter"));
+        assertEquals(true, option(result, "SOURCE+DESTINATION").get("exact"));
+    }
+
+    @Test void allThreeCellsAreNarrowedWhenEachCanBeAndPairsStayPairs() throws Exception {
+        var result = run(broad(), FOUR);
+        for (int i = 0; i < 3; i++) {
+            assertEquals("NARROW", cellView(result, i).get("verdict"));
+            // Fewer than eight days: growth is not known and blocks nothing.
+            assertEquals("UNKNOWN", cellView(result, i).get("growth")); assertEquals(0L, cellView(result, i).get("lateValues"));
+        }
+        assertEquals(List.of("SOURCE", "DESTINATION", "SERVICE", "SOURCE+DESTINATION", "SOURCE+SERVICE", "DESTINATION+SERVICE",
+            "SOURCE+DESTINATION+SERVICE"), ids(result));
+        assertEquals("SOURCE+DESTINATION+SERVICE", narrowing(result).get("recommended"));
+        var all = option(result, "SOURCE+DESTINATION+SERVICE");
+        assertEquals(true, all.get("exact")); assertEquals(result.get("combinationsAfter"), all.get("combinationsAfter"));
+        assertEquals(result.get("proposedRules"), all.get("rules"));
+        var pairs = option(result, "DESTINATION+SERVICE");
+        assertEquals(3, pairs.get("rulesNeeded")); assertEquals("12884901888", pairs.get("combinationsAfter"));
+        for (Object value : (List<?>) pairs.get("rules")) {
+            var rule = (Map<?, ?>) value;
+            assertNull(rule.get("source")); assertEquals(1, ((List<?>) rule.get("destination")).size()); assertEquals(1, ((List<?>) rule.get("service")).size());
+        }
+        assertEquals(2L, firstRule(pairs).get("distinctFlows"));
+    }
+
+    @Test void aCellThatStillGrowsIsKept() throws Exception {
+        var rows = new StringBuilder();
+        for (int day = 1; day <= 8; day++) rows.append(row("192.0.2.1", "198.51.100.10", 443, day(day)));
+        rows.append(row("192.0.2.11", "198.51.100.10", 443, day(7))).append(row("192.0.2.13", "198.51.100.10", 443, day(8)))
+            .append(row("192.0.2.15", "198.51.100.10", 443, day(8)));
+        var result = run(broad(), rows.toString());
+        assertEquals("GROWING", cellView(result, 0).get("growth")); assertEquals("STILL_GROWING", cellView(result, 0).get("reason"));
+        assertEquals("KEEP", cellView(result, 0).get("verdict")); assertEquals(3L, cellView(result, 0).get("lateValues"));
+        assertEquals("STABLE", cellView(result, 1).get("growth"));
+        assertEquals("DESTINATION+SERVICE", narrowing(result).get("recommended"));
+        var noTime = mapping(); noTime.remove("time");
+        var untimed = RuleTighteningAnalysis.analyze(broad(), csv(HEADER + rows), noTime, "r1", TWO_DAYS);
+        assertEquals("UNKNOWN", cellView(untimed, 0).get("growth")); assertEquals("NARROW", cellView(untimed, 0).get("verdict"));
+    }
+
+    @Test void nothingIsRecommendedWhenNoCellShouldBeNarrowed() throws Exception {
+        var result = RuleTighteningAnalysis.analyze(pan(dated(rule("r1", "any", "port", "allow", true))),
+            csv(HEADER + row("192.0.2.1", "198.51.100.1", 443, EARLY) + row("192.0.2.3", "198.51.100.3", 443, LATE)), mapping(), "r1", new Limits(1000, 50, 1, 2));
+        assertEquals("", narrowing(result).get("recommended"));
+        for (int i = 0; i < 2; i++) assertEquals("TOO_MANY_VALUES", cellView(result, i).get("reason"));
+        assertEquals(List.of("SOURCE", "DESTINATION", "SOURCE+DESTINATION"), ids(result));
+        assertEquals(false, option(result, "SOURCE").get("available")); assertEquals(false, option(result, "DESTINATION").get("available"));
+        // Two rules with one entry each are within the limits; it is not recommended because both cells are kept.
+        var pairs = option(result, "SOURCE+DESTINATION");
+        assertEquals(true, pairs.get("available")); assertEquals(2, pairs.get("rulesNeeded"));
+    }
+
+    @Test void anOptionOverTheRuleLimitIsNotAvailable() throws Exception {
+        var result = RuleTighteningAnalysis.analyze(broad(), csv(HEADER + FOUR), mapping(), "r1", TWO_DAYS.withMaxRules(2));
+        var pairs = option(result, "DESTINATION+SERVICE");
+        assertEquals(false, pairs.get("available")); assertEquals("RULE_EXPANSION_LIMIT_EXCEEDED", pairs.get("reason")); assertEquals(3, pairs.get("rulesNeeded"));
+        assertEquals(true, option(result, "DESTINATION").get("available"));
+        assertNotEquals("DESTINATION+SERVICE", narrowing(result).get("recommended"));
+        assertFalse(run(broad(), "192.0.2.99,198.51.100.99,23,tcp,uuid-r1," + LATE + ",deny\n").containsKey("narrowing"));
+    }
+
+    static final String ANSWERS = "src,dst,port,proto,rule,time,action,back\n";
+    static String answered(String source, String destination, int port, String protocol, String time, String back) {
+        return source + "," + destination + "," + port + "," + protocol + ",uuid-r1," + time + ",allow," + back + "\n";
+    }
+    static Map<String, Object> withReplies(PolicySnapshot snapshot, String rows, boolean leaveOut) throws Exception {
+        var mapping = mapping(); mapping.put("replies", "back");
+        if (leaveOut) mapping.put("leaveOutUnanswered", "true");
+        return RuleTighteningAnalysis.analyze(snapshot, csv(ANSWERS + rows), mapping, "r1", TWO_DAYS);
+    }
+    static Map<?, ?> replies(Map<String, Object> result) { return (Map<?, ?>) result.get("replies"); }
+    static Map<?, ?> evidence(Map<String, Object> result) { return (Map<?, ?>) result.get("evidence"); }
+    static final String MIXED = answered("192.0.2.1", "198.51.100.1", 443, "tcp", EARLY, "5")
+        + answered("192.0.2.1", "198.51.100.2", 443, "tcp", EARLY, "0") + answered("192.0.2.2", "198.51.100.2", 443, "tcp", LATE, "3")
+        + answered("192.0.2.1", "198.51.100.3", 443, "tcp", EARLY, "0") + answered("192.0.2.2", "198.51.100.3", 443, "tcp", LATE, "0")
+        + answered("192.0.2.1", "198.51.100.4", 443, "tcp", EARLY, "0") + answered("192.0.2.2", "198.51.100.4", 443, "tcp", LATE, "")
+        + answered("192.0.2.1", "198.51.100.5", 443, "tcp", LATE, "n/a")
+        + answered("192.0.2.1", "198.51.100.6", 53, "udp", LATE, "0");
+
+    @Test void destinationsThatNeverAnsweredAreToldApart() throws Exception {
+        var result = withReplies(broad(), MIXED, false);
+        assertEquals("PROVISIONAL_RECOMMENDATION", result.get("status"), result.toString());
+        var replies = replies(result);
+        assertEquals(false, replies.get("leftOut"));
+        assertEquals(2L, replies.get("answered")); assertEquals(1L, replies.get("unanswered"));
+        assertEquals(1L, replies.get("oneWay")); assertEquals(2L, replies.get("unknown"));
+        assertEquals(2L, replies.get("unansweredFlows")); assertEquals(2L, replies.get("unansweredRows")); assertEquals(2L, replies.get("unansweredCount"));
+        assertEquals(List.of(Map.of("destination", "198.51.100.3", "service", "tcp/443", "flowCount", 2L, "sources", 2L,
+            "firstSeen", EARLY, "lastSeen", LATE)), replies.get("unansweredEndpoints"));
+        assertEquals(1, replies.get("unansweredEndpointsTotal"));
+        assertEquals(0L, evidence(result).get("leftOutRows")); assertEquals(9L, evidence(result).get("ruleRows"));
+        assertEquals(0L, evidence(result).get("invalidRows"));
+    }
+
+    @Test void leavingThemOutRemovesExactlyTheirFlows() throws Exception {
+        var kept = withReplies(broad(), MIXED, false);
+        var result = withReplies(broad(), MIXED, true);
+        assertEquals("INSUFFICIENT_EVIDENCE", result.get("status"), result.toString());
+        assertEquals(List.of("UNANSWERED_LEFT_OUT"), result.get("evidenceGaps"));
+        assertEquals(9, kept.get("distinctFlows")); assertEquals(7, result.get("distinctFlows"));
+        assertEquals(7L, evidence(result).get("ruleRows")); assertEquals(2L, evidence(result).get("leftOutRows"));
+        assertEquals(List.of("198.51.100.1/32", "198.51.100.2/31", "198.51.100.4/31", "198.51.100.6/32"), firstRule(option(kept, "DESTINATION")).get("destination"));
+        assertEquals(List.of("198.51.100.1/32", "198.51.100.2/32", "198.51.100.4/31", "198.51.100.6/32"), firstRule(option(result, "DESTINATION")).get("destination"));
+        var shown = new LinkedHashMap<Object, Object>(replies(result)); shown.put("leftOut", false);
+        assertEquals(replies(kept), shown);
+    }
+
+    @Test void daysAndPeriodAreThoseOfTheRemainingRows() throws Exception {
+        String rows = answered("192.0.2.1", "198.51.100.1", 443, "tcp", LATE, "5")
+            + answered("203.0.113.1", "198.51.100.9", 23, "tcp", EARLY, "0") + answered("203.0.113.1", "198.51.100.9", 23, "tcp", LATE, "0");
+        assertEquals("PROVISIONAL_RECOMMENDATION", withReplies(broad(), rows, false).get("status"));
+        var result = withReplies(broad(), rows, true);
+        assertEquals(List.of("OBSERVATION_TOO_SHORT", "UNANSWERED_LEFT_OUT"), result.get("evidenceGaps"));
+        assertEquals(1, evidence(result).get("observedDays"));
+        assertEquals(LATE, evidence(result).get("periodStart")); assertEquals(LATE, evidence(result).get("periodEnd"));
+    }
+
+    @Test void nothingLeftIsSaidAsSuch() throws Exception {
+        var result = withReplies(broad(), answered("203.0.113.1", "198.51.100.9", 23, "tcp", EARLY, "0"), true);
+        assertEquals("NO_TRAFFIC_OBSERVED", result.get("status")); assertEquals(List.of("ONLY_UNANSWERED_FLOWS"), result.get("reasons"));
+        assertEquals(1L, replies(result).get("unanswered")); assertFalse(result.containsKey("proposedRules"));
+        assertFalse(result.containsKey("narrowing"));
+    }
+
+    @Test void atMostTwoHundredUnansweredDestinationsAreListed() throws Exception {
+        var rows = new StringBuilder(answered("192.0.2.1", "198.51.100.1", 443, "tcp", EARLY, "1"));
+        for (int i = 0; i < 205; i++) rows.append(answered("203.0.113.1", "10.0." + (i / 100) + "." + (i % 100), 23, "tcp", EARLY, "0"));
+        rows.append(answered("203.0.113.2", "10.0.2.4", 23, "tcp", LATE, "0"));
+        var replies = replies(withReplies(broad(), rows.toString(), false));
+        var list = (List<?>) replies.get("unansweredEndpoints");
+        assertEquals(200, list.size()); assertEquals(205, replies.get("unansweredEndpointsTotal"));
+        // The most seen first, then by address.
+        assertEquals("10.0.2.4", ((Map<?, ?>) list.get(0)).get("destination"));
+        assertEquals("10.0.0.0", ((Map<?, ?>) list.get(1)).get("destination"));
+    }
+
+    @Test void theDestinationProposalOfAnInternetFacingRuleLosesTheSilentOnes() throws Exception {
+        var rows = new StringBuilder();
+        for (int i = 0; i < 500; i++) rows.append(answered("10.0." + (i * 2 / 256) + "." + (i * 2 % 256), "198.51.100." + (10 + 10 * (i % 2)), 443, "tcp", EARLY, i % 2 == 0 ? "4" : "0"));
+        var snapshot = pan(dated(rule("r1", "any", "port", "allow", true)));
+        var mapping = mapping(); mapping.put("replies", "back");
+        var all = RuleTighteningAnalysis.analyze(snapshot, csv(ANSWERS + rows), mapping, "r1", LARGE);
+        assertEquals(List.of("198.51.100.10/32", "198.51.100.20/32"), firstRule(option(all, "DESTINATION")).get("destination"));
+        mapping.put("leaveOutUnanswered", "true");
+        var left = RuleTighteningAnalysis.analyze(snapshot, csv(ANSWERS + rows), mapping, "r1", LARGE);
+        assertEquals("DESTINATION", narrowing(left).get("recommended"));
+        assertEquals(List.of("198.51.100.10/32"), firstRule(option(left, "DESTINATION")).get("destination"));
+    }
+
+    @Test void theRepliesKeysAreAsStrictAsTheRestOfTheMapping() throws Exception {
+        String rows = ANSWERS + answered("192.0.2.1", "198.51.100.1", 443, "tcp", EARLY, "1");
+        for (var bad : List.of(Map.of("replies", "back", "leaveOutUnanswered", "false"), Map.of("leaveOutUnanswered", "true"),
+                Map.of("replies", "missing"), Map.of("replies", "src"))) {
+            var mapping = mapping(); mapping.putAll(bad);
+            var refused = assertThrows(IllegalArgumentException.class, () -> RuleTighteningAnalysis.analyze(broad(), csv(rows), mapping, "r1", TWO_DAYS));
+            assertTrue(refused.getMessage().startsWith("CSV_MAPPING: "), refused.getMessage());
+        }
+        // A byte order mark before the first header, which is the replies column here.
+        var mapping = mapping(); mapping.put("replies", "back");
+        var marked = RuleTighteningAnalysis.analyze(broad(), csv("\uFEFFback,src,dst,port,proto,rule,time,action\n7,192.0.2.1,198.51.100.1,443,tcp,uuid-r1,"
+            + EARLY + ",allow\n"), mapping, "r1", TWO_DAYS);
+        assertEquals(1L, replies(marked).get("answered")); assertEquals("back", mapping.get("replies"), "the caller's mapping is left as it was");
+    }
+
+    @Test void withoutARepliesColumnTheAnswerIsAsBefore() throws Exception {
+        var plain = run(broad(), FOUR);
+        var extra = RuleTighteningAnalysis.analyze(broad(), csv(ANSWERS + FOUR.replace(",allow\n", ",allow,0\n")), mapping(), "r1", TWO_DAYS);
+        assertEquals(plain, extra); assertFalse(plain.containsKey("replies")); assertFalse(evidence(plain).containsKey("leftOutRows"));
+    }
+
     static Map<?, ?> removal(PolicySnapshot snapshot) throws Exception { return (Map<?, ?>) run(snapshot, FOUR).get("afterRemoval"); }
     static Rule third(Rule r) { return new Rule("r3", "uuid-r3", 3, "OBJ-RULE-r3", r.enabled(), r.source(), r.destination(), r.service(), r.application(), r.action(), r.log(), r.comment(), r.extras()); }
 

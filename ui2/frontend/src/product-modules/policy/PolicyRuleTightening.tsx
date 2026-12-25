@@ -4,16 +4,24 @@ import { listOfflineAnalyses, sendTighteningToCleanup, tightenRule, type RuleTig
 import { FILE_HINT, NO_PREVIEW_NOTE, PLAIN_PREVIEW_BYTES, csvText, gzipPreviewText, isCsvName, isGzipName, parsePreview, suggestMapping, type OfflineField } from "./offlineCsv";
 import { isPolicyBusy, POLICY_BUSY_MESSAGE } from "./policyBusy";
 import { downloadText } from "../../ui-kit/csv";
+import { NarrowingChoice, openCellsWarning, readNarrowing, wholeNumber } from "./PolicyRuleNarrowing";
+import { RepliesBlock, readReplies, replyHeader } from "./PolicyRuleReplies";
 import { m3 } from "../../theme/m3Theme";
 
 /** The columns this analysis reads; the rule column is required, because a row counts only when the log itself names the rule. */
-const COLUMNS: readonly { field: OfflineField; label: string; needed: boolean }[] = [
+type Column = OfflineField | "replies";
+const COLUMNS: readonly { field: Column; label: string; needed: boolean }[] = [
   { field: "source", label: "Source IP", needed: true }, { field: "destination", label: "Destination IP", needed: true },
   { field: "port", label: "Destination port", needed: true }, { field: "protocol", label: "Protocol", needed: true },
   { field: "rule", label: "Log rule id, UID or name", needed: true }, { field: "time", label: "Time", needed: false },
   { field: "action", label: "Action", needed: false }, { field: "count", label: "Count", needed: false },
+  { field: "replies", label: "Reply packets", needed: false },
 ];
-type Mapping = Partial<Record<OfflineField, string>>;
+type Mapping = Partial<Record<Column, string>>;
+const suggested = (headers: string[]): Mapping => {
+  const replies = replyHeader(headers);
+  return { ...suggestMapping(headers), ...(replies ? { replies } : {}) };
+};
 const picked = (mapping: Mapping): Record<string, string> =>
   Object.fromEntries(COLUMNS.flatMap(({ field }) => mapping[field] ? [[field, mapping[field] as string]] : []));
 const complete = (mapping: Mapping) => {
@@ -43,6 +51,8 @@ const REASON_WORDS: Readonly<Record<string, string>> = {
   NO_FLOW_OF_THIS_RULE: "No accepted flow in the log names this rule.",
   FLOW_LIMIT_EXCEEDED: "The log holds more distinct flows of this rule than can be analysed.",
   RULE_EXPANSION_LIMIT_EXCEEDED: "More rules, or longer lists, are needed than the limit allows.",
+  UNANSWERED_LEFT_OUT: "Destinations that never answered are left out of these rules, as you chose.",
+  ONLY_UNANSWERED_FLOWS: "No destination answered, so nothing is left after leaving them out.",
   INSIDE_ORIGINAL_RULE: "Check not passed: every new rule lies inside the original rule.",
   NO_UNOBSERVED_COMBINATION: "Check not passed: nothing is opened that was not observed.",
   OBSERVED_TRAFFIC_KEPT: "Check not passed: all observed traffic stays allowed.",
@@ -52,6 +62,12 @@ const REASON_WORDS: Readonly<Record<string, string>> = {
   NOT_AN_ALLOW_RULE: "The rule does not allow traffic.",
   SERVICE_DEPENDS_ON_APPLICATION_OR_SOURCE_PORT: "The service depends on the application or on a source port.",
 };
+/** The usual words would claim too much once the person left destinations out. */
+const LEFT_OUT_WORDS: Readonly<Record<string, string>> = {
+  NO_TRAFFIC_OBSERVED: "Nothing is left to propose after leaving out the destinations that never answered. That does not prove the rule is unused.",
+  INSUFFICIENT_EVIDENCE: "The evidence has gaps: the rules below match only the traffic that could be read and attributed to this rule, without the destinations that never answered, which you left out.",
+  PROVISIONAL_RECOMMENDATION: "The rules below match the observed traffic exactly, apart from the destinations that never answered, which you left out. People still have to approve them.",
+};
 const REMOVAL_WORDS: Readonly<Record<string, string>> = {
   NO_LATER_ALLOW: "No later rule of the stored rulebase would allow the rest of its traffic.",
   LATER_ALLOW_OVERLAPS: "A later rule still allows part or all of its traffic, so removing it closes less than expected.",
@@ -59,8 +75,7 @@ const REMOVAL_WORDS: Readonly<Record<string, string>> = {
 };
 export const reasonWords = (code: string) => REASON_WORDS[code]
   ?? (code.startsWith("RULE_NOT_RESOLVED: ") ? `The rule could not be resolved: ${code.slice("RULE_NOT_RESOLVED: ".length)}.` : "UNKNOWN reason.");
-/** A decimal string with thousands separators; a value that is not one is UNKNOWN, never a guess. */
-export const wholeNumber = (text: string | undefined) => text && /^\d+$/.test(text) ? text.replace(/\B(?=(\d{3})+$)/g, ",") : "UNKNOWN";
+export { wholeNumber };
 
 type Option = "several" | "single";
 type Cells = Pick<TighteningRule, "source" | "destination" | "service">;
@@ -70,10 +85,12 @@ export function optionRules(result: RuleTighteningResult, option: Option): reado
   const one = result.singleRule;
   return one?.selectable && one.source && one.destination && one.service ? [{ source: one.source, destination: one.destination, service: one.service }] : [];
 }
+/** A rule of a part option: a null cell stays as in the rule today. */
+type ShownCells = { readonly [K in keyof Cells]: readonly string[] | null };
 /** With `positions`, only those rules are written; each keeps the number it has on screen. */
-export const tighteningCsv = (rules: readonly Cells[], positions?: readonly number[]) =>
+export const tighteningCsv = (rules: readonly ShownCells[], positions?: readonly number[]) =>
   csvText([["Position", "Source", "Destination", "Service"], ...rules.flatMap((r, i) => positions && !positions.includes(i + 1)
-    ? [] : [[String(i + 1), r.source.join(" "), r.destination.join(" "), r.service.join(" ")]])]);
+    ? [] : [[String(i + 1), ...[r.source, r.destination, r.service].map(cell => cell ? cell.join(" ") : "UNCHANGED")]])]);
 
 /** Opens one cleanup run on the screen that holds the cleanup runs panel; null where there is none. */
 export const OpenCleanupRunContext = createContext<((runId: string) => void) | null>(null);
@@ -117,16 +134,18 @@ function sendFailure(failure: unknown): string {
 }
 
 /** The result together with the file and columns that produced it: later changes of the form never reach the send. */
-interface Analysed { readonly file: File; readonly mapping: Record<string, string>; readonly result: RuleTighteningResult }
+interface Analysed { readonly id: number; readonly file: File; readonly mapping: Record<string, string>; readonly result: RuleTighteningResult }
 interface Target { readonly policy: string; readonly ruleId: string; readonly broadRule: string }
 
-function SendToApproval({ analysed, target, option, positions, gaps }: {
+function SendToApproval({ analysed, target, option, positions, gaps, runId, onSent }: {
   readonly analysed: Analysed; readonly target: Target; readonly option: Option; readonly positions: readonly number[]; readonly gaps: readonly string[];
+  /** Held by the result, so that looking at another option does not offer a second send. */
+  readonly runId: string; readonly onSent: (runId: string) => void;
 }) {
   const { file, mapping, result } = analysed;
   const openRun = useContext(OpenCleanupRunContext);
   const [open, setOpen] = useState(false), [reason, setReason] = useState(""), [wait, setWait] = useState("");
-  const [busy, setBusy] = useState(false), [error, setError] = useState(""), [runId, setRunId] = useState("");
+  const [busy, setBusy] = useState(false), [error, setError] = useState("");
   const sending = useRef(false);
   const several = result.proposedRules ?? [];
   const count = option === "single" ? 1 : positions.length;
@@ -148,7 +167,7 @@ function SendToApproval({ analysed, target, option, positions, gaps }: {
         ...(option === "several" ? { positions } : {}), ...(text ? { reason: text } : {}), ...(wait ? { waitDays: Number(wait) } : {}),
       });
       if (!answer?.cleanupRun?.runId) setError("The answer could not be read. Check Cleanup runs before you send again.");
-      else { setRunId(answer.cleanupRun.runId); setOpen(false); }
+      else { onSent(answer.cleanupRun.runId); setOpen(false); }
     } catch (failure) {
       setError(sendFailure(failure));
     } finally { sending.current = false; setBusy(false); }
@@ -186,28 +205,58 @@ function SendToApproval({ analysed, target, option, positions, gaps }: {
   </>;
 }
 
-function Result({ analysed, target }: { readonly analysed: Analysed; readonly target: Target }) {
+/** The status text while a choice is open or a part is chosen: the usual words speak of rules below, which the table then does not hold. */
+function choiceStatusWords(status: string, selected: boolean, partAvailable: boolean): string | undefined {
+  if (partAvailable && status === "MANUAL_REVIEW_REQUIRED") return "Narrowing everything needs more than the limit allows. You can narrow part of the rule below.";
+  if (partAvailable && status === "VALIDATION_FAILED") return "The proposal that narrows everything did not pass its own check and is withheld. You can narrow part of the rule below.";
+  const shown = selected ? "The rules below narrow only part of the rule." : "Choose what to narrow below.";
+  if (status === "INSUFFICIENT_EVIDENCE") return `The evidence has gaps. ${shown}`;
+  return status === "PROVISIONAL_RECOMMENDATION" ? `${shown} A person still has to review the result.` : undefined;
+}
+
+function Result({ analysed, target, busy, onLeaveOut }: {
+  readonly analysed: Analysed; readonly target: Target; readonly busy: boolean; readonly onLeaveOut: (leaveOut: boolean) => void;
+}) {
   const { result } = analysed;
+  const replies = readReplies(result);
+  // Asking for the column helps only when this rule has traffic that could be analysed.
+  const couldAsk = !result.replies && !analysed.mapping.replies && (result.distinctFlows ?? 0) > 0 && !result.reasons.includes("FLOW_LIMIT_EXCEEDED");
+  const narrowing = readNarrowing(result);
+  const [selected, setSelected] = useState(() => narrowing?.recommended ?? "");
   const [option, setOption] = useState<Option>("several");
   const [unticked, setUnticked] = useState<ReadonlySet<number>>(() => new Set());
+  const [runId, setRunId] = useState("");
   const several = result.proposedRules ?? [], one = result.singleRule;
-  const rules = optionRules(result, option);
+  const chosen = narrowing?.options.find(o => o.available && o.id === selected);
+  // Without choices, and with the option that narrows everything, the view and the send are those of the exact result.
+  const exact = !narrowing || chosen?.exact === true;
+  const part = chosen && !chosen.exact ? chosen : undefined;
+  const rules: readonly ShownCells[] = exact ? optionRules(result, option) : part?.rules ?? [];
+  const tableShown = exact ? several.length > 0 : rules.length > 0;
   const exactInOne = several.length === 1;
   const gaps = [...new Set([...result.reasons, ...(result.evidenceGaps ?? [])])];
   const canSend = result.canSendToCleanup === true;
-  const ticking = canSend && option === "several";
+  const ticking = exact && canSend && option === "several";
   const positions = several.map((_r, i) => i + 1).filter(p => !unticked.has(p));
   const exported = ticking ? positions.length : rules.length;
   const tick = (position: number, on: boolean) => setUnticked(prev => { const next = new Set(prev); if (on) next.delete(position); else next.add(position); return next; });
+  const available = narrowing?.options.filter(o => o.available) ?? [];
+  const leftOut = replies?.leftOut === true || gaps.includes("UNANSWERED_LEFT_OUT");
+  const statusWords = (!exact && available.length > 0 ? choiceStatusWords(result.status, part !== undefined, available.some(o => !o.exact)) : undefined)
+    ?? (leftOut ? LEFT_OUT_WORDS[result.status] : undefined) ?? STATUS_WORDS[result.status] ?? "UNKNOWN result.";
   return <Box role="region" aria-label="Narrower rules" data-tightening-status={result.status} sx={{ mt: 1.5 }}>
-    <Alert severity={result.status === "PROVISIONAL_RECOMMENDATION" ? "info" : "warning"}>{STATUS_WORDS[result.status] ?? "UNKNOWN result."}</Alert>
+    <Alert severity={result.status === "PROVISIONAL_RECOMMENDATION" && exact ? "info" : "warning"}>{statusWords}</Alert>
     {gaps.length > 0 && <Box component="ul" aria-label="What limits this result" sx={{ m: 0, mt: 1, pl: 2.5 }}>
       {gaps.map(code => <li key={code}><Typography variant="body2">{reasonWords(code)}</Typography></li>)}</Box>}
     {result.evidence && <Typography variant="body2" sx={{ mt: 1 }}>Traffic on {result.evidence.observedDays} days · {result.distinctFlows ?? "UNKNOWN"} different source, destination and port combinations
       {typeof result.flowsSeenOnOneDay === "number" ? ` · ${result.flowsSeenOnOneDay} of them seen on one day only` : ""}.</Typography>}
-    {several.length > 0 && <>
-      <Typography variant="body2" sx={{ mt: 1 }}>Combinations the rule allows today: {wholeNumber(result.combinationsBefore)}. With the narrower rules: {wholeNumber(result.combinationsAfter)}.</Typography>
-      {!exactInOne && <RadioGroup aria-label="How to write it" value={option} onChange={(_e, value) => setOption(value as Option)} sx={{ mt: 1 }}>
+    {replies ? <RepliesBlock replies={replies} busy={busy} onLeaveOut={onLeaveOut} />
+      : couldAsk && <Typography variant="caption" display="block" sx={{ mt: 1, color: m3.onSurfaceVar }}>Map the reply packets column to see destinations that never answered.</Typography>}
+    {narrowing && <NarrowingChoice narrowing={narrowing} selected={chosen?.id ?? ""} onSelect={setSelected} />}
+    {tableShown && <>
+      {narrowing && part && <Alert severity="warning" sx={{ mt: 1 }}>{openCellsWarning(narrowing, part)}</Alert>}
+      <Typography variant="body2" sx={{ mt: 1 }}>Combinations the rule allows today: {wholeNumber(result.combinationsBefore)}. With the narrower rules: {wholeNumber(part ? part.combinationsAfter : result.combinationsAfter)}.</Typography>
+      {exact && !exactInOne && <RadioGroup aria-label="How to write it" value={option} onChange={(_e, value) => setOption(value as Option)} sx={{ mt: 1 }}>
         <FormControlLabel value="several" control={<Radio size="small" />} label={`${several.length} rules: opens only what was observed`} />
         <FormControlLabel value="single" control={<Radio size="small" />} disabled={!one?.selectable}
           label={`One rule: ${one?.selectable ? "opens only what was observed" : `not available, it would open ${wholeNumber(one?.unobservedCombinations)} combinations that were not observed`}`} />
@@ -217,12 +266,13 @@ function Result({ analysed, target }: { readonly analysed: Analysed; readonly ta
         <TableBody>{rules.map((r, i) => <TableRow key={i}>
           {ticking && <TableCell padding="checkbox"><Checkbox size="small" checked={!unticked.has(i + 1)} inputProps={{ "aria-label": `Send rule ${i + 1}` }}
             onChange={e => tick(i + 1, e.target.checked)} /></TableCell>}<TableCell>{i + 1}</TableCell>
-          {[r.source, r.destination, r.service].map((cell, j) => <TableCell key={j} sx={{ overflowWrap: "anywhere", verticalAlign: "top" }}>{cell.join(", ")}</TableCell>)}</TableRow>)}</TableBody>
+          {[r.source, r.destination, r.service].map((cell, j) => <TableCell key={j} sx={{ overflowWrap: "anywhere", verticalAlign: "top" }}>{cell ? cell.join(", ") : "As in the rule today"}</TableCell>)}</TableRow>)}</TableBody>
       </Table></Box>
       <Button size="small" variant="outlined" sx={{ mt: 1 }} disabled={ticking && exported === 0}
         onClick={() => downloadText("narrower-rules.csv", tighteningCsv(rules, ticking ? positions : undefined))}>
         {exported < rules.length ? `Export ${exported} of ${rules.length} rules (CSV)` : "Export rules (CSV)"}</Button>
-      {canSend && <SendToApproval analysed={analysed} target={target} option={option} positions={positions} gaps={gaps} />}
+      {canSend && exact && <SendToApproval analysed={analysed} target={target} option={option} positions={positions} gaps={gaps} runId={runId} onSent={setRunId} />}
+      {canSend && part && <Typography variant="caption" display="block" sx={{ mt: 0.5, color: m3.onSurfaceVar }}>Only the option that narrows everything can be sent to approval for now.</Typography>}
       {result.placement && <Typography variant="body2" sx={{ mt: 1 }}>Where to write them: {result.placement}</Typography>}
       {result.afterRemoval && <Typography variant="body2" sx={{ mt: 0.5 }}>If the original rule is removed later: {REMOVAL_WORDS[result.afterRemoval.outcome] ?? "UNKNOWN."}</Typography>}
     </>}
@@ -253,7 +303,8 @@ export function PolicyRuleTightening({ policy, ruleId, ruleName }: { readonly po
 
   const choose = async (selected?: File) => {
     const mine = ++request.current;
-    setFile(null); setHeaders([]); setNote(""); setMapping({}); setConfirmed(false); setError(""); setAnalysed(null);
+    // A running analysis belongs to the file that is being replaced; its answer is ignored.
+    setBusy(false); setFile(null); setHeaders([]); setNote(""); setMapping({}); setConfirmed(false); setError(""); setAnalysed(null);
     if (!selected) return;
     if (!isCsvName(selected.name) || !selected.size || selected.size > 100_000_000) { setError(`${FILE_HINT}.`); return; }
     try {
@@ -263,19 +314,18 @@ export function PolicyRuleTightening({ policy, ruleId, ruleName }: { readonly po
       if (request.current !== mine) return;
       if (!head) { setNote(NO_PREVIEW_NOTE); setFile(selected); return; }
       const parsed = parsePreview(head.text, head.complete);
-      setHeaders(parsed.headers); setMapping(suggestMapping(parsed.headers)); setFile(selected);
+      setHeaders(parsed.headers); setMapping(suggested(parsed.headers)); setFile(selected);
     } catch { if (request.current === mine) setError("The CSV header could not be read. Use UTF-8, commas and valid quoting."); }
   };
-  const submit = async () => {
-    if (!file || !confirmed || !complete(mapping) || busy) return;
+  /** A result on screen stays until the new one is there, so that a failure brings it back as it was. */
+  const run = async (source: File, columns: Record<string, string>) => {
     const mine = ++request.current;
-    setBusy(true); setError(""); setAnalysed(null);
-    const columns = picked(mapping);
+    setBusy(true); setError("");
     try {
-      const answer = await tightenRule(policy, ruleId, file, columns);
+      const answer = await tightenRule(policy, ruleId, source, columns);
       if (request.current !== mine) return;
       if (typeof answer?.status !== "string" || !Array.isArray(answer.reasons) || !Array.isArray(answer.limitations)) setError("The answer could not be read.");
-      else setAnalysed({ file, mapping: columns, result: answer });
+      else setAnalysed({ id: mine, file: source, mapping: columns, result: answer });
     } catch (failure) {
       if (request.current !== mine) return;
       const { status, body } = failure as { status?: number; body?: { error?: string } };
@@ -283,7 +333,18 @@ export function PolicyRuleTightening({ policy, ruleId, ruleName }: { readonly po
         : status === 0 ? "The request timed out. Nothing was stored; try again." : `Upload rejected. ${body?.error ?? "Check the CSV and column mapping."}`);
     } finally { if (request.current === mine) setBusy(false); }
   };
-  const setColumn = (field: OfflineField, value: string) => { setMapping(m => ({ ...m, [field]: value })); setConfirmed(false); };
+  const submit = () => {
+    if (!file || !confirmed || !complete(mapping) || busy) return;
+    setAnalysed(null);
+    void run(file, picked(mapping));
+  };
+  /** The same file and columns again, with or without the destinations that never answered. */
+  const leaveOut = (on: boolean) => {
+    if (!analysed || busy) return;
+    const { leaveOutUnanswered: _before, ...columns } = analysed.mapping;
+    void run(analysed.file, on ? { ...columns, leaveOutUnanswered: "true" } : columns);
+  };
+  const setColumn = (field: Column, value: string) => { setMapping(m => ({ ...m, [field]: value })); setConfirmed(false); };
 
   if (!open) return <Button size="small" variant="outlined" sx={{ mt: 1.5 }} onClick={() => setOpen(true)}>Narrow this rule from a log</Button>;
   return <Box role="group" aria-label="Narrow this rule from a log" sx={{ mt: 1.5, p: 1.5, border: `1px solid ${m3.outlineVar}`, borderRadius: 2 }}>
@@ -303,11 +364,12 @@ export function PolicyRuleTightening({ policy, ruleId, ruleName }: { readonly po
       </Stack>
       <Stack direction="row" gap={1} flexWrap="wrap" alignItems="center" sx={{ mt: 1 }}>
         <FormControlLabel label="I confirm the columns" control={<Checkbox size="small" checked={confirmed} disabled={busy || !complete(mapping)} onChange={e => setConfirmed(e.target.checked)} />} />
-        <Button size="small" variant="contained" disabled={busy || !confirmed || !complete(mapping)} onClick={() => void submit()}>Find narrower rules</Button>
+        <Button size="small" variant="contained" disabled={busy || !confirmed || !complete(mapping)} onClick={submit}>Find narrower rules</Button>
       </Stack>
     </>}
     {busy && <Typography role="status" variant="body2" sx={{ mt: 1 }}>Analysing… a large log may take several minutes.</Typography>}
     {error && <Alert severity="error" sx={{ mt: 1 }}>{error}</Alert>}
-    {analysed && <Result analysed={analysed} target={{ policy, ruleId, broadRule: ruleName || ruleId }} />}
+    {/* Hidden while it is computed again: the old rules, export and send must not be used. A new result starts with fresh choices. */}
+    {analysed && <div hidden={busy}><Result key={analysed.id} analysed={analysed} target={{ policy, ruleId, broadRule: ruleName || ruleId }} busy={busy} onLeaveOut={leaveOut} /></div>}
   </Box>;
 }

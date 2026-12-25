@@ -30,7 +30,35 @@ The relation is still complete while an uploaded log is read. This design uses i
 
 `NOT_ELIGIBLE`, `NO_TRAFFIC_OBSERVED`, `MANUAL_REVIEW_REQUIRED` (a limit; the result is never widened to fit), `VALIDATION_FAILED`
 (rules withheld), `INSUFFICIENT_EVIDENCE` (rules shown, gaps named) and `PROVISIONAL_RECOMMENDATION`. There is no "approved" answer:
-no source of authorized traffic exists in the product.
+no source of authorized traffic exists in the product. These statuses and `proposedRules` speak of narrowing all three cells
+together; `narrowing` (below) is given beside them, also with `MANUAL_REVIEW_REQUIRED` for the rule or entry limit and with
+`VALIDATION_FAILED`.
+
+### Narrowing only some cells
+
+Decision of the person running the contributor seat, 2026-12-25; **open for the Product Owner's review against decision 3**: a
+cell left open on purpose allows combinations that were never seen. Purpose: an internet-facing rule whose source has too many
+values can still have its destination or service narrowed. The operator decides; nothing is applied, and such an option cannot be
+sent into a cleanup run.
+
+`narrowing` is present when at least one flow of the rule was accepted and the flow limit was not passed, together with
+`combinationsBefore`. It holds:
+
+- `cells`, always `SOURCE`, `DESTINATION`, `SERVICE`: `verdict` `NARROW` or `KEEP`; `reason` (the first that applies)
+  `ALREADY_NARROW` (observed values are exactly what the rule allows), `TOO_MANY_VALUES` (more entries than the cell limit),
+  `STILL_GROWING`, or empty; `observedValues`, `entries`, `growth`, `lateValues`.
+- Growth: with at least 8 observed UTC days and no accepted row without time, a value is late when first seen in the last quarter
+  of those days (rounded up). `GROWING` when at least 3 values and more than one in ten are late, else `STABLE`; otherwise
+  `UNKNOWN`, which blocks nothing.
+- `options`: every non-empty set of the cells that are not `ALREADY_NARROW`; `exact` marks the set of all of them. The observed
+  relations are projected on the set and synthesized as in section 2, so the relation between narrowed cells is kept. A cell that
+  is not narrowed is `null` in the rules: exactly as in the rule today. An option over a limit, or refused by its own validation
+  (inside the original rule, no unobserved combination of the narrowed cells, no observed relation lost), is not available.
+  `combinationsAfter` counts a kept cell in full.
+- `recommended`: of the available options whose cells are all `NARROW`, the fewest combinations, then fewest rules, then fewest
+  cells; empty when there is none.
+
+`resultSha256` does not cover `narrowing`.
 
 Evidence gaps: `INVALID_ROWS`, `ROWS_WITHOUT_RULE_IDENTITY`,
 `ROWS_WITH_UNKNOWN_RULE` (an identity no stored rule has, on a flow that is not clearly outside this rule),
@@ -39,10 +67,30 @@ Evidence gaps: `INVALID_ROWS`, `ROWS_WITHOUT_RULE_IDENTITY`,
 `OBSERVATION_TOO_SHORT` (default 30 days with traffic), `POLICY_OLDER_THAN_LOG`, `RULE_CHANGE_DATE_UNKNOWN`,
 `RULE_CHANGED_DURING_PERIOD`. Palo Alto rules carry no stored change date, so today they always have `RULE_CHANGE_DATE_UNKNOWN`.
 
+### Destinations that never answered
+
+Asked for by the person running the contributor seat, 2026-12-25; open for the Product Owner's review. An internet-facing rule with
+source any also carries scans, and without this the destination proposal lists their targets like any other destination.
+
+Two optional keys in the mapping of both routes, not fields of other uploads: `replies`, the header of a column with the packets the
+server sent back (Palo Alto packets received), and `leaveOutUnanswered` (`true` or absent; `true` needs `replies`). A value of up to
+18 digits is that many packets; anything else, blank included, is unknown.
+
+An endpoint is a destination and a service, judged over all accepted rows of the rule inside the stored rule: answered (some row is
+above 0), unknown (none above 0, some value unknown), unanswered (tcp, every row 0), one way (udp, every row 0; udp may never
+answer, so it is always kept). **A reset is a packet too, so it counts as an answer:** an answered destination is not proven to be
+a working service.
+
+The answer's `replies` counts the endpoints of each kind and lists at most 200 unanswered ones, over the log before anything is left
+out. It is not stored. With `leaveOutUnanswered` the flows of unanswered endpoints are removed before synthesis, and everything
+after rests on the rest, the observed days and period included; `evidence.leftOutRows` counts them and the gap
+`UNANSWERED_LEFT_OUT` is named, so the status is at best `INSUFFICIENT_EVIDENCE` and a cleanup run needs a reason. If nothing
+remains the answer is `NO_TRAFFIC_OBSERVED` with `ONLY_UNANSWERED_FLOWS`. The flow limit is checked on all flows.
+
 ## 4. Limits
 
 Defaults: 200,000 distinct relations, 50 proposed rules (`maxRules` 1 to 500), 200 entries per cell, 30 days. Upload limits are those
-of the offline analysis.
+of the offline analysis. The rule and entry limits apply to each option of `narrowing` on its own.
 
 ## 5. Not covered
 
