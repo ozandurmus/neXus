@@ -11,6 +11,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
@@ -22,11 +23,13 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.securityexpert.nexus.ui2.accesspath.AccessPathEngine.Failure;
+import com.securityexpert.nexus.ui2.accesspath.rulequery.ApplicationDefaultPorts;
 import com.securityexpert.nexus.ui2.accesspath.rulequery.FirewallContext;
 import com.securityexpert.nexus.ui2.accesspath.rulequery.PolicyData;
 import com.securityexpert.nexus.ui2.accesspath.rulequery.RuleQueryEvaluator;
 import com.securityexpert.nexus.ui2.accesspath.rulequery.RuleQueryInput;
 import com.securityexpert.nexus.ui2.accesspath.rulequery.RuleQueryResult;
+import com.securityexpert.nexus.ui2.accesspath.sourcereach.PanoramaDefaultPorts;
 import com.securityexpert.nexus.ui2.persistence.accesspath.AccessPathStore;
 import com.securityexpert.nexus.ui2.persistence.accesspath.TufinRuleQueryStore;
 import com.securityexpert.nexus.ui2.persistence.device.DeviceDeclaredNameRepository;
@@ -56,12 +59,20 @@ public final class TufinRuleQueryRunner implements AutoCloseable {
     private final TufinRuleQueryStore store;
     private final Function<AccessPathStore.Settings, TufinRuleReader> readers;
     private final Supplier<EstateFacts> facts;
+    private final Supplier<List<PanoramaDefaultPorts.Entry>> panoramaApplications;
     private final Clock clock;
     private volatile boolean stopping;
     private ScheduledExecutorService executor;
 
     TufinRuleQueryRunner(AccessPathStore connection, TufinRuleQueryStore store,
             Function<AccessPathStore.Settings, TufinRuleReader> readers, Supplier<EstateFacts> facts, Clock clock) {
+        this(connection, store, readers, facts, List::of, clock);
+    }
+
+    TufinRuleQueryRunner(AccessPathStore connection, TufinRuleQueryStore store,
+            Function<AccessPathStore.Settings, TufinRuleReader> readers, Supplier<EstateFacts> facts,
+            Supplier<List<PanoramaDefaultPorts.Entry>> panoramaApplications, Clock clock) {
+        this.panoramaApplications = panoramaApplications;
         this.connection = connection;
         this.store = store;
         this.readers = readers;
@@ -79,6 +90,7 @@ public final class TufinRuleQueryRunner implements AutoCloseable {
         return new TufinRuleQueryRunner(connection, store, settings -> new TufinRuleReader(clients.apply(settings)),
                 () -> new InventoryEstateFacts(devices, inventory, installs, declaredNames,
                         new PolicyBindings(snapshots::catalog, targets::targetBindings)),
+                () -> snapshots.panApplicationObjects().stream().map(TufinRuleQueryRunner::entry).toList(),
                 Clock.systemUTC());
     }
 
@@ -176,6 +188,7 @@ public final class TufinRuleQueryRunner implements AutoCloseable {
         plan(claim, input, resolution);
         Listed listed = new Listed();
         Lists lists = new Lists(reader);
+        ApplicationDefaultPorts panorama = readOnce(panoramaApplications);
         for (TufinRuleQueryStore.Firewall firewall : store.firewalls(claim.runId())) {
             if (!"PENDING".equals(firewall.state())) continue;
             if (stopping) {
@@ -191,7 +204,7 @@ public final class TufinRuleQueryRunner implements AutoCloseable {
             try {
                 TufinDevice device = byId.get(firewall.tufinDeviceId());
                 outcome = device == null ? Outcome.notRead("DEVICE_NOT_LISTED")
-                        : evaluate(input, device, byId, parents, estate, lists);
+                        : evaluate(input, device, byId, parents, estate, lists, panorama);
             } catch (Failure failure) {
                 if (!save(claim, firewall, Outcome.notRead(failure.code()), listed, List.of())) return;
                 if (failure.stopsRun()) throw failure;
@@ -206,6 +219,40 @@ public final class TufinRuleQueryRunner implements AutoCloseable {
             if (!save(claim, firewall, outcome, listed, reached)) return;
         }
         store.finish(claim, "DONE", null);
+    }
+
+    /**
+     * The Panorama snapshots, read when a first rule asks and not again in the run. Snapshots that cannot be read say
+     * nothing: the rules that needed them stay not evaluated.
+     */
+    private static ApplicationDefaultPorts readOnce(Supplier<List<PanoramaDefaultPorts.Entry>> entries) {
+        return new ApplicationDefaultPorts() {
+            private ApplicationDefaultPorts read;
+
+            @Override
+            public Optional<Known> of(String application) {
+                if (read == null) {
+                    try {
+                        read = PanoramaDefaultPorts.of(entries.get());
+                    } catch (RuntimeException unreadable) {
+                        System.getLogger(TufinRuleQueryRunner.class.getName()).log(System.Logger.Level.WARNING,
+                                "tufin_rule_query_panorama_ports_unread error_class=" + unreadable.getClass().getSimpleName());
+                        read = NONE;
+                    }
+                }
+                return read.of(application);
+            }
+        };
+    }
+
+    static PanoramaDefaultPorts.Entry entry(PolicySnapshotRepository.PanApplicationObject object) {
+        try {
+            List<String> values = object.valuesJson() == null ? List.of()
+                    : MAPPER.readValue(object.valuesJson(), new TypeReference<List<String>>() { });
+            return new PanoramaDefaultPorts.Entry(object.sourceId(), object.collectedAt(), object.name(), object.type(), values);
+        } catch (IOException invalid) {
+            throw new IllegalStateException("TUFIN_RULE_QUERY_APPLICATION_OBJECT_UNREADABLE");
+        }
     }
 
     static RuleQueryInput input(String json) {
@@ -378,7 +425,7 @@ public final class TufinRuleQueryRunner implements AutoCloseable {
     }
 
     private Outcome evaluate(RuleQueryInput input, TufinDevice device, Map<String, TufinDevice> byId, Set<String> parents,
-            EstateFacts estate, Lists lists) throws Failure, InterruptedException {
+            EstateFacts estate, Lists lists, ApplicationDefaultPorts panorama) throws Failure, InterruptedException {
         FirewallContext.Family family = family(device);
         if (family == null) return Outcome.notRead("VENDOR_NOT_SUPPORTED");
         boolean internet = input.type() == RuleQueryInput.Type.OPEN_FROM_INTERNET
@@ -444,7 +491,7 @@ public final class TufinRuleQueryRunner implements AutoCloseable {
                 input.leaveOutInterfaceNetworks() ? List.of() : known.interfaceNetworks(),
                 // Empty: which interfaces face the internet is not known.
                 missing == null ? known.outsideInterfaces() : Set.of(), known.externalZones());
-        RuleQueryResult result = RuleQueryEvaluator.evaluate(input, context, rules, lists.networks, lists.services);
+        RuleQueryResult result = RuleQueryEvaluator.evaluate(input, context, rules, lists.networks, lists.services, panorama);
         if (result.notReadReason() != null) return Outcome.notRead(result.notReadReason(), bound);
         Map<String, Object> summary = new LinkedHashMap<>(bound);
         summary.put("kind", holder ? "POLICY" : "FIREWALL");

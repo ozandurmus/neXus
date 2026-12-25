@@ -28,6 +28,7 @@ import com.securityexpert.nexus.ui2.persistence.device.inventory.InventoryContex
 import com.securityexpert.nexus.ui2.persistence.device.inventory.InventoryInterface;
 import com.securityexpert.nexus.ui2.persistence.device.inventory.InventoryRoute;
 import com.securityexpert.nexus.ui2.persistence.device.inventory.InventoryRun;
+import com.securityexpert.nexus.ui2.persistence.device.inventory.RouteNetworks;
 import com.securityexpert.nexus.ui2.persistence.runtime.EndpointAddress;
 
 /**
@@ -418,13 +419,20 @@ final class InventoryEstateFacts implements EstateFacts {
         boolean knownExit = context.interfaces().stream().anyMatch(i -> defaults.contains(i.name()));
         for (InventoryInterface iface : context.interfaces()) {
             for (InventoryAddress address : iface.addresses()) {
-                String network = network(address);
+                String network = network(context, iface.name(), address);
                 if (network != null) networks.add(network);
             }
             if (knownExit) {
                 iface.zone().ifPresent(zone -> zones.merge(zone, defaults.contains(iface.name()), Boolean::logicalOr));
             }
         }
+    }
+
+    /** As below; an address collected without a mask takes the network its routes prove ({@link RouteNetworks}). */
+    private static String network(InventoryContext context, String interfaceName, InventoryAddress address) {
+        String own = network(address);
+        if (own == null || address.address().contains("/")) return own;
+        return RouteNetworks.find(context, interfaceName, address.address()).map(RouteNetworks.Found::cidr).orElse(own);
     }
 
     /** {@code a.b.c.d/len} of an IPv4 interface address as its network; {@code null} for loopback, link-local and unset. */

@@ -318,6 +318,29 @@ class TufinRuleQueryNamesTest {
     }
 
     @Test
+    void aVirtualSystemsAddressWithoutAMaskTakesTheNetworkOfItsRouteWithoutANextHop() {
+        listed(tufin("1", "DOM-SYNTHETIC", "Checkpoint", "cp_mds", null, null),
+                tufin("2", "FW-JULIET-VS1", "Checkpoint", "cp_gateway", "1", null));
+        rulebase("1", Map.of("in-wide", "198.51.100.200"), rule("to-wide", "in-wide", null));
+        device("d1", "check_point", "FW-TANGO-04", "CLS-ROMEO-01", null);
+        InventoryInterface vip = new InventoryInterface("if-eth3", "eth3", Optional.empty(), InventoryInterface.KIND_PHYSICAL,
+                InventoryInterface.STATE_UP, List.of(new InventoryAddress("a-eth3", "198.51.100.1",
+                        InventoryAddress.FAMILY_IPV4, InventoryAddress.ROLE_CLUSTER_VIRTUAL)),
+                Optional.empty(), Optional.empty(), Optional.empty());
+        List<InventoryRoute> routes = List.of(
+                new InventoryRoute("r-1", "203.0.113.0/28", Optional.empty(), Optional.of("eth3"),
+                        InventoryRoute.PROTOCOL_CONNECTED, Optional.empty()),
+                new InventoryRoute("r-2", "198.51.100.0/24", Optional.empty(), Optional.of("eth3"),
+                        InventoryRoute.PROTOCOL_STATIC, Optional.empty()));
+        vsInventory("d1", "FW-JULIET-VS1 (VSID 3)", new InventoryContext("3", List.of(vip), routes));
+
+        run("OPEN_FROM_INTERNET", "FW-JULIET-VS1");
+
+        assertEquals("[\"198.51.100.0/24\"]", summary(1).path("interfaceNetworks").toString());
+        assertEquals(List.of("to-wide"), ruleNames(1));
+    }
+
+    @Test
     void aCheckPointVirtualSystemBindingProvesNoInventoryContext() {
         device("d1", "check_point", "FW-TANGO-04", null, null);
         inventory("d1", context("physical", null, "198.51.100.1/24", null), context("3", null, "203.0.113.1/24", null));

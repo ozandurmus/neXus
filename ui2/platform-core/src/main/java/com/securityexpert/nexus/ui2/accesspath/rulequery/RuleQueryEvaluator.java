@@ -46,7 +46,12 @@ public final class RuleQueryEvaluator {
     }
 
     /** One rule with its sides resolved. */
-    private record Sides(Address source, Address destination, Service service) {
+    private record Sides(Address source, Address destination, Service service, String defaultPortsReadAt,
+            List<String> unknownPortApplications) {
+    }
+
+    /** The service of an application-default rule, and where its ports came from. */
+    private record AppDefault(Service service, String readAt, List<String> unknown) {
     }
 
     private RuleQueryEvaluator() {
@@ -61,12 +66,15 @@ public final class RuleQueryEvaluator {
         final Intervals own;
         final Map<String, Intervals> ownByText = new LinkedHashMap<>();
         final PortSet ports;
+        final ApplicationDefaultPorts panorama;
         final List<Asked> sources;
         final List<Asked> destinations;
         boolean boundListsExist;
 
-        Run(RuleQueryInput input, FirewallContext firewall, List<NetworkObject> networks, List<ServiceObject> services) {
+        Run(RuleQueryInput input, FirewallContext firewall, List<NetworkObject> networks, List<ServiceObject> services,
+                ApplicationDefaultPorts panorama) {
             this.input = input;
+            this.panorama = panorama;
             this.firewall = firewall;
             Intervals publicSet = input.publicSet();
             this.external = Networks.NOT_ROUTABLE.union(publicSet).complement();
@@ -87,6 +95,15 @@ public final class RuleQueryEvaluator {
 
     public static RuleQueryResult evaluate(RuleQueryInput input, FirewallContext firewall, List<Rule> all,
             List<NetworkObject> networks, List<ServiceObject> services) {
+        return evaluate(input, firewall, all, networks, services, ApplicationDefaultPorts.NONE);
+    }
+
+    /**
+     * {@code panorama} is asked only for an application of a Palo Alto application-default rule whose ports the firewall's
+     * own objects do not give.
+     */
+    public static RuleQueryResult evaluate(RuleQueryInput input, FirewallContext firewall, List<Rule> all,
+            List<NetworkObject> networks, List<ServiceObject> services, ApplicationDefaultPorts panorama) {
         Type type = input.type();
         boolean internet = type == Type.OPEN_FROM_INTERNET || type == Type.OPEN_TO_INTERNET;
         List<Rule> rules = firewall.installedPolicy() == null ? all : all.stream()
@@ -95,7 +112,7 @@ public final class RuleQueryEvaluator {
             return RuleQueryResult.notRead(firewall.installedPolicy() == null || all.isEmpty() ? "NO_RULES"
                     : "INSTALLED_POLICY_RULES_NOT_FOUND");
         }
-        Run run = new Run(input, firewall, networks, services);
+        Run run = new Run(input, firewall, networks, services, panorama);
         if (internet && run.own.isEmpty()) return RuleQueryResult.notRead("NO_OWN_NETWORKS");
         if (firewall.family() == FirewallContext.Family.CISCO) {
             run.boundListsExist = rules.stream().flatMap(r -> r.bindings().stream()).anyMatch(RuleQueryEvaluator::bound);
@@ -262,16 +279,25 @@ public final class RuleQueryEvaluator {
         Address source = run.book.address(rule.sources(), rule.sourceNegated());
         Address destination = run.book.address(rule.destinations(), rule.destinationNegated());
         Service service = run.book.service(rule.services(), rule.serviceNegated());
-        if (service.applicationDefault()) service = applicationDefault(run, rule, service);
-        return new Sides(source, destination, service);
+        if (!service.applicationDefault()) return new Sides(source, destination, service, null, List.of());
+        AppDefault defaults = applicationDefault(run, rule, service);
+        return new Sides(source, destination, defaults.service(), defaults.readAt(), defaults.unknown());
     }
 
-    /** Application-default: every port for any application, else the ports the named applications carry at the source. */
-    private static Service applicationDefault(Run run, Rule rule, Service service) {
+    /**
+     * Application-default: every port for any application, else the ports the named applications carry at the source or, on
+     * Palo Alto, their default ports from Overwatch's Panorama read (PO 2026-12-24).
+     */
+    private static AppDefault applicationDefault(Run run, Rule rule, Service service) {
         if (rule.serviceNegated()) {
-            return new Service(PortSet.NONE, PortSet.ALL, true, Set.of("NEGATED_APPLICATION_DEFAULT"));
+            return new AppDefault(new Service(PortSet.NONE, PortSet.ALL, true, Set.of("NEGATED_APPLICATION_DEFAULT")), null,
+                    List.of());
         }
-        if (anything(names(rule.applications()))) return new Service(PortSet.ALL, PortSet.ALL, true, service.problems());
+        if (anything(names(rule.applications()))) {
+            return new AppDefault(new Service(PortSet.ALL, PortSet.ALL, true, service.problems()), null, List.of());
+        }
+        String readAt = null;
+        Set<String> unknown = new LinkedHashSet<>();
         PortSet lower = service.lower();
         PortSet upper = service.upper();
         Set<String> problems = new LinkedHashSet<>(service.problems());
@@ -282,15 +308,25 @@ public final class RuleQueryEvaluator {
                 continue;
             }
             PortSet ports = run.book.applicationPorts(application);
+            if (ports == null && run.firewall.family() == FirewallContext.Family.PALO_ALTO && application.name() != null
+                    && !run.book.applicationGroup(application)) {
+                ApplicationDefaultPorts.Known known = run.panorama.of(application.name()).orElse(null);
+                if (known != null) {
+                    ports = known.ports();
+                    // ISO instants of one form: the oldest read a line rests on is named.
+                    if (readAt == null || known.readAt().compareTo(readAt) < 0) readAt = known.readAt();
+                }
+            }
             if (ports == null) {
                 upper = PortSet.ALL;
                 problems.add("APPLICATION_DEFAULT_PORTS_UNKNOWN");
+                if (application.name() != null) unknown.add(application.name());
             } else {
                 lower = lower.union(ports);
                 upper = upper.union(ports);
             }
         }
-        return new Service(lower, upper, true, problems);
+        return new AppDefault(new Service(lower, upper, true, problems), readAt, List.copyOf(unknown));
     }
 
     /** What the conditions of one rule said. */
@@ -543,6 +579,6 @@ public final class RuleQueryEvaluator {
                 rule.destinationZones(), zoneType(run, rule.sourceZones()), zoneType(run, destinationZones(rule)), own, open,
                 nonWeb, names(rule.services()), rule.serviceNegated(), names(rule.applications()), names(rule.urlCategories()),
                 sources.result(), destinations.result(), services.result(), cover, rule.comment(), askedSources,
-                askedDestinations);
+                askedDestinations, sides.defaultPortsReadAt(), sides.unknownPortApplications());
     }
 }

@@ -190,6 +190,10 @@ export interface RuleQueryRow {
   readonly comment: string | null;
   readonly askedSources: readonly string[];
   readonly askedDestinations: readonly string[];
+  /** Application-default ports taken from Overwatch's Panorama read: its date. Absent on older runs. */
+  readonly defaultPortsReadAt?: string | null;
+  /** Applications of an application-default rule whose default ports are not known. */
+  readonly unknownPortApplications?: readonly string[];
 }
 
 export interface RuleQueryRowsFilter {

@@ -267,6 +267,118 @@ class RuleQueryEvaluatorTest {
         assertEquals(Map.of("3", List.of("SERVICE:APPLICATION_DEFAULT_PORTS_UNKNOWN")), reasons(result));
     }
 
+    // ------------------------------------------------------------------ application default ports from Panorama
+
+    private static final String PANORAMA_READ = "2026-12-24T08:00:00Z";
+
+    private static R applicationDefault(int number, String... applications) {
+        R rule = new R(number).service("application-default").zones("untrust", "dmz");
+        rule.applications = refs(applications);
+        return rule;
+    }
+
+    /** Knows two applications and keeps the names it was asked. */
+    private static ApplicationDefaultPorts panorama(List<String> asked) {
+        Map<String, ApplicationDefaultPorts.Known> known = Map.of(
+                "app-web", new ApplicationDefaultPorts.Known(PortSet.tcp(443, 443), PANORAMA_READ),
+                "app-ssh", new ApplicationDefaultPorts.Known(PortSet.tcp(22, 22), "2026-12-20T08:00:00Z"));
+        return name -> {
+            asked.add(name);
+            return java.util.Optional.ofNullable(known.get(name));
+        };
+    }
+
+    private static RuleQueryResult evaluate(List<String> ports, FirewallContext firewall, List<ServiceObject> services,
+            List<String> asked, R... rules) {
+        return RuleQueryEvaluator.evaluate(query("OPEN_FROM_INTERNET", ports, List.of(), List.of(), false), firewall,
+                Arrays.stream(rules).map(R::build).toList(), NETWORKS, services, panorama(asked));
+    }
+
+    @Test
+    void aNamedApplicationsDefaultPortsFromPanoramaHitAndMissTheAskedPort() {
+        RuleQueryResult hit = evaluate(List.of("443"), paloAlto(), SERVICES, new ArrayList<>(),
+                applicationDefault(1, "app-web"));
+
+        assertEquals(List.of("1"), numbers(hit.hits()));
+        assertEquals(List.of("tcp/443"), hit.hits().get(0).openPorts());
+        assertEquals(PANORAMA_READ, hit.hits().get(0).defaultPortsReadAt());
+        assertEquals(List.of(), hit.hits().get(0).unknownPortApplications());
+
+        RuleQueryResult miss = evaluate(List.of("8443"), paloAlto(), SERVICES, new ArrayList<>(),
+                applicationDefault(1, "app-web"));
+
+        assertEquals(List.of(), miss.hits());
+        assertEquals(List.of(), miss.notEvaluated());
+        assertEquals(Map.of("PORT_NOT_OPENED", 1), miss.summary().leftOut());
+
+        // Two known applications: both ports, and the oldest read the line rests on.
+        RuleQueryResult.Row two = evaluate(List.of(), paloAlto(), SERVICES, new ArrayList<>(),
+                applicationDefault(1, "app-web", "app-ssh")).hits().get(0);
+        assertEquals(List.of("tcp/22", "tcp/443"), two.openPorts());
+        assertEquals("2026-12-20T08:00:00Z", two.defaultPortsReadAt());
+    }
+
+    @Test
+    void anUnknownApplicationStaysNotEvaluatedAndIsNamed() {
+        RuleQueryResult result = evaluate(List.of("443"), paloAlto(), SERVICES, new ArrayList<>(),
+                applicationDefault(1, "app-new"));
+
+        assertEquals(Map.of("1", List.of("SERVICE:APPLICATION_DEFAULT_PORTS_UNKNOWN")), reasons(result));
+        assertEquals(List.of("app-new"), result.notEvaluated().get(0).unknownPortApplications());
+        assertNull(result.notEvaluated().get(0).defaultPortsReadAt());
+    }
+
+    @Test
+    void aMatchOnAKnownApplicationIsOpenAndTheUnknownOneIsNamed() {
+        RuleQueryResult open = evaluate(List.of("443"), paloAlto(), SERVICES, new ArrayList<>(),
+                applicationDefault(1, "app-web", "app-new"));
+
+        assertEquals(List.of("1"), numbers(open.hits()));
+        assertEquals(List.of("tcp/443"), open.hits().get(0).openPorts());
+        assertEquals(List.of("app-new"), open.hits().get(0).unknownPortApplications());
+        assertEquals(PANORAMA_READ, open.hits().get(0).defaultPortsReadAt());
+
+        // The asked port is not among the known ones: the unknown application could still open it.
+        RuleQueryResult undecided = evaluate(List.of("8443"), paloAlto(), SERVICES, new ArrayList<>(),
+                applicationDefault(1, "app-web", "app-new"));
+
+        assertEquals(Map.of("1", List.of("SERVICE:APPLICATION_DEFAULT_PORTS_UNKNOWN")), reasons(undecided));
+        assertEquals(List.of("app-new"), undecided.notEvaluated().get(0).unknownPortApplications());
+    }
+
+    @Test
+    void panoramaIsAskedOnlyWhenAPaloAltoRuleLacksThePorts() {
+        List<String> asked = new ArrayList<>();
+        ServiceObject carried = service("app-web", "tcp_service", "8443");
+        ServiceObject appGroup = new ServiceObject("id-app-group", "uid-app-group", "app-group", null, "group",
+                "service_group", null, null, null, false, List.of());
+        R byReference = applicationDefault(5, "app-group");
+        byReference.applications = List.of(new Ref("id-app-group", "uid-app-group", "app-web"));
+
+        evaluate(List.of("443"), paloAlto(), SERVICES, asked, new R(1), applicationDefault(2, "any"),
+                applicationDefault(3, "ping"), new R(4).service("Any"));
+        assertEquals(List.of(), asked);
+
+        // The firewall's own object gives the ports, or the object is a group: Panorama is not asked.
+        R own = applicationDefault(1, "app-web");
+        own.applications = List.of(new Ref("id-app-web", "uid-app-web", "app-web"));
+        RuleQueryResult.Row ownRow = evaluate(List.of("8443"), paloAlto(), List.of(carried), asked, own).hits().get(0);
+        assertNull(ownRow.defaultPortsReadAt());
+        RuleQueryResult grouped = evaluate(List.of("443"), paloAlto(), List.of(appGroup), asked, byReference);
+        assertEquals(List.of(), grouped.hits());
+        assertEquals(List.of("5"), numbers(grouped.notEvaluated()));
+        assertEquals(List.of(), asked);
+
+        // Check Point and ASA are judged as before.
+        for (FirewallContext other : List.of(checkPoint(), cisco())) {
+            R rule = applicationDefault(1, "app-web");
+            if (other.family() == FirewallContext.Family.CISCO) rule.list("outside_in", "outside");
+            RuleQueryResult result = evaluate(List.of("443"), other, SERVICES, asked, rule);
+            assertEquals(Map.of("1", List.of("SERVICE:APPLICATION_DEFAULT_PORTS_UNKNOWN")), reasons(result));
+        }
+        assertEquals(List.of(), asked);
+    }
+
     @Test
     void ciscoCountsOnlyListsBoundToTheOutsideInterface() {
         R userSource = new R(4).from("staff-role").list("outside_in", "outside");

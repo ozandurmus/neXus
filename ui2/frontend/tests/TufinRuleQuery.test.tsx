@@ -138,6 +138,21 @@ describe("ready-made rule queries", () => {
       { template_id: "EXP-01", access_run_id: RUN_ID, projection: "MASKED", format: "XLSX" });
   });
 
+  it("says on a rule's line where its application default ports came from and which are not known", async () => {
+    mockApi({ runs: [run] });
+    const rows = vi.mocked(globalThis.fetch).getMockImplementation()!;
+    vi.mocked(globalThis.fetch).mockImplementation(async (input, init) => String(input).includes(`${BASE}/${RUN_ID}/rows`)
+      ? new Response(JSON.stringify({ rows: [{ ...row, defaultPortsReadAt: "2026-12-24T08:00:00Z",
+        unknownPortApplications: ["synthetic-app"] }], more: false, pageSize: 200 }),
+      { status: 200, headers: { "Content-Type": "application/json" } })
+      : rows(input, init));
+    await openQuery();
+    fireEvent.click(screen.getByRole("button", { name: "Results" }));
+    const listed = await screen.findByRole("table", { name: "Listed rules" });
+    expect(listed.textContent).toContain("application's default ports from Overwatch's Panorama read of");
+    expect(listed.textContent).toContain("default ports not known for synthetic-app");
+  });
+
   it("says what a name was resolved to, what is not known and which close names were not used", async () => {
     vi.spyOn(globalThis, "fetch").mockImplementation(async (input: RequestInfo | URL) => {
       const url = String(input);

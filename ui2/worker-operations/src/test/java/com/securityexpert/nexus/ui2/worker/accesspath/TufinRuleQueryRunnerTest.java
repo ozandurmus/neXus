@@ -19,6 +19,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.function.Function;
+import java.util.function.Supplier;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 
@@ -28,6 +29,8 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.securityexpert.nexus.ui2.accesspath.AccessPathEngine;
 import com.securityexpert.nexus.ui2.accesspath.rulequery.RuleQueryInput;
+import com.securityexpert.nexus.ui2.accesspath.sourcereach.PanoramaDefaultPorts;
+import com.securityexpert.nexus.ui2.persistence.policy.PolicySnapshotRepository;
 import com.securityexpert.nexus.ui2.persistence.accesspath.AccessPathStore;
 import com.securityexpert.nexus.ui2.persistence.accesspath.TufinRuleQueryStore;
 import com.securityexpert.nexus.ui2.worker.transport.https.PinnedManagementGet;
@@ -58,6 +61,9 @@ class TufinRuleQueryRunnerTest {
     private Function<String, PinnedManagementGet.Reply> server = this::estate;
     private EstateFacts facts = (name, family) -> new EstateFacts.Facts(null, List.of("203.0.113.0/24"), Set.of("outside"),
             Map.of(), "synthetic-policy", Instant.parse("2026-01-02T03:04:05Z"));
+
+    private Supplier<List<PanoramaDefaultPorts.Entry>> panorama = List::of;
+    private int panoramaReads;
 
     // ------------------------------------------------------------------ the synthetic server
 
@@ -119,7 +125,10 @@ class TufinRuleQueryRunnerTest {
                             Instant.EPOCH));
                 });
         new TufinRuleQueryRunner(connection, store, settings -> new TufinRuleReader(client()), () -> facts,
-                Clock.fixed(Instant.parse("2026-01-02T04:00:00Z"), ZoneOffset.UTC)).runOnce();
+                () -> {
+                    panoramaReads++;
+                    return panorama.get();
+                }, Clock.fixed(Instant.parse("2026-01-02T04:00:00Z"), ZoneOffset.UTC)).runOnce();
     }
 
     /** An internet query of FW-TANGO-04 that gives no public network. */
@@ -234,6 +243,73 @@ class TufinRuleQueryRunnerTest {
         assertEquals("DONE", store.state);
         assertTrue(store.result.contains("\"name\":\"DOM-SYNTHETIC\"") && store.result.contains("\"policyHolder\":true"));
         assertEquals(List.of(API), requests);
+    }
+
+    // ------------------------------------------------------------------ application default ports from Panorama
+
+    private static String applicationRule(int number, String application) {
+        return """
+                {"id":%d,"uid":"uid-%d","rule_number":%d,"name":"synthetic-%d","action":"allow","disabled":false,
+                 "src_network":[{"display_name":"Any"}],"dst_network":[{"uid":"u-web","name":"web-host"}],
+                 "dst_service":[{"display_name":"application-default"}],"application":[{"display_name":"%s"}],
+                 "users":[{"name":"Any"}]}""".formatted(1000 + number, number, number, number, application);
+    }
+
+    private void paloAlto(String ruleList) {
+        server = path -> {
+            if (path.equals(API)) {
+                return ok("{\"devices\":{\"device\":{\"id\":7,\"name\":\"FW-JULIET-06\",\"vendor\":\"PaloAltoNetworks\","
+                        + "\"model\":\"synthetic-model\"}}}");
+            }
+            if (path.startsWith(API + "/7/rules?")) return ok(ruleList);
+            if (path.startsWith(API + "/7/network_objects?")) return ok(NETWORK_OBJECTS);
+            if (path.startsWith(API + "/7/services?")) return ok(SERVICES);
+            return status(404);
+        };
+        run(RuleQueryInput.of("BY_ADDRESS", List.of("FW-JULIET-06"), List.of("443"), List.of(), null, null, false, false,
+                false, null));
+    }
+
+    private static String applicationRules() {
+        return "{\"rules\":{\"rule\":[" + applicationRule(1, "app-web") + "," + applicationRule(2, "app-web") + "]}}";
+    }
+
+    @Test
+    void thePanoramaSnapshotsAreReadOnceInARunThatNeedsThem() {
+        panorama = () -> List.of(TufinRuleQueryRunner.entry(new PolicySnapshotRepository.PanApplicationObject(
+                "synthetic-source", "2026-01-01T00:00:00Z", "app-web", "application-defaults",
+                "[\"default/port: tcp/443\"]")));
+
+        paloAlto(applicationRules());
+
+        assertEquals("DONE", store.firewalls.get(1).state(), store.firewalls.get(1).notReadReason());
+        assertEquals(List.of("synthetic-1", "synthetic-2"), openRules());
+        assertTrue(store.rows.get(1).get(0).ruleJson().contains("\"defaultPortsReadAt\":\"2026-01-01T00:00:00Z\""),
+                store.rows.get(1).get(0).ruleJson());
+        assertEquals(1, panoramaReads);
+    }
+
+    @Test
+    void noSnapshotIsReadWhenNoRuleNeedsOne() {
+        paloAlto("{\"rules\":{\"rule\":[" + rule(1) + "]}}");
+
+        assertEquals("DONE", store.firewalls.get(1).state(), store.firewalls.get(1).notReadReason());
+        assertEquals(List.of("synthetic-1"), openRules());
+        assertEquals(0, panoramaReads);
+    }
+
+    @Test
+    void snapshotsThatCannotBeReadLeaveTheRulesNotEvaluated() {
+        panorama = () -> {
+            throw new IllegalStateException("synthetic");
+        };
+
+        paloAlto(applicationRules());
+
+        assertEquals("DONE", store.firewalls.get(1).state(), store.firewalls.get(1).notReadReason());
+        assertEquals(List.of("NOT_EVALUATED", "NOT_EVALUATED"),
+                store.rows.get(1).stream().map(TufinRuleQueryStore.ResultRow::section).toList());
+        assertEquals(1, panoramaReads);
     }
 
     // ------------------------------------------------------------------ a Cisco ASA's interface list
