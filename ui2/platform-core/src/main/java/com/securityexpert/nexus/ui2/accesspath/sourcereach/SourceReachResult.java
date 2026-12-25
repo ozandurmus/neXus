@@ -72,7 +72,8 @@ public record SourceReachResult(List<SourceAnswer> sources) {
     /**
      * @param addresses the destination addresses this result is for
      * @param rule      the rule that decided or could not be decided; {@code null}: no matching rule, or the policy as a whole
-     * @param reason    {@code no matching rule}, or why it is UNKNOWN; {@code null} when a rule decided
+     * @param reason    {@code no matching rule}, or why it is UNKNOWN; {@code null} when a rule decided. A decided result
+     *                  also says here when an earlier rule with the same effect might apply too
      */
     public record PortResult(PortVerdict verdict, List<String> ports, String addresses, RuleRef rule, String reason) {
     }

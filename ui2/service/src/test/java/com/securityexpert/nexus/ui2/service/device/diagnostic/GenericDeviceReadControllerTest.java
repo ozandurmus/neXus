@@ -126,6 +126,6 @@ class GenericDeviceReadControllerTest {
         assertEquals("CONFIGURATION_READ_REQUESTED",
                 withConfigurations.readConfiguration("sw-ok", request()).getBody().get("outcome"));
         verify(admission).submit(eq("nxos_configuration_read"), eq("sw-ok"), startsWith("nxos_configuration_read:sw-ok:"),
-                eq("synthetic-actor"), eq(ActionRegistry.GENERIC_DEVICE_READ_RUN));
+                eq("synthetic-actor"), eq(ActionRegistry.GENERIC_DEVICE_CONFIGURATION_READ_RUN));
     }
 }

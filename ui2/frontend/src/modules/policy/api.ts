@@ -1975,6 +1975,9 @@ export interface SourceReachAnswer {
   unresolved: { source: string; why: string; message: string; candidates: SourceReachChoice[]; moreCandidates: number }[];
   unreadable: { position: number; text: string | null }[]; sourcesBeyondLimit: number; maxSources: number;
   policiesNotRead: string[];
+  /** Firewall policies no interface network is known of, out of {@link firewallPolicies}. */
+  policiesWithoutNetworks: string[];
+  firewallPolicies: number;
 }
 
 /** A read: a POST only so that the addresses stay out of the request line. Nothing is stored. */

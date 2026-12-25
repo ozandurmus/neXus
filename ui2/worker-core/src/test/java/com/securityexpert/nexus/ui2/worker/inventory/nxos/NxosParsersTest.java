@@ -209,6 +209,14 @@ class NxosParsersTest {
     }
 
     @Test
+    void anEntryNameInsideQuotationMarksIsTheSameEntry() {
+        String quoted = INVENTORY.replace("\"Chassis\"", "\"\\\"Chassis\\\"\"").replace("\"Slot 1\"", "\"\\\"Slot 1\\\"\"");
+        assertEquals("SYN0CHASSIS1", NxosDeviceParsers.inventory(quoted).value().serial());
+        assertEquals(NotRead.AMBIGUOUS, NxosDeviceParsers.inventory(quoted.replace("Slot 1", "Chassis")).notRead());
+        assertEquals(NotRead.IDENTITY_MISSING, NxosDeviceParsers.inventory(quoted.replace("Chassis", "Chassis 1")).notRead());
+    }
+
+    @Test
     void identityAndTablesAreNeverGuessed() {
         assertEquals(NotRead.IDENTITY_MISSING, NxosDeviceParsers.version("{\"proc_board_id\":7}").notRead());
         assertEquals(NotRead.IDENTITY_MISSING, NxosDeviceParsers.version("{\"proc_board_id\":\" \"}").notRead());

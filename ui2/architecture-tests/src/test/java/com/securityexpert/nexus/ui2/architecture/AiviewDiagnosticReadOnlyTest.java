@@ -71,6 +71,9 @@ class AiviewDiagnosticReadOnlyTest {
                 ActionRegistry.DEVICE_INVENTORY_COLLECT,
                 // configuration collection and discovery run start (PO_DECISION_RECORD_2026_11_11_AIVIEW_CONFIGURATION_AND_DISCOVERY.md)
                 ActionRegistry.DEVICE_CONFIGURATION_COLLECT, ActionRegistry.DISCOVERY_RUN_START,
+                // the approved Generic Device reads and the comparison of stored path results, masked
+                // (PO_DECISION_RECORD_2026_12_25_AIVIEW_STARTS_APPROVED_READS)
+                ActionRegistry.GENERIC_DEVICE_READ_RUN, ActionRegistry.ACCESS_PATH_COMPARISON_RUN,
                 // zone matrix read, masked: zone names pseudonymised, no blocks (docs/design/ZONE_MATRIX_CONTRACT.md 3.4, FROZEN 2026-11-13)
                 ActionRegistry.ZONE_MATRIX_READ,
                 // pre-cutover impact analysis read, masked (PO_DECISION_RECORD_2026_11_14_ACI_SEGMENTATION_SUPPORT.md,
@@ -114,6 +117,8 @@ class AiviewDiagnosticReadOnlyTest {
                 ActionRegistry.DISCOVERY_SSH_TRUST_ENROLL, ActionRegistry.DISCOVERY_PAN_TRUST_ENROLL,
                 ActionRegistry.ZONE_MATRIX_ZONES_READ, ActionRegistry.ZONE_MATRIX_EDIT, ActionRegistry.ZONE_MATRIX_PUBLISH,
                 ActionRegistry.ZONE_MATRIX_EVALUATE,
+                // PO 2026-12-25: not the switch's configuration text read, not starting, cancelling or retiring Tufin runs
+                ActionRegistry.GENERIC_DEVICE_CONFIGURATION_READ_RUN, ActionRegistry.ACCESS_PATH_REPORT_RUN,
                 ActionRegistry.CUTOVER_ASSESSMENT_WRITE, ActionRegistry.POLICY_OFFLINE_WRITE,
                 ActionRegistry.SUPPORT_BUNDLE_REQUEST, ActionRegistry.SUPPORT_BUNDLE_CANCEL, ActionRegistry.SUPPORT_BUNDLE_RETRIEVE,
                 ActionRegistry.SUPPORT_BUNDLE_DELETE, ActionRegistry.SUPPORT_BUNDLE_CLEANUP_WORKDIR, ActionRegistry.SUPPORT_BUNDLE_UPLOAD,

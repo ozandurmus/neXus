@@ -25,9 +25,11 @@ import com.securityexpert.nexus.ui2.policy.PolicySnapshot.Section;
  * One policy with its rules read once, and its first match over whole sets: the source, destination and port box asked for
  * is cut by one rule after the other until nothing is left, so a /8 costs what one address costs.
  *
- * <p>A box a rule certainly matches is decided by it; a box it only could match is UNKNOWN with that rule and reason, as an
- * earlier unresolved rule makes {@code HopPolicyEvaluator} UNKNOWN. Check Point ordered layers must all pass, an inline
- * layer decides what its parent rule matched.</p>
+ * <p>A box a rule certainly matches is decided by it. A box it only could match is followed both ways: it stays with what is
+ * left and remembers that rule, and whatever decides it below stands only if the rule would have said the same. A possible
+ * permit over a permit passes, a possible drop over a drop (a rule or the implicit deny) is dropped, and everything else is
+ * UNKNOWN with the possible rule and its reason. The verdict of a possible inline layer or unknown action is never known.
+ * Check Point ordered layers must all pass, an inline layer decides what its parent rule matched.</p>
  */
 final class PreparedPolicy {
 
@@ -65,7 +67,7 @@ final class PreparedPolicy {
     /**
      * @param certain  what the rule matches for sure, with {@code certainPorts}
      * @param possible what it could match, with {@code possiblePorts}
-     * @param reason   why the part that is possible but not certain is UNKNOWN
+     * @param reason   why the part that is possible but not certain might not apply; said when it leaves a piece UNKNOWN
      */
     record Match(Rule rule, RuleRef ref, Action action, List<Box> certain, List<Box> possible, PortSet certainPorts,
             PortSet possiblePorts, String reason, Addresses destination, Services services) {
@@ -101,6 +103,32 @@ final class PreparedPolicy {
     }
 
     record Decided(Piece piece, PortVerdict verdict, RuleRef rule, String reason) {
+    }
+
+    /**
+     * A part no rule has decided yet, with the rules above that might apply to all of it: the first one of each verdict, in
+     * rule order, so at most three, however many rules there are.
+     */
+    private record Open(Piece piece, List<Match> pending) {
+
+        boolean has(PortVerdict verdict) {
+            return pending.stream().anyMatch(m -> verdict(m.action()) == verdict);
+        }
+
+        Open with(Match match) {
+            List<Match> more = new ArrayList<>(pending);
+            more.add(match);
+            return new Open(piece, more);
+        }
+    }
+
+    /** What a rule does with what it matches; what a layer or an unknown action does is not known from the rule. */
+    private static PortVerdict verdict(Action action) {
+        return switch (action) {
+            case PERMIT -> PortVerdict.PASSES;
+            case DROP -> PortVerdict.DROPPED;
+            case APPLY, OTHER -> PortVerdict.UNKNOWN;
+        };
     }
 
     static final class WorkLimit extends RuntimeException {
@@ -266,7 +294,10 @@ final class PreparedPolicy {
 
         List<Box> certain = new ArrayList<>();
         List<Box> possible = new ArrayList<>();
-        boxes(source, destination, placed ? from : List.of("any"), placed ? to : List.of("any"), type, certain, possible);
+        // Zones that were not collected, or a rule type not known, may hold anything: the possible part must not be narrower.
+        boolean anywhere = !placed || hard.contains("zone rule type constraint");
+        boxes(source, destination, anywhere || from.isEmpty() ? List.of("any") : from,
+                anywhere || to.isEmpty() ? List.of("any") : to, type, certain, possible);
         if (!hard.isEmpty()) certain = new ArrayList<>();
         List<String> why = new ArrayList<>(hard);
         why.addAll(source.problems());
@@ -427,11 +458,14 @@ final class PreparedPolicy {
             List<Decided> next = new ArrayList<>();
             for (Decided before : passing) {
                 List<Decided> here = new ArrayList<>();
-                layer(layer, before.piece(), here, 0, budget);
+                layer(layer, new Open(before.piece(), List.of()), here, 0, budget);
                 for (Decided d : here) {
                     if (d.verdict() == PortVerdict.DROPPED) out.add(d);
                     else if (before.verdict() == PortVerdict.UNKNOWN) {
                         next.add(new Decided(d.piece(), before.verdict(), before.rule(), before.reason()));
+                    } else if (d.verdict() == PortVerdict.PASSES && d.reason() == null) {
+                        // What an earlier layer said of a rule that might apply stays on the answer.
+                        next.add(new Decided(d.piece(), d.verdict(), d.rule(), before.reason()));
                     } else next.add(d);
                 }
             }
@@ -441,8 +475,8 @@ final class PreparedPolicy {
         return out;
     }
 
-    private void layer(List<Match> matches, Piece asked, List<Decided> out, int depth, Budget budget) {
-        List<Piece> left = new ArrayList<>(List.of(asked));
+    private void layer(List<Match> matches, Open asked, List<Decided> out, int depth, Budget budget) {
+        List<Open> left = new ArrayList<>(List.of(asked));
         List<Match> all = matches;
         if (depth == 0 && !defaults.isEmpty()) {
             all = new ArrayList<>(matches);
@@ -451,59 +485,87 @@ final class PreparedPolicy {
         for (Match match : all) {
             if (left.isEmpty()) break;
             for (Box box : match.certain()) {
-                left = take(left, box, match.certainPorts(), budget, hit -> decided(match, hit, out, depth, budget));
+                List<Open> rest = new ArrayList<>();
+                for (Open open : left) {
+                    take(open, box, match.certainPorts(), rest, budget, hit -> decided(match, hit, out, depth, budget));
+                }
+                left = rest;
             }
+            PortVerdict own = verdict(match.action());
             for (Box box : match.possible()) {
-                left = take(left, box, match.possiblePorts(), budget,
-                        hit -> out.add(new Decided(hit, PortVerdict.UNKNOWN, match.ref(), match.reason())));
+                List<Open> next = new ArrayList<>();
+                for (Open open : left) {
+                    // A second rule with the same verdict changes nothing, so the piece is not cut for it.
+                    if (open.has(own)) {
+                        budget.spend();
+                        next.add(open);
+                    } else {
+                        take(open, box, match.possiblePorts(), next, budget, hit -> next.add(hit.with(match)));
+                    }
+                }
+                left = next;
             }
         }
-        for (Piece piece : left) {
-            out.add(unmatched == null
-                    ? new Decided(piece, PortVerdict.DROPPED, null, SourceReachResult.NO_MATCHING_RULE)
-                    : new Decided(piece, PortVerdict.UNKNOWN, null, unmatched));
+        for (Open open : left) {
+            if (unmatched == null) settle(open, PortVerdict.DROPPED, null, SourceReachResult.NO_MATCHING_RULE, out);
+            else settle(open, PortVerdict.UNKNOWN, null, unmatched, out);
         }
     }
 
-    private void decided(Match match, Piece hit, List<Decided> out, int depth, Budget budget) {
+    private void decided(Match match, Open hit, List<Decided> out, int depth, Budget budget) {
         switch (match.action()) {
-            case PERMIT -> out.add(new Decided(hit, PortVerdict.PASSES, match.ref(), null));
-            case DROP -> out.add(new Decided(hit, PortVerdict.DROPPED, match.ref(), null));
+            case PERMIT, DROP -> settle(hit, verdict(match.action()), match.ref(), null, out);
             case APPLY -> {
                 List<Match> child = inline.get(Objects.requireNonNull(match.rule().id()));
                 if (child == null || depth >= MAX_DEPTH) {
-                    out.add(new Decided(hit, PortVerdict.UNKNOWN, match.ref(), INLINE_UNSUPPORTED));
+                    settle(hit, PortVerdict.UNKNOWN, match.ref(), INLINE_UNSUPPORTED, out);
                 } else {
+                    // The rules above that might apply stand above every rule of the inline layer too.
                     layer(child, hit, out, depth + 1, budget);
                 }
             }
-            case OTHER -> out.add(new Decided(hit, PortVerdict.UNKNOWN, match.ref(), match.reason()));
+            case OTHER -> settle(hit, PortVerdict.UNKNOWN, match.ref(), match.reason(), out);
         }
     }
 
-    /** Hands the part of each piece the rule takes to {@code hit} and returns the rest. */
-    private static List<Piece> take(List<Piece> pieces, Box box, PortSet ports, Budget budget, Consumer<Piece> hit) {
-        List<Piece> rest = new ArrayList<>();
-        for (Piece piece : pieces) {
-            budget.spend();
-            Intervals source = piece.source().intersect(box.source());
-            Intervals destination = piece.destination().intersect(box.destination());
-            Intervals taken = piece.ports().intersect(piece.protocol().of(ports));
-            if (source.isEmpty() || destination.isEmpty() || taken.isEmpty()) {
-                rest.add(piece);
-                continue;
+    /**
+     * What the rules below say of a piece, held against the rules above that might apply to it: it stands when each of them
+     * would say the same, and then names the first; else the piece is UNKNOWN by the first that would not.
+     */
+    private static void settle(Open open, PortVerdict verdict, RuleRef rule, String reason, List<Decided> out) {
+        for (Match earlier : open.pending()) {
+            if (verdict == PortVerdict.UNKNOWN || verdict(earlier.action()) != verdict) {
+                out.add(new Decided(open.piece(), PortVerdict.UNKNOWN, earlier.ref(), earlier.reason()));
+                return;
             }
-            keep(rest, piece.source().minus(box.source()), piece.destination(), piece.protocol(), piece.ports());
-            keep(rest, source, piece.destination().minus(box.destination()), piece.protocol(), piece.ports());
-            keep(rest, source, destination, piece.protocol(), piece.ports().minus(taken));
-            hit.accept(new Piece(source, destination, piece.protocol(), taken));
         }
-        return rest;
+        if (!open.pending().isEmpty()) {
+            String note = "earlier rule " + open.pending().get(0).ref().number() + " might apply too";
+            reason = reason == null ? note : reason + "; " + note;
+        }
+        out.add(new Decided(open.piece(), verdict, rule, reason));
     }
 
-    private static void keep(List<Piece> out, Intervals source, Intervals destination, Protocol protocol, Intervals ports) {
+    /** Hands the part of the piece the box takes to {@code hit} and adds the rest to {@code rest}. */
+    private static void take(Open open, Box box, PortSet ports, List<Open> rest, Budget budget, Consumer<Open> hit) {
+        budget.spend();
+        Piece piece = open.piece();
+        Intervals source = piece.source().intersect(box.source());
+        Intervals destination = piece.destination().intersect(box.destination());
+        Intervals taken = piece.ports().intersect(piece.protocol().of(ports));
+        if (source.isEmpty() || destination.isEmpty() || taken.isEmpty()) {
+            rest.add(open);
+            return;
+        }
+        keep(rest, open, piece.source().minus(box.source()), piece.destination(), piece.ports());
+        keep(rest, open, source, piece.destination().minus(box.destination()), piece.ports());
+        keep(rest, open, source, destination, piece.ports().minus(taken));
+        hit.accept(new Open(new Piece(source, destination, piece.protocol(), taken), open.pending()));
+    }
+
+    private static void keep(List<Open> out, Open of, Intervals source, Intervals destination, Intervals ports) {
         if (!source.isEmpty() && !destination.isEmpty() && !ports.isEmpty()) {
-            out.add(new Piece(source, destination, protocol, ports));
+            out.add(new Open(new Piece(source, destination, of.piece().protocol(), ports), of.pending()));
         }
     }
 }

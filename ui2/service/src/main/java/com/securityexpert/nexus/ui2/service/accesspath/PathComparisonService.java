@@ -83,7 +83,8 @@ public final class PathComparisonService {
     }
 
     /** Compares every pair of a finished Tufin run, stores the outcomes and answers with them. */
-    Map<String, Object> compare(String actor, String runId) {
+    Map<String, Object> compare(String actor, String runId, boolean masked) {
+        requireMaskers(masked);
         AccessPathStore.Run run = runs.run(runId).filter(r -> "TUFIN".equals(r.source()))
                 .orElseThrow(() -> new AccessPathService.Refusal(404, "RUN_NOT_FOUND", "No such Tufin run."));
         if ("QUEUED".equals(run.state()) || "RUNNING".equals(run.state())) {
@@ -94,7 +95,7 @@ public final class PathComparisonService {
         Computed computed = compute(pairs, policyRules);
         // A topology rebuild during the run changes every node id: the run is made once more on the new one.
         if (computed.changed()) computed = compute(pairs, policyRules);
-        return comparison(store.save(actor, runId, computed.outcomes()), false);
+        return comparison(store.save(actor, runId, computed.outcomes()), masked);
     }
 
     private record Computed(List<PairOutcome> outcomes, boolean changed) {

@@ -19,8 +19,8 @@ import com.securityexpert.nexus.ui2.service.security.GateChainInterceptor;
 import com.securityexpert.nexus.ui2.service.security.RbacEvaluator;
 
 /**
- * The path check's API. Reading is {@code access_path_report_read} (aiview masked); starting a comparison stores its outcomes
- * and is {@code access_path_report_run}, never aiview. Neither asks Tufin nor contacts a device.
+ * The path check's API. Reading is {@code access_path_report_read}; starting a comparison stores its outcomes and is
+ * {@code access_path_comparison_run}. aiview may do both and gets masked answers. Neither asks Tufin nor contacts a device.
  */
 @RestController
 public final class PathComparisonController {
@@ -45,12 +45,12 @@ public final class PathComparisonController {
     public ResponseEntity<AccessPathResponse> compare(@PathVariable String runId, HttpServletRequest request) {
         String actor = (String) request.getAttribute(GateChainInterceptor.ACTOR_FINGERPRINT_ATTRIBUTE);
         boolean masked = PrivacyMaskingResponseBodyAdvice.isReplayViewer(request);
-        if (actor == null || masked || !rbac.evaluateAny(actor,
-                actions.find(ActionRegistry.ACCESS_PATH_REPORT_RUN).orElseThrow().requiredRoleTokens(), Instant.now())
+        if (actor == null || !rbac.evaluateAny(actor,
+                actions.find(ActionRegistry.ACCESS_PATH_COMPARISON_RUN).orElseThrow().requiredRoleTokens(), Instant.now())
                 .outcome().proceeds()) {
             return response(403, Map.of("error", "NOT_PERMITTED", "message", "Your role does not permit this."), masked);
         }
-        return answer(false, () -> service.compare(actor, runId));
+        return answer(masked, () -> service.compare(actor, runId, masked));
     }
 
     @GetMapping("/api/v2/access-path-reports/comparisons/{id}")
