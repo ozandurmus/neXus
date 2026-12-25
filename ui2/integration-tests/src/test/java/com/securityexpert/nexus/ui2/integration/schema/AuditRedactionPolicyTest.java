@@ -1090,6 +1090,9 @@ class AuditRedactionPolicyTest {
             "ts_backend.address", 2,
             // V436: a VRF name, the mapped policy and the actor (network rows are audited as counts).
             "ipam_vrf_mapping.vrf", 2, "ipam_vrf_mapping.policy_id", 2, "ipam_vrf_mapping.updated_by", 2,
+            // V444: the VRF and tenant names, the mapped policies and the actor.
+            "ipam_vrf_tenant_mapping.vrf", 2, "ipam_vrf_tenant_mapping.tenant", 2, "ipam_vrf_tenant_mapping.policy_id", 2,
+            "ipam_vrf_tenant_mapping.second_policy_id", 2, "ipam_vrf_tenant_mapping.updated_by", 2,
             "event_trigger_settings.reason", 2, "event_trigger_settings.updated_by", 2,
             // V330: the direct syslog receiver's listener setting and enrolled sources (address, label, reason and actor are redacted).
             "event_intake_listener_setting.reason", 2, "event_intake_listener_setting.updated_by", 2,

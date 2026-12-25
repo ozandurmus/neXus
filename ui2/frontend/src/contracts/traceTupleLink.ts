@@ -73,3 +73,20 @@ export function parseTraceTuple(hash: string | null | undefined): TraceTuple | n
   }
   return { src, dst, protocol, port };
 }
+
+/**
+ * "Trace from here" (Network map): Topology path mode with the ingress unit filled in. The unit is the snapshot's opaque
+ * node id (no name, no address); it travels in the fragment like the tuple, and anything else is ignored.
+ */
+const INGRESS_PREFIX = "#ingress=";
+const OPAQUE_NODE_ID = /^[A-Za-z0-9._:-]{1,128}$/;
+
+export function traceFromUnitHref(nodeId: string): string {
+  return `${TRACE_PATH_BASE}${INGRESS_PREFIX}${nodeId}`;
+}
+
+export function parseTraceIngress(hash: string | null | undefined): string | null {
+  if (typeof hash !== "string" || !hash.startsWith(INGRESS_PREFIX)) return null;
+  const nodeId = hash.slice(INGRESS_PREFIX.length);
+  return OPAQUE_NODE_ID.test(nodeId) ? nodeId : null;
+}

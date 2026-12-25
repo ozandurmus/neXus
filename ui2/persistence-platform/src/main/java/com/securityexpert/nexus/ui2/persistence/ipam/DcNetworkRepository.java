@@ -4,9 +4,10 @@ import java.time.Instant;
 import java.util.List;
 
 /**
- * The data center network table and the VRF mapping (V436, PO 2026-12-24). The table is replaced as a whole by each upload;
- * the mapping says which firewall policy stands in front of a VRF, or that the VRF is on a switch without a firewall. Both
- * are an operator classification, never evidence and never an identity or authorization input. A VRF is compared exactly as
+ * The data center network table (V436) and the VRF mapping (V444, PO 2026-12-24). The table is replaced as a whole by each
+ * upload; the mapping says which firewall policy stands in front of a VRF of a tenant, or that it is on a switch without a
+ * firewall, and, separately, what stands in front of the second-site network of those rows. Both are an operator
+ * classification, never evidence and never an identity or authorization input. VRF and tenant are compared exactly as
  * written. {@code toString} of the records prints no network or name.
  */
 public interface DcNetworkRepository {
@@ -32,11 +33,26 @@ public interface DcNetworkRepository {
 
     enum Target { POLICY, SWITCH }
 
-    /** {@code policyId} is set for {@link Target#POLICY} only. */
-    record VrfMapping(String vrf, Target target, String policyId) {
+    /** What a mapping is for: a VRF of a tenant. {@code tenant} null: the rows that name no tenant, a key of its own. */
+    record VrfKey(String vrf, String tenant) {
         @Override
         public String toString() {
-            return "VrfMapping[target=" + target + "]";
+            return "VrfKey[redacted]";
+        }
+    }
+
+    /**
+     * {@code target} is for the network of a row, {@code secondTarget} (null when not set) for its second-site network. A
+     * policy id is set for {@link Target#POLICY} only.
+     */
+    record VrfMapping(String vrf, String tenant, Target target, String policyId, Target secondTarget, String secondPolicyId) {
+        public VrfKey key() {
+            return new VrfKey(vrf, tenant);
+        }
+
+        @Override
+        public String toString() {
+            return "VrfMapping[target=" + target + ", secondTarget=" + secondTarget + "]";
         }
     }
 
@@ -49,5 +65,5 @@ public interface DcNetworkRepository {
     List<VrfMapping> mappings();
 
     /** Adds or changes {@code set} and removes the mappings of {@code removed}, in one transaction. */
-    void saveMappings(String actor, List<VrfMapping> set, List<String> removed);
+    void saveMappings(String actor, List<VrfMapping> set, List<VrfKey> removed);
 }

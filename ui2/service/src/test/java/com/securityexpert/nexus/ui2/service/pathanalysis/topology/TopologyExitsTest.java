@@ -66,6 +66,8 @@ class TopologyExitsTest {
         var first = result.exits().get(0);
         assertEquals(3, first.routeCount());
         assertEquals(2, first.firewallCount());
+        assertEquals(SEG, first.segmentId());
+        assertEquals(List.of("tn-a", "tn-b"), first.nodeIds());
         assertEquals(false, first.defaultRoute());
         assertEquals(75.0, first.sharePercent());
         var second = result.exits().get(1);

@@ -101,6 +101,7 @@ generic_device_connection	diagnostics	OWNED	service,worker_general	V438; granted
 generic_device_check_request	diagnostics	OWNED	service,worker_general	V438; granted by its own migration; inserted by the manual check route, read by the worker
 ipam_dc_network	platform-shared	OWNED	service	V436; granted by its own migration (after the V363 refresh)
 ipam_vrf_mapping	platform-shared	OWNED	service	V436; granted by its own migration (after the V363 refresh)
+ipam_vrf_tenant_mapping	platform-shared	OWNED	service	V444; granted by its own migration
 access_path_comparison	reporting	OWNED	service	V440; granted by its own migration
 access_path_comparison_pair	reporting	OWNED	service	V440; granted by its own migration
 topology_source_read_run	devices	OWNED	service,diagnostics,worker_general	V439; granted by its own migration

@@ -110,7 +110,7 @@ public final class IpamController {
 
     // ------------------------------------------------------------------------------------------ data center networks
 
-    /** The dry run of the data center network table: counts, unreadable rows and unmapped VRFs; nothing written. */
+    /** The dry run of the data center network table: counts, unreadable rows and unmapped keys per site; nothing written. */
     @PostMapping(path = "/api/v2/ipam/dc-networks/preview", consumes = CSV)
     public ResponseEntity<LabelResponse> previewDcNetworks(HttpServletRequest request) {
         return write(request, actor -> dcNetworks.preview(body(request)));

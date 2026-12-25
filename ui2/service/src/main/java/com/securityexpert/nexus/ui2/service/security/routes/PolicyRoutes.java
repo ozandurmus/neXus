@@ -55,6 +55,8 @@ public final class PolicyRoutes {
             // PO record 2026-11-03 D-8 (path analysis A3): topology read, overrides, rebuild.
             Map.entry("GET /api/v2/topology", ActionRegistry.TOPOLOGY_READ),
             Map.entry("GET /api/v2/topology/exits", ActionRegistry.TOPOLOGY_READ),
+            Map.entry("GET /api/v2/topology/map", ActionRegistry.TOPOLOGY_READ),
+            Map.entry("GET /api/v2/topology/map/nodes/*/routes", ActionRegistry.TOPOLOGY_READ),
             Map.entry("GET /api/v2/topology/overrides", ActionRegistry.TOPOLOGY_READ),
             Map.entry("POST /api/v2/topology/overrides", ActionRegistry.TOPOLOGY_OVERRIDE_WRITE),
             Map.entry("POST /api/v2/topology/overrides/*/revoke", ActionRegistry.TOPOLOGY_OVERRIDE_WRITE),
