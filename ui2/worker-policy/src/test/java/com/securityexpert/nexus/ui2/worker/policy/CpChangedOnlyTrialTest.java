@@ -123,6 +123,7 @@ class CpChangedOnlyTrialTest {
             when(transport.connect(any(), any(), any())).thenAnswer(call -> new ConnectResult.Authenticated(() -> UUID.randomUUID().toString()));
             when(transport.execInteractive(any(), any(), any())).thenAnswer(call -> {
                 String command = ((ExecSpec) call.getArgument(1)).command(); commands.add(command);
+                if (command.contains("show-access-layers")) return new ExecResult.Completed("{\"from\":0,\"to\":0,\"total\":0,\"access-layers\":[]}", 0);
                 if (command.contains("show-domains")) return ok("{\"total\":2,\"objects\":[{\"uid\":\"domain-trial\",\"name\":\"DOM-TANGO-01\"},"
                     + "{\"uid\":\"domain-other\",\"name\":\"DOM-BRAVO-02\"}]}");
                 if (command.contains("show-last-published-session")) return ok(SIGNAL);

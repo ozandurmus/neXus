@@ -41,6 +41,29 @@ class PolicyGateContractTest(unittest.TestCase):
         for table in re.findall(r"CREATE TABLE (\w+)", sql):
             self.assertIn(f"GRANT SELECT, INSERT, UPDATE, DELETE ON {table} TO ui2_app;", sql)
 
+    def test_access_layer_settings_read_is_the_one_approved_command(self):
+        command = "mgmt_cli -r true -d '<DOMAIN>' -f json show-access-layers limit 50 offset '<N>' details-level full"
+        fixture = (ROOT / "ui2/capability-registry/src/main/resources/capabilities/gate_registry_fixture.yaml").read_text()
+        sql = (ROOT / "ui2/service/src/main/resources/db/migration/V449__cp_policy_access_layers.sql").read_text()
+        rows = [block for block in fixture.split("  - gate_id: ")[1:] if "show-access-layers" in block]
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(json.loads(rows[0].splitlines()[0]), "cp_policy_access_layers")
+        fields = dict(line.strip().split(": ", 1) for line in rows[0].splitlines()[1:] if ": " in line)
+        self.assertEqual(json.loads(fields["canonical_command_key"]), command)
+        self.assertEqual(json.loads(fields["platform_role_scope"]), "cp_multi_domain_server")
+        self.assertEqual(json.loads(fields["shell_context"]), "expert")
+        self.assertEqual(json.loads(fields["transport_kind"]), "SSH_EXEC")
+        self.assertEqual(json.loads(fields["sign_off_state"]), "SIGNED_OFF")
+        self.assertEqual(json.loads(fields["action_class"]), "read")
+        self.assertEqual(fields["timeout_s"], "300")
+        self.assertEqual(json.loads(fields["retry_rule"]), "none")
+        self.assertIn("once per domain per 6 hours", json.loads(fields["max_frequency"]))
+        self.assertEqual(sql.count("INSERT INTO gate_registry"), 1)
+        self.assertNotIn("UPDATE gate_registry", sql)
+        self.assertNotIn("DELETE FROM gate_registry", sql)
+        self.assertIn("'" + command.replace("'", "''") + "'", sql)
+        self.assertIn("'cp_policy_access_layers'", sql)
+
     def test_uid_variants_match_migration_and_preserve_name_gate_limits(self):
         fixture = (ROOT / "ui2/capability-registry/src/main/resources/capabilities/gate_registry_fixture.yaml").read_text()
         sql = (ROOT / "ui2/service/src/main/resources/db/migration/V130__cp_policy_access_layer_uid.sql").read_text()

@@ -1,5 +1,6 @@
 package com.securityexpert.nexus.ui2.worker.policy;
 
+import static com.securityexpert.nexus.ui2.worker.policy.CheckPointPolicyCollector.layerEndsNotRead;
 import com.securityexpert.nexus.ui2.platform.OverwatchEnv;
 
 import java.time.*;
@@ -100,7 +101,8 @@ final class CpPolicyParallelCollection {
                     continue;
                 }
                 if (result.error != null) {
-                    if (PolicyCollectionTrace.fatal(result.error)) {
+                    if (work.gate == CpPolicyGates.ACCESS_LAYERS ? CheckPointPolicyCollector.stopsRun(result.error)
+                            : PolicyCollectionTrace.fatal(result.error)) {
                         if (PolicyCollectionTrace.reason(result.error).endsWith(": CANCELLED")) {
                             stopped = true; pending.clear(); continue;
                         }
@@ -267,16 +269,36 @@ final class CpPolicyParallelCollection {
             domainOrder.putIfAbsent(container, domainOrder.size());
             if (repository.beginDomain(request, container)) {
                 reuse.begin(container, name);
-                if (request.mode() == PolicyCollectionRepository.Mode.FULL && request.jobId().isEmpty()) domainSignal(uid, name, container, null);
-                else pending.add(new Work(MgmtCliCommands.showLastPublishedSession(name), CpPolicyGates.LAST_PUBLISHED_SESSION,
-                    null, 0, 0, 0, page -> domainSignal(uid, name, container, page),
-                    error -> domainSignal(uid, name, container, null)));
+                // The layer settings come first: a domain whose snapshots are reused takes them too.
+                Runnable next = () -> {
+                    if (request.mode() == PolicyCollectionRepository.Mode.FULL && request.jobId().isEmpty()) domainSignal(uid, name, container, null);
+                    else pending.add(new Work(MgmtCliCommands.showLastPublishedSession(name), CpPolicyGates.LAST_PUBLISHED_SESSION,
+                        null, 0, 0, 0, page -> domainSignal(uid, name, container, page),
+                        error -> domainSignal(uid, name, container, null)));
+                };
+                if (CpPolicyGates.accessLayersAvailable(collector.gates())) {
+                    enqueueLayerEnds(name, container, new PackagePages(50, "access-layers"), 0, next);
+                } else {
+                    layerEndsNotRead(reuse, container, PolicyCollectionTrace.failure("POLICY_GATE_UNAVAILABLE"));
+                    next.run();
+                }
             } else {
                 domainFailure.accept(new CollectionFailure(container, "THROTTLED"));
                 PolicyCollectionTrace.packages(0);
             }
         }
         if (!found) throw failure();
+    }
+
+    private void enqueueLayerEnds(String domain, String container, PackagePages listing, int offset, Runnable then) {
+        pending.add(new Work(MgmtCliCommands.showAccessLayers(domain, offset), CpPolicyGates.ACCESS_LAYERS, null, offset, 0, 0,
+            page -> {
+                try {
+                    if (!listing.add(page, offset)) { enqueueLayerEnds(domain, container, listing, listing.to, then); return; }
+                    reuse.layerEnds(container, CheckPointPolicyCollector.layerEndActions(listing.items));
+                } catch (PolicyCollectionTrace.Failure unread) { layerEndsNotRead(reuse, container, unread); }
+                then.run();
+            }, error -> { layerEndsNotRead(reuse, container, error); then.run(); }));
     }
 
     private void domainSignal(String uid, String name, String container, JsonNode signal) {

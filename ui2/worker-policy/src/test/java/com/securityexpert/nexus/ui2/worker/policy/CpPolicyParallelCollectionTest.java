@@ -57,6 +57,61 @@ class CpPolicyParallelCollectionTest {
         return new CheckPointPolicyCollector(transport, gates, repository, Duration.ofHours(2), maximum);
     }
 
+    private static String layerListing(String... entries) {
+        return "{\"from\":1,\"to\":" + entries.length + ",\"total\":" + entries.length + ",\"access-layers\":[" + String.join(",", entries) + "]}";
+    }
+    private static List<String> ends(PolicySnapshot snapshot) {
+        return snapshot.metadata().layerEnds().stream().map(end -> String.valueOf(end.action())).toList();
+    }
+    private CheckPointPolicyCollector withLayers(int maximum, ExecResult listing) {
+        return setup(maximum, c -> c.contains("show-access-layers") ? listing : answer(c));
+    }
+
+    @Test void layerEndSettingReachesTheSnapshotAndOnlyTwoWordsAreKnown() {
+        for (int maximum : List.of(1, 4)) {
+            for (var expected : Map.of("\"implicit-cleanup-action\":\"drop\",", "drop", "\"implicit-cleanup-action\":\"accept\",", "accept",
+                    "\"implicit-cleanup-action\":\"Accept\",", "null", "\"implicit-cleanup-action\":\"ask\",", "null", "", "null").entrySet()) {
+                var collector = withLayers(maximum, ok(layerListing("{" + expected.getKey() + "\"uid\":\"layer\"}")));
+                var snapshot = collector.collect(run, request, () -> true).get(0);
+                assertEquals(List.of(expected.getValue()), ends(snapshot), expected.getKey());
+                assertEquals("null".equals(expected.getValue()) ? null : expected.getValue(),
+                        snapshot.layerEndAction(snapshot.sections().stream()
+                                .filter(section -> section.source().equals("CP access layer")).toList()), expected.getKey());
+                cleanup();
+            }
+        }
+    }
+
+    @Test void incompleteOrRefusedLayerReadNeverFailsOrShortensThePolicy() {
+        for (int maximum : List.of(1, 4)) {
+            var whole = setup(maximum, this::answer).collect(run, request, () -> true).get(0);
+            var collector = setup(maximum, c -> !c.contains("show-access-layers") ? answer(c)
+                    : c.contains("offset '0'") ? ok("{\"from\":1,\"to\":1,\"total\":2,\"access-layers\":[{\"uid\":\"layer\",\"implicit-cleanup-action\":\"accept\"}]}")
+                    : new ExecResult.TimedOut());
+            var snapshot = collector.collect(run, request, () -> true).get(0);
+            assertEquals(List.of("null"), ends(snapshot));
+            assertEquals(rules(whole), rules(snapshot));
+            assertTrue(snapshot.failures().isEmpty());
+            cleanup();
+        }
+    }
+
+    @Test void missingLayerGateLeavesACompletePolicyWithTheSettingNotRead() {
+        for (int maximum : List.of(1, 4)) {
+            setup(maximum, this::answer);
+            reads.clear();
+            GateRegistryPort without = key -> gates.findByCanonicalKey(key).stream()
+                    .filter(row -> !row.gateId().equals("cp_policy_access_layers")).toList();
+            var snapshot = new CheckPointPolicyCollector(transport, without, repository, Duration.ofHours(2), maximum)
+                    .collect(run, request, () -> true).get(0);
+            assertTrue(reads.stream().noneMatch(c -> c.contains("show-access-layers")));
+            assertEquals(List.of("null"), ends(snapshot));
+            assertTrue(snapshot.failures().isEmpty());
+            assertEquals(400, rules(snapshot).size());
+            cleanup();
+        }
+    }
+
     @Test void throttledDomainsAreExplicitInSerialAndParallel() {
         for (int maximum : List.of(1, 4)) {
             var collector = setup(maximum, this::answer);
@@ -81,6 +136,7 @@ class CpPolicyParallelCollectionTest {
     @Test void throttledDomainDoesNotAbortOtherDomainsInSerialAndParallel() {
         for (int maximum : List.of(1, 4)) {
             var collector = setup(maximum, command -> {
+                if (command.contains("show-access-layers")) return new ExecResult.Completed("{\"from\":0,\"to\":0,\"total\":0,\"access-layers\":[]}", 0);
                 if (command.contains("show-domains")) return ok("{\"total\":2,\"objects\":["
                     + domain("throttled", "DOM-BRAVO-02") + "," + domain("domain-01", "DOM-TANGO-01") + "]}");
                 if (command.contains("show-last-published-session")) return ok("{}");
@@ -103,6 +159,7 @@ class CpPolicyParallelCollectionTest {
     @Test void domainsOutsideRequestedScopeAreNotThrottledInSerialAndParallel() {
         for (int maximum : List.of(1, 4)) {
             var collector = setup(maximum, command -> {
+                if (command.contains("show-access-layers")) return new ExecResult.Completed("{\"from\":0,\"to\":0,\"total\":0,\"access-layers\":[]}", 0);
                 if (command.contains("show-domains")) return ok("{\"total\":2,\"objects\":["
                     + domain("outside", "DOM-BRAVO-02") + "," + domain("domain-01", "DOM-TANGO-01") + "]}");
                 if (command.contains("show-last-published-session")) return ok("{}");
@@ -125,6 +182,7 @@ class CpPolicyParallelCollectionTest {
         for (int maximum : List.of(1, 4)) {
             var saved = new HashMap<String, PolicyCollectionRepository.DomainRun>();
             var collector = setup(maximum, command -> {
+                if (command.contains("show-access-layers")) return new ExecResult.Completed("{\"from\":0,\"to\":0,\"total\":0,\"access-layers\":[]}", 0);
                 if (command.contains("show-domains")) return ok("{\"total\":5,\"objects\":[" +
                     java.util.stream.IntStream.rangeClosed(1, 5).mapToObj(i -> domain("domain-" + i, "DOM-TANGO-0" + i))
                         .collect(java.util.stream.Collectors.joining(",")) + "]}");
@@ -155,6 +213,7 @@ class CpPolicyParallelCollectionTest {
 
     @Test void packageTimeoutPreservesFailureAndOtherDomainsContinue() {
         var collector = setup(4, command -> {
+            if (command.contains("show-access-layers")) return new ExecResult.Completed("{\"from\":0,\"to\":0,\"total\":0,\"access-layers\":[]}", 0);
             if (command.contains("show-domains")) return ok("{\"total\":2,\"objects\":[" + domain("broken", "DOM-BRAVO-02") + "," + domain("domain-01", "DOM-TANGO-01") + "]}");
             if (command.contains("show-packages") && command.contains("'DOM-BRAVO-02'")) return new ExecResult.TimedOut();
             return answer(command);
@@ -192,6 +251,7 @@ class CpPolicyParallelCollectionTest {
             .collect(java.util.stream.Collectors.joining(","));
     }
     private ExecResult answer(String command) {
+        if (command.contains("show-access-layers")) return new ExecResult.Completed("{\"from\":0,\"to\":0,\"total\":0,\"access-layers\":[]}", 0);
         if (command.contains("show-domains")) return ok("{\"total\":1,\"objects\":[" + domain("domain-01", "DOM-TANGO-01") + "]}");
         if (command.contains("show-packages")) return ok(packages(domain("layer", "Layer")));
         if (command.contains("show-nat-rulebase")) return page("nat", 0, 0, 0, "", "");
@@ -384,6 +444,7 @@ class CpPolicyParallelCollectionTest {
         var domainReads = new CountDownLatch(2);
         var layerReads = new CountDownLatch(2);
         var collector = setup(2, command -> {
+            if (command.contains("show-access-layers")) return new ExecResult.Completed("{\"from\":0,\"to\":0,\"total\":0,\"access-layers\":[]}", 0);
             if (command.contains("show-domains")) return ok("{\"total\":2,\"objects\":[" + domain("domain-01", "DOM-TANGO-01") + "," + domain("domain-02", "DOM-BRAVO-02") + "]}");
             if (command.contains("show-packages")) { domainReads.countDown(); await(domainReads); return ok(packages(domain("layer", "Layer"))); }
             if (command.contains("show-access-rulebase")) { layerReads.countDown(); await(layerReads); return page("layer", 0, 1, 1, rule("r0"), ""); }

@@ -196,7 +196,8 @@ public final class ZoneMatrixPolicyBridge {
             boolean panoramaSourced,
             boolean hasPanIntrazoneNonAllowOverride,
             int orderedLayerCount,
-            boolean allOrderedLayersHaveExplicitCatchAll,
+            boolean allOrderedLayersEndKnown,
+            boolean everyLayerAcceptsTheRest,
             Map<String, Boolean> inlineLayerHasExplicitCatchAll,
             Map<String, Boolean> inlineLayerPresent,
             List<ScopedRule> scopedRules,
@@ -275,12 +276,17 @@ public final class ZoneMatrixPolicyBridge {
         }
 
         // 3. Determine explicit universal catch-all rules for CP ordered layers and inline layers.
-        boolean allOrderedCatchAll = !orderedLayers.isEmpty();
+        // A layer's rest is accounted for by an explicit catch-all rule, else by its read implicit cleanup action.
+        boolean allOrderedEndKnown = !orderedLayers.isEmpty();
+        // Traffic no rule of any layer matched passes only when every ordered layer lets its rest through.
+        boolean everyLayerAccepts = !orderedLayers.isEmpty();
+        Map<Integer, List<Section>> orderedSections = "CP".equals(vendor) ? cpOrderedSections(snapshot) : Map.of();
         for (int layer : orderedLayers) {
             List<Rule> rules = orderedLayerRules.getOrDefault(layer, List.of());
-            if (!endsWithUniversalCatchAll(snapshot, rules, null)) {
-                allOrderedCatchAll = false;
-            }
+            boolean catchAll = endsWithUniversalCatchAll(snapshot, rules, null);
+            String end = catchAll ? null : snapshot.layerEndAction(orderedSections.getOrDefault(layer, List.of()));
+            if (!catchAll && end == null) allOrderedEndKnown = false;
+            if (!PolicySnapshot.LAYER_END_ACCEPT.equals(end)) everyLayerAccepts = false;
         }
         Map<String, Boolean> inlineCatchAll = new HashMap<>();
         Map<String, Boolean> inlinePresent = new HashMap<>();
@@ -293,7 +299,10 @@ public final class ZoneMatrixPolicyBridge {
                 boolean present = children != null && !Boolean.TRUE.equals(inlineLayerBroken.get(parentId));
                 inlinePresent.put(parentId, present);
                 boolean catchAll = present && !hasFailure && endsWithUniversalCatchAll(snapshot, children, sr.rule());
-                inlineCatchAll.put(parentId, catchAll);
+                // A read drop accounts for the rest like an explicit catch-all; a read accept is decided by the evaluator.
+                boolean dropsRest = !hasFailure && !Boolean.TRUE.equals(inlineLayerBroken.get(parentId))
+                        && PolicySnapshot.LAYER_END_DROP.equals(snapshot.layerEndAction(inlineSections(snapshot, parentId)));
+                inlineCatchAll.put(parentId, catchAll || dropsRest);
             }
         }
 
@@ -334,7 +343,8 @@ public final class ZoneMatrixPolicyBridge {
                 panoramaSourced,
                 hasPanIntrazoneNonAllowOverride,
                 orderedLayers.size(),
-                allOrderedCatchAll,
+                allOrderedEndKnown,
+                everyLayerAccepts,
                 Map.copyOf(inlineCatchAll),
                 Map.copyOf(inlinePresent),
                 List.copyOf(scopedRules),
@@ -345,6 +355,28 @@ public final class ZoneMatrixPolicyBridge {
                 hygieneMillis,
                 lookup,
                 ASA.equals(vendor) && hasAsaOutAccessGroup(snapshot));
+    }
+
+    /** The sections of the inline layer under one rule. */
+    public static List<Section> inlineSections(PolicySnapshot snapshot, String parentRuleId) {
+        return snapshot.sections().stream().filter(s -> parentRuleId.equals(s.parentRuleId())).toList();
+    }
+
+    /** The sections of each ordered layer by its number, as {@link PolicyNormalization.CpLayers} numbers them. */
+    static Map<Integer, List<Section>> cpOrderedSections(PolicySnapshot snapshot) {
+        var order = new PolicyNormalization.CpLayers();
+        Map<Integer, List<Section>> out = new LinkedHashMap<>();
+        for (Section section : snapshot.sections()) {
+            if (PolicySnapshot.outsideSecurityEvaluation(snapshot.metadata(), section)
+                    || !"CP access layer".equals(section.source()) || section.rules().isEmpty()) continue;
+            try {
+                int layer = order.advance(section, new PolicyNormalization.Budget(Integer.MAX_VALUE));
+                if (section.parentRuleId() == null) out.computeIfAbsent(layer, k -> new ArrayList<>()).add(section);
+            } catch (PolicyNormalization.Unknown unproven) {
+                return out;
+            }
+        }
+        return out;
     }
 
     /** Vendor code of a stored Cisco ASA policy (contract Amendment 2026-11-30, delivery step AFD-1). */

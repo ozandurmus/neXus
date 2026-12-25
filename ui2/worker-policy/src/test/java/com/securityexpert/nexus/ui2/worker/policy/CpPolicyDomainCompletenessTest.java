@@ -73,6 +73,7 @@ class CpPolicyDomainCompletenessTest {
 
     /** Domain, package and an empty NAT rulebase; access-layer pages are answered by {@code access}. */
     private ExecResult base(String command, Function<String, ExecResult> access, Function<String, ExecResult> nat) {
+        if (command.contains("show-access-layers")) return new ExecResult.Completed("{\"from\":0,\"to\":0,\"total\":0,\"access-layers\":[]}", 0);
         if (command.equals(MgmtCliCommands.domainList()))
             return ok("{\"total\":1,\"objects\":[{\"uid\":\"domain-01\",\"name\":\"" + DOMAIN + "\"}]}");
         if (command.contains("show-last-published-session")) return ok("{}");
@@ -240,6 +241,7 @@ class CpPolicyDomainCompletenessTest {
         for (int sessions : List.of(1, 4)) {
             reset(transport, repository);
             var collector = collector(sessions, false, command -> {
+                if (command.contains("show-access-layers")) return new ExecResult.Completed("{\"from\":0,\"to\":0,\"total\":0,\"access-layers\":[]}", 0);
                 if (command.equals(MgmtCliCommands.domainList()))
                     return ok("{\"total\":1,\"objects\":[{\"uid\":\"domain-01\",\"name\":\"" + DOMAIN + "\"}]}");
                 if (command.contains("show-last-published-session")) return ok("{}");

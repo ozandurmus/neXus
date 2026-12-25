@@ -336,6 +336,7 @@ class CpInventoryResolutionTest {
         when(transport.connect(any(), any(), any())).thenAnswer(call -> new ConnectResult.Authenticated(() -> "synthetic-session"));
         when(transport.execInteractive(any(), any(), any())).thenAnswer(call -> {
             String command = ((ExecSpec) call.getArgument(1)).command();
+            if (command.contains("show-access-layers")) return new ExecResult.Completed("{\"from\":0,\"to\":0,\"total\":0,\"access-layers\":[]}", 0);
             if (command.contains("show-domains")) return ok("{\"total\":1,\"objects\":[{\"uid\":\"domain-1\",\"name\":\"DOM-TANGO-01\"}]}");
             if (command.contains("show-packages")) return ok("""
                 {"from":1,"to":1,"total":1,"packages":[{"uid":"pkg-1","name":"OBJ-POLICY-01",

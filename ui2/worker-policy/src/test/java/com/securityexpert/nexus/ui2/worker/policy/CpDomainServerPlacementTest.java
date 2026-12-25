@@ -78,6 +78,7 @@ class CpDomainServerPlacementTest {
         });
         when(transport.execInteractive(any(), any(), any())).thenAnswer(call -> {
             String command = ((ExecSpec) call.getArgument(1)).command();
+            if (command.contains("show-access-layers")) return new ExecResult.Completed("{\"from\":0,\"to\":0,\"total\":0,\"access-layers\":[]}", 0);
             if (command.contains("show-domains")) return new ExecResult.Completed(LISTING, 0);
             if (command.contains("show-packages")) return new ExecResult.Completed("{\"from\":0,\"to\":0,\"total\":0,\"packages\":[]}", 0);
             return new ExecResult.Completed("{\"from\":0,\"to\":0,\"total\":0,\"objects\":[]}", 0);

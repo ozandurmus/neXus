@@ -48,6 +48,7 @@ class CpObjectInventoryCollectionTest {
     }
     private static ExecResult ok(String body) { return new ExecResult.Completed(body, 0); }
     private ExecResult answer(String command) {
+        if (command.contains("show-access-layers")) return new ExecResult.Completed("{\"from\":0,\"to\":0,\"total\":0,\"access-layers\":[]}", 0);
         if (command.contains("show-domains")) return ok("{\"total\":1,\"objects\":[{\"uid\":\"domain-1\",\"name\":\"DOM-TANGO-01\"}]}");
         if (command.contains("show-packages")) return ok("""
             {"from":1,"to":1,"total":1,"packages":[{"uid":"pkg-1","name":"OBJ-POLICY-01",
@@ -125,7 +126,7 @@ class CpObjectInventoryCollectionTest {
         try {
             System.setProperty("ui2.policy.cp.collect-objects", "false");
             collector(sessions, this::answer).collect(run, request, () -> true);
-            verify(transport, times(4)).execInteractive(any(), any(), any());
+            verify(transport, times(5)).execInteractive(any(), any(), any());
             assertTrue(stored.stream().allMatch(i -> i.status().equals("UNSUPPORTED")));
         } finally { System.clearProperty("ui2.policy.cp.collect-objects"); }
     }
@@ -205,6 +206,7 @@ class CpObjectInventoryCollectionTest {
         var published = new AtomicInteger();
         var clock = new java.util.concurrent.atomic.AtomicLong();
         var collector = collector(sessions, command -> {
+            if (command.contains("show-access-layers")) return new ExecResult.Completed("{\"from\":0,\"to\":0,\"total\":0,\"access-layers\":[]}", 0);
             if (command.contains("show-domains")) return ok("{\"total\":2,\"objects\":["
                 + "{\"uid\":\"domain-1\",\"name\":\"DOM-TANGO-01\"},"
                 + "{\"uid\":\"domain-2\",\"name\":\"DOM-BRAVO-02\"}]}");
@@ -231,7 +233,7 @@ class CpObjectInventoryCollectionTest {
         var before = java.time.Instant.now().minus(Duration.ofHours(24));
         collector.collect(run, request, () -> true);
         assertTrue(stored.isEmpty());
-        verify(transport, times(4)).execInteractive(any(), any(), any());
+        verify(transport, times(5)).execInteractive(any(), any(), any());
         var cutoff = org.mockito.ArgumentCaptor.forClass(java.time.Instant.class);
         verify(repository, times(22)).inventoryFresh(eq("mds-1"), anyString(), anyString(), cutoff.capture());
         assertFalse(cutoff.getValue().isBefore(before));
@@ -252,6 +254,7 @@ class CpObjectInventoryCollectionTest {
         var bothDomains = new java.util.concurrent.CountDownLatch(2);
         var active = new AtomicInteger(); var maximum = new AtomicInteger();
         var collector = collector(4, command -> {
+            if (command.contains("show-access-layers")) return new ExecResult.Completed("{\"from\":0,\"to\":0,\"total\":0,\"access-layers\":[]}", 0);
             if (command.contains("show-domains")) return ok("{\"total\":2,\"objects\":["
                 + "{\"uid\":\"domain-1\",\"name\":\"DOM-TANGO-01\"},"
                 + "{\"uid\":\"domain-2\",\"name\":\"DOM-BRAVO-02\"}]}");

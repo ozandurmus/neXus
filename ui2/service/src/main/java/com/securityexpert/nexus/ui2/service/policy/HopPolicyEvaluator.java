@@ -57,6 +57,8 @@ public final class HopPolicyEvaluator {
     public static final String ORDERED_LAYER_UNKNOWN = "ORDERED_LAYER_UNKNOWN";
     public static final String EARLIER_RULE_UNRESOLVED = "EARLIER_RULE_UNRESOLVED";
     public static final String CP_CLEANUP_NOT_COLLECTED = "CP_CLEANUP_NOT_COLLECTED";
+    public static final String CP_LAYER_END_DROPS = "CP_LAYER_END_DROPS";
+    public static final String CP_LAYER_END_ACCEPTS = "CP_LAYER_END_ACCEPTS";
     public static final String PAN_DEFAULT_RULE_OVERRIDE = "PAN_DEFAULT_RULE_OVERRIDE";
     public static final String PAN_DEFAULT_RULE_NOT_COLLECTED = "PAN_DEFAULT_RULE_NOT_COLLECTED";
     public static final String PAN_DEFAULT_RULE_LEVELS_NOT_COLLECTED = "PAN_DEFAULT_RULE_LEVELS_NOT_COLLECTED";
@@ -455,6 +457,8 @@ public final class HopPolicyEvaluator {
             case "ordered layer results" -> ORDERED_LAYER_UNKNOWN;
             case "earlier rule could match" -> EARLIER_RULE_UNRESOLVED;
             case "implicit cleanup action not collected" -> CP_CLEANUP_NOT_COLLECTED;
+            case PolicyLookup.CP_END_DROPS -> CP_LAYER_END_DROPS;
+            case PolicyLookup.CP_END_ACCEPTS -> CP_LAYER_END_ACCEPTS;
             case "zone or target required" -> ZONE_REQUIRED;
             case "target context unproven" -> TARGET_CONTEXT_UNPROVEN;
             case "snapshot collection incomplete" -> SNAPSHOT_INCOMPLETE;

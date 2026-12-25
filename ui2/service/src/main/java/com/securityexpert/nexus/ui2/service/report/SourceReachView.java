@@ -366,7 +366,7 @@ public final class SourceReachView {
             port.put("verdict", result.verdict().name());
             port.put("ports", result.ports());
             port.put("addresses", SourceReachReportBuilder.addresses(mask, result.addresses()));
-            port.put("reason", result.reason());
+            port.put("reason", com.securityexpert.nexus.ui2.accesspath.sourcereach.SourceReachResult.projectedReason(result.reason(), mask::section));
             port.put("rule", result.rule() == null ? null : rule(result.rule(), mask));
             return port;
         }).toList());

@@ -1112,6 +1112,11 @@ public final class SourceReachReportBuilder implements ReportBuilder {
             return SourceReachReportBuilder.addresses(mask, text);
         }
 
+        /** The port's reason; a layer name in it is projected like every other section name. */
+        private String reason(PortResult result) {
+            return com.securityexpert.nexus.ui2.accesspath.sourcereach.SourceReachResult.projectedReason(result.reason(), mask::section);
+        }
+
         private String ruleText(RuleRef rule) {
             return "rule " + rule.number() + (rule.name() == null || rule.name().isEmpty() ? "" : " " + mask.rule(rule.name()));
         }
@@ -1219,8 +1224,9 @@ public final class SourceReachReportBuilder implements ReportBuilder {
             Map<String, Set<String>> unknown = new LinkedHashMap<>();
             if (cell != null) {
                 for (PortResult result : cell.ports()) {
-                    String by = result.rule() == null ? "(" + result.reason() + ")"
-                            : ruleText(result.rule()) + (result.reason() == null ? "" : " (" + result.reason() + ")");
+                    String reason = reason(result);
+                    String by = result.rule() == null ? "(" + reason + ")"
+                            : ruleText(result.rule()) + (reason == null ? "" : " (" + reason + ")");
                     (result.verdict() == PortVerdict.PASSES ? passes
                             : result.verdict() == PortVerdict.DROPPED ? drops : unknown)
                             .computeIfAbsent(by, k -> new LinkedHashSet<>()).addAll(result.ports());
@@ -1336,7 +1342,7 @@ public final class SourceReachReportBuilder implements ReportBuilder {
                             for (PortResult result : cell.ports()) {
                                 String rule = result.rule() == null ? "" : ruleText(result.rule());
                                 lines.computeIfAbsent(new PortKey(index, result.verdict(), result.ports(), result.addresses(),
-                                        rule, Objects.requireNonNullElse(result.reason(), "")), k -> new ArrayList<>()).add(who);
+                                        rule, Objects.requireNonNullElse(reason(result), "")), k -> new ArrayList<>()).add(who);
                             }
                         }
                         for (var line : lines.entrySet()) {

@@ -192,7 +192,7 @@ public final class SourceReachEvaluator {
 
         SourceAnswer answer(String text) {
             Parent top = new Parent(FULL, FULL, Addresses.exact(FULL), null, PortSet.ALL, true);
-            for (List<Match> layer : entry.layers) walk(layer, top, 0);
+            for (PreparedPolicy.Layer layer : entry.layers) walk(layer.matches(), top, 0);
             return new SourceAnswer(text, null, entryRules, destinationAny, rows, rowsLeftOut);
         }
 
@@ -216,9 +216,9 @@ public final class SourceReachEvaluator {
                 List<Leaf> leaves = destination.lower().isFull() ? parent.leaves()
                         : entry.objects.leaves(match.rule().destination());
                 if (match.action() == PreparedPolicy.Action.APPLY) {
-                    List<Match> child = entry.inline.get(match.rule().id());
+                    PreparedPolicy.Layer child = entry.inline.get(match.rule().id());
                     if (child != null && depth < 32) {
-                        walk(child, new Parent(possible, certain, within, restrict(leaves, parent), ports, enumerable),
+                        walk(child.matches(), new Parent(possible, certain, within, restrict(leaves, parent), ports, enumerable),
                                 depth + 1);
                     }
                     continue;

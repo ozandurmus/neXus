@@ -137,6 +137,8 @@ const WORDS: Readonly<Record<string, string>> = {
   PAN_LOCAL_RULES_NOT_COLLECTED: "Palo Alto: the firewall's own local rules were not collected; a Panorama post-rule decided, and a local rule in between could change it.",
   CP_IMPLIED_RULES_NOT_MODELED: "Check Point implied rules are not modelled.",
   CP_CLEANUP_NOT_COLLECTED: "Check Point: the cleanup rule was not collected; an unmatched packet's fate is not proven.",
+  CP_LAYER_END_DROPS: "Check Point: no rule matched; the end of the layer drops the packet.",
+  CP_LAYER_END_ACCEPTS: "Check Point: no rule matched; the end of the layer accepts the packet.",
   CP_SOURCE_NAT_ACCESS_ON_PRE_NAT: "Check Point: access rules were evaluated on the pre-NAT source.",
   EARLIER_RULE_UNRESOLVED: "An earlier rule could match but could not be resolved.",
   INSTALL_ON_UNPROVEN: "Whether this rule is installed on this gateway is not proven.",

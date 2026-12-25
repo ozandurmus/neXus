@@ -16,6 +16,20 @@ public record SourceReachResult(List<SourceAnswer> sources) {
             "From the rules only: whether the traffic passes a firewall at all is not part of this answer.";
 
     public static final String NO_MATCHING_RULE = "no matching rule";
+    /** A Check Point layer's implicit cleanup decided: this prefix, then the layer's name. */
+    private static final String END_OF_LAYER = "the end of layer ";
+
+    static String endOfLayer(String name) {
+        return END_OF_LAYER + name;
+    }
+
+    /** A port reason with the layer name it may carry passed through the caller's section-name projection. */
+    public static String projectedReason(String reason, java.util.function.UnaryOperator<String> section) {
+        if (reason == null || !reason.startsWith(END_OF_LAYER)) return reason;
+        int note = reason.lastIndexOf("; earlier rule ");
+        int end = note < 0 ? reason.length() : note;
+        return END_OF_LAYER + section.apply(reason.substring(END_OF_LAYER.length(), end)) + reason.substring(end);
+    }
 
     public enum RowState {
         /** The row has an entry cell and one cell per other policy. */
