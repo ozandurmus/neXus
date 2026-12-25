@@ -214,13 +214,13 @@ public final class StoredFabricTopologySource implements FabricTopologySource {
             List<String> networks = new ArrayList<>(bdNetworks.getOrDefault(bd, List.of()));
             networks.addAll(epgNetworks.getOrDefault(key, List.of()));
             groups.add(new FabricModel.Group(key, FabricModel.GroupKind.EPG, domain.get("parent_key"),
-                    preferred(row), networks));
+                    preferred(row), networks, row.get("tenant_key"), row.get("enforcement")));
         });
         externals.forEach((key, row) -> {
             String vrf = parent(l3Outs, row.get("parent_key"));
             if (vrf != null) {
                 groups.add(new FabricModel.Group(key, FabricModel.GroupKind.EXTERNAL_EPG, vrf, preferred(row),
-                        externalNetworks.getOrDefault(key, List.of())));
+                        externalNetworks.getOrDefault(key, List.of()), row.get("tenant_key"), row.get("enforcement")));
             }
         });
         wide.forEach((key, row) -> {
