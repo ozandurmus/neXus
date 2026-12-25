@@ -28,6 +28,7 @@ import { downloadText } from "../../ui-kit/csv";
 import { PolicyReportButtons } from "./PolicyReportButtons";
 import type { PolicyReportTarget } from "./policyReportRun";
 import { BasketDrawerPanel, ChangeListPanel, CpUnusedCaveatNotice, InsightDetail, UsageGapsNote, type BasketProposalMeta } from "./PolicyInsightDetail";
+import { atLeast, insightSeed, loadInsightPages, mergedInsights, missingInsightPages, readWhenNotBusy, serverTypeCount, typesLoaded, type InsightSeed } from "./insightPages";
 import { PolicyProposalPanel, PolicySubsetProposalPreview } from "./PolicyProposalPanel";
 import { PolicyCleanupRunsPanel } from "./PolicyCleanupRunsPanel";
 import { OpenCleanupRunContext } from "./PolicyRuleTightening";
@@ -48,7 +49,7 @@ import { defaultSubsetSelection, orderedSubsetIds } from "./policyProposalModel"
 import { vendorWord } from "./policyHaPairsModel";
 import { policyFailureText, SnapshotFreshnessChip } from "./PolicyRuleViewer";
 import {
-  ACTION_QUEUE_ORDER, CHANGE_LIST_NOTICE, DIFFERING_CELL_WORDS, GRADE_EXPLAIN,
+  belongsToQueue, ACTION_QUEUE_ORDER, CHANGE_LIST_NOTICE, DIFFERING_CELL_WORDS, GRADE_EXPLAIN,
   OPTION_SHORT_LABEL, REORDER_RESULT_WORDS, TYPE_LABEL, UNUSED_DAY_PILLS, basketCsv, buildBasketItem,
   buildProposalWriteRequest, buildRecertificationCleanupCampaignHref, buildRecertificationHistoryHref,
   bulkSetBasketOption, changeItem, changeListCsv, changeListText,
@@ -89,6 +90,10 @@ const n = (value: number) => value.toLocaleString("en-US");
 const NO_INSIGHTS: PolicyInsight[] = [];
 
 export const INSIGHT_TYPES: readonly InsightType[] = ["I1", "I2", "I3", "I4", "I5", "I6", "I7", "I8", "I9", "I10", "I11", "I12", "I13", "I14"];
+const OBJECT_TYPES: readonly InsightType[] = ["I11", "I12"];
+/** A partly shadowed rule counts as "blocked alone" only when every I4 and every I7 is loaded. */
+const MOVE_TYPES: readonly InsightType[] = ["I4", "I7"];
+const queueTypes = (queue: ActionQueueSlug): InsightType[] => INSIGHT_TYPES.filter(t => belongsToQueue({ insightType: t } as PolicyInsight, queue));
 export const INSIGHT_GRADES: readonly InsightGrade[] = ["PROVEN", "SUPPORTED", "INDICATED", "NOT_ESTABLISHED", "NOT_EVALUABLE"];
 /** Why a queue's list and the count that linked to it can differ, said once under the queue's heading. */
 export const QUEUE_COUNT_NOTE = "A count in an all-packages table was stored when the package was last counted; this list is read from the current collection and opens on unreviewed rows (rows kept with a reason are under Kept), so the two can differ.";
@@ -271,17 +276,20 @@ function SeenInLogsFilter({ on, state, ledgerStatus, onToggle }: {
   </Stack>;
 }
 
+const countWord = (count: number | string): string => typeof count === "number" ? formatCount(count) : count;
+
 function ReviewFilterPills({ value, unreviewedCount, keptCount, totalCount, onChange }: {
   readonly value: InsightsReviewFilter;
-  readonly unreviewedCount: number;
-  readonly keptCount: number;
-  readonly totalCount: number;
+  /** A string is a count that is not exact ("at least N", "UNKNOWN"). */
+  readonly unreviewedCount: number | string;
+  readonly keptCount: number | string;
+  readonly totalCount: number | string;
   readonly onChange: (next: InsightsReviewFilter) => void;
 }) {
   const pills: readonly { id: InsightsReviewFilter; label: string }[] = [
-    { id: "unreviewed", label: `Unreviewed (${formatCount(unreviewedCount)})` },
-    { id: "kept", label: `Kept with reason (${formatCount(keptCount)})` },
-    { id: "all", label: `All (${formatCount(totalCount)})` },
+    { id: "unreviewed", label: `Unreviewed (${countWord(unreviewedCount)})` },
+    { id: "kept", label: `Kept with reason (${countWord(keptCount)})` },
+    { id: "all", label: `All (${countWord(totalCount)})` },
   ];
   return (
     <Stack direction="row" gap={0.75} alignItems="center" flexWrap="wrap" role="group" aria-label="Review filter">
@@ -356,7 +364,11 @@ export function PolicyInsightsTab({
   // Full unfiltered report insights across all pages for (policy, days), backing Action Queue sub-counts and cross-page Select-all.
   const [reportPageData, setReportPageData] = useState<PolicyInsightsPage | null>(null);
   const [allReportInsights, setAllReportInsights] = useState<PolicyInsight[]>([]);
-  const [loadingRemainingPages, setLoadingRemainingPages] = useState(false);
+  // The report's pages (insightPages.ts): the seed holds what has been read, `stoppedSeed` is one whose last run ended with pages missing.
+  const [reportSeed, setReportSeed] = useState<InsightSeed | null>(null);
+  const [stoppedSeed, setStoppedSeed] = useState<InsightSeed | null>(null);
+  const [baseFailedKey, setBaseFailedKey] = useState("");
+  const [loadAttempt, setLoadAttempt] = useState(0);
 
   const [activeView, setActiveViewState] = useState<InsightsViewSlug>(initialQueue);
   const [broadAction, setBroadActionState] = useState<BroadActionFilter>(initialBroadAction);
@@ -469,6 +481,9 @@ export function PolicyInsightsTab({
     setPreviewAcrossSections(false);
     setReportPageData(null);
     setAllReportInsights([]);
+    setReportSeed(null);
+    setStoppedSeed(null);
+    setBaseFailedKey("");
     setStoredProposals([]);
     setProposalsNote("");
     setProposalsRecertAvailable(false);
@@ -493,7 +508,7 @@ export function PolicyInsightsTab({
     let active = true;
     setData(null); setError(""); setExportError(""); setSelected(null); setPanel(null);
     if (!policy || !daysUsable) return;
-    getPolicyInsights(policy, page, type, grade, days).then(async result => {
+    getPolicyInsights(policy, page, type, grade, days).then(result => {
       if (typeof result?.supported !== "boolean") throw new Error("Invalid insights response");
       if (result.supported && (!Array.isArray(result.insights) || !result.counts)) throw new Error("Invalid insights response");
       if (!active) return;
@@ -505,36 +520,8 @@ export function PolicyInsightsTab({
       if (result.supported && type === "" && grade === "" && page === 0 && fullReportKeyRef.current !== cacheKey) {
         fullReportKeyRef.current = cacheKey;
         setReportPageData(result);
-        const firstRows = result.insights ?? [];
-        const totalRows = result.total ?? firstRows.length;
-        const pSize = result.pageSize ?? 200;
-        if (totalRows <= firstRows.length || pSize <= 0) {
-          setAllReportInsights(firstRows);
-          setLoadingRemainingPages(false);
-        } else {
-          setAllReportInsights(firstRows);
-          setLoadingRemainingPages(true);
-          const totalPages = Math.ceil(totalRows / pSize);
-          try {
-            const restPages = await Promise.all(
-              Array.from({ length: totalPages - 1 }, (_, i) => getPolicyInsights(policy, i + 1, "", "", days)),
-            );
-            if (!active) return;
-            const seen = new Set<string>();
-            const merged: PolicyInsight[] = [];
-            for (const row of [firstRows, ...restPages.map(r => r.insights ?? [])].flat()) {
-              if (!seen.has(row.insightId)) {
-                seen.add(row.insightId);
-                merged.push(row);
-              }
-            }
-            setAllReportInsights(merged);
-          } catch {
-            // Keep first page if a background page read fails; user still sees loaded rows and can retry.
-          } finally {
-            if (active) setLoadingRemainingPages(false);
-          }
-        }
+        setAllReportInsights(result.insights ?? []);
+        setReportSeed(insightSeed(cacheKey, policy, days, result));
       }
     }).catch(failure => { if (active) setError(policyFailureText(failure, "Insights could not be loaded.")); });
     return () => { active = false; };
@@ -542,39 +529,40 @@ export function PolicyInsightsTab({
 
   // If user jumped to a type/grade filter before page=0 unfiltered loaded for new `days`, fetch the unfiltered base report in background.
   useEffect(() => {
-    let active = true;
+    const controller = new AbortController();
     const cacheKey = `${policy}:${days}:${revision}`;
     if (!policy || !daysUsable || (type === "" && grade === "" && page === 0) || fullReportKeyRef.current === cacheKey) return;
-    getPolicyInsights(policy, 0, "", "", days).then(async base => {
-      if (!active || !base?.supported || !Array.isArray(base.insights)) return;
+    readWhenNotBusy(() => getPolicyInsights(policy, 0, "", "", days), controller.signal).then(base => {
+      if (controller.signal.aborted) return;
+      if (!base?.supported || !Array.isArray(base.insights)) { setBaseFailedKey(cacheKey); return; }
       fullReportKeyRef.current = cacheKey;
       setReportPageData(base);
-      const firstRows = base.insights;
-      const totalRows = base.total ?? firstRows.length;
-      const pSize = base.pageSize ?? 200;
-      if (totalRows <= firstRows.length || pSize <= 0) {
-        setAllReportInsights(firstRows);
-        return;
-      }
-      setLoadingRemainingPages(true);
-      try {
-        const totalPages = Math.ceil(totalRows / pSize);
-        const restPages = await Promise.all(
-          Array.from({ length: totalPages - 1 }, (_, i) => getPolicyInsights(policy, i + 1, "", "", days)),
-        );
-        if (!active) return;
-        const seen = new Set<string>();
-        const merged: PolicyInsight[] = [];
-        for (const row of [firstRows, ...restPages.map(r => r.insights ?? [])].flat()) {
-          if (!seen.has(row.insightId)) { seen.add(row.insightId); merged.push(row); }
-        }
-        setAllReportInsights(merged);
-      } finally {
-        if (active) setLoadingRemainingPages(false);
-      }
-    }).catch(() => {});
-    return () => { active = false; };
-  }, [policy, days, revision, daysUsable, type, grade, page]);
+      setAllReportInsights(base.insights);
+      setReportSeed(insightSeed(cacheKey, policy, days, base));
+    }).catch(() => { if (!controller.signal.aborted) setBaseFailedKey(cacheKey); });
+    return () => controller.abort();
+  }, [policy, days, revision, daysUsable, type, grade, page, loadAttempt]);
+
+  // The pages behind the first one. This run belongs to the report, not to the type / grade / page filter: it stops only when the
+  // report changes (package, threshold, revision) or the tab goes away.
+  const reportKey = `${policy}:${days}:${revision}`;
+  useEffect(() => {
+    if (!reportSeed || reportSeed.key !== reportKey || missingInsightPages(reportSeed).length === 0) return;
+    const controller = new AbortController();
+    setStoppedSeed(null);
+    void loadInsightPages(reportSeed, next => getPolicyInsights(reportSeed.policy, next, "", "", reportSeed.days), controller.signal,
+      () => setAllReportInsights(mergedInsights(reportSeed)))
+      .then(() => { if (!controller.signal.aborted && missingInsightPages(reportSeed).length > 0) setStoppedSeed(reportSeed); });
+    return () => controller.abort();
+  }, [reportSeed, reportKey, loadAttempt]);
+
+  const currentSeed = reportSeed?.key === reportKey ? reportSeed : null;
+  const reportStatus: "complete" | "loading" | "incomplete" = currentSeed
+    ? missingInsightPages(currentSeed).length === 0 ? "complete" : stoppedSeed === currentSeed ? "incomplete" : "loading"
+    : baseFailedKey === reportKey ? "incomplete" : "loading";
+  const loadingRemainingPages = reportStatus === "loading";
+  const listPartial = reportStatus !== "complete";
+  const loadRest = () => { setStoppedSeed(null); setBaseFailedKey(""); setLoadAttempt(a => a + 1); };
 
   useEffect(() => {
     if (policy && masked !== null) {
@@ -1172,6 +1160,8 @@ export function PolicyInsightsTab({
 
   const handleImportAndClearLegacy = useCallback(async () => {
     if (!policy || masked === null) return;
+    // The import clears the browser list and skips rules it finds no row for, so it needs every row.
+    if (listPartial) { setProposalActionError("Not every finding is loaded yet, so the change list was not imported. It is still in this browser."); return; }
     setProposalActionError("");
     setProposalBusy(true);
     try {
@@ -1212,7 +1202,7 @@ export function PolicyInsightsTab({
     } finally {
       setProposalBusy(false);
     }
-  }, [policy, masked, changes, legacyClientDrafts, fullInsights, baseData, data, panel, upsertStoredProposal, handleProposalFailure]);
+  }, [policy, masked, changes, legacyClientDrafts, fullInsights, baseData, data, panel, upsertStoredProposal, handleProposalFailure, listPartial]);
 
   const handleClearLegacyOnly = useCallback(() => {
     if (!policy || masked === null) return;
@@ -1282,6 +1272,19 @@ export function PolicyInsightsTab({
   );
   const activeSubFilterMeta = activeSubFilterOptions.find(o => o.id === activeSubFilter) ?? activeSubFilterOptions[0];
 
+  // While pages are missing a number counted from rows is exact only when every finding of its types is here (the server sends its
+  // own count per type over the whole package); otherwise it is the server's number or a lower bound. Rows of an older report count for nothing.
+  const complete = (types: readonly InsightType[]) => !listPartial || (currentSeed !== null && typesLoaded(fullInsights, data?.byType, types));
+  const queueComplete = activeQueueSlug === null || complete(queueTypes(activeQueueSlug));
+  const loadedOnly = (count: number) => atLeast(currentSeed ? count : 0);
+  // With no finding left unevaluated anywhere, a card's rows are exactly the findings of its types.
+  const fromServer = (types: readonly InsightType[]) => data?.byGrade?.NOT_EVALUABLE === 0 ? serverTypeCount(data.byType, types) : null;
+  const countOrBound = (types: readonly InsightType[], count: number): string => {
+    if (complete(types)) return formatCount(count);
+    const server = fromServer(types);
+    return server !== null ? formatCount(server) : loadedOnly(count);
+  };
+
   const keptIndex = useMemo(
     () => deriveKeptRules(storedProposals, proposalDetailsById),
     [storedProposals, proposalDetailsById],
@@ -1344,6 +1347,9 @@ export function PolicyInsightsTab({
   const totalMatchingAllFilter = scopedAllRows ? scopedAllRows.length : (data?.total ?? fullInsights.length);
   const keptAllCount = scopedAllRows ? scopedAllRows.filter(i => matchesReviewFilter(i, "kept", keptIndex)).length : keptAllInsights.length;
   const unreviewedAllCount = Math.max(0, totalMatchingAllFilter - keptAllCount);
+  const keptRulesExist = keptIndex.byRuleId.size > 0 || keptIndex.byRuleKey.size > 0;
+  // These views are cut from the loaded rows; the others are the service's own filtered page.
+  const allViewFromRows = scopedAllRows !== null || ruleFilter !== "" || reviewFilter === "kept";
   const displayedAllInsights = useMemo(() => {
     if (scopedAllRows) {
       const size = data?.pageSize ?? 200;
@@ -2043,6 +2049,16 @@ export function PolicyInsightsTab({
           onDelete={() => { setRuleFilter(""); setQueuePage(0); setPage(0); }} />
       </Stack>}
 
+      {reportStatus === "incomplete" && <Box role="alert" data-insights-incomplete sx={{ my: 2, p: 1.5, border: `1px solid ${m3.error}`, borderRadius: `${RADIUS.card}px`, bgcolor: m3.scLowest }}>
+        <Stack direction="row" gap={1} alignItems="center" flexWrap="wrap">
+          <Typography variant="body2" sx={{ flex: 1, minWidth: 260 }}>
+            {currentSeed ? `Only ${formatCount(mergedInsights(currentSeed).length)} of ${formatCount(currentSeed.total)} findings are loaded` : "The full list of findings could not be loaded"}, so the counts are not complete.
+            Selections, the reorder preview and the basket cover the loaded findings only.
+          </Typography>
+          <Button size="small" variant="contained" data-load-rest onClick={loadRest}>Load the rest</Button>
+        </Stack>
+      </Box>}
+
       {/* Part R (§2.2): Six one-click Action Queue cards + All insights + Saved proposals */}
       <Box role="region" aria-label="Action queues" data-action-queues
         sx={{ my: 2, display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(168px, 1fr))", gap: 1 }}>
@@ -2059,16 +2075,20 @@ export function PolicyInsightsTab({
             All insights
           </Typography>
           <Typography sx={{ fontSize: 18, fontWeight: 700, fontVariantNumeric: "tabular-nums", lineHeight: "24px" }} data-all-insights-total>
-            {formatCount(allTotal)}
+            {!listPartial ? formatCount(allTotal)
+              : data.byType ? formatCount(serverTypeCount(data.byType, INSIGHT_TYPES) ?? 0)
+                : currentSeed ? formatCount(currentSeed.total) : "UNKNOWN"}
           </Typography>
           <Typography variant="caption" display="block" sx={{ color: m3.onSurfaceVar }}>
-            the sum of the cards
+            {listPartial ? "every finding of the package" : "the sum of the cards"}
           </Typography>
         </Box>
 
         {ACTION_QUEUE_ORDER.map(slug => {
           const card = cards.find(c => c.slug === slug)!;
           const isActive = activeView === slug;
+          // The "no counter returned" breakdown of the Unused card comes from the service's counts, not from rows.
+          const breakdownKnown = complete(queueTypes(slug)) || (slug === "unused" && card.count === null);
           return <Box key={slug} component="button" type="button" data-queue-card={slug} aria-pressed={isActive}
             onClick={() => { setActiveView(slug); setAllScope(""); setQueuePage(0); }}
             sx={{
@@ -2084,11 +2104,11 @@ export function PolicyInsightsTab({
             <Stack direction="row" gap={0.75} alignItems="baseline" flexWrap="wrap">
               {card.count === null
                 ? <StatusPill dense tone="unknown" word="UNKNOWN" />
-                : <Typography sx={{ fontSize: 18, fontWeight: 700, fontVariantNumeric: "tabular-nums", lineHeight: "24px" }}>{formatCount(card.count)}</Typography>}
+                : <Typography sx={{ fontSize: 18, fontWeight: 700, fontVariantNumeric: "tabular-nums", lineHeight: "24px" }}>{countOrBound(queueTypes(slug), card.count)}</Typography>}
               {card.countBadge && <Typography variant="caption" sx={{ color: m3.onSurfaceVar, fontWeight: 600 }}>{card.countBadge}</Typography>}
             </Stack>
             <Typography variant="caption" display="block" sx={{ color: m3.onSurfaceVar }}>
-              {card.breakdown}
+              {breakdownKnown ? card.breakdown : "breakdown not complete"}
             </Typography>
           </Box>;
         })}
@@ -2108,7 +2128,8 @@ export function PolicyInsightsTab({
               "&:focus-visible": { outline: `2px solid ${m3.primary}`, outlineOffset: 2 },
             }}>
             <Typography variant="caption" display="block" sx={{ fontWeight: 600, color: isActive ? m3.onPrimaryContainer : m3.onSurfaceVar }}>{extraCard.title}</Typography>
-            <Typography sx={{ fontSize: 18, fontWeight: 700, fontVariantNumeric: "tabular-nums", lineHeight: "24px" }}>{formatCount(extraCard.value)}</Typography>
+            <Typography sx={{ fontSize: 18, fontWeight: 700, fontVariantNumeric: "tabular-nums", lineHeight: "24px" }}>{extraCard.slug === "objects" ? countOrBound(OBJECT_TYPES, extraCard.value)
+              : !listPartial ? formatCount(extraCard.value) : data.byGrade ? formatCount(data.byGrade.NOT_EVALUABLE ?? 0) : loadedOnly(extraCard.value)}</Typography>
             <Typography variant="caption" display="block" sx={{ color: m3.onSurfaceVar }}>{extraCard.note}</Typography>
           </Box>;
         })}
@@ -2213,19 +2234,19 @@ export function PolicyInsightsTab({
         <Box ref={arrival} role="region" aria-label="Active queue summary" data-queue-header={activeQueueSlug}
           sx={{ mb: 1.5, p: 1.5, border: `1px solid ${m3.outlineVar}`, borderRadius: `${RADIUS.card}px`, bgcolor: m3.scLowest }}>
           <Stack direction="row" gap={1} alignItems="center" flexWrap="wrap">
-            <Typography variant="body2" sx={{ fontWeight: 600 }}>{activeQueueCard.title}: {activeQueueCard.whatItCounts}</Typography>
+            <Typography variant="body2" sx={{ fontWeight: 600 }}>{activeQueueCard.title}: {queueComplete ? activeQueueCard.whatItCounts : "not every finding of this queue is loaded, so its numbers are not complete"}</Typography>
             <Typography variant="caption" sx={{ color: m3.onSurfaceVar, ml: "auto" }}>
               Evidence: snapshot collected {formatStamp(baseData?.collectedAt ?? data.collectedAt)}
             </Typography>
           </Stack>
           <Stack direction="row" gap={1} alignItems="center" flexWrap="wrap" sx={{ mt: 0.75 }} data-queue-not-evaluable>
             {(activeQueueCard.notEvaluable.wholePackage || (activeQueueCard.notEvaluable.count ?? 0) > 0) && (
-              <StatusPill dense tone="unknown" word="Not evaluated" count={activeQueueCard.notEvaluable.count ?? undefined} />
+              <StatusPill dense tone="unknown" word="Not evaluated" count={queueComplete || activeQueueSlug === "unused" ? activeQueueCard.notEvaluable.count ?? undefined : undefined} />
             )}
-            <Typography variant="caption" sx={{ color: m3.onSurfaceVar }}>{activeQueueCard.notEvaluable.text}</Typography>
+            <Typography variant="caption" sx={{ color: m3.onSurfaceVar }}>{queueComplete || activeQueueSlug === "unused" ? activeQueueCard.notEvaluable.text : "NOT_EVALUABLE: not counted until every finding of this queue is loaded"}</Typography>
           </Stack>
           <Typography variant="caption" data-queue-count-note sx={{ display: "block", mt: 0.5, color: m3.onSurfaceVar }}>{QUEUE_COUNT_NOTE}</Typography>
-          {activeSubFilter === notEvaluableSubFilter(activeQueueSlug) && !loadingRemainingPages && (activeQueueCard.notEvaluable.count ?? 0) > baseMatchingQueueInsights.length &&
+          {activeSubFilter === notEvaluableSubFilter(activeQueueSlug) && queueComplete && (activeQueueCard.notEvaluable.count ?? 0) > baseMatchingQueueInsights.length &&
             <Typography variant="caption" data-not-evaluable-rows-note sx={{ display: "block", mt: 0.5, color: m3.onSurfaceVar }}>
               {formatCount(baseMatchingQueueInsights.length)} of the {formatCount(activeQueueCard.notEvaluable.count ?? 0)} not-evaluable items are rows below; the analysis reports the rest as totals, without a row per rule.
             </Typography>}
@@ -2249,11 +2270,13 @@ export function PolicyInsightsTab({
             <Stack direction="row" gap={0.75} alignItems="center" flexWrap="wrap" role="group" aria-label="Queue sub-filters">
               {activeSubFilterOptions.map(opt => {
                 const selectedSub = opt.id === activeSubFilter;
+                // Counts the service sends itself (no counter returned, the timed inventory) do not depend on the list's pages.
+                const serverOwn = currentSeed !== null && (opt.id === "hits_missing" || opt.id === "bounded" || opt.id === "open_ended");
                 return <Button key={opt.id} size="small" variant={selectedSub ? "contained" : "outlined"}
                   data-subfilter={opt.id} aria-pressed={selectedSub}
                   onClick={() => { setSubFilters(prev => ({ ...prev, [activeQueueSlug]: opt.id })); setQueuePage(0); onQueueChange?.(activeQueueSlug); }}
                   sx={{ minHeight: 30, textTransform: "none", fontSize: 12.5 }}>
-                  {opt.label} · {opt.count === null ? "UNKNOWN" : formatCount(opt.count)}
+                  {opt.label} · {opt.count === null ? "UNKNOWN" : queueComplete || serverOwn ? formatCount(opt.count) : loadedOnly(opt.count)}
                 </Button>;
               })}
               {activeQueueSlug === "unused" && ledgerVendor && <SeenInLogsFilter
@@ -2262,9 +2285,9 @@ export function PolicyInsightsTab({
             </Stack>
             <ReviewFilterPills
               value={reviewFilter}
-              unreviewedCount={unreviewedQueueCount}
-              keptCount={keptQueueCount}
-              totalCount={baseMatchingQueueInsights.length}
+              unreviewedCount={queueComplete ? unreviewedQueueCount : loadedOnly(unreviewedQueueCount)}
+              keptCount={queueComplete ? keptQueueCount : keptRulesExist ? loadedOnly(keptQueueCount) : 0}
+              totalCount={queueComplete ? baseMatchingQueueInsights.length : loadedOnly(baseMatchingQueueInsights.length)}
               onChange={next => { setReviewFilter(next); setQueuePage(0); }}
             />
           </Stack>
@@ -2277,7 +2300,7 @@ export function PolicyInsightsTab({
                 data-broad-action={f.id} aria-pressed={broadAction === f.id}
                 onClick={() => { setBroadActionState(f.id); setQueuePage(0); onBroadActionChange?.(f.id); }}
                 sx={{ minHeight: 30, textTransform: "none", fontSize: 12.5 }}>
-                {f.label} · {loadingRemainingPages ? "UNKNOWN" : formatCount(count)}
+                {f.label} · {queueComplete ? formatCount(count) : "UNKNOWN"}
               </Button>;
             })}
           </Stack>}
@@ -2300,13 +2323,15 @@ export function PolicyInsightsTab({
                 inputProps={{ "aria-label": `Select all ${formatCount(selectableQueueInsights.length)} matching in queue` }} />
               <Button size="small" variant="text" data-select-all-queue onClick={toggleSelectAllInQueue} sx={{ textTransform: "none", fontWeight: 600, px: 0.5 }}>
                 {allMatchingSelected
-                  ? `Deselect all ${formatCount(selectableQueueInsights.length)} ${activeSubFilterMeta?.whatItCounts ?? "matching rules"} in queue`
-                  : `Select all ${formatCount(selectableQueueInsights.length)} ${activeSubFilterMeta?.whatItCounts ?? "matching rules"} in queue`}
+                  ? `Deselect all ${formatCount(selectableQueueInsights.length)} ${reportStatus === "incomplete" && !queueComplete ? "loaded " : ""}${activeSubFilterMeta?.whatItCounts ?? "matching rules"} in queue`
+                  : `Select all ${formatCount(selectableQueueInsights.length)} ${reportStatus === "incomplete" && !queueComplete ? "loaded " : ""}${activeSubFilterMeta?.whatItCounts ?? "matching rules"} in queue`}
               </Button>
               <Typography variant="caption" sx={{ color: m3.onSurfaceVar }}>
                 {loadingRemainingPages
                   ? "Loading remaining report pages…"
-                  : selectableQueueInsights.length > pagedQueueRows.length
+                  : !queueComplete
+                    ? "Selects loaded findings only; the list is not complete"
+                    : selectableQueueInsights.length > pagedQueueRows.length
                     ? `Selects across all ${formatCount(Math.ceil(matchingQueueInsights.length / effectivePageSize))} pages of the cached report (${formatCount(pagedQueueRows.length)} shown on this page)`
                     : `Full cached report (${formatCount(selectedMatchingCount)} of ${formatCount(uniqueSelectableQueueCount)} unique rules selected)`}
               </Typography>
@@ -2332,7 +2357,8 @@ export function PolicyInsightsTab({
         )}
 
         {loadingRemainingPages && <Typography role="status" data-queue-loading sx={{ my: 2 }}>Loading the rest of the report… this list is not complete yet.</Typography>}
-        {matchingQueueInsights.length === 0 && !loadingRemainingPages && !(activeQueueSlug === "unused" && activeSubFilter === "hits_missing") && (
+        {matchingQueueInsights.length === 0 && reportStatus === "incomplete" && !queueComplete && <Typography role="status" data-list-partial-empty sx={{ my: 2 }}>No loaded finding matches this queue and sub-filter. The list is not complete.</Typography>}
+        {matchingQueueInsights.length === 0 && !loadingRemainingPages && (reportStatus === "complete" || queueComplete) && !(activeQueueSlug === "unused" && activeSubFilter === "hits_missing") && (
           <Typography role="status" data-rule-filter-empty={ruleFilter !== "" ? "true" : undefined} sx={{ my: 2 }}>{ruleFilter !== "" ? ruleFilterEmptyWords(data.complete) : "No insight matches this queue and sub-filter."}</Typography>
         )}
 
@@ -2366,12 +2392,12 @@ export function PolicyInsightsTab({
 
         {matchingQueueInsights.length > 0 && <Stack direction="row" alignItems="center" sx={{ mt: 1 }}>
           <Button disabled={queuePage === 0} onClick={() => setQueuePage(p => p - 1)}>Previous insights page</Button>
-          <Typography variant="caption">{n(matchingQueueInsights.length)} matching insights in queue · Page {queuePage + 1} of {Math.max(1, Math.ceil(matchingQueueInsights.length / effectivePageSize))}</Typography>
+          <Typography variant="caption">{queueComplete ? n(matchingQueueInsights.length) : loadedOnly(matchingQueueInsights.length)} matching insights in queue · Page {queuePage + 1} of {Math.max(1, Math.ceil(matchingQueueInsights.length / effectivePageSize))}</Typography>
           <Button disabled={(queuePage + 1) * effectivePageSize >= matchingQueueInsights.length} onClick={() => setQueuePage(p => p + 1)}>Next insights page</Button>
         </Stack>}
 
         {activeQueueSlug === "reorder" && <>
-          {canPropose && unpromotedI4Insights.length > 0 && (
+          {canPropose && unpromotedI4Insights.length > 0 && complete(MOVE_TYPES) && (
             <Box role="region" aria-label="Additional partial-shadow move candidates" data-unpromoted-i4-candidates
               sx={{ mt: 1.5, p: 1.25, border: `1px solid ${m3.outlineVar}`, borderRadius: `${RADIUS.card}px`, bgcolor: m3.scLowest }}>
               <Typography variant="caption" display="block" sx={{ fontWeight: 600 }}>
@@ -2432,9 +2458,9 @@ export function PolicyInsightsTab({
             </Stack>
             <ReviewFilterPills
               value={reviewFilter}
-              unreviewedCount={unreviewedAllCount}
-              keptCount={keptAllCount}
-              totalCount={totalMatchingAllFilter}
+              unreviewedCount={!listPartial ? unreviewedAllCount : scopedAllRows ? loadedOnly(unreviewedAllCount) : keptRulesExist ? "UNKNOWN" : unreviewedAllCount}
+              keptCount={!listPartial ? keptAllCount : keptRulesExist ? loadedOnly(keptAllCount) : 0}
+              totalCount={listPartial && scopedAllRows ? loadedOnly(totalMatchingAllFilter) : totalMatchingAllFilter}
               onChange={setReviewFilter}
             />
           </Stack>
@@ -2473,7 +2499,8 @@ export function PolicyInsightsTab({
             {exporting ? "Exporting…" : "Export CSV"}</Button>
           {exportError && <Typography role="alert" variant="body2" data-export-error sx={{ color: m3.error }}>{exportError}</Typography>}
         </Stack>
-        {displayedAllInsights.length === 0 && <Typography role="status" data-rule-filter-empty={ruleFilter !== "" ? "true" : undefined}>{ruleFilter !== "" ? ruleFilterEmptyWords(data.complete) : "No insight matches these filters."}</Typography>}
+        {displayedAllInsights.length === 0 && listPartial && allViewFromRows && <Typography role="status" data-list-partial-empty>No loaded finding matches these filters. The list is not complete.</Typography>}
+        {displayedAllInsights.length === 0 && !(listPartial && allViewFromRows) && <Typography role="status" data-rule-filter-empty={ruleFilter !== "" ? "true" : undefined}>{ruleFilter !== "" ? ruleFilterEmptyWords(data.complete) : "No insight matches these filters."}</Typography>}
         {displayedAllInsights.length > 0 && <Box sx={{ overflowX: "auto" }}><Table size="small" aria-label="Policy insights">
           <TableHead><TableRow>{[
             ...(canPropose ? ["Select"] : []),
@@ -2516,7 +2543,7 @@ export function PolicyInsightsTab({
           })}</TableBody>
         </Table></Box>}
         <Stack direction="row" alignItems="center"><Button disabled={page === 0} onClick={() => setPage(p => p - 1)}>Previous insights page</Button>
-          <Typography variant="caption">{n(scopedAllRows ? scopedAllRows.length : data.total ?? 0)} matching insights · Page {page + 1}</Typography>
+          <Typography variant="caption">{scopedAllRows && listPartial ? loadedOnly(scopedAllRows.length) : n(scopedAllRows ? scopedAllRows.length : data.total ?? 0)} matching insights · Page {page + 1}</Typography>
           <Button disabled={(page + 1) * (data.pageSize ?? 200) >= (scopedAllRows ? scopedAllRows.length : data.total ?? 0)} onClick={() => setPage(p => p + 1)}>Next insights page</Button></Stack>
         <PolicyWhatIfPanel policy={policy} />
         <PolicyRuleOrderingPanel key={policy} policy={policy} />
