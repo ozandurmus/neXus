@@ -243,6 +243,40 @@ public final class JooqAccessPathStore implements AccessPathStore {
         });
     }
 
+    private static final String ANSWERED_PAIRS = "from access_path_pair p join access_path_run r on r.run_id = p.run_id "
+            + "where r.source = 'TUFIN' and p.state = 'DONE' and p.detail is not null";
+    private static final String NEWEST_PAIRS = "with newest as (select * from (select distinct on (p.source_ip, "
+            + "p.destination_ip) p.run_id, p.pair_no, p.source_ip, p.destination_ip, p.read_at, p.detail "
+            + ANSWERED_PAIRS + " order by p.source_ip, p.destination_ip, p.read_at desc nulls last, p.run_id, p.pair_no) "
+            + "as one order by read_at desc nulls last, run_id, pair_no limit {0}) ";
+
+    @Override
+    public List<PathRecord> newestPathRecords(int limit) {
+        return transactions.inTransaction(db -> {
+            Map<String, List<HopRule>> rules = new LinkedHashMap<>();
+            for (Record r : db.fetch(NEWEST_PAIRS + "select distinct x.run_id, x.pair_no, x.firewall, x.vendor, "
+                    + "x.rule_name, x.rule_uid from newest n join access_path_rule x on x.run_id = n.run_id "
+                    + "and x.pair_no = n.pair_no order by x.run_id, x.pair_no, x.firewall, x.rule_uid, x.rule_name", limit)) {
+                rules.computeIfAbsent(text(r, "run_id") + "|" + number(r, "pair_no"), k -> new ArrayList<>())
+                        .add(new HopRule(text(r, "firewall"), text(r, "vendor"), text(r, "rule_name"), text(r, "rule_uid")));
+            }
+            return db.fetch(NEWEST_PAIRS + "select run_id, pair_no, source_ip, destination_ip, read_at, "
+                    + "detail::text as detail from newest order by read_at desc nulls last, run_id, pair_no", limit).stream()
+                    .map(p -> new PathRecord(text(p, "source_ip"), text(p, "destination_ip"), instant(p, "read_at"),
+                            text(p, "detail"),
+                            rules.getOrDefault(text(p, "run_id") + "|" + number(p, "pair_no"), List.of())))
+                    .toList();
+        });
+    }
+
+    @Override
+    public PathRecordStamp pathRecordStamp() {
+        return transactions.inTransaction(db -> {
+            Record r = db.fetch("select count(*)::int as pairs, max(p.read_at) as newest " + ANSWERED_PAIRS).get(0);
+            return new PathRecordStamp(number(r, "pairs"), instant(r, "newest"));
+        });
+    }
+
     private static String json(Record row, String column) {
         Object value = row.get(column);
         return value == null ? null : value.toString();

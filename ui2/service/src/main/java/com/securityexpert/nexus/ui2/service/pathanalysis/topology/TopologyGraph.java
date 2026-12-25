@@ -36,6 +36,14 @@ public final class TopologyGraph {
     private final Set<SegmentAddress> disputedAddresses;
     private final Set<SegmentNode> standbyGateways;
     private final Map<String, FabricModel.VrfPolicy> fabricPolicies;
+    private final Map<String, List<MemberAddress>> memberAddresses;
+
+    /**
+     * A cluster member's own address on one of a unit's interfaces. Not an attachment: a Check Point cluster is reached
+     * at its virtual address. For drawing only, never read by the path engine.
+     */
+    public record MemberAddress(String interfaceName, String address, boolean activeMember) {
+    }
 
     /** A virtual address on a segment that no single switch is proven to hold: a next hop to it stays ambiguous. */
     public record SegmentAddress(String segmentId, String address) {
@@ -193,6 +201,16 @@ public final class TopologyGraph {
             List<NextHopEdge> nextHops, Counts counts, Fingerprints fingerprints,
             Set<SegmentAddress> disputedAddresses, Set<SegmentNode> standbyGateways,
             Map<String, FabricModel.VrfPolicy> fabricPolicies) {
+        this(snapshotId, builtAt, nodes, segments, attachments, conflicts, overrides, nextHops, counts, fingerprints,
+                disputedAddresses, standbyGateways, fabricPolicies, Map.of());
+    }
+
+    private TopologyGraph(String snapshotId, Instant builtAt, List<Node> nodes, List<Segment> segments,
+            List<Attachment> attachments, List<Conflict> conflicts, List<OverrideResult> overrides,
+            List<NextHopEdge> nextHops, Counts counts, Fingerprints fingerprints,
+            Set<SegmentAddress> disputedAddresses, Set<SegmentNode> standbyGateways,
+            Map<String, FabricModel.VrfPolicy> fabricPolicies, Map<String, List<MemberAddress>> memberAddresses) {
+        this.memberAddresses = Map.copyOf(memberAddresses);
         this.fabricPolicies = Map.copyOf(fabricPolicies);
         this.disputedAddresses = Set.copyOf(disputedAddresses);
         this.standbyGateways = Set.copyOf(standbyGateways);
@@ -207,6 +225,16 @@ public final class TopologyGraph {
         this.counts = counts;
         this.fingerprints = fingerprints;
         this.resolver = new NextHopResolver(this.nodes, this.segments, this.attachments, this.disputedAddresses);
+    }
+
+    /** The same graph with the cluster members' own addresses by node id. */
+    public TopologyGraph withMemberAddresses(Map<String, List<MemberAddress>> addresses) {
+        return new TopologyGraph(snapshotId, builtAt, nodes, segments, attachments, conflicts, overrides, nextHops, counts,
+                fingerprints, disputedAddresses, standbyGateways, fabricPolicies, addresses);
+    }
+
+    public List<MemberAddress> memberAddresses(String nodeId) {
+        return memberAddresses.getOrDefault(nodeId, List.of());
     }
 
     public String snapshotId() { return snapshotId; }

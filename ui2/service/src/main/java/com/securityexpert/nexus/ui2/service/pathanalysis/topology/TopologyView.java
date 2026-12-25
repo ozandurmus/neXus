@@ -98,6 +98,11 @@ public final class TopologyView {
      * replay viewer gets the same pseudonyms; {@code cut} says how many of each list were left out.
      */
     public static Map<String, Object> map(Optional<TopologyGraph> held) {
+        return map(held, MapMiddleSource.NONE, false);
+    }
+
+    /** As {@link #map(Optional)}, with the {@code middle} object when the source answers one. */
+    public static Map<String, Object> map(Optional<TopologyGraph> held, MapMiddleSource middle, boolean masked) {
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("status", held.isPresent() ? "BUILT" : "NOT_BUILT");
         if (held.isEmpty()) {
@@ -148,6 +153,7 @@ public final class TopologyView {
             row.put("node_ids", e.nodeIds());
             return row;
         }).toList());
+        middle.middle(g, masked).ifPresent(m -> body.put("middle", m));
         return body;
     }
 
