@@ -30,7 +30,35 @@ The relation is still complete while an uploaded log is read. This design uses i
 
 `NOT_ELIGIBLE`, `NO_TRAFFIC_OBSERVED`, `MANUAL_REVIEW_REQUIRED` (a limit; the result is never widened to fit), `VALIDATION_FAILED`
 (rules withheld), `INSUFFICIENT_EVIDENCE` (rules shown, gaps named) and `PROVISIONAL_RECOMMENDATION`. There is no "approved" answer:
-no source of authorized traffic exists in the product.
+no source of authorized traffic exists in the product. These statuses and `proposedRules` speak of narrowing all three cells
+together; `narrowing` (below) is given beside them, also with `MANUAL_REVIEW_REQUIRED` for the rule or entry limit and with
+`VALIDATION_FAILED`.
+
+### Narrowing only some cells
+
+Decision of the person running the contributor seat, 2026-12-25; **open for the Product Owner's review against decision 3**: a
+cell left open on purpose allows combinations that were never seen. Purpose: an internet-facing rule whose source has too many
+values can still have its destination or service narrowed. The operator decides; nothing is applied, and such an option cannot be
+sent into a cleanup run.
+
+`narrowing` is present when at least one flow of the rule was accepted and the flow limit was not passed, together with
+`combinationsBefore`. It holds:
+
+- `cells`, always `SOURCE`, `DESTINATION`, `SERVICE`: `verdict` `NARROW` or `KEEP`; `reason` (the first that applies)
+  `ALREADY_NARROW` (observed values are exactly what the rule allows), `TOO_MANY_VALUES` (more entries than the cell limit),
+  `STILL_GROWING`, or empty; `observedValues`, `entries`, `growth`, `lateValues`.
+- Growth: with at least 8 observed UTC days and no accepted row without time, a value is late when first seen in the last quarter
+  of those days (rounded up). `GROWING` when at least 3 values and more than one in ten are late, else `STABLE`; otherwise
+  `UNKNOWN`, which blocks nothing.
+- `options`: every non-empty set of the cells that are not `ALREADY_NARROW`; `exact` marks the set of all of them. The observed
+  relations are projected on the set and synthesized as in section 2, so the relation between narrowed cells is kept. A cell that
+  is not narrowed is `null` in the rules: exactly as in the rule today. An option over a limit, or refused by its own validation
+  (inside the original rule, no unobserved combination of the narrowed cells, no observed relation lost), is not available.
+  `combinationsAfter` counts a kept cell in full.
+- `recommended`: of the available options whose cells are all `NARROW`, the fewest combinations, then fewest rules, then fewest
+  cells; empty when there is none.
+
+`resultSha256` does not cover `narrowing`.
 
 Evidence gaps: `INVALID_ROWS`, `ROWS_WITHOUT_RULE_IDENTITY`,
 `ROWS_WITH_UNKNOWN_RULE` (an identity no stored rule has, on a flow that is not clearly outside this rule),
@@ -42,7 +70,7 @@ Evidence gaps: `INVALID_ROWS`, `ROWS_WITHOUT_RULE_IDENTITY`,
 ## 4. Limits
 
 Defaults: 200,000 distinct relations, 50 proposed rules (`maxRules` 1 to 500), 200 entries per cell, 30 days. Upload limits are those
-of the offline analysis.
+of the offline analysis. The rule and entry limits apply to each option of `narrowing` on its own.
 
 ## 5. Not covered
 

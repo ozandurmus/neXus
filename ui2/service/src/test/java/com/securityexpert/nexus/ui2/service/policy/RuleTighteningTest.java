@@ -25,6 +25,19 @@ class RuleTighteningTest {
             flow("192.0.2.20", "198.51.100.20", 1521), flow("192.0.2.30", "198.51.100.30", 22));
     }
 
+    @Test void theValidatorOfSomeCellsFindsWhatTheyMustNotDo() {
+        boolean[] pairs = {false, true, true};
+        var good = List.of(new Proposed(List.of("0.0.0.0/32"), List.of("198.51.100.10/32"), List.of("tcp/443")),
+            new Proposed(List.of("0.0.0.0/32"), List.of("198.51.100.20/32"), List.of("tcp/1521")),
+            new Proposed(List.of("0.0.0.0/32"), List.of("198.51.100.30/32"), List.of("tcp/22")));
+        assertEquals(List.of(PASS, PASS, PASS), results(validateCells(good, pairs, fourRelations(), ANY)));
+        var narrowerOriginal = new Box(List.of(Dim.ANY, new Dim(false, Map.of("ipv4", List.of(new Range(ip("198.51.100.0"), ip("198.51.100.20"))))), Dim.ANY, Dim.ANY));
+        assertEquals(List.of(FAIL, PASS, PASS), results(validateCells(good, pairs, fourRelations(), narrowerOriginal)));
+        assertEquals(List.of(PASS, PASS, FAIL), results(validateCells(good.subList(0, 2), pairs, fourRelations(), ANY)));
+        var crossed = List.of(new Proposed(List.of("0.0.0.0/32"), List.of("198.51.100.10/32", "198.51.100.20/32"), List.of("tcp/443", "tcp/1521")), good.get(2));
+        assertEquals(List.of(PASS, FAIL, PASS), results(validateCells(crossed, pairs, fourRelations(), ANY)));
+    }
+
     @Test void fourRelationsGiveThreeRulesAndNoCrossProduct() {
         var result = RuleTightening.synthesize(fourRelations(), Limits.DEFAULT);
         assertTrue(result.withinLimits()); assertEquals(3, result.rulesNeeded());

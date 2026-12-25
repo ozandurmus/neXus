@@ -63,13 +63,18 @@ final class RuleTighteningAnalysis {
     private static final int WORK = 250_000;
     private static final String PASS = RuleTighteningValidator.PASS;
 
-    private static final class Seen {
+    /** What a relation, or a proposed rule, rests on. */
+    static final class Seen {
         long count; Instant first, last;
         void add(long n, Instant time) {
             count += n;
             if (time == null) return;
             if (first == null || time.isBefore(first)) first = time;
             if (last == null || time.isAfter(last)) last = time;
+        }
+        void add(Seen other) {
+            add(other.count, other.first);
+            if (other.last != null) add(0, other.last);
         }
         boolean oneDay() { return first != null && day(first).equals(day(last)); }
     }
@@ -155,15 +160,18 @@ final class RuleTighteningAnalysis {
         out.put("evidenceGaps", gaps);
         if (flows.isEmpty()) return end(out, Status.NO_TRAFFIC_OBSERVED, List.of("NO_FLOW_OF_THIS_RULE"));
 
+        out.put("combinationsBefore", combinations(eligible.match()).toString());
         var synthesis = RuleTightening.synthesize(flows.keySet(), limits);
         out.put("rulesNeeded", synthesis.rulesNeeded());
+        // Also when the three cells together end without a proposal: narrowing only some of them may still be possible.
+        out.put("narrowing", RuleTighteningCells.evaluate(flows, days, untimed > 0, eligible.match(), eligible.box(), synthesis, limits));
         if (!synthesis.withinLimits()) return end(out, Status.MANUAL_REVIEW_REQUIRED, List.of("RULE_EXPANSION_LIMIT_EXCEEDED"));
         var checks = RuleTighteningValidator.validate(synthesis.rules(), flows.keySet(), eligible.box());
         out.put("checks", checks.stream().map(RuleTighteningAnalysis::view).toList());
         if (checks.stream().anyMatch(c -> !c.result().equals(PASS)))
             return end(out, Status.VALIDATION_FAILED, checks.stream().filter(c -> !c.result().equals(PASS)).map(RuleTighteningValidator.Check::name).toList());
         out.put("proposedRules", view(synthesis.rules(), flows)); out.put("placement", PLACEMENT);
-        out.put("combinationsBefore", combinations(eligible.match()).toString()); out.put("combinationsAfter", RuleTighteningValidator.size(synthesis.rules()).toString());
+        out.put("combinationsAfter", RuleTighteningValidator.size(synthesis.rules()).toString());
         out.put("singleRule", singleRule(flows.keySet(), limits));
         // How many relations rest on a single day: each may be a one-time access or a rare but needed one.
         out.put("flowsSeenOnOneDay", flows.values().stream().filter(Seen::oneDay).count());
@@ -267,19 +275,22 @@ final class RuleTighteningAnalysis {
     private static Instant instant(String value) {
         try { return value == null ? null : Instant.parse(value); } catch (java.time.format.DateTimeParseException unreadable) { return null; }
     }
-    private static LocalDate day(Instant time) { return time.atZone(ZoneOffset.UTC).toLocalDate(); }
+    static LocalDate day(Instant time) { return time.atZone(ZoneOffset.UTC).toLocalDate(); }
 
     /** Combinations of IPv4 source x IPv4 destination x tcp or udp port the original rule allows; other protocols of an any service are not counted. */
     private static BigInteger combinations(Match match) {
         BigInteger total = BigInteger.ONE;
-        for (int i = 0; i < 3; i++) {
-            Selector selector = match.selectors().get(i); BigInteger size = BigInteger.ZERO;
-            if (selector.any()) size = BigInteger.valueOf(i == 2 ? 2 * RuleTightening.UDP_OFFSET : 1L << 32);
-            else for (var family : selector.ranges().entrySet()) if (i < 2 || Set.of("tcp", "udp").contains(family.getKey()))
-                for (var range : family.getValue()) size = size.add(BigInteger.valueOf(range.end() - range.start() + 1));
-            total = total.multiply(size);
-        }
+        for (int i = 0; i < 3; i++) total = total.multiply(cellSize(match, i));
         return total;
+    }
+    /** How many values one cell of the original rule allows, as {@link #combinations} counts them. */
+    static BigInteger cellSize(Match match, int cell) {
+        Selector selector = match.selectors().get(cell);
+        if (selector.any()) return BigInteger.valueOf(cell == 2 ? 2 * RuleTightening.UDP_OFFSET : 1L << 32);
+        BigInteger size = BigInteger.ZERO;
+        for (var family : selector.ranges().entrySet()) if (cell < 2 || Set.of("tcp", "udp").contains(family.getKey()))
+            for (var range : family.getValue()) size = size.add(BigInteger.valueOf(range.end()).subtract(BigInteger.valueOf(range.start())).add(BigInteger.ONE));
+        return size;
     }
 
     /**
@@ -320,18 +331,21 @@ final class RuleTighteningAnalysis {
         }
         flows.forEach((flow, seen) -> {
             for (int i = 0; i < boxes.size(); i++) if (in(boxes.get(i).get(0), flow.source()) && in(boxes.get(i).get(1), flow.destination()) && in(boxes.get(i).get(2), flow.service())) {
-                relations[i]++; totals.get(i).add(seen.count, seen.first); if (seen.last != null) totals.get(i).add(0, seen.last); break;
+                relations[i]++; totals.get(i).add(seen); break;
             }
         });
         var out = new ArrayList<Map<String, Object>>();
         for (int i = 0; i < rules.size(); i++) {
-            var view = new LinkedHashMap<String, Object>(); Seen total = totals.get(i);
+            var view = new LinkedHashMap<String, Object>();
             view.put("position", i + 1); view.put("source", rules.get(i).source()); view.put("destination", rules.get(i).destination()); view.put("service", rules.get(i).service());
-            view.put("distinctFlows", relations[i]); view.put("flowCount", total.count);
-            view.put("firstSeen", total.first == null ? "" : total.first.toString()); view.put("lastSeen", total.last == null ? "" : total.last.toString());
+            basis(view, relations[i], totals.get(i));
             out.add(view);
         }
         return out;
+    }
+    static void basis(Map<String, Object> view, long relations, Seen total) {
+        view.put("distinctFlows", relations); view.put("flowCount", total.count);
+        view.put("firstSeen", total.first == null ? "" : total.first.toString()); view.put("lastSeen", total.last == null ? "" : total.last.toString());
     }
     private static boolean in(List<PolicyInsightsObservedNarrower.Range> ranges, long value) {
         for (var r : ranges) if (value >= r.start() && value <= r.end()) return true;
