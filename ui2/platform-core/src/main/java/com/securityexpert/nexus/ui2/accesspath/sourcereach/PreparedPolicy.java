@@ -2,7 +2,9 @@ package com.securityexpert.nexus.ui2.accesspath.sourcereach;
 
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
+import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -269,12 +271,12 @@ final class PreparedPolicy {
             }
         }
         for (var layer : ordered) {
-            layers.add(new Layer(matches(layer), end(layer.stream().map(Map.Entry::getKey).distinct().toList())));
+            layers.add(new Layer(matches(layer), end(sections(layer))));
             layerNames.add(layer.isEmpty() ? ""
                     : String.join(" ", layer.get(0).getValue().extras().getOrDefault("layer-name", List.of())));
         }
         children.forEach((parent, layer) -> inline.put(parent,
-                new Layer(matches(layer), end(layer.stream().map(Map.Entry::getKey).distinct().toList()))));
+                new Layer(matches(layer), end(sections(layer)))));
         // A layer without any rule holds no rule to group it by, and its end still decides.
         for (List<Section> empty : snapshot.emptyLayers()) {
             Layer layer = new Layer(List.of(), end(empty));
@@ -284,6 +286,14 @@ final class PreparedPolicy {
             } else inline.putIfAbsent(empty.get(0).parentRuleId(), layer);
         }
         if (layers.isEmpty() && problem == null) problem = LAYERS_UNPROVEN;
+    }
+
+    /** The sections of a layer, told apart by reference: a section's equality compares every rule it holds. */
+    private static List<Section> sections(List<Map.Entry<Section, Rule>> layer) {
+        Set<Section> out = Collections.newSetFromMap(new IdentityHashMap<>());
+        List<Section> inOrder = new ArrayList<>();
+        for (Map.Entry<Section, Rule> entry : layer) if (out.add(entry.getKey())) inOrder.add(entry.getKey());
+        return inOrder;
     }
 
     /** The layer's read setting; without one the rest is UNKNOWN, never an assumed drop. */

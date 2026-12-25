@@ -24,6 +24,7 @@ import com.securityexpert.nexus.ui2.accesspath.sourcereach.SourceReachResult.Row
 import com.securityexpert.nexus.ui2.accesspath.sourcereach.SourceReachResult.SourceAnswer;
 import com.securityexpert.nexus.ui2.policy.PolicySchedule;
 import com.securityexpert.nexus.ui2.policy.PolicySnapshot;
+import com.securityexpert.nexus.ui2.testsupport.TestTimeouts;
 
 class SourceReachEvaluatorTest {
 
@@ -744,6 +745,17 @@ class SourceReachEvaluatorTest {
                 }
             }
         }
+    }
+
+    @Test
+    void aLayerOfManyRulesIsPreparedOnceNotOncePerRule() {
+        Fixture other = elsewhereCp("FW-BRAVO-02");
+        for (int i = 1; i <= 20_000; i++) other.rule("rule-" + i, "Drop", "any", "any", "any");
+        SourceReachInput.Policy policy = other.policy();
+
+        // Comparing the sections by their rules took 20,000 x 20,000 steps: minutes, not seconds.
+        org.junit.jupiter.api.Assertions.assertTimeoutPreemptively(TestTimeouts.scaled(java.time.Duration.ofSeconds(20)),
+                () -> new PreparedPolicy(policy, null));
     }
 
     @Test
