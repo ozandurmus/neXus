@@ -130,7 +130,9 @@ public final class GenericDeviceDetailController {
         return switch (vendor) {
             case "cisco_nxos" -> switchRead(deviceId, values);
             case "cisco_apic", "citrix_adc" -> sourceRead(deviceId, "cisco_apic".equals(vendor), values);
-            default -> new Read(TopologyDeviceTables.f5(), null, null);
+            case "f5_bigip" -> new Read(TopologyDeviceTables.f5(), null, null);
+            // No read exists for the other kinds (IOS XR and IOS routers): no table at all, never an empty one.
+            default -> new Read(List.of(), null, null);
         };
     }
 

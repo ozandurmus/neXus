@@ -274,6 +274,34 @@ class DeviceAddSingleServiceTest {
     }
 
     @Test
+    void ciscoRoutersAreRegisteredDraftOverSshWithNoConfirmJob() {
+        for (String vendor : new String[] {"cisco_iosxr", "cisco_ios"}) {
+            FakeDeviceRepository devices = new FakeDeviceRepository();
+            InMemoryJobAdmissionRepository jobs = new InMemoryJobAdmissionRepository();
+            DeviceAddSingleService service = new DeviceAddSingleService(new DirectTransactionBoundary(),
+                    new DeviceRegistrationService(devices, new FakeCredentialReferenceRepository()),
+                    new JobAdmissionService(confirmCapabilityRegistry(), readPortOver(devices), jobs), devices);
+
+            var admitted = assertInstanceOf(DeviceAddSingleService.Outcome.Admitted.class,
+                    service.addSingle(ACTOR, "gateway", "192.0.2.30", vendor, CREDENTIAL_REF));
+
+            assertEquals(null, admitted.jobId());
+            assertEquals("ssh_exec", devices.registered.get(0).transportKind());
+            assertEquals(vendor, devices.registered.get(0).vendorHint());
+            assertTrue(jobs.jobsByIdempotencyKey.isEmpty(), "nothing admitted against the DRAFT device");
+            assertEquals(DeviceAddSingleService.REASON_CONFIRM_NOT_AVAILABLE,
+                    assertInstanceOf(DeviceAddSingleService.Outcome.ValidationFailed.class,
+                            service.retryConfirm(admitted.deviceId(), ACTOR)).reasonCode());
+            for (String role : new String[] {"management_server", "appliance"}) {
+                assertEquals(DeviceRegistrationService.REASON_VENDOR_HINT_INVALID,
+                        assertInstanceOf(DeviceAddSingleService.Outcome.ValidationFailed.class,
+                                service.addSingle(ACTOR, role, "192.0.2.31", vendor, CREDENTIAL_REF)).reasonCode(),
+                        "a router is role gateway only");
+            }
+        }
+    }
+
+    @Test
     void f5BigIpIsRegisteredDraftOverHttpsWithNoConfirmJob() {
         // PO 2026-12-17: vendor token f5_bigip, read-only over iControl REST, api_password credential by reference. No F5 confirm
         // exists, so the unit stays DRAFT and no job is admitted (EC-J1), exactly like cisco_nxos; no device is contacted.

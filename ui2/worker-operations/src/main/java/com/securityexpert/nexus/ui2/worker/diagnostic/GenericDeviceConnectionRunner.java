@@ -8,6 +8,7 @@ import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 
 import com.securityexpert.nexus.ui2.persistence.TransactionBoundary;
+import com.securityexpert.nexus.ui2.persistence.device.GenericDevices;
 import com.securityexpert.nexus.ui2.persistence.diagnostic.GenericDeviceConnectionRepository;
 import com.securityexpert.nexus.ui2.persistence.diagnostic.JooqGenericDeviceConnectionRepository;
 import com.securityexpert.nexus.ui2.persistence.https.HttpsCertificateTrustRepository;
@@ -85,17 +86,17 @@ public final class GenericDeviceConnectionRunner implements AutoCloseable {
     }
 
     private void check(GenericDeviceConnectionRepository.Due due) {
-        boolean switchDevice = "cisco_nxos".equals(due.vendorHint());
+        boolean overSsh = GenericDevices.SSH_CHECKED_VENDORS.contains(due.vendorHint());
         GenericDeviceProbe.Answer answer;
         try {
             String address = due.addressRef().strip();
-            int port = switchDevice ? 22 : 443;
+            int port = overSsh ? 22 : 443;
             int colon = address.lastIndexOf(':');
             if (colon >= 0) {
                 port = Integer.parseInt(address.substring(colon + 1));
                 address = address.substring(0, colon);
             }
-            if (switchDevice) {
+            if (overSsh) {
                 answer = probe.ssh(address, port);
             } else {
                 answer = probe.tls(address, port, pins.pinned(address, port));

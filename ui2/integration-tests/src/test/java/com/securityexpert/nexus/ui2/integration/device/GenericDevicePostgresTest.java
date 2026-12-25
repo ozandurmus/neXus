@@ -77,12 +77,14 @@ class GenericDevicePostgresTest {
             String firewall = device(db, credential, "check_point", false);
             String nexus = device(db, credential, "cisco_nxos", false);
             String disabled = device(db, credential, "f5_bigip", true);
+            String iosXr = device(db, credential, "cisco_iosxr", true);
+            String ios = device(db, credential, "cisco_ios", true);
 
             TransactionBoundary tx = new JooqTransactionBoundary(DSL.using(fixture.appDataSource(), SQLDialect.POSTGRES));
             var devices = new JooqDeviceRepository(tx);
             assertEquals(Set.of(firewall), ids(devices.listAll()), "Inventory and every count built on it");
-            assertEquals(Set.of(firewall, nexus, disabled), ids(devices.listRegistered()));
-            assertEquals(Set.of(nexus, disabled), ids(devices.listGeneric()));
+            assertEquals(Set.of(firewall, nexus, disabled, iosXr, ios), ids(devices.listRegistered()));
+            assertEquals(Set.of(nexus, disabled, iosXr, ios), ids(devices.listGeneric()));
             assertEquals(Set.of(firewall), ids(devices.listReadCollectionTargets("ssh_exec")));
 
             var connections = new JooqGenericDeviceConnectionRepository(tx);

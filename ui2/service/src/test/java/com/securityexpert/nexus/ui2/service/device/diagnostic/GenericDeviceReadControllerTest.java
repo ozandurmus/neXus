@@ -113,6 +113,12 @@ class GenericDeviceReadControllerTest {
         device("fw", "check_point", DeviceEnrollmentState.ENROLLED, false);
 
         assertEquals("NO_REGULAR_READ_FOR_THIS_KIND", controller.read("lb", request()).getBody().get("error"));
+        for (String router : new String[] {"cisco_iosxr", "cisco_ios"}) {
+            device(router, router, DeviceEnrollmentState.DRAFT, false);
+            assertEquals("NO_REGULAR_READ_FOR_THIS_KIND", controller.read(router, request()).getBody().get("error"));
+            assertEquals("NO_CONFIGURATION_READ_FOR_THIS_KIND",
+                    controller.readConfiguration(router, request()).getBody().get("error"));
+        }
         assertEquals("DEVICE_DISABLED", controller.read("off", request()).getBody().get("error"));
         assertEquals("NOT_A_GENERIC_DEVICE", controller.read("fw", request()).getBody().get("error"));
         verify(admission, never()).submit(anyString(), anyString(), anyString(), anyString(), anyString());

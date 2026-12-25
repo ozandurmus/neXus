@@ -95,9 +95,12 @@ class GenericDeviceConnectionRunnerTest {
         store.due.add(due("d3", "cisco_apic", "192.0.2.3"));
         store.due.add(due("d4", "f5_bigip", "192.0.2.4:8443"));
         store.due.add(due("d5", "citrix_adc", "192.0.2.5:not-a-port"));
+        store.due.add(due("d6", "cisco_iosxr", "192.0.2.6"));
+        store.due.add(due("d7", "cisco_ios", "192.0.2.7"));
         new GenericDeviceConnectionRunner(store, new GenericDeviceProbe(dialer, Duration.ofSeconds(10)), NO_PINS).tick();
 
-        assertEquals(List.of("192.0.2.1 22", "192.0.2.2 2222", "192.0.2.3 443", "192.0.2.4 8443"), dialled);
+        assertEquals(List.of("192.0.2.1 22", "192.0.2.2 2222", "192.0.2.3 443", "192.0.2.4 8443", "192.0.2.6 22",
+                "192.0.2.7 22"), dialled);
         assertEquals(GenericDeviceConnectionRepository.Result.REACHABLE, store.states.get("d1").lastResult());
         assertEquals(GenericDeviceConnectionRepository.Result.NO_ROUTE_OR_REFUSED, store.states.get("d3").lastResult());
         assertEquals(GenericDeviceConnectionRepository.Result.NO_ROUTE_OR_REFUSED, store.states.get("d5").lastResult());
