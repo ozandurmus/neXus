@@ -18,6 +18,7 @@ import org.springframework.web.bind.annotation.RestController;
 
 import com.securityexpert.nexus.ui2.jobs.admission.ConfirmCapabilityIds;
 import com.securityexpert.nexus.ui2.jobs.diagnostic.ApicRead;
+import com.securityexpert.nexus.ui2.jobs.diagnostic.F5BigIpRead;
 import com.securityexpert.nexus.ui2.jobs.diagnostic.NetscalerRead;
 import com.securityexpert.nexus.ui2.jobs.switchread.NxosSwitchConfigRead;
 import com.securityexpert.nexus.ui2.jobs.switchread.NxosSwitchRead;
@@ -37,6 +38,7 @@ import com.securityexpert.nexus.ui2.persistence.jobrecords.JobRecordDao;
 import com.securityexpert.nexus.ui2.persistence.jobrecords.JobRow;
 import com.securityexpert.nexus.ui2.persistence.topology.JooqTopologySourceRepository;
 import com.securityexpert.nexus.ui2.persistence.topology.TopologySourceRepository;
+import com.securityexpert.nexus.ui2.platform.DeviceEnrollmentState;
 import com.securityexpert.nexus.ui2.service.privacy.PrivacyMaskingResponseBodyAdvice;
 import com.securityexpert.nexus.ui2.service.schedule.FamilySwitch;
 import com.securityexpert.nexus.ui2.service.schedule.ScheduledJobFamily;
@@ -125,15 +127,18 @@ public final class GenericDeviceController {
             row.put("last_checked_at", state == null ? null : state.lastCheckedAt().toString());
             row.put("state_changed_at", state == null ? null : state.stateChangedAt().toString());
             row.put("check_requested", pending.contains(device.deviceId()));
-            // A Cisco NX-OS switch, a Cisco APIC and a NetScaler have a regular read; the others stay "never read".
+            // A Cisco NX-OS switch, a Cisco APIC and a NetScaler have a regular read; the others stay "never read". An F5 has
+            // its confirm only: offered while it is DRAFT, and its outcome stays visible afterwards.
             boolean source = ApicRead.VENDOR.equals(device.vendorHint()) || NetscalerRead.VENDOR.equals(device.vendorHint());
-            boolean readSupported = source || NxosSwitchRead.VENDOR.equals(device.vendorHint());
+            boolean f5 = F5BigIpRead.VENDOR.equals(device.vendorHint());
+            boolean readSupported = source || NxosSwitchRead.VENDOR.equals(device.vendorHint())
+                    || f5 && device.enrollmentState() == DeviceEnrollmentState.DRAFT;
             var read = reads.getOrDefault(device.deviceId(), SwitchReadRepository.Summary.NEVER);
             row.put("enrollment_state", device.enrollmentState().name());
             row.put("read_supported", readSupported);
             row.put("identity_warning", readSupported && devices.findConfirmFacts(device.deviceId())
                     .map(f -> DeviceConfirmFacts.IDENTITY_MISMATCH_OPEN.equals(f.identityMismatchState())).orElse(false));
-            row.put("last_job", readSupported ? lastJob(device.deviceId()) : null);
+            row.put("last_job", readSupported || f5 ? lastJob(device.deviceId()) : null);
             row.put("last_successful_read_at", (source ? sources.latestCompleteRun(device.deviceId())
                     .map(TopologySourceRepository.Run::finishedAt) : read.lastReadAt()).map(Instant::toString).orElse(null));
             putSchedule(row, device, source, disabled, schedulingOn, now);
@@ -222,7 +227,9 @@ public final class GenericDeviceController {
         return view;
     }
 
-    /** The newest job of a switch, an APIC or a NetScaler when it is its confirm or read: in progress, or why it failed. */
+    /**
+     * The newest job of a switch, an APIC, a NetScaler or an F5 when it is its confirm or read: in progress, or why it failed.
+     */
     private Map<String, Object> lastJob(String deviceId) {
         JobRow job = jobs.findMostRecentByTargetDeviceId(deviceId).orElse(null);
         if (job == null) return null;
@@ -239,7 +246,7 @@ public final class GenericDeviceController {
             reason = before.reason().orElse(null);
         }
         boolean confirm = Set.of(ConfirmCapabilityIds.DEVICE_CONFIRM_CISCO_NXOS, ConfirmCapabilityIds.DEVICE_CONFIRM_CISCO_APIC,
-                ConfirmCapabilityIds.DEVICE_CONFIRM_CITRIX_ADC).contains(type);
+                ConfirmCapabilityIds.DEVICE_CONFIRM_CITRIX_ADC, ConfirmCapabilityIds.DEVICE_CONFIRM_F5_BIGIP).contains(type);
         if (!confirm && !Set.of(NxosSwitchRead.CAPABILITY, ApicRead.CAPABILITY, NetscalerRead.CAPABILITY).contains(type)) {
             return null;
         }

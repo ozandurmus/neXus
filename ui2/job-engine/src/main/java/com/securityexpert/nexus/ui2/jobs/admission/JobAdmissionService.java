@@ -8,6 +8,7 @@ import com.securityexpert.nexus.ui2.capability.Capability;
 import com.securityexpert.nexus.ui2.capability.CapabilityRegistry;
 import com.securityexpert.nexus.ui2.jobs.device.DeviceEnrollmentReadPort;
 import com.securityexpert.nexus.ui2.jobs.device.DeviceEnrollmentSnapshot;
+import com.securityexpert.nexus.ui2.jobs.diagnostic.F5BigIpRead;
 import com.securityexpert.nexus.ui2.jobs.discovery.DiscoveryRunReadPort;
 import com.securityexpert.nexus.ui2.jobs.discovery.DiscoveryRunSnapshot;
 import com.securityexpert.nexus.ui2.persistence.jobrecords.BackupJobAuthorization;
@@ -150,6 +151,15 @@ public final class JobAdmissionService {
                             + "enrollment confirm itself, EC-J1)");
         }
 
+        // F5 is a topology source only (F5_REGULAR_READ_CONTRACT_2026_12_25.md section 3): its own closed job list, in both
+        // directions, so no other scheduler or manual path can pick a unit up.
+        boolean f5Unit = F5BigIpRead.VENDOR.equals(device.get().vendorHint());
+        boolean f5Confirm = F5BigIpRead.CONFIRM_CAPABILITY.equals(capabilityId);
+        if ((f5Unit && !F5BigIpRead.DEVICE_CAPABILITIES.contains(capabilityId)) || (f5Confirm && !f5Unit)) {
+            return new AdmissionResult.Refused("F5_TOPOLOGY_SOURCE_ONLY",
+                    "capability " + capabilityId + " does not apply to device " + targetDeviceId);
+        }
+
         // 3. Idempotency (C2 §2.3): server-generates a key when the caller
         // supplies none; a collision on an existing key de-duplicates
         // rather than creating a second row.
@@ -186,7 +196,8 @@ public final class JobAdmissionService {
             return new AdmissionResult.Refused("CAPABILITY_NOT_EXECUTION_ELIGIBLE", "diagnostic gate is unavailable");
         }
         Optional<DeviceEnrollmentSnapshot> device = deviceEnrollmentReadPort.findEnrollment(targetDeviceId);
-        if (device.isEmpty() || device.get().disabled() || !device.get().permitsReadCollection()) {
+        if (device.isEmpty() || device.get().disabled() || !device.get().permitsReadCollection()
+                || F5BigIpRead.VENDOR.equals(device.get().vendorHint())) {
             return new AdmissionResult.Refused("DEVICE_NOT_ELIGIBLE", "diagnostic target is not enrolled and enabled");
         }
         return repository.createDiagnosticIfAllowed(UUID.randomUUID().toString(), idempotencyKey, targetDeviceId,

@@ -28,6 +28,9 @@ const REASON_WORDS: Readonly<Record<string, string>> = {
   TIMED_OUT: "timed out",
   OVER_LIMIT: "answer too large",
   AUTH_FAILED: "login failed",
+  TMSH_NOT_AVAILABLE: "the login has no tmsh shell",
+  F5_VERSION_NOT_ANSWERED: "the version command was not answered",
+  SSH_NEGOTIATION_FAILED: "no SSH algorithm in common",
   HOST_KEY_MISMATCH: "host key changed",
   TCP_CONNECT_FAILED: "no connection",
   SSH_CONNECT_TIMEOUT: "connection timed out",
@@ -37,7 +40,7 @@ const REASON_WORDS: Readonly<Record<string, string>> = {
   DEVICE_DISABLED: "disabled",
   DEVICE_NOT_ENROLLED: "identity not confirmed",
   RUN_ALREADY_ACTIVE: "a job is already running for this device",
-  SOURCE_RUN_LIMIT_REACHED: "too many APIC and NetScaler reads are already running",
+  SOURCE_RUN_LIMIT_REACHED: "too many logins of this kind are already running",
   NO_REGULAR_READ_FOR_THIS_KIND: "no regular read for this kind",
   NOT_A_GENERIC_DEVICE: "no longer registered",
 };

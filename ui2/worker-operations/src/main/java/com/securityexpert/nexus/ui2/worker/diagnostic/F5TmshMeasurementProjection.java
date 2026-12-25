@@ -21,11 +21,12 @@ import com.securityexpert.nexus.ui2.jobs.diagnostic.F5BigIpSshMeasurement.Row;
  *       {@code EMPTY} / {@code NOT_COMPLETE} (braces or a quoted text left open) / {@code TIMEOUT} / {@code OVER_LIMIT} /
  *       {@code CHANNEL_FAILED} / {@code NOT_TMSH};</li>
  *   <li>elapsed milliseconds, a size bucket, the line count, the pager prompts answered and the top level object count;</li>
- *   <li>property names one and two levels below an object, only in the shape {@code [a-z][a-z0-9-]{0,39}}. A second level
- *       name is taken from a {@code name value} line only: a line that opens a block or stands alone at that depth may be the
- *       name of an object (a profile, a member, a VLAN);</li>
- *   <li>whether an address carries a {@code %} route domain suffix, how many partitions occur (a count), and the REST form's
- *       secret shape booleans over property names ({@code true} marks the row {@code WITHDRAWN});</li>
+ *   <li>property names one, two and three levels below an object, only in the shape {@code [a-z][a-z0-9-]{0,39}}. A second
+ *       level name is taken from a {@code name value} line only: a line that opens a block or stands alone at that depth may be
+ *       the name of an object (a profile, a member, a VLAN), so those blocks are only counted. A third level name (a pool
+ *       member's property) is taken from a {@code name value} or a block opening line, never from a line standing alone;</li>
+ *   <li>yes or no: a {@code %} anywhere, an address with a {@code %} route domain suffix, a partition prefix on a name; how
+ *       many partitions occur (a count), and the REST form's secret shape booleans over property names ({@code true} marks the row {@code WITHDRAWN});</li>
  *   <li>for {@code show sys version} the major.minor number.</li>
  * </ul>
  *
@@ -89,9 +90,13 @@ public final class F5TmshMeasurementProjection {
             Map<String, Object> names = new LinkedHashMap<>();
             names.put("level1", List.copyOf(walk.level1));
             names.put("level2", List.copyOf(walk.level2));
+            names.put("level3", List.copyOf(walk.level3));
             names.put("notListed", walk.notListed.size());
             projection.put("propertyNames", names);
+            projection.put("level2BlockCount", walk.level2Blocks);
+            projection.put("percentPresent", walk.percent);
             projection.put("routeDomainSuffixPresent", walk.routeDomain);
+            projection.put("partitionPrefixPresent", walk.partitionPrefix);
             projection.put("partitionCount", walk.partitions.size());
         }
         if (parsed && row.version()) {
@@ -116,10 +121,14 @@ public final class F5TmshMeasurementProjection {
     private static final class Walk {
         final TreeSet<String> level1 = new TreeSet<>();
         final TreeSet<String> level2 = new TreeSet<>();
+        final TreeSet<String> level3 = new TreeSet<>();
         final Set<String> notListed = new HashSet<>();
         final Set<String> partitions = new HashSet<>();
         final Map<String, Boolean> secret = new LinkedHashMap<>();
         long objects;
+        long level2Blocks;
+        boolean percent;
+        boolean partitionPrefix;
         boolean routeDomain;
         String errorClass;
         String errorCode;
@@ -141,6 +150,7 @@ public final class F5TmshMeasurementProjection {
 
         private void line(String raw) {
             String line = raw.strip();
+            if (line.indexOf('%') >= 0) percent = true;
             if (ROUTE_DOMAIN.matcher(line).find()) routeDomain = true;
             boolean continuation = quoted;
             int before = depth;
@@ -164,12 +174,19 @@ public final class F5TmshMeasurementProjection {
             if (tokens.length > 1 && tokens[0].equals("partition")) partitions.add(tokens[1]);
             for (String token : tokens) pathPartition(token);
             boolean valued = tokens.length > 1 && !tokens[1].startsWith("{") && !tokens[0].endsWith("{");
+            if (before == 2 && opens) {
+                level2Blocks++;
+                int brace = line.indexOf('{');
+                prefix(line.substring(0, brace).strip());
+            }
+            boolean opening = opens && tokens.length > 1 && tokens[1].startsWith("{");
             if (before == 1) {
                 mark(tokens[0]);
                 list(level1, tokens[0]);
-            } else if (valued) {
+            } else if (valued || (before >= 3 && opening)) {
                 mark(tokens[0]);
                 if (before == 2) list(level2, tokens[0]);
+                else if (before == 3) list(level3, tokens[0]);
             }
         }
 
@@ -179,18 +196,28 @@ public final class F5TmshMeasurementProjection {
             String[] tokens = head.split("\\s+");
             String name = tokens[tokens.length - 1];
             if (head.startsWith("auth partition ")) partitions.add(name);
-            else if (name.indexOf('/') >= 0) {
-                String first = name.startsWith("/") ? name.substring(1) : name;
-                int slash = first.indexOf('/');
-                if (slash > 0) first = first.substring(0, slash);
-                if (!first.isEmpty() && !ADDRESS_PREFIX.matcher(first).matches()) partitions.add(first);
+            else prefix(name);
+        }
+
+        /** A {@code <partition>/<name>} object name; an {@code address/length} is not one. */
+        private void prefix(String name) {
+            if (name.indexOf('/') < 0) return;
+            String first = name.startsWith("/") ? name.substring(1) : name;
+            int slash = first.indexOf('/');
+            if (slash > 0) first = first.substring(0, slash);
+            if (!first.isEmpty() && !ADDRESS_PREFIX.matcher(first).matches()) {
+                partitions.add(first);
+                partitionPrefix = true;
             }
         }
 
         private void pathPartition(String value) {
             if (!value.startsWith("/")) return;
             int slash = value.indexOf('/', 1);
-            if (slash > 1) partitions.add(value.substring(1, slash));
+            if (slash > 1) {
+                partitions.add(value.substring(1, slash));
+                partitionPrefix = true;
+            }
         }
 
         /** Counts braces outside quoted text; true when the line opens a block (also one closed on the same line). */

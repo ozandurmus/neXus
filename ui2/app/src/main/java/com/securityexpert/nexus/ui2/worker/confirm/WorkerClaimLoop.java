@@ -65,7 +65,7 @@ public final class WorkerClaimLoop {
             com.securityexpert.nexus.ui2.jobs.diagnostic.NetscalerRead.CAPABILITY, ConfirmCapabilityIds.DEVICE_CONFIRM_CITRIX_ADC,
             com.securityexpert.nexus.ui2.jobs.diagnostic.CpHitCountRetentionMeasurement.CAPABILITY,
             com.securityexpert.nexus.ui2.jobs.diagnostic.F5BigIpCommandMeasurement.CAPABILITY,
-            com.securityexpert.nexus.ui2.jobs.diagnostic.F5BigIpSshMeasurement.CAPABILITY,
+            com.securityexpert.nexus.ui2.jobs.diagnostic.F5BigIpSshMeasurement.CAPABILITY, ConfirmCapabilityIds.DEVICE_CONFIRM_F5_BIGIP,
             com.securityexpert.nexus.ui2.jobs.diagnostic.CitrixAdcCommandMeasurement.CAPABILITY,
             com.securityexpert.nexus.ui2.jobs.pathvalidation.PathValidation.CAPABILITY,
             com.securityexpert.nexus.ui2.jobs.staticroute.StaticRoutePreview.CAPABILITY,
@@ -302,6 +302,14 @@ public final class WorkerClaimLoop {
     /** The Cisco ACI APIC enrolment confirm and the regular read (contract 2026-12-24 lane A4). */
     public WorkerClaimLoop withApicSource(com.securityexpert.nexus.ui2.worker.diagnostic.ApicSourceJobExecutor executor) {
         this.apicSourceExecutor = executor;
+        return this;
+    }
+
+    private com.securityexpert.nexus.ui2.worker.diagnostic.F5SourceJobExecutor f5SourceExecutor;
+
+    /** The F5 BIG-IP enrolment confirm (contract 2026-12-25 lane R5). */
+    public WorkerClaimLoop withF5Source(com.securityexpert.nexus.ui2.worker.diagnostic.F5SourceJobExecutor executor) {
+        this.f5SourceExecutor = executor;
         return this;
     }
 
@@ -889,6 +897,19 @@ public final class WorkerClaimLoop {
                     f5SshMeasurementExecutor.execute(claimed.jobId(),claimed.leaseEpoch(),job.targetDeviceId(),
                         hostOf(endpoint.addressRef()),com.securityexpert.nexus.ui2.jobs.diagnostic.F5BigIpSshMeasurement.SSH_PORT,
                         device.credentialReferenceId());
+                }
+                return true;
+            }
+            if (ConfirmCapabilityIds.DEVICE_CONFIRM_F5_BIGIP.equals(job.capabilityId())) {
+                if (f5SourceExecutor == null) {
+                    leaseRepository.transitionState(claimed.jobId(), claimed.leaseEpoch(), com.securityexpert.nexus.ui2.jobs.JobState.CLAIMED,
+                            com.securityexpert.nexus.ui2.jobs.JobState.REJECTED, "system:worker", "confirm_claim_time_device_check",
+                            "EXECUTOR_UNAVAILABLE");
+                } else {
+                    // The unit is registered by its HTTPS endpoint; the confirm uses SSH on the same address.
+                    f5SourceExecutor.confirm(claimed.jobId(), claimed.leaseEpoch(), job.targetDeviceId(),
+                            hostOf(endpoint.addressRef()), com.securityexpert.nexus.ui2.jobs.diagnostic.F5BigIpSshMeasurement.SSH_PORT,
+                            device.credentialReferenceId());
                 }
                 return true;
             }

@@ -524,6 +524,11 @@ public final class Ui2WorkerMain {
                 leaseRepository, attemptRepository, deviceRepository, readOnlySsh.withPasswordQuestionAnswer(), gateRegistry,
                 new com.securityexpert.nexus.ui2.persistence.diagnostic.JooqSystemLogMeasurementRepository(transactionBoundary),
                 com.securityexpert.nexus.ui2.jobs.diagnostic.F5BigIpSshMeasurement.Settings.fromEnvironment());
+        // F5 BIG-IP enrolment confirm (contract 2026-12-25 lane R5, V453), started by hand only: one login, S1, logout.
+        // A changed host key is refused in either stored trust mode, before the password is sent.
+        var f5SourceExecutor = new com.securityexpert.nexus.ui2.worker.diagnostic.F5SourceJobExecutor(
+                leaseRepository, attemptRepository, deviceRepository,
+                readOnlySsh.refusingChangedHostKey().withPasswordQuestionAnswer(), gateRegistry);
         // Citrix ADC read-only request measurement (PO 2026-12-23, V421): the MEASUREMENT_ONLY rows, each only while
         // UI2_CITRIX_ADC_MEASURE_ALLOWED names it (empty by default: nothing runs); pinned certificate as for F5 and APIC.
         var citrixAdcCommandMeasurementExecutor = new com.securityexpert.nexus.ui2.worker.diagnostic.CitrixAdcCommandMeasurementJobExecutor(
@@ -657,6 +662,7 @@ public final class Ui2WorkerMain {
                     .withApicCommandMeasurement(apicCommandMeasurementExecutor)
                     .withApicSource(apicSourceExecutor)
                     .withNetscalerSource(netscalerSourceExecutor)
+                    .withF5Source(f5SourceExecutor)
                     .withCredentialCanary(credentialCanaryExecutor)
                     .withPathValidation(pathValidationExecutor)
                     .withStaticRoutePreview(staticRoutePreviewExecutor)

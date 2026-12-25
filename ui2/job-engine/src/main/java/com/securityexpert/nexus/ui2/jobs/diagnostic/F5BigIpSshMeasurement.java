@@ -29,6 +29,8 @@ import com.securityexpert.nexus.ui2.platform.OverwatchEnv;
  *       {@code UNKNOWN}, so no other job can issue it.</li>
  *   <li>A row is issuable only while the server setting {@value #ALLOWED_SETTING} names it; empty or unset (the default) means
  *       nothing runs, and an unknown token makes the whole setting refuse.</li>
+ *   <li>It runs on one unit only: the opaque device id the server setting {@value #DEVICE_SETTING} names (2026-12-25, D-5);
+ *       empty or unset (the default) means no unit.</li>
  *   <li>No {@code show running-config}, {@code modify}, {@code create}, {@code cd} or shell command exists here.</li>
  * </ul>
  */
@@ -49,6 +51,9 @@ public final class F5BigIpSshMeasurement {
     public static final long RUN_CEILING_MS = 15L * 60L * 1000L;
     /** One row per enabled literal, comma separated row ids ({@code S1,S2}); empty = nothing runs. */
     public static final String ALLOWED_SETTING = "UI2_F5_SSH_MEASURE_ALLOWED";
+
+    /** The opaque device id of the one unit the measurement may run on; empty = no unit. */
+    public static final String DEVICE_SETTING = "UI2_F5_SSH_MEASURE_DEVICE";
 
     /** The ten rows in the approved order: literal and timeout (the Nexus limits: 30, 60 or 120 s). */
     public enum Row {
@@ -130,7 +135,14 @@ public final class F5BigIpSshMeasurement {
         private final List<Row> allowedRows;
         private final boolean allowedSettingInvalid;
 
+        private final String deviceId;
+
         public Settings(String allowed) {
+            this(allowed, null);
+        }
+
+        public Settings(String allowed, String deviceId) {
+            this.deviceId = deviceId == null ? "" : deviceId.strip();
             boolean invalid = false;
             Set<Row> named = EnumSet.noneOf(Row.class);
             if (allowed != null && !allowed.isBlank()) {
@@ -152,8 +164,11 @@ public final class F5BigIpSshMeasurement {
         }
 
         public static Settings from(Function<String, String> environment) {
-            return new Settings(OverwatchEnv.get(environment, ALLOWED_SETTING));
+            return new Settings(OverwatchEnv.get(environment, ALLOWED_SETTING), OverwatchEnv.get(environment, DEVICE_SETTING));
         }
+
+        /** True only for the exact device id the setting names (identifiers are opaque); false while it is empty. */
+        public boolean permitsDevice(String candidate) { return !deviceId.isEmpty() && deviceId.equals(candidate); }
 
         /** The enabled rows in the approved issue order; empty when the setting is unset, empty or names an unknown token. */
         public List<Row> allowedRows() { return allowedRows; }

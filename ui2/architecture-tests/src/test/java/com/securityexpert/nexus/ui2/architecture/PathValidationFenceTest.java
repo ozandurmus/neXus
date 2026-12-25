@@ -241,12 +241,22 @@ class PathValidationFenceTest {
                 .replace("'device_confirm_cisco_apic',", "'device_confirm_cisco_apic','device_confirm_citrix_adc',")
                 .replace("'citrix_adc_command_measurement',", "'citrix_adc_command_measurement','netscaler_topology_read',"),
                 caseBody(Files.readString(migrations.resolve(netscalerRead))));
+        // V453 (F5 BIG-IP enrolment confirm, PO 2026-12-25) is V446's mapping plus the confirm in the inventory branch, and
+        // nothing else.
+        String f5Confirm;
+        try (var found = Files.list(migrations)) {
+            f5Confirm = found.map(p -> p.getFileName().toString())
+                    .filter(n -> n.endsWith("__f5_bigip_confirm.sql")).findFirst().orElseThrow();
+        }
+        assertEquals(caseBody(Files.readString(migrations.resolve(netscalerRead)))
+                .replace("'device_confirm_citrix_adc',", "'device_confirm_citrix_adc','device_confirm_f5_bigip',"),
+                caseBody(Files.readString(migrations.resolve(f5Confirm))));
         try (var files = Files.list(migrations)) {
             assertEquals(List.of("V178__pan_config_sync_remediation.sql", "V188__path_analysis_validation.sql",
                     "V207__credential_failure_alert.sql", "V212__asa_failover_readiness.sql",
                     "V247__fgt_failover_readiness.sql", "V252__static_route_r0_preview.sql",
                     "V258__script_execution_slice2.sql", "V297__fgt_failover_execution.sql", refresh, nexus, retention, f5, apic, citrix, f5Ssh, nxosSwitch,
-                    apicRead, nxosConfig, netscalerRead),
+                    apicRead, nxosConfig, netscalerRead, f5Confirm),
                     files.map(p -> p.getFileName().toString()).filter(n -> {
                         try {
                             return Files.readString(migrations.resolve(n)).contains("CREATE OR REPLACE FUNCTION ui2_job_module")

@@ -35,6 +35,8 @@ import com.securityexpert.nexus.ui2.worker.transport.ssh.SshExecTransport;
  * security_admin-started measurement of the enabled tmsh rows on one BIG-IP unit over SSH, on the Nexus switch pattern.
  *
  * <ul>
+ *   <li>Before any session: the unit is the one {@value F5BigIpSshMeasurement#DEVICE_SETTING} names and no earlier job
+ *       sent it a command (the measurement runs once).</li>
  *   <li>Before any session: an enabled {@code f5_bigip} gateway (enrolled or {@code DRAFT}) with its registered endpoint, at
  *       least one row enabled by {@value F5BigIpSshMeasurement#ALLOWED_SETTING}, every enabled row's own gate resolving.
  *       Otherwise the job is rejected and nothing is contacted.</li>
@@ -104,6 +106,14 @@ public final class F5BigIpSshMeasurementJobExecutor {
                     settings.allowedSettingInvalid() ? "F5_SSH_MEASUREMENT_SETTING_INVALID" : "F5_SSH_MEASUREMENT_NOT_ALLOWED");
             return;
         }
+        if (!settings.permitsDevice(deviceId)) {
+            reject(jobId, epoch, "F5_SSH_MEASUREMENT_DEVICE_NOT_NAMED");
+            return;
+        }
+        if (alreadyMeasured(jobId, deviceId)) {
+            reject(jobId, epoch, "F5_SSH_MEASUREMENT_ALREADY_RUN");
+            return;
+        }
         for (Row row : rows) {
             if (F5BigIpSshMeasurement.issuable(row.literal(), settings, gates).isEmpty()) {
                 reject(jobId, epoch, "F5_SSH_MEASUREMENT_GATE_NOT_KNOWN");
@@ -170,6 +180,22 @@ public final class F5BigIpSshMeasurementJobExecutor {
             if (shell != null) shell.close();
             if (session != null) ssh.disconnect(session);
         }
+    }
+
+    /** True when another job's stored projection says a command reached this unit; a refused login sent none. */
+    private boolean alreadyMeasured(String jobId, String deviceId) {
+        for (Row row : F5BigIpSshMeasurement.ISSUE_ORDER) {
+            for (var earlier : measurements.list(Optional.of(deviceId), Optional.of(F5BigIpSshMeasurement.VENDOR),
+                    Optional.of(row.source()), 50)) {
+                if (jobId.equals(earlier.jobId())) continue;
+                try {
+                    if (json.readTree(earlier.summaryJson()).path("commandSent").asBoolean(true)) return true;
+                } catch (java.io.IOException unreadable) {
+                    return true;
+                }
+            }
+        }
+        return false;
     }
 
     /** The terminal reason of a failed login: the transport's safe refusal class, else the shared connect reason. */

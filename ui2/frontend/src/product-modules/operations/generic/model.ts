@@ -44,7 +44,8 @@ export const kindLabel = (vendor: string): string => KIND_LABELS[vendor] ?? vend
 export const identityNotConfirmed = (d: GenericDeviceRow): boolean => d.read_supported && d.enrollment_state === "DRAFT";
 
 /** Of the kinds with a regular read only: the others have nothing that could have been read. */
-export const neverRead = (d: GenericDeviceRow): boolean => d.read_supported && !d.last_successful_read_at;
+export const neverRead = (d: GenericDeviceRow): boolean =>
+  d.read_supported && d.vendor !== "f5_bigip" && !d.last_successful_read_at;
 
 const FAILED_JOB_STATES = new Set(["FAILED", "REJECTED", "OUTCOME_UNKNOWN"]);
 
@@ -67,7 +68,11 @@ export interface ReadState {
 }
 
 export function readState(d: GenericDeviceRow): ReadState {
-  if (!d.read_supported) return { tone: "neutral", word: "no regular read", at: null, detail: null, rank: null };
+  if (!d.read_supported) {
+    // An F5 has a confirm and no read yet: what the confirm left is said on hover.
+    const confirmed = d.vendor === "f5_bigip" && d.enrollment_state !== "DRAFT" ? "confirmed, unit identity UNKNOWN" : null;
+    return { tone: "neutral", word: "no regular read", at: null, detail: confirmed, rank: null };
+  }
   const detail = jobWords(d);
   if (jobRunning(d)) {
     return { tone: "unknown", word: d.last_job?.kind === "confirm" ? "confirming identity" : "reading", at: null, detail, rank: 3 };
