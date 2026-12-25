@@ -431,6 +431,8 @@ export interface TopologyMiddleGateway {
   readonly records: number;
   /** Records that name another device for this gateway. */
   readonly against: number;
+  /** "DEVICE_READ", "PATH_RECORDS", or "NONE" for a gateway with no known device; absent on an older server. */
+  readonly evidence?: string;
 }
 export interface TopologyMiddleAttachment {
   readonly gateway_id: string;

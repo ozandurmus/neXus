@@ -81,7 +81,7 @@ export function MapList({ model, visible, selected, matches, overlay, onSelect, 
                 kindWord(d), name(d.id, d.name),
                 gateways.length ? `${gateways.slice(0, 5).join(", ")}${gateways.length > 5 ? ` +${gateways.length - 5} more` : ""}` : "none known",
                 between.model.connected.get(d.id)?.length ?? 0,
-                d.evidence === "DEVICE_READ" ? "read from the device" : "path records",
+                d.evidence === "DEVICE_READ" ? "read from the device" : d.evidence === "NONE" ? "none" : "path records",
                 middleAge(d, between.middle), middleMark(d.id),
               ];
             })} />

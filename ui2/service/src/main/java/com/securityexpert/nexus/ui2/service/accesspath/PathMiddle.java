@@ -45,7 +45,11 @@ import com.securityexpert.nexus.ui2.service.pathanalysis.topology.TopologyInput;
  *       destination ("onward") or back to its source ("return"). Several candidate units must agree on it.</li>
  *   <li>A device read that holds the address wins over records. Switches that hold one HSRP group and virtual address
  *       are one device. An address that two unrelated read devices hold has no holder. A device of the records and a read
- *       device are one only when the records give the former an address the latter holds, never by name.</li>
+ *       device are one when the records give the former an address the latter holds, or when both have the same kind and
+ *       the same set of member names, their sites do not contradict, and only one read device has that set. Two read
+ *       devices are never joined by name, nor is a part of a name set.</li>
+ *   <li>A gateway without a device that is the default route or a public address for enough firewalls of one site is a
+ *       device of the kind {@code unknown}: it has no name, vendor or member.</li>
  *   <li>Without a read: onward records naming a switch, router or fabric;
  *       else return records naming one, on a default route or an address two or more firewalls use; else a load
  *       balancer. Equal counts decide nothing.</li>
@@ -62,9 +66,13 @@ final class PathMiddle {
     static final String ACI = "aci";
     static final String LOAD_BALANCER = "load_balancer";
     static final String OTHER = "other";
+    /** A gateway that enough firewalls send to and that nothing names a device for. */
+    static final String UNKNOWN_DEVICE = "unknown";
 
     static final String PATH_RECORDS = "PATH_RECORDS";
     static final String DEVICE_READ = "DEVICE_READ";
+    /** Neither: an unknown device and its gateway. */
+    static final String NO_EVIDENCE = "NONE";
 
     /* Why a gateway has no device in the drawing ({@code left_out}); no word is a key the masked answer rewrites. */
     static final String NO_RECORD = "no_record";
@@ -82,7 +90,11 @@ final class PathMiddle {
     private static final int SWITCHING_USERS = 3;
     private static final List<String> SWITCHING = List.of(SWITCH, ROUTER, ACI);
 
-    private static final List<String> KIND_ORDER = List.of(SWITCH, ROUTER, ACI, LOAD_BALANCER, OTHER);
+    /** Firewalls of one site that make an unnamed gateway a box of its own, and how many such boxes one site gets. */
+    private static final int UNKNOWN_USERS = 3;
+    private static final int UNKNOWN_PER_SITE = 3;
+
+    private static final List<String> KIND_ORDER = List.of(SWITCH, ROUTER, ACI, LOAD_BALANCER, OTHER, UNKNOWN_DEVICE);
     private static final Pattern DIGITS = Pattern.compile("[0-9]+");
     private static final ObjectMapper MAPPER = new ObjectMapper();
 
@@ -108,7 +120,7 @@ final class PathMiddle {
      * no device read of their own.
      */
     record Gateway(String id, String deviceId, String address, String network, boolean outside, int records, int against,
-            int pieces, int inferred) {
+            int pieces, int inferred, String evidence) {
     }
 
     record Attachment(String gatewayId, String nodeId, String address, List<String> otherAddresses, String interfaceName,
@@ -310,6 +322,8 @@ final class PathMiddle {
         private final Set<String> members = new TreeSet<>();
         private final Set<Integer> records = new TreeSet<>();
         private final List<Group> gateways = new ArrayList<>();
+        /** The site of an unknown device: its firewalls', not its network's. */
+        private String site;
         /** Set for a device that was read. */
         private ReadObject read;
         /** Record names added to the read names that the read does not prove to be one object. */
@@ -325,6 +339,10 @@ final class PathMiddle {
     }
 
     private record Held(Group gateway, DeviceDraft device, int records, int against) {
+    }
+
+    /** A gateway without a device that {@code firewalls} of one {@code site} ("" not known) send to. */
+    private record Unnamed(Group gateway, String reason, String site, int firewalls) {
     }
 
     /** What joins for the drawing: one next hop address on one network. {@code only} names a segment that never joins. */
@@ -487,6 +505,79 @@ final class PathMiddle {
             }
             byHop.replaceAll((hop, device) -> device == named ? read : device);
         });
+    }
+
+    /**
+     * A device of the records and the one read device of the same kind with the same set of member names are one object,
+     * unless their sites contradict. A router of the records counts as a switch, as it is drawn as one. With several read
+     * devices of that set, nothing is joined.
+     */
+    private static void joinByName(Map<Net, List<Piece>> nets, Map<String, DeviceDraft> byHop, List<ReadObject> objects,
+            Map<ReadObject, DeviceDraft> readDrafts, Map<Integer, Map<Long, Set<String>>> blocks) {
+        for (DeviceDraft named : new LinkedHashSet<>(byHop.values())) {
+            if (named.read != null) {
+                continue;
+            }
+            Set<String> wanted = lower(named.members);
+            List<ReadObject> same = objects.stream().filter(o -> {
+                DeviceDraft drawn = readDrafts.get(o);
+                return lower(drawn == null ? o.names : drawn.members).equals(wanted);
+            }).toList();
+            DeviceDraft read = same.size() == 1 ? readDrafts.get(same.get(0)) : null;
+            if (read == null || !(read.kind.equals(named.kind) || SWITCH.equals(read.kind) && ROUTER.equals(named.kind))) {
+                continue;
+            }
+            Set<String> ofRecords = new TreeSet<>();
+            Set<String> ofRead = new TreeSet<>(same.get(0).sites);
+            Set<String> firewallsOfRecords = new TreeSet<>();
+            Set<String> firewallsOfRead = new TreeSet<>();
+            nets.values().forEach(pieces -> pieces.forEach(p -> {
+                if (p.said.stream().anyMatch(o -> byHop.get(o.hop()) == named)) {
+                    site(blocks, p.segment, p.key.address()).ifPresent(ofRecords::add);
+                    firewallsOfRecords.addAll(p.sites);
+                }
+                if (p.read == read) {
+                    site(blocks, p.segment, p.key.address()).ifPresent(ofRead::add);
+                    firewallsOfRead.addAll(p.sites);
+                }
+            }));
+            // Where the networks have no location, the firewalls' sites say where each stands.
+            if (!compatible(ofRecords.isEmpty() ? firewallsOfRecords : ofRecords,
+                    ofRead.isEmpty() ? firewallsOfRead : ofRead)) {
+                continue;
+            }
+            read.records.addAll(named.records);
+            read.aliases.add(named);
+            byHop.replaceAll((hop, device) -> device == named ? read : device);
+        }
+    }
+
+    private static Set<String> lower(Set<String> names) {
+        Set<String> out = new TreeSet<>();
+        names.forEach(n -> out.add(n.toLowerCase(Locale.ROOT)));
+        return out;
+    }
+
+    /** The site with the most of the firewalls that send here by default, or at all when the address is public. */
+    private static Unnamed unnamed(Group gateway, String reason, Map<String, String> boxOfNode, Map<String, String> copies,
+            Map<String, String> siteOfBox) {
+        boolean outside = Ipv4Prefix.parse(gateway.address()).orElseThrow().globallyReachable();
+        Map<String, Set<String>> bySite = new TreeMap<>();
+        gateway.uses().forEach((node, use) -> {
+            String box = boxOfNode.get(node);
+            if (!copies.containsKey(box) && (outside || use.defaultRoute)) {
+                bySite.computeIfAbsent(siteOfBox.getOrDefault(box, ""), k -> new TreeSet<>()).add(box);
+            }
+        });
+        String site = "";
+        int most = 0;
+        for (Map.Entry<String, Set<String>> of : bySite.entrySet()) {
+            if (of.getValue().size() > most) {
+                site = of.getKey();
+                most = of.getValue().size();
+            }
+        }
+        return new Unnamed(gateway, reason, site, most);
     }
 
     /** The devices the first tier with observations names most often: none, one, or several that tie. */
@@ -736,6 +827,14 @@ final class PathMiddle {
         });
         Map<ReadObject, DeviceDraft> readDrafts = new HashMap<>();
         merge(assignReads(nets, holder, readDrafts, byHop, boxOfNode), byHop);
+        joinByName(nets, byHop, objects, readDrafts, blocks);
+        Map<String, String> siteOfBox = new HashMap<>();
+        siteOfNode.forEach((node, site) -> {
+            if (boxOfNode.containsKey(node)) {
+                siteOfBox.merge(boxOfNode.get(node), site, (a, b) -> a.compareTo(b) <= 0 ? a : b);
+            }
+        });
+        List<Unnamed> unnamed = new ArrayList<>();
 
         List<Held> held = new ArrayList<>();
         List<Unheld> unheld = new ArrayList<>();
@@ -760,7 +859,13 @@ final class PathMiddle {
                             : said.isEmpty() ? NO_RECORD
                             : leaders(said, byHop, users(group.pieces, boxOfNode)).devices().isEmpty() ? RECORD_NOT_USABLE
                             : RECORDS_DISAGREE;
-                    leftOut.merge(reason, 1, Integer::sum);
+                    Unnamed candidate = HELD_BY_FIREWALL.equals(reason) ? null
+                            : unnamed(group, reason, boxOfNode, copies, siteOfBox);
+                    if (candidate != null && candidate.firewalls() >= UNKNOWN_USERS) {
+                        unnamed.add(candidate);
+                    } else {
+                        leftOut.merge(reason, 1, Integer::sum);
+                    }
                     continue;
                 }
                 Set<Integer> forIt = new TreeSet<>();
@@ -777,6 +882,24 @@ final class PathMiddle {
                 held.add(new Held(group, group.device, forIt.size(), against.size()));
             }
         });
+
+        // The unnamed gateways most firewalls of a site send to are boxes of their own; the others stay counted.
+        unnamed.sort(Comparator.comparing(Unnamed::site).thenComparingInt(u -> -u.firewalls())
+                .thenComparingLong(u -> Ipv4Prefix.parseHost(u.gateway().address()).orElseThrow().host())
+                .thenComparing(u -> network(u.gateway().segment()))
+                .thenComparing(u -> String.join(",", u.gateway().uses().keySet())));
+        Map<String, Integer> boxed = new HashMap<>();
+        for (Unnamed u : unnamed) {
+            if (boxed.merge(u.site(), 1, Integer::sum) > UNKNOWN_PER_SITE) {
+                leftOut.merge(u.reason(), 1, Integer::sum);
+                continue;
+            }
+            DeviceDraft device = new DeviceDraft("u:" + u.gateway().address() + "/" + network(u.gateway().segment()) + "/"
+                    + String.join(",", u.gateway().uses().keySet()), UNKNOWN_DEVICE, "");
+            device.site = u.site().isEmpty() ? null : u.site();
+            device.gateways.add(u.gateway());
+            held.add(new Held(u.gateway(), device, 0, 0));
+        }
 
         // Links between middle objects, and a load balancer beside a firewall.
         Map<List<DeviceDraft>, Set<Integer>> middleLinks = new LinkedHashMap<>();
@@ -811,8 +934,9 @@ final class PathMiddle {
                             .max(Comparator.naturalOrder()).orElse(null);
             boolean together = d.members.size() > 1 && (d.read == null || d.unproven);
             devices.add(new Device(id, d.kind, d.vendor, List.copyOf(d.members), together,
-                    most(gatewaySites).orElse(null), d.read != null ? DEVICE_READ : PATH_RECORDS, d.records.size(),
-                    readAt));
+                    UNKNOWN_DEVICE.equals(d.kind) ? d.site : most(gatewaySites).orElse(null),
+                    UNKNOWN_DEVICE.equals(d.kind) ? NO_EVIDENCE : d.read != null ? DEVICE_READ : PATH_RECORDS,
+                    d.records.size(), readAt));
         }
 
         List<Held> placed = held.stream().filter(h -> deviceIds.containsKey(h.device()))
@@ -835,7 +959,8 @@ final class PathMiddle {
             }
             gateways.add(new Gateway(id, deviceIds.get(h.device()), h.gateway().address(),
                     network.isEmpty() ? null : network, outside, h.records(), h.against(), h.gateway().pieces.size(),
-                    inferred));
+                    inferred, UNKNOWN_DEVICE.equals(h.device().kind) ? NO_EVIDENCE
+                            : h.gateway().pieces.stream().anyMatch(p -> p.read == h.device()) ? DEVICE_READ : PATH_RECORDS));
         }
 
         List<Attachment> attachments = new ArrayList<>();

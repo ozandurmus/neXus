@@ -220,7 +220,7 @@ function BuiltMap({ data, reload }: { readonly data: TopologyMapResponse; readon
   const hiddenMatches = found.matches.length - matches.length;
   const shownUnits = model.units.filter((u) => visible.has(u.id)).length;
   const allVendors = [...new Set([
-    ...model.units.map((u) => u.vendor), ...(simple ? [...between!.devices.values()].map((d) => d.vendor) : []),
+    ...model.units.map((u) => u.vendor), ...(simple ? [...between!.devices.values()].map((d) => d.vendor).filter(Boolean) : []),
   ])].sort();
   const betweenFound = useMemo(() => (between ? searchSwitches(between, model, query) : null), [between, model, query]);
   const betweenPath = useMemo(() => (between && overlay ? pathOnSwitches(between, overlay) : null), [between, overlay]);

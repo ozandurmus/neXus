@@ -141,6 +141,7 @@ public final class PathMiddleService implements MapMiddleSource {
             row.put("against", g.against());
             row.put("pieces", g.pieces());
             row.put("inferred", g.inferred());
+            row.put("evidence", g.evidence());
             return row;
         }).toList());
         out.put("attachments", r.attachments().stream().map(a -> {

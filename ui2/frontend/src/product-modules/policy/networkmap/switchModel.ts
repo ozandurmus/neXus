@@ -17,6 +17,9 @@ export function usableMiddle(data: TopologyMapResponse): TopologyMiddle | null {
   return m && m.status === "BUILT" && lists!.every(Array.isArray) ? m : null;
 }
 
+/** A gateway that firewalls send to and that nothing names a device for: a box of its own with no name or vendor. */
+export const UNKNOWN_KIND = "unknown";
+
 /** One connection of a firewall box to a middle device. */
 export interface FwConnection {
   readonly deviceId: string;
@@ -83,7 +86,10 @@ function nameOf(node: TopologyMapNode): string | null {
 }
 
 export function buildSwitchModel(data: TopologyMapResponse, middle: TopologyMiddle): SwitchModel {
-  const devices = new Map([...middle.devices].sort((a, b) => byText(`${a.name}|${a.id}`, `${b.name}|${b.id}`)).map((d) => [d.id, d]));
+  // A device nothing names is called by the gateway it stands for.
+  const named = middle.devices.map((d) => (d.kind === UNKNOWN_KIND
+    ? { ...d, name: `Device not known: gateway ${middle.gateways.find((g) => g.device_id === d.id)?.address ?? "UNKNOWN"}` } : d));
+  const devices = new Map(named.sort((a, b) => byText(`${a.name}|${a.id}`, `${b.name}|${b.id}`)).map((d) => [d.id, d]));
   const gateways = new Map([...middle.gateways].filter((g) => devices.has(g.device_id))
     .sort((a, b) => byText(`${a.address}|${a.id}`, `${b.address}|${b.id}`)).map((g) => [g.id, g]));
   const nodes = [...data.nodes].sort((a, b) =>

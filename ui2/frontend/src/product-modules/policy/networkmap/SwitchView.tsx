@@ -25,7 +25,7 @@ import {
 } from "./switchLayout";
 import { hopWords, litIds, pathNote, placeOf, type Hit, type SwitchPass, type SwitchPath } from "./switchFocus";
 import {
-  addressesTowards, byText, fitName, hangsOn, kindWord, linkName, plural, portKey, shortAddress, shortName, siteWord, type FwBox, type SwitchModel,
+  UNKNOWN_KIND, addressesTowards, byText, fitName, hangsOn, kindWord, linkName, plural, portKey, shortAddress, shortName, siteWord, type FwBox, type SwitchModel,
 } from "./switchModel";
 
 /** The width drawn for when the screen cannot be measured. */
@@ -50,7 +50,8 @@ export function pillText(box: FwBox, deviceId: string, port: string, full: boole
 /** Where the addresses and the gateway holders come from, with the age of each. */
 export function evidenceLine(data: TopologyMapResponse, middle: TopologyMiddle, now: Date = new Date()): string {
   const age = (at: string | null | undefined) => (at ? relativeAge(at, now) : "UNKNOWN");
-  const read = middle.devices.filter((d) => d.evidence === "DEVICE_READ");
+  const devices = middle.devices.filter((d) => d.kind !== UNKNOWN_KIND);
+  const read = devices.filter((d) => d.evidence === "DEVICE_READ");
   const oldestRead = read.map((d) => d.read_at).filter((at): at is string => !!at).sort(byText)[0];
   const own = `Addresses come from the firewalls' own inventory (oldest read ${age(data.counts?.oldest_collected_at)}).`;
   if (middle.records === 0) {
@@ -58,7 +59,7 @@ export function evidenceLine(data: TopologyMapResponse, middle: TopologyMiddle, 
   }
   const records = `Which device holds a gateway comes from ${plural(middle.records, "path record")} (oldest ${age(middle.oldest_record_at)}, newest ${age(middle.newest_record_at)})`;
   return read.length
-    ? `${own} ${records}; ${read.length} of ${plural(middle.devices.length, "device")} read from the device (oldest read ${age(oldestRead)}), the others not read from the switch itself.`
+    ? `${own} ${records}; ${read.length} of ${plural(devices.length, "device")} read from the device (oldest read ${age(oldestRead)}), the others not read from the switch itself.`
     : `${own} ${records}, not read from the switch itself.`;
 }
 
@@ -130,6 +131,9 @@ interface DrawingProps {
   readonly onSite: (site: string | null) => void;
 }
 
+/** At most this many firewalls are named in a device box that has none under it. */
+const BOX_NAMES = 3;
+
 /** Under this width a device box has no room for gateway buttons beside its title. */
 const WIDE_DEVICE = 480;
 
@@ -140,9 +144,16 @@ function DeviceBox({ model, placed, opacity, match, pointing }: {
 }) {
   const device = model.devices.get(placed.id)!;
   const shape = shapeOf(device.kind);
-  const color = SHAPE_COLOR[shape];
+  // Nothing names this device: a dashed box without an icon or a vendor, in the outside tone for a public address.
+  const unknown = device.kind === UNKNOWN_KIND;
+  const open = unknown && [...model.gateways.values()].some((g) => g.device_id === device.id && g.outside);
+  const color = unknown ? (open ? TONE_COLOR.outside : m3.outline) : SHAPE_COLOR[shape];
+  const count = model.connected.get(device.id)?.length ?? 0;
+  const names = placed.elsewhere.length
+    ? `${placed.elsewhere.slice(0, BOX_NAMES).join(", ")}${placed.elsewhere.length > BOX_NAMES ? `, +${placed.elsewhere.length - BOX_NAMES} more` : ""}`
+    : null;
   const sub = [
-    `${kindWord(device)} · ${hangsOn(model, device)}`,
+    unknown ? `${plural(count, "firewall")} ${count === 1 ? "sends" : "send"} to it` : `${kindWord(device)} · ${hangsOn(model, device)}`,
     placed.linkedTo.length ? `linked to ${placed.linkedTo.join(", ")}` : null,
   ].filter(Boolean).join(" · ");
   // A searched gateway comes first, so that those shown include it.
@@ -150,19 +161,20 @@ function DeviceBox({ model, placed, opacity, match, pointing }: {
   const extra = placed.width >= WIDE_DEVICE ? sorted.slice(0, 2) : sorted.filter((id) => match.has(`gw:${id}`)).slice(0, 1);
   const rest = sorted.length - extra.length;
   const marked = vendorMark(device.vendor) !== "?";
-  const room = placed.width - 74 - (marked ? 36 : 0) - extra.length * 140 - (rest ? 110 : 0);
+  const room = placed.width - (unknown ? 30 : 74) - (marked ? 36 : 0) - extra.length * 140 - (rest ? 110 : 0);
   return (
     <div data-testid={`switch-device-${placed.id}`} data-kind={device.kind} data-faded={opacity(`dev:${placed.id}`) < 1} data-match={match.has(`dev:${placed.id}`)}
-      style={{ ...at(placed.x, placed.y, placed.width, placed.height), opacity: opacity(`dev:${placed.id}`), background: SHAPE_FILL[shape], border: `2px solid ${color}`, borderRadius: 14, display: "flex", alignItems: "center", gap: 6, paddingRight: 8, overflow: "hidden", ...ring(match.has(`dev:${placed.id}`)) }}>
-      <button type="button" {...pointing({ kind: "device", id: placed.id })} aria-label={`${device.name}: ${sub} · ${makeWord(device.vendor)}`}
-        style={{ ...button, border: 0, background: "transparent", display: "flex", alignItems: "center", gap: 12, padding: "0 4px 4px 12px", flex: 1, minWidth: 0, height: "100%" }}>
-        <ProductIcon shape={shape} vendor={device.vendor} />
+      style={{ ...at(placed.x, placed.y, placed.width, placed.height), opacity: opacity(`dev:${placed.id}`), background: unknown ? m3.scLowest : SHAPE_FILL[shape], border: `2px ${unknown ? "dashed" : "solid"} ${color}`, borderRadius: 14, display: "flex", alignItems: "center", gap: 6, paddingRight: 8, overflow: "hidden", ...ring(match.has(`dev:${placed.id}`)) }}>
+      <button type="button" {...pointing({ kind: "device", id: placed.id })} aria-label={[`${device.name}: ${sub}`, unknown ? null : makeWord(device.vendor), names].filter(Boolean).join(" · ")}
+        style={{ ...button, border: 0, background: "transparent", display: "flex", alignItems: "center", gap: 12, padding: names ? "0 4px 0 12px" : "0 4px 4px 12px", flex: 1, minWidth: 0, height: "100%" }}>
+        {unknown ? null : <ProductIcon shape={shape} vendor={device.vendor} />}
         <span style={{ minWidth: 0, display: "block" }}>
           <span style={{ display: "flex", alignItems: "center", gap: 6 }}>
-            <Name name={device.name} width={room} size={16} color={SHAPE_INK[shape]} />
-            <VendorMark vendor={device.vendor} />
+            <Name name={device.name} width={room} size={names ? 13.5 : 16} color={open ? TONE_INK.outside : SHAPE_INK[shape]} />
+            {unknown ? null : <VendorMark vendor={device.vendor} />}
           </span>
           <span style={{ display: "block", fontSize: 12, color: m3.onSurfaceVar, ...ellipsis }}>{sub}</span>
+          {names ? <span data-testid="map-box-firewalls" style={{ display: "block", fontSize: 11, lineHeight: "13px", fontWeight: 700, ...ellipsis }}>{names}</span> : null}
         </span>
       </button>
       {extra.map((id) => (

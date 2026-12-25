@@ -778,3 +778,54 @@ describe("the simple map matches the drawing", () => {
     expect(screen.getByTestId("map-counts").getAttribute("title")).toContain("firewall devices read");
   });
 });
+
+describe("one box per device, the internet side, no empty box", () => {
+  /** The estate with a gateway no device is known for, on seven firewalls, and a switch nothing hangs under. */
+  function withUnknown(): TopologyMapResponse {
+    const data = estate();
+    const middle = data.middle!;
+    return {
+      ...data,
+      middle: {
+        ...middle,
+        devices: [...middle.devices, device("md-u", "unknown", "", { name: null as unknown as string, vendor: "", members: [], evidence: "NONE", records: 0 }),
+          device("md-e", "switch", "SW-EMPTY")],
+        gateways: [...middle.gateways, gateway("g-u", "md-u", "198.51.100.254", { outside: true, evidence: "NONE", records: 0 }),
+          gateway("g-e", "md-e", "192.0.2.193")],
+        attachments: [...middle.attachments, ...A.map((i) => attach("g-u", `n-a${i}`, `198.51.100.${60 + i}`, 200, { default_route: true })),
+          ...A.map((i) => attach("g-e", `n-a${i}`, `192.0.2.${200 + i}`, 1))],
+      },
+    };
+  }
+
+  it("draws the unknown gateway as a dashed box at the top that claims no name or vendor", async () => {
+    getTopologyMap.mockResolvedValue(withUnknown());
+    themed();
+    await canvas();
+    const box = screen.getByTestId("switch-device-md-u");
+    expect(box.getAttribute("style")).toContain("dashed");
+    // The accessible name is the whole text: the box's own lines are fitted to its width. No vendor follows it.
+    expect(within(box).getAllByRole("button")[0].getAttribute("aria-label"))
+      .toBe("Device not known: gateway 198.51.100.254: 7 firewalls send to it");
+    const model = modelOf(withUnknown());
+    const layout = layoutSwitches(model, { width: 1520 });
+    const top = Math.min(...layout.devices.map((d) => d.y));
+    expect(layout.devices.find((d) => d.id === "md-u")!.y).toBe(top);
+  });
+
+  it("names up to three firewalls in a box none of them hangs under, and draws no line across a box", () => {
+    const layout = layoutSwitches(modelOf(withUnknown()), { width: 1520 });
+    expect(layout.devices.find((d) => d.id === "md-e")!.elsewhere).toHaveLength(7);
+    expect(layout.devices.find((d) => d.id === "md-u")!.elsewhere).toEqual([]);
+    expect(crossings(layout)).toEqual([]);
+    expect(overlaps(layout)).toEqual([]);
+  });
+
+  it("writes the names with the rest counted", async () => {
+    getTopologyMap.mockResolvedValue(withUnknown());
+    themed();
+    await canvas();
+    expect(within(screen.getByTestId("switch-device-md-e")).getByTestId("map-box-firewalls").textContent)
+      .toMatch(/^FW-TANGO-01, FW-TANGO-02, FW-TANGO-03, \+4 more$/);
+  });
+});
