@@ -13,6 +13,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
@@ -27,16 +28,21 @@ import java.util.Optional;
 import java.util.function.Function;
 
 import org.junit.jupiter.api.Test;
+import org.springframework.mock.web.MockHttpServletRequest;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.securityexpert.nexus.ui2.persistence.accesspath.AccessPathStore;
 import com.securityexpert.nexus.ui2.persistence.accesspath.PathComparisonStore;
+import com.securityexpert.nexus.ui2.platform.AuthzOutcome;
 import com.securityexpert.nexus.ui2.service.pathanalysis.query.PathFirewallRules;
 import com.securityexpert.nexus.ui2.service.pathanalysis.query.PathQueryService;
 import com.securityexpert.nexus.ui2.service.pathanalysis.topology.TopologyGraph;
 import com.securityexpert.nexus.ui2.service.privacy.SubnetPreservingIpMasker;
 import com.securityexpert.nexus.ui2.service.privacy.TopologyNamePseudonymizer;
+import com.securityexpert.nexus.ui2.service.security.ActionRegistry;
+import com.securityexpert.nexus.ui2.service.security.GateChainInterceptor;
+import com.securityexpert.nexus.ui2.service.security.RbacEvaluator;
 
 /** A whole comparison run over synthetic stored pairs: summary, two runs compared, masking and the refusals. */
 class PathComparisonServiceTest {
@@ -98,7 +104,7 @@ class PathComparisonServiceTest {
     @Test
     void theSummaryComesFirstAndCountsEachOutcomeAndReason() {
         stored("DONE", baseline("OPEN_ROUTE"));
-        Map<String, Object> body = service().compare("operator", RUN);
+        Map<String, Object> body = service().compare("operator", RUN, false);
 
         assertEquals(List.of("comparisonId", "runId", "createdAt", "notCompared", "summary", "changes", "pairs"),
                 List.copyOf(body.keySet()));
@@ -117,9 +123,9 @@ class PathComparisonServiceTest {
     @Test
     void twoRunsShowWhichPairsChanged() {
         stored("DONE", baseline("OPEN_ROUTE"));
-        service().compare("operator", RUN);
+        service().compare("operator", RUN, false);
         stored("DONE", baseline("BLOCKED"));
-        Map<String, Object> body = service().compare("operator", RUN);
+        Map<String, Object> body = service().compare("operator", RUN, false);
 
         assertEquals((Object) 1, at(body, "changes", "changedPairs"));
         assertEquals((Object) 1, at(body, "changes", "matchToMismatch"));
@@ -132,10 +138,32 @@ class PathComparisonServiceTest {
     }
 
     @Test
+    void aiviewStartsAComparisonAndItsAnswerIsMasked() {
+        // PO 2026-12-25: the start is open to aiview; the answer is projected like the read of a comparison.
+        stored("DONE", baseline("OPEN_ROUTE"));
+        var rbac = mock(RbacEvaluator.class);
+        when(rbac.evaluateAny(anyString(), any(), any())).thenReturn(new RbacEvaluator.Decision(AuthzOutcome.PERMITTED,
+                Optional.empty(), Optional.empty(), Optional.empty()));
+        var controller = new PathComparisonController(service(), new ActionRegistry(false), rbac);
+        var request = new MockHttpServletRequest();
+        request.setAttribute(GateChainInterceptor.ACTOR_FINGERPRINT_ATTRIBUTE, "synthetic-actor");
+        request.setAttribute(GateChainInterceptor.IS_REPLAY_VIEWER_ATTRIBUTE, true);
+
+        var response = controller.compare(RUN, request);
+
+        assertEquals(200, response.getStatusCode().value());
+        assertTrue(response.getBody().masked());
+        String body = json(response.getBody().body());
+        for (String raw : List.of(CLIENT, SERVER, BEHIND_SWITCH, HOST_T04, HOST_B02, "dev-t04")) {
+            assertFalse(body.contains(raw), raw);
+        }
+    }
+
+    @Test
     void theMaskedViewHasNoAddressAndNoHostname() {
         stored("DONE", baseline("BLOCKED"));
-        service().compare("operator", RUN);
-        service().compare("operator", RUN);
+        service().compare("operator", RUN, false);
+        service().compare("operator", RUN, false);
         String id = store.comparisons(10).get(0).comparisonId();
         String masked = json(service().comparison(id, true)) + json(service().list(true));
 
@@ -148,13 +176,13 @@ class PathComparisonServiceTest {
     @Test
     void anUnfinishedRunAMissingTopologyAndAnUnknownRunAreRefused() {
         stored("RUNNING", baseline("OPEN_ROUTE"));
-        assertEquals(409, assertThrows(AccessPathService.Refusal.class, () -> service().compare("operator", RUN)).status());
+        assertEquals(409, assertThrows(AccessPathService.Refusal.class, () -> service().compare("operator", RUN, false)).status());
         stored("DONE", baseline("OPEN_ROUTE"));
         var noTopology = assertThrows(AccessPathService.Refusal.class,
-                () -> service(r -> new PathQueryService.NotBuilt(Map.of()), Optional.empty()).compare("operator", RUN));
+                () -> service(r -> new PathQueryService.NotBuilt(Map.of()), Optional.empty()).compare("operator", RUN, false));
         assertEquals("TOPOLOGY_NOT_BUILT", noTopology.body().get("error"));
         assertEquals(404,
-                assertThrows(AccessPathService.Refusal.class, () -> service().compare("operator", "run-other")).status());
+                assertThrows(AccessPathService.Refusal.class, () -> service().compare("operator", "run-other", false)).status());
         assertTrue(store.saved.isEmpty());
     }
 
@@ -162,7 +190,7 @@ class PathComparisonServiceTest {
     void aTopologyThatKeepsChangingIsSaidNotGuessed() {
         stored("DONE", baseline("OPEN_ROUTE"));
         Map<String, Object> body = service(r -> new PathQueryService.NotBuilt(Map.of()), Optional.of(graph))
-                .compare("operator", RUN);
+                .compare("operator", RUN, false);
         assertEquals((Object) 3, at(body, "summary", "reasons", "NOT_EVALUABLE", "TOPOLOGY_CHANGED_DURING_RUN"));
     }
 

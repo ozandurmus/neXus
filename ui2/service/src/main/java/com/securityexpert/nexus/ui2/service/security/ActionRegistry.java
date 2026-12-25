@@ -43,8 +43,13 @@ public final class ActionRegistry {
      * no login, no command). Operators and above; not the replay viewer. The list itself is {@link #DEVICE_READ}.
      */
     public static final String GENERIC_DEVICE_CHECK = "generic_device_check";
-    /** PO 2026-12-24: start the confirm or the regular read of a Generic Device by hand; {@code security_admin} only. */
+    /**
+     * PO 2026-12-24: start the confirm or the regular read of a Generic Device by hand; {@code security_admin}, and aiview
+     * (PO_DECISION_RECORD_2026_12_25_AIVIEW_STARTS_APPROVED_READS).
+     */
     public static final String GENERIC_DEVICE_READ_RUN = "generic_device_read_run";
+    /** Start the read of a switch's full configuration text; {@code security_admin} only, never aiview. */
+    public static final String GENERIC_DEVICE_CONFIGURATION_READ_RUN = "generic_device_configuration_read_run";
     /** Section 4.4 row 1: the six compliance GET routes (stored evaluation results, read-only). */
     public static final String COMPLIANCE_READ = "compliance_read";
     /** Section 4.4 row 1: {@code POST /compliance/evaluate}, a re-evaluation of stored evidence (no device contact). */
@@ -65,6 +70,12 @@ public final class ActionRegistry {
     public static final String ACCESS_PATH_REPORT_READ = "access_path_report_read";
     /** Saving, retiring, running and cancelling an access path query; security_admin and operation_admin, never aiview. */
     public static final String ACCESS_PATH_REPORT_RUN = "access_path_report_run";
+    /**
+     * Comparing the stored results of a finished Tufin run with our own path engine; contacts neither Tufin nor a device.
+     * The roles of {@link #ACCESS_PATH_REPORT_RUN}, and aiview with a masked answer
+     * (PO_DECISION_RECORD_2026_12_25_AIVIEW_STARTS_APPROVED_READS).
+     */
+    public static final String ACCESS_PATH_COMPARISON_RUN = "access_path_comparison_run";
     /** The Tufin connection of the access path report, read and write; security_admin only, never aiview. */
     public static final String ACCESS_PATH_SETTINGS = "access_path_settings";
     /** Sends the one Tufin test request with the stored login (PO 2026-12-23): {@code security_admin} only. */
@@ -572,6 +583,8 @@ public final class ActionRegistry {
         register(explicit(ACCESS_PATH_REPORT_READ, POLICY_READ_ROLES));
         register(new ActionDescriptor(ACCESS_PATH_REPORT_RUN, true, Optional.of(RoleToken.SECURITY_ADMIN),
                 java.util.Set.of(RoleToken.OPERATION_ADMIN)));
+        register(new ActionDescriptor(ACCESS_PATH_COMPARISON_RUN, true, Optional.of(RoleToken.SECURITY_ADMIN),
+                java.util.Set.of(RoleToken.OPERATION_ADMIN, RoleToken.REPLAY_VIEWER)));
         register(new ActionDescriptor(ACCESS_PATH_SETTINGS, true, Optional.of(RoleToken.SECURITY_ADMIN)));
         register(new ActionDescriptor(ACCESS_PATH_SETTINGS_TEST, true, Optional.of(RoleToken.SECURITY_ADMIN)));
         register(new ActionDescriptor(OVERVIEW_ATTENTION_SETTINGS_WRITE, true, Optional.of(RoleToken.SECURITY_ADMIN)));
@@ -627,7 +640,9 @@ public final class ActionRegistry {
         register(explicit(DEVICE_READ, INVENTORY_READ_ROLES));
         register(new ActionDescriptor(GENERIC_DEVICE_CHECK, true, Optional.of(RoleToken.OPERATOR),
                 java.util.Set.of(RoleToken.OPERATION_ADMIN, RoleToken.SECURITY_ADMIN)));
-        register(new ActionDescriptor(GENERIC_DEVICE_READ_RUN, true, Optional.of(RoleToken.SECURITY_ADMIN)));
+        register(new ActionDescriptor(GENERIC_DEVICE_READ_RUN, true, Optional.of(RoleToken.SECURITY_ADMIN),
+                java.util.Set.of(RoleToken.REPLAY_VIEWER)));
+        register(new ActionDescriptor(GENERIC_DEVICE_CONFIGURATION_READ_RUN, true, Optional.of(RoleToken.SECURITY_ADMIN)));
         register(explicit(COMPLIANCE_READ, INVENTORY_READ_ROLES));
         register(explicit(COMPLIANCE_EVALUATE, roles(RoleToken.SECURITY_ADMIN, RoleToken.COMPLIANCE_ADMIN, RoleToken.REPLAY_VIEWER)));
         register(explicit(ESTATE_SHELL_READ, ALL_ROLES));

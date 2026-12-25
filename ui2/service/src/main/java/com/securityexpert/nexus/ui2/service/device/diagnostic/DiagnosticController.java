@@ -200,9 +200,9 @@ public final class DiagnosticController {
 
     /**
      * Typed intent {@code {"job_type": "apic_command_measurement", "device_id": "<opaque id>", "request_id": "<uuid>"?}}: one Cisco
-     * ACI APIC request measurement (PO 2026-12-17, ACI_APIC_COMMAND_GATE_PROPOSAL_2026_12_16.md). Started by a security_admin only:
-     * the route admits security_admin and the aiview persona, and the aiview persona is refused here. No request, row, class,
-     * path or literal is accepted from the client; the server setting decides which rows run.
+     * ACI APIC request measurement (PO 2026-12-17, ACI_APIC_COMMAND_GATE_PROPOSAL_2026_12_16.md). Started by a security_admin or
+     * the aiview persona (PO_DECISION_RECORD_2026_12_25_AIVIEW_STARTS_APPROVED_READS). No request, row, class, path or literal
+     * is accepted from the client; the server setting decides which rows run.
      */
     private ResponseEntity<?> apicMeasurement(Map<String, Object> request, HttpServletRequest servletRequest) {
         if (!Set.of("job_type", "device_id", "request_id").containsAll(request.keySet())
@@ -210,7 +210,7 @@ public final class DiagnosticController {
                 || (request.containsKey("request_id") && !(request.get("request_id") instanceof String))) {
             return ResponseEntity.badRequest().body(Map.of("code", "INVALID_DIAGNOSTIC_REQUEST"));
         }
-        if (isMasked(servletRequest) || !isAdministrator(servletRequest)) {
+        if (!isMasked(servletRequest) && !isAdministrator(servletRequest)) {
             return ResponseEntity.status(HttpStatus.FORBIDDEN).body(Map.of("code", "APIC_MEASUREMENT_NOT_PERMITTED"));
         }
         if (apicMeasurement == null) {
@@ -244,9 +244,9 @@ public final class DiagnosticController {
 
     /**
      * Typed intent {@code {"job_type": "f5_bigip_command_measurement", "device_id": "<opaque id>", "request_id": "<uuid>"?}}: one
-     * F5 BIG-IP request measurement (PO 2026-12-17, F5_BIGIP_COMMAND_GATE_PROPOSAL_2026_12_16.md). Started by a security_admin
-     * only: the route admits security_admin and the aiview persona, and the aiview persona is refused here. No request, row,
-     * path or literal is accepted from the client; the server setting decides which rows run. The job type
+     * F5 BIG-IP request measurement (PO 2026-12-17, F5_BIGIP_COMMAND_GATE_PROPOSAL_2026_12_16.md). Started by a security_admin or
+     * the aiview persona (PO_DECISION_RECORD_2026_12_25_AIVIEW_STARTS_APPROVED_READS). No request, row, path or literal is
+     * accepted from the client; the server setting decides which rows run. The job type
      * {@code f5_bigip_ssh_measurement} (PO 2026-12-24) is the SSH form, admitted the same way.
      */
     private ResponseEntity<?> f5Measurement(Map<String, Object> request, HttpServletRequest servletRequest) {
@@ -255,7 +255,7 @@ public final class DiagnosticController {
                 || (request.containsKey("request_id") && !(request.get("request_id") instanceof String))) {
             return ResponseEntity.badRequest().body(Map.of("code", "INVALID_DIAGNOSTIC_REQUEST"));
         }
-        if (isMasked(servletRequest) || !isAdministrator(servletRequest)) {
+        if (!isMasked(servletRequest) && !isAdministrator(servletRequest)) {
             return ResponseEntity.status(HttpStatus.FORBIDDEN).body(Map.of("code", "F5_MEASUREMENT_NOT_PERMITTED"));
         }
         if (f5Measurement == null) {
@@ -270,7 +270,7 @@ public final class DiagnosticController {
     /**
      * Typed intent {@code {"job_type": "citrix_adc_command_measurement", "device_id": "<opaque id>", "request_id": "<uuid>"?}}:
      * one Citrix ADC request measurement (PO 2026-12-23, CITRIX_ADC_COMMAND_GATE_PROPOSAL_2026_12_23.md). Started by a
-     * security_admin only, like the F5 one; no request, row, path or literal is accepted from the client.
+     * security_admin or the aiview persona, like the F5 one; no request, row, path or literal is accepted from the client.
      */
     private ResponseEntity<?> citrixAdcMeasurement(Map<String, Object> request, HttpServletRequest servletRequest) {
         if (!Set.of("job_type", "device_id", "request_id").containsAll(request.keySet())
@@ -278,7 +278,7 @@ public final class DiagnosticController {
                 || (request.containsKey("request_id") && !(request.get("request_id") instanceof String))) {
             return ResponseEntity.badRequest().body(Map.of("code", "INVALID_DIAGNOSTIC_REQUEST"));
         }
-        if (isMasked(servletRequest) || !isAdministrator(servletRequest)) {
+        if (!isMasked(servletRequest) && !isAdministrator(servletRequest)) {
             return ResponseEntity.status(HttpStatus.FORBIDDEN).body(Map.of("code", "CITRIX_MEASUREMENT_NOT_PERMITTED"));
         }
         if (citrixAdcMeasurement == null) {

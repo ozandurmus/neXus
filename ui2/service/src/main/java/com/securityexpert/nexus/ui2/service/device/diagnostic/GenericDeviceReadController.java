@@ -81,7 +81,8 @@ public final class GenericDeviceReadController {
         boolean running = configurations.lastJob(deviceId, List.of(NxosSwitchConfigRead.CAPABILITY))
                 .filter(job -> !JobState.valueOf(job.state()).isTerminal()).isPresent();
         if (running) return refused("RUN_ALREADY_ACTIVE");
-        return submit(NxosSwitchConfigRead.CAPABILITY, deviceId, "CONFIGURATION_READ_REQUESTED", request);
+        return submit(NxosSwitchConfigRead.CAPABILITY, deviceId, "CONFIGURATION_READ_REQUESTED", request,
+                ActionRegistry.GENERIC_DEVICE_CONFIGURATION_READ_RUN);
     }
 
     @PostMapping("/api/v2/generic-device-reads/{deviceId}")
@@ -101,14 +102,15 @@ public final class GenericDeviceReadController {
         }
         String capability = apic ? (draft ? ConfirmCapabilityIds.DEVICE_CONFIRM_CISCO_APIC : ApicRead.CAPABILITY)
                 : draft ? ConfirmCapabilityIds.DEVICE_CONFIRM_CISCO_NXOS : NxosSwitchRead.CAPABILITY;
-        return submit(capability, deviceId, draft ? "CONFIRM_REQUESTED" : "READ_REQUESTED", request);
+        return submit(capability, deviceId, draft ? "CONFIRM_REQUESTED" : "READ_REQUESTED", request,
+                ActionRegistry.GENERIC_DEVICE_READ_RUN);
     }
 
     private ResponseEntity<Map<String, Object>> submit(String capability, String deviceId, String outcome,
-            HttpServletRequest request) {
+            HttpServletRequest request, String actionId) {
         String actor = (String) request.getAttribute(GateChainInterceptor.ACTOR_FINGERPRINT_ATTRIBUTE);
         AdmissionResult result = admission.submit(capability, deviceId, capability + ":" + deviceId + ":" + UUID.randomUUID(),
-                actor, ActionRegistry.GENERIC_DEVICE_READ_RUN);
+                actor, actionId);
         return switch (result) {
             case AdmissionResult.Admitted admitted -> accepted(outcome, admitted.jobId());
             case AdmissionResult.Deduplicated deduplicated -> accepted(outcome, deduplicated.jobId());
