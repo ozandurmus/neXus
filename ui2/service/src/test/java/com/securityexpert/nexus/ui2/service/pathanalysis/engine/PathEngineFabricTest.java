@@ -19,6 +19,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.stream.Collectors;
 
 import jakarta.servlet.http.HttpServletRequest;
@@ -50,6 +51,7 @@ import com.securityexpert.nexus.ui2.service.pathanalysis.topology.TopologyFixtur
 import com.securityexpert.nexus.ui2.service.pathanalysis.topology.TopologyGraph;
 import com.securityexpert.nexus.ui2.service.pathanalysis.topology.TopologyInput;
 import com.securityexpert.nexus.ui2.service.pathanalysis.topology.TopologyView;
+import com.securityexpert.nexus.ui2.service.policy.HopPolicyEvaluator;
 import com.securityexpert.nexus.ui2.service.privacy.PrivacyMaskingResponseBodyAdvice;
 import com.securityexpert.nexus.ui2.service.privacy.SubnetPreservingIpMasker;
 import com.securityexpert.nexus.ui2.service.privacy.TopologyNamePseudonymizer;
@@ -208,6 +210,141 @@ class PathEngineFabricTest {
         PathResult r = run(g, WEB_TO_APP);
         assertEquals(List.of("dev-apic"), devices(g, r.branches().get(0)));
         assertTrue(r.branches().get(0).hops().get(0).caveats().contains(FABRIC_VRF_UNENFORCED));
+    }
+
+    // ---- redirect through the VRF-wide group (vzAny) ---------------------------------------------------------------
+
+    @Test
+    void aVrfWideRedirectLeadsToTheFirewallInBothDirections() {
+        TopologyGraph g = graph(serviceFirewalls(), wideRedirecting("192.0.2.10"));
+        for (PathQuery query : List.of(WEB_TO_APP, PathQuery.of("192.0.2.100", "192.0.2.70", "tcp", 443))) {
+            PathResult r = run(g, query);
+            PathResult.Branch branch = r.branches().get(0);
+            assertEquals(List.of("dev-apic", "dev-b02", "dev-apic"), devices(g, branch), branch.termination());
+            assertTrue(branch.hops().get(0).caveats().contains(FABRIC_REDIRECT_FROM_APIC_INTENT));
+            assertEquals("DELIVERED", branch.termination());
+            assertEquals(ALLOWED, r.verdict());
+            assertEquals(PathReasons.SYMMETRIC, branch.returnPath().status());
+        }
+    }
+
+    /** The store holds the template's node rows and the instance's own; only the template's are the graph's nodes. */
+    @Test
+    void templateAndInstanceRowsAreOneNode() {
+        Fabric fabric = wideRedirecting("192.0.2.10");
+        assertEquals(2, fabric.rows.get(Request.A11).size() + fabric.rows.get(Request.A14).size());
+        List<FabricModel.Graph> graphs = List.copyOf(fabric.source().load().get(0).policy().graphs().values());
+        assertEquals(1, graphs.size());
+        assertEquals(1, graphs.get(0).nodes().size());
+        assertRedirect(fabric, "192.0.2.70", "192.0.2.100");
+    }
+
+    @Test
+    void theVrfWideRedirectIsOnlyBetweenTwoGroups() {
+        assertRedirect(wideRedirecting("192.0.2.10"), "192.0.2.70", "192.0.2.100");
+        assertEquals(FabricRedirect.Outcome.NONE, outcome(wideRedirecting("192.0.2.10"), "192.0.2.70", "192.0.2.71"));
+        // An address in no group at all is not one of the two groups.
+        assertEquals(FABRIC_POLICY_NOT_MODELLED,
+                outcome(wideRedirecting("192.0.2.10"), "198.51.100.20", "192.0.2.100").unknown());
+        // Classified by the default external EPG, it is in the VRF-wide group.
+        assertRedirect(wideRedirecting("192.0.2.10").l3Out("red", "in").external("in", "0.0.0.0/0", "import-security"),
+                "198.51.100.20", "192.0.2.100");
+    }
+
+    @Test
+    void aContractNamingTheGroupsOutranksTheVrfWideRedirect() {
+        Fabric pair = wideRedirecting("192.0.2.10").filterContract("direct", 443, "permit")
+                .consumes(epgKey("web"), "direct").provides(epgKey("app"), "direct");
+        assertEquals(FabricRedirect.Outcome.NONE, outcome(pair, "192.0.2.70", "192.0.2.100"));
+        Fabric oneSide = wideRedirecting("192.0.2.10").filterContract("direct", 443, "permit")
+                .consumes(epgKey("web"), "direct").provides(wideKey("red"), "direct");
+        assertEquals(FabricRedirect.Outcome.NONE, outcome(oneSide, "192.0.2.70", "192.0.2.100"));
+        Fabric otherPort = wideRedirecting("192.0.2.10").filterContract("direct", 8443, "permit")
+                .consumes(epgKey("web"), "direct").provides(epgKey("app"), "direct");
+        assertRedirect(otherPort, "192.0.2.70", "192.0.2.100");
+    }
+
+    @Test
+    void aContractWhoseOrderIsNotSettledStaysUnknown() {
+        Fabric deny = wideRedirecting("192.0.2.10").filterContract("direct", 443, "deny")
+                .consumes(epgKey("web"), "direct").provides(epgKey("app"), "direct");
+        Fabric otherWayRound = wideRedirecting("192.0.2.10").filterContract("direct", 8443, "permit")
+                .consumes(epgKey("app"), "direct").provides(epgKey("web"), "direct");
+        Fabric sameLevel = wideRedirecting("192.0.2.10").filterContract("open", 443, "permit")
+                .consumes(wideKey("red"), "open").provides(wideKey("red"), "open");
+        for (Fabric fabric : List.of(deny, otherWayRound, sameLevel)) {
+            assertEquals(FABRIC_CONTRACT_PRIORITY_UNPROVEN, outcome(fabric, "192.0.2.70", "192.0.2.100").unknown());
+        }
+    }
+
+    @Test
+    void whatElseTheVrfWideRedirectCannotProveStaysUnknown() {
+        Fabric oneSide = webAndApp("enforced").vrfWide("red").graphContract("contract", 443, "192.0.2.10", "applied")
+                .consumes(wideKey("red"), "contract").provides(epgKey("app"), "contract");
+        assertEquals(FABRIC_POLICY_NOT_MODELLED, outcome(oneSide, "192.0.2.70", "192.0.2.100").unknown());
+        assertEquals(FABRIC_POLICY_NOT_MODELLED, outcome(wide(webAndApp("enforced"), "context", "failed"),
+                "192.0.2.70", "192.0.2.100").unknown());
+        assertEquals(FABRIC_POLICY_NOT_MODELLED, outcome(wide(webAndApp("enforced"), "UNKNOWN", "applied"),
+                "192.0.2.70", "192.0.2.100").unknown());
+        // An entry that restricts the source port only may take the packet.
+        Fabric may = wideRedirecting("192.0.2.10");
+        may.rows.get(Request.A9).clear();
+        may.add(Request.A9, new TopologyRow.FilterEntry(may.seal(Namespace.FILTER, "contract").key(), "ip", "6", "1024",
+                "65535", "443", "443"));
+        assertEquals(FABRIC_REDIRECT_NOT_EVALUABLE, outcome(may, "192.0.2.70", "192.0.2.100").unknown());
+    }
+
+    @Test
+    void aVrfWithoutTheContractIsRoutedAsBefore() {
+        Fabric fabric = webAndApp("enforced").vrfWide("red").vrf("blue", "enforced").vrfWide("blue")
+                .graphContract("contract", 443, "192.0.2.10", "applied")
+                .consumes(wideKey("blue"), "contract").provides(wideKey("blue"), "contract");
+        assertEquals(FabricRedirect.Outcome.NONE, outcome(fabric, "192.0.2.70", "192.0.2.100"));
+    }
+
+    private static Fabric webAndApp(String enforcement) {
+        return new Fabric().vrf("red", enforcement)
+                .bridgeDomain("red", "web", "192.0.2.64/27", "192.0.2.65")
+                .bridgeDomain("red", "app", "192.0.2.96/27", "192.0.2.97")
+                .bridgeDomain("red", "svc", "192.0.2.8/29", "192.0.2.9")
+                .epg("web").epg("app");
+    }
+
+    /** vzAny consumes and provides one contract on tcp/443 with a one-node redirect graph to {@code destination}. */
+    private static Fabric wideRedirecting(String destination) {
+        return webAndApp("enforced").vrfWide("red").graphContract("contract", 443, destination, "applied")
+                .consumes(wideKey("red"), "contract").provides(wideKey("red"), "contract");
+    }
+
+    private static Fabric wide(Fabric fabric, String scope, String state) {
+        fabric.vrfWide("red").graphContract("contract", 443, "192.0.2.10", state)
+                .consumes(wideKey("red"), "contract").provides(wideKey("red"), "contract");
+        fabric.rows.get(Request.A8).removeIf(row -> row instanceof TopologyRow.Contract);
+        return fabric.add(Request.A8, new TopologyRow.Contract(fabric.seal(Namespace.CONTRACT, "contract"),
+                fabric.seal(Namespace.CONTRACT_NAME, "contract").key(), fabric.seal(Namespace.TENANT, "tenant"), scope));
+    }
+
+    private static FabricRedirect.Outcome outcome(Fabric fabric, String source, String destination) {
+        FabricModel.Facts facts = fabric.source().load().get(0);
+        FabricModel.Vrf vrf = facts.vrfs().stream()
+                .filter(v -> v.key().equals(fabric.column(Request.A1, "object_key", 0))).findFirst().orElseThrow();
+        return FabricRedirect.evaluate(new FabricModel.VrfPolicy(vrf.key(), vrf.enforcement(), facts.policy()),
+                new HopPolicyEvaluator.Tuple(source, destination, "tcp", 443));
+    }
+
+    private static void assertRedirect(Fabric fabric, String source, String destination) {
+        FabricRedirect.Outcome outcome = outcome(fabric, source, destination);
+        assertTrue(outcome.redirect(), String.valueOf(outcome.unknown()));
+        assertEquals(Set.of("192.0.2.10"), outcome.bindings().get(0).consumer());
+        assertEquals(Set.of("192.0.2.10"), outcome.bindings().get(0).provider());
+    }
+
+    private static TopologyNameSealer.Key epgKey(String name) {
+        return new Fabric().seal(Namespace.EPG, name).key();
+    }
+
+    private static TopologyNameSealer.Key wideKey(String vrf) {
+        return new Fabric().seal(Namespace.VRF, vrf + "-any").key();
     }
 
     // ---- the setting, and the masked view -----------------------------------------------------------------------------
@@ -432,31 +569,61 @@ class PathEngineFabricTest {
         }
 
         Fabric redirectContract(String consumer, String provider, int port, String destination) {
-            var contract = seal(Namespace.CONTRACT, "contract").key();
-            var contractName = seal(Namespace.CONTRACT_NAME, "contract").key();
-            var subject = seal(Namespace.SUBJECT, "subject").key();
-            var filter = seal(Namespace.FILTER, "filter").key();
+            return graphContract("contract", port, destination, "applied")
+                    .consumes(seal(Namespace.EPG, consumer).key(), "contract")
+                    .provides(seal(Namespace.EPG, provider).key(), "contract");
+        }
+
+        /** The VRF-wide group (vzAny). */
+        Fabric vrfWide(String vrf) {
+            return object(Request.A10, "VZANY", Namespace.VRF, vrf + "-any", seal(Namespace.VRF, vrf).key(), null, null);
+        }
+
+        Fabric consumes(TopologyNameSealer.Key group, String contract) {
+            return add(Request.A3,
+                    new TopologyRow.ContractRelation(group, "CONSUMES", seal(Namespace.CONTRACT, contract).key()));
+        }
+
+        Fabric provides(TopologyNameSealer.Key group, String contract) {
+            return add(Request.A3,
+                    new TopologyRow.ContractRelation(group, "PROVIDES", seal(Namespace.CONTRACT, contract).key()));
+        }
+
+        /** A contract of one both-directions filter on {@code port}, without a graph. */
+        Fabric filterContract(String name, int port, String action) {
+            var filter = seal(Namespace.FILTER, name).key();
+            add(Request.A8, new TopologyRow.Contract(seal(Namespace.CONTRACT, name),
+                    seal(Namespace.CONTRACT_NAME, name).key(), seal(Namespace.TENANT, "tenant"), "context"));
+            add(Request.A8, new TopologyRow.ContractClause(seal(Namespace.CONTRACT, name).key(),
+                    seal(Namespace.SUBJECT, name).key(), "FILTER", "BOTH", filter, action, "yes", null));
+            return add(Request.A9, new TopologyRow.FilterEntry(filter, "ip", "6", "unspecified", "unspecified",
+                    String.valueOf(port), String.valueOf(port)));
+        }
+
+        /** A permit contract with a one-node redirect graph: template node row, instance node row, device selections. */
+        Fabric graphContract(String name, int port, String destination, String state) {
+            var contract = seal(Namespace.CONTRACT, name).key();
+            var contractName = seal(Namespace.CONTRACT_NAME, name).key();
             Sealed graph = seal(Namespace.GRAPH, "graph");
             var graphName = seal(Namespace.GRAPH_NAME, "graph").key();
             Sealed policy = seal(Namespace.REDIRECT_POLICY, "policy");
-            add(Request.A8, new TopologyRow.Contract(seal(Namespace.CONTRACT, "contract"), contractName,
-                    seal(Namespace.TENANT, "tenant"), "context"));
-            add(Request.A8, new TopologyRow.ContractClause(contract, subject, "FILTER", "BOTH", filter, "permit", "yes", null));
-            add(Request.A8, new TopologyRow.ContractClause(contract, subject, "GRAPH", "BOTH", null, null, "yes",
-                    graph.key()));
-            add(Request.A3, new TopologyRow.ContractRelation(seal(Namespace.EPG, consumer).key(), "CONSUMES", contract));
-            add(Request.A3, new TopologyRow.ContractRelation(seal(Namespace.EPG, provider).key(), "PROVIDES", contract));
-            add(Request.A9, new TopologyRow.FilterEntry(filter, "ip", "6", "unspecified", "unspecified",
-                    String.valueOf(port), String.valueOf(port)));
+            filterContract(name, port, "permit");
+            add(Request.A8, new TopologyRow.ContractClause(contract, seal(Namespace.SUBJECT, name).key(), "GRAPH", "BOTH",
+                    null, null, "yes", graph.key()));
             add(Request.A11, new TopologyRow.GraphNode(graph, graphName, seal(Namespace.GRAPH_NODE, "node").key(), null,
                     null, "GoTo", "Redirect", null));
-            add(Request.A14, new TopologyRow.GraphNode(graph, graphName, null, null, contract, null, null, "applied"));
+            add(Request.A14, new TopologyRow.GraphNode(graph, graphName, seal(Namespace.GRAPH_NODE, "instance-node").key(),
+                    null, contract, "GoTo", "Redirect", state));
             for (String connector : List.of("consumer", "provider")) {
                 add(Request.A12, new TopologyRow.DeviceSelection(seal(Namespace.DEVICE_SELECTION, connector).key(),
                         contractName, graphName, null, connector, policy.key(), null, null, null));
             }
             add(Request.A13, new TopologyRow.RedirectPolicy(policy, "sip-dip-protocol", "no", "no", "deny", "L3"));
             return add(Request.A13, new TopologyRow.RedirectDestination(policy.key(), destination));
+        }
+
+        String column(Request request, String column, int row) {
+            return String.valueOf(rows.get(request).get(row).columns().get(column));
         }
 
         FabricTopologySource source() {
