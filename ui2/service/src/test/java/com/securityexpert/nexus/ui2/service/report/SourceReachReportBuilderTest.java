@@ -83,6 +83,12 @@ class SourceReachReportBuilderTest {
             return this;
         }
 
+        /** A target that is a virtual system's own object: it carries the object's virtual-system reference. */
+        Policy onVirtualSystem(String deviceId, String deviceName) {
+            targets.add(new PolicySnapshot.Target(deviceId, deviceName, "synthetic-raw-vs-ref", "UNKNOWN"));
+            return this;
+        }
+
         Policy rule(String name, String action, List<String> source, List<String> destination, List<String> service) {
             rules.add(new PolicySnapshot.Rule(id + "/" + name, name, rules.size() + 1, name, true,
                     new PolicySnapshot.Cell(source, false), new PolicySnapshot.Cell(destination, false),
@@ -215,6 +221,37 @@ class SourceReachReportBuilderTest {
             runs.put(id, new InventoryRun("run-" + id, id, "job-" + id, ReportFixtures.NOW.minus(Duration.ofHours(2)), 1,
                     List.of(new InventoryContext(InventoryContext.PHYSICAL, List.of(face), List.of()))));
             return this;
+        }
+
+        /** A virtual system's own object: enrolled, never inventoried. */
+        Estate virtualSystemObject(String id, String name) {
+            data.devices.add(ReportFixtures.device(id, name, "check_point", "virtual_system", null, true, null));
+            return this;
+        }
+
+        /**
+         * A VSX gateway: its own network on the physical context, one network per VSID ({@code 2=192.0.2.1/24}) and the
+         * virtual systems it reports.
+         */
+        Estate vsxGateway(String id, String cluster, String virtualSystems, String physical, String... contexts) {
+            data.devices.add(ReportFixtures.device(id, "synthetic-raw-" + id, "check_point", "gateway", cluster, true, null));
+            List<InventoryContext> held = new ArrayList<>();
+            held.add(context(id, InventoryContext.PHYSICAL, physical));
+            for (String text : contexts) {
+                String[] part = text.split("=");
+                held.add(context(id, part[0], part[1]));
+            }
+            runs.put(id, new InventoryRun("run-" + id, id, "job-" + id, ReportFixtures.NOW.minus(Duration.ofHours(30)),
+                    held.size(), held, List.of(), Optional.of(virtualSystems)));
+            return this;
+        }
+
+        private InventoryContext context(String id, String context, String interfaceAddress) {
+            var address = new InventoryAddress("a-" + id + context, interfaceAddress, InventoryAddress.FAMILY_IPV4,
+                    InventoryAddress.ROLE_MEMBER);
+            return new InventoryContext(context, List.of(new InventoryInterface("i-" + id + context, "eth" + context,
+                    Optional.empty(), InventoryInterface.KIND_PHYSICAL, InventoryInterface.STATE_UP, List.of(address),
+                    Optional.empty(), Optional.empty(), Optional.empty())), List.of());
         }
 
         Estate add(String name, Policy policy) {
@@ -608,6 +645,105 @@ class SourceReachReportBuilderTest {
                 ReportFixtures.NOW, () -> {
                     if (--left[0] == 0) throw new IllegalStateException("time");
                 }));
+    }
+
+    // ------------------------------------------------------------------ virtual firewalls
+
+    private static final String VS = "synthetic-raw-vs1";
+
+    /**
+     * The entry policy installed on a virtual system object; two members of one cluster report that system as VSID 2 and
+     * hold the client network there. {@code secondOwner} is the cluster of the second member.
+     */
+    private Estate virtualEntry(String secondOwner) {
+        Policy entry = new Policy(ENTRY, "CP").onVirtualSystem("vs-obj", VS);
+        entry.rule("synthetic-raw-rule-web", "Accept", List.of(entry.host("synthetic-raw-host-client", CLIENT)),
+                List.of(entry.host("synthetic-raw-host-server", SERVER)), List.of(entry.tcp("443"), entry.tcp("8080")));
+        entry.cleanup();
+        return new Estate().virtualSystemObject("vs-obj", VS)
+                .vsxGateway("gw-1", "synthetic-raw-cluster", VS + " (VSID 2)", "203.0.113.1/24", "2=192.0.2.1/24")
+                .vsxGateway("gw-2", secondOwner, VS + " (VSID 2)", "203.0.113.2/24", "2=192.0.2.2/24")
+                .device("dev-c", ReportFixtures.HOST_C, "198.51.100.1/24")
+                .add("synthetic-raw-policy-entry", entry)
+                .add("synthetic-raw-policy-edge", edgePolicy("CP"));
+    }
+
+    @Test
+    void aSourceBehindAVirtualFirewallFindsItsPolicyFromTheGatewaysThatCarryIt() {
+        Estate estate = virtualEntry("synthetic-raw-cluster");
+
+        Map<String, Object> answer = screen(estate, CLIENT, null, false);
+
+        assertEquals(ENTRY, list(answer, "groups").get(0).get("entryPolicyId"));
+        assertTrue(list(answer, "unresolved").isEmpty());
+        assertEquals(1, counts(answer).get("partly"));
+        assertEquals(List.of(), answer.get("policiesWithoutNetworks"));
+        assertEquals(2, answer.get("firewallPolicies"));
+        assertEquals(0L, answer.get("firewallsWithoutInventory"));
+        // The age is that of the gateways' runs, which are older than the other firewall's.
+        assertEquals(ReportFixtures.NOW.minus(Duration.ofHours(30)).toString(), answer.get("oldestInventory"));
+    }
+
+    @Test
+    void aDestinationBehindAVirtualFirewallNamesItAsTheSecondFirewall() {
+        Policy entry = new Policy(ENTRY, "CP").on("dev-a", ReportFixtures.HOST_A);
+        entry.rule("synthetic-raw-rule-web", "Accept", List.of("any"),
+                List.of(entry.host("synthetic-raw-host-server", SERVER)), List.of(entry.tcp("443")));
+        Policy inner = new Policy(EDGE, "CP").on("vs-obj", VS);
+        inner.rule("synthetic-raw-rule-inner", "Accept", List.of("any"),
+                List.of(inner.host("synthetic-raw-host-server", SERVER)), List.of(inner.tcp("443")));
+        Estate estate = new Estate().device("dev-a", ReportFixtures.HOST_A, "192.0.2.1/24")
+                .virtualSystemObject("vs-obj", VS)
+                .vsxGateway("gw-1", null, VS + " (VSID 2)", "203.0.113.1/24", "2=198.51.100.1/24")
+                .add("synthetic-raw-policy-entry", entry.cleanup())
+                .add("synthetic-raw-policy-inner", inner.cleanup());
+
+        Map<String, Object> answer = screen(estate, CLIENT, null, false);
+
+        assertEquals(EDGE, list(answer, "rows").get(0).get("behind"));
+        assertEquals("PASSES", list(answer, "rows").get(0).get("result"));
+        assertEquals(1, list(answer, "columns").get(0).get("destinationsBehind"));
+    }
+
+    @Test
+    void aNameTwoUnrelatedOwnersReportIsRefusedAndThePolicyIsCountedAsWithoutANetwork() {
+        for (Estate estate : List.of(virtualEntry("synthetic-raw-cluster-2"), virtualEntry(null))) {
+            Map<String, Object> answer = screen(estate, CLIENT, null, false);
+
+            assertEquals("NO_OWNER", list(answer, "unresolved").get(0).get("why"));
+            assertTrue(list(answer, "rows").isEmpty());
+            assertEquals(List.of("synthetic-raw-policy-entry [" + VS + "]"), answer.get("policiesWithoutNetworks"));
+            assertEquals(1L, answer.get("firewallsWithoutInventory"));
+
+            ReportDocument doc = estate.raw(CLIENT, null);
+            assertTrue(doc.notices().stream().anyMatch(n -> n.startsWith("1 of 2 firewall policies have no known network")
+                    && n.contains("synthetic-raw-policy-entry")), doc.notices().toString());
+            assertEquals("1", doc.sections().get(0).kpis().stream()
+                    .filter(k -> k.label().equals("Firewall policies without a known network")).findFirst().orElseThrow()
+                    .value());
+        }
+    }
+
+    @Test
+    void theMaskedAnswerOfAVirtualFirewallCarriesNoRealName() throws Exception {
+        for (String owner : List.of("synthetic-raw-cluster", "synthetic-raw-cluster-2")) {
+            Map<String, Object> answer = screen(virtualEntry(owner), CLIENT, null, true);
+
+            String body = new com.fasterxml.jackson.databind.ObjectMapper().writeValueAsString(answer)
+                    .replaceAll("\"ruleId\":\"[^\"]*\"", "");
+            for (String real : List.of("synthetic-raw", CLIENT)) assertFalse(body.contains(real), real + " in " + body);
+            assertEquals(owner.endsWith("-2") ? 1 : 0, ((List<?>) answer.get("policiesWithoutNetworks")).size());
+        }
+    }
+
+    @Test
+    void aPhysicalFirewallWithAnInventoryKeepsItsOwnNetworksWhateverAVirtualSystemIsCalled() {
+        Estate estate = twoFirewalls("CP").vsxGateway("gw-1", null, ReportFixtures.HOST_A + " (VSID 2)",
+                "203.0.113.1/24", "2=198.18.0.1/24");
+
+        assertEquals(ENTRY, list(screen(estate, CLIENT, null, false), "groups").get(0).get("entryPolicyId"));
+        assertEquals("NO_OWNER", list(screen(estate, "198.18.0.9", null, false), "unresolved").get(0).get("why"));
+        assertEquals(List.of(), screen(estate, CLIENT, null, false).get("policiesWithoutNetworks"));
     }
 
     // ------------------------------------------------------------------ paths
