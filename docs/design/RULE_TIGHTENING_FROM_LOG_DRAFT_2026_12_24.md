@@ -70,8 +70,7 @@ Evidence gaps: `INVALID_ROWS`, `ROWS_WITHOUT_RULE_IDENTITY`,
 ### Destinations that never answered
 
 Asked for by the person running the contributor seat, 2026-12-25; open for the Product Owner's review. An internet-facing rule with
-source any also carries scans: in one real log 42 of 69 destinations never sent a packet back, and the destination proposal listed
-them all.
+source any also carries scans, and without this the destination proposal lists their targets like any other destination.
 
 Two optional keys in the mapping of both routes, not fields of other uploads: `replies`, the header of a column with the packets the
 server sent back (Palo Alto packets received), and `leaveOutUnanswered` (`true` or absent; `true` needs `replies`). A value of up to
