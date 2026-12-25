@@ -43,7 +43,10 @@ const cellName = (cell: string) => CELL_NAMES[cell] ?? "UNKNOWN";
 const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 const joined = (words: readonly string[]) => words.length < 2 ? words.join("") : `${words.slice(0, -1).join(", ")} and ${words[words.length - 1]}`;
 
-export function cellSentence({ cell, verdict, reason, observedValues, growth, lateValues }: CellReport): string {
+/** The server's count of ports that may change with every connection; 0 when it is absent or not a count. */
+const dynamicCount = (value: unknown) => typeof value === "number" && Number.isSafeInteger(value) && value > 0 ? value : 0;
+
+export function cellSentence({ cell, verdict, reason, observedValues, growth, lateValues, dynamicPorts }: CellReport): string {
   const name = capital(cellName(cell));
   if (verdict === "KEEP" && reason === "ALREADY_NARROW") return `${name}: already as narrow as the traffic.`;
   const values = `${name}: ${wholeNumber(String(observedValues))} ${observedValues === 1 ? "value" : "different values"}`;
@@ -53,6 +56,11 @@ export function cellSentence({ cell, verdict, reason, observedValues, growth, la
   if (verdict !== "KEEP") return `${values}. UNKNOWN verdict.`;
   if (reason === "TOO_MANY_VALUES") return `${values}. Better left as it is: too many to list.`;
   if (reason === "STILL_GROWING") return `${values}, ${wholeNumber(String(lateValues))} of them first seen in the last quarter of the period. Better left as it is: new ones keep appearing.`;
+  if (reason === "DYNAMIC_PORTS") {
+    const count = dynamicCount(dynamicPorts);
+    const high = count === 1 ? "1 of them a high port" : `${count === 0 ? "some" : wholeNumber(String(count))} of them high ports`;
+    return `${values}, ${high} that may change with every connection. Better left as it is.`;
+  }
   return `${values}. Better left as it is: UNKNOWN reason.`;
 }
 
@@ -76,6 +84,11 @@ export function openCellsWarning(narrowing: Narrowing, option: NarrowingOption):
   if (open.length === 0) return "These rules do not narrow everything, so they can also allow traffic that was never seen in the log.";
   return `The ${joined(open)} ${open.length === 1 ? "stays as it is" : "stay as they are"} today, so these rules also allow ${joined(open.map(name => `${name}s`))} that were never seen in the log.`;
 }
+
+export const DYNAMIC_PORTS_WARNING = "Some of these ports may change with every connection, as in voice and video calls. Ask the application owner for the port range before you write single ports.";
+/** Whether the rules of this option write down ports that may change with every connection. */
+export const writesDynamicPorts = (narrowing: Narrowing, option: NarrowingOption) => option.cells.includes("SERVICE")
+  && narrowing.cells.some(report => report.cell === "SERVICE" && dynamicCount(report.dynamicPorts) > 0);
 
 /** What the log says about each cell, and the choice of what to narrow; the person decides. */
 export function NarrowingChoice({ narrowing, selected, onSelect }: {

@@ -36,6 +36,11 @@ final class RuleTighteningCells {
     /** A cell is growing with at least this many late values that are also more than one in {@link #GROWTH_LATE_SHARE}. */
     private static final int GROWTH_MIN_LATE_VALUES = 3, GROWTH_LATE_SHARE = 10;
 
+    /** A usual start of RTP media port ranges, and the start of the IANA dynamic range. */
+    private static final int DYNAMIC_UDP_FROM = 16_384, DYNAMIC_TCP_FROM = 49_152;
+    /** From this many separate runs of such ports, single ports are a doubtful rule; a fully observed range is one run. */
+    private static final int DYNAMIC_MIN_RUNS = 3;
+
     private static final String[] CELLS = {"SOURCE", "DESTINATION", "SERVICE"};
     /** Cell sets as bits (1 source, 2 destination, 4 service), fewer cells first; the order of the options. */
     private static final int[] OPTIONS = {1, 2, 4, 3, 5, 6, 7};
@@ -72,14 +77,17 @@ final class RuleTighteningCells {
             if (known) for (LocalDate first : firstDays.values()) if (!first.isBefore(lateStart)) late++;
             boolean growing = late >= GROWTH_MIN_LATE_VALUES && late * GROWTH_LATE_SHARE > values.size();
             int entries = (i == 0 ? single.source() : i == 1 ? single.destination() : single.service()).size();
+            int dynamic = i == 2 ? dynamicPorts(values) : 0;
             String reason = alreadyNarrow(match, i, values.size()) ? "ALREADY_NARROW"
-                : entries > limits.maxEntries() ? "TOO_MANY_VALUES" : growing ? "STILL_GROWING" : "";
+                : entries > limits.maxEntries() ? "TOO_MANY_VALUES"
+                : dynamic > 0 ? "DYNAMIC_PORTS" : growing ? "STILL_GROWING" : "";
             if (!reason.equals("ALREADY_NARROW")) free |= 1 << i;
             narrow[i] = reason.isEmpty();
             var view = new LinkedHashMap<String, Object>();
             view.put("cell", CELLS[i]); view.put("verdict", narrow[i] ? "NARROW" : "KEEP"); view.put("reason", reason);
             view.put("observedValues", values.size()); view.put("entries", entries);
             view.put("growth", !known ? "UNKNOWN" : growing ? "GROWING" : "STABLE"); view.put("lateValues", late);
+            if (i == 2) view.put("dynamicPorts", dynamic);
             cells.add(view);
         }
 
@@ -94,6 +102,24 @@ final class RuleTighteningCells {
         var out = new LinkedHashMap<String, Object>();
         out.put("cells", cells); out.put("options", options.stream().map(Option::view).toList()); out.put("recommended", best == null ? "" : best.id());
         return out;
+    }
+
+    /**
+     * The observed ports that may be chosen anew for every connection, or 0 while they form too few runs of consecutive numbers.
+     * The keys are those of {@link Flow#service()}: a udp key is the port plus {@link RuleTightening#UDP_OFFSET}, so the highest
+     * tcp port and the lowest dynamic udp port are far apart and a run never holds both protocols.
+     */
+    private static int dynamicPorts(Set<Long> services) {
+        var dynamic = new TreeSet<Long>();
+        for (long key : services)
+            if (key >= RuleTightening.UDP_OFFSET ? key - RuleTightening.UDP_OFFSET >= DYNAMIC_UDP_FROM : key >= DYNAMIC_TCP_FROM) dynamic.add(key);
+        int runs = 0;
+        long previous = -2;
+        for (long key : dynamic) {
+            if (key != previous + 1) runs++;
+            previous = key;
+        }
+        return runs >= DYNAMIC_MIN_RUNS ? dynamic.size() : 0;
     }
 
     /** Fewer combinations, then fewer rules, then fewer cells; otherwise the earlier option stays. */

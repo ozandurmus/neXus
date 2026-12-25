@@ -4,7 +4,7 @@ import { listOfflineAnalyses, sendTighteningToCleanup, tightenRule, type RuleTig
 import { FILE_HINT, NO_PREVIEW_NOTE, PLAIN_PREVIEW_BYTES, csvText, gzipPreviewText, isCsvName, isGzipName, parsePreview, suggestMapping, type OfflineField } from "./offlineCsv";
 import { isPolicyBusy, POLICY_BUSY_MESSAGE } from "./policyBusy";
 import { downloadText } from "../../ui-kit/csv";
-import { NarrowingChoice, openCellsWarning, readNarrowing, wholeNumber } from "./PolicyRuleNarrowing";
+import { DYNAMIC_PORTS_WARNING, NarrowingChoice, openCellsWarning, readNarrowing, wholeNumber, writesDynamicPorts } from "./PolicyRuleNarrowing";
 import { RepliesBlock, readReplies, replyHeader } from "./PolicyRuleReplies";
 import { m3 } from "../../theme/m3Theme";
 
@@ -137,8 +137,9 @@ function sendFailure(failure: unknown): string {
 interface Analysed { readonly id: number; readonly file: File; readonly mapping: Record<string, string>; readonly result: RuleTighteningResult }
 interface Target { readonly policy: string; readonly ruleId: string; readonly broadRule: string }
 
-function SendToApproval({ analysed, target, option, positions, gaps, runId, onSent }: {
+function SendToApproval({ analysed, target, option, positions, gaps, portsMayChange, runId, onSent }: {
   readonly analysed: Analysed; readonly target: Target; readonly option: Option; readonly positions: readonly number[]; readonly gaps: readonly string[];
+  readonly portsMayChange: boolean;
   /** Held by the result, so that looking at another option does not offer a second send. */
   readonly runId: string; readonly onSent: (runId: string) => void;
 }) {
@@ -187,6 +188,7 @@ function SendToApproval({ analysed, target, option, positions, gaps, runId, onSe
         <Typography variant="body2" sx={{ mt: 1 }}>Overwatch changes nothing on the firewall. An administrator adds the rules by hand after the approval.</Typography>
         {partial && <Alert severity="warning" sx={{ mt: 1 }}>
           Not all proposed rules are chosen: {leftOut} of {total} observed source, destination and port combinations are left out. The new rules do not allow them.</Alert>}
+        {portsMayChange && <Alert severity="warning" sx={{ mt: 1 }}>{DYNAMIC_PORTS_WARNING}</Alert>}
         {gaps.length > 0 && <Box component="ul" aria-label="Evidence gaps" sx={{ m: 0, mt: 1, pl: 2.5 }}>
           {gaps.map(code => <li key={code}><Typography variant="body2">{reasonWords(code)}</Typography></li>)}</Box>}
         <TextField size="small" fullWidth multiline minRows={2} label="Reason" required={required} disabled={busy} value={reason} sx={{ mt: 2 }}
@@ -234,6 +236,7 @@ function Result({ analysed, target, busy, onLeaveOut }: {
   const rules: readonly ShownCells[] = exact ? optionRules(result, option) : part?.rules ?? [];
   const tableShown = exact ? several.length > 0 : rules.length > 0;
   const exactInOne = several.length === 1;
+  const portsMayChange = !!narrowing && !!chosen && writesDynamicPorts(narrowing, chosen);
   const gaps = [...new Set([...result.reasons, ...(result.evidenceGaps ?? [])])];
   const canSend = result.canSendToCleanup === true;
   const ticking = exact && canSend && option === "several";
@@ -255,6 +258,7 @@ function Result({ analysed, target, busy, onLeaveOut }: {
     {narrowing && <NarrowingChoice narrowing={narrowing} selected={chosen?.id ?? ""} onSelect={setSelected} />}
     {tableShown && <>
       {narrowing && part && <Alert severity="warning" sx={{ mt: 1 }}>{openCellsWarning(narrowing, part)}</Alert>}
+      {portsMayChange && <Alert severity="warning" sx={{ mt: 1 }}>{DYNAMIC_PORTS_WARNING}</Alert>}
       <Typography variant="body2" sx={{ mt: 1 }}>Combinations the rule allows today: {wholeNumber(result.combinationsBefore)}. With the narrower rules: {wholeNumber(part ? part.combinationsAfter : result.combinationsAfter)}.</Typography>
       {exact && !exactInOne && <RadioGroup aria-label="How to write it" value={option} onChange={(_e, value) => setOption(value as Option)} sx={{ mt: 1 }}>
         <FormControlLabel value="several" control={<Radio size="small" />} label={`${several.length} rules: opens only what was observed`} />
@@ -271,7 +275,7 @@ function Result({ analysed, target, busy, onLeaveOut }: {
       <Button size="small" variant="outlined" sx={{ mt: 1 }} disabled={ticking && exported === 0}
         onClick={() => downloadText("narrower-rules.csv", tighteningCsv(rules, ticking ? positions : undefined))}>
         {exported < rules.length ? `Export ${exported} of ${rules.length} rules (CSV)` : "Export rules (CSV)"}</Button>
-      {canSend && exact && <SendToApproval analysed={analysed} target={target} option={option} positions={positions} gaps={gaps} runId={runId} onSent={setRunId} />}
+      {canSend && exact && <SendToApproval analysed={analysed} target={target} option={option} positions={positions} gaps={gaps} portsMayChange={portsMayChange} runId={runId} onSent={setRunId} />}
       {canSend && part && <Typography variant="caption" display="block" sx={{ mt: 0.5, color: m3.onSurfaceVar }}>Only the option that narrows everything can be sent to approval for now.</Typography>}
       {result.placement && <Typography variant="body2" sx={{ mt: 1 }}>Where to write them: {result.placement}</Typography>}
       {result.afterRemoval && <Typography variant="body2" sx={{ mt: 0.5 }}>If the original rule is removed later: {REMOVAL_WORDS[result.afterRemoval.outcome] ?? "UNKNOWN."}</Typography>}

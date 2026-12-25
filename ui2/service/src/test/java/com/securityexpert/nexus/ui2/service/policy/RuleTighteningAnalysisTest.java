@@ -239,6 +239,88 @@ class RuleTighteningAnalysisTest {
         assertFalse(run(broad(), "192.0.2.99,198.51.100.99,23,tcp,uuid-r1," + LATE + ",deny\n").containsKey("narrowing"));
     }
 
+    /** Eight or more sources, every second address, on one destination; the ports are taken in turn. */
+    static String onPorts(String... services) {
+        var rows = new StringBuilder();
+        for (int i = 0; i < Math.max(8, services.length); i++) {
+            String[] service = services[i % services.length].split("/");
+            rows.append("192.0.2." + (1 + 2 * (i % 8)) + ",198.51.100.10," + service[1] + "," + service[0] + ",uuid-r1," + EARLY + ",allow\n");
+        }
+        return rows.toString();
+    }
+    static Map<?, ?> serviceCell(String... services) throws Exception { return cellView(run(broad(), onPorts(services)), 2); }
+    static void dynamic(int ports, Map<?, ?> cell) {
+        assertEquals(ports, cell.get("dynamicPorts"), cell.toString());
+        assertEquals(ports > 0 ? "DYNAMIC_PORTS" : "", cell.get("reason"), cell.toString());
+        assertEquals(ports > 0 ? "KEEP" : "NARROW", cell.get("verdict"), cell.toString());
+    }
+
+    @Test void scatteredMediaPortsAreNotRecommendedAsSinglePorts() throws Exception {
+        // Eight sources are over five entries, so the source is kept; three or four ports are within them.
+        var limits = new Limits(1000, 50, 5, 2);
+        var scattered = RuleTighteningAnalysis.analyze(broad(), csv(HEADER + onPorts("udp/24000", "udp/24003", "udp/24005")), mapping(), "r1", limits);
+        assertEquals("TOO_MANY_VALUES", cellView(scattered, 0).get("reason")); assertEquals("NARROW", cellView(scattered, 1).get("verdict"));
+        dynamic(3, cellView(scattered, 2));
+        assertFalse(cellView(scattered, 0).containsKey("dynamicPorts")); assertFalse(cellView(scattered, 1).containsKey("dynamicPorts"));
+        assertEquals("DESTINATION", narrowing(scattered).get("recommended"));
+        // Still to be chosen by the person.
+        assertEquals(true, option(scattered, "DESTINATION+SERVICE").get("available"));
+        var two = RuleTighteningAnalysis.analyze(broad(), csv(HEADER + onPorts("udp/24000", "udp/24003", "tcp/443")), mapping(), "r1", limits);
+        dynamic(0, cellView(two, 2));
+        assertEquals("DESTINATION+SERVICE", narrowing(two).get("recommended"));
+    }
+
+    @Test void theOptionThatNarrowsEverythingStaysAvailableWithDynamicPorts() throws Exception {
+        var result = run(broad(), onPorts("udp/24000", "udp/24003", "udp/24005", "udp/52418"));
+        dynamic(4, cellView(result, 2));
+        assertEquals("SOURCE+DESTINATION", narrowing(result).get("recommended"));
+        var all = option(result, "SOURCE+DESTINATION+SERVICE");
+        assertEquals(true, all.get("available")); assertEquals(true, all.get("exact"));
+        assertEquals(result.get("proposedRules"), all.get("rules"));
+        assertTrue(all.get("rules").toString().contains("udp/52418"));
+    }
+
+    @Test void aRangeOfConsecutivePortsIsOneRun() throws Exception {
+        var range = new String[100];
+        for (int i = 0; i < range.length; i++) range[i] = "udp/" + (24000 + i);
+        dynamic(0, serviceCell(range));
+        var more = Arrays.copyOf(range, 102); more[100] = "udp/30000"; more[101] = "udp/31000";
+        dynamic(102, serviceCell(more));
+    }
+
+    @Test void dynamicPortsStartAtTheNamedBoundaries() throws Exception {
+        dynamic(0, serviceCell("udp/16383", "udp/16390", "udp/16400"));
+        dynamic(3, serviceCell("udp/16384", "udp/16390", "udp/16400"));
+        dynamic(0, serviceCell("tcp/49151", "tcp/49200", "tcp/49300"));
+        dynamic(3, serviceCell("tcp/49152", "tcp/49200", "tcp/49300"));
+        // Neighbouring numbers of different protocols are separate runs, counted together.
+        dynamic(3, serviceCell("tcp/50000", "udp/50001", "tcp/50002"));
+    }
+
+    @Test void tooManyValuesComesBeforeDynamicPortsAndDynamicPortsBeforeGrowth() throws Exception {
+        var many = RuleTighteningAnalysis.analyze(broad(), csv(HEADER + onPorts("udp/24000", "udp/24003", "udp/24005")), mapping(), "r1", new Limits(1000, 50, 2, 2));
+        assertEquals("TOO_MANY_VALUES", cellView(many, 2).get("reason")); assertEquals(3, cellView(many, 2).get("dynamicPorts"));
+        var rows = new StringBuilder();
+        for (int day = 1; day <= 8; day++) rows.append(row("192.0.2.1", "198.51.100.10", 443, day(day)));
+        String scattered = rows + row("192.0.2.1", "198.51.100.10", 50000, day(7)) + row("192.0.2.1", "198.51.100.10", 50003, day(8))
+            + row("192.0.2.1", "198.51.100.10", 50005, day(8));
+        var cell = cellView(run(broad(), scattered), 2);
+        assertEquals("GROWING", cell.get("growth")); dynamic(3, cell);
+        String oneRun = rows + row("192.0.2.1", "198.51.100.10", 50000, day(7)) + row("192.0.2.1", "198.51.100.10", 50001, day(8))
+            + row("192.0.2.1", "198.51.100.10", 50002, day(8));
+        var growing = cellView(run(broad(), oneRun), 2);
+        assertEquals("STILL_GROWING", growing.get("reason")); assertEquals(0, growing.get("dynamicPorts"));
+    }
+
+    @Test void aServiceThatIsAlreadyExactlyTheDynamicPortsStaysSo() throws Exception {
+        var base = pan(dated(rule("r1", "any", "media", "allow", true)));
+        var objects = new HashMap<>(base.objects());
+        for (String port : List.of("24000", "24003", "24005")) objects.put(port, object(port, "service", "protocol: udp", "port: " + port));
+        objects.put("media", new PolicyObject("media", "OBJ-GROUP-04", "group", List.of("24000", "24003", "24005"), List.of(), "RESOLVED"));
+        var result = run(new PolicySnapshot(base.metadata(), base.sections(), objects, List.of()), onPorts("udp/24000", "udp/24003", "udp/24005"));
+        assertEquals("ALREADY_NARROW", cellView(result, 2).get("reason"), result.toString()); assertEquals(3, cellView(result, 2).get("dynamicPorts"));
+    }
+
     static final String ANSWERS = "src,dst,port,proto,rule,time,action,back\n";
     static String answered(String source, String destination, int port, String protocol, String time, String back) {
         return source + "," + destination + "," + port + "," + protocol + ",uuid-r1," + time + ",allow," + back + "\n";
