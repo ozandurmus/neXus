@@ -12,6 +12,9 @@ import java.util.Map;
 
 import org.junit.jupiter.api.Test;
 
+import com.securityexpert.nexus.ui2.accesspath.rulequery.Intervals;
+import com.securityexpert.nexus.ui2.accesspath.rulequery.PortSet;
+
 import com.securityexpert.nexus.ui2.accesspath.sourcereach.SourceReachResult.Cell;
 import com.securityexpert.nexus.ui2.accesspath.sourcereach.SourceReachResult.CellValue;
 import com.securityexpert.nexus.ui2.accesspath.sourcereach.SourceReachResult.PortResult;
@@ -387,6 +390,315 @@ class SourceReachEvaluatorTest {
 
         Fixture lists = new Fixture("ASA", "FW-KILO-07").rule("all", "permit", "any", "any", "any");
         assertEquals(List.of("ASA_INTERFACE_UNKNOWN"), only(entry("443"), lists).reasons());
+    }
+
+    // ------------------------------------------------------------------ rules that might apply are followed both ways
+
+    /** A rule that might apply: whether its install-on reaches this firewall is not proven. */
+    private static final Map<String, List<String>> ELSEWHERE = Map.of("install-on", List.of("gw"));
+
+    private static Fixture elsewhereCp(String name) {
+        return cp(name).object("gw", "gateway", List.of(), List.of(), "RESOLVED");
+    }
+
+    private static Fixture might(Fixture f, String ruleName, String action, String service) {
+        return f.rule(ruleName, action, cell("any"), cell("any"), cell(service), ELSEWHERE, true);
+    }
+
+    @Test
+    void aPossiblePermitOverAPermitPassesAndSaysSo() {
+        Fixture other = might(elsewhereCp("FW-BRAVO-02"), "maybe", "Accept", "any").rule("allow", "Accept", "any", "any", "any");
+
+        Cell cell = only(entry("443"), other);
+
+        assertEquals(CellValue.PASSES, cell.value());
+        assertEquals(List.of(), cell.reasons());
+        assertEquals("allow", result(cell, "tcp/443").rule().name());
+        assertEquals("earlier rule 1 might apply too", result(cell, "tcp/443").reason());
+    }
+
+    @Test
+    void aPossiblePermitOverADropOrNothingIsUnknown() {
+        Fixture explicit = might(elsewhereCp("FW-BRAVO-02"), "maybe", "Accept", "any").rule("deny", "Drop", "any", "any", "any");
+        Fixture implicit = might(elsewhereCp("FW-BRAVO-02"), "maybe", "Accept", "any");
+
+        for (Fixture other : List.of(explicit, implicit)) {
+            Cell cell = only(entry("443"), other);
+            assertEquals(CellValue.UNKNOWN, cell.value());
+            assertEquals("maybe", result(cell, "tcp/443").rule().name());
+            assertEquals("INSTALL_ON_UNPROVEN", result(cell, "tcp/443").reason());
+        }
+    }
+
+    @Test
+    void aPossibleDropOverADropOrTheImplicitDenyIsDropped() {
+        Fixture explicit = might(elsewhereCp("FW-BRAVO-02"), "maybe", "Drop", "any").rule("deny", "Drop", "any", "any", "any");
+        Cell cell = only(entry("443"), explicit);
+        assertEquals(CellValue.BLOCKED, cell.value());
+        assertEquals("deny", result(cell, "tcp/443").rule().name());
+        assertEquals("earlier rule 1 might apply too", result(cell, "tcp/443").reason());
+
+        cell = only(entry("443"), might(elsewhereCp("FW-BRAVO-02"), "maybe", "Drop", "any"));
+        assertEquals(CellValue.BLOCKED, cell.value());
+        assertNull(result(cell, "tcp/443").rule());
+        assertEquals("no matching rule; earlier rule 1 might apply too", result(cell, "tcp/443").reason());
+    }
+
+    @Test
+    void severalPossibleRulesNest() {
+        Fixture two = elsewhereCp("FW-BRAVO-02");
+        might(might(two, "a", "Accept", "any"), "b", "Accept", "any").rule("allow", "Accept", "any", "any", "any");
+        Cell cell = only(entry("443"), two);
+        assertEquals(CellValue.PASSES, cell.value());
+        assertEquals("earlier rule 1 might apply too", result(cell, "tcp/443").reason());
+
+        Fixture mixed = elsewhereCp("FW-BRAVO-02");
+        might(might(mixed, "a", "Accept", "any"), "b", "Drop", "any").rule("allow", "Accept", "any", "any", "any");
+        cell = only(entry("443"), mixed);
+        assertEquals(CellValue.UNKNOWN, cell.value());
+        assertEquals("b", result(cell, "tcp/443").rule().name());
+
+        // The same rules over a drop: the first that would have said otherwise is named.
+        Fixture dropped = elsewhereCp("FW-BRAVO-02");
+        might(might(dropped, "a", "Accept", "any"), "b", "Drop", "any");
+        assertEquals("a", result(only(entry("443"), dropped), "tcp/443").rule().name());
+    }
+
+    @Test
+    void thePieceIsSplitWhereTheRestDecidesDifferently() {
+        Fixture other = elsewhereCp("FW-BRAVO-02");
+        might(other, "maybe", "Drop", "any").rule("web", "Accept", "any", "any", other.tcp("80"));
+
+        Cell cell = only(entry("80", "443"), other);
+
+        assertEquals(CellValue.UNKNOWN, cell.value());
+        assertEquals(List.of("tcp/80"), ports(cell, PortVerdict.UNKNOWN));
+        assertEquals(List.of("tcp/443"), ports(cell, PortVerdict.DROPPED));
+    }
+
+    @Test
+    void aRuleWithCertainAndPossibleBoxes() {
+        for (String action : List.of("Drop", "Accept")) {
+            Fixture other = cp("FW-BRAVO-02");
+            other.object("ghost", "unresolved", List.of(), List.of(), "UNRESOLVED")
+                    .object("half", "group", List.of(other.host("known", "198.51.100.20"), "ghost"), List.of(), "RESOLVED");
+            other.rule("half-rule", action, "any", "half", "any").rule("allow", "Accept", "any", "any", "any");
+            Fixture entry = entry("443");
+            entry.rule("wide", "Accept", "client", entry.net("servers", "198.51.100.0", 24), "tcp-443");
+
+            Cell cell = answer(entry, other).rows().get(1).others().get(0);
+
+            if (action.equals("Accept")) {
+                assertEquals(CellValue.PASSES, cell.value());
+            } else {
+                assertEquals(CellValue.UNKNOWN, cell.value());
+                assertEquals(List.of("unresolved object"), cell.reasons());
+                assertEquals("198.51.100.20", cell.ports().stream().filter(p -> p.verdict() == PortVerdict.DROPPED)
+                        .findFirst().orElseThrow().addresses());
+            }
+        }
+    }
+
+    private static Fixture inline(Fixture f, String parent) {
+        return f.section("CP access layer", f.name + "/" + parent);
+    }
+
+    private static Fixture entering(Fixture f) {
+        return f.rule("enter", "Apply Layer", "any", "any", "any").section("CP access layer", null);
+    }
+
+    @Test
+    void inlineLayersKeepWhatMightApply() {
+        Fixture drop = entering(elsewhereCp("FW-BRAVO-02"));
+        inline(might(drop, "maybe", "Drop", "any"), "enter");
+        assertEquals(CellValue.BLOCKED, only(entry("443"), drop).value());
+
+        Fixture permit = entering(elsewhereCp("FW-BRAVO-02"));
+        inline(might(permit, "maybe", "Accept", "any"), "enter");
+        assertEquals(CellValue.UNKNOWN, only(entry("443"), permit).value());
+
+        // A rule above the layer's parent stands above the rules inside the layer too.
+        Fixture above = elsewhereCp("FW-BRAVO-02");
+        entering(might(above, "outer", "Accept", "any"));
+        inline(above.rule("in", "Accept", "any", "any", "any"), "enter");
+        Cell cell = only(entry("443"), above);
+        assertEquals(CellValue.PASSES, cell.value());
+        assertEquals("in", result(cell, "tcp/443").rule().name());
+
+        // Whether a layer that might be entered would pass is not judged.
+        Fixture maybeLayer = elsewhereCp("FW-BRAVO-02");
+        might(maybeLayer, "maybe-enter", "Apply Layer", "any").rule("allow", "Accept", "any", "any", "any");
+        cell = only(entry("443"), maybeLayer);
+        assertEquals(CellValue.UNKNOWN, cell.value());
+        assertEquals("maybe-enter", result(cell, "tcp/443").rule().name());
+    }
+
+    @Test
+    void anEarlierOrderedLayerKeepsItsNoteAndADropStillWins() {
+        for (String second : List.of("Accept", "Drop")) {
+            Fixture other = might(elsewhereCp("FW-BRAVO-02"), "maybe", "Accept", "any")
+                    .rule("allow", "Accept", "any", "any", "any").section("CP access layer", null);
+            other.rule("second", second, cell("any"), cell("any"), cell("any"), Map.of("layer-name", List.of("Application")),
+                    true).section("CP access layer", null);
+
+            Cell cell = only(entry("443"), other);
+
+            assertEquals(second.equals("Accept") ? CellValue.PASSES : CellValue.BLOCKED, cell.value());
+            assertEquals(second.equals("Accept") ? "earlier rule 1 might apply too" : null, result(cell, "tcp/443").reason());
+        }
+    }
+
+    @Test
+    void paloAltoDefaultRulesAreFollowedBothWays() {
+        Fixture other = new Fixture("PAN", "FW-ROMEO-03");
+        other.rule("maybe", "allow", cell("any"), cell("any"), cell("any"), Map.of("target-selectors", List.of("opaque")), true);
+        other.section("shared", null);
+        other.rule("intrazone-default", "allow", cell("any"), cell("any"), cell("any"), Map.of("rule-type", List.of("intrazone")),
+                true).rule("interzone-default", "deny", cell("any"), cell("any"), cell("any"),
+                        Map.of("rule-type", List.of("interzone")), true);
+        other.sections.add(new PolicySnapshot.Section("defaults", PolicySnapshot.PAN_LOCAL_DEFAULT, "shared", null,
+                List.copyOf(other.rules)));
+        other.rules.clear();
+
+        // Zones unknown: either default might be the one.
+        assertEquals(CellValue.UNKNOWN, only(entry("443"), other).value());
+
+        Cell known = SourceReachEvaluator.evaluate(new SourceReachInput(List.of(SOURCE), entry("443").policy(),
+                List.of(new SourceReachInput.Policy(other.snapshot(), null,
+                        Map.of("lan", List.of("192.0.2.0/24", "198.51.100.0/24"))))))
+                .sources().get(0).rows().get(0).others().get(0);
+        assertEquals(CellValue.PASSES, known.value());
+        assertEquals("intrazone-default", result(known, "tcp/443").rule().name());
+    }
+
+    @Test
+    void aRuleWithoutCollectedZonesMightApplyWhateverTheZones() {
+        Fixture other = new Fixture("PAN", "FW-ROMEO-03");
+        other.rule("no-zones", "deny", cell("any"), cell("any"), cell("any"), Map.of("from", List.of()), true)
+                .rule("allow", "allow", cell("any"), cell("any"), cell("any"), Map.of(), true);
+
+        Cell cell = SourceReachEvaluator.evaluate(new SourceReachInput(List.of(SOURCE), entry("443").policy(),
+                List.of(new SourceReachInput.Policy(other.snapshot(), null,
+                        Map.of("inside", List.of("192.0.2.0/24"), "dmz", List.of("198.51.100.0/24"))))))
+                .sources().get(0).rows().get(0).others().get(0);
+
+        assertEquals(CellValue.UNKNOWN, cell.value());
+        assertEquals(List.of("zone evidence not collected"), cell.reasons());
+    }
+
+    // ------------------------------------------------------------------ against every choice of the possible rules
+
+    /**
+     * @param certain  the last octets the rule surely matches; {@code possible} those it could
+     * @param action   {@code Accept}, {@code Drop} or {@code Apply Layer}
+     * @param child    the rules of its inline layer
+     */
+    private record Drawn(String action, boolean installOnUnproven, String destination, int[] certain, int[] possible,
+            int firstPort, int lastPort, List<Drawn> child) {
+    }
+
+    private static final int[] HOSTS = {1, 65, 129, 193};
+    private static final int[] PORTS = {22, 80, 443};
+
+    private static List<Drawn> randomLayer(java.util.Random random, Fixture f, boolean mayApply) {
+        List<Drawn> out = new ArrayList<>();
+        int size = random.nextInt(6);
+        for (int i = 0; i < size; i++) {
+            String action = mayApply && random.nextInt(5) == 0 ? "Apply Layer" : random.nextBoolean() ? "Accept" : "Drop";
+            int pick = random.nextInt(4);
+            int k = random.nextInt(4);
+            String net = f.net("net-" + k, "198.51.100." + k * 64, 26);
+            String destination = switch (pick) {
+                case 0 -> "any";
+                case 1 -> net;
+                case 2 -> "ghost";
+                default -> {
+                    f.object("half-" + k, "group", List.of(net, "ghost"), List.of(), "RESOLVED");
+                    yield "half-" + k;
+                }
+            };
+            int[] certain = pick == 0 ? HOSTS : pick == 2 ? new int[0] : new int[] {HOSTS[k]};
+            int[] possible = pick == 1 ? new int[] {HOSTS[k]} : HOSTS;
+            int first = random.nextInt(3);
+            int last = first + random.nextInt(3 - first);
+            out.add(new Drawn(action, random.nextInt(3) == 0, destination, certain, possible, PORTS[first], PORTS[last],
+                    action.equals("Apply Layer") ? randomLayer(random, f, false) : List.of()));
+        }
+        return out;
+    }
+
+    private static void write(Fixture f, String prefix, List<Drawn> layer) {
+        for (int i = 0; i < layer.size(); i++) {
+            Drawn r = layer.get(i);
+            f.rule(prefix + i, r.action(), cell("any"), cell(r.destination()),
+                    cell(f.tcp(r.firstPort() == r.lastPort() ? "" + r.firstPort() : r.firstPort() + "-" + r.lastPort())),
+                    r.installOnUnproven() ? ELSEWHERE : Map.of(), true);
+        }
+    }
+
+    /** Every verdict some choice of the possibly matching rules gives the packet. */
+    private static java.util.Set<PortVerdict> choices(List<Drawn> layer, int at, int host, int port) {
+        if (at == layer.size()) return java.util.Set.of(PortVerdict.DROPPED);
+        Drawn r = layer.get(at);
+        boolean ports = port >= r.firstPort() && port <= r.lastPort();
+        boolean possible = ports && java.util.Arrays.stream(r.possible()).anyMatch(h -> h == host);
+        if (!possible) return choices(layer, at + 1, host, port);
+        boolean certain = !r.installOnUnproven() && java.util.Arrays.stream(r.certain()).anyMatch(h -> h == host);
+        java.util.Set<PortVerdict> out = new java.util.HashSet<>();
+        if (r.action().equals("Apply Layer")) {
+            out.addAll(certain ? choices(r.child(), 0, host, port) : java.util.Set.of(PortVerdict.UNKNOWN));
+        } else {
+            out.add(r.action().equals("Accept") ? PortVerdict.PASSES : PortVerdict.DROPPED);
+        }
+        if (!certain) out.addAll(choices(layer, at + 1, host, port));
+        return out;
+    }
+
+    @Test
+    void randomPoliciesAgreeWithEveryChoiceOfThePossibleRules() {
+        java.util.Random random = new java.util.Random(20261225);
+        for (int round = 0; round < 2000; round++) {
+            Fixture f = elsewhereCp("FW-BRAVO-02").object("ghost", "unresolved", List.of(), List.of(), "UNRESOLVED");
+            List<Drawn> layer = randomLayer(random, f, true);
+            write(f, "r", layer);
+            f.section("CP access layer", null);
+            for (int i = 0; i < layer.size(); i++) {
+                if (!layer.get(i).action().equals("Apply Layer") || layer.get(i).child().isEmpty()) continue;
+                write(f, "c" + i + "-", layer.get(i).child());
+                inline(f, "r" + i);
+            }
+            // An empty inline layer has no section to be evaluated by; such a draw says nothing.
+            if (layer.isEmpty()
+                    || layer.stream().anyMatch(r -> r.action().equals("Apply Layer") && r.child().isEmpty())) continue;
+
+            List<PreparedPolicy.Decided> decided = new PreparedPolicy(f.policy(), null).decide(
+                    Intervals.network(SOURCE).orElseThrow(), Intervals.network("198.51.100.0/24").orElseThrow(),
+                    PortSet.tcp(22, 443), new PreparedPolicy.Budget(SourceReachInput.DEFAULT_WORK));
+
+            for (int host : HOSTS) {
+                Intervals address = Intervals.network("198.51.100." + host).orElseThrow();
+                for (int port : PORTS) {
+                    List<PortVerdict> got = decided.stream().filter(d -> d.piece().destination().intersects(address)
+                            && d.piece().ports().intersects(Intervals.of(Intervals.PORT_MAX, port, port)))
+                            .map(PreparedPolicy.Decided::verdict).toList();
+                    java.util.Set<PortVerdict> all = choices(layer, 0, host, port);
+                    PortVerdict expected = all.size() == 1 ? all.iterator().next() : PortVerdict.UNKNOWN;
+                    assertEquals(List.of(expected), got, "round " + round + " host " + host + " port " + port + " " + layer);
+                }
+            }
+        }
+    }
+
+    @Test
+    void manyPossibleRulesStayCheap() {
+        Fixture other = elsewhereCp("FW-BRAVO-02");
+        for (int i = 1; i <= 500; i++) might(other, "maybe-" + i, i % 2 == 0 ? "Drop" : "Accept", other.tcp("" + (1000 + i)));
+        other.rule("allow", "Accept", "any", "any", "any");
+
+        Cell cell = only(entry("1-2000"), other);
+
+        assertEquals(CellValue.UNKNOWN, cell.value());
+        assertTrue(!cell.reasons().contains(PreparedPolicy.WORK_LIMIT));
     }
 
     /** The example of the lane report. */
