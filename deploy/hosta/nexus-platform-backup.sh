@@ -20,9 +20,16 @@ mkdir -p "$W/etc/nexus"; (cd /etc/nexus && find . -path ./backup -prune -o -type
 cp -a /etc/ssh/sshd_config.d "$W/etc/sshd_config.d"; cp -a /etc/chrony/sources.d "$W/etc/chrony-sources.d"
 cp -a /etc/systemd/system/nexus-host-firewall.service "$W/etc/" 2>/dev/null || true
 export KUBECONFIG=/home/aiadmin/.kube/config
-kubectl -n ui2 exec ui2-db-0 -- sh -c 'pg_dump -U "$POSTGRES_USER" -d ui2 -Fc' > "$W/ui2.pgdump"
-# S1.2: the dump must list table data before it is encrypted; an empty or truncated dump fails the run.
-DATA_ENTRIES=$(kubectl -n ui2 exec -i ui2-db-0 -- pg_restore --list < "$W/ui2.pgdump" | grep -c ' TABLE DATA ' || true)
+# zstd instead of the default gzip: much less CPU for the same data. A pg_dump without zstd support fails the run here.
+kubectl -n ui2 exec ui2-db-0 -- sh -c 'pg_dump -U "$POSTGRES_USER" -d ui2 -Fc -Z zstd:3' > "$W/ui2.pgdump"
+# S1.2: the dump must list table data before it is encrypted. A truncated dump already failed above (pg_dump exit code).
+# The table of contents is at the start of a custom-format dump, so only the head is sent; `cat` drains what
+# pg_restore leaves unread, so kubectl never writes into a closed stream (and logs no error on a good dump).
+[ -s "$W/ui2.pgdump" ] || { echo "backup aborted: empty database dump" >&2; exit 1; }
+TOC=$(head -c 67108864 "$W/ui2.pgdump" \
+  | kubectl -n ui2 exec -i ui2-db-0 -- sh -c 'pg_restore --list; rc=$?; cat >/dev/null; exit $rc') \
+  || { echo "backup aborted: dump is not readable by pg_restore" >&2; exit 1; }
+DATA_ENTRIES=$(grep -c ' TABLE DATA ' <<<"$TOC" || true)
 if [ "${DATA_ENTRIES:-0}" -lt 1 ]; then echo "backup aborted: dump lists no table data" >&2; exit 1; fi
 # S1.1: database roles and globals (contains role password hashes; stays in the encrypted archive only).
 kubectl -n ui2 exec ui2-db-0 -- sh -c 'pg_dumpall -U "$POSTGRES_USER" --globals-only' > "$W/ui2-globals.sql"
@@ -36,7 +43,8 @@ done
 # S1.4: SSH host keys and the k3s server manifests.
 mkdir -p "$W/etc/ssh-host-keys"; cp -a /etc/ssh/ssh_host_* "$W/etc/ssh-host-keys/"
 cp -a "$K3S/manifests" "$W/k3s/manifests"
-tar -C "$W" -czf - . | age -R /etc/nexus/backup/age-recipient.txt > "$OUT/nexus-platform-$TS.tar.gz.age.part"
+# gzip -1: the database dump is already compressed; the name and the gzip container stay for restore and retention.
+tar -C "$W" -cf - . | gzip -1 | age -R /etc/nexus/backup/age-recipient.txt > "$OUT/nexus-platform-$TS.tar.gz.age.part"
 mv "$OUT/nexus-platform-$TS.tar.gz.age.part" "$OUT/nexus-platform-$TS.tar.gz.age"
 ls -1t "$OUT"/nexus-platform-*.tar.gz.age | tail -n +8 | xargs -r rm -f
 echo "backup $OUT/nexus-platform-$TS.tar.gz.age $(du -h "$OUT/nexus-platform-$TS.tar.gz.age" | cut -f1)"

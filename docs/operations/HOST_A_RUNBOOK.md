@@ -196,6 +196,20 @@ validation. Nothing in any packet that day required a real start, and that is
 the gap: **a movement that changes start-up ordering must be deployed before it
 is called done.**
 
+## Platform backup (nightly)
+
+`deploy/hosta/nexus-platform-backup.sh`, timer 01:30 UTC plus up to 15 minutes, archives
+`/var/backups/nexus/nexus-platform-<UTC>.tar.gz.age`, newest 7 kept. A deploy waits while it runs
+(`tools/delivery/ops/platform_backup_wait.sh`).
+
+- The database is dumped with `pg_dump -Fc -Z zstd:3`. The restore side needs a PostgreSQL 16 `pg_restore` built with
+  zstd (the `ui2-db` image is the reference). A `pg_dump` without zstd fails the run; there is no fallback.
+- The check sends only the first 64 MiB of the dump to `pg_restore --list`. A truncated dump is caught by the exit code
+  of `pg_dump`.
+- The outer archive is `tar` through `gzip -1`, so `age -d ... | tar -xzf -` reads it as before.
+- Duration: measured 2026-12-25 with the old default gzip on a 51 GB database, the dump took 25 to 60 minutes and the
+  second compression about 11 minutes. The duration with these settings is not measured yet.
+
 ## Application log addresses (PO 2026-11-15)
 
 Application logs on HOST-A show IP addresses: every workload running the `nexus-ui2-service` image sets

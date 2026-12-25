@@ -90,6 +90,8 @@ Measured sizes (repository records only):
 Operational facts that matter here:
 - The timer runs daily at 01:30 UTC with a randomized delay of up to 15 minutes and `Persistent=true`
   (`deploy/hosta/nexus-platform-backup.timer`).
+- Since 2026-12-25 the dump is `pg_dump -Fc -Z zstd:3` and the outer archive is `gzip -1` (same name); measured
+  durations are in `docs/operations/HOST_A_RUNBOOK.md` "Platform backup".
 - The service unit has no `OnFailure=` (`nexus-platform-backup.service`), so a failed run is visible only in the
   journal.
 - The script uses one named user's kubeconfig (`nexus-platform-backup.sh:19`).
