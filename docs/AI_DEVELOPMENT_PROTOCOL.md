@@ -75,17 +75,16 @@ restating it.
   runs the fixed LDAP, CLI, platform-core, persistence, service-security,
   V25, architecture, and provenance-fixture checks. Its result is targeted
   evidence, not a claim that full regression passed.
-- **`full-regression`** (`workflow_dispatch`, or a major pull request): the
-  same gates plus the full pytest suite, **parallel**
-  (`python -m pytest -q -n auto --dist worksteal`, `DEV.TEST.1`, 2026-09-06 —
-  Test execution economy above explains why parallel is safe). One
-  pytest-xdist master process still yields one aggregate exit code across
-  every worker, so no worker's failure is masked by another's pass. It does
-  runs automatically only for closed-path major architecture/runtime changes.
-  It does not run for the approved bounded LDAP delivery or documentation-only
-  PRs. There is no `push:` trigger. Manual
-  dispatch remains available; a GitHub-hosted manual run is exceptional
-  when local/agent-cloud evidence is sufficient.
+- **Nightly full regression** (`schedule` on `main` and `workflow_dispatch`;
+  never on a pull request or push): parallel jobs, 40 minutes each --
+  `nightly-scripts` (cheap gates and the full pytest suite),
+  `nightly-java-unit` (three module shards), `nightly-integration` (three
+  shards, PostgreSQL 16), `nightly-frontend-check` (type check and build) and
+  `nightly-vitest` (three shards). The last job, `full-regression`, states each
+  part as passed, failed or not finished and fails unless all passed. The
+  delivery ship runner writes one `ALERT NIGHTLY-CI` line a day when the latest
+  scheduled run did not succeed (a warning, not a gate).
+  `tools/delivery/nightly_regression.py` owns the split.
 
 **Successor policy (Product Owner decision, 2026-09-16):** full regression is
 mandatory for major architecture/runtime transformations. Bounded features and
