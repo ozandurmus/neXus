@@ -19,6 +19,7 @@ import com.jcraft.jsch.ChannelSftp;
 import com.jcraft.jsch.HostKey;
 import com.jcraft.jsch.HostKeyRepository;
 import com.jcraft.jsch.JSch;
+import com.jcraft.jsch.JSchAlgoNegoFailException;
 import com.jcraft.jsch.JSchException;
 import com.jcraft.jsch.Session;
 import com.jcraft.jsch.SftpException;
@@ -147,6 +148,7 @@ public final class SshExecTransport implements DeviceTransport {
     private final boolean derivedOnly;
     private final com.securityexpert.nexus.ui2.persistence.discovery.SshHostKeyPolicyStore hostKeyPolicy;
     private boolean singleLoginAttempt;
+    private boolean answersPasswordQuestion;
 
     /**
      * The same transport, but one connect sends the credential at most once. Without it the library repeats a refused
@@ -155,7 +157,28 @@ public final class SshExecTransport implements DeviceTransport {
     public SshExecTransport withSingleLoginAttempt() {
         var single = new SshExecTransport(credentialResolver, trustRuleResolver, derivedOnly, hostKeyPolicy);
         single.singleLoginAttempt = true;
+        single.answersPasswordQuestion = answersPasswordQuestion;
         return single;
+    }
+
+    /**
+     * {@link #withSingleLoginAttempt()}, and the login also answers a {@code keyboard-interactive} password question
+     * under the rules of {@link PasswordQuestionLogin}: one credential submission per connect, by one of the two methods.
+     * A refused login then reports a safe class (see {@link #isLoginRefusalClass}) instead of a bare
+     * {@code AUTH_FAILED}. For the F5 BIG-IP SSH measurement only.
+     */
+    public SshExecTransport withPasswordQuestionAnswer() {
+        var answering = withSingleLoginAttempt();
+        answering.answersPasswordQuestion = true;
+        return answering;
+    }
+
+    /**
+     * Whether {@code reason} is a refused-login class of {@link #withPasswordQuestionAnswer()}: {@code NEGOTIATION}, or
+     * {@code AUTH_FAILED} with method names from the closed list and a count of others. No device text can match.
+     */
+    public static boolean isLoginRefusalClass(String reason) {
+        return PasswordQuestionLogin.isRefusalClass(reason);
     }
 
     public SshExecTransport(SshCredentialResolver credentialResolver, TrustRuleResolver trustRuleResolver) {
@@ -246,15 +269,22 @@ public final class SshExecTransport implements DeviceTransport {
 
         Session session = null;
         boolean authenticated = false;
+        PasswordQuestionLogin login = answersPasswordQuestion ? new PasswordQuestionLogin(credential.password()) : null;
         try {
             JSch jsch = new JSch();
             session = jsch.getSession(credential.username(), target.host(), target.port());
             Session ownedSession = session;
             admission.onLoss(ownedSession::disconnect);
             admission.check();
-            session.setUserInfo(silentUserInfo(credential));
-            if (credential.password() != null) {
-                session.setPassword(new String(credential.password()));
+            if (login != null) {
+                // No setPassword: the library would answer a "password:" question by itself, past the login's rules.
+                session.setUserInfo(login);
+                session.setConfig("userauth.none", OfferedAuthMethods.class.getName());
+            } else {
+                session.setUserInfo(silentUserInfo(credential));
+                if (credential.password() != null) {
+                    session.setPassword(new String(credential.password()));
+                }
             }
             // The ratified WARN exception is checked and audited in the key hook before authentication.
             session.setHostKeyRepository(trustedOnlyRepository(spec.trustRuleRef(), target, trustFailure, trusted));
@@ -272,6 +302,11 @@ public final class SshExecTransport implements DeviceTransport {
             SshTransportSession wrapped = new SshTransportSession(UUID.randomUUID().toString(), session);
             authenticated = true;
             return new ConnectResult.Authenticated(wrapped);
+        } catch (PasswordQuestionLogin.Refused refused) {
+            // Only a PasswordQuestionLogin throws this: a question it does not answer.
+            LOG.log(System.Logger.Level.WARNING, "[SSH_CONNECT] FAILED for {0}:{1}: login question not answered",
+                    derivedOnly ? "<redacted>" : target.host(), target.port());
+            return new ConnectResult.AuthenticationFailed(login.refusalClass());
         } catch (JSchException e) {
             long totalConnectElapsed = System.currentTimeMillis() - connectStartMs;
             LOG.log(System.Logger.Level.WARNING,
@@ -287,6 +322,15 @@ public final class SshExecTransport implements DeviceTransport {
                 LOG.log(System.Logger.Level.WARNING, "SSH connection aborted for {0}:{1}: {2}",
                         derivedOnly ? "<redacted>" : target.host(), target.port(), safeTrustFailure);
                 return new ConnectResult.HostKeyRejected(safeTrustFailure);
+            }
+            if (login != null) {
+                if (e instanceof JSchAlgoNegoFailException) {
+                    return new ConnectResult.AuthenticationFailed(PasswordQuestionLogin.NEGOTIATION);
+                }
+                String refusal = String.valueOf(e.getMessage());
+                if (trusted[0] && (refusal.startsWith("Auth fail") || refusal.startsWith("Auth cancel"))) {
+                    return new ConnectResult.AuthenticationFailed(login.refusalClass());
+                }
             }
             if (algorithms.isPresent()) {
                 return discoveryFailure(e, derivedOnly ? null : trustFailure[0], trusted[0]);
