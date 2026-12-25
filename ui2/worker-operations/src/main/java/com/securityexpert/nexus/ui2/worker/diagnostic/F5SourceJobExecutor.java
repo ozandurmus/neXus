@@ -65,8 +65,9 @@ import com.securityexpert.nexus.ui2.worker.transport.ssh.SshExecTransport;
  *   <li>One SSH session and one login attempt per job: the login is ledgered as step 0 before it is made and is never made
  *       again, also when the job is claimed again. The transport given here sends the credential once and refuses a changed
  *       host key in either stored trust mode, before the credential is sent.</li>
- *   <li>A refused login opens the credential failure alert of the reference; while it is open no read starts with that
- *       reference. A login that succeeds closes it. A second read with the reference of a running F5 login is refused.</li>
+ *   <li>A refused login opens the credential failure alert of the reference; a login that succeeds closes it. While it is
+ *       open the service admits one read at a time, started by a person (contract 4.3): every read is started by hand, so
+ *       nothing is refused here for it. A lane that adds a schedule holds its own jobs. A second read with the reference of a running F5 login is refused.</li>
  *   <li>A login that cannot run tmsh is {@code TMSH_NOT_AVAILABLE}; no shell mode is switched.</li>
  *   <li>An answer is held in memory only and dropped; the job transcript gets the command and counts.</li>
  *   <li>The logout is the end of the session, after success and failure alike: no logout command exists.</li>
@@ -77,7 +78,6 @@ public final class F5SourceJobExecutor {
     static final String CONFIRMED = "F5_CONFIRMED_IDENTITY_UNKNOWN";
     static final String AUTH_FAILED = "AUTH_FAILED";
     static final String VERSION_NOT_ANSWERED = "F5_VERSION_NOT_ANSWERED";
-    static final String CREDENTIAL_HOLD = "F5_CREDENTIAL_HOLD";
     static final String CREDENTIAL_IN_USE = "F5_CREDENTIAL_IN_USE";
     static final String SESSION_LOST = "SESSION_LOST";
     static final String READ_NOT_STORED = "F5_READ_NOT_STORED";
@@ -257,7 +257,6 @@ public final class F5SourceJobExecutor {
         for (Row row : F5BigIpSshMeasurement.ISSUE_ORDER) {
             if (F5BigIpRead.gate(row, gates).isEmpty()) return Optional.of("F5_READ_GATE_NOT_KNOWN");
         }
-        if (alerts.hasOpenAlert(credentialRef)) return Optional.of(CREDENTIAL_HOLD);
         if (logins.active(credentialRef, jobId, F5BigIpRead.LOGIN_JOB_TYPES,
                 List.of(JobState.CLAIMED.name(), JobState.EXECUTING.name()))) {
             return Optional.of(CREDENTIAL_IN_USE);
