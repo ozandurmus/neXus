@@ -57,7 +57,7 @@ final class DeviceReadsCli {
         System.out.println("  " + USAGE_GENERIC_DEVICES + "                            Device health > Generic Devices (GET /api/v2/generic-devices; printed unchanged)");
         System.out.println("  " + USAGE_GENERIC_DEVICE + "   One Generic Device and what was read (GET /api/v2/generic-devices/{deviceId}; printed unchanged)");
         System.out.println("  " + USAGE_GENERIC_DEVICE_CHECK + "   Ask for a connection check now (POST /api/v2/generic-device-checks/{deviceId}; no login, no command)");
-        System.out.println("  " + USAGE_GENERIC_DEVICE_READ + "    Confirm a DRAFT switch or APIC, or read an enrolled one (POST /api/v2/generic-device-reads/{deviceId}; security_admin or aiview)");
+        System.out.println("  " + USAGE_GENERIC_DEVICE_READ + "    Confirm a DRAFT switch, APIC or NetScaler, or read an enrolled one (POST /api/v2/generic-device-reads/{deviceId}; security_admin or aiview)");
         System.out.println("  " + USAGE_GENERIC_DEVICE_CONFIG + "   A switch's stored configuration: versions and section line counts (GET /api/v2/generic-devices/{deviceId}/configuration)");
         System.out.println("  " + USAGE_GENERIC_DEVICE_CONFIG_TEXT + "   Its text with secret values withheld (GET .../configuration/text; as a stored firewall configuration's text)");
         System.out.println("  " + USAGE_GENERIC_DEVICE_CONFIG_COMPARE + "   Line comparison of two versions, secret values withheld (GET .../configuration/compare)");

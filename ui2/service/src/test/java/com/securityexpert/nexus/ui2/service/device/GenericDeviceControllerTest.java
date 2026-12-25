@@ -170,6 +170,41 @@ class GenericDeviceControllerTest {
     }
 
     @Test
+    @SuppressWarnings("unchecked")
+    void theMaskedViewOfAReadNetscalerCarriesCountsAndClosedCodesAndNoNameOrAddress() {
+        var unit = new DeviceSummaryRecord("dev-4", "gateway", "citrix_adc", DeviceEnrollmentState.ENROLLED,
+                Optional.of(HOST), Optional.empty(), Optional.empty(), Optional.empty(), Optional.empty(), Optional.empty(),
+                Optional.empty(), Optional.empty(), Optional.empty(), Optional.of(ADDRESS), Optional.of(ADDRESS));
+        when(devices.listGeneric()).thenReturn(List.of(unit));
+        var at = Instant.parse("2026-12-25T07:00:00Z");
+        var run = new TopologySourceRepository.Run("run-1", TopologySourceRepository.SourceKind.CITRIX_ADC,
+                TopologySourceRepository.RunState.COMPLETE, null, at, at);
+        when(sources.latestRun("dev-4")).thenReturn(Optional.of(run));
+        when(sources.latestCompleteRun("dev-4")).thenReturn(Optional.of(run));
+        when(sources.outcomes("run-1")).thenReturn(Map.of(TopologySourceRepository.Request.N9,
+                TopologySourceRepository.Outcome.NO_OBJECTS_RETURNED));
+        when(sources.classCounts("dev-4")).thenReturn(List.of(new TopologySourceRepository.ClassCount(
+                TopologySourceRepository.Request.N7, 5, at)));
+        when(jobs.findMostRecentByTargetDeviceId("dev-4")).thenReturn(Optional.of(new JobRow("job-4",
+                "netscaler_topology_read", "dev-4", "read", "COMPLETED", null, 1, null, "NETSCALER_READ_COMPLETE", "device",
+                "dev-4")));
+
+        var response = controller.list(request(true)).getBody();
+        var row = rows(response).get(0);
+
+        assertEquals(true, row.get("read_supported"));
+        assertEquals(at.toString(), row.get("last_successful_read_at"));
+        assertEquals("NETSCALER_READ_COMPLETE", ((Map<String, Object>) row.get("last_job")).get("reason"));
+        var read = (Map<String, Object>) row.get("read");
+        var request = ((List<Map<String, Object>>) read.get("rows")).get(0);
+        assertEquals("NOT_READ", request.get("outcome"), "no objects returned is not an empty class");
+        assertEquals("NO_OBJECTS_RETURNED", request.get("reason"));
+        assertEquals(5, ((List<Map<String, Object>>) read.get("classes")).get(0).get("items"));
+        assertFalse(response.body().toString().contains(HOST));
+        assertFalse(response.body().toString().contains(ADDRESS));
+    }
+
+    @Test
     void theReplayViewerGetsPseudonymsAndNoAddress() {
         var response = controller.list(request(true)).getBody();
         String all = response.body().toString();

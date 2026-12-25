@@ -53,6 +53,23 @@ class GenericDevicePostgresTest {
     }
 
     @Test
+    void anEnrolledNetscalerIsInNoListASchedulerStartsCollectionFrom() throws Exception {
+        try (var fixture = Ui2PostgresFixture.createAndMigrate("generic_netscaler");
+                Connection db = fixture.appConnection()) {
+            String credential = Ui2Rows.insertCredentialReference(db);
+            String firewall = device(db, credential, "check_point", false);
+            String netscaler = device(db, credential, "citrix_adc", false);
+
+            TransactionBoundary tx = new JooqTransactionBoundary(DSL.using(fixture.appDataSource(), SQLDialect.POSTGRES));
+            var devices = new JooqDeviceRepository(tx);
+            // Inventory, configuration and backup schedules start from listAll; read collection from its targets.
+            assertEquals(Set.of(firewall), ids(devices.listAll()));
+            assertEquals(Set.of(firewall), ids(devices.listReadCollectionTargets("ssh_exec")));
+            assertEquals(Set.of(netscaler), ids(devices.listGeneric()));
+        }
+    }
+
+    @Test
     void genericDevicesLeaveInventoryAndAreCheckedFromTheirStoredState() throws Exception {
         try (var fixture = Ui2PostgresFixture.createAndMigrate("generic_devices");
                 Connection db = fixture.appConnection()) {

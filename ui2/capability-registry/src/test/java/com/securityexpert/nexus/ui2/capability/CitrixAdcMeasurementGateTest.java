@@ -55,7 +55,9 @@ class CitrixAdcMeasurementGateTest {
     }
 
     private static List<GateRow> citrixRows() {
-        return fixture().stream().filter(row -> row.vendor().equals("citrix_adc")).toList();
+        // The regular read's rows (citrix_read_, V446) have their own literals and test (NetscalerReadTest).
+        return fixture().stream().filter(row -> row.vendor().equals("citrix_adc") && !row.gateId().startsWith("citrix_read_"))
+                .toList();
     }
 
     @Test
