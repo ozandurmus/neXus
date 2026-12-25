@@ -34,7 +34,7 @@ import com.securityexpert.nexus.ui2.service.security.GateChainInterceptor;
 import jakarta.servlet.http.HttpServletRequest;
 
 /**
- * "Read now" on one Generic Device, by hand only (PO 2026-12-24). A switch that is still {@code DRAFT} gets the enrollment
+ * "Read now" on one Generic Device, by hand (PO 2026-12-24); the daily read is GenericDailyReadService. A switch that is still {@code DRAFT} gets the enrollment
  * confirm (identity: {@code show version} and {@code show inventory}); an enrolled one gets the regular read. The job is queued
  * for the worker: the service contacts no device. Admission applies the job window and the business-hours acknowledgement.
  * A Cisco APIC works the same way (SWITCH_AND_ACI_REGULAR_READ_CONTRACT_2026_12_24.md 3.2, 3.3 and 4.2): its confirm is a login

@@ -19,7 +19,7 @@ import { useFetchOnMount } from "../../ui-kit/useFetchOnMount";
 import { AciContractsSection } from "./AciContractsSection";
 import { GenericDeviceConfigurationTab } from "./GenericDeviceConfigurationTab";
 import { connectionWord, lastCheckWords } from "./generic/model";
-import { jobRunning, jobWords } from "./genericReadWords";
+import { completeReadWords, jobRunning, jobWords, plannedReadWords } from "./genericReadWords";
 
 const READ_STATE_WORDS = { RUNNING: "running", COMPLETE: "complete", PARTIAL: "partial", FAILED: "failed" } as const;
 
@@ -80,6 +80,14 @@ export function GenericDevicePage({ deviceId }: { readonly deviceId: string }) {
           && <Typography variant="body2">confirmed, unit identity UNKNOWN</Typography>}
       </Stack>
       <LastRead detail={data} />
+      {d.read_supported && (
+        <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap data-testid="generic-schedule">
+          <Typography variant="body2">
+            {`Last complete read: ${completeReadWords(d)} · Next planned read: ${plannedReadWords(d)}`}
+          </Typography>
+          {d.read_stale && <StatusChip tone="warn" dense label="stale" />}
+        </Stack>
+      )}
       {job && <Typography variant="body2">{job}</Typography>}
       <Stack direction="row" spacing={1.5} alignItems="center" flexWrap="wrap" useFlexGap>
         {d.read_supported ? (

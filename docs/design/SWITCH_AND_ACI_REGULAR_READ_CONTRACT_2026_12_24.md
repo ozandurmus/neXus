@@ -322,3 +322,14 @@ guarded paths, so S4, S6 and A4 are held for release by the existing rules. Trac
 - `TOPOLOGY_SOURCES_T1_VENDOR_SEMANTICS_DRAFT_2026_12_16.md` (DRAFT) — ACI measurement questions.
 - `PO_DECISION_RECORD_2026_09_14B_ENROLLMENT_CONFIRM_IS_THE_ONE_JOB_ADMISSIBLE_AGAINST_DRAFT.md` (FROZEN).
 - `DEVICE_FIRST_CONTACT_COMMAND_GATE_ENTRIES.md` — the shape of the confirm's gate entry.
+
+## Real-environment validation and daily schedule (2026-12-25)
+
+Both unit kinds of this contract are `REAL_ENV_VALIDATED` (one unit each, 2026-12-25): the switch read was `COMPLETE`
+with 187 routes; the APIC read was `COMPLETE`. The scheduled frequency of 3.3 therefore applies: one run per enrolled, not
+disabled unit per day at 06:00 Europe/Istanbul, under the existing "Inventory collection" scheduled job family (same
+switch, same system actor, same admission). A complete read made earlier the same day is that day's read; a missed or
+failed scheduled run is not repeated that day; the limit of two concurrent source runs holds. The Generic Devices page
+shows the age of the last complete read and the next planned one; data is stale 24 hours after a missed scheduled read.
+The `max_frequency` text of the gate rows (V442, V443) still reads "manual only, until the unit kind is validated", which
+this section satisfies; no gate row changed.

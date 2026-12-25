@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { GenericDevicesPanel } from "../src/product-modules/operations/GenericDevicesPanel";
 import { TILES } from "../src/product-modules/operations/generic/model";
 import { m3Theme } from "../src/theme/m3Theme";
+import { formatStamp } from "../src/ui-kit/time";
 import { SessionContext } from "../src/ui-kit/gateContext";
 
 const ago = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
@@ -78,6 +79,26 @@ afterEach(() => {
 });
 
 describe("Generic Devices list", () => {
+  it("shows the age of the last complete read, marks a stale one and names the next planned read or why there is none", async () => {
+    serve([
+      enrolled(1, { last_complete_read_at: ago(3000), read_stale: true, next_scheduled_read_at: "2030-01-02T03:00:00Z" }),
+      enrolled(2, { scheduled_reads_off: true }),
+      row(3, { vendor: "f5_bigip" }),
+      row(4, { read_supported: true }),
+    ]);
+    open();
+    await screen.findByRole("table", { name: "Generic devices" });
+
+    expect(within(rowOf("SW-TANGO-01")).getByText("stale")).toBeInTheDocument();
+    expect(within(rowOf("SW-TANGO-01")).getByText(formatStamp("2030-01-02T03:00:00Z"))).toBeInTheDocument();
+    expect(within(rowOf("SW-TANGO-02")).getByText("none: scheduled reads are off")).toBeInTheDocument();
+    expect(within(rowOf("SW-TANGO-02")).getByText("no complete read")).toBeInTheDocument();
+    expect(within(rowOf("SW-TANGO-02")).queryByText("stale")).not.toBeInTheDocument();
+    expect(within(rowOf("SW-TANGO-03")).getByText("no scheduled read")).toBeInTheDocument();
+    expect(within(rowOf("SW-TANGO-04")).getByText("none: identity not confirmed")).toBeInTheDocument();
+  });
+
+
   it("shows the state and the last check with its age, never UNKNOWN or a failure as reachable, and checks from the row menu", async () => {
     const posted = serve(estate());
     open();

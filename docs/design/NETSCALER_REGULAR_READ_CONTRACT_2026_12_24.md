@@ -256,3 +256,11 @@ plan.
 - `CITRIX_ADC_COMMAND_GATE_PROPOSAL_2026_12_23.md` — rows, projection and measured results.
 - `SWITCH_AND_ACI_REGULAR_READ_CONTRACT_2026_12_24.md` — shared frequency, failure, confirm, parser and masking rules.
 - `LOAD_BALANCER_ARCHITECTURE_2026_11_05.md` (DRAFT) — the managed-device integration that is not pursued (2026-11-14).
+
+## Real-environment validation and daily schedule (2026-12-25)
+
+The unit kind is `REAL_ENV_VALIDATED` (one unit, 2026-12-25): the read was `COMPLETE`, 14 reads answered, 5 virtual
+servers, 5 of 5 with known backends, 7 seconds. The scheduled frequency of 3.3 therefore applies: one run per enrolled,
+not disabled unit per day at 06:00 Europe/Istanbul, under the existing "Inventory collection" scheduled job family, within
+the shared limit of two concurrent source runs. A complete read made earlier the same day is that day's read; a missed or
+failed run is not repeated that day. The F5 has no approved regular read and is not scheduled. No gate row changed.

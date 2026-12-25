@@ -1,6 +1,7 @@
 package com.securityexpert.nexus.ui2.persistence.device.switchread;
 
 import java.sql.Timestamp;
+import java.time.Instant;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -119,6 +120,16 @@ public final class JooqSwitchReadRepository implements SwitchReadRepository {
                 out.put(r.get("route_id", String.class), r.get("source", String.class));
             }
             return out;
+        });
+    }
+
+    @Override
+    public Optional<Instant> latestCompleteReadAt(String deviceId) {
+        return transactions.inTransaction(dsl -> {
+            Record read = dsl.fetchOne("select max(finished_at) as at from switch_read_run where device_id = {0} "
+                    + "and state = {1}", deviceId, STATE_COMPLETE);
+            Timestamp at = read == null ? null : read.get("at", Timestamp.class);
+            return Optional.ofNullable(at).map(Timestamp::toInstant);
         });
     }
 

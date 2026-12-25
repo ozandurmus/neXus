@@ -95,6 +95,11 @@ public interface SwitchReadRepository {
         return Map.of();
     }
 
+    /** The finish time of the newest run that read every class; empty when none did. */
+    default Optional<Instant> latestCompleteReadAt(String deviceId) {
+        return Optional.empty();
+    }
+
     /** The HSRP groups one run stored. */
     default List<HsrpGroup> hsrpGroups(String runId) {
         return List.of();

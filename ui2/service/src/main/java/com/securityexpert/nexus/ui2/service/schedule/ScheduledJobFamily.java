@@ -18,7 +18,7 @@ public enum ScheduledJobFamily {
             "Re-reads every enrolled management server (Check Point MDS, Panorama) so new managed devices show up.",
             "Every 6 hours: 00:00, 06:00, 12:00, 18:00 GMT+3", List.of("system:discovery-refresh")),
     NIGHTLY_INVENTORY("nightly_inventory", "Inventory collection",
-            "Collects inventory from every enrolled device.",
+            "Collects inventory from every enrolled device; at 06:00 also reads each confirmed Cisco switch, ACI and NetScaler once.",
             "Every 6 hours: 00:00, 06:00, 12:00, 18:00 GMT+3", List.of("system:nightly-inventory")),
     CONFIGURATION_REFRESH("configuration_refresh", "Configuration refresh",
             "Reads every enrolled device's configuration once a day.",

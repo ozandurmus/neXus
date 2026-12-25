@@ -14,7 +14,7 @@ import com.securityexpert.nexus.ui2.platform.ActionClass;
 /**
  * The regular read of one Cisco NX-OS switch (PO_DECISION_RECORD_2026_12_24_NETWORK_AND_LOAD_BALANCER_REGULAR_READS;
  * docs/design/SWITCH_AND_ACI_REGULAR_READ_CONTRACT_2026_12_24.md section 3.1): the closed set of eight literals in issue order,
- * each a signed-off class 0 gate row (V442). Manual runs only; no schedule. The rows are under their own platform role scope so
+ * each a signed-off class 0 gate row (V442). Manual runs, and one scheduled run a day at 06:00 (REAL_ENV_VALIDATED 2026-12-25). The rows are under their own platform role scope so
  * the measurement rows of the same literals ({@code cisco_nxos_switch}, MEASUREMENT_ONLY) stay what they are.
  */
 public final class NxosSwitchRead {
