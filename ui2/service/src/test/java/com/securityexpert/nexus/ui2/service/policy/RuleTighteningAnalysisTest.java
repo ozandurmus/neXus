@@ -316,7 +316,7 @@ class RuleTighteningAnalysisTest {
         var base = pan(dated(rule("r1", "any", "media", "allow", true)));
         var objects = new HashMap<>(base.objects());
         for (String port : List.of("24000", "24003", "24005")) objects.put(port, object(port, "service", "protocol: udp", "port: " + port));
-        objects.put("media", new PolicyObject("media", "OBJ-GROUP-04", "group", List.of("24000", "24003", "24005"), List.of(), "RESOLVED"));
+        objects.put("media", new PolicyObject("media", "OBJ-GROUP-04", "service-group", List.of("24000", "24003", "24005"), List.of(), "RESOLVED"));
         var result = run(new PolicySnapshot(base.metadata(), base.sections(), objects, List.of()), onPorts("udp/24000", "udp/24003", "udp/24005"));
         assertEquals("ALREADY_NARROW", cellView(result, 2).get("reason"), result.toString()); assertEquals(3, cellView(result, 2).get("dynamicPorts"));
     }
