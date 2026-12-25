@@ -13,8 +13,6 @@ import java.util.Set;
 import java.util.TreeSet;
 import java.util.function.Function;
 import java.util.function.Predicate;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
 
 import com.securityexpert.nexus.ui2.accesspath.rulequery.FirewallContext;
 import com.securityexpert.nexus.ui2.persistence.device.DeviceDeclaredNameRepository;
@@ -29,6 +27,7 @@ import com.securityexpert.nexus.ui2.persistence.device.inventory.InventoryInterf
 import com.securityexpert.nexus.ui2.persistence.device.inventory.InventoryRoute;
 import com.securityexpert.nexus.ui2.persistence.device.inventory.InventoryRun;
 import com.securityexpert.nexus.ui2.persistence.device.inventory.RouteNetworks;
+import com.securityexpert.nexus.ui2.persistence.device.inventory.VirtualSystemLookup;
 import com.securityexpert.nexus.ui2.persistence.runtime.EndpointAddress;
 
 /**
@@ -40,13 +39,6 @@ import com.securityexpert.nexus.ui2.persistence.runtime.EndpointAddress;
  */
 final class InventoryEstateFacts implements EstateFacts {
 
-    /** One part of {@code device_inventory_run.virtual_systems}: {@code Name (VSID n)}; a part without a name is no match. */
-    private static final Pattern VIRTUAL_SYSTEM = Pattern.compile("([^,]+) \\(VSID ([0-9]{1,9})\\)");
-
-    /** A virtual system as one gateway reports it; {@code owner} is its cluster, or the gateway when it has none. */
-    private record Reported(String owner, String vsid, InventoryRun run) {
-    }
-
     private final DeviceReadRepository devices;
     private final DeviceInventoryRepository inventory;
     private final DevicePolicyInstallRepository installs;
@@ -56,7 +48,7 @@ final class InventoryEstateFacts implements EstateFacts {
     private Map<String, DeviceDeclaredNameRepository.DeclaredName> declared;
     private Map<String, Integer> addressUse;
     private List<TufinDevice> listed = List.of();
-    private Map<String, List<Reported>> virtualSystems;
+    private VirtualSystemLookup virtualSystems;
 
     InventoryEstateFacts(DeviceReadRepository devices, DeviceInventoryRepository inventory,
             DevicePolicyInstallRepository installs, DeviceDeclaredNameRepository declaredNames, PolicyBindings bindings) {
@@ -94,48 +86,23 @@ final class InventoryEstateFacts implements EstateFacts {
     }
 
     /**
-     * The networks of inventory context {@code n}, when the exact name is reported by the members of exactly one cluster or
-     * standalone gateway, each with VSID {@code n}. The installed policy stays unknown: what is stored of a gateway is its own,
-     * not its virtual system's.
+     * The networks of a virtual system found by {@link VirtualSystemLookup}. The installed policy stays unknown: what is
+     * stored of a gateway is its own, not its virtual system's.
      */
     private Facts virtualSystem(String name, List<DeviceSummaryRecord> checkPoint) {
-        List<Reported> reported = reported(checkPoint).getOrDefault(name, List.of());
-        if (reported.stream().map(Reported::owner).distinct().count() != 1
-                || reported.stream().map(Reported::vsid).distinct().count() != 1) {
-            return Facts.missing("NOT_IN_INVENTORY");
-        }
+        // Every virtual system name of the Check Point gateways' latest runs; read once per run of a query.
+        if (virtualSystems == null) virtualSystems = new VirtualSystemLookup(checkPoint, inventory::findLatestRun);
         Set<String> networks = new LinkedHashSet<>();
         Set<String> outside = new LinkedHashSet<>();
         outside.add("outside");
         Map<String, Boolean> zones = new HashMap<>();
         Instant oldest = null;
-        for (Reported member : reported) {
-            for (InventoryContext context : member.run().contexts()) {
-                if (!member.vsid().equals(context.context())) continue;
-                context(context, networks, outside, zones);
-                Instant at = member.run().collectedAt();
-                if (oldest == null || at.isBefore(oldest)) oldest = at;
-            }
+        for (VirtualSystemLookup.Held held : virtualSystems.find(name)) {
+            context(held.context(), networks, outside, zones);
+            if (oldest == null || held.collectedAt().isBefore(oldest)) oldest = held.collectedAt();
         }
         if (oldest == null) return Facts.missing("NOT_IN_INVENTORY");
         return new Facts(null, new ArrayList<>(networks), outside, zones, null, oldest, true);
-    }
-
-    /** Every virtual system name of the Check Point gateways' latest runs; read once per run of a query. */
-    private Map<String, List<Reported>> reported(List<DeviceSummaryRecord> checkPoint) {
-        if (virtualSystems != null) return virtualSystems;
-        virtualSystems = new HashMap<>();
-        for (DeviceSummaryRecord device : checkPoint) {
-            InventoryRun run = inventory.findLatestRun(device.deviceId()).orElse(null);
-            if (run == null || run.virtualSystems().isEmpty()) continue;
-            String owner = device.clusterMemberRef().map(c -> "cluster " + c).orElse("device " + device.deviceId());
-            for (String part : run.virtualSystems().get().split(", ")) {
-                Matcher m = VIRTUAL_SYSTEM.matcher(part);
-                if (!m.matches()) continue;
-                virtualSystems.computeIfAbsent(m.group(1), k -> new ArrayList<>()).add(new Reported(owner, m.group(2), run));
-            }
-        }
-        return virtualSystems;
     }
 
     private static boolean several(List<DeviceSummaryRecord> found) {

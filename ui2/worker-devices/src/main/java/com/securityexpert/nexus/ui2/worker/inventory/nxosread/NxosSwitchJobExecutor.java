@@ -58,6 +58,7 @@ import com.securityexpert.nexus.ui2.worker.transport.ssh.PersistedManagementEndp
  * never replaced. Under the strict posture it stops.</p>
  */
 public final class NxosSwitchJobExecutor {
+    private static final java.util.logging.Logger LOG = java.util.logging.Logger.getLogger(NxosSwitchJobExecutor.class.getName());
     static final String ACTOR = "system:worker";
 
     private final JobLeaseRepository leases;
@@ -124,7 +125,10 @@ public final class NxosSwitchJobExecutor {
                 if (row == Row.N1) version = NxosDeviceParsers.version(answer.text());
                 else chassis = NxosDeviceParsers.inventory(answer.text());
             }
-            if (chassis == null || !chassis.read()) throw new Abort(JobState.FAILED, "CHASSIS_SERIAL_NOT_READ");
+            if (chassis == null || !chassis.read()) {
+                LOG.info("[NXOS_CONFIRM] inventory answer not understood: " + (chassis == null ? "NO_ANSWER" : chassis.notRead()));
+                throw new Abort(JobState.FAILED, "CHASSIS_SERIAL_NOT_READ");
+            }
             enroll(deviceId, chassis.value(), version != null && version.read() ? version.value() : null);
             finish(jobId, epoch, JobState.COMPLETED, "NXOS_SWITCH_CONFIRMED");
         } catch (Abort abort) {

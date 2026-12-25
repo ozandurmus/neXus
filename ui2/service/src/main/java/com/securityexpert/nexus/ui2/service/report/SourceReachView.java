@@ -8,6 +8,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.stream.Stream;
 
 import com.securityexpert.nexus.ui2.accesspath.rulequery.Intervals;
 import com.securityexpert.nexus.ui2.accesspath.rulequery.PortSet;
@@ -127,6 +128,8 @@ public final class SourceReachView {
         out.put("sourcesBeyondLimit", computed.pasted().beyondLimit().size());
         out.put("maxSources", SourceReachReportBuilder.MAX_SOURCES);
         out.put("policiesNotRead", computed.unavailable().stream().map(labels::get).sorted().toList());
+        out.put("policiesWithoutNetworks", computed.withoutNetworks().stream().map(labels::get).sorted().toList());
+        out.put("firewallPolicies", computed.firewalls().size());
         return out;
     }
 
@@ -244,10 +247,11 @@ public final class SourceReachView {
                 .map(Instant::toString).orElse(null));
         out.put("snapshotsUsed", snapshots.size());
         out.put("snapshotsOfUnknownAge", snapshots.stream().filter(Objects::isNull).count());
-        out.put("oldestInventory", computed.runs().values().stream().map(InventoryRun::collectedAt).filter(Objects::nonNull)
-                .min(Comparator.naturalOrder()).map(Instant::toString).orElse(null));
+        out.put("oldestInventory", Stream.concat(computed.runs().values().stream().map(InventoryRun::collectedAt),
+                computed.carried().values().stream()).filter(Objects::nonNull).min(Comparator.naturalOrder())
+                .map(Instant::toString).orElse(null));
         out.put("firewallsWithoutInventory",
-                computed.targets().stream().filter(id -> !computed.runs().containsKey(id)).count());
+                computed.targets().stream().filter(id -> !computed.hasInventory(id)).count());
         out.put("firewallsInPolicies", computed.targets().size());
     }
 

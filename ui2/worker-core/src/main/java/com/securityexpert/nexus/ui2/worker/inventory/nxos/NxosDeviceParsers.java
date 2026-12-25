@@ -71,7 +71,7 @@ public final class NxosDeviceParsers {
         JsonNode chassis = null;
         for (JsonNode row : rows) {
             NxosValue<String> name = NxosJsonAnswer.text(row, "name");
-            if (!name.known() || !name.value().equalsIgnoreCase("Chassis")) continue;
+            if (!name.known() || !unquoted(name.value()).equalsIgnoreCase("Chassis")) continue;
             if (chassis != null) return NxosRead.notRead(NotRead.AMBIGUOUS);
             chassis = row;
         }
@@ -79,6 +79,14 @@ public final class NxosDeviceParsers {
         NxosValue<String> serial = NxosJsonAnswer.text(chassis, "serialnum");
         if (!serial.known()) return NxosRead.notRead(NotRead.IDENTITY_MISSING);
         return NxosRead.of(new Chassis(serial.value(), NxosJsonAnswer.text(chassis, "productid")));
+    }
+
+    /**
+     * An entry name without the one pair of quotation marks NX-OS writes inside the value. The Cisco NX-API CLI reference shows
+     * them on Nexus 9000 7.x and Nexus 3500 9.2; the MDS reference shows the bare word. Names only; a serial is never changed.
+     */
+    private static String unquoted(String name) {
+        return name.length() > 2 && name.startsWith("\"") && name.endsWith("\"") ? name.substring(1, name.length() - 1).strip() : name;
     }
 
     public static NxosRead<Features> features(String text) {
