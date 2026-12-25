@@ -15,6 +15,7 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RestController;
 
+import com.securityexpert.nexus.ui2.service.pathanalysis.topology.MapMiddleSource;
 import com.securityexpert.nexus.ui2.service.pathanalysis.topology.TopologyGraph;
 import com.securityexpert.nexus.ui2.service.pathanalysis.topology.TopologyService;
 import com.securityexpert.nexus.ui2.service.pathanalysis.topology.TopologyView;
@@ -38,8 +39,11 @@ public final class TopologyController {
 
     private final TopologyService topology;
 
-    public TopologyController(TopologyService topology) {
+    private final MapMiddleSource middle;
+
+    public TopologyController(TopologyService topology, MapMiddleSource middle) {
         this.topology = topology;
+        this.middle = middle;
     }
 
     @GetMapping("/api/v2/topology")
@@ -61,10 +65,11 @@ public final class TopologyController {
     /** The bounded drawing of the Network map: units, networks, links and the places where paths leave. */
     @GetMapping("/api/v2/topology/map")
     public ResponseEntity<?> map(HttpServletRequest request) {
-        if (!PrivacyMaskingResponseBodyAdvice.isReplayViewer(request)) {
+        boolean masked = PrivacyMaskingResponseBodyAdvice.isReplayViewer(request);
+        if (!masked) {
             topology.requestRefreshCheck();
         }
-        return ok(TopologyView.map(topology.current()));
+        return ok(TopologyView.map(topology.current(), middle, masked));
     }
 
     /** One unit's routes, asked only when the unit is opened. An id of an earlier snapshot is not found. */

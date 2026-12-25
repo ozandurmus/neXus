@@ -402,6 +402,35 @@ class PathTopologyCliParityTest {
     }
 
     @Test
+    @DisplayName("the map command prints the answer unchanged and, beside it, one line per device between the firewalls")
+    void theMapCommandNamesTheDevicesBetween(@TempDir Path home) throws Exception {
+        String answer = "{\"status\":\"BUILT\",\"middle\":{\"status\":\"BUILT\",\"devices\":[{\"id\":\"md-1\","
+                + "\"kind\":\"switch\",\"name\":\"SW-TANGO-01\"}],\"gateways\":[{\"id\":\"gw-1\",\"device_id\":\"md-1\","
+                + "\"address\":\"192.0.2.1\"}],\"attachments\":[{\"gateway_id\":\"gw-1\",\"node_id\":\"tn-a\"},"
+                + "{\"gateway_id\":\"gw-1\",\"node_id\":\"tn-b\"}]}}";
+        PrintStream out = System.out;
+        PrintStream err = System.err;
+        try {
+            withServer(home, 200, answer, (cli, seen, port) -> {
+                ByteArrayOutputStream stdout = new ByteArrayOutputStream();
+                ByteArrayOutputStream stderr = new ByteArrayOutputStream();
+                System.setOut(new PrintStream(stdout, true, StandardCharsets.UTF_8));
+                System.setErr(new PrintStream(stderr, true, StandardCharsets.UTF_8));
+                int code = cli.run(new String[] {"topology-map"});
+                System.setOut(out);
+                System.setErr(err);
+                assertEquals(0, code);
+                assertEquals(answer, stdout.toString(StandardCharsets.UTF_8).strip());
+                assertEquals("switch SW-TANGO-01: gateways 192.0.2.1; attached units 2",
+                        stderr.toString(StandardCharsets.UTF_8).strip());
+            });
+        } finally {
+            System.setOut(out);
+            System.setErr(err);
+        }
+    }
+
+    @Test
     @DisplayName("the usage text lists every command name, and none collides with an existing CLI command")
     void usageListsEveryCommandAndNoNameCollides(@TempDir Path home) throws Exception {
         PrintStream out = System.out;

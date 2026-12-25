@@ -16,15 +16,18 @@ import com.securityexpert.nexus.ui2.persistence.credential.CredentialRepository;
 import com.securityexpert.nexus.ui2.persistence.device.DeviceRepository;
 import com.securityexpert.nexus.ui2.persistence.device.DeviceSummaryRecord;
 import com.securityexpert.nexus.ui2.persistence.https.HttpsCertificateTrustRepository;
+import com.securityexpert.nexus.ui2.persistence.ipam.IpamNetworkRepository;
 import com.securityexpert.nexus.ui2.platform.CredentialStoreCipher;
 import com.securityexpert.nexus.ui2.platform.CredentialStorePort;
 import com.securityexpert.nexus.ui2.service.accesspath.AccessPathService;
 import com.securityexpert.nexus.ui2.service.accesspath.PathComparisonService;
+import com.securityexpert.nexus.ui2.service.accesspath.PathMiddleService;
 import com.securityexpert.nexus.ui2.service.accesspath.TufinConnectionService;
 import com.securityexpert.nexus.ui2.service.accesspath.TufinLogins;
 import com.securityexpert.nexus.ui2.service.accesspath.TufinRuleQueryService;
 import com.securityexpert.nexus.ui2.service.pathanalysis.query.PathFirewallRules;
 import com.securityexpert.nexus.ui2.service.pathanalysis.query.PathQueryService;
+import com.securityexpert.nexus.ui2.service.pathanalysis.topology.MapMiddleSource;
 import com.securityexpert.nexus.ui2.service.pathanalysis.topology.TopologyService;
 import com.securityexpert.nexus.ui2.service.privacy.SubnetPreservingIpMasker;
 import com.securityexpert.nexus.ui2.service.privacy.TopologyNamePseudonymizer;
@@ -52,6 +55,15 @@ public class AccessPathConfiguration {
         return new PathComparisonService(store, new JooqPathComparisonStore(transactionBoundary),
                 request -> paths.query(request, false), topology::current, pathFirewallRules,
                 deviceId -> devices.findSummary(deviceId).flatMap(DeviceSummaryRecord::observedHostname),
+                names.getIfAvailable(), ips.getIfAvailable());
+    }
+
+    /** The devices between the firewalls on the Network map: stored path records only, for the drawing. */
+    @Bean
+    public MapMiddleSource mapMiddleSource(AccessPathStore store, PathFirewallRules pathFirewallRules,
+            ObjectProvider<IpamNetworkRepository> ipam, ObjectProvider<TopologyNamePseudonymizer> names,
+            ObjectProvider<SubnetPreservingIpMasker> ips) {
+        return new PathMiddleService(store, pathFirewallRules::identifiersForRun, ipam.getIfAvailable(),
                 names.getIfAvailable(), ips.getIfAvailable());
     }
 

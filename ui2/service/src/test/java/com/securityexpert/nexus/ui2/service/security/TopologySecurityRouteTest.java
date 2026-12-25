@@ -107,7 +107,8 @@ class TopologySecurityRouteTest {
                         Optional.of("test"), Optional.empty(), Optional.empty());
             });
             var gate = new GateChain(sessions, new ActionRegistry(), rbac, mock(AuthzDecisionRepository.class));
-            return MockMvcBuilders.standaloneSetup(new TopologyController(service)).setControllerAdvice(advice)
+            return MockMvcBuilders.standaloneSetup(new TopologyController(service,
+                    com.securityexpert.nexus.ui2.service.pathanalysis.topology.MapMiddleSource.NONE)).setControllerAdvice(advice)
                     .addInterceptors(new GateChainInterceptor(gate, SecurityWebMvcConfig.ACTION_ID_BY_ROUTE)).build();
         }
     }

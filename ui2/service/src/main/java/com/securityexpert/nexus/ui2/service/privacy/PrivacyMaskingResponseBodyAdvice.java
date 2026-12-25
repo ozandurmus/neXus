@@ -424,6 +424,9 @@ public class PrivacyMaskingResponseBodyAdvice implements ResponseBodyAdvice<Obje
         if (obj == null) {
             return null;
         }
+        if (obj instanceof AlreadyProjected projected) {
+            return projected.value();
+        }
         if (obj instanceof JsonNode jsonNode) {
             return maskObject(plainFromJsonNode(jsonNode), parentContextRef);
         }
@@ -789,7 +792,7 @@ public class PrivacyMaskingResponseBodyAdvice implements ResponseBodyAdvice<Obje
                 }
                 case "address", "management_ip", "network", "ip_addresses", "destination", "next_hop",
                         "gateway", "addresses", "secondary_addresses", "alternate_addresses", "ipv6_addresses",
-                        "src", "dst", "client_ip", "server_ip", "client_cidrs", "source_cidr", "answers",
+                        "other_addresses", "src", "dst", "client_ip", "server_ip", "client_cidrs", "source_cidr", "answers",
                         "observed_addresses", "matched_addresses", "interface_addresses",
                         "pre_nat_src", "pre_nat_dst", "post_nat_src", "post_nat_dst",
                         "translated_src", "translated_dst", "assumed_subnet",

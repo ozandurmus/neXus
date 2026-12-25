@@ -128,6 +128,7 @@ public final class TopologyBuilder {
 
         private final Set<TopologyGraph.SegmentAddress> disputedAddresses = new LinkedHashSet<>();
         private final Set<TopologyGraph.SegmentNode> standbyGateways = new LinkedHashSet<>();
+        private final Map<String, List<TopologyGraph.MemberAddress>> memberAddresses = new TreeMap<>();
         private final Map<String, PrefixSource> prefixSources = new TreeMap<>();
         /** Address -> whether the management mask equals the device's own prefix, for addresses that have both. */
         private final Map<String, Boolean> managementAgrees = new TreeMap<>();
@@ -215,7 +216,7 @@ public final class TopologyBuilder {
                     attachments.size(), conflicts.size(), applied, overrideResults.size() - applied);
             return new TopologyGraph(input.snapshotId(), input.builtAt(), nodes, segments, attachments, conflicts,
                     overrideResults, edges, counts, fingerprints(devices), disputedAddresses, standbyGateways,
-                    fabricPolicies);
+                    fabricPolicies).withMemberAddresses(memberAddresses);
         }
 
         /** Counts only: no address, name or network is written. */
@@ -682,6 +683,13 @@ public final class TopologyBuilder {
                         flags.add(NodeFlag.CONFIG_DERIVED_INTERFACES);
                     }
                     for (InventoryAddress address : iface.addresses()) {
+                        if (cluster && InventoryAddress.FAMILY_IPV4.equals(address.family())
+                                && InventoryAddress.ROLE_MEMBER.equals(address.role())) {
+                            boolean active = routingMember.filter(m -> m.deviceId().equals(d.deviceId())).isPresent();
+                            Ipv4Prefix.parseHost(address.address()).ifPresent(h -> memberAddresses
+                                    .computeIfAbsent(nodeId, k -> new ArrayList<>())
+                                    .add(new TopologyGraph.MemberAddress(iface.name(), h.hostText(), active)));
+                        }
                         if (!InventoryAddress.FAMILY_IPV4.equals(address.family()) || !attaches(cluster, checkPoint, address)) {
                             continue;
                         }

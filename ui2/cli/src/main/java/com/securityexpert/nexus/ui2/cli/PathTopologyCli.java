@@ -9,7 +9,10 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.regex.Pattern;
 
@@ -172,11 +175,66 @@ final class PathTopologyCli {
                     }
                 }
                 String fullPath = route + (query.isEmpty() ? "" : "?" + String.join("&", query));
-                yield NexusSessionCli.print(cli.call(command.method(), fullPath, null));
+                HttpResponse<byte[]> response = cli.call(command.method(), fullPath, null);
+                int exit = NexusSessionCli.print(response);
+                if (exit == 0 && command.name().equals("topology-map")) {
+                    middleLines(new String(response.body(), StandardCharsets.UTF_8)).forEach(System.err::println);
+                }
+                yield exit;
             }
             case JSON -> NexusSessionCli.print(cli.call(command.method(), route, jsonBody(args[next], command.usage())));
             case MULTIPART_OFFLINE_CSV -> uploadOfflineAnalysis(route, args[next], args[next + 1], command.usage());
         };
+    }
+
+    /**
+     * One line per device between the firewalls in a map answer: its kind, name, gateway addresses and how many units are
+     * attached. Written beside the answer, so standard output stays the server's answer alone; the values are the
+     * server's own (masked for aiview). An answer without {@code middle} gives no line.
+     */
+    static List<String> middleLines(String body) {
+        Object answer;
+        try {
+            answer = MiniJson.parse(body.strip());
+        } catch (IllegalArgumentException notJson) {
+            return List.of();
+        }
+        if (!(answer instanceof Map<?, ?> map) || !(map.get("middle") instanceof Map<?, ?> middle)) {
+            return List.of();
+        }
+        List<String> lines = new ArrayList<>();
+        for (Map<?, ?> device : rows(middle.get("devices"))) {
+            List<String> gateways = new ArrayList<>();
+            Set<Object> ids = new HashSet<>();
+            for (Map<?, ?> gateway : rows(middle.get("gateways"))) {
+                if (gateway.get("device_id") != null && gateway.get("device_id").equals(device.get("id"))) {
+                    ids.add(gateway.get("id"));
+                    gateways.add(String.valueOf(gateway.get("address")));
+                }
+            }
+            Set<Object> units = new HashSet<>();
+            for (Map<?, ?> attachment : rows(middle.get("attachments"))) {
+                if (ids.contains(attachment.get("gateway_id"))) {
+                    units.add(attachment.get("node_id"));
+                }
+            }
+            Object name = device.get("name");
+            lines.add(device.get("kind") + " " + (name == null ? "name not read" : name) + ": gateways "
+                    + (gateways.isEmpty() ? "none" : String.join(", ", gateways)) + "; attached units " + units.size());
+        }
+        return lines;
+    }
+
+    private static List<Map<?, ?>> rows(Object value) {
+        List<Map<?, ?>> rows = new ArrayList<>();
+        if (value instanceof List<?> list) {
+            list.forEach(item -> {
+                if (item instanceof Map<?, ?> row) {
+                    rows.add(row);
+                }
+            });
+        }
+        return rows;
     }
 
     private int uploadOfflineAnalysis(String route, String mappingArg, String csvArg, String usage)

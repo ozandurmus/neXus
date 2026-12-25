@@ -35,6 +35,33 @@ public final class PathFirewallRules {
                 .map(id -> byPolicy.computeIfAbsent(id, this::rules)).orElse(Map.of());
     }
 
+    /** The rule UIDs and rule names of one node's policy; empty sets when no single policy is bound to it. */
+    public record Identifiers(Set<String> uids, Set<String> names) {
+        public static final Identifiers NONE = new Identifiers(Set.of(), Set.of());
+    }
+
+    /** For one run: what names and identifies the rules of a node's policy; each policy is read once. */
+    public Function<TopologyGraph.Node, Identifiers> identifiersForRun() {
+        List<PolicySnapshot.Metadata> metadata = new ArrayList<>(catalog.catalog());
+        Map<String, Identifiers> byPolicy = new HashMap<>();
+        return node -> policyId(node, metadata)
+                .map(id -> byPolicy.computeIfAbsent(id, this::identifiers)).orElse(Identifiers.NONE);
+    }
+
+    private Identifiers identifiers(String policyId) {
+        Set<String> uids = new LinkedHashSet<>();
+        Set<String> names = new LinkedHashSet<>();
+        securityRules(policyId).forEach(rule -> {
+            if (rule.uuid() != null && !rule.uuid().isBlank()) {
+                uids.add(rule.uuid());
+            }
+            if (rule.name() != null && !rule.name().isBlank()) {
+                names.add(rule.name());
+            }
+        });
+        return new Identifiers(Set.copyOf(uids), Set.copyOf(names));
+    }
+
     private static Optional<String> policyId(TopologyGraph.Node node, List<PolicySnapshot.Metadata> metadata) {
         String vendor = TopologyInput.VENDOR_CHECK_POINT.equals(node.vendor()) ? "CP"
                 : TopologyInput.VENDOR_PALO_ALTO.equals(node.vendor()) ? "PAN"
@@ -58,18 +85,23 @@ public final class PathFirewallRules {
 
     private Map<String, String> rules(String policyId) {
         Map<String, String> out = new HashMap<>();
-        catalog.find(policyId).ifPresent(snapshot -> {
-            for (PolicySnapshot.Section section : snapshot.sections()) {
-                if (PolicySnapshot.rulebaseKind(snapshot.metadata(), section) == PolicySnapshot.RulebaseKind.NAT) {
-                    continue;
-                }
-                for (PolicySnapshot.Rule rule : section.rules()) {
-                    if (rule.uuid() != null && !rule.uuid().isBlank()) {
-                        out.put(rule.id(), rule.uuid());
-                    }
-                }
+        securityRules(policyId).forEach(rule -> {
+            if (rule.uuid() != null && !rule.uuid().isBlank()) {
+                out.put(rule.id(), rule.uuid());
             }
         });
         return Map.copyOf(out);
+    }
+
+    private List<PolicySnapshot.Rule> securityRules(String policyId) {
+        List<PolicySnapshot.Rule> out = new ArrayList<>();
+        catalog.find(policyId).ifPresent(snapshot -> {
+            for (PolicySnapshot.Section section : snapshot.sections()) {
+                if (PolicySnapshot.rulebaseKind(snapshot.metadata(), section) != PolicySnapshot.RulebaseKind.NAT) {
+                    out.addAll(section.rules());
+                }
+            }
+        });
+        return out;
     }
 }

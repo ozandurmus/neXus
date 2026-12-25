@@ -60,6 +60,37 @@ public interface AccessPathStore {
     record PendingPair(int pairNo, String sourceIp, String destinationIp, String service) {
     }
 
+    /** The rule of one hop of a path record, only what says which firewall the hop is. */
+    record HopRule(String firewall, String vendor, String ruleName, String ruleUid) {
+        /** Never prints a name. */
+        @Override public String toString() {
+            return "HopRule[redacted]";
+        }
+    }
+
+    /** One stored, answered pair: the flow asked about, the answer's detail and its rules. */
+    record PathRecord(String sourceIp, String destinationIp, Instant readAt, String detailJson, List<HopRule> rules) {
+        /** Never prints an address or a name. */
+        @Override public String toString() {
+            return "PathRecord[redacted]";
+        }
+    }
+
+    /** Changes when an answered pair is added or removed. */
+    record PathRecordStamp(int pairs, Instant newest) {
+    }
+
+    // ------------------------------------------------------------------ the stored path records (read only)
+
+    /** The newest answered Tufin pairs over all runs, one per source and destination, newest first. */
+    default List<PathRecord> newestPathRecords(int limit) {
+        return List.of();
+    }
+
+    default PathRecordStamp pathRecordStamp() {
+        return new PathRecordStamp(0, null);
+    }
+
     // ------------------------------------------------------------------ the connection row
 
     Optional<Settings> settings();

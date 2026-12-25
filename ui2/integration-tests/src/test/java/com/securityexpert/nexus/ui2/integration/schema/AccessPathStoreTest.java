@@ -96,6 +96,42 @@ class AccessPathStoreTest {
     }
 
     @Test
+    void thePathRecordsAreTheNewestAnsweredTufinPairPerFlow() throws Exception {
+        try (var fixture = Ui2PostgresFixture.create("access_path_records")) {
+            fixture.runFlyway();
+            var store = store(fixture);
+            assertEquals(new AccessPathStore.PathRecordStamp(0, null), store.pathRecordStamp());
+            String query = store.create(ACTOR, "synthetic", List.of("192.0.2.1"),
+                    List.of("198.51.100.20", "198.51.100.21"), "any", null, List.of());
+            Instant first = Instant.parse("2026-12-23T10:00:00Z");
+            Instant later = first.plusSeconds(60);
+            for (Instant readAt : List.of(first, later)) {
+                store.queueRun(ACTOR, query, "TUFIN").orElseThrow();
+                var claim = store.claim(LEASE).orElseThrow();
+                assertTrue(store.savePair(claim, pathPair(1, "198.51.100.20", readAt)));
+                if (readAt.equals(first)) assertTrue(store.savePair(claim, pathPair(2, "198.51.100.21", readAt)));
+                store.finish(claim, "DONE", null);
+            }
+
+            var records = store.newestPathRecords(10);
+            assertEquals(List.of("198.51.100.20", "198.51.100.21"),
+                    records.stream().map(AccessPathStore.PathRecord::destinationIp).toList(), "one per flow, newest first");
+            assertEquals(later, records.get(0).readAt());
+            assertEquals(List.of(new AccessPathStore.HopRule("FW-TANGO-04", "Checkpoint", "synthetic", "uid-1")),
+                    records.get(0).rules());
+            assertTrue(records.get(0).detailJson().contains("routes"));
+            assertEquals(1, store.newestPathRecords(1).size());
+            assertEquals(new AccessPathStore.PathRecordStamp(3, later), store.pathRecordStamp());
+        }
+    }
+
+    private static AccessPathStore.Pair pathPair(int pairNo, String destination, Instant readAt) {
+        var pair = answered(pairNo, "BLOCKED");
+        return new AccessPathStore.Pair(pairNo, pair.sourceIp(), destination, pair.service(), pair.state(), null,
+                pair.verdict(), readAt, pair.detailJson(), 0, 0, 0, pair.rules());
+    }
+
+    @Test
     void twentyRunsAreKeptAndARetiredQueryStays() throws Exception {
         try (var fixture = Ui2PostgresFixture.create("access_path_keep")) {
             fixture.runFlyway();
