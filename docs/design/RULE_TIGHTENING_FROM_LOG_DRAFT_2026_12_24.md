@@ -46,7 +46,14 @@ sent into a cleanup run.
 
 - `cells`, always `SOURCE`, `DESTINATION`, `SERVICE`: `verdict` `NARROW` or `KEEP`; `reason` (the first that applies)
   `ALREADY_NARROW` (observed values are exactly what the rule allows), `TOO_MANY_VALUES` (more entries than the cell limit),
-  `STILL_GROWING`, or empty; `observedValues`, `entries`, `growth`, `lateValues`.
+  `DYNAMIC_PORTS` (`SERVICE` only), `STILL_GROWING`, or empty; `observedValues`, `entries`, `growth`, `lateValues`, and on
+  `SERVICE` also `dynamicPorts`.
+- Dynamic ports: an observed port is dynamic when it is udp 16384 or above (a usual start of RTP media ranges) or tcp 49152 or
+  above (start of the IANA dynamic range). Consecutive ones of one protocol are one run. With 3 or more runs, tcp and udp counted
+  together, `dynamicPorts` is the number of distinct observed dynamic ports and the cell is kept with `DYNAMIC_PORTS`, unless an
+  earlier reason applies; otherwise `dynamicPorts` is 0. Options stay selectable and exportable; the screen warns when the chosen
+  one writes such ports. **This is a hint from port numbers, not proof of the application:** a fixed service on three high ports
+  is flagged too, and changing ports below the thresholds or seen as one unbroken range are not.
 - Growth: with at least 8 observed UTC days and no accepted row without time, a value is late when first seen in the last quarter
   of those days (rounded up). `GROWING` when at least 3 values and more than one in ten are late, else `STABLE`; otherwise
   `UNKNOWN`, which blocks nothing.

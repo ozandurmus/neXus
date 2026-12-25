@@ -441,6 +441,54 @@ describe("What to narrow", () => {
       .toBe("Destination: 27 different values. Can be narrowed. The log is too short, or has rows without a time, to see whether new ones keep appearing.");
     expect(cellSentence(cell("SOMETHING_NEW", { verdict: "SOMETHING_NEW" }))).toBe("UNKNOWN: 27 different values. UNKNOWN verdict.");
   });
+
+  const PORTS = /Some of these ports may change with every connection, as in voice and video calls\. Ask the application owner/;
+  const media = (dynamicPorts: unknown) => {
+    const value = narrowing(true);
+    value.cells[2] = cell("SERVICE", { verdict: "KEEP", reason: "DYNAMIC_PORTS", observedValues: 12, dynamicPorts: dynamicPorts as number });
+    return value;
+  };
+
+  it("words high ports with their numbers, and without one that is not a count", () => {
+    const report = (observedValues: number, dynamicPorts: unknown) =>
+      cellSentence(cell("SERVICE", { verdict: "KEEP", reason: "DYNAMIC_PORTS", observedValues, dynamicPorts: dynamicPorts as number }));
+    expect(report(12, 6)).toBe("Service: 12 different values, 6 of them high ports that may change with every connection. Better left as it is.");
+    expect(report(1, 1)).toBe("Service: 1 value, 1 of them a high port that may change with every connection. Better left as it is.");
+    for (const bad of [undefined, "6", -1, 2.5, Number.NaN, null])
+      expect(report(12, bad)).toBe("Service: 12 different values, some of them high ports that may change with every connection. Better left as it is.");
+  });
+
+  it("warns about changing ports only while the chosen option narrows the service, also before sending", async () => {
+    mount(answer({ canSendToCleanup: true, resultSha256: "a".repeat(64), narrowing: media(6) }));
+    await analyse();
+    await screen.findByRole("table", { name: "Proposed rules" });
+    expect(screen.queryByText(PORTS)).toBeNull();
+    fireEvent.click(radio(/^Source, destination and service/));
+    expect(screen.getByText(PORTS)).toBeTruthy();
+    await waitFor(() => expect(screen.getByRole("button", { name: "Send to approval" })).toBeEnabled());
+    fireEvent.click(screen.getByRole("button", { name: "Send to approval" }));
+    const dialog = await screen.findByRole("dialog", { name: "Send to approval" });
+    expect(within(dialog).getByText(PORTS)).toBeTruthy();
+    await waitFor(() => expect(within(dialog).getByRole("button", { name: "Cancel" })).toBeEnabled());
+    fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    fireEvent.click(radio(/^Destination only/));
+    expect(screen.queryByText(PORTS)).toBeNull();
+  });
+
+  it.each<[string, unknown]>([["absent", undefined], ["zero", 0], ["text", "6"], ["negative", -1], ["an object", {}]])(
+    "shows no port warning when the count is %s", async (_name, count) => {
+      const value = narrowing(true);
+      value.cells[2] = cell("SERVICE", { observedValues: 12, ...(count === undefined ? {} : { dynamicPorts: count as number }) });
+      mount(answer({ canSendToCleanup: true, resultSha256: "a".repeat(64), narrowing: value }));
+      await analyse();
+      await screen.findByRole("table", { name: "Proposed rules" });
+      fireEvent.click(radio(/^Source, destination and service/));
+      expect(screen.queryByText(PORTS)).toBeNull();
+      await waitFor(() => expect(screen.getByRole("button", { name: "Send to approval" })).toBeEnabled());
+      fireEvent.click(screen.getByRole("button", { name: "Send to approval" }));
+      expect(within(await screen.findByRole("dialog", { name: "Send to approval" })).queryByText(PORTS)).toBeNull();
+    });
 });
 
 describe("Which destinations answered", () => {
