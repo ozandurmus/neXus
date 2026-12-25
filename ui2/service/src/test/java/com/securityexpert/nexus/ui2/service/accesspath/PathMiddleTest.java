@@ -29,6 +29,9 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.securityexpert.nexus.ui2.persistence.accesspath.AccessPathStore;
 import com.securityexpert.nexus.ui2.persistence.device.inventory.InventoryRoute;
 import com.securityexpert.nexus.ui2.persistence.ipam.IpamNetworkRepository;
+import com.securityexpert.nexus.ui2.service.pathanalysis.engine.HopPolicySource;
+import com.securityexpert.nexus.ui2.service.pathanalysis.engine.PathEngine;
+import com.securityexpert.nexus.ui2.service.pathanalysis.engine.PathQuery;
 import com.securityexpert.nexus.ui2.service.pathanalysis.query.PathFirewallRules;
 import com.securityexpert.nexus.ui2.service.pathanalysis.topology.Ipv4Prefix;
 import com.securityexpert.nexus.ui2.service.pathanalysis.topology.TopologyGraph;
@@ -57,6 +60,7 @@ class PathMiddleTest {
             segment("ts-in", "192.0.2.0/24"), segment("ts-out", "198.51.100.0/24")));
     private final Map<String, PathFirewallRules.Identifiers> policies = new LinkedHashMap<>();
     private final Map<String, List<TopologyGraph.MemberAddress>> memberAddresses = new LinkedHashMap<>();
+    private final List<TopologyGraph.Conflict> conflicts = new ArrayList<>();
 
     private static TopologyGraph.Segment segment(String id, String network) {
         return new TopologyGraph.Segment(id, Ipv4Prefix.parse(network), TopologyGraph.SegmentKind.SHARED, Optional.empty());
@@ -100,7 +104,7 @@ class PathMiddleTest {
     }
 
     private TopologyGraph graph() {
-        return new TopologyGraph("tps-1", READ, nodes, segments, attachments, List.of(), List.of(), List.of(),
+        return new TopologyGraph("tps-1", READ, nodes, segments, attachments, conflicts, List.of(), List.of(),
                 new TopologyGraph.Counts(nodes.size(), 0, nodes.size(), 0, 0, segments.size(), attachments.size(), 0, 0, 0),
                 new TopologyGraph.Fingerprints("i", "o")).withMemberAddresses(memberAddresses);
     }
@@ -373,6 +377,225 @@ class PathMiddleTest {
 
         firewall("c", "cl-c", 11, usual());
         assertEquals(List.of(), middle(List.of()).standbyCopies());
+    }
+
+    // ------------------------------------------------------------------ one network, many segments of the graph
+
+    private static final String SHARED_NET = "198.18.0.0/23";
+    private static final String SHARED_GW = "198.18.0.1";
+    private static final String SECOND_GW = "198.18.1.1";
+
+    /** A firewall on its own segment of one network (the graph proved no join) with an outside address of its own. */
+    private void behind(String id, String cluster, String piece, String address, String outsideSegment, String outside,
+            List<InventoryRoute> routes) {
+        if (segments.stream().noneMatch(s -> s.segmentId().equals(piece))) {
+            segments.add(segment(piece, SHARED_NET));
+        }
+        unit(id, "check_point", cluster, routes);
+        attach(id, piece, "eth1", address, cluster == null ? "member" : "cluster_virtual");
+        attach(id, outsideSegment, "eth2", outside, cluster == null ? "member" : "cluster_virtual");
+        policies.put(id, new PathFirewallRules.Identifiers(Set.of(uid(id)), Set.of()));
+    }
+
+    private void behind(String id, int host) {
+        behind(id, "cl-" + id, "p-" + id, "198.18.0." + host, "ts-out", "198.51.100." + host,
+                List.of(route("0.0.0.0/0", SHARED_GW)));
+    }
+
+    private static List<PathMiddle.Gateway> gatewaysAt(PathMiddle.Result result, String address) {
+        return result.gateways().stream().filter(g -> g.address().equals(address)).toList();
+    }
+
+    private static Set<String> units(PathMiddle.Result result, PathMiddle.Gateway gateway) {
+        return result.attachments().stream().filter(a -> a.gatewayId().equals(gateway.id()))
+                .map(PathMiddle.Attachment::nodeId).collect(Collectors.toSet());
+    }
+
+    private static String deviceName(PathMiddle.Result result, PathMiddle.Gateway gateway) {
+        return result.devices().stream().filter(d -> d.id().equals(gateway.deviceId())).findFirst().orElseThrow()
+                .members().get(0);
+    }
+
+    /**
+     * 24 firewalls with an address each and 12 standby copies on 30 segments of one /23 (36 attachments, 24 addresses), and
+     * 3 more firewalls with a second gateway.
+     */
+    private void sharedNetwork() {
+        for (int i = 1; i <= 24; i++) {
+            behind("u%02d".formatted(i), "cl-" + i, "p%02d".formatted(i), "198.18.0." + (10 + i), "ts-out",
+                    "198.51.100." + (10 + i), List.of(route("0.0.0.0/0", SHARED_GW)));
+        }
+        for (int i = 1; i <= 12; i++) {
+            String copy = "s%02d".formatted(i);
+            behind(copy, null, "p%02d".formatted(i <= 6 ? 24 + i : i), "198.18.0." + (10 + i), "ts-out",
+                    "198.51.100." + (10 + i), List.of(route("0.0.0.0/0", SHARED_GW)));
+            policies.put(copy, policies.get("u%02d".formatted(i)));
+        }
+        for (int i = 1; i <= 3; i++) {
+            behind("t" + i, "cl-t" + i, "q" + i, "198.18.1." + (10 + i), "ts-out", "198.51.100." + (40 + i),
+                    List.of(route("0.0.0.0/0", SECOND_GW)));
+        }
+    }
+
+    private static List<AccessPathStore.PathRecord> sharedNetworkRecords() {
+        List<AccessPathStore.PathRecord> out = new ArrayList<>();
+        for (String id : List.of("u01", "u02", "u03")) {
+            out.add(record(SOURCE, DESTINATION, fw(id), sw("SW-TANGO-01"), sw("SW-TANGO-02")));
+        }
+        out.add(record(SOURCE, DESTINATION, fw("t1"), sw("SW-TANGO-02"), sw("SW-TANGO-01")));
+        return out;
+    }
+
+    @Test
+    void thirtySegmentsOfOneNetworkAreOneSwitchPairWithItsGatewaysAndEveryUnit() {
+        sharedNetwork();
+        var found = middle(sharedNetworkRecords());
+
+        assertEquals(1, found.devices().size());
+        assertEquals(List.of("SW-TANGO-01", "SW-TANGO-02"), found.devices().get(0).members());
+        assertEquals("switch", found.devices().get(0).kind());
+        assertEquals(2, found.gateways().size());
+        PathMiddle.Gateway many = gatewaysAt(found, SHARED_GW).get(0);
+        assertEquals(SHARED_NET, many.network());
+        assertEquals(30, many.pieces());
+        assertEquals(27, many.inferred());
+        assertEquals(3, many.records());
+        assertEquals(0, many.against());
+        assertEquals(36, units(found, many).size());
+        assertEquals(36, found.attachments().stream().filter(a -> a.gatewayId().equals(many.id())).count(), "each once");
+        assertEquals(24, found.attachments().stream().filter(a -> a.gatewayId().equals(many.id()))
+                .map(PathMiddle.Attachment::address).distinct().count());
+        PathMiddle.Gateway few = gatewaysAt(found, SECOND_GW).get(0);
+        assertEquals(Set.of("t1", "t2", "t3"), units(found, few));
+        assertEquals(2, few.inferred());
+        assertEquals(12, found.standbyCopies().size());
+        assertEquals(0, found.recordsDropped());
+        assertEquals(Map.of(), found.leftOut());
+    }
+
+    @Test
+    void thePathEnginesAnswerIsTheSameBeforeAndAfterTheDrawing() {
+        sharedNetwork();
+        TopologyGraph graph = graph();
+        PathQuery query = PathQuery.of(SOURCE, DESTINATION, "tcp", 443).withIngress("u01", null);
+        String before = PathEngine.analyze(graph, HopPolicySource.NONE, query, READ).toString();
+        var found = PathMiddle.of(graph, sharedNetworkRecords(),
+                n -> policies.getOrDefault(n.nodeId(), PathFirewallRules.Identifiers.NONE), List.of());
+        assertTrue(found.built());
+        assertEquals(before, PathEngine.analyze(graph, HopPolicySource.NONE, query, READ).toString());
+    }
+
+    @Test
+    void anEqualPrefixWithAnEqualAddressIsAnotherNetwork() {
+        behind("a", 10);
+        behind("c", 30);
+        behind("b", "cl-b", "p-b", "198.18.0.10", "ts-out", "198.51.100.20", List.of(route("0.0.0.0/0", SHARED_GW)));
+        for (int i = 1; i <= 7; i++) {
+            behind("e" + i, "cl-e" + i, "p-e" + i, "198.18.0.50", "ts-out", "198.51.100." + (50 + i),
+                    List.of(route("0.0.0.0/0", SHARED_GW)));
+        }
+        var found = middle(records(1, fw("a"), sw("SW-TANGO")));
+
+        assertEquals(1, found.gateways().size());
+        assertEquals(Set.of("a", "c"), units(found, found.gateways().get(0)), "the recorded one keeps its place");
+        assertEquals(Map.of("same_ip_elsewhere", 8), found.leftOut());
+    }
+
+    @Test
+    void sitesThatContradictStayApartAndAUnitThatFitsBothIsNotPlaced() {
+        segments.add(segment("ts-alpha", "198.51.100.0/25"));
+        segments.add(segment("ts-bravo", "198.51.100.128/25"));
+        List<InventoryRoute> routes = List.of(route("0.0.0.0/0", SHARED_GW));
+        behind("a1", "cl-a1", "p1", "198.18.0.11", "ts-alpha", "198.51.100.11", routes);
+        behind("a2", "cl-a2", "p2", "198.18.0.12", "ts-alpha", "198.51.100.12", routes);
+        behind("b1", "cl-b1", "p3", "198.18.0.13", "ts-bravo", "198.51.100.141", routes);
+        behind("b2", "cl-b2", "p4", "198.18.0.14", "ts-bravo", "198.51.100.142", routes);
+        behind("c", "cl-c", "p5", "198.18.0.15", "ts-out", "198.51.100.200", routes);
+        var sites = List.of(new PathMiddle.Site(Ipv4Prefix.parse("198.51.100.0/25").orElseThrow(), "Alpha"),
+                new PathMiddle.Site(Ipv4Prefix.parse("198.51.100.128/25").orElseThrow(), "Bravo"));
+        var found = middle(all(records(1, fw("a1"), sw("SW-TANGO")), records(1, fw("b1"), sw("SW-TANGO"))), sites);
+
+        assertEquals(1, found.devices().size());
+        assertEquals(Set.of(Set.of("a1", "a2"), Set.of("b1", "b2")),
+                found.gateways().stream().map(g -> units(found, g)).collect(Collectors.toSet()));
+        assertEquals(List.of(1, 1), found.gateways().stream().map(PathMiddle.Gateway::inferred).toList());
+        assertEquals(Map.of("several_fit", 1), found.leftOut());
+    }
+
+    @Test
+    void devicesThatContradictStayApartAndTheOthersJoinTheOneWithMoreRecords() {
+        behind("a", 11);
+        behind("b", 12);
+        behind("c", 13);
+        var found = middle(all(records(2, fw("a"), sw("SW-TANGO")), records(1, fw("b"), sw("SW-BRAVO"))));
+
+        assertEquals(2, found.gateways().size());
+        for (PathMiddle.Gateway g : found.gateways()) {
+            boolean tango = deviceName(found, g).equals("SW-TANGO");
+            assertEquals(tango ? Set.of("a", "c") : Set.of("b"), units(found, g));
+            assertEquals(tango ? 2 : 1, g.records());
+            assertEquals(0, g.against());
+            assertEquals(tango ? 1 : 0, g.inferred());
+        }
+
+        var tied = middle(all(records(1, fw("a"), sw("SW-TANGO")), records(1, fw("b"), sw("SW-BRAVO"))));
+        assertEquals(2, tied.gateways().size());
+        assertEquals(Map.of("several_fit", 1), tied.leftOut());
+    }
+
+    @Test
+    void theTwoFirewallsOfAReturnRecordAreCountedOverTheWholeNetwork() {
+        List<InventoryRoute> specific = List.of(route("203.0.113.0/25", SHARED_GW));
+        behind("a", "cl-a", "p-a", "198.18.0.11", "ts-out", "198.51.100.11", specific);
+        var returning = records(1, sw("SW-TANGO-09"), fw("a"));
+        assertEquals(Map.of("record_not_usable", 1), middle(returning).leftOut(), "one firewall only");
+
+        behind("b", "cl-b", "p-b", "198.18.0.12", "ts-out", "198.51.100.12", specific);
+        var found = middle(returning);
+        assertEquals(Set.of("a", "b"), units(found, gatewaysAt(found, SHARED_GW).get(0)));
+        assertEquals(Map.of(), found.leftOut());
+    }
+
+    @Test
+    void aStandbyCopyWithAnotherRouteDoesNotDropTheRecord() {
+        behind("a", 11);
+        behind("s", null, "p-s", "198.18.0.11", "ts-out", "198.51.100.11", List.of(route("0.0.0.0/0", "198.18.0.2")));
+        policies.put("s", policies.get("a"));
+        var found = middle(records(1, fw("a"), sw("SW-TANGO-09")));
+
+        assertEquals(0, found.recordsDropped());
+        assertEquals(List.of(SHARED_GW), found.gateways().stream().map(PathMiddle.Gateway::address).toList());
+        assertEquals(Map.of("no_record", 1), found.leftOut(), "the copy's own next hop");
+    }
+
+    @Test
+    void aCiscoRouterThatThreeFirewallsSendToIsDrawnAsASwitch() {
+        Hop router = new Hop("RT-BRAVO-01", "router", "Cisco", false, null);
+        behind("a", 11);
+        behind("b", 12);
+        assertEquals("router", middle(records(1, fw("a"), router)).devices().get(0).kind());
+
+        behind("c", 13);
+        PathMiddle.Device drawn = middle(records(1, fw("a"), router)).devices().get(0);
+        assertEquals("switch", drawn.kind());
+        assertEquals("Cisco", drawn.vendor());
+    }
+
+    @Test
+    void aNextHopAFirewallHoldsOrAnOverrideDeclaredApartJoinsNothing() {
+        behind("a", 11);
+        behind("b", 12);
+        conflicts.add(new TopologyGraph.Conflict("tc-1", TopologyGraph.ConflictKind.DUPLICATE_PRIVATE_PREFIX,
+                Optional.empty(), Optional.empty(), Optional.empty(), Ipv4Prefix.parse(SHARED_NET), Optional.empty(),
+                List.of("a", "b"), TopologyGraph.Resolution.OVERRIDDEN));
+        var declared = middle(records(1, fw("a"), sw("SW-TANGO")));
+        assertEquals(Map.of("declared_apart", 1), declared.leftOut());
+
+        conflicts.clear();
+        behind("h", "cl-h", "p-h", SHARED_GW, "ts-out", "198.51.100.99", List.of());
+        var held = middle(records(1, fw("a"), sw("SW-TANGO")));
+        assertEquals(Set.of("a"), units(held, held.gateways().get(0)));
+        assertEquals(Map.of("held_by_firewall", 1), held.leftOut());
     }
 
     // ------------------------------------------------------------------ the whole answer

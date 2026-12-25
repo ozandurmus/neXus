@@ -32,7 +32,7 @@
 #               count and --jobs) {snapshot} (an export of HEAD: exactly the files the commit contains).
 #
 # Python tooling tests: the `validate` job runs the whole of tools/tests (`python -m pytest -q -n 2 --dist worksteal`,
-# its `full-regression` job `-n auto --dist worksteal`); the harness runs the same selection minus the browser test
+# its `nightly-scripts` job `-n auto --dist worksteal`); the harness runs the same selection minus the browser test
 # (Playwright Chromium is not installed on the lane Mac) with the worker count taken from the machine, not from CI's
 # two-core runner.
 
@@ -218,7 +218,7 @@ steps:
     ci_twin: "Project file size budgets"
     timeout_s: 300
   - id: live_tooling_regression
-    # `validate` runs `python -m pytest -q -n 2 --dist worksteal` over pytest.ini's testpaths (the `full-regression` job
+    # `validate` runs `python -m pytest -q -n 2 --dist worksteal` over pytest.ini's testpaths (the `nightly-scripts` job
     # `-n auto`); the browser test is the only exclusion, and it is not part of the declared lane runtime. The worker
     # count is a machine property: {pytest_workers} is 5 on a 10-core Mac at --jobs 3. The governance and budget files
     # already ran as their own steps above (project_state_consistency, project_file_budgets): not run twice.

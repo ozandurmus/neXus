@@ -37,6 +37,7 @@ class OpsEnv:
             "NEXUS_RESERVATION_REMOTE": str(tmp / "reservations.git"),   # number reservations go to a local bare repository
             "NEXUS_RUNNER_CHECKOUT": str(tmp / "no-runner-checkout"),   # watch-check never inspects or fetches a real checkout
             "NEXUS_WATCH_FETCH": "0",
+            "NEXUS_NIGHTLY_CI_CHECK_AT": "off",   # ship housekeeping asks GitHub only in the test of that check
             "NEXUS_FLAKY_ALLOWLIST": str(tmp / "allowlist.txt"),
             "NEXUS_FLAKY_LOG": str(tmp / "flaky.log"),
             "NEXUS_JT_TMP": str(tmp),

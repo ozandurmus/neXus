@@ -49,7 +49,7 @@ waiter_main() {
   local max=${1:-1800} t0 s1 s2 n1 n2 n3 idle=0
   t0=$(date +%s); s1=$(log_lines "$L/ship-runner.log"); s2=$(log_lines "$L/lane-runner.log")
   while [ $(( $(date +%s) - t0 )) -lt "$max" ]; do
-    n1=$(new_lines "$L/ship-runner.log" "$s1" | grep -E "FAILED|HELD|B-REVIEW BLOCK|CONFLICT${WAKE:+|$WAKE}" | head -5)
+    n1=$(new_lines "$L/ship-runner.log" "$s1" | grep -E "FAILED|HELD|B-REVIEW BLOCK|CONFLICT|ALERT NIGHTLY-CI${WAKE:+|$WAKE}" | head -5)
     n2=$(new_lines "$L/lane-runner.log" "$s2" | grep -E ' done .*exit=[^0]| done .*mc-device-health|HELD|PAUSED' | grep -vE 'refill-[a-z0-9]+: .*exit=3' | head -5)
     idle=$(idle_next "$idle")
     [ -z "$n2" ] && n2=$(idle_event "$idle")

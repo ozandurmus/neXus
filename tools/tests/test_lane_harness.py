@@ -1315,10 +1315,10 @@ def test_the_tooling_regression_runs_the_workflow_selection_minus_the_browser_te
     ci_args = ci.replace("python -m pytest", "").split()
     assert [a for a in ci_args if a not in ("-q",)] == ["-n", "2", "--dist", "worksteal"]
     # Same xdist mode and distribution as `validate`; the worker count is the machine's (the workflow's own
-    # `full-regression` job already runs the same suite with `-n auto`), taken from the CPU budget.
+    # `nightly-scripts` job already runs the same suite with `-n auto`), taken from the CPU budget.
     assert "-n" in local and local[local.index("-n") + 1] == "{pytest_workers}"
     assert local[local.index("--dist") + 1] == "worksteal"
-    full = next(s for s in workflow_steps("full-regression") if s.get("name") == "Full live tooling suite (parallel)")["run"]
+    full = next(s for s in workflow_steps("nightly-scripts") if s.get("name") == "Full live tooling suite (parallel)")["run"]
     assert "-n auto --dist worksteal" in full
     ignored = [a for a in local if a.startswith("--ignore=")]
     # The browser test, plus the two files their own steps already ran (G1599: not twice; test_lane_harness_gate_list.py).

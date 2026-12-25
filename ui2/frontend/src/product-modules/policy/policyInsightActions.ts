@@ -625,7 +625,11 @@ export const CP_UNUSED_CAVEAT_SENTENCES: readonly string[] = [
 ];
 
 export type ActionQueueSlug = "expired" | "disabled" | "shadowed" | "unused" | "broad" | "reorder";
-export type InsightsViewSlug = "all" | ActionQueueSlug | "proposals";
+/** "risky" is the risky-rules view and "proposals" the stored proposals: neither is a queue of findings. */
+export type InsightsViewSlug = "all" | ActionQueueSlug | "proposals" | "risky";
+/** The findings queue a view shows, or null when the view is not a queue: no request, report target or CSV names such a view. */
+export const queueOfView = (view: InsightsViewSlug): ActionQueueSlug | null =>
+  view === "all" || view === "proposals" || view === "risky" ? null : view;
 
 export const ACTION_QUEUE_ORDER: readonly ActionQueueSlug[] = ["expired", "disabled", "shadowed", "unused", "broad", "reorder"];
 

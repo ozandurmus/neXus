@@ -699,6 +699,13 @@ CHECKS_POLL_S = 15
 # CodeQL (a full Java build) and the lockfile scan also run on push to main and must not slow docs-only ships.
 POST_MERGE_CHECKS = frozenset({"full-regression", "targeted-regression", "dependency-scan",
                                "Analyze (java-kotlin)", "Analyze (javascript-typescript)"})
+# The parallel jobs of the nightly full regression ("nightly-vitest (2)"): they appear on a pull request head only after
+# a manual dispatch and never gate a ship, like their verdict job full-regression.
+NIGHTLY_CHECK_PREFIX = "nightly-"
+
+
+def _is_post_merge_check(name) -> bool:
+    return name in POST_MERGE_CHECKS or str(name or "").startswith(NIGHTLY_CHECK_PREFIX)
 CHECKS_EMPTY_GRACE_S = 120
 CHECKS_TRANSIENT_ERRORS = 4
 FAILING_CONCLUSIONS = {"FAILURE", "CANCELLED", "TIMED_OUT", "ACTION_REQUIRED", "STARTUP_FAILURE", "STALE"}
@@ -1450,7 +1457,7 @@ def _wait_for_checks(url: str, timeout: float = CHECKS_TIMEOUT_S, poll: float = 
                     if not codeql_noted:
                         codeql_noted = True
                         print(json.dumps({"checks": "codeql_summary_satisfied", "pr": url}), flush=True)
-                rollup = [c for c in rollup if not (isinstance(c, dict) and c.get("name") in POST_MERGE_CHECKS)]
+                rollup = [c for c in rollup if not (isinstance(c, dict) and _is_post_merge_check(c.get("name")))]
             verdict, failed, pending = _check_verdict(rollup)
             if verdict == "pass":
                 print(json.dumps({"checks": "pass", "pr": url, "waited_s": round(clock() - started)}), flush=True)

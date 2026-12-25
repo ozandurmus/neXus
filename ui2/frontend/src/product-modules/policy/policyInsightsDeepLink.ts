@@ -12,7 +12,7 @@ export const NO_INSIGHTS_FOR_RULE = "No insights for this rule in this snapshot"
 export function parseInsightsQueue(value: string | null | undefined): InsightsViewSlug {
   if (typeof value !== "string") return "all";
   const slug = value.trim();
-  if (slug === "proposals") return "proposals";
+  if (slug === "proposals" || slug === "risky") return slug;
   return (ACTION_QUEUE_ORDER as readonly string[]).includes(slug) ? (slug as ActionQueueSlug) : "all";
 }
 

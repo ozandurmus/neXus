@@ -35,7 +35,8 @@ on:
       - main
   workflow_dispatch:
   # Nightly full regression on main (PO 2026-11-24 "deneyelim"): 00:30 UTC = 03:30 Europe/Istanbul. Only the
-  # full-regression job runs on this event; it never gates a ship and puts no load on the delivery Mac.
+  # nightly-* jobs and full-regression (their verdict) run on this event; they never gate a ship and put no load on the
+  # delivery Mac.
   schedule:
     - cron: '30 0 * * *'
 
@@ -324,17 +325,16 @@ jobs:
         run: git diff --check 4b825dc642cb6eb9a060e54bf8d69288fbee4904 HEAD
         continue-on-error: true
 
-  # FULL INTEGRATION REGRESSION — nightly on main and on manual dispatch (PO 2026-11-24: the ship's
-  # pretest on the delivery Mac runs the full suite for a 'full' change and the
-  # scoped suite (module, dependents, architecture tests) otherwise; running the
-  # full suite again on GitHub for every PR and push only delayed ships).
-  # Replaces the 2026-09-16 / 2026-11-14 PR-classification and push-to-main triggers.
-  # `always()` keeps workflow_dispatch running when the PR-only scope job skips.
-  full-regression:
-    needs: regression-scope
-    if: always() && (github.event_name == 'workflow_dispatch' || github.event_name == 'schedule')
+  # FULL REGRESSION — nightly on main and on manual dispatch (PO 2026-11-24: the ship's pretest on the delivery Mac
+  # runs the full suite for a 'full' change and the scoped suite (module, dependents, architecture tests) otherwise;
+  # running the full suite again on GitHub for every PR and push only delayed ships).
+  # Split into parallel jobs on 2026-12-25: the single job had outgrown its 30-minute limit and was cancelled.
+  # tools/delivery/nightly_regression.py names what each shard holds; tools/tests/test_nightly_regression.py proves the
+  # shards together hold every test and none twice. The last job, full-regression, states the verdict per part.
+  nightly-scripts:
+    if: github.event_name == 'workflow_dispatch' || github.event_name == 'schedule'
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 40
 
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -427,19 +427,6 @@ jobs:
       - name: Full live tooling suite (parallel)
         run: python -m pytest -q -n auto --dist worksteal
 
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
-        with:
-          node-version: '22'
-      - name: Frontend validation and build
-        working-directory: ui2/frontend
-        run: |
-          npm ci
-          npx tsc --noEmit -p .
-          npx vitest run
-          npm run build
-      - name: Java unit and architecture regression
-        run: ./ui2/gradlew --no-daemon --console=plain -p ui2 -PfrontendPrebuilt=true unitTest architectureTest
-
       - name: Whitespace / conflict-marker check
         # Checks the whole HEAD tree against git's constant empty-tree SHA,
         # not against a base ref -- github.event.pull_request.base.sha and
@@ -450,6 +437,150 @@ jobs:
         run: git diff --check 4b825dc642cb6eb9a060e54bf8d69288fbee4904 HEAD
         continue-on-error: true
 
+  nightly-java-unit:
+    if: github.event_name == 'workflow_dispatch' || github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [service, engines, rest]
+
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          # Matches the validated 3.12 baseline the Dockerfile and the dev
+          # tooling both target.
+          python-version: '3.12'
+          cache: pip
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements-dev.txt
+
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '22'
+      - name: Frontend bundle packaged by the service module
+        working-directory: ui2/frontend
+        run: |
+          npm ci
+          npm run build
+      - name: Java unit and architecture tests of this shard
+        run: |
+          tasks=$(python3 tools/delivery/nightly_regression.py java ${{ matrix.shard }})
+          test -n "$tasks"
+          ./ui2/gradlew --no-daemon --console=plain -p ui2 -PfrontendPrebuilt=true --continue $tasks
+
+  # The same fixture carrier and server settings as the `integration` job below, one throwaway database per shard.
+  nightly-integration:
+    if: github.event_name == 'workflow_dispatch' || github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
+
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Start a throwaway PostgreSQL 16
+        run: |
+          docker run -d --name ui2-integration-pg -p 127.0.0.1:5432:5432 -e POSTGRES_HOST_AUTH_METHOD=trust \
+            postgres:16 -c max_connections=200 -c fsync=off -c synchronous_commit=off -c full_page_writes=off
+          for i in $(seq 1 60); do docker exec ui2-integration-pg pg_isready -U postgres -h 127.0.0.1 && exit 0; sleep 1; done
+          exit 1
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '22'
+      - name: Frontend bundle for the HTTP characterization suite
+        working-directory: ui2/frontend
+        run: |
+          npm ci
+          npm run build
+      - name: PostgreSQL 16 integration tests of this shard
+        env:
+          UI2_TEST_JDBC_URL: jdbc:postgresql://127.0.0.1:5432/postgres?user=postgres
+        run: |
+          args=$(python3 tools/delivery/nightly_regression.py integration ${{ matrix.shard }}/${{ strategy.job-total }})
+          test -n "$args"
+          set -f
+          ./ui2/gradlew --no-daemon --console=plain -p ui2 -PfrontendPrebuilt=true :integration-tests:test $args
+      - name: Upload the actual characterization transcripts
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: characterization-actual-nightly-${{ matrix.shard }}
+          path: ui2/integration-tests/build/characterization-actual/
+          retention-days: 7
+          if-no-files-found: ignore
+
+  nightly-frontend-check:
+    if: github.event_name == 'workflow_dispatch' || github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '22'
+      - name: Frontend type check and build
+        working-directory: ui2/frontend
+        run: |
+          npm ci
+          npx tsc --noEmit -p .
+          npm run build
+
+  nightly-vitest:
+    if: github.event_name == 'workflow_dispatch' || github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
+
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '22'
+      - name: Frontend unit tests of this shard
+        working-directory: ui2/frontend
+        run: |
+          npm ci
+          npx vitest run --shard=${{ matrix.shard }}/${{ strategy.job-total }}
+
+  # The verdict: always runs, names every part as passed, failed or not finished, and fails unless all passed.
+  full-regression:
+    needs: [nightly-scripts, nightly-java-unit, nightly-integration, nightly-frontend-check, nightly-vitest]
+    if: always() && (github.event_name == 'workflow_dispatch' || github.event_name == 'schedule')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: State each part
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: python3 tools/delivery/nightly_regression.py result
+
   # REAL-POSTGRESQL INTEGRATION GATE (2026-11-13). ui2/integration-tests runs every Flyway migration V1..head against a
   # real PostgreSQL 16 and exercises the repositories, audit triggers and schema registers over it. It used to run
   # only on a `ship --full` (HOST-A integration Job, after the merge), and drifted red unnoticed: five to nine tests
@@ -458,8 +589,9 @@ jobs:
   # postgres:16 container on the runner (trust auth on the runner's loopback, no password, no secret). Not the
   # Testcontainers carrier: Testcontainers 1.20.1 speaks Docker API 1.32, which Docker Engine 29 refuses. Pull
   # requests that touch no Java, migration or SQL path (docs only, frontend only) skip the suite and conclude green.
+  # The nightly and a manual dispatch run the same suite in shards instead (nightly-integration).
   integration:
-    if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:

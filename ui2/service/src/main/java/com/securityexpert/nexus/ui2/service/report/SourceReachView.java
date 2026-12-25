@@ -14,6 +14,7 @@ import java.util.stream.Stream;
 
 import com.securityexpert.nexus.ui2.accesspath.rulequery.Intervals;
 import com.securityexpert.nexus.ui2.accesspath.rulequery.PortSet;
+import com.securityexpert.nexus.ui2.accesspath.sourcereach.SourceReachEvaluator;
 import com.securityexpert.nexus.ui2.accesspath.sourcereach.SourceReachResult;
 import com.securityexpert.nexus.ui2.accesspath.sourcereach.SourceReachResult.Cell;
 import com.securityexpert.nexus.ui2.accesspath.sourcereach.SourceReachResult.CellValue;
@@ -69,14 +70,15 @@ public final class SourceReachView {
     public static Map<String, Object> of(SourceReachReportBuilder.Source source, List<DeviceSummaryRecord> listed,
             String sourceAddresses, String policyId, List<String> tufinRuns, boolean masked, Instant now,
             Runnable checkpoint) {
-        Computed computed = SourceReachReportBuilder.compute(source, sourceAddresses, policyId, listed, now, checkpoint);
+        Computed computed = SourceReachReportBuilder.compute(source, sourceAddresses, policyId, listed, now,
+                SourceReachEvaluator.MAX_ROWS, checkpoint);
         Masking mask = masked ? source.masking() : Masking.NONE;
         Map<String, String> labels = SourceReachReportBuilder.labels(computed.catalog(), computed.devices(), mask);
 
         TopologyGraph graph = source.topology().orElse(null);
         RouteFollower follower = graph == null ? null : new RouteFollower(graph, now, RouteFollower.DEFAULT_WALKS);
-        Map<String, List<String>> unitPolicies = graph == null ? Map.of()
-                : SourceReachPaths.unitPolicies(graph, computed.firewalls(), computed.runs()::get);
+        SourceReachPaths.UnitPolicies unitPolicies = graph == null ? SourceReachPaths.UnitPolicies.NONE
+                : SourceReachPaths.unitPolicies(graph, computed.firewalls(), computed.runs()::get, computed.virtualSystems());
         DcNetworkLookup table = null;
         boolean tableUnread = false;
         try {
@@ -97,7 +99,7 @@ public final class SourceReachView {
         List<Map<String, Object>> rows = new ArrayList<>();
         List<Map<String, Object>> groups = new ArrayList<>();
         int moreRows = 0;
-        var followed = SourceReachReportBuilder.follow(computed, follower, unitPolicies);
+        var followed = SourceReachReportBuilder.follow(computed, follower, unitPolicies.byUnit());
         for (int g = 0; g < followed.size(); g++) {
             checkpoint.run();
             Group group = followed.get(g).group();
@@ -120,6 +122,11 @@ public final class SourceReachView {
                         holding.add(behind);
                         crossed.addAll(resolved.finding().policies());
                         notes.add(note(resolved, behind, entry, labels));
+                        if (line.problem() == SourceReachPaths.Problem.ENTRY_NOT_IN_TOPOLOGY
+                                && unitPolicies.policyWhy().containsKey(entry)) {
+                            notes.add("Path not followed: " + firewalls.problemWords(line.problem(), entry));
+                        }
+                        firewalls.unitReasons(line, entry).forEach(why -> notes.add("Rules not known on the path: " + why));
                     }
                     String result = combine(values);
                     String sitsBehind = holding.size() == 1 ? holding.iterator().next() : null;

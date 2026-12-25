@@ -36,7 +36,7 @@ import { PolicyWhatIfPanel } from "./PolicyWhatIfPanel";
 import { PolicyRuleOrderingPanel } from "./PolicyRuleOrderingPanel";
 import { PolicyHygieneTab } from "./PolicyHygieneTab";
 import { PolicyInsightTrend } from "./PolicyInsightTrend";
-import { PolicyRiskyRules } from "./PolicyRiskyRules";
+import { PolicyRiskyRules, UNKNOWN_RISKY_COUNTS, type RiskyCounts } from "./PolicyRiskyRules";
 import {
   LegacyChangeListImportBanner,
   PolicySavedProposalsDrawer,
@@ -47,9 +47,10 @@ import {
 } from "./PolicySavedProposals";
 import { defaultSubsetSelection, orderedSubsetIds } from "./policyProposalModel";
 import { vendorWord } from "./policyHaPairsModel";
-import { policyFailureText, SnapshotFreshnessChip } from "./PolicyRuleViewer";
+import { policyFailureText, SnapshotFreshnessChip, snapshotFreshness, freshnessColor } from "./PolicyRuleViewer";
+import { useFreshnessThresholds } from "./snapshotFreshnessSetting";
 import {
-  belongsToQueue, ACTION_QUEUE_ORDER, CHANGE_LIST_NOTICE, DIFFERING_CELL_WORDS, GRADE_EXPLAIN,
+  belongsToQueue, queueOfView, CHANGE_LIST_NOTICE, DIFFERING_CELL_WORDS, GRADE_EXPLAIN,
   OPTION_SHORT_LABEL, REORDER_RESULT_WORDS, TYPE_LABEL, UNUSED_DAY_PILLS, basketCsv, buildBasketItem,
   buildProposalWriteRequest, buildRecertificationCleanupCampaignHref, buildRecertificationHistoryHref,
   bulkSetBasketOption, changeItem, changeListCsv, changeListText,
@@ -120,6 +121,8 @@ const MAX_WAITING_ROWS = 10;
 export const MAX_SCOPE_ROWS = 6;
 const MAX_INLINE_PEERS = 2;
 const MAX_INLINE_ALL_RULES = 3;
+/** The order this tab draws the queue cards in; the fleet overview keeps ACTION_QUEUE_ORDER. */
+const CARD_ORDER: readonly ActionQueueSlug[] = ["broad", "expired", "disabled", "shadowed", "unused", "reorder"];
 
 /** The scope word of a Palo Alto object row: Shared by its fixed word, a device group by its name (masked by the service in AIView), never a guessed name. */
 export const scopeWord = (scope: { scopeKind?: string; scopeName?: string | null }) =>
@@ -149,12 +152,12 @@ export function PanObjectsBlock({ panObjects }: { panObjects: PolicyPanObjects }
     {panObjects.oldestCollectedAt
       ? <Stack direction="row" gap={1} alignItems="center" flexWrap="wrap" data-pan-objects-age>
         <Typography variant="caption">Oldest evidence used was collected {formatStamp(panObjects.oldestCollectedAt)}:</Typography>
-        <SnapshotFreshnessChip at={panObjects.oldestCollectedAt} now={new Date()} /></Stack>
+        <SnapshotFreshnessChip at={panObjects.oldestCollectedAt} now={new Date()} sentence={false} /></Stack>
       : <Typography variant="caption" display="block" data-pan-objects-age>Evidence age: UNKNOWN</Typography>}
   </Box>;
 }
 
-function PackageOverview({ counts, complete, collectedAt }: { counts: PolicyInsightCounts; complete: boolean | undefined; collectedAt: string | undefined }) {
+function PackageOverview({ counts, collectedAt }: { counts: PolicyInsightCounts; collectedAt: string | undefined }) {
   const p = packageNumbers(counts);
   const waitingRules = counts.waitingRules ?? [];
   const notReadable = counts.notReadable ?? counts.notDecidable.reduce((sum, b) => sum + b.rules, 0);
@@ -170,7 +173,6 @@ function PackageOverview({ counts, complete, collectedAt }: { counts: PolicyInsi
   return <Box role="region" aria-label="Package counts" sx={{ my: 2, p: 1.5, border: `1px solid ${m3.outlineVar}`, borderRadius: `${RADIUS.card}px`, bgcolor: m3.scLowest }}>
     <Stack direction="row" gap={1} flexWrap="wrap" alignItems="center">
       <Typography variant="body2" sx={{ fontWeight: 600 }}>{p.sentence}</Typography>
-      {complete === false && <Chip size="small" color="warning" label="Snapshot incomplete" title="Some parts of this policy were not collected; rules that depend on them cannot be decided." />}
       <Typography variant="caption" sx={{ color: m3.onSurfaceVar }}>Snapshot collected {formatStamp(collectedAt)}</Typography>
     </Stack>
     {counts.rules > 0 && <Box role="img" aria-label="Rules by what can decide them" sx={{ display: "flex", height: 18, mt: 1, borderRadius: 1, overflow: "hidden", bgcolor: m3.scLow }}>
@@ -386,7 +388,7 @@ export function PolicyInsightsTab({
     unused: defaultSubFilter("unused"),
     broad: defaultSubFilter("broad"),
     reorder: defaultSubFilter("reorder"),
-    ...(initialShow === "not_evaluable" && initialQueue !== "all" && initialQueue !== "proposals" ? { [initialQueue]: notEvaluableSubFilter(initialQueue) } : {}),
+    ...(initialShow === "not_evaluable" && queueOfView(initialQueue) ? { [queueOfView(initialQueue)!]: notEvaluableSubFilter(queueOfView(initialQueue)!) } : {}),
   }));
   // Opened from a link: once the rows are there, the list the link asked for is brought into view (it sits below the overview).
   const arrival = useRef<HTMLDivElement | null>(null);
@@ -403,6 +405,9 @@ export function PolicyInsightsTab({
   const days = daysOverride ?? setting.days;
   const [customDaysOpen, setCustomDaysOpen] = useState(false);
   const [page, setPage] = useState(0), [revision, setRevision] = useState(0);
+  // Told by the one risky-rules list below, which stays mounted so that its card has counts and its own state survives a card change.
+  const [riskyCounts, setRiskyCounts] = useState<RiskyCounts>(UNKNOWN_RISKY_COUNTS);
+  const freshnessThresholds = useFreshnessThresholds();
 
   // The highlighted row outlives the drawer: closing the detail leaves the row marked and focused.
   const [selected, setSelected] = useState<string | null>(null), [panel, setPanel] = useState<Panel>(null);
@@ -707,7 +712,7 @@ export function PolicyInsightsTab({
       snapshotAt: snapshotAt ?? baseData?.collectedAt ?? data?.collectedAt ?? null,
       vendor: baseData?.vendor ?? data?.vendor,
       linkedI7: sub ? linkedI7ByRuleId.get(sub.ruleId) ?? null : null,
-      queue: activeView !== "all" && activeView !== "proposals" ? activeView : undefined,
+      queue: queueOfView(activeView) ?? undefined,
     });
     storeBasket(upsertBasketItems(basket, [item]));
     setSavedToast("");
@@ -823,7 +828,7 @@ export function PolicyInsightsTab({
     setDriftPrompt(null);
     const queueForDraft: ActionQueueSlug | "all" = meta.source === "reorder"
       ? "reorder"
-      : (activeView !== "all" && activeView !== "proposals" ? activeView : "all");
+      : (queueOfView(activeView) ?? "all");
     const built = buildProposalWriteRequest(itemsToSave, {
       title: meta.title ?? editingDraft?.title,
       changeTicketRef: meta.changeTicketRef ?? editingDraft?.changeTicketRef,
@@ -872,7 +877,7 @@ export function PolicyInsightsTab({
       changeTicketRef: editingDraft?.changeTicketRef,
       summaryNote: editingDraft?.summaryNote,
       acrossSections: previewAcrossSections,
-      queue: activeView !== "all" && activeView !== "proposals" ? activeView : "all",
+      queue: queueOfView(activeView) ?? "all",
     });
     if (!built.request) {
       setProposalActionError(built.validationError ?? "Proposal validation failed.");
@@ -909,7 +914,7 @@ export function PolicyInsightsTab({
     setDriftPrompt(null);
     const queueForDraft: ActionQueueSlug | "all" = meta.source === "reorder"
       ? "reorder"
-      : (activeView !== "all" && activeView !== "proposals" ? activeView : "all");
+      : (queueOfView(activeView) ?? "all");
     const built = buildProposalWriteRequest(itemsToSave, {
       title: meta.title ?? editingDraft?.title,
       changeTicketRef: meta.changeTicketRef ?? editingDraft?.changeTicketRef,
@@ -954,7 +959,7 @@ export function PolicyInsightsTab({
     setDriftPrompt(null);
     const queueForDraft: ActionQueueSlug | "all" = meta.source === "reorder"
       ? "reorder"
-      : (activeView !== "all" && activeView !== "proposals" ? activeView : "all");
+      : (queueOfView(activeView) ?? "all");
     const built = buildProposalWriteRequest(itemsToSave, {
       title: meta.title ?? editingDraft?.title,
       changeTicketRef: meta.changeTicketRef ?? editingDraft?.changeTicketRef,
@@ -1263,7 +1268,7 @@ export function PolicyInsightsTab({
     }
     return "(selected from a link)";
   }, [ruleFilter, fullInsights]);
-  const activeQueueSlug: ActionQueueSlug | null = activeView !== "all" && activeView !== "proposals" ? activeView : null;
+  const activeQueueSlug = queueOfView(activeView);
   const activeQueueCard = activeQueueSlug ? cards.find(c => c.slug === activeQueueSlug) ?? null : null;
   const activeSubFilter = activeQueueSlug ? subFilters[activeQueueSlug] : "";
   const activeSubFilterOptions = useMemo(
@@ -2006,10 +2011,16 @@ export function PolicyInsightsTab({
     arrival.current.scrollIntoView?.({ block: "start" });
   });
 
+  // The age of the oldest object evidence, said above the cards; the block it belongs to is in the closed section below.
+  const objectAge = data?.panObjects?.oldestCollectedAt ? snapshotFreshness(data.panObjects.oldestCollectedAt, new Date(), freshnessThresholds) : null;
+  const objectAgeWarning = objectAge && (objectAge.state === "stale" || objectAge.state === "old") ? objectAge : null;
+  // The risky-rules list outlives a reload of the insight page: the report already read says the vendor is covered.
+  const riskyListShown = baseData?.supported === true && data?.supported !== false;
+
   return <Box role="tabpanel" aria-label="Insights">
     {data && !data.supported
       ? <Typography variant="body2" data-insights-intro="not-evaluated">Insights are not evaluated for {vendorWord(data.vendor)} policies in this phase. Nothing below is a result of nothing found.</Typography>
-      : <Typography variant="body2">Insights read the stored policy and the hit counters the management server returned, shown as it returned them (value, last-hit date, collection time). Each insight carries an evidence grade, never a percentage: <b>PROVEN</b> follows from the policy, <b>SUPPORTED</b> adds dated runtime evidence, <b>INDICATED</b> is a lower bound with no report behind it, <b>NOT_EVALUABLE</b> could not be read. One screen, one count per finding: every card counts the rows it opens, and All insights is the sum of the cards. No device is contacted.</Typography>}
+      : <Typography variant="body2" data-insights-intro="short">Findings read from the stored policy. Nothing is changed on a firewall.</Typography>}
     {error && <Box role="alert">{error}<Button onClick={() => setRevision(r => r + 1)}>Retry insights</Button></Box>}
     {!data && !error && validDays && <Typography role="status">Loading insights…</Typography>}
     {data && !data.supported && <Typography role="status" data-insights-supported="false" sx={{ my: 2 }}>
@@ -2017,38 +2028,6 @@ export function PolicyInsightsTab({
     {data && !data.supported && <PolicyRiskyRules policy={policy} policyIds={policyIds} days={validDays ? days : setting.days} openRule={openRule} />}
     {data && !data.supported && <Box ref={arrival}><PolicyHygieneTab policy={policy} vendor={data.vendor} openRule={openRule} openObject={openObject} initialClass={activeQueueSlug ?? ""} /></Box>}
     {data && data.supported && data.counts && <>
-      <PackageOverview counts={data.counts} complete={data.complete} collectedAt={data.collectedAt} />
-      <PolicyInsightTrend policy={policy} />
-      {data.unionCover && <Typography variant="caption" display="block" aria-label="Union cover analysis" sx={{ color: m3.onSurfaceVar }}>
-        I3 union cover: {n(data.unionCover.evaluated)} rules checked against the earlier rules of their layer · {n(data.unionCover.covered)} covered
-        · {n(data.unionCover.notProven)} not proven (work budget){data.unionCover.notEvaluable.length > 0
-          ? ` · not evaluated: ${data.unionCover.notEvaluable.map(r => `${n(r.rules)} ${r.unionReason}`).join(", ")}` : ""}</Typography>}
-      {data.partialShadow && <Typography variant="caption" display="block" aria-label="Partial shadow analysis" sx={{ color: m3.onSurfaceVar }}>
-        I4 partial shadow: {n(data.partialShadow.evaluated)} rules checked against the earlier rules of their layer · {n(data.partialShadow.partial)} partly shadowed, same action
-        · {n(data.partialShadow.differentAction)} overlap an earlier rule with another action (counted, no insight) · {n(data.partialShadow.notProven)} not proven (work budget){data.partialShadow.notEvaluable.length > 0
-          ? ` · not evaluated: ${data.partialShadow.notEvaluable.map(r => `${n(r.rules)} ${r.partialReason}`).join(", ")}` : ""}</Typography>}
-      {data.merge && <Typography variant="caption" display="block" aria-label="Merge analysis" sx={{ color: m3.onSurfaceVar }}>
-        I5 merge (adjacent rules): {n(data.merge.evaluated)} adjacent pairs checked · {n(data.merge.candidates)} merge candidates
-        · {n(data.merge.alreadyShadowed)} already shadowed · {n(data.merge.differsInSeveralCells)} differ in two or more cells
-        · {n(data.merge.differentEffect)} differ in effect or log setting · {n(data.merge.differentInstallOn)} differ in install-on
-        · {n(data.merge.anchorBlocked)} blocked by an anchor (counted, no insight)
-        · {n(data.merge.notProven)} not proven (work budget){data.merge.notEvaluable.length > 0
-          ? ` · not evaluated: ${data.merge.notEvaluable.map(r => `${n(r.rules)} ${r.mergeReason}`).join(", ")}` : ""}</Typography>}
-      {data.safeReorder && <Typography variant="caption" display="block" aria-label="Reorder analysis" sx={{ color: m3.onSurfaceVar }}>
-        I7 reorder (promote): {n(data.safeReorder.evaluated)} promote moves checked (one per I4 rule) · {n(data.safeReorder.safe)} no behaviour change
-        · {n(data.safeReorder.safeInspectionChanges)} verdict-safe, inspection changes · {n(data.safeReorder.unsafeDifferentEffect)} cross a rule with another verdict
-        · {n(data.safeReorder.anchorBlocked)} blocked by an anchor · {n(data.safeReorder.crossesSection)} would leave their section (counted, no insight)
-        · {n(data.safeReorder.notProven)} not proven (work budget){data.safeReorder.notEvaluable.length > 0
-          ? ` · not evaluated: ${data.safeReorder.notEvaluable.map(r => `${n(r.rules)} ${r.reorderReason}`).join(", ")}` : ""}</Typography>}
-      <NotEvaluableBlock rows={notEvaluable} />
-      {data.panObjects && <PanObjectsBlock panObjects={data.panObjects} />}
-      <PolicyRiskyRules policy={policy} policyIds={policyIds} days={validDays ? days : setting.days} openRule={openRule} />
-
-      {ruleFilter !== "" && <Stack direction="row" gap={1} alignItems="center" sx={{ mb: 1 }} data-rule-filter>
-        <Chip size="small" color="primary" label={`Rule ${ruleFilterName}`} title="The insights below are only the ones about this rule. Remove the filter to see the whole package."
-          onDelete={() => { setRuleFilter(""); setQueuePage(0); setPage(0); }} />
-      </Stack>}
-
       {reportStatus === "incomplete" && <Box role="alert" data-insights-incomplete sx={{ my: 2, p: 1.5, border: `1px solid ${m3.error}`, borderRadius: `${RADIUS.card}px`, bgcolor: m3.scLowest }}>
         <Stack direction="row" gap={1} alignItems="center" flexWrap="wrap">
           <Typography variant="body2" sx={{ flex: 1, minWidth: 260 }}>
@@ -2058,6 +2037,15 @@ export function PolicyInsightsTab({
           <Button size="small" variant="contained" data-load-rest onClick={loadRest}>Load the rest</Button>
         </Stack>
       </Box>}
+
+      {data.complete === false && <Stack direction="row" gap={1} alignItems="center" flexWrap="wrap" data-insights-snapshot-incomplete sx={{ my: 2 }}>
+        <Chip size="small" color="warning" label="Snapshot incomplete" />
+        <Typography variant="body2">Some parts of this policy were not collected; rules that depend on them cannot be decided.</Typography>
+      </Stack>}
+
+      {objectAgeWarning && <Typography role="status" variant="body2" data-insights-stale sx={{ my: 1, color: freshnessColor(objectAgeWarning.state), fontWeight: 500 }}>
+        Object counts: {objectAgeWarning.reason}
+      </Typography>}
 
       {/* Part R (§2.2): Six one-click Action Queue cards + All insights + Saved proposals */}
       <Box role="region" aria-label="Action queues" data-action-queues
@@ -2080,11 +2068,31 @@ export function PolicyInsightsTab({
                 : currentSeed ? formatCount(currentSeed.total) : "UNKNOWN"}
           </Typography>
           <Typography variant="caption" display="block" sx={{ color: m3.onSurfaceVar }}>
-            {listPartial ? "every finding of the package" : "the sum of the cards"}
+            every finding
           </Typography>
         </Box>
 
-        {ACTION_QUEUE_ORDER.map(slug => {
+        <Box component="button" type="button" data-queue-card="risky" aria-pressed={activeView === "risky"}
+          onClick={() => { setActiveView("risky"); setAllScope(""); setQueuePage(0); }}
+          sx={{
+            textAlign: "left", p: 1.25, borderRadius: `${RADIUS.card}px`, cursor: "pointer", minHeight: 72,
+            border: `1px solid ${activeView === "risky" ? m3.primary : m3.outlineVar}`,
+            bgcolor: activeView === "risky" ? m3.primaryContainer : m3.scLowest,
+            color: m3.onSurface,
+            "&:focus-visible": { outline: `2px solid ${m3.primary}`, outlineOffset: 2 },
+          }}>
+          <Typography variant="caption" display="block" sx={{ fontWeight: 600, color: activeView === "risky" ? m3.onPrimaryContainer : m3.onSurfaceVar }}>
+            Risky rules
+          </Typography>
+          {riskyCounts.broad === null
+            ? <StatusPill dense tone="unknown" word="UNKNOWN" />
+            : <Typography sx={{ fontSize: 18, fontWeight: 700, fontVariantNumeric: "tabular-nums", lineHeight: "24px" }}>{formatCount(riskyCounts.broad)} broad</Typography>}
+          <Typography variant="caption" display="block" sx={{ color: m3.onSurfaceVar }}>
+            {riskyCounts.anySource === null ? "UNKNOWN" : formatCount(riskyCounts.anySource)} any source · by risk mark
+          </Typography>
+        </Box>
+
+        {CARD_ORDER.map(slug => {
           const card = cards.find(c => c.slug === slug)!;
           const isActive = activeView === slug;
           // The "no counter returned" breakdown of the Unused card comes from the service's counts, not from rows.
@@ -2166,7 +2174,12 @@ export function PolicyInsightsTab({
         </Box>
       </Box>
 
-      <Stack direction="row" gap={1} alignItems="center" justifyContent="flex-end" flexWrap="wrap" sx={{ mb: 1 }}>
+      {ruleFilter !== "" && activeView !== "risky" && <Stack direction="row" gap={1} alignItems="center" sx={{ mb: 1 }} data-rule-filter>
+        <Chip size="small" color="primary" label={`Rule ${ruleFilterName}`} title="The insights below are only the ones about this rule. Remove the filter to see the whole package."
+          onDelete={() => { setRuleFilter(""); setQueuePage(0); setPage(0); }} />
+      </Stack>}
+
+      {activeView !== "risky" && <Stack direction="row" gap={1} alignItems="center" justifyContent="flex-end" flexWrap="wrap" sx={{ mb: 1 }}>
         <Button size="small" variant="outlined" data-toggle-cleanup-runs aria-expanded={cleanupRunsOpen} onClick={() => { setRunRequest(null); setCleanupRunsOpen((open) => !open); }}>
           Cleanup runs
         </Button>
@@ -2178,9 +2191,9 @@ export function PolicyInsightsTab({
         >
           Saved proposals drawer ({formatCount(storedProposals.length)})
         </Button>
-      </Stack>
+      </Stack>}
 
-      {cleanupRunsOpen && <PolicyCleanupRunsPanel policyId={policy} openRun={runRequest?.policy === policy ? runRequest : null} />}
+      {cleanupRunsOpen && activeView !== "risky" && <PolicyCleanupRunsPanel policyId={policy} openRun={runRequest?.policy === policy ? runRequest : null} />}
 
       {mayWrite && !legacyMigrated && (changes.length > 0 || legacyClientDrafts.length > 0) && (
         <LegacyChangeListImportBanner
@@ -2549,6 +2562,45 @@ export function PolicyInsightsTab({
         <PolicyRuleOrderingPanel key={policy} policy={policy} />
         <PolicyProposalPanel policy={policy} days={days} />
       </>}
+
+    </>}
+
+    {riskyListShown && <div ref={activeView === "risky" ? arrival : undefined} data-risky-view hidden={activeView !== "risky"}>
+      <PolicyRiskyRules policy={policy} policyIds={policyIds} days={validDays ? days : setting.days} openRule={openRule} onCounts={setRiskyCounts} />
+    </div>}
+
+    {data && data.supported && data.counts && <>
+      <Box component="details" data-insights-explanations sx={{ my: 2 }}>
+        <Box component="summary" sx={{ cursor: "pointer", fontSize: 14, fontWeight: 600, "&:focus-visible": { outline: `2px solid ${m3.primary}`, outlineOffset: 2 } }}>
+          How these results were calculated
+        </Box>
+        <Typography variant="body2" sx={{ mt: 1 }}>Insights read the stored policy and the hit counters the management server returned, shown as it returned them (value, last-hit date, collection time). Each insight carries an evidence grade, never a percentage: <b>PROVEN</b> follows from the policy, <b>SUPPORTED</b> adds dated runtime evidence, <b>INDICATED</b> is a lower bound with no report behind it, <b>NOT_EVALUABLE</b> could not be read. One screen, one count per finding: every card of findings counts the rows it opens, and All insights is every finding. Risky rules is counted apart, list by list. No device is contacted.</Typography>
+        <PackageOverview counts={data.counts} collectedAt={data.collectedAt} />
+        <PolicyInsightTrend policy={policy} />
+        {data.unionCover && <Typography variant="caption" display="block" aria-label="Union cover analysis" sx={{ color: m3.onSurfaceVar }}>
+          I3 union cover: {n(data.unionCover.evaluated)} rules checked against the earlier rules of their layer · {n(data.unionCover.covered)} covered
+          · {n(data.unionCover.notProven)} not proven (work budget){data.unionCover.notEvaluable.length > 0
+            ? ` · not evaluated: ${data.unionCover.notEvaluable.map(r => `${n(r.rules)} ${r.unionReason}`).join(", ")}` : ""}</Typography>}
+        {data.partialShadow && <Typography variant="caption" display="block" aria-label="Partial shadow analysis" sx={{ color: m3.onSurfaceVar }}>
+          I4 partial shadow: {n(data.partialShadow.evaluated)} rules checked against the earlier rules of their layer · {n(data.partialShadow.partial)} partly shadowed, same action
+          · {n(data.partialShadow.differentAction)} overlap an earlier rule with another action (counted, no insight) · {n(data.partialShadow.notProven)} not proven (work budget){data.partialShadow.notEvaluable.length > 0
+            ? ` · not evaluated: ${data.partialShadow.notEvaluable.map(r => `${n(r.rules)} ${r.partialReason}`).join(", ")}` : ""}</Typography>}
+        {data.merge && <Typography variant="caption" display="block" aria-label="Merge analysis" sx={{ color: m3.onSurfaceVar }}>
+          I5 merge (adjacent rules): {n(data.merge.evaluated)} adjacent pairs checked · {n(data.merge.candidates)} merge candidates
+          · {n(data.merge.alreadyShadowed)} already shadowed · {n(data.merge.differsInSeveralCells)} differ in two or more cells
+          · {n(data.merge.differentEffect)} differ in effect or log setting · {n(data.merge.differentInstallOn)} differ in install-on
+          · {n(data.merge.anchorBlocked)} blocked by an anchor (counted, no insight)
+          · {n(data.merge.notProven)} not proven (work budget){data.merge.notEvaluable.length > 0
+            ? ` · not evaluated: ${data.merge.notEvaluable.map(r => `${n(r.rules)} ${r.mergeReason}`).join(", ")}` : ""}</Typography>}
+        {data.safeReorder && <Typography variant="caption" display="block" aria-label="Reorder analysis" sx={{ color: m3.onSurfaceVar }}>
+          I7 reorder (promote): {n(data.safeReorder.evaluated)} promote moves checked (one per I4 rule) · {n(data.safeReorder.safe)} no behaviour change
+          · {n(data.safeReorder.safeInspectionChanges)} verdict-safe, inspection changes · {n(data.safeReorder.unsafeDifferentEffect)} cross a rule with another verdict
+          · {n(data.safeReorder.anchorBlocked)} blocked by an anchor · {n(data.safeReorder.crossesSection)} would leave their section (counted, no insight)
+          · {n(data.safeReorder.notProven)} not proven (work budget){data.safeReorder.notEvaluable.length > 0
+            ? ` · not evaluated: ${data.safeReorder.notEvaluable.map(r => `${n(r.rules)} ${r.reorderReason}`).join(", ")}` : ""}</Typography>}
+        <NotEvaluableBlock rows={notEvaluable} />
+        {data.panObjects && <PanObjectsBlock panObjects={data.panObjects} />}
+      </Box>
 
       {/* Sticky Basket Bar (§2.3–§2.4, Lane R-5): connected to R-4 proposal ledger endpoints; Lane R-6 adds the one-click POL-01 report buttons. */}
       {canPropose && basket.length > 0 && (

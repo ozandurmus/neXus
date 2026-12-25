@@ -117,20 +117,28 @@ it.each([["ASA", "Cisco ASA"], ["FGT", "FortiGate"], ["XYZ", "XYZ"]])("a %s pack
 });
 
 it("shows the hit-counter intro verbatim before the page loads and for supported Check Point and Palo Alto packages", async () => {
-  const INTRO = "Insights read the stored policy and the hit counters the management server returned";
+  const SHORT = "Findings read from the stored policy. Nothing is changed on a firewall.";
+  const LONG = "Insights read the stored policy and the hit counters the management server returned, shown as it returned them (value, last-hit date, collection time). Each insight carries an evidence grade, never a percentage: PROVEN follows from the policy, SUPPORTED adds dated runtime evidence, INDICATED is a lower bound with no report behind it, NOT_EVALUABLE could not be read. One screen, one count per finding: every card of findings counts the rows it opens, and All insights is every finding. Risky rules is counted apart, list by list. No device is contacted.";
+  const short = () => document.querySelector('[data-insights-intro="short"]');
+  // The complete long wording: the paragraph directly under the summary of the closed section.
+  const long = () => document.querySelector("[data-insights-explanations] > summary")?.nextElementSibling?.textContent;
+  const supported = async () => {
+    await screen.findByLabelText("Insights by type");
+    expect(short()).toBeVisible();
+    expect(short()?.textContent).toBe(SHORT);
+    expect(long()).toBe(LONG);
+    expect(document.body.textContent).not.toContain("Insights are not evaluated for");
+  };
   mount({ vendor: "ASA", supported: false });
-  expect(screen.getByText(new RegExp(INTRO))).toBeInTheDocument();
+  expect(short()?.textContent).toBe(SHORT);
   await screen.findByText(/Insights are not evaluated for Cisco ASA/);
   cleanup();
   mount(panPage);
-  await screen.findByLabelText("Insights by type");
-  expect(screen.getByText(new RegExp(INTRO))).toBeInTheDocument();
-  expect(document.body.textContent).not.toContain("Insights are not evaluated for");
+  await supported();
   cleanup();
   const { notEvaluable: _omitted, ...rest } = panPage;
   mount({ ...rest, vendor: "CP" });
-  await screen.findByLabelText("Insights by type");
-  expect(screen.getByText(new RegExp(INTRO))).toBeInTheDocument();
+  await supported();
 });
 
 it("a Palo Alto package is supported: counts and the table are drawn, not the unsupported text", async () => {

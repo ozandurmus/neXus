@@ -28,6 +28,7 @@ import com.securityexpert.nexus.ui2.accesspath.sourcereach.SourceReachResult.Sou
  */
 public final class SourceReachEvaluator {
 
+    /** The rows a caller that names no limit gets per source. */
     public static final int MAX_ROWS = 2000;
     public static final String SOURCE_NOT_READABLE = "SOURCE_NOT_READABLE";
 
@@ -187,7 +188,7 @@ public final class SourceReachEvaluator {
 
         /** A row beyond the limit is counted and not computed. */
         private void row(java.util.function.Supplier<Row> row) {
-            if (rows.size() < MAX_ROWS) rows.add(row.get());
+            if (rows.size() < input.rowLimit()) rows.add(row.get());
             else rowsLeftOut++;
         }
 
