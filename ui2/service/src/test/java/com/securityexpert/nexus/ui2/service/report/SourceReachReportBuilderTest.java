@@ -20,11 +20,19 @@ import org.apache.poi.ss.usermodel.FillPatternType;
 import org.apache.poi.xssf.usermodel.XSSFWorkbook;
 import org.junit.jupiter.api.Test;
 
+import com.securityexpert.nexus.ui2.accesspath.rulequery.Intervals;
 import com.securityexpert.nexus.ui2.persistence.device.inventory.InventoryAddress;
 import com.securityexpert.nexus.ui2.persistence.device.inventory.InventoryContext;
 import com.securityexpert.nexus.ui2.persistence.device.inventory.InventoryInterface;
+import com.securityexpert.nexus.ui2.persistence.device.inventory.InventoryRoute;
+import com.securityexpert.nexus.ui2.persistence.ipam.DcNetworkRepository;
 import com.securityexpert.nexus.ui2.persistence.device.inventory.InventoryRun;
 import com.securityexpert.nexus.ui2.policy.PolicySnapshot;
+import com.securityexpert.nexus.ui2.service.ipam.DcNetworkLookup;
+import com.securityexpert.nexus.ui2.service.pathanalysis.query.RouteFollower;
+import com.securityexpert.nexus.ui2.service.pathanalysis.topology.TopologyBuilder;
+import com.securityexpert.nexus.ui2.service.pathanalysis.topology.TopologyGraph;
+import com.securityexpert.nexus.ui2.service.pathanalysis.topology.TopologyInput;
 import com.securityexpert.nexus.ui2.service.privacy.ReportProjectionMasker;
 import com.securityexpert.nexus.ui2.service.privacy.SubnetPreservingIpMasker;
 import com.securityexpert.nexus.ui2.service.privacy.TopologyNamePseudonymizer;
@@ -101,6 +109,97 @@ class SourceReachReportBuilderTest {
         private final ReportFixtures.Data data = new ReportFixtures.Data();
         /** A catalogued policy whose snapshot cannot be read. */
         private String unreadable;
+        /** Set by {@link #unit}: the topology is then built from the runs by the real builder. */
+        private boolean routed;
+        private DcNetworkLookup dcTable;
+        private final List<TopologyInput.SwitchFacts> switches = new ArrayList<>();
+
+        @Override
+        public Optional<TopologyGraph> topology() {
+            if (!routed) return Optional.empty();
+            var facts = data.devices.stream().filter(d -> switches.stream().noneMatch(w -> w.deviceId().equals(d.deviceId())))
+                    .map(d -> new TopologyInput.DeviceFacts(d.deviceId(), "check_point",
+                    d.observedHostname(), Optional.empty(), Optional.ofNullable(runs.get(d.deviceId())))).toList();
+            return Optional.of(TopologyBuilder.build(new TopologyInput("tps-source-reach", ReportFixtures.NOW, facts,
+                    List.of(), new byte[32], List.of(), Map.of(), switches)));
+        }
+
+        @Override
+        public Optional<DcNetworkLookup> dataCenterTable() {
+            return Optional.ofNullable(dcTable);
+        }
+
+        /**
+         * A unit with interfaces ({@code eth1=192.0.2.1/24}, each with its connected route) and static routes
+         * ({@code destination next-hop interface}, or with {@code ecmp} appended).
+         */
+        Estate unit(String id, String host, List<String> interfaces, String... statics) {
+            routed = true;
+            data.devices.add(ReportFixtures.device(id, host, "check_point", "gateway", null, true, null));
+            List<InventoryInterface> faces = new ArrayList<>();
+            List<InventoryRoute> routes = new ArrayList<>();
+            for (String text : interfaces) {
+                String[] part = text.split("=");
+                var address = new InventoryAddress("a-" + id + part[0], part[1], InventoryAddress.FAMILY_IPV4,
+                        InventoryAddress.ROLE_MEMBER);
+                faces.add(new InventoryInterface("i-" + id + part[0], part[0], Optional.empty(),
+                        InventoryInterface.KIND_PHYSICAL, InventoryInterface.STATE_UP, List.of(address), Optional.empty(),
+                        Optional.empty(), Optional.empty()));
+                var network = Intervals.network(part[1]).orElseThrow();
+                routes.add(route(id, routes.size(), network.text(), null, part[0], false));
+            }
+            for (String text : statics) {
+                String[] part = text.split(" ");
+                routes.add(route(id, routes.size(), part[0], part[1], part[2], part.length > 3));
+            }
+            runs.put(id, new InventoryRun("run-" + id, id, "job-" + id, ReportFixtures.NOW.minus(Duration.ofHours(2)), 1,
+                    List.of(new InventoryContext(InventoryContext.PHYSICAL, faces, routes))));
+            return this;
+        }
+
+        private InventoryRoute route(String id, int n, String destination, String nextHop, String face, boolean ecmp) {
+            return new InventoryRoute("r-" + id + "-" + n, destination, Optional.ofNullable(nextHop), Optional.of(face),
+                    nextHop == null ? InventoryRoute.PROTOCOL_CONNECTED : InventoryRoute.PROTOCOL_STATIC,
+                    Optional.empty(), Optional.of(true), Optional.of(ecmp), Optional.empty(),
+                    Optional.of(nextHop == null ? InventoryRoute.NEXT_HOP_CONNECTED : InventoryRoute.NEXT_HOP_IP));
+        }
+
+        /**
+         * A switch with one VLAN interface per entry ({@code Vlan10=203.0.113.2/30}) and static routes
+         * ({@code destination next-hop interface}).
+         */
+        Estate switching(String id, String host, List<String> interfaces, String... statics) {
+            List<InventoryInterface> faces = new ArrayList<>();
+            List<InventoryRoute> routes = new ArrayList<>();
+            Map<String, String> sources = new java.util.HashMap<>();
+            for (String text : interfaces) {
+                String[] part = text.split("=");
+                var address = new InventoryAddress("a-" + id + part[0], part[1], InventoryAddress.FAMILY_IPV4,
+                        InventoryAddress.ROLE_MEMBER);
+                faces.add(new InventoryInterface("i-" + id + part[0], part[0], Optional.empty(),
+                        InventoryInterface.KIND_VLAN, InventoryInterface.STATE_UP, List.of(address), Optional.empty(),
+                        Optional.empty(), Optional.empty(), Optional.of("default"),
+                        Optional.of(InventoryInterface.GRADE_RUNTIME)));
+                var direct = new InventoryRoute("r-" + id + "-" + routes.size(),
+                        Intervals.network(part[1]).orElseThrow().text(),
+                        Optional.of(part[1].substring(0, part[1].indexOf('/'))), Optional.of(part[0]),
+                        InventoryRoute.PROTOCOL_CONNECTED, Optional.empty(), Optional.of(true), Optional.of(false),
+                        Optional.empty(), Optional.of(InventoryRoute.NEXT_HOP_IP));
+                routes.add(direct);
+                sources.put(direct.routeId(), "direct");
+            }
+            for (String text : statics) {
+                String[] part = text.split(" ");
+                var configured = route(id, routes.size(), part[0], part[1], part[2], false);
+                routes.add(configured);
+                sources.put(configured.routeId(), "static");
+            }
+            data.devices.add(ReportFixtures.device(id, host, "cisco_nxos", "switch", null, true, null));
+            switches.add(new TopologyInput.SwitchFacts(id, Optional.of(host), ReportFixtures.NOW.minus(Duration.ofHours(2)),
+                    List.of(new InventoryContext("default", faces, routes)), sources, List.of(), java.util.Set.of(),
+                    "read-" + id));
+            return this;
+        }
 
         Estate() {
             data.devices = new ArrayList<>();
@@ -359,7 +458,8 @@ class SourceReachReportBuilderTest {
         try (XSSFWorkbook wb = new XSSFWorkbook(new ByteArrayInputStream(xlsx))) {
             List<String> sheets = new ArrayList<>();
             wb.forEach(s -> sheets.add(s.getSheetName()));
-            assertEquals(List.of("Summary", "Firewall matrix", "Port by port", "How it was computed"), sheets);
+            assertEquals(List.of("Path results", "Summary", "Firewall matrix", "Port by port", "How it was computed"),
+                    sheets);
             var matrix = wb.getSheet("Firewall matrix");
             var cell = matrix.getRow(1).getCell(matrix.getRow(0).getLastCellNum() - 1);
             assertTrue(cell.getStringCellValue().startsWith("PARTLY"), cell.getStringCellValue());
@@ -492,6 +592,251 @@ class SourceReachReportBuilderTest {
                 ReportFixtures.NOW, () -> {
                     if (--left[0] == 0) throw new IllegalStateException("time");
                 }));
+    }
+
+    // ------------------------------------------------------------------ paths
+
+    private static final String ENTRY_FW = "FW-TANGO-01";
+    private static final String SECOND_FW = "FW-TANGO-02";
+    private static final String THIRD_FW = "FW-TANGO-03";
+    private static final String DB = "198.51.100.20";
+
+    /** FW-TANGO-01 (source on 192.0.2.0/24) and FW-TANGO-02 (server network 198.51.100.0/25) on a /30 transit. */
+    private Estate inLine(Policy entry, Policy second, String... moreRoutesOnEntry) {
+        List<String> statics = new ArrayList<>(List.of("198.51.100.0/25 203.0.113.2 eth2", "198.18.0.0/15 203.0.113.2 eth2"));
+        statics.addAll(List.of(moreRoutesOnEntry));
+        return new Estate()
+                .unit("dev-a", ENTRY_FW, List.of("eth1=192.0.2.1/24", "eth2=203.0.113.1/30", "eth3=198.51.100.129/25"),
+                        statics.toArray(String[]::new))
+                .unit("dev-b", SECOND_FW, List.of("eth1=203.0.113.2/30", "eth2=198.51.100.1/25", "eth3=203.0.113.9/30"),
+                        "192.0.2.0/24 203.0.113.1 eth1", "0.0.0.0/0 203.0.113.10 eth3")
+                .add("entry-policy", entry)
+                .add("second-policy", second);
+    }
+
+    private static Policy pathEntry(String destination, String... ports) {
+        Policy entry = new Policy(ENTRY, "CP").on("dev-a", ENTRY_FW);
+        String name = destination.replace('/', '-');
+        if (destination.contains("/")) {
+            entry.object(name, "network", List.of("subnet4: " + destination.substring(0, destination.indexOf('/')),
+                    "mask-length4: " + destination.substring(destination.indexOf('/') + 1)));
+        } else {
+            entry.host(name, destination);
+        }
+        List<String> services = new ArrayList<>();
+        for (String port : ports) services.add(entry.tcp(port));
+        entry.rule("web", "Accept", List.of(entry.host("client", CLIENT)), List.of(name), services);
+        return entry.cleanup();
+    }
+
+    /** Permits {@code port} to anything, drops the rest. */
+    private static Policy pathSecond(String id, String device, String host, String port) {
+        Policy second = new Policy(id, "CP").on(device, host);
+        second.rule("permit", "Accept", List.of("any"), List.of("any"), List.of(second.tcp(port)));
+        return second.cleanup();
+    }
+
+    private static List<String> column(ReportDocument doc, String key) {
+        List<String> out = new ArrayList<>();
+        for (int i = 0; i < table(doc, SourceReachReportBuilder.PATHS).rows().size(); i++) {
+            out.add(value(doc, SourceReachReportBuilder.PATHS, i, key));
+        }
+        return out;
+    }
+
+    private static String only(ReportDocument doc, String key) {
+        List<String> values = column(doc, key);
+        assertEquals(1, values.size(), values.toString());
+        return values.get(0);
+    }
+
+    @Test
+    void twoFirewallsInLineAreCrossedInOrderAndTheirRulesDecide() {
+        ReportDocument doc = inLine(pathEntry(DB, "443", "8080"), pathSecond(EDGE, "dev-b", SECOND_FW, "443"))
+                .raw(CLIENT, null);
+
+        assertEquals("PARTLY", only(doc, "result"));
+        assertEquals(ENTRY_FW + " > " + SECOND_FW, only(doc, "path"));
+        assertEquals("destination network reached at " + SECOND_FW, only(doc, "end"));
+        assertEquals("partly: passing tcp/443; dropped at " + SECOND_FW + " by rule 2 synthetic-raw-rule-cleanup-" + EDGE
+                + " (tcp/8080)", only(doc, "answer"));
+        assertEquals(ENTRY_FW + ": PASSES; " + SECOND_FW + ": PARTLY", only(doc, "decisions"));
+        assertEquals("tcp/443", only(doc, "passing"));
+        assertEquals("oldest " + ReportFixtures.NOW.minus(Duration.ofHours(2)) + ", 2 h old", only(doc, "routes"));
+        assertEquals("no table stored", only(doc, "table"));
+        assertEquals("1", ReportFixtures.kpis(doc, "source_reach").get("Path result lines PARTLY"));
+        // The rule matrix over every firewall stays beside it.
+        assertEquals(1, table(doc, SourceReachReportBuilder.MATRIX).rows().size());
+    }
+
+    @Test
+    void everyCrossedFirewallPassingWorksAndOneDroppingEverythingBlocks() {
+        ReportDocument works = inLine(pathEntry(DB, "443"), pathSecond(EDGE, "dev-b", SECOND_FW, "443")).raw(CLIENT, null);
+        assertEquals("WORKS", only(works, "result"));
+        assertEquals("works", only(works, "answer"));
+
+        ReportDocument blocked = inLine(pathEntry(DB, "22"), pathSecond(EDGE, "dev-b", SECOND_FW, "443")).raw(CLIENT, null);
+        assertEquals("BLOCKED", only(blocked, "result"));
+        assertEquals("blocked at " + SECOND_FW + ", rule 2 synthetic-raw-rule-cleanup-" + EDGE + " (tcp/22)",
+                only(blocked, "answer"));
+        assertEquals("none", only(blocked, "passing"));
+    }
+
+    @Test
+    void aSwitchBetweenTwoFirewallsIsOnThePathAndDecidesNothing() {
+        Estate estate = new Estate()
+                .unit("dev-a", ENTRY_FW, List.of("eth1=192.0.2.1/24", "eth2=203.0.113.1/30"),
+                        "198.51.100.0/25 203.0.113.2 eth2")
+                .switching("dev-sw", "SW-TANGO-01", List.of("Vlan10=203.0.113.2/30", "Vlan20=203.0.113.9/30"),
+                        "198.51.100.0/25 203.0.113.10 Vlan20", "192.0.2.0/24 203.0.113.1 Vlan10")
+                .unit("dev-b", SECOND_FW, List.of("eth1=203.0.113.10/30", "eth2=198.51.100.1/25"),
+                        "192.0.2.0/24 203.0.113.9 eth1")
+                .add("entry-policy", pathEntry(DB, "443"))
+                .add("second-policy", pathSecond(EDGE, "dev-b", SECOND_FW, "443"));
+
+        ReportDocument doc = estate.raw(CLIENT, null);
+
+        assertEquals("WORKS", only(doc, "result"), only(doc, "answer"));
+        assertEquals(ENTRY_FW + " > switch SW-TANGO-01 > " + SECOND_FW, only(doc, "path"));
+        assertEquals("works; switch access lists are not read", only(doc, "answer"));
+        assertEquals(ENTRY_FW + ": PASSES; " + SECOND_FW + ": PASSES", only(doc, "decisions"));
+        assertTrue(only(doc, "end").startsWith("destination network reached at " + SECOND_FW), only(doc, "end"));
+    }
+
+    @Test
+    void aDestinationBehindTheEntryFirewallCrossesOnlyThatOne() {
+        ReportDocument doc = inLine(pathEntry("198.51.100.200", "443"), pathSecond(EDGE, "dev-b", SECOND_FW, "22"))
+                .raw(CLIENT, null);
+
+        assertEquals("WORKS", only(doc, "result"));
+        assertEquals(ENTRY_FW, only(doc, "path"));
+        assertEquals(ENTRY_FW + ": PASSES", only(doc, "decisions"));
+    }
+
+    @Test
+    void aMoreSpecificRouteInsideARangeSplitsTheRow() {
+        ReportDocument doc = inLine(pathEntry("198.51.100.0/24", "443"), pathSecond(EDGE, "dev-b", SECOND_FW, "22"))
+                .raw(CLIENT, null);
+
+        assertEquals(List.of("198.51.100.0/25", "198.51.100.128/25"), column(doc, "addresses"));
+        assertEquals(List.of(ENTRY_FW + " > " + SECOND_FW, ENTRY_FW), column(doc, "path"));
+        assertEquals(List.of("BLOCKED", "WORKS"), column(doc, "result"));
+    }
+
+    @Test
+    void twoEqualRoutesAreBothFollowedAndOnlyWhatHoldsOnBothIsStated() {
+        Estate estate = new Estate()
+                .unit("dev-a", ENTRY_FW, List.of("eth1=192.0.2.1/24", "eth2=203.0.113.1/30", "eth3=203.0.113.5/30"),
+                        "198.51.100.0/25 203.0.113.2 eth2 ecmp", "198.51.100.0/25 203.0.113.6 eth3 ecmp")
+                .unit("dev-b", SECOND_FW, List.of("eth1=203.0.113.2/30", "eth2=198.51.100.1/25"),
+                        "192.0.2.0/24 203.0.113.1 eth1")
+                .unit("dev-c", THIRD_FW, List.of("eth1=203.0.113.6/30", "eth2=198.51.100.2/25"),
+                        "192.0.2.0/24 203.0.113.5 eth1")
+                .add("entry-policy", pathEntry(DB, "443"))
+                .add("second-policy", pathSecond(EDGE, "dev-b", SECOND_FW, "443"))
+                .add("third-policy", pathSecond("third-id", "dev-c", THIRD_FW, "22"));
+
+        ReportDocument doc = estate.raw(CLIENT, null);
+
+        assertEquals("PARTLY", only(doc, "result"));
+        assertTrue(only(doc, "path").contains(ENTRY_FW + " > " + SECOND_FW), only(doc, "path"));
+        assertTrue(only(doc, "path").contains(ENTRY_FW + " > " + THIRD_FW), only(doc, "path"));
+        assertTrue(only(doc, "answer").startsWith("the equal routes differ: "), only(doc, "answer"));
+        assertTrue(only(doc, "answer").contains("blocked at " + THIRD_FW), only(doc, "answer"));
+    }
+
+    @Test
+    void aPathThatLeavesTheKnownTopologyIsNotKnownBeyondTheLastFirewall() {
+        ReportDocument doc = inLine(pathEntry("198.18.5.5", "443"), pathSecond(EDGE, "dev-b", SECOND_FW, "443"))
+                .raw(CLIENT, null);
+
+        assertEquals("PATH NOT KNOWN", only(doc, "result"));
+        assertEquals("path not known beyond " + SECOND_FW + ": leaves the known topology by the default route; so far "
+                + ENTRY_FW + ": PASSES; " + SECOND_FW + ": PASSES", only(doc, "answer"));
+        assertEquals("not known", only(doc, "passing"));
+    }
+
+    @Test
+    void withoutATopologyNoPathIsGuessed() {
+        ReportDocument doc = twoFirewalls("CP").raw(CLIENT, null);
+
+        assertEquals("PATH NOT KNOWN", only(doc, "result"));
+        assertEquals("path not known: no topology snapshot is held", only(doc, "answer"));
+        assertEquals("the entry policy itself: PASSES", only(doc, "decisions"));
+        assertTrue(doc.notices().stream().anyMatch(n -> n.startsWith("No topology snapshot")), doc.notices().toString());
+    }
+
+    private static DcNetworkLookup dcTable(String policyId) {
+        var row = new DcNetworkRepository.Row(null, null, "198.51.100.0/25", "vrf-blue", null, null, null);
+        return new DcNetworkLookup(List.of(row), List.of(new DcNetworkRepository.VrfMapping("vrf-blue", null,
+                DcNetworkRepository.Target.POLICY, policyId, null, null)));
+    }
+
+    @Test
+    void aDataCenterTableThatContradictsTheWalkMakesTheRowToBeChecked() {
+        Estate estate = inLine(pathEntry(DB, "443"), pathSecond(EDGE, "dev-b", SECOND_FW, "443"));
+
+        estate.dcTable = dcTable(EDGE);
+        ReportDocument agrees = estate.raw(CLIENT, null);
+        assertEquals("WORKS", only(agrees, "result"));
+        assertEquals("names second-policy [" + SECOND_FW + "]", only(agrees, "table"));
+
+        estate.dcTable = dcTable(ENTRY);
+        ReportDocument contradicts = estate.raw(CLIENT, null);
+        assertEquals("TO BE CHECKED", only(contradicts, "result"));
+        assertEquals("to be checked: the walk says \"works\" through " + ENTRY_FW + " > " + SECOND_FW
+                + "; the data center table says names entry-policy [" + ENTRY_FW + "]", only(contradicts, "answer"));
+    }
+
+    @Test
+    void whatTheWalkLimitLeavesIsNamedNotDropped() {
+        var graph = inLine(pathEntry(DB, "443"), pathSecond(EDGE, "dev-b", SECOND_FW, "443")).topology().orElseThrow();
+        var follower = new RouteFollower(graph, ReportFixtures.NOW, 1);
+        var source = Intervals.network(CLIENT).orElseThrow();
+        var starts = follower.starts(source, graph.nodes().stream().map(TopologyGraph.Node::nodeId).toList());
+
+        var followed = follower.follow(source, starts, Intervals.network("198.51.100.0/24").orElseThrow());
+
+        assertEquals(1, starts.size());
+        assertEquals(List.of("198.51.100.0/25"), followed.parts().stream().map(p -> p.addresses().text()).toList());
+        assertEquals("198.51.100.128/25", followed.notComputed().text());
+        assertEquals(1, follower.walks());
+    }
+
+    @Test
+    void theMaskedPathSheetCarriesNoRealNameOrAddress() throws Exception {
+        Estate estate = inLine(pathEntry(DB, "443", "8080"), pathSecond(EDGE, "dev-b", SECOND_FW, "443"));
+        estate.dcTable = dcTable(ENTRY);
+        ReportDocument masked = estate.project(CLIENT, null, ProjectionMode.MASKED);
+
+        String scan = new String(new CsvReportRenderer().render(masked), StandardCharsets.UTF_8);
+        for (String real : List.of("synthetic-raw", ENTRY_FW, SECOND_FW, "vrf-blue", CLIENT, DB, "entry-policy",
+                "second-policy")) {
+            assertFalse(scan.contains(real), "MASKED leaks " + real);
+        }
+        assertEquals("TO BE CHECKED", only(masked, "result"));
+    }
+
+    @Test
+    void twoHundredFiftyRulesFollowedOverTwoFirewallsStayWithinTheReportTime() {
+        Policy entry = new Policy(ENTRY, "CP").on("dev-a", ENTRY_FW);
+        entry.host("client", CLIENT);
+        entry.tcp("443");
+        for (int i = 0; i < 250; i++) {
+            entry.rule("permit-" + i, "Accept", List.of("client"), List.of(entry.host("host-" + i, "198.51.100." + i % 250)),
+                    List.of("tcp-443"));
+        }
+        List<String> more = new ArrayList<>();
+        for (int i = 0; i < 2_000; i++) more.add("198.19." + i / 250 + "." + i % 250 + "/32 203.0.113.2 eth2");
+        Estate estate = inLine(entry.cleanup(), pathSecond(EDGE, "dev-b", SECOND_FW, "443"), more.toArray(String[]::new));
+
+        long started = System.nanoTime();
+        ReportDocument doc = assertTimeout(TestTimeouts.scaled(Duration.ofSeconds(20)), () -> estate.raw(CLIENT, null));
+        System.out.println("source reach path report, 250 rules, 2000 routes: "
+                + Duration.ofNanos(System.nanoTime() - started).toMillis() + " ms");
+
+        assertEquals(250, table(doc, SourceReachReportBuilder.PATHS).rows().size());
+        assertTrue(column(doc, "result").stream().allMatch("WORKS"::equals), column(doc, "result").toString());
     }
 
     // ------------------------------------------------------------------ size
