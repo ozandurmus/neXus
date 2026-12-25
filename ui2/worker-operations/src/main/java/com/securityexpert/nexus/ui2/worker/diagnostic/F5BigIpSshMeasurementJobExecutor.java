@@ -28,6 +28,7 @@ import com.securityexpert.nexus.ui2.persistence.device.DeviceRepository;
 import com.securityexpert.nexus.ui2.persistence.diagnostic.SystemLogMeasurementRepository;
 import com.securityexpert.nexus.ui2.worker.transcript.JobTranscriptScope;
 import com.securityexpert.nexus.ui2.worker.transport.ssh.PersistedManagementEndpointTrustResolver;
+import com.securityexpert.nexus.ui2.worker.transport.ssh.SshExecTransport;
 
 /**
  * The {@code f5_bigip_ssh_measurement} job (PO 2026-12-24, PO_DECISION_RECORD_2026_12_24_F5_SSH_MEASUREMENT.md): one
@@ -62,7 +63,10 @@ public final class F5BigIpSshMeasurementJobExecutor {
     private final F5TmshShell.Waits waits;
     private final ObjectMapper json = new ObjectMapper();
 
-    /** {@code ssh} must send the credential once per connect ({@code SshExecTransport.withSingleLoginAttempt()}). */
+    /**
+     * {@code ssh} must send the credential once per connect and may answer the password question
+     * ({@code SshExecTransport.withPasswordQuestionAnswer()}).
+     */
     public F5BigIpSshMeasurementJobExecutor(JobLeaseRepository leases, JobStepAttemptRepository attempts, DeviceRepository devices,
             DeviceTransport ssh, GateRegistryPort gates, SystemLogMeasurementRepository measurements,
             F5BigIpSshMeasurement.Settings settings) {
@@ -118,7 +122,7 @@ public final class F5BigIpSshMeasurementJobExecutor {
                     new ConnectSpec(credentialRef, PersistedManagementEndpointTrustResolver.scopeRef(host, port), Optional.empty()),
                     Duration.ofSeconds(30));
             if (!(connected instanceof ConnectResult.Authenticated authenticated)) {
-                String reason = NexusCommandMeasurementJobExecutor.connectReason(connected);
+                String reason = loginReason(connected);
                 outcome(login, epoch, false, reason, null, null);
                 throw new Abort(JobState.FAILED, reason);
             }
@@ -166,6 +170,14 @@ public final class F5BigIpSshMeasurementJobExecutor {
             if (shell != null) shell.close();
             if (session != null) ssh.disconnect(session);
         }
+    }
+
+    /** The terminal reason of a failed login: the transport's safe refusal class, else the shared connect reason. */
+    private static String loginReason(ConnectResult result) {
+        if (result instanceof ConnectResult.AuthenticationFailed failed && SshExecTransport.isLoginRefusalClass(failed.reason())) {
+            return failed.reason();
+        }
+        return NexusCommandMeasurementJobExecutor.connectReason(result);
     }
 
     /** One row: gate again, ledger, one send, projection, discard. */

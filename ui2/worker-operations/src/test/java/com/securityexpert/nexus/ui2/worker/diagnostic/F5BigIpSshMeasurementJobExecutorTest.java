@@ -308,7 +308,7 @@ class F5BigIpSshMeasurementJobExecutorTest {
     private void run(String allowed) {
         var transport = new SshExecTransport(ref -> new SshCredentialMaterial("synthetic", password.toCharArray(), null),
                 new PersistedManagementEndpointTrustResolver(trust, ref -> Optional.empty(), true), true)
-                .withSingleLoginAttempt();
+                .withPasswordQuestionAnswer();
         var waits = new F5TmshShell.Waits(Duration.ofSeconds(10), Duration.ofMillis(300), Duration.ofMillis(300),
                 Duration.ofMillis(500));
         new F5BigIpSshMeasurementJobExecutor(leases, attempts, devices, transport, gates(), measurements,
@@ -398,13 +398,16 @@ class F5BigIpSshMeasurementJobExecutorTest {
 
     @Test
     void aWrongPasswordIsTriedOnceAndNothingIsSent() throws IOException {
+        server.setUserAuthFactories(List.of(
+                org.apache.sshd.server.auth.keyboard.UserAuthKeyboardInteractiveFactory.INSTANCE));
         password = UUID.randomUUID().toString();
         run(all());
 
         assertEquals(1, device.passwordChecks.get(), "one login attempt and no second one");
         assertEquals(List.of(), device.commands);
-        assertFinished(JobState.FAILED, "AUTH_FAILED");
+        assertFinished(JobState.FAILED, "AUTH_FAILED offered=keyboard-interactive");
         assertEquals("NOT_SENT", stored(Row.S1).get("rowState").asText());
+        assertEquals("AUTH_FAILED offered=keyboard-interactive", stored(Row.S1).get("reason").asText());
         assertEquals(10, measurements.rows.size());
     }
 

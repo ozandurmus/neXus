@@ -74,6 +74,7 @@ class NxosSwitchReadPostgresTest {
             Instant first = Instant.now().minus(1, ChronoUnit.HOURS).truncatedTo(ChronoUnit.SECONDS);
 
             String routeId = Ui2Rows.opaqueId("route");
+            String eigrpRouteId = Ui2Rows.opaqueId("route");
             String runId = Ui2Rows.opaqueId("run");
             String jobId = Ui2Rows.insertJob(db, nexus);
             var vlan = new InventoryInterface(Ui2Rows.opaqueId("if"), "Vlan10", Optional.empty(), InventoryInterface.KIND_VLAN,
@@ -81,7 +82,9 @@ class NxosSwitchReadPostgresTest {
                             InventoryAddress.FAMILY_IPV4, InventoryAddress.ROLE_MEMBER)));
             inventory.recordRun(new InventoryRun(runId, nexus, jobId, first, 1, List.of(new InventoryContext("VRF-TANGO",
                     List.of(vlan), List.of(new InventoryRoute(routeId, "198.51.100.0/24", Optional.of("192.0.2.1"),
-                            Optional.empty(), InventoryRoute.PROTOCOL_STATIC, Optional.of("VRF-TANGO"))))), List.of()),
+                            Optional.empty(), InventoryRoute.PROTOCOL_STATIC, Optional.of("VRF-TANGO")),
+                            new InventoryRoute(eigrpRouteId, "203.0.113.0/24", Optional.of("192.0.2.1"), Optional.empty(),
+                                    InventoryRoute.PROTOCOL_EIGRP, Optional.of("VRF-TANGO"))))), List.of()),
                     "system:worker", "nxos_switch_read");
             reads.save(new SwitchReadRepository.Run("read-1", nexus, jobId, Optional.of(runId), first, first, "COMPLETE",
                     List.of(row("N4", "OK", null, 1, first), row("N5", "OK", null, 1, first), row("N6", "OK", null, 1, first),
@@ -92,7 +95,9 @@ class NxosSwitchReadPostgresTest {
                     List.of(new SwitchReadRepository.HsrpGroup("Vlan10", 10, false, Optional.of(150), true, "active",
                             Optional.of("192.0.2.129"))),
                     List.of(new SwitchReadRepository.RouteDetail(routeId, Optional.of("static"), Optional.of(1L), Optional.empty(),
-                            Optional.of(false)))), "system:worker", "nxos_switch_read");
+                            Optional.of(false)),
+                            new SwitchReadRepository.RouteDetail(eigrpRouteId, Optional.of("eigrp"), Optional.of(90L),
+                                    Optional.empty(), Optional.of(false)))), "system:worker", "nxos_switch_read");
 
             Instant second = first.plus(30, ChronoUnit.MINUTES);
             reads.save(new SwitchReadRepository.Run("read-2", nexus, jobId, Optional.empty(), second, second, "PARTIAL",
@@ -113,6 +118,7 @@ class NxosSwitchReadPostgresTest {
             assertEquals("198.51.100.0/24", route.destination());
             assertEquals("static", route.source());
             assertEquals(1L, route.preference());
+            assertEquals("eigrp", facts.routes().get(1).source());
             assertTrue(new JooqSwitchFactsReader(tx).facts(firewall).classes().isEmpty(), "never read is not read and empty");
 
             var summary = reads.summaries(List.of(nexus, firewall)).get(nexus);
@@ -129,8 +135,10 @@ class NxosSwitchReadPostgresTest {
             assertEquals(new SwitchReadRepository.ClassRead("read-1", Optional.of(runId), first, 0), classes.get("N6"));
             assertEquals("Vlan10", reads.hsrpGroups("read-1").get(0).interfaceName());
             assertEquals(List.of(new SwitchReadRepository.Feature("hsrp", "enabled")), reads.features("read-1"));
-            assertEquals(java.util.Map.of(routeId, "static"), reads.routeSources(runId));
-            assertEquals(routeId, inventory.findRun(runId).orElseThrow().contexts().get(0).routes().get(0).routeId());
+            assertEquals(java.util.Map.of(routeId, "static", eigrpRouteId, "eigrp"), reads.routeSources(runId));
+            assertEquals(java.util.Set.of(routeId + " static", eigrpRouteId + " eigrp"),
+                    inventory.findRun(runId).orElseThrow().contexts().get(0).routes().stream()
+                            .map(r -> r.routeId() + " " + r.protocol()).collect(java.util.stream.Collectors.toSet()));
 
             var devices = new JooqDeviceRepository(tx);
             assertTrue(devices.recordIdentityMismatch(nexus, Optional.of("SYN0CHASSIS2"), Optional.empty(), "system:worker",

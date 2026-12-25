@@ -25,6 +25,7 @@ public record InventoryRoute(String routeId, String destination, Optional<String
     public static final String PROTOCOL_OSPF = "ospf";
     public static final String PROTOCOL_BGP = "bgp";
     public static final String PROTOCOL_RIP = "rip";
+    public static final String PROTOCOL_EIGRP = "eigrp";
     public static final String PROTOCOL_HOST = "host";
     public static final String PROTOCOL_KERNEL = "kernel";
     public static final String PROTOCOL_UNKNOWN = "unknown";

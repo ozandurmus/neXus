@@ -7,6 +7,8 @@
 for topology sources" no longer holds for this one measurement. Nothing else in that document changes,
 and it is not edited in place.
 
+**Note 2026-12-25.** The first run on 2026-12-25 was refused at login and sent no command.
+
 No regular read is approved. No collection, schedule or capability step may issue these commands.
 
 ## 1. Why
