@@ -100,6 +100,9 @@ const BLOCKED = pathResult({
 
 const themed = () => render(<ThemeProvider theme={m3Theme}><NetworkMapPanel /></ThemeProvider>);
 const stateOf = (id: string) => screen.getByTestId(`map-node-${id}`).getAttribute("data-state");
+/** The trace form and the filters are each folded behind one button of the toolbar. */
+const openTrace = () => fireEvent.click(screen.getByRole("button", { name: /^Trace a path/ }));
+const openFilters = () => fireEvent.click(screen.getByRole("button", { name: /^Filters/ }));
 
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ["Date"] });
@@ -259,6 +262,7 @@ describe("the Network map screen", () => {
     queryPath.mockResolvedValue(result);
     themed();
     await screen.findByTestId("map-node-tn-a");
+    openTrace();
     fireEvent.change(screen.getByLabelText("Source"), { target: { value: "198.51.100.130" } });
     fireEvent.change(screen.getByLabelText("Destination"), { target: { value: "203.0.113.9" } });
     fireEvent.click(screen.getByRole("button", { name: "Trace on the map" }));
@@ -289,6 +293,7 @@ describe("the Network map screen", () => {
     queryPath.mockResolvedValue({ ...BLOCKED, snapshot_id: "tps-2" });
     themed();
     await screen.findByTestId("map-node-tn-a");
+    openTrace();
     fireEvent.change(screen.getByLabelText("Source"), { target: { value: "198.51.100.130" } });
     fireEvent.change(screen.getByLabelText("Destination"), { target: { value: "203.0.113.9" } });
     fireEvent.click(screen.getByRole("button", { name: "Trace on the map" }));
@@ -299,6 +304,7 @@ describe("the Network map screen", () => {
   it("filters by vendor and by site label, and says how much is hidden", async () => {
     themed();
     await screen.findByTestId("map-node-tn-a");
+    openFilters();
     fireEvent.click(screen.getByRole("button", { name: "Palo Alto" }));
     expect(screen.queryByTestId("map-node-tn-a")).not.toBeInTheDocument();
     expect(screen.getByTestId("map-search-summary")).toHaveTextContent("Showing 1 of 4 units");
@@ -534,6 +540,7 @@ describe("a map of the measured shape", () => {
     fireEvent.click(header);
     expect(header).toHaveAttribute("aria-expanded", "false");
     fireEvent.change(screen.getByLabelText("Search name, address or network"), { target: { value: "" } });
+    openFilters();
     fireEvent.click(screen.getByRole("button", { name: "Check Point" }));
     expect(header).toHaveAttribute("aria-expanded", "true");
   });
