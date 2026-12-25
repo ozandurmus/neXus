@@ -130,6 +130,10 @@ class TopologySecurityRouteTest {
     void theRoutesAndActionsAreExactlyTheD8Gates() {
         assertEquals(ActionRegistry.TOPOLOGY_READ, SecurityWebMvcConfig.ACTION_ID_BY_ROUTE.get("GET /api/v2/topology"));
         assertEquals(ActionRegistry.TOPOLOGY_READ, SecurityWebMvcConfig.ACTION_ID_BY_ROUTE.get("GET /api/v2/topology/overrides"));
+        assertEquals(ActionRegistry.TOPOLOGY_READ, SecurityWebMvcConfig.ACTION_ID_BY_ROUTE.get("GET /api/v2/topology/exits"));
+        assertEquals(ActionRegistry.TOPOLOGY_READ, SecurityWebMvcConfig.ACTION_ID_BY_ROUTE.get("GET /api/v2/topology/map"));
+        assertEquals(ActionRegistry.TOPOLOGY_READ,
+                SecurityWebMvcConfig.ACTION_ID_BY_ROUTE.get("GET /api/v2/topology/map/nodes/*/routes"));
         assertEquals(ActionRegistry.TOPOLOGY_OVERRIDE_WRITE,
                 SecurityWebMvcConfig.ACTION_ID_BY_ROUTE.get("POST /api/v2/topology/overrides"));
         assertEquals(ActionRegistry.TOPOLOGY_OVERRIDE_WRITE,
@@ -321,6 +325,81 @@ class TopologySecurityRouteTest {
         assertFalse(overridesText.contains("synthetic override note"));
         assertFalse(overridesText.contains("\"eth4\"") || overridesText.contains("\"ethernet1/1\""));
         assertEquals("APPLIED", overrides.get("overrides").get(0).get("override_status").asText());
+    }
+
+    @Test
+    void theExitListAnswersOnTheSnapshotAndAiviewReadsItMasked() throws Exception {
+        var estate = new Estate();
+        var admin = estate.as(Set.of(RoleToken.SECURITY_ADMIN));
+        assertEquals("NOT_BUILT", json(admin, read("/api/v2/topology/exits")).get("status").asText());
+        json(admin, write("/api/v2/topology/rebuild", ""));
+        JsonNode raw = json(admin, read("/api/v2/topology/exits"));
+        assertEquals("BUILT", raw.get("status").asText());
+        assertTrue(raw.get("exits").size() > 0, "the golden estate has next hops no device holds");
+
+        var aiview = estate.as(Set.of(RoleToken.VIEWER, RoleToken.REPLAY_VIEWER));
+        var response = aiview.perform(read("/api/v2/topology/exits")).andExpect(status().isOk())
+                .andExpect(header().string(PrivacyMaskingResponseBodyAdvice.MASKED_HEADER, "true")).andReturn();
+        String maskedText = response.getResponse().getContentAsString(StandardCharsets.UTF_8);
+        for (JsonNode row : raw.get("exits")) {
+            assertFalse(maskedText.contains("\"" + row.get("address").asText() + "\""), "raw address in the aiview body");
+        }
+        JsonNode masked = JSON.readTree(maskedText);
+        assertEquals(raw.get("exits").size(), masked.get("exits").size());
+        assertEquals(raw.get("exits").get(0).get("route_count"), masked.get("exits").get(0).get("route_count"));
+    }
+
+    @Test
+    void theMapAnswersOnTheSnapshotAndAiviewReadsItWithPseudonymsAndNoRawAddress() throws Exception {
+        var estate = new Estate();
+        var admin = estate.as(Set.of(RoleToken.SECURITY_ADMIN));
+        JsonNode empty = json(admin, read("/api/v2/topology/map"));
+        assertEquals("NOT_BUILT", empty.get("status").asText());
+        assertEquals(0, empty.get("nodes").size());
+        json(admin, write("/api/v2/topology/rebuild", ""));
+
+        JsonNode raw = json(admin, read("/api/v2/topology/map"));
+        assertEquals("BUILT", raw.get("status").asText());
+        assertTrue(raw.get("nodes").size() > 0 && raw.get("networks").size() > 0 && raw.get("links").size() > 0);
+        assertTrue(raw.get("exits").size() > 0, "the golden estate has next hops no device holds");
+        assertTrue(raw.get("nodes").findValuesAsText("node_kind").stream().noneMatch("CLOUD"::equals));
+        assertEquals(0, raw.get("cut").get("units").asInt());
+        assertEquals(8, raw.get("counts").get("devices").asInt());
+        assertEquals(raw.get("nodes").size(), raw.get("counts").get("units").asInt());
+        String nodeId = raw.get("exits").get(0).get("node_ids").get(0).asText();
+        String routePath = "/api/v2/topology/map/nodes/" + nodeId + "/routes";
+        JsonNode routes = json(admin, read(routePath));
+        assertTrue(routes.get("routes").size() > 0);
+        assertEquals(routes.get("total").asInt(), routes.get("routes").size() + routes.get("cut").asInt());
+
+        var aiview = estate.as(Set.of(RoleToken.VIEWER, RoleToken.REPLAY_VIEWER));
+        for (String path : List.of("/api/v2/topology/map", routePath)) {
+            var response = aiview.perform(read(path)).andExpect(status().isOk())
+                    .andExpect(header().string(PrivacyMaskingResponseBodyAdvice.MASKED_HEADER, "true")).andReturn();
+            String maskedText = response.getResponse().getContentAsString(StandardCharsets.UTF_8);
+            Matcher ips = IPV4.matcher(TopologyFixtures.resource("estate.json").toString());
+            while (ips.find()) {
+                String ip = ips.group();
+                if (!ip.equals("0.0.0.0")) {
+                    assertFalse(maskedText.contains(ip), "raw address in the aiview body of " + path);
+                }
+            }
+            for (String name : List.of("FW-TANGO-04", "FW-JULIET-06", "FW-BRAVO-02", "FW-MIKE-09", "cls-ref-romeo",
+                    "cls-ref-sierra", "vr-default", "ethernet1/1", "\"eth1\"", "\"trust\"", "\"dmz\"")) {
+                assertFalse(maskedText.contains(name), name);
+            }
+        }
+        JsonNode masked = json(aiview, read("/api/v2/topology/map"));
+        for (int i = 0; i < raw.get("nodes").size(); i++) {
+            assertEquals(raw.get("nodes").get(i).get("node_id"), masked.get("nodes").get(i).get("node_id"));
+        }
+        assertEquals(raw.get("links").size(), masked.get("links").size());
+
+        admin.perform(read("/api/v2/topology/map/nodes/tn-unknown/routes")).andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.code").value("TOPOLOGY_NODE_NOT_FOUND"));
+        var refused = estate.as(Set.of(RoleToken.OPERATOR));
+        refused.perform(read("/api/v2/topology/map")).andExpect(status().isForbidden());
+        refused.perform(read(routePath)).andExpect(status().isForbidden());
     }
 
     @Test

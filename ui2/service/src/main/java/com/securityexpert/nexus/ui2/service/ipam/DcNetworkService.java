@@ -3,6 +3,7 @@ package com.securityexpert.nexus.ui2.service.ipam;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -22,14 +23,15 @@ import com.securityexpert.nexus.ui2.persistence.ipam.DcNetworkRepository;
 import com.securityexpert.nexus.ui2.persistence.ipam.DcNetworkRepository.Row;
 import com.securityexpert.nexus.ui2.persistence.ipam.DcNetworkRepository.Stored;
 import com.securityexpert.nexus.ui2.persistence.ipam.DcNetworkRepository.Target;
+import com.securityexpert.nexus.ui2.persistence.ipam.DcNetworkRepository.VrfKey;
 import com.securityexpert.nexus.ui2.persistence.ipam.DcNetworkRepository.VrfMapping;
 import com.securityexpert.nexus.ui2.service.label.LabelTargets.PolicyTarget;
 import com.securityexpert.nexus.ui2.service.label.LabelTargets.PolicyTargets;
 
 /**
- * The data center network table (PO 2026-12-24): the upload (dry run, then replace), the VRF to firewall policy mapping a
- * person sets, and the one lookup from an address or range to the firewall in front of it ({@link #lookup}). The policies a
- * VRF can be mapped to are the stored ones; no name is compared to guess a mapping.
+ * The data center network table (PO 2026-12-24): the upload (dry run, then replace), the mapping of VRF and tenant to a
+ * firewall policy a person sets, per site, and the one lookup from an address or range to the firewall in front of it
+ * ({@link #lookup}). The policies a key can be mapped to are the stored ones; no name is compared to guess a mapping.
  *
  * <p>An operator classification: never evidence, never an identity or authorization input. Log lines and refusals carry
  * counts and closed words, never a value of the file. With {@code masked} true (aiview) no network, VLAN, VRF, VLAN group,
@@ -38,14 +40,23 @@ import com.securityexpert.nexus.ui2.service.label.LabelTargets.PolicyTargets;
 public final class DcNetworkService {
 
     static final int MAX_LISTED = 200;
-    static final int MAX_VRFS_LISTED = 500;
+    static final int MAX_KEYS_LISTED = 500;
     static final int MAX_MAPPING_ENTRIES = 500;
     static final int MAX_VRF = 128;
+    static final int MAX_TENANT = 256;
+
+    private static final Comparator<VrfKey> BY_KEY = Comparator.comparing(VrfKey::vrf)
+            .thenComparing(VrfKey::tenant, Comparator.nullsFirst(Comparator.naturalOrder()));
 
     private static final Logger LOG = LoggerFactory.getLogger(DcNetworkService.class);
 
-    /** One change of the mapping: {@code target} is POLICY (with {@code policyId}), SWITCH, or NONE (remove). */
-    public record VrfInput(String vrf, String target, String policyId) {
+    /**
+     * One change of the mapping of a VRF and tenant ({@code tenant} absent: the rows without one). {@code target} is POLICY
+     * (with {@code policyId}), SWITCH, or NONE (remove the whole key). {@code secondTarget} is for the second-site network:
+     * POLICY (with {@code secondPolicyId}), SWITCH, NONE (remove it), or absent (left as stored).
+     */
+    public record VrfInput(String vrf, String tenant, String target, String policyId, String secondTarget,
+            String secondPolicyId) {
     }
 
     private final DcNetworkRepository repository;
@@ -104,9 +115,7 @@ public final class DcNetworkService {
         long removed = old.keySet().stream().filter(network -> !next.containsKey(network)).count();
         long changed = next.entrySet().stream()
                 .filter(e -> old.containsKey(e.getKey()) && !old.get(e.getKey()).equals(e.getValue())).count();
-        Set<String> vrfs = vrfs(parsed.rows());
-        Set<String> mapped = mappings.stream().map(VrfMapping::vrf).collect(Collectors.toSet());
-        List<String> unmapped = vrfs.stream().filter(vrf -> !mapped.contains(vrf)).toList();
+        Map<VrfKey, VrfMapping> mapped = byKey(mappings);
 
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("fileSha256", IpamNetworkService.sha256(file));
@@ -125,18 +134,62 @@ public final class DcNetworkService {
         body.put("networksUnchanged", next.size() - added - changed);
         body.put("conflictNetworks", new DcNetworkLookup(parsed.rows(), mappings).conflictNetworks().size());
         body.put("rowsWithoutVrf", parsed.rows().stream().filter(row -> row.vrf() == null).count());
-        body.put("vrfs", vrfs.size());
-        body.put("unmappedVrfs", unmapped.stream().limit(MAX_VRFS_LISTED).toList());
-        body.put("unmappedVrfsMore", Math.max(0, unmapped.size() - MAX_VRFS_LISTED));
+        body.put("keys", keys(parsed.rows()).size());
+        capped(body, "unmappedKeys", unmappedFirst(parsed.rows(), mapped));
+        capped(body, "unmappedSecondSiteKeys", unmappedSecond(parsed.rows(), mapped));
         return body;
+    }
+
+    private static void capped(Map<String, Object> body, String name, Map<VrfKey, Integer> unmapped) {
+        body.put(name, keyCounts(unmapped).stream().limit(MAX_KEYS_LISTED).toList());
+        body.put(name + "More", Math.max(0, unmapped.size() - MAX_KEYS_LISTED));
+    }
+
+    private static List<Map<String, Object>> keyCounts(Map<VrfKey, Integer> counts) {
+        return counts.entrySet().stream().map(e -> {
+            Map<String, Object> entry = new LinkedHashMap<>();
+            entry.put("vrf", e.getKey().vrf());
+            entry.put("tenant", e.getKey().tenant());
+            entry.put("rows", e.getValue());
+            return entry;
+        }).toList();
+    }
+
+    private static VrfKey key(Row row) {
+        return new VrfKey(row.vrf(), row.tenant());
+    }
+
+    private static Map<VrfKey, VrfMapping> byKey(List<VrfMapping> mappings) {
+        return mappings.stream().collect(Collectors.toMap(VrfMapping::key, Function.identity()));
+    }
+
+    /** The keys of the rows that name a VRF, each with its row count. */
+    private static Map<VrfKey, Integer> keys(List<Row> rows) {
+        Map<VrfKey, Integer> out = new TreeMap<>(BY_KEY);
+        rows.stream().filter(row -> row.vrf() != null).forEach(row -> out.merge(key(row), 1, Integer::sum));
+        return out;
+    }
+
+    private static Map<VrfKey, Integer> unmappedFirst(List<Row> rows, Map<VrfKey, VrfMapping> mapped) {
+        Map<VrfKey, Integer> out = keys(rows);
+        out.keySet().removeIf(mapped::containsKey);
+        return out;
+    }
+
+    /**
+     * The keys without a second target that need one, with the rows that need it: rows with a second-site network that no
+     * row lists as its own (a listed one is decided by that row's key).
+     */
+    private static Map<VrfKey, Integer> unmappedSecond(List<Row> rows, Map<VrfKey, VrfMapping> mapped) {
+        Set<String> own = rows.stream().map(Row::network).collect(Collectors.toSet());
+        Map<VrfKey, Integer> out = keys(rows.stream()
+                .filter(row -> row.secondSiteNetwork() != null && !own.contains(row.secondSiteNetwork())).toList());
+        out.keySet().removeIf(key -> mapped.containsKey(key) && mapped.get(key).secondTarget() != null);
+        return out;
     }
 
     private static Map<String, Map<Row, Long>> byNetwork(List<Row> rows) {
         return rows.stream().collect(Collectors.groupingBy(Row::network, Collectors.groupingBy(Function.identity(), Collectors.counting())));
-    }
-
-    private static Set<String> vrfs(List<Row> rows) {
-        return rows.stream().map(Row::vrf).filter(Objects::nonNull).collect(Collectors.toCollection(TreeSet::new));
     }
 
     private static List<Map<String, Object>> listed(List<DcNetworkCsv.Unreadable> unreadable) {
@@ -176,6 +229,9 @@ public final class DcNetworkService {
         body.put("from", DcNetworkLookup.Range.text(found.range().from()));
         body.put("to", DcNetworkLookup.Range.text(found.range().to()));
         body.put("vrfs", found.vrfs());
+        if (found.site() != null) {
+            body.put("site", found.site().name());
+        }
         body.put("matches", found.matches().stream().map(match -> {
             Map<String, Object> entry = new LinkedHashMap<>();
             entry.put("network", match.network());
@@ -199,28 +255,28 @@ public final class DcNetworkService {
 
     // ------------------------------------------------------------------------------------------------ list
 
-    /** One page of the table, each row with what its VRF is mapped to, or that its network is in conflict. */
+    /** One page of the table, each row with what its network and its second-site network answer. */
     public Map<String, Object> list(int page, int size, boolean canManage, boolean masked) {
         int pageSize = Math.max(1, Math.min(size, IpamNetworkService.MAX_PAGE));
         int pageNumber = Math.max(0, Math.min(page, DcNetworkCsv.MAX_ROWS));
         List<Stored> stored = repository.rows();
         List<VrfMapping> mappings = repository.mappings();
         List<Row> rows = stored.stream().map(Stored::row).toList();
-        Set<String> conflicts = new DcNetworkLookup(rows, mappings).conflictNetworks();
-        Set<String> vrfs = vrfs(rows);
-        Map<String, Target> mapped = mappings.stream().collect(Collectors.toMap(VrfMapping::vrf, VrfMapping::target));
+        DcNetworkLookup lookup = new DcNetworkLookup(rows, mappings);
+        Map<VrfKey, VrfMapping> mapped = byKey(mappings);
 
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("total", stored.size());
         body.put("page", pageNumber);
         body.put("size", pageSize);
         body.put("rows", stored.stream().skip((long) pageNumber * pageSize).limit(pageSize)
-                .map(s -> listed(s, mapped, conflicts, masked)).toList());
+                .map(s -> listed(s, lookup, masked)).toList());
         Map<String, Object> counts = new LinkedHashMap<>();
         counts.put("networks", rows.stream().map(Row::network).distinct().count());
-        counts.put("conflictNetworks", conflicts.size());
-        counts.put("vrfs", vrfs.size());
-        counts.put("unmappedVrfs", vrfs.stream().filter(vrf -> !mapped.containsKey(vrf)).count());
+        counts.put("conflictNetworks", lookup.conflictNetworks().size());
+        counts.put("keys", keys(rows).size());
+        counts.put("unmappedKeys", unmappedFirst(rows, mapped).size());
+        counts.put("unmappedSecondSiteKeys", unmappedSecond(rows, mapped).size());
         body.put("counts", counts);
         body.put("uploadedAt", uploadedAt(stored));
         body.put("canManage", canManage && !masked);
@@ -228,10 +284,10 @@ public final class DcNetworkService {
         return body;
     }
 
-    private static Map<String, Object> listed(Stored stored, Map<String, Target> mapped, Set<String> conflicts, boolean masked) {
+    private static Map<String, Object> listed(Stored stored, DcNetworkLookup lookup, boolean masked) {
         Row row = stored.row();
-        boolean conflict = conflicts.contains(row.network())
-                || row.secondSiteNetwork() != null && conflicts.contains(row.secondSiteNetwork());
+        DcNetworkLookup.Status status = lookup.statusOf(row.network());
+        DcNetworkLookup.Status second = row.secondSiteNetwork() == null ? null : lookup.statusOf(row.secondSiteNetwork());
         Map<String, Object> entry = new LinkedHashMap<>();
         entry.put("id", stored.id());
         if (!masked) {
@@ -243,13 +299,10 @@ public final class DcNetworkService {
             entry.put("tenant", row.tenant());
             entry.put("secondSiteNetwork", row.secondSiteNetwork());
         }
-        Target target = row.vrf() == null ? null : mapped.get(row.vrf());
-        DcNetworkLookup.Status status = conflict ? DcNetworkLookup.Status.CONFLICT
-                : target == null ? DcNetworkLookup.Status.VRF_NOT_MAPPED
-                : target == Target.SWITCH ? DcNetworkLookup.Status.SWITCH_NO_FIREWALL : DcNetworkLookup.Status.POLICY;
         entry.put("status", status.name());
-        entry.put("conflict", conflict);
+        entry.put("conflict", status == DcNetworkLookup.Status.CONFLICT || second == DcNetworkLookup.Status.CONFLICT);
         entry.put("secondSite", row.secondSiteNetwork() != null);
+        entry.put("secondSiteStatus", second == null ? null : second.name());
         return entry;
     }
 
@@ -260,43 +313,55 @@ public final class DcNetworkService {
     // ------------------------------------------------------------------------------------------------ mapping
 
     /**
-     * Every VRF of the table and every mapped one, which are still unmapped, and the policies to pick from. Policy names
-     * are answered to a caller who may read policies; aiview gets counts only.
+     * Every VRF and tenant of the table and every mapped one, which are still unmapped for the first and for the second
+     * site, and the policies to pick from. Policy names are answered to a caller who may read policies; aiview gets counts
+     * only.
      */
     public Map<String, Object> mapping(boolean canManage, boolean readPolicies, boolean masked) {
         List<Row> rows = repository.rows().stream().map(Stored::row).toList();
-        Map<String, Integer> inTable = new TreeMap<>();
-        rows.stream().map(Row::vrf).filter(Objects::nonNull).forEach(vrf -> inTable.merge(vrf, 1, Integer::sum));
-        Map<String, VrfMapping> mapped = new LinkedHashMap<>();
-        repository.mappings().forEach(m -> mapped.put(m.vrf(), m));
-        Set<String> all = new TreeSet<>(inTable.keySet());
+        Map<VrfKey, Integer> inTable = keys(rows);
+        Map<VrfKey, Integer> secondInTable = keys(rows.stream().filter(row -> row.secondSiteNetwork() != null).toList());
+        Map<VrfKey, VrfMapping> mapped = byKey(repository.mappings());
+        Set<VrfKey> all = new TreeSet<>(BY_KEY);
+        all.addAll(inTable.keySet());
         all.addAll(mapped.keySet());
-        List<String> unmapped = inTable.keySet().stream().filter(vrf -> !mapped.containsKey(vrf)).toList();
+        Map<VrfKey, Integer> unmapped = unmappedFirst(rows, mapped);
+        Map<VrfKey, Integer> unmappedSecond = unmappedSecond(rows, mapped);
 
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("canManage", canManage && !masked);
         body.put("masked", masked);
-        body.put("vrfs", all.size());
+        body.put("keys", all.size());
         body.put("unmapped", unmapped.size());
+        body.put("unmappedSecondSite", unmappedSecond.size());
         body.put("toPolicy", mapped.values().stream().filter(m -> m.target() == Target.POLICY).count());
         body.put("toSwitch", mapped.values().stream().filter(m -> m.target() == Target.SWITCH).count());
+        body.put("secondSiteToPolicy", mapped.values().stream().filter(m -> m.secondTarget() == Target.POLICY).count());
+        body.put("secondSiteToSwitch", mapped.values().stream().filter(m -> m.secondTarget() == Target.SWITCH).count());
         if (masked) {
             return body;
         }
         PolicyTargets targets = readPolicies ? policies.get() : null;
         Map<String, PolicyTarget> known = targets == null ? null : known(targets);
-        body.put("entries", all.stream().map(vrf -> {
-            VrfMapping m = mapped.get(vrf);
+        body.put("entries", all.stream().map(key -> {
+            VrfMapping m = mapped.get(key);
             Map<String, Object> entry = new LinkedHashMap<>();
-            entry.put("vrf", vrf);
-            entry.put("rows", inTable.getOrDefault(vrf, 0));
+            entry.put("vrf", key.vrf());
+            entry.put("tenant", key.tenant());
+            entry.put("rows", inTable.getOrDefault(key, 0));
+            entry.put("secondSiteRows", secondInTable.getOrDefault(key, 0));
             entry.put("target", m == null ? null : m.target().name());
             if (m != null && m.target() == Target.POLICY) {
                 entry.put("policy", policy(m.policyId(), known));
             }
+            entry.put("secondTarget", m == null || m.secondTarget() == null ? null : m.secondTarget().name());
+            if (m != null && m.secondTarget() == Target.POLICY) {
+                entry.put("secondPolicy", policy(m.secondPolicyId(), known));
+            }
             return entry;
         }).toList());
-        body.put("unmappedVrfs", unmapped);
+        body.put("unmappedKeys", keyCounts(unmapped));
+        body.put("unmappedSecondSiteKeys", keyCounts(unmappedSecond));
         body.put("policiesReadable", readPolicies);
         if (targets != null) {
             body.put("policiesComplete", targets.complete());
@@ -312,44 +377,84 @@ public final class DcNetworkService {
         if (inputs == null || inputs.isEmpty() || inputs.size() > MAX_MAPPING_ENTRIES) {
             throw invalid("Give between 1 and " + MAX_MAPPING_ENTRIES + " entries.");
         }
-        Map<String, VrfMapping> set = new LinkedHashMap<>();
-        Set<String> removed = new LinkedHashSet<>();
-        Set<String> seen = new LinkedHashSet<>();
-        Set<String> known = null;
+        Map<VrfKey, VrfMapping> stored = byKey(repository.mappings());
+        Map<VrfKey, VrfMapping> set = new LinkedHashMap<>();
+        Set<VrfKey> removed = new LinkedHashSet<>();
+        Set<VrfKey> seen = new LinkedHashSet<>();
+        boolean namesPolicy = inputs.stream()
+                .anyMatch(i -> i != null && ("POLICY".equals(i.target()) || "POLICY".equals(i.secondTarget())));
+        Set<String> known = namesPolicy ? known(policies.get()).keySet() : Set.of();
         for (VrfInput input : inputs) {
             String vrf = input == null || input.vrf() == null ? "" : input.vrf().strip();
             if (vrf.isEmpty() || vrf.length() > MAX_VRF || vrf.chars().anyMatch(Character::isISOControl)) {
                 throw invalid("A VRF is 1 to " + MAX_VRF + " characters.");
             }
-            if (!seen.add(vrf)) {
-                throw invalid("A VRF is given twice.");
+            String tenant = input.tenant() == null || input.tenant().isBlank() ? null : input.tenant().strip();
+            if (tenant != null && (tenant.length() > MAX_TENANT || tenant.chars().anyMatch(Character::isISOControl))) {
+                throw invalid("A tenant is at most " + MAX_TENANT + " characters.");
             }
-            String policyId = input.policyId() == null || input.policyId().isBlank() ? null : input.policyId();
-            String target = input.target() == null ? "" : input.target();
-            if ("POLICY".equals(target)) {
-                known = known != null ? known : known(policies.get()).keySet();
-                if (policyId == null || !known.contains(policyId)) {
-                    throw new IpamNetworkService.Refusal(409, "POLICY_NOT_KNOWN",
-                            "Pick one of the known policies. Reload the list.", Map.of());
+            VrfKey key = new VrfKey(vrf, tenant);
+            if (!seen.add(key)) {
+                throw invalid("A VRF and tenant is given twice.");
+            }
+            String policyId = blankToNull(input.policyId());
+            String secondPolicyId = blankToNull(input.secondPolicyId());
+            String secondTarget = blankToNull(input.secondTarget());
+            if ("NONE".equals(input.target())) {
+                if (policyId != null || secondPolicyId != null || secondTarget != null && !"NONE".equals(secondTarget)) {
+                    throw invalid("A target of NONE removes the whole key; it takes no policy and no second target.");
                 }
-                set.put(vrf, new VrfMapping(vrf, Target.POLICY, policyId));
-            } else if (policyId == null && "SWITCH".equals(target)) {
-                set.put(vrf, new VrfMapping(vrf, Target.SWITCH, null));
-            } else if (policyId == null && "NONE".equals(target)) {
-                removed.add(vrf);
-            } else {
-                throw invalid("A target is POLICY with a policyId, SWITCH or NONE.");
+                removed.add(key);
+                continue;
             }
+            Target target = target(input.target(), policyId, known);
+            Target second = null;
+            if (secondTarget == null) {
+                if (secondPolicyId != null) {
+                    throw invalid("A secondPolicyId goes with a secondTarget of POLICY.");
+                }
+                VrfMapping before = stored.get(key);
+                if (before != null) {
+                    second = before.secondTarget();
+                    secondPolicyId = before.secondPolicyId();
+                }
+            } else if ("NONE".equals(secondTarget)) {
+                if (secondPolicyId != null) {
+                    throw invalid("A secondPolicyId goes with a secondTarget of POLICY.");
+                }
+            } else {
+                second = target(secondTarget, secondPolicyId, known);
+            }
+            set.put(key, new VrfMapping(vrf, tenant, target, policyId, second, secondPolicyId));
         }
-        Set<String> inTable = vrfs(repository.rows().stream().map(Stored::row).toList());
+        Set<VrfKey> inTable = keys(repository.rows().stream().map(Stored::row).toList()).keySet();
         repository.saveMappings(actor, new ArrayList<>(set.values()), new ArrayList<>(removed));
         LOG.info("ipam_vrf_mapping saved={} removed={}", set.size(), removed.size());
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("saved", set.size());
         body.put("removed", removed.size());
-        // Saved all the same: a mapping may be set before the table that names the VRF is uploaded.
-        body.put("vrfsNotInTable", set.keySet().stream().filter(vrf -> !inTable.contains(vrf)).count());
+        // Saved all the same: a mapping may be set before the table that names the key is uploaded.
+        body.put("keysNotInTable", set.keySet().stream().filter(key -> !inTable.contains(key)).count());
         return body;
+    }
+
+    private static String blankToNull(String value) {
+        return value == null || value.isBlank() ? null : value;
+    }
+
+    /** POLICY with one of the stored policies, or SWITCH without one. */
+    private static Target target(String word, String policyId, Set<String> known) {
+        if ("POLICY".equals(word)) {
+            if (policyId == null || !known.contains(policyId)) {
+                throw new IpamNetworkService.Refusal(409, "POLICY_NOT_KNOWN", "Pick one of the known policies. Reload the list.",
+                        Map.of());
+            }
+            return Target.POLICY;
+        }
+        if (policyId == null && "SWITCH".equals(word)) {
+            return Target.SWITCH;
+        }
+        throw invalid("A target is POLICY with a policy id, SWITCH or NONE.");
     }
 
     private static Map<String, PolicyTarget> known(PolicyTargets targets) {

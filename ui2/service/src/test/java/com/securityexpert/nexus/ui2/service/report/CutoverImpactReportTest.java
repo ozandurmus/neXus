@@ -534,7 +534,7 @@ class CutoverImpactReportTest {
             // ACC-01 joined the CHECK in V429 (AccessPathReportBuilderTest).
             if (t == ReportTemplate.ADM_01 || t == ReportTemplate.LIC_01 || t == ReportTemplate.POL_01
                     || t == ReportTemplate.ACC_01
-                    || t == ReportTemplate.EXP_01) continue;
+                    || t == ReportTemplate.EXP_01 || t == ReportTemplate.SRC_01) continue;
             assertTrue(sql.contains("'" + t.id() + "'"), "report_run.template_id admits " + t.id());
         }
         assertTrue(sql.contains("ADD CONSTRAINT chk_report_run_template_id"));

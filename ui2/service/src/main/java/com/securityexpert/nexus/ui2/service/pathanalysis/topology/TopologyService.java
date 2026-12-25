@@ -13,6 +13,7 @@ import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.Function;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 import com.securityexpert.nexus.ui2.persistence.device.DeviceRepository;
 import com.securityexpert.nexus.ui2.persistence.device.DeviceSummaryRecord;
@@ -77,6 +78,8 @@ public final class TopologyService {
     private final Clock clock;
     private final ManagementVsSource managementVs;
     private final InterfaceNameSource interfaceNames;
+    private final SwitchTopologySource switches;
+    private final FabricTopologySource fabrics;
     private final SecureRandom random = new SecureRandom();
     private final ReentrantLock rebuildLock = new ReentrantLock();
     private final AtomicReference<TopologyGraph> current = new AtomicReference<>();
@@ -93,6 +96,20 @@ public final class TopologyService {
 
     public TopologyService(DeviceRepository devices, DeviceInventoryRepository inventory, TopologyRepository repository,
             Clock clock, ManagementVsSource managementVs, InterfaceNameSource interfaceNames) {
+        this(devices, inventory, repository, clock, managementVs, interfaceNames, SwitchTopologySource.NONE);
+    }
+
+    public TopologyService(DeviceRepository devices, DeviceInventoryRepository inventory, TopologyRepository repository,
+            Clock clock, ManagementVsSource managementVs, InterfaceNameSource interfaceNames,
+            SwitchTopologySource switches) {
+        this(devices, inventory, repository, clock, managementVs, interfaceNames, switches, FabricTopologySource.NONE);
+    }
+
+    public TopologyService(DeviceRepository devices, DeviceInventoryRepository inventory, TopologyRepository repository,
+            Clock clock, ManagementVsSource managementVs, InterfaceNameSource interfaceNames,
+            SwitchTopologySource switches, FabricTopologySource fabrics) {
+        this.fabrics = Objects.requireNonNull(fabrics, "fabrics");
+        this.switches = Objects.requireNonNull(switches, "switches");
         this.managementVs = Objects.requireNonNull(managementVs, "managementVs");
         this.interfaceNames = Objects.requireNonNull(interfaceNames, "interfaceNames");
         this.devices = Objects.requireNonNull(devices, "devices");
@@ -120,7 +137,14 @@ public final class TopologyService {
             Map<String, InventoryRun> runs = inventory.findLatestRuns(candidates.stream()
                     .map(DeviceSummaryRecord::deviceId).toList()).stream()
                     .collect(Collectors.toMap(InventoryRun::deviceId, Function.identity(), (a, b) -> a));
-            long rows = runs.values().stream().flatMap(r -> r.contexts().stream())
+            List<TopologyInput.SwitchFacts> switchFacts = loadSwitches();
+            List<FabricModel.Facts> fabricFacts = loadFabrics();
+            long fabricRows = fabricFacts.stream().flatMap(f -> f.vrfs().stream())
+                    .mapToLong(v -> v.gateways().size() + v.l3OutAddresses().size() + v.staticRoutes().size()
+                            + v.externalNetworks().size())
+                    .sum();
+            long rows = fabricRows + Stream.concat(runs.values().stream().flatMap(r -> r.contexts().stream()),
+                    switchFacts.stream().flatMap(s -> s.contexts().stream()))
                     .mapToLong(c -> c.routes().size() + c.interfaces().size()
                             + c.interfaces().stream().mapToLong(i -> i.addresses().size()).sum())
                     .sum();
@@ -139,7 +163,7 @@ public final class TopologyService {
             TopologyGraph graph = TopologyBuilder.build(new TopologyInput(snapshotId, builtAt, facts,
                     repository.listOverrides(), salt, loadManagementVs(builtAt),
                     candidates.stream().anyMatch(d -> TopologyInput.VENDOR_CISCO_ASA.equals(d.vendorHint()))
-                            ? loadInterfaceNames() : Map.of()));
+                            ? loadInterfaceNames() : Map.of(), switchFacts, fabricFacts));
             long millis = (System.nanoTime() - started) / 1_000_000;
             var header = new TopologyRepository.SnapshotHeader(snapshotId, builtAt, actorFingerprint,
                     graph.fingerprints(), graph.counts(), 0, millis);
@@ -165,6 +189,40 @@ public final class TopologyService {
     private Map<String, Map<String, String>> loadInterfaceNames() {
         try {
             return interfaceNames.load();
+        } catch (RuntimeException unreadable) {
+            return Map.of();
+        }
+    }
+
+    /** A failing switch read must never fail a rebuild: the topology is then the firewalls' alone. */
+    private List<TopologyInput.SwitchFacts> loadSwitches() {
+        try {
+            return switches.load();
+        } catch (RuntimeException unreadable) {
+            return List.of();
+        }
+    }
+
+    private Map<String, String> switchStamps() {
+        try {
+            return switches.stamps();
+        } catch (RuntimeException unreadable) {
+            return Map.of();
+        }
+    }
+
+    /** A failing fabric read must never fail a rebuild: the topology is then built without the fabric. */
+    private List<FabricModel.Facts> loadFabrics() {
+        try {
+            return fabrics.load();
+        } catch (RuntimeException unreadable) {
+            return List.of();
+        }
+    }
+
+    private Map<String, String> fabricStamps() {
+        try {
+            return fabrics.stamps();
         } catch (RuntimeException unreadable) {
             return Map.of();
         }
@@ -199,6 +257,8 @@ public final class TopologyService {
             lines.add(TopologyBuilder.inventoryLine(d.deviceId(), stamp.map(DeviceInventoryRepository.RunStamp::runId),
                     stamp.map(DeviceInventoryRepository.RunStamp::collectedAt), d.clusterMemberRef()));
         }
+        switchStamps().forEach((deviceId, stamp) -> lines.add(TopologyBuilder.switchLine(deviceId, stamp)));
+        fabricStamps().forEach((deviceId, stamp) -> lines.add(TopologyBuilder.fabricLine(deviceId, stamp)));
         return TopologyBuilder.inventoryFingerprint(lines);
     }
 

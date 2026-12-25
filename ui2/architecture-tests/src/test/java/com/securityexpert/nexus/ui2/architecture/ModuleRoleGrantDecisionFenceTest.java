@@ -2,6 +2,7 @@ package com.securityexpert.nexus.ui2.architecture;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
@@ -135,6 +136,18 @@ class ModuleRoleGrantDecisionFenceTest {
         assertEquals(Set.of("one", "two"), createdTables(sql));
     }
 
+    @Test
+    void rowsMayStandInAnyOrderAndASecondRowForATableIsReported() {
+        String header = "table\tunit\tstatus\troles\tnote";
+        String one = "one\tpolicy\tOWNED\tservice\t";
+        String two = "two\tdevices\tOWNED\tservice\t";
+        assertEquals(parse(List.of(header, one, two)), parse(List.of(header, two, one)));
+        for (String again : List.of(one, "one\tdevices\tSHARED\tbackup\t")) {
+            AssertionError error = assertThrows(AssertionError.class, () -> parse(List.of(header, one, two, again)));
+            assertTrue(error.getMessage().contains("two decisions for one"), error.getMessage());
+        }
+    }
+
     // ---------------------------------------------------------------- helpers
 
     static List<String> undecided(Set<String> have, Set<String> decided) {
@@ -205,9 +218,14 @@ class ModuleRoleGrantDecisionFenceTest {
 
     private static Map<String, Decision> decisions() throws IOException {
         Path file = Paths.get(System.getProperty("user.dir")).resolve("src/test/resources/module-role-grants/table-ownership.tsv");
+        return parse(Files.readAllLines(file));
+    }
+
+    /** One decision per table, in any row order (the file is merged with {@code merge=union}); a second row for a table fails. */
+    private static Map<String, Decision> parse(List<String> lines) {
         Map<String, Decision> decisions = new LinkedHashMap<>();
         boolean header = true;
-        for (String line : Files.readAllLines(file)) {
+        for (String line : lines) {
             if (line.isBlank() || line.startsWith("#")) {
                 continue;
             }

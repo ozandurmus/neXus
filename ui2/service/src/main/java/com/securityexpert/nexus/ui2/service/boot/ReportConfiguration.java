@@ -12,6 +12,7 @@ import org.springframework.context.annotation.Configuration;
 
 import com.securityexpert.nexus.ui2.persistence.TransactionBoundary;
 import com.securityexpert.nexus.ui2.persistence.device.DeviceRepository;
+import com.securityexpert.nexus.ui2.persistence.device.inventory.DeviceInventoryRepository;
 import com.securityexpert.nexus.ui2.persistence.report.JooqReportReadRepository;
 import com.securityexpert.nexus.ui2.persistence.report.JooqReportRunStore;
 import com.securityexpert.nexus.ui2.persistence.report.JooqReportSettingsRepository;
@@ -39,6 +40,7 @@ import com.securityexpert.nexus.ui2.service.report.ReportDocumentMasker;
 import com.securityexpert.nexus.ui2.service.report.ReportExecutor;
 import com.securityexpert.nexus.ui2.service.report.ReportService;
 import com.securityexpert.nexus.ui2.service.report.ReportSettingsService;
+import com.securityexpert.nexus.ui2.service.report.SourceReachReportBuilder;
 import com.securityexpert.nexus.ui2.service.report.ZoneMatrixEvidenceReportBuilder;
 import com.securityexpert.nexus.ui2.service.security.ActionRegistry;
 import com.securityexpert.nexus.ui2.service.security.RbacEvaluator;
@@ -51,7 +53,8 @@ import com.securityexpert.nexus.ui2.service.zonematrix.ZoneMatrixService;
  * when the pod has no store mounted: generation then answers STORE_UNAVAILABLE, the preview still works). ZM-01 reads
  * the stored zone matrix read models through the zone matrix beans; without them a ZM-01 build fails closed. ACI-01
  * reads the stored cutover assessments through the cutover beans, with the same fail-closed rule. POL-01 reads the stored
- * policy proposals and the stored policy snapshot analysis through the policy services, with the same rule.
+ * policy proposals and the stored policy snapshot analysis through the policy services, with the same rule. SRC-01 reads
+ * the stored policy snapshots and the newest stored inventory of their firewalls, with the same rule.
  */
 @Configuration
 public class ReportConfiguration {
@@ -73,6 +76,7 @@ public class ReportConfiguration {
             ObjectProvider<PolicyCleanupRunService> policyCleanupRuns,
             ObjectProvider<AccessPathService> accessPath, ObjectProvider<TufinRuleQueryService> ruleQueries,
             ObjectProvider<com.securityexpert.nexus.ui2.service.policy.PolicyLabelFilter> labelFilter,
+            ObjectProvider<DeviceInventoryRepository> inventory,
             TopologyNamePseudonymizer names,
             SubnetPreservingIpMasker addresses,
             DeviceCompositionConfiguration.ArtefactStoreAccess artefactStoreAccess, RbacEvaluator rbac,
@@ -89,7 +93,9 @@ public class ReportConfiguration {
                         .withPolicyProposals(policyProposalSource(policyProposals.getIfAvailable(), policyQueries.getIfAvailable(),
                                 policyCleanupRuns.getIfAvailable()))
                         .withAccessPath(accessPathSource(accessPath.getIfAvailable()))
-                        .withRuleQueries(ruleQuerySource(ruleQueries.getIfAvailable())),
+                        .withRuleQueries(ruleQuerySource(ruleQueries.getIfAvailable()))
+                        .withSourceReach(SourceReachReportBuilder.Source.of(policyQueries.getIfAvailable(),
+                                inventory.getIfAvailable(), names, addresses)),
                 new JooqReportRunStore(transactionBoundary), reportStore(artefactStoreAccess, transactionBoundary),
                 new ReportDocumentMasker(new ReportProjectionMasker(names, addresses)), executor,
                 new ReportAccess(rbac, registry), Clock.systemUTC(),

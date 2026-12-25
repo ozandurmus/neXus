@@ -17,11 +17,16 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.mock.web.MockHttpServletRequest;
 
+import com.securityexpert.nexus.ui2.persistence.device.DeviceConfirmFacts;
 import com.securityexpert.nexus.ui2.persistence.device.DeviceDeclaredNameRepository;
 import com.securityexpert.nexus.ui2.persistence.device.DeviceRecord;
 import com.securityexpert.nexus.ui2.persistence.device.DeviceRepository;
 import com.securityexpert.nexus.ui2.persistence.device.DeviceSummaryRecord;
+import com.securityexpert.nexus.ui2.persistence.device.switchread.SwitchReadRepository;
 import com.securityexpert.nexus.ui2.persistence.diagnostic.GenericDeviceConnectionRepository;
+import com.securityexpert.nexus.ui2.persistence.jobrecords.JobRecordDao;
+import com.securityexpert.nexus.ui2.persistence.jobrecords.JobRow;
+import com.securityexpert.nexus.ui2.persistence.topology.TopologySourceRepository;
 import com.securityexpert.nexus.ui2.platform.DeviceEnrollmentState;
 import com.securityexpert.nexus.ui2.service.privacy.TopologyNamePseudonymizer;
 import com.securityexpert.nexus.ui2.service.security.GateChainInterceptor;
@@ -34,8 +39,11 @@ class GenericDeviceControllerTest {
 
     private final DeviceRepository devices = mock(DeviceRepository.class);
     private final GenericDeviceConnectionRepository connections = mock(GenericDeviceConnectionRepository.class);
+    private final SwitchReadRepository switchReads = mock(SwitchReadRepository.class);
+    private final JobRecordDao jobs = mock(JobRecordDao.class);
+    private final TopologySourceRepository sources = mock(TopologySourceRepository.class);
     private final GenericDeviceController controller = new GenericDeviceController(devices,
-            DeviceDeclaredNameRepository.NONE, connections, new TopologyNamePseudonymizer(new byte[32]));
+            DeviceDeclaredNameRepository.NONE, connections, new TopologyNamePseudonymizer(new byte[32]), switchReads, jobs, sources);
 
     private static DeviceSummaryRecord summary(String id, Optional<String> hostname) {
         return new DeviceSummaryRecord(id, "gateway", "cisco_nxos", DeviceEnrollmentState.DRAFT, hostname, Optional.empty(),
@@ -86,6 +94,79 @@ class GenericDeviceControllerTest {
         assertEquals(2, response.body().get("total"));
         assertEquals(false, rows.get(0).get("disabled"));
         assertEquals(true, rows.get(1).get("disabled"));
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void theMaskedViewOfAReadSwitchCarriesCountsAndClosedCodesOnly() {
+        var at = Instant.parse("2026-12-24T07:00:00Z");
+        var ok = new SwitchReadRepository.RowOutcome("N6", "OK", Optional.empty(), Optional.of(3), 1, at);
+        var refused = new SwitchReadRepository.RowOutcome("N3", "NOT_READ", Optional.of("COMMAND_REFUSED"), Optional.empty(), 0, at);
+        when(switchReads.summaries(List.of("dev-1", "dev-2"))).thenReturn(Map.of("dev-1", new SwitchReadRepository.Summary(
+                Optional.of(new SwitchReadRepository.LastRun(at, "PARTIAL", List.of(refused, ok))), Optional.of(at), List.of(ok))));
+        when(devices.findConfirmFacts("dev-1")).thenReturn(Optional.of(new DeviceConfirmFacts(Optional.empty(), Optional.empty(),
+                Optional.empty(), Optional.empty(), Optional.of("SYNTH-SN-1"), Optional.of("SYNTH-BOARD-1"),
+                DeviceConfirmFacts.IDENTITY_MISMATCH_OPEN, Optional.of("SYNTH-SN-2"), Optional.empty(), Optional.empty(),
+                Optional.empty(), DeviceConfirmFacts.PEER_FOLLOW_NONE, Optional.empty())));
+        when(jobs.findMostRecentByTargetDeviceId("dev-1")).thenReturn(Optional.of(new JobRow("job-1", "nxos_inventory_read",
+                "dev-1", "read", "COMPLETED", null, 1, null, "NXOS_READ_PARTIAL", "device", "dev-1")));
+
+        var response = controller.list(request(true)).getBody();
+        var row = rows(response).get(0);
+        assertEquals(true, row.get("identity_warning"));
+        assertEquals(at.toString(), row.get("last_successful_read_at"));
+        assertEquals("PARTIAL", ((Map<String, Object>) row.get("read")).get("state"));
+        assertEquals("NXOS_READ_PARTIAL", ((Map<String, Object>) row.get("last_job")).get("reason"));
+        String all = response.body().toString();
+        assertTrue(all.contains("COMMAND_REFUSED"), "a row not read says why");
+        assertFalse(all.contains("SYNTH-"), "no serial or board id");
+        assertFalse(all.contains(HOST));
+        // A switch never read stays null, never zero.
+        assertNull(rows(response).get(1).get("read"));
+        assertNull(rows(response).get(1).get("last_successful_read_at"));
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void aFailedApicReadIsNeverShownAsASuccessfulOneAndKeepsTheEarlierCountsWithTheirAge() {
+        var apic = new DeviceSummaryRecord("dev-3", "management_server", "cisco_apic", DeviceEnrollmentState.ENROLLED,
+                Optional.of(HOST), Optional.empty(), Optional.empty(), Optional.empty(), Optional.empty(), Optional.empty(),
+                Optional.empty(), Optional.empty(), Optional.empty(), Optional.of(ADDRESS), Optional.of(ADDRESS));
+        when(devices.listGeneric()).thenReturn(List.of(apic));
+        var failedAt = Instant.parse("2026-12-24T07:00:00Z");
+        var completeAt = Instant.parse("2026-12-23T07:00:00Z");
+        var kind = TopologySourceRepository.SourceKind.ACI_APIC;
+        when(sources.latestRun("dev-3")).thenReturn(Optional.of(new TopologySourceRepository.Run("run-2", kind,
+                TopologySourceRepository.RunState.FAILED, "CERTIFICATE_CHANGED", failedAt, failedAt)));
+        when(sources.latestCompleteRun("dev-3")).thenReturn(Optional.of(new TopologySourceRepository.Run("run-1", kind,
+                TopologySourceRepository.RunState.COMPLETE, null, completeAt, completeAt)));
+        when(sources.outcomes("run-2")).thenReturn(Map.of(
+                TopologySourceRepository.Request.A0a, TopologySourceRepository.Outcome.HTTP_ERROR,
+                TopologySourceRepository.Request.A1, TopologySourceRepository.Outcome.NOT_SENT));
+        when(sources.classCounts("dev-3")).thenReturn(List.of(new TopologySourceRepository.ClassCount(
+                TopologySourceRepository.Request.A1, 4, completeAt)));
+        when(jobs.findMostRecentByTargetDeviceId("dev-3")).thenReturn(Optional.of(new JobRow("job-3", "apic_topology_read",
+                "dev-3", "read", "FAILED", null, 1, null, "CERTIFICATE_CHANGED", "device", "dev-3")));
+
+        for (boolean replayViewer : new boolean[] {false, true}) {
+            var response = controller.list(request(replayViewer)).getBody();
+            var row = rows(response).get(0);
+            assertEquals(true, row.get("read_supported"));
+            assertEquals(completeAt.toString(), row.get("last_successful_read_at"));
+            assertEquals("CERTIFICATE_CHANGED", ((Map<String, Object>) row.get("last_job")).get("reason"));
+            var read = (Map<String, Object>) row.get("read");
+            assertEquals("FAILED", read.get("state"));
+            var requests = (List<Map<String, Object>>) read.get("rows");
+            assertEquals(1, requests.size(), "a session request is no class");
+            assertEquals("NOT_SENT", requests.get(0).get("outcome"));
+            var held = ((List<Map<String, Object>>) read.get("classes")).get(0);
+            assertEquals(4, held.get("items"));
+            assertEquals(completeAt.toString(), held.get("read_at"));
+            if (replayViewer) {
+                assertFalse(response.body().toString().contains(HOST));
+                assertFalse(response.body().toString().contains(ADDRESS));
+            }
+        }
     }
 
     @Test

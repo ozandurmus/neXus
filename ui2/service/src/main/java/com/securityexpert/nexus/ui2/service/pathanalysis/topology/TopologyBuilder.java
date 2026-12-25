@@ -28,6 +28,7 @@ import com.securityexpert.nexus.ui2.persistence.device.inventory.InventoryHaFact
 import com.securityexpert.nexus.ui2.persistence.device.inventory.InventoryInterface;
 import com.securityexpert.nexus.ui2.persistence.device.inventory.InventoryRoute;
 import com.securityexpert.nexus.ui2.persistence.device.inventory.InventoryRun;
+import com.securityexpert.nexus.ui2.persistence.device.inventory.RouteNetworks;
 import com.securityexpert.nexus.ui2.service.pathanalysis.topology.TopologyGraph.Attachment;
 import com.securityexpert.nexus.ui2.service.pathanalysis.topology.TopologyGraph.Conflict;
 import com.securityexpert.nexus.ui2.service.pathanalysis.topology.TopologyGraph.ConflictKind;
@@ -56,8 +57,9 @@ import com.securityexpert.nexus.ui2.service.pathanalysis.topology.TopologyGraph.
  *       Gaia tables -> {@code PBR_PRESENT}); a Palo Alto node per virtual router.</li>
  *   <li><b>Attachments.</b> A Check Point cluster unit attaches through its {@code cluster_virtual} addresses (member
  *       addresses are evidence only); a Palo Alto HA pair through its {@code member} addresses (PAN has no VIP role);
- *       a standalone unit through its own addresses. A VIP without a prefix takes the prefix of the single connected
- *       route in the same context containing it, else {@code ADDRESS_PREFIX_UNKNOWN}.</li>
+ *       a standalone unit through its own addresses. An address without a prefix takes the one its routes prove
+ *       ({@link RouteNetworks}: connected route, else a route without a next hop), else, for a VIP, the management mask,
+ *       else {@code ADDRESS_PREFIX_UNKNOWN}.</li>
  *   <li><b>Segments.</b> Equal canonical prefixes join. A prefix that is not globally reachable (IANA special-purpose
  *       registry: private, shared, documentation, ...) joins only units a route corroborates (a next hop on one equals
  *       the other's address on that prefix) or an override joins; anything else stays apart as
@@ -66,14 +68,33 @@ import com.securityexpert.nexus.ui2.service.pathanalysis.topology.TopologyGraph.
  *       {@code wrp*} links stay their own cloud segment.</li>
  *   <li><b>Overrides</b> apply last; one that no longer matches is reported, never dropped.</li>
  *   <li><b>Next hops.</b> A route whose next hop no enrolled unit holds exits into a cloud on that segment.</li>
+ *   <li><b>Switches</b> (only when {@link TopologyInput#switches} is filled): one routing-only {@code ROUTER} node per
+ *       VRF; a virtual address belongs to the HSRP member that reports itself active (two, or none: ambiguous).</li>
+ *   <li><b>ACI fabrics</b> (only when {@link TopologyInput#fabrics} is filled): one routing-only {@code FABRIC_VRF} node
+ *       per VRF. Two VRFs are never joined by a shared or equal network.</li>
  * </ol>
  */
 public final class TopologyBuilder {
+
+    private static final System.Logger LOG = System.getLogger(TopologyBuilder.class.getName());
+
+    /** Where the prefix of a firewall unit's address came from; counted once per address and build. */
+    private enum PrefixSource { ADDRESS, CONNECTED_ROUTE, ROUTE_WITHOUT_NEXT_HOP, MANAGEMENT, UNKNOWN }
 
     static final String MAIN_TABLE = "main";
     /** iproute2's kernel-reserved local table holds local/broadcast rows only; it is not policy routing. */
     private static final Set<String> NOT_PBR_TABLES = Set.of(MAIN_TABLE, "local");
     private static final String WARP_PREFIX = "wrp";
+    /** NX-OS built-in VRF of the {@code mgmt0} interface; exact name. */
+    static final String SWITCH_MANAGEMENT_VRF = "management";
+    /** The context the switch read stores when a VRF name could not be read. */
+    static final String SWITCH_UNKNOWN_VRF = "(unknown)";
+    private static final String SWITCH_MANAGEMENT_INTERFACE = "mgmt";
+    static final String FABRIC_VENDOR = "cisco_apic";
+    /** Route {@code protocol} words of a fabric VRF that never forward: each ends the walk with its own reason. */
+    public static final String FABRIC_ROUTE_LEARNED_NOT_READ = "learned-not-read";
+    public static final String FABRIC_ROUTE_NOT_READ = "routes-not-read";
+    public static final String FABRIC_ROUTE_OTHER_VRF = "shared-from-other-vrf";
 
     private TopologyBuilder() {
     }
@@ -105,11 +126,32 @@ public final class TopologyBuilder {
         private final Map<String, String> nodeKeyOf = new LinkedHashMap<>();
         private final Comparator<String> byNodeKey = Comparator.comparing((String id) -> nodeKeyOf.getOrDefault(id, id));
 
+        private final Set<TopologyGraph.SegmentAddress> disputedAddresses = new LinkedHashSet<>();
+        private final Set<TopologyGraph.SegmentNode> standbyGateways = new LinkedHashSet<>();
+        private final Map<String, PrefixSource> prefixSources = new TreeMap<>();
+        /** Address -> whether the management mask equals the device's own prefix, for addresses that have both. */
+        private final Map<String, Boolean> managementAgrees = new TreeMap<>();
+        private final Map<String, FabricModel.VrfPolicy> fabricPolicies = new LinkedHashMap<>();
+
+        /** A switch's own claim on a virtual address: the group and the state it reports. */
+        private record Claim(int group, String state) {
+        }
+
         /** One attachable address of a node, before segments exist. */
         private record Candidate(String nodeId, String interfaceName, Ipv4Prefix.HostAddress host, Ipv4Prefix prefix,
-                String role, Optional<String> zone, boolean corroborated, boolean warp, Optional<String> grade) {
+                String role, Optional<String> zone, boolean corroborated, boolean warp, Optional<String> grade,
+                Optional<Claim> claim) {
+            Candidate(String nodeId, String interfaceName, Ipv4Prefix.HostAddress host, Ipv4Prefix prefix,
+                    String role, Optional<String> zone, boolean corroborated, boolean warp, Optional<String> grade) {
+                this(nodeId, interfaceName, host, prefix, role, zone, corroborated, warp, grade, Optional.empty());
+            }
+
             String key() {
                 return nodeId + "|" + interfaceName + "|" + host.hostText() + "/" + prefix.length();
+            }
+
+            boolean active() {
+                return claim.filter(c -> TopologyInput.HSRP_ACTIVE.equals(c.state())).isPresent();
             }
         }
 
@@ -141,6 +183,10 @@ public final class TopologyBuilder {
                 units.computeIfAbsent(unitKey, k -> new ArrayList<>()).add(device);
             }
             units.forEach(this::buildUnit);
+            input.switches().stream().sorted(Comparator.comparing(TopologyInput.SwitchFacts::deviceId))
+                    .forEach(this::buildSwitch);
+            input.fabrics().stream().sorted(Comparator.comparing(FabricModel.Facts::deviceId))
+                    .forEach(this::buildFabric);
 
             List<Segment> segments = new ArrayList<>();
             List<Attachment> attachments = new ArrayList<>();
@@ -160,13 +206,200 @@ public final class TopologyBuilder {
             edges.sort(Comparator.comparing(TopologyGraph.NextHopEdge::fromNodeId)
                     .thenComparing(TopologyGraph.NextHopEdge::segmentId).thenComparing(TopologyGraph.NextHopEdge::toNodeId));
 
+            logPrefixSources();
+
             int applied = (int) overrideResults.stream().filter(r -> r.status() != OverrideStatus.NO_MATCH).count();
             var counts = new TopologyGraph.Counts(devices.size(), withoutInventory, nodes.size(),
                     (int) nodes.stream().filter(n -> n.kind() == NodeKind.CLUSTER_UNIT).count(),
                     (int) nodes.stream().filter(n -> n.kind() == NodeKind.CLOUD).count(), segments.size(),
                     attachments.size(), conflicts.size(), applied, overrideResults.size() - applied);
             return new TopologyGraph(input.snapshotId(), input.builtAt(), nodes, segments, attachments, conflicts,
-                    overrideResults, edges, counts, fingerprints(devices));
+                    overrideResults, edges, counts, fingerprints(devices), disputedAddresses, standbyGateways,
+                    fabricPolicies);
+        }
+
+        /** Counts only: no address, name or network is written. */
+        private void logPrefixSources() {
+            Map<PrefixSource, Integer> counts = new java.util.EnumMap<>(PrefixSource.class);
+            prefixSources.values().forEach(s -> counts.merge(s, 1, Integer::sum));
+            StringBuilder line = new StringBuilder("[TOPOLOGY_PREFIX_SOURCES]");
+            for (PrefixSource source : PrefixSource.values()) {
+                line.append(' ').append(source.name().toLowerCase(Locale.ROOT)).append('=')
+                        .append(counts.getOrDefault(source, 0).intValue());
+            }
+            long agree = managementAgrees.values().stream().filter(a -> a).count();
+            line.append(" management_agrees=").append(agree).append(" management_differs=")
+                    .append(managementAgrees.size() - agree);
+            LOG.log(System.Logger.Level.INFO, line.toString());
+        }
+
+        // ---- switches: routing-only units, one node per VRF (switch-nodes amendment 2026-12-24) --------------------
+
+        /**
+         * A switch enters only when its routes were read. The management VRF, a VRF whose name was not read and every
+         * management interface are left out, so none of them ever joins a data segment. An interface that is down
+         * holds no address. A {@code direct} route is a connected one; a {@code local} or {@code hsrp} host route names
+         * the switch's own address and carries no transit traffic.
+         */
+        private void buildSwitch(TopologyInput.SwitchFacts facts) {
+            List<InventoryContext> vrfs = facts.contexts().stream()
+                    .filter(c -> !SWITCH_MANAGEMENT_VRF.equals(c.context()) && !SWITCH_UNKNOWN_VRF.equals(c.context()))
+                    .sorted(Comparator.comparing(InventoryContext::context)).toList();
+            if (vrfs.stream().allMatch(c -> c.routes().isEmpty())) {
+                return;
+            }
+            Map<String, String> nodeOfInterface = new LinkedHashMap<>();
+            Map<String, List<Candidate>> addressesOfInterface = new LinkedHashMap<>();
+            for (InventoryContext vrf : vrfs) {
+                String nodeKey = "d:" + facts.deviceId() + "|" + vrf.context();
+                String nodeId = id("tn-", "node|" + nodeKey);
+                List<InventoryRoute> routes = switchRoutes(vrf, facts.routeSources());
+                InventoryContext context = new InventoryContext(vrf.context(), vrf.interfaces(), routes);
+                Set<String> interfaceNames = new TreeSet<>();
+                Map<String, Candidate> nodeCandidates = new TreeMap<>();
+                for (InventoryInterface iface : vrf.interfaces()) {
+                    if (managementInterface(iface.name()) || InventoryInterface.STATE_DOWN.equals(iface.state())) {
+                        continue;
+                    }
+                    interfaceNames.add(iface.name());
+                    nodeOfInterface.put(iface.name(), nodeId);
+                    for (InventoryAddress address : iface.addresses()) {
+                        if (!InventoryAddress.FAMILY_IPV4.equals(address.family())) {
+                            continue;
+                        }
+                        Optional<Ipv4Prefix.HostAddress> host = Ipv4Prefix.parseHost(address.address());
+                        if (host.isEmpty()) {
+                            continue;
+                        }
+                        Optional<Ipv4Prefix> prefix = host.get().prefix()
+                                .or(() -> connectedPrefix(context, iface.name(), host.get().host()));
+                        if (prefix.isEmpty()) {
+                            conflict(ConflictKind.ADDRESS_PREFIX_UNKNOWN, Optional.of(facts.deviceId()), Optional.empty(),
+                                    Optional.of(vrf.context()), Optional.empty(), Optional.empty(), List.of(nodeId));
+                            continue;
+                        }
+                        boolean corroborated = routes.stream().anyMatch(r -> isConnected(r)
+                                && r.interfaceName().filter(iface.name()::equals).isPresent()
+                                && Ipv4Prefix.parse(r.destination()).filter(prefix.get()::equals).isPresent());
+                        Candidate c = new Candidate(nodeId, iface.name(), new Ipv4Prefix.HostAddress(host.get().host(),
+                                Optional.of(prefix.get().length())), prefix.get(), InventoryAddress.ROLE_MEMBER,
+                                Optional.empty(), corroborated, false, iface.evidenceGrade());
+                        nodeCandidates.merge(c.key(), c, (a, b) -> a.corroborated() ? a : b);
+                        addressesOfInterface.computeIfAbsent(iface.name(), k -> new ArrayList<>()).add(c);
+                    }
+                }
+                candidates.addAll(nodeCandidates.values());
+                interfacesByNode.put(nodeId, interfaceNames);
+                Node node = new Node(nodeId, NodeKind.ROUTER, TopologyInput.VENDOR_CISCO_NXOS, Optional.empty(),
+                        InventoryContext.PHYSICAL, Optional.of(vrf.context()),
+                        List.of(new Member(facts.deviceId(), facts.name(), Optional.empty(), Optional.of(facts.stamp()),
+                                Optional.of(facts.evidenceAt()))),
+                        Optional.of(facts.deviceId()), facts.flags(), routes);
+                nodesByKey.put(nodeKey, node);
+                nodesById.put(nodeId, node);
+                nodeKeyOf.put(nodeId, nodeKey);
+            }
+            virtualAddresses(facts, nodeOfInterface, addressesOfInterface);
+        }
+
+        /**
+         * The virtual address of an HSRP group takes the prefix of the switch's own address on the same interface
+         * (exact interface name, never a normalised one). Every speaker is a claimant; who holds it is decided per
+         * segment, once the segments exist.
+         */
+        private void virtualAddresses(TopologyInput.SwitchFacts facts, Map<String, String> nodeOfInterface,
+                Map<String, List<Candidate>> addressesOfInterface) {
+            Map<String, Candidate> claims = new TreeMap<>();
+            for (TopologyInput.HsrpGroup group : facts.hsrp()) {
+                Optional<Ipv4Prefix.HostAddress> vip = Ipv4Prefix.parseHost(group.virtualAddress())
+                        .filter(h -> h.length().isEmpty());
+                String nodeId = nodeOfInterface.get(group.interfaceName());
+                if (vip.isEmpty() || nodeId == null) {
+                    continue;
+                }
+                Optional<Candidate> own = addressesOfInterface.getOrDefault(group.interfaceName(), List.of()).stream()
+                        .filter(c -> c.prefix().contains(vip.get().host()))
+                        .max(Comparator.comparingInt((Candidate c) -> c.prefix().length()));
+                if (own.isEmpty()) {
+                    conflict(ConflictKind.ADDRESS_PREFIX_UNKNOWN, Optional.of(facts.deviceId()), Optional.empty(),
+                            Optional.of(InventoryContext.PHYSICAL), Optional.empty(), Optional.empty(), List.of(nodeId));
+                    continue;
+                }
+                Ipv4Prefix prefix = own.get().prefix();
+                Candidate c = new Candidate(nodeId, group.interfaceName(), new Ipv4Prefix.HostAddress(vip.get().host(),
+                        Optional.of(prefix.length())), prefix, InventoryAddress.ROLE_CLUSTER_VIRTUAL, Optional.empty(),
+                        false, false, own.get().grade(), Optional.of(new Claim(group.group(), group.state())));
+                claims.merge(c.key(), c, (a, b) -> a.active() ? a : b);
+            }
+            candidates.addAll(claims.values());
+        }
+
+        private static boolean managementInterface(String name) {
+            return name.toLowerCase(Locale.ROOT).startsWith(SWITCH_MANAGEMENT_INTERFACE);
+        }
+
+        private static List<InventoryRoute> switchRoutes(InventoryContext vrf, Map<String, String> sources) {
+            List<InventoryRoute> out = new ArrayList<>();
+            for (InventoryRoute r : vrf.routes()) {
+                String source = sources.getOrDefault(r.routeId(), "");
+                if ("local".equals(source) || "hsrp".equals(source)
+                        || r.interfaceName().filter(Run::managementInterface).isPresent()) {
+                    continue;
+                }
+                out.add("direct".equals(source) ? new InventoryRoute(r.routeId(), r.destination(), Optional.empty(),
+                        r.interfaceName(), InventoryRoute.PROTOCOL_CONNECTED, r.routeTable(), r.active(), r.ecmp(),
+                        r.metric(), Optional.of(InventoryRoute.NEXT_HOP_CONNECTED)) : r);
+            }
+            return out;
+        }
+
+        /**
+         * Two switches that report one group and one virtual address, one as active and the other as standby, share
+         * that network: the pair's own complementary states are the corroboration. Any other combination (a third
+         * claimant of either state, as with a second site using the same addresses) joins nothing here.
+         */
+        private static void joinHsrpPairs(List<Candidate> members, Components comps) {
+            Map<String, List<Candidate>> byGroup = new TreeMap<>();
+            for (Candidate c : members) {
+                c.claim().ifPresent(claim -> byGroup.computeIfAbsent(c.host().hostText() + "|" + claim.group(),
+                        k -> new ArrayList<>()).add(c));
+            }
+            for (List<Candidate> claimants : byGroup.values()) {
+                List<Candidate> active = claimants.stream().filter(Candidate::active).toList();
+                List<Candidate> standby = claimants.stream()
+                        .filter(c -> TopologyInput.HSRP_STANDBY.equals(c.claim().orElseThrow().state())).toList();
+                if (active.size() == 1 && standby.size() == 1) {
+                    comps.union(active.get(0).nodeId(), standby.get(0).nodeId());
+                }
+            }
+        }
+
+        /**
+         * Within one segment the virtual address belongs to the switch that says it is active. The others' claims are
+         * not attached. Two active claimants, or none, keep every claim and mark the address disputed.
+         */
+        private List<Candidate> holders(List<Candidate> onSegment, String segmentId) {
+            Map<String, List<Candidate>> claims = new TreeMap<>();
+            onSegment.stream().filter(c -> c.claim().isPresent())
+                    .forEach(c -> claims.computeIfAbsent(c.host().hostText(), k -> new ArrayList<>()).add(c));
+            Set<Candidate> dropped = new java.util.HashSet<>();
+            claims.forEach((host, claimants) -> {
+                Set<String> active = new TreeSet<>();
+                claimants.stream().filter(Candidate::active).forEach(c -> active.add(c.nodeId()));
+                if (active.size() != 1) {
+                    disputedAddresses.add(new TopologyGraph.SegmentAddress(segmentId, host));
+                    return;
+                }
+                for (Candidate c : claimants) {
+                    if (!c.active()) {
+                        dropped.add(c);
+                        if (!active.contains(c.nodeId())) {
+                            standbyGateways.add(new TopologyGraph.SegmentNode(segmentId, c.nodeId()));
+                        }
+                    }
+                }
+            });
+            return dropped.isEmpty() ? onSegment : onSegment.stream().filter(c -> !dropped.contains(c)).toList();
         }
 
         /**
@@ -200,6 +433,139 @@ public final class TopologyBuilder {
                     run.notCollected());
             return new TopologyInput.DeviceFacts(device.deviceId(), device.vendor(), device.hostname(),
                     device.clusterMemberRef(), Optional.of(renamed));
+        }
+
+        // ---- ACI fabrics: routing-only units, one node per VRF (ACI-nodes amendment 2026-12-24) --------------------
+
+        /**
+         * A VRF enters when something in it routes. Bridge domain gateways and L3Out interface addresses hold next
+         * hops; their networks, the L3Out static routes and, as routes that never forward, the external networks and
+         * other VRFs' shared networks feed the route lookup. A bridge domain with unicast routing off has no gateway.
+         */
+        private void buildFabric(FabricModel.Facts facts) {
+            for (FabricModel.Vrf vrf : facts.vrfs().stream().sorted(Comparator.comparing(FabricModel.Vrf::key)).toList()) {
+                if (vrf.gateways().isEmpty() && vrf.l3OutAddresses().isEmpty() && vrf.staticRoutes().isEmpty()) {
+                    continue;
+                }
+                String nodeKey = "d:" + facts.deviceId() + "|" + vrf.key();
+                String nodeId = id("tn-", "node|" + nodeKey);
+                EnumSet<NodeFlag> flags = EnumSet.noneOf(NodeFlag.class);
+                flags.addAll(facts.flags());
+                Set<String> interfaceNames = new TreeSet<>();
+                Map<String, Candidate> nodeCandidates = new TreeMap<>();
+                Map<String, InventoryRoute> routes = new TreeMap<>();
+                for (FabricModel.Gateway g : vrf.gateways()) {
+                    if ("no".equals(g.routed())) {
+                        continue;
+                    }
+                    Optional<Ipv4Prefix> network = Ipv4Prefix.parse(g.network());
+                    if (network.isEmpty()) {
+                        continue; // IPv6 is not used
+                    }
+                    Optional<Ipv4Prefix.HostAddress> host = Ipv4Prefix.parseHost(g.address())
+                            .filter(h -> network.get().contains(h.host()));
+                    if (!"yes".equals(g.routed()) || host.isEmpty()) {
+                        fabricRoute(routes, nodeKey, network.get().toString(), Optional.empty(), Optional.empty(),
+                                FABRIC_ROUTE_NOT_READ, Optional.empty());
+                        flags.add(NodeFlag.FABRIC_EVIDENCE_INCOMPLETE);
+                        continue;
+                    }
+                    interfaceNames.add(g.bridgeDomain());
+                    fabricAttachment(nodeCandidates, nodeId, g.bridgeDomain(), host.get().host(), network.get());
+                    fabricRoute(routes, nodeKey, network.get().toString(), Optional.empty(),
+                            Optional.of(g.bridgeDomain()), InventoryRoute.PROTOCOL_CONNECTED,
+                            Optional.of(InventoryRoute.NEXT_HOP_CONNECTED));
+                }
+                for (FabricModel.L3OutAddress a : vrf.l3OutAddresses()) {
+                    if (a.address().contains(":")) {
+                        continue;
+                    }
+                    Optional<Ipv4Prefix.HostAddress> host = Ipv4Prefix.parseHost(a.address());
+                    Optional<Ipv4Prefix> network = host.flatMap(Ipv4Prefix.HostAddress::prefix);
+                    if (network.isEmpty()) {
+                        conflict(ConflictKind.ADDRESS_PREFIX_UNKNOWN, Optional.of(facts.deviceId()), Optional.empty(),
+                                Optional.of(InventoryContext.PHYSICAL), Optional.empty(), Optional.empty(), List.of(nodeId));
+                        flags.add(NodeFlag.FABRIC_EVIDENCE_INCOMPLETE);
+                        continue;
+                    }
+                    interfaceNames.add(a.l3Out());
+                    fabricAttachment(nodeCandidates, nodeId, a.l3Out(), host.get().host(), network.get());
+                    fabricRoute(routes, nodeKey, network.get().toString(), Optional.empty(), Optional.of(a.l3Out()),
+                            InventoryRoute.PROTOCOL_CONNECTED, Optional.of(InventoryRoute.NEXT_HOP_CONNECTED));
+                }
+                for (FabricModel.StaticRoute r : vrf.staticRoutes()) {
+                    Optional<Ipv4Prefix> destination = Ipv4Prefix.parse(r.destination());
+                    // Without every routing class a default route would take what an unread class may explain.
+                    if (destination.isEmpty() || !vrf.routesRead() && destination.get().length() == 0) {
+                        continue;
+                    }
+                    boolean toAddress = "IP".equals(r.kind()) && r.nextHop() != null && !r.nextHop().contains(":");
+                    fabricRoute(routes, nodeKey, destination.get().toString(),
+                            toAddress ? Optional.of(r.nextHop()) : Optional.empty(), Optional.of(r.l3Out()),
+                            InventoryRoute.PROTOCOL_STATIC, toAddress ? Optional.of(InventoryRoute.NEXT_HOP_IP)
+                                    : "DISCARD".equals(r.kind()) ? Optional.of(InventoryRoute.NEXT_HOP_DISCARD)
+                                            : Optional.empty());
+                }
+                if (!vrf.routesRead()) {
+                    flags.add(NodeFlag.FABRIC_EVIDENCE_INCOMPLETE);
+                    fabricRoute(routes, nodeKey, "0.0.0.0/0", Optional.empty(), Optional.empty(), FABRIC_ROUTE_NOT_READ,
+                            Optional.empty());
+                }
+                List<Ipv4Prefix> configured = routes.values().stream()
+                        .map(r -> Ipv4Prefix.parse(r.destination()).orElseThrow()).toList();
+                neverForwarding(routes, nodeKey, vrf.sharedElsewhere(), FABRIC_ROUTE_OTHER_VRF, configured);
+                neverForwarding(routes, nodeKey, vrf.externalNetworks(), FABRIC_ROUTE_LEARNED_NOT_READ, configured);
+                candidates.addAll(nodeCandidates.values());
+                interfacesByNode.put(nodeId, interfaceNames);
+                Node node = new Node(nodeId, NodeKind.FABRIC_VRF, FABRIC_VENDOR, Optional.empty(),
+                        InventoryContext.PHYSICAL, Optional.of(vrf.label()),
+                        List.of(new Member(facts.deviceId(), facts.name(), Optional.empty(), Optional.of(facts.stamp()),
+                                Optional.of(facts.evidenceAt()))),
+                        Optional.of(facts.deviceId()), flags, List.copyOf(routes.values()));
+                nodesByKey.put(nodeKey, node);
+                nodesById.put(nodeId, node);
+                nodeKeyOf.put(nodeId, nodeKey);
+                String enforcement = facts.vrfEnforcement(vrf.key());
+                fabricPolicies.put(nodeId, new FabricModel.VrfPolicy(vrf.key(), enforcement, facts.policy()));
+            }
+        }
+
+        private void fabricAttachment(Map<String, Candidate> into, String nodeId, String interfaceName, long host,
+                Ipv4Prefix network) {
+            Candidate c = new Candidate(nodeId, interfaceName,
+                    new Ipv4Prefix.HostAddress(host, Optional.of(network.length())), network,
+                    InventoryAddress.ROLE_MEMBER, Optional.empty(), true, false,
+                    Optional.of(InventoryInterface.GRADE_CONFIG_DERIVED));
+            into.put(c.key(), c);
+        }
+
+        private void fabricRoute(Map<String, InventoryRoute> routes, String nodeKey, String destination,
+                Optional<String> nextHop, Optional<String> interfaceName, String protocol, Optional<String> kind) {
+            String key = destination + "|" + nextHop.orElse("") + "|" + interfaceName.orElse("") + "|" + protocol + "|"
+                    + kind.orElse("");
+            routes.put(key, new InventoryRoute(id("tr-", "route|" + nodeKey + "|" + key), destination, nextHop,
+                    interfaceName, protocol, Optional.empty(), Optional.of(true), Optional.of(false), Optional.empty(),
+                    kind));
+        }
+
+        /**
+         * A network the fabric knows of and cannot forward: it wins the lookup over a shorter prefix, so that a default
+         * route never takes it by guess. A configured route of the VRF (not a default) that covers it forwards it.
+         */
+        private void neverForwarding(Map<String, InventoryRoute> routes, String nodeKey, List<String> networks,
+                String why, List<Ipv4Prefix> configured) {
+            for (String text : networks) {
+                Optional<Ipv4Prefix> network = Ipv4Prefix.parse(text);
+                if (network.isEmpty()) {
+                    continue;
+                }
+                Ipv4Prefix p = network.get();
+                boolean covered = configured.stream().anyMatch(c -> p.length() == 0 ? c.length() == 0
+                        : c.length() > 0 && c.contains(p));
+                if (!covered) {
+                    fabricRoute(routes, nodeKey, p.toString(), Optional.empty(), Optional.empty(), why, Optional.empty());
+                }
+            }
         }
 
         // ---- step 1/2: units, nodes, candidate attachments -------------------------------------------------------
@@ -323,25 +689,37 @@ public final class TopologyBuilder {
                         if (host.isEmpty()) {
                             continue;
                         }
-                        Optional<Ipv4Prefix> prefix = host.get().prefix()
-                                .or(() -> connectedPrefix(ctx.get(), iface.name(), host.get().host()));
-                        boolean managementDerived = false;
-                        if (prefix.isEmpty() && InventoryAddress.ROLE_CLUSTER_VIRTUAL.equals(address.role())) {
-                            Integer length = managementMasks.get(host.get().hostText());
-                            if (length != null) {
-                                prefix = Optional.of(new Ipv4Prefix(host.get().host(), length));
-                                managementDerived = true;
-                            }
+                        String addressKey = nodeId + "|" + iface.name() + "|" + host.get().hostText();
+                        Optional<Ipv4Prefix> prefix = host.get().prefix();
+                        PrefixSource source = PrefixSource.ADDRESS;
+                        if (prefix.isEmpty()) {
+                            Optional<RouteNetworks.Found> routed = RouteNetworks.find(ctx.get(), iface.name(),
+                                    host.get().hostText());
+                            prefix = routed.flatMap(f -> Ipv4Prefix.parse(f.cidr()));
+                            source = routed.filter(RouteNetworks.Found::withoutNextHop).isPresent()
+                                    ? PrefixSource.ROUTE_WITHOUT_NEXT_HOP : PrefixSource.CONNECTED_ROUTE;
+                        }
+                        Integer managementLength = InventoryAddress.ROLE_CLUSTER_VIRTUAL.equals(address.role())
+                                ? managementMasks.get(host.get().hostText()) : null;
+                        if (prefix.isEmpty() && managementLength != null) {
+                            prefix = Optional.of(new Ipv4Prefix(host.get().host(), managementLength));
+                            source = PrefixSource.MANAGEMENT;
+                        } else if (prefix.isPresent() && managementLength != null) {
+                            managementAgrees.put(addressKey, prefix.get().length() == managementLength);
                         }
                         if (prefix.isEmpty()) {
+                            prefixSources.put(addressKey, PrefixSource.UNKNOWN);
                             conflict(ConflictKind.ADDRESS_PREFIX_UNKNOWN, Optional.of(d.deviceId()), Optional.empty(),
                                     Optional.of(context), Optional.empty(), Optional.empty(), List.of(nodeId));
                             continue;
                         }
+                        prefixSources.put(addressKey, source);
+                        boolean managementDerived = source == PrefixSource.MANAGEMENT;
+                        boolean fromRouteWithoutNextHop = source == PrefixSource.ROUTE_WITHOUT_NEXT_HOP;
                         Ipv4Prefix.HostAddress withLength = new Ipv4Prefix.HostAddress(host.get().host(),
                                 Optional.of(prefix.get().length()));
                         final Optional<Ipv4Prefix> bound = prefix;
-                        boolean corroborated = !managementDerived && ctx.get().routes().stream().anyMatch(r -> isConnected(r)
+                        boolean corroborated = !managementDerived && !fromRouteWithoutNextHop && ctx.get().routes().stream().anyMatch(r -> isConnected(r)
                                 && r.interfaceName().filter(iface.name()::equals).isPresent()
                                 && Ipv4Prefix.parse(r.destination()).filter(bound.get()::equals).isPresent());
                         boolean warp = checkPoint && iface.name().toLowerCase(Locale.ROOT).startsWith(WARP_PREFIX);
@@ -616,15 +994,25 @@ public final class TopologyBuilder {
                 Components comps = new Components();
                 nodes.forEach(comps::add);
                 List<String> nodeList = List.copyOf(nodes);
+                // Fabric VRFs are left out of the joins between devices: two of them on one network are two networks.
+                List<String> fabric = nodeList.stream().filter(this::fabricVrf).toList();
+                List<String> devicesHere = nodeList.stream().filter(n -> !fabricVrf(n)).toList();
                 if (prefix.globallyReachable()) {
-                    nodeList.forEach(n -> comps.union(nodeList.get(0), n));
+                    List<String> joined = fabric.size() > 1 ? devicesHere : nodeList;
+                    joined.forEach(n -> comps.union(joined.get(0), n));
                 } else {
-                    for (int i = 0; i < nodeList.size(); i++) {
-                        for (int j = i + 1; j < nodeList.size(); j++) {
-                            if (corroborated(nodeList.get(i), nodeList.get(j), members)) {
-                                comps.union(nodeList.get(i), nodeList.get(j));
+                    for (int i = 0; i < devicesHere.size(); i++) {
+                        for (int j = i + 1; j < devicesHere.size(); j++) {
+                            if (corroborated(devicesHere.get(i), devicesHere.get(j), members)) {
+                                comps.union(devicesHere.get(i), devicesHere.get(j));
                             }
                         }
+                    }
+                }
+                if (!prefix.globallyReachable()) {
+                    joinHsrpPairs(members, comps);
+                    if (fabric.size() == 1) {
+                        joinFabric(fabric.get(0), devicesHere, members, comps);
                     }
                 }
                 int componentsBefore = (int) nodes.stream().map(comps::find).distinct().count();
@@ -678,10 +1066,8 @@ public final class TopologyBuilder {
                     String segmentId = id("ts-", "segment|" + prefix + "|" + String.join(",", componentMembers));
                     segments.add(new Segment(segmentId, Optional.of(prefix), kind, Optional.empty()));
                     Map<String, String> hostOwner = new TreeMap<>();
-                    for (Candidate c : members) {
-                        if (!componentMembers.contains(c.nodeId())) {
-                            continue;
-                        }
+                    for (Candidate c : holders(members.stream().filter(m -> componentMembers.contains(m.nodeId())).toList(),
+                            segmentId)) {
                         segmentOfCandidate.put(c.key(), segmentId);
                         attachments.add(toAttachment(c, segmentId));
                         String owner = hostOwner.putIfAbsent(c.host().hostText(), c.nodeId());
@@ -722,6 +1108,31 @@ public final class TopologyBuilder {
                 statuses.put(id, OverrideStatus.APPLIED);
             }
             statuses.forEach((id, status) -> results.add(new OverrideResult(id, status, Optional.empty())));
+        }
+
+        private boolean fabricVrf(String nodeId) {
+            return nodesById.get(nodeId).kind() == NodeKind.FABRIC_VRF;
+        }
+
+        /**
+         * The fabric joins the devices a route corroborates it with -- unless the joined network would then hold one
+         * address twice, which makes them duplicates of each other: then it joins none of them.
+         */
+        private void joinFabric(String fabric, List<String> devicesHere, List<Candidate> members, Components comps) {
+            List<String> linked = devicesHere.stream().filter(n -> corroborated(fabric, n, members)).toList();
+            Set<String> roots = new TreeSet<>();
+            linked.forEach(n -> roots.add(comps.find(n)));
+            roots.add(comps.find(fabric));
+            Map<String, String> holder = new TreeMap<>();
+            for (Candidate c : members) {
+                if (roots.contains(comps.find(c.nodeId()))) {
+                    String other = holder.putIfAbsent(c.host().hostText(), c.nodeId());
+                    if (other != null && !other.equals(c.nodeId()) && c.claim().isEmpty()) {
+                        return;
+                    }
+                }
+            }
+            linked.forEach(n -> comps.union(fabric, n));
         }
 
         private static boolean allPairsDeclaredApart(Map<String, List<String>> componentNodes, Set<List<String>> apart) {
@@ -854,7 +1265,8 @@ public final class TopologyBuilder {
                 }
             }
             // Holders never change below: a cloud carries no address, so one index serves the whole pass.
-            NextHopResolver resolver = new NextHopResolver(List.copyOf(nodesById.values()), segments, attachments);
+            NextHopResolver resolver = new NextHopResolver(List.copyOf(nodesById.values()), segments, attachments,
+                    disputedAddresses);
             List<Node> routing = nodesById.values().stream().filter(n -> n.kind() != NodeKind.CLOUD)
                     .sorted(Comparator.comparing(Node::nodeId)).toList();
             Map<String, Integer> edgeCounts = new TreeMap<>();
@@ -933,6 +1345,8 @@ public final class TopologyBuilder {
                 inventory.add(inventoryLine(d.deviceId(), d.latestRun().map(InventoryRun::runId),
                         d.latestRun().map(InventoryRun::collectedAt), d.clusterMemberRef()));
             }
+            input.switches().forEach(s -> inventory.add(switchLine(s.deviceId(), s.stamp())));
+            input.fabrics().forEach(f -> inventory.add(fabricLine(f.deviceId(), f.stamp())));
             List<String> overrides = new ArrayList<>();
             for (TopologyLinkOverride o : input.overrides()) {
                 overrides.add(o.overrideId() + "|" + o.revokedAt().map(Object::toString).orElse("") + "|"
@@ -948,6 +1362,16 @@ public final class TopologyBuilder {
             Optional<String> clusterMemberRef) {
         return deviceId + "|" + runId.orElse("") + "|" + collectedAt.map(Instant::toString).orElse("") + "|"
                 + clusterMemberRef.map(TopologyBuilder::sha256).orElse("");
+    }
+
+    /** One switch's contribution to the inventory fingerprint: the read runs its facts come from. */
+    static String switchLine(String deviceId, String stamp) {
+        return "switch|" + deviceId + "|" + stamp;
+    }
+
+    /** One fabric's contribution to the inventory fingerprint: the class reads its facts come from. */
+    static String fabricLine(String deviceId, String stamp) {
+        return "fabric|" + deviceId + "|" + stamp;
     }
 
     /** The inventory fingerprint of a set of {@link #inventoryLine} values (order independent). */

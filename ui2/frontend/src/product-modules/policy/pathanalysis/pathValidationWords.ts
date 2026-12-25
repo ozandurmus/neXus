@@ -212,10 +212,10 @@ export type ValidationHopView =
 
 /**
  * What the verification says about one hop of the result: its recorded state, "beyond the cap" for a unit hop of the
- * verified branch that was not planned, nothing for a cloud node or a hop of another branch.
+ * verified branch that was not planned, nothing for a cloud node, a switch, a fabric or a hop of another branch.
  */
 export function hopValidation(validation: PathValidation | null, branchId: string | undefined, branch: PathBranch, hop: PathHop): ValidationHopView {
-  if (!validation || branch.branch_id !== branchId || hop.node_kind === "CLOUD") return { kind: "none" };
+  if (!validation || branch.branch_id !== branchId || hop.node_kind === "CLOUD" || hop.node_kind === "ROUTER" || hop.node_kind === "FABRIC_VRF") return { kind: "none" };
   const found = validation.hops.find((h) => h.branch_id === branch.branch_id && h.hop_index === hop.hop_index);
   if (found) return { kind: "validated", hop: found };
   const last = Math.max(0, ...validation.hops.map((h) => h.hop_index));

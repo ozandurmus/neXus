@@ -68,7 +68,8 @@ public final class ReportsController {
     public record ReportRequest(String template_id, String from, String to, String framework, String projection,
             String format, String policy_id, String outcome, Boolean include_blocks_appendix, String assessment_id,
             String license_scope, String proposal_id, String finding_queue, Integer unused_days, String finding_action,
-            String access_run_id, String labels) {
+            String access_run_id, String labels,
+            String source_addresses) {
     }
 
     private static final ObjectMapper JSON = new ObjectMapper();
@@ -113,6 +114,7 @@ public final class ReportsController {
             m.put("license_scope_parameter", t.licenseScopeParameter());
             m.put("policy_proposal_parameters", t.policyProposalParameters());
             m.put("access_run_parameter", t.accessRunParameter());
+            m.put("source_reach_parameters", t.sourceReachParameters());
             // DEVICE or POLICY where the report takes the label filter (`labels`); NONE where it cannot apply.
             m.put("label_parameter", t.labelTargets().name());
             m.put("missing_reads", service.missingDomainReads(actor, t));
@@ -175,7 +177,7 @@ public final class ReportsController {
             ReportParameters parameters = parameters(template, body);
             RunRow row = service.submit(actor(request), masked(request), template, parameters, projection(body), format);
             return ResponseEntity.status(202).cacheControl(CacheControl.noStore())
-                    .body(new ReportResponse(run(row, actor(request)), true));
+                    .body(new ReportResponse(run(row, actor(request), masked(request)), true));
         } catch (ReportParameters.Invalid e) {
             return error(400, e.code(), e.getMessage());
         } catch (ReportService.Refusal e) {
@@ -192,7 +194,7 @@ public final class ReportsController {
             ReportService.HistoryPage page = service.history(actor, masked(request), blankToNull(template),
                     blankToNull(state), blankToNull(before), limit);
             Map<String, Object> body = new LinkedHashMap<>();
-            body.put("runs", page.rows().stream().map(r -> run(r, actor)).toList());
+            body.put("runs", page.rows().stream().map(r -> run(r, actor, masked(request))).toList());
             body.put("next_cursor", page.nextCursor());
             body.put("total_matching", page.totalMatching());
             body.put("permissions", permissions(request));
@@ -211,7 +213,7 @@ public final class ReportsController {
         UUID id = uuid(runId);
         if (id == null) return error(400, "INVALID_ID", "Run ids are opaque UUIDs");
         try {
-            return ok(run(service.run(actor(request), masked(request), id), actor(request)), true);
+            return ok(run(service.run(actor(request), masked(request), id), actor(request), masked(request)), true);
         } catch (ReportService.Refusal e) {
             return error(e.status(), e.code(), e.getMessage());
         }
@@ -244,7 +246,7 @@ public final class ReportsController {
 
     // ---- helpers --------------------------------------------------------------------------------------------
 
-    private Map<String, Object> run(RunRow r, String actor) {
+    private Map<String, Object> run(RunRow r, String actor, boolean masked) {
         Map<String, Object> m = new LinkedHashMap<>();
         m.put("run_id", r.runId().toString());
         m.put("template_id", r.templateId());
@@ -252,7 +254,7 @@ public final class ReportsController {
         m.put("state", r.state());
         m.put("projection", r.projectionMode());
         m.put("format", r.format());
-        m.put("parameters", parse(r.parametersJson()));
+        m.put("parameters", parameters(parse(r.parametersJson()), masked));
         m.put("data_as_of", parse(r.dataAsOfJson()));
         m.put("plaintext_bytes", r.plaintextBytes());
         m.put("error_code", r.errorCode());
@@ -263,6 +265,17 @@ public final class ReportsController {
         // The requester is an actor fingerprint; the screen only needs to know whether it was this session.
         m.put("mine", actor != null && actor.equals(r.requestedBy()));
         return m;
+    }
+
+    /** A replay viewer reads the source addresses of a stored SRC-01 run masked, whoever asked for it. */
+    private Object parameters(Object stored, boolean masked) {
+        if (!masked || !(stored instanceof Map<?, ?> map)
+                || !(map.get(ReportParameters.SOURCE_ADDRESSES) instanceof String sources)) {
+            return stored;
+        }
+        Map<Object, Object> out = new LinkedHashMap<>(map);
+        out.put(ReportParameters.SOURCE_ADDRESSES, service.maskedText(sources));
+        return out;
     }
 
     private static Object parse(String json) {
@@ -293,6 +306,7 @@ public final class ReportsController {
                 body.finding_queue(), body.unused_days(), installationUnusedDays(), service.now())
                 .withFindingAction(body.finding_action())
                 .withAccessRun(template, body.access_run_id())
+                .withSourceReach(template, body.source_addresses())
                 .withLabels(template, body.labels());
     }
 

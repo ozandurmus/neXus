@@ -152,6 +152,15 @@ public class PrivacyMaskingResponseBodyAdvice implements ResponseBodyAdvice<Obje
             }
             return accessPath.body();
         }
+        if (body instanceof com.securityexpert.nexus.ui2.service.policy.SourceReachResponse sourceReach) {
+            // The source reach screen projects itself (SourceReachView: the pseudonyms of the SRC-01 report it exports);
+            // masking it again would give the screen other names than the file, and an unmasked body never reaches aiview.
+            if (Boolean.TRUE.equals(isReplayViewer)) {
+                if (!sourceReach.masked()) throw new IllegalStateException("source reach projection required");
+                if (response != null) response.getHeaders().set(MASKED_HEADER, "true");
+            }
+            return sourceReach.body();
+        }
         if (body instanceof com.securityexpert.nexus.ui2.service.label.LabelResponse labels) {
             // Labels project themselves (LabelService: the same device, cluster and policy pseudonyms as the other screens,
             // operator-typed label names replaced, no name part); masking them again would change the pseudonyms.

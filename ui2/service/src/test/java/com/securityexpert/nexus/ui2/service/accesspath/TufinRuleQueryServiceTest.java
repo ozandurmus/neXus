@@ -120,7 +120,8 @@ class TufinRuleQueryServiceTest {
                 "ruleUid", "tufinRuleId", "action", "ruleType", "sources", "sourceNegated", "sourceZones", "destinations",
                 "destinationNegated", "destinationZones", "sourceZoneType", "destinationZoneType", "ownNetworks", "openPorts",
                 "opensNonWeb", "services", "serviceNegated", "applications", "urlCategories", "sourceMembers",
-                "destinationMembers", "serviceMembers", "coveringDrop", "comment", "askedSources", "askedDestinations"),
+                "destinationMembers", "serviceMembers", "coveringDrop", "comment", "askedSources", "askedDestinations",
+                "defaultPortsReadAt", "unknownPortApplications"),
                 List.copyOf(row.keySet()));
         assertEquals("synthetic-rule-name", row.get("ruleName"));
         assertEquals(List.of("tcp/443"), row.get("openPorts"));
@@ -153,6 +154,28 @@ class TufinRuleQueryServiceTest {
 
         var unmaskable = new TufinRuleQueryService(store, connection, null, null);
         assertEquals(503, assertThrows(AccessPathService.Refusal.class, () -> unmaskable.run(runId, true)).status());
+    }
+
+    @Test
+    void theLineSaysWhereApplicationDefaultPortsCameFromAlsoInTheMaskedViewAndTheExport() throws Exception {
+        String runId = finishedRun();
+        Map<String, Object> stored = MAPPER.readValue(store.rows.get(0).ruleJson(),
+                new com.fasterxml.jackson.core.type.TypeReference<java.util.LinkedHashMap<String, Object>>() { });
+        stored.put("defaultPortsReadAt", "2026-12-24T08:00:00Z");
+        stored.put("unknownPortApplications", List.of("synthetic-object"));
+        store.rows = List.of(new TufinRuleQueryStore.ResultRow("HIT", store.rows.get(0).group(), write(stored)));
+
+        Map<String, Object> raw = list(service.rows(runId, 1, "HIT", 0, false), "rows").get(0);
+        assertEquals("The application's default ports from Overwatch's Panorama read of 2026-12-24T08:00:00Z. "
+                + "Default ports not known for: synthetic-object.", raw.get("portsNote"));
+
+        Map<String, Object> masked = list(service.rows(runId, 1, "HIT", 0, true), "rows").get(0);
+        assertMasked(masked);
+        assertEquals("2026-12-24T08:00:00Z", masked.get("defaultPortsReadAt"));
+        assertTrue(((String) masked.get("portsNote")).contains("Panorama read of 2026-12-24T08:00:00Z"));
+        Map<String, Object> exported = list(service.export(runId, true), "firewalls").get(0);
+        assertMasked(exported);
+        assertEquals(masked.get("portsNote"), list(exported, "hits").get(0).get("portsNote"));
     }
 
     @Test
@@ -272,6 +295,31 @@ class TufinRuleQueryServiceTest {
         for (String secret : List.of("synthetic-policy", "FW-TANGO-04", "FW-NOWHERE-09")) {
             assertFalse(json.contains(secret), secret + " in " + json);
         }
+    }
+
+    @Test
+    void aLineJudgedWithThePublicNetworksOnlyIsAGapThatMakesTheCommandPartialAndIsMasked() throws Exception {
+        String runId = finishedRun();
+        store.result = write(Map.of("unknownTargets", List.of()));
+        store.firewalls.set(0, new TufinRuleQueryStore.Firewall(1, "2", "FW-TANGO-04", "Checkpoint", "DOM-SYNTHETIC", "DONE",
+                null, write(Map.of("kind", "FIREWALL", "ownNetworksMissing", "NOT_IN_INVENTORY", "interfaceNetworks",
+                        List.of())), READ));
+        store.rows = List.of();
+
+        assertEquals(List.of(Map.of("firewall", "FW-TANGO-04", "publicNetworksOnly", true, "reason", "NOT_IN_INVENTORY")),
+                service.run(runId, false).get("ownNetworkGaps"));
+        Map<String, Object> masked = service.run(runId, true);
+        assertMasked(masked);
+        assertEquals(Boolean.TRUE, list(masked, "ownNetworkGaps").get(0).get("publicNetworksOnly"));
+
+        var unmasked = new TufinRuleQueryService(store, connection, null, null);
+        var arguments = TufinQueryCommand.Arguments.of(new String[] {"tufin-query", "--actor", "synthetic-operator", "--type",
+                "OPEN_FROM_INTERNET", "--public-networks", "198.51.100.0/24"});
+        int exit = new TufinQueryCommand().executeRules(connection, unmasked, arguments.actor(),
+                arguments.request("FW-TANGO-04\n"), "FW-TANGO-04\n", Duration.ofMinutes(1), time -> { },
+                new PrintStream(new ByteArrayOutputStream(), true, StandardCharsets.UTF_8),
+                new PrintStream(new ByteArrayOutputStream(), true, StandardCharsets.UTF_8));
+        assertEquals(TufinQueryCommand.PARTIAL, exit);
     }
 
     @Test

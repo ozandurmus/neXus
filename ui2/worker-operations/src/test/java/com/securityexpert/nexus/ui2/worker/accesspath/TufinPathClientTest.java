@@ -104,13 +104,17 @@ class TufinPathClientTest {
                 TufinPathClient.objects("20", TufinPathClient.Kind.NETWORK_OBJECTS, List.of("1", "2")));
         assertEquals("/securetrack/api/devices/20/services?name=a%20b%2F..%3Fx%3D1&start=0&count=50",
                 TufinPathClient.objectsByName("20", TufinPathClient.Kind.SERVICES, "a b/..?x=1"));
-        for (String built : List.of(TufinPathClient.DEVICES, TufinPathClient.ruleSearch("20", "a&b=c"),
+        assertEquals("/securetrack/api/devices/20/interfaces", TufinPathClient.interfaces("20"));
+        assertThrows(IllegalArgumentException.class, () -> TufinPathClient.interfaces("20/.."));
+        for (String built : List.of(TufinPathClient.DEVICES, TufinPathClient.interfaces("20"),
+                TufinPathClient.ruleSearch("20", "a&b=c"),
                 TufinPathClient.objectsByName("20", TufinPathClient.Kind.SERVICES, "x&y#z"))) {
             assertTrue(TufinPathClient.approved(built), built);
         }
         for (String refused : List.of("/securetrack/api/devices/20/rules?uid=UID-7", "/securetrack/api/devices/20",
                 "/securetrack/api/devices/../users", "/securetrack/api/users", "/securetrack/api/devices?x=1",
                 "https://other.example/securetrack/api/devices", "/securetrack/api/devices/20/network_objects/1/usage",
+                "/securetrack/api/devices/20/interfaces?count=1", "/securetrack/api/devices/20/interfaces/1",
                 "/securetrack/api/rule_search/20?search_text=text&start=0&count=5")) {
             assertFalse(TufinPathClient.approved(refused), refused);
             assertThrows(IllegalArgumentException.class, () -> client().read(refused), refused);

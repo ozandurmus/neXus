@@ -66,7 +66,8 @@ public final class TufinQueryCommand implements CliCommand {
             leave the company and of any shared record. The Tufin server, login and credential reference are never printed.
 
             Rule queries (--type). Standard input holds firewall or policy names from the Tufin device list, one per line;
-            an unknown name is listed in the answer. The types:
+            an unknown name is listed in the answer. A firewall line with accessListBindingsFrom TUFIN_INTERFACE_LIST had its
+            access lists bound to interfaces by Tufin's interface list, not by the rule list. The types:
               OPEN_FROM_INTERNET  from any or an external address to own public networks or a firewall's own subnets
               OPEN_TO_INTERNET    from own public networks or own subnets to any or an external address
               ANY_ANY             permit rules with source and destination both any

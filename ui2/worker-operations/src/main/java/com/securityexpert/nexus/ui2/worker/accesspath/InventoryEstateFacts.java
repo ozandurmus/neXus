@@ -13,6 +13,8 @@ import java.util.Set;
 import java.util.TreeSet;
 import java.util.function.Function;
 import java.util.function.Predicate;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 import com.securityexpert.nexus.ui2.accesspath.rulequery.FirewallContext;
 import com.securityexpert.nexus.ui2.persistence.device.DeviceDeclaredNameRepository;
@@ -26,15 +28,24 @@ import com.securityexpert.nexus.ui2.persistence.device.inventory.InventoryContex
 import com.securityexpert.nexus.ui2.persistence.device.inventory.InventoryInterface;
 import com.securityexpert.nexus.ui2.persistence.device.inventory.InventoryRoute;
 import com.securityexpert.nexus.ui2.persistence.device.inventory.InventoryRun;
+import com.securityexpert.nexus.ui2.persistence.device.inventory.RouteNetworks;
 import com.securityexpert.nexus.ui2.persistence.runtime.EndpointAddress;
 
 /**
  * The inventory side of a rule query. A Tufin firewall is found by its exact name: the device's observed hostname, else the
  * cluster of that name (all its members), else the declared name, else the management address the Tufin device list carries
- * for it. A name or address two unrelated devices carry finds none. The firewalls of a policy are those
+ * for it. A name or address two unrelated devices carry finds none. A Check Point virtual system none of these finds is found
+ * by the name its gateways report for it. The firewalls of a policy are those
  * {@link PolicyBindings} names, each in the virtual system it is bound in. Lives for one run.
  */
 final class InventoryEstateFacts implements EstateFacts {
+
+    /** One part of {@code device_inventory_run.virtual_systems}: {@code Name (VSID n)}; a part without a name is no match. */
+    private static final Pattern VIRTUAL_SYSTEM = Pattern.compile("([^,]+) \\(VSID ([0-9]{1,9})\\)");
+
+    /** A virtual system as one gateway reports it; {@code owner} is its cluster, or the gateway when it has none. */
+    private record Reported(String owner, String vsid, InventoryRun run) {
+    }
 
     private final DeviceReadRepository devices;
     private final DeviceInventoryRepository inventory;
@@ -45,6 +56,7 @@ final class InventoryEstateFacts implements EstateFacts {
     private Map<String, DeviceDeclaredNameRepository.DeclaredName> declared;
     private Map<String, Integer> addressUse;
     private List<TufinDevice> listed = List.of();
+    private Map<String, List<Reported>> virtualSystems;
 
     InventoryEstateFacts(DeviceReadRepository devices, DeviceInventoryRepository inventory,
             DevicePolicyInstallRepository installs, DeviceDeclaredNameRepository declaredNames, PolicyBindings bindings) {
@@ -74,8 +86,56 @@ final class InventoryEstateFacts implements EstateFacts {
             if (several(found)) return Facts.missing("AMBIGUOUS_IN_INVENTORY");
         }
         if (found.isEmpty()) found = byAddress(name, family, ofVendor);
-        if (found.isEmpty()) return Facts.missing("NOT_IN_INVENTORY");
+        if (found.isEmpty()) {
+            return family == FirewallContext.Family.CHECK_POINT ? virtualSystem(name, ofVendor)
+                    : Facts.missing("NOT_IN_INVENTORY");
+        }
         return facts(found);
+    }
+
+    /**
+     * The networks of inventory context {@code n}, when the exact name is reported by the members of exactly one cluster or
+     * standalone gateway, each with VSID {@code n}. The installed policy stays unknown: what is stored of a gateway is its own,
+     * not its virtual system's.
+     */
+    private Facts virtualSystem(String name, List<DeviceSummaryRecord> checkPoint) {
+        List<Reported> reported = reported(checkPoint).getOrDefault(name, List.of());
+        if (reported.stream().map(Reported::owner).distinct().count() != 1
+                || reported.stream().map(Reported::vsid).distinct().count() != 1) {
+            return Facts.missing("NOT_IN_INVENTORY");
+        }
+        Set<String> networks = new LinkedHashSet<>();
+        Set<String> outside = new LinkedHashSet<>();
+        outside.add("outside");
+        Map<String, Boolean> zones = new HashMap<>();
+        Instant oldest = null;
+        for (Reported member : reported) {
+            for (InventoryContext context : member.run().contexts()) {
+                if (!member.vsid().equals(context.context())) continue;
+                context(context, networks, outside, zones);
+                Instant at = member.run().collectedAt();
+                if (oldest == null || at.isBefore(oldest)) oldest = at;
+            }
+        }
+        if (oldest == null) return Facts.missing("NOT_IN_INVENTORY");
+        return new Facts(null, new ArrayList<>(networks), outside, zones, null, oldest, true);
+    }
+
+    /** Every virtual system name of the Check Point gateways' latest runs; read once per run of a query. */
+    private Map<String, List<Reported>> reported(List<DeviceSummaryRecord> checkPoint) {
+        if (virtualSystems != null) return virtualSystems;
+        virtualSystems = new HashMap<>();
+        for (DeviceSummaryRecord device : checkPoint) {
+            InventoryRun run = inventory.findLatestRun(device.deviceId()).orElse(null);
+            if (run == null || run.virtualSystems().isEmpty()) continue;
+            String owner = device.clusterMemberRef().map(c -> "cluster " + c).orElse("device " + device.deviceId());
+            for (String part : run.virtualSystems().get().split(", ")) {
+                Matcher m = VIRTUAL_SYSTEM.matcher(part);
+                if (!m.matches()) continue;
+                virtualSystems.computeIfAbsent(m.group(1), k -> new ArrayList<>()).add(new Reported(owner, m.group(2), run));
+            }
+        }
+        return virtualSystems;
     }
 
     private static boolean several(List<DeviceSummaryRecord> found) {
@@ -359,13 +419,20 @@ final class InventoryEstateFacts implements EstateFacts {
         boolean knownExit = context.interfaces().stream().anyMatch(i -> defaults.contains(i.name()));
         for (InventoryInterface iface : context.interfaces()) {
             for (InventoryAddress address : iface.addresses()) {
-                String network = network(address);
+                String network = network(context, iface.name(), address);
                 if (network != null) networks.add(network);
             }
             if (knownExit) {
                 iface.zone().ifPresent(zone -> zones.merge(zone, defaults.contains(iface.name()), Boolean::logicalOr));
             }
         }
+    }
+
+    /** As below; an address collected without a mask takes the network its routes prove ({@link RouteNetworks}). */
+    private static String network(InventoryContext context, String interfaceName, InventoryAddress address) {
+        String own = network(address);
+        if (own == null || address.address().contains("/")) return own;
+        return RouteNetworks.find(context, interfaceName, address.address()).map(RouteNetworks.Found::cidr).orElse(own);
     }
 
     /** {@code a.b.c.d/len} of an IPv4 interface address as its network; {@code null} for loopback, link-local and unset. */

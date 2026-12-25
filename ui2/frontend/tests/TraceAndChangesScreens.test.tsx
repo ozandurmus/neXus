@@ -32,13 +32,13 @@ function stub(overrides: Record<string, unknown> = {}) {
 const themed = (node: React.ReactElement) => <ThemeProvider theme={m3Theme}>{node}</ThemeProvider>;
 afterEach(() => { vi.unstubAllGlobals(); window.history.replaceState(null, "", "/"); });
 
-describe("Trace (C3): one screen, two modes", () => {
+describe("Trace (C3): one screen, its modes", () => {
   it("opens on the topology path, with the advanced fields collapsed behind one disclosure", () => {
     stub();
     render(themed(<TraceScreen />));
     expect(screen.getByRole("heading", { name: "Trace" })).toBeInTheDocument();
     const tabs = screen.getByRole("tablist", { name: "Trace modes" });
-    expect(within(tabs).getAllByRole("tab").map(t => t.textContent)).toEqual(["Topology path", "Policy rule lookup"]);
+    expect(within(tabs).getAllByRole("tab").map(t => t.textContent)).toEqual(["Topology path", "Policy rule lookup", "Source reach", "Network map"]);
     expect(within(tabs).getByRole("tab", { name: "Topology path" })).toHaveAttribute("aria-selected", "true");
     expect(screen.getByLabelText(/^Source\s*\*?$/)).toBeInTheDocument();
     const advanced = screen.getByTestId("path-advanced");
@@ -86,7 +86,9 @@ describe("Trace (C3): one screen, two modes", () => {
 
   it("reads the mode from the address, defaulting to the path", () => {
     expect(traceModeFromUrl("lookup")).toBe("lookup");
+    expect(traceModeFromUrl("reach")).toBe("reach");
     expect(traceModeFromUrl("path")).toBe("path");
+    expect(traceModeFromUrl("map")).toBe("map");
     expect(traceModeFromUrl(null)).toBe("path");
     expect(traceModeFromUrl("junk")).toBe("path");
   });

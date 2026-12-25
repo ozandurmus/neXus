@@ -8,7 +8,6 @@ import Typography from "@mui/material/Typography";
 
 import type { PathBranch, PathHop, PathResult, PathReturnHop, PathRoute, PathRule, PathSecurity, PathTuple, PathValidation, TopologySnapshotView } from "../../../auth/adminApi";
 import { M3Button } from "../../../ui-kit/M3Widgets";
-import { VendorBadge } from "../../../ui-kit/States";
 import { PillRow, StatusPill } from "../../../ui-kit/StatusPill";
 import { Timestamp } from "../../../ui-kit/Timestamp";
 import { MONO, m3 } from "../../../theme/m3Theme";
@@ -22,6 +21,7 @@ import {
   buildPathDiagramModel,
   segmentPrefix,
 } from "./PathDiagram";
+import { UnitBadge, unitName } from "./HopUnit";
 import { HopDeviceBadge, HopDeviceCheck, PathValidationPanel } from "./PathValidationPanel";
 import { hopValidation, verifiedBranchId, type ValidationHopView } from "./pathValidationWords";
 import { TIME_LIMITED_VERDICT_SENTENCE, VERDICT_SENTENCE, branchEndCode, decidingRuleScheduleConditional, dependsOn, explain, pathRuleTimeLine, ruleLabel, ruleWithheld, skippedExpiredNote, verdictTone, verdictWord } from "./pathWords";
@@ -286,8 +286,8 @@ export function HopCard({
         <Box component="span" sx={{ width: 28, height: 28, borderRadius: "14px", display: "grid", placeItems: "center", bgcolor: m3.secondaryContainer, color: m3.onSecondaryContainer, fontWeight: 700, fontSize: 13, flex: "none" }} aria-label={`Hop ${hop.hop_index}`}>
           {hop.hop_index}
         </Box>
-        <VendorBadge vendor={hop.vendor} />
-        <Typography component="h5" sx={{ ...TYPE.section, m: 0, fontFamily: MONO, fontSize: 14, overflowWrap: "anywhere" }}>{hop.node_id}</Typography>
+        <UnitBadge hop={hop} />
+        <Typography component="h5" sx={{ ...TYPE.section, m: 0, fontFamily: MONO, fontSize: 14, overflowWrap: "anywhere" }}>{unitName(hop)}</Typography>
         <Stack direction="row" spacing={0.75} alignItems="center" flexWrap="wrap" useFlexGap sx={{ ml: "auto" }}>
           <StatusPill tone={verdictTone(hop.verdict)} word={verdictWord(hop.verdict)} fact="hop-verdict"
             suffix={hop.verdict === "CONDITIONAL" ? `own: ${verdictWord(hop.own_verdict)}` : blocking ? "blocking hop" : null} />
@@ -324,6 +324,7 @@ export function HopCard({
         <Fact label="Context">
           {hop.context}{hop.routing_context ? ` · ${hop.routing_context}` : ""}
           {hop.policy_collected_at ? <> · policy collected <Timestamp at={hop.policy_collected_at} age /></> : null}
+          {hop.evidence_collected_at ? <> · routes read <Timestamp at={hop.evidence_collected_at} age /></> : null}
         </Fact>
       </Box>
       {stale && (
@@ -371,7 +372,7 @@ function ReturnHopRow({ hop }: { readonly hop: PathReturnHop }) {
   return (
     <Box component="li" sx={{ display: "grid", gap: 1.5, gridTemplateColumns: "28px repeat(auto-fit, minmax(180px, 1fr))", alignItems: "start", p: 1, borderRadius: `${RADIUS.pill}px`, bgcolor: m3.scLow }}>
       <Box component="span" sx={{ width: 24, height: 24, borderRadius: "12px", display: "grid", placeItems: "center", border: `1px solid ${m3.outline}`, fontSize: 12, fontWeight: 700 }} aria-label={`Return hop ${hop.hop_index}`}>{hop.hop_index}</Box>
-      <Typography component="span" sx={{ fontFamily: MONO, fontSize: TYPE.mono.fontSize, overflowWrap: "anywhere" }}>{hop.node_id}</Typography>
+      <Typography component="span" sx={{ fontFamily: MONO, fontSize: TYPE.mono.fontSize, overflowWrap: "anywhere" }}>{unitName(hop)}</Typography>
       <Typography component="span" variant="body2">{hop.src} → {hop.dst}{hop.reverse_translated ? " · reverse-translated" : ""}</Typography>
       <Typography component="span" variant="body2"><RouteText route={hop.route} /> · out <EndpointText e={hop.egress} /></Typography>
       {hop.reasons.length > 0 && <Typography component="span" variant="body2" sx={{ color: m3.onSurfaceVar }}>{hop.reasons.map(explain).join(" ")}</Typography>}
@@ -433,8 +434,17 @@ function RuleTimeLine({ rule, asOf, testId }: { readonly rule: PathRule; readonl
   return <Box component="span" data-testid={testId} data-time-state={rule.time_status} sx={{ display: "block", color: m3.onSurfaceVar }}>{line}</Box>;
 }
 
+/** A fabric VRF's entries for networks it knows of and cannot forward to: they are not routes. */
+const NEVER_FORWARDING: Readonly<Record<string, string>> = {
+  "learned-not-read": "learned over an L3Out, not read",
+  "routes-not-read": "routing configuration not read",
+  "shared-from-other-vrf": "shared from another VRF",
+};
+
 function RouteText({ route }: { readonly route: PathRoute | null }) {
   if (!route) return <Muted>No route</Muted>;
+  const notForwarding = NEVER_FORWARDING[route.protocol];
+  if (notForwarding) return <>{route.destination} · {notForwarding}</>;
   if (route.next_hop_kind === "DISCARD") return <>{route.destination} · discard route ({route.protocol})</>;
   return (
     <>

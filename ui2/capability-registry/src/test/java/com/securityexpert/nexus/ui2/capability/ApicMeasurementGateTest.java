@@ -68,13 +68,15 @@ class ApicMeasurementGateTest {
     }
 
     private static List<GateRow> apicRows() {
-        return fixture().stream().filter(row -> row.vendor().equals("cisco_apic")).toList();
+        // The regular read's rows (apic_read_*, V443) are pinned by ApicReadTest (job-engine).
+        return fixture().stream().filter(row -> row.vendor().equals("cisco_apic") && !row.gateId().startsWith("apic_read_"))
+                .toList();
     }
 
     @Test
     void theFixtureHoldsExactlyTheEighteenProposalLiteralsAsMeasurementOnlyReads() {
         List<GateRow> rows = apicRows();
-        assertEquals(18, rows.size(), "exactly the 18 proposal rows, nothing else for cisco_apic");
+        assertEquals(18, rows.size(), "exactly the 18 proposal rows as measurement rows");
         for (GateRow row : rows) {
             assertTrue(row.gateId().startsWith("apic_measure_"), row.gateId());
             String expected = PROPOSAL.get(row.gateId().substring("apic_measure_".length()));

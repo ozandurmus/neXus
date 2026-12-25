@@ -44,10 +44,11 @@ class ReportMaskingBytesTest {
      * ACI-01 takes one assessment id and is CSV only: {@code CutoverImpactReportTest} scans its masked bytes. POL-01 takes
      * one proposal or one policy queue: {@link #maskedPolicyReportFilesOfAProposalAndOfEveryQueueCarryNoRawIdentity} scans
      * its masked PDF, XLSX and CSV bytes. ACC-01 takes one stored access path run, already masked by the access path
-     * service: {@code AccessPathReportBuilderTest} scans its masked bytes.
+     * service: {@code AccessPathReportBuilderTest} scans its masked bytes. SRC-01 reads pasted addresses, stored policies and
+     * inventory: {@code SourceReachReportBuilderTest} scans its masked bytes.
      */
     @ParameterizedTest
-    @EnumSource(value = ReportTemplate.class, mode = EnumSource.Mode.EXCLUDE, names = {"ZM_01", "ACI_01", "POL_01", "ACC_01", "EXP_01"})
+    @EnumSource(value = ReportTemplate.class, mode = EnumSource.Mode.EXCLUDE, names = {"ZM_01", "ACI_01", "POL_01", "ACC_01", "EXP_01", "SRC_01"})
     void maskedFilesOfEveryReportCarryNoRawIdentity(ReportTemplate template) throws Exception {
         ReportDocument doc = ReportBuilder.forTemplate(template).build(ReportFixtures.context(template), new ReportFixtures.Data());
         ReportDocument masked = ReportFixtures.masker().project(doc, ProjectionMode.MASKED);

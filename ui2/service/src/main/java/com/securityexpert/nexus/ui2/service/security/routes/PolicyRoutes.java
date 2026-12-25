@@ -54,6 +54,9 @@ public final class PolicyRoutes {
             Map.entry("GET /api/v2/zone-matrix/findings/*/witness", ActionRegistry.ZONE_MATRIX_ZONES_READ),
             // PO record 2026-11-03 D-8 (path analysis A3): topology read, overrides, rebuild.
             Map.entry("GET /api/v2/topology", ActionRegistry.TOPOLOGY_READ),
+            Map.entry("GET /api/v2/topology/exits", ActionRegistry.TOPOLOGY_READ),
+            Map.entry("GET /api/v2/topology/map", ActionRegistry.TOPOLOGY_READ),
+            Map.entry("GET /api/v2/topology/map/nodes/*/routes", ActionRegistry.TOPOLOGY_READ),
             Map.entry("GET /api/v2/topology/overrides", ActionRegistry.TOPOLOGY_READ),
             Map.entry("POST /api/v2/topology/overrides", ActionRegistry.TOPOLOGY_OVERRIDE_WRITE),
             Map.entry("POST /api/v2/topology/overrides/*/revoke", ActionRegistry.TOPOLOGY_OVERRIDE_WRITE),
@@ -85,6 +88,8 @@ public final class PolicyRoutes {
             Map.entry("GET /api/v2/policy/offline-analyses/*", ActionRegistry.POLICY_READ),
             Map.entry("DELETE /api/v2/policy/offline-analyses/*", ActionRegistry.POLICY_OFFLINE_WRITE),
             Map.entry("POST /api/v2/policy/policies/*/lookup", ActionRegistry.POLICY_READ),
+            // PO 2026-12-24: source reach, a read-only computation over stored policies and inventory (masked for the replay viewer).
+            Map.entry("POST /api/v2/policy/source-reach", ActionRegistry.POLICY_READ),
             Map.entry("GET /api/v2/cutover/segments", ActionRegistry.CUTOVER_ASSESSMENT_READ),
             Map.entry("POST /api/v2/cutover/segments", ActionRegistry.CUTOVER_ASSESSMENT_WRITE),
             Map.entry("GET /api/v2/cutover/segments/*", ActionRegistry.CUTOVER_ASSESSMENT_READ),

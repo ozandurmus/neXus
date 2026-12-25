@@ -101,3 +101,28 @@ change. This replaces "Path queries run one at a time" of decision 1:
 - Measured before, one at a time: 13 path questions, 16 seconds each on average, 5 to 30 seconds, no failure. The worker logs
   the time of every answer (`access_path_pair_time`, times only). If four at a time make the answers slower,
   `NEXUS_ACCESS_PATH_PARALLEL` on `ui2-worker` lowers the number without a new version.
+
+## Amendment 2026-12-24 -- the interface list of a Cisco ASA
+
+PO approval given in chat on 2026-12-24 and recorded by the engineering session. On several ASA firewalls the rule list carries
+an access list without any interface, so the two internet queries answered `NOT READ` (`NO_ACCESS_LIST_BINDINGS`).
+
+1. **The request list grows by this read-only GET and nothing else**, for a Cisco ASA chosen by the user. The path is built from
+   the typed device id only.
+
+   | Request | Fixed parameters |
+   | --- | --- |
+   | `/securetrack/api/devices/{device}/interfaces` | none |
+
+   It is sent only when the rule list alone binds no access list to an interface, once per device and run. Limits, timeout,
+   retry, answer cap, certificate pin and parallelism are those of the other Tufin reads.
+2. **Binding.** Only the interface's name, `acl_name`, `direction` and `global` are read; no raw answer is stored or logged. An
+   access list is bound to the interfaces whose `acl_name` is exactly its name, with their direction (`in`/`inbound`,
+   `out`/`outbound`); `global` true binds it as a global list. An empty or other direction is not guessed.
+   Measured 2026-12-25 on four real devices: the list writes `INSIDE` and `OUTSIDE`. `INSIDE` is read as inbound: all 67 real
+   bindings are `access-group ... in` and none is `out` (`ASA_FGT_POLICY_SHAPE_MEASUREMENT_2026_11_14.md`). The meaning of
+   `OUTSIDE`, seen on lists that look like VPN tunnel lists, is not proven; it binds nothing.
+3. **Never open behind something unread.** A list no interface names stays unbound and its rules are left out with the existing
+   reason. An interface list that cannot be read, is empty or names no access list leaves the firewall as before.
+4. The firewall's line says that the binding came from the interface list, on the screen, in the export and in the command
+   output (`accessListBindingsFrom`). Which interface faces the internet is decided as before from the Overwatch inventory.

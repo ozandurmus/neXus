@@ -35,7 +35,7 @@
 #                   platform-shared's "/" takes every route no other module claims.
 #   route_class     the module's part of the route-to-action map (service.security.routes), merged by ModuleRoutes.
 #   route_golden    the module's rows of the route authorization decision table; the whole table
-#                   (route-authorization-decision-table.golden.txt) stays the concatenation of these files.
+#                   (route-authorization-decision-table.golden.txt) holds exactly the rows of these files together.
 #   frontend_api    the module's API client; ui2/frontend/src/auth/adminApi.ts re-exports every module file.
 # Checked by ModuleRoutesTest and RouteAuthorizationDecisionTableTest (service) and moduleMap.test.ts (frontend).
 
@@ -144,6 +144,7 @@ modules:
       - "/api/v2/scripts"
       - "/api/v2/operations/static-route"
       - "/api/v2/generic-device-checks"
+      - "/api/v2/generic-device-reads"
       - "/api/v2/support-bundles"
       - "/api/v2/devices/*/support-bundles"
       - "/api/v2/system-logs"
@@ -238,6 +239,7 @@ paths:
   #   changes          policy                policy section
   #   discovery        inventory/devices     devices section
   #   lifecycle        inventory/devices     devices section
+  #   topology         inventory/devices     devices section (routes and policy of APIC and NetScaler sources)
   #   device/configuration  configuration    configuration section
   #   failover         failover              operations section (module operations; unit kept separate from diagnostics, D2)
   #   diagnostic       diagnostics           operations section (module operations)
@@ -261,7 +263,7 @@ paths:
   # of the 4a table has its own Gradle slice, persistence-<unit>, which depends on the core only. A slice's catch-all is shared
   # too, so a new package in a slice is unmapped -> full suite until it is mapped here.
   #   persistence-policy         policy (incl. the estate-name reader), zonematrix, changes
-  #   persistence-devices        discovery (implementations), lifecycle
+  #   persistence-devices        discovery (implementations), lifecycle, topology, device/switchread
   #   persistence-configuration  device/configuration
   #   persistence-failover       failover
   #   persistence-diagnostics    diagnostic, supportbundle, snmp, logdetect, staticroute, pathvalidation, rouledger, accesspath
@@ -382,6 +384,8 @@ paths:
   # Read by the policy collector (worker/policy): producer devices, consumer policy.
   - {gradle: persistence-devices, package: persistence/discovery/, module: devices, contract: [devices, policy]}
   - {gradle: persistence-devices, package: persistence/lifecycle/, module: devices}
+  - {gradle: persistence-devices, package: persistence/device/switchread/, module: devices}
+  - {gradle: persistence-devices, package: persistence/topology/, module: devices}
   - {gradle: service, package: service/device/, module: devices}
   - {gradle: service, package: service/discovery/, module: devices}
   - {gradle: service, package: service/lifecycle/, module: devices}

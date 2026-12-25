@@ -275,7 +275,9 @@ class ZoneMatrixEvidenceReportWiringTest {
         for (ReportTemplate t : ReportTemplate.values()) {
             // ACI-01 takes an assessment id, not a date range: CutoverImpactReportTest pins its parameters.
             // POL-01 takes its own policy id with a finding queue (PolicyProposalReportTest pins its parameters).
-            if (t == ReportTemplate.ZM_01 || t == ReportTemplate.ACI_01 || t == ReportTemplate.POL_01) continue;
+            // SRC-01 takes an entry policy id (SourceReachReportBuilderTest pins its parameters).
+            if (t == ReportTemplate.ZM_01 || t == ReportTemplate.ACI_01 || t == ReportTemplate.POL_01
+                    || t == ReportTemplate.SRC_01) continue;
             assertEquals("INVALID_PARAMETER", assertThrows(ReportParameters.Invalid.class, () -> ReportParameters.parse(
                     t, null, null, null, "P-CUR", null, null, NOW)).code(), t.id());
             assertEquals("INVALID_PARAMETER", assertThrows(ReportParameters.Invalid.class, () -> ReportParameters.parse(
@@ -300,7 +302,7 @@ class ZoneMatrixEvidenceReportWiringTest {
             // ACI-01 joined the CHECK in V285 (CutoverImpactReportTest).
             if (t == ReportTemplate.ACI_01 || t == ReportTemplate.ADM_01 || t == ReportTemplate.LIC_01
                     || t == ReportTemplate.POL_01 || t == ReportTemplate.ACC_01
-                    || t == ReportTemplate.EXP_01) continue;
+                    || t == ReportTemplate.EXP_01 || t == ReportTemplate.SRC_01) continue;
             assertTrue(sql.contains("'" + t.id() + "'"), "report_run.template_id admits " + t.id());
         }
         assertTrue(sql.contains("ADD CONSTRAINT chk_report_run_template_id"));

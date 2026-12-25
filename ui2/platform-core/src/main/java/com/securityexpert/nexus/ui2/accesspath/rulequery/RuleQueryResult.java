@@ -40,6 +40,9 @@ public record RuleQueryResult(String notReadReason, List<Row> hits, List<Row> no
      *
      * @param notEvaluatedReasons empty for a hit
      * @param askedSources        the asked source addresses the rule matches (address query only)
+     * @param defaultPortsReadAt  set when the ports of an application-default rule include application default ports taken
+     *                            from Overwatch's stored Panorama snapshots: the date of that read
+     * @param unknownPortApplications applications of an application-default rule whose default ports are not known
      */
     public record Row(String group, List<String> notEvaluatedReasons, String firewall, String vendor, String policy,
             String ruleNumber, String ruleName, String ruleUid, String tufinRuleId, String action, String ruleType,
@@ -48,7 +51,8 @@ public record RuleQueryResult(String notReadReason, List<Row> hits, List<Row> no
             List<String> ownNetworks, List<String> openPorts, Boolean opensNonWeb, List<String> services,
             boolean serviceNegated, List<String> applications, List<String> urlCategories, RuleDetails.Members sourceMembers,
             RuleDetails.Members destinationMembers, RuleDetails.Members serviceMembers, Cover coveringDrop, String comment,
-            List<String> askedSources, List<String> askedDestinations) {
+            List<String> askedSources, List<String> askedDestinations, String defaultPortsReadAt,
+            List<String> unknownPortApplications) {
     }
 
     /**

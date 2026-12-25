@@ -1,10 +1,12 @@
 package com.securityexpert.nexus.ui2.service.device;
 
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.regex.Pattern;
 
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.CacheControl;
@@ -12,13 +14,23 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RestController;
 
+import com.securityexpert.nexus.ui2.jobs.admission.ConfirmCapabilityIds;
+import com.securityexpert.nexus.ui2.jobs.diagnostic.ApicRead;
+import com.securityexpert.nexus.ui2.jobs.switchread.NxosSwitchRead;
 import com.securityexpert.nexus.ui2.persistence.TransactionBoundary;
+import com.securityexpert.nexus.ui2.persistence.device.DeviceConfirmFacts;
 import com.securityexpert.nexus.ui2.persistence.device.DeviceDeclaredNameRepository;
 import com.securityexpert.nexus.ui2.persistence.device.DeviceRecord;
 import com.securityexpert.nexus.ui2.persistence.device.DeviceRepository;
 import com.securityexpert.nexus.ui2.persistence.device.DeviceSummaryRecord;
+import com.securityexpert.nexus.ui2.persistence.device.switchread.JooqSwitchReadRepository;
+import com.securityexpert.nexus.ui2.persistence.device.switchread.SwitchReadRepository;
 import com.securityexpert.nexus.ui2.persistence.diagnostic.GenericDeviceConnectionRepository;
 import com.securityexpert.nexus.ui2.persistence.diagnostic.JooqGenericDeviceConnectionRepository;
+import com.securityexpert.nexus.ui2.persistence.jobrecords.JobRecordDao;
+import com.securityexpert.nexus.ui2.persistence.jobrecords.JobRow;
+import com.securityexpert.nexus.ui2.persistence.topology.JooqTopologySourceRepository;
+import com.securityexpert.nexus.ui2.persistence.topology.TopologySourceRepository;
 import com.securityexpert.nexus.ui2.service.privacy.PrivacyMaskingResponseBodyAdvice;
 import com.securityexpert.nexus.ui2.service.privacy.TopologyNamePseudonymizer;
 
@@ -37,19 +49,28 @@ public final class GenericDeviceController {
     private final DeviceDeclaredNameRepository declaredNames;
     private final GenericDeviceConnectionRepository connections;
     private final TopologyNamePseudonymizer names;
+    private final SwitchReadRepository switchReads;
+    private final JobRecordDao jobs;
+    private final TopologySourceRepository sources;
+    private static final Pattern CLOSED_CODE = Pattern.compile("[A-Z][A-Z0-9_]{0,59}");
 
     @Autowired
     public GenericDeviceController(DeviceRepository devices, DeviceDeclaredNameRepository declaredNames,
-            TransactionBoundary transactions, TopologyNamePseudonymizer names) {
-        this(devices, declaredNames, new JooqGenericDeviceConnectionRepository(transactions), names);
+            TransactionBoundary transactions, TopologyNamePseudonymizer names, JobRecordDao jobs) {
+        this(devices, declaredNames, new JooqGenericDeviceConnectionRepository(transactions), names,
+                new JooqSwitchReadRepository(transactions), jobs, new JooqTopologySourceRepository(transactions));
     }
 
     GenericDeviceController(DeviceRepository devices, DeviceDeclaredNameRepository declaredNames,
-            GenericDeviceConnectionRepository connections, TopologyNamePseudonymizer names) {
+            GenericDeviceConnectionRepository connections, TopologyNamePseudonymizer names, SwitchReadRepository switchReads,
+            JobRecordDao jobs, TopologySourceRepository sources) {
+        this.sources = sources;
         this.devices = devices;
         this.declaredNames = declaredNames;
         this.connections = connections;
         this.names = names;
+        this.switchReads = switchReads;
+        this.jobs = jobs;
     }
 
     @GetMapping("/api/v2/generic-devices")
@@ -59,7 +80,10 @@ public final class GenericDeviceController {
         Set<String> pending = connections.pendingRequests();
         var declared = declaredNames.findAll();
         List<Map<String, Object>> rows = new ArrayList<>();
-        for (DeviceSummaryRecord device : devices.listGeneric()) {
+        List<DeviceSummaryRecord> generic = devices.listGeneric();
+        var reads = switchReads.summaries(generic.stream().filter(d -> NxosSwitchRead.VENDOR.equals(d.vendorHint()))
+                .map(DeviceSummaryRecord::deviceId).toList());
+        for (DeviceSummaryRecord device : generic) {
             String known = device.observedHostname().orElseGet(() -> declared.containsKey(device.deviceId())
                     ? declared.get(device.deviceId()).name() : null);
             var state = states.get(device.deviceId());
@@ -75,8 +99,19 @@ public final class GenericDeviceController {
             row.put("last_checked_at", state == null ? null : state.lastCheckedAt().toString());
             row.put("state_changed_at", state == null ? null : state.stateChangedAt().toString());
             row.put("check_requested", pending.contains(device.deviceId()));
-            // No regular read of these devices exists yet.
-            row.put("last_successful_read_at", null);
+            // A Cisco NX-OS switch and a Cisco APIC have a regular read; the others stay "never read".
+            boolean apic = ApicRead.VENDOR.equals(device.vendorHint());
+            boolean readSupported = apic || NxosSwitchRead.VENDOR.equals(device.vendorHint());
+            var read = reads.getOrDefault(device.deviceId(), SwitchReadRepository.Summary.NEVER);
+            row.put("enrollment_state", device.enrollmentState().name());
+            row.put("read_supported", readSupported);
+            row.put("identity_warning", readSupported && devices.findConfirmFacts(device.deviceId())
+                    .map(f -> DeviceConfirmFacts.IDENTITY_MISMATCH_OPEN.equals(f.identityMismatchState())).orElse(false));
+            row.put("last_job", readSupported ? lastJob(device.deviceId()) : null);
+            row.put("last_successful_read_at", (apic ? sources.latestCompleteRun(device.deviceId())
+                    .map(TopologySourceRepository.Run::finishedAt) : read.lastReadAt()).map(Instant::toString).orElse(null));
+            row.put("read", apic ? apicReadView(device.deviceId())
+                    : read.lastRun().map(last -> readView(last, read.classes())).orElse(null));
             rows.add(row);
         }
         Map<String, Object> body = new LinkedHashMap<>();
@@ -84,6 +119,74 @@ public final class GenericDeviceController {
         body.put("total", rows.size());
         body.put("check_interval_minutes", GenericDeviceConnectionRepository.INTERVAL.toMinutes());
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(new GenericDeviceResponse(masked, body));
+    }
+
+    /** Counts and closed codes only: no VRF, interface, address or peer leaves through this list. */
+    private static Map<String, Object> readView(SwitchReadRepository.LastRun last,
+            List<SwitchReadRepository.RowOutcome> classes) {
+        Map<String, Object> view = new LinkedHashMap<>();
+        view.put("state", last.state());
+        view.put("finished_at", last.finishedAt().toString());
+        view.put("rows", last.rows().stream().map(row -> {
+            Map<String, Object> out = new LinkedHashMap<>();
+            out.put("row", row.rowId());
+            out.put("outcome", row.outcome());
+            out.put("reason", row.reason().orElse(null));
+            return out;
+        }).toList());
+        // Each class keeps its own age: a class not read this run shows the earlier read.
+        view.put("classes", classes.stream().map(row -> {
+            Map<String, Object> out = new LinkedHashMap<>();
+            out.put("row", row.rowId());
+            out.put("items", row.itemCount().orElse(null));
+            out.put("skipped", row.skippedCount());
+            out.put("read_at", row.readAt().toString());
+            return out;
+        }).toList());
+        return view;
+    }
+
+    /** The same form for an APIC: the newest ended run and the object count of each class; no name, address or key. */
+    private Map<String, Object> apicReadView(String deviceId) {
+        var run = sources.latestRun(deviceId).orElse(null);
+        // A run in progress shows as the job; its outcomes are not there yet.
+        if (run == null || run.finishedAt() == null) return null;
+        Map<String, Object> view = new LinkedHashMap<>();
+        view.put("state", run.state().name());
+        view.put("finished_at", run.finishedAt().toString());
+        view.put("rows", sources.outcomes(run.runId()).entrySet().stream().filter(e -> e.getKey().data()).map(e -> {
+            boolean ok = e.getValue() == TopologySourceRepository.Outcome.OK;
+            boolean notSent = e.getValue() == TopologySourceRepository.Outcome.NOT_SENT;
+            Map<String, Object> out = new LinkedHashMap<>();
+            out.put("row", e.getKey().name());
+            out.put("outcome", ok ? "OK" : notSent ? "NOT_SENT" : "NOT_READ");
+            out.put("reason", ok ? null : e.getValue().name());
+            return out;
+        }).toList());
+        view.put("classes", sources.classCounts(deviceId).stream().map(count -> {
+            Map<String, Object> out = new LinkedHashMap<>();
+            out.put("row", count.request().name());
+            out.put("items", count.objects());
+            out.put("skipped", 0);
+            out.put("read_at", count.readAt().toString());
+            return out;
+        }).toList());
+        return view;
+    }
+
+    /** The newest job of a switch or an APIC when it is its confirm or read: in progress, or why it failed. */
+    private Map<String, Object> lastJob(String deviceId) {
+        JobRow job = jobs.findMostRecentByTargetDeviceId(deviceId).orElse(null);
+        if (job == null) return null;
+        boolean confirm = Set.of(ConfirmCapabilityIds.DEVICE_CONFIRM_CISCO_NXOS, ConfirmCapabilityIds.DEVICE_CONFIRM_CISCO_APIC)
+                .contains(job.capabilityId());
+        if (!confirm && !Set.of(NxosSwitchRead.CAPABILITY, ApicRead.CAPABILITY).contains(job.capabilityId())) return null;
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("kind", confirm ? "confirm" : "read");
+        out.put("state", job.state());
+        out.put("reason", job.terminalReason() != null && CLOSED_CODE.matcher(job.terminalReason()).matches()
+                ? job.terminalReason() : null);
+        return out;
     }
 
     /** The same pseudonym the notification mail uses for the same device. */

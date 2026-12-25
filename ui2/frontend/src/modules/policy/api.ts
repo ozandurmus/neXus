@@ -1908,3 +1908,52 @@ export interface ZoneMatrixPoliciesResponse {
 export function listZoneMatrixPolicies(): Promise<ZoneMatrixPoliciesResponse> {
   return call("/api/v2/zone-matrix/policies", "GET");
 }
+
+// ------------------------------------------------------------------------------------------------- source reach
+
+/** What a rule set decides for one destination; UNKNOWN is never a pass. */
+export type SourceReachValue = "PASSES" | "PARTLY" | "BLOCKED" | "UNKNOWN";
+
+export interface SourceReachRule { ruleId: string; ruleNumber: string; ruleName: string; section: string }
+
+export interface SourceReachPort {
+  verdict: "PASSES" | "DROPPED" | "UNKNOWN"; ports: string[]; addresses: string; reason: string | null;
+  /** The deciding rule of the cell's policy; null: no matching rule, or the policy as a whole. */
+  rule: SourceReachRule | null;
+}
+
+export interface SourceReachCell { policyId: string; value: SourceReachValue; reasons: string[]; ports: SourceReachPort[] }
+
+/** One destination of one entry rule; `entry` and `others` point into `cells`. The rule fields are the entry rule's. */
+export interface SourceReachRow extends SourceReachRule {
+  group: number; sourceProven: boolean; destination: string; addresses: string; services: string[];
+  state: "COMPARED" | "ICMP_ONLY" | "MULTICAST" | "SOURCE_SUBNET";
+  /** The entry policy together with the firewall in front of the destination; null for a row that is not compared. */
+  result: SourceReachValue | null;
+  /** The policy whose firewall the inventory proves to hold the destination; null where it proves none. */
+  behind: string | null;
+  entry: number | null; others: number[];
+}
+
+export interface SourceReachGroup {
+  sources: string[]; entryPolicyId: string; entryPolicy: string; entryRules: number;
+  destinationAnyRules: number; destinationsNotComputed: number;
+}
+
+export interface SourceReachChoice { policyId: string; label: string }
+
+export interface SourceReachAnswer {
+  computedAt: string; limitation: string;
+  counts: { reachable: number; partly: number; blocked: number; undecided: number; notCompared: number };
+  oldestSnapshot: string | null; snapshotsUsed: number; snapshotsOfUnknownAge: number;
+  oldestInventory: string | null; firewallsWithoutInventory: number; firewallsInPolicies: number;
+  columns: { policyId: string; label: string; destinationsBehind: number; collectedAt: string | null }[];
+  groups: SourceReachGroup[]; rows: SourceReachRow[]; cells: SourceReachCell[]; moreRows: number;
+  unresolved: { source: string; why: string; message: string; candidates: SourceReachChoice[]; moreCandidates: number }[];
+  unreadable: { position: number; text: string | null }[]; sourcesBeyondLimit: number; maxSources: number;
+  policiesNotRead: string[];
+}
+
+/** A read: a POST only so that the addresses stay out of the request line. Nothing is stored. */
+export const getSourceReach = (query: { sources: string; policyId?: string }) =>
+  call<SourceReachAnswer>("/api/v2/policy/source-reach", "POST", query);

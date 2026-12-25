@@ -30,6 +30,7 @@ public final class TufinRuleQueryService {
 
     static final int ROWS_PER_PAGE = 200;
     static final int ADDRESS_RULES_SHOWN = 500;
+    static final int APPLICATIONS_NAMED = 20;
     private static final ObjectMapper MAPPER = new ObjectMapper();
     /** What a service member's value can say besides names: protocols and port numbers, which identify nothing. */
     private static final String SERVICE_WORD = "(?:(?:tcp|udp)/[0-9]{1,5}(?:-[0-9]{1,5})?|icmp|any|other IP protocol|"
@@ -185,7 +186,7 @@ public final class TufinRuleQueryService {
         List<Map<String, Object>> out = new ArrayList<>();
         for (int offset = 0; ; offset += ROWS_PER_PAGE) {
             List<TufinRuleQueryStore.ResultRow> page = store.rows(runId, firewallNo, section, offset, ROWS_PER_PAGE);
-            page.forEach(r -> out.add(masked ? maskedRule(object(r.ruleJson())) : object(r.ruleJson())));
+            page.forEach(r -> out.add(shownRule(r.ruleJson(), masked)));
             if (page.size() < ROWS_PER_PAGE) return out;
         }
     }
@@ -286,10 +287,7 @@ public final class TufinRuleQueryService {
         body.put("page", page);
         body.put("pageSize", ROWS_PER_PAGE);
         body.put("more", rows.size() > ROWS_PER_PAGE);
-        body.put("rows", rows.stream().limit(ROWS_PER_PAGE).map(r -> {
-            Map<String, Object> rule = object(r.ruleJson());
-            return masked ? maskedRule(rule) : rule;
-        }).toList());
+        body.put("rows", rows.stream().limit(ROWS_PER_PAGE).map(r -> shownRule(r.ruleJson(), masked)).toList());
         return body;
     }
 
@@ -371,11 +369,22 @@ public final class TufinRuleQueryService {
         return out;
     }
 
-    /** Lines of a management domain or device group whose own networks are not known for every bound firewall. */
+    /**
+     * Lines whose own networks are not all known: a management domain or device group for some bound firewall, and a firewall
+     * judged with the given public networks only.
+     */
     private List<Map<String, Object>> ownNetworkGaps(List<TufinRuleQueryStore.Firewall> firewalls, boolean masked) {
         List<Map<String, Object>> out = new ArrayList<>();
         for (TufinRuleQueryStore.Firewall firewall : firewalls) {
             Map<String, Object> summary = object(firewall.summaryJson());
+            if (summary.get("ownNetworksMissing") instanceof String reason) {
+                Map<String, Object> row = new LinkedHashMap<>();
+                row.put("firewall", masked ? masking.device(firewall.name()) : firewall.name());
+                row.put("publicNetworksOnly", true);
+                row.put("reason", reason);
+                out.add(row);
+                continue;
+            }
             if (!(summary.get("boundFirewalls") instanceof Integer bound)) continue;
             int unknown = summary.get("ownNetworksUnknown") instanceof Integer n ? n : 0;
             boolean all = Boolean.TRUE.equals(summary.get("boundToAll"));
@@ -482,11 +491,34 @@ public final class TufinRuleQueryService {
         return out;
     }
 
+    /** One stored result rule as the screen, the export and the command read it. */
+    private Map<String, Object> shownRule(String json, boolean masked) {
+        Map<String, Object> stored = object(json);
+        Map<String, Object> rule = masked ? maskedRule(stored) : stored;
+        String note = portsNote(rule);
+        if (note != null) rule.put("portsNote", note);
+        return rule;
+    }
+
+    /** Where the ports of an application-default rule came from, in words; {@code null} when there is nothing to say. */
+    private static String portsNote(Map<String, Object> rule) {
+        List<String> words = new ArrayList<>();
+        if (string(rule, "defaultPortsReadAt") instanceof String readAt) {
+            words.add("The application's default ports from Overwatch's Panorama read of " + readAt + ".");
+        }
+        List<String> unknown = texts(rule.get("unknownPortApplications"));
+        if (!unknown.isEmpty()) {
+            words.add("Default ports not known for: " + String.join(", ", unknown.stream().limit(APPLICATIONS_NAMED).toList())
+                    + (unknown.size() > APPLICATIONS_NAMED ? " +" + (unknown.size() - APPLICATIONS_NAMED) + " more" : "") + ".");
+        }
+        return words.isEmpty() ? null : String.join(" ", words);
+    }
+
     /** The aiview form of one result rule. Every field is named here; a field that is not is not shown. */
     private Map<String, Object> maskedRule(Map<String, Object> rule) {
         Map<String, Object> out = new LinkedHashMap<>();
         for (String kept : List.of("group", "notEvaluatedReasons", "sourceNegated", "destinationNegated", "serviceNegated",
-                "sourceZoneType", "destinationZoneType", "openPorts", "opensNonWeb")) {
+                "sourceZoneType", "destinationZoneType", "openPorts", "opensNonWeb", "defaultPortsReadAt")) {
             out.put(kept, rule.get(kept));
         }
         out.put("firewall", masking.device(string(rule, "firewall")));
@@ -502,6 +534,7 @@ public final class TufinRuleQueryService {
         out.put("destinations", values(rule.get("destinations"), "address"));
         out.put("services", values(rule.get("services"), "service"));
         out.put("applications", values(rule.get("applications"), "application"));
+        out.put("unknownPortApplications", values(rule.get("unknownPortApplications"), "application"));
         out.put("urlCategories", values(rule.get("urlCategories"), "url-category"));
         out.put("sourceZones", values(rule.get("sourceZones"), "zone"));
         out.put("destinationZones", values(rule.get("destinationZones"), "zone"));

@@ -14,8 +14,8 @@ import java.util.UUID;
 import java.util.regex.Pattern;
 
 /**
- * CLI parity for {@code OfflineAnalysisController}, {@code PathAnalysisController}, {@code PathValidationController} and
- * {@code TopologyController} (standing directive {@code cli_parity_for_every_ui_action}): one named command per controller
+ * CLI parity for {@code OfflineAnalysisController}, {@code PathAnalysisController}, {@code PathValidationController},
+ * {@code PathComparisonController} and {@code TopologyController} (standing directive {@code cli_parity_for_every_ui_action}): one named command per controller
  * route, using the same routes, session cookie, CSRF token and role gates as the screens. Query parameter names and request
  * bodies match the controllers verbatim; {@code -} for an optional query parameter means "not given" so the server's default
  * applies. The CLI never adds, renames or corrects a field and prints the server's answer verbatim, so the server's aiview
@@ -100,9 +100,27 @@ final class PathTopologyCli {
             new Command("path-validation", "GET", "/api/v2/path-analysis/validate/{id}", "validationId",
                     NONE, BodyKind.NONE,
                     "recorded hop outcomes of one Trace path validation"),
+            new Command("path-comparisons", "GET", "/api/v2/access-path-reports/comparisons", null,
+                    NONE, BodyKind.NONE,
+                    "path check: the finished Tufin runs that can be compared, and the comparisons made"),
+            new Command("path-compare", "POST", "/api/v2/access-path-reports/runs/{id}/comparisons", "tufinRunId",
+                    NONE, BodyKind.NONE,
+                    "path check: compare the pairs of a finished Tufin run with the paths Overwatch finds now; stores the outcomes"),
+            new Command("path-comparison", "GET", "/api/v2/access-path-reports/comparisons/{id}", "comparisonId",
+                    NONE, BodyKind.NONE,
+                    "path check: one comparison with its summary, the pairs that changed since the one before, and every pair"),
             new Command("topology", "GET", "/api/v2/topology", null,
                     NONE, BodyKind.NONE,
                     "held L3 path-analysis topology and latest snapshot header"),
+            new Command("topology-exits", "GET", "/api/v2/topology/exits", null,
+                    NONE, BodyKind.NONE,
+                    "next-hop addresses no known device holds, by share of the routes that leave the known network"),
+            new Command("topology-map", "GET", "/api/v2/topology/map", null,
+                    NONE, BodyKind.NONE,
+                    "the Network map's bounded drawing: units, networks, links, places where paths leave, what was cut"),
+            new Command("topology-map-routes", "GET", "/api/v2/topology/map/nodes/{id}/routes", "nodeId",
+                    NONE, BodyKind.NONE,
+                    "the routes of one unit on the Network map (bounded)"),
             new Command("topology-overrides", "GET", "/api/v2/topology/overrides", null,
                     NONE, BodyKind.NONE,
                     "topology link overrides with their status against the held graph"),

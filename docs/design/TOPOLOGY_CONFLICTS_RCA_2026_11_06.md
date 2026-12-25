@@ -61,3 +61,12 @@ right after the fix on 2026-11-04 are VSX members (DUPLICATE_ADDRESS 116 in both
   - a device-side read that prints the VIP mask. That would be a new command and needs PO exact-command approval.
 - **PAN interfaces outside any virtual router.** Likely management, HA or unassigned interfaces; no action unless
   path queries need them.
+
+## Correction 2026-12-25 - a route without a next hop carries the VSX VIP prefix
+The record above says no collected runtime evidence carries the mask of the 310 VSX VIPs. That is wrong: it looked at
+connected routes only. Measured on the live inventory 2026-12-25 (counts only), all 310 (14 devices, all virtual
+systems) have exactly one route in the same context, on the same interface, with protocol `static`, no next hop and a
+network of /1 to /31 that contains the address; 0 are ambiguous. That network is now used
+(`RouteNetworks`: the single containing connected route, else the single containing route without a next hop) by the
+rule queries, the Source reach report and the topology, where it comes before the management mask (PO decision record
+2026-11-06, condition 4). No new device command and no new vendor read.

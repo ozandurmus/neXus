@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Alert, Box, Checkbox, FormControlLabel, MenuItem, Stack, Table, TableBody, TableCell, TableContainer, TableHead, TableRow, TextField, Typography } from "@mui/material";
 import {
-  generateReport, getReportCatalogue, getReportRun, listReportRuns, listZoneMatrixPolicies, previewReport, reportDownloadHref, type ZoneMatrixPolicyItem,
+  generateReport, getReportCatalogue, getReportRun, listPolicies, listReportRuns, listZoneMatrixPolicies, previewReport, reportDownloadHref, type PolicyMetadata, type ZoneMatrixPolicyItem,
   type ApiError, type ReportCatalogue, type ReportDocumentView, type ReportFormat, type ReportProjection,
   type ReportPermissions, type ReportRequest, type ReportRunView, type ReportTemplateCard,
 } from "../../auth/adminApi";
@@ -199,6 +199,9 @@ function RunPanel({ catalogue, error, template, onTemplate, onGenerated }: {
   const [proposalId, setProposalId] = useState(() => urlParam("proposal_id") ?? "");
   const [findingQueue, setFindingQueue] = useState(() => urlParam("finding_queue") ?? "unused");
   const [unusedDays, setUnusedDays] = useState(() => urlParam("unused_days") ?? "180");
+  // SRC-01: the pasted sources and the entry policy; empty means "from the inventory".
+  const [sources, setSources] = useState("");
+  const [entryPolicy, setEntryPolicy] = useState("");
   const [doc, setDoc] = useState<ReportDocumentView | null>(null);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
@@ -212,6 +215,7 @@ function RunPanel({ catalogue, error, template, onTemplate, onGenerated }: {
   useEffect(() => { setDoc(null); setFailure(null); setMessage(null); }, [template, labels]);
   const zoneMatrix = catalogue?.templates.find(t => t.template_id === template)?.zone_matrix_parameters === true;
   const policies = useZoneMatrixPolicies(zoneMatrix);
+  const entryPolicies = useEntryPolicies(catalogue?.templates.find(t => t.template_id === template)?.source_reach_parameters === true);
   if (error) return <Alert severity="error">The report catalogue could not be read: {error}</Alert>;
   if (!catalogue) return <Typography>Reading the report catalogue…</Typography>;
   const runnable = catalogue.templates.filter(t => !t.access_run_parameter);
@@ -230,8 +234,10 @@ function RunPanel({ catalogue, error, template, onTemplate, onGenerated }: {
   const assessmentValid = ASSESSMENT_ID.test(assessmentId.trim());
   // POL-01 only: one proposal, or a policy queue; no date range (the server refuses every other combination).
   const byPolicy = card.policy_proposal_parameters === true;
+  // SRC-01 only: pasted source addresses and an optional entry policy; no date range.
+  const bySources = card.source_reach_parameters === true;
   // Date-range reports (including ZM-01, contract 7.3 / Q15 A): refuse From after To; equal or one-sided stays allowed.
-  const periodReversed = !byAssessment && !byPolicy && from !== "" && to !== "" && from > to;
+  const periodReversed = !byAssessment && !byPolicy && !bySources && from !== "" && to !== "" && from > to;
   const proposalValid = PROPOSAL_ID.test(proposalId.trim());
   const policyValid = policyId.trim() !== "" && POLICY_QUEUES.some(q => q.id === findingQueue)
     && Number.isInteger(Number(unusedDays)) && Number(unusedDays) >= 1 && Number(unusedDays) <= 36500;
@@ -242,13 +248,16 @@ function RunPanel({ catalogue, error, template, onTemplate, onGenerated }: {
   const labelKind = card.label_parameter === "DEVICE" || card.label_parameter === "POLICY" ? card.label_parameter : null;
   const request = (format?: ReportFormat): ReportRequest => ({
     template_id: card.template_id,
-    ...(byAssessment ? { assessment_id: assessmentId.trim() } : byPolicy ? policyKeys() : { from, to }),
+    ...(byAssessment ? { assessment_id: assessmentId.trim() } : byPolicy ? policyKeys()
+      : bySources ? { source_addresses: sources.trim(), ...(entryPolicy.trim() ? { policy_id: entryPolicy.trim() } : {}) } : { from, to }),
     projection: effectiveProjection,
     ...(card.framework_parameter ? { framework } : {}), ...(byPolicy ? {} : zoneMatrixKeys()), ...(format ? { format } : {}),
     // LIC-01 only: the server refuses a license scope on every other template.
     ...(card.license_scope_parameter ? { license_scope: licenseScope } : {}),
     ...(labelKind && labels ? { labels } : {}),
   });
+  const blocked = busy || card.missing_reads.length > 0 || (byAssessment && !assessmentValid) || (byPolicy && !policyTargetValid)
+    || (bySources && sources.trim() === "") || periodReversed;
   const runPreview = async () => {
     setBusy(true); setFailure(null); setMessage(null);
     try { setDoc(await previewReport(request())); } catch (e) { setFailure(reportError(e)); setDoc(null); } finally { setBusy(false); }
@@ -301,7 +310,7 @@ function RunPanel({ catalogue, error, template, onTemplate, onGenerated }: {
                     inputProps={{ min: 1, max: 36500 }} sx={{ width: 190 }} />
                 </>}
               </>
-            : <>
+            : bySources ? null : <>
               <TextField label="From" type="date" size="small" value={from} error={periodReversed} onChange={e => setFrom(e.target.value)} InputLabelProps={{ shrink: true }} />
               <TextField label="To" type="date" size="small" value={to} error={periodReversed} onChange={e => setTo(e.target.value)} InputLabelProps={{ shrink: true }} />
             </>}
@@ -319,15 +328,15 @@ function RunPanel({ catalogue, error, template, onTemplate, onGenerated }: {
             </TextField>
           : <Typography variant="caption" data-projection-locked>Projection: masked</Typography>}
       </Stack>
+      {bySources && <SourceReachParameters policies={entryPolicies} sources={sources} onSources={setSources}
+        entryPolicy={entryPolicy} onEntryPolicy={setEntryPolicy} />}
       {card.zone_matrix_parameters && <ZoneMatrixParameters policies={policies} policyId={policyId} onPolicy={setPolicyId}
         outcome={outcome} onOutcome={setOutcome} appendix={appendix && appendixAllowed} onAppendix={setAppendix}
         appendixAllowed={appendixAllowed} rawAllowed={rawAllowed} />}
       {labelKind && <InsightsLabelFilter read={labelRead} kind={labelKind} value={labelValues} onChange={setLabelValues} />}
       <Stack direction="row" spacing={1} sx={{ flexWrap: "wrap", gap: 1 }}>
-        <M3Button emphasis="filled" disabled={busy || card.missing_reads.length > 0 || (byAssessment && !assessmentValid) || (byPolicy && !policyTargetValid) || periodReversed}
-          onClick={runPreview}>Preview</M3Button>
-        {card.formats.map(f => <M3Button key={f} emphasis="tonal" disabled={busy || card.missing_reads.length > 0 || (byAssessment && !assessmentValid) || (byPolicy && !policyTargetValid) || periodReversed}
-          onClick={() => runGenerate(f)}>Generate {f}</M3Button>)}
+        <M3Button emphasis="filled" disabled={blocked} onClick={runPreview}>Preview</M3Button>
+        {card.formats.map(f => <M3Button key={f} emphasis="tonal" disabled={blocked} onClick={() => runGenerate(f)}>Generate {f}</M3Button>)}
       </Stack>
       {periodReversed && <Alert severity="error" data-period-reversed>The report period start (From) is after its end (To). Choose a From date on or before To.</Alert>}
       {card.missing_reads.length > 0 && <Alert severity="warning">This report needs read access to: {card.missing_reads.join(", ")}</Alert>}
@@ -389,6 +398,49 @@ function ZoneMatrixParameters({ policies, policyId, onPolicy, outcome, onOutcome
         onChange={e => onAppendix(e.target.checked)} />} />
       {!appendixAllowed && <Typography variant="caption" data-blocks-appendix-note>
         {rawAllowed ? "Choose the RAW projection to include the blocks appendix." : "The blocks appendix needs the RAW projection, which this session does not hold."}</Typography>}
+    </Stack>
+  );
+}
+
+type EntryPolicyList =
+  | { readonly state: "loading" }
+  | { readonly state: "ok"; readonly items: readonly PolicyMetadata[] }
+  | { readonly state: "refused"; readonly reason: string };
+
+/** The stored policies installed on a firewall, read only while SRC-01 is open. */
+function useEntryPolicies(enabled: boolean): EntryPolicyList {
+  const [list, setList] = useState<EntryPolicyList>({ state: "loading" });
+  useEffect(() => {
+    if (!enabled) return;
+    let active = true;
+    setList({ state: "loading" });
+    listPolicies().then(
+      r => { if (active) setList({ state: "ok", items: r.policies.filter(p => p.targets.length > 0) }); },
+      (e: unknown) => { if (active) setList({ state: "refused", reason: reportError(e) }); });
+    return () => { active = false; };
+  }, [enabled]);
+  return list;
+}
+
+/** SRC-01: paste the addresses and press a button. The entry policy stays "from the inventory" unless one is picked. */
+function SourceReachParameters({ policies, sources, onSources, entryPolicy, onEntryPolicy }: {
+  readonly policies: EntryPolicyList; readonly sources: string; readonly onSources: (v: string) => void;
+  readonly entryPolicy: string; readonly onEntryPolicy: (v: string) => void;
+}) {
+  return (
+    <Stack spacing={1} data-source-reach-parameters>
+      <TextField label="Source addresses" multiline minRows={3} size="small" value={sources} onChange={e => onSources(e.target.value)}
+        helperText="Up to 20 IPv4 addresses or networks, separated by spaces, commas or lines." sx={{ maxWidth: 720 }} />
+      {policies.state === "refused"
+        ? <TextField label="Entry policy id" size="small" value={entryPolicy} onChange={e => onEntryPolicy(e.target.value)} sx={{ maxWidth: 420 }}
+            helperText={`Leave empty to take it from the inventory. Picking from a list is not available: ${policies.reason}`} />
+        : <TextField label="Entry policy" select size="small" value={policies.state === "ok" ? entryPolicy : ""} onChange={e => onEntryPolicy(e.target.value)}
+            sx={{ maxWidth: 420 }} SelectProps={{ displayEmpty: true }} InputLabelProps={{ shrink: true }}
+            helperText={policies.state === "loading" ? "Reading the policy list…" : "The policy the sources' traffic enters."}>
+            <MenuItem value="">From the inventory</MenuItem>
+            {(policies.state === "ok" ? policies.items : []).map(p => <MenuItem key={p.id} value={p.id}>
+              {(p.name || p.id) + (p.containerName ? ` · ${p.containerName}` : "")}</MenuItem>)}
+          </TextField>}
     </Stack>
   );
 }

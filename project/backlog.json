@@ -1034,6 +1034,24 @@
       "priority": "P1",
       "target": "",
       "note": ""
+    },
+    {
+      "id": "tdb_recurring_a546a0df1878",
+      "category": "technical_debt",
+      "title": "TDB-P2: Panorama CLI running-config read still streaming at the fixed timeout; backup stored partial (same cause as d8bcdbf1af5d, new signature)",
+      "status": "planned",
+      "priority": "P2",
+      "target": "",
+      "note": ""
+    },
+    {
+      "id": "topology_network_map_drawing",
+      "category": "topology",
+      "title": "Network map drawn from the path topology (switches, load balancers, path exits)",
+      "status": "planned",
+      "priority": "P2",
+      "target": "PO 2026-12-24",
+      "note": ""
     }
   ]
 }

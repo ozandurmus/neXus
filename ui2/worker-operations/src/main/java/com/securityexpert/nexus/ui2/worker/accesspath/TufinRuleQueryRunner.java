@@ -11,6 +11,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
@@ -22,11 +23,13 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.securityexpert.nexus.ui2.accesspath.AccessPathEngine.Failure;
+import com.securityexpert.nexus.ui2.accesspath.rulequery.ApplicationDefaultPorts;
 import com.securityexpert.nexus.ui2.accesspath.rulequery.FirewallContext;
 import com.securityexpert.nexus.ui2.accesspath.rulequery.PolicyData;
 import com.securityexpert.nexus.ui2.accesspath.rulequery.RuleQueryEvaluator;
 import com.securityexpert.nexus.ui2.accesspath.rulequery.RuleQueryInput;
 import com.securityexpert.nexus.ui2.accesspath.rulequery.RuleQueryResult;
+import com.securityexpert.nexus.ui2.accesspath.sourcereach.PanoramaDefaultPorts;
 import com.securityexpert.nexus.ui2.persistence.accesspath.AccessPathStore;
 import com.securityexpert.nexus.ui2.persistence.accesspath.TufinRuleQueryStore;
 import com.securityexpert.nexus.ui2.persistence.device.DeviceDeclaredNameRepository;
@@ -41,7 +44,9 @@ import com.securityexpert.nexus.ui2.worker.transport.xmlapi.PanCredentialResolve
 /**
  * The background job of the Tufin rule queries in the general ui2-worker, next to the access path report and never at the same
  * time: one firewall after the other, its rules, objects and services read, judged and discarded. A firewall that cannot be
- * read in full is stored as not read with the reason. A refused login or an unproven certificate ends the run. A name the
+ * read in full is stored as not read with the reason. A firewall whose own networks are not known is judged with the given
+ * public networks alone, and said so; without any it is not read. A Cisco ASA whose rule list binds no access list has its
+ * lists bound by its interface list, and said so. A refused login or an unproven certificate ends the run. A name the
  * Tufin list does not have is looked up among Overwatch's policy, device and cluster names. It contacts no network device.
  */
 public final class TufinRuleQueryRunner implements AutoCloseable {
@@ -54,12 +59,20 @@ public final class TufinRuleQueryRunner implements AutoCloseable {
     private final TufinRuleQueryStore store;
     private final Function<AccessPathStore.Settings, TufinRuleReader> readers;
     private final Supplier<EstateFacts> facts;
+    private final Supplier<List<PanoramaDefaultPorts.Entry>> panoramaApplications;
     private final Clock clock;
     private volatile boolean stopping;
     private ScheduledExecutorService executor;
 
     TufinRuleQueryRunner(AccessPathStore connection, TufinRuleQueryStore store,
             Function<AccessPathStore.Settings, TufinRuleReader> readers, Supplier<EstateFacts> facts, Clock clock) {
+        this(connection, store, readers, facts, List::of, clock);
+    }
+
+    TufinRuleQueryRunner(AccessPathStore connection, TufinRuleQueryStore store,
+            Function<AccessPathStore.Settings, TufinRuleReader> readers, Supplier<EstateFacts> facts,
+            Supplier<List<PanoramaDefaultPorts.Entry>> panoramaApplications, Clock clock) {
+        this.panoramaApplications = panoramaApplications;
         this.connection = connection;
         this.store = store;
         this.readers = readers;
@@ -77,6 +90,7 @@ public final class TufinRuleQueryRunner implements AutoCloseable {
         return new TufinRuleQueryRunner(connection, store, settings -> new TufinRuleReader(clients.apply(settings)),
                 () -> new InventoryEstateFacts(devices, inventory, installs, declaredNames,
                         new PolicyBindings(snapshots::catalog, targets::targetBindings)),
+                () -> snapshots.panApplicationObjects().stream().map(TufinRuleQueryRunner::entry).toList(),
                 Clock.systemUTC());
     }
 
@@ -174,6 +188,7 @@ public final class TufinRuleQueryRunner implements AutoCloseable {
         plan(claim, input, resolution);
         Listed listed = new Listed();
         Lists lists = new Lists(reader);
+        ApplicationDefaultPorts panorama = readOnce(panoramaApplications);
         for (TufinRuleQueryStore.Firewall firewall : store.firewalls(claim.runId())) {
             if (!"PENDING".equals(firewall.state())) continue;
             if (stopping) {
@@ -189,7 +204,7 @@ public final class TufinRuleQueryRunner implements AutoCloseable {
             try {
                 TufinDevice device = byId.get(firewall.tufinDeviceId());
                 outcome = device == null ? Outcome.notRead("DEVICE_NOT_LISTED")
-                        : evaluate(input, device, byId, parents, estate, lists);
+                        : evaluate(input, device, byId, parents, estate, lists, panorama);
             } catch (Failure failure) {
                 if (!save(claim, firewall, Outcome.notRead(failure.code()), listed, List.of())) return;
                 if (failure.stopsRun()) throw failure;
@@ -204,6 +219,40 @@ public final class TufinRuleQueryRunner implements AutoCloseable {
             if (!save(claim, firewall, outcome, listed, reached)) return;
         }
         store.finish(claim, "DONE", null);
+    }
+
+    /**
+     * The Panorama snapshots, read when a first rule asks and not again in the run. Snapshots that cannot be read say
+     * nothing: the rules that needed them stay not evaluated.
+     */
+    private static ApplicationDefaultPorts readOnce(Supplier<List<PanoramaDefaultPorts.Entry>> entries) {
+        return new ApplicationDefaultPorts() {
+            private ApplicationDefaultPorts read;
+
+            @Override
+            public Optional<Known> of(String application) {
+                if (read == null) {
+                    try {
+                        read = PanoramaDefaultPorts.of(entries.get());
+                    } catch (RuntimeException unreadable) {
+                        System.getLogger(TufinRuleQueryRunner.class.getName()).log(System.Logger.Level.WARNING,
+                                "tufin_rule_query_panorama_ports_unread error_class=" + unreadable.getClass().getSimpleName());
+                        read = NONE;
+                    }
+                }
+                return read.of(application);
+            }
+        };
+    }
+
+    static PanoramaDefaultPorts.Entry entry(PolicySnapshotRepository.PanApplicationObject object) {
+        try {
+            List<String> values = object.valuesJson() == null ? List.of()
+                    : MAPPER.readValue(object.valuesJson(), new TypeReference<List<String>>() { });
+            return new PanoramaDefaultPorts.Entry(object.sourceId(), object.collectedAt(), object.name(), object.type(), values);
+        } catch (IOException invalid) {
+            throw new IllegalStateException("TUFIN_RULE_QUERY_APPLICATION_OBJECT_UNREADABLE");
+        }
     }
 
     static RuleQueryInput input(String json) {
@@ -348,6 +397,21 @@ public final class TufinRuleQueryRunner implements AutoCloseable {
             return read;
         }
 
+        /**
+         * The interface list of one device; a device is one line of a run, so it is read once. A list that cannot be read
+         * binds nothing, and the rules are judged as without it; only a failure that ends the run is passed on.
+         */
+        List<TufinRuleReader.InterfaceAcl> interfaces(String deviceId) throws Failure, InterruptedException {
+            try {
+                return reader.interfaces(deviceId);
+            } catch (Failure failure) {
+                if (failure.stopsRun()) throw failure;
+                System.getLogger(TufinRuleQueryRunner.class.getName()).log(System.Logger.Level.WARNING,
+                        "tufin_rule_query_interface_list_unread code=" + failure.code());
+                return List.of();
+            }
+        }
+
         void objects(String deviceId) throws Failure, InterruptedException {
             if (deviceId.equals(objectsOf)) return;
             objectsOf = null;
@@ -361,7 +425,7 @@ public final class TufinRuleQueryRunner implements AutoCloseable {
     }
 
     private Outcome evaluate(RuleQueryInput input, TufinDevice device, Map<String, TufinDevice> byId, Set<String> parents,
-            EstateFacts estate, Lists lists) throws Failure, InterruptedException {
+            EstateFacts estate, Lists lists, ApplicationDefaultPorts panorama) throws Failure, InterruptedException {
         FirewallContext.Family family = family(device);
         if (family == null) return Outcome.notRead("VENDOR_NOT_SUPPORTED");
         boolean internet = input.type() == RuleQueryInput.Type.OPEN_FROM_INTERNET
@@ -384,10 +448,13 @@ public final class TufinRuleQueryRunner implements AutoCloseable {
         String policy = null;
         String policySource = null;
         boolean policyDiffers = false;
+        String missing = null;
         if (!holder) {
-            if (internet && known.problem() != null) return Outcome.notRead(known.problem());
-            if (internet && !input.leaveOutInterfaceNetworks() && known.interfaceNetworks().isEmpty()) {
-                return Outcome.notRead("NO_INTERFACE_NETWORKS");
+            if (internet) {
+                missing = known.problem() != null ? known.problem()
+                        : !input.leaveOutInterfaceNetworks() && known.interfaceNetworks().isEmpty() ? "NO_INTERFACE_NETWORKS"
+                        : null;
+                if (missing != null && input.publicNetworks().isEmpty()) return Outcome.notRead(missing);
             }
             if (family == FirewallContext.Family.CHECK_POINT) {
                 String listed = device.installedPolicy() == null || device.installedPolicy().isBlank() ? null
@@ -413,11 +480,18 @@ public final class TufinRuleQueryRunner implements AutoCloseable {
             }
         }
         if (owner == null) return Outcome.notRead(anyRules ? "INSTALLED_POLICY_RULES_NOT_FOUND" : "NO_RULES", bound);
+        boolean boundByInterfaces = false;
+        if (InterfaceBindings.wanted(device, rules)) {
+            List<PolicyData.Rule> withInterfaces = InterfaceBindings.bind(rules, lists.interfaces(device.id()));
+            boundByInterfaces = withInterfaces != rules;
+            rules = withInterfaces;
+        }
         lists.objects(owner.id());
         FirewallContext context = new FirewallContext(device.name(), device.vendor(), family, owner.name(), policy,
-                input.leaveOutInterfaceNetworks() ? List.of() : known.interfaceNetworks(), known.outsideInterfaces(),
-                known.externalZones());
-        RuleQueryResult result = RuleQueryEvaluator.evaluate(input, context, rules, lists.networks, lists.services);
+                input.leaveOutInterfaceNetworks() ? List.of() : known.interfaceNetworks(),
+                // Empty: which interfaces face the internet is not known.
+                missing == null ? known.outsideInterfaces() : Set.of(), known.externalZones());
+        RuleQueryResult result = RuleQueryEvaluator.evaluate(input, context, rules, lists.networks, lists.services, panorama);
         if (result.notReadReason() != null) return Outcome.notRead(result.notReadReason(), bound);
         Map<String, Object> summary = new LinkedHashMap<>(bound);
         summary.put("kind", holder ? "POLICY" : "FIREWALL");
@@ -425,8 +499,13 @@ public final class TufinRuleQueryRunner implements AutoCloseable {
         summary.put("installedPolicy", policy);
         summary.put("installedPolicySource", policySource);
         summary.put("installedPolicyDiffers", policyDiffers);
+        if (boundByInterfaces) summary.put("accessListBindingsFrom", "TUFIN_INTERFACE_LIST");
         summary.put("inventoryCollectedAt", known.collectedAt() == null ? null : known.collectedAt().toString());
         summary.put("interfaceNetworks", context.interfaceNetworks());
+        if (internet && !input.leaveOutInterfaceNetworks()) {
+            if (missing != null) summary.put("ownNetworksMissing", missing);
+            if (known.byVirtualSystemName()) summary.put("networksByVirtualSystemName", true);
+        }
         summary.put("counts", result.summary());
         summary.put("addresses", result.addresses());
         return new Outcome(null, summary, result, owner.id());

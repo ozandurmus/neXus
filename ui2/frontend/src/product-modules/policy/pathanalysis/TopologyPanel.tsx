@@ -4,8 +4,8 @@ import Stack from "@mui/material/Stack";
 import Typography from "@mui/material/Typography";
 
 import {
-  getTopology, getTopologyOverrides, responsesAreMasked, revokeTopologyOverride,
-  type TopologyOverrideView, type TopologySnapshotView,
+  getTopology, getTopologyExits, getTopologyOverrides, responsesAreMasked, revokeTopologyOverride,
+  type TopologyExitsResponse, type TopologyOverrideView, type TopologySnapshotView,
 } from "../../../auth/adminApi";
 import { M3Button } from "../../../ui-kit/M3Widgets";
 import { PLANE_ADMIN, useRoleAllows } from "../../../app-shell/actionAccess";
@@ -19,6 +19,7 @@ import {
 } from "./topologyPanelModel";
 import {
   CREATE_HINT, NEWER_BUILD_WORDS, NOT_BUILT_WORDS, NO_CONFLICTS_WORDS, NO_OVERRIDES_WORDS, OVERRIDES_UNREADABLE,
+  EXIT_ROW_CAP, EXITS_INTRO, EXITS_TITLE, EXITS_UNREADABLE, NO_EXITS_WORDS, VSX_LINK_WORDS,
   REVOKE_CONFIRM_TAIL, REVOKE_DONE, TOPOLOGY_PANEL_INTRO, TOPOLOGY_PANEL_TITLE, TOPOLOGY_UNREADABLE,
   overrideStatusSentence, revokeFailureWord,
 } from "./topologyPanelWords";
@@ -26,7 +27,7 @@ import {
 type Loaded =
   | { readonly kind: "loading" }
   | { readonly kind: "unknown" }
-  | { readonly kind: "ready"; readonly topology: TopologySnapshotView; readonly overrides: readonly TopologyOverrideView[] | null };
+  | { readonly kind: "ready"; readonly topology: TopologySnapshotView; readonly overrides: readonly TopologyOverrideView[] | null; readonly exits: TopologyExitsResponse | null };
 
 /**
  * The held topology's conflicts and the operator's link overrides, at the bottom of the Trace screen. Collapsed; nothing is
@@ -42,11 +43,12 @@ export function TopologyPanel() {
   useEffect(() => () => { mounted.current = false; }, []);
 
   const load = useCallback(async () => {
-    const [topology, overrides] = await Promise.allSettled([getTopology(), getTopologyOverrides()]);
+    const [topology, overrides, exits] = await Promise.allSettled([getTopology(), getTopologyOverrides(), getTopologyExits()]);
     if (!mounted.current) return;
     if (topology.status !== "fulfilled" || !topologyReadable(topology.value)) { setLoaded({ kind: "unknown" }); return; }
     const list = overrides.status === "fulfilled" && Array.isArray(overrides.value?.overrides) ? overrides.value.overrides : null;
-    setLoaded({ kind: "ready", topology: topology.value, overrides: list });
+    const exitList = exits.status === "fulfilled" && exits.value?.status === "BUILT" && Array.isArray(exits.value.exits) ? exits.value : null;
+    setLoaded({ kind: "ready", topology: topology.value, overrides: list, exits: exitList });
   }, []);
 
   const toggle = () => {
@@ -67,7 +69,7 @@ export function TopologyPanel() {
           <Typography variant="body2" sx={{ color: m3.onSurfaceVar }}>{TOPOLOGY_PANEL_INTRO}</Typography>
           {loaded.kind === "loading" ? <Typography variant="body2" role="status">Reading the held topology…</Typography> : null}
           {loaded.kind === "unknown" ? <Typography variant="body2" role="status" data-testid="topology-unknown">{TOPOLOGY_UNREADABLE}</Typography> : null}
-          {loaded.kind === "ready" ? <PanelBody topology={loaded.topology} overrides={loaded.overrides} reload={load} /> : null}
+          {loaded.kind === "ready" ? <PanelBody topology={loaded.topology} overrides={loaded.overrides} exits={loaded.exits} reload={load} /> : null}
           <Typography variant="caption" data-testid="topology-create-hint" sx={{ color: m3.onSurfaceVar }}>{CREATE_HINT}</Typography>
         </Stack>
       ) : null}
@@ -75,9 +77,10 @@ export function TopologyPanel() {
   );
 }
 
-function PanelBody({ topology, overrides, reload }: {
+function PanelBody({ topology, overrides, exits, reload }: {
   readonly topology: TopologySnapshotView;
   readonly overrides: readonly TopologyOverrideView[] | null;
+  readonly exits: TopologyExitsResponse | null;
   readonly reload: () => Promise<void>;
 }) {
   const now = new Date();
@@ -102,6 +105,7 @@ function PanelBody({ topology, overrides, reload }: {
           </>
         )}
       </Stack>
+      {header.built ? <ExitsSection exits={exits} /> : null}
       {header.built ? <ConflictsSection groups={groupConflicts(conflicts)} total={conflicts.length} /> : null}
       <OverridesSection overrides={overrides} now={now} onRevoked={() => { setRevokedHint(true); void reload(); }} />
       {revokedHint ? (
@@ -111,6 +115,47 @@ function PanelBody({ topology, overrides, reload }: {
         </Stack>
       ) : null}
     </>
+  );
+}
+
+const TABLE_SX = { borderCollapse: "collapse", width: "100%", fontSize: 13, "& td, & th": { textAlign: "left", p: 0.75, borderBottom: `1px solid ${m3.outlineVar}`, verticalAlign: "top" } } as const;
+
+function ExitsSection({ exits }: { readonly exits: TopologyExitsResponse | null }) {
+  if (exits === null) {
+    return <Typography variant="body2" role="status" data-testid="topology-exits-unknown">{EXITS_UNREADABLE}</Typography>;
+  }
+  const rows = exits.exits.slice(0, EXIT_ROW_CAP);
+  const more = exits.exits.length - rows.length;
+  return (
+    <Stack spacing={1} data-testid="topology-exits">
+      <Typography variant="subtitle2">{EXITS_TITLE} ({exits.exits.length} next-hop addresses)</Typography>
+      <Typography variant="caption" sx={{ color: m3.onSurfaceVar }}>{EXITS_INTRO}</Typography>
+      <Typography variant="caption" sx={{ color: m3.onSurfaceVar }}>
+        {exits.total_routes ?? "UNKNOWN"} routes leave the known network. Not in this list: {exits.unplaced_routes ?? "UNKNOWN"} routes
+        with a next hop on no attached network. Exits unknown for {exits.units_without_routes ?? "UNKNOWN"} routing units with no
+        route read and {exits.devices_without_inventory ?? "UNKNOWN"} devices with no inventory.
+      </Typography>
+      {rows.length === 0 ? <Typography variant="body2">{NO_EXITS_WORDS}</Typography> : (
+        <Box component="table" sx={TABLE_SX}>
+          <thead>
+            <tr><th>Next-hop address</th><th>Network</th><th>Routes</th><th>Firewalls</th><th>Default route</th><th>Share of routes</th></tr>
+          </thead>
+          <tbody>
+            {rows.map((e) => (
+              <tr key={`${e.network ?? ""}|${e.address}`}>
+                <td>{e.address}{e.vsx_link ? ` (${VSX_LINK_WORDS})` : ""}</td>
+                <td>{e.network ?? "UNKNOWN"}</td>
+                <td>{e.route_count}</td>
+                <td>{e.firewall_count}</td>
+                <td>{e.default_route ? "yes" : "no"}</td>
+                <td>{e.share_percent}%</td>
+              </tr>
+            ))}
+          </tbody>
+        </Box>
+      )}
+      {more > 0 ? <Typography variant="caption">+{more} more</Typography> : null}
+    </Stack>
   );
 }
 

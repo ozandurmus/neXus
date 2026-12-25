@@ -97,7 +97,13 @@ public final class ExposureReportBuilder implements ReportBuilder {
         notices.add("Source: Tufin SecureTrack, read " + (last == null ? "UNKNOWN" : first + " to " + last)
                 + ". A result is what Tufin said then; it is not a device observation.");
         if (!unknown.isEmpty()) notices.add("Names not found in Tufin: " + named(unknown));
+        String behind = behind(type);
         for (Map<String, Object> gap : maps(export.get("ownNetworkGaps"))) {
+            if (Boolean.TRUE.equals(gap.get("publicNetworksOnly"))) {
+                notices.add(text(gap.get("firewall")) + ": judged with the given public networks only (" + text(gap.get("reason"))
+                        + "); " + behind + " were not judged.");
+                continue;
+            }
             notices.add(text(gap.get("firewall")) + ": " + (number(gap.get("bound")) == 0
                     ? "no firewall is bound to it in Overwatch, so no own network is known."
                     : "own networks not known for " + number(gap.get("unknown")) + " of " + number(gap.get("bound"))
@@ -136,15 +142,18 @@ public final class ExposureReportBuilder implements ReportBuilder {
         kpis.add(new Kpi("Not evaluated", Integer.toString(read.stream()
                 .mapToInt(f -> number(counts(f).get("notEvaluated"))).sum()), "INFO"));
 
+        long publicOnly = read.stream().filter(f -> f.get("ownNetworksMissing") != null).count();
+        String notJudged = publicOnly == 0 ? ""
+                : " On " + publicOnly + " firewalls " + behind + " were not judged.";
         List<Table> tables = new ArrayList<>();
         tables.add(summary(type, groups, firewalls));
         for (String group : groups) {
             tables.add(rules(GROUP_PREFIX + group, GROUP_TITLES.get(group), type, read, "hits", group,
-                    "No rule of this group was found on the firewalls that were read."));
+                    "No rule of this group was found on the firewalls that were read." + notJudged));
         }
         tables.add(members(read));
         tables.add(rules(NOT_EVALUATED, "Not evaluated", type, read, "notEvaluated", null,
-                "Every rule of the firewalls that were read could be evaluated."));
+                "Every judged rule of the firewalls that were read could be evaluated." + notJudged));
         if ("BY_ADDRESS".equals(type)) tables.add(addresses(export));
         tables.add(asked(input, type));
 
@@ -166,6 +175,11 @@ public final class ExposureReportBuilder implements ReportBuilder {
         boolean inbound = "OPEN_FROM_INTERNET".equals(type);
         if (inbound) columns.addAll(List.of("outside", "Destination outside the listed networks"));
         columns.addAll(List.of("not_evaluated", "Not evaluated", "read_at", "Snapshot time", "asked_as", "Asked as"));
+        boolean ownColumn = inbound || "OPEN_TO_INTERNET".equals(type);
+        if (ownColumn) columns.addAll(List.of("own_networks", "Own networks"));
+        // Only where a line's access lists were bound by the device's interface list, and not by the rule list.
+        boolean bindingColumn = firewalls.stream().anyMatch(ExposureReportBuilder::boundByInterfaceList);
+        if (bindingColumn) columns.addAll(List.of("bindings", "Access list bindings from"));
         List<List<Cell>> rows = new ArrayList<>();
         for (Map<String, Object> firewall : firewalls) {
             boolean done = "DONE".equals(firewall.get("state"));
@@ -183,10 +197,33 @@ public final class ExposureReportBuilder implements ReportBuilder {
             row.add(projected(firewall.get("readAt")));
             row.add(projected(maps(firewall.get("askedAs")).stream()
                     .map(a -> text(a.get("name")) + " (" + text(a.get("via")) + ")").collect(Collectors.joining(", "))));
+            if (ownColumn) row.add(projected(ownNetworks(type, done, firewall)));
+            if (bindingColumn) {
+                row.add(projected(!done ? "not read"
+                        : boundByInterfaceList(firewall) ? "Tufin interface list" : "Tufin rule list"));
+            }
             rows.add(row);
         }
         return new Table(SUMMARY, "Summary", ReportBuilder.columns(columns.toArray(String[]::new)), rows,
                 "No firewall was found for the chosen names.");
+    }
+
+    private static boolean boundByInterfaceList(Map<String, Object> firewall) {
+        return "TUFIN_INTERFACE_LIST".equals(firewall.get("accessListBindingsFrom"));
+    }
+
+    /** How the own networks of one line were known, where that is not simply its own inventory. */
+    private static String ownNetworks(String type, boolean done, Map<String, Object> firewall) {
+        if (!done) return "not read";
+        if (firewall.get("ownNetworksMissing") != null) {
+            return "given public networks only; " + behind(type) + " were not judged";
+        }
+        if (Boolean.TRUE.equals(firewall.get("networksByVirtualSystemName"))) return "by virtual system name";
+        return list(firewall.get("interfaceNetworks")).isEmpty() ? "given public networks only" : "interface networks";
+    }
+
+    private static String behind(String type) {
+        return "rules " + ("OPEN_TO_INTERNET".equals(type) ? "from" : "towards") + " other addresses behind this firewall";
     }
 
     private static Table rules(String id, String title, String type, List<Map<String, Object>> read, String key, String group,
@@ -201,6 +238,10 @@ public final class ExposureReportBuilder implements ReportBuilder {
                 "Source members", "destination_members", "Destination members", "service_members", "Service members", "cover",
                 "Covering drop rule", "comment", "Comment", "read_at", "Snapshot time"));
         if (group == null) columns.addAll(List.of("reason", "Not evaluated because"));
+        // Only where a listed rule has something to say about where its application default ports came from.
+        boolean portsColumn = read.stream().flatMap(f -> maps(f.get(key)).stream())
+                .anyMatch(r -> r.get("portsNote") != null && (group == null || group.equals(r.get("group"))));
+        if (portsColumn) columns.addAll(List.of("ports_from", "Application default ports"));
         List<List<Cell>> rows = new ArrayList<>();
         for (Map<String, Object> firewall : read) {
             for (Map<String, Object> rule : maps(firewall.get(key))) {
@@ -225,6 +266,7 @@ public final class ExposureReportBuilder implements ReportBuilder {
                         projected(memberWords(rule.get("serviceMembers"))), projected(cover(rule.get("coveringDrop"))),
                         projected(rule.get("comment")), projected(firewall.get("readAt"))));
                 if (group == null) row.add(projected(join(list(rule.get("notEvaluatedReasons")))));
+                if (portsColumn) row.add(projected(rule.get("portsNote")));
                 rows.add(row);
             }
         }

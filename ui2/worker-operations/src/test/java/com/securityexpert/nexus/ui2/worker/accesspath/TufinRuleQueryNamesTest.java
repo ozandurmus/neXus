@@ -85,6 +85,12 @@ class TufinRuleQueryNamesTest {
         runs.put(deviceId, new InventoryRun("run-" + deviceId, deviceId, "job-1", SEEN, contexts.length, List.of(contexts)));
     }
 
+    /** A gateway's inventory with the virtual systems it reports. */
+    private void vsInventory(String deviceId, String virtualSystems, InventoryContext... contexts) {
+        runs.put(deviceId, new InventoryRun("run-" + deviceId, deviceId, "job-1", SEEN, contexts.length, List.of(contexts),
+                List.of(), Optional.of(virtualSystems)));
+    }
+
     /** A stored policy; a target is {@code deviceId} or {@code deviceId/context}. */
     private void policy(String vendor, String name, String container, String... targets) {
         List<Map<String, String>> list = new ArrayList<>();
@@ -170,8 +176,10 @@ class TufinRuleQueryNamesTest {
     }
 
     private void run(String type, String... targets) {
-        RuleQueryInput input = RuleQueryInput.of(type, List.of(targets), List.of(), List.of(), null, null, false, false, false,
-                null);
+        run(RuleQueryInput.of(type, List.of(targets), List.of(), List.of(), null, null, false, false, false, null));
+    }
+
+    private void run(RuleQueryInput input) {
         store.reset();
         store.kind = input.type().name();
         store.input = write(input);
@@ -272,6 +280,64 @@ class TufinRuleQueryNamesTest {
         assertEquals(Map.of(), holder.facts().externalZones());
         assertEquals(3, holder.bound());
         assertEquals(1, holder.unknown());
+    }
+
+    @Test
+    void aVirtualSystemsOwnNetworksAreFoundByItsNameAndAnotherIsJudgedWithThePublicNetworksOnly() {
+        listed(tufin("1", "DOM-SYNTHETIC", "Checkpoint", "cp_mds", null, null),
+                tufin("2", "FW-JULIET-VS1", "Checkpoint", "cp_gateway", "1", null),
+                tufin("3", "FW-JULIET-VS9", "Checkpoint", "cp_gateway", "1", null));
+        rulebase("1", Map.of("in-first", "198.51.100.10", "in-second", "203.0.113.10"),
+                rule("to-first", "in-first", null), rule("to-second", "in-second", null));
+        device("d1", "check_point", "FW-TANGO-04", "CLS-ROMEO-01", null);
+        device("d2", "check_point", "FW-TANGO-08", "CLS-ROMEO-01", null);
+        for (String id : List.of("d1", "d2")) {
+            vsInventory(id, "FW-JULIET-VS1 (VSID 3), FW-JULIET-VS2 (VSID 4)",
+                    context("physical", null, "192.0.2.1/24", null), context("3", null, "198.51.100.1/24", null),
+                    context("4", null, "203.0.113.1/24", null));
+        }
+
+        run("OPEN_FROM_INTERNET", "FW-JULIET-VS1", "FW-JULIET-VS9");
+
+        assertEquals("DONE", store.firewalls.get(1).state(), store.firewalls.get(1).notReadReason());
+        assertEquals(List.of("to-first"), ruleNames(1));
+        assertTrue(summary(1).path("networksByVirtualSystemName").asBoolean());
+        assertEquals("[\"198.51.100.0/24\"]", summary(1).path("interfaceNetworks").toString());
+        assertEquals("NOT_READ", store.firewalls.get(2).state());
+        assertEquals("NOT_IN_INVENTORY", store.firewalls.get(2).notReadReason());
+
+        run(RuleQueryInput.of("OPEN_FROM_INTERNET", List.of("FW-JULIET-VS1", "FW-JULIET-VS9"), List.of(),
+                List.of("203.0.113.0/24"), null, null, false, false, false, null));
+
+        assertEquals(List.of("to-first", "to-second"), ruleNames(1));
+        assertEquals("DONE", store.firewalls.get(2).state(), store.firewalls.get(2).notReadReason());
+        assertEquals(List.of("to-second"), ruleNames(2));
+        assertEquals("NOT_IN_INVENTORY", summary(2).path("ownNetworksMissing").asText());
+        assertFalse(summary(2).has("networksByVirtualSystemName"));
+        assertFalse(summary(1).has("ownNetworksMissing"));
+    }
+
+    @Test
+    void aVirtualSystemsAddressWithoutAMaskTakesTheNetworkOfItsRouteWithoutANextHop() {
+        listed(tufin("1", "DOM-SYNTHETIC", "Checkpoint", "cp_mds", null, null),
+                tufin("2", "FW-JULIET-VS1", "Checkpoint", "cp_gateway", "1", null));
+        rulebase("1", Map.of("in-wide", "198.51.100.200"), rule("to-wide", "in-wide", null));
+        device("d1", "check_point", "FW-TANGO-04", "CLS-ROMEO-01", null);
+        InventoryInterface vip = new InventoryInterface("if-eth3", "eth3", Optional.empty(), InventoryInterface.KIND_PHYSICAL,
+                InventoryInterface.STATE_UP, List.of(new InventoryAddress("a-eth3", "198.51.100.1",
+                        InventoryAddress.FAMILY_IPV4, InventoryAddress.ROLE_CLUSTER_VIRTUAL)),
+                Optional.empty(), Optional.empty(), Optional.empty());
+        List<InventoryRoute> routes = List.of(
+                new InventoryRoute("r-1", "203.0.113.0/28", Optional.empty(), Optional.of("eth3"),
+                        InventoryRoute.PROTOCOL_CONNECTED, Optional.empty()),
+                new InventoryRoute("r-2", "198.51.100.0/24", Optional.empty(), Optional.of("eth3"),
+                        InventoryRoute.PROTOCOL_STATIC, Optional.empty()));
+        vsInventory("d1", "FW-JULIET-VS1 (VSID 3)", new InventoryContext("3", List.of(vip), routes));
+
+        run("OPEN_FROM_INTERNET", "FW-JULIET-VS1");
+
+        assertEquals("[\"198.51.100.0/24\"]", summary(1).path("interfaceNetworks").toString());
+        assertEquals(List.of("to-wide"), ruleNames(1));
     }
 
     @Test

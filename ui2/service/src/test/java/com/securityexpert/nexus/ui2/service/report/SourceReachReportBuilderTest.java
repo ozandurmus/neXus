@@ -1,0 +1,549 @@
+package com.securityexpert.nexus.ui2.service.report;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTimeout;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import com.securityexpert.nexus.ui2.testsupport.TestTimeouts;
+import java.io.ByteArrayInputStream;
+import java.nio.charset.StandardCharsets;
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+
+import org.apache.poi.ss.usermodel.FillPatternType;
+import org.apache.poi.xssf.usermodel.XSSFWorkbook;
+import org.junit.jupiter.api.Test;
+
+import com.securityexpert.nexus.ui2.persistence.device.inventory.InventoryAddress;
+import com.securityexpert.nexus.ui2.persistence.device.inventory.InventoryContext;
+import com.securityexpert.nexus.ui2.persistence.device.inventory.InventoryInterface;
+import com.securityexpert.nexus.ui2.persistence.device.inventory.InventoryRun;
+import com.securityexpert.nexus.ui2.policy.PolicySnapshot;
+import com.securityexpert.nexus.ui2.service.privacy.ReportProjectionMasker;
+import com.securityexpert.nexus.ui2.service.privacy.SubnetPreservingIpMasker;
+import com.securityexpert.nexus.ui2.service.privacy.TopologyNamePseudonymizer;
+import com.securityexpert.nexus.ui2.service.security.ActionRegistry;
+
+/** SRC-01 over synthetic policies and inventory: the sheets, the entry policy, the masked files and a large run. */
+class SourceReachReportBuilderTest {
+
+    private static final String CLIENT = "192.0.2.177";
+    private static final String CLIENT_2 = "192.0.2.178";
+    private static final String SERVER = "198.51.100.217";
+    private static final String ENTRY = "entry-id";
+    private static final String EDGE = "edge-id";
+
+    private final TopologyNamePseudonymizer names = new TopologyNamePseudonymizer(new byte[32]);
+    private final SubnetPreservingIpMasker ips = new SubnetPreservingIpMasker(new byte[32]);
+
+    // ------------------------------------------------------------------ synthetic estate
+
+    private static final class Policy {
+        private final String id;
+        private final String vendor;
+        private final Map<String, PolicySnapshot.PolicyObject> objects = new LinkedHashMap<>();
+        private final List<PolicySnapshot.Rule> rules = new ArrayList<>();
+        private final List<PolicySnapshot.Target> targets = new ArrayList<>();
+
+        Policy(String id, String vendor) {
+            this.id = id;
+            this.vendor = vendor;
+            object("any", "any", List.of());
+        }
+
+        private String object(String name, String type, List<String> values) {
+            objects.put(name, new PolicySnapshot.PolicyObject(name, name, type, List.of(), values, "RESOLVED"));
+            return name;
+        }
+
+        String host(String name, String address) {
+            return object(name, "address", List.of("ipv4-address: " + address));
+        }
+
+        String tcp(String port) {
+            return object("tcp-" + port, "service", List.of("protocol: tcp", "port: " + port));
+        }
+
+        Policy on(String deviceId, String deviceName) {
+            targets.add(new PolicySnapshot.Target(deviceId, deviceName, "", "UNKNOWN"));
+            return this;
+        }
+
+        Policy rule(String name, String action, List<String> source, List<String> destination, List<String> service) {
+            rules.add(new PolicySnapshot.Rule(id + "/" + name, name, rules.size() + 1, name, true,
+                    new PolicySnapshot.Cell(source, false), new PolicySnapshot.Cell(destination, false),
+                    new PolicySnapshot.Cell(service, false), new PolicySnapshot.Cell(List.of(), false), action, "", "",
+                    Map.of("install-on", List.of("any"), "time", List.of("any"), "layer-name", List.of("Network"))));
+            return this;
+        }
+
+        Policy cleanup() {
+            return rule("synthetic-raw-rule-cleanup-" + id, "Drop", List.of("any"), List.of("any"), List.of("any"));
+        }
+
+        PolicySnapshot snapshot(String name) {
+            return new PolicySnapshot(new PolicySnapshot.Metadata(id, "source", "synthetic-raw-manager", vendor, "container",
+                    "synthetic-raw-domain", name, "2026-11-05T06:00:00Z", "", targets),
+                    List.of(new PolicySnapshot.Section("section-" + id, "synthetic-raw-section", "CP access layer", null, rules)),
+                    objects);
+        }
+    }
+
+    private final class Estate implements SourceReachReportBuilder.Source {
+        private final Map<String, PolicySnapshot> policies = new LinkedHashMap<>();
+        private final Map<String, InventoryRun> runs = new LinkedHashMap<>();
+        private final ReportFixtures.Data data = new ReportFixtures.Data();
+        /** A catalogued policy whose snapshot cannot be read. */
+        private String unreadable;
+
+        Estate() {
+            data.devices = new ArrayList<>();
+            data.sourceReach = this;
+        }
+
+        Estate device(String id, String host, String interfaceAddress) {
+            data.devices.add(ReportFixtures.device(id, host, "check_point", "gateway", null, true, null));
+            var address = new InventoryAddress("a-" + id, interfaceAddress, InventoryAddress.FAMILY_IPV4,
+                    InventoryAddress.ROLE_MEMBER);
+            var face = new InventoryInterface("i-" + id, "eth1", Optional.empty(), InventoryInterface.KIND_PHYSICAL,
+                    InventoryInterface.STATE_UP, List.of(address), Optional.empty(), Optional.empty(), Optional.empty());
+            runs.put(id, new InventoryRun("run-" + id, id, "job-" + id, ReportFixtures.NOW.minus(Duration.ofHours(2)), 1,
+                    List.of(new InventoryContext(InventoryContext.PHYSICAL, List.of(face), List.of()))));
+            return this;
+        }
+
+        Estate add(String name, Policy policy) {
+            policies.put(policy.id, policy.snapshot(name));
+            return this;
+        }
+
+        @Override
+        public List<PolicySnapshot.Metadata> catalog() {
+            return policies.values().stream().map(PolicySnapshot::metadata).toList();
+        }
+
+        @Override
+        public Optional<PolicySnapshot> find(String policyId) {
+            return policyId.equals(unreadable) ? Optional.empty() : Optional.ofNullable(policies.get(policyId));
+        }
+
+        @Override
+        public List<InventoryRun> latestInventory(List<String> deviceIds) {
+            return deviceIds.stream().map(runs::get).filter(java.util.Objects::nonNull).toList();
+        }
+
+        @Override
+        public SourceReachReportBuilder.Masking masking() {
+            return SourceReachReportBuilder.Masking.of(names, ips);
+        }
+
+        ReportDocument build(String sources, String entry, ProjectionMode mode) {
+            ReportParameters parameters = parameters(sources, entry);
+            ReportBuilder.Caller caller = new ReportBuilder.Caller(mode, false, true, false, mode == ProjectionMode.RAW);
+            return ReportBuilder.forTemplate(ReportTemplate.SRC_01).build(new ReportBuilder.Context(ReportTemplate.SRC_01,
+                    parameters, ReportFixtures.NOW, "synthetic-actor", caller), data);
+        }
+
+        ReportDocument project(String sources, String entry, ProjectionMode mode) {
+            return new ReportDocumentMasker(new ReportProjectionMasker(names, ips)).project(build(sources, entry, mode), mode);
+        }
+
+        ReportDocument raw(String sources, String entry) {
+            return project(sources, entry, ProjectionMode.RAW);
+        }
+    }
+
+    private static ReportParameters parameters(String sources, String entry) {
+        return ReportParameters.parse(ReportTemplate.SRC_01, null, null, null, entry, null, null, ReportFixtures.NOW)
+                .withSourceReach(ReportTemplate.SRC_01, sources);
+    }
+
+    private static Policy entryPolicy() {
+        Policy entry = new Policy(ENTRY, "CP").on("dev-a", ReportFixtures.HOST_A);
+        entry.rule("synthetic-raw-rule-web", "Accept",
+                List.of(entry.host("synthetic-raw-host-client", CLIENT), entry.host("synthetic-raw-host-client2", CLIENT_2)),
+                List.of(entry.host("synthetic-raw-host-server", SERVER)), List.of(entry.tcp("443"), entry.tcp("8080")));
+        var counted = entry.rules.get(0).withHitCounts(new PolicySnapshot.HitCounts(12L, "2026-01-05T00:00:00Z",
+                "2026-11-01T00:00:00Z", "device", "2026-11-05T06:00:00Z", null, List.of()));
+        entry.rules.set(0, counted);
+        return entry.cleanup();
+    }
+
+    private static Policy edgePolicy(String vendor) {
+        Policy edge = new Policy(EDGE, vendor).on("dev-c", ReportFixtures.HOST_C);
+        edge.rule("synthetic-raw-rule-edge-web", "Accept", List.of("any"),
+                List.of(edge.host("synthetic-raw-host-server", SERVER)), List.of(edge.tcp("443")));
+        return edge.cleanup();
+    }
+
+    private Estate twoFirewalls(String edgeVendor) {
+        return new Estate().device("dev-a", ReportFixtures.HOST_A, "192.0.2.1/24")
+                .device("dev-c", ReportFixtures.HOST_C, "198.51.100.1/24")
+                .add("synthetic-raw-policy-entry", entryPolicy())
+                .add("synthetic-raw-policy-edge", edgePolicy(edgeVendor));
+    }
+
+    private static ReportDocument.Table table(ReportDocument doc, String id) {
+        return doc.sections().get(0).tables().stream().filter(t -> t.id().equals(id)).findFirst().orElseThrow();
+    }
+
+    private static String value(ReportDocument doc, String tableId, int row, String key) {
+        ReportDocument.Table table = table(doc, tableId);
+        for (int i = 0; i < table.columns().size(); i++) {
+            if (table.columns().get(i).key().equals(key)) return table.rows().get(row).get(i).text();
+        }
+        throw new AssertionError("no column " + key);
+    }
+
+    // ------------------------------------------------------------------ catalogue and parameters
+
+    @Test
+    void theCatalogueHoldsSrc01WithThePolicyReadAndAllThreeFormats() throws Exception {
+        ReportTemplate template = ReportTemplate.fromId("SRC-01").orElseThrow();
+        assertEquals("Source reach across firewalls", template.title());
+        assertEquals(List.of(ActionRegistry.POLICY_READ), template.domainReadActions());
+        assertEquals(List.of(ReportFormat.PDF, ReportFormat.XLSX, ReportFormat.CSV).stream().sorted().toList(),
+                template.fileFormatsOrdered().stream().sorted().toList());
+        assertTrue(template.sourceReachParameters());
+        assertFalse(template.accessRunParameter());
+        assertEquals(ReportTemplate.LabelTargets.NONE, template.labelTargets());
+        try (var in = getClass().getResourceAsStream("/db/migration/V441__reports_source_reach_template.sql")) {
+            String sql = new String(in.readAllBytes(), StandardCharsets.UTF_8);
+            assertTrue(sql.startsWith("-- barrier-release: "));
+            for (ReportTemplate each : ReportTemplate.values()) assertTrue(sql.contains("'" + each.id() + "'"), each.id());
+        }
+    }
+
+    @Test
+    void theParametersAreThePastedListAndAnOptionalEntryPolicy() {
+        ReportParameters kept = parameters("192.0.2.10, 192.0.2.11\nnot-an-address;192.0.2.10", null);
+        assertEquals(Map.of("source_addresses", "192.0.2.10, 192.0.2.11", "entries_not_run", "1"), kept.asMap());
+        assertEquals(ENTRY, parameters(CLIENT, ENTRY).asMap().get("policy_id"));
+        assertThrows(ReportParameters.Invalid.class, () -> parameters(" , ; ", null));
+        assertThrows(ReportParameters.Invalid.class, () -> parameters("1".repeat(5000), null));
+        assertThrows(ReportParameters.Invalid.class, () -> ReportParameters.parse(ReportTemplate.SRC_01, "2026-11-01", null,
+                null, ReportFixtures.NOW));
+        assertThrows(ReportParameters.Invalid.class, () -> ReportParameters
+                .parse(ReportTemplate.RPT_01, null, null, null, ReportFixtures.NOW)
+                .withSourceReach(ReportTemplate.RPT_01, CLIENT));
+    }
+
+    @Test
+    void moreThanTwentyAddressesRunTheFirstTwentyAndSayHowManyWereNot() {
+        StringBuilder pasted = new StringBuilder();
+        for (int i = 1; i <= 23; i++) pasted.append("192.0.2.").append(i).append(' ');
+        var read = SourceReachReportBuilder.parse(pasted.toString());
+        assertEquals(20, read.sources().size());
+        assertEquals(3, read.beyondLimit().size());
+    }
+
+    // ------------------------------------------------------------------ the sheets
+
+    @Test
+    void theEntryPolicyComesFromTheInventoryAndEqualSourcesShareTheirRows() {
+        ReportDocument doc = twoFirewalls("CP").raw(CLIENT + "  " + CLIENT_2 + ",junk", null);
+
+        assertEquals(1, table(doc, SourceReachReportBuilder.SUMMARY).rows().size());
+        String summary = SourceReachReportBuilder.SUMMARY;
+        assertEquals(CLIENT + ", " + CLIENT_2, value(doc, summary, 0, "sources"));
+        assertEquals("synthetic-raw-policy-entry [" + ReportFixtures.HOST_A + "]", value(doc, summary, 0, "entry_policy"));
+        assertEquals("1", value(doc, summary, 0, "rule"));
+        assertEquals("synthetic-raw-host-server", value(doc, summary, 0, "destinations"));
+        assertEquals("tcp/443, tcp/8080", value(doc, summary, 0, "services"));
+        assertEquals("1", value(doc, summary, 0, "destination_count"));
+        assertEquals("PARTLY", value(doc, summary, 0, "result"));
+        assertEquals("synthetic-raw-policy-edge [" + ReportFixtures.HOST_C + "]", value(doc, summary, 0, "firewalls"));
+        assertEquals("1 of 2", value(doc, summary, 0, "services_passing"));
+        assertEquals("tcp/443 rule 1 synthetic-raw-rule-edge-web", value(doc, summary, 0, "passing"));
+        assertTrue(value(doc, summary, 0, "dropped").startsWith("tcp/8080 rule 2 synthetic-raw-rule-cleanup-"),
+                value(doc, summary, 0, "dropped"));
+        assertEquals("synthetic-raw-policy-edge [" + ReportFixtures.HOST_C + "]", value(doc, summary, 0, "behind"));
+        assertEquals("12", value(doc, summary, 0, "hits"));
+        assertEquals("2026-11-01T00:00:00Z", value(doc, summary, 0, "last_hit"));
+        assertEquals("2026-01-05T00:00:00Z", value(doc, summary, 0, "since"));
+
+        assertEquals("PASSES (entry)", value(doc, SourceReachReportBuilder.MATRIX, 0, "fw_0"));
+        assertEquals("PARTLY (destination behind)", value(doc, SourceReachReportBuilder.MATRIX, 0, "fw_1"));
+        List<List<String>> ports = ReportFixtures.rows(doc, SourceReachReportBuilder.PORTS);
+        assertTrue(ports.stream().anyMatch(r -> r.contains("DROPPED") && r.contains("tcp/8080")), ports.toString());
+        assertTrue(ReportFixtures.rows(doc, SourceReachReportBuilder.METHOD).stream()
+                .anyMatch(r -> r.get(1).contains("proves no path")));
+        assertTrue(doc.notices().stream().anyMatch(n -> n.contains("entry 3 (junk)")), doc.notices().toString());
+    }
+
+    @Test
+    void anUnreadableSecondFirewallIsUnknownNeverPassing() {
+        ReportDocument doc = twoFirewalls("OTHER").raw(CLIENT, null);
+
+        assertEquals("UNKNOWN", value(doc, SourceReachReportBuilder.SUMMARY, 0, "result"));
+        assertEquals("0 of 2", value(doc, SourceReachReportBuilder.SUMMARY, 0, "services_passing"));
+        assertTrue(value(doc, SourceReachReportBuilder.SUMMARY, 0, "unknown").contains("tcp/443"));
+        assertEquals("UNKNOWN (destination behind)", value(doc, SourceReachReportBuilder.MATRIX, 0, "fw_1"));
+        assertEquals("1", ReportFixtures.kpis(doc, "source_reach").get("Second-firewall results UNKNOWN"));
+    }
+
+    @Test
+    void twoPoliciesHoldingTheSourceNetworkAreListedAndNeitherIsChosen() {
+        Estate estate = twoFirewalls("CP").device("dev-b", ReportFixtures.HOST_B, "192.0.2.2/24")
+                .add("synthetic-raw-policy-second", new Policy("second-id", "CP").on("dev-b", ReportFixtures.HOST_B).cleanup());
+
+        ReportDocument doc = estate.raw(CLIENT, null);
+
+        assertTrue(table(doc, SourceReachReportBuilder.SUMMARY).rows().isEmpty());
+        String notice = doc.notices().stream().filter(n -> n.startsWith(CLIENT + ": no entry policy")).findFirst().orElseThrow();
+        assertTrue(notice.contains("(policy id " + ENTRY + ")"), notice);
+        assertTrue(notice.contains("(policy id second-id)"), notice);
+        assertEquals("1", ReportFixtures.kpis(doc, "source_reach").get("Source addresses without an entry policy"));
+        // Picked by the user, it is used as given: one row for each different result of the other firewalls.
+        ReportDocument picked = estate.raw(CLIENT, ENTRY);
+        assertEquals(2, table(picked, SourceReachReportBuilder.SUMMARY).rows().size());
+        assertEquals("PARTLY", value(picked, SourceReachReportBuilder.SUMMARY, 0, "result"));
+        assertEquals("BLOCKED", value(picked, SourceReachReportBuilder.SUMMARY, 1, "result"));
+    }
+
+    @Test
+    void aStoredPolicyThatCannotBeReadIsNamedNotDroppedSilently() {
+        Estate estate = twoFirewalls("CP");
+        estate.unreadable = EDGE;
+
+        ReportDocument doc = estate.raw(CLIENT, null);
+
+        assertEquals("no other firewall policy was read", value(doc, SourceReachReportBuilder.SUMMARY, 0, "result"));
+        assertTrue(doc.notices().stream().anyMatch(n -> n.contains("could not be read")
+                && n.contains("synthetic-raw-policy-edge")), doc.notices().toString());
+    }
+
+    @Test
+    void anAddressWithoutAMaskHoldsTheNetworkOfItsRouteWithoutANextHop() {
+        Estate estate = new Estate().device("dev-a", ReportFixtures.HOST_A, "192.0.2.1")
+                .add("synthetic-raw-policy-entry", entryPolicy());
+        InventoryRun run = estate.runs.get("dev-a");
+        var route = new com.securityexpert.nexus.ui2.persistence.device.inventory.InventoryRoute("r-1", "192.0.2.0/24",
+                Optional.empty(), Optional.of("eth1"), "static", Optional.empty());
+        estate.runs.put("dev-a", new InventoryRun(run.runId(), run.deviceId(), run.jobId(), run.collectedAt(), 1,
+                List.of(new InventoryContext(InventoryContext.PHYSICAL, run.contexts().get(0).interfaces(), List.of(route)))));
+
+        ReportDocument doc = estate.raw(CLIENT, null);
+
+        assertEquals("synthetic-raw-policy-entry [" + ReportFixtures.HOST_A + "]",
+                value(doc, SourceReachReportBuilder.SUMMARY, 0, "entry_policy"));
+    }
+
+    @Test
+    void aDestinationOnNoInterfaceNetworkSitsBehindNoFirewall() {
+        Estate estate = new Estate().device("dev-a", ReportFixtures.HOST_A, "192.0.2.1/24")
+                .add("synthetic-raw-policy-entry", entryPolicy());
+
+        ReportDocument doc = estate.raw(CLIENT, null);
+
+        assertEquals("not known from the inventory", value(doc, SourceReachReportBuilder.SUMMARY, 0, "behind"));
+        assertEquals("no other firewall policy was read", value(doc, SourceReachReportBuilder.SUMMARY, 0, "result"));
+    }
+
+    @Test
+    void aSourceNoRuleMatchesGivesAnEmptyReportThatSaysSo() {
+        ReportDocument doc = twoFirewalls("CP").raw("203.0.113.5", ENTRY);
+
+        for (String id : List.of(SourceReachReportBuilder.SUMMARY, SourceReachReportBuilder.MATRIX,
+                SourceReachReportBuilder.PORTS)) {
+            assertTrue(table(doc, id).rows().isEmpty(), id);
+            assertFalse(table(doc, id).emptyText().isEmpty(), id);
+        }
+        assertTrue(doc.notices().stream().anyMatch(n -> n.contains("no permit rule of the entry policy matches")));
+    }
+
+    @Test
+    void anUnknownEntryPolicyIsRefused() {
+        ReportService.Refusal refused = assertThrows(ReportService.Refusal.class,
+                () -> twoFirewalls("CP").raw(CLIENT, "no-such-id"));
+        assertEquals("POLICY_NOT_FOUND", refused.code());
+    }
+
+    // ------------------------------------------------------------------ files
+
+    @Test
+    void everyFormatCarriesTheAnswerAndTheWorkbookHasTheFourColouredSheets() throws Exception {
+        ReportDocument doc = twoFirewalls("CP").raw(CLIENT, null);
+
+        byte[] xlsx = new XlsxReportRenderer().render(doc);
+        try (XSSFWorkbook wb = new XSSFWorkbook(new ByteArrayInputStream(xlsx))) {
+            List<String> sheets = new ArrayList<>();
+            wb.forEach(s -> sheets.add(s.getSheetName()));
+            assertEquals(List.of("Summary", "Firewall matrix", "Port by port", "How it was computed"), sheets);
+            var matrix = wb.getSheet("Firewall matrix");
+            var cell = matrix.getRow(1).getCell(matrix.getRow(0).getLastCellNum() - 1);
+            assertTrue(cell.getStringCellValue().startsWith("PARTLY"), cell.getStringCellValue());
+            assertEquals(FillPatternType.SOLID_FOREGROUND, cell.getCellStyle().getFillPattern());
+        }
+        String csv = new String(new CsvReportRenderer().render(doc), StandardCharsets.UTF_8);
+        assertTrue(csv.contains("PARTLY") && csv.contains("Port by port"), csv);
+        String pdf = ReportMaskingBytesTest.scan(ReportFormat.PDF, new PdfReportRenderer().render(doc));
+        assertTrue(pdf.startsWith("%PDF"));
+        assertTrue(pdf.contains("PARTLY"));
+    }
+
+    @Test
+    void theMaskedFilesCarryNoRealNameOrAddress() throws Exception {
+        Estate estate = twoFirewalls("CP");
+        String pasted = CLIENT + " " + CLIENT_2 + " synthetic-raw-typo 203.0.113.177";
+        ReportDocument masked = estate.project(pasted, null, ProjectionMode.MASKED);
+        ReportDocument raw = estate.raw(pasted, null);
+
+        for (ReportRenderer renderer : List.of(new PdfReportRenderer(), new XlsxReportRenderer(), new CsvReportRenderer())) {
+            String scan = ReportMaskingBytesTest.scan(renderer.format(), renderer.render(masked));
+            for (String real : List.of("synthetic-raw", CLIENT, CLIENT_2, SERVER, "203.0.113.177")) {
+                assertFalse(scan.contains(real), renderer.format() + " MASKED leaks " + real);
+            }
+            assertTrue(ReportMaskingBytesTest.scan(renderer.format(), renderer.render(raw)).contains("synthetic-raw"),
+                    renderer.format() + ": the scan must see raw names in the RAW file");
+        }
+        assertTrue(value(masked, SourceReachReportBuilder.SUMMARY, 0, "entry_policy").startsWith("POL-"));
+        assertEquals("PARTLY", value(masked, SourceReachReportBuilder.SUMMARY, 0, "result"));
+    }
+
+    // ------------------------------------------------------------------ the screen's answer
+
+    private static Map<String, Object> screen(Estate estate, String sources, String entry, boolean masked) {
+        return SourceReachView.of(estate, estate.data.devices, sources, entry, masked, ReportFixtures.NOW, () -> { });
+    }
+
+    @SuppressWarnings("unchecked")
+    private static List<Map<String, Object>> list(Map<String, Object> from, String key) {
+        return (List<Map<String, Object>>) from.get(key);
+    }
+
+    private static Map<?, ?> counts(Map<String, Object> answer) {
+        return (Map<?, ?>) answer.get("counts");
+    }
+
+    @Test
+    void theScreenHasTheCountsTheHoldingFirewallFirstAndTheDecidingRuleOfEachPort() {
+        Map<String, Object> answer = screen(twoFirewalls("CP"), CLIENT, null, false);
+
+        assertEquals(Map.of("reachable", 0, "partly", 1, "blocked", 0, "undecided", 0, "notCompared", 0), counts(answer));
+        assertEquals("2026-11-05T06:00:00Z", answer.get("oldestSnapshot"));
+        assertEquals(EDGE, list(answer, "columns").get(0).get("policyId"));
+        assertEquals(1, list(answer, "columns").get(0).get("destinationsBehind"));
+        assertEquals(0, list(answer, "columns").get(1).get("destinationsBehind"));
+        Map<String, Object> row = list(answer, "rows").get(0);
+        assertEquals("PARTLY", row.get("result"));
+        assertEquals(EDGE, row.get("behind"));
+        assertEquals("synthetic-raw-host-server", row.get("destination"));
+        List<Map<String, Object>> cells = list(answer, "cells");
+        assertEquals("PASSES", cells.get((Integer) row.get("entry")).get("value"));
+        Map<String, Object> edge = cells.get((Integer) ((List<?>) row.get("others")).get(0));
+        assertEquals("PARTLY", edge.get("value"));
+        List<Map<String, Object>> ports = list(edge, "ports");
+        assertEquals("PASSES", ports.get(0).get("verdict"));
+        assertEquals(List.of("tcp/443"), ports.get(0).get("ports"));
+        assertEquals(EDGE + "/synthetic-raw-rule-edge-web", ((Map<?, ?>) ports.get(0).get("rule")).get("ruleId"));
+        assertEquals("DROPPED", ports.get(1).get("verdict"));
+    }
+
+    @Test
+    void anUnknownFirewallInFrontMakesTheDestinationUndecidedNeverReachable() {
+        Map<String, Object> answer = screen(twoFirewalls("OTHER"), CLIENT, null, false);
+
+        assertEquals(0, counts(answer).get("reachable"));
+        assertEquals(1, counts(answer).get("undecided"));
+        assertEquals("UNKNOWN", list(answer, "rows").get(0).get("result"));
+    }
+
+    @Test
+    void aDestinationWhoseFirewallTheInventoryDoesNotProveIsUndecidedUnlessEveryFirewallPasses() {
+        Estate estate = new Estate().device("dev-a", ReportFixtures.HOST_A, "192.0.2.1/24")
+                .device("dev-c", ReportFixtures.HOST_C, "203.0.113.1/24")
+                .add("synthetic-raw-policy-entry", entryPolicy())
+                .add("synthetic-raw-policy-edge", edgePolicy("CP"));
+
+        Map<String, Object> answer = screen(estate, CLIENT, null, false);
+
+        assertEquals(null, list(answer, "rows").get(0).get("behind"));
+        assertEquals("UNKNOWN", list(answer, "rows").get(0).get("result"));
+        assertEquals(0, counts(answer).get("reachable"));
+    }
+
+    @Test
+    void severalEntryPoliciesComeBackAsChoicesAndNothingFoundIsAnEmptyAnswerThatSaysWhy() {
+        Estate estate = twoFirewalls("CP").device("dev-b", ReportFixtures.HOST_B, "192.0.2.2/24")
+                .add("synthetic-raw-policy-second", new Policy("second-id", "CP").on("dev-b", ReportFixtures.HOST_B).cleanup());
+
+        Map<String, Object> open = screen(estate, CLIENT, null, false);
+
+        assertTrue(list(open, "rows").isEmpty());
+        Map<String, Object> unresolved = list(open, "unresolved").get(0);
+        assertEquals("SEVERAL_OWNERS", unresolved.get("why"));
+        assertEquals(List.of(ENTRY, "second-id"),
+                list(unresolved, "candidates").stream().map(c -> c.get("policyId").toString()).sorted().toList());
+
+        Map<String, Object> none = screen(estate, "203.0.113.5 junk", ENTRY, false);
+        assertTrue(list(none, "rows").isEmpty());
+        assertEquals(0, list(none, "groups").get(0).get("entryRules"));
+        assertEquals("junk", list(none, "unreadable").get(0).get("text"));
+    }
+
+    @Test
+    void theMaskedScreenCarriesNoRealNameOrAddress() throws Exception {
+        Map<String, Object> answer = screen(twoFirewalls("CP"), CLIENT + " synthetic-raw-typo", null, true);
+
+        // Rule ids are opaque ids (this fixture builds them from names), as on the policy screens.
+        String body = new com.fasterxml.jackson.databind.ObjectMapper().writeValueAsString(answer)
+                .replaceAll("\"ruleId\":\"[^\"]*\"", "");
+        for (String real : List.of("synthetic-raw", CLIENT, SERVER)) assertFalse(body.contains(real), real + " in " + body);
+        assertEquals("PARTLY", list(answer, "rows").get(0).get("result"));
+        assertTrue(list(answer, "columns").get(0).get("label").toString().startsWith("POL-"));
+    }
+
+    @Test
+    void theCheckpointEndsAScreenComputation() {
+        Estate estate = twoFirewalls("CP");
+        int[] left = {4};
+        assertThrows(IllegalStateException.class, () -> SourceReachView.of(estate, estate.data.devices, CLIENT, null, false,
+                ReportFixtures.NOW, () -> {
+                    if (--left[0] == 0) throw new IllegalStateException("time");
+                }));
+    }
+
+    // ------------------------------------------------------------------ size
+
+    @Test
+    void aHundredPoliciesAndTwoHundredFiftyEntryRulesFinishInTime() {
+        Estate estate = new Estate().device("dev-a", ReportFixtures.HOST_A, "192.0.2.1/24");
+        Policy entry = new Policy(ENTRY, "CP").on("dev-a", ReportFixtures.HOST_A);
+        entry.host("client", CLIENT);
+        entry.tcp("443");
+        for (int i = 0; i < 250; i++) {
+            entry.rule("permit-" + i, "Accept", List.of("client"), List.of(entry.host("host-" + i, "198.18.200." + i)),
+                    List.of("tcp-443"));
+        }
+        estate.add("synthetic-raw-policy-entry", entry.cleanup());
+        for (int p = 0; p < 100; p++) {
+            estate.device("dev-" + p, "synthetic-raw-gw-" + p, "198.18." + p + ".1/24");
+            Policy other = new Policy("other-" + p, "CP").on("dev-" + p, "synthetic-raw-gw-" + p);
+            other.tcp("443");
+            for (int i = 0; i < 250; i++) {
+                other.rule("permit-" + i, "Accept", List.of("any"), List.of(other.host("host-" + i, "198.18.200." + i)),
+                        List.of("tcp-443"));
+            }
+            estate.add("synthetic-raw-policy-" + p, other.cleanup());
+        }
+
+        ReportDocument doc = assertTimeout(TestTimeouts.scaled(Duration.ofSeconds(60)), () -> {
+            ReportDocument built = estate.raw(CLIENT, null);
+            new XlsxReportRenderer().render(built);
+            new PdfReportRenderer().render(built);
+            return built;
+        });
+
+        assertEquals(250, table(doc, SourceReachReportBuilder.MATRIX).rows().size());
+        assertEquals(8 + 101, table(doc, SourceReachReportBuilder.MATRIX).columns().size());
+        assertEquals(250, table(doc, SourceReachReportBuilder.SUMMARY).rows().size());
+        assertEquals("PASSES", value(doc, SourceReachReportBuilder.SUMMARY, 0, "result"));
+    }
+}

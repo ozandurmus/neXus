@@ -23,8 +23,11 @@ final class NextHopResolver {
     /** segment id -> host address text -> node ids attached there at that address. */
     private final Map<String, Map<String, Set<String>>> holders = new HashMap<>();
     private final Map<String, String> cloudBySegment = new HashMap<>();
+    private final Set<TopologyGraph.SegmentAddress> disputed;
 
-    NextHopResolver(List<Node> nodes, List<Segment> segments, List<Attachment> attachments) {
+    NextHopResolver(List<Node> nodes, List<Segment> segments, List<Attachment> attachments,
+            Set<TopologyGraph.SegmentAddress> disputed) {
+        this.disputed = disputed;
         segments.forEach(s -> segmentById.put(s.segmentId(), s));
         Set<String> clouds = new TreeSet<>();
         nodes.stream().filter(n -> n.kind() == NodeKind.CLOUD).forEach(n -> clouds.add(n.nodeId()));
@@ -59,6 +62,9 @@ final class NextHopResolver {
         Set<String> held = new TreeSet<>(holders.getOrDefault(segmentId, Map.of())
                 .getOrDefault(Ipv4Prefix.text(address), Set.of()));
         held.remove(nodeId);
+        if (!held.isEmpty() && disputed.contains(new TopologyGraph.SegmentAddress(segmentId, Ipv4Prefix.text(address)))) {
+            return new NextHop.Ambiguous(segmentId, List.copyOf(held));
+        }
         if (held.size() == 1) {
             return new NextHop.ToNode(held.iterator().next(), segmentId);
         }

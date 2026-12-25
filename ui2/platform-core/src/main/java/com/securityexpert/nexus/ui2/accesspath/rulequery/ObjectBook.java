@@ -31,6 +31,8 @@ final class ObjectBook {
     private static final Set<String> ROLE_TYPES = Set.of("user", "user-group", "user_group", "identity_awareness");
     private static final Set<String> ICMP_CLASSES = Set.of("icmp_service", "icmpv6_service", "icmp_v6_service");
     private static final Pattern RANGE_FULL = Pattern.compile("Range_([0-9.]{7,15})_([0-9.]{7,15})");
+    /** An access list entry for users, as Cisco writes it where an address stands. */
+    private static final Pattern CISCO_USER = Pattern.compile("(?:user-group|user) \"[^\"]+\" any(?=\\s|$)");
     private static final Pattern RANGE_SHORT = Pattern.compile("R_([0-9.]{7,15})-([0-9]{1,3})");
     static final String APPLICATION_DEFAULT = "application-default";
 
@@ -57,10 +59,11 @@ final class ObjectBook {
     private final Index<ServiceObject> services;
     /** What an "Internet" object certainly holds: every internet address. */
     private final Intervals external;
+    private final boolean cisco;
     private final Map<NetworkObject, Address> addresses = new IdentityHashMap<>();
     private final Map<ServiceObject, Service> ports = new IdentityHashMap<>();
 
-    ObjectBook(List<NetworkObject> networkObjects, List<ServiceObject> serviceObjects, Intervals external) {
+    ObjectBook(List<NetworkObject> networkObjects, List<ServiceObject> serviceObjects, Intervals external, boolean cisco) {
         this.networks = new Index<>(networkObjects, NetworkObject::id, NetworkObject::uid, NetworkObject::name,
                 NetworkObject::displayName, o -> Objects.hash(low(o.type()), low(o.className()), o.ip(), o.netmask(), o.firstIp(),
                         o.lastIp(), names(o.members()), names(o.exclusions())));
@@ -68,6 +71,16 @@ final class ObjectBook {
                 ServiceObject::displayName, o -> Objects.hash(low(o.type()), low(o.className()), o.protocol(), o.min(), o.max(),
                         o.negated(), names(o.members())));
         this.external = external;
+        this.cisco = cisco;
+    }
+
+    /** Cisco only, and only the two forms at the start of the name. */
+    private boolean ciscoUser(String name) {
+        return cisco && name != null && CISCO_USER.matcher(name).lookingAt();
+    }
+
+    private static Address users() {
+        return new Address(EMPTY, FULL, true, Set.of("USER_OBJECT"));
     }
 
     private static List<String> names(List<Ref> refs) {
@@ -175,6 +188,7 @@ final class ObjectBook {
         if (isAnything(ref.name())) return exact(FULL);
         // Every IPv6 address is no IPv4 address.
         if ("any6".equalsIgnoreCase(ref.name()) || "any (ipv6)".equalsIgnoreCase(ref.name())) return exact(EMPTY);
+        if (ciscoUser(ref.name())) return users();
         Found<NetworkObject> found = networks.find(ref);
         if (found.object() == null) {
             return range(ref.name()).map(ObjectBook::exact).orElseGet(() -> unread(found.problem()));
@@ -209,7 +223,9 @@ final class ObjectBook {
         String type = low(o.type());
         String cls = low(o.className());
         if (cls.equals("any_object") || type.equals("any") || isAnything(o.name())) return exact(FULL);
-        if (ROLE_CLASSES.contains(cls) || ROLE_TYPES.contains(type)) return new Address(EMPTY, FULL, true, Set.of("USER_OBJECT"));
+        if (ROLE_CLASSES.contains(cls) || ROLE_TYPES.contains(type) || ciscoUser(o.name()) || ciscoUser(o.displayName())) {
+            return users();
+        }
         if (type.equals("internet")) return new Address(external, FULL, false, Set.of("INTERNET_OBJECT"));
         if (isExclusion(o)) {
             if (o.exclusions().isEmpty() || o.members().isEmpty()) return unread("EXCLUSION_NOT_READ");
@@ -383,6 +399,12 @@ final class ObjectBook {
         return s.problems().isEmpty() && !s.applicationDefault() ? s.lower() : null;
     }
 
+    /** Whether the object an application reference points to, by id or uid, is a group. */
+    boolean applicationGroup(Ref application) {
+        ServiceObject object = services.byReference(application);
+        return object != null && isGroup(object);
+    }
+
     // ------------------------------------------------------------------ members
 
     /** Collects the leaves of one side, keeping at most {@code budget} of them; all are counted. */
@@ -436,13 +458,14 @@ final class ObjectBook {
         }
         NetworkObject o = networks.find(ref).object();
         if (o == null) {
-            out.add(group, shown(ref, ""), range(ref.name()).map(r -> text(r)).orElse(null), path);
+            // A user entry has no address to read.
+            out.add(group, shown(ref, ""), ciscoUser(ref.name()) ? "" : range(ref.name()).map(r -> text(r)).orElse(null), path);
             return;
         }
         String name = shown(ref, o.name());
         if (!isGroup(o) && !isExclusion(o)) {
-            out.add(group, name, ROLE_CLASSES.contains(low(o.className())) || ROLE_TYPES.contains(low(o.type())) ? ""
-                    : leaf(o).map(ObjectBook::text).orElse(null), path);
+            out.add(group, name, ROLE_CLASSES.contains(low(o.className())) || ROLE_TYPES.contains(low(o.type()))
+                    || ciscoUser(name) ? "" : leaf(o).map(ObjectBook::text).orElse(null), path);
             return;
         }
         // A group is opened once below each name of the rule, so a cycle ends and a shared group is not counted twice.

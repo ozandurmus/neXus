@@ -60,6 +60,124 @@ public final class TopologyView {
         return body;
     }
 
+    /** The {@code /api/v2/topology/exits} body; {@code address} and {@code network} are masked for aiview. */
+    public static Map<String, Object> exits(Optional<TopologyGraph> held) {
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("status", held.isPresent() ? "BUILT" : "NOT_BUILT");
+        if (held.isEmpty()) {
+            body.put("exits", List.of());
+            return body;
+        }
+        TopologyGraph g = held.get();
+        TopologyExits.Result result = TopologyExits.of(g);
+        body.put("snapshot_id", g.snapshotId());
+        body.put("built_at", g.builtAt().toString());
+        body.put("total_addresses", result.exits().size());
+        body.put("total_routes", result.totalRoutes());
+        body.put("unplaced_routes", result.unplacedRoutes());
+        body.put("units_without_routes", result.unitsWithoutRoutes());
+        body.put("devices_without_inventory", g.counts().devicesWithoutInventory());
+        body.put("exits", result.exits().stream().map(TopologyView::exit).toList());
+        return body;
+    }
+
+    private static Map<String, Object> exit(TopologyExits.Exit e) {
+        Map<String, Object> row = new LinkedHashMap<>();
+        row.put("address", e.address());
+        row.put("network", e.network().map(Ipv4Prefix::toString).orElse(null));
+        row.put("route_count", e.routeCount());
+        row.put("firewall_count", e.firewallCount());
+        row.put("default_route", e.defaultRoute());
+        row.put("vsx_link", e.vsxLink());
+        row.put("share_percent", e.sharePercent());
+        return row;
+    }
+
+    /**
+     * The {@code /api/v2/topology/map} body: the bounded drawing of the held graph. Same keys as the topology read, so the
+     * replay viewer gets the same pseudonyms; {@code cut} says how many of each list were left out.
+     */
+    public static Map<String, Object> map(Optional<TopologyGraph> held) {
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("status", held.isPresent() ? "BUILT" : "NOT_BUILT");
+        if (held.isEmpty()) {
+            for (String key : List.of("nodes", "networks", "links", "exits")) {
+                body.put(key, List.of());
+            }
+            return body;
+        }
+        TopologyGraph g = held.get();
+        TopologyMap.Result map = TopologyMap.of(g);
+        body.put("snapshot_id", g.snapshotId());
+        body.put("built_at", g.builtAt().toString());
+        Map<String, Object> counts = new LinkedHashMap<>();
+        counts.put("devices", g.counts().devices());
+        counts.put("devices_without_inventory", g.counts().devicesWithoutInventory());
+        counts.put("units", map.totals().units());
+        counts.put("networks", map.totals().networks());
+        counts.put("exits", map.totals().exits());
+        counts.put("units_without_routes", map.unitsWithoutRoutes());
+        counts.put("unplaced_routes", map.unplacedRoutes());
+        counts.put("units_without_collected_at", map.unitsWithoutCollectedAt());
+        counts.put("oldest_collected_at", map.oldestCollectedAt().map(Object::toString).orElse(null));
+        body.put("counts", counts);
+        Map<String, Object> cut = new LinkedHashMap<>();
+        cut.put("units", map.totals().units() - map.units().size());
+        cut.put("networks", map.totals().networks() - map.networks().size());
+        cut.put("links", map.totals().links() - map.links().size());
+        cut.put("exits", map.totals().exits() - map.exits().size());
+        body.put("cut", cut);
+        body.put("nodes", map.units().stream().map(TopologyView::node).toList());
+        body.put("networks", map.networks().stream().map(n -> {
+            Map<String, Object> row = segment(n.segment());
+            row.put("node_ids", n.nodeIds());
+            return row;
+        }).toList());
+        body.put("links", map.links().stream().map(a -> {
+            Map<String, Object> row = new LinkedHashMap<>();
+            row.put("node_id", a.nodeId());
+            row.put("segment_id", a.segmentId());
+            row.put("interface_name", a.interfaceName().orElse(null));
+            row.put("address", a.address().orElse(null));
+            row.put("zone", a.zone().orElse(null));
+            return row;
+        }).toList());
+        body.put("exits", map.exits().stream().map(e -> {
+            Map<String, Object> row = exit(e);
+            row.put("segment_id", e.segmentId());
+            row.put("node_ids", e.nodeIds());
+            return row;
+        }).toList());
+        return body;
+    }
+
+    /** Ceiling of one unit's route list; the rest is counted in {@code cut}. */
+    public static final int MAX_NODE_ROUTES = 2_000;
+
+    /**
+     * The routes the held graph routes one unit by (the active member's main table), bounded. An empty list means none
+     * were read for the unit: UNKNOWN, never "no routes".
+     */
+    public static Map<String, Object> nodeRoutes(String snapshotId, TopologyGraph.Node n) {
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("status", "BUILT");
+        body.put("snapshot_id", snapshotId);
+        body.put("node_id", n.nodeId());
+        body.put("total", n.routes().size());
+        body.put("cut", Math.max(0, n.routes().size() - MAX_NODE_ROUTES));
+        body.put("routes", n.routes().stream().limit(MAX_NODE_ROUTES).map(r -> {
+            Map<String, Object> row = new LinkedHashMap<>();
+            row.put("destination", r.destination());
+            row.put("next_hop", r.nextHop().orElse(null));
+            row.put("interface_name", r.interfaceName().orElse(null));
+            row.put("protocol", r.protocol());
+            row.put("next_hop_kind", r.nextHopKind().orElse(null));
+            row.put("active", r.active().orElse(null));
+            return row;
+        }).toList());
+        return body;
+    }
+
     public static Map<String, Object> header(TopologyRepository.SnapshotHeader h) {
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("snapshot_id", h.snapshotId());

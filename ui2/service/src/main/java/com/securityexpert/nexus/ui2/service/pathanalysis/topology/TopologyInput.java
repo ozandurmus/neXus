@@ -7,6 +7,8 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 
+import com.securityexpert.nexus.ui2.persistence.device.inventory.InventoryContext;
+
 import com.securityexpert.nexus.ui2.persistence.device.inventory.InventoryRun;
 
 /**
@@ -21,15 +23,27 @@ import com.securityexpert.nexus.ui2.persistence.device.inventory.InventoryRun;
  *                       interface's {@code nameif}, from the device's stored configuration (ASA policy step 8). The
  *                       ASA inventory reads interfaces by interface name but routes and access groups by nameif; the
  *                       builder renames an ASA interface only when this table names it, never by guessing
+ * @param switches Cisco NX-OS switches whose routes were read, as routing-only units (switch-nodes amendment
+ *                 2026-12-24, DRAFT); empty unless the server setting is on, and then the graph is unchanged by it
+ * @param fabrics ACI fabrics whose APIC was read, one routing-only unit per VRF (ACI-nodes amendment 2026-12-24,
+ *                DRAFT); empty unless its own server setting is on
  */
 public record TopologyInput(String snapshotId, Instant builtAt, List<DeviceFacts> devices,
         List<TopologyLinkOverride> overrides, byte[] idSalt, List<ManagementVs> managementVs,
-        Map<String, Map<String, String>> interfaceNames) {
+        Map<String, Map<String, String>> interfaceNames, List<SwitchFacts> switches, List<FabricModel.Facts> fabrics) {
+
+    public TopologyInput(String snapshotId, Instant builtAt, List<DeviceFacts> devices, List<TopologyLinkOverride> overrides,
+            byte[] idSalt, List<ManagementVs> managementVs, Map<String, Map<String, String>> interfaceNames,
+            List<SwitchFacts> switches) {
+        this(snapshotId, builtAt, devices, overrides, idSalt, managementVs, interfaceNames, switches, List.of());
+    }
 
     public static final String VENDOR_CHECK_POINT = "check_point";
     public static final String VENDOR_PALO_ALTO = "palo_alto";
     public static final String VENDOR_CISCO_ASA = "cisco_asa";
     public static final String VENDOR_FORTINET = "fortinet";
+    /** A switch is never one of {@link #supportedVendor}: it enters only through {@link #switches}. */
+    public static final String VENDOR_CISCO_NXOS = "cisco_nxos";
 
     /** The vendors a topology is built from. */
     public static boolean supportedVendor(String vendor) {
@@ -63,6 +77,46 @@ public record TopologyInput(String snapshotId, Instant builtAt, List<DeviceFacts
         }
     }
 
+    /** The NX-OS HSRP states that make a member the holder of the virtual address, or its standby. */
+    public static final String HSRP_ACTIVE = "active";
+    public static final String HSRP_STANDBY = "standby";
+
+    /** One IPv4 HSRP group as the switch itself reports it; only its own state decides "active". */
+    public record HsrpGroup(String interfaceName, int group, String state, String virtualAddress) {
+        public HsrpGroup {
+            Objects.requireNonNull(interfaceName, "interfaceName");
+            Objects.requireNonNull(state, "state");
+            Objects.requireNonNull(virtualAddress, "virtualAddress");
+        }
+    }
+
+    /**
+     * @param name         the name the device list shows (observed host name, else declared name); never an identity
+     * @param evidenceAt   the oldest read time of the classes used (interfaces, routes, HSRP)
+     * @param contexts     one per VRF, as the switch read stored them (context = VRF name)
+     * @param routeSources route id to the vendor's source class ({@code direct}, {@code local}, {@code hsrp}, ...)
+     * @param flags        facts about what was not read; subset of the switch {@link TopologyGraph.NodeFlag}s
+     * @param stamp        the identity of the read runs used, for the inventory fingerprint
+     */
+    public record SwitchFacts(String deviceId, Optional<String> name, Instant evidenceAt, List<InventoryContext> contexts,
+            Map<String, String> routeSources, List<HsrpGroup> hsrp, Set<TopologyGraph.NodeFlag> flags, String stamp) {
+        public SwitchFacts {
+            Objects.requireNonNull(deviceId, "deviceId");
+            Objects.requireNonNull(evidenceAt, "evidenceAt");
+            Objects.requireNonNull(stamp, "stamp");
+            name = name == null ? Optional.empty() : name;
+            contexts = List.copyOf(contexts);
+            routeSources = Map.copyOf(routeSources);
+            hsrp = List.copyOf(hsrp);
+            flags = Set.copyOf(flags);
+        }
+    }
+
+    public TopologyInput(String snapshotId, Instant builtAt, List<DeviceFacts> devices, List<TopologyLinkOverride> overrides,
+            byte[] idSalt, List<ManagementVs> managementVs, Map<String, Map<String, String>> interfaceNames) {
+        this(snapshotId, builtAt, devices, overrides, idSalt, managementVs, interfaceNames, List.of());
+    }
+
     public TopologyInput(String snapshotId, Instant builtAt, List<DeviceFacts> devices, List<TopologyLinkOverride> overrides,
             byte[] idSalt) {
         this(snapshotId, builtAt, devices, overrides, idSalt, List.of());
@@ -79,6 +133,8 @@ public record TopologyInput(String snapshotId, Instant builtAt, List<DeviceFacts
         devices = List.copyOf(devices);
         overrides = List.copyOf(overrides);
         managementVs = managementVs == null ? List.of() : List.copyOf(managementVs);
+        switches = switches == null ? List.of() : List.copyOf(switches);
+        fabrics = fabrics == null ? List.of() : List.copyOf(fabrics);
         interfaceNames = interfaceNames == null ? Map.of() : interfaceNames.entrySet().stream()
                 .collect(java.util.stream.Collectors.toUnmodifiableMap(Map.Entry::getKey, e -> Map.copyOf(e.getValue())));
         Objects.requireNonNull(idSalt, "idSalt");

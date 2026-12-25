@@ -77,7 +77,8 @@ public final class ReportDocumentMasker {
         };
     }
 
-    private String text(String raw) {
+    /** One free text of a masked view: addresses, then every name the pseudonymizer knows. */
+    String text(String raw) {
         return raw == null ? null : masker.text(raw);
     }
 

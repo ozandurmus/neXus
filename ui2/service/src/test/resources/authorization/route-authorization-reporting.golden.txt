@@ -1,4 +1,4 @@
-# route authorization decision table, module reporting; kinds=19 routes=42 rows=798
+# route authorization decision table, module reporting
 # columns: kind | METHOD path | PERMIT attributes | REFUSE status content-type body ; then authz rows and machine audits
 anonymous | GET /api/v2/access-path-reports | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"no session cookie presented"}
 unknown-cookie | GET /api/v2/access-path-reports | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"no matching session row"}
@@ -19,6 +19,44 @@ machine-replay-viewer | GET /api/v2/access-path-reports | PERMIT actor=match ses
 viewer-no-csrf | GET /api/v2/access-path-reports | PERMIT actor=match session=match replay-viewer=- | authz=[access_path_report_read:PERMITTED]
 viewer-no-origin | GET /api/v2/access-path-reports | PERMIT actor=match session=match replay-viewer=- | authz=[access_path_report_read:PERMITTED]
 must-change | GET /api/v2/access-path-reports | REFUSE 403 application/json {"error":"PASSWORD_CHANGE_REQUIRED"}
+anonymous | GET /api/v2/access-path-reports/comparisons | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"no session cookie presented"}
+unknown-cookie | GET /api/v2/access-path-reports/comparisons | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"no matching session row"}
+expired | GET /api/v2/access-path-reports/comparisons | REFUSE 401 application/json {"error":"SESSION_EXPIRED","reason":"idle_deadline_at elapsed"}
+revoked | GET /api/v2/access-path-reports/comparisons | REFUSE 401 application/json {"error":"SESSION_REVOKED","reason":"session is not ACTIVE: REVOKED"}
+no-role | GET /api/v2/access-path-reports/comparisons | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"access_path_report_read","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[access_path_report_read:DENIED]
+role-viewer | GET /api/v2/access-path-reports/comparisons | PERMIT actor=match session=match replay-viewer=- | authz=[access_path_report_read:PERMITTED]
+role-operator | GET /api/v2/access-path-reports/comparisons | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"access_path_report_read","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[access_path_report_read:DENIED]
+role-onboarding_admin | GET /api/v2/access-path-reports/comparisons | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"access_path_report_read","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[access_path_report_read:DENIED]
+role-backup_admin | GET /api/v2/access-path-reports/comparisons | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"access_path_report_read","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[access_path_report_read:DENIED]
+role-compliance_admin | GET /api/v2/access-path-reports/comparisons | PERMIT actor=match session=match replay-viewer=- | authz=[access_path_report_read:PERMITTED]
+role-security_admin | GET /api/v2/access-path-reports/comparisons | PERMIT actor=match session=match replay-viewer=- | authz=[access_path_report_read:PERMITTED]
+role-operation_admin | GET /api/v2/access-path-reports/comparisons | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"access_path_report_read","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[access_path_report_read:DENIED]
+role-replay_viewer | GET /api/v2/access-path-reports/comparisons | PERMIT actor=match session=match replay-viewer=true | authz=[access_path_report_read:PERMITTED]
+role-policy_engineer | GET /api/v2/access-path-reports/comparisons | PERMIT actor=match session=match replay-viewer=- | authz=[access_path_report_read:PERMITTED]
+root | GET /api/v2/access-path-reports/comparisons | PERMIT actor=match session=match replay-viewer=- | authz=[access_path_report_read:PERMITTED]
+machine-replay-viewer | GET /api/v2/access-path-reports/comparisons | PERMIT actor=match session=match replay-viewer=true | authz=[access_path_report_read:PERMITTED]
+viewer-no-csrf | GET /api/v2/access-path-reports/comparisons | PERMIT actor=match session=match replay-viewer=- | authz=[access_path_report_read:PERMITTED]
+viewer-no-origin | GET /api/v2/access-path-reports/comparisons | PERMIT actor=match session=match replay-viewer=- | authz=[access_path_report_read:PERMITTED]
+must-change | GET /api/v2/access-path-reports/comparisons | REFUSE 403 application/json {"error":"PASSWORD_CHANGE_REQUIRED"}
+anonymous | GET /api/v2/access-path-reports/comparisons/synthetic-ref | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"no session cookie presented"}
+unknown-cookie | GET /api/v2/access-path-reports/comparisons/synthetic-ref | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"no matching session row"}
+expired | GET /api/v2/access-path-reports/comparisons/synthetic-ref | REFUSE 401 application/json {"error":"SESSION_EXPIRED","reason":"idle_deadline_at elapsed"}
+revoked | GET /api/v2/access-path-reports/comparisons/synthetic-ref | REFUSE 401 application/json {"error":"SESSION_REVOKED","reason":"session is not ACTIVE: REVOKED"}
+no-role | GET /api/v2/access-path-reports/comparisons/synthetic-ref | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"access_path_report_read","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[access_path_report_read:DENIED]
+role-viewer | GET /api/v2/access-path-reports/comparisons/synthetic-ref | PERMIT actor=match session=match replay-viewer=- | authz=[access_path_report_read:PERMITTED]
+role-operator | GET /api/v2/access-path-reports/comparisons/synthetic-ref | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"access_path_report_read","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[access_path_report_read:DENIED]
+role-onboarding_admin | GET /api/v2/access-path-reports/comparisons/synthetic-ref | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"access_path_report_read","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[access_path_report_read:DENIED]
+role-backup_admin | GET /api/v2/access-path-reports/comparisons/synthetic-ref | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"access_path_report_read","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[access_path_report_read:DENIED]
+role-compliance_admin | GET /api/v2/access-path-reports/comparisons/synthetic-ref | PERMIT actor=match session=match replay-viewer=- | authz=[access_path_report_read:PERMITTED]
+role-security_admin | GET /api/v2/access-path-reports/comparisons/synthetic-ref | PERMIT actor=match session=match replay-viewer=- | authz=[access_path_report_read:PERMITTED]
+role-operation_admin | GET /api/v2/access-path-reports/comparisons/synthetic-ref | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"access_path_report_read","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[access_path_report_read:DENIED]
+role-replay_viewer | GET /api/v2/access-path-reports/comparisons/synthetic-ref | PERMIT actor=match session=match replay-viewer=true | authz=[access_path_report_read:PERMITTED]
+role-policy_engineer | GET /api/v2/access-path-reports/comparisons/synthetic-ref | PERMIT actor=match session=match replay-viewer=- | authz=[access_path_report_read:PERMITTED]
+root | GET /api/v2/access-path-reports/comparisons/synthetic-ref | PERMIT actor=match session=match replay-viewer=- | authz=[access_path_report_read:PERMITTED]
+machine-replay-viewer | GET /api/v2/access-path-reports/comparisons/synthetic-ref | PERMIT actor=match session=match replay-viewer=true | authz=[access_path_report_read:PERMITTED]
+viewer-no-csrf | GET /api/v2/access-path-reports/comparisons/synthetic-ref | PERMIT actor=match session=match replay-viewer=- | authz=[access_path_report_read:PERMITTED]
+viewer-no-origin | GET /api/v2/access-path-reports/comparisons/synthetic-ref | PERMIT actor=match session=match replay-viewer=- | authz=[access_path_report_read:PERMITTED]
+must-change | GET /api/v2/access-path-reports/comparisons/synthetic-ref | REFUSE 403 application/json {"error":"PASSWORD_CHANGE_REQUIRED"}
 anonymous | GET /api/v2/access-path-reports/queries/synthetic-ref/runs | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"no session cookie presented"}
 unknown-cookie | GET /api/v2/access-path-reports/queries/synthetic-ref/runs | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"no matching session row"}
 expired | GET /api/v2/access-path-reports/queries/synthetic-ref/runs | REFUSE 401 application/json {"error":"SESSION_EXPIRED","reason":"idle_deadline_at elapsed"}
@@ -266,6 +304,44 @@ machine-replay-viewer | HEAD /api/v2/access-path-reports | REFUSE 403 applicatio
 viewer-no-csrf | HEAD /api/v2/access-path-reports | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
 viewer-no-origin | HEAD /api/v2/access-path-reports | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
 must-change | HEAD /api/v2/access-path-reports | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+anonymous | HEAD /api/v2/access-path-reports/comparisons | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+unknown-cookie | HEAD /api/v2/access-path-reports/comparisons | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+expired | HEAD /api/v2/access-path-reports/comparisons | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+revoked | HEAD /api/v2/access-path-reports/comparisons | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+no-role | HEAD /api/v2/access-path-reports/comparisons | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+role-viewer | HEAD /api/v2/access-path-reports/comparisons | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+role-operator | HEAD /api/v2/access-path-reports/comparisons | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+role-onboarding_admin | HEAD /api/v2/access-path-reports/comparisons | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+role-backup_admin | HEAD /api/v2/access-path-reports/comparisons | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+role-compliance_admin | HEAD /api/v2/access-path-reports/comparisons | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+role-security_admin | HEAD /api/v2/access-path-reports/comparisons | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+role-operation_admin | HEAD /api/v2/access-path-reports/comparisons | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+role-replay_viewer | HEAD /api/v2/access-path-reports/comparisons | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+role-policy_engineer | HEAD /api/v2/access-path-reports/comparisons | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+root | HEAD /api/v2/access-path-reports/comparisons | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+machine-replay-viewer | HEAD /api/v2/access-path-reports/comparisons | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+viewer-no-csrf | HEAD /api/v2/access-path-reports/comparisons | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+viewer-no-origin | HEAD /api/v2/access-path-reports/comparisons | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+must-change | HEAD /api/v2/access-path-reports/comparisons | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+anonymous | HEAD /api/v2/access-path-reports/comparisons/synthetic-ref | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+unknown-cookie | HEAD /api/v2/access-path-reports/comparisons/synthetic-ref | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+expired | HEAD /api/v2/access-path-reports/comparisons/synthetic-ref | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+revoked | HEAD /api/v2/access-path-reports/comparisons/synthetic-ref | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+no-role | HEAD /api/v2/access-path-reports/comparisons/synthetic-ref | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+role-viewer | HEAD /api/v2/access-path-reports/comparisons/synthetic-ref | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+role-operator | HEAD /api/v2/access-path-reports/comparisons/synthetic-ref | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+role-onboarding_admin | HEAD /api/v2/access-path-reports/comparisons/synthetic-ref | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+role-backup_admin | HEAD /api/v2/access-path-reports/comparisons/synthetic-ref | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+role-compliance_admin | HEAD /api/v2/access-path-reports/comparisons/synthetic-ref | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+role-security_admin | HEAD /api/v2/access-path-reports/comparisons/synthetic-ref | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+role-operation_admin | HEAD /api/v2/access-path-reports/comparisons/synthetic-ref | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+role-replay_viewer | HEAD /api/v2/access-path-reports/comparisons/synthetic-ref | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+role-policy_engineer | HEAD /api/v2/access-path-reports/comparisons/synthetic-ref | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+root | HEAD /api/v2/access-path-reports/comparisons/synthetic-ref | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+machine-replay-viewer | HEAD /api/v2/access-path-reports/comparisons/synthetic-ref | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+viewer-no-csrf | HEAD /api/v2/access-path-reports/comparisons/synthetic-ref | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+viewer-no-origin | HEAD /api/v2/access-path-reports/comparisons/synthetic-ref | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+must-change | HEAD /api/v2/access-path-reports/comparisons/synthetic-ref | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
 anonymous | HEAD /api/v2/access-path-reports/queries/synthetic-ref/runs | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
 unknown-cookie | HEAD /api/v2/access-path-reports/queries/synthetic-ref/runs | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
 expired | HEAD /api/v2/access-path-reports/queries/synthetic-ref/runs | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
@@ -646,6 +722,25 @@ machine-replay-viewer | POST /api/v2/access-path-reports/runs/synthetic-ref/canc
 viewer-no-csrf | POST /api/v2/access-path-reports/runs/synthetic-ref/cancel | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"CSRF token missing or mismatched"}
 viewer-no-origin | POST /api/v2/access-path-reports/runs/synthetic-ref/cancel | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"request origin missing on a state-changing method"}
 must-change | POST /api/v2/access-path-reports/runs/synthetic-ref/cancel | REFUSE 403 application/json {"error":"PASSWORD_CHANGE_REQUIRED"}
+anonymous | POST /api/v2/access-path-reports/runs/synthetic-ref/comparisons | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"no session cookie presented"}
+unknown-cookie | POST /api/v2/access-path-reports/runs/synthetic-ref/comparisons | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"no matching session row"}
+expired | POST /api/v2/access-path-reports/runs/synthetic-ref/comparisons | REFUSE 401 application/json {"error":"SESSION_EXPIRED","reason":"idle_deadline_at elapsed"}
+revoked | POST /api/v2/access-path-reports/runs/synthetic-ref/comparisons | REFUSE 401 application/json {"error":"SESSION_REVOKED","reason":"session is not ACTIVE: REVOKED"}
+no-role | POST /api/v2/access-path-reports/runs/synthetic-ref/comparisons | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"access_path_report_run","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[access_path_report_run:DENIED]
+role-viewer | POST /api/v2/access-path-reports/runs/synthetic-ref/comparisons | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"access_path_report_run","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[access_path_report_run:DENIED]
+role-operator | POST /api/v2/access-path-reports/runs/synthetic-ref/comparisons | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"access_path_report_run","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[access_path_report_run:DENIED]
+role-onboarding_admin | POST /api/v2/access-path-reports/runs/synthetic-ref/comparisons | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"access_path_report_run","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[access_path_report_run:DENIED]
+role-backup_admin | POST /api/v2/access-path-reports/runs/synthetic-ref/comparisons | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"access_path_report_run","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[access_path_report_run:DENIED]
+role-compliance_admin | POST /api/v2/access-path-reports/runs/synthetic-ref/comparisons | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"access_path_report_run","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[access_path_report_run:DENIED]
+role-security_admin | POST /api/v2/access-path-reports/runs/synthetic-ref/comparisons | PERMIT actor=match session=match replay-viewer=- | authz=[access_path_report_run:PERMITTED]
+role-operation_admin | POST /api/v2/access-path-reports/runs/synthetic-ref/comparisons | PERMIT actor=match session=match replay-viewer=- | authz=[access_path_report_run:PERMITTED]
+role-replay_viewer | POST /api/v2/access-path-reports/runs/synthetic-ref/comparisons | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"access_path_report_run","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[access_path_report_run:DENIED]
+role-policy_engineer | POST /api/v2/access-path-reports/runs/synthetic-ref/comparisons | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"access_path_report_run","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[access_path_report_run:DENIED]
+root | POST /api/v2/access-path-reports/runs/synthetic-ref/comparisons | PERMIT actor=match session=match replay-viewer=- | authz=[access_path_report_run:PERMITTED]
+machine-replay-viewer | POST /api/v2/access-path-reports/runs/synthetic-ref/comparisons | REFUSE 403 application/json {"error":"MACHINE_SESSION_READ_ONLY","reason":"machine session attempted a write"} | machine-audits=1
+viewer-no-csrf | POST /api/v2/access-path-reports/runs/synthetic-ref/comparisons | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"CSRF token missing or mismatched"}
+viewer-no-origin | POST /api/v2/access-path-reports/runs/synthetic-ref/comparisons | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"request origin missing on a state-changing method"}
+must-change | POST /api/v2/access-path-reports/runs/synthetic-ref/comparisons | REFUSE 403 application/json {"error":"PASSWORD_CHANGE_REQUIRED"}
 anonymous | POST /api/v2/access-path-reports/settings/certificate | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"no session cookie presented"}
 unknown-cookie | POST /api/v2/access-path-reports/settings/certificate | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"no matching session row"}
 expired | POST /api/v2/access-path-reports/settings/certificate | REFUSE 401 application/json {"error":"SESSION_EXPIRED","reason":"idle_deadline_at elapsed"}

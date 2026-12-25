@@ -138,6 +138,21 @@ describe("ready-made rule queries", () => {
       { template_id: "EXP-01", access_run_id: RUN_ID, projection: "MASKED", format: "XLSX" });
   });
 
+  it("says on a rule's line where its application default ports came from and which are not known", async () => {
+    mockApi({ runs: [run] });
+    const rows = vi.mocked(globalThis.fetch).getMockImplementation()!;
+    vi.mocked(globalThis.fetch).mockImplementation(async (input, init) => String(input).includes(`${BASE}/${RUN_ID}/rows`)
+      ? new Response(JSON.stringify({ rows: [{ ...row, defaultPortsReadAt: "2026-12-24T08:00:00Z",
+        unknownPortApplications: ["synthetic-app"] }], more: false, pageSize: 200 }),
+      { status: 200, headers: { "Content-Type": "application/json" } })
+      : rows(input, init));
+    await openQuery();
+    fireEvent.click(screen.getByRole("button", { name: "Results" }));
+    const listed = await screen.findByRole("table", { name: "Listed rules" });
+    expect(listed.textContent).toContain("application's default ports from Overwatch's Panorama read of");
+    expect(listed.textContent).toContain("default ports not known for synthetic-app");
+  });
+
   it("says what a name was resolved to, what is not known and which close names were not used", async () => {
     vi.spyOn(globalThis, "fetch").mockImplementation(async (input: RequestInfo | URL) => {
       const url = String(input);
@@ -169,6 +184,33 @@ describe("ready-made rule queries", () => {
     expect(summary.textContent).toContain("the rules are of the installed policy, not the asked one");
     expect(summary.textContent).toContain("own networks not known for 1 of 2 firewalls");
     expect(summary.textContent).toContain("3 rules are the same as on another line");
+  });
+
+  it("says on the line and above the table that a firewall was judged with the public networks only", async () => {
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      const reply = (value: unknown) => new Response(JSON.stringify(value), { status: 200, headers: { "Content-Type": "application/json" } });
+      if (url.endsWith(BASE)) return reply({ source: "TUFIN", enabled: true, canRun: true, runs: [run], saved: [] });
+      if (url.includes("/rows")) return reply({ rows: [], more: false, pageSize: 200 });
+      return reply({
+        run, unknownTargets: [], repeatedNames: [], targetsNotTaken: 0, warnings: [],
+        firewalls: [{ ...firewalls[0]!, ownNetworksMissing: "NOT_IN_INVENTORY" },
+          { ...firewalls[0]!, firewallNo: 2, firewall: "FW-JULIET-VS1", networksByVirtualSystemName: true,
+            accessListBindingsFrom: "TUFIN_INTERFACE_LIST" }],
+        ownNetworkGaps: [{ firewall: "FW-TANGO-04", publicNetworksOnly: true, reason: "NOT_IN_INVENTORY" }],
+      });
+    });
+    await openQuery();
+    fireEvent.click(screen.getByRole("button", { name: "Results" }));
+    const summary = await screen.findByRole("table", { name: "Summary per firewall" });
+    const words = "judged with the given public networks only (NOT_IN_INVENTORY); rules towards other addresses behind this firewall were not judged";
+    expect(document.querySelector("[data-own-network-gaps]")!.textContent).toContain(`FW-TANGO-04: ${words}`);
+    expect(summary.textContent).toContain(words);
+    expect(within(summary).getByText("IN PART")).toBeInTheDocument();
+    expect(summary.textContent).toContain("interface networks found by virtual system name");
+    expect(summary.textContent).toContain("access lists bound to interfaces from Tufin's interface list");
+    expect(await screen.findByText(/On 1 firewalls rules towards other addresses behind this firewall were not judged\./))
+      .toBeInTheDocument();
   });
 
   it("only reads for a session that may not run", async () => {

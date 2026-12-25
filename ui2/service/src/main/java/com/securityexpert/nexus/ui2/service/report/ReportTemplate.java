@@ -15,7 +15,8 @@ import com.securityexpert.nexus.ui2.service.security.ActionRegistry;
  * (PO 2026-12-02; a {@code licenseScope} parameter, stored evidence only) and the Policy Insights cleanup and change proposal
  * report POL-01 (V353; Policy Insights Part R lane R-6, PO 2026-12-07: PDF, CSV and XLSX; one stored proposal, or one queue
  * of one policy) and the access path check export ACC-01 (V429; PO 2026-12-23: one stored access path run; PDF, CSV and XLSX)
- * and the Tufin rule query export EXP-01 (V432; PO 2026-12-23: one stored rule query run; PDF, CSV and XLSX).
+ * and the Tufin rule query export EXP-01 (V432; PO 2026-12-23: one stored rule query run; PDF, CSV and XLSX) and source reach
+ * across firewalls SRC-01 (V441; PO 2026-12-24: pasted source addresses, stored policies and inventory only; PDF, CSV and XLSX).
  * Nothing else is generatable
  * ({@code report_run.template_id} check). Each template names the read action of every underlying domain it uses
  * (contract "Masking and RBAC": generating a report also requires those reads). Module structure step 2
@@ -74,7 +75,11 @@ public enum ReportTemplate {
     EXP_01("EXP-01", "Internet exposure and rule queries (Tufin)", "Network / Security / Change",
             "Which rules are open from the internet or to the internet, which are any to any or match the asked addresses, "
                     + "on which firewalls, and which firewalls were NOT READ and which rules were not evaluated?",
-            List.of(ActionRegistry.ACCESS_PATH_REPORT_READ), false);
+            List.of(ActionRegistry.ACCESS_PATH_REPORT_READ), false),
+    SRC_01("SRC-01", "Source reach across firewalls", "Network / Security / Change",
+            "Which destinations does the policy at the sources' entry permit them to reach, what do the rules of every other "
+                    + "firewall policy decide for the same traffic, and which answers are unknown?",
+            List.of(ActionRegistry.POLICY_READ), false);
 
     private final String id;
     private final String title;
@@ -169,19 +174,24 @@ public enum ReportTemplate {
         return this == ACC_01 || this == EXP_01;
     }
 
+    /** True for the template that takes pasted source addresses and an optional entry policy, and no date range (SRC-01). */
+    public boolean sourceReachParameters() {
+        return this == SRC_01;
+    }
+
     /** Whose approved labels narrow a report: firewalls for device rows, policies for rule rows, or no label filter at all. */
     public enum LabelTargets { NONE, DEVICE, POLICY }
 
     /**
      * The label filter of this report (PO 2026-12-23). Only reports whose rows are devices or rules of several policies offer
      * it: not the estate verdict (RPT-01), the cluster list (RPT-05, clusters carry no label), the account list (ADM-01), the
-     * one-object exports (ACI-01, POL-01) or the stored Tufin runs (ACC-01, EXP-01).
+     * one-object exports (ACI-01, POL-01), the stored Tufin runs (ACC-01, EXP-01) or source reach (SRC-01).
      */
     public LabelTargets labelTargets() {
         return switch (this) {
             case RPT_02, RPT_03, RPT_17, LIC_01 -> LabelTargets.DEVICE;
             case ZM_01 -> LabelTargets.POLICY;
-            case RPT_01, RPT_05, ACI_01, ADM_01, POL_01, ACC_01, EXP_01 -> LabelTargets.NONE;
+            case RPT_01, RPT_05, ACI_01, ADM_01, POL_01, ACC_01, EXP_01, SRC_01 -> LabelTargets.NONE;
         };
     }
 

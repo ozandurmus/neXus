@@ -18,7 +18,7 @@ CORE = "persistence"
 # The package -> slice table of step 4b (docs/design/MODULE_INDEPENDENCE_PHASE2_2026_12_07.md section 4, row 4b).
 SLICES = {
     "persistence-policy": {"policy", "zonematrix", "changes"},
-    "persistence-devices": {"discovery", "lifecycle"},
+    "persistence-devices": {"device/switchread", "discovery", "lifecycle", "topology"},
     "persistence-configuration": {"device/configuration"},
     "persistence-failover": {"failover"},
     "persistence-diagnostics": {"diagnostic", "supportbundle", "snmp", "logdetect", "staticroute", "pathvalidation", "rouledger",
@@ -133,7 +133,8 @@ def test_every_slice_is_a_gradle_module_that_depends_on_the_core_only():
 TASKS_OF_A_SLICE_CHANGE = {
     "persistence-policy": ("policy", ["persistence-policy", "service", "worker-policy", "worker-operations", "app",
                                       "architecture-tests"]),
-    "persistence-devices": ("lifecycle", ["persistence-devices", "service", "worker-devices", "app", "architecture-tests"]),
+    "persistence-devices": ("lifecycle", ["persistence-devices", "service", "worker-devices", "worker-operations", "app",
+                                          "architecture-tests"]),
     "persistence-configuration": ("device/configuration", ["persistence-configuration", "service", "worker-configuration",
                                                            "worker-devices", "app", "architecture-tests"]),
     "persistence-failover": ("failover", ["persistence-failover", "service", "worker-operations", "app", "architecture-tests"]),

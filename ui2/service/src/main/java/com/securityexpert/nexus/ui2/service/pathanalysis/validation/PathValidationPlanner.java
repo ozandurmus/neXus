@@ -66,7 +66,9 @@ public final class PathValidationPlanner {
         if (branch.isEmpty()) {
             return Optional.of(new Plan("b1", List.of(), 0));
         }
-        List<PathResult.Hop> units = branch.get().hops().stream().filter(h -> !"CLOUD".equals(h.nodeKind())).toList();
+        List<PathResult.Hop> units = branch.get().hops().stream()
+                // No device command is ever planned for a cloud, a switch (ROUTER) or a fabric (FABRIC_VRF) hop.
+                .filter(h -> !List.of("CLOUD", "ROUTER", "FABRIC_VRF").contains(h.nodeKind())).toList();
         List<PlannedHop> planned = new ArrayList<>();
         for (PathResult.Hop hop : units.subList(0, Math.min(units.size(), PathValidation.MAX_HOPS))) {
             planned.add(hop(planned.size() + 1, branch.get().branchId(), hop, latestInventory));

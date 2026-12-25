@@ -98,4 +98,12 @@ public interface ReportData {
     default ExposureReportBuilder.Source ruleQueries() {
         throw new IllegalStateException("The rule queries are unavailable; the export cannot be built");
     }
+
+    /**
+     * The stored policies and inventory for SRC-01. Without a source the build fails closed: an absent source is never
+     * printed as "no destinations".
+     */
+    default SourceReachReportBuilder.Source sourceReach() {
+        throw new IllegalStateException("Stored policies or inventory are unavailable; the source reach report cannot be built");
+    }
 }

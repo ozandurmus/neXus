@@ -16,8 +16,9 @@ import java.util.regex.Pattern;
  * other commands make the calls the Networks tab of the labels page makes. The server owns every check.
  *
  * <p>The data center network table (PO 2026-12-24) is uploaded the same way ({@code ipam-dc-preview}, then
- * {@code ipam-dc-commit}); {@code ipam-vrf-mapping} lists the VRFs and the policies to pick from and
- * {@code ipam-dc-lookup} says which firewall stands in front of an address or range.</p>
+ * {@code ipam-dc-commit}); {@code ipam-vrf-mapping} lists the keys (VRF and tenant), those still unmapped per site and the
+ * policies to pick from, {@code ipam-vrf-mapping-set} sets the target of a key and, apart, of its second-site network, and
+ * {@code ipam-dc-lookup} says which firewall stands in front of an address or range and which site's target answered.</p>
  */
 final class IpamCli {
 

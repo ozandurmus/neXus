@@ -1,0 +1,191 @@
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { ThemeProvider } from "@mui/material/styles";
+import { m3Theme } from "../src/theme/m3Theme";
+import { SOURCE_REACH_LIMITATION, SourceReachPanel } from "../src/product-modules/policy/SourceReachPanel";
+import type { SourceReachAnswer, SourceReachRow, SourceReachValue } from "../src/auth/adminApi";
+
+const port = (verdict: "PASSES" | "DROPPED", ports: string, rule: string) => ({
+  verdict, ports: [ports], addresses: "198.51.100.7", reason: null,
+  rule: { ruleId: `edge-id/${rule}`, ruleNumber: "1", ruleName: rule, section: "" },
+});
+const cell = (policyId: string, value: SourceReachValue, ports: ReturnType<typeof port>[] = []) =>
+  ({ policyId, value, reasons: value === "UNKNOWN" ? ["zone evidence not collected"] : [], ports });
+const row = (destination: string, result: SourceReachValue, behind: string | null, others: number[]): SourceReachRow => ({
+  group: 0, ruleId: "entry-id/web", ruleNumber: "12", ruleName: "RULE-WEB", section: "", sourceProven: true, destination,
+  addresses: "198.51.100.7", services: ["tcp/443", "tcp/8080"], state: "COMPARED", result, behind, entry: 0, others,
+});
+
+const answer: SourceReachAnswer = {
+  computedAt: "2026-12-24T10:00:00Z", limitation: "",
+  counts: { reachable: 0, partly: 1, blocked: 0, undecided: 1, notCompared: 0 },
+  oldestSnapshot: "2026-12-20T10:00:00Z", snapshotsUsed: 3, snapshotsOfUnknownAge: 0,
+  oldestInventory: "2026-12-23T10:00:00Z", firewallsWithoutInventory: 0, firewallsInPolicies: 3,
+  columns: [
+    { policyId: "edge-id", label: "POL-EDGE [FW-TANGO-04]", destinationsBehind: 1, collectedAt: "2026-12-20T10:00:00Z" },
+    { policyId: "other-id", label: "POL-OTHER [FW-BRAVO-02]", destinationsBehind: 0, collectedAt: "2026-12-21T10:00:00Z" },
+  ],
+  groups: [{ sources: ["192.0.2.10"], entryPolicyId: "entry-id", entryPolicy: "POL-ENTRY [FW-JULIET-06]", entryRules: 1,
+    destinationAnyRules: 0, destinationsNotComputed: 0 }],
+  rows: [row("SRV-WEB", "PARTLY", "edge-id", [1, 2]), row("SRV-LOST", "UNKNOWN", null, [3, 2])],
+  cells: [
+    cell("entry-id", "PASSES", [port("PASSES", "tcp/443", "RULE-ENTRY")]),
+    cell("edge-id", "PARTLY", [port("PASSES", "tcp/443", "RULE-EDGE"), port("DROPPED", "tcp/8080", "RULE-CLEANUP")]),
+    cell("other-id", "BLOCKED"),
+    cell("edge-id", "UNKNOWN"),
+  ],
+  moreRows: 0, unresolved: [], unreadable: [], sourcesBeyondLimit: 0, maxSources: 20, policiesNotRead: [],
+};
+
+const json = (body: unknown, status = 200, headers: Record<string, string> = {}) =>
+  new Response(JSON.stringify(body), { status, headers });
+
+interface Call { readonly path: string; readonly body: Record<string, unknown> | null }
+
+function stub(reach: (body: Record<string, unknown>) => Response) {
+  const calls: Call[] = [];
+  vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const path = String(input).split("?")[0];
+    const body = typeof init?.body === "string" ? JSON.parse(init.body) as Record<string, unknown> : null;
+    calls.push({ path, body });
+    if (path.endsWith("/api/v2/policy/devices")) return json({ policies: [], devices: [] });
+    if (path.endsWith("/api/v2/policy/source-reach")) return reach(body ?? {});
+    if (path.endsWith("/api/v2/reports/runs")) return json({ run_id: "11111111-run", state: "SUCCEEDED", downloadable: true, error_code: null });
+    return json({});
+  }));
+  return calls;
+}
+
+async function show(sources = "192.0.2.10") {
+  render(<ThemeProvider theme={m3Theme}><SourceReachPanel /></ThemeProvider>);
+  fireEvent.change(screen.getByLabelText("Source addresses"), { target: { value: sources } });
+  fireEvent.click(screen.getByRole("button", { name: "Show" }));
+}
+
+const matrix = () => screen.getByRole("table", { name: "Source reach matrix" });
+const headers = () => within(matrix()).getAllByRole("columnheader").map(h => h.textContent ?? "");
+
+afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); window.history.replaceState(null, "", "/"); });
+
+describe("Source reach", () => {
+  it("opens with the four numbers, the limitation with the age of the oldest snapshot, and only the firewall in front", async () => {
+    const calls = stub(() => json(answer));
+    await show();
+    expect(await screen.findByRole("group", { name: "destinations partly reachable: 1" })).toBeInTheDocument();
+    expect(screen.getByRole("group", { name: "destinations reachable: 0" })).toBeInTheDocument();
+    expect(screen.getByRole("group", { name: "destinations blocked: 0" })).toBeInTheDocument();
+    expect(screen.getByRole("group", { name: "destinations undecided: 1" })).toBeInTheDocument();
+    expect(screen.getByTestId("source-reach-limitation")).toHaveTextContent(SOURCE_REACH_LIMITATION);
+    expect(screen.getByTestId("source-reach-limitation")).toHaveTextContent(/Oldest policy snapshot used: \d+ d ago/);
+    expect(headers().some(h => h.startsWith("POL-EDGE"))).toBe(true);
+    expect(headers().some(h => h.startsWith("POL-OTHER"))).toBe(false);
+    // A destination whose firewall is not proven stays on the screen and says so.
+    expect(within(matrix()).getByText("Firewall in front: not known from the inventory")).toBeInTheDocument();
+    // An empty entry policy is not sent: it is found by the server.
+    expect(calls.find(c => c.path.endsWith("/source-reach"))?.body).toEqual({ sources: "192.0.2.10" });
+  });
+
+  it("shows every firewall or only the problems on request, and searches the text", async () => {
+    stub(() => json(answer));
+    await show();
+    await screen.findByRole("table", { name: "Source reach matrix" });
+    fireEvent.click(screen.getByRole("button", { name: "All firewalls" }));
+    expect(headers().some(h => h.startsWith("POL-OTHER"))).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: "Behind the destination" }));
+    fireEvent.click(screen.getByRole("checkbox", { name: "Only blocked or partly" }));
+    expect(within(matrix()).queryByText("SRV-LOST")).not.toBeInTheDocument();
+    expect(screen.getByText(/1 undecided rows are hidden/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("checkbox", { name: "Only blocked or partly" }));
+    fireEvent.change(screen.getByLabelText("Search the matrix"), { target: { value: "srv-lost" } });
+    expect(within(matrix()).queryByText("SRV-WEB")).not.toBeInTheDocument();
+    expect(within(matrix()).getByText("SRV-LOST")).toBeInTheDocument();
+  });
+
+  it("opens the ports of a cell with the deciding rule of each, linked to the rule list", async () => {
+    stub(() => json(answer));
+    await show();
+    fireEvent.click(await screen.findByRole("button", { name: "SRV-WEB at POL-EDGE [FW-TANGO-04]: partly. Show ports" }));
+    const ports = screen.getByRole("table", { name: "Ports and deciding rules" });
+    expect(within(ports).getByText("tcp/8080")).toBeInTheDocument();
+    expect(within(ports).getByText("dropped")).toBeInTheDocument();
+    expect(within(ports).getByRole("link", { name: "rule 1 RULE-CLEANUP" }))
+      .toHaveAttribute("href", "?screen=policy&policy_id=edge-id&rule=edge-id%2FRULE-CLEANUP");
+  });
+
+  it("never paints or words an unknown answer as passing", async () => {
+    stub(() => json(answer));
+    await show();
+    await screen.findByRole("table", { name: "Source reach matrix" });
+    fireEvent.click(screen.getByRole("button", { name: "All firewalls" }));
+    const unknown = screen.getByRole("button", { name: "SRV-LOST at POL-EDGE [FW-TANGO-04]: unknown. Show ports" });
+    expect(unknown).toHaveAttribute("data-value", "UNKNOWN");
+    expect(unknown).toHaveTextContent("unknown");
+    expect(unknown).not.toHaveTextContent("passes");
+    const lost = matrix().querySelector('[data-row="SRV-LOST"]') as HTMLElement;
+    expect(lost.querySelector('td [data-value="UNKNOWN"]')).not.toBeNull();
+    fireEvent.click(unknown);
+    expect(screen.getByText("Unknown for every port: zone evidence not collected.")).toBeInTheDocument();
+  });
+
+  it("keeps a wide matrix inside its own scrolling region, reachable by keyboard", async () => {
+    stub(() => json(answer));
+    await show();
+    const region = await screen.findByRole("region", { name: "Source reach matrix, scrolls sideways" });
+    expect(region).toHaveAttribute("tabindex", "0");
+    expect(region).toContainElement(matrix());
+    expect(getComputedStyle(region).overflow).toBe("auto");
+  });
+
+  it("tells a masked session how its typing is read and shows the server's pseudonyms", async () => {
+    stub(() => json(answer, 200, { "X-Nexus-Masked": "true" }));
+    await show();
+    expect(await screen.findByText(/This session sees masked values/)).toBeInTheDocument();
+    expect(matrix()).toHaveTextContent("POL-EDGE [FW-TANGO-04]");
+  });
+
+  it("states the time limit in plain words and offers the report with the same input", async () => {
+    const message = "This answer takes longer than the 30 seconds the screen waits. The SRC-01 report computes the same answer without this limit.";
+    const calls = stub(() => json({ error: "SOURCE_REACH_TIME_LIMIT", message }, 503));
+    vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+    await show();
+    expect(await screen.findByText(message)).toBeInTheDocument();
+    expect(screen.queryByRole("group", { name: /destinations reachable/ })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Export" }));
+    await screen.findByText(/Excel report downloaded/);
+    expect(calls.find(c => c.path.endsWith("/reports/runs"))?.body)
+      .toEqual({ template_id: "SRC-01", source_addresses: "192.0.2.10", projection: "MASKED", format: "XLSX" });
+  });
+
+  it("offers the candidate entry policies as choices and runs again with the chosen one", async () => {
+    const open: SourceReachAnswer = { ...answer, groups: [], rows: [], cells: [], columns: [],
+      counts: { reachable: 0, partly: 0, blocked: 0, undecided: 0, notCompared: 0 },
+      unresolved: [{ source: "192.0.2.10", why: "SEVERAL_OWNERS", message: "several policies have a firewall with an interface on its network",
+        candidates: [{ policyId: "entry-id", label: "POL-ENTRY [FW-JULIET-06]" }], moreCandidates: 0 }] };
+    const calls = stub(body => json(body.policyId ? answer : open));
+    await show();
+    const choice = await screen.findByRole("button", { name: "Enter at POL-ENTRY [FW-JULIET-06]" });
+    // Nothing was computed: no number may read as "nothing is blocked".
+    expect(screen.queryByRole("group", { name: /destinations blocked/ })).not.toBeInTheDocument();
+    fireEvent.click(choice);
+    expect(await screen.findByRole("table", { name: "Source reach matrix" })).toBeInTheDocument();
+    expect(calls.filter(c => c.path.endsWith("/source-reach")).map(c => c.body))
+      .toEqual([{ sources: "192.0.2.10" }, { sources: "192.0.2.10", policyId: "entry-id" }]);
+  });
+
+  it("says what an empty answer means", async () => {
+    stub(() => json({ ...answer, rows: [], cells: [], counts: { reachable: 0, partly: 0, blocked: 0, undecided: 0, notCompared: 0 },
+      groups: [{ ...answer.groups[0], entryRules: 0, destinationAnyRules: 2 }] }));
+    await show();
+    expect(await screen.findByText(/no permit rule of POL-ENTRY \[FW-JULIET-06\] matches/)).toBeInTheDocument();
+    expect(screen.getByText(/2 permit rules allow destination ANY/)).toBeInTheDocument();
+    expect(screen.getByTestId("source-reach-no-rows")).toHaveTextContent("No destination");
+  });
+
+  it("does not send an empty list", async () => {
+    const calls = stub(() => json(answer));
+    render(<ThemeProvider theme={m3Theme}><SourceReachPanel /></ThemeProvider>);
+    expect(screen.getByRole("button", { name: "Show" })).toBeDisabled();
+    await waitFor(() => expect(calls.length).toBeGreaterThan(0));
+    expect(calls.some(c => c.path.endsWith("/source-reach"))).toBe(false);
+  });
+});

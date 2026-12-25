@@ -1070,6 +1070,8 @@ class AuditRedactionPolicyTest {
             "access_path_query.updated_by", 2, "access_path_run.requested_by", 2, "access_path_run.claim_token", 2,
             // V424: the addresses of a line query.
             "access_path_query.accesses", 2,
+            // V440 path check: the actor.
+            "access_path_comparison.created_by", 2,
             // V427 Tufin rule queries: what was asked, the device list, the actor and the claim token.
             "tufin_rule_query_run.input", 2, "tufin_rule_query_run.result", 2, "tufin_rule_query_run.requested_by", 2,
             "tufin_rule_query_run.claim_token", 2,
@@ -1081,8 +1083,16 @@ class AuditRedactionPolicyTest {
             "estate_label_assignment.matched_part", 2, "estate_label_assignment.updated_by", 2,
             // V425: a mapped IPAM value and the actor (network rows are audited as counts, never row by row).
             "ipam_label_mapping.value", 2, "ipam_label_mapping.updated_by", 2,
+            // V439 topology sources: the run's actor, and the address columns of the (unaudited) collected rows.
+            "topology_source_read_run.requested_by", 2, "ts_aci_subnet.network", 2, "ts_aci_subnet.gateway", 2,
+            "ts_address.address", 2, "ts_address_set.address", 2, "ts_route.destination", 2, "ts_route.next_hop", 2,
+            "ts_virtual_server.address", 2, "ts_virtual_server.ip_pattern", 2, "ts_virtual_server.ip_mask", 2,
+            "ts_backend.address", 2,
             // V436: a VRF name, the mapped policy and the actor (network rows are audited as counts).
             "ipam_vrf_mapping.vrf", 2, "ipam_vrf_mapping.policy_id", 2, "ipam_vrf_mapping.updated_by", 2,
+            // V444: the VRF and tenant names, the mapped policies and the actor.
+            "ipam_vrf_tenant_mapping.vrf", 2, "ipam_vrf_tenant_mapping.tenant", 2, "ipam_vrf_tenant_mapping.policy_id", 2,
+            "ipam_vrf_tenant_mapping.second_policy_id", 2, "ipam_vrf_tenant_mapping.updated_by", 2,
             "event_trigger_settings.reason", 2, "event_trigger_settings.updated_by", 2,
             // V330: the direct syslog receiver's listener setting and enrolled sources (address, label, reason and actor are redacted).
             "event_intake_listener_setting.reason", 2, "event_intake_listener_setting.updated_by", 2,

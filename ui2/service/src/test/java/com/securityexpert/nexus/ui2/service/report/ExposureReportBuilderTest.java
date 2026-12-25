@@ -30,6 +30,9 @@ class ExposureReportBuilderTest {
             return RUN.equals(runId);
         }
 
+        boolean boundByInterfaceList;
+        String portsNote;
+
         @Override
         public Map<String, Object> export(String runId, boolean maskedView) {
             masked.add(maskedView);
@@ -42,7 +45,9 @@ class ExposureReportBuilderTest {
             read.put("counts", Map.of("rulesRead", 40, "hits", Map.of("ANY_SOURCE", 1, "SPECIFIC_EXTERNAL_SOURCE", 1), "nonWeb",
                     Map.of("ANY_SOURCE", 1), "excludedUserRules", 2, "leftOut", Map.of("DESTINATION_NOT_OWN", 7),
                     "notEvaluated", 1, "hitsNotKept", 0, "notEvaluatedNotKept", 0));
-            read.put("hits", List.of(rule("ANY_SOURCE", "3", "=1+1"), rule("SPECIFIC_EXTERNAL_SOURCE", "4", "synthetic-second")));
+            Map<String, Object> first = rule("ANY_SOURCE", "3", "=1+1");
+            if (portsNote != null) first.put("portsNote", portsNote);
+            read.put("hits", List.of(first, rule("SPECIFIC_EXTERNAL_SOURCE", "4", "synthetic-second")));
             Map<String, Object> undecided = rule("NOT_EVALUATED", "9", "synthetic-undecided");
             undecided.put("notEvaluatedReasons", List.of("DESTINATION:OBJECT_NOT_FOUND"));
             read.put("notEvaluated", List.of(undecided));
@@ -52,8 +57,11 @@ class ExposureReportBuilderTest {
                     "2026-11-05T08:00:00Z", "readAt", "2026-11-05T08:05:00Z", "input", Map.of("targets",
                             List.of("FW-TANGO-04", "FW-TANGO-05"), "ports", List.of("22"), "publicNetworks",
                             List.of("198.51.100.0/24"), "leaveOutInterfaceNetworks", false, "leaveOutUserRules", true)));
+            read.put("ownNetworksMissing", "NOT_IN_INVENTORY");
+            if (boundByInterfaceList) read.put("accessListBindingsFrom", "TUFIN_INTERFACE_LIST");
             return Map.of("run", run, "firewalls", List.of(read, unread), "unknownTargets", List.of("FW-NOWHERE-09"),
-                    "warnings", List.of(), "targetsNotTaken", 0);
+                    "warnings", List.of(), "targetsNotTaken", 0, "ownNetworkGaps", List.of(Map.of("firewall", "FW-TANGO-04",
+                            "publicNetworksOnly", true, "reason", "NOT_IN_INVENTORY")));
         }
 
         private static Map<String, Object> rule(String group, String number, String name) {
@@ -99,9 +107,12 @@ class ExposureReportBuilderTest {
 
         List<List<String>> summary = ReportFixtures.rows(doc, ExposureReportBuilder.SUMMARY);
         assertEquals(List.of("FW-TANGO-04", "Checkpoint", "READ", "none", "40", "1", "1", "1", "2", "7", "1",
-                "2026-11-05T08:05:00Z", "synthetic-policy (POLICY_TARGET_NAME)"), summary.get(0));
+                "2026-11-05T08:05:00Z", "synthetic-policy (POLICY_TARGET_NAME)",
+                "given public networks only; rules towards other addresses behind this firewall were not judged"), summary.get(0));
         assertEquals(List.of("FW-TANGO-05", "Cisco", "NOT READ", "NO_ACCESS_LIST_BINDINGS", "not read", "not read", "not read",
-                "not read", "not read", "not read", "not read", "none", "none"), summary.get(1));
+                "not read", "not read", "not read", "not read", "none", "none", "not read"), summary.get(1));
+        assertTrue(doc.notices().contains("FW-TANGO-04: judged with the given public networks only (NOT_IN_INVENTORY); rules "
+                + "towards other addresses behind this firewall were not judged."), doc.notices().toString());
         assertTrue(doc.notices().contains("Names not found in Tufin: FW-NOWHERE-09"));
         assertTrue(doc.notices().stream().anyMatch(n -> n.startsWith("The totals are without 1 firewalls")));
         List<String> anySource = ReportFixtures.rows(doc, "exposure_group_ANY_SOURCE").get(0);
@@ -113,6 +124,28 @@ class ExposureReportBuilderTest {
         List<String> undecided = ReportFixtures.rows(doc, ExposureReportBuilder.NOT_EVALUATED).get(0);
         assertEquals("DESTINATION:OBJECT_NOT_FOUND", undecided.get(undecided.size() - 1));
         assertEquals(List.of(false), source.masked);
+    }
+
+    @Test
+    void aRuleWithApplicationDefaultPortsFromPanoramaSaysSoInItsSheet() {
+        List<String> without = ReportFixtures.rows(build(RUN, RAW), "exposure_group_ANY_SOURCE").get(0);
+        source.portsNote = "synthetic ports note";
+
+        ReportDocument doc = build(RUN, RAW);
+
+        List<String> noted = ReportFixtures.rows(doc, "exposure_group_ANY_SOURCE").get(0);
+        assertEquals(without.size() + 1, noted.size());
+        assertEquals("synthetic ports note", noted.get(noted.size() - 1));
+    }
+
+    @Test
+    void aLineWhoseListsWereBoundByTheInterfaceListSaysSo() {
+        source.boundByInterfaceList = true;
+
+        List<List<String>> summary = ReportFixtures.rows(build(RUN, RAW), ExposureReportBuilder.SUMMARY);
+
+        assertEquals("Tufin interface list", summary.get(0).get(summary.get(0).size() - 1));
+        assertEquals("not read", summary.get(1).get(summary.get(1).size() - 1));
     }
 
     @Test
@@ -156,6 +189,7 @@ class ExposureReportBuilderTest {
             sql = new String(in.readAllBytes(), StandardCharsets.UTF_8);
         }
         for (ReportTemplate t : ReportTemplate.values()) {
+            if (t == ReportTemplate.SRC_01) continue; // added by V441
             assertTrue(sql.contains("'" + t.id() + "'"), "report_run.template_id admits " + t.id());
         }
     }

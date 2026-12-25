@@ -12,7 +12,7 @@ import { queryPath, responsesAreMasked, type PathQueryRequest, type PathResult }
 import { M3Button } from "../../ui-kit/M3Widgets";
 import { EmptyPanel, ScreenHeader, ScreenRoot } from "../../ui-kit/ScreenLayout";
 import { RestrictedPanel, StatePanel } from "../../ui-kit/States";
-import { parseTraceTuple } from "../../contracts/traceTupleLink";
+import { parseTraceIngress, parseTraceTuple } from "../../contracts/traceTupleLink";
 import { URL_CHANGE_EVENT } from "../../app-shell/urlParams";
 import { m3 } from "../../theme/m3Theme";
 import { RADIUS } from "../../theme/tokens";
@@ -80,9 +80,10 @@ export function PathAnalysisPanel() {
   const initialHash = typeof window !== "undefined" ? window.location.hash : "";
   const [values, setValues] = useState<PathFormValues>(() => {
     const prefill = parseTraceTuple(initialHash);
-    return prefill ? { ...EMPTY_FORM, ...prefill } : EMPTY_FORM;
+    if (prefill) return { ...EMPTY_FORM, ...prefill };
+    return { ...EMPTY_FORM, ingressNode: parseTraceIngress(initialHash) ?? "" };
   });
-  const [prefilled, setPrefilled] = useState<boolean>(() => parseTraceTuple(initialHash) !== null);
+  const [prefilled, setPrefilled] = useState<boolean>(() => parseTraceTuple(initialHash) !== null || parseTraceIngress(initialHash) !== null);
   const lastHash = useRef(initialHash);
   const [result, setResult] = useState<PathResult | null>(null);
   const [failure, setFailure] = useState<PathFailure | null>(null);
@@ -96,8 +97,10 @@ export function PathAnalysisPanel() {
       if (currentHash === lastHash.current) return;
       lastHash.current = currentHash;
       const prefill = parseTraceTuple(currentHash);
-      if (!prefill) return;
-      setValues({ ...EMPTY_FORM, ...prefill });
+      const ingress = parseTraceIngress(currentHash);
+      if (!prefill && !ingress) return;
+      // A start unit alone keeps what was already typed; a whole tuple replaces the form.
+      setValues((v) => (prefill ? { ...EMPTY_FORM, ...prefill } : { ...v, ingressNode: ingress!, ingressInterface: "" }));
       setPrefilled(true);
       setResult(null);
       setFailure(null);

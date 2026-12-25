@@ -33,10 +33,32 @@ public final class TopologyGraph {
     private final Counts counts;
     private final Fingerprints fingerprints;
     private final NextHopResolver resolver;
+    private final Set<SegmentAddress> disputedAddresses;
+    private final Set<SegmentNode> standbyGateways;
+    private final Map<String, FabricModel.VrfPolicy> fabricPolicies;
 
+    /** A virtual address on a segment that no single switch is proven to hold: a next hop to it stays ambiguous. */
+    public record SegmentAddress(String segmentId, String address) {
+    }
 
-    /** Node kinds; B/C/D kinds ({@code lb_virtual_server}, {@code aci_vrf}, {@code router}) are reserved (F§1.4). */
-    public enum NodeKind { ROUTING_CONTEXT, CLUSTER_UNIT, CLOUD }
+    /** A switch on a segment where another switch is the active holder of a virtual address it also speaks for. */
+    public record SegmentNode(String segmentId, String nodeId) {
+    }
+
+    /**
+     * Node kinds; B/C kinds ({@code lb_virtual_server}, {@code aci_vrf}) are reserved (F§1.4). {@code ROUTER} is the
+     * reserved {@code router} kind: a switch VRF that routes and neither allows nor denies (switch-nodes amendment
+     * 2026-12-24). {@code FABRIC_VRF} is one VRF of an ACI fabric, routing only in the same way (ACI-nodes amendment
+     * 2026-12-24).
+     */
+    public enum NodeKind {
+        ROUTING_CONTEXT, CLUSTER_UNIT, CLOUD, ROUTER, FABRIC_VRF;
+
+        /** A unit that forwards only: it has no policy, keeps no connection state and is never a firewall. */
+        public boolean routingOnly() {
+            return this == ROUTER || this == FABRIC_VRF;
+        }
+    }
 
     /** Facts on a node; none of them is an identity. */
     public enum NodeFlag {
@@ -55,7 +77,15 @@ public final class TopologyGraph {
         /** At least one VIP prefix on this node came from Check Point management data (MANAGEMENT_DERIVED), not a runtime read. */
         MANAGEMENT_DERIVED_PREFIX,
         /** A VSX warp-link cloud (design §4: stays a cloud until a measured fixture proves the pairing). */
-        VSX_WARP_CLOUD
+        VSX_WARP_CLOUD,
+        /** A switch read left entries out, or a class of it was not read: routes or interfaces may be missing. */
+        SWITCH_EVIDENCE_INCOMPLETE,
+        /** HSRP is enabled on the switch (or its state is unknown) and its groups were never read. */
+        SWITCH_HSRP_NOT_READ,
+        /** The switch has NAT enabled; its translations are not read. */
+        SWITCH_NAT_PRESENT,
+        /** A class of the fabric read is missing or an object could not be placed: routes may be missing. */
+        FABRIC_EVIDENCE_INCOMPLETE
     }
 
     public enum SegmentKind {
@@ -146,6 +176,26 @@ public final class TopologyGraph {
     public TopologyGraph(String snapshotId, Instant builtAt, List<Node> nodes, List<Segment> segments,
             List<Attachment> attachments, List<Conflict> conflicts, List<OverrideResult> overrides,
             List<NextHopEdge> nextHops, Counts counts, Fingerprints fingerprints) {
+        this(snapshotId, builtAt, nodes, segments, attachments, conflicts, overrides, nextHops, counts, fingerprints,
+                Set.of(), Set.of());
+    }
+
+    public TopologyGraph(String snapshotId, Instant builtAt, List<Node> nodes, List<Segment> segments,
+            List<Attachment> attachments, List<Conflict> conflicts, List<OverrideResult> overrides,
+            List<NextHopEdge> nextHops, Counts counts, Fingerprints fingerprints,
+            Set<SegmentAddress> disputedAddresses, Set<SegmentNode> standbyGateways) {
+        this(snapshotId, builtAt, nodes, segments, attachments, conflicts, overrides, nextHops, counts, fingerprints,
+                disputedAddresses, standbyGateways, Map.of());
+    }
+
+    public TopologyGraph(String snapshotId, Instant builtAt, List<Node> nodes, List<Segment> segments,
+            List<Attachment> attachments, List<Conflict> conflicts, List<OverrideResult> overrides,
+            List<NextHopEdge> nextHops, Counts counts, Fingerprints fingerprints,
+            Set<SegmentAddress> disputedAddresses, Set<SegmentNode> standbyGateways,
+            Map<String, FabricModel.VrfPolicy> fabricPolicies) {
+        this.fabricPolicies = Map.copyOf(fabricPolicies);
+        this.disputedAddresses = Set.copyOf(disputedAddresses);
+        this.standbyGateways = Set.copyOf(standbyGateways);
         this.snapshotId = snapshotId;
         this.builtAt = builtAt;
         this.nodes = List.copyOf(nodes);
@@ -156,7 +206,7 @@ public final class TopologyGraph {
         this.nextHops = List.copyOf(nextHops);
         this.counts = counts;
         this.fingerprints = fingerprints;
-        this.resolver = new NextHopResolver(this.nodes, this.segments, this.attachments);
+        this.resolver = new NextHopResolver(this.nodes, this.segments, this.attachments, this.disputedAddresses);
     }
 
     public String snapshotId() { return snapshotId; }
@@ -169,6 +219,11 @@ public final class TopologyGraph {
     public List<NextHopEdge> nextHops() { return nextHops; }
     public Counts counts() { return counts; }
     public Fingerprints fingerprints() { return fingerprints; }
+    public Set<SegmentNode> standbyGateways() { return standbyGateways; }
+    /** The contracts and service graphs of a {@code FABRIC_VRF} node; empty for every other node. */
+    public Optional<FabricModel.VrfPolicy> fabricPolicy(String nodeId) {
+        return Optional.ofNullable(fabricPolicies.get(nodeId));
+    }
 
     public Optional<Node> node(String nodeId) {
         return nodes.stream().filter(n -> n.nodeId().equals(nodeId)).findFirst();

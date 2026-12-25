@@ -97,6 +97,9 @@ export interface PathHop {
   readonly caveats: readonly string[];
   readonly notes: readonly string[];
   readonly flags: readonly string[];
+  /** Switch (`node_kind` ROUTER) and fabric (FABRIC_VRF) hops only: the name the device list shows and when its routes were read. */
+  readonly hostname?: string | null;
+  readonly evidence_collected_at?: string | null;
 }
 export interface PathReturnHop {
   readonly hop_index: number;
@@ -107,6 +110,9 @@ export interface PathReturnHop {
   readonly route: PathRoute | null;
   readonly egress: PathEndpoint;
   readonly reasons: readonly string[];
+  readonly device_id?: string | null;
+  readonly hostname?: string | null;
+  readonly evidence_collected_at?: string | null;
 }
 export interface PathReturnBranch { readonly termination: string; readonly return_status: string; readonly hops: readonly PathReturnHop[] }
 export interface PathReturnPath { readonly return_status: string; readonly return_reason: string; readonly branches: readonly PathReturnBranch[] }
@@ -246,6 +252,29 @@ export interface TopologySnapshotView {
 /** Reads the held topology (`GET /api/v2/topology`, masked for aiview) to resolve neighbour segments attached to path nodes. */
 export const getTopology = () => call<TopologySnapshotView>("/api/v2/topology", "GET");
 
+export interface TopologyExitView {
+  readonly address: string;
+  readonly network?: string | null;
+  readonly route_count: number;
+  readonly firewall_count: number;
+  readonly default_route: boolean;
+  readonly vsx_link: boolean;
+  readonly share_percent: number;
+}
+export interface TopologyExitsResponse {
+  readonly status: "BUILT" | "NOT_BUILT" | string;
+  readonly built_at?: string;
+  readonly total_addresses?: number;
+  readonly total_routes?: number;
+  readonly unplaced_routes?: number;
+  readonly units_without_routes?: number;
+  readonly devices_without_inventory?: number;
+  readonly exits: readonly TopologyExitView[];
+}
+
+/** Reads the next-hop addresses no known device holds (`GET /api/v2/topology/exits`, masked for aiview). */
+export const getTopologyExits = () => call<TopologyExitsResponse>("/api/v2/topology/exits", "GET");
+
 export interface TopologyOverrideEnd {
   readonly device_id?: string | null;
   readonly context?: string | null;
@@ -340,3 +369,73 @@ export const validatePath = (request: PathQueryRequest, branchId?: string) =>
   call<PathValidation>("/api/v2/path-analysis/validate", "POST", branchId ? { ...request, branch_id: branchId } : request);
 export const getPathValidation = (validationId: string) =>
   call<PathValidation>(`/api/v2/path-analysis/validate/${encodeURIComponent(validationId)}`, "GET");
+
+// ---- Network map: the bounded drawing of the held topology ----------------------------------------------------------
+
+export interface TopologyMapMember {
+  readonly device_id: string;
+  readonly hostname: string | null;
+  readonly ha_role?: string | null;
+  readonly collected_at: string | null;
+}
+export interface TopologyMapNode extends TopologyNodeView {
+  readonly members: readonly TopologyMapMember[];
+  readonly route_count: number;
+}
+export interface TopologyMapNetwork extends TopologySegmentView {
+  readonly node_ids: readonly string[];
+}
+export interface TopologyMapLink {
+  readonly node_id: string;
+  readonly segment_id: string;
+  readonly interface_name: string | null;
+  readonly address: string | null;
+  readonly zone: string | null;
+}
+export interface TopologyMapExit extends TopologyExitView {
+  readonly segment_id: string;
+  readonly node_ids: readonly string[];
+}
+export interface TopologyMapCounts {
+  readonly devices: number;
+  readonly devices_without_inventory: number;
+  readonly units: number;
+  readonly networks: number;
+  readonly exits: number;
+  readonly units_without_routes: number;
+  readonly unplaced_routes: number;
+  readonly units_without_collected_at: number;
+  readonly oldest_collected_at: string | null;
+}
+export interface TopologyMapResponse {
+  readonly status: "BUILT" | "NOT_BUILT" | string;
+  readonly snapshot_id?: string;
+  readonly built_at?: string;
+  readonly counts?: TopologyMapCounts;
+  readonly cut?: { readonly units: number; readonly networks: number; readonly links: number; readonly exits: number };
+  readonly nodes: readonly TopologyMapNode[];
+  readonly networks: readonly TopologyMapNetwork[];
+  readonly links: readonly TopologyMapLink[];
+  readonly exits: readonly TopologyMapExit[];
+}
+export interface TopologyMapRoute {
+  readonly destination: string;
+  readonly next_hop: string | null;
+  readonly interface_name: string | null;
+  readonly protocol: string;
+  readonly next_hop_kind: string | null;
+  readonly active: boolean | null;
+}
+export interface TopologyMapRoutesResponse {
+  readonly snapshot_id: string;
+  readonly node_id: string;
+  readonly total: number;
+  readonly cut: number;
+  readonly routes: readonly TopologyMapRoute[];
+}
+
+/** The Network map's drawing (`GET /api/v2/topology/map`, bounded, masked for aiview). */
+export const getTopologyMap = () => call<TopologyMapResponse>("/api/v2/topology/map", "GET");
+/** One unit's routes (`GET /api/v2/topology/map/nodes/{id}/routes`); an id of an older snapshot answers 404. */
+export const getTopologyMapRoutes = (nodeId: string) =>
+  call<TopologyMapRoutesResponse>(`/api/v2/topology/map/nodes/${encodeURIComponent(nodeId)}/routes`, "GET");

@@ -43,6 +43,8 @@ public final class ActionRegistry {
      * no login, no command). Operators and above; not the replay viewer. The list itself is {@link #DEVICE_READ}.
      */
     public static final String GENERIC_DEVICE_CHECK = "generic_device_check";
+    /** PO 2026-12-24: start the confirm or the regular read of a Generic Device by hand; {@code security_admin} only. */
+    public static final String GENERIC_DEVICE_READ_RUN = "generic_device_read_run";
     /** Section 4.4 row 1: the six compliance GET routes (stored evaluation results, read-only). */
     public static final String COMPLIANCE_READ = "compliance_read";
     /** Section 4.4 row 1: {@code POST /compliance/evaluate}, a re-evaluation of stored evidence (no device contact). */
@@ -625,6 +627,7 @@ public final class ActionRegistry {
         register(explicit(DEVICE_READ, INVENTORY_READ_ROLES));
         register(new ActionDescriptor(GENERIC_DEVICE_CHECK, true, Optional.of(RoleToken.OPERATOR),
                 java.util.Set.of(RoleToken.OPERATION_ADMIN, RoleToken.SECURITY_ADMIN)));
+        register(new ActionDescriptor(GENERIC_DEVICE_READ_RUN, true, Optional.of(RoleToken.SECURITY_ADMIN)));
         register(explicit(COMPLIANCE_READ, INVENTORY_READ_ROLES));
         register(explicit(COMPLIANCE_EVALUATE, roles(RoleToken.SECURITY_ADMIN, RoleToken.COMPLIANCE_ADMIN, RoleToken.REPLAY_VIEWER)));
         register(explicit(ESTATE_SHELL_READ, ALL_ROLES));

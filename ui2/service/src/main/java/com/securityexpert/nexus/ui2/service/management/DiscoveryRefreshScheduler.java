@@ -94,6 +94,8 @@ public class DiscoveryRefreshScheduler {
                         + "where x.vendor = r.vendor and x.management_address = r.management_address "
                         + "and x.finished_at is not null order by x.finished_at desc limit 1) latest on true "
                         + "where d.role = 'management_server' and d.enrollment_state = 'ENROLLED' and not d.disabled "
+                        // Generic Devices (an enrolled APIC is a management_server) are never discovery managers.
+                        + "and d.vendor_hint not in " + com.securityexpert.nexus.ui2.persistence.device.GenericDevices.SQL_VENDORS + " "
                         + "and r.state = 'FINISHED' "
                         + "and not exists (select 1 from discovery_run x where x.management_address = r.management_address "
                         + "and x.vendor = r.vendor and x.finished_at is null) "

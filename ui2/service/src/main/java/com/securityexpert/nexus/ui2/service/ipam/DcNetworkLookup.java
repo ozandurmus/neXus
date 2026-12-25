@@ -7,37 +7,50 @@ import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
 
 import com.securityexpert.nexus.ui2.persistence.ipam.DcNetworkRepository.Row;
 import com.securityexpert.nexus.ui2.persistence.ipam.DcNetworkRepository.Target;
+import com.securityexpert.nexus.ui2.persistence.ipam.DcNetworkRepository.VrfKey;
 import com.securityexpert.nexus.ui2.persistence.ipam.DcNetworkRepository.VrfMapping;
 
 /**
  * Which firewall stands in front of an address or range, from the data center network table (PO 2026-12-24): the longest
- * matching network gives the VRF, the VRF mapping gives the policy or "switch, no firewall". The second-site network of a
- * row is a network of the same VRF. Networks that are the same but name different VRFs are a conflict, never one of them.
- * Pure: the rows and the mapping are given, nothing is read and nothing is guessed from a name.
+ * matching network gives the row, the mapping of its VRF and tenant gives the policy or "switch, no firewall".
+ *
+ * <p>The two sites are answered apart. The network of a row takes the first target of its key; its second-site network takes
+ * the second target and never the first one. When a second-site network is also the network of a row, that row's own key
+ * decides, and a second target that differs from it is a conflict. Rows that list the same network and do not agree are a
+ * conflict, never one of them: different VRFs, or targets that differ. Pure: the rows and the mapping are given, nothing is
+ * read and nothing is guessed from a name.</p>
  */
 public final class DcNetworkLookup {
 
     static final int MAX_MATCHES = 20;
 
     public enum Status {
-        /** The VRF is mapped to a firewall policy. */
+        /** The key is mapped to a firewall policy. */
         POLICY,
-        /** The VRF is mapped to "switch, no firewall". */
+        /** The key is mapped to "switch, no firewall". */
         SWITCH_NO_FIREWALL,
-        /** The matching network's VRF has no mapping, or its row names no VRF. */
+        /** The matching network's VRF and tenant have no mapping, or its row names no VRF. */
         VRF_NOT_MAPPED,
+        /** The matching network is a second-site network and its key has no second target. */
+        VRF_NOT_MAPPED_SECOND_SITE,
         /** No network of the table holds the whole address or range. */
         NOT_IN_TABLE,
-        /** The same network is listed with different VRFs. */
+        /** The rows that list the same network do not agree. */
         CONFLICT,
-        /** Parts of the range belong to different VRFs. */
+        /** Parts of the range belong to different VRFs, or are not answered the same. */
         RANGE_SPANS_VRFS
+    }
+
+    /** Which target answered: the one for the network of a row, the one for its second-site network, or (a range) both. */
+    public enum Site {
+        FIRST, SECOND, BOTH
     }
 
     /** First and last address of what was asked, as unsigned 32-bit numbers. */
@@ -94,10 +107,22 @@ public final class DcNetworkLookup {
      * @param moreMatches rows that answered beside them
      * @param vrfs the VRFs of the answering rows, in order
      * @param policyId set for {@link Status#POLICY} only
+     * @param site whose target answered; null for {@link Status#NOT_IN_TABLE}, {@link Status#CONFLICT} and
+     *        {@link Status#RANGE_SPANS_VRFS}
      * @param partlyInTable {@link Status#NOT_IN_TABLE} although part of the range is listed
      */
     public record Resolution(Status status, Range range, List<Match> matches, int moreMatches, List<String> vrfs,
-            String policyId, boolean partlyInTable) {
+            String policyId, Site site, boolean partlyInTable) {
+    }
+
+    private record Decision(Target target, String policyId) {
+    }
+
+    /**
+     * What one network of the table answers. {@code decision} is null when not mapped or in conflict; {@code vrf} is the VRF
+     * of the rows that decide ("" for none).
+     */
+    private record Verdict(boolean conflict, Decision decision, boolean secondSite, String vrf) {
     }
 
     /** One network of the table with every row that lists it, at either site. */
@@ -105,8 +130,6 @@ public final class DcNetworkLookup {
         private final long start;
         private final long end;
         private final List<Match> matches = new ArrayList<>();
-        /** "" stands for a row that names no VRF. */
-        private final Set<String> vrfs = new TreeSet<>();
 
         private Node(Range range) {
             this.start = range.from();
@@ -117,7 +140,7 @@ public final class DcNetworkLookup {
     /** By first address, then the wider block first: blocks either nest or are apart. */
     private final Map<String, Node> byNetwork = new LinkedHashMap<>();
     private final List<Node> ordered;
-    private final Map<String, VrfMapping> mapping = new LinkedHashMap<>();
+    private final Map<VrfKey, VrfMapping> mapping = new LinkedHashMap<>();
 
     public DcNetworkLookup(List<Row> rows, List<VrfMapping> mappings) {
         TreeMap<Long, TreeMap<Long, Node>> sorted = new TreeMap<>();
@@ -128,7 +151,7 @@ public final class DcNetworkLookup {
             }
         }
         this.ordered = sorted.values().stream().flatMap(sameStart -> sameStart.descendingMap().values().stream()).toList();
-        mappings.forEach(entry -> mapping.put(entry.vrf(), entry));
+        mappings.forEach(entry -> mapping.put(entry.key(), entry));
     }
 
     private void add(TreeMap<Long, TreeMap<Long, Node>> sorted, Row row, boolean secondSite) {
@@ -143,18 +166,76 @@ public final class DcNetworkLookup {
             return created;
         });
         node.matches.add(new Match(row, secondSite));
-        node.vrfs.add(row.vrf() == null ? "" : row.vrf());
     }
 
-    /** The networks listed with more than one VRF. */
+    /** The networks whose rows do not agree. */
     public Set<String> conflictNetworks() {
         Set<String> out = new LinkedHashSet<>();
         byNetwork.forEach((network, node) -> {
-            if (node.vrfs.size() > 1) {
+            if (verdict(node).conflict()) {
                 out.add(network);
             }
         });
         return out;
+    }
+
+    /** What a network of the table answers by itself; {@code network} is one a row lists, at either site. */
+    public Status statusOf(String network) {
+        Verdict verdict = verdict(byNetwork.get(network));
+        return verdict.conflict() ? Status.CONFLICT : status(verdict.decision(), verdict.secondSite());
+    }
+
+    private static Status status(Decision decision, boolean secondSite) {
+        if (decision == null) {
+            return secondSite ? Status.VRF_NOT_MAPPED_SECOND_SITE : Status.VRF_NOT_MAPPED;
+        }
+        return decision.target() == Target.SWITCH ? Status.SWITCH_NO_FIREWALL : Status.POLICY;
+    }
+
+    private static String vrf(Row row) {
+        return row.vrf() == null ? "" : row.vrf();
+    }
+
+    /** The target the row's key has for this site, or null. */
+    private Decision decision(Match match) {
+        Row row = match.row();
+        VrfMapping entry = row.vrf() == null ? null : mapping.get(new VrfKey(row.vrf(), row.tenant()));
+        if (entry == null) {
+            return null;
+        }
+        if (!match.secondSite()) {
+            return new Decision(entry.target(), entry.policyId());
+        }
+        return entry.secondTarget() == null ? null : new Decision(entry.secondTarget(), entry.secondPolicyId());
+    }
+
+    /** The rows that list the network as their own decide; only without one do the second-site rows. */
+    private Verdict verdict(Node node) {
+        List<Match> own = node.matches.stream().filter(match -> !match.secondSite()).toList();
+        boolean secondSite = own.isEmpty();
+        List<Match> deciding = secondSite ? node.matches : own;
+        String vrf = vrf(deciding.get(0).row());
+        if (deciding.stream().anyMatch(match -> !vrf(match.row()).equals(vrf))) {
+            return new Verdict(true, null, secondSite, vrf);
+        }
+        Set<Decision> targets = new LinkedHashSet<>();
+        boolean unmapped = false;
+        for (Match match : deciding) {
+            Decision decision = decision(match);
+            if (decision == null) {
+                unmapped = true;
+            } else {
+                targets.add(decision);
+            }
+        }
+        // A second target for the same network only has a say against a mapped own key: it never stands in for one.
+        if (!secondSite && !targets.isEmpty()) {
+            node.matches.stream().filter(Match::secondSite).map(this::decision).filter(Objects::nonNull).forEach(targets::add);
+        }
+        if (targets.size() > 1) {
+            return new Verdict(true, null, secondSite, vrf);
+        }
+        return new Verdict(false, unmapped ? null : targets.iterator().next(), secondSite, vrf);
     }
 
     public Resolution resolve(Range range) {
@@ -199,28 +280,29 @@ public final class DcNetworkLookup {
     private Resolution answer(Range range, Set<Node> owners, boolean gap) {
         List<Match> matches = owners.stream().flatMap(node -> node.matches.stream()).toList();
         Set<String> vrfs = new TreeSet<>();
-        owners.forEach(node -> vrfs.addAll(node.vrfs));
+        matches.forEach(match -> vrfs.add(vrf(match.row())));
+        List<Verdict> verdicts = owners.stream().map(this::verdict).toList();
         Status status;
         String policyId = null;
+        Site site = null;
         if (gap || owners.isEmpty()) {
             status = Status.NOT_IN_TABLE;
-        } else if (owners.stream().anyMatch(node -> node.vrfs.size() > 1)) {
+        } else if (verdicts.stream().anyMatch(Verdict::conflict)) {
             status = Status.CONFLICT;
-        } else if (vrfs.size() > 1) {
+        } else if (verdicts.stream().map(Verdict::vrf).distinct().count() > 1
+                || verdicts.stream().map(Verdict::decision).distinct().count() > 1) {
             status = Status.RANGE_SPANS_VRFS;
         } else {
-            VrfMapping entry = mapping.get(vrfs.iterator().next());
-            if (entry == null) {
-                status = Status.VRF_NOT_MAPPED;
-            } else if (entry.target() == Target.SWITCH) {
-                status = Status.SWITCH_NO_FIREWALL;
-            } else {
-                status = Status.POLICY;
-                policyId = entry.policyId();
-            }
+            Decision decision = verdicts.get(0).decision();
+            boolean first = verdicts.stream().anyMatch(verdict -> !verdict.secondSite());
+            boolean second = verdicts.stream().anyMatch(Verdict::secondSite);
+            site = first && second ? Site.BOTH : first ? Site.FIRST : Site.SECOND;
+            status = status(decision, !first);
+            policyId = decision == null ? null : decision.policyId();
         }
         int shown = Math.min(matches.size(), MAX_MATCHES);
         return new Resolution(status, range, List.copyOf(matches.subList(0, shown)), matches.size() - shown,
-                vrfs.stream().filter(vrf -> !vrf.isEmpty()).toList(), policyId, status == Status.NOT_IN_TABLE && !owners.isEmpty());
+                vrfs.stream().filter(vrf -> !vrf.isEmpty()).toList(), policyId, site,
+                status == Status.NOT_IN_TABLE && !owners.isEmpty());
     }
 }

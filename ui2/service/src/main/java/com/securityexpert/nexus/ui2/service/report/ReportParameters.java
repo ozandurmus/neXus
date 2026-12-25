@@ -30,11 +30,24 @@ import com.securityexpert.nexus.ui2.service.zonematrix.ZoneMatrixSummaryView;
  * (1..36500); a request that names none gets the installation setting, which the caller passes in (PO D3 2026-12-09;
  * {@link #DEFAULT_UNUSED_DAYS} is only the last-resort fallback), and {@link #unusedDaysFromSetting} says so. No date range, framework or zone matrix parameter. Every other template refuses
  * the proposal id, the finding queue and the unused days (fail closed, like the ACI-01 assessment id).</p>
+ *
+ * <p>SRC-01 (source reach) takes {@code sourceAddresses}, one pasted list in any layout, and optionally the
+ * {@code policyId} of the entry policy; no date range. The stored parameters keep only the entries that were read as
+ * addresses.</p>
  */
 public record ReportParameters(LocalDate from, LocalDate to, String framework, String policyId, String outcome,
         boolean includeBlocksAppendix, String assessmentId, String licenseScope, String proposalId, String findingQueue,
         Integer unusedDays, boolean unusedDaysFromSetting, String findingAction, String accessRunId, String labels,
-        String labelWords) {
+        String labelWords, String sourceAddresses) {
+
+    /** Every parameter but the pasted source addresses of SRC-01. */
+    public ReportParameters(LocalDate from, LocalDate to, String framework, String policyId, String outcome,
+            boolean includeBlocksAppendix, String assessmentId, String licenseScope, String proposalId, String findingQueue,
+            Integer unusedDays, boolean unusedDaysFromSetting, String findingAction, String accessRunId, String labels,
+            String labelWords) {
+        this(from, to, framework, policyId, outcome, includeBlocksAppendix, assessmentId, licenseScope, proposalId, findingQueue,
+                unusedDays, unusedDaysFromSetting, findingAction, accessRunId, labels, labelWords, null);
+    }
 
     /** Every parameter but the label filter. */
     public ReportParameters(LocalDate from, LocalDate to, String framework, String policyId, String outcome,
@@ -109,6 +122,10 @@ public record ReportParameters(LocalDate from, LocalDate to, String framework, S
     public static final String DEFAULT_LICENSE_SCOPE = "EXPIRED";
     /** The {@code parameters_json} key of the ACC-01 access path run id. */
     public static final String ACCESS_RUN_ID = "access_run_id";
+    /** The {@code parameters_json} key of SRC-01's source addresses. */
+    public static final String SOURCE_ADDRESSES = "source_addresses";
+    /** Longest pasted source list, in characters. */
+    public static final int MAX_SOURCE_TEXT = 4000;
     /** The {@code parameters_json} keys of POL-01. */
     public static final String PROPOSAL_ID = "proposal_id";
     public static final String POLICY_ID = "policy_id";
@@ -231,6 +248,9 @@ public record ReportParameters(LocalDate from, LocalDate to, String framework, S
         if (template.policyProposalParameters()) {
             return policyProposal(from, to, framework, policyId, outcome, includeBlocksAppendix, assessmentId, proposalId,
                     findingQueue, unusedDays, installationUnusedDays, now);
+        }
+        if (template.sourceReachParameters()) {
+            return sourceReach(from, to, framework, policyId, outcome, includeBlocksAppendix, assessmentId, now);
         }
         if (assessmentId != null) {
             throw new Invalid("INVALID_PARAMETER", "This report takes no assessment id");
@@ -356,6 +376,42 @@ public record ReportParameters(LocalDate from, LocalDate to, String framework, S
         return new ReportParameters(today, today, null, policy, null, false, null, null, null, queue, days, fromSetting);
     }
 
+    /** SRC-01: the entry policy is optional; the addresses are added by {@link #withSourceReach}. */
+    private static ReportParameters sourceReach(String from, String to, String framework, String policyId, String outcome,
+            Boolean includeBlocksAppendix, String assessmentId, Instant now) {
+        if (from != null && !from.isBlank() || to != null && !to.isBlank()) {
+            throw new Invalid("INVALID_PARAMETER", "This report takes no date range, only source addresses");
+        }
+        if (framework != null && !framework.isBlank()) throw new Invalid("INVALID_FRAMEWORK", "This report takes no framework");
+        if (outcome != null || Boolean.TRUE.equals(includeBlocksAppendix) || assessmentId != null) {
+            throw new Invalid("INVALID_PARAMETER", "This report takes no zone matrix or assessment parameter");
+        }
+        String policy = policyId == null ? "" : policyId.strip();
+        if (policy.length() > 200 || policy.chars().anyMatch(Character::isISOControl)) {
+            throw new Invalid("INVALID_POLICY_ID", "Policy ids are opaque identifiers");
+        }
+        LocalDate today = now.atZone(JobWindowPolicy.ZONE_ID).toLocalDate();
+        return new ReportParameters(today, today, null, policy.isEmpty() ? null : policy, null, false);
+    }
+
+    /** {@code this} with SRC-01's pasted source addresses; required there, refused on every other template. */
+    public ReportParameters withSourceReach(ReportTemplate template, String pasted) {
+        if (!template.sourceReachParameters()) {
+            if (pasted != null) throw new Invalid("INVALID_PARAMETER", "This report takes no source addresses");
+            return this;
+        }
+        String value = pasted == null ? "" : pasted.strip();
+        if (value.chars().allMatch(c -> Character.isWhitespace(c) || c == ',' || c == ';')) {
+            throw new Invalid("SOURCE_ADDRESSES_REQUIRED", "Paste at least one source address");
+        }
+        if (value.length() > MAX_SOURCE_TEXT) {
+            throw new Invalid("INVALID_SOURCE_ADDRESSES", "The pasted list is longer than " + MAX_SOURCE_TEXT + " characters");
+        }
+        return new ReportParameters(from, to, framework, policyId, outcome, includeBlocksAppendix, assessmentId, licenseScope,
+                proposalId, findingQueue, unusedDays, unusedDaysFromSetting, findingAction, accessRunId, labels, labelWords,
+                value);
+    }
+
     /** True when this POL-01 run names one stored proposal (otherwise one policy queue). */
     public boolean proposalMode() {
         return proposalId != null;
@@ -398,6 +454,15 @@ public record ReportParameters(LocalDate from, LocalDate to, String framework, S
             m.put(FINDING_QUEUE, findingQueue);
             m.put(UNUSED_DAYS, Integer.toString(unusedDays == null ? DEFAULT_UNUSED_DAYS : unusedDays));
             if (findingAction != null) m.put(FINDING_ACTION, findingAction);
+            return m;
+        }
+        // SRC-01 reads what is stored now. Only the entries read as addresses are kept; other pasted text is not.
+        if (sourceAddresses != null) {
+            SourceReachReportBuilder.Pasted pasted = SourceReachReportBuilder.parse(sourceAddresses);
+            m.put(SOURCE_ADDRESSES, String.join(", ", pasted.sources()));
+            int notRun = pasted.unreadable().size() + pasted.beyondLimit().size();
+            if (notRun > 0) m.put("entries_not_run", Integer.toString(notRun));
+            if (policyId != null) m.put(POLICY_ID, policyId);
             return m;
         }
         // ACI-01 is the stored assessment as it is: no date range is part of its run.

@@ -39,16 +39,28 @@ public final class SourceReachEvaluator {
     }
 
     public static SourceReachResult evaluate(SourceReachInput input) {
+        return evaluate(input, () -> { });
+    }
+
+    /**
+     * The same answer; {@code checkpoint} is run before each policy is prepared and before each cell is computed, so a
+     * caller with a time limit can end the computation by throwing from it.
+     */
+    public static SourceReachResult evaluate(SourceReachInput input, Runnable checkpoint) {
+        checkpoint.run();
         PreparedPolicy entry = new PreparedPolicy(input.entry(), input.asOf());
         List<PreparedPolicy> others = input.others().stream()
                 .filter(p -> !p.snapshot().metadata().id().equals(entry.id))
-                .map(p -> new PreparedPolicy(p, input.asOf())).toList();
+                .map(p -> {
+                    checkpoint.run();
+                    return new PreparedPolicy(p, input.asOf());
+                }).toList();
         List<SourceAnswer> answers = new ArrayList<>();
         for (String text : input.sources()) {
             var source = Intervals.network(text);
             answers.add(source.isEmpty()
                     ? new SourceAnswer(text, SOURCE_NOT_READABLE, 0, 0, List.of(), 0)
-                    : new Run(input, entry, others, text.strip(), source.get()).answer(text));
+                    : new Run(input, entry, others, text.strip(), source.get(), checkpoint).answer(text));
         }
         return new SourceReachResult(answers);
     }
@@ -64,12 +76,15 @@ public final class SourceReachEvaluator {
         private final List<PreparedPolicy> others;
         private final Intervals source;
         private final Intervals ownSubnets;
+        private final Runnable checkpoint;
         private final List<Row> rows = new ArrayList<>();
         private int entryRules;
         private int destinationAny;
         private int rowsLeftOut;
 
-        Run(SourceReachInput input, PreparedPolicy entry, List<PreparedPolicy> others, String text, Intervals source) {
+        Run(SourceReachInput input, PreparedPolicy entry, List<PreparedPolicy> others, String text, Intervals source,
+                Runnable checkpoint) {
+            this.checkpoint = checkpoint;
             this.input = input;
             this.entry = entry;
             this.others = others;
@@ -181,6 +196,7 @@ public final class SourceReachEvaluator {
         }
 
         private Cell cell(PreparedPolicy policy, Intervals destination, PortSet ports) {
+            checkpoint.run();
             List<Decided> decided;
             try {
                 decided = policy.decide(source, destination, ports, new PreparedPolicy.Budget(input.workLimit()));

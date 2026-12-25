@@ -275,6 +275,7 @@ public final class ReportService {
         requireStoredAssessment(template, parameters);
         requireStoredPolicyTarget(template, parameters);
         requireStoredAccessRun(template, parameters);
+        requireStoredEntryPolicy(template, parameters);
         // Refused before a run row exists; the run keeps the choice and its names.
         ReportParameters kept = scoped(template, parameters, mode, replayViewer).parameters();
         if (!writer.available()) {
@@ -315,6 +316,23 @@ public final class ReportService {
         }
         if (!stored) throw parameters.proposalMode() ? PolicyProposalReportBuilder.proposalNotFound()
                 : PolicyProposalReportBuilder.policyNotFound();
+    }
+
+    /** SRC-01 only: a given entry policy that is not stored is refused before a run row exists. */
+    private void requireStoredEntryPolicy(ReportTemplate template, ReportParameters parameters) {
+        if (!template.sourceReachParameters() || parameters.policyId() == null) return;
+        boolean stored;
+        try {
+            stored = data.sourceReach().catalog().stream().anyMatch(p -> p.id().equals(parameters.policyId()));
+        } catch (IllegalStateException e) {
+            throw new Refusal(503, "POLICY_UNAVAILABLE", "The policy service is unavailable");
+        }
+        if (!stored) throw SourceReachReportBuilder.notFound();
+    }
+
+    /** The stored parameters of a run as a masked session reads them: the source addresses through the report masking. */
+    String maskedText(String text) {
+        return masker.text(text);
     }
 
     /** ACC-01 and EXP-01: an unknown run is refused with its named reason before a run row exists. */

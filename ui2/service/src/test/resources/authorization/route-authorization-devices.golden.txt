@@ -1,24 +1,43 @@
-# route authorization decision table, module devices; kinds=19 routes=46 rows=874
+# route authorization decision table, module devices
 # columns: kind | METHOD path | PERMIT attributes | REFUSE status content-type body ; then authz rows and machine audits
 anonymous | GET /api/v2/generic-devices | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"no session cookie presented"}
+anonymous | GET /api/v2/generic-devices/synthetic-ref | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"no session cookie presented"}
 unknown-cookie | GET /api/v2/generic-devices | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"no matching session row"}
+unknown-cookie | GET /api/v2/generic-devices/synthetic-ref | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"no matching session row"}
 expired | GET /api/v2/generic-devices | REFUSE 401 application/json {"error":"SESSION_EXPIRED","reason":"idle_deadline_at elapsed"}
+expired | GET /api/v2/generic-devices/synthetic-ref | REFUSE 401 application/json {"error":"SESSION_EXPIRED","reason":"idle_deadline_at elapsed"}
 revoked | GET /api/v2/generic-devices | REFUSE 401 application/json {"error":"SESSION_REVOKED","reason":"session is not ACTIVE: REVOKED"}
+revoked | GET /api/v2/generic-devices/synthetic-ref | REFUSE 401 application/json {"error":"SESSION_REVOKED","reason":"session is not ACTIVE: REVOKED"}
 no-role | GET /api/v2/generic-devices | REFUSE 403 application/json {"error":"MODULE_ACCESS_DENIED","module":"inventory"} | authz=[device_read:DENIED]
+no-role | GET /api/v2/generic-devices/synthetic-ref | REFUSE 403 application/json {"error":"MODULE_ACCESS_DENIED","module":"inventory"} | authz=[device_read:DENIED]
 role-viewer | GET /api/v2/generic-devices | PERMIT actor=match session=match replay-viewer=- | authz=[device_read:PERMITTED]
+role-viewer | GET /api/v2/generic-devices/synthetic-ref | PERMIT actor=match session=match replay-viewer=- | authz=[device_read:PERMITTED]
 role-operator | GET /api/v2/generic-devices | PERMIT actor=match session=match replay-viewer=- | authz=[device_read:PERMITTED]
+role-operator | GET /api/v2/generic-devices/synthetic-ref | PERMIT actor=match session=match replay-viewer=- | authz=[device_read:PERMITTED]
 role-onboarding_admin | GET /api/v2/generic-devices | PERMIT actor=match session=match replay-viewer=- | authz=[device_read:PERMITTED]
+role-onboarding_admin | GET /api/v2/generic-devices/synthetic-ref | PERMIT actor=match session=match replay-viewer=- | authz=[device_read:PERMITTED]
 role-backup_admin | GET /api/v2/generic-devices | REFUSE 403 application/json {"error":"MODULE_ACCESS_DENIED","module":"inventory"} | authz=[device_read:DENIED]
+role-backup_admin | GET /api/v2/generic-devices/synthetic-ref | REFUSE 403 application/json {"error":"MODULE_ACCESS_DENIED","module":"inventory"} | authz=[device_read:DENIED]
 role-compliance_admin | GET /api/v2/generic-devices | PERMIT actor=match session=match replay-viewer=- | authz=[device_read:PERMITTED]
+role-compliance_admin | GET /api/v2/generic-devices/synthetic-ref | PERMIT actor=match session=match replay-viewer=- | authz=[device_read:PERMITTED]
 role-security_admin | GET /api/v2/generic-devices | PERMIT actor=match session=match replay-viewer=- | authz=[device_read:PERMITTED]
+role-security_admin | GET /api/v2/generic-devices/synthetic-ref | PERMIT actor=match session=match replay-viewer=- | authz=[device_read:PERMITTED]
 role-operation_admin | GET /api/v2/generic-devices | PERMIT actor=match session=match replay-viewer=- | authz=[device_read:PERMITTED]
+role-operation_admin | GET /api/v2/generic-devices/synthetic-ref | PERMIT actor=match session=match replay-viewer=- | authz=[device_read:PERMITTED]
 role-replay_viewer | GET /api/v2/generic-devices | PERMIT actor=match session=match replay-viewer=true | authz=[device_read:PERMITTED]
+role-replay_viewer | GET /api/v2/generic-devices/synthetic-ref | PERMIT actor=match session=match replay-viewer=true | authz=[device_read:PERMITTED]
 role-policy_engineer | GET /api/v2/generic-devices | REFUSE 403 application/json {"error":"MODULE_ACCESS_DENIED","module":"inventory"} | authz=[device_read:DENIED]
+role-policy_engineer | GET /api/v2/generic-devices/synthetic-ref | REFUSE 403 application/json {"error":"MODULE_ACCESS_DENIED","module":"inventory"} | authz=[device_read:DENIED]
 root | GET /api/v2/generic-devices | PERMIT actor=match session=match replay-viewer=- | authz=[device_read:PERMITTED]
+root | GET /api/v2/generic-devices/synthetic-ref | PERMIT actor=match session=match replay-viewer=- | authz=[device_read:PERMITTED]
 machine-replay-viewer | GET /api/v2/generic-devices | PERMIT actor=match session=match replay-viewer=true | authz=[device_read:PERMITTED]
+machine-replay-viewer | GET /api/v2/generic-devices/synthetic-ref | PERMIT actor=match session=match replay-viewer=true | authz=[device_read:PERMITTED]
 viewer-no-csrf | GET /api/v2/generic-devices | PERMIT actor=match session=match replay-viewer=- | authz=[device_read:PERMITTED]
+viewer-no-csrf | GET /api/v2/generic-devices/synthetic-ref | PERMIT actor=match session=match replay-viewer=- | authz=[device_read:PERMITTED]
 viewer-no-origin | GET /api/v2/generic-devices | PERMIT actor=match session=match replay-viewer=- | authz=[device_read:PERMITTED]
+viewer-no-origin | GET /api/v2/generic-devices/synthetic-ref | PERMIT actor=match session=match replay-viewer=- | authz=[device_read:PERMITTED]
 must-change | GET /api/v2/generic-devices | REFUSE 403 application/json {"error":"PASSWORD_CHANGE_REQUIRED"}
+must-change | GET /api/v2/generic-devices/synthetic-ref | REFUSE 403 application/json {"error":"PASSWORD_CHANGE_REQUIRED"}
 anonymous | GET /api/v2/lifecycle | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"no session cookie presented"}
 unknown-cookie | GET /api/v2/lifecycle | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"no matching session row"}
 expired | GET /api/v2/lifecycle | REFUSE 401 application/json {"error":"SESSION_EXPIRED","reason":"idle_deadline_at elapsed"}
@@ -305,24 +324,43 @@ viewer-no-csrf | GET /devices/synthetic-ref/software-history | PERMIT actor=matc
 viewer-no-origin | GET /devices/synthetic-ref/software-history | PERMIT actor=match session=match replay-viewer=- | authz=[device_read:PERMITTED]
 must-change | GET /devices/synthetic-ref/software-history | REFUSE 403 application/json {"error":"PASSWORD_CHANGE_REQUIRED"}
 anonymous | HEAD /api/v2/generic-devices | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+anonymous | HEAD /api/v2/generic-devices/synthetic-ref | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
 unknown-cookie | HEAD /api/v2/generic-devices | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+unknown-cookie | HEAD /api/v2/generic-devices/synthetic-ref | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
 expired | HEAD /api/v2/generic-devices | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+expired | HEAD /api/v2/generic-devices/synthetic-ref | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
 revoked | HEAD /api/v2/generic-devices | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+revoked | HEAD /api/v2/generic-devices/synthetic-ref | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
 no-role | HEAD /api/v2/generic-devices | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+no-role | HEAD /api/v2/generic-devices/synthetic-ref | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
 role-viewer | HEAD /api/v2/generic-devices | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+role-viewer | HEAD /api/v2/generic-devices/synthetic-ref | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
 role-operator | HEAD /api/v2/generic-devices | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+role-operator | HEAD /api/v2/generic-devices/synthetic-ref | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
 role-onboarding_admin | HEAD /api/v2/generic-devices | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+role-onboarding_admin | HEAD /api/v2/generic-devices/synthetic-ref | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
 role-backup_admin | HEAD /api/v2/generic-devices | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+role-backup_admin | HEAD /api/v2/generic-devices/synthetic-ref | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
 role-compliance_admin | HEAD /api/v2/generic-devices | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+role-compliance_admin | HEAD /api/v2/generic-devices/synthetic-ref | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
 role-security_admin | HEAD /api/v2/generic-devices | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+role-security_admin | HEAD /api/v2/generic-devices/synthetic-ref | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
 role-operation_admin | HEAD /api/v2/generic-devices | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+role-operation_admin | HEAD /api/v2/generic-devices/synthetic-ref | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
 role-replay_viewer | HEAD /api/v2/generic-devices | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+role-replay_viewer | HEAD /api/v2/generic-devices/synthetic-ref | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
 role-policy_engineer | HEAD /api/v2/generic-devices | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+role-policy_engineer | HEAD /api/v2/generic-devices/synthetic-ref | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
 root | HEAD /api/v2/generic-devices | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+root | HEAD /api/v2/generic-devices/synthetic-ref | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
 machine-replay-viewer | HEAD /api/v2/generic-devices | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+machine-replay-viewer | HEAD /api/v2/generic-devices/synthetic-ref | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
 viewer-no-csrf | HEAD /api/v2/generic-devices | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+viewer-no-csrf | HEAD /api/v2/generic-devices/synthetic-ref | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
 viewer-no-origin | HEAD /api/v2/generic-devices | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+viewer-no-origin | HEAD /api/v2/generic-devices/synthetic-ref | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
 must-change | HEAD /api/v2/generic-devices | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+must-change | HEAD /api/v2/generic-devices/synthetic-ref | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
 anonymous | HEAD /api/v2/lifecycle | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
 unknown-cookie | HEAD /api/v2/lifecycle | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
 expired | HEAD /api/v2/lifecycle | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
