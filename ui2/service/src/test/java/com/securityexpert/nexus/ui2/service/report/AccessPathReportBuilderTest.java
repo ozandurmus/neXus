@@ -206,7 +206,7 @@ class AccessPathReportBuilderTest {
             sql = new String(in.readAllBytes(), StandardCharsets.UTF_8);
         }
         for (ReportTemplate t : ReportTemplate.values()) {
-            if (t == ReportTemplate.EXP_01) continue; // added by V432
+            if (t == ReportTemplate.EXP_01 || t == ReportTemplate.SRC_01) continue; // added by V432, V441
             assertTrue(sql.contains("'" + t.id() + "'"), "report_run.template_id admits " + t.id());
         }
         assertTrue(sql.contains("ADD CONSTRAINT chk_report_run_template_id"));

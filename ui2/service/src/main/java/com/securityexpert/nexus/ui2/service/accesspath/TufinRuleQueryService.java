@@ -371,11 +371,22 @@ public final class TufinRuleQueryService {
         return out;
     }
 
-    /** Lines of a management domain or device group whose own networks are not known for every bound firewall. */
+    /**
+     * Lines whose own networks are not all known: a management domain or device group for some bound firewall, and a firewall
+     * judged with the given public networks only.
+     */
     private List<Map<String, Object>> ownNetworkGaps(List<TufinRuleQueryStore.Firewall> firewalls, boolean masked) {
         List<Map<String, Object>> out = new ArrayList<>();
         for (TufinRuleQueryStore.Firewall firewall : firewalls) {
             Map<String, Object> summary = object(firewall.summaryJson());
+            if (summary.get("ownNetworksMissing") instanceof String reason) {
+                Map<String, Object> row = new LinkedHashMap<>();
+                row.put("firewall", masked ? masking.device(firewall.name()) : firewall.name());
+                row.put("publicNetworksOnly", true);
+                row.put("reason", reason);
+                out.add(row);
+                continue;
+            }
             if (!(summary.get("boundFirewalls") instanceof Integer bound)) continue;
             int unknown = summary.get("ownNetworksUnknown") instanceof Integer n ? n : 0;
             boolean all = Boolean.TRUE.equals(summary.get("boundToAll"));

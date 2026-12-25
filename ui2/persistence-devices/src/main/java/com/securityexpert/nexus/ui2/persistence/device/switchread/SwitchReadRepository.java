@@ -1,0 +1,92 @@
+package com.securityexpert.nexus.ui2.persistence.device.switchread;
+
+import java.time.Instant;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Optional;
+
+/**
+ * The stored facts of the regular switch read (V442; docs/design/SWITCH_AND_ACI_REGULAR_READ_CONTRACT_2026_12_24.md sections 3.4
+ * and 6.1). Interfaces and routes are in the inventory tables ({@code device_inventory_run}); this port holds the run, the outcome of
+ * each command row and what the inventory tables cannot hold: VRFs, features, VDCs, HSRP groups and the route source facts. A class
+ * that was not read in a run keeps its earlier data: the latest value of a class is that of the newest run whose row is {@code OK}.
+ * No raw answer, host name or peer address is stored.
+ */
+public interface SwitchReadRepository {
+
+    String STATE_COMPLETE = "COMPLETE";
+    String STATE_PARTIAL = "PARTIAL";
+    String STATE_FAILED = "FAILED";
+
+    String ROW_OK = "OK";
+    String ROW_NOT_READ = "NOT_READ";
+    String ROW_NOT_SENT = "NOT_SENT";
+
+    /**
+     * @param reason      closed code, only for a row that is not {@code OK}
+     * @param itemCount   only for {@code OK}: what was read (N10 features listed, N3 VDCs, N4 VRFs, N5 interfaces, N6 prefixes,
+     *                    N7 HSRP groups, N1 and N2 one each)
+     * @param skippedCount entries the answer held that could not be read and are not stored: UNKNOWN, not absent
+     */
+    record RowOutcome(String rowId, String outcome, Optional<String> reason, Optional<Integer> itemCount, int skippedCount,
+            Instant readAt) {
+        public RowOutcome {
+            Objects.requireNonNull(rowId, "rowId");
+            Objects.requireNonNull(outcome, "outcome");
+            Objects.requireNonNull(readAt, "readAt");
+            reason = reason == null ? Optional.empty() : reason;
+            itemCount = itemCount == null ? Optional.empty() : itemCount;
+        }
+    }
+
+    /** {@code state} is {@code up}, {@code down} or {@code unknown}. */
+    record Vrf(String name, String state) {}
+
+    record Feature(String feature, String state) {}
+
+    record Vdc(Optional<String> vdcId, String state) {}
+
+    record HsrpGroup(String interfaceName, int group, boolean ipv6, Optional<Integer> priority, boolean preempt, String state,
+            Optional<String> virtualAddress) {}
+
+    /** Beside one {@code device_route} row: the vendor's source word as a closed class, preference and the next hop's VRF. */
+    record RouteDetail(String routeId, Optional<String> source, Optional<Long> preference, Optional<String> nextHopVrf,
+            Optional<Boolean> attached) {}
+
+    record Run(String runId, String deviceId, String jobId, Optional<String> inventoryRunId, Instant startedAt, Instant finishedAt,
+            String state, List<RowOutcome> rows, List<Vrf> vrfs, List<Feature> features, List<Vdc> vdcs,
+            List<HsrpGroup> hsrpGroups, List<RouteDetail> routeDetails) {
+        public Run {
+            Objects.requireNonNull(runId, "runId");
+            Objects.requireNonNull(deviceId, "deviceId");
+            Objects.requireNonNull(jobId, "jobId");
+            inventoryRunId = inventoryRunId == null ? Optional.empty() : inventoryRunId;
+            Objects.requireNonNull(startedAt, "startedAt");
+            Objects.requireNonNull(finishedAt, "finishedAt");
+            Objects.requireNonNull(state, "state");
+            rows = List.copyOf(rows);
+            vrfs = List.copyOf(vrfs);
+            features = List.copyOf(features);
+            vdcs = List.copyOf(vdcs);
+            hsrpGroups = List.copyOf(hsrpGroups);
+            routeDetails = List.copyOf(routeDetails);
+        }
+    }
+
+    /** The newest run of a device: how it ended, row by row. */
+    record LastRun(Instant finishedAt, String state, List<RowOutcome> rows) {}
+
+    /**
+     * @param lastReadAt the finish time of the newest run that read at least one class
+     * @param classes    the newest {@code OK} row of each class, with its own age
+     */
+    record Summary(Optional<LastRun> lastRun, Optional<Instant> lastReadAt, List<RowOutcome> classes) {
+        public static final Summary NEVER = new Summary(Optional.empty(), Optional.empty(), List.of());
+    }
+
+    void save(Run run, String actorFingerprint, String actionId);
+
+    /** One entry per device that has at least one run. */
+    Map<String, Summary> summaries(List<String> deviceIds);
+}

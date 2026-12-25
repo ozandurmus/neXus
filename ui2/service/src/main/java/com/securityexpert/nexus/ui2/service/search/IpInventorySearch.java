@@ -6,21 +6,24 @@ import java.util.List;
 import java.util.Map;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
+import com.securityexpert.nexus.ui2.persistence.device.GenericDevices;
 import com.securityexpert.nexus.ui2.persistence.TransactionBoundary;
 import com.securityexpert.nexus.ui2.service.privacy.PrivacyMaskingResponseBodyAdvice;
 
 /** DB-side containment over the latest stored inventory in every device/context. */
 public final class IpInventorySearch {
     private IpInventorySearch() {}
+    /** Generic Devices (switches and the like) are kept out of Inventory, so out of this search too (PO 2026-12-24). */
     public static final String LATEST = """
         with contexts as (
             select run_id, context from device_route union select run_id, context from device_interface
         ), latest as (
             select distinct on (i.device_id, c.context) i.device_id, c.context, i.run_id
             from device_inventory_run i join contexts c using (run_id)
+            where i.device_id not in (select device_id from devices where vendor_hint in %s)
             order by i.device_id, c.context, i.collected_at desc, i.run_id desc
         )
-        """;
+        """.formatted(GenericDevices.SQL_VENDORS);
     public static final String ROUTES = LATEST + """
         , matching as (
             select r.*, network(search_inet(r.destination)) as destination_network,

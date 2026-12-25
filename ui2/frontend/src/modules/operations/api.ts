@@ -1832,6 +1832,11 @@ export interface ScriptSchedulePreview {
 export const previewScriptSchedule = (schedule: string) =>
   call<ScriptSchedulePreview>(`/api/v2/scripts/schedule-preview?schedule=${encodeURIComponent(schedule)}`, "GET");
 
+/** Generic Devices: starts the confirm (DRAFT switch) or the regular read (enrolled switch) by hand. */
+export function requestGenericDeviceRead(deviceId: string): Promise<{ outcome: "CONFIRM_REQUESTED" | "READ_REQUESTED"; job_id: string }> {
+  return call(`/api/v2/generic-device-reads/${encodeURIComponent(deviceId)}`, "POST", {});
+}
+
 /** Generic Devices: queues a connection check; the worker does it (no login, no command). */
 export function requestGenericDeviceCheck(deviceId: string): Promise<{ outcome: "REQUESTED" | "ALREADY_REQUESTED" }> {
   return call(`/api/v2/generic-device-checks/${encodeURIComponent(deviceId)}`, "POST", {});

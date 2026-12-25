@@ -2,6 +2,7 @@ package com.securityexpert.nexus.ui2.worker.accesspath;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.lang.reflect.Proxy;
 import java.time.Instant;
@@ -90,6 +91,54 @@ class InventoryEstateFactsTest {
         assertEquals("AMBIGUOUS_IN_INVENTORY", facts.find("FW-TANGO-04", FirewallContext.Family.CHECK_POINT).problem());
         assertEquals("NOT_IN_INVENTORY", facts.find("FW-JULIET-06", FirewallContext.Family.CHECK_POINT).problem());
         assertEquals("NO_SNAPSHOT", facts.find("FW-JULIET-06", FirewallContext.Family.PALO_ALTO).problem());
+    }
+
+    /** A gateway's run: its virtual systems as text, context 3 with one network and context 4 with another. */
+    private static InventoryRun vsRun(String deviceId, Instant at, String virtualSystems) {
+        return new InventoryRun("run-" + deviceId, deviceId, "job-1", at, 3, List.of(
+                new InventoryContext(InventoryContext.PHYSICAL, List.of(iface("eth1", null, "192.0.2.1/24")), List.of()),
+                new InventoryContext("3", List.of(iface("eth3", null, "198.51.100.1/24")), List.of()),
+                new InventoryContext("4", List.of(iface("eth4", null, "203.0.113.1/24")), List.of())),
+                List.of(), Optional.of(virtualSystems));
+    }
+
+    private static EstateFacts.Facts virtualSystem(String firstCluster, String first, String secondCluster, String second) {
+        return facts(List.of(device("d1", "check_point", "FW-TANGO-04-1", firstCluster),
+                device("d2", "check_point", "FW-TANGO-04-2", secondCluster)),
+                Map.of("d1", vsRun("d1", Instant.parse("2026-01-02T00:00:00Z"), first), "d2", vsRun("d2", OLDER, second)))
+                .find("FW-JULIET-VS1", FirewallContext.Family.CHECK_POINT);
+    }
+
+    @Test
+    void aVirtualSystemNameOfOneClusterTakesTheNetworksOfItsVsid() {
+        var found = virtualSystem("CLS-ROMEO-01", "FW-JULIET-VS1 (VSID 3), VSID 5", "CLS-ROMEO-01",
+                "FW-JULIET-VS2 (VSID 4), FW-JULIET-VS1 (VSID 3)");
+
+        assertNull(found.problem());
+        assertTrue(found.byVirtualSystemName());
+        assertEquals(List.of("198.51.100.0/24"), found.interfaceNetworks());
+        // The stored policy is the gateway's own, not the virtual system's.
+        assertNull(found.installedPolicy());
+        assertEquals(OLDER, found.collectedAt());
+
+        // One standalone gateway; a member that does not report the name adds nothing.
+        var one = virtualSystem(null, "FW-JULIET-VS1 (VSID 4)", null, "FW-JULIET-VS2 (VSID 3)");
+        assertEquals(List.of("203.0.113.0/24"), one.interfaceNetworks());
+    }
+
+    @Test
+    void aVirtualSystemNameThatIsNotOneVirtualSystemFindsNothing() {
+        String vs = "FW-JULIET-VS1 (VSID 3)";
+        for (var found : List.of(
+                virtualSystem("CLS-ROMEO-01", vs, "CLS-ROMEO-02", vs),
+                virtualSystem(null, vs, null, vs),
+                virtualSystem("CLS-ROMEO-01", vs, "CLS-ROMEO-01", "FW-JULIET-VS1 (VSID 4)"),
+                virtualSystem("CLS-ROMEO-01", "FW-JULIET-VS1 VSID 3", "CLS-ROMEO-01", "FW-JULIET-VS1 (VSID x)"),
+                virtualSystem("CLS-ROMEO-01", "FW-JULIET-VS10 (VSID 3)", "CLS-ROMEO-01", "fw-juliet-vs1 (VSID 3)"),
+                virtualSystem("CLS-ROMEO-01", "FW-JULIET-VS1 (VSID 7)", "CLS-ROMEO-01", "FW-JULIET-VS1 (VSID 7)"))) {
+            assertEquals("NOT_IN_INVENTORY", found.problem());
+            assertEquals(List.of(), found.interfaceNetworks());
+        }
     }
 
     @Test

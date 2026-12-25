@@ -74,7 +74,7 @@ public final class RuleQueryEvaluator {
             own.addAll(firewall.interfaceNetworks());
             for (String text : own) Intervals.network(text).ifPresent(set -> ownByText.put(text, set));
             this.own = Intervals.union(Intervals.ADDRESS_MAX, ownByText.values());
-            this.book = new ObjectBook(networks, services, external);
+            this.book = new ObjectBook(networks, services, external, firewall.family() == FirewallContext.Family.CISCO);
             this.ports = input.portSet();
             this.sources = asked(input.sourceAddresses());
             this.destinations = asked(input.destinationAddresses());
@@ -171,6 +171,11 @@ public final class RuleQueryEvaluator {
                 }
                 Judgement j = judgeRule(run, rule, sides);
                 if (!PERMIT.contains(action)) j.unknown.add("ACTION_NOT_EVALUATED");
+                // A Cisco rule for users that is kept is never a result: who the users are, and from where, is not read.
+                if (run.firewall.family() == FirewallContext.Family.CISCO) {
+                    if (sides.source().user()) j.unknown.add("SOURCE:USER_OBJECT");
+                    if (sides.destination().user()) j.unknown.add("DESTINATION:USER_OBJECT");
+                }
                 if (rule.bindings().stream().anyMatch(b -> b.subPolicy() != null && !b.subPolicy().isEmpty())) {
                     j.unknown.add("INSIDE_INLINE_LAYER");
                 }
@@ -413,11 +418,20 @@ public final class RuleQueryEvaluator {
             if (run.boundListsExist) j.failed.add("LIST_NOT_BOUND");
             return;
         }
-        Set<String> outside = run.firewall.outsideInterfaces();
+        // No exit known: only the interface called "outside" is certain, and another one may face the internet as well.
+        boolean exitsUnknown = run.firewall.outsideInterfaces().isEmpty();
+        Set<String> outside = exitsUnknown ? Set.of("outside") : run.firewall.outsideInterfaces();
         if (type == Type.OPEN_FROM_INTERNET) {
-            boolean fromOutside = bindings.stream().anyMatch(b -> !"outbound".equalsIgnoreCase(b.direction())
-                    && (b.global() || b.interfaces().stream().anyMatch(i -> outside.contains(i.toLowerCase(Locale.ROOT)))));
-            if (!fromOutside) j.failed.add("NOT_BOUND_OUTSIDE");
+            List<Binding> inbound = bindings.stream().filter(b -> !"outbound".equalsIgnoreCase(b.direction())).toList();
+            boolean fromOutside = inbound.stream().anyMatch(b -> b.global()
+                    || b.interfaces().stream().anyMatch(i -> outside.contains(i.toLowerCase(Locale.ROOT))));
+            if (!fromOutside) {
+                if (exitsUnknown && inbound.stream().anyMatch(RuleQueryEvaluator::bound)) {
+                    j.unknown.add("OUTSIDE_INTERFACE_UNKNOWN");
+                } else {
+                    j.failed.add("NOT_BOUND_OUTSIDE");
+                }
+            }
         } else if (type == Type.OPEN_TO_INTERNET) {
             boolean onlyOutside = bindings.stream().filter(RuleQueryEvaluator::bound).allMatch(b -> !b.global()
                     && b.interfaces().stream().allMatch(i -> outside.contains(i.toLowerCase(Locale.ROOT))));

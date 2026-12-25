@@ -27,8 +27,11 @@ public final class ConfirmCapabilityIds {
     /** FortiGate over SSH (V80, FORTINET_CONTRACT.md): get system status on an interactive shell. */
     public static final String DEVICE_CONFIRM_FORTIGATE = "device_confirm_fortigate";
 
+    /** Cisco Nexus switch over SSH (V442): show version and show inventory; the chassis serial is the identity. */
+    public static final String DEVICE_CONFIRM_CISCO_NXOS = "device_confirm_cisco_nxos";
+
     public static final Set<String> ALL = Set.of(DEVICE_CONFIRM_CHECK_POINT, DEVICE_CONFIRM_PALO_ALTO, DEVICE_CONFIRM_HTTPS,
-            DEVICE_CONFIRM_CISCO_ASA, DEVICE_CONFIRM_FORTIGATE);
+            DEVICE_CONFIRM_CISCO_ASA, DEVICE_CONFIRM_FORTIGATE, DEVICE_CONFIRM_CISCO_NXOS);
 
     private ConfirmCapabilityIds() {
     }

@@ -32,6 +32,15 @@ public interface DeviceInventoryWriteRepository extends DeviceReadRepository {
     boolean recordConfirmSuccess(String deviceId, DeviceConfirmFacts facts, String actorFingerprint, String actionId);
 
     /**
+     * A later contact presented another identity than the recorded baseline: the identity warning opens with what was
+     * presented. The baseline ({@code recorded_identity_*}) is never replaced here.
+     */
+    default boolean recordIdentityMismatch(String deviceId, Optional<String> presentedPrimary,
+            Optional<String> presentedSecondary, String actorFingerprint, String actionId) {
+        throw new UnsupportedOperationException("recordIdentityMismatch");
+    }
+
+    /**
      * PO 2026-09-25: observed facts follow every completed read. Each present value replaces the stored one when it
      * differs (an absent value leaves the stored one alone); the identity baseline (recorded_identity_*) is untouched.
      * True when the row changed.

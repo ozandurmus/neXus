@@ -13,7 +13,8 @@ import { StatStrip, type StatCell } from "../../../ui-kit/StatStrip";
 import { m3 } from "../../../theme/m3Theme";
 import { ExportBar } from "./ExportBar";
 import {
-  GROUP_WORDS, RULE_QUERIES, ZONE_WORDS, askedWords, capped, notReadWords, ownNetworkGapWords, queryError, warningWords,
+  GROUP_WORDS, RULE_QUERIES, ZONE_WORDS, askedWords, capped, notJudgedWords, notReadWords, ownNetworkGapWords, publicOnlyWords,
+  queryError, warningWords,
 } from "./ruleQueryModel";
 
 const POLL_MS = 3000;
@@ -90,6 +91,7 @@ export function RuleQueryRunView({ runId, title, canRun, rawAllowed, onChanged, 
   const going = run.state === "QUEUED" || run.state === "RUNNING";
   const done = firewalls.filter(f => f.state === "DONE");
   const unread = firewalls.filter(f => f.state === "NOT_READ");
+  const notJudged = notJudgedWords(type, done.filter(f => f.ownNetworksMissing).length);
   const without = unread.length > 0 ? `without ${unread.length} firewalls` : "";
   const sum = (value: (f: RuleQueryFirewall) => number | null | undefined): number | null => {
     const values = done.map(value);
@@ -117,10 +119,11 @@ export function RuleQueryRunView({ runId, title, canRun, rawAllowed, onChanged, 
   };
 
   const summaryColumns: DataColumn<RuleQueryFirewall>[] = [
-    { key: "firewall", header: "Firewall", wrap: true, render: f => <FirewallCell firewall={f} inbound={type === "OPEN_FROM_INTERNET"} /> },
+    { key: "firewall", header: "Firewall", wrap: true, render: f => <FirewallCell firewall={f} type={type} /> },
     { key: "state", header: "State", width: 96, render: f => <StatusChip dense
-      tone={f.state === "DONE" ? "neutral" : f.state === "NOT_READ" ? "warn" : "neutral"}
-      label={f.state === "DONE" ? "READ" : f.state === "NOT_READ" ? "NOT READ" : going ? "WAITING" : "NOT ASKED"} /> },
+      tone={f.state === "NOT_READ" || f.ownNetworksMissing ? "warn" : "neutral"}
+      label={f.state === "DONE" ? f.ownNetworksMissing ? "IN PART" : "READ" : f.state === "NOT_READ" ? "NOT READ"
+        : going ? "WAITING" : "NOT ASKED"} /> },
     { key: "rules", header: "Rules", width: 64, render: f => count(f, f.counts?.rulesRead, "rules") },
     ...groups.map((g): DataColumn<RuleQueryFirewall> => ({
       key: g, header: <span title={GROUP_WORDS[g]}>{g.startsWith("SPECIFIC") ? "External" : g === "MATCH" ? "Matching" : GROUP_WORDS[g]}</span>,
@@ -205,7 +208,8 @@ export function RuleQueryRunView({ runId, title, canRun, rawAllowed, onChanged, 
         {(result.suggestions?.length ?? 0) > 20 && <Box>+{result.suggestions!.length - 20} more names with close names</Box>}
       </Alert>}
       {(result.ownNetworkGaps?.length ?? 0) > 0 && <Alert severity="warning" data-own-network-gaps>
-        {result.ownNetworkGaps!.slice(0, 20).map(g => <Box key={g.firewall}>{g.firewall}: {ownNetworkGapWords(g)}</Box>)}
+        {result.ownNetworkGaps!.slice(0, 20).map((g, i) => <Box key={`${i} ${g.firewall}`}>
+          {g.firewall}: {g.publicNetworksOnly ? publicOnlyWords(type, g.reason) : ownNetworkGapWords(g)}</Box>)}
         {result.ownNetworkGaps!.length > 20 && <Box>+{result.ownNetworkGaps!.length - 20} more</Box>}
       </Alert>}
       {(result.policyGaps?.length ?? 0) > 0 && <Alert severity="warning" data-policy-gaps>
@@ -256,7 +260,7 @@ export function RuleQueryRunView({ runId, title, canRun, rawAllowed, onChanged, 
       {!rows && !rowsFailure && <Typography>Reading the rules…</Typography>}
       {rows && <DataTable ariaLabel="Listed rules" columns={ruleColumns} rows={indexed} rowKey={r => String(r.index)}
         emptyText={done.length === 0 ? "No firewall has been read, so nothing is known about its rules."
-          : "No rule of the firewalls that were read matches this choice."}
+          : `No rule of the firewalls that were read matches this choice.${notJudged}`}
         renderExpanded={({ row, index }) => open.has(index) ? <RuleDetail row={row} readAt={readAtOf(row.firewall)} /> : null}
         page={{ offset: page * rows.pageSize, size: rows.pageSize, total: null, hasMore: rows.more, shown: shownRows.length,
           onPage: offset => { setPage(Math.floor(offset / rows.pageSize)); setRows(null); }, noun: "rules" }} />}
@@ -274,7 +278,8 @@ function side(values: readonly string[], negated: boolean): string {
   return `${negated ? "NOT " : ""}${capped(values, 4) || "none"}`;
 }
 
-function FirewallCell({ firewall: f, inbound }: { readonly firewall: RuleQueryFirewall; readonly inbound: boolean }) {
+function FirewallCell({ firewall: f, type }: { readonly firewall: RuleQueryFirewall; readonly type: RuleQueryType }) {
+  const inbound = type === "OPEN_FROM_INTERNET";
   const facts = [f.vendor, f.rulesFrom && f.rulesFrom !== f.firewall ? `rules from ${f.rulesFrom}` : null,
     f.installedPolicy ? `policy ${f.installedPolicy}${f.installedPolicyDiffers ? " (the installed one differs)" : ""}` : null]
     .filter(Boolean).join(" · ");
@@ -295,7 +300,11 @@ function FirewallCell({ firewall: f, inbound }: { readonly firewall: RuleQueryFi
     </Typography>}
     {f.state === "NOT_READ" && <Typography variant="caption" display="block">{notReadWords(f.notReadReason)}</Typography>}
     {f.readAt && <Typography variant="caption" display="block" sx={{ color: m3.onSurfaceVar }}>read <Ts at={f.readAt} /></Typography>}
-    {inbound && f.inventoryCollectedAt && <Typography variant="caption" display="block" sx={{ color: m3.onSurfaceVar }}>
+    {f.ownNetworksMissing && <Typography variant="caption" display="block">
+      {publicOnlyWords(type, f.ownNetworksMissing)}</Typography>}
+    {f.networksByVirtualSystemName && <Typography variant="caption" display="block">
+      interface networks found by virtual system name</Typography>}
+    {inbound && !f.ownNetworksMissing && f.inventoryCollectedAt && <Typography variant="caption" display="block" sx={{ color: m3.onSurfaceVar }}>
       interface networks of <Ts at={f.inventoryCollectedAt} /></Typography>}
   </>;
 }

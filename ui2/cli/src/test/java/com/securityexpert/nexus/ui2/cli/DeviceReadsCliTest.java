@@ -31,7 +31,7 @@ class DeviceReadsCliTest {
             NexusSessionCli cli = server.cli(home);
             String[][] commands = {{"device-inventory", "dev/FW-TANGO-04 a"}, {"cluster-inventory", "cl/CLS-ROMEO-01 pair"},
                     {"device-configuration", "dev/FW-TANGO-04 a"}, {"targets"}, {"project-plan"}, {"generic-devices"},
-                    {"generic-device-check", "dev/SW-TANGO-04 a"}};
+                    {"generic-device-check", "dev/SW-TANGO-04 a"}, {"generic-device-read", "dev/SW-TANGO-04 a"}};
             for (String[] command : commands) {
                 int[] exit = new int[1];
                 String[] io = run(cli, exit, command);
@@ -44,7 +44,8 @@ class DeviceReadsCliTest {
                     "GET /api/v2/targets/summary",
                     "GET /project-plan",
                     "GET /api/v2/generic-devices",
-                    "POST /api/v2/generic-device-checks/dev%2FSW-TANGO-04%20a"), server.lines());
+                    "POST /api/v2/generic-device-checks/dev%2FSW-TANGO-04%20a",
+                    "POST /api/v2/generic-device-reads/dev%2FSW-TANGO-04%20a"), server.lines());
             assertTrue(server.seen.stream().noneMatch(s -> s.path().contains("/text")));
         }
     }
@@ -89,7 +90,7 @@ class DeviceReadsCliTest {
                     {"cluster-inventory"}, {"cluster-inventory", ""}, {"cluster-inventory", "a", "b"},
                     {"device-configuration"}, {"device-configuration", " "}, {"device-configuration", "a", "b"},
                     {"targets", "x"}, {"project-plan", "x"}, {"generic-devices", "x"}, {"generic-device-check"},
-                    {"generic-device-check", " "}};
+                    {"generic-device-check", " "}, {"generic-device-read"}, {"generic-device-read", " "}};
             for (String[] command : bad) {
                 int[] exit = new int[1];
                 run(cli, exit, command);

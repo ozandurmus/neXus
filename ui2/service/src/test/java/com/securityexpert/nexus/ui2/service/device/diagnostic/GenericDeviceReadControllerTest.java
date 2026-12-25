@@ -1,0 +1,71 @@
+package com.securityexpert.nexus.ui2.service.device.diagnostic;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.startsWith;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+import java.time.Instant;
+import java.util.Optional;
+
+import org.junit.jupiter.api.Test;
+import org.springframework.mock.web.MockHttpServletRequest;
+
+import com.securityexpert.nexus.ui2.jobs.admission.AdmissionResult;
+import com.securityexpert.nexus.ui2.jobs.admission.JobAdmissionService;
+import com.securityexpert.nexus.ui2.persistence.device.DeviceRecord;
+import com.securityexpert.nexus.ui2.persistence.device.DeviceRepository;
+import com.securityexpert.nexus.ui2.platform.DeviceEnrollmentState;
+import com.securityexpert.nexus.ui2.service.security.ActionRegistry;
+import com.securityexpert.nexus.ui2.service.security.GateChainInterceptor;
+
+/** "Read now": a DRAFT switch is confirmed, an enrolled one is read, nothing else starts a job. */
+class GenericDeviceReadControllerTest {
+
+    private final DeviceRepository devices = mock(DeviceRepository.class);
+    private final JobAdmissionService admission = mock(JobAdmissionService.class);
+    private final GenericDeviceReadController controller = new GenericDeviceReadController(devices, admission);
+
+    private void device(String id, String vendor, DeviceEnrollmentState state, boolean disabled) {
+        when(devices.find(id)).thenReturn(Optional.of(new DeviceRecord(id, "gateway", vendor, "manual_registration",
+                Instant.EPOCH, false, state, disabled, "cred-1")));
+    }
+
+    private static MockHttpServletRequest request() {
+        var request = new MockHttpServletRequest();
+        request.setAttribute(GateChainInterceptor.ACTOR_FINGERPRINT_ATTRIBUTE, "synthetic-actor");
+        return request;
+    }
+
+    @Test
+    void aDraftSwitchIsConfirmedAndAnEnrolledOneIsRead() {
+        device("sw-draft", "cisco_nxos", DeviceEnrollmentState.DRAFT, false);
+        device("sw-ok", "cisco_nxos", DeviceEnrollmentState.ENROLLED, false);
+        when(admission.submit(anyString(), anyString(), anyString(), anyString(), anyString()))
+                .thenReturn(new AdmissionResult.Admitted("job-1"));
+
+        assertEquals("CONFIRM_REQUESTED", controller.read("sw-draft", request()).getBody().get("outcome"));
+        assertEquals("READ_REQUESTED", controller.read("sw-ok", request()).getBody().get("outcome"));
+
+        verify(admission).submit(eq("device_confirm_cisco_nxos"), eq("sw-draft"), startsWith("device_confirm_cisco_nxos:"),
+                eq("synthetic-actor"), eq(ActionRegistry.GENERIC_DEVICE_READ_RUN));
+        verify(admission).submit(eq("nxos_inventory_read"), eq("sw-ok"), startsWith("nxos_inventory_read:"),
+                eq("synthetic-actor"), eq(ActionRegistry.GENERIC_DEVICE_READ_RUN));
+    }
+
+    @Test
+    void anotherKindADisabledDeviceOrAFirewallStartsNothing() {
+        device("apic", "cisco_apic", DeviceEnrollmentState.DRAFT, false);
+        device("off", "cisco_nxos", DeviceEnrollmentState.ENROLLED, true);
+        device("fw", "check_point", DeviceEnrollmentState.ENROLLED, false);
+
+        assertEquals("NO_REGULAR_READ_FOR_THIS_KIND", controller.read("apic", request()).getBody().get("error"));
+        assertEquals("DEVICE_DISABLED", controller.read("off", request()).getBody().get("error"));
+        assertEquals("NOT_A_GENERIC_DEVICE", controller.read("fw", request()).getBody().get("error"));
+        verify(admission, never()).submit(anyString(), anyString(), anyString(), anyString(), anyString());
+    }
+}

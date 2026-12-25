@@ -202,7 +202,10 @@ public class OverviewService {
 
     private Object evidence() {
         Record r = q(dsl -> dsl.fetchOne("select "
-                + "(select max(collected_at) from device_inventory_run) as inventory, "
+                // A switch read is stored in the inventory tables but must not make firewall inventory look fresh.
+                + "(select max(collected_at) from device_inventory_run where device_id not in (select device_id from devices "
+                + "where vendor_hint in " + com.securityexpert.nexus.ui2.persistence.device.GenericDevices.SQL_VENDORS
+                + ")) as inventory, "
                 + "(select max(collected_at) from device_configuration_run) as configuration, "
                 + "(select max(created_at) from backup_artefact where artefact_class not in ('system_log', 'report')) as backup, "
                 + "(select max(finished_at) from jobs where state in ('COMPLETED','FAILED')) as jobs, "

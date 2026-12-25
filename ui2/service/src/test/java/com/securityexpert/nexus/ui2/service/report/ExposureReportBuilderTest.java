@@ -52,8 +52,10 @@ class ExposureReportBuilderTest {
                     "2026-11-05T08:00:00Z", "readAt", "2026-11-05T08:05:00Z", "input", Map.of("targets",
                             List.of("FW-TANGO-04", "FW-TANGO-05"), "ports", List.of("22"), "publicNetworks",
                             List.of("198.51.100.0/24"), "leaveOutInterfaceNetworks", false, "leaveOutUserRules", true)));
+            read.put("ownNetworksMissing", "NOT_IN_INVENTORY");
             return Map.of("run", run, "firewalls", List.of(read, unread), "unknownTargets", List.of("FW-NOWHERE-09"),
-                    "warnings", List.of(), "targetsNotTaken", 0);
+                    "warnings", List.of(), "targetsNotTaken", 0, "ownNetworkGaps", List.of(Map.of("firewall", "FW-TANGO-04",
+                            "publicNetworksOnly", true, "reason", "NOT_IN_INVENTORY")));
         }
 
         private static Map<String, Object> rule(String group, String number, String name) {
@@ -99,9 +101,12 @@ class ExposureReportBuilderTest {
 
         List<List<String>> summary = ReportFixtures.rows(doc, ExposureReportBuilder.SUMMARY);
         assertEquals(List.of("FW-TANGO-04", "Checkpoint", "READ", "none", "40", "1", "1", "1", "2", "7", "1",
-                "2026-11-05T08:05:00Z", "synthetic-policy (POLICY_TARGET_NAME)"), summary.get(0));
+                "2026-11-05T08:05:00Z", "synthetic-policy (POLICY_TARGET_NAME)",
+                "given public networks only; rules towards other addresses behind this firewall were not judged"), summary.get(0));
         assertEquals(List.of("FW-TANGO-05", "Cisco", "NOT READ", "NO_ACCESS_LIST_BINDINGS", "not read", "not read", "not read",
-                "not read", "not read", "not read", "not read", "none", "none"), summary.get(1));
+                "not read", "not read", "not read", "not read", "none", "none", "not read"), summary.get(1));
+        assertTrue(doc.notices().contains("FW-TANGO-04: judged with the given public networks only (NOT_IN_INVENTORY); rules "
+                + "towards other addresses behind this firewall were not judged."), doc.notices().toString());
         assertTrue(doc.notices().contains("Names not found in Tufin: FW-NOWHERE-09"));
         assertTrue(doc.notices().stream().anyMatch(n -> n.startsWith("The totals are without 1 firewalls")));
         List<String> anySource = ReportFixtures.rows(doc, "exposure_group_ANY_SOURCE").get(0);
@@ -156,6 +161,7 @@ class ExposureReportBuilderTest {
             sql = new String(in.readAllBytes(), StandardCharsets.UTF_8);
         }
         for (ReportTemplate t : ReportTemplate.values()) {
+            if (t == ReportTemplate.SRC_01) continue; // added by V441
             assertTrue(sql.contains("'" + t.id() + "'"), "report_run.template_id admits " + t.id());
         }
     }

@@ -2,6 +2,7 @@ package com.securityexpert.nexus.ui2.worker.accesspath;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.nio.charset.StandardCharsets;
@@ -121,6 +122,11 @@ class TufinRuleQueryRunnerTest {
                 Clock.fixed(Instant.parse("2026-01-02T04:00:00Z"), ZoneOffset.UTC)).runOnce();
     }
 
+    /** An internet query of FW-TANGO-04 that gives no public network. */
+    private void runWithoutPublicNetworks(String type) {
+        run(RuleQueryInput.of(type, List.of("FW-TANGO-04"), List.of(), List.of(), null, null, false, false, false, null));
+    }
+
     private long asked(String part) {
         return requests.stream().filter(r -> r.contains(part)).count();
     }
@@ -149,10 +155,19 @@ class TufinRuleQueryRunnerTest {
     void aFirewallWithoutInventoryIsNotReadForTheInternetQueriesOnly() {
         facts = (name, family) -> EstateFacts.Facts.missing("NOT_IN_INVENTORY");
 
-        run("OPEN_TO_INTERNET", "FW-TANGO-04");
+        runWithoutPublicNetworks("OPEN_TO_INTERNET");
         assertEquals("NOT_READ", store.firewalls.get(1).state());
         assertEquals("NOT_IN_INVENTORY", store.firewalls.get(1).notReadReason());
         assertEquals(0, asked("/rules?"));
+
+        // With public networks given it is judged with those alone, and the line says so.
+        store.reset();
+        run("OPEN_FROM_INTERNET", "FW-TANGO-04");
+        assertEquals("DONE", store.firewalls.get(1).state(), store.firewalls.get(1).notReadReason());
+        assertEquals(1, store.rows.get(1).size());
+        assertTrue(store.firewalls.get(1).summaryJson().contains("\"ownNetworksMissing\":\"NOT_IN_INVENTORY\""),
+                store.firewalls.get(1).summaryJson());
+        assertTrue(store.firewalls.get(1).summaryJson().contains("\"interfaceNetworks\":[]"));
 
         store.reset();
         run("ANY_ANY", "FW-TANGO-04");
@@ -163,8 +178,13 @@ class TufinRuleQueryRunnerTest {
     void withTheInterfaceNetworksSwitchedOffOnlyTheGivenPublicNetworksAreOwn() {
         facts = (name, family) -> new EstateFacts.Facts(null, List.of(), Set.of(), Map.of(), "synthetic-policy",
                 Instant.parse("2026-01-02T03:04:05Z"));
-        run("OPEN_FROM_INTERNET", "FW-TANGO-04");
+        runWithoutPublicNetworks("OPEN_FROM_INTERNET");
         assertEquals("NO_INTERFACE_NETWORKS", store.firewalls.get(1).notReadReason());
+
+        store.reset();
+        run("OPEN_FROM_INTERNET", "FW-TANGO-04");
+        assertTrue(store.firewalls.get(1).summaryJson().contains("\"ownNetworksMissing\":\"NO_INTERFACE_NETWORKS\""),
+                store.firewalls.get(1).summaryJson());
 
         store.reset();
         RuleQueryInput input = RuleQueryInput.of("OPEN_FROM_INTERNET", List.of("FW-TANGO-04"), List.of(),
@@ -173,6 +193,8 @@ class TufinRuleQueryRunnerTest {
 
         assertEquals("DONE", store.firewalls.get(1).state());
         assertEquals(1, store.rows.get(1).size());
+        // Switched off by choice: nothing is missing.
+        assertFalse(store.firewalls.get(1).summaryJson().contains("ownNetworksMissing"));
     }
 
     @Test

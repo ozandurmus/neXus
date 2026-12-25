@@ -32,6 +32,8 @@ export interface ReportTemplateCard {
   readonly policy_proposal_parameters?: boolean;
   /** ACC-01 and EXP-01: the file export of one stored Tufin run; it is made from the Tufin query tab, not from the run form. */
   readonly access_run_parameter?: boolean;
+  /** SRC-01 only: the template takes pasted `source_addresses` and an optional entry `policy_id`, and no date range. */
+  readonly source_reach_parameters?: boolean;
   /** Whose approved labels the report takes as `labels`: its rows' firewalls or policies; NONE where no label filter applies. */
   readonly label_parameter?: "NONE" | "DEVICE" | "POLICY";
   /** Underlying domain reads this session lacks; non-empty means the report is refused. */
@@ -135,6 +137,8 @@ export interface ReportRequest {
   readonly unused_days?: number;
   /** ACC-01 and EXP-01: the id of one stored Tufin run. */
   readonly access_run_id?: string;
+  /** SRC-01 only: one pasted list of source addresses in any layout; `policy_id` names the entry policy, omitted for the inventory's. */
+  readonly source_addresses?: string;
   /** Label ids and `none.<groupId>`, comma separated (refused on a report whose `label_parameter` is NONE). */
   readonly labels?: string;
   readonly projection: ReportProjection;

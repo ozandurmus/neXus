@@ -184,6 +184,21 @@ export interface GenericDeviceRow {
   readonly state_changed_at: string | null;
   readonly check_requested: boolean;
   readonly last_successful_read_at: string | null;
+  readonly enrollment_state: string;
+  /** Only a Cisco NX-OS switch has a regular read today. */
+  readonly read_supported: boolean;
+  /** A later read presented another serial or board id than the recorded one. */
+  readonly identity_warning: boolean;
+  readonly last_job: { readonly kind: "confirm" | "read"; readonly state: string; readonly reason: string | null } | null;
+  readonly read: GenericReadView | null;
+}
+
+/** The regular read of a switch: counts and closed codes only. A class keeps the age of the read it came from. */
+export interface GenericReadView {
+  readonly state: "COMPLETE" | "PARTIAL" | "FAILED";
+  readonly finished_at: string;
+  readonly rows: { readonly row: string; readonly outcome: "OK" | "NOT_READ" | "NOT_SENT"; readonly reason: string | null }[];
+  readonly classes: { readonly row: string; readonly items: number | null; readonly skipped: number; readonly read_at: string }[];
 }
 
 export interface GenericDevicesAnswer {

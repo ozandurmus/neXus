@@ -80,6 +80,10 @@ export interface RuleQueryFirewall {
   readonly installedPolicy?: string | null;
   readonly installedPolicyDiffers?: boolean;
   readonly inventoryCollectedAt?: string | null;
+  /** Why the firewall's own networks are not known; its rules were judged with the given public networks only. */
+  readonly ownNetworksMissing?: string;
+  /** The interface networks are those of the virtual system its gateways report under this name. */
+  readonly networksByVirtualSystemName?: boolean;
   readonly counts?: RuleQueryCounts;
   /** The asked names that are not Tufin names and stand for this line. */
   readonly askedAs?: readonly { readonly name: string; readonly via: RuleQueryVia; readonly byAddress?: boolean }[];
@@ -110,6 +114,11 @@ export interface RuleQueryAddress {
   readonly statement: string;
 }
 
+/** A line whose own networks are not all known: a policy holder's bound firewalls, or one firewall judged without them. */
+export type RuleQueryOwnNetworkGap = { readonly firewall: string } & (
+  | { readonly publicNetworksOnly: true; readonly reason: string }
+  | { readonly publicNetworksOnly?: false; readonly bound: number; readonly unknown: number; readonly boundToAll: boolean });
+
 export interface RuleQueryResult {
   readonly run: RuleQueryRun;
   readonly unknownTargets: readonly string[];
@@ -127,9 +136,7 @@ export interface RuleQueryResult {
   readonly policyGaps?: readonly {
     readonly name: string; readonly bound: number; readonly notInTufin: number; readonly boundToAll: boolean;
   }[];
-  readonly ownNetworkGaps?: readonly {
-    readonly firewall: string; readonly bound: number; readonly unknown: number; readonly boundToAll: boolean;
-  }[];
+  readonly ownNetworkGaps?: readonly RuleQueryOwnNetworkGap[];
   /** Close names of the unknown ones; offered, never used. */
   readonly suggestions?: readonly {
     readonly asked: string;

@@ -41,7 +41,8 @@ import com.securityexpert.nexus.ui2.worker.transport.xmlapi.PanCredentialResolve
 /**
  * The background job of the Tufin rule queries in the general ui2-worker, next to the access path report and never at the same
  * time: one firewall after the other, its rules, objects and services read, judged and discarded. A firewall that cannot be
- * read in full is stored as not read with the reason. A refused login or an unproven certificate ends the run. A name the
+ * read in full is stored as not read with the reason. A firewall whose own networks are not known is judged with the given
+ * public networks alone, and said so; without any it is not read. A refused login or an unproven certificate ends the run. A name the
  * Tufin list does not have is looked up among Overwatch's policy, device and cluster names. It contacts no network device.
  */
 public final class TufinRuleQueryRunner implements AutoCloseable {
@@ -384,10 +385,13 @@ public final class TufinRuleQueryRunner implements AutoCloseable {
         String policy = null;
         String policySource = null;
         boolean policyDiffers = false;
+        String missing = null;
         if (!holder) {
-            if (internet && known.problem() != null) return Outcome.notRead(known.problem());
-            if (internet && !input.leaveOutInterfaceNetworks() && known.interfaceNetworks().isEmpty()) {
-                return Outcome.notRead("NO_INTERFACE_NETWORKS");
+            if (internet) {
+                missing = known.problem() != null ? known.problem()
+                        : !input.leaveOutInterfaceNetworks() && known.interfaceNetworks().isEmpty() ? "NO_INTERFACE_NETWORKS"
+                        : null;
+                if (missing != null && input.publicNetworks().isEmpty()) return Outcome.notRead(missing);
             }
             if (family == FirewallContext.Family.CHECK_POINT) {
                 String listed = device.installedPolicy() == null || device.installedPolicy().isBlank() ? null
@@ -415,8 +419,9 @@ public final class TufinRuleQueryRunner implements AutoCloseable {
         if (owner == null) return Outcome.notRead(anyRules ? "INSTALLED_POLICY_RULES_NOT_FOUND" : "NO_RULES", bound);
         lists.objects(owner.id());
         FirewallContext context = new FirewallContext(device.name(), device.vendor(), family, owner.name(), policy,
-                input.leaveOutInterfaceNetworks() ? List.of() : known.interfaceNetworks(), known.outsideInterfaces(),
-                known.externalZones());
+                input.leaveOutInterfaceNetworks() ? List.of() : known.interfaceNetworks(),
+                // Empty: which interfaces face the internet is not known.
+                missing == null ? known.outsideInterfaces() : Set.of(), known.externalZones());
         RuleQueryResult result = RuleQueryEvaluator.evaluate(input, context, rules, lists.networks, lists.services);
         if (result.notReadReason() != null) return Outcome.notRead(result.notReadReason(), bound);
         Map<String, Object> summary = new LinkedHashMap<>(bound);
@@ -427,6 +432,10 @@ public final class TufinRuleQueryRunner implements AutoCloseable {
         summary.put("installedPolicyDiffers", policyDiffers);
         summary.put("inventoryCollectedAt", known.collectedAt() == null ? null : known.collectedAt().toString());
         summary.put("interfaceNetworks", context.interfaceNetworks());
+        if (internet && !input.leaveOutInterfaceNetworks()) {
+            if (missing != null) summary.put("ownNetworksMissing", missing);
+            if (known.byVirtualSystemName()) summary.put("networksByVirtualSystemName", true);
+        }
         summary.put("counts", result.summary());
         summary.put("addresses", result.addresses());
         return new Outcome(null, summary, result, owner.id());
