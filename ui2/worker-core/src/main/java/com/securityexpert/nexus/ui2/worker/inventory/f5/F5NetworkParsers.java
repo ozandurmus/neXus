@@ -95,14 +95,15 @@ public final class F5NetworkParsers {
             return nextHop.known() && nextHop.value().indexOf(':') >= 0
                     ? NitroValue.unknown(Unknown.CONFLICT) : NitroValue.of("0.0.0.0/0");
         }
+        return prefix(written) ? network : NitroValue.unknown(Unknown.BAD_VALUE);
+    }
+
+    /** {@code address/length} of either family, as written. */
+    static boolean prefix(String written) {
         int slash = written.indexOf('/');
-        if (slash > 0) {
-            String host = written.substring(0, slash);
-            if ((NxosAddresses.ipv4(host) || NxosAddresses.ipv6(host)) && length(host, written.substring(slash + 1)).known()) {
-                return network;
-            }
-        }
-        return NitroValue.unknown(Unknown.BAD_VALUE);
+        if (slash <= 0) return false;
+        String host = written.substring(0, slash);
+        return (NxosAddresses.ipv4(host) || NxosAddresses.ipv6(host)) && length(host, written.substring(slash + 1)).known();
     }
 
     /** An address a packet can be sent to; the unspecified address is not one. */
@@ -111,7 +112,7 @@ public final class F5NetworkParsers {
         return NxosAddresses.ipv6(value) && !value.equals("::");
     }
 
-    private static boolean suffixed(NitroValue<String> value) {
+    static boolean suffixed(NitroValue<String> value) {
         return value.known() && value.value().indexOf('%') >= 0;
     }
 

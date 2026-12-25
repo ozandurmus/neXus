@@ -42,8 +42,8 @@ import com.securityexpert.nexus.ui2.persistence.topology.TopologySourceRepositor
 import com.securityexpert.nexus.ui2.service.privacy.SubnetPreservingIpMasker;
 
 /**
- * Topology source storage (V439) on PostgreSQL: write, replace, a partial run that keeps the earlier rows with their age, two
- * sources apart, the masked read and no column that could hold a raw name. Synthetic values only.
+ * Topology source storage (V439, F5 by V451) on PostgreSQL: write, replace, a partial run that keeps the earlier rows with
+ * their age, two sources apart, the masked read and no column that could hold a raw name. Synthetic values only.
  */
 class TopologySourceStorageTest {
 
@@ -182,6 +182,46 @@ class TopologySourceStorageTest {
                 ok(Request.N13b, at, new TopologyRow.Binding(cs.key(), "LB_SERVER", vs.key())));
     }
 
+    /** One row of every F5 table, S1 to S10. */
+    private static List<RequestResult> f5Read(Instant at) {
+        Sealed vs = seal(Namespace.VIRTUAL_SERVER, "synthetic-f5-vs");
+        Sealed forwarding = seal(Namespace.VIRTUAL_SERVER, "synthetic-f5-forwarding");
+        Sealed pool = seal(Namespace.SERVICE_GROUP, "synthetic-f5-pool");
+        var vlan = seal(Namespace.VLAN, "synthetic-f5-vlan").key();
+        var group = seal(Namespace.TRAFFIC_GROUP, "synthetic-f5-traffic-group").key();
+        var snatPool = seal(Namespace.SNAT_POOL, "synthetic-f5-snat-pool").key();
+        var translation = seal(Namespace.SNAT_TRANSLATION, "synthetic-f5-translation").key();
+        return List.of(
+                ok(Request.S1, at, new TopologyRow.SoftwareVersion("21.1")),
+                new RequestResult(Request.S2, Outcome.OK, 1, at, List.of()),
+                ok(Request.S3, at, new TopologyRow.RouteDomain(0, null, "yes", List.of(vlan))),
+                ok(Request.S4, at,
+                        new TopologyRow.SelfAddress("192.0.2.5/24", 0, "no", vlan, group),
+                        new TopologyRow.SelfAddress("192.0.2.6/24", 0, "yes", vlan, group),
+                        new TopologyRow.SelfAddress(null, null, "unknown", null, null)),
+                ok(Request.S5, at, new TopologyRow.Route(null, 0, "198.51.100.0/25", "IP", "192.0.2.1", null)),
+                ok(Request.S6, at,
+                        new TopologyRow.DeviceTableRoute(0, "198.51.100.0/25", "IP", "192.0.2.254"),
+                        new TopologyRow.DeviceTableRoute(null, null, "UNKNOWN", null)),
+                ok(Request.S7, at,
+                        new TopologyRow.F5VirtualServer(vs, "UNKNOWN", 0, "198.51.100.50", "255.255.255.255", 443, "TCP",
+                                "203.0.113.0/24", "yes", "unknown", "unknown", "enabled", List.of(vlan), "yes", "snat",
+                                snatPool, "unknown", "unknown"),
+                        new TopologyRow.F5VirtualServer(forwarding, "FORWARDING", null, null, null, null, null, null,
+                                "unknown", "unknown", "unknown", null, null, "unknown", "UNKNOWN", null, "yes", "no"),
+                        new TopologyRow.Binding(vs.key(), "SERVICE_GROUP", pool.key())),
+                ok(Request.S8, at,
+                        new TopologyRow.F5Pool(pool, "yes"),
+                        new TopologyRow.Backend("MEMBER", pool.key(), null, "203.0.113.40", 8443, null, null)),
+                ok(Request.S9, at, new TopologyRow.Binding(snatPool, "SNAT_TRANSLATION", translation)),
+                ok(Request.S10, at, new TopologyRow.SnatTranslation(translation, null, "192.0.2.77")));
+    }
+
+    private static List<String> ofRequest(Snapshot snapshot, String table, String requestId, String column) {
+        return snapshot.rows(table).stream().filter(r -> requestId.equals(r.get("request_id"))).map(r -> r.get(column))
+                .toList();
+    }
+
     private static RunState run(String deviceId, SourceKind kind, Instant at, List<RequestResult> results) {
         String runId = repository.startRun(ACTOR, deviceId, kind, at);
         return repository.finishRun(ACTOR, runId, at.plusSeconds(30), null, results);
@@ -220,9 +260,12 @@ class TopologySourceStorageTest {
     @ParameterizedTest
     @EnumSource(value = Request.class, names = {"A0a", "A0b", "N0a", "N0b"}, mode = EnumSource.Mode.EXCLUDE)
     void theRowsOfEachRequestAreWritten(Request request) throws SQLException {
-        boolean aci = request.kind() == SourceKind.ACI_APIC;
         String source = device(request.kind().vendor());
-        List<RequestResult> all = aci ? apicRead(AT, "198.51.100.128/25") : netscalerRead(AT);
+        List<RequestResult> all = switch (request.kind()) {
+            case ACI_APIC -> apicRead(AT, "198.51.100.128/25");
+            case CITRIX_ADC -> netscalerRead(AT);
+            case F5_BIGIP -> f5Read(AT);
+        };
         RequestResult one = all.stream().filter(r -> r.request() == request).findFirst().orElseThrow();
         assertEquals(RunState.PARTIAL, run(source, request.kind(), AT, List.of(one)));
     }
@@ -335,6 +378,122 @@ class TopologySourceStorageTest {
                 () -> repository.startRun(ACTOR, firewall, SourceKind.ACI_APIC, AT));
         assertThrows(IllegalArgumentException.class,
                 () -> repository.startRun(ACTOR, first, SourceKind.CITRIX_ADC, AT));
+    }
+
+    @Test
+    void everyF5KindIsWrittenAndReadBack() throws SQLException {
+        String f5 = device("f5_bigip");
+        assertEquals(RunState.COMPLETE, run(f5, SourceKind.F5_BIGIP, AT, f5Read(AT)));
+        Snapshot read = repository.read(f5);
+
+        assertEquals(10, read.classes().size());
+        assertEquals(List.of("21.1"), ofRequest(read, "ts_lb_setting", "S1", "software_version"));
+        assertEquals(1, repository.classCounts(f5).stream().filter(c -> c.request() == Request.S2).findFirst()
+                .orElseThrow().objects(), "the partition count, no partition row");
+        var domain = read.rows("ts_route_domain").get(0);
+        assertEquals("0", domain.get("td"));
+        assertEquals(null, domain.get("parent_td"));
+        assertTrue(domain.get("vlan_keys").contains(seal(Namespace.VLAN, "synthetic-f5-vlan").key().hex()));
+
+        assertEquals(java.util.Arrays.asList("192.0.2.5/24", "192.0.2.6/24", null),
+                ofRequest(read, "ts_address", "S4", "address"));
+        assertEquals(List.of("no", "yes", "unknown"), ofRequest(read, "ts_address", "S4", "floating"));
+        assertEquals(java.util.Arrays.asList("0", "0", null), ofRequest(read, "ts_address", "S4", "td"), "NULL context");
+
+        // Both grades of the same destination, side by side.
+        assertEquals(List.of("CONFIG_DERIVED"), ofRequest(read, "ts_route", "S5", "evidence_grade"));
+        assertEquals(List.of("DEVICE_TABLE", "DEVICE_TABLE"), ofRequest(read, "ts_route", "S6", "evidence_grade"));
+        assertEquals(List.of("192.0.2.1"), ofRequest(read, "ts_route", "S5", "next_hop"));
+        assertEquals(java.util.Arrays.asList("192.0.2.254", null), ofRequest(read, "ts_route", "S6", "next_hop"));
+        assertEquals(java.util.Arrays.asList("198.51.100.0/25", null), ofRequest(read, "ts_route", "S6", "destination"));
+
+        var server = read.rows("ts_virtual_server").get(0);
+        assertEquals("TCP", server.get("service_type"));
+        assertEquals("203.0.113.0/24", server.get("source_network"));
+        assertEquals("snat", server.get("source_translation"));
+        assertEquals("yes", server.get("pool_present"));
+        assertEquals("unknown", server.get("policies_present"));
+        var forwarding = read.rows("ts_virtual_server").get(1);
+        assertEquals("FORWARDING", forwarding.get("kind"));
+        for (String unread : List.of("td", "address", "port", "source_network", "vlan_mode", "vlan_keys", "snat_pool_key")) {
+            assertEquals(null, forwarding.get(unread), unread);
+        }
+        assertEquals(List.of(server.get("server_key")), ofRequest(read, "ts_binding", "S7", "server_key"));
+        assertEquals(List.of(server.get("snat_pool_key")), ofRequest(read, "ts_binding", "S9", "server_key"));
+        assertEquals(List.of("yes"), ofRequest(read, "ts_backend_group", "S8", "allow_snat"));
+        assertEquals(List.of("203.0.113.40"), ofRequest(read, "ts_backend", "S8", "address"));
+        assertEquals(List.of("192.0.2.77"), ofRequest(read, "ts_address_set", "S10", "address"));
+
+        var masker = new SubnetPreservingIpMasker(KEY);
+        Snapshot masked = read.masked(masker::mask);
+        String text = masked.tables().toString();
+        assertFalse(masked.tables().values().stream().flatMap(List::stream).flatMap(row -> row.keySet().stream())
+                .anyMatch(column -> column.endsWith("_key") || column.endsWith("_keys")));
+        for (String address : List.of("192.0.2.", "198.51.100.", "203.0.113.")) {
+            assertFalse(text.contains(address), "no source address in the masked view");
+        }
+        assertTrue(masked.rows("ts_virtual_server").stream().allMatch(row -> row.get("label").startsWith("VS-")));
+        assertTrue(masked.rows("ts_backend_group").get(0).get("label").startsWith("POOL-"));
+        try (var db = fixture.migrateConnection()) {
+            for (String table : read.tables().keySet()) {
+                assertEquals(0, Ui2Rows.count(db, "select count(*) from " + table + " t where to_jsonb(t)::text like "
+                        + "'%synthetic-%'"), table + " holds no raw name");
+            }
+        }
+    }
+
+    @Test
+    void anF5ClassThatWasNotCompletelyReadKeepsItsRowsAndAge() throws SQLException {
+        String f5 = device("f5_bigip");
+        run(f5, SourceKind.F5_BIGIP, AT, f5Read(AT));
+        Instant second = AT.plus(1, ChronoUnit.DAYS);
+        Snapshot before = repository.read(f5);
+
+        RunState state = run(f5, SourceKind.F5_BIGIP, second, List.of(
+                ok(Request.S5, second, new TopologyRow.Route(null, 0, "198.51.100.128/25", "IP", "192.0.2.1", null)),
+                new RequestResult(Request.S6, Outcome.TIMEOUT, null, second, List.of()),
+                new RequestResult(Request.S7, Outcome.TRUNCATED, null, second, List.of()),
+                new RequestResult(Request.S8, Outcome.PARSER_NOT_VALIDATED, 3, second, List.of()),
+                new RequestResult(Request.S9, Outcome.NO_OBJECTS_RETURNED, 0, second, List.of())));
+
+        assertEquals(RunState.PARTIAL, state);
+        Snapshot after = repository.read(f5);
+        assertEquals(List.of("198.51.100.128/25"), ofRequest(after, "ts_route", "S5", "destination"));
+        assertEquals(second, after.classes().get(Request.S5).readAt());
+        for (Request kept : List.of(Request.S4, Request.S6, Request.S7, Request.S8, Request.S9)) {
+            assertEquals(AT, after.classes().get(kept).readAt(), kept + " keeps its age");
+        }
+        for (String table : List.of("ts_virtual_server", "ts_backend_group", "ts_backend", "ts_binding")) {
+            assertEquals(before.rows(table), after.rows(table), table);
+        }
+        assertEquals(ofRequest(before, "ts_route", "S6", "next_hop"), ofRequest(after, "ts_route", "S6", "next_hop"));
+        String runId = repository.latestRun(f5).orElseThrow().runId();
+        assertEquals(Outcome.PARSER_NOT_VALIDATED, repository.outcomes(runId).get(Request.S8));
+        try (var db = fixture.migrateConnection()) {
+            assertEquals(1, Ui2Rows.count(db, "select count(*) from topology_source_read_request where run_id = '" + runId
+                    + "' and request_id = 'S8' and object_count = 3"), "only the count of an unvalidated parser is kept");
+        }
+    }
+
+    @Test
+    void anF5RowOutsideItsWordsIsRefused() throws SQLException {
+        String f5 = device("f5_bigip");
+        List<RequestResult> refused = List.of(
+                ok(Request.S1, AT, new TopologyRow.SoftwareVersion("21.1.0")),
+                ok(Request.S5, AT, new TopologyRow.DeviceTableRoute(0, "192.0.2.0/24", "IP", "192.0.2.1")),
+                ok(Request.S6, AT, new TopologyRow.Route(null, 0, "192.0.2.0/24", "IP", "192.0.2.1", null)),
+                new RequestResult(Request.S7, Outcome.PARSER_NOT_VALIDATED, 1, AT, List.of()));
+        for (RequestResult result : refused) {
+            String runId = repository.startRun(ACTOR, f5, SourceKind.F5_BIGIP, AT);
+            assertThrows(RuntimeException.class,
+                    () -> repository.finishRun(ACTOR, runId, AT.plusSeconds(30), null, List.of(result)),
+                    result.request().name());
+        }
+        assertTrue(repository.read(f5).classes().isEmpty());
+        assertThrows(IllegalArgumentException.class,
+                () -> new TopologyRow.SelfAddress("192.0.2.5", 0, "no", null, null));
+        assertThrows(IllegalArgumentException.class,
+                () -> repository.startRun(ACTOR, device("citrix_adc"), SourceKind.F5_BIGIP, AT));
     }
 
     @Test

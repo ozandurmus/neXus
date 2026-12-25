@@ -169,6 +169,7 @@ class AuditCoverageCompletenessTest {
             Map.entry("ts_backend_group", "V439: collected answers of a topology source read, never operator-written; the run is audited"),
             Map.entry("ts_backend", "V439: collected answers of a topology source read, never operator-written; the run is audited"),
             Map.entry("ts_lb_setting", "V439: collected answers of a topology source read, never operator-written; the run is audited"),
+            Map.entry("ts_route_domain", "V451: collected answers of a topology source read, never operator-written; the run is audited"),
             Map.entry("discovery_candidate", "V14: discovery result rows carry device identities; the jobs row is audited"),
             Map.entry("access_path_pair", "V422: collected answers of an access path run, never operator-written; the run is audited"),
             Map.entry("access_path_rule", "V422: collected rule rows of an access path run, never operator-written; the run is audited"),

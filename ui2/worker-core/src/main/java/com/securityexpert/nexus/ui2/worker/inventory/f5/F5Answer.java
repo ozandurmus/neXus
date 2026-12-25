@@ -184,7 +184,8 @@ final class F5Answer {
         return value.length() <= MAX_TEXT && value.chars().noneMatch(Character::isISOControl);
     }
 
-    private static List<Entry> property(Entry object, String property) {
+    /** The lines of an object (or of a property's block) that start with this property name. */
+    static List<Entry> property(Entry object, String property) {
         return object.block().stream()
                 .filter(e -> !e.words().isEmpty() && e.words().get(0).equals(property)).toList();
     }

@@ -1088,6 +1088,8 @@ class AuditRedactionPolicyTest {
             "ts_address.address", 2, "ts_address_set.address", 2, "ts_route.destination", 2, "ts_route.next_hop", 2,
             "ts_virtual_server.address", 2, "ts_virtual_server.ip_pattern", 2, "ts_virtual_server.ip_mask", 2,
             "ts_backend.address", 2,
+            // V451 F5: the source filter of a virtual server.
+            "ts_virtual_server.source_network", 2,
             // V436: a VRF name, the mapped policy and the actor (network rows are audited as counts).
             "ipam_vrf_mapping.vrf", 2, "ipam_vrf_mapping.policy_id", 2, "ipam_vrf_mapping.updated_by", 2,
             // V444: the VRF and tenant names, the mapped policies and the actor.
