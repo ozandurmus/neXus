@@ -185,6 +185,43 @@ export function buildSwitchModel(data: TopologyMapResponse, middle: TopologyMidd
   return { boxes, boxByKey: new Map(boxes.map((b) => [b.key, b])), boxOfNode, devices, gateways, links, connected };
 }
 
+// ---- names ----------------------------------------------------------------------------------------------------------
+
+/** A device of several members by its first name and how many more: "LB-KILO-1 +1". The full name is in the card. */
+export const shortName = (device: TopologyMiddleDevice) =>
+  (device.members.length > 1 ? `${device.members[0]} +${device.members.length - 1}` : device.name);
+
+/** How another box names a device: a load balancer pair in the short form, everything else in full. */
+export const linkName = (device: TopologyMiddleDevice) => (device.kind === "load_balancer" ? shortName(device) : device.name);
+
+const BREAK_AFTER = /[-_./ ]/;
+
+/**
+ * A name in at most two lines of `perLine` characters, so that it never leaves its box: broken after a separator where
+ * both halves fit, else at the line's end, and shortened in the middle when two lines do not hold it.
+ */
+export function fitName(name: string, perLine: number): readonly string[] {
+  const per = Math.max(4, Math.floor(perLine));
+  if (name.length <= per) return [name];
+  if (name.length > 2 * per) return [name.slice(0, per), `\u2026${name.slice(1 - per)}`];
+  for (let cut = per; cut >= name.length - per; cut--) {
+    if (BREAK_AFTER.test(name[cut - 1])) return [name.slice(0, cut), name.slice(cut)];
+  }
+  return [name.slice(0, per), name.slice(per)];
+}
+
+/**
+ * Load balancers with nothing drawn to stand beside: no firewall on them, and no link to another kind of device or to a
+ * load balancer that has one. They are listed in one closed box, never drawn loose.
+ */
+export function unplacedBalancers(model: SwitchModel): ReadonlySet<string> {
+  const serves = (id: string) => !!model.connected.get(id)?.length;
+  return new Set([...model.devices.values()].filter((d) => d.kind === "load_balancer" && !serves(d.id) && !model.links.some((l) => {
+    const other = l.a === d.id ? l.b : l.b === d.id ? l.a : null;
+    return other !== null && (model.devices.get(other)!.kind !== "load_balancer" || serves(other));
+  })).map((d) => d.id));
+}
+
 // ---- sites ----------------------------------------------------------------------------------------------------------
 
 /** One site with what is drawn in it; `site` null when no record names one. */
@@ -222,7 +259,8 @@ export function siteGroups(model: SwitchModel): readonly SiteGroup[] {
     if (!g) groups.set(site, g = { boxKeys: new Set(), deviceIds: new Set() });
     return g;
   };
-  for (const [id, site] of siteOfDevice) group(site).deviceIds.add(id);
+  const unplaced = unplacedBalancers(model);
+  for (const [id, site] of siteOfDevice) if (!unplaced.has(id)) group(site).deviceIds.add(id);
   for (const box of model.boxes) {
     if (box.connections.length === 0) continue;
     const here = box.site && box.connections.some((c) => siteOfDevice.get(c.deviceId) === box.site);

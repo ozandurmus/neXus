@@ -4,12 +4,13 @@
  *
  * From the top: the middle devices with an outside gateway; the firewalls that hang on them; the middle device with the
  * most firewalls; the firewalls that hang only on it; then the other switches and ACI fabrics with their own firewalls.
- * Load balancers stand left, routers and the other sites right. A connection that would need a line across a box is a
+ * Load balancers stand left, beside what they serve (those with nothing drawn to stand beside are only listed), routers
+ * and the other sites right. Every box keeps the frame's margin. A connection that would need a line across a box is a
  * mark naming it instead. A row that wraps repeats its port as a rail fed from the box's side, so that no line crosses
  * a box.
  */
 import {
-  byText, portKey, siteGroups, siteWord, type FwBox, type SiteGroup, type SwitchModel,
+  byText, linkName, portKey, siteGroups, siteWord, unplacedBalancers, type FwBox, type SiteGroup, type SwitchModel,
 } from "./switchModel";
 
 export const CARD_WIDTH = 136;
@@ -30,6 +31,8 @@ const CHANNEL = 44;
 const SIDE_GAP = 36;
 const GROUP_GAP = 16;
 const TOP_MARGIN = 20;
+/** The frame's margin: nothing is drawn nearer to the left or right edge. */
+export const MARGIN = 16;
 const BLOCK_MIN = 282;
 /** A port reaches a little past its cards, so that an address fits on a port of one card. */
 export const PORT_REACH = 6;
@@ -100,6 +103,8 @@ export interface SwitchLayout {
   readonly ports: readonly PlacedPort[];
   readonly firewalls: readonly PlacedFirewall[];
   readonly sides: readonly PlacedSide[];
+  /** Load balancers with nothing drawn here to stand beside: listed under the drawing, not drawn. */
+  readonly unplaced: readonly string[];
   readonly closedSites: readonly PlacedSite[];
   readonly lines: readonly PlacedLine[];
   readonly pills: readonly PlacedPill[];
@@ -261,7 +266,7 @@ export function layoutSwitches(model: SwitchModel, options: { readonly width: nu
   const devices = [...model.devices.values()].filter((d) => open.deviceIds.has(d.id));
   const here = new Set(devices.map((d) => d.id));
   const boxes = model.boxes.filter((b) => open.boxKeys.has(b.key));
-  const name = (id: string) => model.devices.get(id)!.name;
+  const name = (id: string) => linkName(model.devices.get(id)!);
   const nameFrom = (id: string) => {
     if (here.has(id)) return name(id);
     const site = sites.find((s) => s.deviceIds.has(id));
@@ -290,9 +295,9 @@ export function layoutSwitches(model: SwitchModel, options: { readonly width: nu
   const routers = devices.filter((d) => d.kind === "router" && side(d.id));
   const hasLeft = balancers.length > 0;
   const hasRight = routers.length > 0 || otherSites.length > 0;
-  const mainX = hasLeft ? SIDE_WIDTH + SIDE_GAP : 0;
+  const mainX = MARGIN + (hasLeft ? SIDE_WIDTH + SIDE_GAP : 0);
   const rightSpace = hasRight ? RIGHT_WIDTH + SIDE_GAP + 8 : 40;
-  const mainWidth = Math.max(options.width - mainX - rightSpace, MIN_MAIN);
+  const mainWidth = Math.max(options.width - mainX - rightSpace - MARGIN, MIN_MAIN);
   const columns = Math.max(1, Math.floor((mainWidth - 2 * GUTTER + CARD_GAP) / PITCH));
   tops = tops.slice(0, Math.max(1, Math.floor((mainWidth + GROUP_GAP) / (PITCH + 2 * GUTTER - CARD_GAP + GROUP_GAP))));
   const rest = devices.map((d) => d.id).filter((id) => !tops.includes(id) && !side(id));
@@ -395,7 +400,10 @@ export function layoutSwitches(model: SwitchModel, options: { readonly width: nu
   });
   const centreOf = (h: Hung) => cardOf.get(h.box.key)!.x + CARD_WIDTH / 2;
   const blockColumns = (id: string) => Math.max(1, Math.min(bottomHung.get(id)!.length, bottoms.length > 1 ? Math.min(3, columns) : columns));
-  const blockWidth = (id: string) => Math.min(mainWidth, Math.max(BLOCK_MIN, blockColumns(id) * PITCH - CARD_GAP + 2 * GUTTER));
+  /** Room for the box's own name in two lines, so that a fabric's title is not cut. */
+  const titleWidth = (id: string) => Math.min(520, 130 + Math.ceil(model.devices.get(id)!.name.length / 2) * 11
+    + ([...model.gateways.values()].filter((g) => g.device_id === id).length > 1 ? 110 : 0));
+  const blockWidth = (id: string) => Math.min(mainWidth, Math.max(BLOCK_MIN, blockColumns(id) * PITCH - CARD_GAP + 2 * GUTTER, titleWidth(id)));
   const rows: { id: string; x: number; width: number }[][] = [[]];
   const parented = bottoms.filter((id) => parents.has(id))
     .sort((a, b) => centreOf(parents.get(a)![0]) - centreOf(parents.get(b)![0]) || byText(a, b));
@@ -495,64 +503,63 @@ export function layoutSwitches(model: SwitchModel, options: { readonly width: nu
     }
   }
 
-  // ---- load balancers left ----
+  // ---- load balancers left, each beside what it serves ----
   const sides: PlacedSide[] = [];
-  let leftFree = 0;
-  const placeLeft = (id: string, ids: string[], wanted: number): PlacedSide => {
-    const placed = { id, kind: "load_balancer" as const, deviceIds: ids, x: 0, y: Math.max(wanted, leftFree), width: SIDE_WIDTH, height: SIDE_HEIGHT };
-    leftFree = placed.y + SIDE_HEIGHT + 8;
-    sides.push(placed);
-    return placed;
-  };
   const sideLine = (from: PlacedSide, to: string, x: number, y: number) => draft.lines.push({
     id: `side:${from.id}:${to}`, tone: "lb", ends: [from.id, to], needs: [], any: from.deviceIds.map((id) => `dev:${id}`),
     points: [[from.x + from.width, y], [x, y]],
   });
-  const anchorOf = (id: string, allowed: readonly (string | null | undefined)[]) =>
-    neighbours(id).find((n) => allowed.includes(n.id))?.id ?? null;
+  /** Only what has nothing between it and the left side can be reached by a line. */
+  const reachable = (x: number, y: number) => ![...draft.firewalls, ...draft.ports, ...placedDevices.values()]
+    .some((r) => r.x < x && r.y < y && y < r.y + r.height);
   const anchored = new Map<string, string[]>();
-  const atFirewall: string[] = [];
-  const alone: string[] = [];
-  const bottomOnly: string[] = [];
+  const atFirewall: { id: string; card: (typeof draft.firewalls)[number] }[] = [];
+  const unplaced = [...unplacedBalancers(model)];
   for (const d of balancers) {
-    const anchor = anchorOf(d.id, [tops[0], core]);
+    const linked = neighbours(d.id).map((n) => n.id);
+    const card = draft.firewalls.find((f) => towards(model.boxByKey.get(f.key)!).includes(d.id));
+    const anchor = [tops[0], core].find((id) => !!id && linked.includes(id)) ?? (card ? undefined : linked.find((id) => placedDevices.has(id)));
     if (anchor) anchored.set(anchor, [...(anchored.get(anchor) ?? []), d.id]);
-    else if (fwCount.get(d.id)! > 0) atFirewall.push(d.id);
-    else if (neighbours(d.id).every((n) => !placedDevices.has(n.id))) alone.push(d.id);
-    else bottomOnly.push(d.id);
+    else if (card) atFirewall.push({ id: d.id, card });
+    else unplaced.push(d.id);
   }
-  const anchorLeft = (anchor: string | null | undefined) => {
-    const ids = anchor ? anchored.get(anchor) : undefined;
-    if (!ids) return;
-    const to = placedDevices.get(anchor!)!;
-    const middle = to.y + DEVICE_HEIGHT / 2;
-    const box = placeLeft(`side:lb:${anchor}`, ids, middle - SIDE_HEIGHT / 2);
-    if (box.y <= middle && middle <= box.y + box.height) sideLine(box, `dev:${anchor}`, to.x, middle);
-    else for (const id of ids) note(anchor!, name(id));
-  };
-  anchorLeft(tops[0]);
-  atFirewall.map((id) => ({ id, card: draft.firewalls.find((f) => towards(model.boxByKey.get(f.key)!).includes(id))! }))
-    .filter((a) => a.card).sort((a, b) => a.card.y - b.card.y || a.card.x - b.card.x || byText(a.id, b.id))
-    .forEach(({ id, card }) => {
+  /** `wanted` is the height of what is served; `join` draws the line once the box has its place. */
+  const left: { id: string; ids: readonly string[]; wanted: number; order: string; join: (box: PlacedSide) => void }[] = [
+    ...[...anchored].map(([anchor, ids]) => {
+      const to = placedDevices.get(anchor)!;
+      const middle = to.y + DEVICE_HEIGHT / 2;
+      return {
+        id: `side:lb:${anchor}`, ids, wanted: middle, order: anchor,
+        join: (box: PlacedSide) => {
+          if (box.y <= middle && middle <= box.y + box.height && reachable(to.x, middle)) sideLine(box, `dev:${anchor}`, to.x, middle);
+          else for (const id of ids) note(anchor, name(id));
+        },
+      };
+    }),
+    ...atFirewall.map(({ id, card }) => {
       const middle = card.y + 40;
-      const box = placeLeft(`side:lb:${id}`, [id], middle - SIDE_HEIGHT / 2);
-      // Only a card with nothing between it and the side can be reached.
-      const clear = ![...draft.firewalls, ...draft.ports, ...placedDevices.values()]
-        .some((r) => r.x < card.x && r.y < middle && middle < r.y + r.height);
-      if (clear && box.y <= middle && middle <= box.y + box.height) {
-        sideLine(box, `fw:${card.key}`, card.x, middle);
-        const at = card.alsoOn.indexOf(id);
-        if (at >= 0) card.alsoOn.splice(at, 1);
-      }
-    });
-  anchorLeft(core);
-  for (const id of alone) placeLeft(`side:lb:${id}`, [id], leftFree);
-  // A balancer of a lower switch is named in that switch's box; one that no box names still stands at the side.
-  for (const id of bottomOnly) {
-    if (!neighbours(id).some((n) => rowOf.has(n.id))) placeLeft(`side:lb:${id}`, [id], leftFree);
+      return {
+        id: `side:lb:${id}`, ids: [id], wanted: middle, order: `${card.x}|${id}`,
+        join: (box: PlacedSide) => {
+          if (!(box.y <= middle && middle <= box.y + box.height && reachable(card.x, middle))) return;
+          sideLine(box, `fw:${card.key}`, card.x, middle);
+          const at = card.alsoOn.indexOf(id);
+          if (at >= 0) card.alsoOn.splice(at, 1);
+        },
+      };
+    }),
+  ];
+  let leftFree = 0;
+  for (const item of left.sort((a, b) => a.wanted - b.wanted || byText(a.order, b.order))) {
+    const box = { id: item.id, kind: "load_balancer" as const, deviceIds: item.ids, x: MARGIN, y: Math.max(item.wanted - SIDE_HEIGHT / 2, leftFree), width: SIDE_WIDTH, height: SIDE_HEIGHT };
+    leftFree = box.y + SIDE_HEIGHT + 8;
+    sides.push(box);
+    item.join(box);
   }
 
   // ---- routers and the other sites right ----
+  const anchorOf = (id: string, allowed: readonly (string | null | undefined)[]) =>
+    neighbours(id).find((n) => allowed.includes(n.id))?.id ?? null;
   const rightX = mainRight + SIDE_GAP + 8;
   let rightFree = 0;
   const placeRight = (id: string, ids: string[], wanted: number): PlacedSide => {
@@ -623,7 +630,8 @@ export function layoutSwitches(model: SwitchModel, options: { readonly width: nu
   }));
   const rects: readonly Rect[] = [...placed, ...draft.firewalls, ...draft.ports, ...sides, ...closedSites];
   return {
-    width: hasRight ? rightX + RIGHT_WIDTH : mainRight + 40,
+    // Without a right column the links between middle devices run in a lane 28 past the main column.
+    width: hasRight ? rightX + RIGHT_WIDTH + MARGIN : mainRight + 28 + MARGIN,
     height: Math.max(0, ...rects.map((r) => r.y + r.height)) + 24,
     site: open.site,
     sites,
@@ -631,6 +639,7 @@ export function layoutSwitches(model: SwitchModel, options: { readonly width: nu
     ports: draft.ports,
     firewalls: draft.firewalls.map((f) => ({ ...f, alsoOn: f.alsoOn.map(nameFrom) })),
     sides,
+    unplaced: unplaced.sort((a, b) => byText(`${name(a)}|${a}`, `${name(b)}|${b}`)),
     closedSites,
     lines: draft.lines,
     pills: draft.pills,

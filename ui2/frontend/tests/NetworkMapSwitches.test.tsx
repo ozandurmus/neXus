@@ -5,10 +5,12 @@ import { m3Theme } from "../src/theme/m3Theme";
 import * as api from "../src/auth/adminApi";
 import type { PathResult, TopologyMapNode, TopologyMapResponse, TopologyMiddle, TopologyMiddleDevice } from "../src/auth/adminApi";
 import * as labelsApi from "../src/modules/platform-shared/labelsApi";
-import { NetworkMapPanel } from "../src/product-modules/policy/networkmap/NetworkMapPanel";
-import { evidenceLine } from "../src/product-modules/policy/networkmap/SwitchView";
-import { layoutSwitches, type Rect, type SwitchLayout } from "../src/product-modules/policy/networkmap/switchLayout";
-import { buildSwitchModel, shortAddress, siteGroups } from "../src/product-modules/policy/networkmap/switchModel";
+import { NetworkMapPanel, shortCountsLine } from "../src/product-modules/policy/networkmap/NetworkMapPanel";
+import { cardPlace } from "../src/product-modules/policy/networkmap/SwitchCard";
+import { makeWord } from "../src/shared-domain/ProductIcons";
+import { evidenceLine, reasonLines } from "../src/product-modules/policy/networkmap/SwitchView";
+import { CARD_WIDTH, MARGIN, layoutSwitches, type Rect, type SwitchLayout } from "../src/product-modules/policy/networkmap/switchLayout";
+import { buildSwitchModel, fitName, shortAddress, siteGroups, unplacedBalancers } from "../src/product-modules/policy/networkmap/switchModel";
 
 vi.mock("../src/auth/adminApi", async (importOriginal) => ({
   ...await importOriginal<typeof import("../src/auth/adminApi")>(),
@@ -309,13 +311,24 @@ describe("the simple map screen", () => {
     expect(pill("a1", "md-int")).toHaveTextContent("198.51.100.11");
     expect(pill("a2", "md-core")).toHaveTextContent(".42");
     const card = screen.getByTestId("switch-card");
-    const rows = within(card).getByRole("table", { name: "Connections of this firewall" });
-    expect(rows).toHaveTextContent("198.51.100.5");
-    expect(rows).toHaveTextContent("192.0.2.11");
-    expect(card).toHaveTextContent("has a standby copy: FW-ECHO-99 (3 of 4 addresses the same)");
+    expect(card).toHaveTextContent("FW-TANGO-01");
+    expect(card).toHaveTextContent("has a standby copy: FW-ECHO-99");
+    expect(card).toHaveTextContent("gateway 198.51.100.5");
+    expect(card).toHaveTextContent("192.0.2.11");
+    expect(within(card).queryByRole("table")).not.toBeInTheDocument();
     fireEvent.mouseLeave(fw("a1"));
     expect(screen.queryByTestId("switch-card")).not.toBeInTheDocument();
     expect(pill("a1", "md-core")).toHaveTextContent(".10 .11");
+
+    fireEvent.click(fw("a1"));
+    const panel = screen.getByTestId("map-panel");
+    const rows = within(panel).getByRole("table", { name: "Connections of this firewall" });
+    expect(rows).toHaveTextContent("198.51.100.5");
+    expect(rows).toHaveTextContent("192.0.2.11");
+    expect(panel).toHaveTextContent("has a standby copy: FW-ECHO-99 (3 of 4 addresses the same)");
+    expect(within(panel).getByRole("button", { name: "Panel: vsys2" })).toBeEnabled();
+    fireEvent.click(within(panel).getByRole("button", { name: "Panel: vsys2" }));
+    expect(screen.getByTestId("map-panel")).toHaveTextContent("Panel: main");
   });
 
   it("keeps what belongs to a pointed port, fades the rest and moves nothing", async () => {
@@ -332,14 +345,19 @@ describe("the simple map screen", () => {
     const card = screen.getByTestId("switch-card");
     expect(card).toHaveTextContent("gateway 192.0.2.1");
     expect(card).toHaveTextContent("network 192.0.2.1/27");
-    expect(card).toHaveTextContent("137 path records name this device; not read from the switch itself");
-    expect(card).toHaveTextContent("2 path records name another device for this gateway.");
+    expect(card).toHaveTextContent("2 path records name another device");
     expect(card).toHaveTextContent("shown together; not proven to be a pair");
-    const table = within(card).getByRole("table", { name: "Firewalls on this gateway" });
+    fireEvent.click(port("g-a"));
+    expect(screen.queryByTestId("switch-card")).not.toBeInTheDocument();
+    const panel = screen.getByTestId("map-panel");
+    expect(panel).toHaveTextContent("137 path records name this device; not read from the switch itself");
+    expect(panel).toHaveTextContent("2 path records name another device for this gateway.");
+    const table = within(panel).getByRole("table", { name: "Firewalls on this gateway" });
     for (const text of ["192.0.2.10", "eth1", "192.0.2.42, 192.0.2.43", "102 routes · default route", "FW-TANGO-01 · vsys2", "32 routes"]) {
       expect(table).toHaveTextContent(text);
     }
     fireEvent.mouseLeave(port("g-a"));
+    fireEvent.click(within(panel).getByRole("button", { name: "Close the panel" }));
     expect(faded(fw("b1"))).toBe(false);
   });
 
@@ -347,14 +365,17 @@ describe("the simple map screen", () => {
     themed();
     await canvas();
     fireEvent.focus(fw("b1"));
-    expect(screen.getByTestId("switch-card")).toHaveAttribute("data-kept", "false");
+    expect(screen.getByRole("tooltip")).toHaveTextContent("FW-JULIET-01");
     expect(faded(fw("a1"))).toBe(true);
     fireEvent.blur(fw("b1"));
     expect(screen.queryByTestId("switch-card")).not.toBeInTheDocument();
 
+    fireEvent.mouseEnter(fw("a1"));
     fireEvent.click(fw("a1"));
+    // One panel for one click: the side panel, and the short card is gone.
+    expect(screen.queryByTestId("switch-card")).not.toBeInTheDocument();
+    expect(screen.getAllByTestId("map-panel")).toHaveLength(1);
     fireEvent.mouseLeave(fw("a1"));
-    expect(screen.getByTestId("switch-card")).toHaveAttribute("data-kept", "true");
     expect(within(screen.getByTestId("map-panel")).getByRole("heading", { name: /FW-TANGO-01/ })).toBeInTheDocument();
     fireEvent.mouseEnter(fw("b1"));
     expect(faded(fw("b1"))).toBe(true);
@@ -364,11 +385,10 @@ describe("the simple map screen", () => {
     expect(faded(fw("b1"))).toBe(false);
 
     fireEvent.keyDown(screen.getByTestId("switch-device-md-core").querySelector("button")!, { key: "Enter" });
-    expect(screen.getByTestId("switch-card")).toHaveAttribute("data-kept", "true");
-    expect(screen.getByTestId("switch-card")).toHaveTextContent("SW-BRAVO");
+    expect(screen.queryByTestId("switch-card")).not.toBeInTheDocument();
     expect(within(screen.getByTestId("map-panel")).getByRole("heading", { name: "SW-BRAVO" })).toBeInTheDocument();
     fireEvent.click(screen.getByTestId("switch-canvas"));
-    expect(screen.queryByTestId("switch-card")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("map-panel")).not.toBeInTheDocument();
   });
 
   it("opens another site from its closed box", async () => {
@@ -437,6 +457,8 @@ function withThirdUnit(): TopologyMapResponse {
 
 const search = (value: string) => fireEvent.change(screen.getByLabelText("Search name, address or network"), { target: { value } });
 const summary = () => screen.getByTestId("map-search-summary");
+const openTrace = () => fireEvent.click(screen.getByRole("button", { name: /^Trace a path/ }));
+const openFilters = () => fireEvent.click(screen.getByRole("button", { name: /^Filters/ }));
 const chip = (group: string, name: RegExp) => within(screen.getByRole("group", { name: group })).getByRole("button", { name });
 
 describe("search, filters and the traced path on the simple map", () => {
@@ -475,6 +497,7 @@ describe("search, filters and the traced path on the simple map", () => {
   it("fades what a type or vendor filter leaves out", async () => {
     themed();
     await canvas();
+    openFilters();
     fireEvent.click(chip("Product type filter", /^Switch$/));
     expect([faded(fw("a1")), faded(screen.getByTestId("switch-device-md-core")), faded(screen.getByTestId("switch-device-md-aci1"))]).toEqual([true, false, true]);
     fireEvent.click(chip("Product type filter", /^Switch$/));
@@ -488,6 +511,7 @@ describe("search, filters and the traced path on the simple map", () => {
     vi.mocked(api.queryPath).mockReset().mockResolvedValue(PATH);
     themed();
     await canvas();
+    openTrace();
     fireEvent.change(screen.getByLabelText("Source"), { target: { value: "198.51.100.130" } });
     fireEvent.change(screen.getByLabelText("Destination"), { target: { value: "203.0.113.9" } });
     fireEvent.click(screen.getByRole("button", { name: "Trace on the map" }));
@@ -512,6 +536,7 @@ describe("search, filters and the traced path on the simple map", () => {
     } as unknown as PathResult);
     themed();
     await canvas();
+    openTrace();
     fireEvent.change(screen.getByLabelText("Source"), { target: { value: "198.51.100.130" } });
     fireEvent.change(screen.getByLabelText("Destination"), { target: { value: "203.0.113.9" } });
     fireEvent.click(screen.getByRole("button", { name: "Trace on the map" }));
@@ -543,5 +568,213 @@ describe("search, filters and the traced path on the simple map", () => {
     expect(attached).toHaveTextContent("192.0.2.10");
     expect(within(panel).getByRole("button", { name: "LB-LIMA" })).toBeInTheDocument();
     expect(panel).toHaveTextContent("not read from the switch itself");
+  });
+});
+
+// ---- the drawing's own shape: names, margins, balancers without a place, one panel ---------------------------------
+
+const LONG_FW = "FW-TANGO-EXTRAORDINARILY-LONG-PERIMETER-FIREWALL-NAME-0042";
+const lonely = (i: number) => device(`md-x${nn(i)}`, "load_balancer", `LB-LONELY-${nn(i)}`, { site: i % 2 ? "North" : null });
+
+/** The estate with 40 load balancers nothing links to, and a pair with long member names on the outside switch. */
+function crowded(): TopologyMapResponse {
+  const data = estate();
+  const m = data.middle!;
+  const members = ["LB-PERIMETER-APPLICATION-DELIVERY-01", "LB-PERIMETER-APPLICATION-DELIVERY-02"];
+  return {
+    ...data,
+    nodes: data.nodes.map((n) => (n.node_id === "n-a2" ? node("n-a2", "check_point", LONG_FW) : n)),
+    middle: {
+      ...m,
+      devices: [
+        ...m.devices.map((d) => (d.id === "md-lb1" ? { ...d, members, name: members.join(" / ") } : d)),
+        ...Array.from({ length: 40 }, (_, i) => lonely(i)),
+      ],
+    },
+  };
+}
+
+/** One switch pair with 25 firewalls on it. */
+function onePair(): TopologyMapResponse {
+  const data = estate();
+  const nodes = Array.from({ length: 25 }, (_, i) => node(`n-p${i}`, VENDORS[i % 4], `FW-TANGO-${nn(i)}`));
+  return {
+    ...data, nodes,
+    middle: {
+      ...data.middle!, devices: [device("md-core", "switch", "SW-BRAVO")], gateways: [gateway("g-a", "md-core", "192.0.2.1")],
+      attachments: nodes.map((n, i) => attach("g-a", n.node_id, `192.0.2.${10 + i}`)), links: [], standby_copies: [],
+      unit_sites: nodes.map((n) => ({ node_id: n.node_id, site: "North" })),
+    },
+  };
+}
+
+/** Boxes that touch the frame's margin, and address pills that lie on a box or on each other. */
+function crowding(layout: SwitchLayout): string[] {
+  const out = boxesOf(layout).filter((b) => b.x < MARGIN || b.x + b.width > layout.width - MARGIN).map((b) => `${b.what} at the edge`);
+  const pills = layout.pills.map((p) => ({ what: p.id, x: p.x - CARD_WIDTH / 2, y: p.y - 9, width: CARD_WIDTH, height: 18 }));
+  pills.forEach((pill, i) => {
+    for (const other of [...boxesOf(layout), ...pills.slice(i + 1)]) if (enters(pill, other)) out.push(`${pill.what} over ${other.what}`);
+  });
+  return out;
+}
+
+/** What the drawing has to stand in at screens 1280, 1440 and 1920 px wide. */
+const CANVAS_WIDTHS = [1000, 1160, 1640];
+
+describe("the simple map matches the drawing", () => {
+  it("fits a name in two lines, breaking after a separator and shortening in the middle", () => {
+    expect(fitName("FW-TANGO-04", 16)).toEqual(["FW-TANGO-04"]);
+    expect(fitName("FW-TANGO-04", 10)).toEqual(["FW-TANGO-", "04"]);
+    expect(fitName("ABCDEFGHIJKLMN", 10)).toEqual(["ABCDEFGHIJ", "KLMN"]);
+    const long = fitName(LONG_FW, 10);
+    expect(long).toEqual(["FW-TANGO-E", "\u2026NAME-0042"]);
+    expect(long.every((line) => line.length <= 10)).toBe(true);
+  });
+
+  it("keeps the margin and lets no label lie on another at 1280, 1440 and 1920 px screens", () => {
+    for (const data of [estate(), large(), crowded(), onePair()]) {
+      const model = modelOf(data);
+      for (const width of CANVAS_WIDTHS) {
+        for (const { site } of siteGroups(model)) {
+          const layout = layoutSwitches(model, { width, site });
+          expect([...crowding(layout), ...overlaps(layout), ...crossings(layout)]).toEqual([]);
+        }
+      }
+    }
+  });
+
+  it("draws one switch pair with 25 firewalls, each once", () => {
+    const layout = layoutSwitches(modelOf(onePair()), { width: 1000 });
+    expect(layout.devices).toHaveLength(1);
+    expect(layout.firewalls).toHaveLength(25);
+    expect(layout.sides).toEqual([]);
+  });
+
+  it("puts load balancers without a link to anything drawn into one closed box, not beside the switches", async () => {
+    const model = modelOf(crowded());
+    expect(unplacedBalancers(model).size).toBe(40);
+    const layout = layoutSwitches(model, { width: 1160 });
+    expect(layout.unplaced).toHaveLength(40);
+    expect(layout.sides.flatMap((s) => s.deviceIds).filter((id) => id.startsWith("md-x"))).toEqual([]);
+    // Not a site of its own either.
+    expect(siteGroups(model).map((s) => s.site)).toEqual(["North", "South"]);
+
+    getTopologyMap.mockResolvedValue(crowded());
+    themed();
+    await canvas();
+    const head = screen.getByRole("button", { name: "Load balancers without a known place (40)" });
+    expect(head).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByText("LB-LONELY-07")).not.toBeInTheDocument();
+    expect(head).toBeEnabled();
+    fireEvent.click(head);
+    const list = screen.getByRole("list", { name: "Load balancers without a known place" });
+    expect(within(list).getAllByRole("button")).toHaveLength(40);
+    fireEvent.click(within(list).getByRole("button", { name: /LB-LONELY-07/ }));
+    expect(within(screen.getByTestId("map-panel")).getByRole("heading", { name: "LB-LONELY-07" })).toBeInTheDocument();
+  });
+
+  it("keeps long names inside their boxes and gives them in full on hover and to a screen reader", async () => {
+    getTopologyMap.mockResolvedValue(crowded());
+    themed();
+    await canvas();
+    const lines = [...within(fw("a2")).getByTestId("map-name").children].map((line) => line.textContent!);
+    expect(lines).toHaveLength(2);
+    expect(lines.join("")).toContain("\u2026");
+    expect(fw("a2").getAttribute("aria-label")).toContain(LONG_FW);
+    fireEvent.mouseEnter(fw("a2"));
+    expect(screen.getByTestId("switch-card")).toHaveTextContent(LONG_FW);
+    fireEvent.mouseLeave(fw("a2"));
+
+    const side = screen.getByTestId("switch-side:lb:md-int");
+    const title = within(side).getByTestId("map-name");
+    expect(title.children.length).toBeLessThanOrEqual(2);
+    expect(title).toHaveTextContent("+1");
+    expect(side.getAttribute("aria-label")).toContain("LB-PERIMETER-APPLICATION-DELIVERY-02");
+    fireEvent.mouseEnter(side);
+    expect(screen.getByTestId("switch-card")).toHaveTextContent("LB-PERIMETER-APPLICATION-DELIVERY-01 / LB-PERIMETER-APPLICATION-DELIVERY-02");
+  });
+
+  it("says 'make not known' instead of drawing a question mark box", async () => {
+    expect(makeWord("other_vendor")).toBe("make not known");
+    expect(makeWord("")).toBe("make not known");
+    expect(makeWord("palo_alto")).not.toBe("make not known");
+    themed();
+    await canvas();
+    const side = screen.getByTestId("switch-side:rt:md-int");
+    expect(side).toHaveTextContent("make not known");
+    expect(screen.getAllByTestId("vendor-mark").map((mark) => mark.textContent)).not.toContain("?");
+    fireEvent.mouseEnter(side);
+    expect(screen.getByTestId("switch-card")).toHaveTextContent("make not known");
+  });
+
+  it("lists the reasons the answer gives under the firewalls without a known switch, which stands last", async () => {
+    const data = estate();
+    const middle = { ...data.middle!, left_out: { no_record: 3, records_disagree: 1, later_reason: 2 }, records_dropped: 4 } as TopologyMiddle;
+    expect(reasonLines(middle)).toEqual([
+      "3 gateways not drawn: no path record or device read names a device",
+      "2 gateways not drawn: later_reason",
+      "1 gateway not drawn: the path records disagree on the device",
+      "4 path records set aside: several firewalls answer one of its hops differently",
+    ]);
+    getTopologyMap.mockResolvedValue({ ...data, middle });
+    themed();
+    await canvas();
+    expect(screen.getByRole("list", { name: "Why" })).toHaveTextContent("3 gateways not drawn");
+    const box = screen.getByRole("button", { name: "1 firewall whose switch is not known yet" });
+    expect(screen.getByTestId("switch-evidence").compareDocumentPosition(box) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it("says an empty answer has nothing to draw", async () => {
+    const data = estate();
+    getTopologyMap.mockResolvedValue({
+      ...data, nodes: [],
+      middle: { ...data.middle!, devices: [], gateways: [], attachments: [], links: [], unit_sites: [], standby_copies: [] },
+    });
+    themed();
+    expect(await screen.findByText("No unit in the snapshot")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /without a known place|not known yet/ })).not.toBeInTheDocument();
+  });
+
+  it("draws a masked answer with what the server masked and keeps wide addresses inside a pill", async () => {
+    vi.mocked(api.responsesAreMasked).mockReturnValue(true);
+    const data = estate();
+    const m = data.middle!;
+    getTopologyMap.mockResolvedValue({
+      ...data,
+      nodes: data.nodes.map((n, i) => ({ ...n, members: n.members.map((x, j) => ({ ...x, hostname: `FW-ROMEO-${nn(i)}-${j}` })) })),
+      middle: {
+        ...m, devices: m.devices.map((d, i) => ({ ...d, name: `DEV-ROMEO-${nn(i)}`, members: [`DEV-ROMEO-${nn(i)}`], site: "Site 1" })),
+        attachments: m.attachments.map((a) => ({ ...a, address: a.address && "[REDACTED_IP]" })),
+        unit_sites: m.unit_sites.map((u) => ({ ...u, site: "Site 1" })),
+      },
+    });
+    themed();
+    await canvas();
+    // The masked hint of the trace form names an example of its own, so the drawing is what is read here.
+    const drawing = screen.getByTestId("switch-view");
+    expect(drawing.textContent).not.toContain("SW-BRAVO");
+    expect(drawing.textContent).not.toContain("FW-TANGO");
+    expect(screen.getByTestId("switch-site")).toHaveTextContent("Site 1");
+    const address = pill("a1", "md-core");
+    expect(address).toHaveTextContent("[REDACTED_IP]");
+    expect(address.style.maxWidth).toBe(`${CARD_WIDTH}px`);
+    vi.mocked(api.responsesAreMasked).mockReturnValue(false);
+  });
+
+  it("never puts the short card left of the drawing's frame", () => {
+    const view = { width: 1280, height: 1000 };
+    expect(cardPlace({ x: 400, y: 200 }, view, 260)).toMatchObject({ left: 416, top: 216, width: 320 });
+    expect(cardPlace({ x: 1200, y: 900 }, view, 260)).toMatchObject({ left: 864, bottom: 116 });
+    expect(cardPlace({ x: 300, y: 200 }, { width: 640, height: 800 }, 260).left).toBe(268);
+  });
+
+  it("puts the counts in one short line with the rest behind it", async () => {
+    const data = estate();
+    expect(shortCountsLine(data, new Date())).toBe(`${data.counts!.units} units on the map · oldest device data 3 d ago · map built 12 h ago`);
+    expect(shortCountsLine({ ...data, counts: { ...data.counts!, units_without_routes: 2 }, cut: { units: 5, networks: 0, links: 0, exits: 0 } }, new Date()))
+      .toContain("1 gap in what was read · drawing cut to its size limit, +5 more units not shown");
+    themed();
+    await canvas();
+    expect(screen.getByTestId("map-counts").getAttribute("title")).toContain("firewall devices read");
   });
 });

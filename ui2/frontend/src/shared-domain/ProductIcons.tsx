@@ -4,6 +4,7 @@
  * says the type, the letters say the vendor.
  */
 import { MONO, m3 } from "../theme/m3Theme";
+import { vendorLabel } from "../ui-kit/presenters";
 
 export type ProductShape = "firewall" | "switch" | "aci" | "load_balancer" | "router" | "other";
 
@@ -14,13 +15,29 @@ const MARKS: Readonly<Record<string, string>> = {
 /** A vendor this list does not name is "?", never guessed. */
 export const vendorMark = (vendor: string) => MARKS[vendor] ?? "?";
 
+/** The make in words. One that neither this list nor the product names is said to be not known. */
+export function makeWord(vendor: string): string {
+  const label = vendorLabel(vendor);
+  return vendorMark(vendor) === "?" && (label === vendor || label === "UNKNOWN") ? "make not known" : label;
+}
+
 const VENDOR_COLOR: Readonly<Record<string, string>> = { CP: m3.cp, PA: m3.pan, ASA: m3.asa, FG: m3.ftnt };
 
 export const shapeOf = (kind: string): ProductShape =>
   kind === "switch" || kind === "aci" || kind === "load_balancer" || kind === "router" || kind === "firewall" ? kind : "other";
 
 export const SHAPE_COLOR: Readonly<Record<ProductShape, string>> = {
-  firewall: m3.neutralInk, switch: m3.rdw, aci: m3.vsx, load_balancer: m3.bc, router: m3.neutralInk, other: m3.neutralInk,
+  firewall: m3.neutralInk, switch: m3.rdw, aci: m3.vsx, load_balancer: m3.success, router: m3.neutralInk, other: m3.neutralInk,
+};
+
+const tint = (color: string) => `color-mix(in srgb, ${color} 11%, ${m3.scLowest})`;
+/** The light fill of a box of each kind: the shape and its words say the kind, the fill only helps. */
+export const SHAPE_FILL: Readonly<Record<ProductShape, string>> = {
+  firewall: m3.scLowest, switch: tint(m3.rdw), aci: tint(m3.vsx), load_balancer: m3.successContainer, router: m3.sc, other: m3.scLowest,
+};
+/** The colour of a box's title. */
+export const SHAPE_INK: Readonly<Record<ProductShape, string>> = {
+  firewall: m3.onSurface, switch: m3.rdw, aci: m3.vsx, load_balancer: m3.goodInk, router: m3.onSurface, other: m3.onSurface,
 };
 
 const stroke = { stroke: m3.onPrimary, strokeWidth: 2, fill: "none", strokeLinecap: "round" as const, strokeLinejoin: "round" as const };
@@ -35,7 +52,7 @@ export function ProductIcon({ shape, vendor, size = 34 }: { readonly shape: Prod
           <rect width="34" height="34" rx="6" fill={fill} />
           {/* A brick wall: courses and staggered joints, with the vendor mark over the middle course. */}
           <path d="M3 11.3H31M3 22.6H31M17 3V11.3M11 22.6V31M23 22.6V31" stroke={m3.onPrimary} strokeWidth="1.4" opacity="0.6" fill="none" />
-          <text x="17" y="21" textAnchor="middle" fontSize="11" fontWeight="800" fontFamily={MONO} fill={m3.onPrimary}>{mark}</text>
+          {mark === "?" ? null : <text x="17" y="21" textAnchor="middle" fontSize="11" fontWeight="800" fontFamily={MONO} fill={m3.onPrimary}>{mark}</text>}
         </>
       ) : shape === "switch" ? (
         <>
@@ -72,9 +89,9 @@ export function ProductIcon({ shape, vendor, size = 34 }: { readonly shape: Prod
   );
 }
 
-/** The vendor mark of a middle device, written beside its name. A firewall's stands on its icon. */
+/** The vendor mark of a middle device, written beside its name. A firewall's stands on its icon. No box for an unknown make. */
 export function VendorMark({ vendor }: { readonly vendor: string }) {
-  return (
+  return vendorMark(vendor) === "?" ? null : (
     <span data-testid="vendor-mark" style={{ fontSize: 11, fontWeight: 700, fontFamily: MONO, padding: "0 4px", borderRadius: 4, border: `1px solid ${m3.outline}`, color: m3.onSurfaceVar, flex: "none" }}>
       {vendorMark(vendor)}
     </span>
