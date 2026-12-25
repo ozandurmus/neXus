@@ -58,8 +58,8 @@ It resolves only when all of this holds, each from the read:
 | --- | --- |
 | The VRF is `enforced` (`unenforced`: no redirect, caveat `FABRIC_VRF_UNENFORCED`) | APIC-MIM `fvCtx.pcEnfPref` (A-E1, MEDIUM for "no contracts") |
 | Source and destination each fall in one group: EPG by its bridge domain and EPG subnets, else external EPG by longest prefix; several candidates must all give the same answer | inferred by address |
-| The source group consumes and the destination group provides the contract, directly (not through `vzAny`) | APIC-MIM `fvRsCons`, `fvRsProv` |
-| The subject is both-directions with reversed filter ports, its filter takes protocol and destination port, and no other matching contract exists | APIC-MIM `vzSubj.revFltPorts` (A-R1), `vzEntry` |
+| The source group consumes and the destination group provides the contract, directly; or the VRF's `vzAny` consumes and provides it (section 4a) | APIC-MIM `fvRsCons`, `fvRsProv`, `vzRsAnyToCons`, `vzRsAnyToProv` |
+| The subject is both-directions with reversed filter ports, its filter takes protocol and destination port, and no other matching contract exists (with `vzAny`: none that section 4a leaves open) | APIC-MIM `vzSubj.revFltPorts` (A-R1), `vzEntry` |
 | The graph template has exactly one node with `routingMode = Redirect`, and its instance for the contract is `applied` | APIC-MIM `vnsAbsNode` (A-N1), `vnsGraphInst.configSt` (A-G1) |
 | A device selection naming this contract and graph gives both connectors a redirect policy of destination type `L3` | APIC-MIM `vnsLDevCtx`, `vnsLIfCtx`, `vnsRsLIfCtxToSvcRedirectPol` (A-R2), `vnsSvcRedirectPol`, `vnsRedirectDest` (A-D1) |
 | Every destination address of both connectors is held by one and the same enrolled firewall, on one interface for the consumer side | TS 5.0 |
@@ -70,15 +70,59 @@ One match: that firewall is the next hop, entered on the interface holding the c
 | Reason | Trigger |
 | --- | --- |
 | `FABRIC_REDIRECT_NOT_EVALUABLE` | contracts not read; a graph exists and a class the derivation needs was not read; a filter cannot be decided (source port restriction, unknown word); a relation's contract was not read |
-| `FABRIC_POLICY_NOT_MODELLED` | `vzAny`, intra-EPG, preferred group on both sides, more than one graph node, `L1`/`L2`/`GoThrough`, deny, `application-profile` or unknown scope, instance not applied, or a redirect in a VRF whose enforcement mode is unknown. (`FABRIC_REDIRECT_NOT_MODELLED` is not used here: it already marks an ACI cutover segment.) |
+| `FABRIC_POLICY_NOT_MODELLED` | `vzAny` on one side only, or for an address in no group; intra-EPG, preferred group on both sides, more than one graph node, `L1`/`L2`/`GoThrough`, deny, `application-profile` or unknown scope, instance not applied, or a redirect in a VRF whose enforcement mode is unknown. (`FABRIC_REDIRECT_NOT_MODELLED` is not used here: it already marks an ACI cutover segment.) |
 | `FABRIC_REDIRECT_SELECTOR_AMBIGUOUS` | the candidate groups answer differently |
-| `FABRIC_CONTRACT_PRIORITY_UNPROVEN` | another contract between the two also matches |
+| `FABRIC_CONTRACT_PRIORITY_UNPROVEN` | another contract between the two also matches (with `vzAny`: section 4a) |
 | `FABRIC_REDIRECT_DIRECTION_UNPROVEN` | the packet may be the reverse direction, a per-direction filter or graph, ports not reversed, or only one connector redirects |
 | `FABRIC_REDIRECT_BINDING_MISSING` | no device selection, policy or address; no enrolled firewall holds an address |
 | `FABRIC_REDIRECT_BINDING_AMBIGUOUS` | more than one firewall or interface holds them, or the two sides name different firewalls |
 
 Taints that keep the next hop but leave the verdict `UNKNOWN` (A-H2, A-T1, A-T2): `PBR_HASH_SYMMETRY_UNVERIFIED` (more
 than one destination), `PBR_DOWN_ACTION_PERMIT`, `PBR_DOWN_ACTION_BYPASS`, `PBR_DOWN_ACTION_UNKNOWN`.
+
+### 4a. Redirect through the VRF-wide group (`vzAny`)
+
+Added 2026-12-25 on a measured result: every redirect contract of the three measured fabrics that have one is consumed
+and provided by `vzAny` and by nothing else, so every path stopped at the fabric.
+
+**What Cisco says** (read 2026-12-25; short quotes as the page fetch returned them):
+
+| Statement | Source |
+| --- | --- |
+| "vzAny represents all EPGs, including the L3Out EPG in the VRF." "vzAny can be a consumer and also a provider to same contract for intra-VRF communication." "This creates an any-to-any rule in the VRF." | CG, "vzAny" |
+| "vzAny-to-vzAny rules apply to traffic between EPGs and not to traffic “within” the EPG (that is, to traffic from an EPG to itself)." | CG, "vzAny" |
+| "More-specific EPGs win over vzAny and preferred groups." "EPG-to-EPG (priority 7 or 9) wins over EPG-to-vzAny (priority 13 or 15)", "which wins over vzAny-to-vzAny (priority 17 or 21)". | CG, "Contract priorities" |
+| With `vzAny` as consumer and provider, "all of the traffic between endpoints within the VRF can be inspected by firewall". | PBR, "PBR with vzAny" |
+| "For releases later than APIC Release 3.2, PBR with a contract with vzAny as provider is supported." `vzAny` cannot provide an inter-VRF contract. | PBR, "Requirements and design considerations" |
+| "You should use a one-arm design for an \"all EPGs to all EPGs\" use case." Traffic returning from the service node is not redirected, "because the precise filter rule takes precedence". | PBR, "PBR with vzAny" and design considerations |
+
+CG = [Cisco ACI Contract Guide white paper](https://www.cisco.com/c/en/us/solutions/collateral/data-center-virtualization/application-centric-infrastructure/white-paper-c11-743951.html)
+(page updated 2026-12-02, covers up to release 6.0). PBR =
+[Policy-Based Redirect Service Graph Design white paper](https://www.cisco.com/c/en/us/solutions/collateral/data-center-virtualization/application-centric-infrastructure/white-paper-c11-739971.html)
+(page updated 2026-12-07).
+
+**Rule.** A graph contract consumed and provided by the VRF's `vzAny` redirects a packet between two different groups of
+that VRF, under every other condition of section 4. The same group on both sides keeps the answer it had without this
+section. An address that only a `0.0.0.0/0` external EPG classifies counts as in a group; an address no group classifies
+does not. Another contract that also takes the packet:
+
+| Other matching contract | Answer |
+| --- | --- |
+| names the source or destination group itself (one side or both), permits in a both-directions subject, no deny among such contracts, scope `context`, `tenant` or `global` | that contract wins: no redirect, the fabric routes |
+| names a group itself and denies, only may match, or has another scope | `FABRIC_CONTRACT_PRIORITY_UNPROVEN` (a deny's priority override is not stored) |
+| names a group itself the other way round (destination consumes or source provides) and its protocol may match | `FABRIC_CONTRACT_PRIORITY_UNPROVEN` (it also installs rules in this direction, on source ports that are not known) |
+| also `vzAny` to `vzAny` | `FABRIC_CONTRACT_PRIORITY_UNPROVEN` (same level) |
+| another graph contract that takes the packet and is not `vzAny` to `vzAny` only | `FABRIC_POLICY_NOT_MODELLED` |
+
+**Stays `UNKNOWN`** (nothing filled from memory):
+
+- `vzAny` on one side only of a redirect: the priority table lists it, the pages read do not describe a redirect in that
+  form with the same certainty.
+- An address no EPG or external EPG classifies.
+- Whether labels, contract exceptions, taboo contracts or endpoint security groups remove or override a rule: not read
+  (`PATH_ANALYSIS_DESIGN_AMENDMENT_2026_12_25_ACI_CONTRACTS.md` section 2). A more specific permit that a label or
+  exception removes would leave the redirect in force.
+- Whether the APIC release of the real fabric supports what the pages describe.
 
 ### 5. Name, masking, age
 
@@ -105,7 +149,8 @@ grades are those of section 4.4 there; they were not re-read for this amendment.
   not resolve.
 - Wildcard (`any`) device selections: the service cannot recognise the wildcard under the sealed names, so only an exact
   selection binds; a graph bound by wildcard ends `FABRIC_REDIRECT_BINDING_MISSING`.
-- One-direction redirects (load balancers), `vzAny` redirects, preferred group, intra-EPG contracts, contract priority.
+- One-direction redirects (load balancers), one-sided `vzAny` redirects, preferred group, intra-EPG contracts, contract
+  priority beyond section 4a.
 - Which leaf hashes to which destination, and leaf hardware support for symmetric PBR.
 - Which EPG an endpoint really belongs to: membership is inferred from the address.
 - A tenant management VRF cannot be told from any other VRF.
