@@ -64,6 +64,21 @@ reads you approved") named the F5, so the masked persona may start the confirm a
 - From the network team: the dedicated read-only account, after how many failed logins it is locked, and the name of a unit for D-5.
 - The build lanes. No regular read uses the present measurement credential on the registered units.
 
+## 5a. Amendment 2026-12-25 (later the same day, chat): the present account is used
+
+Told that the regular read waits for a new dedicated account, the Product Owner answered that the account already stored for the
+F5 units is the one Tufin uses and has sufficient rights (paraphrased
+from a Turkish chat message with typing errors).
+
+- The regular read and the confirm use the credential reference already registered on the units. This replaces the last sentence
+  of D-3 and the first and third items of section 5 (a new account, its lockout threshold, no use of the measurement credential).
+- The threshold after which the account is locked stays `UNKNOWN`. Because Tufin uses the same account, a lock would stop Tufin's
+  reads too: the rest of D-3 (one unit first, at most two at a time, hold on a refused first login or a second refused unit) and
+  the single login attempt per run stay as they are.
+- The rights of the account are proven for one unit only (the measurement of 2026-12-25). A refused command on another unit is
+  recorded as `REFUSED`, never as an empty answer.
+- The unit for D-5 may be chosen from the first regular reads: a unit whose S8 or S9 answer is not `EMPTY`.
+
 ## 6. Not approved
 
 Any other F5 command, `cd`, `modify`, `create`, `show running-config`, `all-properties` or a shell command; reading identity,
