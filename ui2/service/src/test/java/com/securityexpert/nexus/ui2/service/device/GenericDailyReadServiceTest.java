@@ -48,6 +48,7 @@ class GenericDailyReadServiceTest {
     private final ApicSourceJobs sourceJobs = new ApicSourceJobs() {
         @Override public Set<String> runningDevices() { return Set.of(); }
         @Override public int activeReads() { return activeSourceReads; }
+        @Override public int activeF5Logins() { return 0; }
     };
 
     private GenericDailyReadService service(Instant now) {

@@ -2,6 +2,7 @@ package com.securityexpert.nexus.ui2.service.device.diagnostic;
 
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.UUID;
 
 import org.springframework.beans.factory.annotation.Autowired;
@@ -16,6 +17,7 @@ import com.securityexpert.nexus.ui2.jobs.admission.AdmissionResult;
 import com.securityexpert.nexus.ui2.jobs.admission.ConfirmCapabilityIds;
 import com.securityexpert.nexus.ui2.jobs.admission.JobAdmissionService;
 import com.securityexpert.nexus.ui2.jobs.diagnostic.ApicRead;
+import com.securityexpert.nexus.ui2.jobs.diagnostic.F5BigIpRead;
 import com.securityexpert.nexus.ui2.jobs.diagnostic.NetscalerRead;
 import com.securityexpert.nexus.ui2.jobs.switchread.NxosSwitchConfigRead;
 import com.securityexpert.nexus.ui2.jobs.switchread.NxosSwitchRead;
@@ -40,7 +42,10 @@ import jakarta.servlet.http.HttpServletRequest;
  * A Cisco APIC works the same way (SWITCH_AND_ACI_REGULAR_READ_CONTRACT_2026_12_24.md 3.2, 3.3 and 4.2): its confirm is a login
  * and one page of one read, and at most {@value ApicRead#MAX_CONCURRENT_RUNS} source reads run at once, one per unit. A
  * NetScaler (NETSCALER_REGULAR_READ_CONTRACT_2026_12_24.md 3 and 4.1) shares that limit: its confirm is a login, one
- * {@code nsmode} read and a logout. The other kinds have no regular read.
+ * {@code nsmode} read and a logout. A {@code DRAFT} F5 BIG-IP gets its confirm (F5_REGULAR_READ_CONTRACT_2026_12_25.md 3):
+ * one login with the registered account and one version command; one unit alone until one of that account's units is
+ * enrolled, then at most {@value F5BigIpRead#MAX_CONCURRENT_RUNS} at once. It has no regular read yet, and the other kinds
+ * have none.
  */
 @RestController
 public final class GenericDeviceReadController {
@@ -100,19 +105,38 @@ public final class GenericDeviceReadController {
         boolean apic = ApicRead.VENDOR.equals(device.vendorHint());
         boolean netscaler = NetscalerRead.VENDOR.equals(device.vendorHint());
         boolean source = apic || netscaler;
-        if (!source && !NxosSwitchRead.VENDOR.equals(device.vendorHint())) return refused("NO_REGULAR_READ_FOR_THIS_KIND");
-        if (device.disabled()) return refused("DEVICE_DISABLED");
         boolean draft = device.enrollmentState() == DeviceEnrollmentState.DRAFT;
+        boolean f5Confirm = draft && F5BigIpRead.VENDOR.equals(device.vendorHint());
+        if (!source && !f5Confirm && !NxosSwitchRead.VENDOR.equals(device.vendorHint())) {
+            return refused("NO_REGULAR_READ_FOR_THIS_KIND");
+        }
+        if (device.disabled()) return refused("DEVICE_DISABLED");
+        if (f5Confirm) {
+            if (apicJobs.running(deviceId)) return refused("RUN_ALREADY_ACTIVE");
+            int limit = anF5UnitHasLoggedIn(device.credentialReferenceId()) ? F5BigIpRead.MAX_CONCURRENT_RUNS : 1;
+            if (apicJobs.activeF5Logins() >= limit) return refused("SOURCE_RUN_LIMIT_REACHED");
+        }
         if (source) {
             if (!draft && !device.enrollmentState().permitsReadCollection()) return refused("DEVICE_NOT_ENROLLED");
             if (apicJobs.running(deviceId)) return refused("RUN_ALREADY_ACTIVE");
             if (!draft && apicJobs.activeReads() >= ApicRead.MAX_CONCURRENT_RUNS) return refused("SOURCE_RUN_LIMIT_REACHED");
         }
-        String capability = apic ? (draft ? ConfirmCapabilityIds.DEVICE_CONFIRM_CISCO_APIC : ApicRead.CAPABILITY)
+        String capability = f5Confirm ? ConfirmCapabilityIds.DEVICE_CONFIRM_F5_BIGIP
+                : apic ? (draft ? ConfirmCapabilityIds.DEVICE_CONFIRM_CISCO_APIC : ApicRead.CAPABILITY)
                 : netscaler ? (draft ? ConfirmCapabilityIds.DEVICE_CONFIRM_CITRIX_ADC : NetscalerRead.CAPABILITY)
                 : draft ? ConfirmCapabilityIds.DEVICE_CONFIRM_CISCO_NXOS : NxosSwitchRead.CAPABILITY;
         return submit(capability, deviceId, draft ? "CONFIRM_REQUESTED" : "READ_REQUESTED", request,
                 ActionRegistry.GENERIC_DEVICE_READ_RUN);
+    }
+
+    /** An enrolled F5 unit with the same credential reference: that account has already logged in. */
+    private boolean anF5UnitHasLoggedIn(String credentialReferenceId) {
+        return devices.listGeneric().stream()
+                .filter(unit -> F5BigIpRead.VENDOR.equals(unit.vendorHint())
+                        && unit.enrollmentState() == DeviceEnrollmentState.ENROLLED)
+                .anyMatch(unit -> devices.find(unit.deviceId())
+                        .filter(record -> Objects.equals(record.credentialReferenceId(), credentialReferenceId))
+                        .isPresent());
     }
 
     private ResponseEntity<Map<String, Object>> submit(String capability, String deviceId, String outcome,

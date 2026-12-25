@@ -164,7 +164,7 @@ export function GenericDevicesPanel({ pollMs = 3000, refreshMs = 5000 }: { reado
   return (
     <Stack spacing={1.5} data-testid="generic-devices-panel">
       <Typography variant="body2" sx={{ color: m3.onSurfaceVar }}>
-        {`Switches, routers, ACI, NetScaler and F5. Each enabled device gets one connection check every ${data.check_interval_minutes} minutes: a connection is opened and closed, with no login and no command. Two failed checks in a row turn a device to "not reachable". A confirmed Cisco Nexus switch, Cisco APIC or NetScaler is read once a day at 06:00 (Europe/Istanbul) and when someone starts it here; its data is stale 24 hours after a missed scheduled read. F5 has no scheduled read.`}
+        {`Switches, routers, ACI, NetScaler and F5. Each enabled device gets one connection check every ${data.check_interval_minutes} minutes: a connection is opened and closed, with no login and no command. Two failed checks in a row turn a device to "not reachable". A confirmed Cisco Nexus switch, Cisco APIC or NetScaler is read once a day at 06:00 (Europe/Istanbul) and when someone starts it here; its data is stale 24 hours after a missed scheduled read. A draft F5 can be confirmed here; its unit identity stays UNKNOWN and it has no regular or scheduled read yet.`}
       </Typography>
       <Stack direction="row" spacing={1.5} alignItems="center" flexWrap="wrap" useFlexGap>
         <Typography variant="body2" data-testid="generic-count">

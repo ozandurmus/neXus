@@ -42,9 +42,15 @@ public final class ConfirmCapabilityIds {
     /** Cisco Nexus switch over SSH (V442): show version and show inventory; the chassis serial is the identity. */
     public static final String DEVICE_CONFIRM_CISCO_NXOS = "device_confirm_cisco_nxos";
 
+    /**
+     * F5 BIG-IP over SSH (F5_REGULAR_READ_CONTRACT_2026_12_25.md section 3): host key, one login, one {@code show sys
+     * version}; the unit identity stays UNKNOWN. Started by hand only.
+     */
+    public static final String DEVICE_CONFIRM_F5_BIGIP = "device_confirm_f5_bigip";
+
     public static final Set<String> ALL = Set.of(DEVICE_CONFIRM_CHECK_POINT, DEVICE_CONFIRM_PALO_ALTO, DEVICE_CONFIRM_HTTPS,
             DEVICE_CONFIRM_CISCO_ASA, DEVICE_CONFIRM_FORTIGATE, DEVICE_CONFIRM_CISCO_NXOS, DEVICE_CONFIRM_CISCO_APIC,
-            DEVICE_CONFIRM_CITRIX_ADC);
+            DEVICE_CONFIRM_CITRIX_ADC, DEVICE_CONFIRM_F5_BIGIP);
 
     private ConfirmCapabilityIds() {
     }

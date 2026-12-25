@@ -151,7 +151,7 @@ class F5MeasurementServiceTest {
 
     private static F5MeasurementService sshService(DeviceRepository devices, JobAdmissionService admission, String sshRows) {
         return new F5MeasurementService(devices, admission, new F5BigIpCommandMeasurement.Settings(null),
-                new F5BigIpSshMeasurement.Settings(sshRows));
+                new F5BigIpSshMeasurement.Settings(sshRows, "device-1"));
     }
 
     @Test
@@ -175,6 +175,19 @@ class F5MeasurementServiceTest {
                 new F5BigIpCommandMeasurement.Settings("F0a"));
         assertEquals("F5_SSH_MEASUREMENT_NOT_ALLOWED",
                 assertInstanceOf(AdmissionResult.Refused.class, restOnly.submitSsh("device-1", REQUEST, "a")).code());
+    }
+
+    @Test
+    void anUnsetOrOtherDeviceSettingAdmitsNothing() {
+        JobAdmissionService admission = mock(JobAdmissionService.class);
+        for (String named : new String[] {null, "", "device-2"}) {
+            var service = new F5MeasurementService(devices("f5_bigip", "https"), admission,
+                    new F5BigIpCommandMeasurement.Settings(null), new F5BigIpSshMeasurement.Settings("S1", named));
+            assertEquals("F5_SSH_MEASUREMENT_DEVICE_NOT_NAMED",
+                    assertInstanceOf(AdmissionResult.Refused.class, service.submitSsh("device-1", REQUEST, "a")).code(),
+                    String.valueOf(named));
+        }
+        verifyNoInteractions(admission);
     }
 
     @Test

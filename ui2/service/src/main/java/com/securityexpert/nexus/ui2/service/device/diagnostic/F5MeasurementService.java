@@ -23,8 +23,9 @@ import com.securityexpert.nexus.ui2.service.security.ActionRegistry;
  * {@code GET /api/v2/diagnostics/system-log-measurements?vendor=f5_bigip}. No UI.
  *
  * <p>{@link #submitSsh} admits the SSH form, {@code f5_bigip_ssh_measurement} (PO 2026-12-24,
- * PO_DECISION_RECORD_2026_12_24_F5_SSH_MEASUREMENT.md), for the same registered unit and under its own server setting
- * {@value F5BigIpSshMeasurement#ALLOWED_SETTING}.</p>
+ * PO_DECISION_RECORD_2026_12_24_F5_SSH_MEASUREMENT.md) under its own server setting
+ * {@value F5BigIpSshMeasurement#ALLOWED_SETTING}, and only for the unit that {@value F5BigIpSshMeasurement#DEVICE_SETTING}
+ * names (PO_DECISION_RECORD_2026_12_25_F5_REGULAR_READ.md D-5).</p>
  */
 @Service
 public final class F5MeasurementService {
@@ -70,7 +71,7 @@ public final class F5MeasurementService {
                 ActionRegistry.FMG_DIAGNOSTIC_RUN);
     }
 
-    /** The SSH form: the same registered unit (its HTTPS endpoint gives the address), tmsh over port 22. */
+    /** The SSH form: the one registered unit the server setting names (its HTTPS endpoint gives the address), tmsh over port 22. */
     public AdmissionResult submitSsh(String deviceId, String requestId, String actor) {
         if (deviceId == null || deviceId.isBlank()) return new AdmissionResult.Refused("DEVICE_ID_INVALID", "device id required");
         String request = requestId == null ? UUID.randomUUID().toString() : requestId;
@@ -88,6 +89,9 @@ public final class F5MeasurementService {
         if (sshSettings.allowedRows().isEmpty()) {
             return new AdmissionResult.Refused(sshSettings.allowedSettingInvalid() ? "F5_SSH_MEASUREMENT_SETTING_INVALID"
                     : "F5_SSH_MEASUREMENT_NOT_ALLOWED", "no F5 SSH row is enabled by the server setting");
+        }
+        if (!sshSettings.permitsDevice(deviceId)) {
+            return new AdmissionResult.Refused("F5_SSH_MEASUREMENT_DEVICE_NOT_NAMED", "the server setting does not name this unit");
         }
         return admission.submitTopologyMeasurement(F5BigIpSshMeasurement.CAPABILITY, deviceId,
                 "f5-ssh-measure:" + deviceId + ":" + request, actor, ActionRegistry.FMG_DIAGNOSTIC_RUN);

@@ -76,11 +76,11 @@ export function GenericDevicePage({ deviceId }: { readonly deviceId: string }) {
         {d.read_supported && d.enrollment_state === "DRAFT" && <Typography variant="body2">identity not confirmed</Typography>}
         {d.vendor === "cisco_apic" && d.enrollment_state !== "DRAFT"
           && <Typography variant="body2">confirmed, fabric identity UNKNOWN</Typography>}
-        {d.vendor === "citrix_adc" && d.enrollment_state !== "DRAFT"
+        {(d.vendor === "citrix_adc" || d.vendor === "f5_bigip") && d.enrollment_state !== "DRAFT"
           && <Typography variant="body2">confirmed, unit identity UNKNOWN</Typography>}
       </Stack>
       <LastRead detail={data} />
-      {d.read_supported && (
+      {d.read_supported && d.vendor !== "f5_bigip" && (
         <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap data-testid="generic-schedule">
           <Typography variant="body2">
             {`Last complete read: ${completeReadWords(d)} · Next planned read: ${plannedReadWords(d)}`}

@@ -62,6 +62,7 @@ class JobModuleMappingIntegrationTest {
                     ConfirmCapabilityIds.DEVICE_CONFIRM_HTTPS, ConfirmCapabilityIds.DEVICE_CONFIRM_CISCO_ASA,
                     ConfirmCapabilityIds.DEVICE_CONFIRM_FORTIGATE, ConfirmCapabilityIds.DEVICE_CONFIRM_CISCO_NXOS,
                     ConfirmCapabilityIds.DEVICE_CONFIRM_CISCO_APIC, ConfirmCapabilityIds.DEVICE_CONFIRM_CITRIX_ADC,
+                    ConfirmCapabilityIds.DEVICE_CONFIRM_F5_BIGIP,
                     com.securityexpert.nexus.ui2.jobs.switchread.NxosSwitchRead.CAPABILITY, InventoryCapabilityIds.CP_INVENTORY_COLLECT,
                     InventoryCapabilityIds.PAN_INVENTORY_COLLECT, InventoryCapabilityIds.HTTPS_INVENTORY_COLLECT,
                     InventoryCapabilityIds.ASA_INVENTORY_COLLECT, InventoryCapabilityIds.FGT_INVENTORY_COLLECT,

@@ -149,6 +149,7 @@ public final class SshExecTransport implements DeviceTransport {
     private final com.securityexpert.nexus.ui2.persistence.discovery.SshHostKeyPolicyStore hostKeyPolicy;
     private boolean singleLoginAttempt;
     private boolean answersPasswordQuestion;
+    private boolean refusesChangedHostKey;
 
     /**
      * The same transport, but one connect sends the credential at most once. Without it the library repeats a refused
@@ -158,14 +159,28 @@ public final class SshExecTransport implements DeviceTransport {
         var single = new SshExecTransport(credentialResolver, trustRuleResolver, derivedOnly, hostKeyPolicy);
         single.singleLoginAttempt = true;
         single.answersPasswordQuestion = answersPasswordQuestion;
+        single.refusesChangedHostKey = refusesChangedHostKey;
         return single;
+    }
+
+    /**
+     * The same transport, but a host key other than the recorded one is refused whatever the stored {@code WARN} /
+     * {@code STRICT} mode says, so nothing is sent to that endpoint, the password included. The observation is still
+     * recorded for a security_admin to decide. For the F5 topology source (F5_REGULAR_READ_CONTRACT_2026_12_25.md 3).
+     */
+    public SshExecTransport refusingChangedHostKey() {
+        var strict = new SshExecTransport(credentialResolver, trustRuleResolver, derivedOnly, hostKeyPolicy);
+        strict.singleLoginAttempt = singleLoginAttempt;
+        strict.answersPasswordQuestion = answersPasswordQuestion;
+        strict.refusesChangedHostKey = true;
+        return strict;
     }
 
     /**
      * {@link #withSingleLoginAttempt()}, and the login also answers a {@code keyboard-interactive} password question
      * under the rules of {@link PasswordQuestionLogin}: one credential submission per connect, by one of the two methods.
      * A refused login then reports a safe class (see {@link #isLoginRefusalClass}) instead of a bare
-     * {@code AUTH_FAILED}. For the F5 BIG-IP SSH measurement only.
+     * {@code AUTH_FAILED}. For the F5 BIG-IP SSH jobs only (measurement, confirm).
      */
     public SshExecTransport withPasswordQuestionAnswer() {
         var answering = withSingleLoginAttempt();
@@ -1296,8 +1311,11 @@ public final class SshExecTransport implements DeviceTransport {
             String expected = trustRuleResolver.resolveExpectedFingerprint(ref, target.host(), target.port(), algorithm)
                     .or(() -> trustRuleResolver.recordedUnderOtherAlgorithm(ref, target.host(), target.port(), algorithm))
                     .orElseThrow();
-            return hostKeyPolicy.observe(owner.jobId(), owner.jobEpoch(), "FAILOVER_EXECUTION".equals(owner.purpose()),
+            // The failover flag is the store's "never allow": the observation is written, the connection refused.
+            boolean allowed = hostKeyPolicy.observe(owner.jobId(), owner.jobEpoch(),
+                    refusesChangedHostKey || "FAILOVER_EXECUTION".equals(owner.purpose()),
                     target.endpointId(), target.host(), target.port(), algorithm, presented, expected);
+            return allowed && !refusesChangedHostKey;
         } catch (RuntimeException unavailable) {
             LOG.log(System.Logger.Level.WARNING, "SSH_HOST_KEY_OBSERVATION_UNAVAILABLE");
             return false;

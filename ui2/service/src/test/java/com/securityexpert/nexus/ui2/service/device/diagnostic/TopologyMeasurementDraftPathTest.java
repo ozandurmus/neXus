@@ -85,7 +85,7 @@ class TopologyMeasurementDraftPathTest {
         controller.setNexusMeasurement(new NexusMeasurementService(devices, admission,
                 new NexusCommandMeasurement.Settings("N10", null)));
         controller.setF5Measurement(new F5MeasurementService(devices, admission, new F5BigIpCommandMeasurement.Settings("F0a"),
-                new F5BigIpSshMeasurement.Settings("S1")));
+                new F5BigIpSshMeasurement.Settings("S1", "device-1")));
         controller.setApicMeasurement(new ApicMeasurementService(devices, admission,
                 new ApicCommandMeasurement.Settings("A0a")));
         controller.setCitrixAdcMeasurement(new CitrixAdcMeasurementService(devices, admission,
