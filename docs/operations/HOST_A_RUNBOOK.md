@@ -199,7 +199,7 @@ is called done.**
 ## Platform backup (nightly)
 
 `deploy/hosta/nexus-platform-backup.sh`, timer 01:30 UTC plus up to 15 minutes, archives
-`/var/backups/nexus/nexus-platform-<UTC>.tar.gz.age`, newest 7 kept. A deploy waits while it runs
+`/var/backups/nexus/nexus-platform-<UTC>.tar.gz.age`, newest 5 kept. A deploy waits while it runs
 (`tools/delivery/ops/platform_backup_wait.sh`).
 
 - The database is dumped with `pg_dump -Fc -Z zstd:3`. The restore side needs a PostgreSQL 16 `pg_restore` built with

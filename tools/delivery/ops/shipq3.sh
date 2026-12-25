@@ -198,6 +198,11 @@ rebase_with_rendered_ours() {
 image_transfer_fault() {
   [ -f "$1" ] && grep -qE 'deploy failed \(rc=[0-9]+\) IMAGE_TRANSFER_FAULT;' "$1" && ! ship_live_service_changed "$1"
 }
+# nothing_applied <ship log>: 0 only when the deploy script reported that it stopped before any change
+# (standalone_orchestrate.py writes NOTHING_APPLIED from its "no changes applied") and no module had changed.
+nothing_applied() {
+  [ -f "$1" ] && grep -qE '^deploy failed \(rc=[0-9]+\) NOTHING_APPLIED;' "$1" && ! ship_live_service_changed "$1"
+}
 # Sourced (tests): functions only.
 [ "${BASH_SOURCE[0]}" = "$0" ] || return 0
 OUT=$(cd "$(dirname "$1")" && pwd)/$(basename "$1"); WAIT=$2; BR=$3; TITLE=$4; NOTES=$5; LOG=$6; shift 6
@@ -316,8 +321,12 @@ wait $PRETEST_PID; git -C "$REPO" worktree remove --force $W >/dev/null 2>&1
 # unless the deploy itself failed; ship-runner.sh treats it as INFRA (re-queue, no blame, no fix lane).
 infra_reason=""
 image_fault=0; image_transfer_fault "$S/$LOG.log" && image_fault=1
+# A dirty host checkout: named before the merge (host_dirty), or a deploy that changed nothing (not_applied). Neither is a
+# lane's fault or an infrastructure fault: no rollback, no revert, no fix lane; ship-runner.sh pauses with the reason.
+host_dirty=$(grep -m1 '^HOST_TREE_DIRTY ' "$S/$LOG.log" 2>/dev/null | cut -c1-400)
+not_applied=0; nothing_applied "$S/$LOG.log" && not_applied=1
 # Only a batch that did NOT pass is classified; a passing batch never pauses or rolls back on a word in its log.
-if [ $image_fault = 0 ] && ! grep -q '"e2e": "pass"' $S/$LOG.log \
+if [ $image_fault = 0 ] && [ -z "$host_dirty" ] && [ $not_applied = 0 ] && ! grep -q '"e2e": "pass"' $S/$LOG.log \
    && ! { grep -q '"fast_path": "docs_only", "deployed": false' $S/$LOG.log && grep -q '"merged": "' $S/$LOG.log; }; then
   infra_reason=$(ship_infra_reason "$S/$LOG.log")
 fi
@@ -334,6 +343,10 @@ elif [ -n "$infra_reason" ]; then
   else
     echo "INFRA $BR: live service unchanged; rollback skipped" >> $OUT
   fi
+elif [ -n "$host_dirty" ]; then
+  echo "$host_dirty" >> $OUT
+elif [ $not_applied = 1 ]; then
+  echo "NOTHING_APPLIED $BR: merged, not deployed: the deploy stopped before any change; fleet left as it is" >> $OUT
 elif grep -q '"merged": "' $S/$LOG.log && ! grep -q '"e2e": "pass"' $S/$LOG.log && ! grep -q '"deployed": false' $S/$LOG.log \
    && { ! grep -q '"e2e": "INFRA"' $S/$LOG.log || grep -q 'deploy failed' $S/$LOG.log; } \
    && grep -qE '"e2e": "FAIL"|"module": "|deploy failed' $S/$LOG.log; then
