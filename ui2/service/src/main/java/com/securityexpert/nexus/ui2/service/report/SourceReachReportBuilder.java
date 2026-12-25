@@ -41,6 +41,7 @@ import com.securityexpert.nexus.ui2.persistence.device.inventory.InventoryContex
 import com.securityexpert.nexus.ui2.persistence.device.inventory.InventoryInterface;
 import com.securityexpert.nexus.ui2.persistence.device.inventory.InventoryRun;
 import com.securityexpert.nexus.ui2.persistence.device.inventory.RouteNetworks;
+import com.securityexpert.nexus.ui2.persistence.device.inventory.VirtualSystemLookup;
 import com.securityexpert.nexus.ui2.persistence.ipam.DcNetworkRepository;
 import com.securityexpert.nexus.ui2.policy.PolicySnapshot;
 import com.securityexpert.nexus.ui2.service.ipam.DcNetworkLookup;
@@ -351,23 +352,64 @@ public final class SourceReachReportBuilder implements ReportBuilder {
         return Intervals.union(Intervals.ADDRESS_MAX, out);
     }
 
-    private static List<Network> networks(List<PolicySnapshot.Metadata> policies, Map<String, InventoryRun> runs) {
+    /**
+     * @param carried per target device id whose networks are a virtual system's: the oldest run of the gateways that carry
+     *                it, which is the age of that evidence
+     */
+    private record Networks(List<Network> list, Map<String, Instant> carried) {
+    }
+
+    /**
+     * The interface networks of every policy's targets. A Check Point target without an inventory run of its own, or bound
+     * to a virtual system, takes the networks its gateways hold for the virtual system of exactly its name
+     * ({@link VirtualSystemLookup}); a name not found there adds nothing.
+     */
+    private static Networks networks(Source source, List<PolicySnapshot.Metadata> policies,
+            List<DeviceSummaryRecord> listed, Map<String, InventoryRun> runs) {
         List<Network> out = new ArrayList<>();
+        Map<String, Instant> carried = new HashMap<>();
+        VirtualSystemLookup virtualSystems = null;
         for (PolicySnapshot.Metadata policy : policies) {
             for (PolicySnapshot.Target target : policy.targets()) {
                 InventoryRun run = target.deviceId() == null ? null : runs.get(target.deviceId());
+                if ("CP".equals(policy.vendor()) && target.name() != null && !target.name().isEmpty()
+                        && (run == null || target.context() != null && !target.context().isEmpty())) {
+                    if (virtualSystems == null) virtualSystems = virtualSystems(source, listed, runs);
+                    List<VirtualSystemLookup.Held> held = virtualSystems.find(target.name());
+                    if (!held.isEmpty()) {
+                        for (VirtualSystemLookup.Held member : held) {
+                            add(out, policy.id(), member.context());
+                            if (target.deviceId() != null && member.collectedAt() != null) {
+                                carried.merge(target.deviceId(), member.collectedAt(), (a, b) -> a.isBefore(b) ? a : b);
+                            }
+                        }
+                        continue;
+                    }
+                }
                 if (run == null) continue;
                 for (InventoryContext context : run.contexts()) {
-                    if (!sameContext(policy.vendor(), run, context.context(), target.context())) continue;
-                    for (InventoryInterface face : context.interfaces()) {
-                        for (InventoryAddress address : face.addresses()) {
-                            network(policy.id(), context, face.name(), address).ifPresent(out::add);
-                        }
-                    }
+                    if (sameContext(policy.vendor(), run, context.context(), target.context())) add(out, policy.id(), context);
                 }
             }
         }
-        return out;
+        return new Networks(out, carried);
+    }
+
+    /** The gateways' latest runs, those of policy targets not read a second time. */
+    private static VirtualSystemLookup virtualSystems(Source source, List<DeviceSummaryRecord> listed,
+            Map<String, InventoryRun> runs) {
+        Map<String, InventoryRun> all = new HashMap<>(runs);
+        source.latestInventory(listed.stream().filter(VirtualSystemLookup::checkPoint).map(DeviceSummaryRecord::deviceId)
+                .filter(id -> !runs.containsKey(id)).toList()).forEach(run -> all.put(run.deviceId(), run));
+        return new VirtualSystemLookup(listed, id -> Optional.ofNullable(all.get(id)));
+    }
+
+    private static void add(List<Network> out, String policyId, InventoryContext context) {
+        for (InventoryInterface face : context.interfaces()) {
+            for (InventoryAddress address : face.addresses()) {
+                network(policyId, context, face.name(), address).ifPresent(out::add);
+            }
+        }
     }
 
     /**
@@ -427,8 +469,30 @@ public final class SourceReachReportBuilder implements ReportBuilder {
     /** The answer of one run before it is written: the report and the screen are two writings of this. */
     record Computed(Pasted pasted, List<PolicySnapshot.Metadata> catalog, List<PolicySnapshot.Metadata> firewalls,
             Map<String, DeviceSummaryRecord> devices, List<String> targets, Map<String, InventoryRun> runs,
-            List<Network> networks, List<NoEntry> noEntry, Map<String, PolicySnapshot.Metadata> used,
-            Set<String> unavailable, List<Group> groups, int evaluated) {
+            Map<String, Instant> carried, List<Network> networks, List<NoEntry> noEntry,
+            Map<String, PolicySnapshot.Metadata> used, Set<String> unavailable, List<Group> groups, int evaluated) {
+
+        /** When the inventory behind a target's networks was collected; {@code null}: none is stored. */
+        Instant inventoryAt(String deviceId) {
+            Instant virtualSystem = carried.get(deviceId);
+            if (virtualSystem != null) return virtualSystem;
+            InventoryRun run = runs.get(deviceId);
+            return run == null ? null : run.collectedAt();
+        }
+
+        boolean hasInventory(String deviceId) {
+            return carried.containsKey(deviceId) || runs.containsKey(deviceId);
+        }
+
+        /**
+         * The firewall policies no interface network is known of: an address or destination behind them is found nowhere,
+         * which is not the same as no firewall holding it.
+         */
+        List<String> withoutNetworks() {
+            Set<String> known = new java.util.HashSet<>();
+            networks.forEach(n -> known.add(n.policyId()));
+            return firewalls.stream().map(PolicySnapshot.Metadata::id).filter(id -> !known.contains(id)).toList();
+        }
     }
 
     /**
@@ -453,7 +517,8 @@ public final class SourceReachReportBuilder implements ReportBuilder {
         Map<String, InventoryRun> runs = new HashMap<>();
         checkpoint.run();
         source.latestInventory(targets).forEach(run -> runs.put(run.deviceId(), run));
-        List<Network> networks = networks(firewalls, runs);
+        Networks found = networks(source, firewalls, listed, runs);
+        List<Network> networks = found.list();
 
         // Which policy the traffic of each source enters.
         Map<String, List<String>> byEntry = new LinkedHashMap<>();
@@ -499,8 +564,8 @@ public final class SourceReachReportBuilder implements ReportBuilder {
             same.forEach((answer, sources) -> groups.add(new Group(sources, entry.get(), answer.rows(), answer.entryRules(),
                     answer.destinationAny(), answer.rowsLeftOut())));
         }
-        return new Computed(pasted, catalog, firewalls, devices, targets, runs, networks, noEntry, used, unavailable, groups,
-                evaluated);
+        return new Computed(pasted, catalog, firewalls, devices, targets, runs, found.carried(), networks, noEntry, used,
+                unavailable, groups, evaluated);
     }
 
     @Override
@@ -545,6 +610,12 @@ public final class SourceReachReportBuilder implements ReportBuilder {
             notices.add("The data center network table could not be read; no path was checked against it.");
         }
         pastedNotices(pasted, ctx.caller().maskedView(), notices);
+        List<String> unknownNetworks = computed.withoutNetworks();
+        if (!unknownNetworks.isEmpty()) {
+            notices.add(unknownNetworks.size() + " of " + firewalls.size() + " firewall policies have no known network, so an "
+                    + "address or destination behind them is not found; that is not proof that no firewall holds it: "
+                    + named(unknownNetworks.stream().map(labels::get).sorted().toList()));
+        }
 
         Map<String, List<String>> unread = new LinkedHashMap<>();
         for (NoEntry none : computed.noEntry()) {
@@ -595,8 +666,8 @@ public final class SourceReachReportBuilder implements ReportBuilder {
         List<PlaneAsOf> planes = new ArrayList<>();
         planes.add(plane("Policy snapshots", used.values().stream().map(p -> instant(p.collectedAt())).toList(),
                 firewalls.size(), "firewall policies", ctx.now()));
-        planes.add(plane("Inventory interfaces", targets.stream().map(runs::get)
-                .map(run -> run == null ? null : run.collectedAt()).toList(), targets.size(), "policy firewalls", ctx.now()));
+        planes.add(plane("Inventory interfaces", targets.stream().map(computed::inventoryAt).toList(), targets.size(),
+                "policy firewalls", ctx.now()));
 
         List<Kpi> kpis = new ArrayList<>();
         kpis.add(new Kpi("Source addresses evaluated", Integer.toString(evaluated), "INFO"));
@@ -604,6 +675,8 @@ public final class SourceReachReportBuilder implements ReportBuilder {
         kpis.add(new Kpi("Entry rules that match", Integer.toString(groups.stream().mapToInt(Group::entryRules).sum()), "INFO"));
         kpis.add(new Kpi("Rule and destination rows", Integer.toString(groups.stream().mapToInt(g -> g.rows().size()).sum()), "INFO"));
         kpis.add(new Kpi("Firewall policies in the matrix", Integer.toString(compared), "INFO"));
+        kpis.add(new Kpi("Firewall policies without a known network", Integer.toString(unknownNetworks.size()),
+                unknownNetworks.isEmpty() ? "INFO" : "UNKNOWN"));
         Map<CellValue, Integer> values = new EnumMap<>(CellValue.class);
         groups.forEach(g -> g.rows().forEach(r -> r.others().forEach(c -> values.merge(c.value(), 1, Integer::sum))));
         for (CellValue value : CellValue.values()) {
@@ -622,8 +695,7 @@ public final class SourceReachReportBuilder implements ReportBuilder {
         }
 
         int noTargets = catalog.size() - firewalls.size();
-        Table method = writer.method(groups, used, devices, runs, pasted, noTargets, unavailable.size(), noEntry, graph,
-                follower == null ? 0 : follower.walks());
+        Table method = writer.method(computed, noTargets, graph, follower == null ? 0 : follower.walks());
         Section section = new Section("source_reach", "Source reach across firewalls", planes, kpis,
                 List.of(paths, summary, matrix, ports, method), List.of());
         return ReportBuilder.document(ctx, planes, notices, List.of(section));
@@ -1077,9 +1149,13 @@ public final class SourceReachReportBuilder implements ReportBuilder {
 
         // -------------------------------------------------------------- method
 
-        Table method(List<Group> groups, Map<String, PolicySnapshot.Metadata> used, Map<String, DeviceSummaryRecord> devices,
-                Map<String, InventoryRun> runs, Pasted pasted, int noTargets, int unavailable, int noEntry,
-                TopologyGraph graph, int walks) {
+        Table method(Computed computed, int noTargets, TopologyGraph graph, int walks) {
+            List<Group> groups = computed.groups();
+            Map<String, PolicySnapshot.Metadata> used = computed.used();
+            Map<String, DeviceSummaryRecord> devices = computed.devices();
+            Pasted pasted = computed.pasted();
+            int unavailable = computed.unavailable().size();
+            int noEntry = computed.noEntry().size();
             List<List<Cell>> rows = new ArrayList<>();
             java.util.function.BiConsumer<String, String> add = (what, value) -> rows.add(List.of(Cell.text(what), projected(value)));
             add.accept("Basis", "From the rules only. The matrix is from the rules only and proves no path: whether traffic "
@@ -1092,6 +1168,9 @@ public final class SourceReachReportBuilder implements ReportBuilder {
             add.accept("Route walks computed (limit " + RouteFollower.DEFAULT_WALKS + ")", Integer.toString(walks));
             add.accept("Entry policy", "Chosen in the request, or the one policy whose firewall has an interface on the "
                     + "source's narrowest connected network in the inventory.");
+            add.accept("Virtual systems", "A Check Point virtual firewall without an inventory of its own has the networks "
+                    + "of the gateways that report a virtual system of exactly its name; a name two unrelated gateways "
+                    + "report is not used.");
             add.accept("Destination is behind", "Named only when the destination lies in the interface network of exactly one "
                     + "policy's firewalls.");
             add.accept("Unknown results", "Zone or interface limited rules are not resolved (zone networks are not read), and an "
@@ -1109,12 +1188,13 @@ public final class SourceReachReportBuilder implements ReportBuilder {
             add.accept("Addresses without an entry policy", Integer.toString(noEntry));
             add.accept("Stored policies installed on no firewall, not in the matrix", Integer.toString(noTargets));
             add.accept("Stored policies that could not be read", Integer.toString(unavailable));
+            add.accept("Firewall policies without a known network", Integer.toString(computed.withoutNetworks().size()));
             used.values().stream().sorted(Comparator.comparing((PolicySnapshot.Metadata p) -> labels.get(p.id())))
                     .forEach(p -> {
                         long enrolled = p.targets().stream().map(PolicySnapshot.Target::deviceId)
                                 .filter(id -> id != null && devices.containsKey(id)).distinct().count();
                         long read = p.targets().stream().map(PolicySnapshot.Target::deviceId)
-                                .filter(id -> id != null && runs.containsKey(id)).distinct().count();
+                                .filter(id -> id != null && computed.hasInventory(id)).distinct().count();
                         add.accept("Snapshot time: " + labels.get(p.id()), (p.collectedAt() == null ? "unknown" : p.collectedAt())
                                 + "; inventory read for " + read + " of " + Math.max(enrolled, p.targets().size())
                                 + " firewalls");

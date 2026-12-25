@@ -35,6 +35,7 @@ const answer: SourceReachAnswer = {
     cell("edge-id", "UNKNOWN"),
   ],
   moreRows: 0, unresolved: [], unreadable: [], sourcesBeyondLimit: 0, maxSources: 20, policiesNotRead: [],
+  policiesWithoutNetworks: [], firewallPolicies: 3,
 };
 
 const json = (body: unknown, status = 200, headers: Record<string, string> = {}) =>
@@ -179,6 +180,12 @@ describe("Source reach", () => {
     expect(await screen.findByText(/no permit rule of POL-ENTRY \[FW-JULIET-06\] matches/)).toBeInTheDocument();
     expect(screen.getByText(/2 permit rules allow destination ANY/)).toBeInTheDocument();
     expect(screen.getByTestId("source-reach-no-rows")).toHaveTextContent("No destination");
+  });
+
+  it("says how many firewall policies have no known network and names them", async () => {
+    stub(() => json({ ...answer, policiesWithoutNetworks: ["POL-VIRTUAL [FW-TANGO-04]"] }));
+    await show();
+    expect(await screen.findByText(/1 of 3 firewall policies have no known network: POL-VIRTUAL \[FW-TANGO-04\]\./)).toBeInTheDocument();
   });
 
   it("does not send an empty list", async () => {
