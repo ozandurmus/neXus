@@ -180,7 +180,8 @@ describe("ready-made rule queries", () => {
       return reply({
         run, unknownTargets: [], repeatedNames: [], targetsNotTaken: 0, warnings: [],
         firewalls: [{ ...firewalls[0]!, ownNetworksMissing: "NOT_IN_INVENTORY" },
-          { ...firewalls[0]!, firewallNo: 2, firewall: "FW-JULIET-VS1", networksByVirtualSystemName: true }],
+          { ...firewalls[0]!, firewallNo: 2, firewall: "FW-JULIET-VS1", networksByVirtualSystemName: true,
+            accessListBindingsFrom: "TUFIN_INTERFACE_LIST" }],
         ownNetworkGaps: [{ firewall: "FW-TANGO-04", publicNetworksOnly: true, reason: "NOT_IN_INVENTORY" }],
       });
     });
@@ -192,6 +193,7 @@ describe("ready-made rule queries", () => {
     expect(summary.textContent).toContain(words);
     expect(within(summary).getByText("IN PART")).toBeInTheDocument();
     expect(summary.textContent).toContain("interface networks found by virtual system name");
+    expect(summary.textContent).toContain("access lists bound to interfaces from Tufin's interface list");
     expect(await screen.findByText(/On 1 firewalls rules towards other addresses behind this firewall were not judged\./))
       .toBeInTheDocument();
   });

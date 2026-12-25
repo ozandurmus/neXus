@@ -236,6 +236,168 @@ class TufinRuleQueryRunnerTest {
         assertEquals(List.of(API), requests);
     }
 
+    // ------------------------------------------------------------------ a Cisco ASA's interface list
+
+    private static final String INTERFACES = API + "/7/interfaces";
+
+    private static String asaRule(int number, String accessList) {
+        return """
+                {"id":%d,"uid":"uid-%d","rule_number":%d,"name":"synthetic-%d","action":"permit","disabled":false,
+                 "binding":[{"acl":{"name":"%s"}}],"src_network":[{"display_name":"Any"}],
+                 "dst_network":[{"uid":"u-web","name":"web-host"}],"dst_service":[{"uid":"u-https","name":"https"}],
+                 "users":[{"name":"Any"}]}""".formatted(1000 + number, number, number, number, accessList);
+    }
+
+    /** One ASA whose rule list names the lists acl-one (rule 1) and acl-two (rule 2); the second rule list may be given. */
+    private void asa(String vendor, String model, String ruleList, PinnedManagementGet.Reply interfaces) {
+        server = path -> {
+            if (path.equals(API)) {
+                return ok("{\"devices\":{\"device\":{\"id\":7,\"name\":\"FW-JULIET-06\",\"vendor\":\"" + vendor
+                        + "\",\"model\":\"" + model + "\"}}}");
+            }
+            if (path.startsWith(API + "/7/rules?")) return ok(ruleList);
+            if (path.startsWith(API + "/7/network_objects?")) return ok(NETWORK_OBJECTS);
+            if (path.startsWith(API + "/7/services?")) return ok(SERVICES);
+            if (path.equals(INTERFACES)) return interfaces;
+            return status(404);
+        };
+    }
+
+    private void asa(PinnedManagementGet.Reply interfaces) {
+        asa("Cisco", "asa", "{\"rules\":{\"rule\":[" + asaRule(1, "acl-one") + "," + asaRule(2, "acl-two") + "]}}",
+                interfaces);
+        store.reset();
+        requests.clear();
+        run("OPEN_FROM_INTERNET", "FW-JULIET-06");
+    }
+
+    private static PinnedManagementGet.Reply interfaces(String... entries) {
+        return ok("{\"interfaces\":{\"interface\":[" + String.join(",", entries) + "]}}");
+    }
+
+    private static String iface(String name, String accessList, String direction, boolean global) {
+        return "{\"name\":\"" + name + "\",\"acl_name\":\"" + accessList + "\",\"direction\":\"" + direction
+                + "\",\"global\":" + global + ",\"ip\":\"192.0.2.1\"}";
+    }
+
+    private List<String> openRules() {
+        return store.rows.get(1).stream().filter(r -> "HIT".equals(r.section()))
+                .map(r -> r.ruleJson().replaceAll("(?s).*\"ruleName\":\"([^\"]*)\".*", "$1")).toList();
+    }
+
+    private void assertBound(String... rules) {
+        TufinRuleQueryStore.Firewall firewall = store.firewalls.get(1);
+        assertEquals("DONE", firewall.state(), firewall.notReadReason());
+        assertEquals(List.of(rules), openRules());
+        assertTrue(firewall.summaryJson().contains("\"accessListBindingsFrom\":\"TUFIN_INTERFACE_LIST\""),
+                firewall.summaryJson());
+        assertEquals(1, requests.stream().filter(INTERFACES::equals).count());
+    }
+
+    private void assertNotBound() {
+        assertEquals("NOT_READ", store.firewalls.get(1).state());
+        assertEquals("NO_ACCESS_LIST_BINDINGS", store.firewalls.get(1).notReadReason());
+        assertTrue(store.rows.get(1).isEmpty());
+    }
+
+    @Test
+    void anAccessListIsBoundToTheInterfaceThatNamesItAndAListNoInterfaceNamesStaysUnbound() {
+        asa(interfaces(iface("outside", "acl-one", "in", false), iface("inside", "ACL-TWO", "in", false)));
+
+        assertBound("synthetic-1");
+        assertTrue(store.firewalls.get(1).summaryJson().contains("\"LIST_NOT_BOUND\":1"),
+                store.firewalls.get(1).summaryJson());
+    }
+
+    @Test
+    void anAccessListOnTwoInterfacesIsBoundToBoth() {
+        asa(interfaces(iface("inside", "acl-one", "inbound", false), iface("outside", "acl-one", "inbound", false),
+                iface("inside", "acl-two", "inbound", false)));
+
+        assertBound("synthetic-1");
+    }
+
+    @Test
+    void aGlobalListIsBoundAsGlobal() {
+        asa(interfaces(iface("", "acl-two", "", true)));
+
+        assertBound("synthetic-2");
+    }
+
+    @Test
+    void theDirectionOfTheInterfaceCounts() {
+        asa(interfaces(iface("outside", "acl-one", "out", false), iface("outside", "acl-two", "in", false)));
+
+        assertBound("synthetic-2");
+    }
+
+    @Test
+    void anEmptyOrUnknownDirectionIsNotGuessed() {
+        asa(interfaces(iface("outside", "acl-one", "", false), iface("outside", "acl-two", "sideways", false)));
+
+        assertNotBound();
+        assertFalse(store.firewalls.get(1).summaryJson() != null
+                && store.firewalls.get(1).summaryJson().contains("accessListBindingsFrom"));
+    }
+
+    @Test
+    void aSingleInterfaceGivenAsAnObjectIsRead() {
+        asa(ok("{\"interfaces\":{\"interface\":" + iface("outside", "acl-one", "in", false) + "}}"));
+
+        assertBound("synthetic-1");
+    }
+
+    @Test
+    void anInterfaceListThatIsUnreadableEmptyOrNamesNoListLeavesTheFirewallNotRead() {
+        for (PinnedManagementGet.Reply reply : List.of(ok("not json"), status(404), ok("{}"), ok("{\"interfaces\":\"\"}"),
+                ok("{\"interfaces\":{}}"), ok("{\"interfaces\":{\"interface\":{\"name\":\"outside\"}}}"))) {
+            asa(reply);
+
+            assertEquals("DONE", store.state);
+            assertNotBound();
+        }
+    }
+
+    @Test
+    void anUnreadableInterfaceListLeavesTheOtherQueriesAsTheyWere() {
+        asa("Cisco", "asa", "{\"rules\":{\"rule\":[" + asaRule(1, "acl-one") + "]}}", status(500));
+
+        store.reset();
+        requests.clear();
+        run("ANY_ANY", "FW-JULIET-06");
+
+        assertEquals("DONE", store.firewalls.get(1).state(), store.firewalls.get(1).notReadReason());
+        assertFalse(store.firewalls.get(1).summaryJson().contains("accessListBindingsFrom"));
+        // As often as the pages of the other lists.
+        assertEquals(3, requests.stream().filter(INTERFACES::equals).count());
+    }
+
+    @Test
+    void aRefusedLoginOnTheInterfaceListEndsTheRun() {
+        asa(status(401));
+
+        assertEquals("FAILED", store.state);
+        assertEquals("AUTH_REFUSED", store.failure);
+    }
+
+    @Test
+    void noInterfaceListIsAskedWhenTheRuleListBindsOrTheDeviceIsNoAsa() {
+        String bound = asaRule(1, "acl-one").replace("{\"name\":\"acl-one\"}",
+                "{\"name\":\"acl-one\",\"interfaces\":{\"interface\":{\"name\":\"outside\"}}}");
+        asa("Cisco", "asa", "{\"rules\":{\"rule\":[" + bound + "," + asaRule(2, "acl-two") + "]}}", status(500));
+        run("OPEN_FROM_INTERNET", "FW-JULIET-06");
+        assertEquals("DONE", store.firewalls.get(1).state(), store.firewalls.get(1).notReadReason());
+        assertEquals(List.of("synthetic-1"), openRules());
+        assertEquals(0, asked("/interfaces"));
+
+        for (String[] other : new String[][] {{"Cisco", "router"}, {"PaloAltoNetworks", "asa"}, {"Checkpoint", "cp_gateway"}}) {
+            store.reset();
+            asa(other[0], other[1], "{\"rules\":{\"rule\":[" + asaRule(1, "acl-one") + "]}}", status(500));
+            run("ANY_ANY", "FW-JULIET-06");
+            assertEquals(0, asked("/interfaces"), other[0] + " " + other[1]);
+        }
+    }
+
     // ------------------------------------------------------------------ paging
 
     @Test

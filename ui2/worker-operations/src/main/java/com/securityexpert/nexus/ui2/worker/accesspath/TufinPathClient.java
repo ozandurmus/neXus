@@ -25,8 +25,8 @@ import com.securityexpert.nexus.ui2.worker.transport.xmlapi.PanCredentialMateria
  * The requests the access path report sends to Tufin SecureTrack
  * (PO_DECISION_RECORD_2026_12_23_TUFIN_DIRECT_QUERY.md): the topology path, the device list, the rule search, and the network
  * objects and services of a device; for the rule queries also the whole rule, object and service lists of a device, page by
- * page. Every one is a GET, built here from typed values only and checked against the approved
- * shapes before it is sent. A timeout, a cut answer, an unreadable answer or a server error is tried once more; a refused
+ * page, and for a Cisco ASA its interface list. Every one is a GET, built here from typed values only and checked against the
+ * approved shapes before it is sent. A timeout, a cut answer, an unreadable answer or a server error is tried once more; a refused
  * credential or an unproven certificate is not, ends the run, and no further request is sent. Neither the header, the answer
  * nor an address is logged or put in an exception.
  */
@@ -57,7 +57,8 @@ final class TufinPathClient implements AccessPathEngine {
             Pattern.compile(API + "/rule_search/" + NUMBER + "\\?search_text=uid%3A" + ENCODED + "{1,200}&start=0&count=5"),
             Pattern.compile(API + "/devices/" + NUMBER + "/" + KINDS + "/" + NUMBER + "(," + NUMBER + "){0,39}"),
             Pattern.compile(API + "/devices/" + NUMBER + "/" + KINDS + "\\?name=" + ENCODED + "{1,1000}&start=0&count=50"),
-            Pattern.compile(API + "/devices/" + NUMBER + "/(rules|network_objects|services)\\?start=[0-9]{1,7}&count=1000"));
+            Pattern.compile(API + "/devices/" + NUMBER + "/(rules|network_objects|services)\\?start=[0-9]{1,7}&count=1000"),
+            Pattern.compile(API + "/devices/" + NUMBER + "/interfaces"));
 
     /** The two object lists of a device; {@code item} is the field one element is written under. */
     enum Kind {
@@ -149,6 +150,11 @@ final class TufinPathClient implements AccessPathEngine {
     static String page(String deviceId, Listing listing, int start) {
         if (!isId(deviceId) || start < 0 || start > 9_999_999) throw notAllowed();
         return DEVICES + "/" + deviceId + "/" + listing.list + "?start=" + start + "&count=" + PAGE_ROWS;
+    }
+
+    static String interfaces(String deviceId) {
+        if (!isId(deviceId)) throw notAllowed();
+        return DEVICES + "/" + deviceId + "/interfaces";
     }
 
     private static String encoded(String value) {

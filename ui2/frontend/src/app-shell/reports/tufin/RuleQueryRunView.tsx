@@ -304,6 +304,8 @@ function FirewallCell({ firewall: f, type }: { readonly firewall: RuleQueryFirew
       {publicOnlyWords(type, f.ownNetworksMissing)}</Typography>}
     {f.networksByVirtualSystemName && <Typography variant="caption" display="block">
       interface networks found by virtual system name</Typography>}
+    {f.accessListBindingsFrom === "TUFIN_INTERFACE_LIST" && <Typography variant="caption" display="block">
+      access lists bound to interfaces from Tufin's interface list</Typography>}
     {inbound && !f.ownNetworksMissing && f.inventoryCollectedAt && <Typography variant="caption" display="block" sx={{ color: m3.onSurfaceVar }}>
       interface networks of <Ts at={f.inventoryCollectedAt} /></Typography>}
   </>;

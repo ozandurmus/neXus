@@ -85,6 +85,8 @@ export interface RuleQueryFirewall {
   /** The interface networks are those of the virtual system its gateways report under this name. */
   readonly networksByVirtualSystemName?: boolean;
   readonly counts?: RuleQueryCounts;
+  /** Set when the rule list bound no access list and the device's interface list did. */
+  readonly accessListBindingsFrom?: "TUFIN_INTERFACE_LIST";
   /** The asked names that are not Tufin names and stand for this line. */
   readonly askedAs?: readonly { readonly name: string; readonly via: RuleQueryVia; readonly byAddress?: boolean }[];
   /** A management domain or device group on an internet query: the firewalls its policy is bound to. */
