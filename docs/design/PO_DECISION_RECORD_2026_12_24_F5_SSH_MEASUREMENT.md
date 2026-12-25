@@ -9,6 +9,10 @@ and it is not edited in place.
 
 **Note 2026-12-25.** The first run on 2026-12-25 was refused at login and sent no command.
 
+**Note 2026-12-25 (second run).** The second run answered: software 21.1, all ten commands, each in under 60 ms, no pager
+prompt, no secret-shaped property; S8, S9 and S10 were `EMPTY`. The names and counts are read into
+`F5_REGULAR_READ_CONTRACT_2026_12_25.md` (DRAFT) section 1. This approves nothing further.
+
 No regular read is approved. No collection, schedule or capability step may issue these commands.
 
 ## 1. Why
