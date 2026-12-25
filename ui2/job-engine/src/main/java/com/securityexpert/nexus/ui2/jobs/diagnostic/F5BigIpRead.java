@@ -19,12 +19,13 @@ import com.securityexpert.nexus.ui2.platform.ActionClass;
  * platform scope. The literals and timeouts are those of {@link F5BigIpSshMeasurement}: the measurement and the regular read
  * send the same bytes.
  *
- * <p>Today one job issues from here, the confirm started by hand ({@value #CONFIRM_CAPABILITY}: S1 once). The regular read
- * ({@code f5_bigip_topology_read}) is a later lane.</p>
+ * <p>Two jobs issue from here, both started by hand only: the confirm ({@value #CONFIRM_CAPABILITY}: S1 once) and the regular
+ * read ({@value #CAPABILITY}: S1 to S10). No schedule exists.</p>
  */
 public final class F5BigIpRead {
     private F5BigIpRead() {}
 
+    public static final String CAPABILITY = "f5_bigip_topology_read";
     /** {@code ConfirmCapabilityIds.DEVICE_CONFIRM_F5_BIGIP}. */
     public static final String CONFIRM_CAPABILITY = "device_confirm_f5_bigip";
     public static final String VENDOR = F5BigIpSshMeasurement.VENDOR;
@@ -37,11 +38,14 @@ public final class F5BigIpRead {
     public static final List<Row> CONFIRM_ROWS = List.of(Row.S1);
 
     /**
-     * The only jobs that may be admitted against an F5 unit (contract 3 and 8): its confirm and the two approved
+     * The only jobs that may be admitted against an F5 unit (contract 3 and 8): its confirm, its read and the two approved
      * measurements. Inventory, backup, configuration, compliance, failover and every other job are refused at admission.
      */
-    public static final Set<String> DEVICE_CAPABILITIES = Set.of(CONFIRM_CAPABILITY, F5BigIpSshMeasurement.CAPABILITY,
-            F5BigIpCommandMeasurement.CAPABILITY);
+    public static final Set<String> DEVICE_CAPABILITIES = Set.of(CONFIRM_CAPABILITY, CAPABILITY,
+            F5BigIpSshMeasurement.CAPABILITY, F5BigIpCommandMeasurement.CAPABILITY);
+
+    /** The jobs that log in with the unit's account for the confirm or the regular read (contract 4.3). */
+    public static final List<String> LOGIN_JOB_TYPES = List.of(CONFIRM_CAPABILITY, CAPABILITY);
 
     public static String gateId(Row row) {
         return "f5_read_" + row.name().toLowerCase(Locale.ROOT);

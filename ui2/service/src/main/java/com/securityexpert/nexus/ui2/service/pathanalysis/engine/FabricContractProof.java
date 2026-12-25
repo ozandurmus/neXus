@@ -28,8 +28,8 @@ import com.securityexpert.nexus.ui2.service.report.Freshness;
  * The rule of proof on top of {@link FabricContractDecision} (ACI-contracts amendment 2026-12-25 §2, §5.7 and §5.12 to
  * §5.17, lane L4). Pure. An unread construct is not an absent one: an answer stands only when every construct that could
  * change it is proven absent, and every class and count it used is from the latest run and inside the freshness limit.
- * An unenforced VRF needs no proof of absence (§5.6). Nothing stores the counts yet: callers pass
- * {@link Constructs#NOT_READ}, so no answer of an enforced VRF is decided until lane L6.
+ * An unenforced VRF needs no proof of absence (§5.6). Nothing stores the counts yet, so no answer of an enforced VRF is
+ * decided on stored data until lane L6.
  */
 final class FabricContractProof {
     private FabricContractProof() {
@@ -43,25 +43,31 @@ final class FabricContractProof {
 
     /** The count reads of §7 B, one per APIC class. A construct is absent only when all of its classes count 0. */
     enum CountClass {
-        FV_RS_PROT_BY(Construct.TABOO),
-        FV_RS_CONS_IF(Construct.CONTRACT_INTERFACE),
-        VZ_RS_ANY_TO_CONS_IF(Construct.CONTRACT_INTERFACE),
-        FV_RS_SEC_INHERITED(Construct.CONTRACT_INHERITANCE),
-        FV_RS_INTRA_EPG(Construct.INTRA_GROUP_CONTRACT),
-        VZ_PROV_LBL(Construct.LABEL_OR_EXCEPTION),
-        VZ_CONS_LBL(Construct.LABEL_OR_EXCEPTION),
-        VZ_PROV_SUBJ_LBL(Construct.LABEL_OR_EXCEPTION),
-        VZ_CONS_SUBJ_LBL(Construct.LABEL_OR_EXCEPTION),
-        VZ_PROV_CTRCT_LBL(Construct.LABEL_OR_EXCEPTION),
-        VZ_CONS_CTRCT_LBL(Construct.LABEL_OR_EXCEPTION),
-        VZ_EXCEPTION(Construct.LABEL_OR_EXCEPTION),
-        FV_ESG(Construct.ENDPOINT_SECURITY_GROUP),
-        L2_EXT_INST_P(Construct.L2OUT_GROUP);
+        FV_RS_PROT_BY("fvRsProtBy", Construct.TABOO),
+        FV_RS_CONS_IF("fvRsConsIf", Construct.CONTRACT_INTERFACE),
+        VZ_RS_ANY_TO_CONS_IF("vzRsAnyToConsIf", Construct.CONTRACT_INTERFACE),
+        FV_RS_SEC_INHERITED("fvRsSecInherited", Construct.CONTRACT_INHERITANCE),
+        FV_RS_INTRA_EPG("fvRsIntraEpg", Construct.INTRA_GROUP_CONTRACT),
+        VZ_PROV_LBL("vzProvLbl", Construct.LABEL_OR_EXCEPTION),
+        VZ_CONS_LBL("vzConsLbl", Construct.LABEL_OR_EXCEPTION),
+        VZ_PROV_SUBJ_LBL("vzProvSubjLbl", Construct.LABEL_OR_EXCEPTION),
+        VZ_CONS_SUBJ_LBL("vzConsSubjLbl", Construct.LABEL_OR_EXCEPTION),
+        VZ_PROV_CTRCT_LBL("vzProvCtrctLbl", Construct.LABEL_OR_EXCEPTION),
+        VZ_CONS_CTRCT_LBL("vzConsCtrctLbl", Construct.LABEL_OR_EXCEPTION),
+        VZ_EXCEPTION("vzException", Construct.LABEL_OR_EXCEPTION),
+        FV_ESG("fvESg", Construct.ENDPOINT_SECURITY_GROUP),
+        L2_EXT_INST_P("l2extInstP", Construct.L2OUT_GROUP);
 
+        private final String apicClass;
         private final Construct construct;
 
-        CountClass(Construct construct) {
+        CountClass(String apicClass, Construct construct) {
+            this.apicClass = apicClass;
             this.construct = construct;
+        }
+
+        String apicClass() {
+            return apicClass;
         }
     }
 
@@ -259,6 +265,11 @@ final class FabricContractProof {
             classes.add(group.kind() == GroupKind.EXTERNAL_EPG ? PolicyClass.A5 : PolicyClass.A3);
         }
         return classes;
+    }
+
+    /** The age reason of an unenforced VRF's answer between groups that cannot differ in it (§5.6), else null. */
+    static String unenforcedAge(Evidence evidence) {
+        return age(EnumSet.of(PolicyClass.A1), evidence);
     }
 
     /** Null when every class is from the latest run and fresh. */

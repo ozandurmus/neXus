@@ -84,6 +84,14 @@ class F5BigIpReadTest {
     }
 
     @Test
+    void theReadAndTheConfirmAreTheLoginJobsAndBothAreAdmissibleAgainstAnF5() {
+        assertEquals("f5_bigip_topology_read", F5BigIpRead.CAPABILITY);
+        assertFalse(ConfirmCapabilityIds.isConfirmCapability(F5BigIpRead.CAPABILITY));
+        assertEquals(List.of(F5BigIpRead.CONFIRM_CAPABILITY, F5BigIpRead.CAPABILITY), F5BigIpRead.LOGIN_JOB_TYPES);
+        assertTrue(F5BigIpRead.DEVICE_CAPABILITIES.containsAll(F5BigIpRead.LOGIN_JOB_TYPES));
+    }
+
+    @Test
     void theRegularGateResolvesOnlyTheSignedOffRows() {
         List<GateRow> all = fixture();
         GateRegistryPort registry = key -> all.stream().filter(r -> r.key().equals(key)).toList();

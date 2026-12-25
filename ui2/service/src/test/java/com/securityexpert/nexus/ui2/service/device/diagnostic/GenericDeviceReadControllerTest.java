@@ -20,6 +20,7 @@ import org.springframework.mock.web.MockHttpServletRequest;
 
 import com.securityexpert.nexus.ui2.jobs.admission.AdmissionResult;
 import com.securityexpert.nexus.ui2.jobs.admission.JobAdmissionService;
+import com.securityexpert.nexus.ui2.persistence.artefact.CredentialFailureAlertRepository;
 import com.securityexpert.nexus.ui2.persistence.device.DeviceRecord;
 import com.securityexpert.nexus.ui2.persistence.device.DeviceRepository;
 import com.securityexpert.nexus.ui2.persistence.device.DeviceSummaryRecord;
@@ -30,8 +31,7 @@ import com.securityexpert.nexus.ui2.service.security.ActionRegistry;
 import com.securityexpert.nexus.ui2.service.security.GateChainInterceptor;
 
 /**
- * "Read now": a DRAFT switch, APIC, NetScaler or F5 is confirmed, an enrolled one is read (an F5 has no read yet), nothing
- * else starts a job.
+ * "Read now": a DRAFT switch, APIC, NetScaler or F5 is confirmed, an enrolled one is read, nothing else starts a job.
  */
 class GenericDeviceReadControllerTest {
 
@@ -139,8 +139,39 @@ class GenericDeviceReadControllerTest {
         assertEquals("CONFIRM_REQUESTED", controller.read("lb-2", request()).getBody().get("outcome"));
         when(apicJobs.activeF5Logins()).thenReturn(2);
         assertEquals("SOURCE_RUN_LIMIT_REACHED", controller.read("lb-2", request()).getBody().get("error"));
-        // An enrolled F5 has no regular read yet.
-        assertEquals("NO_REGULAR_READ_FOR_THIS_KIND", controller.read("lb-in", request()).getBody().get("error"));
+    }
+
+    @Test
+    void anEnrolledF5IsReadOneUnitPerStartAndNeverAfterARefusedLoginOfItsAccount() {
+        device("lb-in", "f5_bigip", DeviceEnrollmentState.ENROLLED, false);
+        device("lb-draft", "f5_bigip", DeviceEnrollmentState.DRAFT, false);
+        CredentialFailureAlertRepository alerts = mock(CredentialFailureAlertRepository.class);
+        var holding = new GenericDeviceReadController(devices, admission, apicJobs, null, null, alerts);
+        when(admission.submit(anyString(), anyString(), anyString(), anyString(), anyString()))
+                .thenReturn(new AdmissionResult.Admitted("job-1"));
+
+        when(apicJobs.running("lb-in")).thenReturn(true);
+        assertEquals("RUN_ALREADY_ACTIVE", holding.read("lb-in", request()).getBody().get("error"));
+        when(apicJobs.running("lb-in")).thenReturn(false);
+        when(apicJobs.f5LoginRunning("cred-1")).thenReturn(true);
+        assertEquals("F5_CREDENTIAL_IN_USE", holding.read("lb-in", request()).getBody().get("error"));
+        when(apicJobs.f5LoginRunning("cred-1")).thenReturn(false);
+        when(alerts.hasOpenAlert("cred-1")).thenReturn(true);
+        assertEquals("F5_CREDENTIAL_HOLD", holding.read("lb-in", request()).getBody().get("error"));
+        verify(admission, never()).submit(anyString(), anyString(), anyString(), anyString(), anyString());
+
+        // While held, the confirm stays open by hand, one unit alone, also when a unit of the account has logged in.
+        device("lb-other", "f5_bigip", DeviceEnrollmentState.ENROLLED, false);
+        when(devices.listGeneric()).thenReturn(List.of(summary("lb-other", DeviceEnrollmentState.ENROLLED)));
+        when(apicJobs.activeF5Logins()).thenReturn(1);
+        assertEquals("SOURCE_RUN_LIMIT_REACHED", holding.read("lb-draft", request()).getBody().get("error"));
+        when(apicJobs.activeF5Logins()).thenReturn(0);
+        assertEquals("CONFIRM_REQUESTED", holding.read("lb-draft", request()).getBody().get("outcome"));
+
+        when(alerts.hasOpenAlert("cred-1")).thenReturn(false);
+        assertEquals("READ_REQUESTED", holding.read("lb-in", request()).getBody().get("outcome"));
+        verify(admission).submit(eq("f5_bigip_topology_read"), eq("lb-in"), startsWith("f5_bigip_topology_read:lb-in:"),
+                eq("synthetic-actor"), eq(ActionRegistry.GENERIC_DEVICE_READ_RUN));
     }
 
     private static DeviceSummaryRecord summary(String id, DeviceEnrollmentState state) {
@@ -150,12 +181,10 @@ class GenericDeviceReadControllerTest {
 
     @Test
     void anotherKindADisabledDeviceOrAFirewallStartsNothing() {
-        device("lb", "f5_bigip", DeviceEnrollmentState.ENROLLED, false);
         device("lb-off", "f5_bigip", DeviceEnrollmentState.DRAFT, true);
         device("off", "cisco_nxos", DeviceEnrollmentState.ENROLLED, true);
         device("fw", "check_point", DeviceEnrollmentState.ENROLLED, false);
 
-        assertEquals("NO_REGULAR_READ_FOR_THIS_KIND", controller.read("lb", request()).getBody().get("error"));
         for (String router : new String[] {"cisco_iosxr", "cisco_ios"}) {
             device(router, router, DeviceEnrollmentState.DRAFT, false);
             assertEquals("NO_REGULAR_READ_FOR_THIS_KIND", controller.read(router, request()).getBody().get("error"));

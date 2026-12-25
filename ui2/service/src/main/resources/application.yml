@@ -46,6 +46,10 @@ ui2:
     # OFF until the Product Owner accepts it on a measured result; off reads no APIC row and changes nothing.
     fabric-nodes:
       enabled: ${UI2_TOPOLOGY_FABRIC_NODES_ENABLED:false}
+    # The ACI contract answer on each fabric step (PATH_ANALYSIS_DESIGN_AMENDMENT_2026_12_25_ACI_CONTRACTS.md §6). Shown on that
+    # step only; the path verdict never changes with it. OFF by default; needs fabric-nodes.
+    fabric-contracts:
+      enabled: ${UI2_TOPOLOGY_FABRIC_CONTRACTS_ENABLED:false}
   disk-headroom:
     # Disk headroom alert (docs/operations/DISK_HEADROOM_ALERT.md): percent of a volume used. Warning raises a syslog
     # notification; critical also makes the top-bar health light read "degraded". Invalid values fall back to 80/90/2.

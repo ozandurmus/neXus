@@ -1,8 +1,9 @@
 import { describe, expect, it } from "vitest";
 
-import type { GenericDeviceRow } from "../src/auth/adminApi";
+import type { GenericDeviceRow, GenericReadView } from "../src/auth/adminApi";
 import { countOf, startBulkRun, type BulkState } from "../src/product-modules/operations/generic/bulkRun";
 import type { BulkAction } from "../src/product-modules/operations/generic/model";
+import { keyCounts, readFacts } from "../src/product-modules/operations/genericReadWords";
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
 
@@ -135,5 +136,26 @@ describe("Generic Devices bulk run", () => {
     await h.run.done;
     expect(h.sent).toHaveLength(5);
     expect(h.state().finished).toBe(false);
+  });
+});
+
+describe("F5 read words", () => {
+  const at = "2026-01-01T00:00:00Z";
+  const read: GenericReadView = {
+    state: "PARTIAL", finished_at: at,
+    rows: [
+      { row: "S7", outcome: "OK", reason: null },
+      { row: "S8", outcome: "NOT_READ", reason: "PARSER_NOT_VALIDATED" },
+      { row: "S5", outcome: "NOT_SENT", reason: null },
+    ],
+    classes: [{ row: "S7", items: 2, skipped: 0, read_at: at }],
+  };
+
+  it("counts virtual servers and says why pools are not shown, never zero", () => {
+    expect(keyCounts(read, "f5_bigip").shown).toEqual(["virtual servers: 2"]);
+    expect(readFacts(read, "f5_bigip")).toEqual([
+      "configured routes: not read (reason not recorded)", "virtual servers: 2",
+      "pools: not read (objects returned, their parser is not validated yet)",
+    ]);
   });
 });

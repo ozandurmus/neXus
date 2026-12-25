@@ -21,7 +21,7 @@ import com.securityexpert.nexus.ui2.worker.confirm.WorkerClaimLoop;
 import com.securityexpert.nexus.ui2.worker.packetanalysis.PacketAnalysisClaimLoop;
 
 /**
- * Every job type a worker claims has a module in the {@code ui2_job_module} of V453 (V446's mapping plus the F5 confirm) (module independence phase 2 step 5, C-3). A type that maps
+ * Every job type a worker claims has a module in the {@code ui2_job_module} of V455 (V453's mapping plus the F5 read) (module independence phase 2 step 5, C-3). A type that maps
  * to NULL is refused by the claim fence trigger (V128) and can never be claimed; the four support bundle types were that until V363. No database
  * here: the definition is read from V363 (named explicitly), so a type added to a claim list and not to the mapping fails before a ship.
  * {@code JobModuleMappingIntegrationTest} proves the same against a real server.
@@ -72,7 +72,7 @@ class JobTypeModuleMappingTest {
     }
 
     /** The refresh migration that last replaced {@code ui2_job_module}; a later replacement must move this name on purpose (and its tests with it). */
-    private static final String DEFINING_MIGRATION = "V453__f5_bigip_confirm.sql";
+    private static final String DEFINING_MIGRATION = "V455__f5_bigip_topology_read.sql";
 
     private static String definingMigrationText() throws IOException {
         Path dir = Paths.get(System.getProperty("user.dir")).getParent().resolve("service/src/main/resources/db/migration");

@@ -149,6 +149,11 @@ public interface TopologySourceRepository {
 
     Optional<Run> latestRun(String deviceId);
 
+    /** The newest run of this source that has ended, whatever its outcome; empty when there is none. */
+    default Optional<Run> latestFinishedRun(String deviceId) {
+        return latestRun(deviceId).filter(run -> run.state() != RunState.RUNNING);
+    }
+
     /** The newest run of this source in which every read answered; empty when there is none. */
     Optional<Run> latestCompleteRun(String deviceId);
 

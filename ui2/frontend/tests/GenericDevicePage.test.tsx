@@ -158,7 +158,7 @@ describe("Generic Device page", () => {
       "Virtual server,Address,Pool or service,Real server,Port\r\nVS-0A1B2C,198.51.100.20,POOL-1,203.0.113.30,8443\r\n");
   });
 
-  it("offers the confirm of a draft F5, and says an enrolled one is confirmed with its identity unknown", async () => {
+  it("offers the confirm of a draft F5, and reads an enrolled one by hand with its identity unknown", async () => {
     serve({
       device: device("f5_bigip", { enrollment_state: "DRAFT", read_supported: true, last_successful_read_at: null }),
       last_read: null, limit: 50, tables: [],
@@ -170,13 +170,15 @@ describe("Generic Device page", () => {
     cleanup();
 
     serve({
-      device: device("f5_bigip", { enrollment_state: "ENROLLED", read_supported: false, last_successful_read_at: null }),
+      device: device("f5_bigip", { enrollment_state: "ENROLLED", read_supported: true, last_successful_read_at: null }),
       last_read: null, limit: 50, tables: [],
     });
     open();
     expect(await screen.findByText("confirmed, unit identity UNKNOWN")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Confirm identity" })).toBeNull();
-    expect(screen.queryByRole("button", { name: "Read now" })).toBeNull();
+    // Read by hand only: the button is there and no schedule line.
+    expect(screen.getByRole("button", { name: "Read now" })).toBeEnabled();
+    expect(screen.queryByTestId("generic-schedule")).toBeNull();
   });
 
   it("shows every F5 part as not read", async () => {

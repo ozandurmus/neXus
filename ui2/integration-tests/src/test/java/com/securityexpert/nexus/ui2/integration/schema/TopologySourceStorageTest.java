@@ -236,6 +236,11 @@ class TopologySourceStorageTest {
         String apic = device("cisco_apic");
         repository.startRun(ACTOR, apic, SourceKind.ACI_APIC, AT);
         assertEquals(RunState.RUNNING, repository.latestRun(apic).orElseThrow().state());
+        assertTrue(repository.latestFinishedRun(apic).isEmpty(), "a running run has not ended");
+        run(apic, SourceKind.ACI_APIC, AT.plusSeconds(60), List.of());
+        String ended = repository.latestRun(apic).orElseThrow().runId();
+        repository.startRun(ACTOR, apic, SourceKind.ACI_APIC, AT.plusSeconds(120));
+        assertEquals(ended, repository.latestFinishedRun(apic).orElseThrow().runId(), "a failed run has ended");
     }
 
     @Test

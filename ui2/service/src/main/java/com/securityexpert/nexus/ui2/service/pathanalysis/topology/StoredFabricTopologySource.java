@@ -2,6 +2,7 @@ package com.securityexpert.nexus.ui2.service.pathanalysis.topology;
 
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.EnumSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -36,9 +37,17 @@ public final class StoredFabricTopologySource implements FabricTopologySource {
     private final DeviceRepository devices;
     private final DeviceDeclaredNameRepository declaredNames;
     private final TopologySourceRepository sources;
+    private final boolean contracts;
 
     public StoredFabricTopologySource(DeviceRepository devices, DeviceDeclaredNameRepository declaredNames,
             TopologySourceRepository sources) {
+        this(devices, declaredNames, sources, false);
+    }
+
+    /** {@code contracts}: the contract evaluation setting; off adds nothing to the facts or the stamp. */
+    public StoredFabricTopologySource(DeviceRepository devices, DeviceDeclaredNameRepository declaredNames,
+            TopologySourceRepository sources, boolean contracts) {
+        this.contracts = contracts;
         this.devices = Objects.requireNonNull(devices, "devices");
         this.declaredNames = Objects.requireNonNull(declaredNames, "declaredNames");
         this.sources = Objects.requireNonNull(sources, "sources");
@@ -51,7 +60,7 @@ public final class StoredFabricTopologySource implements FabricTopologySource {
             Map<Request, Instant> read = sources.classCounts(device.deviceId()).stream()
                     .collect(Collectors.toMap(ClassCount::request, ClassCount::readAt));
             if (read.containsKey(Request.A1)) {
-                out.put(device.deviceId(), stamp(read));
+                out.put(device.deviceId(), stamp(read) + runStamp(latestFinishedRun(device.deviceId())));
             }
         }
         return out;
@@ -69,7 +78,8 @@ public final class StoredFabricTopologySource implements FabricTopologySource {
             // The name the device list shows, so that the response masks it the same way.
             Optional<String> name = device.observedHostname().or(() -> Optional.ofNullable(declared.get(device.deviceId()))
                     .map(d -> d.name()));
-            out.add(facts(device.deviceId(), name, snapshot));
+            out.add(facts(device.deviceId(), name, snapshot, contracts,
+                    latestFinishedRun(device.deviceId()).orElse(null)));
         }
         return out;
     }
@@ -82,6 +92,15 @@ public final class StoredFabricTopologySource implements FabricTopologySource {
                 .toList();
     }
 
+    private Optional<String> latestFinishedRun(String deviceId) {
+        return contracts ? sources.latestFinishedRun(deviceId).map(TopologySourceRepository.Run::runId) : Optional.empty();
+    }
+
+    /** A later run that stored nothing still makes the stored classes old: the build must see it. */
+    private static String runStamp(Optional<String> run) {
+        return run.map(id -> "|run@" + id).orElse("");
+    }
+
     private static String stamp(Map<Request, Instant> read) {
         return read.entrySet().stream().sorted(Map.Entry.comparingByKey())
                 .map(e -> e.getKey().name() + "@" + e.getValue()).collect(Collectors.joining("|"));
@@ -90,6 +109,11 @@ public final class StoredFabricTopologySource implements FabricTopologySource {
     // ---- rows to facts ----------------------------------------------------------------------------------------------
 
     static FabricModel.Facts facts(String deviceId, Optional<String> name, Snapshot s) {
+        return facts(deviceId, name, s, false, null);
+    }
+
+    static FabricModel.Facts facts(String deviceId, Optional<String> name, Snapshot s, boolean contractsOn,
+            String latestRunId) {
         Set<Request> read = s.classes().keySet();
         boolean routesRead = read.containsAll(ROUTING);
 
@@ -239,12 +263,14 @@ public final class StoredFabricTopologySource implements FabricTopologySource {
         List<FabricModel.Clause> clauses = s.rows("ts_contract_clause").stream()
                 .map(r -> new FabricModel.Clause(r.get("contract_key"), r.get("subject_key"), "GRAPH".equals(r.get("kind")),
                         r.get("direction"), r.get("filter_key"), r.get("action"), r.get("reverse_ports"),
-                        r.get("graph_key")))
+                        r.get("graph_key"), r.get("priority_override")))
                 .toList();
         Map<String, List<FabricModel.FilterEntry>> filters = new LinkedHashMap<>();
         s.rows("ts_filter_entry").forEach(r -> filters.computeIfAbsent(r.get("filter_key"), k -> new ArrayList<>())
                 .add(new FabricModel.FilterEntry(r.get("ether_type"), r.get("protocol"), r.get("source_from"),
-                        r.get("source_to"), r.get("destination_from"), r.get("destination_to"))));
+                        r.get("source_to"), r.get("destination_from"), r.get("destination_to"),
+                        new FabricModel.EntryFlags(words(r.get("tcp_rules")), r.get("stateful"),
+                                r.get("apply_to_fragments"), r.get("icmpv4_type"), r.get("dscp")))));
 
         Map<String, String> graphNames = new LinkedHashMap<>();
         Map<String, List<FabricModel.GraphNode>> graphNodes = new LinkedHashMap<>();
@@ -294,10 +320,46 @@ public final class StoredFabricTopologySource implements FabricTopologySource {
                 read.containsAll(List.of(Request.A4, Request.A5)), domains, externalPrefixes);
 
         var policy = new FabricModel.Policy(read.contains(Request.A8), read.containsAll(REDIRECT), groups, relations,
-                contracts, clauses, filters, graphs, instances, selections, redirects, addressing);
+                contracts, clauses, filters, graphs, instances, selections, redirects, addressing,
+                contractsOn ? proof(s, latestRunId) : null);
         return new FabricModel.Facts(deviceId, name, oldest, built, policy, flags,
                 stamp(s.classes().entrySet().stream()
-                        .collect(Collectors.toMap(Map.Entry::getKey, e -> e.getValue().readAt()))));
+                        .collect(Collectors.toMap(Map.Entry::getKey, e -> e.getValue().readAt())))
+                        + runStamp(contractsOn ? Optional.ofNullable(latestRunId) : Optional.empty()));
+    }
+
+    /**
+     * No count of an unread construct is stored and no team confirmation is recorded, so those stay unproven
+     * (ACI-contracts amendment 2026-12-25 §2): the counts are empty and the fabric may be stretched.
+     */
+    private static FabricModel.Proof proof(Snapshot s, String latestRunId) {
+        Map<String, FabricModel.Read> classes = new LinkedHashMap<>();
+        s.classes().forEach((request, read) -> classes.put(request.name(),
+                new FabricModel.Read(read.runId(), read.readAt())));
+        Map<String, String> shutDown = new LinkedHashMap<>();
+        Map<String, String> directions = new LinkedHashMap<>();
+        Map<String, String> labels = new LinkedHashMap<>();
+        for (Map<String, String> row : s.rows("ts_aci_object")) {
+            String key = row.get("object_key");
+            if (row.get("label") != null) {
+                labels.put(key, row.get("label"));
+            }
+            if ("EPG".equals(row.get("kind")) && row.get("shut_down") != null) {
+                shutDown.put(key, row.get("shut_down"));
+            }
+            if ("VRF".equals(row.get("kind")) && row.get("enforcement_direction") != null) {
+                directions.put(key, row.get("enforcement_direction"));
+            }
+        }
+        return new FabricModel.Proof(latestRunId, classes, Map.of(), false, shutDown, directions, labels);
+    }
+
+    /** The text form of a stored word array; null stays null (not stored). */
+    private static Set<String> words(String array) {
+        if (array == null) {
+            return null;
+        }
+        return Arrays.stream(array.split("[\\[\\]{}\", ]+")).filter(w -> !w.isEmpty()).collect(Collectors.toSet());
     }
 
     private static String parent(Map<String, Map<String, String>> objects, String key) {

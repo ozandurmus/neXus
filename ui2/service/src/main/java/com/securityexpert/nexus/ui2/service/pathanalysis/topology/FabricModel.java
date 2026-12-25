@@ -74,8 +74,52 @@ public final class FabricModel {
     public record StaticRoute(String l3Out, String destination, String kind, String nextHop) {
     }
 
-    /** What the redirect derivation reads for one VRF of one fabric. */
-    public record VrfPolicy(String vrfKey, String enforcement, Policy policy) {
+    /**
+     * What the redirect derivation and the contract question read for one VRF of one fabric. The two name sets say which
+     * kind of side an attachment of the VRF is on (ACI-contracts amendment 2026-12-25 §3.2).
+     */
+    public record VrfPolicy(String vrfKey, String enforcement, Policy policy, Set<String> bridgeDomainInterfaces,
+            Set<String> l3OutInterfaces) {
+        public VrfPolicy {
+            bridgeDomainInterfaces = Set.copyOf(bridgeDomainInterfaces);
+            l3OutInterfaces = Set.copyOf(l3OutInterfaces);
+        }
+
+        public VrfPolicy(String vrfKey, String enforcement, Policy policy) {
+            this(vrfKey, enforcement, policy, Set.of(), Set.of());
+        }
+    }
+
+    /** Where stored rows or a stored count come from. */
+    public record Read(String runId, Instant readAt) {
+    }
+
+    /** A complete count of one APIC class; a refused, missing or unreadable one has no record at all. */
+    public record ObjectCount(long objects, Read read) {
+    }
+
+    /**
+     * What a contract answer must prove beside the rules (ACI-contracts amendment 2026-12-25 §2). Present only when the
+     * server setting for contract evaluation is on.
+     *
+     * @param latestRunId           the newest finished run of the fabric, or null
+     * @param classes               contract row (A1, A2, ...) to the read behind its stored rows
+     * @param counts                APIC class to its stored complete count
+     * @param notStretched          a team confirmed that the fabric is not stretched over several sites
+     * @param shutDown              EPG key to yes, no or unknown; a missing EPG was not read
+     * @param enforcementDirections VRF key to ingress, egress, mixed or UNKNOWN; a missing VRF was not read
+     * @param labels                group key to its stored pseudonym label
+     */
+    public record Proof(String latestRunId, Map<String, Read> classes, Map<String, ObjectCount> counts,
+            boolean notStretched, Map<String, String> shutDown, Map<String, String> enforcementDirections,
+            Map<String, String> labels) {
+        public Proof {
+            classes = Map.copyOf(classes);
+            counts = Map.copyOf(counts);
+            shutDown = Map.copyOf(shutDown);
+            enforcementDirections = Map.copyOf(enforcementDirections);
+            labels = Map.copyOf(labels);
+        }
     }
 
     /**
@@ -83,11 +127,12 @@ public final class FabricModel {
      *
      * @param contractsRead true when A8 was read: without it nothing says whether any traffic is redirected
      * @param complete      true when every class a redirect is derived from was read
+     * @param proof         null while contract evaluation is switched off: the contracts are then never asked
      */
     public record Policy(boolean contractsRead, boolean complete, List<Group> groups, List<Relation> relations,
             Map<String, Contract> contracts, List<Clause> clauses, Map<String, List<FilterEntry>> filters,
             Map<String, Graph> graphs, List<Instance> instances, List<Selection> selections,
-            Map<String, Redirect> redirects, Addressing addressing) {
+            Map<String, Redirect> redirects, Addressing addressing, Proof proof) {
         public static final Policy NOT_READ = new Policy(false, false, List.of(), List.of(), Map.of(), List.of(),
                 Map.of(), Map.of(), List.of(), List.of(), Map.of());
 
@@ -97,6 +142,14 @@ public final class FabricModel {
                 Map<String, Redirect> redirects) {
             this(contractsRead, complete, groups, relations, contracts, clauses, filters, graphs, instances, selections,
                     redirects, Addressing.NOT_READ);
+        }
+
+        public Policy(boolean contractsRead, boolean complete, List<Group> groups, List<Relation> relations,
+                Map<String, Contract> contracts, List<Clause> clauses, Map<String, List<FilterEntry>> filters,
+                Map<String, Graph> graphs, List<Instance> instances, List<Selection> selections,
+                Map<String, Redirect> redirects, Addressing addressing) {
+            this(contractsRead, complete, groups, relations, contracts, clauses, filters, graphs, instances, selections,
+                    redirects, addressing, null);
         }
 
         public Policy {

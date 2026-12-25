@@ -172,6 +172,8 @@ public final class PathReasons {
     public static final String FABRIC_VRF_UNENFORCED = "FABRIC_VRF_UNENFORCED";
     /** A decided contract answer is APIC configuration intent, not the rules programmed on a leaf. */
     public static final String FABRIC_CONTRACTS_FROM_APIC_INTENT = "FABRIC_CONTRACTS_FROM_APIC_INTENT";
+    /** The groups of a decided contract answer were found by address: every candidate pair answered alike. */
+    public static final String FABRIC_GROUP_BY_ADDRESS = "FABRIC_GROUP_BY_ADDRESS";
     /** The hop's next unit comes from a service graph and redirect policy the APIC declares. */
     public static final String FABRIC_REDIRECT_FROM_APIC_INTENT = "FABRIC_REDIRECT_FROM_APIC_INTENT";
 

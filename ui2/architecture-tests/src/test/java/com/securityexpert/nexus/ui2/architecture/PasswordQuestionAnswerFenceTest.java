@@ -12,9 +12,9 @@ import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
 
 /**
- * Answering the SSH password question is approved for the F5 BIG-IP SSH jobs only, the measurement and the enrolment confirm
- * (F5_REGULAR_READ_CONTRACT_2026_12_25.md): no other production code may ask for the opt-in, so every other vendor path
- * logs in as before.
+ * Answering the SSH password question is approved for the F5 BIG-IP SSH jobs only: the measurement, the enrolment confirm
+ * and the regular read (F5_REGULAR_READ_CONTRACT_2026_12_25.md). No other production code may ask for the opt-in, so every
+ * other vendor path logs in as before.
  */
 class PasswordQuestionAnswerFenceTest {
     private static final Path UI2 = Path.of(System.getProperty("user.dir")).getParent();
@@ -37,9 +37,9 @@ class PasswordQuestionAnswerFenceTest {
                 }
             }
         }
-        // The confirm also refuses a changed host key in either stored trust mode.
+        // The confirm and the read share one executor, which also refuses a changed host key in either stored trust mode.
         assertEquals(List.of("Ui2WorkerMain.java: leaseRepository, attemptRepository, deviceRepository, "
                 + "readOnlySsh.withPasswordQuestionAnswer(), gateRegistry,",
-                "Ui2WorkerMain.java: readOnlySsh.refusingChangedHostKey().withPasswordQuestionAnswer(), gateRegistry);"), uses);
+                "Ui2WorkerMain.java: readOnlySsh.refusingChangedHostKey().withPasswordQuestionAnswer(), gateRegistry,"), uses);
     }
 }

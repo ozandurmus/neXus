@@ -66,6 +66,7 @@ public final class WorkerClaimLoop {
             com.securityexpert.nexus.ui2.jobs.diagnostic.CpHitCountRetentionMeasurement.CAPABILITY,
             com.securityexpert.nexus.ui2.jobs.diagnostic.F5BigIpCommandMeasurement.CAPABILITY,
             com.securityexpert.nexus.ui2.jobs.diagnostic.F5BigIpSshMeasurement.CAPABILITY, ConfirmCapabilityIds.DEVICE_CONFIRM_F5_BIGIP,
+            com.securityexpert.nexus.ui2.jobs.diagnostic.F5BigIpRead.CAPABILITY,
             com.securityexpert.nexus.ui2.jobs.diagnostic.CitrixAdcCommandMeasurement.CAPABILITY,
             com.securityexpert.nexus.ui2.jobs.pathvalidation.PathValidation.CAPABILITY,
             com.securityexpert.nexus.ui2.jobs.staticroute.StaticRoutePreview.CAPABILITY,
@@ -510,6 +511,7 @@ public final class WorkerClaimLoop {
             || capability.equals(com.securityexpert.nexus.ui2.jobs.diagnostic.CpHitCountRetentionMeasurement.CAPABILITY)
             || capability.equals(com.securityexpert.nexus.ui2.jobs.diagnostic.F5BigIpCommandMeasurement.CAPABILITY)
             || capability.equals(com.securityexpert.nexus.ui2.jobs.diagnostic.F5BigIpSshMeasurement.CAPABILITY)
+            || capability.equals(com.securityexpert.nexus.ui2.jobs.diagnostic.F5BigIpRead.CAPABILITY)
             || capability.equals(com.securityexpert.nexus.ui2.jobs.diagnostic.CitrixAdcCommandMeasurement.CAPABILITY)
             || capability.equals(com.securityexpert.nexus.ui2.jobs.pathvalidation.PathValidation.CAPABILITY)
             || capability.equals(com.securityexpert.nexus.ui2.jobs.staticroute.StaticRoutePreview.CAPABILITY) ? "DIAGNOSTIC" : "INVENTORY";
@@ -900,14 +902,19 @@ public final class WorkerClaimLoop {
                 }
                 return true;
             }
-            if (ConfirmCapabilityIds.DEVICE_CONFIRM_F5_BIGIP.equals(job.capabilityId())) {
+            boolean f5Confirm = ConfirmCapabilityIds.DEVICE_CONFIRM_F5_BIGIP.equals(job.capabilityId());
+            if (f5Confirm || com.securityexpert.nexus.ui2.jobs.diagnostic.F5BigIpRead.CAPABILITY.equals(job.capabilityId())) {
                 if (f5SourceExecutor == null) {
                     leaseRepository.transitionState(claimed.jobId(), claimed.leaseEpoch(), com.securityexpert.nexus.ui2.jobs.JobState.CLAIMED,
-                            com.securityexpert.nexus.ui2.jobs.JobState.REJECTED, "system:worker", "confirm_claim_time_device_check",
-                            "EXECUTOR_UNAVAILABLE");
-                } else {
-                    // The unit is registered by its HTTPS endpoint; the confirm uses SSH on the same address.
+                            com.securityexpert.nexus.ui2.jobs.JobState.REJECTED, "system:worker",
+                            f5Confirm ? "confirm_claim_time_device_check" : "f5_read_claim_check", "EXECUTOR_UNAVAILABLE");
+                } else if (f5Confirm) {
+                    // The unit is registered by its HTTPS endpoint; the confirm and the read use SSH on the same address.
                     f5SourceExecutor.confirm(claimed.jobId(), claimed.leaseEpoch(), job.targetDeviceId(),
+                            hostOf(endpoint.addressRef()), com.securityexpert.nexus.ui2.jobs.diagnostic.F5BigIpSshMeasurement.SSH_PORT,
+                            device.credentialReferenceId());
+                } else {
+                    f5SourceExecutor.read(claimed.jobId(), claimed.leaseEpoch(), job.targetDeviceId(),
                             hostOf(endpoint.addressRef()), com.securityexpert.nexus.ui2.jobs.diagnostic.F5BigIpSshMeasurement.SSH_PORT,
                             device.credentialReferenceId());
                 }
