@@ -1235,7 +1235,7 @@ export interface RuleTighteningResult {
    * in the rules of the others a null cell stays exactly as in the rule today.
    */
   narrowing?: {
-    cells: { cell: string; verdict: string; reason: string; observedValues: number; entries: number; growth: string; lateValues: number }[];
+    cells: { cell: string; verdict: string; reason: string; observedValues: number; entries: number; growth: string; lateValues: number; dynamicPorts?: number }[];
     options: {
       id: string; cells: string[]; exact: boolean; available: boolean; reason: string; rulesNeeded: number; combinationsAfter?: string;
       rules?: (Omit<TighteningRule, "source" | "destination" | "service"> & { source: string[] | null; destination: string[] | null; service: string[] | null })[];

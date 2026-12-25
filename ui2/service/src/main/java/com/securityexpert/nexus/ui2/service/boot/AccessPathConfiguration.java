@@ -13,15 +13,20 @@ import com.securityexpert.nexus.ui2.persistence.accesspath.JooqPathComparisonSto
 import com.securityexpert.nexus.ui2.persistence.accesspath.JooqTufinConnectionLog;
 import com.securityexpert.nexus.ui2.persistence.accesspath.JooqTufinRuleQueryStore;
 import com.securityexpert.nexus.ui2.persistence.credential.CredentialRepository;
+import com.securityexpert.nexus.ui2.persistence.device.DeviceDeclaredNameRepository;
 import com.securityexpert.nexus.ui2.persistence.device.DeviceRepository;
 import com.securityexpert.nexus.ui2.persistence.device.DeviceSummaryRecord;
+import com.securityexpert.nexus.ui2.persistence.device.inventory.DeviceInventoryRepository;
+import com.securityexpert.nexus.ui2.persistence.device.switchread.JooqSwitchReadRepository;
 import com.securityexpert.nexus.ui2.persistence.https.HttpsCertificateTrustRepository;
 import com.securityexpert.nexus.ui2.persistence.ipam.IpamNetworkRepository;
+import com.securityexpert.nexus.ui2.persistence.topology.JooqTopologySourceRepository;
 import com.securityexpert.nexus.ui2.platform.CredentialStoreCipher;
 import com.securityexpert.nexus.ui2.platform.CredentialStorePort;
 import com.securityexpert.nexus.ui2.service.accesspath.AccessPathService;
 import com.securityexpert.nexus.ui2.service.accesspath.PathComparisonService;
 import com.securityexpert.nexus.ui2.service.accesspath.PathMiddleService;
+import com.securityexpert.nexus.ui2.service.accesspath.StoredMiddleReadSource;
 import com.securityexpert.nexus.ui2.service.accesspath.TufinConnectionService;
 import com.securityexpert.nexus.ui2.service.accesspath.TufinLogins;
 import com.securityexpert.nexus.ui2.service.accesspath.TufinRuleQueryService;
@@ -58,13 +63,18 @@ public class AccessPathConfiguration {
                 names.getIfAvailable(), ips.getIfAvailable());
     }
 
-    /** The devices between the firewalls on the Network map: stored path records only, for the drawing. */
+    /** The devices between the firewalls on the Network map: stored path records and device reads, for the drawing. */
     @Bean
     public MapMiddleSource mapMiddleSource(AccessPathStore store, PathFirewallRules pathFirewallRules,
             ObjectProvider<IpamNetworkRepository> ipam, ObjectProvider<TopologyNamePseudonymizer> names,
-            ObjectProvider<SubnetPreservingIpMasker> ips) {
+            ObjectProvider<SubnetPreservingIpMasker> ips, DeviceRepository devices,
+            DeviceDeclaredNameRepository declaredNames, DeviceInventoryRepository inventory,
+            TransactionBoundary transactionBoundary) {
         return new PathMiddleService(store, pathFirewallRules::identifiersForRun, ipam.getIfAvailable(),
-                names.getIfAvailable(), ips.getIfAvailable());
+                names.getIfAvailable(), ips.getIfAvailable(),
+                new StoredMiddleReadSource(devices, declaredNames, inventory,
+                        new JooqSwitchReadRepository(transactionBoundary),
+                        new JooqTopologySourceRepository(transactionBoundary)));
     }
 
     /** The ready-made rule queries (V427): queued here, asked by the worker. */
