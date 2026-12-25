@@ -85,6 +85,8 @@ final class RuleTighteningAnalysis {
     static Map<String, Object> analyze(PolicySnapshot snapshot, InputStream input, Map<String, String> mapping, String ruleId, Limits limits) throws IOException {
         if (ruleId == null || ruleId.isBlank()) throw new IllegalArgumentException("RULE_REQUIRED: name the rule to analyse");
         if (!mapping.containsKey("rule")) throw new IllegalArgumentException("CSV_MAPPING: a rule identity column is required");
+        var fields = new HashMap<>(mapping);
+        RuleTighteningReplies replies = RuleTighteningReplies.take(fields);
         Target target = target(snapshot, ruleId); Rule rule = target.rule();
         var out = new LinkedHashMap<String, Object>();
         out.put("mode", "RULE_TIGHTENING"); out.put("policyId", snapshot.metadata().id()); out.put("collectedAt", snapshot.metadata().collectedAt());
@@ -97,7 +99,8 @@ final class RuleTighteningAnalysis {
         Map<Flow, Seen> flows = new HashMap<>(); Set<LocalDate> days = new HashSet<>();
         long rows = 0, invalid = 0, accepted = 0, otherRule = 0, unknownRule = 0, unknownInside = 0, unidentified = 0, notAccepted = 0, unrecognised = 0, unsupported = 0, outside = 0, untimed = 0;
         Instant first = null, last = null;
-        var csv = new OfflineCsv(input, OfflineCsv.MAX_BYTES); var headers = csv.next(); var columns = OfflineCsv.mapping(headers, mapping);
+        var csv = new OfflineCsv(input, OfflineCsv.MAX_BYTES); var headers = csv.next(); var columns = OfflineCsv.mapping(headers, fields);
+        if (replies != null) replies.resolve(headers, columns);
         List<String> row;
         while ((row = csv.next()) != null) {
             if (++rows > OfflineCsv.MAX_ROWS) throw new IllegalArgumentException("CSV_ROW_LIMIT: maximum 2000000 rows");
@@ -134,20 +137,40 @@ final class RuleTighteningAnalysis {
             accepted++;
             if (time == null) untimed++;
             else { days.add(day(time)); if (first == null || time.isBefore(first)) first = time; if (last == null || time.isAfter(last)) last = time; }
-            flows.computeIfAbsent(new Flow(from, to, port + (protocol.equals("udp") ? RuleTightening.UDP_OFFSET : 0)), k -> new Seen()).add(count, time);
+            var flow = new Flow(from, to, port + (protocol.equals("udp") ? RuleTightening.UDP_OFFSET : 0));
+            flows.computeIfAbsent(flow, k -> new Seen()).add(count, time);
+            if (replies != null) replies.add(row, flow, time);
             if (flows.size() > limits.maxFlows()) {
                 out.put("distinctFlows", flows.size());
                 return end(out, Status.MANUAL_REVIEW_REQUIRED, List.of("FLOW_LIMIT_EXCEEDED"));
             }
         }
         if (rows == 0) throw new IllegalArgumentException("CSV_EMPTY: at least one data row is required");
+        Map<String, Object> answers = null; long leftOut = 0;
+        if (replies != null && !flows.isEmpty()) {
+            answers = replies.describe(flows);
+            if (replies.leaveOut()) {
+                var removed = replies.remove(flows);
+                // Everything from here on rests on the rows that remain, the observed days and the period included.
+                if (removed.rows() > 0) {
+                    leftOut = removed.rows(); accepted -= removed.rows(); untimed -= removed.untimed(); days = removed.days();
+                    first = null; last = null;
+                    for (Seen seen : flows.values()) {
+                        if (seen.first != null && (first == null || seen.first.isBefore(first))) first = seen.first;
+                        if (seen.last != null && (last == null || seen.last.isAfter(last))) last = seen.last;
+                    }
+                }
+            }
+        }
         var evidence = new LinkedHashMap<String, Object>();
         evidence.put("rowCount", rows); evidence.put("ruleRows", accepted); evidence.put("otherRuleRows", otherRule); evidence.put("unknownRuleRows", unknownRule);
         evidence.put("unknownRuleRowsInside", unknownInside); evidence.put("unrecognisedActionRows", unrecognised);
         evidence.put("unidentifiedRows", unidentified); evidence.put("notAcceptedRows", notAccepted); evidence.put("unsupportedRows", unsupported);
         evidence.put("outsideRuleRows", outside); evidence.put("invalidRows", invalid); evidence.put("observedDays", days.size());
         evidence.put("periodStart", first == null ? "" : first.toString()); evidence.put("periodEnd", last == null ? "" : last.toString());
+        if (replies != null) evidence.put("leftOutRows", leftOut);
         out.put("evidence", evidence); out.put("distinctFlows", flows.size());
+        if (answers != null) out.put("replies", answers);
         List<String> gaps = new ArrayList<>();
         if (invalid > 0) gaps.add("INVALID_ROWS");
         if (unidentified > 0) gaps.add("ROWS_WITHOUT_RULE_IDENTITY");
@@ -157,8 +180,9 @@ final class RuleTighteningAnalysis {
         if (outside > 0) gaps.add("FLOWS_OUTSIDE_STORED_RULE");
         if (untimed > 0 || days.size() < limits.minDays()) gaps.add("OBSERVATION_TOO_SHORT");
         gaps.addAll(versionGaps(snapshot, rule, first, last));
+        if (leftOut > 0) gaps.add(RuleTighteningReplies.GAP);
         out.put("evidenceGaps", gaps);
-        if (flows.isEmpty()) return end(out, Status.NO_TRAFFIC_OBSERVED, List.of("NO_FLOW_OF_THIS_RULE"));
+        if (flows.isEmpty()) return end(out, Status.NO_TRAFFIC_OBSERVED, List.of(leftOut > 0 ? RuleTighteningReplies.NOTHING_LEFT : "NO_FLOW_OF_THIS_RULE"));
 
         out.put("combinationsBefore", combinations(eligible.match()).toString());
         var synthesis = RuleTightening.synthesize(flows.keySet(), limits);

@@ -67,6 +67,27 @@ Evidence gaps: `INVALID_ROWS`, `ROWS_WITHOUT_RULE_IDENTITY`,
 `OBSERVATION_TOO_SHORT` (default 30 days with traffic), `POLICY_OLDER_THAN_LOG`, `RULE_CHANGE_DATE_UNKNOWN`,
 `RULE_CHANGED_DURING_PERIOD`. Palo Alto rules carry no stored change date, so today they always have `RULE_CHANGE_DATE_UNKNOWN`.
 
+### Destinations that never answered
+
+Asked for by the person running the contributor seat, 2026-12-25; open for the Product Owner's review. An internet-facing rule with
+source any also carries scans: in one real log 42 of 69 destinations never sent a packet back, and the destination proposal listed
+them all.
+
+Two optional keys in the mapping of both routes, not fields of other uploads: `replies`, the header of a column with the packets the
+server sent back (Palo Alto packets received), and `leaveOutUnanswered` (`true` or absent; `true` needs `replies`). A value of up to
+18 digits is that many packets; anything else, blank included, is unknown.
+
+An endpoint is a destination and a service, judged over all accepted rows of the rule inside the stored rule: answered (some row is
+above 0), unknown (none above 0, some value unknown), unanswered (tcp, every row 0), one way (udp, every row 0; udp may never
+answer, so it is always kept). **A reset is a packet too, so it counts as an answer:** an answered destination is not proven to be
+a working service.
+
+The answer's `replies` counts the endpoints of each kind and lists at most 200 unanswered ones, over the log before anything is left
+out. It is not stored. With `leaveOutUnanswered` the flows of unanswered endpoints are removed before synthesis, and everything
+after rests on the rest, the observed days and period included; `evidence.leftOutRows` counts them and the gap
+`UNANSWERED_LEFT_OUT` is named, so the status is at best `INSUFFICIENT_EVIDENCE` and a cleanup run needs a reason. If nothing
+remains the answer is `NO_TRAFFIC_OBSERVED` with `ONLY_UNANSWERED_FLOWS`. The flow limit is checked on all flows.
+
 ## 4. Limits
 
 Defaults: 200,000 distinct relations, 50 proposed rules (`maxRules` 1 to 500), 200 entries per cell, 30 days. Upload limits are those
