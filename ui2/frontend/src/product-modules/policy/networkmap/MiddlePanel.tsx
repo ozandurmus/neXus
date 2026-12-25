@@ -7,7 +7,7 @@ import { relativeAge } from "../../../ui-kit/time";
 import { MONO, m3 } from "../../../theme/m3Theme";
 import { Frame, PANEL_ROWS, Table } from "./MapSidePanel";
 import { holderWords } from "./SwitchCard";
-import { hangsOn, kindWord, siteWord, type SwitchModel } from "./switchModel";
+import { UNKNOWN_KIND, hangsOn, kindWord, siteWord, type SwitchModel } from "./switchModel";
 
 const muted = { color: m3.onSurfaceVar };
 const Mono = ({ children }: { readonly children: string }) => <span style={{ fontFamily: MONO }}>{children}</span>;
@@ -39,7 +39,7 @@ export function MiddlePanel({ model, middle, deviceId, onSelect }: {
     .map((l) => model.devices.get(l.a === deviceId ? l.b : l.a)!);
   return (
     <Frame title={device.name} onClose={() => onSelect(null)}>
-      <Typography variant="body2" sx={muted}>{kindWord(device)} · {vendorLabel(device.vendor)} · {siteWord(device.site)} · {hangsOn(model, device)}</Typography>
+      <Typography variant="body2" sx={muted}>{kindWord(device)}{device.kind === UNKNOWN_KIND ? "" : ` · ${vendorLabel(device.vendor)}`} · {siteWord(device.site)} · {hangsOn(model, device)}</Typography>
       {device.members.length ? <Typography variant="body2">{device.members.slice(0, PANEL_ROWS).join(", ")}</Typography> : null}
       {device.shown_together ? <Typography variant="body2" sx={{ fontWeight: 600 }}>shown together; not proven to be a pair</Typography> : null}
       <Box>
@@ -49,7 +49,7 @@ export function MiddlePanel({ model, middle, deviceId, onSelect }: {
             rows={gateways.slice(0, PANEL_ROWS).map((g) => [
               <Mono key="a">{g.address}</Mono>,
               <span key="n"><Mono>{g.network ?? "UNKNOWN"}</Mono>{g.outside ? " · outside (public)" : ""}</span>,
-              `${g.records}${g.against > 0 ? ` · ${g.against} against` : ""}`,
+              `${g.records}${g.against > 0 ? ` · ${g.against} against` : ""}${device.evidence === "DEVICE_READ" && g.evidence === "PATH_RECORDS" ? " · known from path records only" : ""}`,
             ])} />
         ) : <Typography variant="body2" sx={muted}>No gateway address is known for it.</Typography>}
         <More n={gateways.length - PANEL_ROWS} what="gateways" />
@@ -77,7 +77,7 @@ export function MiddlePanel({ model, middle, deviceId, onSelect }: {
       <Box>
         <Typography component="h4" variant="subtitle2">Evidence</Typography>
         <Typography variant="body2" sx={muted}>{holderWords(device, device.records)}.</Typography>
-        {device.evidence === "DEVICE_READ" ? null
+        {device.evidence === "DEVICE_READ" || device.kind === UNKNOWN_KIND ? null
           : <Typography variant="body2" sx={muted}>Age: {middleAge(device, middle)}.</Typography>}
       </Box>
     </Frame>
@@ -86,6 +86,7 @@ export function MiddlePanel({ model, middle, deviceId, onSelect }: {
 
 /** The age of a middle device's evidence; path records carry one age for the whole map, and it is said so. */
 export function middleAge(device: { readonly evidence: string; readonly read_at: string | null }, middle: TopologyMiddle): string {
+  if (device.evidence === "NONE") return "UNKNOWN";
   const at = device.evidence === "DEVICE_READ" ? device.read_at : middle.oldest_record_at;
   const age = at ? relativeAge(at) : "UNKNOWN";
   return device.evidence === "DEVICE_READ" ? `read ${age}` : `oldest of all path records ${age}`;

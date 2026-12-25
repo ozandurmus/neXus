@@ -13,7 +13,7 @@ import { MONO, m3 } from "../../../theme/m3Theme";
 import { RADIUS } from "../../../theme/tokens";
 import { Table } from "./MapSidePanel";
 import { makeWord } from "../../../shared-domain/ProductIcons";
-import { hangsOn, kindWord, plural, portKey, type FwBox, type FwConnection, type SwitchModel } from "./switchModel";
+import { UNKNOWN_KIND, hangsOn, kindWord, plural, portKey, type FwBox, type FwConnection, type SwitchModel } from "./switchModel";
 
 /** At most this many rows of one list in the card; the rest is said as "+N more". */
 export const CARD_ROWS = 20;
@@ -33,8 +33,9 @@ const Mono = ({ children }: { readonly children: ReactNode }) => <span style={{ 
 const age = (at: string | null) => (at ? relativeAge(at) : "UNKNOWN");
 
 /** Where "this device holds the gateway" comes from. */
-export function holderWords(device: TopologyMiddleDevice, records: number): string {
-  return device.evidence === "DEVICE_READ" ? `read from the device ${age(device.read_at)}`
+export function holderWords(device: TopologyMiddleDevice, records: number, gatewayEvidence?: string): string {
+  if (device.kind === UNKNOWN_KIND) return "no path record or device read names a device for this gateway";
+  return device.evidence === "DEVICE_READ" && gatewayEvidence !== "PATH_RECORDS" ? `read from the device ${age(device.read_at)}`
     : `${plural(records, "path record")} ${records === 1 ? "names" : "name"} this device; not read from the switch itself`;
 }
 
@@ -64,7 +65,7 @@ function GatewayBody({ model, port, deviceId }: { readonly model: SwitchModel; r
         : <Line>These firewalls connect to this device; no gateway address is known for it.</Line>}
       <Line>On {device.name} ({kindWord(device)})</Line>
       {device.shown_together ? <Line strong>{SHOWN_TOGETHER}</Line> : null}
-      {gateway ? <Line>{holderWords(device, gateway.records)}</Line> : null}
+      {gateway ? <Line>{holderWords(device, gateway.records, gateway.evidence)}</Line> : null}
       {gateway && gateway.against > 0 ? (
         <Line strong>{plural(gateway.against, "path record")} {gateway.against === 1 ? "names" : "name"} another device for this gateway.</Line>
       ) : null}
@@ -108,12 +109,13 @@ export function FirewallBody({ model, box, onOpenUnit }: { readonly model: Switc
   );
 }
 
-function gatewayLine(g: TopologyMiddleGateway) {
+function gatewayLine(g: TopologyMiddleGateway, device: TopologyMiddleDevice) {
   return (
     <li key={g.id}>
       <Line>
         gateway <Mono>{g.address}</Mono> · network <Mono>{g.network ?? "UNKNOWN"}</Mono>{g.outside ? " · outside" : ""}
         {g.against > 0 ? ` · ${plural(g.against, "path record")} against` : ""}
+        {device.evidence === "DEVICE_READ" && g.evidence === "PATH_RECORDS" ? " · known from path records only" : ""}
       </Line>
     </li>
   );
@@ -130,7 +132,7 @@ function DeviceBody({ model, device }: { readonly model: SwitchModel; readonly d
       <More n={device.members.length - CARD_ROWS} what="members" />
       {device.shown_together ? <Line strong>{SHOWN_TOGETHER}</Line> : null}
       <Line>{holderWords(device, device.records)}</Line>
-      {gateways.length ? <Box component="ul" sx={{ m: 0, pl: 2 }}>{gateways.slice(0, CARD_ROWS).map(gatewayLine)}</Box> : null}
+      {gateways.length ? <Box component="ul" sx={{ m: 0, pl: 2 }}>{gateways.slice(0, CARD_ROWS).map((g) => gatewayLine(g, device))}</Box> : null}
       <More n={gateways.length - CARD_ROWS} what="gateways" />
       {linked.length ? <Line>Linked to {linked.slice(0, CARD_ROWS).join(", ")}</Line> : null}
       <More n={linked.length - CARD_ROWS} what="linked devices" />
@@ -191,8 +193,9 @@ export function cardPlace(pointer: { readonly x: number; readonly y: number }, v
   };
 }
 
+const vendorOf = (device: TopologyMiddleDevice) => (device.kind === UNKNOWN_KIND ? null : makeWord(device.vendor));
 const deviceLine = (model: SwitchModel, device: TopologyMiddleDevice) =>
-  `${kindWord(device)} · ${makeWord(device.vendor)} · ${hangsOn(model, device)}`;
+  [kindWord(device), vendorOf(device), hangsOn(model, device)].filter(Boolean).join(" · ");
 
 /** The few lines of the short card, one fact each. */
 export function shortLines(model: SwitchModel, target: SwitchTarget): readonly string[] {
@@ -229,7 +232,7 @@ export function shortLines(model: SwitchModel, target: SwitchTarget): readonly s
     ];
   }
   const devices = target.deviceIds.map((id) => model.devices.get(id)!);
-  return [...devices.slice(0, SHORT_ROWS).map((d) => `${d.name}: ${kindWord(d)} · ${makeWord(d.vendor)}`), ...more(devices.length, "devices")];
+  return [...devices.slice(0, SHORT_ROWS).map((d) => `${d.name}: ${[kindWord(d), vendorOf(d)].filter(Boolean).join(" · ")}`), ...more(devices.length, "devices")];
 }
 
 export function HoverCard({ model, target, note, place }: {

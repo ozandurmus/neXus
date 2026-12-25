@@ -453,16 +453,136 @@ class PathMiddleTest {
         assertEquals(1, gateway(found, OUT).records());
     }
 
+    // ------------------------------------------------------------------ one object for one set of names
+
     @Test
-    void aDeviceOfTheRecordsAndAReadDeviceAreNeverJoinedByName() {
+    void aDeviceOfTheRecordsAndTheReadDeviceWithTheSameNamesAreOneBoxWithBothGatewaysAndBothEvidences() {
+        firewall("a", "cl-a", 11, usual());
+        reads.add(readSwitch("dev-s1", "sw-tango-01", virtual(10, IN + "/24")));
+        reads.add(readSwitch("dev-s2", "sw-tango-02", virtual(10, IN + "/24")));
+        var found = middle(records(1, fw("a"), sw("SW-TANGO-01"), sw("SW-TANGO-02")));
+
+        assertEquals(1, found.devices().size());
+        assertEquals("DEVICE_READ", found.devices().get(0).evidence());
+        assertEquals(1, found.devices().get(0).records());
+        assertFalse(found.devices().get(0).shownTogether());
+        assertEquals(found.devices().get(0), holder(found, IN));
+        assertEquals("PATH_RECORDS", gateway(found, OUT).evidence(), "the outside gateway is only the records'");
+        assertEquals("DEVICE_READ", gateway(found, IN).evidence());
+        assertEquals(1, gateway(found, OUT).records());
+    }
+
+    @Test
+    void theSameNamesWithSitesThatContradictStayTwoObjects() {
         firewall("a", "cl-a", 11, usual());
         reads.add(readSwitch("dev-s", "SW-TANGO-07", held(IN + "/24")));
-        var found = middle(records(1, fw("a"), sw("SW-TANGO-07")));
+        var sites = List.of(new PathMiddle.Site(Ipv4Prefix.parse("198.51.100.0/24").orElseThrow(), "Alpha"),
+                new PathMiddle.Site(Ipv4Prefix.parse("192.0.2.0/24").orElseThrow(), "Bravo"));
+        var found = middle(records(1, fw("a"), sw("SW-TANGO-07")), sites);
 
-        assertEquals(2, found.devices().size(), "one name, no shared address");
+        assertEquals(2, found.devices().size());
         assertEquals("PATH_RECORDS", holder(found, OUT).evidence());
         assertEquals("DEVICE_READ", holder(found, IN).evidence());
-        assertEquals(0, holder(found, IN).records());
+    }
+
+    @Test
+    void twoReadDevicesWithOneNameSetAndAPartOfANameSetJoinNothing() {
+        firewall("a", "cl-a", 11, usual());
+        reads.add(readSwitch("dev-s1", "SW-TANGO-07", held(IN + "/24")));
+        reads.add(readSwitch("dev-s2", "SW-TANGO-07", held("192.0.2.3/24")));
+        firewall("b", "cl-b", 12, List.of(route("0.0.0.0/0", "192.0.2.3")));
+        var twice = middle(records(1, fw("a"), sw("SW-TANGO-07")));
+        assertEquals(3, twice.devices().size());
+        assertEquals("PATH_RECORDS", holder(twice, OUT).evidence());
+
+        reads.clear();
+        reads.add(readSwitch("dev-s1", "SW-TANGO-07", held(IN + "/24")));
+        var partial = middle(records(1, fw("a"), sw("SW-TANGO-07"), sw("SW-TANGO-08")));
+        assertEquals("PATH_RECORDS", holder(partial, OUT).evidence());
+        assertEquals("DEVICE_READ", holder(partial, IN).evidence());
+        assertEquals(0, holder(partial, IN).records());
+    }
+
+    // ------------------------------------------------------------------ a gateway with no known device
+
+    @Test
+    void aDefaultGatewayOfThreeFirewallsWithoutARecordIsAnUnknownBoxAndOfTwoIsCounted() {
+        firewall("a", "cl-a", 11, List.of(route("0.0.0.0/0", OUT)));
+        firewall("b", "cl-b", 12, List.of(route("0.0.0.0/0", OUT)));
+        var two = middle(List.of());
+        assertFalse(two.built());
+        assertEquals(Map.of("no_record", 1), two.leftOut());
+
+        firewall("c", "cl-c", 13, List.of(route("0.0.0.0/0", OUT)));
+        var three = middle(List.of());
+        assertEquals(1, three.devices().size());
+        PathMiddle.Device unknown = holder(three, OUT);
+        assertEquals("unknown", unknown.kind());
+        assertEquals(List.of(), unknown.members());
+        assertEquals("", unknown.vendor());
+        assertEquals("NONE", unknown.evidence());
+        assertEquals("NONE", gateway(three, OUT).evidence());
+        assertFalse(gateway(three, OUT).outside());
+        assertEquals(Set.of("a", "b", "c"), units(three, gateway(three, OUT)));
+        assertEquals(Map.of(), three.leftOut());
+    }
+
+    @Test
+    void aRouteThatIsNeitherDefaultNorPublicMakesNoUnknownBoxAndAPublicAddressIsOutside() {
+        for (int i = 1; i <= 3; i++) {
+            firewall("f" + i, "cl-" + i, 10 + i, List.of(route("203.0.113.0/25", OUT)));
+        }
+        assertFalse(middle(List.of()).built());
+
+        // Built at run time; a globally reachable address on a segment of the firewalls' own.
+        String publicNet = String.join(".", "8", "0", "0");
+        segments.add(segment("ts-pub", publicNet + ".0/24"));
+        for (int i = 1; i <= 3; i++) {
+            attach("f" + i, "ts-pub", "eth3", publicNet + "." + (10 + i), "member");
+        }
+        nodes.clear();
+        for (int i = 1; i <= 3; i++) {
+            unit("f" + i, "check_point", "cl-" + i, List.of(route("203.0.113.0/25", publicNet + ".1")));
+        }
+        var found = middle(List.of());
+        assertEquals("unknown", holder(found, publicNet + ".1").kind());
+        assertTrue(gateway(found, publicNet + ".1").outside());
+    }
+
+    @Test
+    void oneSiteGetsAtMostThreeUnknownBoxesByFirewallsAndTheRestAreCounted() {
+        for (int g = 1; g <= 4; g++) {
+            for (int i = 0; i < 2 + g; i++) {
+                String id = "g" + g + "f" + i;
+                firewall(id, "cl-" + id, 10 + g * 10 + i, List.of(route("0.0.0.0/0", "198.51.100." + g)));
+            }
+        }
+        var found = middle(List.of());
+        assertEquals(List.of("198.51.100.2", "198.51.100.3", "198.51.100.4"),
+                found.gateways().stream().map(PathMiddle.Gateway::address).sorted().toList());
+        assertEquals(Map.of("no_record", 1), found.leftOut());
+    }
+
+    @Test
+    void aMaskedSessionSeesNoAddressOfAnUnknownBox() {
+        for (int i = 1; i <= 3; i++) {
+            firewall("f" + i, "cl-" + i, 10 + i, List.of(route("0.0.0.0/0", OUT)));
+        }
+        var store = mock(AccessPathStore.class);
+        when(store.pathRecordStamp()).thenReturn(new AccessPathStore.PathRecordStamp(0, null));
+        byte[] key = new byte[32];
+        var names = new TopologyNamePseudonymizer(key);
+        var ips = new SubnetPreservingIpMasker(key);
+        var service = new PathMiddleService(store, () -> n -> PathFirewallRules.Identifiers.NONE, null, names, ips,
+                MiddleReadSource.NONE);
+        Object masked = new PrivacyMaskingResponseBodyAdvice(ips, names)
+                .maskObject(TopologyView.map(Optional.of(graph()), service, true), null);
+
+        assertFalse(masked.toString().contains("198.51.100."), masked.toString());
+        Map<?, ?> body = (Map<?, ?>) masked;
+        assertEquals("unknown", first(body, "devices").get("kind"));
+        assertEquals("NONE", first(body, "devices").get("evidence"));
+        assertEquals("NONE", first(body, "gateways").get("evidence"));
     }
 
     @Test

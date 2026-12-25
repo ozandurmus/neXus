@@ -2,7 +2,7 @@
  * Where the simple Network map's boxes, ports and lines go. Pure, no drawing code: the same model, site and width give
  * the same places, whatever order the data arrived in.
  *
- * From the top: the middle devices with an outside gateway; the firewalls that hang on them; the middle device with the
+ * From the top: the middle devices with an outside gateway and the gateways no device is known for; the firewalls that hang on them; the middle device with the
  * most firewalls; the firewalls that hang only on it; then the other switches and ACI fabrics with their own firewalls.
  * Load balancers stand left, beside what they serve (those with nothing drawn to stand beside are only listed), routers
  * and the other sites right. Every box keeps the frame's margin. A connection that would need a line across a box is a
@@ -10,7 +10,7 @@
  * a box.
  */
 import {
-  byText, linkName, portKey, siteGroups, siteWord, unplacedBalancers, type FwBox, type SiteGroup, type SwitchModel,
+  UNKNOWN_KIND, byText, linkName, portKey, siteGroups, siteWord, unplacedBalancers, type FwBox, type SiteGroup, type SwitchModel,
 } from "./switchModel";
 
 export const CARD_WIDTH = 136;
@@ -34,6 +34,7 @@ const TOP_MARGIN = 20;
 /** The frame's margin: nothing is drawn nearer to the left or right edge. */
 export const MARGIN = 16;
 const BLOCK_MIN = 282;
+const NAMING_WIDTH = 440;
 /** A port reaches a little past its cards, so that an address fits on a port of one card. */
 export const PORT_REACH = 6;
 const MIN_MAIN = 2 * PITCH + 2 * GUTTER;
@@ -48,6 +49,8 @@ export interface PlacedDevice extends Rect {
   readonly extraPorts: readonly string[];
   /** Linked devices no line is drawn to. */
   readonly linkedTo: readonly string[];
+  /** The firewalls on this device when none of them hangs under it, so that its box is not empty. */
+  readonly elsewhere: readonly string[];
 }
 export interface PlacedPort extends Rect {
   readonly id: string;
@@ -283,7 +286,8 @@ export function layoutSwitches(model: SwitchModel, options: { readonly width: nu
   const side = (id: string) => balancerOrRouter(id) && !promoted.has(id)
     && !(model.devices.get(id)!.kind === "router" && outside(id) && fwCount.get(id)! > 0);
   const byFirewalls = (a: string, b: string) => fwCount.get(b)! - fwCount.get(a)! || byText(`${name(a)}|${a}`, `${name(b)}|${b}`);
-  let tops = devices.map((d) => d.id).filter((id) => !side(id) && outside(id) && fwCount.get(id)! > 0
+  const unnamed = (id: string) => model.devices.get(id)!.kind === UNKNOWN_KIND;
+  let tops = devices.map((d) => d.id).filter((id) => !side(id) && (outside(id) || unnamed(id)) && fwCount.get(id)! > 0
     && model.devices.get(id)!.kind !== "load_balancer").sort(byFirewalls);
 
   // ---- columns and widths ----
@@ -302,7 +306,7 @@ export function layoutSwitches(model: SwitchModel, options: { readonly width: nu
   tops = tops.slice(0, Math.max(1, Math.floor((mainWidth + GROUP_GAP) / (PITCH + 2 * GUTTER - CARD_GAP + GROUP_GAP))));
   const rest = devices.map((d) => d.id).filter((id) => !tops.includes(id) && !side(id));
   const core = [...rest].filter((id) => fwCount.get(id)! > 0)
-    .sort((a, b) => Number(balancerOrRouter(a)) - Number(balancerOrRouter(b)) || byFirewalls(a, b))[0] ?? null;
+    .sort((a, b) => Number(unnamed(a)) - Number(unnamed(b)) || Number(balancerOrRouter(a)) - Number(balancerOrRouter(b)) || byFirewalls(a, b))[0] ?? null;
   const bottoms = rest.filter((id) => id !== core).sort(byFirewalls);
 
   // ---- which firewall hangs where ----
@@ -403,7 +407,9 @@ export function layoutSwitches(model: SwitchModel, options: { readonly width: nu
   /** Room for the box's own name in two lines, so that a fabric's title is not cut. */
   const titleWidth = (id: string) => Math.min(520, 130 + Math.ceil(model.devices.get(id)!.name.length / 2) * 11
     + ([...model.gateways.values()].filter((g) => g.device_id === id).length > 1 ? 110 : 0));
-  const blockWidth = (id: string) => Math.min(mainWidth, Math.max(BLOCK_MIN, blockColumns(id) * PITCH - CARD_GAP + 2 * GUTTER, titleWidth(id)));
+  /** A device with no firewall under it names them in its box, which needs the room. */
+  const blockWidth = (id: string) => Math.min(mainWidth, Math.max(BLOCK_MIN, blockColumns(id) * PITCH - CARD_GAP + 2 * GUTTER, titleWidth(id),
+    bottomHung.get(id)!.length === 0 ? NAMING_WIDTH : 0));
   const rows: { id: string; x: number; width: number }[][] = [[]];
   const parented = bottoms.filter((id) => parents.has(id))
     .sort((a, b) => centreOf(parents.get(a)![0]) - centreOf(parents.get(b)![0]) || byText(a, b));
@@ -623,8 +629,11 @@ export function layoutSwitches(model: SwitchModel, options: { readonly width: nu
 
   // ---- devices with their leftover ports ----
   const onPort = new Set(draft.ports.map((p) => p.port));
+  const hanging = new Set(draft.lines.filter((l) => l.needs.some((n) => n.startsWith("fw:")))
+    .flatMap((l) => l.needs.filter((n) => n.startsWith("dev:"))));
   const placed: PlacedDevice[] = [...placedDevices].map(([id, rect]) => ({
     id, ...rect,
+    elsewhere: hanging.has(`dev:${id}`) ? [] : (model.connected.get(id) ?? []).map((key) => model.boxByKey.get(key)!.name),
     extraPorts: [...model.gateways.values()].filter((g) => g.device_id === id && !onPort.has(g.id)).map((g) => g.id),
     linkedTo: [...new Set(linkedTo.get(id) ?? [])].sort(byText),
   }));
