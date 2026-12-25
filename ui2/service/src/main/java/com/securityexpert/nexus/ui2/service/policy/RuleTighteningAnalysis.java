@@ -55,7 +55,7 @@ final class RuleTighteningAnalysis {
     }
     static final String CAUTION = "Observed traffic is not authorized traffic, and traffic that was not observed is not proven unnecessary."
         + " The application owner and network security decide. No changes are applied.";
-    static final String SCOPE = "Source, destination and service are narrowed together. Application, zones, users, install targets, security profiles and logging are"
+    static final String SCOPE = "Only source, destination and service can be narrowed. Application, zones, users, install targets, security profiles and logging are"
         + " carried over from the original rule unchanged and stay as broad as they are. NAT, routing and the vendor's implicit rules are not evaluated.";
     static final String PLACEMENT = "Directly above the original rule, which stays enabled and logged until its remaining traffic was reviewed.";
     static final List<String> LIMITATIONS = List.of(CAUTION, SCOPE);
