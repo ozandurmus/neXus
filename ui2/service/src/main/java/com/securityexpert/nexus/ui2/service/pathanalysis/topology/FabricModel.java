@@ -1,0 +1,160 @@
+package com.securityexpert.nexus.ui2.service.pathanalysis.topology;
+
+import java.time.Instant;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Optional;
+import java.util.Set;
+
+/**
+ * What the stored APIC read says about one ACI fabric (ACI-nodes amendment 2026-12-24, DRAFT). Names and object ids are
+ * the keyed hashes and pseudonym labels of the V439 tables: a key joins, a label is shown, neither is a raw name.
+ * Every value the read did not establish keeps its stored word ({@code UNKNOWN} / {@code unknown}) or is null.
+ */
+public final class FabricModel {
+    private FabricModel() {
+    }
+
+    /**
+     * One APIC as a topology source.
+     *
+     * @param name       the name the device list shows; never an identity
+     * @param evidenceAt the oldest read time of the classes used
+     * @param flags      facts about what was not read
+     * @param stamp      the identity of the class reads used, for the inventory fingerprint
+     */
+    public record Facts(String deviceId, Optional<String> name, Instant evidenceAt, List<Vrf> vrfs, Policy policy,
+            Set<TopologyGraph.NodeFlag> flags, String stamp) {
+        public Facts {
+            Objects.requireNonNull(deviceId, "deviceId");
+            Objects.requireNonNull(evidenceAt, "evidenceAt");
+            Objects.requireNonNull(policy, "policy");
+            Objects.requireNonNull(stamp, "stamp");
+            name = name == null ? Optional.empty() : name;
+            vrfs = List.copyOf(vrfs);
+            flags = Set.copyOf(flags);
+        }
+
+        String vrfEnforcement(String vrfKey) {
+            return vrfs.stream().filter(v -> v.key().equals(vrfKey)).map(Vrf::enforcement).findFirst().orElse("UNKNOWN");
+        }
+    }
+
+    /**
+     * One VRF with what routes in it.
+     *
+     * @param enforcement    enforced, unenforced or UNKNOWN
+     * @param routesRead     false when a routing class (A2, A4 to A7) was never read: only connected networks forward
+     * @param sharedElsewhere networks another VRF of the fabric flags as shared (route leaking), never followed
+     */
+    public record Vrf(String key, String label, String enforcement, List<Gateway> gateways, List<L3OutAddress> l3OutAddresses,
+            List<StaticRoute> staticRoutes, List<String> externalNetworks, List<String> sharedElsewhere,
+            boolean routesRead) {
+        public Vrf {
+            Objects.requireNonNull(key, "key");
+            Objects.requireNonNull(label, "label");
+            gateways = List.copyOf(gateways);
+            l3OutAddresses = List.copyOf(l3OutAddresses);
+            staticRoutes = List.copyOf(staticRoutes);
+            externalNetworks = List.copyOf(externalNetworks);
+            sharedElsewhere = List.copyOf(sharedElsewhere);
+        }
+    }
+
+    /** A bridge domain (or EPG) gateway: the address and its network; {@code routed} is yes, no or unknown. */
+    public record Gateway(String bridgeDomain, String address, String network, String routed) {
+    }
+
+    /** An L3Out interface address as {@code a.b.c.d/len}. */
+    public record L3OutAddress(String l3Out, String address) {
+    }
+
+    /** An L3Out static route: {@code kind} is IP, DISCARD or anything else (not understood). */
+    public record StaticRoute(String l3Out, String destination, String kind, String nextHop) {
+    }
+
+    /** What the redirect derivation reads for one VRF of one fabric. */
+    public record VrfPolicy(String vrfKey, String enforcement, Policy policy) {
+    }
+
+    /**
+     * The fabric's contracts and service graphs.
+     *
+     * @param contractsRead true when A8 was read: without it nothing says whether any traffic is redirected
+     * @param complete      true when every class a redirect is derived from was read
+     */
+    public record Policy(boolean contractsRead, boolean complete, List<Group> groups, List<Relation> relations,
+            Map<String, Contract> contracts, List<Clause> clauses, Map<String, List<FilterEntry>> filters,
+            Map<String, Graph> graphs, List<Instance> instances, List<Selection> selections,
+            Map<String, Redirect> redirects) {
+        public static final Policy NOT_READ = new Policy(false, false, List.of(), List.of(), Map.of(), List.of(),
+                Map.of(), Map.of(), List.of(), List.of(), Map.of());
+
+        public Policy {
+            groups = List.copyOf(groups);
+            relations = List.copyOf(relations);
+            contracts = Map.copyOf(contracts);
+            clauses = List.copyOf(clauses);
+            filters = Map.copyOf(filters);
+            graphs = Map.copyOf(graphs);
+            instances = List.copyOf(instances);
+            selections = List.copyOf(selections);
+            redirects = Map.copyOf(redirects);
+        }
+    }
+
+    public enum GroupKind { EPG, EXTERNAL_EPG, VZANY }
+
+    /**
+     * An EPG, external EPG or the VRF-wide group.
+     *
+     * @param preferred yes, no or unknown (preferred group membership)
+     * @param networks  EPG: the subnets of its bridge domain and its own; external EPG: its classification prefixes
+     */
+    public record Group(String key, GroupKind kind, String vrfKey, String preferred, List<String> networks) {
+        public Group {
+            networks = List.copyOf(networks);
+        }
+    }
+
+    /** {@code contractKey} is null when the relation's target was not read. */
+    public record Relation(String groupKey, boolean provides, String contractKey) {
+    }
+
+    public record Contract(String nameKey, String scope) {
+    }
+
+    /** One filter reference or service graph of a subject; {@code direction} is BOTH, IN or OUT. */
+    public record Clause(String contractKey, String subjectKey, boolean graph, String direction, String filterKey,
+            String action, String reversePorts, String graphKey) {
+    }
+
+    public record FilterEntry(String etherType, String protocol, String sourceFrom, String sourceTo,
+            String destinationFrom, String destinationTo) {
+    }
+
+    /** A service graph template. */
+    public record Graph(String nameKey, List<GraphNode> nodes) {
+        public Graph {
+            nodes = List.copyOf(nodes);
+        }
+    }
+
+    public record GraphNode(String function, String routing) {
+    }
+
+    /** A rendered graph instance of one contract. */
+    public record Instance(String graphKey, String contractKey, String state) {
+    }
+
+    /** One connector of a device selection. */
+    public record Selection(String contractNameKey, String graphNameKey, String connector, String redirectPolicyKey) {
+    }
+
+    public record Redirect(String thresholdEnabled, String downAction, String destinationType, List<String> addresses) {
+        public Redirect {
+            addresses = List.copyOf(addresses);
+        }
+    }
+}

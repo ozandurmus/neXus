@@ -97,7 +97,7 @@ export interface PathHop {
   readonly caveats: readonly string[];
   readonly notes: readonly string[];
   readonly flags: readonly string[];
-  /** Switch hops (`node_kind` ROUTER) only: the name the device list shows and when the switch's routes were read. */
+  /** Switch (`node_kind` ROUTER) and fabric (FABRIC_VRF) hops only: the name the device list shows and when its routes were read. */
   readonly hostname?: string | null;
   readonly evidence_collected_at?: string | null;
 }

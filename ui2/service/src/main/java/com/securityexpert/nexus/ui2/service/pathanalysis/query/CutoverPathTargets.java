@@ -91,7 +91,7 @@ public final class CutoverPathTargets {
     private static List<Map<String, Object>> firewalls(PathResult result) {
         Map<String, Map<String, Object>> out = new LinkedHashMap<>();
         for (PathResult.Branch branch : result.branches()) for (PathResult.Hop hop : branch.hops()) {
-            if (out.size() >= MAX_FIREWALLS || out.containsKey(hop.nodeId()) || hop.switchUnit().isPresent()) continue;
+            if (out.size() >= MAX_FIREWALLS || out.containsKey(hop.nodeId()) || hop.routingUnit().isPresent()) continue;
             Map<String, Object> row = new LinkedHashMap<>();
             hop.deviceId().ifPresent(id -> row.put("deviceId", id));
             row.put("vendor", TopologyInput.VENDOR_CHECK_POINT.equals(hop.vendor()) ? "CP"

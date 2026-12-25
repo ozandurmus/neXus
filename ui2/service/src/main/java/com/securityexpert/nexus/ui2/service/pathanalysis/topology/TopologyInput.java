@@ -25,10 +25,18 @@ import com.securityexpert.nexus.ui2.persistence.device.inventory.InventoryRun;
  *                       builder renames an ASA interface only when this table names it, never by guessing
  * @param switches Cisco NX-OS switches whose routes were read, as routing-only units (switch-nodes amendment
  *                 2026-12-24, DRAFT); empty unless the server setting is on, and then the graph is unchanged by it
+ * @param fabrics ACI fabrics whose APIC was read, one routing-only unit per VRF (ACI-nodes amendment 2026-12-24,
+ *                DRAFT); empty unless its own server setting is on
  */
 public record TopologyInput(String snapshotId, Instant builtAt, List<DeviceFacts> devices,
         List<TopologyLinkOverride> overrides, byte[] idSalt, List<ManagementVs> managementVs,
-        Map<String, Map<String, String>> interfaceNames, List<SwitchFacts> switches) {
+        Map<String, Map<String, String>> interfaceNames, List<SwitchFacts> switches, List<FabricModel.Facts> fabrics) {
+
+    public TopologyInput(String snapshotId, Instant builtAt, List<DeviceFacts> devices, List<TopologyLinkOverride> overrides,
+            byte[] idSalt, List<ManagementVs> managementVs, Map<String, Map<String, String>> interfaceNames,
+            List<SwitchFacts> switches) {
+        this(snapshotId, builtAt, devices, overrides, idSalt, managementVs, interfaceNames, switches, List.of());
+    }
 
     public static final String VENDOR_CHECK_POINT = "check_point";
     public static final String VENDOR_PALO_ALTO = "palo_alto";
@@ -126,6 +134,7 @@ public record TopologyInput(String snapshotId, Instant builtAt, List<DeviceFacts
         overrides = List.copyOf(overrides);
         managementVs = managementVs == null ? List.of() : List.copyOf(managementVs);
         switches = switches == null ? List.of() : List.copyOf(switches);
+        fabrics = fabrics == null ? List.of() : List.copyOf(fabrics);
         interfaceNames = interfaceNames == null ? Map.of() : interfaceNames.entrySet().stream()
                 .collect(java.util.stream.Collectors.toUnmodifiableMap(Map.Entry::getKey, e -> Map.copyOf(e.getValue())));
         Objects.requireNonNull(idSalt, "idSalt");

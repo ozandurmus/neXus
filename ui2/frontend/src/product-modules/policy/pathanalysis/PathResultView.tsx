@@ -434,8 +434,17 @@ function RuleTimeLine({ rule, asOf, testId }: { readonly rule: PathRule; readonl
   return <Box component="span" data-testid={testId} data-time-state={rule.time_status} sx={{ display: "block", color: m3.onSurfaceVar }}>{line}</Box>;
 }
 
+/** A fabric VRF's entries for networks it knows of and cannot forward to: they are not routes. */
+const NEVER_FORWARDING: Readonly<Record<string, string>> = {
+  "learned-not-read": "learned over an L3Out, not read",
+  "routes-not-read": "routing configuration not read",
+  "shared-from-other-vrf": "shared from another VRF",
+};
+
 function RouteText({ route }: { readonly route: PathRoute | null }) {
   if (!route) return <Muted>No route</Muted>;
+  const notForwarding = NEVER_FORWARDING[route.protocol];
+  if (notForwarding) return <>{route.destination} · {notForwarding}</>;
   if (route.next_hop_kind === "DISCARD") return <>{route.destination} · discard route ({route.protocol})</>;
   return (
     <>

@@ -131,7 +131,7 @@ public final class PathResultView {
                 h.put("route", rh.route().map(PathResultView::route).orElse(null));
                 h.put("egress", endpoint(rh.egress()));
                 h.put("reasons", rh.reasons());
-                putSwitch(h, rh.switchUnit());
+                putRoutingUnit(h, rh.routingUnit());
                 return h;
             }).toList());
             return x;
@@ -182,15 +182,15 @@ public final class PathResultView {
         m.put("caveats", h.caveats());
         m.put("notes", h.notes());
         m.put("flags", h.flags().stream().sorted().toList());
-        putSwitch(m, h.switchUnit());
+        putRoutingUnit(m, h.routingUnit());
         return m;
     }
 
     /**
-     * Switch hops only, so a body without a switch is unchanged. {@code hostname} beside {@code device_id} is masked by
-     * the response advice exactly as the device list masks the switch.
+     * Switch and fabric hops only, so a body without one is unchanged. {@code hostname} beside {@code device_id} is masked
+     * by the response advice exactly as the device list masks that device.
      */
-    private static void putSwitch(Map<String, Object> m, Optional<PathResult.SwitchUnit> unit) {
+    private static void putRoutingUnit(Map<String, Object> m, Optional<PathResult.RoutingUnit> unit) {
         unit.ifPresent(u -> {
             m.put("device_id", u.deviceId());
             u.name().ifPresent(n -> m.put("hostname", n));
