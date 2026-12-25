@@ -127,18 +127,16 @@ public final class GenericDeviceController {
             row.put("last_checked_at", state == null ? null : state.lastCheckedAt().toString());
             row.put("state_changed_at", state == null ? null : state.stateChangedAt().toString());
             row.put("check_requested", pending.contains(device.deviceId()));
-            // A Cisco NX-OS switch, a Cisco APIC and a NetScaler have a regular read; the others stay "never read". An F5 has
-            // its confirm only: offered while it is DRAFT, and its outcome stays visible afterwards.
-            boolean source = ApicRead.VENDOR.equals(device.vendorHint()) || NetscalerRead.VENDOR.equals(device.vendorHint());
-            boolean f5 = F5BigIpRead.VENDOR.equals(device.vendorHint());
-            boolean readSupported = source || NxosSwitchRead.VENDOR.equals(device.vendorHint())
-                    || f5 && device.enrollmentState() == DeviceEnrollmentState.DRAFT;
+            // A Cisco NX-OS switch, a Cisco APIC, a NetScaler and an F5 have a regular read; the others stay "never read".
+            boolean source = ApicRead.VENDOR.equals(device.vendorHint()) || NetscalerRead.VENDOR.equals(device.vendorHint())
+                    || F5BigIpRead.VENDOR.equals(device.vendorHint());
+            boolean readSupported = source || NxosSwitchRead.VENDOR.equals(device.vendorHint());
             var read = reads.getOrDefault(device.deviceId(), SwitchReadRepository.Summary.NEVER);
             row.put("enrollment_state", device.enrollmentState().name());
             row.put("read_supported", readSupported);
             row.put("identity_warning", readSupported && devices.findConfirmFacts(device.deviceId())
                     .map(f -> DeviceConfirmFacts.IDENTITY_MISMATCH_OPEN.equals(f.identityMismatchState())).orElse(false));
-            row.put("last_job", readSupported || f5 ? lastJob(device.deviceId()) : null);
+            row.put("last_job", readSupported ? lastJob(device.deviceId()) : null);
             row.put("last_successful_read_at", (source ? sources.latestCompleteRun(device.deviceId())
                     .map(TopologySourceRepository.Run::finishedAt) : read.lastReadAt()).map(Instant::toString).orElse(null));
             putSchedule(row, device, source, disabled, schedulingOn, now);
@@ -159,13 +157,14 @@ public final class GenericDeviceController {
      */
     private void putSchedule(Map<String, Object> row, DeviceSummaryRecord device, boolean source, boolean disabled,
             boolean schedulingOn, Instant now) {
+        // The F5 has a read and no schedule: its complete read has an age, and nothing makes it stale.
         boolean kind = GenericDailyReadSchedule.capability(device.vendorHint()).isPresent();
-        Optional<Instant> complete = !kind ? Optional.empty() : source
+        Optional<Instant> complete = source
                 ? sources.latestCompleteRun(device.deviceId()).map(TopologySourceRepository.Run::finishedAt)
-                : switchReads.latestCompleteReadAt(device.deviceId());
+                : kind ? switchReads.latestCompleteReadAt(device.deviceId()) : Optional.empty();
         boolean scheduled = GenericDailyReadSchedule.scheduled(device.vendorHint(), device.enrollmentState(), disabled);
         row.put("last_complete_read_at", complete.map(Instant::toString).orElse(null));
-        row.put("read_stale", GenericDailyReadSchedule.stale(complete, disabled, now).orElse(null));
+        row.put("read_stale", kind ? GenericDailyReadSchedule.stale(complete, disabled, now).orElse(null) : null);
         row.put("next_scheduled_read_at", scheduled && schedulingOn
                 ? GenericDailyReadSchedule.nextPlanned(complete, now).toString() : null);
         row.put("scheduled_reads_off", scheduled && !schedulingOn);
@@ -198,7 +197,7 @@ public final class GenericDeviceController {
     }
 
     /**
-     * The same form for an APIC or a NetScaler: the newest ended run and the object count of each class; no name, address or key.
+     * The same form for an APIC, a NetScaler or an F5: the newest ended run and the object count of each class; no name, address or key.
      */
     private Map<String, Object> sourceReadView(String deviceId) {
         var run = sources.latestRun(deviceId).orElse(null);
@@ -247,7 +246,8 @@ public final class GenericDeviceController {
         }
         boolean confirm = Set.of(ConfirmCapabilityIds.DEVICE_CONFIRM_CISCO_NXOS, ConfirmCapabilityIds.DEVICE_CONFIRM_CISCO_APIC,
                 ConfirmCapabilityIds.DEVICE_CONFIRM_CITRIX_ADC, ConfirmCapabilityIds.DEVICE_CONFIRM_F5_BIGIP).contains(type);
-        if (!confirm && !Set.of(NxosSwitchRead.CAPABILITY, ApicRead.CAPABILITY, NetscalerRead.CAPABILITY).contains(type)) {
+        if (!confirm && !Set.of(NxosSwitchRead.CAPABILITY, ApicRead.CAPABILITY, NetscalerRead.CAPABILITY, F5BigIpRead.CAPABILITY)
+                .contains(type)) {
             return null;
         }
         Map<String, Object> out = new LinkedHashMap<>();

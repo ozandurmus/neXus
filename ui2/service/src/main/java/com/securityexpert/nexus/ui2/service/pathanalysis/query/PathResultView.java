@@ -183,6 +183,26 @@ public final class PathResultView {
         m.put("notes", h.notes());
         m.put("flags", h.flags().stream().sorted().toList());
         putRoutingUnit(m, h.routingUnit());
+        // Only a fabric hop that asked its contracts carries the key, so a body without one is unchanged.
+        h.fabricContracts().ifPresent(f -> m.put("fabric_contracts", fabricContracts(f)));
+        return m;
+    }
+
+    /** Group labels are the stored pseudonyms; no address and no key of a group is in here. */
+    private static Map<String, Object> fabricContracts(PathResult.FabricContracts f) {
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("answer", f.answer());
+        m.put("reason", f.reason().orElse(null));
+        m.put("not_read", f.notRead());
+        m.put("pairs", f.pairs().stream().map(p -> {
+            Map<String, Object> x = new LinkedHashMap<>();
+            x.put("source_group", p.sourceGroup());
+            x.put("destination_group", p.destinationGroup());
+            x.put("answer", p.answer());
+            x.put("reason", p.reason().orElse(null));
+            return x;
+        }).toList());
+        m.put("pair_count", f.pairCount());
         return m;
     }
 

@@ -166,6 +166,11 @@ public final class JooqTopologySourceRepository implements TopologySourceReposit
     }
 
     @Override
+    public Optional<Run> latestFinishedRun(String deviceId) {
+        return newestRun(deviceId, "and state <> 'RUNNING' ");
+    }
+
+    @Override
     public Optional<Run> latestCompleteRun(String deviceId) {
         return newestRun(deviceId, "and state = 'COMPLETE' ");
     }

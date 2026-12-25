@@ -250,12 +250,13 @@ class GenericDeviceControllerTest {
         assertEquals(true, rows.get(0).get("read_supported"), "a DRAFT unit can be confirmed");
         assertEquals("confirm", ((Map<String, Object>) rows.get(0).get("last_job")).get("kind"));
         assertEquals("HOST_KEY_MISMATCH", ((Map<String, Object>) rows.get(0).get("last_job")).get("reason"));
-        assertEquals(false, rows.get(1).get("read_supported"), "an enrolled unit has no regular read yet");
+        assertEquals(true, rows.get(1).get("read_supported"), "an enrolled unit is read by hand");
         assertEquals("COMPLETED", ((Map<String, Object>) rows.get(1).get("last_job")).get("state"));
         for (var row : rows) {
             assertNull(row.get("read"));
             assertNull(row.get("last_successful_read_at"), "a confirm is not a read");
             assertNull(row.get("next_scheduled_read_at"), "no schedule");
+            assertNull(row.get("read_stale"), "without a schedule nothing turns stale");
         }
         String all = response.body().toString();
         assertFalse(all.contains(HOST), "no hostname");

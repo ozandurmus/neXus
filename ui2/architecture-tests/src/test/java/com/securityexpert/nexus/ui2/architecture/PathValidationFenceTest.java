@@ -251,12 +251,22 @@ class PathValidationFenceTest {
         assertEquals(caseBody(Files.readString(migrations.resolve(netscalerRead)))
                 .replace("'device_confirm_citrix_adc',", "'device_confirm_citrix_adc','device_confirm_f5_bigip',"),
                 caseBody(Files.readString(migrations.resolve(f5Confirm))));
+        // V455 (F5 BIG-IP regular read, PO 2026-12-25) is V453's mapping plus the read in the diagnostics branch, and nothing
+        // else.
+        String f5Read;
+        try (var found = Files.list(migrations)) {
+            f5Read = found.map(p -> p.getFileName().toString())
+                    .filter(n -> n.endsWith("__f5_bigip_topology_read.sql")).findFirst().orElseThrow();
+        }
+        assertEquals(caseBody(Files.readString(migrations.resolve(f5Confirm)))
+                .replace("'f5_bigip_ssh_measurement'", "'f5_bigip_ssh_measurement','f5_bigip_topology_read'"),
+                caseBody(Files.readString(migrations.resolve(f5Read))));
         try (var files = Files.list(migrations)) {
             assertEquals(List.of("V178__pan_config_sync_remediation.sql", "V188__path_analysis_validation.sql",
                     "V207__credential_failure_alert.sql", "V212__asa_failover_readiness.sql",
                     "V247__fgt_failover_readiness.sql", "V252__static_route_r0_preview.sql",
                     "V258__script_execution_slice2.sql", "V297__fgt_failover_execution.sql", refresh, nexus, retention, f5, apic, citrix, f5Ssh, nxosSwitch,
-                    apicRead, nxosConfig, netscalerRead, f5Confirm),
+                    apicRead, nxosConfig, netscalerRead, f5Confirm, f5Read),
                     files.map(p -> p.getFileName().toString()).filter(n -> {
                         try {
                             return Files.readString(migrations.resolve(n)).contains("CREATE OR REPLACE FUNCTION ui2_job_module")

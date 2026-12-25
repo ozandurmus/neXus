@@ -154,8 +154,8 @@ public final class JobAdmissionService {
         // F5 is a topology source only (F5_REGULAR_READ_CONTRACT_2026_12_25.md section 3): its own closed job list, in both
         // directions, so no other scheduler or manual path can pick a unit up.
         boolean f5Unit = F5BigIpRead.VENDOR.equals(device.get().vendorHint());
-        boolean f5Confirm = F5BigIpRead.CONFIRM_CAPABILITY.equals(capabilityId);
-        if ((f5Unit && !F5BigIpRead.DEVICE_CAPABILITIES.contains(capabilityId)) || (f5Confirm && !f5Unit)) {
+        boolean f5Job = F5BigIpRead.LOGIN_JOB_TYPES.contains(capabilityId);
+        if ((f5Unit && !F5BigIpRead.DEVICE_CAPABILITIES.contains(capabilityId)) || (f5Job && !f5Unit)) {
             return new AdmissionResult.Refused("F5_TOPOLOGY_SOURCE_ONLY",
                     "capability " + capabilityId + " does not apply to device " + targetDeviceId);
         }

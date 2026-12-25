@@ -49,6 +49,7 @@ class GenericDailyReadServiceTest {
         @Override public Set<String> runningDevices() { return Set.of(); }
         @Override public int activeReads() { return activeSourceReads; }
         @Override public int activeF5Logins() { return 0; }
+        @Override public boolean f5LoginRunning(String credentialReferenceId) { return false; }
     };
 
     private GenericDailyReadService service(Instant now) {

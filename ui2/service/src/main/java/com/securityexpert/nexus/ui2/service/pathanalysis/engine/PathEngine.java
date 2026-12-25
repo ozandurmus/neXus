@@ -82,7 +82,9 @@ import com.securityexpert.nexus.ui2.service.report.Freshness;
  *
  * <p><b>ACI fabric VRFs</b> ({@code FABRIC_VRF} nodes) are routing only in the same way. Before their routes, the
  * contracts and service graphs may redirect a packet to a firewall ({@link FabricRedirect}); a branch is redirected once
- * per VRF, and the return walk takes the same detour.</p>
+ * per VRF, and the return walk takes the same detour. With contract evaluation on, every routed entry into a fabric VRF
+ * also carries what its contracts let through ({@link FabricContractStep}) on that hop only: it changes no route, no
+ * hop verdict and no path verdict.</p>
  *
  * <p><b>Bounds.</b> Hop limit, loop detection on (unit, packet), a work budget counting unit visits forward and back.
  * Bad data never throws: an unexpected failure is {@code UNKNOWN (ENGINE_DATA_ERROR)} with no detail, so no value can
@@ -567,23 +569,49 @@ public final class PathEngine {
         private List<Choice> fabric(Context ctx, boolean redirected) {
             FabricModel.VrfPolicy vrf = graph.fabricPolicy(ctx.node().nodeId()).orElse(null);
             if (vrf == null || redirected) {
-                return routed(ctx);
+                return routed(ctx); // back from its service device: the service graph carries the contract
             }
             if ("unenforced".equals(vrf.enforcement())) {
                 ctx.caveats().add(FABRIC_VRF_UNENFORCED); // contracts are not applied, so nothing is redirected
-                return routed(ctx);
+                return asked(ctx, vrf, routed(ctx), FabricRedirect.Outcome.NONE);
             }
             FabricRedirect.Outcome outcome = FabricRedirect.evaluate(vrf, ctx.tuple());
             if (outcome.redirect() && !"enforced".equals(vrf.enforcement())) {
                 outcome = FabricRedirect.Outcome.unknown(FABRIC_POLICY_NOT_MODELLED);
             }
-            if (outcome.unknown() != null) {
-                return stopped(ctx, outcome.unknown());
+            List<Choice> choices = outcome.unknown() != null ? stopped(ctx, outcome.unknown())
+                    : outcome.redirect() ? redirect(ctx, outcome.bindings()) : routed(ctx);
+            return asked(ctx, vrf, choices, outcome);
+        }
+
+        /**
+         * The contract question of one entry into a fabric VRF, put on the hops the walk already chose. With the setting
+         * off there is nothing to ask and the choices are returned as they are.
+         */
+        private List<Choice> asked(Context ctx, FabricModel.VrfPolicy vrf, List<Choice> choices,
+                FabricRedirect.Outcome redirect) {
+            if (vrf.policy().proof() == null) {
+                return choices;
             }
-            if (!outcome.redirect()) {
-                return routed(ctx);
+            // A permit of a service graph contract holds only with the next hop its redirect rule gives (§5.12).
+            String unresolved = redirect.unknown() != null ? redirect.unknown()
+                    : !redirect.redirect() ? FABRIC_POLICY_NOT_MODELLED
+                    : choices.get(0).step() instanceof Stop stop ? stop.reason() : null;
+            Optional<Attachment> in = ctx.ingress();
+            FabricContractStep.Answered answered = FabricContractStep.ask(vrf, ctx.tuple(),
+                    in.flatMap(Attachment::interfaceName), RouteLookup.lookup(ctx.node(),
+                            host(ctx.tuple().destination())).routes(), unresolved, computedAt);
+            List<Choice> out = new ArrayList<>(choices.size());
+            for (Choice choice : choices) {
+                Hop hop = choice.hop();
+                Hop with = hop.withFabricContracts(answered.answer(), answered.caveats(hop.caveats()));
+                Detour detour = detours.remove(hop);
+                if (detour != null) {
+                    detours.put(with, detour);
+                }
+                out.add(new Choice(with, choice.step(), choice.redirected()));
             }
-            return redirect(ctx, outcome.bindings());
+            return out;
         }
 
         private List<Choice> stopped(Context ctx, String reason) {

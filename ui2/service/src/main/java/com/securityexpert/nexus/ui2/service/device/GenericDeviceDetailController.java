@@ -156,7 +156,7 @@ public final class GenericDeviceDetailController {
         return switch (vendor) {
             case "cisco_nxos" -> switchRead(deviceId, values);
             case "cisco_apic", "citrix_adc" -> sourceRead(deviceId, "cisco_apic".equals(vendor), values);
-            case "f5_bigip" -> new Read(TopologyDeviceTables.f5(), null, null);
+            case "f5_bigip" -> f5Read(deviceId);
             // No read exists for the other kinds (IOS XR and IOS routers): no table at all, never an empty one.
             default -> new Read(List.of(), null, null);
         };
@@ -185,18 +185,30 @@ public final class GenericDeviceDetailController {
                 summary.lastReadAt().map(Object::toString).orElse(null));
     }
 
+    /** How the last read of an F5 went. Its stored rows have no table yet (contract lane R8): the tables say so. */
+    private Read f5Read(String deviceId) {
+        TopologySourceRepository.Run run = sources.latestRun(deviceId).orElse(null);
+        Map<String, Object> lastRead = run == null ? null : lastRead(run, sources.outcomes(run.runId()));
+        List<TopologySourceRepository.ClassCount> stored = sources.classCounts(deviceId);
+        return new Read(TopologyDeviceTables.f5(!stored.isEmpty()), lastRead, stored.stream()
+                .map(TopologySourceRepository.ClassCount::readAt).max(java.time.Instant::compareTo).map(Object::toString)
+                .orElse(null));
+    }
+
+    private static Map<String, Object> lastRead(TopologySourceRepository.Run run,
+            Map<TopologySourceRepository.Request, TopologySourceRepository.Outcome> outcomes) {
+        List<Map<String, Object>> missed = outcomes.entrySet().stream()
+                .filter(e -> e.getKey().data() && e.getValue() != TopologySourceRepository.Outcome.OK)
+                .map(e -> missed(TopologyDeviceTables.PARTS.get(e.getKey()), DeviceValues.words(e.getValue().name())))
+                .toList();
+        return lastRead(run.state().name(), run.finishedAt() == null ? null : run.finishedAt().toString(), missed);
+    }
+
     private Read sourceRead(String deviceId, boolean aci, DeviceValues values) {
         TopologySourceRepository.Run run = sources.latestRun(deviceId).orElse(null);
         Map<TopologySourceRepository.Request, TopologySourceRepository.Outcome> outcomes =
                 run == null ? Map.of() : sources.outcomes(run.runId());
-        Map<String, Object> lastRead = null;
-        if (run != null) {
-            List<Map<String, Object>> missed = outcomes.entrySet().stream()
-                    .filter(e -> e.getKey().data() && e.getValue() != TopologySourceRepository.Outcome.OK)
-                    .map(e -> missed(TopologyDeviceTables.PARTS.get(e.getKey()), DeviceValues.words(e.getValue().name())))
-                    .toList();
-            lastRead = lastRead(run.state().name(), run.finishedAt() == null ? null : run.finishedAt().toString(), missed);
-        }
+        Map<String, Object> lastRead = run == null ? null : lastRead(run, outcomes);
         TopologySourceRepository.Snapshot snapshot = sources.read(deviceId);
         List<DeviceTable> tables = aci ? TopologyDeviceTables.aci(snapshot, outcomes, values)
                 : TopologyDeviceTables.loadBalancer(snapshot, outcomes, values);

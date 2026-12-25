@@ -403,7 +403,7 @@ class GenericDeviceDetailControllerTest {
     // ---- F5 and errors -------------------------------------------------------------------------------------------------
 
     @Test
-    void anF5HasNoReadSoEveryTableSaysNotRead() {
+    void anF5NeverReadSaysNotReadOnEveryTable() {
         var body = page("f5-1", false);
         assertEquals(List.of("virtual_servers", "own_addresses", "routes", "translation_pools"), keys(body));
         for (String key : keys(body)) {

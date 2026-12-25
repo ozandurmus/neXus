@@ -47,7 +47,12 @@ import com.securityexpert.nexus.ui2.persistence.topology.TopologySourceRepositor
 final class TopologyDeviceTables {
 
     /** What each data request holds, in words. */
-    static final Map<Request, String> PARTS = Map.ofEntries(Map.entry(A1, "VRFs"), Map.entry(A2, "bridge domains"),
+    static final Map<Request, String> PARTS = Map.ofEntries(Map.entry(Request.S1, "software version"),
+            Map.entry(Request.S2, "partitions"), Map.entry(Request.S3, "route domains"),
+            Map.entry(Request.S4, "self addresses"), Map.entry(Request.S5, "configured routes"),
+            Map.entry(Request.S6, "route table"), Map.entry(Request.S7, "virtual servers"), Map.entry(Request.S8, "pools"),
+            Map.entry(Request.S9, "source address pools"), Map.entry(Request.S10, "source translation addresses"),
+            Map.entry(A1, "VRFs"), Map.entry(A2, "bridge domains"),
             Map.entry(A3, "endpoint groups"), Map.entry(A4, "L3Outs"), Map.entry(A5, "external networks"),
             Map.entry(Request.A6, "L3Out interface addresses"), Map.entry(A7, "static routes"), Map.entry(A8, "contracts"),
             Map.entry(A9, "filters"), Map.entry(A10, "VRF-wide contracts (vzAny)"),
@@ -62,7 +67,8 @@ final class TopologyDeviceTables {
 
     private static final String NOT_READ = "not read";
     private static final String UNKNOWN = "UNKNOWN";
-    private static final String F5_NOTE = "Not read: there is no F5 read yet.";
+    private static final String F5_NEVER = "Not read: this unit has not been read yet.";
+    private static final String F5_STORED = "Stored by the last read; this table is not built for an F5 yet.";
 
     private final Snapshot snapshot;
     private final Map<Request, Outcome> lastOutcomes;
@@ -85,12 +91,14 @@ final class TopologyDeviceTables {
         return new TopologyDeviceTables(snapshot, lastOutcomes, values).loadBalancerTables();
     }
 
-    static List<DeviceTable> f5() {
+    /** The F5 status view is a later lane: no table shows rows, and the note says whether a read stored any. */
+    static List<DeviceTable> f5(boolean stored) {
+        String note = stored ? F5_STORED : F5_NEVER;
         return List.of(
-                DeviceTable.notRead("virtual_servers", "Virtual servers", virtualServerColumns(), F5_NOTE),
-                DeviceTable.notRead("own_addresses", "Own addresses", ownAddressColumns(), F5_NOTE),
-                DeviceTable.notRead("routes", "Routes", routeColumns(), F5_NOTE),
-                DeviceTable.notRead("translation_pools", "Address translation pools", poolColumns(), F5_NOTE));
+                DeviceTable.notRead("virtual_servers", "Virtual servers", virtualServerColumns(), note),
+                DeviceTable.notRead("own_addresses", "Own addresses", ownAddressColumns(), note),
+                DeviceTable.notRead("routes", "Routes", routeColumns(), note),
+                DeviceTable.notRead("translation_pools", "Address translation pools", poolColumns(), note));
     }
 
     // ---- ACI -----------------------------------------------------------------------------------------------------------

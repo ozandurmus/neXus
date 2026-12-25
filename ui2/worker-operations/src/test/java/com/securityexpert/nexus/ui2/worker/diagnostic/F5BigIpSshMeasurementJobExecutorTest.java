@@ -160,6 +160,8 @@ class F5BigIpSshMeasurementJobExecutorTest {
         String paged;
         String asked;
         String dropAt;
+        /** A command this login never answers. */
+        String hangOn;
         boolean noTerminal;
         boolean bash;
 
@@ -185,6 +187,7 @@ class F5BigIpSshMeasurementJobExecutorTest {
                 }
                 commands.add(command);
                 if (command.equals(dropAt)) return;
+                if (command.equals(hangOn)) continue;
                 write(out, command + "\r\n");
                 String answer = bash ? "bash: " + command.split(" ")[0] + ": command not found"
                         : answers.getOrDefault(command, "");

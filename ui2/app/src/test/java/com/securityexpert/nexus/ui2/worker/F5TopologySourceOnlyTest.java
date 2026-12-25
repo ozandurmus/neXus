@@ -25,18 +25,19 @@ import com.securityexpert.nexus.ui2.jobs.admission.JobAdmissionRepository;
 import com.securityexpert.nexus.ui2.jobs.admission.JobAdmissionService;
 import com.securityexpert.nexus.ui2.jobs.device.DeviceEnrollmentSnapshot;
 import com.securityexpert.nexus.ui2.jobs.diagnostic.F5BigIpCommandMeasurement;
+import com.securityexpert.nexus.ui2.jobs.diagnostic.F5BigIpRead;
 import com.securityexpert.nexus.ui2.jobs.diagnostic.F5BigIpSshMeasurement;
 import com.securityexpert.nexus.ui2.platform.DeviceEnrollmentState;
 import com.securityexpert.nexus.ui2.worker.confirm.WorkerClaimLoop;
 
 /**
  * An F5 is a topology source only (F5_REGULAR_READ_CONTRACT_2026_12_25.md sections 3 and 8): of every job type a worker
- * claims, only its confirm and the two approved measurements can be admitted against it. Inventory, backup, configuration,
+ * claims, only its confirm, its read and the two approved measurements can be admitted against it. Inventory, backup, configuration,
  * compliance, failover and every other scheduler are refused before a job row exists.
  */
 class F5TopologySourceOnlyTest {
 
-    private static final Set<String> F5_JOBS = Set.of(ConfirmCapabilityIds.DEVICE_CONFIRM_F5_BIGIP,
+    private static final Set<String> F5_JOBS = Set.of(ConfirmCapabilityIds.DEVICE_CONFIRM_F5_BIGIP, F5BigIpRead.CAPABILITY,
             F5BigIpSshMeasurement.CAPABILITY, F5BigIpCommandMeasurement.CAPABILITY);
 
     private final List<String> created = new ArrayList<>();
@@ -109,5 +110,21 @@ class F5TopologySourceOnlyTest {
         }
         assertEquals(List.of(confirm), created);
         assertTrue(WorkerClaimLoop.allCapabilityIds().contains(confirm), "a worker claims it");
+    }
+
+    @Test
+    void theReadIsAdmittedAgainstAnEnrolledF5AndAgainstNoOtherKind() {
+        var read = F5BigIpRead.CAPABILITY;
+        assertTrue(admission("f5_bigip", DeviceEnrollmentState.ENROLLED)
+                .submit(read, "unit-1", null, "synthetic-actor", "synthetic-action") instanceof AdmissionResult.Admitted);
+        assertTrue(admission("f5_bigip", DeviceEnrollmentState.DRAFT)
+                .submit(read, "unit-1", null, "synthetic-actor", "synthetic-action") instanceof AdmissionResult.Refused);
+        for (String other : new String[] {"check_point", "citrix_adc", null}) {
+            var result = admission(other, DeviceEnrollmentState.ENROLLED)
+                    .submit(read, "unit-2", null, "synthetic-actor", "synthetic-action");
+            assertTrue(result instanceof AdmissionResult.Refused, other + " -> " + result);
+        }
+        assertEquals(List.of(read), created);
+        assertTrue(WorkerClaimLoop.allCapabilityIds().contains(read), "a worker claims it");
     }
 }

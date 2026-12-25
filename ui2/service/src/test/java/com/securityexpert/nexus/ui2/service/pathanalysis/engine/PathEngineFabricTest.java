@@ -398,7 +398,7 @@ class PathEngineFabricTest {
 
     @Test
     void offReadsNoApicAndAFabricThatRoutesNothingChangesNothing() {
-        assertSame(FabricTopologySource.NONE, new TopologyConfiguration().fabricTopologySource(false,
+        assertSame(FabricTopologySource.NONE, new TopologyConfiguration().fabricTopologySource(false, true,
                 mock(DeviceRepository.class), mock(DeviceDeclaredNameRepository.class), mock(TransactionBoundary.class)));
         assertTrue(FabricTopologySource.NONE.load().isEmpty() && FabricTopologySource.NONE.stamps().isEmpty());
         TopologyGraph without = graph(firewalls());
@@ -432,6 +432,244 @@ class PathEngineFabricTest {
             assertFalse(body.contains(APIC_NAME), body);
             assertTrue(body.contains(shown), body);
         }
+    }
+
+    // ---- the contract answer on the fabric step (ACI-contracts amendment 2026-12-25 §6) -----------------------------
+
+    @Test
+    void offAsksNoContractAndLeavesFactsStampAndBodyAsTheyWere() {
+        Fabric off = contracts("BOTH-reversed");
+        FabricModel.Facts facts = off.source().load().get(0);
+        assertEquals(null, facts.policy().proof());
+        assertFalse(facts.stamp().contains("run@"), facts.stamp());
+        assertEquals(facts.stamp(), off.source().stamps().get("dev-apic"));
+        String body = PathResultView.body(run(graph(firewalls(), off), WEB_TO_APP)).toString();
+        assertFalse(body.contains("fabric_contracts"), body);
+        assertTrue(body.contains(FABRIC_CONTRACTS_NOT_EVALUATED));
+
+        Fabric on = contracts("BOTH-reversed").asked();
+        FabricModel.Facts asked = on.source().load().get(0);
+        assertTrue(asked.stamp().endsWith("|run@run-apic"), asked.stamp());
+        assertEquals(asked.stamp(), on.source().stamps().get("dev-apic"));
+    }
+
+    @Test
+    void theStoredReadAloneProvesNothingInAnEnforcedVrfAndSaysWhatIsMissing() {
+        PathResult r = run(graph(firewalls(), contracts("BOTH-reversed").asked()), WEB_TO_APP);
+        PathResult.Hop hop = r.branches().get(0).hops().get(0);
+        PathResult.FabricContracts answer = hop.fabricContracts().orElseThrow();
+        assertEquals("UNKNOWN", answer.answer());
+        assertEquals(Optional.of(FABRIC_CONTRACT_NOT_READ), answer.reason());
+        assertTrue(answer.notRead().containsAll(List.of("TABOO", "ENDPOINT_SECURITY_GROUP", "MULTI_SITE")),
+                answer.notRead().toString());
+        assertEquals(1, answer.pairCount());
+        assertTrue(answer.pairs().get(0).sourceGroup().startsWith("EPG-"), answer.pairs().toString());
+        assertTrue(hop.caveats().contains(FABRIC_CONTRACTS_NOT_EVALUATED), "an unknown answer drops no caveat");
+    }
+
+    @Test
+    void thePermittedBlockedAndPartlyAnswersStayOnTheirStep() {
+        for (String shape : List.of("BOTH-reversed", "none", "BOTH-as-written")) {
+            Fabric off = contracts(shape);
+            PathResult before = run(graph(firewalls(), off), WEB_TO_APP);
+            PathResult after = run(graph(firewalls(), contracts(shape).proven()), WEB_TO_APP);
+            PathResult.Hop hop = after.branches().get(0).hops().get(0);
+            PathResult.FabricContracts answer = hop.fabricContracts().orElseThrow();
+            switch (shape) {
+                case "BOTH-reversed" -> {
+                    assertEquals("PERMITTED", answer.answer(), answer.toString());
+                    assertEquals(Optional.empty(), answer.reason());
+                }
+                case "none" -> {
+                    assertEquals("BLOCKED", answer.answer(), answer.toString());
+                    assertEquals(Optional.of(FABRIC_CONTRACT_NO_PERMIT), answer.reason());
+                }
+                default -> {
+                    assertEquals("PARTLY", answer.answer(), answer.toString());
+                    assertEquals(Optional.of(FABRIC_CONTRACT_RETURN_BLOCKED), answer.reason());
+                }
+            }
+            assertEquals(List.of(FABRIC_CONFIG_DERIVED_ROUTING, FABRIC_CONTRACTS_FROM_APIC_INTENT,
+                    FABRIC_GROUP_BY_ADDRESS), hop.caveats());
+            // The path's verdict, its reasons and the hop's own verdict do not move with the fabric's answer.
+            assertEquals(before.verdict(), after.verdict());
+            assertEquals(before.reason(), after.reason());
+            assertEquals(before.branches().get(0).termination(), after.branches().get(0).termination());
+            assertEquals(ROUTING_ONLY, hop.ownVerdict());
+            assertEquals(ROUTING_ONLY, hop.verdict());
+        }
+    }
+
+    @Test
+    void candidatePairsThatAnswerDifferentlyAreUnknownWithTheList() {
+        Fabric fabric = contracts("BOTH-reversed").epg("db", "web").proven();
+        PathResult.FabricContracts answer = step(graph(firewalls(), fabric), WEB_TO_APP, 0);
+        assertEquals("UNKNOWN", answer.answer());
+        assertEquals(Optional.of(FABRIC_GROUP_AMBIGUOUS), answer.reason());
+        assertEquals(2, answer.pairCount());
+        assertEquals(Set.of("PERMITTED", "BLOCKED"),
+                answer.pairs().stream().map(PathResult.FabricPair::answer).collect(Collectors.toSet()));
+    }
+
+    @Test
+    void onlyTheFirstTenPairsAreListedAndAllAreCounted() {
+        Fabric fabric = contracts("none");
+        for (int i = 0; i < 11; i++) {
+            fabric.epg("more" + i, "web");
+        }
+        PathResult.FabricContracts answer = step(graph(firewalls(), fabric.proven()), WEB_TO_APP, 0);
+        assertEquals(12, answer.pairCount());
+        assertEquals(10, answer.pairs().size());
+        assertEquals("BLOCKED", answer.answer());
+    }
+
+    @Test
+    void anUnenforcedVrfPermitsWithNothingElseProven() {
+        Fabric fabric = webAndApp("unenforced").vrfWide("red").asked();
+        TopologyGraph g = graph(serviceFirewalls(), fabric);
+        PathResult.Hop hop = run(g, WEB_TO_APP).branches().get(0).hops().get(0);
+        PathResult.FabricContracts answer = hop.fabricContracts().orElseThrow();
+        assertEquals("PERMITTED", answer.answer(), answer.toString());
+        assertTrue(hop.caveats().containsAll(List.of(FABRIC_VRF_UNENFORCED, FABRIC_CONTRACTS_FROM_APIC_INTENT)));
+        assertFalse(hop.caveats().contains(FABRIC_CONTRACTS_NOT_EVALUATED));
+    }
+
+    @Test
+    void aServiceGraphPermitHandsOverToItsRedirectAndTheReturnIsNotAskedAgain() {
+        TopologyGraph g = graph(serviceFirewalls(), redirecting("192.0.2.10").vrfWide("red").proven());
+        PathResult.Branch branch = run(g, WEB_TO_APP).branches().get(0);
+        assertEquals(List.of("dev-apic", "dev-b02", "dev-apic"), devices(g, branch), branch.termination());
+        PathResult.FabricContracts answer = branch.hops().get(0).fabricContracts().orElseThrow();
+        assertEquals("PERMITTED", answer.answer(), answer.toString());
+        assertTrue(branch.hops().get(0).caveats().contains(FABRIC_REDIRECT_FROM_APIC_INTENT));
+        assertTrue(branch.hops().get(2).fabricContracts().isEmpty(), "back from its service device");
+        assertEquals(PathReasons.SYMMETRIC, branch.returnPath().status(), "the detour is still taken on the way back");
+    }
+
+    @Test
+    void aServiceGraphPermitWhoseRedirectCannotBeResolvedIsUnknownWithThatReason() {
+        TopologyGraph g = graph(serviceFirewalls(), redirecting("192.0.2.12").vrfWide("red").proven());
+        PathResult.FabricContracts answer = step(g, WEB_TO_APP, 0);
+        assertEquals("UNKNOWN", answer.answer());
+        assertEquals(Optional.of(FABRIC_REDIRECT_BINDING_MISSING), answer.reason());
+    }
+
+    /** VRF red sends the servers through FW-BRAVO-02, which hands them to VRF blue: each entry is asked by its own side. */
+    @Test
+    void aSecondEntryIsAskedAgainBySideOfThatEntry() {
+        Fabric fabric = new Fabric().vrf("red", "enforced").vrf("blue", "enforced")
+                .bridgeDomain("red", "web", "192.0.2.64/27", "192.0.2.65").epg("web").vrfWide("red")
+                .l3Out("red", "out").l3OutAddress("out", "192.0.2.9/29")
+                .staticRoute("out", "203.0.113.0/24", "192.0.2.10")
+                .external("out", "203.0.113.0/24", "import-security")
+                .l3Out("blue", "back").l3OutAddress("back", "192.0.2.17/29")
+                .external("back", "192.0.2.64/27", "import-security")
+                .bridgeDomain("blue", "servers", "203.0.113.0/24", "203.0.113.1").epg("servers").vrfWide("blue")
+                .proven();
+        String firewall = """
+                {"device_id": "dev-b02", "vendor": "check_point", "hostname": "FW-BRAVO-02",
+                 "run": {"run_id": "run-b02", "collected_at": "2026-11-04T06:00:00Z", "contexts": [{"context": "physical",
+                   "interfaces": [
+                     {"name": "eth1", "addresses": [{"address": "192.0.2.10/29", "role": "member"}]},
+                     {"name": "eth3", "addresses": [{"address": "192.0.2.18/29", "role": "member"}]}],
+                   "routes": [
+                     {"destination": "192.0.2.8/29", "interface": "eth1", "protocol": "kernel", "kind": "CONNECTED", "active": true},
+                     {"destination": "192.0.2.16/29", "interface": "eth3", "protocol": "kernel", "kind": "CONNECTED", "active": true},
+                     {"destination": "203.0.113.0/24", "next_hop": "192.0.2.17", "interface": "eth3", "protocol": "static", "kind": "IP", "active": true},
+                     {"destination": "192.0.2.64/27", "next_hop": "192.0.2.9", "interface": "eth1", "protocol": "static", "kind": "IP", "active": true}]}]}}
+                """;
+        TopologyGraph g = graph(List.of(firewall), fabric);
+        PathResult.Branch branch = run(g, PathQuery.of("192.0.2.70", "203.0.113.10", "tcp", 443)).branches().get(0);
+        assertEquals(List.of("dev-apic", "dev-b02", "dev-apic"), devices(g, branch), branch.termination());
+        PathResult.FabricContracts first = branch.hops().get(0).fabricContracts().orElseThrow();
+        PathResult.FabricContracts second = branch.hops().get(2).fabricContracts().orElseThrow();
+        for (PathResult.FabricContracts answer : List.of(first, second)) {
+            assertEquals("BLOCKED", answer.answer(), answer.toString());
+            assertEquals(1, answer.pairCount(), answer.toString());
+        }
+        // Red: bridge domain to external group; blue: the same source address now enters on an L3Out.
+        assertTrue(first.pairs().get(0).sourceGroup().startsWith("EPG-"));
+        assertTrue(first.pairs().get(0).destinationGroup().startsWith("EXT-"));
+        assertTrue(second.pairs().get(0).sourceGroup().startsWith("EXT-"));
+        assertTrue(second.pairs().get(0).destinationGroup().startsWith("EPG-"));
+    }
+
+    @Test
+    void aiviewSeesTheContractAnswerWithPseudonymsOnly() throws Exception {
+        byte[] key = String.join("-", "synthetic", "fabric", "mask", "key", "0001").getBytes(StandardCharsets.UTF_8);
+        PrivacyMaskingResponseBodyAdvice advice = new PrivacyMaskingResponseBodyAdvice(new SubnetPreservingIpMasker(key),
+                new TopologyNamePseudonymizer(key));
+        HttpServletRequest http = mock(HttpServletRequest.class);
+        when(http.getAttribute(GateChainInterceptor.IS_REPLAY_VIEWER_ATTRIBUTE)).thenReturn(true);
+        ServletServerHttpRequest aiview = mock(ServletServerHttpRequest.class);
+        when(aiview.getServletRequest()).thenReturn(http);
+
+        TopologyGraph g = graph(firewalls(), contracts("none").proven());
+        PathResult r = run(g, WEB_TO_APP);
+        PathResult.FabricPair pair = r.branches().get(0).hops().get(0).fabricContracts().orElseThrow().pairs().get(0);
+        String body = new ObjectMapper().writeValueAsString(
+                advice.beforeBodyWrite(PathResultView.body(r), null, null, null, aiview, null));
+        for (String kept : List.of("fabric_contracts", "BLOCKED", FABRIC_CONTRACT_NO_PERMIT, pair.sourceGroup(),
+                pair.destinationGroup())) {
+            assertTrue(body.contains(kept), kept + " " + body);
+        }
+        for (String raw : List.of(APIC_NAME, "192.0.2.70", "192.0.2.100")) {
+            assertFalse(body.contains(raw), body);
+        }
+        assertFalse(body.matches("(?s).*[0-9a-f]{64}.*"), "no group key is in the body");
+    }
+
+    /**
+     * Web to app on tcp/443: {@code BOTH-reversed} permits both ways, {@code BOTH-as-written} has no reversed ports, so
+     * the reply is dropped, and {@code none} has no contract between them.
+     */
+    private static Fabric contracts(String shape) {
+        Fabric fabric = webAndApp("enforced").vrfWide("red");
+        if (shape.equals("none")) {
+            return fabric;
+        }
+        var filter = fabric.seal(Namespace.FILTER, "c").key();
+        fabric.add(Request.A8, new TopologyRow.Contract(fabric.seal(Namespace.CONTRACT, "c"),
+                fabric.seal(Namespace.CONTRACT_NAME, "c").key(), fabric.seal(Namespace.TENANT, "tenant"), "context"));
+        fabric.add(Request.A8, new TopologyRow.ContractClause(fabric.seal(Namespace.CONTRACT, "c").key(),
+                fabric.seal(Namespace.SUBJECT, "c").key(), "FILTER", "BOTH", filter, "permit",
+                shape.equals("BOTH-reversed") ? "yes" : "no", null));
+        return fabric.add(Request.A9, entry(filter, 443))
+                .consumes(epgKey("web"), "c").provides(epgKey("app"), "c");
+    }
+
+    /** A filter entry with every match field stored, as the read after V452 keeps it. */
+    private static TopologyRow.FilterEntry entry(TopologyNameSealer.Key filter, int port) {
+        return new TopologyRow.FilterEntry(filter, "ip", "6", "unspecified", "unspecified", String.valueOf(port),
+                String.valueOf(port), List.of("unspecified"), "no", "no", "unspecified", "unspecified", "unspecified");
+    }
+
+    private static PathResult.FabricContracts step(TopologyGraph g, PathQuery query, int hop) {
+        return run(g, query).branches().get(0).hops().get(hop).fabricContracts().orElseThrow();
+    }
+
+    /**
+     * The facts with every construct of §2 proven absent, which no stored data does yet: zero counts of the latest run, a
+     * fabric confirmed as one site, no shut down EPG and ingress enforcement.
+     */
+    private static FabricModel.Facts allAbsent(FabricModel.Facts f) {
+        FabricModel.Policy p = f.policy();
+        var proof = p.proof();
+        Map<String, FabricModel.ObjectCount> counts = new LinkedHashMap<>();
+        for (String apicClass : List.of("fvRsProtBy", "fvRsConsIf", "vzRsAnyToConsIf", "fvRsSecInherited",
+                "fvRsIntraEpg", "vzProvLbl", "vzConsLbl", "vzProvSubjLbl", "vzConsSubjLbl", "vzProvCtrctLbl",
+                "vzConsCtrctLbl", "vzException", "fvESg", "l2extInstP")) {
+            counts.put(apicClass, new FabricModel.ObjectCount(0, new FabricModel.Read("run-apic", READ_AT)));
+        }
+        Map<String, String> shutDown = p.groups().stream().filter(x -> x.kind() == FabricModel.GroupKind.EPG)
+                .collect(Collectors.toMap(FabricModel.Group::key, x -> "no"));
+        Map<String, String> directions = f.vrfs().stream()
+                .collect(Collectors.toMap(FabricModel.Vrf::key, x -> "ingress"));
+        FabricModel.Policy proven = new FabricModel.Policy(p.contractsRead(), p.complete(), p.groups(), p.relations(),
+                p.contracts(), p.clauses(), p.filters(), p.graphs(), p.instances(), p.selections(), p.redirects(),
+                p.addressing(), new FabricModel.Proof(proof.latestRunId(), proof.classes(), counts, true, shutDown,
+                        directions, proof.labels()));
+        return new FabricModel.Facts(f.deviceId(), f.name(), f.evidenceAt(), f.vrfs(), proven, f.flags(), f.stamp());
     }
 
     // ---- estate ----------------------------------------------------------------------------------------------------
@@ -530,7 +768,7 @@ class PathEngineFabricTest {
             var estate = new ObjectMapper().readTree("{\"devices\": [" + String.join(",", firewalls) + "]}");
             List<FabricModel.Facts> facts = new ArrayList<>();
             for (Fabric fabric : fabrics) {
-                facts.addAll(fabric.source().load());
+                fabric.source().load().forEach(f -> facts.add(fabric.proven ? allAbsent(f) : f));
             }
             return TopologyBuilder.build(new TopologyInput("tps-fabric", BUILT_AT, TopologyFixtures.devices(estate), List.of(),
                     SALT, List.of(), Map.of(), List.of(), facts));
@@ -545,6 +783,8 @@ class PathEngineFabricTest {
                 String.join("-", "synthetic", "fabric", "seal", "key", "0001").getBytes(StandardCharsets.UTF_8));
         private final Map<Request, List<TopologyRow>> rows = new EnumMap<>(Request.class);
         private Instant readAt = READ_AT;
+        private boolean contracts;
+        private boolean proven;
 
         private Fabric() {
             for (Request request : Request.values()) {
@@ -566,6 +806,18 @@ class PathEngineFabricTest {
         Fabric without(Request request) {
             rows.remove(request);
             return this;
+        }
+
+        /** The contract evaluation setting is on. */
+        Fabric asked() {
+            contracts = true;
+            return this;
+        }
+
+        /** On, and every unread construct proven absent. */
+        Fabric proven() {
+            proven = true;
+            return asked();
         }
 
         Fabric readAt(Instant at) {
@@ -665,8 +917,7 @@ class PathEngineFabricTest {
                     seal(Namespace.CONTRACT_NAME, name).key(), seal(Namespace.TENANT, "tenant"), "context"));
             add(Request.A8, new TopologyRow.ContractClause(seal(Namespace.CONTRACT, name).key(),
                     seal(Namespace.SUBJECT, name).key(), "FILTER", "BOTH", filter, action, "yes", null));
-            return add(Request.A9, new TopologyRow.FilterEntry(filter, "ip", "6", "unspecified", "unspecified",
-                    String.valueOf(port), String.valueOf(port)));
+            return add(Request.A9, entry(filter, port));
         }
 
         /** A permit contract with a one-node redirect graph: template node row, instance node row, device selections. */
@@ -704,7 +955,15 @@ class PathEngineFabricTest {
             when(devices.listGeneric()).thenReturn(List.of(apic));
             TopologySourceRepository sources = mock(TopologySourceRepository.class);
             when(sources.read("dev-apic")).thenReturn(snapshot());
-            return new StoredFabricTopologySource(devices, mock(DeviceDeclaredNameRepository.class), sources);
+            when(sources.latestFinishedRun("dev-apic")).thenReturn(Optional.of(new TopologySourceRepository.Run(
+                    "run-apic", TopologySourceRepository.SourceKind.ACI_APIC,
+                    TopologySourceRepository.RunState.COMPLETE, null, readAt, readAt)));
+            when(sources.classCounts("dev-apic")).thenReturn(snapshot().classes().entrySet().stream()
+                    .map(e -> new TopologySourceRepository.ClassCount(e.getKey(), e.getValue().rowCount(),
+                            e.getValue().readAt()))
+                    .toList());
+            return new StoredFabricTopologySource(devices, mock(DeviceDeclaredNameRepository.class), sources,
+                    contracts);
         }
 
         /** The rows as the repository returns them: column name to text, arrays as JSON text. */
