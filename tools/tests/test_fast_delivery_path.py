@@ -33,7 +33,8 @@ LANE = "20261205-1000-G1-D1-sample-hotfix"
     "tools/delivery/ops/shipq3.sh", "tools/tests/test_x.py", "docs/design/X.md", "docs/repo_inventory.csv",
     "project/QUEUE.md", "relay/NOTE.txt", "deploy/hosta/nexus-platform-backup.sh",
     "README.md", "ui2/frontend/README.md", WORKER_POLICY_TEST, "ui2/frontend/src/screens/PolicyScreen.test.tsx",
-    "ui2/frontend/src/lib/format.test.ts",
+    "ui2/frontend/src/lib/format.test.ts", ".gitattributes", ".gitignore", ".gitleaks.toml", "pytest.ini",
+    "requirements-dev.txt", "ui2/MODULE_MAP.yaml",
 ])
 def test_no_runtime_paths(path):
     assert sa.is_no_runtime_path(path)
@@ -42,6 +43,7 @@ def test_no_runtime_paths(path):
 @pytest.mark.parametrize("path", [
     WORKER_POLICY, MIGRATION, "ui2/frontend/src/screens/PolicyScreen.tsx", "deploy/ui2/52-worker-deployment.yaml",
     "ui2/Containerfile", "scripts/standalone_orchestrate.py", "../tools/x", "/tools/x", "", "ui2/frontend/e2e/policy.spec.ts",
+    ".dockerignore", "ui2/.gitattributes", "unknown-root-file",
 ])
 def test_runtime_and_unusual_paths_are_not_no_runtime(path):
     assert not sa.is_no_runtime_path(path)
@@ -58,6 +60,13 @@ def test_a_mixed_batch_deploys_only_the_modules_its_runtime_paths_map_to():
     plan = sa.deploy_plan(["tools/delivery/module_deploy.py", "tools/tests/test_x.py", WORKER_POLICY, WORKER_POLICY_TEST])
     assert plan["all"] is False and plan["no_runtime"] is False
     assert plan["targets"] == ("policy",) and plan["modules"] == ["policy"]
+
+
+def test_repository_setting_files_add_no_target():
+    plan = sa.deploy_plan([".gitattributes", "tools/tests/test_x.py"])
+    assert plan["targets"] == () and plan["no_runtime"] is True
+    plan = sa.deploy_plan([".gitattributes", WORKER_POLICY])
+    assert plan["targets"] == ("policy",) and plan["no_runtime"] is False
 
 
 def test_an_unknown_runtime_path_or_a_shared_one_still_deploys_everything():
