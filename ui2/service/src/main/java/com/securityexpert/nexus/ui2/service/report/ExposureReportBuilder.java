@@ -177,6 +177,9 @@ public final class ExposureReportBuilder implements ReportBuilder {
         columns.addAll(List.of("not_evaluated", "Not evaluated", "read_at", "Snapshot time", "asked_as", "Asked as"));
         boolean ownColumn = inbound || "OPEN_TO_INTERNET".equals(type);
         if (ownColumn) columns.addAll(List.of("own_networks", "Own networks"));
+        // Only where a line's access lists were bound by the device's interface list, and not by the rule list.
+        boolean bindingColumn = firewalls.stream().anyMatch(ExposureReportBuilder::boundByInterfaceList);
+        if (bindingColumn) columns.addAll(List.of("bindings", "Access list bindings from"));
         List<List<Cell>> rows = new ArrayList<>();
         for (Map<String, Object> firewall : firewalls) {
             boolean done = "DONE".equals(firewall.get("state"));
@@ -195,10 +198,18 @@ public final class ExposureReportBuilder implements ReportBuilder {
             row.add(projected(maps(firewall.get("askedAs")).stream()
                     .map(a -> text(a.get("name")) + " (" + text(a.get("via")) + ")").collect(Collectors.joining(", "))));
             if (ownColumn) row.add(projected(ownNetworks(type, done, firewall)));
+            if (bindingColumn) {
+                row.add(projected(!done ? "not read"
+                        : boundByInterfaceList(firewall) ? "Tufin interface list" : "Tufin rule list"));
+            }
             rows.add(row);
         }
         return new Table(SUMMARY, "Summary", ReportBuilder.columns(columns.toArray(String[]::new)), rows,
                 "No firewall was found for the chosen names.");
+    }
+
+    private static boolean boundByInterfaceList(Map<String, Object> firewall) {
+        return "TUFIN_INTERFACE_LIST".equals(firewall.get("accessListBindingsFrom"));
     }
 
     /** How the own networks of one line were known, where that is not simply its own inventory. */

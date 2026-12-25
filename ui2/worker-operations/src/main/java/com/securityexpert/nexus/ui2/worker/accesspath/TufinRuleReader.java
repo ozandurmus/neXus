@@ -14,7 +14,8 @@ import com.securityexpert.nexus.ui2.accesspath.rulequery.PolicyData;
 import com.securityexpert.nexus.ui2.worker.accesspath.TufinPathClient.Listing;
 
 /**
- * The device list and the whole rule, object and service lists of a device. A list is read page by page, up to
+ * The device list, the whole rule, object and service lists of a device and, for a Cisco ASA, the access lists its interface
+ * list names. A list is read page by page, up to
  * {@link #PARALLEL} pages at once, until a page holds fewer than {@value TufinPathClient#PAGE_ROWS} rows. Anything that could
  * leave it short (a page that keeps failing, fewer rows than the server's own total, a server that repeats a page, more than
  * the bound) is a {@link Failure}: a part is never passed on as the whole. Each element is reduced to the fields the queries
@@ -66,6 +67,20 @@ final class TufinRuleReader {
         pages(deviceId, Listing.SERVICES, MAX_OBJECTS, o -> out.add(new PolicyData.ServiceObject(text(o, "id"), text(o, "uid"),
                 text(o, "name"), text(o, "display_name"), text(o, "type"), text(o, "class_name"), text(o, "protocol"),
                 text(o, "min"), text(o, "max"), flag(o, "negate"), refs(o, "member", List.of()))));
+        return out;
+    }
+
+    /** One interface as far as its access list goes; {@code direction} is the server's own word. */
+    record InterfaceAcl(String name, String aclName, String direction, boolean global) {
+    }
+
+    /** The interface list, asked in one request; these four fields are read and nothing else is kept. */
+    List<InterfaceAcl> interfaces(String deviceId) throws Failure, InterruptedException {
+        JsonNode node = listNode(client.readPage(TufinPathClient.interfaces(deviceId)), "interfaces");
+        List<InterfaceAcl> out = new ArrayList<>();
+        for (JsonNode i : elements(node.isArray() ? node : node.get("interface"))) {
+            out.add(new InterfaceAcl(text(i, "name"), text(i, "acl_name"), text(i, "direction"), flag(i, "global")));
+        }
         return out;
     }
 

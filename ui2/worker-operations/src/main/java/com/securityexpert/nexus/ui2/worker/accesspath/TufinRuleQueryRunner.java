@@ -42,7 +42,8 @@ import com.securityexpert.nexus.ui2.worker.transport.xmlapi.PanCredentialResolve
  * The background job of the Tufin rule queries in the general ui2-worker, next to the access path report and never at the same
  * time: one firewall after the other, its rules, objects and services read, judged and discarded. A firewall that cannot be
  * read in full is stored as not read with the reason. A firewall whose own networks are not known is judged with the given
- * public networks alone, and said so; without any it is not read. A refused login or an unproven certificate ends the run. A name the
+ * public networks alone, and said so; without any it is not read. A Cisco ASA whose rule list binds no access list has its
+ * lists bound by its interface list, and said so. A refused login or an unproven certificate ends the run. A name the
  * Tufin list does not have is looked up among Overwatch's policy, device and cluster names. It contacts no network device.
  */
 public final class TufinRuleQueryRunner implements AutoCloseable {
@@ -349,6 +350,21 @@ public final class TufinRuleQueryRunner implements AutoCloseable {
             return read;
         }
 
+        /**
+         * The interface list of one device; a device is one line of a run, so it is read once. A list that cannot be read
+         * binds nothing, and the rules are judged as without it; only a failure that ends the run is passed on.
+         */
+        List<TufinRuleReader.InterfaceAcl> interfaces(String deviceId) throws Failure, InterruptedException {
+            try {
+                return reader.interfaces(deviceId);
+            } catch (Failure failure) {
+                if (failure.stopsRun()) throw failure;
+                System.getLogger(TufinRuleQueryRunner.class.getName()).log(System.Logger.Level.WARNING,
+                        "tufin_rule_query_interface_list_unread code=" + failure.code());
+                return List.of();
+            }
+        }
+
         void objects(String deviceId) throws Failure, InterruptedException {
             if (deviceId.equals(objectsOf)) return;
             objectsOf = null;
@@ -417,6 +433,12 @@ public final class TufinRuleQueryRunner implements AutoCloseable {
             }
         }
         if (owner == null) return Outcome.notRead(anyRules ? "INSTALLED_POLICY_RULES_NOT_FOUND" : "NO_RULES", bound);
+        boolean boundByInterfaces = false;
+        if (InterfaceBindings.wanted(device, rules)) {
+            List<PolicyData.Rule> withInterfaces = InterfaceBindings.bind(rules, lists.interfaces(device.id()));
+            boundByInterfaces = withInterfaces != rules;
+            rules = withInterfaces;
+        }
         lists.objects(owner.id());
         FirewallContext context = new FirewallContext(device.name(), device.vendor(), family, owner.name(), policy,
                 input.leaveOutInterfaceNetworks() ? List.of() : known.interfaceNetworks(),
@@ -430,6 +452,7 @@ public final class TufinRuleQueryRunner implements AutoCloseable {
         summary.put("installedPolicy", policy);
         summary.put("installedPolicySource", policySource);
         summary.put("installedPolicyDiffers", policyDiffers);
+        if (boundByInterfaces) summary.put("accessListBindingsFrom", "TUFIN_INTERFACE_LIST");
         summary.put("inventoryCollectedAt", known.collectedAt() == null ? null : known.collectedAt().toString());
         summary.put("interfaceNetworks", context.interfaceNetworks());
         if (internet && !input.leaveOutInterfaceNetworks()) {

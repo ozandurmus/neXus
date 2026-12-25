@@ -30,6 +30,8 @@ class ExposureReportBuilderTest {
             return RUN.equals(runId);
         }
 
+        boolean boundByInterfaceList;
+
         @Override
         public Map<String, Object> export(String runId, boolean maskedView) {
             masked.add(maskedView);
@@ -53,6 +55,7 @@ class ExposureReportBuilderTest {
                             List.of("FW-TANGO-04", "FW-TANGO-05"), "ports", List.of("22"), "publicNetworks",
                             List.of("198.51.100.0/24"), "leaveOutInterfaceNetworks", false, "leaveOutUserRules", true)));
             read.put("ownNetworksMissing", "NOT_IN_INVENTORY");
+            if (boundByInterfaceList) read.put("accessListBindingsFrom", "TUFIN_INTERFACE_LIST");
             return Map.of("run", run, "firewalls", List.of(read, unread), "unknownTargets", List.of("FW-NOWHERE-09"),
                     "warnings", List.of(), "targetsNotTaken", 0, "ownNetworkGaps", List.of(Map.of("firewall", "FW-TANGO-04",
                             "publicNetworksOnly", true, "reason", "NOT_IN_INVENTORY")));
@@ -118,6 +121,16 @@ class ExposureReportBuilderTest {
         List<String> undecided = ReportFixtures.rows(doc, ExposureReportBuilder.NOT_EVALUATED).get(0);
         assertEquals("DESTINATION:OBJECT_NOT_FOUND", undecided.get(undecided.size() - 1));
         assertEquals(List.of(false), source.masked);
+    }
+
+    @Test
+    void aLineWhoseListsWereBoundByTheInterfaceListSaysSo() {
+        source.boundByInterfaceList = true;
+
+        List<List<String>> summary = ReportFixtures.rows(build(RUN, RAW), ExposureReportBuilder.SUMMARY);
+
+        assertEquals("Tufin interface list", summary.get(0).get(summary.get(0).size() - 1));
+        assertEquals("not read", summary.get(1).get(summary.get(1).size() - 1));
     }
 
     @Test
