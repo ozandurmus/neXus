@@ -501,6 +501,11 @@ public final class Ui2WorkerMain {
                 leaseRepository, attemptRepository, deviceRepository, readOnlySsh, gateRegistry, deviceInventoryRepository,
                 new com.securityexpert.nexus.ui2.persistence.device.switchread.JooqSwitchReadRepository(transactionBoundary), false,
                 java.time.Clock.systemUTC());
+        // The configuration text read of the one registered switch (PO 2026-12-24, V445): the text goes to the artefact store only.
+        var nxosSwitchConfigExecutor = new com.securityexpert.nexus.ui2.worker.inventory.nxosread.NxosSwitchConfigJobExecutor(
+                leaseRepository, attemptRepository, deviceRepository, readOnlySsh, gateRegistry,
+                new com.securityexpert.nexus.ui2.persistence.device.switchread.JooqSwitchConfigRepository(transactionBoundary),
+                artefactStore, java.time.Clock.systemUTC());
         // F5 BIG-IP and APIC measurement (PO 2026-12-23): HTTPS on the endpoint's pinned certificate; a changed one is refused.
         var measurementCertificateTrust = new com.securityexpert.nexus.ui2.persistence.https.HttpsCertificateTrustRepository(transactionBoundary);
         com.securityexpert.nexus.ui2.worker.transport.https.HttpsDeviceClient.CertificateObserver measurementPin =
@@ -636,6 +641,7 @@ public final class Ui2WorkerMain {
                     .withCpSpikeLayoutReview(cpSpikeLayoutReviewExecutor)
                     .withNexusCommandMeasurement(nexusCommandMeasurementExecutor)
                     .withNxosSwitch(nxosSwitchExecutor)
+                    .withNxosSwitchConfig(nxosSwitchConfigExecutor)
                     .withF5CommandMeasurement(f5CommandMeasurementExecutor)
                     .withF5SshMeasurement(f5SshMeasurementExecutor)
                     .withCitrixAdcCommandMeasurement(citrixAdcCommandMeasurementExecutor)

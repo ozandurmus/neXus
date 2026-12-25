@@ -10,6 +10,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import java.time.Instant;
+import java.util.List;
 import java.util.Optional;
 
 import org.junit.jupiter.api.Test;
@@ -19,6 +20,7 @@ import com.securityexpert.nexus.ui2.jobs.admission.AdmissionResult;
 import com.securityexpert.nexus.ui2.jobs.admission.JobAdmissionService;
 import com.securityexpert.nexus.ui2.persistence.device.DeviceRecord;
 import com.securityexpert.nexus.ui2.persistence.device.DeviceRepository;
+import com.securityexpert.nexus.ui2.persistence.device.switchread.SwitchConfigRepository;
 import com.securityexpert.nexus.ui2.platform.DeviceEnrollmentState;
 import com.securityexpert.nexus.ui2.service.device.ApicSourceJobs;
 import com.securityexpert.nexus.ui2.service.security.ActionRegistry;
@@ -92,5 +94,38 @@ class GenericDeviceReadControllerTest {
         assertEquals("DEVICE_DISABLED", controller.read("off", request()).getBody().get("error"));
         assertEquals("NOT_A_GENERIC_DEVICE", controller.read("fw", request()).getBody().get("error"));
         verify(admission, never()).submit(anyString(), anyString(), anyString(), anyString(), anyString());
+    }
+
+    @Test
+    void theConfigurationReadStartsOnlyForTheOneEnrolledSwitchAndNotTwiceAtOnce() {
+        SwitchConfigRepository configurations = mock(SwitchConfigRepository.class);
+        var withConfigurations = new GenericDeviceReadController(devices, admission, apicJobs, configurations);
+        device("sw-ok", "cisco_nxos", DeviceEnrollmentState.ENROLLED, false);
+        device("sw-draft", "cisco_nxos", DeviceEnrollmentState.DRAFT, false);
+        device("apic", "cisco_apic", DeviceEnrollmentState.ENROLLED, false);
+        device("fw", "cisco_asa", DeviceEnrollmentState.ENROLLED, false);
+        when(admission.submit(anyString(), anyString(), anyString(), anyString(), anyString()))
+                .thenReturn(new AdmissionResult.Admitted("job-1"));
+        when(configurations.registeredSwitches()).thenReturn(1);
+
+        assertEquals("NO_CONFIGURATION_READ_FOR_THIS_KIND",
+                withConfigurations.readConfiguration("apic", request()).getBody().get("error"));
+        assertEquals("NOT_A_GENERIC_DEVICE", withConfigurations.readConfiguration("fw", request()).getBody().get("error"));
+        assertEquals("DEVICE_NOT_ENROLLED", withConfigurations.readConfiguration("sw-draft", request()).getBody().get("error"));
+        when(configurations.lastJob(eq("sw-ok"), eq(List.of("nxos_configuration_read"))))
+                .thenReturn(Optional.of(new SwitchConfigRepository.LastJob("nxos_configuration_read", "EXECUTING", Optional.empty())));
+        assertEquals("RUN_ALREADY_ACTIVE", withConfigurations.readConfiguration("sw-ok", request()).getBody().get("error"));
+        when(configurations.registeredSwitches()).thenReturn(2);
+        assertEquals("APPROVAL_COVERS_ONE_SWITCH",
+                withConfigurations.readConfiguration("sw-ok", request()).getBody().get("error"));
+        verify(admission, never()).submit(anyString(), anyString(), anyString(), anyString(), anyString());
+
+        when(configurations.registeredSwitches()).thenReturn(1);
+        when(configurations.lastJob(eq("sw-ok"), eq(List.of("nxos_configuration_read"))))
+                .thenReturn(Optional.of(new SwitchConfigRepository.LastJob("nxos_configuration_read", "COMPLETED", Optional.empty())));
+        assertEquals("CONFIGURATION_READ_REQUESTED",
+                withConfigurations.readConfiguration("sw-ok", request()).getBody().get("outcome"));
+        verify(admission).submit(eq("nxos_configuration_read"), eq("sw-ok"), startsWith("nxos_configuration_read:sw-ok:"),
+                eq("synthetic-actor"), eq(ActionRegistry.GENERIC_DEVICE_READ_RUN));
     }
 }

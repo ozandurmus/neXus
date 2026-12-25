@@ -56,6 +56,34 @@ class DeviceReadsCliTest {
         }
     }
 
+    /** A switch's stored configuration: the Configuration tab's routes, and the hand-started read. */
+    @Test
+    void theConfigurationCommandsCallTheTabsRoutes(@TempDir Path home) throws Exception {
+        try (RecordingServer server = new RecordingServer(200, BODY)) {
+            NexusSessionCli cli = server.cli(home);
+            String[][] commands = {{"generic-device-config", "dev/SW-TANGO-04 a"},
+                    {"generic-device-config-text", "dev-1", "section=access_lists", "filter=a&b"},
+                    {"generic-device-config-compare", "dev-1", "v 1", "v-2"}, {"generic-device-config-read", "dev-1"}};
+            for (String[] command : commands) {
+                int[] exit = new int[1];
+                run(cli, exit, command);
+                assertEquals(0, exit[0], String.join(" ", command));
+            }
+            assertEquals(List.of("GET /api/v2/generic-devices/dev%2FSW-TANGO-04%20a/configuration",
+                    "GET /api/v2/generic-devices/dev-1/configuration/text",
+                    "GET /api/v2/generic-devices/dev-1/configuration/compare",
+                    "POST /api/v2/generic-device-reads/dev-1/configuration"), server.lines());
+            assertEquals(List.of("section=access_lists&filter=a%26b", "from=v%201&to=v-2"), server.queries);
+            int[] exit = new int[1];
+            for (String[] command : new String[][] {{"generic-device-config"}, {"generic-device-config-text", "a", "raw=1"},
+                    {"generic-device-config-compare", "a", "v1"}, {"generic-device-config-read", " "}}) {
+                run(cli, exit, command);
+                assertEquals(2, exit[0], String.join(" ", command));
+            }
+            assertEquals(4, server.seen.size());
+        }
+    }
+
     @Test
     void aRefusalIsPrintedWithTheServersWordsAndANonZeroExit(@TempDir Path home) throws Exception {
         for (int[] pair : new int[][] {{404, 1}, {403, 3}}) {

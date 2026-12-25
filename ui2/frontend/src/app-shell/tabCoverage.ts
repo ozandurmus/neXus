@@ -15,6 +15,8 @@ export interface TabCoverageRow {
   readonly alsoScreens?: readonly ScreenId[];
   /** Labels of this strip whose click leaves the screen for a page of its own; that page's own row covers them. */
   readonly moved?: readonly string[];
+  /** The strip stands on one stored entity's page, opened by a row click: no screen address shows it. */
+  readonly onEntityPage?: boolean;
 }
 export const TAB_COVERAGE: readonly TabCoverageRow[] = [
   { screen: "reports", tabList: "Reports sections", labels: ["Catalog", "Run & preview", "History", "Tufin query"] },
@@ -27,6 +29,8 @@ export const TAB_COVERAGE: readonly TabCoverageRow[] = [
   // Module structure step 8d: one page per Operations rail entry, its sections the tabs of one strip.
   { screen: "operations", tabList: "Device health sections", labels: ["Health metrics", "Fleet log findings", "Rare log events", "Generic Devices"],
     href: "/m/operations/health", query: "screen=operations&tab=health", heading: "Device health" },
+  // The page of one Cisco Nexus switch under Generic Devices.
+  { screen: "operations", tabList: "Device data", labels: ["Read data", "Configuration"], onEntityPage: true },
   { screen: "operations", tabList: "Automation and routes sections", labels: ["Static routes", "Script execution"],
     href: "/m/operations/automation", query: "screen=operations&tab=routes", heading: "Automation and routes" },
   { screen: "diagnostics", tabList: "Diagnostics and support sections", labels: ["Diagnostics", "Support bundles"], alsoScreens: ["support_bundles"] },

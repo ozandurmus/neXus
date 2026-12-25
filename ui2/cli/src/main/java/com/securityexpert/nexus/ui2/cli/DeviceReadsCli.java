@@ -11,7 +11,9 @@ import java.util.List;
  * routes as the screens; the CLI prints the server's body unchanged and adds no filter, format or verdict. The raw stored
  * configuration text ({@code GET /devices/{id}/configuration/text}) is deliberately not here. Also the Generic Devices
  * commands: the list, the manual connection check of one device and the hand-started read of a switch (the worker does both;
- * the command only asks).
+ * the command only asks), and a switch's stored configuration: its versions and sections, the masked text the Configuration tab
+ * shows (secret values are withheld by the service and no parameter returns them), the comparison of two versions, and the
+ * hand-started configuration read.
  */
 final class DeviceReadsCli {
 
@@ -25,8 +27,15 @@ final class DeviceReadsCli {
     static final String USAGE_GENERIC_DEVICE_CHECK = "generic-device-check <deviceId>";
     static final String USAGE_GENERIC_DEVICE_READ = "generic-device-read <deviceId>";
 
+    static final String USAGE_GENERIC_DEVICE_CONFIG = "generic-device-config <deviceId> [version=<id>]";
+    static final String USAGE_GENERIC_DEVICE_CONFIG_TEXT =
+            "generic-device-config-text <deviceId> [version=<id>] [section=<key>] [filter=<text>] [offset=<n>] [limit=<n>]";
+    static final String USAGE_GENERIC_DEVICE_CONFIG_COMPARE = "generic-device-config-compare <deviceId> <fromVersion> <toVersion>";
+    static final String USAGE_GENERIC_DEVICE_CONFIG_READ = "generic-device-config-read <deviceId>";
+
     private static final List<String> NAMES = List.of("device-inventory", "cluster-inventory", "device-configuration",
-            "targets", "project-plan", "generic-devices", "generic-device", "generic-device-check", "generic-device-read");
+            "targets", "project-plan", "generic-devices", "generic-device", "generic-device-check", "generic-device-read",
+            "generic-device-config", "generic-device-config-text", "generic-device-config-compare", "generic-device-config-read");
 
     private final NexusSessionCli cli;
 
@@ -49,6 +58,10 @@ final class DeviceReadsCli {
         System.out.println("  " + USAGE_GENERIC_DEVICE + "   One Generic Device and what was read (GET /api/v2/generic-devices/{deviceId}; printed unchanged)");
         System.out.println("  " + USAGE_GENERIC_DEVICE_CHECK + "   Ask for a connection check now (POST /api/v2/generic-device-checks/{deviceId}; no login, no command)");
         System.out.println("  " + USAGE_GENERIC_DEVICE_READ + "    Confirm a DRAFT switch or APIC, or read an enrolled one (POST /api/v2/generic-device-reads/{deviceId}; security_admin)");
+        System.out.println("  " + USAGE_GENERIC_DEVICE_CONFIG + "   A switch's stored configuration: versions and section line counts (GET /api/v2/generic-devices/{deviceId}/configuration)");
+        System.out.println("  " + USAGE_GENERIC_DEVICE_CONFIG_TEXT + "   Its text with secret values withheld (GET .../configuration/text; as a stored firewall configuration's text)");
+        System.out.println("  " + USAGE_GENERIC_DEVICE_CONFIG_COMPARE + "   Line comparison of two versions, secret values withheld (GET .../configuration/compare)");
+        System.out.println("  " + USAGE_GENERIC_DEVICE_CONFIG_READ + "   Read the configuration from the switch now (POST /api/v2/generic-device-reads/{deviceId}/configuration; security_admin)");
     }
 
     /** @return exit code, or -1 when {@code args[0]} is not one of these commands */
@@ -68,7 +81,31 @@ final class DeviceReadsCli {
                 return NexusSessionCli.print(cli.call("GET", "/api/v2/generic-devices", null));
             }
             case "generic-device" -> {
-                return NexusSessionCli.print(cli.call("GET", genericDevicePath(args), null));
+                return NexusSessionCli.print(cli.call("GET", withQuery(args, USAGE_GENERIC_DEVICE, "",
+                        List.of("table", "filter", "offset", "limit")), null));
+            }
+            case "generic-device-config" -> {
+                return NexusSessionCli.print(cli.call("GET", withQuery(args, USAGE_GENERIC_DEVICE_CONFIG, "/configuration",
+                        List.of("version")), null));
+            }
+            case "generic-device-config-text" -> {
+                return NexusSessionCli.print(cli.call("GET", withQuery(args, USAGE_GENERIC_DEVICE_CONFIG_TEXT,
+                        "/configuration/text", List.of("version", "section", "filter", "offset", "limit")), null));
+            }
+            case "generic-device-config-compare" -> {
+                if (args.length != 4 || args[1].isBlank() || args[2].isBlank() || args[3].isBlank()) {
+                    throw new IllegalArgumentException("usage: " + USAGE_GENERIC_DEVICE_CONFIG_COMPARE);
+                }
+                return NexusSessionCli.print(cli.call("GET", "/api/v2/generic-devices/" + PlatformReadCli.encode(args[1])
+                        + "/configuration/compare?from=" + PlatformReadCli.encode(args[2]) + "&to="
+                        + PlatformReadCli.encode(args[3]), null));
+            }
+            case "generic-device-config-read" -> {
+                if (args.length != 2 || args[1].isBlank()) {
+                    throw new IllegalArgumentException("usage: " + USAGE_GENERIC_DEVICE_CONFIG_READ);
+                }
+                return NexusSessionCli.print(cli.call("POST",
+                        "/api/v2/generic-device-reads/" + PlatformReadCli.encode(args[1]) + "/configuration", null));
             }
             case "generic-device-check" -> {
                 if (args.length != 2 || args[1].isBlank()) {
@@ -97,15 +134,15 @@ final class DeviceReadsCli {
     }
 
     /** The screen's own query parameters and no other; each at most once. */
-    private static String genericDevicePath(String[] args) {
-        if (args.length < 2 || args[1].isBlank()) throw new IllegalArgumentException("usage: " + USAGE_GENERIC_DEVICE);
-        StringBuilder path = new StringBuilder("/api/v2/generic-devices/").append(PlatformReadCli.encode(args[1]));
+    private static String withQuery(String[] args, String usage, String suffix, List<String> allowed) {
+        if (args.length < 2 || args[1].isBlank()) throw new IllegalArgumentException("usage: " + usage);
+        StringBuilder path = new StringBuilder("/api/v2/generic-devices/").append(PlatformReadCli.encode(args[1])).append(suffix);
         java.util.Set<String> seen = new java.util.HashSet<>();
         for (int i = 2; i < args.length; i++) {
             int equals = args[i].indexOf('=');
             String name = equals < 0 ? "" : args[i].substring(0, equals);
-            if (!List.of("table", "filter", "offset", "limit").contains(name) || !seen.add(name)) {
-                throw new IllegalArgumentException("usage: " + USAGE_GENERIC_DEVICE);
+            if (!allowed.contains(name) || !seen.add(name)) {
+                throw new IllegalArgumentException("usage: " + usage);
             }
             path.append(seen.size() == 1 ? '?' : '&').append(name).append('=')
                     .append(PlatformReadCli.encode(args[i].substring(equals + 1)));

@@ -16,6 +16,7 @@ import org.springframework.web.bind.annotation.RestController;
 
 import com.securityexpert.nexus.ui2.jobs.admission.ConfirmCapabilityIds;
 import com.securityexpert.nexus.ui2.jobs.diagnostic.ApicRead;
+import com.securityexpert.nexus.ui2.jobs.switchread.NxosSwitchConfigRead;
 import com.securityexpert.nexus.ui2.jobs.switchread.NxosSwitchRead;
 import com.securityexpert.nexus.ui2.persistence.TransactionBoundary;
 import com.securityexpert.nexus.ui2.persistence.device.DeviceConfirmFacts;
@@ -23,7 +24,9 @@ import com.securityexpert.nexus.ui2.persistence.device.DeviceDeclaredNameReposit
 import com.securityexpert.nexus.ui2.persistence.device.DeviceRecord;
 import com.securityexpert.nexus.ui2.persistence.device.DeviceRepository;
 import com.securityexpert.nexus.ui2.persistence.device.DeviceSummaryRecord;
+import com.securityexpert.nexus.ui2.persistence.device.switchread.JooqSwitchConfigRepository;
 import com.securityexpert.nexus.ui2.persistence.device.switchread.JooqSwitchReadRepository;
+import com.securityexpert.nexus.ui2.persistence.device.switchread.SwitchConfigRepository;
 import com.securityexpert.nexus.ui2.persistence.device.switchread.SwitchReadRepository;
 import com.securityexpert.nexus.ui2.persistence.diagnostic.GenericDeviceConnectionRepository;
 import com.securityexpert.nexus.ui2.persistence.diagnostic.JooqGenericDeviceConnectionRepository;
@@ -52,6 +55,8 @@ public final class GenericDeviceController {
     private final SwitchReadRepository switchReads;
     private final JobRecordDao jobs;
     private final TopologySourceRepository sources;
+    /** Null only where no configuration read exists (older tests). */
+    private SwitchConfigRepository configurations;
     private static final Pattern CLOSED_CODE = Pattern.compile("[A-Z][A-Z0-9_]{0,59}");
 
     @Autowired
@@ -59,6 +64,7 @@ public final class GenericDeviceController {
             TransactionBoundary transactions, TopologyNamePseudonymizer names, JobRecordDao jobs) {
         this(devices, declaredNames, new JooqGenericDeviceConnectionRepository(transactions), names,
                 new JooqSwitchReadRepository(transactions), jobs, new JooqTopologySourceRepository(transactions));
+        this.configurations = new JooqSwitchConfigRepository(transactions);
     }
 
     GenericDeviceController(DeviceRepository devices, DeviceDeclaredNameRepository declaredNames,
@@ -178,14 +184,25 @@ public final class GenericDeviceController {
     private Map<String, Object> lastJob(String deviceId) {
         JobRow job = jobs.findMostRecentByTargetDeviceId(deviceId).orElse(null);
         if (job == null) return null;
+        String type = job.capabilityId();
+        String state = job.state();
+        String reason = job.terminalReason();
+        // A configuration text read is a job of its own and hides neither the confirm nor the read before it.
+        if (NxosSwitchConfigRead.CAPABILITY.equals(type) && configurations != null) {
+            var before = configurations.lastJob(deviceId,
+                    List.of(ConfirmCapabilityIds.DEVICE_CONFIRM_CISCO_NXOS, NxosSwitchRead.CAPABILITY)).orElse(null);
+            if (before == null) return null;
+            type = before.jobType();
+            state = before.state();
+            reason = before.reason().orElse(null);
+        }
         boolean confirm = Set.of(ConfirmCapabilityIds.DEVICE_CONFIRM_CISCO_NXOS, ConfirmCapabilityIds.DEVICE_CONFIRM_CISCO_APIC)
-                .contains(job.capabilityId());
-        if (!confirm && !Set.of(NxosSwitchRead.CAPABILITY, ApicRead.CAPABILITY).contains(job.capabilityId())) return null;
+                .contains(type);
+        if (!confirm && !Set.of(NxosSwitchRead.CAPABILITY, ApicRead.CAPABILITY).contains(type)) return null;
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("kind", confirm ? "confirm" : "read");
-        out.put("state", job.state());
-        out.put("reason", job.terminalReason() != null && CLOSED_CODE.matcher(job.terminalReason()).matches()
-                ? job.terminalReason() : null);
+        out.put("state", state);
+        out.put("reason", reason != null && CLOSED_CODE.matcher(reason).matches() ? reason : null);
         return out;
     }
 

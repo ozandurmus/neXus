@@ -1,5 +1,6 @@
 package com.securityexpert.nexus.ui2.service.device.diagnostic;
 
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
@@ -10,15 +11,19 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RestController;
 
+import com.securityexpert.nexus.ui2.jobs.JobState;
 import com.securityexpert.nexus.ui2.jobs.admission.AdmissionResult;
 import com.securityexpert.nexus.ui2.jobs.admission.ConfirmCapabilityIds;
 import com.securityexpert.nexus.ui2.jobs.admission.JobAdmissionService;
 import com.securityexpert.nexus.ui2.jobs.diagnostic.ApicRead;
+import com.securityexpert.nexus.ui2.jobs.switchread.NxosSwitchConfigRead;
 import com.securityexpert.nexus.ui2.jobs.switchread.NxosSwitchRead;
 import com.securityexpert.nexus.ui2.persistence.TransactionBoundary;
 import com.securityexpert.nexus.ui2.persistence.device.DeviceRecord;
 import com.securityexpert.nexus.ui2.persistence.device.DeviceRepository;
 import com.securityexpert.nexus.ui2.persistence.device.GenericDevices;
+import com.securityexpert.nexus.ui2.persistence.device.switchread.JooqSwitchConfigRepository;
+import com.securityexpert.nexus.ui2.persistence.device.switchread.SwitchConfigRepository;
 import com.securityexpert.nexus.ui2.platform.DeviceEnrollmentState;
 import com.securityexpert.nexus.ui2.service.device.ApicSourceJobs;
 import com.securityexpert.nexus.ui2.service.security.ActionRegistry;
@@ -40,16 +45,43 @@ public final class GenericDeviceReadController {
     private final DeviceRepository devices;
     private final JobAdmissionService admission;
     private final ApicSourceJobs apicJobs;
+    private final SwitchConfigRepository configurations;
 
     @Autowired
     public GenericDeviceReadController(DeviceRepository devices, JobAdmissionService admission, TransactionBoundary transactions) {
-        this(devices, admission, ApicSourceJobs.of(transactions));
+        this(devices, admission, ApicSourceJobs.of(transactions), new JooqSwitchConfigRepository(transactions));
     }
 
     GenericDeviceReadController(DeviceRepository devices, JobAdmissionService admission, ApicSourceJobs apicJobs) {
+        this(devices, admission, apicJobs, null);
+    }
+
+    GenericDeviceReadController(DeviceRepository devices, JobAdmissionService admission, ApicSourceJobs apicJobs,
+            SwitchConfigRepository configurations) {
         this.devices = devices;
         this.admission = admission;
         this.apicJobs = apicJobs;
+        this.configurations = configurations;
+    }
+
+    /**
+     * "Read configuration" on the switch's page (PO_DECISION_RECORD_2026_12_24_SWITCH_CONFIGURATION_TEXT): the one literal, in a
+     * job of its own, by hand. Only an enrolled Cisco NX-OS switch, and only while it is the one registered switch.
+     */
+    @PostMapping("/api/v2/generic-device-reads/{deviceId}/configuration")
+    public ResponseEntity<Map<String, Object>> readConfiguration(@PathVariable String deviceId, HttpServletRequest request) {
+        DeviceRecord device = devices.find(deviceId).filter(d -> GenericDevices.isGeneric(d.vendorHint())).orElse(null);
+        if (device == null) {
+            return ResponseEntity.status(HttpStatus.NOT_FOUND).body(Map.of("error", "NOT_A_GENERIC_DEVICE"));
+        }
+        if (!NxosSwitchConfigRead.VENDOR.equals(device.vendorHint())) return refused("NO_CONFIGURATION_READ_FOR_THIS_KIND");
+        if (device.disabled()) return refused("DEVICE_DISABLED");
+        if (device.enrollmentState() != DeviceEnrollmentState.ENROLLED) return refused("DEVICE_NOT_ENROLLED");
+        if (configurations.registeredSwitches() != 1) return refused("APPROVAL_COVERS_ONE_SWITCH");
+        boolean running = configurations.lastJob(deviceId, List.of(NxosSwitchConfigRead.CAPABILITY))
+                .filter(job -> !JobState.valueOf(job.state()).isTerminal()).isPresent();
+        if (running) return refused("RUN_ALREADY_ACTIVE");
+        return submit(NxosSwitchConfigRead.CAPABILITY, deviceId, "CONFIGURATION_READ_REQUESTED", request);
     }
 
     @PostMapping("/api/v2/generic-device-reads/{deviceId}")
@@ -69,10 +101,14 @@ public final class GenericDeviceReadController {
         }
         String capability = apic ? (draft ? ConfirmCapabilityIds.DEVICE_CONFIRM_CISCO_APIC : ApicRead.CAPABILITY)
                 : draft ? ConfirmCapabilityIds.DEVICE_CONFIRM_CISCO_NXOS : NxosSwitchRead.CAPABILITY;
+        return submit(capability, deviceId, draft ? "CONFIRM_REQUESTED" : "READ_REQUESTED", request);
+    }
+
+    private ResponseEntity<Map<String, Object>> submit(String capability, String deviceId, String outcome,
+            HttpServletRequest request) {
         String actor = (String) request.getAttribute(GateChainInterceptor.ACTOR_FINGERPRINT_ATTRIBUTE);
         AdmissionResult result = admission.submit(capability, deviceId, capability + ":" + deviceId + ":" + UUID.randomUUID(),
                 actor, ActionRegistry.GENERIC_DEVICE_READ_RUN);
-        String outcome = draft ? "CONFIRM_REQUESTED" : "READ_REQUESTED";
         return switch (result) {
             case AdmissionResult.Admitted admitted -> accepted(outcome, admitted.jobId());
             case AdmissionResult.Deduplicated deduplicated -> accepted(outcome, deduplicated.jobId());

@@ -131,3 +131,4 @@ switch_feature	devices	OWNED	service,inventory,worker_general	V442; granted by i
 switch_vdc	devices	OWNED	service,inventory,worker_general	V442; granted by its own migration; written by the switch read job, read by the Generic Devices route
 switch_hsrp_group	devices	OWNED	service,inventory,worker_general	V442; granted by its own migration; written by the switch read job, read by the Generic Devices route
 switch_route_detail	devices	OWNED	service,inventory,worker_general	V442; granted by its own migration; written by the switch read job, read by the Generic Devices route
+switch_config_version	devices	OWNED	service,inventory,worker_general	V445; granted by its own migration; written by the switch configuration read job, read by the device page routes

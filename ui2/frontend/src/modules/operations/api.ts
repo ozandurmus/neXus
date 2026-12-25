@@ -1837,6 +1837,11 @@ export function requestGenericDeviceRead(deviceId: string): Promise<{ outcome: "
   return call(`/api/v2/generic-device-reads/${encodeURIComponent(deviceId)}`, "POST", {});
 }
 
+/** Reads the switch's configuration text now (one literal, on the one registered switch, by hand only). */
+export function requestSwitchConfigurationRead(deviceId: string): Promise<{ outcome: "CONFIGURATION_READ_REQUESTED"; job_id: string }> {
+  return call(`/api/v2/generic-device-reads/${encodeURIComponent(deviceId)}/configuration`, "POST", {});
+}
+
 /** Generic Devices: queues a connection check; the worker does it (no login, no command). */
 export function requestGenericDeviceCheck(deviceId: string): Promise<{ outcome: "REQUESTED" | "ALREADY_REQUESTED" }> {
   return call(`/api/v2/generic-device-checks/${encodeURIComponent(deviceId)}`, "POST", {});
