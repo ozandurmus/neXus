@@ -71,6 +71,7 @@ public final class WorkerClaimLoop {
             ConfirmCapabilityIds.DEVICE_CONFIRM_HTTPS, BackupCapabilityIds.HTTPS_VENDOR_BACKUP,
             ConfirmCapabilityIds.DEVICE_CONFIRM_CISCO_ASA, InventoryCapabilityIds.ASA_INVENTORY_COLLECT, BackupCapabilityIds.ASA_CONFIG_BACKUP,
             ConfirmCapabilityIds.DEVICE_CONFIRM_FORTIGATE, InventoryCapabilityIds.FGT_INVENTORY_COLLECT, BackupCapabilityIds.FGT_CONFIG_BACKUP,
+            ConfirmCapabilityIds.DEVICE_CONFIRM_CISCO_NXOS, com.securityexpert.nexus.ui2.jobs.switchread.NxosSwitchRead.CAPABILITY,
             ConfigurationCapabilityIds.FGT_CONFIGURATION_COLLECT,
             ConfigurationCapabilityIds.ASA_CONFIGURATION_COLLECT,
             ConfigurationCapabilityIds.PROXYSG_CONFIGURATION_COLLECT,
@@ -277,6 +278,10 @@ public final class WorkerClaimLoop {
     }
     private com.securityexpert.nexus.ui2.worker.diagnostic.NexusCommandMeasurementJobExecutor nexusCommandMeasurementExecutor;
     /** Cisco Nexus read-only command measurement (PO 2026-12-16, V396): every row off until the server setting names it. */
+    private com.securityexpert.nexus.ui2.worker.inventory.nxosread.NxosSwitchJobExecutor nxosSwitchExecutor;
+    public WorkerClaimLoop withNxosSwitch(com.securityexpert.nexus.ui2.worker.inventory.nxosread.NxosSwitchJobExecutor executor) {
+        this.nxosSwitchExecutor = executor; return this;
+    }
     public WorkerClaimLoop withNexusCommandMeasurement(
             com.securityexpert.nexus.ui2.worker.diagnostic.NexusCommandMeasurementJobExecutor executor) {
         this.nexusCommandMeasurementExecutor=executor; return this;
@@ -867,6 +872,22 @@ public final class WorkerClaimLoop {
                 } else {
                     citrixAdcCommandMeasurementExecutor.execute(claimed.jobId(),claimed.leaseEpoch(),job.targetDeviceId(),
                         hostOf(endpoint.addressRef()),httpsPortOf(endpoint.addressRef()),device.credentialReferenceId());
+                }
+                return true;
+            }
+            // Cisco NX-OS switch (V442): its own confirm and read, both over SSH; never the generic confirm or inventory paths.
+            boolean nxosConfirm = ConfirmCapabilityIds.DEVICE_CONFIRM_CISCO_NXOS.equals(job.capabilityId());
+            if (nxosConfirm || com.securityexpert.nexus.ui2.jobs.switchread.NxosSwitchRead.CAPABILITY.equals(job.capabilityId())) {
+                if (nxosSwitchExecutor == null) {
+                    leaseRepository.transitionState(claimed.jobId(), claimed.leaseEpoch(), com.securityexpert.nexus.ui2.jobs.JobState.CLAIMED,
+                            com.securityexpert.nexus.ui2.jobs.JobState.REJECTED, "system:worker", "nxos_switch_claim_check",
+                            "EXECUTOR_UNAVAILABLE");
+                } else if (nxosConfirm) {
+                    nxosSwitchExecutor.confirm(claimed.jobId(), claimed.leaseEpoch(), job.targetDeviceId(),
+                            hostOf(endpoint.addressRef()), portOf(endpoint.addressRef()), device.credentialReferenceId());
+                } else {
+                    nxosSwitchExecutor.read(claimed.jobId(), claimed.leaseEpoch(), job.targetDeviceId(),
+                            hostOf(endpoint.addressRef()), portOf(endpoint.addressRef()), device.credentialReferenceId());
                 }
                 return true;
             }

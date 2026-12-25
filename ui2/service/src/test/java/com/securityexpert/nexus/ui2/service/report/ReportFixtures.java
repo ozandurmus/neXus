@@ -125,6 +125,14 @@ final class ReportFixtures {
         /** The stored access path runs of ACC-01; absent: the build fails closed. */
         AccessPathReportBuilder.Source accessPath;
 
+        /** The stored policies and inventory of SRC-01; absent: the build fails closed. */
+        SourceReachReportBuilder.Source sourceReach;
+
+        @Override
+        public SourceReachReportBuilder.Source sourceReach() {
+            return sourceReach == null ? ReportData.super.sourceReach() : sourceReach;
+        }
+
         /** The stored rule query runs of EXP-01; absent: the build fails closed. */
         ExposureReportBuilder.Source ruleQueries;
 

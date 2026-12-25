@@ -53,13 +53,15 @@ class NexusMeasurementGateTest {
     }
 
     private static List<GateRow> nexusRows() {
-        return fixture().stream().filter(row -> row.vendor().equals("cisco_nxos")).toList();
+        // The regular read rows (V442, scope cisco_nxos_switch_read) are NxosSwitchReadGateTest's.
+        return fixture().stream().filter(row -> row.vendor().equals("cisco_nxos")
+                && row.platformRoleScope().equals("cisco_nxos_switch")).toList();
     }
 
     @Test
     void theFixtureHoldsExactlyTheSixteenProposalLiteralsAsMeasurementOnlyReads() {
         List<GateRow> rows = nexusRows();
-        assertEquals(16, rows.size(), "exactly the 16 proposal rows, nothing else for cisco_nxos");
+        assertEquals(16, rows.size(), "exactly the 16 proposal rows, nothing else in the measurement scope");
         for (GateRow row : rows) {
             assertTrue(row.gateId().startsWith("nxos_measure_"), row.gateId());
             Object[] expected = PROPOSAL.get(row.gateId().substring("nxos_measure_".length()));

@@ -29,6 +29,7 @@ public final class JooqReportData implements ReportData {
     private PolicyProposalReportBuilder.Source policyProposals;
     private AccessPathReportBuilder.Source accessPath;
     private ExposureReportBuilder.Source ruleQueries;
+    private SourceReachReportBuilder.Source sourceReach;
 
     public JooqReportData(JooqReportReadRepository reads, DeviceRepository devices, CpFailoverService failover) {
         this(reads, devices, failover, null);
@@ -78,6 +79,20 @@ public final class JooqReportData implements ReportData {
     public JooqReportData withRuleQueries(ExposureReportBuilder.Source source) {
         this.ruleQueries = source;
         return this;
+    }
+
+    /** The stored policies and inventory SRC-01 reads; without them the report fails closed. */
+    public JooqReportData withSourceReach(SourceReachReportBuilder.Source source) {
+        this.sourceReach = source;
+        return this;
+    }
+
+    @Override
+    public SourceReachReportBuilder.Source sourceReach() {
+        if (sourceReach == null) {
+            throw new IllegalStateException("Stored policies or inventory are unavailable; the report cannot be built");
+        }
+        return sourceReach;
     }
 
     @Override

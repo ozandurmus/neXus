@@ -275,6 +275,31 @@ class TufinRuleQueryServiceTest {
     }
 
     @Test
+    void aLineJudgedWithThePublicNetworksOnlyIsAGapThatMakesTheCommandPartialAndIsMasked() throws Exception {
+        String runId = finishedRun();
+        store.result = write(Map.of("unknownTargets", List.of()));
+        store.firewalls.set(0, new TufinRuleQueryStore.Firewall(1, "2", "FW-TANGO-04", "Checkpoint", "DOM-SYNTHETIC", "DONE",
+                null, write(Map.of("kind", "FIREWALL", "ownNetworksMissing", "NOT_IN_INVENTORY", "interfaceNetworks",
+                        List.of())), READ));
+        store.rows = List.of();
+
+        assertEquals(List.of(Map.of("firewall", "FW-TANGO-04", "publicNetworksOnly", true, "reason", "NOT_IN_INVENTORY")),
+                service.run(runId, false).get("ownNetworkGaps"));
+        Map<String, Object> masked = service.run(runId, true);
+        assertMasked(masked);
+        assertEquals(Boolean.TRUE, list(masked, "ownNetworkGaps").get(0).get("publicNetworksOnly"));
+
+        var unmasked = new TufinRuleQueryService(store, connection, null, null);
+        var arguments = TufinQueryCommand.Arguments.of(new String[] {"tufin-query", "--actor", "synthetic-operator", "--type",
+                "OPEN_FROM_INTERNET", "--public-networks", "198.51.100.0/24"});
+        int exit = new TufinQueryCommand().executeRules(connection, unmasked, arguments.actor(),
+                arguments.request("FW-TANGO-04\n"), "FW-TANGO-04\n", Duration.ofMinutes(1), time -> { },
+                new PrintStream(new ByteArrayOutputStream(), true, StandardCharsets.UTF_8),
+                new PrintStream(new ByteArrayOutputStream(), true, StandardCharsets.UTF_8));
+        assertEquals(TufinQueryCommand.PARTIAL, exit);
+    }
+
+    @Test
     void theCommandRunsAQueryAndPrintsTheRulesUnderTheNamedActor() throws Exception {
         String runId = finishedRun();
         var out = new ByteArrayOutputStream();

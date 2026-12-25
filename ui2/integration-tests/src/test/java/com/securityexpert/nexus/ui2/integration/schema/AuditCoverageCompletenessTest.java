@@ -140,6 +140,13 @@ class AuditCoverageCompletenessTest {
             Map.entry("policy_insight_count", "V411: write-once count rows of a policy_insight_count_collection header, written only in the "
                     + "same audited transaction as their header (tr_audit_policy_insight_count_collection) and removed only by its cascade; "
                     + "counts and closed words, never operator-written"),
+            Map.entry("switch_read_run", "V442: collected answers of a switch read job, never operator-written; the jobs row is audited"),
+            Map.entry("switch_read_row", "V442: collected answers of a switch read job, never operator-written; the jobs row is audited"),
+            Map.entry("switch_vrf", "V442: collected answers of a switch read job, never operator-written; the jobs row is audited"),
+            Map.entry("switch_feature", "V442: collected answers of a switch read job, never operator-written; the jobs row is audited"),
+            Map.entry("switch_vdc", "V442: collected answers of a switch read job, never operator-written; the jobs row is audited"),
+            Map.entry("switch_hsrp_group", "V442: collected answers of a switch read job, never operator-written; the jobs row is audited"),
+            Map.entry("switch_route_detail", "V442: collected answers of a switch read job, never operator-written; the jobs row is audited"),
             Map.entry("topology_source_read_request", "V439: collected answers of a topology source read, never operator-written; the run is audited"),
             Map.entry("topology_source_class_read", "V439: collected answers of a topology source read, never operator-written; the run is audited"),
             Map.entry("ts_aci_object", "V439: collected answers of a topology source read, never operator-written; the run is audited"),

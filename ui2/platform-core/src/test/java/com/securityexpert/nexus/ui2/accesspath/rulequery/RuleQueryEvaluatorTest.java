@@ -281,6 +281,55 @@ class RuleQueryEvaluatorTest {
     }
 
     @Test
+    void anAsaUserEntryIsAUserRuleLeftOutOrNotEvaluated() {
+        String group = "user-group \"SYNTHETIC\\\\staff\" any";
+        String one = "user \"SYNTHETIC\\\\person\" any";
+        String other = "usergroup \"staff\" any";
+        String later = "staff user \"person\" any";
+        List<NetworkObject> networks = new ArrayList<>(NETWORKS);
+        for (String name : List.of(group, one, other, later)) {
+            networks.add(object(name, "basic", "other_object", null, null, List.of(), List.of()));
+        }
+        List<Rule> rules = List.of(new R(1).from(group).list("outside_in", "outside").build(),
+                new R(2).to(one).list("outside_in", "outside").build(),
+                new R(3).from(other).list("outside_in", "outside").build(),
+                new R(4).from(later).list("outside_in", "outside").build());
+
+        RuleQueryResult leftOut = RuleQueryEvaluator.evaluate(query("OPEN_FROM_INTERNET"), cisco(), rules, networks, SERVICES);
+        assertEquals(2, leftOut.summary().excludedUserRules());
+        assertEquals(Map.of("3", List.of("SOURCE:OBJECT_TYPE_NOT_READABLE"), "4", List.of("SOURCE:OBJECT_TYPE_NOT_READABLE")),
+                reasons(leftOut));
+
+        RuleQueryInput keep = RuleQueryInput.of("OPEN_FROM_INTERNET", List.of("FW-BRAVO-02"), List.of(), List.of(PUBLIC),
+                List.of(), List.of(), false, false, false, false);
+        RuleQueryResult kept = RuleQueryEvaluator.evaluate(keep, cisco(), rules, networks, SERVICES);
+        assertEquals(0, kept.summary().excludedUserRules());
+        assertEquals(List.of(), numbers(kept.hits()));
+        assertEquals(List.of("SOURCE:USER_OBJECT"), reasons(kept).get("1"));
+        assertEquals(List.of("DESTINATION:USER_OBJECT"), reasons(kept).get("2"));
+        assertEquals("", kept.notEvaluated().get(0).sourceMembers().members().get(0).value());
+
+        // A Check Point object with such a name is read as before.
+        RuleQueryResult checkPoint = RuleQueryEvaluator.evaluate(query("OPEN_FROM_INTERNET"), checkPoint(),
+                List.of(new R(1).from(group).build()), networks, SERVICES);
+        assertEquals(0, checkPoint.summary().excludedUserRules());
+        assertEquals(Map.of("1", List.of("SOURCE:OBJECT_TYPE_NOT_READABLE")), reasons(checkPoint));
+    }
+
+    @Test
+    void anAsaWhoseOutsideInterfaceIsNotKnownDropsNoRuleOfAnotherInterface() {
+        FirewallContext unknown = new FirewallContext("FW-BRAVO-02", "Cisco", FirewallContext.Family.CISCO, "FW-BRAVO-02", null,
+                List.of(), Set.of(), Map.of());
+
+        RuleQueryResult result = evaluate(query("OPEN_FROM_INTERNET"), unknown, new R(1).list("outside_in", "outside"),
+                new R(2).list("uplink_in", "uplink"), new R(3).list("unused_list"));
+
+        assertEquals(List.of("1"), numbers(result.hits()));
+        assertEquals(Map.of("2", List.of("OUTSIDE_INTERFACE_UNKNOWN")), reasons(result));
+        assertEquals(Map.of("LIST_NOT_BOUND", 1), result.summary().leftOut());
+    }
+
+    @Test
     void aPortRangeThatHoldsAnAskedPortOpensItAndNonWebMeansNeither80Nor8080() {
         List<ServiceObject> services = List.of(new ServiceObject("id-range", "uid-range", "range", null, "tcp_service",
                 "tcp_service", null, "20", "25", false, List.of()), service("web", "tcp_service", "80"),

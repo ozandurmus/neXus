@@ -10,6 +10,7 @@ import java.util.function.Function;
 
 import org.jooq.DSLContext;
 
+import com.securityexpert.nexus.ui2.persistence.device.GenericDevices;
 import com.securityexpert.nexus.ui2.persistence.TransactionBoundary;
 import com.securityexpert.nexus.ui2.persistence.artefact.JooqRetentionQueries;
 
@@ -75,7 +76,10 @@ public final class JooqReportReadRepository {
         }
         return readOnly(dsl -> {
             Map<String, Instant> out = new LinkedHashMap<>();
-            dsl.fetch("select device_id, max(collected_at) as newest from " + table + " group by device_id order by device_id")
+            // A switch read is stored in the inventory tables but is not Inventory evidence (PO 2026-12-24).
+            dsl.fetch("select device_id, max(collected_at) as newest from " + table + " where device_id not in "
+                    + "(select device_id from devices where vendor_hint in " + GenericDevices.SQL_VENDORS + ") "
+                    + "group by device_id order by device_id")
                     .forEach(r -> {
                         Timestamp t = r.get("newest", Timestamp.class);
                         if (t != null) out.put(r.get("device_id", String.class), t.toInstant());

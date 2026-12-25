@@ -6,6 +6,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 
+import com.securityexpert.nexus.ui2.persistence.device.GenericDevices;
 import com.securityexpert.nexus.ui2.persistence.device.DeviceRepository;
 import com.securityexpert.nexus.ui2.persistence.device.DeviceSummaryRecord;
 import com.securityexpert.nexus.ui2.persistence.device.inventory.DeviceInventoryRepository;
@@ -65,8 +66,13 @@ public final class InventoryQueryService {
 
     /** 404 when {@code deviceId} is unknown; 200 with {@code collected_at} null and empty contexts when it has no run yet. */
     public DeviceInventoryOutcome deviceInventory(String deviceId) {
-        if (deviceRepository.find(deviceId).isEmpty()) {
+        var device = deviceRepository.find(deviceId);
+        if (device.isEmpty()) {
             return new DeviceInventoryOutcome.NotFound();
+        }
+        // A Generic Device is not in Inventory: what a switch read stored is not served here (PO 2026-12-24).
+        if (GenericDevices.isGeneric(device.get().vendorHint())) {
+            return new DeviceInventoryOutcome.Found(deviceId, Optional.empty(), Optional.empty());
         }
         Optional<String> virtualSystems = deviceRepository.listAll().stream()
                 .filter(d -> d.deviceId().equals(deviceId))

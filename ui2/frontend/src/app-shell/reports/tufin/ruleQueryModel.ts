@@ -59,6 +59,17 @@ export const ownNetworkGapWords = (gap: { readonly bound: number; readonly unkno
     : `own networks not known for ${gap.unknown} of ${gap.bound} firewalls`}${
     gap.boundToAll ? "; a policy is installed on All, whose firewalls are not bound" : ""}`;
 
+const behind = (type: string) =>
+  `rules ${type === "OPEN_TO_INTERNET" ? "from" : "towards"} other addresses behind this firewall`;
+
+/** A firewall judged without its own networks. */
+export const publicOnlyWords = (type: string, reason: string) =>
+  `judged with the given public networks only (${reason}); ${behind(type)} were not judged`;
+
+/** Added to an empty table, so a missing network is not read as "no rule". */
+export const notJudgedWords = (type: string, firewalls: number) =>
+  firewalls === 0 ? "" : ` On ${firewalls} firewalls ${behind(type)} were not judged.`;
+
 /** A capped list in words. */
 export function capped(values: readonly string[], max = 20): string {
   return values.length > max ? `${values.slice(0, max).join(", ")} +${values.length - max} more` : values.join(", ");

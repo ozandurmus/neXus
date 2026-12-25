@@ -21,6 +21,7 @@ public final class OperationsRoutes {
             Map.entry("GET /api/v2/operations/static-route/preview/*", ActionRegistry.STATIC_ROUTE_READ),
             // Generic Devices manual connection check (PO 2026-12-24): queued for the worker, the service contacts no device.
             Map.entry("POST /api/v2/generic-device-checks/*", ActionRegistry.GENERIC_DEVICE_CHECK),
+            Map.entry("POST /api/v2/generic-device-reads/*", ActionRegistry.GENERIC_DEVICE_READ_RUN),
             Map.entry("GET /api/v2/cp-failover/units", ActionRegistry.CP_FAILOVER_READ),
             Map.entry("GET /api/v2/cp-failover/summary", ActionRegistry.CP_FAILOVER_READ),
             Map.entry("GET /api/v2/cp-failover/units/*", ActionRegistry.CP_FAILOVER_READ),

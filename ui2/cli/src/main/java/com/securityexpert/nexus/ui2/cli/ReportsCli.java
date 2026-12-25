@@ -28,7 +28,7 @@ final class ReportsCli {
 
     static void printUsage() {
         System.out.println("  report-catalogue | report-runs [limit] [--template ID] [--state S] [--limit N] [--before CURSOR] | report-run <runId>   Reports: templates and permissions; history; one run (state, parameters)");
-        System.out.println("  report-preview <jsonBody|@file>                body: template_id, from, to, framework, projection, format, policy_id, outcome, include_blocks_appendix, assessment_id, license_scope, proposal_id, finding_queue, unused_days, labels (RPT-02, RPT-03, RPT-17, LIC-01, ZM-01: label ids, comma separated) (POL-01: proposal_id, or policy_id with finding_queue and unused_days; format PDF, CSV or XLSX)");
+        System.out.println("  report-preview <jsonBody|@file>                body: template_id, from, to, framework, projection, format, policy_id, outcome, include_blocks_appendix, assessment_id, license_scope, proposal_id, finding_queue, unused_days, source_addresses (SRC-01: up to 20 pasted addresses; policy_id names the entry policy, optional), labels (RPT-02, RPT-03, RPT-17, LIC-01, ZM-01: label ids, comma separated) (POL-01: proposal_id, or policy_id with finding_queue and unused_days; format PDF, CSV or XLSX)");
         System.out.println("  report-generate <jsonBody|@file>               same body; starts a run (202), prints the run id and state the server returns");
         System.out.println("  report-settings | report-settings-set retention_days=<1-365|default>   how many days newly generated report files stay available (set: security_admin, audited; files already stored keep their expiry)");
         System.out.println("  report-download <runId> <dest>                 the finished report file of one run (replaces an existing dest)");

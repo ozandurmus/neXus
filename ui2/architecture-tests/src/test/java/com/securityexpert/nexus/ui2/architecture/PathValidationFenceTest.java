@@ -199,11 +199,21 @@ class PathValidationFenceTest {
         assertEquals(caseBody(Files.readString(migrations.resolve(citrix))).replace("'citrix_adc_command_measurement') THEN 'diagnostics'",
                 "'citrix_adc_command_measurement','f5_bigip_ssh_measurement') THEN 'diagnostics'"),
                 caseBody(Files.readString(migrations.resolve(f5Ssh))));
+        // V442 (Cisco Nexus switch regular read, PO 2026-12-24) is V437's mapping plus the two switch capabilities in the
+        // inventory branch and nothing else.
+        String nxosSwitch;
+        try (var found = Files.list(migrations)) {
+            nxosSwitch = found.map(p -> p.getFileName().toString())
+                    .filter(n -> n.endsWith("__nxos_switch_regular_read.sql")).findFirst().orElseThrow();
+        }
+        assertEquals(caseBody(Files.readString(migrations.resolve(f5Ssh))).replace("'device_confirm_fortigate',",
+                "'device_confirm_fortigate','device_confirm_cisco_nxos','nxos_inventory_read',"),
+                caseBody(Files.readString(migrations.resolve(nxosSwitch))));
         try (var files = Files.list(migrations)) {
             assertEquals(List.of("V178__pan_config_sync_remediation.sql", "V188__path_analysis_validation.sql",
                     "V207__credential_failure_alert.sql", "V212__asa_failover_readiness.sql",
                     "V247__fgt_failover_readiness.sql", "V252__static_route_r0_preview.sql",
-                    "V258__script_execution_slice2.sql", "V297__fgt_failover_execution.sql", refresh, nexus, retention, f5, apic, citrix, f5Ssh),
+                    "V258__script_execution_slice2.sql", "V297__fgt_failover_execution.sql", refresh, nexus, retention, f5, apic, citrix, f5Ssh, nxosSwitch),
                     files.map(p -> p.getFileName().toString()).filter(n -> {
                         try {
                             return Files.readString(migrations.resolve(n)).contains("CREATE OR REPLACE FUNCTION ui2_job_module")

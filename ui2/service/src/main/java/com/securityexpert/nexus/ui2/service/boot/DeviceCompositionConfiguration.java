@@ -309,6 +309,14 @@ public class DeviceCompositionConfiguration {
                 confirmCapability(com.securityexpert.nexus.ui2.jobs.diagnostic.NexusCommandMeasurement.CAPABILITY,
                         com.securityexpert.nexus.ui2.jobs.diagnostic.NexusCommandMeasurement.VENDOR,
                         com.securityexpert.nexus.ui2.jobs.diagnostic.NexusCommandMeasurement.PLATFORM_ROLE_SCOPE, TransportKind.SSH_EXEC),
+                // Cisco NX-OS switch enrolment and regular read (PO 2026-12-24, V442): placeholder steps; the worker's
+                // NxosSwitchJobExecutor resolves each of the eight signed-off gate rows before it sends anything.
+                confirmCapability(ConfirmCapabilityIds.DEVICE_CONFIRM_CISCO_NXOS,
+                        com.securityexpert.nexus.ui2.jobs.switchread.NxosSwitchRead.VENDOR,
+                        com.securityexpert.nexus.ui2.jobs.switchread.NxosSwitchRead.PLATFORM_ROLE_SCOPE, TransportKind.SSH_EXEC),
+                confirmCapability(com.securityexpert.nexus.ui2.jobs.switchread.NxosSwitchRead.CAPABILITY,
+                        com.securityexpert.nexus.ui2.jobs.switchread.NxosSwitchRead.VENDOR,
+                        com.securityexpert.nexus.ui2.jobs.switchread.NxosSwitchRead.PLATFORM_ROLE_SCOPE, TransportKind.SSH_EXEC),
                 // One-time Check Point hit-count retention measurement (PO 2026-12-16, V405): placeholder steps like the Nexus measurement;
                 // the worker resolves the MEASUREMENT_ONLY row against the live registry and refuses before any session when the
                 // domain setting is empty.

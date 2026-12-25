@@ -52,6 +52,10 @@ public final class XlsxReportRenderer implements ReportRenderer {
                 AccessPathReportBuilder.writeWorkbook(wb, bold, d);
                 return finish(wb, d);
             }
+            if (SourceReachReportBuilder.TEMPLATE_ID.equals(d.templateId())) {
+                SourceReachReportBuilder.writeWorkbook(wb, bold, d);
+                return finish(wb, d);
+            }
             XSSFSheet summary = wb.createSheet("Summary");
             int[] r = {0};
             put(summary, r, bold, d.templateId() + " " + d.title());

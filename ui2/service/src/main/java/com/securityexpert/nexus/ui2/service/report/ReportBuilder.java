@@ -66,6 +66,7 @@ public interface ReportBuilder {
             case POL_01 -> new PolicyProposalReportBuilder();
             case ACC_01 -> new AccessPathReportBuilder();
             case EXP_01 -> new ExposureReportBuilder();
+            case SRC_01 -> new SourceReachReportBuilder();
         };
     }
 

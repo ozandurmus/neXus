@@ -18,9 +18,15 @@ interface EstateFacts {
      * @param problem     why nothing is known: {@code NOT_IN_INVENTORY}, {@code AMBIGUOUS_IN_INVENTORY} or
      *                    {@code NO_SNAPSHOT}; {@code null}: the firewall was found
      * @param collectedAt the oldest of the inventory snapshots used
+     * @param byVirtualSystemName the networks are those of a Check Point virtual system its gateways report under this name
      */
     record Facts(String problem, List<String> interfaceNetworks, Set<String> outsideInterfaces,
-            Map<String, Boolean> externalZones, String installedPolicy, Instant collectedAt) {
+            Map<String, Boolean> externalZones, String installedPolicy, Instant collectedAt, boolean byVirtualSystemName) {
+
+        Facts(String problem, List<String> interfaceNetworks, Set<String> outsideInterfaces,
+                Map<String, Boolean> externalZones, String installedPolicy, Instant collectedAt) {
+            this(problem, interfaceNetworks, outsideInterfaces, externalZones, installedPolicy, collectedAt, false);
+        }
 
         static Facts missing(String problem) {
             return new Facts(problem, List.of(), Set.of(), Map.of(), null, null);

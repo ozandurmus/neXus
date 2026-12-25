@@ -9,8 +9,9 @@ import java.util.List;
  * CLI parity for five single reads (standing directive {@code cli_parity_for_every_ui_action}): a device's Inventory tab, the
  * cluster view of the same tab, a device's structured Configuration view, the narrow target summary and the Project plan. Same
  * routes as the screens; the CLI prints the server's body unchanged and adds no filter, format or verdict. The raw stored
- * configuration text ({@code GET /devices/{id}/configuration/text}) is deliberately not here. Also the two Generic Devices
- * commands: the list and the manual connection check of one device (the worker does the check; the command only asks).
+ * configuration text ({@code GET /devices/{id}/configuration/text}) is deliberately not here. Also the Generic Devices
+ * commands: the list, the manual connection check of one device and the hand-started read of a switch (the worker does both;
+ * the command only asks).
  */
 final class DeviceReadsCli {
 
@@ -21,9 +22,10 @@ final class DeviceReadsCli {
     static final String USAGE_PROJECT_PLAN = "project-plan";
     static final String USAGE_GENERIC_DEVICES = "generic-devices";
     static final String USAGE_GENERIC_DEVICE_CHECK = "generic-device-check <deviceId>";
+    static final String USAGE_GENERIC_DEVICE_READ = "generic-device-read <deviceId>";
 
     private static final List<String> NAMES = List.of("device-inventory", "cluster-inventory", "device-configuration",
-            "targets", "project-plan", "generic-devices", "generic-device-check");
+            "targets", "project-plan", "generic-devices", "generic-device-check", "generic-device-read");
 
     private final NexusSessionCli cli;
 
@@ -44,6 +46,7 @@ final class DeviceReadsCli {
         System.out.println("  " + USAGE_PROJECT_PLAN + "                               Administration > Project plan (GET /project-plan; the server's body, printed unchanged)");
         System.out.println("  " + USAGE_GENERIC_DEVICES + "                            Device health > Generic Devices (GET /api/v2/generic-devices; printed unchanged)");
         System.out.println("  " + USAGE_GENERIC_DEVICE_CHECK + "   Ask for a connection check now (POST /api/v2/generic-device-checks/{deviceId}; no login, no command)");
+        System.out.println("  " + USAGE_GENERIC_DEVICE_READ + "    Confirm a DRAFT switch or read an enrolled one (POST /api/v2/generic-device-reads/{deviceId}; security_admin)");
     }
 
     /** @return exit code, or -1 when {@code args[0]} is not one of these commands */
@@ -68,6 +71,13 @@ final class DeviceReadsCli {
                 }
                 return NexusSessionCli.print(cli.call("POST",
                         "/api/v2/generic-device-checks/" + PlatformReadCli.encode(args[1]), null));
+            }
+            case "generic-device-read" -> {
+                if (args.length != 2 || args[1].isBlank()) {
+                    throw new IllegalArgumentException("usage: " + USAGE_GENERIC_DEVICE_READ);
+                }
+                return NexusSessionCli.print(cli.call("POST",
+                        "/api/v2/generic-device-reads/" + PlatformReadCli.encode(args[1]), null));
             }
             case "device-inventory" -> {
                 return get(args, USAGE_DEVICE_INVENTORY, "/devices/", "/inventory");

@@ -160,6 +160,17 @@ public final class JooqDeviceRepository
     }
 
     @Override
+    public boolean recordIdentityMismatch(String deviceId, Optional<String> presentedPrimary,
+            Optional<String> presentedSecondary, String actorFingerprint, String actionId) {
+        Timestamp now = Timestamp.from(Instant.now());
+        return auditedTransactionBoundary.inTransaction(actorFingerprint, actionId, (DSLContext dsl) -> dsl.execute(
+                "update devices set identity_mismatch_state = 'OPEN', identity_mismatch_presented_primary = {1}, "
+                        + "identity_mismatch_presented_secondary = {2}, identity_mismatch_detected_at = {3} "
+                        + "where device_id = {0}",
+                deviceId, presentedPrimary.orElse(null), presentedSecondary.orElse(null), now)) == 1;
+    }
+
+    @Override
     public boolean refreshObservedFacts(String deviceId, Optional<String> hostname, Optional<String> model,
             Optional<String> softwareVersion, String actorFingerprint, String actionId) {
         return refreshObservedFacts(deviceId, hostname, model, softwareVersion, Optional.empty(), actorFingerprint, actionId);

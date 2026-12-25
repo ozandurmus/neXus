@@ -496,6 +496,11 @@ public final class Ui2WorkerMain {
                 leaseRepository, attemptRepository, deviceRepository, readOnlySsh, gateRegistry,
                 new com.securityexpert.nexus.ui2.persistence.diagnostic.JooqSystemLogMeasurementRepository(transactionBoundary),
                 com.securityexpert.nexus.ui2.jobs.diagnostic.NexusCommandMeasurement.Settings.fromEnvironment());
+        // Cisco NX-OS switch confirm and read (PO 2026-12-24, V442): hand-started only; a changed serial warns (not strict).
+        var nxosSwitchExecutor = new com.securityexpert.nexus.ui2.worker.inventory.nxosread.NxosSwitchJobExecutor(
+                leaseRepository, attemptRepository, deviceRepository, readOnlySsh, gateRegistry, deviceInventoryRepository,
+                new com.securityexpert.nexus.ui2.persistence.device.switchread.JooqSwitchReadRepository(transactionBoundary), false,
+                java.time.Clock.systemUTC());
         // F5 BIG-IP and APIC measurement (PO 2026-12-23): HTTPS on the endpoint's pinned certificate; a changed one is refused.
         var measurementCertificateTrust = new com.securityexpert.nexus.ui2.persistence.https.HttpsCertificateTrustRepository(transactionBoundary);
         com.securityexpert.nexus.ui2.worker.transport.https.HttpsDeviceClient.CertificateObserver measurementPin =
@@ -623,6 +628,7 @@ public final class Ui2WorkerMain {
                     .withSupportBundleAdmission(supportBundleStore)
                     .withCpSpikeLayoutReview(cpSpikeLayoutReviewExecutor)
                     .withNexusCommandMeasurement(nexusCommandMeasurementExecutor)
+                    .withNxosSwitch(nxosSwitchExecutor)
                     .withF5CommandMeasurement(f5CommandMeasurementExecutor)
                     .withF5SshMeasurement(f5SshMeasurementExecutor)
                     .withCitrixAdcCommandMeasurement(citrixAdcCommandMeasurementExecutor)

@@ -72,7 +72,7 @@ class JobTypeModuleMappingTest {
     }
 
     /** The refresh migration that last replaced {@code ui2_job_module}; a later replacement must move this name on purpose (and its tests with it). */
-    private static final String DEFINING_MIGRATION = "V437__f5_bigip_ssh_measurement.sql";
+    private static final String DEFINING_MIGRATION = "V442__nxos_switch_regular_read.sql";
 
     private static String definingMigrationText() throws IOException {
         Path dir = Paths.get(System.getProperty("user.dir")).getParent().resolve("service/src/main/resources/db/migration");

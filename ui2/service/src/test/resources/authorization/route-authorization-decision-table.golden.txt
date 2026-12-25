@@ -12901,6 +12901,25 @@ machine-replay-viewer | POST /api/v2/generic-device-checks/synthetic-ref | REFUS
 viewer-no-csrf | POST /api/v2/generic-device-checks/synthetic-ref | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"CSRF token missing or mismatched"}
 viewer-no-origin | POST /api/v2/generic-device-checks/synthetic-ref | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"request origin missing on a state-changing method"}
 must-change | POST /api/v2/generic-device-checks/synthetic-ref | REFUSE 403 application/json {"error":"PASSWORD_CHANGE_REQUIRED"}
+anonymous | POST /api/v2/generic-device-reads/synthetic-ref | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"no session cookie presented"}
+unknown-cookie | POST /api/v2/generic-device-reads/synthetic-ref | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"no matching session row"}
+expired | POST /api/v2/generic-device-reads/synthetic-ref | REFUSE 401 application/json {"error":"SESSION_EXPIRED","reason":"idle_deadline_at elapsed"}
+revoked | POST /api/v2/generic-device-reads/synthetic-ref | REFUSE 401 application/json {"error":"SESSION_REVOKED","reason":"session is not ACTIVE: REVOKED"}
+no-role | POST /api/v2/generic-device-reads/synthetic-ref | REFUSE 403 application/json {"error":"MODULE_ACCESS_DENIED","module":"operations"} | authz=[generic_device_read_run:DENIED]
+role-viewer | POST /api/v2/generic-device-reads/synthetic-ref | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"generic_device_read_run","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[generic_device_read_run:DENIED]
+role-operator | POST /api/v2/generic-device-reads/synthetic-ref | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"generic_device_read_run","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[generic_device_read_run:DENIED]
+role-onboarding_admin | POST /api/v2/generic-device-reads/synthetic-ref | REFUSE 403 application/json {"error":"MODULE_ACCESS_DENIED","module":"operations"} | authz=[generic_device_read_run:DENIED]
+role-backup_admin | POST /api/v2/generic-device-reads/synthetic-ref | REFUSE 403 application/json {"error":"MODULE_ACCESS_DENIED","module":"operations"} | authz=[generic_device_read_run:DENIED]
+role-compliance_admin | POST /api/v2/generic-device-reads/synthetic-ref | REFUSE 403 application/json {"error":"MODULE_ACCESS_DENIED","module":"operations"} | authz=[generic_device_read_run:DENIED]
+role-security_admin | POST /api/v2/generic-device-reads/synthetic-ref | PERMIT actor=match session=match replay-viewer=- | authz=[generic_device_read_run:PERMITTED]
+role-operation_admin | POST /api/v2/generic-device-reads/synthetic-ref | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"generic_device_read_run","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[generic_device_read_run:DENIED]
+role-replay_viewer | POST /api/v2/generic-device-reads/synthetic-ref | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"generic_device_read_run","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[generic_device_read_run:DENIED]
+role-policy_engineer | POST /api/v2/generic-device-reads/synthetic-ref | REFUSE 403 application/json {"error":"MODULE_ACCESS_DENIED","module":"operations"} | authz=[generic_device_read_run:DENIED]
+root | POST /api/v2/generic-device-reads/synthetic-ref | PERMIT actor=match session=match replay-viewer=- | authz=[generic_device_read_run:PERMITTED]
+machine-replay-viewer | POST /api/v2/generic-device-reads/synthetic-ref | REFUSE 403 application/json {"error":"MACHINE_SESSION_READ_ONLY","reason":"machine session attempted a write"} | machine-audits=1
+viewer-no-csrf | POST /api/v2/generic-device-reads/synthetic-ref | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"CSRF token missing or mismatched"}
+viewer-no-origin | POST /api/v2/generic-device-reads/synthetic-ref | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"request origin missing on a state-changing method"}
+must-change | POST /api/v2/generic-device-reads/synthetic-ref | REFUSE 403 application/json {"error":"PASSWORD_CHANGE_REQUIRED"}
 anonymous | POST /api/v2/ipam/dc-networks/commit | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"no session cookie presented"}
 unknown-cookie | POST /api/v2/ipam/dc-networks/commit | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"no matching session row"}
 expired | POST /api/v2/ipam/dc-networks/commit | REFUSE 401 application/json {"error":"SESSION_EXPIRED","reason":"idle_deadline_at elapsed"}

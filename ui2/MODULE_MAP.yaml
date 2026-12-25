@@ -144,6 +144,7 @@ modules:
       - "/api/v2/scripts"
       - "/api/v2/operations/static-route"
       - "/api/v2/generic-device-checks"
+      - "/api/v2/generic-device-reads"
       - "/api/v2/support-bundles"
       - "/api/v2/devices/*/support-bundles"
       - "/api/v2/system-logs"

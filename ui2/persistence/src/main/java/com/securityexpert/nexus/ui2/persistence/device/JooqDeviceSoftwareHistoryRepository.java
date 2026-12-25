@@ -31,7 +31,9 @@ public final class JooqDeviceSoftwareHistoryRepository implements DeviceSoftware
 
     @Override
     public List<Stretch> changesSince(Instant since, int limit) {
+        // Generic Devices are not in Inventory: their changes are not in the estate list (PO 2026-12-24).
         return transactionBoundary.inTransaction(dsl -> dsl.fetch(SELECT + "where h.first_seen_at >= {0} "
+                + "and (d.vendor_hint is null or d.vendor_hint not in " + GenericDevices.SQL_VENDORS + ") "
                 + "and (h.previous_software_version is not null or h.previous_hotfix_level is not null) "
                 + "order by h.first_seen_at desc, h.history_id desc limit {1}", Timestamp.from(since), Math.max(1, limit))
                 .stream().map(JooqDeviceSoftwareHistoryRepository::toStretch).toList());
