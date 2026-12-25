@@ -17,7 +17,7 @@ import { vendorLabel } from "../../../ui-kit/presenters";
 import { formatStamp, relativeAge } from "../../../ui-kit/time";
 import { MONO, m3 } from "../../../theme/m3Theme";
 import { RADIUS } from "../../../theme/tokens";
-import { DEVICE_TYPE_WORD, type MapModel, type MapUnit } from "./mapModel";
+import { DEVICE_TYPE_WORD, SAME_ADDRESS_WORDS, type ExitPoint, type MapModel, type MapUnit } from "./mapModel";
 
 /** At most this many rows of one list are drawn; the rest is said as "+N more". */
 export const PANEL_ROWS = 200;
@@ -104,6 +104,27 @@ function Interfaces({ model, unit }: { readonly model: MapModel; readonly unit: 
       {rows.length ? <Table label="Interfaces" head={["Interface", "Address", "Network", "Zone"]} rows={rows} />
         : <Typography variant="body2" sx={muted}>Interfaces UNKNOWN: none were read for this unit.</Typography>}
       <More n={unit.links.length - PANEL_ROWS} what="interfaces" />
+    </Box>
+  );
+}
+
+function Exits({ model, unit, onSelect }: { readonly model: MapModel; readonly unit: MapUnit; readonly onSelect: (id: string) => void }) {
+  const points = model.points.filter((p) => p.nodeIds.includes(unit.id))
+    .sort((a, b) => b.routeCount - a.routeCount || (a.address < b.address ? -1 : 1));
+  const shared = (p: ExitPoint) => p.nodeIds.length > 1
+    ? `${p.nodeIds.length - 1} other unit${p.nodeIds.length === 2 ? "" : "s"}${p.merged ? `; ${SAME_ADDRESS_WORDS}` : ""}` : "only this unit";
+  return (
+    <Box data-testid="map-unit-exits">
+      <Typography component="h4" variant="subtitle2">Exits ({points.length})</Typography>
+      {points.length ? (
+        <Table label="Exits" head={["Address", "Network", "Also used by"]}
+          rows={points.slice(0, PANEL_ROWS).map((p) => [
+            <Mono key="a">{pick(p.address, () => onSelect(p.id))}</Mono>,
+            <Mono key="n">{p.rows.filter((r) => r.node_ids.includes(unit.id)).map((r) => r.network ?? "UNKNOWN").join(", ")}</Mono>,
+            `${shared(p)}${p.defaultRoute ? " · default route" : ""}`,
+          ])} />
+      ) : <Typography variant="body2" sx={muted}>No exit of this unit is known.</Typography>}
+      <More n={points.length - PANEL_ROWS} what="exits" />
     </Box>
   );
 }
@@ -199,6 +220,7 @@ export function MapSidePanel({ model, selected, labels, onSelect }: {
         {unit.deviceIds.map((id) => <DeviceLabelLine key={id} read={labels} deviceId={id} />)}
         <UnitLinks key={unit.id} unit={unit} />
         <Interfaces model={model} unit={unit} />
+        <Exits model={model} unit={unit} onSelect={onSelect} />
         <Routes key={`routes-${unit.id}`} unit={unit} />
       </Frame>
     );
@@ -214,19 +236,30 @@ export function MapSidePanel({ model, selected, labels, onSelect }: {
       </Box>
     );
   };
-  const exit = model.exits.find((e) => e.id === selected);
-  if (exit) {
+  const point = model.pointById.get(selected);
+  if (point) {
+    const vsx = point.rows.filter((r) => r.vsx_link).length;
     return (
-      <Frame title={exit.address} onClose={close}>
+      <Frame title={point.address} onClose={close}>
         <Typography variant="body2">Routes go to this address, and no device Overwatch has read holds it.</Typography>
         <Typography variant="body2">
-          {exit.route_count} route{exit.route_count === 1 ? "" : "s"} from {exit.firewall_count} firewall{exit.firewall_count === 1 ? "" : "s"}
-          {exit.default_route ? ", a default route among them" : ""} · {exit.share_percent}% of the routes that leave the known network
+          {point.routeCount} route{point.routeCount === 1 ? "" : "s"} from {point.firewallCount} firewall{point.firewallCount === 1 ? "" : "s"}
+          {point.defaultRoute ? ", a default route among them" : ""} · {point.sharePercent}% of the routes that leave the known network
         </Typography>
-        <Typography variant="body2">Network: <Mono>{exit.network ?? "UNKNOWN"}</Mono></Typography>
-        {exit.vsx_link ? <Typography variant="caption" sx={muted}>The address is on a VSX internal link: not a switch or router to add.</Typography> : null}
+        {point.merged ? (
+          <Box>
+            <Typography variant="body2" sx={{ fontWeight: 600 }}>
+              One point for {point.rows.length} networks: {SAME_ADDRESS_WORDS}.
+            </Typography>
+            <Table label="Networks of this address" head={["Network", "Routes", "Firewalls"]}
+              rows={point.rows.slice(0, PANEL_ROWS).map((r) => [<Mono key="n">{r.network ?? "UNKNOWN"}</Mono>, r.route_count, r.firewall_count])} />
+            <More n={point.rows.length - PANEL_ROWS} what="networks" />
+          </Box>
+        ) : <Typography variant="body2">Network: <Mono>{point.rows[0].network ?? "UNKNOWN"}</Mono></Typography>}
+        {point.vsxLink ? <Typography variant="caption" sx={muted}>The address is on a VSX internal link: not a switch or router to add.</Typography>
+          : vsx ? <Typography variant="caption" sx={muted}>On {vsx} of these networks the address is on a VSX internal link.</Typography> : null}
         <Typography component="h4" variant="subtitle2">Units whose routes point here</Typography>
-        {units(exit.node_ids)}
+        {units(point.nodeIds)}
       </Frame>
     );
   }

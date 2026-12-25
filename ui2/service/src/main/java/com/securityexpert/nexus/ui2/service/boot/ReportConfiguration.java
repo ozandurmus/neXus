@@ -17,7 +17,9 @@ import com.securityexpert.nexus.ui2.persistence.report.JooqReportReadRepository;
 import com.securityexpert.nexus.ui2.persistence.report.JooqReportRunStore;
 import com.securityexpert.nexus.ui2.persistence.report.JooqReportSettingsRepository;
 import com.securityexpert.nexus.ui2.persistence.zonematrix.ZoneMatrixRepository;
+import com.securityexpert.nexus.ui2.persistence.ipam.DcNetworkRepository;
 import com.securityexpert.nexus.ui2.service.failover.CpFailoverService;
+import com.securityexpert.nexus.ui2.service.pathanalysis.topology.TopologyService;
 import com.securityexpert.nexus.ui2.service.lifecycle.LifecycleService;
 import com.securityexpert.nexus.ui2.service.privacy.ReportProjectionMasker;
 import com.securityexpert.nexus.ui2.service.privacy.SubnetPreservingIpMasker;
@@ -77,6 +79,7 @@ public class ReportConfiguration {
             ObjectProvider<AccessPathService> accessPath, ObjectProvider<TufinRuleQueryService> ruleQueries,
             ObjectProvider<com.securityexpert.nexus.ui2.service.policy.PolicyLabelFilter> labelFilter,
             ObjectProvider<DeviceInventoryRepository> inventory,
+            ObjectProvider<TopologyService> topology, ObjectProvider<DcNetworkRepository> dataCenterNetworks,
             TopologyNamePseudonymizer names,
             SubnetPreservingIpMasker addresses,
             DeviceCompositionConfiguration.ArtefactStoreAccess artefactStoreAccess, RbacEvaluator rbac,
@@ -95,7 +98,8 @@ public class ReportConfiguration {
                         .withAccessPath(accessPathSource(accessPath.getIfAvailable()))
                         .withRuleQueries(ruleQuerySource(ruleQueries.getIfAvailable()))
                         .withSourceReach(SourceReachReportBuilder.Source.of(policyQueries.getIfAvailable(),
-                                inventory.getIfAvailable(), names, addresses)),
+                                inventory.getIfAvailable(), names, addresses, topology.getIfAvailable(),
+                                dataCenterNetworks.getIfAvailable())),
                 new JooqReportRunStore(transactionBoundary), reportStore(artefactStoreAccess, transactionBoundary),
                 new ReportDocumentMasker(new ReportProjectionMasker(names, addresses)), executor,
                 new ReportAccess(rbac, registry), Clock.systemUTC(),
