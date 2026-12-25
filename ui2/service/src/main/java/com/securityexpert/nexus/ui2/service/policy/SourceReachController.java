@@ -42,7 +42,9 @@ import com.securityexpert.nexus.ui2.service.security.GateChainInterceptor;
  * "Source reach" (PO 2026-12-24): a read of stored policy snapshots and stored inventory, computed on request and not
  * stored. A POST only so that the pasted addresses stay out of the request line; it changes nothing. One computation at a
  * time per user, inside the policy bulkhead, with a time limit: past it the answer is a refusal that names the SRC-01
- * report, which has none. It asks Tufin nothing: {@code tufinRuns} only names access path runs whose stored answers it
+ * report, which has none. The first answer compares each destination with the firewalls on its known path only;
+ * {@code allFirewalls} asks for the whole matrix. Policies are read a few at a time on a few threads inside the one permit.
+ * It asks Tufin nothing: {@code tufinRuns} only names access path runs whose stored answers it
  * reads (the same roles that read policies read those).
  */
 @RestController
@@ -94,9 +96,11 @@ public final class SourceReachController {
         if (!(request.getAttribute(GateChainInterceptor.ACTOR_FINGERPRINT_ATTRIBUTE) instanceof String user)) {
             return refusal(HttpStatus.UNAUTHORIZED, "UNAUTHORIZED", "No session");
         }
-        if (!Set.of("sources", "policyId", "tufinRuns").containsAll(body.keySet())
-                || body.values().stream().anyMatch(v -> v != null && !(v instanceof String))) {
-            return refusal(HttpStatus.BAD_REQUEST, "BAD_REQUEST", "Only sources, policyId and tufinRuns are read");
+        if (!Set.of("sources", "policyId", "tufinRuns", "allFirewalls").containsAll(body.keySet())
+                || body.entrySet().stream().anyMatch(e -> e.getValue() != null && !(e.getKey().equals("allFirewalls")
+                        ? e.getValue() instanceof Boolean : e.getValue() instanceof String))) {
+            return refusal(HttpStatus.BAD_REQUEST, "BAD_REQUEST",
+                    "Only sources, policyId, tufinRuns and allFirewalls are read");
         }
         List<String> tufinRuns = body.get("tufinRuns") instanceof String text && !text.isBlank()
                 ? SourceReachView.runIds(text) : List.of();
@@ -119,21 +123,23 @@ public final class SourceReachController {
             var permit = heavy.tryEnter();
             if (permit == null) return PolicyBulkhead.busy();
             try (permit) {
-                return compute(sources, policyId, tufinRuns, PrivacyMaskingResponseBodyAdvice.isReplayViewer(request));
+                return compute(sources, policyId, tufinRuns, Boolean.TRUE.equals(body.get("allFirewalls")),
+                        PrivacyMaskingResponseBodyAdvice.isReplayViewer(request));
             }
         } finally {
             running.remove(user);
         }
     }
 
-    private ResponseEntity<?> compute(String sources, String policyId, List<String> tufinRuns, boolean masked) {
+    private ResponseEntity<?> compute(String sources, String policyId, List<String> tufinRuns, boolean allFirewalls,
+            boolean masked) {
         try {
             SourceReachReportBuilder.Source evidence = source.get();
             List<DeviceSummaryRecord> listed = devices.get();
             if (evidence == null || listed == null) return unavailable();
             long end = nanos.getAsLong() + limit.toNanos();
             Map<String, Object> answer = SourceReachView.of(evidence, listed, sources, policyId, tufinRuns,
-                    masked, Instant.now(), () -> {
+                    masked, allFirewalls, SourceReachView.THREADS, Instant.now(), () -> {
                 if (nanos.getAsLong() - end > 0) throw new TimeUp();
             });
             return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(new SourceReachResponse(answer, masked));

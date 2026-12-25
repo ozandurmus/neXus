@@ -36,6 +36,8 @@ export type CellSlot =
   | { readonly kind: "entry" }
   | { readonly kind: "not-in-front" }
   | { readonly kind: "not-compared" }
+  /** The first answer did not compare this row with this firewall. */
+  | { readonly kind: "not-evaluated" }
   | { readonly kind: "not-read" };
 
 export function slot(answer: SourceReachAnswer, row: SourceReachRow, policyId: string, scope: FirewallScope): CellSlot {
@@ -43,7 +45,8 @@ export function slot(answer: SourceReachAnswer, row: SourceReachRow, policyId: s
   if (answer.groups[row.group]?.entryPolicyId === policyId) return { kind: "entry" };
   if (scope === "behind" && !isOnPath(row, policyId)) return { kind: "not-in-front" };
   const found = row.others.map(index => answer.cells[index]).find(cell => cell?.policyId === policyId);
-  return found ? { kind: "cell", cell: found } : { kind: "not-read" };
+  if (found) return { kind: "cell", cell: found };
+  return !answer.allFirewalls && !isOnPath(row, policyId) ? { kind: "not-evaluated" } : { kind: "not-read" };
 }
 
 const isProblem = (value: SourceReachResult | null | undefined) => value === "BLOCKED" || value === "PARTLY";

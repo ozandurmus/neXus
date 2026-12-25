@@ -148,9 +148,7 @@ final class SourceReachFirewalls {
         }
         List<Judged> walked = line.walk() == null ? List.of()
                 : line.walk().ways().stream().map(way -> judge(way, entry, row, line.addresses())).toList();
-        boolean leaves = line.walk() == null
-                ? line.problem() == Problem.NO_TOPOLOGY || line.problem() == Problem.ENTRY_NOT_IN_TOPOLOGY
-                        || line.problem() == Problem.ENTRY_UNIT_UNPROVEN
+        boolean leaves = line.walk() == null ? leaves(line.problem())
                 : walked.stream().anyMatch(SourceReachFirewalls::leaves);
         if (!leaves) return byWalk(entry, line, walked);
 
@@ -182,6 +180,33 @@ final class SourceReachFirewalls {
         if (result == Result.WORKS && found.kind() == Kind.NO_OTHER && crossed.isEmpty()) result = Result.NO_OTHER_FIREWALL;
         if (result == Result.WORKS && line.walk() != null && line.walk().returnDiffers()) result = Result.TO_BE_CHECKED;
         return new Resolved(result, judged, found, true, null);
+    }
+
+    /**
+     * Every policy beside the entry one whose cell {@link #resolve} could read for this line, whatever the cells say: the
+     * ones of the units on the walked ways and, where a way may leave the known topology, the ones named for it. Ask a
+     * separate instance: it collects Tufin accesses as resolving does.
+     */
+    Set<String> mayAsk(String entry, String source, Row row, Line line) {
+        Set<String> out = new LinkedHashSet<>();
+        boolean leaves = line.walk() == null && leaves(line.problem());
+        if (line.walk() != null) {
+            for (Way way : line.walk().ways()) {
+                for (var unit : way.units()) {
+                    String policy = unit.routingOnly() ? null : policyOf(unit.nodeId(), entry);
+                    if (policy != null) out.add(policy);
+                }
+                leaves |= way.end() == End.LEAVES_TOPOLOGY && way.units().stream().allMatch(u -> u.doubts().isEmpty());
+            }
+        }
+        if (leaves) out.addAll(find(entry, source, row, line.addresses()).policies());
+        out.remove(entry);
+        return out;
+    }
+
+    private static boolean leaves(Problem problem) {
+        return problem == Problem.NO_TOPOLOGY || problem == Problem.ENTRY_NOT_IN_TOPOLOGY
+                || problem == Problem.ENTRY_UNIT_UNPROVEN;
     }
 
     private static boolean leaves(Judged way) {
