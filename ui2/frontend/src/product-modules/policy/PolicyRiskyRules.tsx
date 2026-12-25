@@ -39,6 +39,7 @@ function cellWords(cell: PolicyCell | undefined, names: ReadonlyMap<string, stri
 }
 
 function lastHitWords(row: RiskyRuleRow) {
+  if (row.counterState === "NOT_ON_FIREWALL") return "Not on the firewall yet";
   if (row.lastHit) return formatStamp(row.lastHit);
   if (row.hits === 0) return "0 hits reported";
   return typeof row.hits === "number" ? `${formatCount(row.hits)} hits, no date` : "not reported";

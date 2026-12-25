@@ -261,20 +261,43 @@ public record PolicySnapshot(Metadata metadata, List<Section> sections, Map<Stri
             return new Rule(id, uuid, number, name, enabled, source, destination, service, application, action, log, comment, extras, counts);
         }
     }
-    /** Null counters mean insufficient evidence, never zero. Breakdown uses opaque enrolled references. */
+    /**
+     * Null counters mean insufficient evidence, never zero. Breakdown uses opaque enrolled references.
+     * {@code counterState} and {@code missingGroups} are set only by the read that judges a Palo Alto rule over every
+     * firewall that runs it; a stored snapshot carries neither. {@code missingGroups} names the device groups that run
+     * the rule and have no stored counters for it.
+     */
     public record HitCounts(Long hits, String firstHit, String lastHit, String source, String collectedAt,
-            String level, List<FirewallHits> firewalls) {
-        public HitCounts { firewalls = firewalls == null ? List.of() : List.copyOf(firewalls); }
+            String level, List<FirewallHits> firewalls, String counterState, List<String> missingGroups) {
+        public HitCounts {
+            firewalls = firewalls == null ? List.of() : List.copyOf(firewalls);
+            missingGroups = missingGroups == null ? List.of() : List.copyOf(missingGroups);
+        }
+        public HitCounts(Long hits, String firstHit, String lastHit, String source, String collectedAt,
+                String level, List<FirewallHits> firewalls) {
+            this(hits, firstHit, lastHit, source, collectedAt, level, firewalls, null, List.of());
+        }
+        /** Panorama has the rule enabled; no firewall that answered the counter read lists it. */
+        public static final String NOT_ON_FIREWALL = "NOT_ON_FIREWALL";
         public static final String LEVEL_UNKNOWN = "UNKNOWN";
         /** Fills a missing level only; a vendor-supplied level is returned as is. */
         public HitCounts withLevel() {
             if (level != null) return this;
             String derived = "device".equals(source) && hits != null && hits == 0 && lastHit == null ? "zero" : LEVEL_UNKNOWN;
-            return new HitCounts(hits, firstHit, lastHit, source, collectedAt, derived, firewalls);
+            return new HitCounts(hits, firstHit, lastHit, source, collectedAt, derived, firewalls, counterState, missingGroups);
         }
     }
+    /**
+     * One firewall's counter. {@code name} is set when the rule is listed firewall by firewall at read time, and
+     * {@code viaGroup} names the child device group through which that firewall runs the rule (null: the rule's own group).
+     */
     public record FirewallHits(String deviceId, String context, Long hits, String firstHit, String lastHit,
-            String createdAt, String modifiedAt, String collectedAt) {}
+            String createdAt, String modifiedAt, String collectedAt, String name, String viaGroup) {
+        public FirewallHits(String deviceId, String context, Long hits, String firstHit, String lastHit,
+                String createdAt, String modifiedAt, String collectedAt) {
+            this(deviceId, context, hits, firstHit, lastHit, createdAt, modifiedAt, collectedAt, null, null);
+        }
+    }
     public record Cell(List<String> refs, boolean negated) {
         public Cell { refs = List.copyOf(refs); }
     }

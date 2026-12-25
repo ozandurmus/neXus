@@ -395,7 +395,8 @@ public final class PolicyInsights {
                 var missing = a.findings().stream().filter(f -> f.findingClass().equals("unknown") && PolicyQueryService.HITS_MISSING_EVIDENCE.contains(f.evidence())).findFirst();
                 if (missing.isPresent()) {
                     hitsMissing++;
-                    if (pan) hitsMissingByReason.computeIfAbsent(answeredInPart(snapshot, rule.hitCounts()) ? HITS_TARGET_MISSING : missing.get().evidence(), k -> new int[1])[0]++;
+                    if (pan) hitsMissingByReason.computeIfAbsent(!PolicyHygiene.NOT_ON_FIREWALL_YET.equals(missing.get().evidence())
+                            && answeredInPart(snapshot, rule.hitCounts()) ? HITS_TARGET_MISSING : missing.get().evidence(), k -> new int[1])[0]++;
                 }
                 else hitsCollected++;
                 var cover = union.rules().get(rule.id());

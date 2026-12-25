@@ -73,6 +73,8 @@ public final class PolicyHygiene {
      * section 9 item 2): unused by the manager's own counter, with no window guessed from the rule's age or from a counter reset.
      */
     public static final String ZERO_HITS_NO_LAST_HIT = "The manager reports zero hits and no last-hit date.";
+    /** A Palo Alto rule Panorama has enabled that no firewall's counter list holds: never an unused finding. */
+    public static final String NOT_ON_FIREWALL_YET = "Not on the firewall yet: Panorama has the rule, the firewall's counter list does not.";
     /** What a rule's counter covers: nothing is inferred; the values are the ones the management server returned, with its own collection time. */
     public static final String COUNTERS_AS_REPORTED = "Counters as the management server reports them.";
     private static final Set<String> FIXED_EVIDENCE = Set.of(
@@ -82,7 +84,7 @@ public final class PolicyHygiene {
         "Earlier enabled rule fully covers this match with a different action.", "Earlier enabled rule fully covers this match with the same action.",
         PolicyHygiene.INLINE_LAYER_COVER,
         "Hit counts were not collected or are invalid.", "Hit counts are missing for a target.", "Last-hit timestamp is invalid.",
-        ZERO_HITS_NO_LAST_HIT, "Last-hit time was not collected.",
+        ZERO_HITS_NO_LAST_HIT, "Last-hit time was not collected.", NOT_ON_FIREWALL_YET,
         "Last hit predates the threshold at counter collection time.", ASA_ACL_NOT_REFERENCED, ASA_ACL_USE_UNKNOWN);
     /** Every closed finding sentence, including the expiring sentence for each allowed horizon (the privacy passthrough list). */
     public static final Set<String> EVIDENCE;
@@ -97,7 +99,7 @@ public final class PolicyHygiene {
      */
     public static final Set<String> HIT_EVIDENCE = Set.of(
         "Hit counts were not collected or are invalid.", "Hit counts are missing for a target.", "Last-hit timestamp is invalid.",
-        ZERO_HITS_NO_LAST_HIT, "Last-hit time was not collected.",
+        ZERO_HITS_NO_LAST_HIT, "Last-hit time was not collected.", NOT_ON_FIREWALL_YET,
         "Last hit predates the threshold at counter collection time.");
     public record Finding(String findingClass, String severity, String evidence) {}
     public record Assessment(String shadowStatus, String shadowReason, String coveringRuleId,
@@ -826,11 +828,14 @@ public final class PolicyHygiene {
      */
     private static String unused(PolicySnapshot snapshot, Rule rule, int days, List<Finding> findings) {
         var h = rule.hitCounts(); String window = COUNTERS_AS_REPORTED;
+        if (h != null && HitCounts.NOT_ON_FIREWALL.equals(h.counterState())) {
+            findings.add(unknown(NOT_ON_FIREWALL_YET)); return window;
+        }
         if (h == null || h.hits() == null || h.hits() < 0 || parse(h.collectedAt()) == null) {
-            findings.add(unknown("Hit counts were not collected or are invalid.")); return window;
+            findings.add(unknown("Hit counts were not collected or are invalid.")); addGaps(h, findings); return window;
         }
         if (targetMissing(snapshot, h)) {
-            findings.add(unknown("Hit counts are missing for a target.")); return window;
+            findings.add(unknown("Hit counts are missing for a target.")); addGaps(h, findings); return window;
         }
         Instant at = parse(h.collectedAt()), last = parse(h.lastHit());
         if (h.lastHit() != null && (last == null || last.isAfter(at))) {
@@ -849,10 +854,12 @@ public final class PolicyHygiene {
      */
     static boolean targetMissing(PolicySnapshot snapshot, HitCounts h) {
         if (h == null) return false;
-        return h.firewalls().stream().anyMatch(f -> f.hits() == null) || "device".equals(h.source()) && snapshot.metadata().targets().stream()
+        return !h.missingGroups().isEmpty() || h.firewalls().stream().anyMatch(f -> f.hits() == null) || "device".equals(h.source()) && snapshot.metadata().targets().stream()
             .anyMatch(t -> h.firewalls().stream().noneMatch(f -> f.deviceId().equals(t.deviceId()) && Objects.equals(f.context(), t.context())));
     }
+    private static void addGaps(HitCounts h, List<Finding> findings) {
+        PanDescendantHits.gaps(h).forEach(gap -> findings.add(unknown(gap)));
+    }
     private static Instant parse(String value) { try { return Instant.parse(value); } catch (RuntimeException invalid) { return null; } }
-
 
 }

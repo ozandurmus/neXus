@@ -1204,7 +1204,8 @@ public final class SourceReachReportBuilder implements ReportBuilder {
                     projected(join(who)), projected(servicesPassing), projected(passing), projected(dropped),
                     projected(unknown), projected(join(List.copyOf(behinds))),
                     counts == null || counts.hits() == null ? Cell.text("unknown") : Cell.number(counts.hits()),
-                    projected(counts == null || counts.lastHit() == null ? "none recorded" : counts.lastHit()),
+                    projected(counts != null && PolicySnapshot.HitCounts.NOT_ON_FIREWALL.equals(counts.counterState()) ? "Not on the firewall yet"
+                            : counts == null || counts.lastHit() == null ? "none recorded" : counts.lastHit()),
                     projected(since == null ? "unknown" : since));
         }
 

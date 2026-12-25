@@ -63,7 +63,13 @@ export interface PolicyHitCounts {
   hits: number | null; firstHit: string | null; lastHit: string | null; source: "device" | "mds";
   collectedAt: string; level?: string | null;
   firewalls: { deviceId: string; context: string; hits: number | null; firstHit: string | null; lastHit: string | null;
-    createdAt: string | null; modifiedAt: string | null; collectedAt: string }[];
+    createdAt: string | null; modifiedAt: string | null; collectedAt: string;
+    /** Set when the rule is listed firewall by firewall at read time; `viaGroup` is the child device group it runs through. */
+    name?: string | null; viaGroup?: string | null }[];
+  /** Palo Alto only: the rule is enabled in Panorama and no firewall that answered the counter read lists it. */
+  counterState?: "NOT_ON_FIREWALL" | null;
+  /** Device groups that run the rule and have no stored hit counts for it. */
+  missingGroups?: string[];
 }
 
 export interface PolicyHygieneFinding { findingClass: string; severity: "HIGH" | "MEDIUM" | "LOW"; evidence: string }
@@ -275,7 +281,7 @@ export interface RiskyRuleRow {
   ruleId: string; number: number; name: string; sectionName?: string;
   source: PolicyCell; destination: PolicyCell; service: PolicyCell; application: PolicyCell;
   "source-user": string[]; riskMarks: RiskyList[]; riskUnknown: RiskyList[]; riskyPorts: number[];
-  hits: number | null; lastHit: string | null;
+  hits: number | null; lastHit: string | null; counterState?: "NOT_ON_FIREWALL" | null;
 }
 export interface RiskyRulesPage {
   vendor: string; supported: boolean; collectedAt?: string; complete?: boolean; assessed?: number; notAssessed?: number;
