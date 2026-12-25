@@ -136,6 +136,8 @@ public final class PathMiddleService implements MapMiddleSource {
             row.put("outside", g.outside());
             row.put("records", g.records());
             row.put("against", g.against());
+            row.put("pieces", g.pieces());
+            row.put("inferred", g.inferred());
             return row;
         }).toList());
         out.put("attachments", r.attachments().stream().map(a -> {
@@ -175,6 +177,7 @@ public final class PathMiddleService implements MapMiddleSource {
         cut.put("gateways", r.cut().gateways());
         cut.put("attachments", r.cut().attachments());
         cut.put("links", r.cut().links());
+        out.put("left_out", r.leftOut());
         out.put("cut", cut);
         return out;
     }
