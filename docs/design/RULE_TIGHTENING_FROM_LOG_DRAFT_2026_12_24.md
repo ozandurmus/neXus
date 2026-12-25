@@ -67,6 +67,7 @@ Source: Ozan (Product Owner), commit `76221b30e` on branch `seat/ozan`. Decision
 Notes for the review:
 
 - The stored I14 counts and `DEFINITION_VERSION` are unchanged; no migration.
+- The button is shown on the detail of a broad rule (I6) and on the Overview of the ordinary rule detail of a High or Medium rule that is an enabled allow rule of a completely collected Check Point or Palo Alto security rulebase.
 - A chosen result is exported as CSV. While rules can be ticked, the file holds only the ticked rules, with their screen numbers. Sending it into a cleanup run is section 7 and is switched off.
 
 ## 7. Sending a choice into a cleanup run (draft)

@@ -2,7 +2,7 @@ import { createContext, useContext, useEffect, useRef, useState } from "react";
 import { Alert, Box, Button, Checkbox, Dialog, DialogActions, DialogContent, DialogTitle, FormControlLabel, MenuItem, Radio, RadioGroup, Stack, Table, TableBody, TableCell, TableHead, TableRow, TextField, Typography } from "@mui/material";
 import { listOfflineAnalyses, sendTighteningToCleanup, tightenRule, type RuleTighteningResult, type TighteningRule } from "../../auth/adminApi";
 import { FILE_HINT, NO_PREVIEW_NOTE, PLAIN_PREVIEW_BYTES, csvText, gzipPreviewText, isCsvName, isGzipName, parsePreview, suggestMapping, type OfflineField } from "./offlineCsv";
-import { isPolicyBusy, POLICY_BUSY_MESSAGE } from "./PolicyRuleViewer";
+import { isPolicyBusy, POLICY_BUSY_MESSAGE } from "./policyBusy";
 import { downloadText } from "../../ui-kit/csv";
 import { m3 } from "../../theme/m3Theme";
 
@@ -157,6 +157,7 @@ function SendToApproval({ analysed, target, option, positions, gaps }: {
   if (runId) return <Alert severity="success" sx={{ mt: 1 }}
     action={openRun ? <Button size="small" color="inherit" onClick={() => openRun(runId)}>Open cleanup run</Button> : undefined}>
     Sent to approval: a cleanup run was created. Nothing was changed on the firewall.
+    {openRun ? null : " You find the run under Policy, Insights tab, Cleanup runs."}
   </Alert>;
   return <>
     <Button size="small" variant="contained" sx={{ mt: 1, ml: 1 }} disabled={count === 0} onClick={() => { setError(""); setOpen(true); }}>Send to approval</Button>
