@@ -1213,7 +1213,7 @@ def _record_selection(ctx: Context) -> None:
     ctx.extras["test_selection"] = {"mode": "related" if related.get("on") else "wide", "why": related.get("why", ""),
                                     "nightly": related.get("nightly", ""),
                                     "test_classes": related.get("test_classes"),
-                                    "frontend_files": len(related.get("vitest_related") or [])}
+                                    "frontend_files": len(related.get("vitest_files") or related.get("vitest_related") or [])}
     line = "test selection: %s: %s | %s" % (ctx.extras["test_selection"]["mode"], related.get("why", ""),
                                             related.get("nightly", ""))
     ctx.notes.append(line)
@@ -1650,7 +1650,7 @@ def hosta_plan(ctx: Context) -> dict:
     extra_tasks = [PROJECT_PLAN_READER_TASK] if any(s.get("builtin") == "project_plan_reader" for s in java_steps) else []
     extra_tasks += [t for t in accept["tasks"] if t not in extra_tasks]
     java, tasks = "none", []
-    test_filters, compile_tasks, vitest_related = {}, [], []
+    test_filters, compile_tasks, vitest_files, vitest_related = {}, [], [], []
     if (ctx.worktree / "ui2" / "gradlew").exists():
         if any(s.get("builtin") != "project_plan_reader" for s in java_steps) and related_of(ctx):
             java = "scoped"
@@ -1676,9 +1676,11 @@ def hosta_plan(ctx: Context) -> dict:
             shift = {"days": int(wanted_steps("time_shift")[0].get("shift_days", 30)), "files": files}
     # An accept command that runs vitest asks for the whole suite.
     if wanted("vitest") and front and "vitest" not in accept["phases"] and related_of(ctx):
+        vitest_files = list(related_of(ctx).get("vitest_files") or [])
         vitest_related = list(related_of(ctx).get("vitest_related") or [])
     return {"java": java, "integration": integration, "integration_tests": narrowed, "tasks": tasks,
             "test_filters": test_filters, "compile": compile_tasks, "vitest_related": vitest_related,
+            "vitest_files": vitest_files,
             "vitest": (wanted("vitest") and front) or "vitest" in accept["phases"],
             "build": (wanted("build") and front) or "build" in accept["phases"],
             "tsc": (wanted("tsc") and front) or "tsc" in accept["phases"],
@@ -1742,6 +1744,7 @@ def _call_hosta(ctx: Context, only: list | None = None) -> dict:
         plan["integration"] = plan["integration"] and "integration" in only
         plan["integration_tests"] = plan["integration_tests"] if plan["integration"] else []
         plan["vitest"] = plan["vitest"] and "vitest" in only
+        plan["vitest_files"] = plan["vitest_files"] if plan["vitest"] else []
         plan["vitest_related"] = plan["vitest_related"] if plan["vitest"] else []
         for name in FLAG_PHASES:
             plan[name] = plan[name] and name in only
@@ -1767,6 +1770,7 @@ def _call_hosta(ctx: Context, only: list | None = None) -> dict:
         argv += ["--test-classes", ",".join("%s=%s" % (task, name)
                                             for task, names in plan["test_filters"].items() for name in names)]
     argv += ["--compile", ",".join(plan["compile"])] if plan["compile"] else []
+    argv += ["--vitest-files", ",".join(plan["vitest_files"])] if plan["vitest_files"] else []
     argv += ["--vitest-related", ",".join(plan["vitest_related"])] if plan["vitest_related"] else []
     argv += ["--" + name for name in FLAG_PHASES if plan[name]]
     if plan["time_shift"]:
@@ -1881,7 +1885,7 @@ def _phase_out(name: str, phase: dict, run: dict, ctx: Context | None = None) ->
         else:
             counts = ("module tests (%s): %s" % (", ".join(run["plan"]["tasks"]), counts) if run["plan"]["tasks"]
                       else "%s scope: %s" % (run["plan"]["java"], counts))
-    if name == "vitest" and run["plan"].get("vitest_related"):
+    if name == "vitest" and (run["plan"].get("vitest_files") or run["plan"].get("vitest_related")):
         counts = "related tests: " + counts
     extra = {"carrier": "hosta", "run": run.get("run", ""), "tests": phase["tests"], "phase_reason": phase["reason"]}
     if name == "java" and "scope_tasks_match" in run:

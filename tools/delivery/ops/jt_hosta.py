@@ -32,8 +32,8 @@ printed when it ran them on the Mac. A runner that answers no governance phase f
 on a failed governance phase (the Java/vitest runs always exit 0 on a verdict, jt.sh reads the printed lines).
 
 A scope whose `related.on` is true (PO 2026-12-25, related_scope.py: the daytime selection the check also ran) becomes one
-call with `--tasks`, `--compile`, `--test-classes` and `--vitest-related`; a runner that does not know those flags gets the
-wide set.
+call with `--tasks`, `--compile`, `--test-classes` and `--vitest-files` (the test files its import walk chose) or
+`--vitest-related` (where the walk gave up); a runner that does not know those flags gets the wide set.
 
 A `partial` scope (PO 2026-12-25, pretest_partial.py) becomes one call with `--compile`, `--test-classes` and
 `--vitest-files`; a runner that does not know those flags gets the full run.
@@ -93,6 +93,7 @@ def plan_for(scope: dict, project_plan_reader: bool, governance: bool = False, g
         return {"java": "scoped", "tasks": tasks, "vitest": frontend, "tsc": frontend,
                 "compile": list(related.get("compile") or []),
                 "test_classes": ["%s=%s" % (task, name) for task, names in filters.items() for name in names],
+                "vitest_files": list(related.get("vitest_files") or []) if frontend else [],
                 "vitest_related": list(related.get("vitest_related") or []) if frontend else [], **extra}
     if scope.get("scope") == "partial":   # pretest_partial.py: compile, named classes, named vitest files
         return {"java": "scoped", "tasks": list(scope["gradle_tasks"]), "vitest": bool(scope.get("vitest_files")),
