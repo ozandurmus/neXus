@@ -135,14 +135,19 @@ final class PolicyCleanupReportSection {
 
     private static Table narrowTable(Map<String, Object> run) {
         List<List<Cell>> rows = new ArrayList<>();
+        // Rows with a position are the rules planned from an uploaded log: addresses and ports, not objects.
+        boolean uploaded = false;
         for (Map<?, ?> row : maps(run.get("narrowRules"))) {
+            uploaded |= row.get("position") != null;
             rows.add(List.of(text(row.get("number")), text(row.get("ruleName")), listed(row.get("source")),
-                    listed(row.get("destination")), listed(row.get("service")), optional(row.get("plannedEntries")),
+                    listed(row.get("destination")), listed(row.get("service")),
+                    optional(row.get("position") != null ? row.get("position") : row.get("plannedEntries")),
                     text(row.get("action")), optional(row.get("comment")), text(row.get("newRuleObservation"))));
         }
         return new Table("cleanup_run_narrow", "New narrower rules (each directly above its broad rule)", ReportBuilder.columns(
-                "number", "Broad rule #", "rule", "Broad rule", "source", "Source objects", "destination", "Destination objects",
-                "service", "Service objects", "entries", "Listed addresses and ports to add", "action", "Action", "comment",
+                "number", "Broad rule #", "rule", "Broad rule", "source", uploaded ? "Source" : "Source objects", "destination",
+                uploaded ? "Destination" : "Destination objects", "service", uploaded ? "Service" : "Service objects", "entries",
+                uploaded ? "Planned rule" : "Listed addresses and ports to add", "action", "Action", "comment",
                 "Comment to carry", "observed", "New rule observation"), rows, "No narrower rule is recorded.");
     }
 

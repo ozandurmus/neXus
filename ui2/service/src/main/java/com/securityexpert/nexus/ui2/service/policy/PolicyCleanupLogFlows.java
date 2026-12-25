@@ -518,6 +518,183 @@ final class PolicyCleanupLogFlows {
         return service.appendStage(actor, run, 1, approved, selection, plan);
     }
 
+    // ---------------------------------------- the rules planned from an uploaded log
+
+    /**
+     * Stage 1 of a run over an uploaded log. One item for the broad rule (one decision per rule): its decision text is the
+     * readable plan, and the step detail keeps only a digest per planned cell, so nothing later needs the stored choice.
+     */
+    Answer approveUploaded(String actor, Run run, Map<String, Object> body, Map<String, Object> scope,
+            PolicyCleanupUploadedLog.Store store) {
+        Optional<PolicySnapshot> latest = service.evidence.find(run.header().policyId());
+        if (latest.isEmpty() || !latest.get().ruleComplete()) {
+            return fail(409, "SNAPSHOT_NOT_COMPLETE",
+                    "The latest stored policy snapshot is not complete; an approval needs a complete snapshot.");
+        }
+        if (!(body.get("selections") instanceof List<?> selections) || selections.size() != 1
+                || !(selections.get(0) instanceof Map<?, ?> selection) || !(selection.get("ruleId") instanceof String ruleId)) {
+            return fail(400, "CLEANUP_SELECTION_INVALID", "This run has one rule: select it with an option.");
+        }
+        String option = selection.get("option") instanceof String s ? s : NARROW;
+        if (!option.equals(KEEP) && !option.equals(NARROW)) {
+            return fail(400, "CLEANUP_SELECTION_INVALID", "That option is not offered for this rule.");
+        }
+        var stored = PolicyCleanupUploadedLog.read(latest.get(), store, scope);
+        if (stored.refusal() != null) {
+            return fail(409, stored.refusal(), "The chosen rules can no longer be used; start again from a new analysis.");
+        }
+        if (!ruleId.equals(stored.rule().id())) return notOffered();
+        Map<String, Object> record = stored.record();
+        boolean narrow = NARROW.equals(option);
+        List<?> gaps = (List<?>) record.get("evidenceGaps");
+        List<?> planned = (List<?>) record.get("rules");
+        Set<String> warnings = new LinkedHashSet<>();
+        if (narrow) {
+            warnings.add(NOT_PROOF);
+            warnings.addAll(strings(gaps));
+            warnings.addAll(strings(record.get("warnings")));
+        }
+        // I14 (observed narrower) is the word that says the rules rest on observed traffic; I6 would claim a breadth verdict.
+        Map<String, Object> item = PolicyCleanupRunService.item(ruleId, "broad", "I14",
+                gaps.isEmpty() ? PolicyInsightsObservedNarrower.GRADE : "INDICATED",
+                List.of(PolicyCleanupRunService.flowCode(NARROWING), PolicyCleanupUploadedLog.SOURCE_WORD), option,
+                "NO_BEHAVIOUR_CHANGE", warnings.stream().limit(20).toList(),
+                narrow ? PolicyCleanupUploadedLog.planText(planned) : selection.get("reason"));
+        List<Map<String, Object>> items = List.of(item);
+        Answer approved = service.propose(actor, run, 1, items, body.get("changeTicketRef"), Map.of());
+        if (!approved.isOk()) return approved;
+        var view = PolicyCleanupRunService.storedItems(approved.body()).get(ruleId);
+        List<Object> facts = new ArrayList<>();
+        if (view != null) {
+            Map<String, Object> fact = counterFacts(new Current(stored.section(), stored.rule(), false));
+            fact.put("itemId", view.itemId());
+            fact.put("option", view.option());
+            fact.put("group", 1);
+            if (narrow) fact.put("planned", planned.stream().map(PolicyCleanupLogFlows::digests).toList());
+            fact.put("observedDays", ((Map<?, ?>) record.get("evidence")).get("observedDays"));
+            fact.put("operatorReasonPresent", record.get("reason") != null);
+            facts.add(fact);
+        }
+        Map<String, Object> detail = new LinkedHashMap<>();
+        detail.put("items", facts);
+        detail.put("baselineKeys", ruleKeys(latest.get()));
+        detail.put("collectedAt", latest.get().metadata().collectedAt());
+        detail.put("narrowingSource", PolicyCleanupUploadedLog.SOURCE_WORD);
+        Map<String, Object> plan = new LinkedHashMap<>();
+        plan.put("options", options(items));
+        plan.put("notSelected", 0);
+        return service.appendStage(actor, run, 1, approved, detail, plan);
+    }
+
+    /** One planned rule as the step detail keeps it: its position and per cell the digest {@link #planned} compares. */
+    private static Map<String, Object> digests(Object value) {
+        Map<?, ?> rule = (Map<?, ?>) value;
+        Map<String, Object> cells = new LinkedHashMap<>();
+        for (Dimension dimension : Dimension.values()) {
+            List<String> entries = strings(rule.get(word(dimension)));
+            List<Range> ranges = new ArrayList<>();
+            for (String entry : entries) ranges.add(PolicyInsightsObservedNarrowerFacts.parse(dimension, entry));
+            cells.put(word(dimension),
+                    Map.of("digest", digest(PolicyInsightsObservedNarrower.merge(ranges)), "entryCount", entries.size()));
+        }
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("position", rule.get("position"));
+        out.put("cells", cells);
+        return out;
+    }
+
+    private static Set<String> ruleKeys(PolicySnapshot snapshot) {
+        Set<String> keys = new LinkedHashSet<>();
+        for (Section section : snapshot.sections()) {
+            for (Rule rule : section.rules()) {
+                keys.add(PolicyProposalObservation.ruleKeyDigest(PolicyDisabledRuleFacts.historyRuleKey(section, rule)));
+            }
+        }
+        return keys;
+    }
+
+    /** {@code found} is the new rule of each planned position seen in the block above the broad rule. */
+    private record Block(String observation, Section section, Map<Integer, Rule> found) {
+    }
+
+    /**
+     * All planned rules, each exactly once, among the new rules directly above the broad rule (disabled rules are ignored; the
+     * order among the new ones does not matter, they share one action). A new rule there that is not planned fails closed.
+     */
+    private static Block block(PolicySnapshot latest, Current broad, Set<String> baseline, List<?> planned) {
+        Map<Integer, Rule> found = new LinkedHashMap<>();
+        if (broad == null || broad.ambiguous() || planned.isEmpty()) {
+            return new Block(PolicyProposalObservation.NOT_OBSERVED_YET, null, found);
+        }
+        List<Rule> rules = broad.section().rules();
+        boolean unplanned = false, twice = false;
+        for (int i = rules.indexOf(broad.rule()) - 1; i >= 0; i--) {
+            Rule rule = rules.get(i);
+            if (Boolean.FALSE.equals(rule.enabled())) continue;
+            if (baseline.contains(PolicyProposalObservation.ruleKeyDigest(
+                    PolicyDisabledRuleFacts.historyRuleKey(broad.section(), rule)))) {
+                break;
+            }
+            Integer position = null;
+            for (Object value : planned) {
+                Map<?, ?> plan = (Map<?, ?>) value;
+                if (planned(latest, rule, broad.rule(), (Map<?, ?>) plan.get("cells"))) {
+                    position = PolicyCleanupRunService.number(plan.get("position"));
+                    break;
+                }
+            }
+            // Objects that cannot be resolved could change unnoticed: such a rule is never taken as a planned one.
+            if (position == null || RuleVersion.compute(latest, broad.section(), rule).objectsHashUnknown()) unplanned = true;
+            else if (found.putIfAbsent(position, rule) != null) twice = true;
+        }
+        String observation = twice ? PolicyProposalObservation.AMBIGUOUS : unplanned ? PolicyProposalRepository.DRIFTED
+                : found.size() == planned.size() ? PolicyProposalObservation.CREATED_OBSERVED
+                        : PolicyProposalObservation.NOT_OBSERVED_YET;
+        return new Block(observation, broad.section(), found);
+    }
+
+    private static Map<String, Object> rulePin(PolicySnapshot latest, Section section, Rule rule) {
+        RuleVersion version = RuleVersion.compute(latest, section, rule);
+        Map<String, Object> pin = new LinkedHashMap<>();
+        pin.put("ruleKey", PolicyProposalObservation.ruleKeyDigest(PolicyDisabledRuleFacts.historyRuleKey(section, rule)));
+        pin.put("ruleHash", version.ruleHash());
+        pin.put("objectsHash", version.objectsHash());
+        pin.put("number", rule.number());
+        return pin;
+    }
+
+    /** The planned rules of an approved uploaded-log run, from the ledger; the stored choice only adds the operator's reason. */
+    void uploadedPlanView(Run run, Optional<PolicySnapshot> latest, PolicyCleanupUploadedLog.Store store,
+            Map<String, Object> scope, Map<String, Object> view) {
+        view.put("narrowingSource", PolicyCleanupUploadedLog.SOURCE_WORD);
+        var facts = facts(run);
+        var created = PolicyCleanupRunService.createdPins(run);
+        for (ItemRow item : action(run, 1).flatMap(s -> service.ledger.find(s.proposalId())).map(Proposal::items).orElse(List.of())) {
+            Map<?, ?> fact = facts.get(item.itemId());
+            if (!NARROW.equals(item.optionKind()) || fact == null || !(fact.get("planned") instanceof List<?> planned)) continue;
+            boolean seen = created.containsKey(PolicyCleanupRunService.number(fact.get("group")));
+            Block now = latest.map(s -> block(s, Index.of(s).byKey().get(item.ruleKey()), baseline(run), planned)).orElse(null);
+            Map<String, Object> counts = new LinkedHashMap<>();
+            counts.put("found", seen ? planned.size() : now == null ? 0 : now.found().size());
+            counts.put("planned", planned.size());
+            Map<String, Object> plan = new LinkedHashMap<>();
+            plan.put("ruleId", item.ruleId());
+            plan.put("number", item.storedRuleNumber());
+            plan.put("ruleName", item.storedRuleName());
+            plan.put("plannedRules", PolicyCleanupUploadedLog.parsePlan(item.decisionReason()));
+            plan.put("warnings", item.policyWarnings());
+            plan.put("observedRules", counts);
+            plan.put("observation", seen ? PolicyProposalObservation.CREATED_OBSERVED
+                    : now == null ? PolicyProposalObservation.NOT_OBSERVED_YET : now.observation());
+            if (Boolean.TRUE.equals(fact.get("operatorReasonPresent"))) {
+                var stored = PolicyCleanupUploadedLog.storedChoice(store, scope);
+                if (stored.refusal() == null) plan.put("operatorReason", stored.record().get("reason"));
+                else plan.put("operatorReasonState", stored.refusal());
+            }
+            view.put("uploadedPlan", plan);
+        }
+    }
+
     // ----------------------------------------------------- the narrower rule
 
     private record Match(String observation, Section section, Rule rule) {
@@ -589,8 +766,20 @@ final class PolicyCleanupLogFlows {
 
     /** Null when the narrower rule of one item is present, enabled and unchanged; else a closed MERGED_RULE word. */
     private static String narrowReason(PolicySnapshot latest, Run run, Current broad, Map<?, ?> fact, Map<String, Object> pin) {
-        if (pin != null) return PolicyCleanupRunService.mergedReason(latest, null, null, pin);
-        return switch (match(latest, broad, baseline(run), (Map<?, ?>) fact.get("cells")).observation()) {
+        if (pin != null) {
+            if (!(pin.get("rules") instanceof List<?> rules)) return PolicyCleanupRunService.mergedReason(latest, null, null, pin);
+            for (Object value : rules) {
+                @SuppressWarnings("unchecked")
+                Map<String, Object> one = (Map<String, Object>) value;
+                String reason = PolicyCleanupRunService.mergedReason(latest, null, null, one);
+                if (reason != null) return reason;
+            }
+            return null;
+        }
+        String observation = fact.get("planned") instanceof List<?> planned
+                ? block(latest, broad, baseline(run), planned).observation()
+                : match(latest, broad, baseline(run), (Map<?, ?>) fact.get("cells")).observation();
+        return switch (observation) {
             case PolicyProposalObservation.AMBIGUOUS -> PolicyCleanupGate.MERGED_RULE_AMBIGUOUS;
             case PolicyProposalRepository.DRIFTED -> PolicyCleanupGate.MERGED_RULE_DRIFTED;
             default -> PolicyCleanupGate.MERGED_RULE_NOT_OBSERVED;
@@ -621,18 +810,26 @@ final class PolicyCleanupLogFlows {
                 continue;
             }
             Current broad = index.byKey().get(item.ruleKey());
-            Match match = match(latest, broad, baseline(run), (Map<?, ?>) fact.get("cells"));
-            if (!PolicyProposalObservation.CREATED_OBSERVED.equals(match.observation())) continue;
-            RuleVersion version = RuleVersion.compute(latest, match.section(), match.rule());
             Map<String, Object> pin = new LinkedHashMap<>();
             pin.put("group", fact.get("group"));
-            pin.put("observation", match.observation());
+            pin.put("observation", PolicyProposalObservation.CREATED_OBSERVED);
             pin.put("observedAt", collectedAt.toString());
-            pin.put("ruleKey", PolicyProposalObservation.ruleKeyDigest(
-                    PolicyDisabledRuleFacts.historyRuleKey(match.section(), match.rule())));
-            pin.put("ruleHash", version.ruleHash());
-            pin.put("objectsHash", version.objectsHash());
-            pin.put("number", match.rule().number());
+            if (fact.get("planned") instanceof List<?> planned) {
+                Block block = block(latest, broad, baseline(run), planned);
+                if (!PolicyProposalObservation.CREATED_OBSERVED.equals(block.observation())) continue;
+                // Every new rule is pinned, so that a later change of any of them is noticed.
+                List<Object> rules = new ArrayList<>();
+                block.found().forEach((position, rule) -> {
+                    Map<String, Object> one = rulePin(latest, block.section(), rule);
+                    one.put("position", position);
+                    rules.add(one);
+                });
+                pin.put("rules", rules);
+            } else {
+                Match match = match(latest, broad, baseline(run), (Map<?, ?>) fact.get("cells"));
+                if (!PolicyProposalObservation.CREATED_OBSERVED.equals(match.observation())) continue;
+                pin.putAll(rulePin(latest, match.section(), match.rule()));
+            }
             Map<String, Object> member = counterFacts(broad);
             member.put("itemId", item.itemId());
             pin.put("members", List.of(member));
@@ -908,8 +1105,24 @@ final class PolicyCleanupLogFlows {
         List<Object> rows = new ArrayList<>();
         for (ItemRow item : action(run, 1).flatMap(s -> service.ledger.find(s.proposalId())).map(Proposal::items).orElse(List.of())) {
             Map<?, ?> fact = facts.get(item.itemId());
-            if (fact == null || !(fact.get("cells") instanceof Map<?, ?> cells)) continue;
+            if (fact == null) continue;
             Current current = index.byKey().get(item.ruleKey());
+            if (NARROW.equals(item.optionKind()) && fact.get("planned") instanceof List<?> planned) {
+                boolean seen = created.containsKey(PolicyCleanupRunService.number(fact.get("group")));
+                Block now = block(latest.get(), current, baseline(run), planned);
+                for (Map<String, Object> rule : PolicyCleanupUploadedLog.parsePlan(item.decisionReason())) {
+                    Map<String, Object> row = new LinkedHashMap<>(rule);
+                    row.put("number", item.storedRuleNumber());
+                    row.put("ruleName", item.storedRuleName());
+                    row.put("action", current == null ? "UNKNOWN" : current.rule().action());
+                    row.put("comment", current == null ? null : current.rule().comment());
+                    row.put("newRuleObservation", seen || now.found().containsKey(PolicyCleanupRunService.number(rule.get("position")))
+                            ? PolicyProposalObservation.CREATED_OBSERVED : PolicyProposalObservation.NOT_OBSERVED_YET);
+                    rows.add(row);
+                }
+                continue;
+            }
+            if (!(fact.get("cells") instanceof Map<?, ?> cells)) continue;
             if (LOG_FINDINGS.equals(run.header().flow())) {
                 cells.forEach((cell, ids) -> strings(ids).forEach(id -> {
                     Map<String, Object> row = new LinkedHashMap<>();

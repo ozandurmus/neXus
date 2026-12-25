@@ -67,4 +67,40 @@ Source: Ozan (Product Owner), commit `76221b30e` on branch `seat/ozan`. Decision
 Notes for the review:
 
 - The stored I14 counts and `DEFINITION_VERSION` are unchanged; no migration.
-- A chosen result is exported as CSV. It does not start a cleanup run; the run writes one rule per broad rule today.
+- A chosen result is exported as CSV. Sending it into a cleanup run is section 7 and is switched off.
+
+## 7. Sending a choice into a cleanup run (draft)
+
+**Switch:** `ui2.policy-cleanup.uploaded-log-narrowing`, default off, separate from `usage-ledger-validated`. While off the route
+answers 409 `UPLOADED_LOG_NARROWING_OFF` without reading the file.
+
+**Route:** `POST /api/v2/policy/policies/{id}/rule-tightening/cleanup-run`, the body of section 2 plus `choice` (`SEVERAL` or
+`SINGLE`), `positions` (only for `SEVERAL`), `reason` (10 to 2000 characters, required when the evidence has gaps) and optionally
+`waitDays`. It needs `policy_offline_write` and `policy_proposal_write`. The server computes the result again from the file; the body
+also carries `resultSha256` of the answer the operator chose from (broad rule id and hashes, offered rules, single rule), and another
+digest is refused with 409 `RESULT_CHANGED`. A broad rule whose objects cannot be resolved is refused with `OBJECTS_NOT_RESOLVED`,
+because a later change of them would not be seen. Gaps do
+not block; they are shown and the reason is kept (decision of the person running the contributor seat, 2026-12-24).
+
+**Stored:** one `policy_offline_analysis` record, mode `RULE_TIGHTENING_CHOICE`, without a migration: the broad rule's id and hashes,
+the choice, the chosen rules, covered and left out relations (`PARTIAL_COVERAGE`), the evidence, its gaps and the reason. It is not
+listed or read as an offline analysis. The run's first step holds only `narrowingSource: UPLOADED_LOG`, the record id and its SHA-256.
+Unlike section 2, the chosen addresses are therefore stored, and masked for AIView.
+
+**Approval of stage 1:** the permission and body of a ledger run, one selection (the broad rule, `NARROW_RULE` or
+`KEEP_WITH_REASON`). The stored choice, its digest and the broad rule are checked again; while the switch is off stage 1 is refused,
+an approved run continues. One item: insight type `I14` (observed narrower; `I6` would claim a breadth verdict), grade `SUPPORTED`,
+or `INDICATED` with evidence gaps, warnings `NOT_PROOF_OF_UNUSED`, the gaps and `PARTIAL_COVERAGE`, decision reason = the readable
+plan. The step detail keeps a digest per planned cell, no address. Nothing later needs the stored choice; only the operator's own
+reason is read from it, and the view says when it is gone.
+
+**Observation:** every planned rule exactly once, enabled, among the new rules directly above the broad rule (disabled rules
+ignored, any order), with the planned cells and everything else as the broad rule. Some found: not observed yet (n of m). An
+unplanned new rule there: `DRIFTED`. A planned rule twice: `AMBIGUOUS`. Each new rule is pinned by its hashes.
+
+**Gates:** as for a ledger run, and every new rule must be present, enabled and unchanged; unlike other holds this one cannot be
+overridden. An uploaded log is not the usage ledger: while the ledger holds no log of the broad rule the gate says `LOGS_UNKNOWN`,
+and only an override with a reason passes it.
+
+**Open for the Product Owner:** the frozen cleanup design (12.3, Flow 9b, Q31) allows narrowing only from the validated usage ledger
+with at least 90 covered days. May an uploaded log, possibly covering fewer days, be the evidence of a narrowing run?

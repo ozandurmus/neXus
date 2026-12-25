@@ -35,11 +35,33 @@ public class PolicyCleanupRunConfiguration {
             PolicyProposalRepository ledger, PolicyQueryService policies, ObjectProvider<RouRuleLedgerView> traffic,
             PolicyScheduleSettingsService settings,
             // D8: no observed-narrower proposal before the usage ledger's real-environment validation (L10) is recorded.
-            @Value("${ui2.policy-cleanup.usage-ledger-validated:false}") boolean ledgerValidated) {
+            @Value("${ui2.policy-cleanup.usage-ledger-validated:false}") boolean ledgerValidated,
+            // Narrowing from an uploaded log is not the ledger evidence of the frozen design: off until the Product Owner decides.
+            @Value("${ui2.policy-cleanup.uploaded-log-narrowing:false}") boolean uploadedLog, OfflineAnalysisService analyses) {
         PolicyCleanupRunService service = new PolicyCleanupRunService(runs, proposals, ledger,
                 evidence(policies, traffic, settings), settings::cleanup, Clock.systemUTC());
         service.allowNarrowing(ledgerValidated);
+        service.uploadedLogNarrowing(uploadedLog, choices(analyses));
         return service;
+    }
+
+    private static PolicyCleanupUploadedLog.Store choices(OfflineAnalysisService analyses) {
+        return new PolicyCleanupUploadedLog.Store() {
+            @Override
+            public String save(String policyId, String actor, String fileName, Map<String, Object> record) {
+                return analyses.save(policyId, actor, fileName, record);
+            }
+
+            @Override
+            public Optional<Map<String, Object>> find(String analysisId) {
+                return analyses.findChoice(analysisId);
+            }
+
+            @Override
+            public void delete(String analysisId, String actor) {
+                analyses.delete(analysisId, actor);
+            }
+        };
     }
 
     private static PolicyCleanupRunService.Evidence evidence(PolicyQueryService policies, ObjectProvider<RouRuleLedgerView> traffic,

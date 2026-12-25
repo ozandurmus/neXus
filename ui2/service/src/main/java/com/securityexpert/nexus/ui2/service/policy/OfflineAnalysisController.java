@@ -25,15 +25,22 @@ public final class OfflineAnalysisController {
     private final Semaphore uploads = new Semaphore(1);
     private final PolicyBulkhead heavy;
     private final OfflineRuleBinder binder;
+    /** Null in the tests that need no cleanup run. */
+    private final PolicyCleanupRunService cleanupRuns;
+    private final ActionRegistry actions = new ActionRegistry();
     public OfflineAnalysisController(PolicyQueryService policies, OfflineAnalysisService analyses, RbacEvaluator rbac) {
         this(policies, analyses, rbac, new PolicyBulkhead());
     }
     public OfflineAnalysisController(PolicyQueryService policies, OfflineAnalysisService analyses, RbacEvaluator rbac, PolicyBulkhead heavy) {
         this(policies, analyses, rbac, heavy, new OfflineRuleBinder(policies));
     }
-    @org.springframework.beans.factory.annotation.Autowired
     public OfflineAnalysisController(PolicyQueryService policies, OfflineAnalysisService analyses, RbacEvaluator rbac, PolicyBulkhead heavy, OfflineRuleBinder binder) {
-        this.policies = policies; this.analyses = analyses; this.rbac = rbac; this.heavy = heavy; this.binder = binder;
+        this(policies, analyses, rbac, heavy, binder, null);
+    }
+    @org.springframework.beans.factory.annotation.Autowired
+    public OfflineAnalysisController(PolicyQueryService policies, OfflineAnalysisService analyses, RbacEvaluator rbac, PolicyBulkhead heavy, OfflineRuleBinder binder,
+            PolicyCleanupRunService cleanupRuns) {
+        this.policies = policies; this.analyses = analyses; this.rbac = rbac; this.heavy = heavy; this.binder = binder; this.cleanupRuns = cleanupRuns;
     }
     @GetMapping("/api/v2/policy/policies/{id}/offline-analyses")
     public ResponseEntity<?> list(@PathVariable String id, @RequestParam(defaultValue = "0") int page, HttpServletRequest request) {
@@ -76,16 +83,67 @@ public final class OfflineAnalysisController {
             var found = policies.find(id);
             if (found.isEmpty()) return error(404, "POLICY_NOT_FOUND");
             snapshot.set(found.get()); return null;
+        }, (mapping, filename, csv) -> tightening(snapshot.get(), csv, mapping), result -> {
+            result.put("resultSha256", PolicyCleanupUploadedLog.resultDigest(snapshot.get(), result));
+            result.put("canSendToCleanup", cleanupRuns != null && cleanupRuns.uploadedLogNarrowing() && mayStartCleanup(request));
+            return ok(result);
+        });
+    }
+    /**
+     * Sends the chosen rules of one rule-tightening result into a NARROWING cleanup run. The result is computed again from the file;
+     * no rule comes from the client. It needs both the log upload and the permission to start a cleanup run.
+     */
+    @PostMapping(path = "/api/v2/policy/policies/{id}/rule-tightening/cleanup-run", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    public ResponseEntity<?> sendToCleanup(@PathVariable String id, HttpServletRequest request) {
+        record Sent(String filename, Map<String, Object> result, PolicyCleanupUploadedLog.Request choice, String waitDays, String resultSha256) {}
+        if (!canManage(request)) return error(403, "ADMIN_REQUIRED");
+        if (!mayStartCleanup(request)) return refuse(new PolicyProposalService.Refusal(403, "PROPOSAL_WRITE_NOT_PERMITTED",
+                "A cleanup run needs the Security Admin or Onboarding Admin role."));
+        // Refused before the file is read.
+        if (cleanupRuns == null || !cleanupRuns.uploadedLogNarrowing()) return refuse(PolicyCleanupRunService.uploadedLogOff().refusal());
+        var snapshot = new java.util.concurrent.atomic.AtomicReference<com.securityexpert.nexus.ui2.policy.PolicySnapshot>();
+        return guardedUpload(request, () -> {
+            var found = policies.find(id);
+            if (found.isEmpty()) return error(404, "POLICY_NOT_FOUND");
+            snapshot.set(found.get()); return null;
         }, (mapping, filename, csv) -> {
-            String ruleId = mapping.remove("ruleId"), maxRules = mapping.remove("maxRules");
-            var limits = RuleTightening.Limits.DEFAULT;
-            if (maxRules != null) {
-                if (!maxRules.matches("[1-9][0-9]{0,2}") || Integer.parseInt(maxRules) > RuleTightening.Limits.MOST_RULES)
-                    throw new IllegalArgumentException("CSV_MAPPING: maxRules must be between 1 and " + RuleTightening.Limits.MOST_RULES);
-                limits = limits.withMaxRules(Integer.parseInt(maxRules));
+            var choice = new PolicyCleanupUploadedLog.Request(mapping.remove("choice"), mapping.remove("positions"), mapping.remove("reason"));
+            String waitDays = mapping.remove("waitDays"), resultSha256 = mapping.remove("resultSha256");
+            return new Sent(filename, tightening(snapshot.get(), csv, mapping), choice, waitDays, resultSha256);
+        }, sent -> {
+            // A newer policy, another file or another maxRules gives other rules: a position would then name another rule.
+            if (!PolicyCleanupUploadedLog.resultDigest(snapshot.get(), sent.result()).equals(sent.resultSha256())) {
+                return refuse(new PolicyProposalService.Refusal(409, "RESULT_CHANGED",
+                        "The result differs from the one the rules were chosen from. Run the analysis again."));
             }
-            return RuleTighteningAnalysis.analyze(snapshot.get(), csv, mapping, ruleId, limits);
-        }, OfflineAnalysisController::ok);
+            var chosen = PolicyCleanupUploadedLog.choose(snapshot.get(), sent.result(), sent.choice());
+            if (chosen.refusal() != null) return refuse(chosen.refusal().refusal());
+            var answer = cleanupRuns.createFromUploadedLog(actor(request), id, sent.filename(), chosen.record(), sent.waitDays());
+            if (!answer.isOk()) return refuse(answer.refusal());
+            return ResponseEntity.status(201).cacheControl(CacheControl.noStore()).body(new PolicyResponse(answer.body()));
+        });
+    }
+    private static Map<String, Object> tightening(com.securityexpert.nexus.ui2.policy.PolicySnapshot snapshot, InputStream csv,
+            Map<String, String> mapping) throws IOException {
+        String ruleId = mapping.remove("ruleId"), maxRules = mapping.remove("maxRules");
+        var limits = RuleTightening.Limits.DEFAULT;
+        if (maxRules != null) {
+            if (!maxRules.matches("[1-9][0-9]{0,2}") || Integer.parseInt(maxRules) > RuleTightening.Limits.MOST_RULES)
+                throw new IllegalArgumentException("CSV_MAPPING: maxRules must be between 1 and " + RuleTightening.Limits.MOST_RULES);
+            limits = limits.withMaxRules(Integer.parseInt(maxRules));
+        }
+        return RuleTighteningAnalysis.analyze(snapshot, csv, mapping, ruleId, limits);
+    }
+    /** The action a cleanup run is started with; never the break-glass root identity, as in {@link PolicyCleanupRunController}. */
+    private boolean mayStartCleanup(HttpServletRequest request) {
+        String actor = actor(request);
+        if (actor == null || PrivacyMaskingResponseBodyAdvice.isReplayViewer(request)) return false;
+        var decision = rbac.evaluateAny(actor, actions.find(ActionRegistry.POLICY_PROPOSAL_WRITE).orElseThrow().requiredRoleTokens(), Instant.now());
+        return decision.outcome() == AuthzOutcome.PERMITTED && !RbacEvaluator.ROOT_AUTHORITY.equals(decision.authority().orElse(null));
+    }
+    private static ResponseEntity<?> refuse(PolicyProposalService.Refusal refusal) {
+        return ResponseEntity.status(refusal.status()).cacheControl(CacheControl.noStore())
+            .body(Map.of("code", refusal.code(), "error", refusal.code(), "message", refusal.message()));
     }
     /** Most policies one upload may be split into; each analysis is held until all are computed, then stored. */
     static final int MAX_POLICIES_PER_UPLOAD = 50;
