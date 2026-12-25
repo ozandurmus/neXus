@@ -204,6 +204,8 @@ public final class PolicyPrivacy {
         if (key.equals("attributionNote")) return OfflineAnalysis.ATTRIBUTION;
         if (key.equals("suggestionNote")) return OfflineAnalysis.SET_LIMIT;
         if (key.equals("verdict")) return Set.of("ALLOWED", "DENIED", "PARTIAL", "UNKNOWN").contains(text) ? text : "UNKNOWN";
+        if (key.equals("layerEnd")) return Set.of("ACCEPT", "DROP", "NOT_READ").contains(text) ? text : "NOT_READ";
+        if (key.equals("endLayerName")) return names.maskPolicyName("layer-name", text);
         if (key.equals("lookupReason")) return PolicyLookup.REASONS.contains(text) || HYGIENE_REASONS.contains(text) ? text : "unsupported rule constraint";
         if (key.equals("limitations")) return PolicyLookup.LIMITATIONS.equals(text) ? text : "Withheld in AIView";
         if (key.equals("caveat")) return PolicyProposalView.CAVEAT.equals(text) ? text : "Withheld in AIView";

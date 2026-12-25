@@ -249,6 +249,15 @@ public final class CheckPointPolicyCollector {
                         transport.disconnect(session); session = connect(run, deadline, lease);
                     }
                 }
+                if (CpPolicyGates.accessLayersAvailable(gates)) {
+                    try { reuse.layerEnds(container, layerEnds(session, domainName, deadline, lease)); }
+                    catch (RuntimeException unread) {
+            com.securityexpert.nexus.ui2.worker.transport.EndpointRuntime.rethrow(unread);
+                        if (stopsRun(unread)) throw unread;
+                        layerEndsNotRead(reuse, container, unread);
+                        transport.disconnect(session); session = connect(run, deadline, lease);
+                    }
+                } else layerEndsNotRead(reuse, container, PolicyCollectionTrace.failure("POLICY_GATE_UNAVAILABLE"));
                 List<PolicySnapshot> reused = reuse.decide(container, signal);
                 objectDomains.put(container, domainName);
                 if (reused != null) {
@@ -343,6 +352,49 @@ public final class CheckPointPolicyCollector {
             PolicyCollectionTrace.elapsed(nanoTime.getAsLong() - started);
             reuse.observe(observations);
         }
+    }
+
+    /** One domain's access layer settings, complete (by the package listing's paging) or an exception; nothing raw is kept. */
+    private Map<String, String> layerEnds(TransportSession session, String domain, long deadline, BooleanSupplier lease) {
+        PackagePages listing = new PackagePages(50, "access-layers");
+        int offset = 0;
+        while (true) {
+            JsonNode page = read(session, MgmtCliCommands.showAccessLayers(domain, offset), CpPolicyGates.ACCESS_LAYERS, deadline, lease);
+            if (listing.add(page, offset)) return layerEndActions(listing.items);
+            offset = listing.to;
+        }
+    }
+
+    /** Layer uid to {@code accept} or {@code drop}; only these two exact words are known. Logs counts, never a name. */
+    static Map<String, String> layerEndActions(List<JsonNode> layers) {
+        Map<String, String> ends = new HashMap<>();
+        int accept = 0, drop = 0, unknown = 0;
+        for (JsonNode layer : layers) {
+            JsonNode value = layer.path("implicit-cleanup-action");
+            String action = value.isTextual() ? value.textValue() : "";
+            if (action.equals(PolicySnapshot.LAYER_END_ACCEPT)) accept++;
+            else if (action.equals(PolicySnapshot.LAYER_END_DROP)) drop++;
+            else { unknown++; continue; }
+            ends.put(required(layer, "uid"), action);
+        }
+        note("[CP_LAYER_ENDS] layers=" + layers.size() + " accept=" + accept + " drop=" + drop + " unknown=" + unknown);
+        return Map.copyOf(ends);
+    }
+
+    /** The settings read never stops or shortens a collection; only what stops any run does. */
+    static boolean stopsRun(RuntimeException error) {
+        return PolicyCollectionTrace.fatal(error) && !PolicyCollectionTrace.reason(error).endsWith(": POLICY_GATE_UNAVAILABLE");
+    }
+
+    static void layerEndsNotRead(CpDomainReuse reuse, String container, RuntimeException error) {
+        String reason = PolicyCollectionTrace.reason(error);
+        note("[CP_LAYER_ENDS] layer settings not read reason=" + reason.substring(reason.lastIndexOf(": ") + 1).strip());
+        reuse.layerEndsNotRead(container);
+    }
+
+    private static void note(String text) {
+        com.securityexpert.nexus.ui2.worker.transcript.JobTranscriptScope.add("job", "note", text);
+        System.getLogger(CheckPointPolicyCollector.class.getName()).log(System.Logger.Level.INFO, text);
     }
 
     /** A fresh, trusted MDS session for the optional change reader; the caller disconnects it through {@link #transport}. */
@@ -958,16 +1010,20 @@ public final class CheckPointPolicyCollector {
     }
 
     static String stepLabel(String command, int rawGate, String domainType) {
+        if (rawGate == CpPolicyGates.ACCESS_LAYERS) return CpPolicyGates.ACCESS_LAYERS_COMMAND + pageLabel(command);
         boolean natByUid = rawGate == CpPolicyGates.NAT_BY_UID;
         int gate = natByUid ? 2 : rawGate;
         boolean uidAccess = command.contains(" -f json show-access-rulebase uid ");
         String step = natByUid ? CpPolicyGates.NAT_BY_UID_COMMAND : uidAccess ? CpPolicyGates.accessUidCommand(gate == 3)
             : gate == 3 ? PolicyHitGates.CP_COMMAND : gate < 0 ? MgmtCliCommands.domainList()
             : com.securityexpert.nexus.ui2.jobs.policy.CpPolicyGates.COMMANDS.get(gate);
+        return step + pageLabel(command) + ((gate == 1 || gate == 3) ? " layerDomainType=" + domainType : "");
+    }
+
+    private static String pageLabel(String command) {
         var offset = java.util.regex.Pattern.compile(" offset '([0-9]+)' ").matcher(command);
         var limit = java.util.regex.Pattern.compile(" limit ([0-9]+) ").matcher(command);
-        String page = offset.find() ? " offset=" + offset.group(1) + (limit.find() ? " limit=" + limit.group(1) : "") : "";
-        return step + page + ((gate == 1 || gate == 3) ? " layerDomainType=" + domainType : "");
+        return offset.find() ? " offset=" + offset.group(1) + (limit.find() ? " limit=" + limit.group(1) : "") : "";
     }
 
     static String stepTarget(String command) {
@@ -986,6 +1042,7 @@ public final class CheckPointPolicyCollector {
             if (natByUid) CpPolicyGates.requireNatByUid(gates);
             else if (uidAccess) CpPolicyGates.requireAccessUid(gates, gate == 3);
             else if (gate == 3) PolicyHitGates.require(gates, true);
+            else if (gate == CpPolicyGates.ACCESS_LAYERS) CpPolicyGates.requireAccessLayers(gates);
             else if (gate >= 0) CpPolicyGates.require(gates, gate);
         } catch (IllegalStateException unavailable) {
             com.securityexpert.nexus.ui2.worker.transport.EndpointRuntime.rethrow(unavailable);
@@ -1027,7 +1084,8 @@ public final class CheckPointPolicyCollector {
                     throw PolicyCollectionTrace.failure("API_SESSION_PRESSURE");
                 // NAT and object reads have no retry: name a vendor error answer apart from a malformed page, so the
                 // stored gap (not only the transcript) shows which one it was. Access reads keep their retry contract.
-                if (gate == 2 || gate >= CpPolicyGates.OBJECT_BASE && gate < CpPolicyGates.LAST_PUBLISHED_SESSION)
+                if (gate == 2 || gate == CpPolicyGates.ACCESS_LAYERS
+                        || gate >= CpPolicyGates.OBJECT_BASE && gate < CpPolicyGates.LAST_PUBLISHED_SESSION)
                     throw PolicyCollectionTrace.failure("API_RESPONSE_ERROR");
                 throw pageRejected("API_ERROR");
             }

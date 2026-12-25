@@ -409,6 +409,7 @@ class CheckPointPolicyCollectorTest {
         for (int sessions : List.of(1, 4)) {
             reset(transport, repository);
             setup(command -> {
+                if (command.contains("show-access-layers")) return new ExecResult.Completed("{\"from\":0,\"to\":0,\"total\":0,\"access-layers\":[]}", 0);
                 if (command.equals(MgmtCliCommands.domainList())) return ok("{\"total\":2,\"objects\":[{\"uid\":\"broken\",\"name\":\"DOM-BRAVO-02\"},{\"uid\":\"domain-01\",\"name\":\"DOM-TANGO-01\"}]}");
                 if (command.contains("show-packages") && command.contains("'DOM-BRAVO-02'")) return ok(truncated);
                 return answer(command);
@@ -433,7 +434,7 @@ class CheckPointPolicyCollectorTest {
             assertFalse(notes.contains("Synthetic"));
             assertFalse(notes.contains("DOM-BRAVO-02"));
             verify(transport, never()).execInteractive(any(), argThat(spec -> spec.command().contains("'DOM-BRAVO-02'")
-                && !spec.command().contains("show-packages")), any());
+                && !spec.command().contains("show-packages") && !spec.command().contains("show-access-layers")), any());
         }
     }
 
@@ -485,7 +486,7 @@ class CheckPointPolicyCollectorTest {
             System.setProperty("ui2.policy.cp.read-timeout", "420");
             var collector = setup(this::answer);
             collector.collect(run, request, () -> true);
-            verify(transport, times(6)).execInteractive(any(), argThat(spec -> spec.streamingExtensionMs() == 120_000), eq(Duration.ofSeconds(420)));
+            verify(transport, times(7)).execInteractive(any(), argThat(spec -> spec.streamingExtensionMs() == 120_000), eq(Duration.ofSeconds(420)));
             reset(transport);
             when(transport.execInteractive(any(), any(), any())).thenReturn(ok("{\"total\":0,\"objects\":[]}"));
             long now = 10;
@@ -508,6 +509,7 @@ class CheckPointPolicyCollectorTest {
 
     @Test void failedPackageReadMarksDomainIncompleteAndContinuesOnFreshSession() {
         var collector = setup(command -> {
+            if (command.contains("show-access-layers")) return new ExecResult.Completed("{\"from\":0,\"to\":0,\"total\":0,\"access-layers\":[]}", 0);
             if (command.equals(MgmtCliCommands.domainList())) return ok("{\"total\":2,\"objects\":[{\"uid\":\"broken\",\"name\":\"DOM-BRAVO-02\"},{\"uid\":\"domain-01\",\"name\":\"DOM-TANGO-01\"}]}");
             if (command.contains("show-packages") && command.contains("'DOM-BRAVO-02'")) return new ExecResult.TimedOut();
             return answer(command);
@@ -700,6 +702,7 @@ class CheckPointPolicyCollectorTest {
         + "{\"uid\":\"accept\",\"name\":\"Accept\"},{\"uid\":\"child\",\"name\":\"Inline\",\"type\":\"access-layer\"}";
     private ExecResult answer(String command) {
         if (command.contains("show-packages")) command = command.replace(" limit 20 offset ", " limit 50 offset ");
+        if (command.contains("show-access-layers")) return new ExecResult.Completed("{\"from\":0,\"to\":0,\"total\":0,\"access-layers\":[]}", 0);
         if (command.equals(MgmtCliCommands.domainList())) return ok("{\"total\":1,\"objects\":[{\"uid\":\"domain-01\",\"name\":\"DOM-TANGO-01\"}]}");
         if (command.equals(MgmtCliCommands.showLastPublishedSession("DOM-TANGO-01"))) return ok("{}");
         if (command.equals(MgmtCliCommands.showPackages("DOM-TANGO-01"))) return ok("""
@@ -811,7 +814,7 @@ class CheckPointPolicyCollectorTest {
         assertEquals("OBJ-ADDRESS-02", snapshot.objects().get(rules.get(3).extras().get("translated-source").get(0)).name());
         assertEquals("device-1", snapshot.metadata().targets().get(0).deviceId());
         verify(transport, times(1)).connect(any(), any(), eq(Duration.ofSeconds(30)));
-        verify(transport, times(6)).execInteractive(eq(session), any(), eq(Duration.ofSeconds(300)));
+        verify(transport, times(7)).execInteractive(eq(session), any(), eq(Duration.ofSeconds(300)));
         verify(transport).disconnect(session);
         verify(transport, never()).exec(any(), any(), any());
     }
@@ -983,8 +986,8 @@ class CheckPointPolicyCollectorTest {
         var collector = new CheckPointPolicyCollector(transport, gates, repository, Duration.ofSeconds(120), () -> 0L);
         collector.collect(run, request, () -> true);
         var commands = org.mockito.ArgumentCaptor.forClass(ExecSpec.class);
-        verify(transport, times(6)).execInteractive(eq(session), commands.capture(), eq(Duration.ofSeconds(120)));
-        assertEquals(6, commands.getAllValues().stream().map(ExecSpec::command).distinct().count());
+        verify(transport, times(7)).execInteractive(eq(session), commands.capture(), eq(Duration.ofSeconds(120)));
+        assertEquals(7, commands.getAllValues().stream().map(ExecSpec::command).distinct().count());
         assertTrue(commands.getAllValues().stream().allMatch(spec -> spec.streamingExtensionMs() == 0));
         assertThrows(IllegalArgumentException.class, () -> new CheckPointPolicyCollector(transport, gates, repository, Duration.ZERO));
     }

@@ -29,7 +29,8 @@ import com.securityexpert.nexus.ui2.policy.PolicySnapshot.Section;
  * left and remembers that rule, and whatever decides it below stands only if the rule would have said the same. A possible
  * permit over a permit passes, a possible drop over a drop (a rule or the implicit deny) is dropped, and everything else is
  * UNKNOWN with the possible rule and its reason. The verdict of a possible inline layer or unknown action is never known.
- * Check Point ordered layers must all pass, an inline layer decides what its parent rule matched.</p>
+ * Check Point ordered layers must all pass, an inline layer decides what its parent rule matched, and what no rule of a
+ * Check Point layer matched takes that layer's read setting (UNKNOWN when it was not read).</p>
  */
 final class PreparedPolicy {
 
@@ -45,6 +46,8 @@ final class PreparedPolicy {
     static final String PAN_DEFAULT_RULE_OVERRIDE = "PAN_DEFAULT_RULE_OVERRIDE";
     static final String LAYERS_UNPROVEN = "multiple ordered layers not evaluated";
     static final String INLINE_UNSUPPORTED = "inline layer evaluation unsupported";
+
+    static final String END_NOT_READ = "implicit cleanup action not collected";
 
     private static final Set<String> PERMIT = Set.of("Accept", "allow", "permit", "accept");
     private static final Set<String> DENY = Set.of("Drop", "Reject", "deny", "drop", "reset-client", "reset-server",
@@ -122,6 +125,14 @@ final class PreparedPolicy {
         }
     }
 
+    /** What a Check Point layer does with what none of its rules matched. */
+    record End(PortVerdict verdict, String reason) {
+    }
+
+    /** One layer's rules; {@code end} is null for the vendors whose end is not a layer setting. */
+    record Layer(List<Match> matches, End end) {
+    }
+
     /** What a rule does with what it matches; what a layer or an unknown action does is not known from the rule. */
     private static PortVerdict verdict(Action action) {
         return switch (action) {
@@ -153,9 +164,9 @@ final class PreparedPolicy {
     final String name;
     final PolicyObjects objects;
     /** The ordered layers; every vendor but Check Point has one. */
-    final List<List<Match>> layers = new ArrayList<>();
+    final List<Layer> layers = new ArrayList<>();
     /** Check Point inline layers by the id of their parent rule. */
-    final Map<String, List<Match>> inline = new HashMap<>();
+    final Map<String, Layer> inline = new HashMap<>();
     /** Collected Palo Alto default overrides, after every rule. */
     private final List<Match> defaults = new ArrayList<>();
     /** Why nothing of this policy can be decided, or {@code null}. */
@@ -207,7 +218,7 @@ final class PreparedPolicy {
         List<Section> sections = snapshot.sections().stream()
                 .filter(s -> !PolicySnapshot.outsideSecurityEvaluation(snapshot.metadata(), s)).toList();
         if (vendor.equals("CP")) checkPoint(sections);
-        else layers.add(matches(sections.stream().flatMap(s -> s.rules().stream().map(r -> Map.entry(s, r))).toList()));
+        else layers.add(new Layer(matches(sections.stream().flatMap(s -> s.rules().stream().map(r -> Map.entry(s, r))).toList()), null));
         if (vendor.equals("PAN")) panDefaults();
         if (vendor.equals("FGT")) fortiGateEnd();
     }
@@ -247,9 +258,24 @@ final class PreparedPolicy {
                 layer.add(Map.entry(section, rule));
             }
         }
-        for (var layer : ordered) layers.add(matches(layer));
-        children.forEach((parent, layer) -> inline.put(parent, matches(layer)));
+        for (var layer : ordered) layers.add(new Layer(matches(layer), end(layer.stream().map(Map.Entry::getKey).distinct().toList())));
+        children.forEach((parent, layer) -> inline.put(parent,
+                new Layer(matches(layer), end(layer.stream().map(Map.Entry::getKey).distinct().toList()))));
+        // A layer without any rule holds no rule to group it by, and its end still decides.
+        for (List<Section> empty : snapshot.emptyLayers()) {
+            Layer layer = new Layer(List.of(), end(empty));
+            if (empty.get(0).parentRuleId() == null) layers.add(layer);
+            else inline.putIfAbsent(empty.get(0).parentRuleId(), layer);
+        }
         if (layers.isEmpty() && problem == null) problem = LAYERS_UNPROVEN;
+    }
+
+    /** The layer's read setting; without one the rest is UNKNOWN, never an assumed drop. */
+    private End end(List<Section> layer) {
+        String action = snapshot.layerEndAction(layer);
+        if (action == null) return new End(PortVerdict.UNKNOWN, END_NOT_READ);
+        return new End(action.equals(PolicySnapshot.LAYER_END_ACCEPT) ? PortVerdict.PASSES : PortVerdict.DROPPED,
+                SourceReachResult.endOfLayer(PolicySnapshot.layerName(layer)));
     }
 
     private List<Match> matches(List<Map.Entry<Section, Rule>> rules) {
@@ -454,7 +480,7 @@ final class PreparedPolicy {
             return passing.stream().map(d -> new Decided(d.piece(), PortVerdict.UNKNOWN, null, problem)).toList();
         }
         // Every ordered layer must pass; a drop anywhere is a drop, else the first UNKNOWN stays.
-        for (List<Match> layer : layers) {
+        for (Layer layer : layers) {
             List<Decided> next = new ArrayList<>();
             for (Decided before : passing) {
                 List<Decided> here = new ArrayList<>();
@@ -463,7 +489,10 @@ final class PreparedPolicy {
                     if (d.verdict() == PortVerdict.DROPPED) out.add(d);
                     else if (before.verdict() == PortVerdict.UNKNOWN) {
                         next.add(new Decided(d.piece(), before.verdict(), before.rule(), before.reason()));
-                    } else if (d.verdict() == PortVerdict.PASSES && d.reason() == null) {
+                    } else if (d.verdict() == PortVerdict.PASSES && d.rule() == null && before.rule() != null) {
+                        // A later layer that accepts the rest keeps the rule that permitted in an earlier one.
+                        next.add(new Decided(d.piece(), d.verdict(), before.rule(), before.reason()));
+                    } else if (d.verdict() == PortVerdict.PASSES && d.reason() == null && before.rule() != null) {
                         // What an earlier layer said of a rule that might apply stays on the answer.
                         next.add(new Decided(d.piece(), d.verdict(), d.rule(), before.reason()));
                     } else next.add(d);
@@ -475,11 +504,11 @@ final class PreparedPolicy {
         return out;
     }
 
-    private void layer(List<Match> matches, Open asked, List<Decided> out, int depth, Budget budget) {
+    private void layer(Layer layer, Open asked, List<Decided> out, int depth, Budget budget) {
         List<Open> left = new ArrayList<>(List.of(asked));
-        List<Match> all = matches;
+        List<Match> all = layer.matches();
         if (depth == 0 && !defaults.isEmpty()) {
-            all = new ArrayList<>(matches);
+            all = new ArrayList<>(layer.matches());
             all.addAll(defaults);
         }
         for (Match match : all) {
@@ -507,7 +536,8 @@ final class PreparedPolicy {
             }
         }
         for (Open open : left) {
-            if (unmatched == null) settle(open, PortVerdict.DROPPED, null, SourceReachResult.NO_MATCHING_RULE, out);
+            if (layer.end() != null) settle(open, layer.end().verdict(), null, layer.end().reason(), out);
+            else if (unmatched == null) settle(open, PortVerdict.DROPPED, null, SourceReachResult.NO_MATCHING_RULE, out);
             else settle(open, PortVerdict.UNKNOWN, null, unmatched, out);
         }
     }
@@ -516,7 +546,7 @@ final class PreparedPolicy {
         switch (match.action()) {
             case PERMIT, DROP -> settle(hit, verdict(match.action()), match.ref(), null, out);
             case APPLY -> {
-                List<Match> child = inline.get(Objects.requireNonNull(match.rule().id()));
+                Layer child = inline.get(Objects.requireNonNull(match.rule().id()));
                 if (child == null || depth >= MAX_DEPTH) {
                     settle(hit, PortVerdict.UNKNOWN, match.ref(), INLINE_UNSUPPORTED, out);
                 } else {

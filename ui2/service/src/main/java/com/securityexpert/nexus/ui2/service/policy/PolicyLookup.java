@@ -12,6 +12,9 @@ public final class PolicyLookup {
     private PolicyLookup() {}
     public static final String LIMITATIONS = "Policy intent only. NAT, routing and anti-spoofing are not evaluated; IPv6 is unsupported.";
     private static final String CP_CLEANUP = "implicit cleanup action not collected";
+    /** No rule matched and the layer's read setting decides; the layer is named apart, in {@code endLayerName}. */
+    static final String CP_END_DROPS = "no rule matched; the end of the layer drops it";
+    static final String CP_END_ACCEPTS = "no rule matched; the end of the layer accepts it";
     private static final String PAN_INTRAZONE = "no rule matched; intrazone-default applies (allow by default, override not collected)";
     private static final String PAN_INTERZONE = "no rule matched; interzone-default applies (deny by default, override not collected)";
     // Cisco ASA (A0-ASA-1..5, PO_DECISION_RECORD_2026_11_14_ASA_FORTIGATE_POLICY_MODEL.md item 4)
@@ -35,7 +38,7 @@ public final class PolicyLookup {
     static final String FGT_VIP_EXTIP_MAPPED_UNPROVEN = "FGT_VIP_EXTIP_MAPPED_UNPROVEN";
     public static final Set<String> REASONS = Set.of(ASA_IMPLICIT_DENY, ASA_LEVEL_ALLOW, ASA_LEVEL_UNPROVEN, ASA_SAME_INTER, ASA_SAME_INTRA,
         ASA_INTERFACE_UNKNOWN, ASA_RESULTS, FGT_IMPLICIT_DENY, FGT_INTRAZONE_UNKNOWN, FGT_VIP_PRIORITY_UNPROVEN, FGT_MATCH_VIP_UNPROVEN,
-        FGT_VIP_EXTIP_MAPPED_AGREE, FGT_VIP_EXTIP_MAPPED_UNPROVEN, CP_CLEANUP, PAN_INTRAZONE, PAN_INTERZONE,
+        FGT_VIP_EXTIP_MAPPED_AGREE, FGT_VIP_EXTIP_MAPPED_UNPROVEN, CP_CLEANUP, CP_END_DROPS, CP_END_ACCEPTS, PAN_INTRAZONE, PAN_INTERZONE,
         "multiple ordered layers not evaluated", "ordered layer results", "all ordered layers allowed", "first matching rule", "earlier rule could match",
         "partial query coverage", "analysis budget", "snapshot collection incomplete", "unsupported evaluation scope",
         "inline layer evaluation unsupported", "zone or target required", "target context unproven", "application constraint",
@@ -90,9 +93,13 @@ public final class PolicyLookup {
     private record Asa(Map<String, Integer> lists, Map<String, Integer> levels, Set<String> interfaces, boolean inter, boolean intra, boolean known,
             Map<Integer, Section> sections, Map<Integer, List<Entry>> normalized) {}
     private record Decision(String verdict, String reason, Map<String, Object> rule, List<Map<String, Object>> undecidable,
-            List<Map<String, Object>> layers) {
+            List<Map<String, Object>> layers, String endLayerName) {
         Decision(String verdict, String reason, Map<String, Object> rule, List<Map<String, Object>> undecidable) {
-            this(verdict, reason, rule, undecidable, List.of());
+            this(verdict, reason, rule, undecidable, List.of(), null);
+        }
+        Decision(String verdict, String reason, Map<String, Object> rule, List<Map<String, Object>> undecidable,
+                List<Map<String, Object>> layers) {
+            this(verdict, reason, rule, undecidable, layers, null);
         }
     }
     private static IllegalArgumentException invalid() { return new IllegalArgumentException("Invalid lookup query"); }
@@ -207,6 +214,7 @@ public final class PolicyLookup {
                 part.put("querySource", rangeText(s)); part.put("queryDestination", rangeText(d));
                 part.put("verdict", decision.verdict()); part.put("lookupReason", decision.reason());
                 part.put("layers", decision.layers()); part.put("decidingRule", decision.rule()); part.put("undecidableRules", decision.undecidable()); parts.add(part);
+                if (decision.endLayerName() != null) part.put("endLayerName", decision.endLayerName());
             }
             Decision first = decisions.get(0);
             boolean same = decisions.stream().allMatch(first::equals);
@@ -215,6 +223,7 @@ public final class PolicyLookup {
             result.put("lookupReason", same ? first.reason() : "partial query coverage");
             result.put("decidingRule", same ? first.rule() : null);
             if (same) result.put("layers", first.layers());
+            if (same && first.endLayerName() != null) result.put("endLayerName", first.endLayerName());
             result.put("undecidableRules", decisions.stream().flatMap(d -> d.undecidable().stream()).distinct().toList());
             if (!same) result.put("parts", parts);
         } catch (Unknown unknown) {
@@ -330,10 +339,11 @@ public final class PolicyLookup {
             result.put("number", results.size() + 1); result.put("verdict", decision.verdict());
             result.put("lookupReason", decision.reason()); result.put("decidingRule", decision.rule());
             result.put("undecidableRules", decision.undecidable()); results.add(result);
+            if (decision.endLayerName() != null) result.put("endLayerName", decision.endLayerName());
             undecidable.addAll(decision.undecidable());
             if (undecidable.size() > 128) throw new Unknown("analysis budget");
             if (decision.verdict().equals("DENIED"))
-                return new Decision("DENIED", decision.reason(), decision.rule(), List.copyOf(undecidable), List.copyOf(results));
+                return new Decision("DENIED", decision.reason(), decision.rule(), List.copyOf(undecidable), List.copyOf(results), decision.endLayerName());
             unknown |= decision.verdict().equals("UNKNOWN");
         }
         return new Decision(unknown ? "UNKNOWN" : "ALLOWED", unknown ? "ordered layer results" : "all ordered layers allowed",
@@ -403,7 +413,8 @@ public final class PolicyLookup {
                     Decision child = decide(snapshot, entries, query, source, destination, budget, entry.rule().id(), -1, depth + 1);
                     unknown.addAll(child.undecidable());
                     if (unknown.size() > 128) throw new Unknown("analysis budget");
-                    return new Decision(unknown.isEmpty() ? child.verdict() : "UNKNOWN", unknown.isEmpty() ? child.reason() : "earlier rule could match", child.rule(), List.copyOf(unknown));
+                    return new Decision(unknown.isEmpty() ? child.verdict() : "UNKNOWN", unknown.isEmpty() ? child.reason() : "earlier rule could match", child.rule(), List.copyOf(unknown),
+                        List.of(), unknown.isEmpty() ? child.endLayerName() : null);
                 }
             }
             if (problem != null) {
@@ -424,10 +435,30 @@ public final class PolicyLookup {
             if (fallThrough.equals(FGT_IMPLICIT_DENY) && unknown.isEmpty()) return new Decision("DENIED", FGT_IMPLICIT_DENY, null, List.of());
             return new Decision("UNKNOWN", unknown.isEmpty() ? fallThrough : "earlier rule could match", null, List.copyOf(unknown));
         }
+        if (snapshot.metadata().vendor().equals("CP") && unknown.isEmpty()) {
+            List<Section> layer = layerSections(snapshot, parent, layers, budget);
+            String end = snapshot.layerEndAction(layer);
+            if (end != null) {
+                boolean accepts = end.equals(PolicySnapshot.LAYER_END_ACCEPT);
+                return new Decision(accepts ? "ALLOWED" : "DENIED", accepts ? CP_END_ACCEPTS : CP_END_DROPS, null, List.of(), List.of(),
+                    PolicySnapshot.layerName(layer));
+            }
+        }
         String reason = snapshot.metadata().vendor().equals("CP") ? CP_CLEANUP
             : query.sourceZone().isEmpty() || query.destinationZone().isEmpty() ? "zone or target required"
             : query.sourceZone().equals(query.destinationZone()) ? PAN_INTRAZONE : PAN_INTERZONE;
         return new Decision("UNKNOWN", unknown.isEmpty() ? reason : "earlier rule could match", null, List.copyOf(unknown));
+    }
+    /** The sections of one Check Point layer: the inline layer of {@code parent}, else the ordered layer {@code layers} accepts. */
+    private static List<Section> layerSections(PolicySnapshot snapshot, String parent, java.util.function.IntPredicate layers, Budget budget) {
+        var order = new CpLayers(); List<Section> out = new ArrayList<>();
+        for (Section section : snapshot.sections()) {
+            budget.spend();
+            if (PolicySnapshot.outsideSecurityEvaluation(snapshot.metadata(), section) || !"CP access layer".equals(section.source())) continue;
+            int index = order.advance(section, budget);
+            if (parent == null ? section.parentRuleId() == null && layers.test(index) : parent.equals(section.parentRuleId())) out.add(section);
+        }
+        return out;
     }
     /**
      * A0-FG-18 (MEDIUM: "Policies with VIPs applied have priority over typical firewall policies", the effect on order is
@@ -763,7 +794,7 @@ public final class PolicyLookup {
         }
         Decision stamp(Decision decision) {
             return new Decision(decision.verdict(), decision.reason(), row(decision.rule()), decision.undecidable().stream().map(this::row).toList(),
-                decision.layers().stream().map(this::layer).toList());
+                decision.layers().stream().map(this::layer).toList(), decision.endLayerName());
         }
         private Map<String, Object> layer(Map<String, Object> layer) {
             var out = new LinkedHashMap<>(layer);

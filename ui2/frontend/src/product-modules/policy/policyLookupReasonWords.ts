@@ -10,12 +10,17 @@
  * "same interface; ..." (ASA), "service-wide query requires partitioning", "inline layer evaluation unsupported",
  * "unsupported rulebase", "zone rule type constraint" and the object-value phrases ("unsupported address representation",
  * "missing address values", "ambiguous object values", "unsupported object members", "unsupported service constraint",
- * "missing service values", "unsupported port expression", "invalid port range"). The table is capped at 42 entries.
+ * "missing service values", "unsupported port expression", "invalid port range"). The table is capped at 44 entries.
  */
 export const LOOKUP_REASON_WORDS: Readonly<Record<string, string>> = {
   // PolicyLookup.java:13 (CP_CLEANUP)
   "implicit cleanup action not collected":
     "Collection gap: the implicit cleanup action of this Check Point policy was not collected, so what happens to a flow no rule matches is unknown; refresh the policy snapshot.",
+  // PolicyLookup.java (CP_END_DROPS, CP_END_ACCEPTS): the layer's own setting, read from the management
+  "no rule matched; the end of the layer drops it":
+    "Policy fact: no rule of the Check Point layer matched the flow, and the layer is set to drop what no rule matches, so the flow is denied.",
+  "no rule matched; the end of the layer accepts it":
+    "Policy fact: no rule of the Check Point layer matched the flow, and the layer is set to accept what no rule matches, so the flow is allowed.",
   // PolicyLookup.java:14 (PAN_INTRAZONE)
   "no rule matched; intrazone-default applies (allow by default, override not collected)":
     "Collection gap: no rule matched and the intrazone default would apply, but a changed default (override) was not collected, so the answer stays unknown; refresh the snapshot.",

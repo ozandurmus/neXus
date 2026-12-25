@@ -192,7 +192,7 @@ class ZoneMatrixAsaFgtMaskingTest {
         PolicySnapshot.Metadata m = s.metadata();
         var meta = new PolicySnapshot.Metadata(m.id(), m.sourceId(), m.sourceName(), m.vendor(), m.containerId(),
                 m.containerName(), m.name(), m.collectedAt(), m.artefactRef(),
-                List.of(new PolicySnapshot.Target(deviceId, "FW-TANGO-04", context, "IN_SYNC")), m.inventoryProvenance());
+                List.of(new PolicySnapshot.Target(deviceId, "FW-TANGO-04", context, "IN_SYNC")), m.inventoryProvenance(), m.layerEnds());
         return new PolicySnapshot(meta, s.sections(), s.objects(), s.failures());
     }
 

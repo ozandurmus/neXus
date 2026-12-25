@@ -74,6 +74,9 @@ public final class ZoneMatrixEvaluator {
     public static final String OUTCOME_UNKNOWN = "UNKNOWN";
     public static final String OUTCOME_NOT_APPLICABLE = "NOT_APPLICABLE";
 
+    /** The inline layer's implicit cleanup accepts: what its rules leave of the parent's traffic passes, not computed here. */
+    static final String INLINE_LAYER_ACCEPTS_REST = "inline layer accepts unmatched traffic";
+
     public static final Set<String> NOT_EVALUABLE_REASONS = Set.of(
             "unresolved object",
             "group cycle or depth limit",
@@ -88,6 +91,7 @@ public final class ZoneMatrixEvaluator {
             "enabled state is unknown",
             "action semantics not modelled",
             "inline layer cleanup not collected",
+            INLINE_LAYER_ACCEPTS_REST,
             "depends on user identity",
             "NAT translation unresolved",
             // Amendment 2026-12-09 (gateway object reason): a Check Point gateway or cluster object whose address list is not marked complete.
@@ -567,8 +571,11 @@ public final class ZoneMatrixEvaluator {
         if (Boolean.TRUE.equals(prepared.inlineLayerHasExplicitCatchAll().get(sr.rule().id()))) {
             return null;
         }
+        boolean acceptsRest = PolicySnapshot.LAYER_END_ACCEPT.equals(prepared.snapshot()
+                .layerEndAction(ZoneMatrixPolicyBridge.inlineSections(prepared.snapshot(), sr.rule().id())));
         return makeNonViolating(prepared.snapshot().metadata().id(), sr, bound,
-                OUTCOME_NOT_EVALUABLE, "inline layer cleanup not collected", bound.baseFlags());
+                OUTCOME_NOT_EVALUABLE, acceptsRest ? INLINE_LAYER_ACCEPTS_REST : "inline layer cleanup not collected",
+                bound.baseFlags());
     }
 
     private static RuleEvaluation evaluateSecurityRule(
@@ -1267,9 +1274,15 @@ public final class ZoneMatrixEvaluator {
         } else if ("CP".equals(prepared.vendor())) {
             items.add(new CoverageItem("CP_GLOBAL_IMPLIED_RULES_NOT_COLLECTED",
                     "Global Properties implied rules not collected"));
-            boolean anyInlineMissingCatchAll = prepared.inlineLayerHasExplicitCatchAll().values().stream()
-                    .anyMatch(v -> !Boolean.TRUE.equals(v));
-            if (!prepared.allOrderedLayersHaveExplicitCatchAll() || anyInlineMissingCatchAll) {
+            // An inline layer whose read setting accepts is known; its parent rule carries it as NOT_EVALUABLE.
+            boolean anyInlineMissingCatchAll = prepared.inlineLayerHasExplicitCatchAll().entrySet().stream()
+                    .anyMatch(e -> !Boolean.TRUE.equals(e.getValue()) && !PolicySnapshot.LAYER_END_ACCEPT.equals(
+                            snapshot.layerEndAction(ZoneMatrixPolicyBridge.inlineSections(snapshot, e.getKey()))));
+            if (prepared.everyLayerAcceptsTheRest()) {
+                items.add(new CoverageItem("CP_IMPLICIT_CLEANUP_ACCEPTS",
+                        "traffic no rule matches is accepted; no rule carries it"));
+            }
+            if (!prepared.allOrderedLayersEndKnown() || anyInlineMissingCatchAll) {
                 items.add(new CoverageItem("CP_IMPLICIT_CLEANUP_NOT_COLLECTED",
                         "implicit cleanup action not collected"));
             }

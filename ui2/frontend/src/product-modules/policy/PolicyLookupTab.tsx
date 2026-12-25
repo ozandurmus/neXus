@@ -217,6 +217,7 @@ function Decision({ decision, asOf, vendor, openRule }: { decision: PolicyLookup
   return <Box>
     <Chip label={statusWord(decision.verdict)} color={decision.verdict === "ALLOWED" ? "success" : decision.verdict === "DENIED" ? "error" : "warning"} />
     <Typography variant="body2"><ReasonText reason={decision.lookupReason} vendor={vendor} /></Typography>
+    {decision.endLayerName && <Typography variant="body2">Decided by the end of layer {decision.endLayerName}.</Typography>}
     {decision.decidingRule && <Box>
       <Typography variant="caption">{decision.verdict === "UNKNOWN" ? "First proven match after uncertainty (not a verdict)" : "Deciding rule"}</Typography>
       <Button onClick={() => openRule(decision.decidingRule!.ruleId)}>{ruleLabel(decision.decidingRule.number, decision.decidingRule.name)}</Button>

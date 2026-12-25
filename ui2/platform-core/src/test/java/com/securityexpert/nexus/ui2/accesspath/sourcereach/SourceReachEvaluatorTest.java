@@ -38,6 +38,10 @@ class SourceReachEvaluatorTest {
         final List<PolicySnapshot.Rule> rules = new ArrayList<>();
         final List<PolicySnapshot.CollectionFailure> failures = new ArrayList<>();
 
+        /** Check Point layer name to its read end action; a layer not named here ends with {@code end} (null: not read). */
+        final Map<String, String> endByName = new LinkedHashMap<>();
+        String end = "drop";
+
         Fixture(String vendor, String name) {
             this.vendor = vendor;
             this.name = name;
@@ -101,8 +105,16 @@ class SourceReachEvaluatorTest {
 
         PolicySnapshot snapshot() {
             if (!rules.isEmpty()) section(vendor.equals("CP") ? "CP access layer" : "shared", null);
+            Map<String, List<String>> layers = new LinkedHashMap<>();
+            for (PolicySnapshot.Section s : sections) {
+                if (!s.source().equals("CP access layer") || s.rules().isEmpty()) continue;
+                String layer = s.rules().get(0).extras().get("layer-name").get(0);
+                layers.computeIfAbsent(s.parentRuleId() + "|" + layer, k -> new ArrayList<>()).add(s.id());
+            }
+            List<PolicySnapshot.LayerEnd> ends = layers.entrySet().stream().map(e -> new PolicySnapshot.LayerEnd(e.getKey(),
+                    endByName.getOrDefault(e.getKey().substring(e.getKey().indexOf('|') + 1), end), e.getValue())).toList();
             return new PolicySnapshot(new PolicySnapshot.Metadata(name, "source", "source", vendor, "container", "container",
-                    name, "2026-12-24T00:00:00Z", "", List.of()), sections, objects, failures);
+                    name, "2026-12-24T00:00:00Z", "", List.of()).withLayerEnds(ends), sections, objects, failures);
         }
 
         SourceReachInput.Policy policy() {
@@ -177,7 +189,7 @@ class SourceReachEvaluatorTest {
         assertEquals(List.of("tcp/8000-8004", "tcp/8006-8010"), ports(cell, PortVerdict.PASSES));
         assertEquals(List.of("tcp/8005", "tcp/8011-8012"), ports(cell, PortVerdict.DROPPED));
         assertNull(result(cell, "tcp/8011-8012").rule());
-        assertEquals(SourceReachResult.NO_MATCHING_RULE, result(cell, "tcp/8011-8012").reason());
+        assertEquals("the end of layer Network", result(cell, "tcp/8011-8012").reason());
     }
 
     @Test
@@ -188,7 +200,7 @@ class SourceReachEvaluatorTest {
         Cell cell = only(entry("443"), other);
 
         assertEquals(CellValue.BLOCKED, cell.value());
-        assertEquals(SourceReachResult.NO_MATCHING_RULE, result(cell, "tcp/443").reason());
+        assertEquals("the end of layer Network", result(cell, "tcp/443").reason());
     }
 
     @Test
@@ -330,7 +342,7 @@ class SourceReachEvaluatorTest {
         assertEquals(CellValue.PARTLY, cell.value());
         assertEquals("inline-web", result(cell, "tcp/443").rule().name());
         assertEquals("inline-drop", result(cell, "tcp/22").rule().name());
-        assertEquals(SourceReachResult.NO_MATCHING_RULE, result(cell, "tcp/8443").reason());
+        assertEquals("the end of layer Network", result(cell, "tcp/8443").reason());
     }
 
     @Test
@@ -397,6 +409,51 @@ class SourceReachEvaluatorTest {
     /** A rule that might apply: whether its install-on reaches this firewall is not proven. */
     private static final Map<String, List<String>> ELSEWHERE = Map.of("install-on", List.of("gw"));
 
+    /** Two ordered layers: the first permits, the second has one rule for port 80 and none for the rest. */
+    private static Fixture twoLayers(String secondEnd) {
+        Fixture other = cp("FW-BRAVO-02");
+        other.rule("network-allow", "Accept", "any", "any", "any").section("CP access layer", null);
+        other.rule("web", "Accept", cell("any"), cell("any"), cell(other.tcp("80")),
+                Map.of("layer-name", List.of("Application")), true).section("CP access layer", null);
+        PolicySnapshot.Rule web = other.sections.get(1).rules().get(0);
+        other.sections.set(1, new PolicySnapshot.Section("second", "Second", "CP access layer", null,
+                List.of(new PolicySnapshot.Rule(web.id(), web.uuid(), 1, web.name(), true, web.source(), web.destination(),
+                        web.service(), web.application(), web.action(), "", "", web.extras()))));
+        other.endByName.put("Application", secondEnd);
+        return other;
+    }
+
+    @Test
+    void theReadEndOfTheLastLayerDecidesTheRestAndAnUnreadOneDecidesNothing() {
+        Cell dropped = only(entry("443"), twoLayers("drop"));
+        assertEquals(CellValue.BLOCKED, dropped.value());
+        assertNull(result(dropped, "tcp/443").rule());
+        assertEquals("the end of layer Application", result(dropped, "tcp/443").reason());
+
+        Cell accepted = only(entry("443"), twoLayers("accept"));
+        assertEquals(CellValue.PASSES, accepted.value());
+        assertEquals("network-allow", result(accepted, "tcp/443").rule().name());
+
+        Cell unread = only(entry("443"), twoLayers(null));
+        assertEquals(CellValue.UNKNOWN, unread.value());
+        assertEquals("implicit cleanup action not collected", result(unread, "tcp/443").reason());
+    }
+
+    @Test
+    void anAcceptingFirstLayerEndPassesToTheNextLayer() {
+        Fixture other = twoLayers("drop");
+        other.endByName.put("Network", "accept");
+        assertEquals(CellValue.PASSES, only(entry("80"), other).value());
+        assertEquals(CellValue.BLOCKED, only(entry("443"), other).value());
+    }
+
+    @Test
+    void theNameInTheEndReasonIsMaskedAndTheRestKept() {
+        assertEquals("the end of layer X; earlier rule 1 might apply too", SourceReachResult.projectedReason(
+                "the end of layer Application; earlier rule 1 might apply too", name -> "X"));
+        assertEquals("no matching rule", SourceReachResult.projectedReason("no matching rule", name -> "X"));
+    }
+
     private static Fixture elsewhereCp(String name) {
         return cp(name).object("gw", "gateway", List.of(), List.of(), "RESOLVED");
     }
@@ -441,7 +498,7 @@ class SourceReachEvaluatorTest {
         cell = only(entry("443"), might(elsewhereCp("FW-BRAVO-02"), "maybe", "Drop", "any"));
         assertEquals(CellValue.BLOCKED, cell.value());
         assertNull(result(cell, "tcp/443").rule());
-        assertEquals("no matching rule; earlier rule 1 might apply too", result(cell, "tcp/443").reason());
+        assertEquals("the end of layer Network; earlier rule 1 might apply too", result(cell, "tcp/443").reason());
     }
 
     @Test

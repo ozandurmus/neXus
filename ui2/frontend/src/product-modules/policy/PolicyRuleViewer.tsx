@@ -54,6 +54,11 @@ export function scheduleLabel(s: PolicySchedule) {
   const dayNames = ["", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
   return `${s.start ? `From ${date(s.start)} · ` : ""}${s.windows.map(w => `${w.months?.length ? `Months ${w.months.join(", ")} · ` : ""}${w.days.join(",") === "1,2,3,4,5" ? "Weekdays" : w.days.length ? w.days.map(d => dayNames[d]).join(", ") : w.monthDays.length ? `Days ${w.monthDays.join(", ")} of month` : "Daily"} ${w.start}–${w.end}`).join("; ")}${s.end ? ` · Until ${date(s.end)}` : ""} · ${zone}`;
 }
+const LAYER_END_WORDS = { ACCEPT: "accepted", DROP: "dropped", NOT_READ: "not read" } as const;
+/** The layer header line of a Check Point access layer; null for every other section. */
+const layerEndText = (section: PolicyPage["sections"][number]) => section.layerEnd ? `Traffic no rule matches: ${LAYER_END_WORDS[section.layerEnd]}` : null;
+const layerKey = (section: PolicyPage["sections"][number]) => `${section.parentRuleId ?? ""}|${section.rules[0]?.extras["layer-name"]?.[0] ?? section.name}`;
+
 /** Palo Alto sections other than plain security rules: the mapper's fixed names for NAT and overridden default rules. */
 const PAN_KINDS: Record<string, { phase: "Pre" | "Post"; kind: string }> = {
   "Pre rules": { phase: "Pre", kind: "" }, "Post rules": { phase: "Post", kind: "" },
@@ -784,10 +789,14 @@ export function PolicyRuleTable({ sections, collapsed, scrollTop, viewportHeight
     </TableCell>
   </TableRow>, SECTION_ROW_HEIGHT);
   if (showEmpty) for (const section of emptySections) append(() => <TableRow key={section.id} data-policy-section data-empty-section sx={{ height: SECTION_ROW_HEIGHT }}>
-    <TableCell colSpan={span} sx={{ py: 0, pl: 4, color: m3.onSurfaceVar, fontSize: 12.5, borderBottom: `1px solid ${m3.outlineVar}` }}>{sectionLabel(metadata, section)} · 0 rules</TableCell>
+    <TableCell colSpan={span} sx={{ py: 0, pl: 4, color: m3.onSurfaceVar, fontSize: 12.5, borderBottom: `1px solid ${m3.outlineVar}` }}>{sectionLabel(metadata, section)} · 0 rules{layerEndText(section) && ` · ${layerEndText(section)}`}</TableCell>
   </TableRow>, SECTION_ROW_HEIGHT);
   // A section whose rules sit on other pages (or are filtered out) has nothing to show here; its header would only repeat.
+  // The layer's end setting is said on the first header of each layer on the page, not on every section of it.
+  const layersSaid = new Set<string>();
   for (const section of sections.filter(section => section.total !== 0 && section.rules.length > 0)) {
+    const endText = layersSaid.has(layerKey(section)) ? null : layerEndText(section);
+    layersSaid.add(layerKey(section));
     append(() => <TableRow key={section.id} data-policy-section sx={{ height: SECTION_ROW_HEIGHT }}>
       <TableCell colSpan={span} sx={{ py: 0, bgcolor: m3.sc, borderBottom: `1px solid ${m3.outlineVar}`, borderTop: `1px solid ${m3.outlineVar}` }}>
         <Stack direction="row" alignItems="center" gap={1}>
@@ -796,6 +805,7 @@ export function PolicyRuleTable({ sections, collapsed, scrollTop, viewportHeight
             <Box component="span" sx={{ ...muted, fontWeight: 600, bgcolor: m3.scLowest, border: `1px solid ${m3.outlineVar}`, borderRadius: "10px", px: 0.75, fontSize: 11, lineHeight: "16px" }}>{section.total}</Box>
           </Button>
           {section.parentRuleId && <Typography variant="caption" sx={{ color: m3.onSurfaceVar }}>Inline layer · conditional on its parent rule</Typography>}
+          {endText && <Typography variant="caption" data-layer-end sx={{ color: m3.onSurfaceVar }}>{endText}</Typography>}
         </Stack>
       </TableCell>
     </TableRow>, SECTION_ROW_HEIGHT);

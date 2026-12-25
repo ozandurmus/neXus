@@ -16,6 +16,28 @@ final class CpDomainReuse {
     private java.util.function.Consumer<PolicySnapshot.CollectionFailure> databaseGap = gap -> {};
     CpDomainReuse onDatabaseGap(java.util.function.Consumer<PolicySnapshot.CollectionFailure> callback) { databaseGap = callback; return this; }
     private final Map<String, Domain> domains = new LinkedHashMap<>();
+    /** This run's layer settings per container (layer uid to accept|drop); a container without an entry has none. */
+    private final Map<String, Map<String, String>> layerEnds = new HashMap<>();
+    private final Set<String> layerEndsUnread = new LinkedHashSet<>();
+    void layerEnds(String container, Map<String, String> byLayerUid) { layerEnds.put(container, byLayerUid); }
+    void layerEndsNotRead(String container) { layerEndsUnread.add(container); }
+    /**
+     * A stored snapshot takes this run's layer settings, never its own older ones. The store replaces a row only with a
+     * strictly newer time, so a changed value moves the time by one microsecond: the age of the evidence stays.
+     */
+    private PolicySnapshot withCurrentLayerEnds(PolicySnapshot stored) {
+        PolicySnapshot current = stored.withLayerEndActions(layerEnds.getOrDefault(stored.metadata().containerId(), Map.of()));
+        if (current == stored) return stored;
+        String later;
+        try { later = Instant.parse(stored.metadata().collectedAt()).plusNanos(1_000).toString(); }
+        catch (RuntimeException unparseable) { return current; }
+        return new PolicySnapshot(current.metadata().withCollectedAt(later), current.sections(), current.objects(), current.failures());
+    }
+    /** A snapshot stored before layers were recorded cannot take the settings: read its domain once more. */
+    private boolean lacksLayers(String container, PolicySnapshot snapshot) {
+        return !layerEnds.getOrDefault(container, Map.of()).isEmpty() && snapshot.metadata().layerEnds().isEmpty()
+            && snapshot.sections().stream().anyMatch(s -> "CP access layer".equals(s.source()));
+    }
     private record PriorHits(Map<String, PolicySnapshot.HitCounts> byRuleId, Map<String, PolicySnapshot.HitCounts> byUuid) {
         static final PriorHits EMPTY = new PriorHits(Map.of(), Map.of());
     }
@@ -107,7 +129,8 @@ final class CpDomainReuse {
                     JSON.getTypeFactory().constructCollectionType(List.class, PolicySnapshot.class));
                 boolean identity = snapshots.stream().allMatch(snapshot -> snapshot.metadata().sourceId().equals(request.sourceId())
                     && snapshot.metadata().containerId().equals(container));
-                if (identity && domain.signal.equals(previous)) {
+                if (identity && domain.signal.equals(previous)
+                        && (domain.sameRequest || snapshots.stream().noneMatch(s -> lacksLayers(container, s)))) {
                     snapshots.stream().filter(CpDomainReuse::ruleComplete)
                         .forEach(snapshot -> domain.snapshots.put(snapshot.metadata().id(), snapshot));
                     domain.reused = domain.previous.complete() && domain.snapshots.size() == snapshots.size();
@@ -116,7 +139,8 @@ final class CpDomainReuse {
                     if (domain.reused && request.scheduled() && !domain.sameRequest && !fresh(snapshots)) {
                         domain.reused = false; domain.decision = "READ_EVIDENCE_TOO_OLD";
                     }
-                } else if (!domain.sameRequest) domain.decision = identity ? "READ_SIGNAL_CHANGED" : "READ_PREVIOUS_NOT_REUSABLE";
+                } else if (!domain.sameRequest) domain.decision = identity && !domain.signal.equals(previous)
+                    ? "READ_SIGNAL_CHANGED" : "READ_PREVIOUS_NOT_REUSABLE";
             } catch (java.io.IOException | RuntimeException invalid) {
                 /* Unproven stored evidence requires a full collection. */
                 if (!domain.sameRequest) domain.decision = "READ_PREVIOUS_NOT_REUSABLE";
@@ -126,6 +150,7 @@ final class CpDomainReuse {
         }
         if (recollect) domain.decision = "RESUMED_SIGNAL_CHANGED_RECOLLECT";
         if (domain.reused) domain.decision = "REUSED";
+        domain.snapshots.replaceAll((id, stored) -> withCurrentLayerEnds(stored));
         if (domain.reused) {
             save(container, domain, "REUSED", true);
             PolicyCollectionTrace.packages(domain.snapshots.size());
@@ -156,6 +181,7 @@ final class CpDomainReuse {
             if (!stored.metadata().sourceId().equals(request.sourceId()) || !stored.metadata().containerId().equals(container)
                     || !stored.metadata().id().equals(policy) || !ruleComplete(stored))
                 throw PolicyCollectionTrace.failure("CHECKPOINT_IDENTITY_MISMATCH");
+            stored = withCurrentLayerEnds(stored);
             domain.snapshots.put(policy, stored);
             return stored;
         } catch (java.io.IOException invalid) { throw PolicyCollectionTrace.failure("CHECKPOINT_SOURCE_VERSION_NOT_EVALUABLE"); }
@@ -164,8 +190,11 @@ final class CpDomainReuse {
      * Daytime Mode.CHANGED_ONLY runs skip show-hits true (gate 1), so an existing access rule carries forward its last
      * collected HitCounts with its original collectedAt timestamp unchanged; newly added rules stay null until Mode.FULL.
      */
-    PolicySnapshot retainPreviousHitCounts(PolicySnapshot snapshot) {
-        if (snapshot == null || request.mode() == PolicyCollectionRepository.Mode.FULL) return snapshot;
+    PolicySnapshot retainPreviousHitCounts(PolicySnapshot built) {
+        if (built == null) return null;
+        // Every freshly mapped snapshot passes here, so this is also where it takes the run's layer settings.
+        PolicySnapshot snapshot = built.withLayerEndActions(layerEnds.getOrDefault(built.metadata().containerId(), Map.of()));
+        if (request.mode() == PolicyCollectionRepository.Mode.FULL) return snapshot;
         boolean needsCarry = snapshot.sections().stream()
             .filter(s -> !"CP NAT rulebase".equals(s.source()))
             .flatMap(s -> s.rules().stream())
@@ -349,6 +378,7 @@ final class CpDomainReuse {
      * was complete. Observation never changes what is collected, stored or reused.
      */
     void observe(PolicyObservations sink) {
+        layerEndsUnread.forEach(sink::layerSettingsNotRead);
         domains.forEach((container, domain) -> {
             boolean complete = !domain.gap && (domain.reused || domain.expected >= 0 && domain.snapshots.size() == domain.expected)
                 && domain.snapshots.values().stream().allMatch(CpDomainReuse::completeWithUnknownParts);

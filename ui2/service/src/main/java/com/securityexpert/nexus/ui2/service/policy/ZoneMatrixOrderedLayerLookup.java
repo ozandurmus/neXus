@@ -76,6 +76,13 @@ public final class ZoneMatrixOrderedLayerLookup {
         Budget budget = new Budget(RULE_WORK_BUDGET);
         try {
             boolean anyUnknown = false;
+            // An ordered layer without any rule is all implicit cleanup.
+            for (List<Section> empty : snapshot.emptyLayers()) {
+                if (empty.get(0).parentRuleId() != null) continue;
+                String end = snapshot.layerEndAction(empty);
+                if (PolicySnapshot.LAYER_END_DROP.equals(end)) return OtherLayersVerdict.DENIED;
+                if (end == null) anyUnknown = true;
+            }
             for (int layer : layers) {
                 if (layer == violatingLayer) continue;
                 String verdict = decideLayerForRuleTargets(
@@ -177,7 +184,12 @@ public final class ZoneMatrixOrderedLayerLookup {
             if (earlierUndecided) return "UNKNOWN";
             return PolicyNormalization.ALLOWING_ACTIONS.contains(entry.rule.action()) ? "ALLOWED" : "DENIED";
         }
-        return "UNKNOWN";
+        // No rule matched: the layer's read implicit cleanup action decides; a rule above that might apply does not.
+        if (earlierUndecided) return "UNKNOWN";
+        String end = snapshot.layerEndAction(parentRuleId != null ? inlineSections(snapshot, parentRuleId)
+                : cpOrderedSections(snapshot).getOrDefault(layer, List.of()));
+        if (end == null) return "UNKNOWN";
+        return end.equals(PolicySnapshot.LAYER_END_ACCEPT) ? "ALLOWED" : "DENIED";
     }
 
     private static Match tryResolveTupleCells(PolicySnapshot snapshot, Rule rule, Resolver resolver) {

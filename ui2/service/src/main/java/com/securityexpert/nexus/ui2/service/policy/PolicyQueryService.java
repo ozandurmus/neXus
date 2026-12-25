@@ -236,7 +236,7 @@ public final class PolicyQueryService {
         var targets = firewallTargets(metadata);
         return name.equals(metadata.sourceName()) && targets == metadata.targets() ? metadata : new Metadata(metadata.id(), metadata.sourceId(), name,
             metadata.vendor(), metadata.containerId(), metadata.containerName(), metadata.name(), metadata.collectedAt(),
-            metadata.artefactRef(), targets, metadata.inventoryProvenance());
+            metadata.artefactRef(), targets, metadata.inventoryProvenance(), metadata.layerEnds());
     }
 
     /** A PAN policy's firewall targets named by hostname, not by the serial Panorama lists them under. */
@@ -1148,6 +1148,8 @@ public final class PolicyQueryService {
     }
     public Map<String, Object> metadata(Metadata metadata) {
         var view = map(metadata);
+        // Stored evaluation detail; the rule viewer states each layer's end on its sections instead.
+        view.remove("layerEnds");
         // The recorded serial is the operators' secondary field beside the hostname.
         if (firewalls != null && "PAN".equals(metadata.vendor())) view.put("targets", firewalls.targets(metadata.vendor(), view.get("targets")));
         return view;
@@ -2404,6 +2406,7 @@ public final class PolicyQueryService {
                 Map<String, Object> view = new LinkedHashMap<>();
                 view.put("id", section.id()); view.put("name", section.name()); view.put("source", section.source());
                 view.put("parentRuleId", section.parentRuleId()); view.put("rules", currentRules);
+                putLayerEnd(view, snapshot, section);
                 view.put("rulebase", PolicySnapshot.rulebaseKind(snapshot.metadata(), section).name());
                 sections.add(view); current = section;
             }
@@ -2566,6 +2569,7 @@ public final class PolicyQueryService {
                 Map<String, Object> view = map(new Section(section.id(), section.name(), section.source(), section.parentRuleId(), rules));
                 view.put("rules", rules.stream().map(r -> ruleView(r, snapshot, hygiene, now)).toList());
                 view.put("total", section.rules().size());
+                putLayerEnd(view, snapshot, section);
                 sections.add(view);
             }
         } else {
@@ -2583,6 +2587,7 @@ public final class PolicyQueryService {
                     Map<String, Object> view = map(new Section(section.id(), section.name(), section.source(), section.parentRuleId(), List.of()));
                     view.put("rules", List.of());
                     view.put("total", section.rules().size());
+                    putLayerEnd(view, snapshot, section);
                     sections.add(view);
                 }
             } else {
@@ -2679,7 +2684,15 @@ public final class PolicyQueryService {
         Map<String, Object> view = map(new Section(sectionId, section.name(), section.source(), section.parentRuleId(), rules));
         view.put("rules", rules.stream().map(r -> ruleView(r, snapshot, hygiene, now)).toList());
         view.put("total", section.rules().size());
+        putLayerEnd(view, snapshot, section);
         return view;
+    }
+
+    /** What the section's Check Point access layer does with traffic no rule matches; absent for every other rulebase. */
+    private static void putLayerEnd(Map<String, Object> view, PolicySnapshot snapshot, Section section) {
+        if (!"CP".equals(snapshot.metadata().vendor()) || !"CP access layer".equals(section.source())) return;
+        String end = snapshot.layerEndAction(List.of(section));
+        view.put("layerEnd", end == null ? "NOT_READ" : end.toUpperCase(Locale.ROOT));
     }
     /**
      * {@code now} is the request's single instant (the one the query predicate was compiled at); {@code timeObjects} are the

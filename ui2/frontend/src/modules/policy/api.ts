@@ -973,7 +973,9 @@ export interface PolicyRule {
   permissiveness?: { level: "Low" | "Medium" | "High" | "Unknown"; reasons: string[]; score?: number };
 }
 
-export interface PolicySection { id: string; name: string; source: string; parentRuleId: string | null; rules: PolicyRule[]; total: number }
+export interface PolicySection { id: string; name: string; source: string; parentRuleId: string | null; rules: PolicyRule[]; total: number;
+  /** Check Point access layers only: what the section's layer does with traffic no rule matches. */
+  layerEnd?: "ACCEPT" | "DROP" | "NOT_READ" }
 
 export interface PolicyPage { failures?: { layerRef: string; reason: string; layerName?: string; offset?: number }[]; policyKind?: "LOCAL_FIREWALL" | "MANAGEMENT"; metadata: PolicyMetadata; sections: PolicySection[]; objects: PolicyObject[]; page: number; pageSize: number; total: number; expiringHorizonDays?: number;
   /** Present only when `logState` was asked: what the "Seen in logs" filter counted. `unreadable` means no rule could be told apart and none was dropped. */
@@ -1106,6 +1108,8 @@ export interface PolicyLookupRule {
 
 export interface PolicyLookupDecision {
   verdict: "ALLOWED" | "DENIED" | "PARTIAL" | "UNKNOWN"; lookupReason: string;
+  /** The Check Point layer whose end decided, when no rule did. */
+  endLayerName?: string;
   decidingRule: PolicyLookupRule | null; undecidableRules: PolicyLookupRule[];
 }
 
