@@ -12,12 +12,25 @@ const vitestWorkers = (() => {
 })();
 const vitestPool = process.env.UI2_VITEST_POOL === "threads" ? "threads" : "forks";
 
+// `vitest related` (the daytime check, tools/delivery/related_scope.py) walks every test's imports and drops the query of
+// each: a file a test reads as text ("../index.html?raw") is then loaded as a script and the whole run stops before the
+// first test. In that mode only, the bare file is an empty module; the test itself still reads the real text by its query.
+const relatedMode = process.argv.includes("related");
+const TEXT_ONLY = /\.(?:html|txt|md|ya?ml|sql|csv)$/;
+
 // UI 2.0 frontend: build-time only (contract DIR-8). This config emits
 // static assets consumed by the `service` module; it never runs as a
 // long-lived Node process in production.
 export default defineConfig({
   plugins: [
     react(),
+    ...(relatedMode
+      ? [{
+          name: "related-text-files",
+          enforce: "pre" as const,
+          load: (id: string) => (TEXT_ONLY.test(id) ? "export default \"\";" : undefined),
+        }]
+      : []),
     {
       name: "product-title",
       transformIndexHtml(html) {

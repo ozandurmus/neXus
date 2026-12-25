@@ -10,7 +10,9 @@ import java.sql.Connection;
 import java.sql.DriverManager;
 import java.sql.SQLException;
 import java.sql.Statement;
+import java.util.ArrayList;
 import java.util.Base64;
+import java.util.List;
 import java.util.Locale;
 import java.util.Properties;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -53,6 +55,16 @@ import com.securityexpert.nexus.ui2.persistence.FlywayMigrationRunner;
  * {@code ui2_migrate}, creates the two roles if the server does not already
  * have them (contract §2: role creation is the harness's bootstrap step,
  * never {@code V1}'s), and drops the database in {@link #close()}.</p>
+ *
+ * <h2>Migrated template (test speed, docs/design/TEST_SPEED_2026_12_02.md, 2026-12-26)</h2>
+ *
+ * <p>Migrating every fixture's database from {@code V1} was most of the suite's time. Each test JVM therefore migrates
+ * one <b>template</b> database from empty (the same {@link #runFlyway()} path), and a fixture whose database nobody has
+ * touched before its first {@code runFlyway()} gets it as a fresh copy ({@code CREATE DATABASE ... TEMPLATE}) with the
+ * template's database-level grants replayed (a copy does not carry them), and answers the template's
+ * {@link MigrateResult}. Every fixture still owns a database of its own. A test that asks for the database before
+ * {@code runFlyway()} -- any connection, data source, URL or name -- gets a genuinely empty one and a genuine
+ * migration, exactly as before; a test whose subject is Flyway itself says so with {@link #createForMigration}.</p>
  *
  * <p>The harness enforces §7 test 1's ordering structurally rather than by
  * convention: the fresh database has {@code CONNECT} revoked from
@@ -105,8 +117,18 @@ public final class Ui2PostgresFixture implements AutoCloseable {
     private String migratePassword;
     private String appPassword;
 
+    /** The database exists on the server (it is created on first use, so an untouched fixture can be a copy). */
+    private boolean created;
+    /** A test has asked for the database before its migration: that migration then really runs, on that database. */
+    private boolean fromEmpty;
     private boolean migrated;
     private Path secretDir;
+
+    /** This JVM's migrated template: its name, what migrating it reported, and its database-level grants. */
+    private record Template(String databaseName, MigrateResult result, List<String[]> grants) {
+    }
+
+    private static Template template;
 
     private Ui2PostgresFixture(String adminUrl, String adminUser, String adminPassword, String databaseName) {
         this.adminUrl = adminUrl;
@@ -124,13 +146,23 @@ public final class Ui2PostgresFixture implements AutoCloseable {
     /**
      * Bootstraps a fresh, empty database. Flyway has <b>not</b> run and
      * {@code ui2_app} cannot yet connect; the caller drives
-     * {@link #runFlyway()} itself. Used by the tests whose whole subject is
-     * the migrate-then-connect ordering.
+     * {@link #runFlyway()} itself. The database itself is created on first
+     * use (class comment, "Migrated template").
      */
     public static Ui2PostgresFixture create(String label) {
         Ui2PostgresFixture fixture = new Ui2PostgresFixture(
                 adminUrl(), adminUser(), adminPassword(), databaseName(label));
-        fixture.bootstrap();
+        fixture.bootstrapRoles();
+        return fixture;
+    }
+
+    /**
+     * A fresh, empty database whose {@link #runFlyway()} always runs every migration on it, never a copy of the template:
+     * for the tests whose whole subject is Flyway or the migrate-then-connect ordering.
+     */
+    public static Ui2PostgresFixture createForMigration(String label) {
+        Ui2PostgresFixture fixture = create(label);
+        fixture.open();
         return fixture;
     }
 
@@ -217,9 +249,31 @@ public final class Ui2PostgresFixture implements AutoCloseable {
     // Bootstrap / teardown
     // -----------------------------------------------------------------
 
-    private void bootstrap() {
-        try (Connection admin = adminConnection(); Statement statement = admin.createStatement()) {
+    /** One line per database step, read by the HOST-A run summary (tools/delivery/TestRunSummary.java): a duration only. */
+    private static void reportDatabaseTime(long startedNanos) {
+        System.err.println("ui2-fixture db_ms=" + (System.nanoTime() - startedNanos) / 1_000_000);
+    }
+
+    private void bootstrapRoles() {
+        try (Connection admin = admin()) {
             ensureRoles(admin);
+        } catch (SQLException e) {
+            throw new IllegalStateException("could not bootstrap the integration test database: "
+                    + e.getSQLState(), e);
+        }
+    }
+
+    /** The database for a test that reaches for it: created empty if need be, and from then on migrated for real. */
+    private void open() {
+        fromEmpty = true;
+        if (!created) {
+            createEmptyDatabase();
+        }
+    }
+
+    private void createEmptyDatabase() {
+        long started = System.nanoTime();
+        try (Connection admin = admin(); Statement statement = admin.createStatement()) {
             // UTF8 explicitly, as the live database is (sclorg postgresql-16 and the CI postgres:16 both initdb
             // with UTF8). A local server initdb'd under the C locale defaults to SQL_ASCII, and template1 would
             // pass that on: the device summary's chr(1114111) prefix bound then fails ("requested character too
@@ -227,16 +281,89 @@ public final class Ui2PostgresFixture implements AutoCloseable {
             // template0 because template1 may carry another encoding; the server's own locale is kept.
             statement.execute("CREATE DATABASE " + quoteIdentifier(databaseName)
                     + " OWNER " + quoteIdentifier(MIGRATE_ROLE) + " ENCODING 'UTF8' TEMPLATE template0");
-            // §7 test 1's ordering, enforced by the harness rather than
-            // asserted about it: only ui2_migrate may connect until Flyway
-            // has finished.
-            statement.execute("REVOKE CONNECT ON DATABASE " + quoteIdentifier(databaseName) + " FROM PUBLIC");
-            statement.execute("GRANT CONNECT ON DATABASE " + quoteIdentifier(databaseName)
-                    + " TO " + quoteIdentifier(MIGRATE_ROLE));
+            restrictConnect(statement);
         } catch (SQLException e) {
             throw new IllegalStateException("could not bootstrap the integration test database: "
                     + e.getSQLState(), e);
         }
+        created = true;
+        reportDatabaseTime(started);
+    }
+
+    /** §7 test 1's ordering, enforced by the harness rather than asserted about it: only ui2_migrate may connect until
+     * Flyway has finished. */
+    private void restrictConnect(Statement statement) throws SQLException {
+        statement.execute("REVOKE CONNECT ON DATABASE " + quoteIdentifier(databaseName) + " FROM PUBLIC");
+        statement.execute("GRANT CONNECT ON DATABASE " + quoteIdentifier(databaseName)
+                + " TO " + quoteIdentifier(MIGRATE_ROLE));
+    }
+
+    // -----------------------------------------------------------------
+    // Migrated template
+    // -----------------------------------------------------------------
+
+    /** This JVM's template, migrated from empty on first use; dropped when the JVM ends. A failure is not remembered. */
+    private static synchronized Template template() {
+        if (template != null) {
+            return template;
+        }
+        Ui2PostgresFixture source = createForMigration("template");
+        try {
+            MigrateResult result = source.runFlyway();
+            List<String[]> grants = new ArrayList<>();
+            try (Connection admin = source.admin(); Statement statement = admin.createStatement()) {
+                try (var select = admin.prepareStatement("SELECT r.rolname, a.privilege_type FROM pg_database d "
+                        + "CROSS JOIN LATERAL aclexplode(d.datacl) a JOIN pg_roles r ON r.oid = a.grantee "
+                        + "WHERE d.datname = ? AND a.grantee <> d.datdba AND r.rolname <> ?")) {
+                    select.setString(1, source.databaseName);
+                    select.setString(2, APP_ROLE);
+                    try (var rows = select.executeQuery()) {
+                        while (rows.next()) {
+                            grants.add(new String[] {rows.getString(1), rows.getString(2)});
+                        }
+                    }
+                }
+                // PostgreSQL copies a database only while nothing is connected to it: allow nothing from here on.
+                statement.execute("ALTER DATABASE " + quoteIdentifier(source.databaseName)
+                        + " WITH ALLOW_CONNECTIONS false");
+                statement.execute("SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = "
+                        + sqlLiteral(source.databaseName));
+            }
+            template = new Template(source.databaseName, result, List.copyOf(grants));
+        } catch (SQLException e) {
+            source.close();
+            throw new IllegalStateException("could not prepare the migrated template database: " + e.getSQLState(), e);
+        } catch (RuntimeException e) {
+            source.close();
+            throw e;
+        }
+        source.deleteSecretDir();
+        Runtime.getRuntime().addShutdownHook(new Thread(() -> {
+            try {
+                source.close();
+            } catch (RuntimeException ignored) {
+                // The disposable server may already be gone; there is nothing left to clean then.
+            }
+        }));
+        return template;
+    }
+
+    /** This fixture's database as a copy of the template, with the grants a copy does not carry. */
+    private void createFromTemplate(Template source) {
+        long started = System.nanoTime();
+        try (Connection admin = admin(); Statement statement = admin.createStatement()) {
+            statement.execute("CREATE DATABASE " + quoteIdentifier(databaseName)
+                    + " OWNER " + quoteIdentifier(MIGRATE_ROLE) + " TEMPLATE " + quoteIdentifier(source.databaseName()));
+            created = true;
+            restrictConnect(statement);
+            for (String[] grant : source.grants()) {
+                statement.execute("GRANT " + grant[1] + " ON DATABASE " + quoteIdentifier(databaseName)
+                        + " TO " + quoteIdentifier(grant[0]));
+            }
+        } catch (SQLException e) {
+            throw new IllegalStateException("could not copy the migrated template database: " + e.getSQLState(), e);
+        }
+        reportDatabaseTime(started);
     }
 
     /**
@@ -315,7 +442,10 @@ public final class Ui2PostgresFixture implements AutoCloseable {
     @Override
     public void close() {
         deleteSecretDir();
-        try (Connection admin = adminConnection(); Statement statement = admin.createStatement()) {
+        if (!created) {
+            return;
+        }
+        try (Connection admin = admin(); Statement statement = admin.createStatement()) {
             statement.execute("REVOKE CONNECT ON DATABASE " + quoteIdentifier(databaseName) + " FROM PUBLIC, "
                     + quoteIdentifier(MIGRATE_ROLE) + ", " + quoteIdentifier(APP_ROLE));
             statement.execute("SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = "
@@ -338,6 +468,15 @@ public final class Ui2PostgresFixture implements AutoCloseable {
      * repeatedly; §7 test 2 depends on that.
      */
     public MigrateResult runFlyway() {
+        if (!migrated && !fromEmpty) {
+            Template source = template();
+            createFromTemplate(source);
+            grantAppConnect();
+            migrated = true;
+            return source.result();
+        }
+        open();
+        long started = System.nanoTime();
         MigrateResult result = new FlywayMigrationRunner(
                 jdbcUrl(databaseName), userFile(), passwordFile(), "filesystem:" + migrationDirectory())
                 .migrate();
@@ -345,11 +484,12 @@ public final class Ui2PostgresFixture implements AutoCloseable {
             grantAppConnect();
             migrated = true;
         }
+        reportDatabaseTime(started);
         return result;
     }
 
     private void grantAppConnect() {
-        try (Connection admin = adminConnection(); Statement statement = admin.createStatement()) {
+        try (Connection admin = admin(); Statement statement = admin.createStatement()) {
             statement.execute("GRANT CONNECT ON DATABASE " + quoteIdentifier(databaseName)
                     + " TO " + quoteIdentifier(APP_ROLE));
         } catch (SQLException e) {
@@ -380,6 +520,9 @@ public final class Ui2PostgresFixture implements AutoCloseable {
     // -----------------------------------------------------------------
 
     public String databaseName() {
+        if (!migrated) {
+            open();
+        }
         return databaseName;
     }
 
@@ -388,6 +531,13 @@ public final class Ui2PostgresFixture implements AutoCloseable {
     }
 
     public Connection adminConnection() throws SQLException {
+        if (!migrated) {
+            open();
+        }
+        return admin();
+    }
+
+    private Connection admin() throws SQLException {
         return connect(adminUrl, adminUser, adminPassword);
     }
 
@@ -396,11 +546,17 @@ public final class Ui2PostgresFixture implements AutoCloseable {
      * NOLOGIN module role (superusers may; the role's own privileges then apply, never the superuser's).
      */
     public Connection adminDatabaseConnection() throws SQLException {
+        if (!migrated) {
+            open();
+        }
         return connect(jdbcUrl(databaseName), adminUser, adminPassword);
     }
 
     /** A {@code ui2_migrate} connection to this fixture's own database. */
     public Connection migrateConnection() throws SQLException {
+        if (!migrated) {
+            open();
+        }
         return connect(jdbcUrl(databaseName), MIGRATE_ROLE, migratePassword);
     }
 
@@ -424,6 +580,9 @@ public final class Ui2PostgresFixture implements AutoCloseable {
      * this class does.
      */
     public Connection attemptAppConnectionWithoutOrderingGuard() throws SQLException {
+        if (!migrated) {
+            open();
+        }
         return connect(jdbcUrl(databaseName), APP_ROLE, appPassword);
     }
 
@@ -436,6 +595,9 @@ public final class Ui2PostgresFixture implements AutoCloseable {
     }
 
     public DataSource migrateDataSource() {
+        if (!migrated) {
+            open();
+        }
         return dataSource(jdbcUrl(databaseName), MIGRATE_ROLE, migratePassword);
     }
 
@@ -467,6 +629,9 @@ public final class Ui2PostgresFixture implements AutoCloseable {
 
     /** The JDBC URL of this fixture's own database (no credentials; they live in the secret files below). */
     public String databaseJdbcUrl() {
+        if (!migrated) {
+            open();
+        }
         return jdbcUrl(databaseName);
     }
 

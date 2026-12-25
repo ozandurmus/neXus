@@ -38,7 +38,7 @@ class ApicCommandMeasurementTest {
     }
 
     private static Settings all() {
-        return new Settings("A0a,A0c,A0b,A1,A2,A3,A4,A5,A6,A7,A8,A9,A10,A11,A12,A13,A14,A15");
+        return new Settings("A0a,A0c,A0b,A1,A2,A3,A4,A5,A6,A7,A8,A9,A10,A11,A12,A13,A14,A15,C1,C2,C3,C4,C5,C6,C7,C8,C9,C10,C11,C12,C13");
     }
 
     private static GateRow copy(GateRow row, String gateId, ActionClass actionClass, SignOffState state, int timeout) {
@@ -93,6 +93,35 @@ class ApicCommandMeasurementTest {
         assertThrows(IllegalArgumentException.class, () -> Row.A1.requestTarget(-1));
     }
 
+    /** The 14 count literals of the ACI contracts amendment section 7 B, byte for byte, in the order of the document. */
+    @Test
+    void theFourteenCountLiteralsAreThoseOfTheDocument() {
+        List<String> document = List.of(
+                "GET /api/class/fvRsProtBy.json?rsp-subtree-include=count",
+                "GET /api/class/fvRsConsIf.json?rsp-subtree-include=count",
+                "GET /api/class/vzRsAnyToConsIf.json?rsp-subtree-include=count",
+                "GET /api/class/fvRsSecInherited.json?rsp-subtree-include=count",
+                "GET /api/class/fvRsIntraEpg.json?rsp-subtree-include=count",
+                "GET /api/class/vzProvLbl.json?rsp-subtree-include=count",
+                "GET /api/class/vzConsLbl.json?rsp-subtree-include=count",
+                "GET /api/class/vzProvSubjLbl.json?rsp-subtree-include=count",
+                "GET /api/class/vzConsSubjLbl.json?rsp-subtree-include=count",
+                "GET /api/class/vzProvCtrctLbl.json?rsp-subtree-include=count",
+                "GET /api/class/vzConsCtrctLbl.json?rsp-subtree-include=count",
+                "GET /api/class/vzException.json?rsp-subtree-include=count",
+                "GET /api/class/fvESg.json?rsp-subtree-include=count",
+                "GET /api/class/l2extInstP.json?rsp-subtree-include=count");
+        List<Row> rows = List.of(Row.C1, Row.C2, Row.C3, Row.C4, Row.C5, Row.C6, Row.C7, Row.C8, Row.C9, Row.C10, Row.C11,
+                Row.C12, Row.A15, Row.C13);
+        assertEquals(document, rows.stream().map(Row::literal).toList());
+        for (Row row : rows) {
+            assertEquals(Kind.COUNT, row.kind(), row.name());
+            assertFalse(row.paged(), row.name());
+            assertEquals(row.pathAndQuery(), row.requestTarget(0), "nothing to encode: sent as written");
+        }
+        assertEquals(14, java.util.Arrays.stream(Row.values()).filter(r -> r.kind() == Kind.COUNT).count());
+    }
+
     @Test
     void theClassAllowlistIsTheClassesTheLiteralNames() {
         assertEquals(Set.of("fvBD", "fvSubnet", "fvRsCtx"), Row.A2.literalClasses());
@@ -121,7 +150,7 @@ class ApicCommandMeasurementTest {
     }
 
     @Test
-    void theGateRefusesEveryLiteralThatIsNotOneOfTheEighteen() {
+    void theGateRefusesEveryLiteralThatIsNotAnApprovedOne() {
         GateRegistryPort gates = registry(fixture());
         List<String> refused = new ArrayList<>(List.of(
                 "GET /api/class/fvCtx.json", "GET /api/class/fvCtx.json?order-by=fvCtx.dn|asc&page=0&page-size=500",
@@ -174,7 +203,11 @@ class ApicCommandMeasurementTest {
         assertTrue(refresh.refreshEnabled());
         assertTrue(refresh.enables(Row.A0C));
         assertFalse(new Settings("A0a,A1").refreshEnabled(), "AQ-3 option b unless the setting names A0c");
-        for (String invalid : List.of("A16", "A0", "A0d", "a0a", "A0A", "a1", "A0a,foo", "A01", "ALL", "A0a;A1", "*",
+        assertEquals(List.of(Row.A0A, Row.A15, Row.C1, Row.C2, Row.C3, Row.C4, Row.C5, Row.C6, Row.C7, Row.C8, Row.C9, Row.C10,
+                Row.C11, Row.C12, Row.C13, Row.A0B),
+                new Settings("A0b,C13,C12,C11,C10,C9,C8,C7,C6,C5,C4,C3,C2,C1,A15,A0a").allowedRows(),
+                "the one approved measurement run: A0a, A15, C1..C13, A0b");
+        for (String invalid : List.of("C0", "C14", "c1", "C1", "A16", "A0", "A0d", "a0a", "A0A", "a1", "A0a,foo", "A01", "ALL", "A0a;A1", "*",
                 "A1", "A15,A1", "A0b", "A0c", "A0b,A0c")) {
             Settings settings = new Settings(invalid);
             assertEquals(List.of(), settings.allowedRows(), invalid);
@@ -183,8 +216,9 @@ class ApicCommandMeasurementTest {
             for (Row row : Row.values()) assertFalse(settings.enables(row), invalid);
         }
         assertEquals(EnumSet.complementOf(EnumSet.of(Row.A0C)), EnumSet.copyOf(ApicCommandMeasurement.ISSUE_ORDER));
-        assertEquals(List.of(Row.A0A, Row.A15, Row.A1, Row.A2, Row.A3, Row.A4, Row.A5, Row.A6, Row.A7, Row.A9, Row.A10, Row.A8,
-                Row.A11, Row.A12, Row.A13, Row.A14, Row.A0B), ApicCommandMeasurement.ISSUE_ORDER, "section 2 issue order");
+        assertEquals(List.of(Row.A0A, Row.A15, Row.C1, Row.C2, Row.C3, Row.C4, Row.C5, Row.C6, Row.C7, Row.C8, Row.C9, Row.C10,
+                Row.C11, Row.C12, Row.C13, Row.A1, Row.A2, Row.A3, Row.A4, Row.A5, Row.A6, Row.A7, Row.A9, Row.A10, Row.A8,
+                Row.A11, Row.A12, Row.A13, Row.A14, Row.A0B), ApicCommandMeasurement.ISSUE_ORDER, "issue order");
     }
 
     @Test

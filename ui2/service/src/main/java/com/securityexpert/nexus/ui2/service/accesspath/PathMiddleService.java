@@ -36,8 +36,8 @@ import com.securityexpert.nexus.ui2.service.privacy.TopologyNamePseudonymizer;
 public final class PathMiddleService implements MapMiddleSource {
 
     static final int MAX_RECORDS = 2_000;
-    /** Vendor words that are products, though they hold a digit the closed-word rule would refuse. */
-    private static final Set<String> PRODUCTS = Set.of("f5", "f5 networks");
+    /** Vendor words that are products, though the closed-word rule would refuse them. */
+    private static final Set<String> PRODUCTS = Set.of("f5", "f5 networks", "citrix_adc");
 
     private static final Logger LOG = LoggerFactory.getLogger(PathMiddleService.class);
 
@@ -45,8 +45,9 @@ public final class PathMiddleService implements MapMiddleSource {
     private final Supplier<Function<TopologyGraph.Node, PathFirewallRules.Identifiers>> policies;
     private final IpamNetworkRepository ipam;
     private final AccessPathMasking masking;
+    private final MiddleReadSource reads;
 
-    private record Key(String snapshotId, AccessPathStore.PathRecordStamp stamp) {
+    private record Key(String snapshotId, AccessPathStore.PathRecordStamp stamp, String reads) {
     }
 
     private Key key;
@@ -55,20 +56,22 @@ public final class PathMiddleService implements MapMiddleSource {
     /** {@code ipam} may be null: no sites then. */
     public PathMiddleService(AccessPathStore store,
             Supplier<Function<TopologyGraph.Node, PathFirewallRules.Identifiers>> policies, IpamNetworkRepository ipam,
-            TopologyNamePseudonymizer names, SubnetPreservingIpMasker ips) {
+            TopologyNamePseudonymizer names, SubnetPreservingIpMasker ips, MiddleReadSource reads) {
         this.store = Objects.requireNonNull(store, "store");
         this.policies = Objects.requireNonNull(policies, "policies");
         this.ipam = ipam;
         this.masking = new AccessPathMasking(names, ips);
+        this.reads = Objects.requireNonNull(reads, "reads");
     }
 
     @Override
-    public Optional<Map<String, Object>> middle(TopologyGraph graph, boolean masked) {
+    public Optional<Middle> middle(TopologyGraph graph, boolean masked) {
         if (masked && !masking.available()) {
             return Optional.empty();
         }
         try {
-            return Optional.of(view(result(graph), masked));
+            PathMiddle.Result result = result(graph);
+            return Optional.of(new Middle(view(result, masked), result.drawnNodeIds()));
         } catch (RuntimeException failed) {
             // The map is still answered; without the object the screen shows it as before.
             LOG.warn("path middle not answered: {}", failed.getClass().getSimpleName());
@@ -77,9 +80,9 @@ public final class PathMiddleService implements MapMiddleSource {
     }
 
     private synchronized PathMiddle.Result result(TopologyGraph graph) {
-        Key wanted = new Key(graph.snapshotId(), store.pathRecordStamp());
+        Key wanted = new Key(graph.snapshotId(), store.pathRecordStamp(), reads.stamp());
         if (!wanted.equals(key)) {
-            held = PathMiddle.of(graph, store.newestPathRecords(MAX_RECORDS), policies.get(), sites());
+            held = PathMiddle.of(graph, store.newestPathRecords(MAX_RECORDS), policies.get(), sites(), reads.load());
             key = wanted;
         }
         return held;
@@ -138,6 +141,7 @@ public final class PathMiddleService implements MapMiddleSource {
             row.put("against", g.against());
             row.put("pieces", g.pieces());
             row.put("inferred", g.inferred());
+            row.put("evidence", g.evidence());
             return row;
         }).toList());
         out.put("attachments", r.attachments().stream().map(a -> {
@@ -177,6 +181,14 @@ public final class PathMiddleService implements MapMiddleSource {
         cut.put("gateways", r.cut().gateways());
         cut.put("attachments", r.cut().attachments());
         cut.put("links", r.cut().links());
+        out.put("unheld", r.unheld().stream().map(u -> {
+            Map<String, Object> row = new LinkedHashMap<>();
+            row.put("address", u.address());
+            row.put("network", u.network());
+            row.put("against", u.against().stream().map(device).map(text).toList());
+            row.put("records", u.records());
+            return row;
+        }).toList());
         out.put("left_out", r.leftOut());
         out.put("cut", cut);
         return out;

@@ -65,11 +65,12 @@ public final class JooqPathComparisonStore implements PathComparisonStore {
                 db.execute("insert into access_path_comparison_pair(comparison_id, pair_no, outcome, reason, path_level, "
                         + "path_reason, rule_level, rule_reason, verdict_level, overwatch_verdict, tufin_verdict, "
                         + "overwatch_decided, tufin_decided, stop_device_id, stop_context, stop_next_unread, answer_old, "
-                        + "user_rules_left_out) values ({0}, {1}, {2}, {3}, {4}, {5}, {6}, {7}, {8}, {9}, {10}, {11}, {12}, "
-                        + "{13}, {14}, {15}, {16}, {17})",
+                        + "user_rules_left_out, stop_node_kind, start_candidates) values ({0}, {1}, {2}, {3}, {4}, {5}, {6}, {7}, {8}, {9}, {10}, {11}, {12}, "
+                        + "{13}, {14}, {15}, {16}, {17}, {18}, {19})",
                         id, p.pairNo(), p.outcome(), p.reason(), p.pathLevel(), p.pathReason(), p.ruleLevel(), p.ruleReason(),
                         p.verdictLevel(), p.overwatchVerdict(), p.tufinVerdict(), p.overwatchDecided(), p.tufinDecided(),
-                        p.stopDeviceId(), p.stopContext(), p.stopNextUnread(), p.answerOld(), p.userRulesLeftOut());
+                        p.stopDeviceId(), p.stopContext(), p.stopNextUnread(), p.answerOld(), p.userRulesLeftOut(),
+                        p.stopNodeKind(), p.startCandidates());
             }
             db.execute("delete from access_path_comparison where comparison_id in (select c.comparison_id "
                     + "from access_path_comparison c join access_path_run r on r.run_id = c.run_id "
@@ -118,7 +119,8 @@ public final class JooqPathComparisonStore implements PathComparisonStore {
                         text(r, "verdict_level"), text(r, "overwatch_verdict"), text(r, "tufin_verdict"),
                         flag(r, "overwatch_decided"), flag(r, "tufin_decided"), text(r, "stop_device_id"),
                         text(r, "stop_context"), text(r, "stop_next_unread"), flag(r, "answer_old"),
-                        flag(r, "user_rules_left_out")), text(r, "source_ip"), text(r, "destination_ip"), text(r, "service")))
+                        flag(r, "user_rules_left_out"), text(r, "stop_node_kind"), text(r, "start_candidates")),
+                        text(r, "source_ip"), text(r, "destination_ip"), text(r, "service")))
                 .toList());
     }
 }

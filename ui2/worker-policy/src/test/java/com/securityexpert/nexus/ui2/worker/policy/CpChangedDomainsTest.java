@@ -51,6 +51,7 @@ class CpChangedDomainsTest {
         when(transport.connect(any(), any(), any())).thenAnswer(call -> new ConnectResult.Authenticated(() -> UUID.randomUUID().toString()));
         when(transport.execInteractive(any(), any(), any())).thenAnswer(call -> {
             String command = ((ExecSpec) call.getArgument(1)).command(); commands.add(command);
+            if (command.contains("show-access-layers")) return new ExecResult.Completed("{\"from\":0,\"to\":0,\"total\":0,\"access-layers\":[]}", 0);
             if (command.contains("show-domains")) return new ExecResult.Completed("{\"total\":1,\"objects\":[{\"uid\":\"domain-1\",\"name\":\"DOM-TANGO-01\"}]}", 0);
             if (command.contains("show-last-published-session")) return reply == null ? new ExecResult.TimedOut() : new ExecResult.Completed(reply, 0);
             if (command.contains("show-packages")) return new ExecResult.Completed("{\"total\":1,\"from\":1,\"to\":1,\"packages\":[{\"uid\":\"package-1\",\"name\":\"OBJ-POLICY-01\",\"access-layers\":[{\"uid\":\"layer-1\",\"name\":\"OBJ-LAYER-01\"}],\"installation-targets\":[]}]}", 0);
@@ -66,10 +67,48 @@ class CpChangedDomainsTest {
         }
         return commands;
     }
+    /** The layer setting does not move the published-session signal: a reused policy takes it, and counts as newer evidence. */
+    @Test void aReusedPolicyTakesTheCurrentLayerSettingAsNewerEvidence() throws Exception {
+        var base = stored();
+        var before = new PolicySnapshot(base.metadata().withLayerEnds(
+                List.of(new PolicySnapshot.LayerEnd("layer-uid", "drop", List.of("layer-1")))), base.sections(), base.objects(), base.failures());
+        for (var expected : Map.of("drop", "drop", "accept", "accept", "", "unread").entrySet()) {
+            var repository = mock(PolicyCollectionRepository.class);
+            when(repository.saveDomain(any(), anyString(), anyString(), anyBoolean(), nullable(String.class), anyString(), anyInt(), nullable(String.class), anyString())).thenReturn(true);
+            when(repository.previousDomain("source-1", container)).thenReturn(Optional.of(new PolicyCollectionRepository.DomainRun(
+                    true, json.writeValueAsString(CpDomainReuse.signal(json.readTree(SIGNAL))), json.writeValueAsString(List.of(before)))));
+            var reuse = new CpDomainReuse(repository,
+                    new PolicyCollectionRepository.Request("source-1", "", false, PolicyCollectionRepository.Mode.CHANGED_ONLY, "job-1", 7));
+            reuse.begin(container);
+            reuse.layerEnds(container, expected.getKey().isEmpty() ? Map.of() : Map.of("layer-uid", expected.getKey()));
+            var reused = reuse.decide(container, json.readTree(SIGNAL)).get(0);
+            assertEquals(expected.getValue().equals("unread") ? null : expected.getValue(), reused.layerEndAction(reused.sections()));
+            var collected = java.time.Instant.parse(before.metadata().collectedAt());
+            assertEquals(expected.getKey().equals("drop") ? collected : collected.plusNanos(1000),
+                    java.time.Instant.parse(reused.metadata().collectedAt()));
+        }
+    }
+    /** A snapshot stored before the setting was read says so, and is read once more when the setting is there. */
+    @Test void aSnapshotStoredWithoutTheSettingLoadsAsNotReadAndIsReadAgain() throws Exception {
+        String old = json.writeValueAsString(stored()).replace(",\"layerEnds\":[]", "").replace("\"Access\"", "\"CP access layer\"");
+        assertFalse(old.contains("layerEnds"));
+        var loaded = json.readValue(old, PolicySnapshot.class);
+        assertEquals(List.of(), loaded.metadata().layerEnds());
+        assertNull(loaded.layerEndAction(loaded.sections()));
+        var repository = mock(PolicyCollectionRepository.class);
+        when(repository.saveDomain(any(), anyString(), anyString(), anyBoolean(), nullable(String.class), anyString(), anyInt(), nullable(String.class), anyString())).thenReturn(true);
+        when(repository.previousDomain("source-1", container)).thenReturn(Optional.of(new PolicyCollectionRepository.DomainRun(
+                true, json.writeValueAsString(CpDomainReuse.signal(json.readTree(SIGNAL))), "[" + old + "]")));
+        var reuse = new CpDomainReuse(repository,
+                new PolicyCollectionRepository.Request("source-1", "", false, PolicyCollectionRepository.Mode.CHANGED_ONLY, "job-1", 7));
+        reuse.begin(container);
+        reuse.layerEnds(container, Map.of("layer-uid", "drop"));
+        assertNull(reuse.decide(container, json.readTree(SIGNAL)));
+    }
     @Test void unchangedDomainsReuseBothCollectorsWithoutPackagesOrRulebaseReads() throws Exception {
         for (int maximum : List.of(1, 4)) {
             var commands = collect(maximum, PolicyCollectionRepository.Mode.CHANGED_ONLY, SIGNAL, true, true);
-            assertEquals(2, commands.size());
+            assertEquals(3, commands.size());
             assertTrue(commands.stream().noneMatch(c -> c.contains("show-packages") || c.contains("rulebase")));
         }
     }
@@ -171,6 +210,7 @@ class CpChangedDomainsTest {
             when(transport.connect(any(), any(), any())).thenAnswer(call -> new ConnectResult.Authenticated(() -> UUID.randomUUID().toString()));
             when(transport.execInteractive(any(), any(), any())).thenAnswer(call -> {
                 String command = ((ExecSpec) call.getArgument(1)).command(); commands.add(command);
+                if (command.contains("show-access-layers")) return new ExecResult.Completed("{\"from\":0,\"to\":0,\"total\":0,\"access-layers\":[]}", 0);
                 if (command.contains("show-domains")) return new ExecResult.Completed("{\"total\":1,\"objects\":[{\"uid\":\"domain-1\",\"name\":\"DOM-TANGO-01\"}]}", 0);
                 if (command.contains("show-last-published-session")) return new ExecResult.Completed(SIGNAL, 0);
                 return new ExecResult.Completed("{\"total\":0,\"from\":0,\"to\":0,\"objects\":[]}", 0);
@@ -228,6 +268,7 @@ class CpChangedDomainsTest {
             when(transport.connect(any(), any(), any())).thenAnswer(c -> new ConnectResult.Authenticated(() -> UUID.randomUUID().toString()));
             when(transport.execInteractive(any(), any(), any())).thenAnswer(c -> {
                 String command = ((ExecSpec) c.getArgument(1)).command(); commands.add(command);
+                if (command.contains("show-access-layers")) return new ExecResult.Completed("{\"from\":0,\"to\":0,\"total\":0,\"access-layers\":[]}", 0);
                 if (command.contains("show-domains")) return new ExecResult.Completed("{\"total\":2,\"objects\":[{\"uid\":\"domain-1\",\"name\":\"DOM-TANGO-01\"},{\"uid\":\"domain-2\",\"name\":\"DOM-TANGO-02\"}]}", 0);
                 if (command.contains("show-last-published-session")) return new ExecResult.Completed(SIGNAL, 0);
                 if (command.contains("show-packages")) return new ExecResult.Completed("{\"total\":1,\"from\":1,\"to\":1,\"packages\":[{\"uid\":\"package-1\",\"name\":\"OBJ-POLICY-01\",\"access-layers\":[{\"uid\":\"layer-1\",\"name\":\"OBJ-LAYER-01\"}],\"installation-targets\":[]}]}", 0);

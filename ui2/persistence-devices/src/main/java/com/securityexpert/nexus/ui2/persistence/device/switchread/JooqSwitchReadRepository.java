@@ -1,6 +1,7 @@
 package com.securityexpert.nexus.ui2.persistence.device.switchread;
 
 import java.sql.Timestamp;
+import java.time.Instant;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -76,14 +77,15 @@ public final class JooqSwitchReadRepository implements SwitchReadRepository {
             for (String deviceId : deviceIds) {
                 Map<String, ClassRead> classes = new LinkedHashMap<>();
                 for (Record r : dsl.fetch("select distinct on (r.row_id) r.row_id, s.run_id, s.inventory_run_id, r.read_at, "
-                        + "r.skipped_count from switch_read_row r join switch_read_run s on s.run_id = r.run_id "
-                        + "where s.device_id = {0} and r.outcome = 'OK' order by r.row_id, r.read_at desc, s.run_id desc",
+                        + "r.skipped_count, r.outcome from switch_read_row r join switch_read_run s on s.run_id = r.run_id "
+                        + "where s.device_id = {0} and r.outcome in ('OK', 'NOT_APPLICABLE') order by r.row_id, r.read_at desc, s.run_id desc",
                         deviceId)) {
                     String rowId = r.get("row_id", String.class);
                     if (rowIds.contains(rowId)) {
                         classes.put(rowId, new ClassRead(r.get("run_id", String.class),
                                 Optional.ofNullable(r.get("inventory_run_id", String.class)),
-                                r.get("read_at", Timestamp.class).toInstant(), r.get("skipped_count", Integer.class)));
+                                r.get("read_at", Timestamp.class).toInstant(), r.get("skipped_count", Integer.class),
+                                ROW_NOT_APPLICABLE.equals(r.get("outcome", String.class))));
                     }
                 }
                 if (!classes.isEmpty()) out.put(deviceId, classes);
@@ -123,6 +125,16 @@ public final class JooqSwitchReadRepository implements SwitchReadRepository {
     }
 
     @Override
+    public Optional<Instant> latestCompleteReadAt(String deviceId) {
+        return transactions.inTransaction(dsl -> {
+            Record read = dsl.fetchOne("select max(finished_at) as at from switch_read_run where device_id = {0} "
+                    + "and state = {1}", deviceId, STATE_COMPLETE);
+            Timestamp at = read == null ? null : read.get("at", Timestamp.class);
+            return Optional.ofNullable(at).map(Timestamp::toInstant);
+        });
+    }
+
+    @Override
     public Map<String, Summary> summaries(List<String> deviceIds) {
         return transactions.inTransaction(dsl -> {
             Map<String, Summary> out = new LinkedHashMap<>();
@@ -142,7 +154,7 @@ public final class JooqSwitchReadRepository implements SwitchReadRepository {
                 .stream().map(JooqSwitchReadRepository::row).toList();
         List<RowOutcome> classes = dsl.fetch("select distinct on (r.row_id) r.row_id, r.outcome, r.reason, r.item_count, "
                 + "r.skipped_count, r.read_at from switch_read_row r join switch_read_run s on s.run_id = r.run_id "
-                + "where s.device_id = {0} and r.outcome = 'OK' order by r.row_id, r.read_at desc", deviceId)
+                + "where s.device_id = {0} and r.outcome in ('OK', 'NOT_APPLICABLE') order by r.row_id, r.read_at desc", deviceId)
                 .stream().map(JooqSwitchReadRepository::row).toList();
         Record read = dsl.fetchOne("select max(finished_at) as at from switch_read_run where device_id = {0} and state <> 'FAILED'",
                 deviceId);

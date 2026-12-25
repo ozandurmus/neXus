@@ -53,7 +53,15 @@ final class SourceReachFirewalls {
      * {@code words}: which they are and who says so, with the names as this view writes them; empty for a proven walk,
      * whose units the writer names.
      */
-    record Finding(Kind kind, List<String> policies, By by, String words) {
+    /**
+     * {@code untied}: Tufin names a firewall that is no stored policy's, so what every stored policy says does not answer
+     * for the row.
+     */
+    record Finding(Kind kind, List<String> policies, By by, String words, boolean untied) {
+
+        Finding(Kind kind, List<String> policies, By by, String words) {
+            this(kind, policies, by, words, false);
+        }
     }
 
     enum By { ROUTE_WALK, STORED, TUFIN }
@@ -72,6 +80,12 @@ final class SourceReachFirewalls {
     private final Map<String, String> labels;
     private final SourceReachReportBuilder.Masking mask;
     private final Set<Access> wanted = new LinkedHashSet<>();
+    /** Policies an answer that comes in parts has not compared yet. */
+    private Set<String> notEvaluated = Set.of();
+
+    void notEvaluated(Set<String> policies) {
+        notEvaluated = policies;
+    }
 
     SourceReachFirewalls(SourceReachPaths.UnitPolicies unitPolicies, List<SourceReachReportBuilder.Network> networks,
             DcNetworkLookup table, SourceReachTufin tufin, Map<String, String> labels, SourceReachReportBuilder.Masking mask) {
@@ -148,9 +162,7 @@ final class SourceReachFirewalls {
         }
         List<Judged> walked = line.walk() == null ? List.of()
                 : line.walk().ways().stream().map(way -> judge(way, entry, row, line.addresses())).toList();
-        boolean leaves = line.walk() == null
-                ? line.problem() == Problem.NO_TOPOLOGY || line.problem() == Problem.ENTRY_NOT_IN_TOPOLOGY
-                        || line.problem() == Problem.ENTRY_UNIT_UNPROVEN
+        boolean leaves = line.walk() == null ? leaves(line.problem())
                 : walked.stream().anyMatch(SourceReachFirewalls::leaves);
         if (!leaves) return byWalk(entry, line, walked);
 
@@ -182,6 +194,33 @@ final class SourceReachFirewalls {
         if (result == Result.WORKS && found.kind() == Kind.NO_OTHER && crossed.isEmpty()) result = Result.NO_OTHER_FIREWALL;
         if (result == Result.WORKS && line.walk() != null && line.walk().returnDiffers()) result = Result.TO_BE_CHECKED;
         return new Resolved(result, judged, found, true, null);
+    }
+
+    /**
+     * Every policy beside the entry one whose cell {@link #resolve} could read for this line, whatever the cells say: the
+     * ones of the units on the walked ways and, where a way may leave the known topology, the ones named for it. Ask a
+     * separate instance: it collects Tufin accesses as resolving does.
+     */
+    Set<String> mayAsk(String entry, String source, Row row, Line line) {
+        Set<String> out = new LinkedHashSet<>();
+        boolean leaves = line.walk() == null && leaves(line.problem());
+        if (line.walk() != null) {
+            for (Way way : line.walk().ways()) {
+                for (var unit : way.units()) {
+                    String policy = unit.routingOnly() ? null : policyOf(unit.nodeId(), entry);
+                    if (policy != null) out.add(policy);
+                }
+                leaves |= way.end() == End.LEAVES_TOPOLOGY && way.units().stream().allMatch(u -> u.doubts().isEmpty());
+            }
+        }
+        if (leaves) out.addAll(find(entry, source, row, line.addresses()).policies());
+        out.remove(entry);
+        return out;
+    }
+
+    private static boolean leaves(Problem problem) {
+        return problem == Problem.NO_TOPOLOGY || problem == Problem.ENTRY_NOT_IN_TOPOLOGY
+                || problem == Problem.ENTRY_UNIT_UNPROVEN;
     }
 
     private static boolean leaves(Judged way) {
@@ -259,7 +298,8 @@ final class SourceReachFirewalls {
         }
         SourceReachResult.Cell cell = policy.equals(entry) ? row.entry()
                 : row.others().stream().filter(c -> c.policyId().equals(policy)).findFirst().orElse(null);
-        return cell == null ? SourceReachPaths.unknown(policy, "its policy could not be read")
+        return cell == null ? SourceReachPaths.unknown(policy,
+                notEvaluated.contains(policy) ? "its policy is not evaluated yet" : "its policy could not be read")
                 : SourceReachPaths.decision(policy, cell, addresses, SourceReachReportBuilder::intervals);
     }
 
@@ -311,8 +351,11 @@ final class SourceReachFirewalls {
         if (unasked) return unknown("not asked in Tufin");
         for (SourceReachTufin.Said answer : said) {
             if (answer.kind() == SourceReachTufin.Kind.NOT_KNOWN) {
-                return unknown(answer.why() + (answer.unmatched().isEmpty() ? "" : " (" + answer.unmatched().stream()
-                        .map(n -> mask.firewall(n, null, null)).collect(Collectors.joining(", ")) + ")"));
+                if (answer.unmatched().isEmpty()) return unknown(answer.why());
+                String passes = answer.policies().isEmpty() ? "" : "; its path passes " + names(answer.policies());
+                Finding found = unknown(answer.why() + passes + "; not tied to a stored policy: " + answer.unmatched()
+                        .stream().map(n -> mask.firewall(n, null, null)).collect(Collectors.joining(", ")));
+                return new Finding(found.kind(), found.policies(), found.by(), found.words(), true);
             }
         }
         var first = said.get(0);

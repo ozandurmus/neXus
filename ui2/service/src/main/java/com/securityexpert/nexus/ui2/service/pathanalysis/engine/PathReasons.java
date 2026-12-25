@@ -60,6 +60,24 @@ public final class PathReasons {
      * enforcement. (Not {@code FABRIC_REDIRECT_NOT_MODELLED}: that code marks an ACI cutover segment.)
      */
     public static final String FABRIC_POLICY_NOT_MODELLED = "FABRIC_POLICY_NOT_MODELLED";
+    /** Contract evaluation (ACI-contracts amendment 2026-12-25 §6): blocked by the implicit deny. */
+    public static final String FABRIC_CONTRACT_NO_PERMIT = "FABRIC_CONTRACT_NO_PERMIT";
+    /** Blocked by a deny filter. */
+    public static final String FABRIC_CONTRACT_DENY = "FABRIC_CONTRACT_DENY";
+    /** Partly: the first packet passes and the reply does not, or only to particular client ports. */
+    public static final String FABRIC_CONTRACT_RETURN_BLOCKED = "FABRIC_CONTRACT_RETURN_BLOCKED";
+    /** Partly: the first packet passes only from particular source ports. */
+    public static final String FABRIC_CONTRACT_SOURCE_PORT_ONLY = "FABRIC_CONTRACT_SOURCE_PORT_ONLY";
+    /** Something the answer depends on is not read, or not proven absent. */
+    public static final String FABRIC_CONTRACT_NOT_READ = "FABRIC_CONTRACT_NOT_READ";
+    /** A filter, scope, term or flag cannot be decided. */
+    public static final String FABRIC_CONTRACT_NOT_EVALUABLE = "FABRIC_CONTRACT_NOT_EVALUABLE";
+    /** A class or count behind a contract answer is older than the freshness limit or not from the latest run. */
+    public static final String FABRIC_CONTRACT_EVIDENCE_STALE = "FABRIC_CONTRACT_EVIDENCE_STALE";
+    /** The groups the two addresses may belong to do not answer alike (ACI-contracts amendment §3.2). */
+    public static final String FABRIC_GROUP_AMBIGUOUS = "FABRIC_GROUP_AMBIGUOUS";
+    /** No stored group of the side holds the address. */
+    public static final String FABRIC_GROUP_NOT_FOUND = "FABRIC_GROUP_NOT_FOUND";
     /** Several redirect destinations: which one a flow hashes to, in either direction, is not established. */
     public static final String PBR_HASH_SYMMETRY_UNVERIFIED = "PBR_HASH_SYMMETRY_UNVERIFIED";
     /** A failed redirect destination may let traffic pass without the firewall. */
@@ -152,6 +170,10 @@ public final class PathReasons {
     public static final String FABRIC_EVIDENCE_STALE = "FABRIC_EVIDENCE_STALE";
     public static final String FABRIC_EVIDENCE_INCOMPLETE = "FABRIC_EVIDENCE_INCOMPLETE";
     public static final String FABRIC_VRF_UNENFORCED = "FABRIC_VRF_UNENFORCED";
+    /** A decided contract answer is APIC configuration intent, not the rules programmed on a leaf. */
+    public static final String FABRIC_CONTRACTS_FROM_APIC_INTENT = "FABRIC_CONTRACTS_FROM_APIC_INTENT";
+    /** The groups of a decided contract answer were found by address: every candidate pair answered alike. */
+    public static final String FABRIC_GROUP_BY_ADDRESS = "FABRIC_GROUP_BY_ADDRESS";
     /** The hop's next unit comes from a service graph and redirect policy the APIC declares. */
     public static final String FABRIC_REDIRECT_FROM_APIC_INTENT = "FABRIC_REDIRECT_FROM_APIC_INTENT";
 

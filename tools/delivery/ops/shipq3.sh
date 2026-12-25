@@ -4,7 +4,11 @@
 # Pretest reuse (PO decision record 2026-11-24 D3, PO 2026-11-25 option A): when every item of the batch carries
 # harness=PASS and a harness report that is a PASS for the exact tree being shipped (pretest_reuse.py, which applies the
 # harness's own --reuse-report logic), the verdict is written without running jt.sh. Otherwise the pretest runs as
-# before. The ship out file says which path was taken: "PRETEST reused harness report: ..." or "PRETEST ran: ...".
+# before. The ship out file says which path was taken: "PRETEST reused harness report: ...", "PRETEST partial: ..." or
+# "PRETEST ran: ...".
+# Partial (PO 2026-12-25): when every item passed its check and only shared paths moved or both sides changed the same
+# files, pretest_reuse.py answers 3 with a narrow selection (pretest_partial.py) and jt.sh runs that instead of the whole
+# selection; the line is "PRETEST partial: <reason>, <n> test classes, <m> frontend files".
 # NEXUS_SHIP_ITEMS names the batch's ship entries (ship-runner.sh: ship-queue/inflight/<id>).
 # Single-tree reuse (PO decision record 2026-12-02 policy 7): a reused harness report turns the pretest into a smoke --
 # the project-state governance checks jt.sh runs first (the tests on HOST-A, class 53; NEXUS_PRETEST_SMOKE overrides); the
@@ -14,16 +18,32 @@
 . "$(dirname "${BASH_SOURCE[0]}")/ops_lib.sh"
 S=$OPS_STATE/logs; J=$OPS_STATE; REPO=$OPS_REPO
 
-# pretest_decide <worktree> <items-dir> [main-ref]: sets PRETEST_PATH (reused|ran) and PRETEST_WHY; prints the log line.
+# pretest_decide <worktree> <items-dir> [main-ref] [scope]: sets PRETEST_PATH (reused|partial|ran), PRETEST_WHY and, for
+# partial, PRETEST_SELECTION; prints the log line. The partial answer needs <scope> (the batch's scope JSON).
 # With main-ref (the ref the lane was rebased onto) a harness PASS is also reused when main moved without touching the
 # lane (PO 2026-12-05; pretest_reuse.py): the pretest is then the smoke, never a second test pass.
 pretest_decide() {
-  local why
-  if [ -n "$2" ] && why=$(python3 "$OPS_DIR/pretest_reuse.py" --worktree "$1" --items "$2" ${3:+--main-ref "$3"} 2>&1); then
-    PRETEST_PATH=reused; PRETEST_WHY=$why; echo "PRETEST reused harness report: $why"
-  else
-    PRETEST_PATH=ran; PRETEST_WHY=${why:-no batch items given}; echo "PRETEST ran: $PRETEST_WHY"
+  local why="" rc=1
+  PRETEST_SELECTION=""
+  if [ -n "$2" ]; then
+    why=$(python3 "$OPS_DIR/pretest_reuse.py" --worktree "$1" --items "$2" ${3:+--main-ref "$3"} ${4+--scope "$4"} 2>&1)
+    rc=$?
   fi
+  if [ "$rc" = 0 ]; then
+    PRETEST_PATH=reused; PRETEST_WHY=$why; echo "PRETEST reused harness report: $why"
+    return
+  fi
+  if [ "$rc" = 3 ]; then
+    PRETEST_SELECTION=$(printf '%s\n' "$why" | tail -1)
+    case "$PRETEST_SELECTION" in
+      '{"scope": "partial"'*)
+        PRETEST_PATH=partial; PRETEST_WHY=$(printf '%s\n' "$why" | tail -2 | head -1)
+        echo "PRETEST partial: $PRETEST_WHY"
+        return ;;
+    esac
+    PRETEST_SELECTION=""
+  fi
+  PRETEST_PATH=ran; PRETEST_WHY=${why:-no batch items given}; echo "PRETEST ran: $PRETEST_WHY"
 }
 # pretest_record <jt-output>: the line for the ship log (class 21, G1611): where the pretest ran and for how long. jt.sh's
 # last PRETEST-CARRIER line (carrier=hosta | infra | mac, duration_s=N); no such line = the smoke of a reused
@@ -62,10 +82,13 @@ pretest_smoke() {
     else echo "tools-FAIL smoke (exit $rc, HOST-A governance exit $hrc)"; fi; } > "$2"
   [ "$rc" = 0 ] && [ "$hrc" = 0 ]
 }
-# pretest_execute <worktree> <scope> <base-ref> <output>: 0 = green. A reused harness PASS runs only the smoke.
+# pretest_execute <worktree> <scope> <base-ref> <output>: 0 = green. A reused harness PASS runs only the smoke; a partial
+# one runs jt.sh with the narrow selection in place of the scope.
 pretest_execute() {
+  local scope=$2
   if [ "${PRETEST_PATH:-ran}" = reused ]; then pretest_smoke "$1" "$4"; return; fi
-  bash "${NEXUS_JT:-$OPS_DIR/jt.sh}" "$1" "$2" "$3" > "$4" 2>&1
+  [ "${PRETEST_PATH:-ran}" = partial ] && scope=$PRETEST_SELECTION
+  bash "${NEXUS_JT:-$OPS_DIR/jt.sh}" "$1" "$scope" "$3" > "$4" 2>&1
   pretest_green "$4"
 }
 # pretest_run_recorded <worktree> <scope> <base-ref> <output>: pretest_execute, then its carrier line into the ship log.
@@ -282,9 +305,13 @@ if [ -n "$ITEMS" ] && [ -d "$ITEMS" ]; then
 fi
 SCOPE=$(cd $W && python3 tools/delivery/pretest_scope.py --repo $W --base $M --branch HEAD ${LANE_ARGS[@]+"${LANE_ARGS[@]}"} 2>/dev/null)
 [ "${NEXUS_PRETEST_FULL:-0}" = 1 ] && SCOPE='{"scope": "full"}'
+# One line in the ship log: the daytime related selection or the wide set, why, and the nightly state (PO 2026-12-25).
+printf '%s' "$SCOPE" | python3 -c 'import json,sys
+r = json.load(sys.stdin).get("related") or {}
+print("TEST SELECTION %s: %s | %s" % ("related" if r.get("on") else "wide", r.get("why", "-"), r.get("nightly", "nightly: not asked")))' >> $OUT 2>/dev/null
 # NEXUS_PRETEST_FULL=1 asks for the full suite: never reuse then.
 [ "${NEXUS_PRETEST_FULL:-0}" = 1 ] && ITEMS=""
-pretest_decide $W "$ITEMS" $M >> $OUT
+pretest_decide $W "$ITEMS" $M "$SCOPE" >> $OUT
 ( if pretest_run_recorded $W "$SCOPE" "$M" $S/pretest-$LOG.out; then
     [ -n "$AFTER" ] && until grep -q "^DONE" "$AFTER" 2>/dev/null; do sleep 15; done
     # The ship ahead was rolled back: main still holds its change until the queued revert ships, so do not merge on it.

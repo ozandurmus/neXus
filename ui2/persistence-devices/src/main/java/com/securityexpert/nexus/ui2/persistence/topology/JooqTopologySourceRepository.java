@@ -18,7 +18,7 @@ import org.jooq.Record;
 import com.securityexpert.nexus.ui2.persistence.AuditedTransactionBoundary;
 import com.securityexpert.nexus.ui2.persistence.TransactionBoundary;
 
-/** {@link TopologySourceRepository} on PostgreSQL (V439). */
+/** {@link TopologySourceRepository} on PostgreSQL (V439, V451). */
 public final class JooqTopologySourceRepository implements TopologySourceRepository {
 
     static final String START_ACTION = "topology_source_read_start";
@@ -29,14 +29,16 @@ public final class JooqTopologySourceRepository implements TopologySourceReposit
     private static final List<String> TABLES = List.of("ts_aci_object", "ts_aci_subnet", "ts_address", "ts_address_set",
             "ts_route", "ts_contract", "ts_contract_relation", "ts_contract_clause", "ts_filter_entry", "ts_graph_node",
             "ts_device_selection", "ts_redirect_policy", "ts_virtual_server", "ts_binding", "ts_backend_group", "ts_backend",
-            "ts_lb_setting");
+            "ts_lb_setting", "ts_route_domain");
 
     /** Columns that are not text; every value is bound as text and cast. */
     private static final Map<String, String> CASTS = Map.ofEntries(Map.entry("network", "cidr"),
             Map.entry("destination", "cidr"), Map.entry("gateway", "inet"), Map.entry("address", "inet"),
             Map.entry("next_hop", "inet"), Map.entry("ip_pattern", "inet"), Map.entry("ip_mask", "inet"),
             Map.entry("td", "integer"), Map.entry("vlan_id", "integer"), Map.entry("port", "integer"),
-            Map.entry("address_range", "integer"), Map.entry("scope_flags", "text[]"));
+            Map.entry("address_range", "integer"), Map.entry("scope_flags", "text[]"),
+            Map.entry("source_network", "cidr"), Map.entry("parent_td", "integer"), Map.entry("vlan_keys", "text[]"),
+            Map.entry("tcp_rules", "text[]"));
 
     private final TransactionBoundary transactions;
     private final AuditedTransactionBoundary audited;
@@ -161,6 +163,11 @@ public final class JooqTopologySourceRepository implements TopologySourceReposit
     @Override
     public Optional<Run> latestRun(String deviceId) {
         return newestRun(deviceId, "");
+    }
+
+    @Override
+    public Optional<Run> latestFinishedRun(String deviceId) {
+        return newestRun(deviceId, "and state <> 'RUNNING' ");
     }
 
     @Override

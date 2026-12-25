@@ -1,15 +1,25 @@
 package com.securityexpert.nexus.ui2.service.report;
 
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Base64;
+import java.util.BitSet;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.function.BooleanSupplier;
+import java.util.regex.Pattern;
+import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
 import com.securityexpert.nexus.ui2.accesspath.rulequery.Intervals;
@@ -38,18 +48,60 @@ import com.securityexpert.nexus.ui2.service.report.SourceReachReportBuilder.NoEn
  * The "Source reach" screen's answer: the same computation as SRC-01 ({@link SourceReachReportBuilder#compute}), written
  * as data for a matrix. Nothing is stored. A masked view gets the pseudonyms the SRC-01 report gives the same values.
  *
+ * <p>Rows that need a named user are apart: after the others, with their own counts. An answer of every firewall that the
+ * time does not finish comes in parts: it names the policies not compared and carries what the next part needs
+ * ({@code evaluatedPolicyIds}, {@code resume}); the next part says the results as if all had been compared at once.</p>
+ *
  * <p>A row's result is what {@link SourceReachFirewalls} makes of the firewalls the destination sits behind. Where none is
  * named it is {@link #overall}'s rule: never {@code PASSES} where an answer it depends on is not known. {@code tufin} holds
  * the accesses still to ask, as request lists of the access path report; a masked view gets their number only.</p>
  */
 public final class SourceReachView {
 
+    /** Threads one screen answer uses. */
+    public static final int THREADS = SourceReachReportBuilder.THREADS;
     /** Rows one answer carries; the counts cover every computed row. */
     static final int SCREEN_ROWS = 1000;
     /** Choices offered where the inventory names no entry policy. */
     private static final int CANDIDATES = 10;
 
     private SourceReachView() {
+    }
+
+    /** The time of a screen computation is over; a checkpoint throws it. */
+    public static final class TimeUp extends RuntimeException {
+        public TimeUp() {
+            super(null, null, false, false);
+        }
+    }
+
+    /** What an earlier part of an all-firewalls answer says: the policies it compared and its {@code resume}. */
+    public record Earlier(Set<String> answeredPolicies, String resume) {
+    }
+
+    /**
+     * What a later part cannot know without the earlier ones: how they grouped the sources and which rows some compared
+     * firewall did not let pass. {@code rows} tells whether the rows are still the same ones.
+     */
+    private record Resume(String rows, List<Integer> groups, BitSet open) {
+
+        private static final Pattern FORM = Pattern.compile("v1\\.([0-9a-f]{64})\\.([0-9]{1,4}(?:,[0-9]{1,4})*)\\.([A-Za-z0-9_-]*)");
+
+        static Resume parse(String text) {
+            var found = text == null ? null : FORM.matcher(text);
+            if (found == null || !found.matches()) return null;
+            try {
+                return new Resume(found.group(1), Arrays.stream(found.group(2).split(",")).map(Integer::valueOf).toList(),
+                        BitSet.valueOf(Base64.getUrlDecoder().decode(found.group(3))));
+            } catch (IllegalArgumentException unreadable) {
+                return null;
+            }
+        }
+
+        String text() {
+            return "v1." + rows + "." + groups.stream().map(String::valueOf).collect(Collectors.joining(",")) + "."
+                    + Base64.getUrlEncoder().withoutPadding().encodeToString(open.toByteArray());
+        }
     }
 
     /** The access path run ids of a request; {@code null}: not that. */
@@ -70,15 +122,52 @@ public final class SourceReachView {
     public static Map<String, Object> of(SourceReachReportBuilder.Source source, List<DeviceSummaryRecord> listed,
             String sourceAddresses, String policyId, List<String> tufinRuns, boolean masked, Instant now,
             Runnable checkpoint) {
-        Computed computed = SourceReachReportBuilder.compute(source, sourceAddresses, policyId, listed, now,
-                SourceReachEvaluator.MAX_ROWS, checkpoint);
+        return of(source, listed, sourceAddresses, policyId, tufinRuns, masked, true, 1, now, checkpoint);
+    }
+
+    /**
+     * The screen's answer.
+     *
+     * @param allFirewalls {@code true}: every row against every firewall policy; {@code false}, the first answer: each row
+     *                     against the firewalls on its known path only, the policies not read are named
+     * @param threads      policies read and compared at a time, at most {@link SourceReachReportBuilder#THREADS}
+     */
+    public static Map<String, Object> of(SourceReachReportBuilder.Source source, List<DeviceSummaryRecord> listed,
+            String sourceAddresses, String policyId, List<String> tufinRuns, boolean masked, boolean allFirewalls,
+            int threads, Instant now, Runnable checkpoint) {
+        return of(source, listed, sourceAddresses, policyId, tufinRuns, masked, allFirewalls, threads, now, checkpoint,
+                () -> false, null);
+    }
+
+    /**
+     * The same, in parts where {@code allFirewalls} and the time for comparing runs out.
+     *
+     * @param late    whether the time for comparing is over; each part compares at least one more policy
+     * @param earlier {@code null} for the first part
+     */
+    public static Map<String, Object> of(SourceReachReportBuilder.Source source, List<DeviceSummaryRecord> listed,
+            String sourceAddresses, String policyId, List<String> tufinRuns, boolean masked, boolean allFirewalls,
+            int threads, Instant now, Runnable timeLimit, BooleanSupplier late, Earlier earlier) {
+        Resume resume = earlier == null ? null : Resume.parse(earlier.resume());
+        if (earlier != null && (resume == null || !allFirewalls)) {
+            throw new ReportService.Refusal(400, "BAD_REQUEST", "Not the rest of an all-firewalls answer");
+        }
+        Set<String> answered = earlier == null ? Set.of() : earlier.answeredPolicies();
+        // Once every firewall that could be is compared, writing the answer is not cut off any more.
+        boolean[] writing = {false};
+        Runnable checkpoint = () -> {
+            if (!writing[0]) timeLimit.run();
+        };
+        int workers = Math.min(threads, SourceReachReportBuilder.THREADS);
+        SourceReachReportBuilder.Located located =
+                SourceReachReportBuilder.locate(source, sourceAddresses, policyId, listed, checkpoint);
         Masking mask = masked ? source.masking() : Masking.NONE;
-        Map<String, String> labels = SourceReachReportBuilder.labels(computed.catalog(), computed.devices(), mask);
+        Map<String, String> labels = SourceReachReportBuilder.labels(located.catalog(), located.devices(), mask);
 
         TopologyGraph graph = source.topology().orElse(null);
         RouteFollower follower = graph == null ? null : new RouteFollower(graph, now, RouteFollower.DEFAULT_WALKS);
         SourceReachPaths.UnitPolicies unitPolicies = graph == null ? SourceReachPaths.UnitPolicies.NONE
-                : SourceReachPaths.unitPolicies(graph, computed.firewalls(), computed.runs()::get, computed.virtualSystems());
+                : SourceReachPaths.unitPolicies(graph, located.firewalls(), located.runs()::get, located.virtualSystems());
         DcNetworkLookup table = null;
         boolean tableUnread = false;
         try {
@@ -87,29 +176,101 @@ public final class SourceReachView {
             tableUnread = true;
         }
         SourceReachTufin tufin = new SourceReachTufin(source.tufinAnswers(tufinRuns),
-                () -> SourceReachReportBuilder.ruleUids(source, computed.firewalls(), checkpoint));
-        SourceReachFirewalls firewalls = new SourceReachFirewalls(unitPolicies, computed.networks(), table, tufin, labels,
+                () -> SourceReachReportBuilder.tufinRules(source, located.firewalls(), workers, checkpoint));
+        SourceReachFirewalls firewalls = new SourceReachFirewalls(unitPolicies, located.networks(), table, tufin, labels,
                 mask);
 
-        Map<String, Integer> results = new HashMap<>();
-        int notCompared = 0;
+        // A route is walked once: what a row is compared with and what the answer says of it come from the same lines.
+        Map<List<String>, List<SourceReachPaths.Line>> walked = new HashMap<>();
+        SourceReachReportBuilder.Walked lineOf = (entry, from, ofRows) -> walked.computeIfAbsent(List.of(entry, from),
+                k -> SourceReachReportBuilder.lines(follower, unitPolicies.byUnit(), entry, from, ofRows));
+        SourceReachFirewalls onPath = new SourceReachFirewalls(unitPolicies, located.networks(), table, tufin, labels, mask);
+        SourceReachReportBuilder.Needs needs = (entry, from, ofRows) -> {
+            List<Set<String>> out = new ArrayList<>();
+            ofRows.forEach(row -> out.add(new LinkedHashSet<>()));
+            for (SourceReachPaths.Line line : lineOf.lines(entry, from, ofRows)) {
+                checkpoint.run();
+                Row row = ofRows.get(line.row());
+                if (row.state() == RowState.COMPARED) out.get(line.row()).addAll(onPath.mayAsk(entry, from, row, line));
+            }
+            return out;
+        };
+        List<String> entered = located.pasted().sources().stream()
+                .filter(s -> located.byEntry().values().stream().anyMatch(list -> list.contains(s))).toList();
+        Map<String, Integer> previousGroups = new HashMap<>();
+        for (int i = 0; resume != null && i < Math.min(entered.size(), resume.groups().size()); i++) {
+            previousGroups.put(entered.get(i), resume.groups().get(i));
+        }
+        Computed computed = SourceReachReportBuilder.evaluate(source, located, now, SourceReachEvaluator.MAX_ROWS, needs,
+                workers, checkpoint,
+                allFirewalls ? new SourceReachReportBuilder.Partial(answered, previousGroups, late) : null);
+        writing[0] = allFirewalls;
+        if (allFirewalls) firewalls.notEvaluated(Set.copyOf(computed.notEvaluated()));
+
+        // Where each source's rows start in the bits of a resume, and which rows these are.
+        Map<String, Integer> offsets = new HashMap<>();
+        List<Integer> groupOf = new ArrayList<>();
+        MessageDigest digest = sha256();
+        int offset = 0;
+        for (String text : entered) {
+            for (int g = 0; g < computed.groups().size(); g++) {
+                Group group = computed.groups().get(g);
+                if (!group.sources().contains(text)) continue;
+                offsets.put(text, offset);
+                offset += group.rows().size();
+                groupOf.add(g);
+                StringBuilder rowsOfSource = new StringBuilder(group.entry().metadata().id()).append('\n');
+                group.rows().forEach(r -> rowsOfSource.append(r.entryRule().ruleId()).append('|').append(r.state())
+                        .append('|').append(r.needsUser()).append('|').append(r.services()).append('\n'));
+                digest.update(rowsOfSource.toString().getBytes(StandardCharsets.UTF_8));
+            }
+        }
+        String sameRows = HexFormat.of().formatHex(digest.digest());
+        if (resume != null && !resume.rows().equals(sameRows)) {
+            throw new ReportService.Refusal(409, "SOURCE_REACH_CHANGED",
+                    "The stored policies changed since the first part of this answer. Press Show again.");
+        }
+        BitSet open = resume == null ? new BitSet() : (BitSet) resume.open().clone();
+        for (Group group : computed.groups()) {
+            for (String text : group.sources()) {
+                for (int r = 0; r < group.rows().size(); r++) {
+                    if (group.rows().get(r).others().stream().anyMatch(c -> c.value() != CellValue.PASSES)) {
+                        open.set(offsets.get(text) + r);
+                    }
+                }
+            }
+        }
+
+        // Index 0: rows the source address decides; index 1: rows that also need a user.
+        List<Map<String, Integer>> results = List.of(new HashMap<>(), new HashMap<>());
+        List<Map<String, Integer>> whyUnknown = List.of(new HashMap<>(), new HashMap<>());
+        int[] notCompared = {0, 0};
+        int[] moreRows = {0, 0};
+        int userRows = 0;
         Map<String, Integer> holds = new HashMap<>();
         Map<Cell, Integer> cellIndex = new HashMap<>();
         List<Map<String, Object>> cells = new ArrayList<>();
         List<Map<String, Object>> rows = new ArrayList<>();
         List<Map<String, Object>> groups = new ArrayList<>();
-        int moreRows = 0;
-        var followed = SourceReachReportBuilder.follow(computed, follower, unitPolicies.byUnit());
-        for (int g = 0; g < followed.size(); g++) {
+        var followed = SourceReachReportBuilder.follow(computed, lineOf);
+        for (var same : followed) {
+            Group group = same.group();
+            groups.add(group(group, same.sources(), group.entry().metadata().id(), labels, mask));
+            userRows += (int) group.rows().stream().filter(Row::needsUser).count() + group.userRowsLeftOut();
+        }
+        // The rows the source address decides first, over every source; then the ones that also need a user.
+        for (int apart = 0; apart < 2; apart++) {
+          for (int g = 0; g < followed.size(); g++) {
             checkpoint.run();
             Group group = followed.get(g).group();
             String entry = group.entry().metadata().id();
-            groups.add(group(group, followed.get(g).sources(), entry, labels, mask));
+            int from = offsets.get(followed.get(g).sources().get(0));
             Map<Integer, List<SourceReachPaths.Line>> lines = new HashMap<>();
             followed.get(g).lines().forEach(l -> lines.computeIfAbsent(l.row(), k -> new ArrayList<>()).add(l));
-            for (List<Integer> indexes : SourceReachReportBuilder.byRule(group).values()) {
+            for (List<Integer> indexes : SourceReachReportBuilder.byRule(group, apart == 1)) {
                 for (int index : indexes) {
                     Row row = group.rows().get(index);
+                    Set<String> unknownBecause = new LinkedHashSet<>();
                     Set<String> values = new LinkedHashSet<>();
                     Set<String> holding = new LinkedHashSet<>();
                     Set<String> crossed = new LinkedHashSet<>();
@@ -117,7 +278,11 @@ public final class SourceReachView {
                     for (SourceReachPaths.Line line : lines.getOrDefault(index, List.of())) {
                         if (row.state() != RowState.COMPARED) continue;
                         var resolved = firewalls.resolve(group, followed.get(g).sources().get(0), line);
-                        values.add(value(resolved.result(), row, entry));
+                        String value = value(resolved.result(), row, entry,
+                                comparedWithAll(row, entry, computed, answered) && !resolved.finding().untied(),
+                                open.get(from + index));
+                        values.add(value);
+                        if (CellValue.UNKNOWN.name().equals(value)) unknownBecause.addAll(reasons(row, resolved));
                         String behind = behind(resolved, entry, firewalls);
                         holding.add(behind);
                         crossed.addAll(resolved.finding().policies());
@@ -133,11 +298,14 @@ public final class SourceReachView {
                     if (sitsBehind == null) holding.stream().filter(Objects::nonNull).forEach(crossed::add);
                     else crossed.remove(sitsBehind);
                     crossed.remove(entry);
-                    if (result == null) notCompared++;
-                    else results.merge(result, 1, Integer::sum);
+                    if (result == null) notCompared[apart]++;
+                    else results.get(apart).merge(result, 1, Integer::sum);
+                    if (CellValue.UNKNOWN.name().equals(result)) {
+                        for (String reason : unknownBecause) whyUnknown.get(apart).merge(reason, 1, Integer::sum);
+                    }
                     if (sitsBehind != null) holds.merge(sitsBehind, 1, Integer::sum);
                     if (rows.size() >= SCREEN_ROWS) {
-                        moreRows++;
+                        moreRows[apart]++;
                         continue;
                     }
                     List<Integer> others = new ArrayList<>();
@@ -145,6 +313,7 @@ public final class SourceReachView {
                     Map<String, Object> line = rule(row.entryRule(), mask);
                     line.put("group", g);
                     line.put("sourceProven", row.sourceProven());
+                    line.put("needsUser", row.needsUser());
                     line.put("destination", SourceReachReportBuilder.destination(mask, row.destination()));
                     line.put("addresses", SourceReachReportBuilder.addresses(mask, row.addresses()));
                     line.put("services", row.services());
@@ -158,26 +327,23 @@ public final class SourceReachView {
                     rows.add(line);
                 }
             }
+          }
         }
 
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("computedAt", now.toString());
         out.put("limitation", SourceReachResult.LIMITATION);
-        Map<String, Object> counts = new LinkedHashMap<>();
-        counts.put("reachable", results.getOrDefault("PASSES", 0) + results.getOrDefault("NO_OTHER_FIREWALL", 0));
-        counts.put("partly", results.getOrDefault("PARTLY", 0));
-        counts.put("blocked", results.getOrDefault("BLOCKED", 0));
-        counts.put("undecided", results.getOrDefault("UNKNOWN", 0));
-        counts.put("notCompared", notCompared);
-        if (results.containsKey("TO_BE_CHECKED")) counts.put("toBeChecked", results.get("TO_BE_CHECKED"));
-        if (results.containsKey("NOT_THROUGH_ENTRY")) counts.put("notThroughEntry", results.get("NOT_THROUGH_ENTRY"));
-        out.put("counts", counts);
+        out.put("counts", counts(results.get(0), notCompared[0], whyUnknown.get(0)));
+        Map<String, Object> userCounts = counts(results.get(1), notCompared[1], whyUnknown.get(1));
+        userCounts.put("rows", userRows);
+        out.put("userCounts", userCounts);
         ages(out, computed);
         out.put("columns", columns(computed, labels, holds));
         out.put("groups", groups);
         out.put("rows", rows);
         out.put("cells", cells);
-        out.put("moreRows", moreRows);
+        out.put("moreRows", moreRows[0]);
+        out.put("userMoreRows", moreRows[1]);
         Map<String, Object> asked = new LinkedHashMap<>();
         asked.put("accesses", firewalls.unasked().size());
         // The request lists carry real addresses, and a masked session starts no run.
@@ -200,19 +366,76 @@ public final class SourceReachView {
         out.put("policiesNotRead", computed.unavailable().stream().map(labels::get).sorted().toList());
         out.put("policiesWithoutNetworks", computed.withoutNetworks().stream().map(labels::get).sorted().toList());
         out.put("firewallPolicies", computed.firewalls().size());
+        out.put("allFirewalls", allFirewalls);
+        out.put("policiesNotEvaluated", computed.notEvaluated().stream().map(labels::get).sorted().toList());
+        if (allFirewalls && !computed.notEvaluated().isEmpty()) {
+            out.put("evaluatedPolicyIds", Stream.concat(answered.stream(), computed.compared().stream())
+                    .filter(id -> computed.firewalls().stream().anyMatch(p -> p.id().equals(id))).distinct().sorted()
+                    .toList());
+            out.put("resume", new Resume(sameRows, groupOf, open).text());
+        }
         return out;
     }
 
     // ------------------------------------------------------------------ what the firewalls make of a row
 
-    private static String value(SourceReachPaths.Result result, Row row, String entry) {
+    /** Whether every other firewall policy that could be read was compared, in this part or an earlier one. */
+    private static boolean comparedWithAll(Row row, String entry, Computed computed, Set<String> answered) {
+        Set<String> here = row.others().stream().map(Cell::policyId).collect(Collectors.toSet());
+        return computed.firewalls().stream().map(PolicySnapshot.Metadata::id)
+                .filter(id -> !id.equals(entry) && !computed.unavailable().contains(id))
+                .allMatch(id -> here.contains(id) || answered.contains(id));
+    }
+
+    /** @param openElsewhere some compared firewall, in this part or an earlier one, does not let all of the row pass */
+    private static String value(SourceReachPaths.Result result, Row row, String entry, boolean comparedWithAll,
+            boolean openElsewhere) {
         return switch (result) {
             case WORKS -> CellValue.PASSES.name();
             case PARTLY, BLOCKED, NO_OTHER_FIREWALL, NOT_THROUGH_ENTRY, TO_BE_CHECKED -> result.name();
             case RULES_UNKNOWN, NOT_COMPARED -> CellValue.UNKNOWN.name();
             // No firewall is named: the entry policy's answer only where no other one can change it.
-            case PATH_NOT_KNOWN, NOT_COMPUTED -> overall(row, entry, null).name();
+            // While firewalls are not evaluated, only the entry policy's own block is known to hold.
+            case PATH_NOT_KNOWN, NOT_COMPUTED -> row.entry().value() == CellValue.BLOCKED ? CellValue.BLOCKED.name()
+                    : comparedWithAll && !openElsewhere ? overall(row, entry, null).name() : CellValue.UNKNOWN.name();
         };
+    }
+
+    /** Why one line of a row is not known: the entry policy's reasons, else those of the firewalls on the way. */
+    private static List<String> reasons(Row row, SourceReachFirewalls.Resolved resolved) {
+        if (row.entry().value() == CellValue.UNKNOWN) return row.entry().reasons();
+        List<String> out = resolved.judged().stream().flatMap(j -> j.decisions().stream())
+                .filter(d -> d.value() == CellValue.UNKNOWN).flatMap(d -> d.reasons().stream()).distinct().toList();
+        return out.isEmpty() ? List.of("the firewall in front of the destination is not known") : out;
+    }
+
+    private static Map<String, Object> counts(Map<String, Integer> results, int notCompared, Map<String, Integer> why) {
+        Map<String, Object> counts = new LinkedHashMap<>();
+        counts.put("reachable", results.getOrDefault("PASSES", 0) + results.getOrDefault("NO_OTHER_FIREWALL", 0));
+        counts.put("partly", results.getOrDefault("PARTLY", 0));
+        counts.put("blocked", results.getOrDefault("BLOCKED", 0));
+        counts.put("undecided", results.getOrDefault("UNKNOWN", 0));
+        counts.put("notCompared", notCompared);
+        if (results.containsKey("TO_BE_CHECKED")) counts.put("toBeChecked", results.get("TO_BE_CHECKED"));
+        if (results.containsKey("NOT_THROUGH_ENTRY")) counts.put("notThroughEntry", results.get("NOT_THROUGH_ENTRY"));
+        // The two most frequent reasons of the rows that are not known, each with its rows.
+        counts.put("reasons", why.entrySet().stream()
+                .sorted(Map.Entry.<String, Integer>comparingByValue().reversed().thenComparing(Map.Entry.comparingByKey()))
+                .limit(2).map(e -> {
+                    Map<String, Object> reason = new LinkedHashMap<>();
+                    reason.put("reason", e.getKey());
+                    reason.put("rows", e.getValue());
+                    return reason;
+                }).toList());
+        return counts;
+    }
+
+    private static MessageDigest sha256() {
+        try {
+            return MessageDigest.getInstance("SHA-256");
+        } catch (NoSuchAlgorithmException impossible) {
+            throw new IllegalStateException(impossible);
+        }
     }
 
     /** One row whose destination the routes split: only what holds on every part is stated. */
@@ -315,12 +538,14 @@ public final class SourceReachView {
         out.put("policyId", cell.policyId());
         out.put("value", cell.value().name());
         out.put("reasons", cell.reasons());
+        String layers = SourceReachReportBuilder.layerWords(cell, mask);
+        if (!layers.isEmpty()) out.put("layerWords", layers);
         out.put("ports", cell.ports().stream().map(result -> {
             Map<String, Object> port = new LinkedHashMap<>();
             port.put("verdict", result.verdict().name());
             port.put("ports", result.ports());
             port.put("addresses", SourceReachReportBuilder.addresses(mask, result.addresses()));
-            port.put("reason", result.reason());
+            port.put("reason", com.securityexpert.nexus.ui2.accesspath.sourcereach.SourceReachResult.projectedReason(result.reason(), mask::section));
             port.put("rule", result.rule() == null ? null : rule(result.rule(), mask));
             return port;
         }).toList());
@@ -338,6 +563,9 @@ public final class SourceReachView {
         out.put("entryRules", group.entryRules());
         out.put("destinationAnyRules", group.destinationAny());
         out.put("destinationsNotComputed", group.rowsLeftOut());
+        out.put("userEntryRules", group.userEntryRules());
+        out.put("userDestinationAnyRules", group.userDestinationAny());
+        out.put("userDestinationsNotComputed", group.userRowsLeftOut());
         return out;
     }
 

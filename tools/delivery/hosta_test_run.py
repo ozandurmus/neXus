@@ -13,14 +13,25 @@ several Jobs side by side -- the Java tasks and the integration phase packed lon
 (NEXUS_TEST_VITEST_POD, default 1) -- one ssh session each, and their summaries merge into the one JSON line below with
 the same contract (status, counts, failed names); `shards` and `shard_plan` add per-pod timings.
 NEXUS_TEST_SHARDS=1 NEXUS_TEST_VITEST_POD=0 is the former one-Job run.
+A whole-suite integration phase is itself split into parts by test class when two or more pods with a database fit
+(NEXUS_TEST_INTEGRATION_PARTS, 1 = off); a PASS that lacks a report for a planned class is ERROR class_missing.
 
   0 PASS   1 FAIL (a test or compile failure in the candidate)   2 ERROR / TIMEOUT (runner, host or transport)
   3 NOT_CONFIGURED / IMAGE_STALE (the host cannot run this tree yet: run the same scope on the Mac instead)
 
   hosta_test_run.py --repo <worktree> [--commit SHA] [--base origin/main] [--java scoped|full|none]
                     [--tasks :<module>:test,...] [--integration] [--integration-tests a.b.FooTest,...] [--vitest] [--tsc] [--pytest] [--governance]
+                    [--compile :<module>:testClasses,...] [--test-classes :<module>:test=a.b.FooTest,...]
+                    [--vitest-files tests/a.test.tsx,...] [--vitest-related src/a.tsx,...]
                     [--build] [--time-shift tests/a.test.tsx,... [--time-shift-days 30]]
                     [--timeout 2700] [--origin lane|harness|pretest] [--passed-shards FILE]
+
+Narrow run (PO 2026-12-25, the ship's partial pretest; all three need --tasks): `--compile` adds compile-only Gradle tasks,
+`--test-classes` runs only the named classes of a `--tasks` task (a task not named there runs whole), `--vitest-files`
+runs only those vitest files (implies --vitest), `--vitest-related` runs `vitest related` over those files.
+
+Related selection (PO 2026-12-25): `--java scoped` without any of these takes pretest_scope.py's related selection when it
+is on (the narrow keys above), else the wide one.
 
 Origin (ship failure class 52, 2026-12-10): `--origin` (or NEXUS_TEST_ORIGIN; default `lane`) labels every Job of the run
 `nexus-test/origin=<origin>` so the pods in use can be counted by who asked. `pretest` (the ship pretest, jt_hosta.py) runs
@@ -68,6 +79,7 @@ import sys
 import threading
 import time
 import uuid
+import zlib
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[1]
@@ -209,14 +221,28 @@ class PassedShards:
 
 
 def build_scope(repo, base, java, integration, vitest, scope_of=None, tasks=None, tsc=False, pytest_phase=False,
-                governance=False, build=False, time_shift=None, pytest_targets=None, integration_tests=None):
+                governance=False, build=False, time_shift=None, pytest_targets=None, integration_tests=None,
+               compile_tasks=None, test_classes=None, vitest_files=None, vitest_related=None):
     """The host-side scope object. `java scoped` follows pretest_scope.py and falls back to full exactly as it says;
     its frontend verdict turns vitest on (never off). `tasks` (the lane harness's module_tests check) names the Gradle
     test tasks outright: pretest_scope.py is not asked and the scope check below still refuses anything but
     `:<module>:test` and `:integration-tests:test`. `tsc`, `pytest_phase` and `governance` are never derived: the caller
     asks for them, and a scope without them keeps exactly its former four keys; so are `build` and `time_shift`
-    ({"days", "files"}, class 53)."""
+    ({"days", "files"}, class 53). A `java scoped` call without explicit tasks or narrow arguments takes the related
+    selection when pretest_scope.related_of offers one (PO 2026-12-25)."""
     task_scope = None
+    if java == "scoped" and scope_of is None and not (tasks or compile_tasks or test_classes or vitest_files or vitest_related):
+        paths = pretest_scope.changed_paths(Path(repo), base, "HEAD")
+        wide = pretest_scope.full("git diff failed") if paths is None else pretest_scope.scope_for(paths, Path(repo))
+        related = pretest_scope.related_of(wide, Path(repo), base) if paths is not None else {"on": False}
+        scope_of = lambda _repo, _base: wide  # noqa: E731 -- computed once
+        if related.get("on"):
+            tell("[hosta-test] test selection: %s | %s" % (related["why"], related.get("nightly", "")))
+            tasks, compile_tasks = related["tasks"], related["compile"]
+            test_classes = ["%s=%s" % (task, name) for task, names in related["test_filters"].items() for name in names]
+            vitest = vitest or bool(wide.get("frontend"))
+            if wide.get("frontend"):
+                vitest_files, vitest_related = related.get("vitest_files"), related.get("vitest_related")
     extras = {k: True for k, on in (("tsc", tsc), ("pytest", pytest_phase), ("governance", governance), ("build", build))
               if on}
     if pytest_targets:
@@ -226,6 +252,22 @@ def build_scope(repo, base, java, integration, vitest, scope_of=None, tasks=None
         extras[remote.INTEGRATION_TESTS_KEY] = list(integration_tests)
     if time_shift:
         extras[remote.TIME_SHIFT_KEY] = time_shift
+    if (compile_tasks or test_classes) and not tasks:
+        raise ValueError("a narrow java run needs explicit tasks")
+    if compile_tasks:
+        extras[remote.COMPILE_KEY] = list(compile_tasks)
+    if test_classes:
+        filters = {}
+        for entry in test_classes:
+            task, _, name = entry.partition("=")
+            filters.setdefault(task, []).append(name)
+        extras[remote.TEST_FILTERS_KEY] = filters
+    if vitest_files:
+        vitest = True
+        extras[remote.VITEST_FILES_KEY] = list(vitest_files)
+    if vitest_related:
+        vitest = True
+        extras[remote.VITEST_RELATED_KEY] = list(vitest_related)
     if tasks:
         if java != "scoped":
             raise ValueError("explicit tasks need a scoped java run")
@@ -262,12 +304,19 @@ def payload(scope, origin="lane"):
     import yaml  # the repository's test and tooling dependency (requirements-dev.txt)
     job, = [d for d in yaml.safe_load_all(JOB_TEMPLATE.read_text()) if d]
     files = {name: (HERE / name).read_text() for name in remote.RUNNER_FILES}
-    return base64.b64encode(json.dumps({"job": job, "files": files, "scope": scope,
-                                        "origin": remote.validate_origin(origin)}).encode()).decode()
+    text = json.dumps({"job": job, "files": files, "scope": scope, "origin": remote.validate_origin(origin)})
+    # Compressed: the whole command is one argument of at most 128 KiB, and a related selection names many classes.
+    return base64.b64encode(zlib.compress(text.encode(), 9)).decode()
+
+
+def host_code():
+    """The host side's source without its comment-only lines: the whole command is one argument of at most 128 KiB."""
+    source = (HERE / "hosta_test_run_remote.py").read_text()
+    return "".join(line for line in source.splitlines(True) if not line.lstrip().startswith("#"))
 
 
 def remote_command(name, commit, tree, deadline_s, data):
-    code = (HERE / "hosta_test_run_remote.py").read_text()
+    code = host_code()
     return " ".join(shlex.quote(p) for p in ("python3", "-I", "-c", code, name, commit, tree, str(deadline_s), data))
 
 
@@ -421,6 +470,29 @@ def candidate_modules(repo, commit):
                    if re.fullmatch(r"ui2/[a-z0-9-]+/build\.gradle\.kts", p)})
 
 
+# A test method annotation at the start of a line. A class that only inherits its tests is not named here: it runs in the
+# part that takes the rest.
+TEST_ANNOTATION = r"^[[:space:]]*@(Test|ParameterizedTest|RepeatedTest|TestFactory|TestTemplate)([^A-Za-z]|$)"
+INTEGRATION_SOURCES = "ui2/integration-tests/src/test/java/"
+
+
+def candidate_integration_classes(repo, commit):
+    """The candidate's integration test classes (qualified names): the sources under INTEGRATION_SOURCES at <commit> that
+    hold a test annotation, abstract classes left out. [] when Git cannot answer (the phase then stays one unit)."""
+    def listed(pattern):
+        found = git(repo, "grep", "-l", "-E", "-e", pattern, commit, "--", INTEGRATION_SOURCES)
+        if found.returncode not in (0, 1):
+            raise ValueError("git grep")
+        return {line.split(":", 1)[1] for line in found.stdout.splitlines() if line.endswith(".java")}
+    try:
+        files = listed(TEST_ANNOTATION)
+        abstract = listed(r"^(public[[:space:]]+)?abstract[[:space:]]+(static[[:space:]]+)?class[[:space:]]")
+    except (ValueError, subprocess.SubprocessError, OSError):
+        return []
+    names = [p[len(INTEGRATION_SOURCES):-len(".java")].replace("/", ".") for p in sorted(files - abstract)]
+    return [n for n in names if remote.INTEGRATION_TEST_CLASS.fullmatch(n)]
+
+
 def shard_quota(origin="lane", quota=None):
     """The quota a run of this origin is planned for: the namespace quota, with `pods` cut to the lane pod maximum for a
     lane or harness run (the host side holds them to it anyway; planning for it avoids a shard that only waits)."""
@@ -435,9 +507,13 @@ def shard_plan(repo, commit, scope, env=None, origin="lane"):
     files cannot be read: sharding is a speed-up, never a reason for a run to fail."""
     try:
         conf = test_shards.settings(env)
+        classes = candidate_integration_classes(repo, commit) \
+            if scope["integration"] and not scope.get(remote.INTEGRATION_TESTS_KEY) else []
+        class_seconds, overhead_s = test_shards.load_integration(conf["durations"])
         return test_shards.plan(scope, candidate_modules(repo, commit), test_shards.load_durations(conf["durations"]),
                                 conf["default_s"], conf["shards"], shard_quota(origin),
-                                test_shards.load_pod_max(), test_shards.load_template(), conf["vitest_pod"])
+                                test_shards.load_pod_max(), test_shards.load_template(), conf["vitest_pod"],
+                                classes=classes, class_seconds=class_seconds, overhead_s=overhead_s, parts=conf["parts"])
     except (OSError, ValueError, KeyError, TypeError) as error:
         return {"shards": [scope], "java_pods": 1, "vitest_pod": False, "loads": [],
                 "why": "one Job: no shard plan (%s)" % str(error)[:80]}
@@ -472,8 +548,29 @@ def merge_results(results, commit, tree):
     return merged
 
 
+def verify_parts(result, plan):
+    """A split integration phase must report every class the plan named: a PASS that lacks one is an ERROR
+    (`class_missing`), never a silent gap. Adds `integration_parts` (parts and class counts) to the result."""
+    planned = set(plan["integration_classes"])
+    phases = (result.get("summary") or {}).get("phases") or []
+    phase = next((p for p in phases if p["name"] == "integration"), None)
+    reported = set((phase or {}).get("classes") or {})
+    missing = planned - reported
+    result["integration_parts"] = {"parts": plan["integration_parts"], "planned_classes": len(planned),
+                                   "reported_classes": len(reported), "missing": sorted(missing)[:test_shards.MAX_FAILED]}
+    if result["status"] == "PASS" and missing:
+        result.update(status="ERROR", reason="class_missing")
+        result["summary"]["status"] = "ERROR"
+        if phase:
+            phase.update(status="ERROR", reason="class_missing")
+            phase.pop("flaky", None)
+
+
 def _shard_report(result, scope):
     """What the caller may keep per shard: names, scope, status and timings; never more than the summary carries."""
+    part = scope.get(remote.INTEGRATION_PART_KEY)
+    if part:          # the report keeps how many classes the part names, not the names
+        scope = dict(scope, integration_part={"mode": part["mode"], "classes": len(part["classes"])})
     report = {"run": result.get("run", ""), "scope": scope, "status": result.get("status"),
               "reason": result.get("reason"), "wall_s": result.get("wall_s")}
     for key in (*TIME_KEYS, "taken_over"):
@@ -537,6 +634,8 @@ def run(repo, commit, scope, timeout_s, host, out=sys.stdout, clock=time.monoton
         result, reports = run_shards(repo, commit, tree, plan["shards"], timeout_s, host, clock=clock, origin=origin,
                                      passed=PassedShards(passed_shards, tree) if passed_shards else None)
         result["shards"] = reports
+        if plan.get("integration_classes"):
+            verify_parts(result, plan)
     result["shard_plan"] = {"java_pods": plan["java_pods"], "vitest_pod": plan["vitest_pod"], "why": plan["why"]}
     result["scope"] = scope
     result["origin"] = origin
@@ -562,6 +661,12 @@ def main(argv=None):
     parser.add_argument("--pytest", action="store_true", help="run the Python tooling regression (live_tooling_regression)")
     parser.add_argument("--pytest-targets", default="", help="comma-separated tools/test files for a bounded HOST-A pytest diagnostic")
     parser.add_argument("--governance", action="store_true", help="run the project-state, budget and cold-start tests")
+    parser.add_argument("--compile", default="", help="comma-separated compile-only tasks (:<module>:testClasses)")
+    parser.add_argument("--test-classes", default="", help="comma-separated :<module>:test=qualified.Class: that task runs "
+                        "only its named classes")
+    parser.add_argument("--vitest-files", default="", help="comma-separated ui2/frontend vitest files: only these run")
+    parser.add_argument("--vitest-related", default="", help="comma-separated ui2/frontend files: `vitest related` runs the "
+                        "tests that import one of them (implies --vitest)")
     parser.add_argument("--build", action="store_true", help="run the frontend production build (npm run build) as a phase")
     parser.add_argument("--time-shift", default="", help="comma-separated ui2/frontend vitest files to run once more with "
                         "the clock shifted (phase time_shift)")
@@ -590,7 +695,11 @@ def main(argv=None):
                                governance=args.governance, build=args.build,
                                time_shift=time_shift_of(args.time_shift, args.time_shift_days),
                                pytest_targets=[x for x in args.pytest_targets.split(",") if x],
-                               integration_tests=[x for x in args.integration_tests.split(",") if x])
+                               integration_tests=[x for x in args.integration_tests.split(",") if x],
+                               compile_tasks=[x for x in args.compile.split(",") if x],
+                               test_classes=[x for x in args.test_classes.split(",") if x],
+                               vitest_files=[x for x in args.vitest_files.split(",") if x],
+                               vitest_related=[x for x in args.vitest_related.split(",") if x])
     except ValueError:
         return fail("empty_scope")
     try:

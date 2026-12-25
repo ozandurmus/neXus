@@ -56,6 +56,14 @@ public interface DeviceInventoryRepository {
         throw new UnsupportedOperationException("batched inventory contexts");
     }
 
+    /**
+     * The newest run of every enrolled Check Point device that reports a cluster virtual IPv4 address in it, read in one
+     * statement. Empty by default: a reader without it knows no cluster's members.
+     */
+    default List<ClusterMemberRun> findClusterMemberRuns() {
+        return List.of();
+    }
+
     /** The newest run per device, for every device id in {@code deviceIds} that has at least one recorded run. */
     List<InventoryRun> findLatestRuns(List<String> deviceIds);
 

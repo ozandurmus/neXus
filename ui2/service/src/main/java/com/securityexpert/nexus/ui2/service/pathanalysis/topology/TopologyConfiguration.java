@@ -49,14 +49,18 @@ public class TopologyConfiguration {
     /**
      * ACI fabric VRFs as routing nodes (ACI-nodes amendment 2026-12-24, DRAFT). Off until the Product Owner accepts it
      * on a measured result; off means no APIC row is read and the topology is unchanged.
+     *
+     * <p>{@code fabric-contracts} (ACI-contracts amendment 2026-12-25 §6) asks the contracts at every routed entry into a
+     * fabric VRF and shows the answer on that step only. Off: the contracts are never asked and results are unchanged.</p>
      */
     @Bean
     public FabricTopologySource fabricTopologySource(
-            @Value("${ui2.topology.fabric-nodes.enabled:false}") boolean enabled, DeviceRepository deviceRepository,
+            @Value("${ui2.topology.fabric-nodes.enabled:false}") boolean enabled,
+            @Value("${ui2.topology.fabric-contracts.enabled:false}") boolean contracts, DeviceRepository deviceRepository,
             DeviceDeclaredNameRepository declaredNames, TransactionBoundary transactionBoundary) {
         return enabled
                 ? new StoredFabricTopologySource(deviceRepository, declaredNames,
-                        new JooqTopologySourceRepository(transactionBoundary))
+                        new JooqTopologySourceRepository(transactionBoundary), contracts)
                 : FabricTopologySource.NONE;
     }
 

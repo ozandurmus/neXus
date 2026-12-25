@@ -49,6 +49,8 @@ public final class CheckPointPolicyMapper {
         final java.time.Instant notBefore;
         int resolved;
         java.time.Instant oldest;
+        /** Which access layer (vendor uid) each emitted section holds the rules of. */
+        final Map<Section, String> layerOf = new IdentityHashMap<>();
         Sources(InventoryLookup inventory, String collectedAt) {
             this.inventory = inventory;
             java.time.Instant at = null;
@@ -119,7 +121,21 @@ public final class CheckPointPolicyMapper {
         Metadata mapped = inventory == null ? metadata : metadata.withInventoryProvenance(new InventoryProvenance(dictionary.resolved,
             dictionary.oldest == null ? null : dictionary.oldest.toString()));
         // A section that spans several API pages is repeated on each page; join those fragments (ids and rule ids stay as mapped).
-        return new PolicySnapshot(mapped, PolicySnapshot.mergeAdjacent(sections, keys::get), objects);
+        List<Section> merged = PolicySnapshot.mergeAdjacent(sections, keys::get);
+        Map<String, List<String>> layerSections = new LinkedHashMap<>();
+        Set<String> mergedIds = new HashSet<>();
+        for (Section section : merged) mergedIds.add(section.id());
+        for (Section section : sections) {
+            String uid = dictionary.layerOf.get(section);
+            if (uid != null && mergedIds.contains(section.id())) {
+                var ids = layerSections.computeIfAbsent(uid, key -> new ArrayList<>());
+                if (!ids.contains(section.id())) ids.add(section.id());
+            }
+        }
+        // The action is not part of the rulebase pages; the collector adds what it read of the layer settings.
+        mapped = mapped.withLayerEnds(layerSections.entrySet().stream()
+            .map(e -> new PolicySnapshot.LayerEnd(e.getKey(), null, e.getValue())).toList());
+        return new PolicySnapshot(mapped, merged, objects);
     }
     private void nat(Metadata meta, JsonNode nodes, String section, String name, Sources dict,
             Map<String, PolicyObject> objects, List<Section> sections, Map<Section, String> keys, int depth) {
@@ -161,12 +177,15 @@ public final class CheckPointPolicyMapper {
     private void layer(Metadata meta, String uid, String parent, Map<String, List<JsonNode>> layers,
             Sources dict, Map<String, PolicyObject> objects, List<Section> sections, Map<Section, String> keys, Set<String> path) {
         if (!path.add(uid) || path.size() > 32) throw new IllegalArgumentException("Cyclic or excessive inline layers");
+        int first = sections.size();
         if (!layers.containsKey(uid)) {
             sections.add(new Section(ref(meta.id(), uid, parent == null ? "" : parent), "Inline layer unavailable", "CP access layer", parent, List.of()));
         } else for (JsonNode page : layers.get(uid)) {
             walk(meta, page.path("rulebase"), ref(meta.id(), uid, parent == null ? "" : parent),
                     page.path("name").asText("Access layer"), page.path("name").asText("Access layer"), parent, layers, dict, objects, sections, keys, path, 0);
         }
+        // Nested inline layers have already claimed their own sections.
+        for (Section section : sections.subList(first, sections.size())) dict.layerOf.putIfAbsent(section, uid);
         path.remove(uid);
     }
     private void walk(Metadata meta, JsonNode nodes, String section, String name, String layerName, String parent,
@@ -202,7 +221,8 @@ public final class CheckPointPolicyMapper {
                     node.path("enabled").isBoolean() ? node.path("enabled").asBoolean() : null,
                     cell(meta, node, "source", dict, objects), cell(meta, node, "destination", dict, objects),
                     cell(meta, node, "service", dict, objects), new Cell(List.of(), false),
-                    action(node, dict), resolve(node.path("track").path("type"), dict), node.path("comments").asText(""), extras, PolicyHitCounts.checkPoint(node.path("hits"), meta.collectedAt())));
+                    action(node, dict), resolve(node.path("track").path("type"), dict), node.path("comments").asText(""), extras,
+                    PolicyHitCounts.checkPoint(node.path("hits"), meta.collectedAt(), modifiedTime(node.path("meta-info").path("creation-time")))));
             if (node.has("inline-layer")) {
                 flush(sections, keys, section, name, parent, pending);
                 layer(meta, CheckPointPolicyCollector.inlineUid(node.path("inline-layer")), ruleId, layers, dict, objects, sections, keys, path);

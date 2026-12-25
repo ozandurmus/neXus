@@ -24,6 +24,7 @@ import com.securityexpert.nexus.ui2.accesspath.sourcereach.SourceReachResult.Row
 import com.securityexpert.nexus.ui2.accesspath.sourcereach.SourceReachResult.SourceAnswer;
 import com.securityexpert.nexus.ui2.policy.PolicySchedule;
 import com.securityexpert.nexus.ui2.policy.PolicySnapshot;
+import com.securityexpert.nexus.ui2.testsupport.TestTimeouts;
 
 class SourceReachEvaluatorTest {
 
@@ -37,6 +38,10 @@ class SourceReachEvaluatorTest {
         final List<PolicySnapshot.Section> sections = new ArrayList<>();
         final List<PolicySnapshot.Rule> rules = new ArrayList<>();
         final List<PolicySnapshot.CollectionFailure> failures = new ArrayList<>();
+
+        /** Check Point layer name to its read end action; a layer not named here ends with {@code end} (null: not read). */
+        final Map<String, String> endByName = new LinkedHashMap<>();
+        String end = "drop";
 
         Fixture(String vendor, String name) {
             this.vendor = vendor;
@@ -101,8 +106,16 @@ class SourceReachEvaluatorTest {
 
         PolicySnapshot snapshot() {
             if (!rules.isEmpty()) section(vendor.equals("CP") ? "CP access layer" : "shared", null);
+            Map<String, List<String>> layers = new LinkedHashMap<>();
+            for (PolicySnapshot.Section s : sections) {
+                if (!s.source().equals("CP access layer") || s.rules().isEmpty()) continue;
+                String layer = s.rules().get(0).extras().get("layer-name").get(0);
+                layers.computeIfAbsent(s.parentRuleId() + "|" + layer, k -> new ArrayList<>()).add(s.id());
+            }
+            List<PolicySnapshot.LayerEnd> ends = layers.entrySet().stream().map(e -> new PolicySnapshot.LayerEnd(e.getKey(),
+                    endByName.getOrDefault(e.getKey().substring(e.getKey().indexOf('|') + 1), end), e.getValue())).toList();
             return new PolicySnapshot(new PolicySnapshot.Metadata(name, "source", "source", vendor, "container", "container",
-                    name, "2026-12-24T00:00:00Z", "", List.of()), sections, objects, failures);
+                    name, "2026-12-24T00:00:00Z", "", List.of()).withLayerEnds(ends), sections, objects, failures);
         }
 
         SourceReachInput.Policy policy() {
@@ -177,7 +190,7 @@ class SourceReachEvaluatorTest {
         assertEquals(List.of("tcp/8000-8004", "tcp/8006-8010"), ports(cell, PortVerdict.PASSES));
         assertEquals(List.of("tcp/8005", "tcp/8011-8012"), ports(cell, PortVerdict.DROPPED));
         assertNull(result(cell, "tcp/8011-8012").rule());
-        assertEquals(SourceReachResult.NO_MATCHING_RULE, result(cell, "tcp/8011-8012").reason());
+        assertEquals("the end of layer Network", result(cell, "tcp/8011-8012").reason());
     }
 
     @Test
@@ -188,7 +201,7 @@ class SourceReachEvaluatorTest {
         Cell cell = only(entry("443"), other);
 
         assertEquals(CellValue.BLOCKED, cell.value());
-        assertEquals(SourceReachResult.NO_MATCHING_RULE, result(cell, "tcp/443").reason());
+        assertEquals("the end of layer Network", result(cell, "tcp/443").reason());
     }
 
     @Test
@@ -330,7 +343,7 @@ class SourceReachEvaluatorTest {
         assertEquals(CellValue.PARTLY, cell.value());
         assertEquals("inline-web", result(cell, "tcp/443").rule().name());
         assertEquals("inline-drop", result(cell, "tcp/22").rule().name());
-        assertEquals(SourceReachResult.NO_MATCHING_RULE, result(cell, "tcp/8443").reason());
+        assertEquals("the end of layer Network", result(cell, "tcp/8443").reason());
     }
 
     @Test
@@ -397,6 +410,51 @@ class SourceReachEvaluatorTest {
     /** A rule that might apply: whether its install-on reaches this firewall is not proven. */
     private static final Map<String, List<String>> ELSEWHERE = Map.of("install-on", List.of("gw"));
 
+    /** Two ordered layers: the first permits, the second has one rule for port 80 and none for the rest. */
+    private static Fixture twoLayers(String secondEnd) {
+        Fixture other = cp("FW-BRAVO-02");
+        other.rule("network-allow", "Accept", "any", "any", "any").section("CP access layer", null);
+        other.rule("web", "Accept", cell("any"), cell("any"), cell(other.tcp("80")),
+                Map.of("layer-name", List.of("Application")), true).section("CP access layer", null);
+        PolicySnapshot.Rule web = other.sections.get(1).rules().get(0);
+        other.sections.set(1, new PolicySnapshot.Section("second", "Second", "CP access layer", null,
+                List.of(new PolicySnapshot.Rule(web.id(), web.uuid(), 1, web.name(), true, web.source(), web.destination(),
+                        web.service(), web.application(), web.action(), "", "", web.extras()))));
+        other.endByName.put("Application", secondEnd);
+        return other;
+    }
+
+    @Test
+    void theReadEndOfTheLastLayerDecidesTheRestAndAnUnreadOneDecidesNothing() {
+        Cell dropped = only(entry("443"), twoLayers("drop"));
+        assertEquals(CellValue.BLOCKED, dropped.value());
+        assertNull(result(dropped, "tcp/443").rule());
+        assertEquals("the end of layer Application", result(dropped, "tcp/443").reason());
+
+        Cell accepted = only(entry("443"), twoLayers("accept"));
+        assertEquals(CellValue.PASSES, accepted.value());
+        assertEquals("network-allow", result(accepted, "tcp/443").rule().name());
+
+        Cell unread = only(entry("443"), twoLayers(null));
+        assertEquals(CellValue.UNKNOWN, unread.value());
+        assertEquals("implicit cleanup action not collected", result(unread, "tcp/443").reason());
+    }
+
+    @Test
+    void anAcceptingFirstLayerEndPassesToTheNextLayer() {
+        Fixture other = twoLayers("drop");
+        other.endByName.put("Network", "accept");
+        assertEquals(CellValue.PASSES, only(entry("80"), other).value());
+        assertEquals(CellValue.BLOCKED, only(entry("443"), other).value());
+    }
+
+    @Test
+    void theNameInTheEndReasonIsMaskedAndTheRestKept() {
+        assertEquals("the end of layer X; earlier rule 1 might apply too", SourceReachResult.projectedReason(
+                "the end of layer Application; earlier rule 1 might apply too", name -> "X"));
+        assertEquals("no matching rule", SourceReachResult.projectedReason("no matching rule", name -> "X"));
+    }
+
     private static Fixture elsewhereCp(String name) {
         return cp(name).object("gw", "gateway", List.of(), List.of(), "RESOLVED");
     }
@@ -441,7 +499,7 @@ class SourceReachEvaluatorTest {
         cell = only(entry("443"), might(elsewhereCp("FW-BRAVO-02"), "maybe", "Drop", "any"));
         assertEquals(CellValue.BLOCKED, cell.value());
         assertNull(result(cell, "tcp/443").rule());
-        assertEquals("no matching rule; earlier rule 1 might apply too", result(cell, "tcp/443").reason());
+        assertEquals("the end of layer Network; earlier rule 1 might apply too", result(cell, "tcp/443").reason());
     }
 
     @Test
@@ -673,7 +731,7 @@ class SourceReachEvaluatorTest {
 
             List<PreparedPolicy.Decided> decided = new PreparedPolicy(f.policy(), null).decide(
                     Intervals.network(SOURCE).orElseThrow(), Intervals.network("198.51.100.0/24").orElseThrow(),
-                    PortSet.tcp(22, 443), new PreparedPolicy.Budget(SourceReachInput.DEFAULT_WORK));
+                    PortSet.tcp(22, 443), new PreparedPolicy.Budget(SourceReachInput.DEFAULT_WORK), null);
 
             for (int host : HOSTS) {
                 Intervals address = Intervals.network("198.51.100." + host).orElseThrow();
@@ -687,6 +745,17 @@ class SourceReachEvaluatorTest {
                 }
             }
         }
+    }
+
+    @Test
+    void aLayerOfManyRulesIsPreparedOnceNotOncePerRule() {
+        Fixture other = elsewhereCp("FW-BRAVO-02");
+        for (int i = 1; i <= 20_000; i++) other.rule("rule-" + i, "Drop", "any", "any", "any");
+        SourceReachInput.Policy policy = other.policy();
+
+        // Comparing the sections by their rules took 20,000 x 20,000 steps: minutes, not seconds.
+        org.junit.jupiter.api.Assertions.assertTimeoutPreemptively(TestTimeouts.scaled(java.time.Duration.ofSeconds(20)),
+                () -> new PreparedPolicy(policy, null));
     }
 
     @Test
@@ -725,5 +794,138 @@ class SourceReachEvaluatorTest {
                 answer.rows().stream().map(r -> r.others().get(0).value()).toList());
         assertEquals(List.of(CellValue.PASSES, CellValue.UNKNOWN),
                 answer.rows().stream().map(r -> r.others().get(1).value()).toList());
+    }
+
+    @Test
+    void theRowLimitIsSpentOnTheRulesTheAddressProvesFirstAndEachGroupSaysWhatItLeftOut() {
+        Fixture entry = cp("FW-ALFA-01");
+        entry.object("staff", "access-role", List.of(), List.of("networks: any"), "DYNAMIC");
+        String client = entry.host("client", SOURCE);
+        String https = entry.tcp("443");
+        // 800 rows, 680 of them from rules of named users; every address-proven rule comes late among them.
+        for (int i = 0; i < 800; i++) {
+            boolean proven = i % 20 >= 17;
+            entry.rule("rule-" + i, "Accept", proven ? client : "staff",
+                    entry.host("host-" + i, "198.51." + (100 + i / 250) + "." + (i % 250)), https);
+        }
+
+        SourceAnswer answer = SourceReachEvaluator.evaluate(new SourceReachInput(List.of(SOURCE), entry.policy(), List.of(),
+                List.of(), null, SourceReachInput.DEFAULT_WORK, 200)).sources().get(0);
+
+        List<Row> proven = answer.rows().stream().filter(r -> !r.needsUser()).toList();
+        assertEquals(120, proven.size(), "every address-proven rule is in the answer");
+        assertTrue(proven.stream().allMatch(Row::sourceProven));
+        assertEquals(proven, answer.rows().subList(0, 120), "and comes first");
+        assertEquals(80, answer.rows().stream().filter(Row::needsUser).count());
+        assertEquals(0, answer.rowsLeftOut());
+        assertEquals(600, answer.userRowsLeftOut());
+        assertEquals(800, answer.entryRules());
+        assertEquals(680, answer.userEntryRules());
+    }
+
+    @Test
+    void aRoleBesideAHostThatHoldsTheSourceNeedsNoUser() {
+        Fixture entry = cp("FW-ALFA-01");
+        entry.object("staff", "access-role", List.of(), List.of("networks: any"), "DYNAMIC");
+        entry.rule("either", "Accept", cell("staff", entry.host("client", SOURCE)),
+                cell(entry.host("server", "198.51.100.20")), cell(entry.tcp("443")), Map.of(), true);
+
+        Row row = answer(entry).rows().get(0);
+
+        assertTrue(!row.needsUser() && row.sourceProven());
+    }
+
+    @Test
+    void aLaterOrderedLayerThatIsNotKnownSaysPerLayerWhatIsKnown() {
+        Fixture entry = cp("FW-ALFA-01");
+        String client = entry.host("client", SOURCE);
+        String server = entry.host("server", "198.51.100.20");
+        entry.rule("web", "Accept", client, server, entry.tcp("443"));
+        entry.section("CP access layer", null);
+        entry.object("moving", "dynamic-object", List.of(), List.of(), "DYNAMIC");
+        entry.rule("apps", "Accept", cell("any"), cell("moving"), cell("any"), Map.of("layer-name", List.of("Apps")), true);
+
+        Cell cell = answer(entry).rows().stream().filter(r -> r.destination().equals("server")).findFirst().orElseThrow()
+                .entry();
+
+        assertEquals(CellValue.UNKNOWN, cell.value());
+        assertEquals(2, cell.layers().size());
+        assertEquals("web", cell.layers().get(0).permits().get(0).name());
+        assertTrue(cell.layers().get(0).unknown().isEmpty());
+        assertEquals("Apps", cell.layers().get(1).name());
+        assertEquals(List.of("dynamic or unsupported object type"), cell.layers().get(1).unknown());
+        assertTrue(cell.layers().get(1).permits().isEmpty() && cell.layers().get(1).drops().isEmpty());
+    }
+
+    // ------------------------------------------------------------------ a cluster object read from its members
+
+    private static final String MEMBERS_NOTE =
+            "rule 1 passed over: the cluster's own addresses, read from its members on 2026-12-25";
+
+    /** A stealth rule naming two complete member objects and the cluster object (or all but it), then a permit. */
+    private static Fixture stealthed(boolean negated) {
+        Fixture policy = cp("FW-TANGO-04");
+        for (int i = 1; i <= 2; i++) {
+            policy.object("member-" + i, "gateway", List.of(), List.of("ipv4-address: 192.0.2.10" + i,
+                    "gateway-ipv4: 192.0.2.10" + i, "gateway-addresses: complete"), "RESOLVED");
+        }
+        policy.object("cluster", "gateway", List.of(), List.of("ipv4-address: 192.0.2.100"), "RESOLVED");
+        PolicySnapshot.Cell protectedCell = negated ? not("cluster") : cell("member-1", "member-2", "cluster");
+        policy.rule("stealth", "Drop", cell("any"), protectedCell, cell("any"), Map.of(), true);
+        return policy.rule("web", "Accept", "any", "any", policy.tcp("443"));
+    }
+
+    /** What that policy says of traffic to one address or /24 network the entry policy permits. */
+    private static Cell behindStealth(Fixture other, String destination, boolean bounded) {
+        Map<String, SourceReachInput.MemberBound> bounds = bounded ? Map.of("cluster", new SourceReachInput.MemberBound(
+                List.of("192.0.2.100", "192.0.2.101", "192.0.2.102", "203.0.113.1", "203.0.113.2"),
+                java.time.LocalDate.parse("2026-12-25"))) : Map.of();
+        Fixture entry = cp("FW-ALFA-01");
+        String target = destination.endsWith("/24")
+                ? entry.net("target", destination.substring(0, destination.length() - 3), 24)
+                : entry.host("target", destination);
+        entry.rule("permit", "Accept", entry.host("client", SOURCE), target, entry.tcp("443"));
+        return SourceReachEvaluator.evaluate(new SourceReachInput(List.of(SOURCE), entry.policy(),
+                List.of(new SourceReachInput.Policy(other.snapshot(), null, null, bounds)))).sources().get(0).rows().get(0)
+                .others().get(0);
+    }
+
+    @Test
+    void aClusterObjectReadFromItsMembersPassesTheStealthRuleOverForAnotherDestination() {
+        Cell unread = behindStealth(stealthed(false), "198.51.100.20", false);
+        assertEquals(CellValue.UNKNOWN, unread.value());
+        assertEquals(List.of("dynamic or unsupported object type"), unread.reasons());
+
+        Cell read = behindStealth(stealthed(false), "198.51.100.20", true);
+
+        assertEquals(CellValue.PASSES, read.value());
+        assertEquals("web", result(read, "tcp/443").rule().name());
+        assertEquals(MEMBERS_NOTE, result(read, "tcp/443").reason());
+    }
+
+    @Test
+    void aDestinationThatIsOrHoldsOneOfTheClustersAddressesStaysUnknown() {
+        // The virtual address, and an address only a member's inventory holds.
+        for (String address : List.of("192.0.2.100", "203.0.113.2")) {
+            Cell cell = behindStealth(stealthed(false), address, true);
+            assertEquals(CellValue.UNKNOWN, cell.value(), address);
+            assertEquals(List.of("dynamic or unsupported object type"), cell.reasons(), address);
+            assertEquals("stealth", result(cell, "tcp/443").rule().name(), address);
+        }
+
+        Cell wide = behindStealth(stealthed(false), "203.0.113.0/24", true);
+
+        assertEquals(CellValue.UNKNOWN, wide.value());
+        // Only the two addresses of the bound are in doubt; the rest of the network is passed over to the permit.
+        assertEquals("203.0.113.1 - 203.0.113.2", wide.ports().stream().filter(p -> p.verdict() == PortVerdict.UNKNOWN)
+                .findFirst().orElseThrow().addresses());
+        assertEquals(MEMBERS_NOTE, wide.ports().stream().filter(p -> p.verdict() == PortVerdict.PASSES).findFirst()
+                .orElseThrow().reason());
+    }
+
+    @Test
+    void aNegatedClusterObjectTakesNoBoundFromItsMembers() {
+        // A certain drop of everything but the cluster would need the bound to prove a match.
+        assertEquals(CellValue.UNKNOWN, behindStealth(stealthed(true), "198.51.100.20", true).value());
     }
 }

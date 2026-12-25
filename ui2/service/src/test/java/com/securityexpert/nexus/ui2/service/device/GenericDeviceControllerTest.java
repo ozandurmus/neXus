@@ -205,6 +205,65 @@ class GenericDeviceControllerTest {
     }
 
     @Test
+    void aConfirmedSwitchShowsItsNextReadAndTheAgeAndStalenessOfTheCompleteOne() {
+        var enrolled = new DeviceSummaryRecord("dev-5", "gateway", "cisco_nxos", DeviceEnrollmentState.ENROLLED,
+                Optional.of(HOST), Optional.empty(), Optional.empty(), Optional.empty(), Optional.empty(), Optional.empty(),
+                Optional.empty(), Optional.empty(), Optional.empty(), Optional.of(ADDRESS), Optional.of(ADDRESS));
+        when(devices.listGeneric()).thenReturn(List.of(enrolled, summary("dev-2", Optional.empty())));
+        var complete = Instant.parse("2026-12-23T03:01:00Z"); // 06:01 Istanbul
+        when(switchReads.latestCompleteReadAt("dev-5")).thenReturn(Optional.of(complete));
+        var now = java.time.Clock.fixed(Instant.parse("2026-12-25T09:00:00Z"), java.time.ZoneOffset.UTC);
+
+        for (boolean on : new boolean[] {true, false}) {
+            var rows = rows(new GenericDeviceController(devices, DeviceDeclaredNameRepository.NONE, connections,
+                    new TopologyNamePseudonymizer(new byte[32]), switchReads, jobs, sources, family -> on, now)
+                    .list(request(false)).getBody());
+            var row = rows.get(0);
+            assertEquals(complete.toString(), row.get("last_complete_read_at"));
+            assertEquals(true, row.get("read_stale"), "the read of 24 December was missed more than 24 hours ago");
+            assertEquals(on ? "2026-12-26T03:00:00Z" : null, row.get("next_scheduled_read_at"));
+            assertEquals(!on, row.get("scheduled_reads_off"));
+            // A draft, disabled switch has no planned read and no age.
+            assertNull(rows.get(1).get("next_scheduled_read_at"));
+            assertNull(rows.get(1).get("last_complete_read_at"));
+            assertNull(rows.get(1).get("read_stale"));
+        }
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void theMaskedViewOfAnF5CarriesItsStateAndAClosedCodeOnlyAndOffersTheConfirmWhileDraft() {
+        var draft = new DeviceSummaryRecord("lb-1", "gateway", "f5_bigip", DeviceEnrollmentState.DRAFT, Optional.of(HOST),
+                Optional.empty(), Optional.empty(), Optional.empty(), Optional.empty(), Optional.empty(), Optional.empty(),
+                Optional.empty(), Optional.empty(), Optional.of(ADDRESS), Optional.of(ADDRESS));
+        var enrolled = new DeviceSummaryRecord("lb-2", "gateway", "f5_bigip", DeviceEnrollmentState.ENROLLED, Optional.empty(),
+                Optional.empty(), Optional.of("21.1"), Optional.empty(), Optional.empty(), Optional.empty(), Optional.empty(),
+                Optional.empty(), Optional.empty(), Optional.of(ADDRESS), Optional.of(ADDRESS));
+        when(devices.listGeneric()).thenReturn(List.of(draft, enrolled));
+        when(jobs.findMostRecentByTargetDeviceId("lb-1")).thenReturn(Optional.of(new JobRow("job-1", "device_confirm_f5_bigip",
+                "lb-1", "read", "FAILED", null, 1, null, "HOST_KEY_MISMATCH", "device", "lb-1")));
+        when(jobs.findMostRecentByTargetDeviceId("lb-2")).thenReturn(Optional.of(new JobRow("job-2", "device_confirm_f5_bigip",
+                "lb-2", "read", "COMPLETED", null, 1, null, "F5_CONFIRMED_IDENTITY_UNKNOWN", "device", "lb-2")));
+
+        var response = controller.list(request(true)).getBody();
+        var rows = rows(response);
+        assertEquals(true, rows.get(0).get("read_supported"), "a DRAFT unit can be confirmed");
+        assertEquals("confirm", ((Map<String, Object>) rows.get(0).get("last_job")).get("kind"));
+        assertEquals("HOST_KEY_MISMATCH", ((Map<String, Object>) rows.get(0).get("last_job")).get("reason"));
+        assertEquals(true, rows.get(1).get("read_supported"), "an enrolled unit is read by hand");
+        assertEquals("COMPLETED", ((Map<String, Object>) rows.get(1).get("last_job")).get("state"));
+        for (var row : rows) {
+            assertNull(row.get("read"));
+            assertNull(row.get("last_successful_read_at"), "a confirm is not a read");
+            assertNull(row.get("next_scheduled_read_at"), "no schedule");
+            assertNull(row.get("read_stale"), "without a schedule nothing turns stale");
+        }
+        String all = response.body().toString();
+        assertFalse(all.contains(HOST), "no hostname");
+        assertFalse(all.contains(ADDRESS), "no address");
+    }
+
+    @Test
     void theReplayViewerGetsPseudonymsAndNoAddress() {
         var response = controller.list(request(true)).getBody();
         String all = response.body().toString();

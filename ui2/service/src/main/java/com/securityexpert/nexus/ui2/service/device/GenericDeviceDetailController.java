@@ -115,6 +115,32 @@ public final class GenericDeviceDetailController {
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(new GenericDeviceResponse(masked, body));
     }
 
+    /**
+     * An APIC's contracts as who may talk to whom: one row per consumer, provider and contract, from the stored read.
+     *
+     * @param noContract the groups without any contract relation instead
+     * @param address    an IPv4 address: only the rows of the groups whose network holds it
+     */
+    @GetMapping("/api/v2/generic-devices/{deviceId}/contracts")
+    public ResponseEntity<GenericDeviceResponse> contracts(@PathVariable String deviceId,
+            @RequestParam(name = "no_contract", required = false) Boolean noContract,
+            @RequestParam(required = false) String address, @RequestParam(required = false) Integer offset,
+            @RequestParam(required = false) Integer limit, HttpServletRequest request) {
+        boolean masked = PrivacyMaskingResponseBodyAdvice.isReplayViewer(request);
+        Map<String, Object> listed = listedRow(deviceId, request);
+        if (listed == null) return error(HttpStatus.NOT_FOUND, masked, "NOT_A_GENERIC_DEVICE");
+        if (!"cisco_apic".equals(listed.get("vendor"))) return error(HttpStatus.NOT_FOUND, masked, "NOT_AN_ACI_DEVICE");
+
+        Map<TopologySourceRepository.Request, TopologySourceRepository.Outcome> outcomes =
+                sources.latestRun(deviceId).map(run -> sources.outcomes(run.runId())).orElse(Map.of());
+        String typed = address == null || address.length() <= MAX_FILTER ? address : address.substring(0, MAX_FILTER);
+        Map<String, Object> body = AciContracts.view(sources.read(deviceId), outcomes,
+                new DeviceValues(masked, names, addresses), Boolean.TRUE.equals(noContract), typed,
+                offset == null ? 0 : Math.max(offset, 0),
+                Math.min(Math.max(limit == null ? DEFAULT_LIMIT : limit, 1), MAX_LIMIT));
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(new GenericDeviceResponse(masked, body));
+    }
+
     private static ResponseEntity<GenericDeviceResponse> error(HttpStatus status, boolean masked, String code) {
         return ResponseEntity.status(status).body(new GenericDeviceResponse(masked, Map.of("error", code)));
     }
@@ -130,7 +156,9 @@ public final class GenericDeviceDetailController {
         return switch (vendor) {
             case "cisco_nxos" -> switchRead(deviceId, values);
             case "cisco_apic", "citrix_adc" -> sourceRead(deviceId, "cisco_apic".equals(vendor), values);
-            default -> new Read(TopologyDeviceTables.f5(), null, null);
+            case "f5_bigip" -> f5Read(deviceId);
+            // No read exists for the other kinds (IOS XR and IOS routers): no table at all, never an empty one.
+            default -> new Read(List.of(), null, null);
         };
     }
 
@@ -142,6 +170,9 @@ public final class GenericDeviceDetailController {
             List<Map<String, Object>> missed = new ArrayList<>();
             for (SwitchReadRepository.RowOutcome row : run.rows()) {
                 String part = SwitchDeviceTables.PARTS.getOrDefault(row.rowId(), row.rowId());
+                if (SwitchReadRepository.ROW_NOT_APPLICABLE.equals(row.outcome())) {
+                    continue;
+                }
                 if (!SwitchReadRepository.ROW_OK.equals(row.outcome())) {
                     missed.add(missed(part, DeviceValues.words(row.reason().orElse(null))));
                 } else if (row.skippedCount() > 0) {
@@ -154,18 +185,30 @@ public final class GenericDeviceDetailController {
                 summary.lastReadAt().map(Object::toString).orElse(null));
     }
 
+    /** How the last read of an F5 went. Its stored rows have no table yet (contract lane R8): the tables say so. */
+    private Read f5Read(String deviceId) {
+        TopologySourceRepository.Run run = sources.latestRun(deviceId).orElse(null);
+        Map<String, Object> lastRead = run == null ? null : lastRead(run, sources.outcomes(run.runId()));
+        List<TopologySourceRepository.ClassCount> stored = sources.classCounts(deviceId);
+        return new Read(TopologyDeviceTables.f5(!stored.isEmpty()), lastRead, stored.stream()
+                .map(TopologySourceRepository.ClassCount::readAt).max(java.time.Instant::compareTo).map(Object::toString)
+                .orElse(null));
+    }
+
+    private static Map<String, Object> lastRead(TopologySourceRepository.Run run,
+            Map<TopologySourceRepository.Request, TopologySourceRepository.Outcome> outcomes) {
+        List<Map<String, Object>> missed = outcomes.entrySet().stream()
+                .filter(e -> e.getKey().data() && e.getValue() != TopologySourceRepository.Outcome.OK)
+                .map(e -> missed(TopologyDeviceTables.PARTS.get(e.getKey()), DeviceValues.words(e.getValue().name())))
+                .toList();
+        return lastRead(run.state().name(), run.finishedAt() == null ? null : run.finishedAt().toString(), missed);
+    }
+
     private Read sourceRead(String deviceId, boolean aci, DeviceValues values) {
         TopologySourceRepository.Run run = sources.latestRun(deviceId).orElse(null);
         Map<TopologySourceRepository.Request, TopologySourceRepository.Outcome> outcomes =
                 run == null ? Map.of() : sources.outcomes(run.runId());
-        Map<String, Object> lastRead = null;
-        if (run != null) {
-            List<Map<String, Object>> missed = outcomes.entrySet().stream()
-                    .filter(e -> e.getKey().data() && e.getValue() != TopologySourceRepository.Outcome.OK)
-                    .map(e -> missed(TopologyDeviceTables.PARTS.get(e.getKey()), DeviceValues.words(e.getValue().name())))
-                    .toList();
-            lastRead = lastRead(run.state().name(), run.finishedAt() == null ? null : run.finishedAt().toString(), missed);
-        }
+        Map<String, Object> lastRead = run == null ? null : lastRead(run, outcomes);
         TopologySourceRepository.Snapshot snapshot = sources.read(deviceId);
         List<DeviceTable> tables = aci ? TopologyDeviceTables.aci(snapshot, outcomes, values)
                 : TopologyDeviceTables.loadBalancer(snapshot, outcomes, values);

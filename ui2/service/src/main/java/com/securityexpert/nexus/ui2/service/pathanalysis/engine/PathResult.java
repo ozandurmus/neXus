@@ -96,6 +96,7 @@ public record PathResult(PathQuery query, String topologySnapshotId, Instant com
      * When {@code policyStale}, the security fields are the last-known evaluation shown as context only.
      * {@code skippedExpired}: the rules the access evaluation left out because every schedule they use is proven expired,
      * with the instant that was judged at (empty when no access evaluation ran).
+     * {@code fabricContracts}: a fabric hop's answer to what its contracts let through; it takes no part in any verdict.
      */
     public record Hop(int index, String nodeId, String nodeKind, String vendor, String context,
             Optional<String> routingTable, Optional<String> deviceId, Endpoint ingress, Endpoint egress, Tuple packetIn,
@@ -103,8 +104,9 @@ public record PathResult(PathQuery query, String topologySnapshotId, Instant com
             Optional<Security> postNatSecurity, boolean policyStale, Optional<Instant> policyCollectedAt,
             String ownVerdict, String verdict, String reason, List<String> reasons, List<String> caveats,
             List<String> notes, Set<String> flags, Optional<HopPolicyEvaluator.ExpiredSkip> skippedExpired,
-            Optional<RoutingUnit> routingUnit) {
+            Optional<RoutingUnit> routingUnit, Optional<FabricContracts> fabricContracts) {
         public Hop {
+            fabricContracts = fabricContracts == null ? Optional.empty() : fabricContracts;
             skippedExpired = skippedExpired == null ? Optional.empty() : skippedExpired;
             routingUnit = routingUnit == null ? Optional.empty() : routingUnit;
             reasons = List.copyOf(reasons);
@@ -112,6 +114,49 @@ public record PathResult(PathQuery query, String topologySnapshotId, Instant com
             notes = List.copyOf(notes);
             flags = Set.copyOf(flags);
         }
+
+        /** A hop with no contract question: every hop but a fabric one with contract evaluation on. */
+        public Hop(int index, String nodeId, String nodeKind, String vendor, String context,
+                Optional<String> routingTable, Optional<String> deviceId, Endpoint ingress, Endpoint egress,
+                Tuple packetIn, Tuple packetOut, Optional<RouteUsed> route, Optional<NatApplied> nat,
+                Optional<Security> security, Optional<Security> postNatSecurity, boolean policyStale,
+                Optional<Instant> policyCollectedAt, String ownVerdict, String verdict, String reason,
+                List<String> reasons, List<String> caveats, List<String> notes, Set<String> flags,
+                Optional<HopPolicyEvaluator.ExpiredSkip> skippedExpired, Optional<RoutingUnit> routingUnit) {
+            this(index, nodeId, nodeKind, vendor, context, routingTable, deviceId, ingress, egress, packetIn, packetOut,
+                    route, nat, security, postNatSecurity, policyStale, policyCollectedAt, ownVerdict, verdict, reason,
+                    reasons, caveats, notes, flags, skippedExpired, routingUnit, Optional.empty());
+        }
+
+        Hop withFabricContracts(FabricContracts answer, List<String> answeredCaveats) {
+            return new Hop(index, nodeId, nodeKind, vendor, context, routingTable, deviceId, ingress, egress, packetIn,
+                    packetOut, route, nat, security, postNatSecurity, policyStale, policyCollectedAt, ownVerdict, verdict,
+                    reason, reasons, answeredCaveats, notes, flags, skippedExpired, routingUnit, Optional.of(answer));
+        }
+    }
+
+    /**
+     * What the ACI contracts let through at one entry into a fabric VRF (ACI-contracts amendment 2026-12-25 §1 and §3.2).
+     * Shown on its own hop only.
+     *
+     * @param answer    {@code PERMITTED | BLOCKED | PARTLY | UNKNOWN}
+     * @param reason    empty only when permitted
+     * @param pairs     the first {@link #MAX_PAIRS} candidate group pairs; empty when a side is unknown
+     * @param pairCount every pair asked
+     * @param notRead   the kinds of construct that are not proven absent
+     */
+    public record FabricContracts(String answer, Optional<String> reason, List<FabricPair> pairs, int pairCount,
+            List<String> notRead) {
+        public static final int MAX_PAIRS = 10;
+
+        public FabricContracts {
+            pairs = List.copyOf(pairs);
+            notRead = List.copyOf(notRead);
+        }
+    }
+
+    /** One candidate pair, its groups named by their stored pseudonym labels. */
+    public record FabricPair(String sourceGroup, String destinationGroup, String answer, Optional<String> reason) {
     }
 
     /**

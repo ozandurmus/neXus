@@ -27,12 +27,14 @@ const button = (primary: boolean) => ({
 });
 
 /** Source, destination and service over the map. The query is the Trace screen's own; nothing is computed here. */
-export function MapTrace({ model, traced, overlay, onTraced, onSelect }: {
+export function MapTrace({ model, traced, overlay, onTraced, onSelect, open }: {
   readonly model: MapModel;
   readonly traced: Traced | null;
   readonly overlay: PathOverlay | null;
   readonly onTraced: (next: Traced | null) => void;
   readonly onSelect: (id: string) => void;
+  /** The form is folded away when false; what was typed and the traced result stay. */
+  readonly open: boolean;
 }) {
   const [values, setValues] = useState<PathFormValues>(EMPTY);
   const [failure, setFailure] = useState<PathFailure | null>(null);
@@ -69,8 +71,8 @@ export function MapTrace({ model, traced, overlay, onTraced, onSelect }: {
 
   return (
     <Stack spacing={1.5}>
-      <Card component="form" onSubmit={submit} aria-label="Trace on the map"
-        sx={{ border: `1px solid ${m3.outlineVar}`, boxShadow: "none", borderRadius: `${RADIUS.card}px`, p: 2, bgcolor: m3.scLowest }}>
+      <Card component="form" onSubmit={submit} aria-label="Trace on the map" id="map-trace-form" hidden={!open}
+        sx={{ display: open ? "block" : "none",  border: `1px solid ${m3.outlineVar}`, boxShadow: "none", borderRadius: `${RADIUS.card}px`, p: 2, bgcolor: m3.scLowest }}>
         <Box sx={{ display: "grid", gap: 1.5, gridTemplateColumns: "repeat(auto-fill, minmax(170px, 1fr))", alignItems: "start" }}>
           <TextField size="small" label="Source" value={values.src} inputProps={{ maxLength: 15, inputMode: "decimal" }} onChange={(e) => set("src", e.target.value)} />
           <TextField size="small" label="Destination" value={values.dst} inputProps={{ maxLength: 15, inputMode: "decimal" }} onChange={(e) => set("dst", e.target.value)} />

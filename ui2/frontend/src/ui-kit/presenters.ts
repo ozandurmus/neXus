@@ -48,6 +48,8 @@ const VENDOR_LABELS: Readonly<Record<string, string>> = {
   cisco_nxos: "Cisco Nexus switch",
   cisco_apic: "Cisco APIC (ACI)",
   f5_bigip: "F5 BIG-IP",
+  cisco_iosxr: "Cisco IOS XR router",
+  cisco_ios: "Cisco IOS router",
 };
 
 export type VendorBadgeKind = "cp" | "vsx" | "pan" | "asa" | "ftnt" | "rdw" | "bc" | "ibx" | "pls" | "unknown";

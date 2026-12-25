@@ -305,6 +305,53 @@ class NxosSwitchJobExecutorTest {
         assertEquals("NXOS_READ_PARTIAL", finalReason);
     }
 
+    private static String features(String hsrpStatus) {
+        return SWITCH.get("show feature | json").replace("\"enabled\"", "\"" + hsrpStatus + "\"");
+    }
+
+    @Test
+    void aSwitchWithHsrpDisabledIsNotSentTheHsrpCommandAndTheReadIsComplete() {
+        device(DeviceEnrollmentState.ENROLLED, "SYN0CHASSIS1");
+        shell.answer = command -> command.equals("show feature | json") ? features("disabled") : SWITCH.get(command);
+        read();
+
+        assertEquals(LITERALS.subList(0, 7), shell.commands, "one command fewer, the same order");
+        SwitchReadRepository.Run run = saved();
+        assertEquals("COMPLETE", run.state());
+        assertTrue(outcomes(run).contains("N7:NOT_APPLICABLE:FEATURE_DISABLED"), outcomes(run).toString());
+        assertTrue(run.hsrpGroups().isEmpty());
+        assertEquals("COMPLETED", finalState);
+        assertEquals("NXOS_READ_COMPLETE", finalReason);
+    }
+
+    @Test
+    void anotherRowThatFailsStillMakesASwitchWithoutHsrpPartial() {
+        device(DeviceEnrollmentState.ENROLLED, "SYN0CHASSIS1");
+        shell.answer = command -> command.equals("show feature | json") ? features("disabled") : SWITCH.get(command);
+        shell.kind = command -> command.equals("show vdc | json") ? Kind.CLI_ERROR : Kind.COMPLETED;
+        read();
+
+        assertEquals("PARTIAL", saved().state());
+        assertEquals("NXOS_READ_PARTIAL", finalReason);
+    }
+
+    @Test
+    void aRefusedHsrpCommandStaysNotReadWhenHsrpIsEnabledOrUnknown() {
+        for (Kind featureRead : List.of(Kind.COMPLETED, Kind.CLI_ERROR)) {
+            org.mockito.Mockito.clearInvocations(reads);
+            shell.commands.clear();
+            device(DeviceEnrollmentState.ENROLLED, "SYN0CHASSIS1");
+            shell.kind = command -> command.equals("show hsrp brief") ? Kind.CLI_ERROR
+                    : command.equals("show feature | json") ? featureRead : Kind.COMPLETED;
+            read();
+
+            assertEquals(LITERALS, shell.commands);
+            SwitchReadRepository.Run run = saved();
+            assertEquals("PARTIAL", run.state());
+            assertTrue(outcomes(run).contains("N7:NOT_READ:COMMAND_REFUSED"), outcomes(run).toString());
+        }
+    }
+
     @Test
     void aLostSessionSendsNothingMoreAndTheRestAreNotSent() {
         device(DeviceEnrollmentState.ENROLLED, "SYN0CHASSIS1");

@@ -236,7 +236,7 @@ public final class PolicyQueryService {
         var targets = firewallTargets(metadata);
         return name.equals(metadata.sourceName()) && targets == metadata.targets() ? metadata : new Metadata(metadata.id(), metadata.sourceId(), name,
             metadata.vendor(), metadata.containerId(), metadata.containerName(), metadata.name(), metadata.collectedAt(),
-            metadata.artefactRef(), targets, metadata.inventoryProvenance());
+            metadata.artefactRef(), targets, metadata.inventoryProvenance(), metadata.layerEnds());
     }
 
     /** A PAN policy's firewall targets named by hostname, not by the serial Panorama lists them under. */
@@ -755,7 +755,7 @@ public final class PolicyQueryService {
     }
 
     public Optional<PolicyResponse> domainHits(String source, String domain, int page) {
-        var snapshots = repository.domainSnapshots(source, domain).stream().map(json -> readSnapshot(json)).toList();
+        var snapshots = repository.domainSnapshots(source, domain).stream().map(json -> zoned(judged(parseSnapshot(json)))).toList();
         if (snapshots.isEmpty()) return Optional.empty();
         List<Map<String, Object>> hits = new ArrayList<>();
         for (var snapshot : snapshots) for (var section : snapshot.sections()) for (var rule : section.rules()) {
@@ -1010,12 +1010,12 @@ public final class PolicyQueryService {
         var version = repository.version(id);
         if (version.isEmpty()) { cache.invalidate(id); return Optional.empty(); }
         var hit = cache.get(id, version.get());
-        if (hit != null) return Optional.of(zoned(hit));
+        if (hit != null) return Optional.of(zoned(judged(hit)));
         // Single flight: concurrent first requests for one policy share one read and one parse.
         var mine = new java.util.concurrent.CompletableFuture<PolicySnapshot>();
         var running = snapshotLoads.putIfAbsent(id, mine);
         if (running != null) {
-            try { return Optional.ofNullable(running.join()); }
+            try { return Optional.ofNullable(running.join()).map(parsed -> zoned(judged(parsed))); }
             catch (java.util.concurrent.CompletionException failed) {
                 if (failed.getCause() instanceof RuntimeException cause) throw cause;
                 if (failed.getCause() instanceof Error cause) throw cause;
@@ -1029,13 +1029,71 @@ public final class PolicyQueryService {
             long weight = parsed.objects().size();
             for (var section : parsed.sections()) weight += section.rules().size();
             if (!PanSnapshotHydrator.degraded(parsed)) cache.put(id, row.get().version(), parsed, weight);
-            var view = zoned(parsed);
-            mine.complete(view);
-            return Optional.of(view);
+            mine.complete(parsed);
+            // Judged after the parse is handed on: judging reads the other groups' snapshots through this same method.
+            return Optional.of(zoned(judged(parsed)));
         } catch (RuntimeException | Error failed) {
             mine.completeExceptionally(failed);
             throw failed;
         } finally { snapshotLoads.remove(id, mine); }
+    }
+    /** A parsed snapshot judged over its device-group tree; kept while that tree's stored snapshots stay the same. */
+    private record JudgedView(java.lang.ref.WeakReference<PolicySnapshot> base, String tree, PolicySnapshot changed) {}
+    private final Map<String, JudgedView> judgedViews = java.util.Collections.synchronizedMap(new LinkedHashMap<String, JudgedView>(16, 0.75f, true) {
+        @Override protected boolean removeEldestEntry(Map.Entry<String, JudgedView> eldest) { return size() > 16; }
+    });
+    /** The stored device-group tree of one snapshot: the scope parents, the tree's snapshots by container and their versions. */
+    private record Tree(List<com.securityexpert.nexus.ui2.persistence.policy.PanPolicyInventoryRepository.ScopeNode> scopes,
+            Map<String, PolicySnapshotRepository.SourceSnapshot> stored, String version) {}
+    private Tree tree(Metadata metadata) {
+        var read = panInventory.sourceScopes(metadata.sourceId());
+        var scopes = read == null ? List.<com.securityexpert.nexus.ui2.persistence.policy.PanPolicyInventoryRepository.ScopeNode>of() : read;
+        var members = PanDescendantHits.trees(scopes).getOrDefault(metadata.containerId(), Set.of());
+        Map<String, PolicySnapshotRepository.SourceSnapshot> stored = new TreeMap<>();
+        if (members.size() > 1) for (var one : repository.panSnapshots(metadata.sourceId()))
+            if (members.contains(one.containerId())) stored.put(one.containerId(), one);
+        var version = new StringBuilder();
+        for (var scope : scopes) if (members.contains(scope.scopeRef())) version.append(scope.scopeRef()).append('<').append(scope.parentRef()).append(';');
+        stored.values().forEach(one -> version.append(one.policyId()).append('|').append(one.version()).append(';'));
+        return new Tree(scopes, stored, version.toString());
+    }
+    /** The device-group trees of a source ({@link PanDescendantHits#trees}); empty without a stored inventory. */
+    Map<String, Set<String>> panTrees(String sourceId) {
+        var scopes = panInventory == null ? null : panInventory.sourceScopes(sourceId);
+        return PanDescendantHits.trees(scopes == null ? List.of() : scopes);
+    }
+    /**
+     * The one place a Palo Alto rule's counters are widened to every firewall that runs it ({@link PanDescendantHits}):
+     * every stored snapshot the viewer, the analyses, the cleanup gate and the reports read passes here. The same instance
+     * is returned while the snapshot and its tree stay the same.
+     */
+    private PolicySnapshot judged(PolicySnapshot base) {
+        var metadata = base.metadata();
+        if (panInventory == null || metadata == null || !"PAN".equals(metadata.vendor())) return base;
+        var tree = tree(metadata);
+        var kept = judgedViews.get(metadata.id());
+        if (kept != null && kept.base().get() == base && kept.tree().equals(tree.version())) return kept.changed() == null ? base : kept.changed();
+        var view = PanDescendantHits.judge(base, tree.scopes(),
+            container -> Optional.ofNullable(tree.stored().get(container)).flatMap(one -> parsedSnapshot(one.policyId())),
+            (deviceId, name) -> firewalls == null ? name : firewalls.targetName(deviceId, name));
+        // An unchanged snapshot is not held here: the parse cache alone decides how long it lives.
+        judgedViews.put(metadata.id(), new JudgedView(new java.lang.ref.WeakReference<>(base), tree.version(), view == base ? null : view));
+        return view;
+    }
+    /** Another group's snapshot as parsed, from the same cache; its own counters only. */
+    private Optional<PolicySnapshot> parsedSnapshot(String id) {
+        var cache = snapshotCache;
+        var version = repository.version(id);
+        if (version.isEmpty()) return Optional.empty();
+        var hit = cache.get(id, version.get());
+        if (hit != null) return Optional.of(hit);
+        return repository.findVersioned(id).map(row -> {
+            var parsed = parseSnapshot(row.snapshotJson());
+            long weight = parsed.objects().size();
+            for (var section : parsed.sections()) weight += section.rules().size();
+            if (!PanSnapshotHydrator.degraded(parsed)) cache.put(id, row.version(), parsed, weight);
+            return parsed;
+        });
     }
     /** The parsed snapshot as stored: schedules carry no device zone yet (the cache keeps this form; {@link #zoned} reads it in the zone). */
     private PolicySnapshot parseSnapshot(String json) {
@@ -1090,6 +1148,8 @@ public final class PolicyQueryService {
     }
     public Map<String, Object> metadata(Metadata metadata) {
         var view = map(metadata);
+        // Stored evaluation detail; the rule viewer states each layer's end on its sections instead.
+        view.remove("layerEnds");
         // The recorded serial is the operators' secondary field beside the hostname.
         if (firewalls != null && "PAN".equals(metadata.vendor())) view.put("targets", firewalls.targets(metadata.vendor(), view.get("targets")));
         return view;
@@ -1304,7 +1364,7 @@ public final class PolicyQueryService {
         return Optional.empty();
     }
     /** The {@code unknown} evidence {@link PolicyHygiene} gives a rule whose hit counters were not stored at all (a collection gap, not an analysis limit). */
-    static final Set<String> HITS_MISSING_EVIDENCE = Set.of("Hit counts were not collected or are invalid.", "Hit counts are missing for a target.");
+    static final Set<String> HITS_MISSING_EVIDENCE = Set.of("Hit counts were not collected or are invalid.", "Hit counts are missing for a target.", PolicyHygiene.NOT_ON_FIREWALL_YET);
     private static boolean unknownFinding(PolicyHygiene.Finding f) { return f.findingClass().equals("unknown"); }
     /**
      * The hygiene page plus the policy-wide coverage the page cannot show: how many rules the shadow analysis decided
@@ -1612,7 +1672,7 @@ public final class PolicyQueryService {
         var partial = partialShadow(snapshot, hygiene, union);
         return PolicyInsights.analyze(snapshot, hygiene, evidenceIndex(snapshot), Map.of(), days, union, partial, merge(snapshot), reorder(snapshot, partial),
             unusedMembers(snapshot), panObjectsReader.apply(snapshot), disabledRulesReader.apply(snapshot), observedNarrower(snapshot, hygiene),
-            observationReader.apply(snapshot, hygiene));
+            observationReader.apply(snapshot, hygiene), () -> ruleHistory(snapshot));
     }
     /**
      * Policy Insights S4 (count storage contract sections 5 and 6, FROZEN 2026-12-17): the report of one stored collection for the count
@@ -1631,7 +1691,7 @@ public final class PolicyQueryService {
         PolicyReorder.Result reorder = slot(() -> PolicyReorder.analyze(snapshot, partial));
         return PolicyInsights.analyze(snapshot, hygiene, evidenceIndex(snapshot), Map.of(), days, union, partial, merge, reorder,
             unusedMembers(snapshot, ledgerDay), panObjectsReader.apply(snapshot), disabledRulesReader.apply(snapshot), observedNarrower(snapshot, hygiene, ledgerDay),
-            observationReader.apply(snapshot, hygiene));
+            observationReader.apply(snapshot, hygiene), () -> ruleHistory(snapshot));
     }
     /** One CPU-bound pass in one analysis slot. */
     private <T> T slot(java.util.function.Supplier<T> pass) {
@@ -1644,6 +1704,10 @@ public final class PolicyQueryService {
     volatile java.util.function.BiFunction<PolicySnapshot, PolicyHygiene.Result, PolicyObservationFacts.Result> observationReader = this::observation;
     private PolicyObservationFacts.Result observation(PolicySnapshot snapshot, PolicyHygiene.Result hygiene) {
         return PolicyObservationFacts.read(transactionsForSearch, snapshot, PolicyObservationFacts.unusedCandidates(hygiene));
+    }
+    /** The policy change history the reference dates read ({@link RuleReferenceDates}); read only. */
+    public RuleReferenceDates.History ruleHistory(PolicySnapshot snapshot) {
+        return PolicyRuleChangeFacts.read(transactionsForSearch, snapshot);
     }
     /** Test seam: the read of V120 disabled-since evidence and V208 actor attribution for I8 rules. */
     volatile java.util.function.Function<PolicySnapshot, Map<String, PolicyInsights.DisabledFact>> disabledRulesReader = this::disabledRules;
@@ -2346,6 +2410,7 @@ public final class PolicyQueryService {
                 Map<String, Object> view = new LinkedHashMap<>();
                 view.put("id", section.id()); view.put("name", section.name()); view.put("source", section.source());
                 view.put("parentRuleId", section.parentRuleId()); view.put("rules", currentRules);
+                putLayerEnd(view, snapshot, section);
                 view.put("rulebase", PolicySnapshot.rulebaseKind(snapshot.metadata(), section).name());
                 sections.add(view); current = section;
             }
@@ -2508,6 +2573,7 @@ public final class PolicyQueryService {
                 Map<String, Object> view = map(new Section(section.id(), section.name(), section.source(), section.parentRuleId(), rules));
                 view.put("rules", rules.stream().map(r -> ruleView(r, snapshot, hygiene, now)).toList());
                 view.put("total", section.rules().size());
+                putLayerEnd(view, snapshot, section);
                 sections.add(view);
             }
         } else {
@@ -2525,6 +2591,7 @@ public final class PolicyQueryService {
                     Map<String, Object> view = map(new Section(section.id(), section.name(), section.source(), section.parentRuleId(), List.of()));
                     view.put("rules", List.of());
                     view.put("total", section.rules().size());
+                    putLayerEnd(view, snapshot, section);
                     sections.add(view);
                 }
             } else {
@@ -2621,7 +2688,15 @@ public final class PolicyQueryService {
         Map<String, Object> view = map(new Section(sectionId, section.name(), section.source(), section.parentRuleId(), rules));
         view.put("rules", rules.stream().map(r -> ruleView(r, snapshot, hygiene, now)).toList());
         view.put("total", section.rules().size());
+        putLayerEnd(view, snapshot, section);
         return view;
+    }
+
+    /** What the section's Check Point access layer does with traffic no rule matches; absent for every other rulebase. */
+    private static void putLayerEnd(Map<String, Object> view, PolicySnapshot snapshot, Section section) {
+        if (!"CP".equals(snapshot.metadata().vendor()) || !"CP access layer".equals(section.source())) return;
+        String end = snapshot.layerEndAction(List.of(section));
+        view.put("layerEnd", end == null ? "NOT_READ" : end.toUpperCase(Locale.ROOT));
     }
     /**
      * {@code now} is the request's single instant (the one the query predicate was compiled at); {@code timeObjects} are the

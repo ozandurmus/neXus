@@ -27,6 +27,7 @@ import com.securityexpert.nexus.ui2.persistence.artefact.ArtefactStore;
 import com.securityexpert.nexus.ui2.persistence.device.DeviceRepository;
 import com.securityexpert.nexus.ui2.persistence.device.switchread.JooqSwitchConfigRepository;
 import com.securityexpert.nexus.ui2.persistence.device.switchread.SwitchConfigRepository;
+import com.securityexpert.nexus.ui2.platform.OverwatchEnv;
 import com.securityexpert.nexus.ui2.service.boot.DeviceCompositionConfiguration.ArtefactStoreAccess;
 import com.securityexpert.nexus.ui2.service.privacy.PrivacyMaskingResponseBodyAdvice;
 
@@ -49,14 +50,18 @@ public final class GenericDeviceConfigurationController {
     private final DeviceRepository devices;
     private final SwitchConfigRepository versions;
     private final ArtefactStore artefacts;
+    private final String approvedSwitchId;
 
     @Autowired
     public GenericDeviceConfigurationController(DeviceRepository devices, TransactionBoundary transactions,
             ArtefactStoreAccess artefacts) {
-        this(devices, new JooqSwitchConfigRepository(transactions), artefacts.storeOrNull());
+        this(devices, new JooqSwitchConfigRepository(transactions), artefacts.storeOrNull(),
+                OverwatchEnv.get(NxosSwitchConfigRead.APPROVED_DEVICE_SETTING));
     }
 
-    GenericDeviceConfigurationController(DeviceRepository devices, SwitchConfigRepository versions, ArtefactStore artefacts) {
+    GenericDeviceConfigurationController(DeviceRepository devices, SwitchConfigRepository versions, ArtefactStore artefacts,
+            String approvedSwitchId) {
+        this.approvedSwitchId = approvedSwitchId;
         this.devices = Objects.requireNonNull(devices, "devices");
         this.versions = Objects.requireNonNull(versions, "versions");
         this.artefacts = artefacts;
@@ -97,7 +102,8 @@ public final class GenericDeviceConfigurationController {
                 out.put("reason", job.reason().filter(r -> r.matches("[A-Z][A-Z0-9_]{0,59}")).orElse(null));
                 return out;
             }).orElse(null));
-            body.put("read_blocked", versions.registeredSwitches() > 1 ? "APPROVAL_COVERS_ONE_SWITCH" : null);
+            body.put("read_blocked", NxosSwitchConfigRead.approvedFor(approvedSwitchId, deviceId)
+                    ? null : "APPROVAL_COVERS_ONE_SWITCH");
             return ok(masked, body);
         } catch (Refused refused) {
             return error(refused, masked);

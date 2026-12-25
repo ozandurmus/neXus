@@ -134,7 +134,7 @@ public final class PathComparisonService {
                 outcomes.add(PathComparator.notEvaluable(pair, PathComparator.TOPOLOGY_CHANGED));
                 continue;
             }
-            outcomes.add(PathComparator.compare(pair, found.result(), firewalls, correlation, newest));
+            outcomes.add(PathComparator.compare(pair, found.result(), graph, firewalls, correlation, newest));
         }
         return new Computed(outcomes, changed);
     }
@@ -190,6 +190,7 @@ public final class PathComparisonService {
         pairs.forEach(p -> reasons.get(p.outcome()).merge(p.reason(), 1, Integer::sum));
         reasons.values().removeIf(Map::isEmpty);
         out.put("reasons", reasons);
+        out.put("ambiguousStart", ambiguousStart(pairs));
         int both = count(pairs, p -> p.overwatchDecided() && p.tufinDecided()
                 && !PathComparator.NOT_EVALUABLE.equals(p.verdictLevel()));
         out.put("bothDecided", share(both, pairs.size()));
@@ -204,6 +205,21 @@ public final class PathComparisonService {
         out.put("levels", levels);
         out.put("stoppedBeforeAnUnreadDevice", count(pairs, p -> "YES".equals(p.stopNextUnread())));
         out.put("tufinAnswersMoreThanADayOlderThanOurEvidence", count(pairs, PairOutcome::answerOld));
+        return out;
+    }
+
+    /** The pairs with an ambiguous start and, separately, the ends of their start candidates' branches. */
+    private static Map<String, Object> ambiguousStart(List<PairOutcome> pairs) {
+        List<PathComparator.BranchEnd> ends = pairs.stream()
+                .flatMap(p -> PathComparator.startCandidates(p).stream()).flatMap(c -> c.ends().stream()).toList();
+        Map<String, Integer> byReason = new TreeMap<>();
+        ends.forEach(e -> byReason.merge(e.reason(), 1, Integer::sum));
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("pairs", count(pairs, p -> p.startCandidates() != null));
+        out.put("branchEnds", ends.size());
+        out.put("branchEndReasons", byReason);
+        out.put("branchEndsBeforeAnUnreadDevice",
+                (int) ends.stream().filter(e -> "YES".equals(e.nextHopIsUnreadDevice())).count());
         return out;
     }
 
@@ -285,15 +301,52 @@ public final class PathComparisonService {
         Map<String, Object> stopped = null;
         if (o.stopNextUnread() != null) {
             stopped = new LinkedHashMap<>();
-            String name = o.stopDeviceId() == null ? null : hostnames.apply(o.stopDeviceId()).orElse(null);
-            stopped.put("lastFirewall", masked ? masking.device(name) : name);
+            Map<String, Object> node = o.stopNodeKind() == null ? null : unit(
+                    new PathComparator.UnitRef(o.stopNodeKind(), o.stopDeviceId(), o.stopContext()), masked);
+            // A switch or a fabric is named by lastNode only: it is never a firewall.
+            boolean firewall = o.stopNodeKind() == null || PathComparator.FIREWALL.equals(o.stopNodeKind());
+            stopped.put("lastFirewall", firewall ? name(o.stopDeviceId(), masked) : null);
+            stopped.put("lastNode", node);
             stopped.put("context", o.stopContext());
             stopped.put("nextHopIsUnreadDevice", o.stopNextUnread());
         }
         row.put("stoppedAt", stopped);
+        row.put("startCandidates", o.startCandidates() == null ? null
+                : PathComparator.startCandidates(o).stream().map(c -> candidate(c, masked)).toList());
         row.put("tufinAnswerOld", o.answerOld());
         row.put("tufinLeftOutIdentityRules", o.userRulesLeftOut());
         return row;
+    }
+
+    private String name(String deviceId, boolean masked) {
+        String name = deviceId == null ? null : hostnames.apply(deviceId).orElse(null);
+        return masked ? masking.device(name) : name;
+    }
+
+    /** A firewall, switch or fabric: its kind, opaque device id and name. */
+    private Map<String, Object> unit(PathComparator.UnitRef unit, boolean masked) {
+        if (unit == null) return null;
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("kind", unit.kind());
+        out.put("deviceId", unit.deviceId());
+        out.put("name", name(unit.deviceId(), masked));
+        out.put("context", unit.context());
+        return out;
+    }
+
+    private Map<String, Object> candidate(PathComparator.StartCandidate candidate, boolean masked) {
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("nodeId", candidate.nodeId());
+        out.put("start", unit(candidate.unit(), masked));
+        out.put("ends", candidate.ends().stream().map(e -> {
+            Map<String, Object> end = new LinkedHashMap<>();
+            end.put("verdict", e.verdict());
+            end.put("reason", e.reason());
+            end.put("at", unit(e.at(), masked));
+            end.put("nextHopIsUnreadDevice", e.nextHopIsUnreadDevice());
+            return end;
+        }).toList());
+        return out;
     }
 
     private static String text(Instant at) {

@@ -310,6 +310,7 @@ public final class ReportService {
         try {
             PolicyProposalReportBuilder.Source source = data.policyProposals();
             stored = parameters.proposalMode() ? source.proposalExists(parameters.proposalId())
+                    : parameters.policyIds() != null ? parameters.policyIdList().stream().allMatch(source::policyExists)
                     : source.policyExists(parameters.policyId());
         } catch (IllegalStateException e) {
             throw new Refusal(503, "POLICY_UNAVAILABLE", "The policy service is unavailable");

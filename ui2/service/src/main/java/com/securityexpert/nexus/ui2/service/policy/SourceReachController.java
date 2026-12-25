@@ -10,6 +10,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.LongSupplier;
 import java.util.function.Supplier;
 import java.util.logging.Logger;
+import java.util.stream.Collectors;
 
 import jakarta.servlet.http.HttpServletRequest;
 
@@ -42,7 +43,10 @@ import com.securityexpert.nexus.ui2.service.security.GateChainInterceptor;
  * "Source reach" (PO 2026-12-24): a read of stored policy snapshots and stored inventory, computed on request and not
  * stored. A POST only so that the pasted addresses stay out of the request line; it changes nothing. One computation at a
  * time per user, inside the policy bulkhead, with a time limit: past it the answer is a refusal that names the SRC-01
- * report, which has none. It asks Tufin nothing: {@code tufinRuns} only names access path runs whose stored answers it
+ * report, which has none. The first answer compares each destination with the firewalls on its known path only;
+ * {@code allFirewalls} asks for the whole matrix, which comes in parts when the time does not hold it: comparing ends
+ * after two thirds of the limit, the rest is for writing, and {@code answeredPolicies} with {@code resume} asks on. Policies are read a few at a time on a few threads inside the one permit.
+ * It asks Tufin nothing: {@code tufinRuns} only names access path runs whose stored answers it
  * reads (the same roles that read policies read those).
  */
 @RestController
@@ -51,11 +55,9 @@ public final class SourceReachController {
     static final String PATH = "/api/v2/policy/source-reach";
     private static final Logger LOG = Logger.getLogger(SourceReachController.class.getName());
 
-    private static final class TimeUp extends RuntimeException {
-        TimeUp() {
-            super(null, null, false, false);
-        }
-    }
+    /** Longest {@code resume} text read, and most policy ids of {@code answeredPolicies}. */
+    private static final int MAX_RESUME = 20_000;
+    private static final int MAX_ANSWERED = 2_000;
 
     private final Supplier<SourceReachReportBuilder.Source> source;
     private final Supplier<List<DeviceSummaryRecord>> devices;
@@ -94,9 +96,19 @@ public final class SourceReachController {
         if (!(request.getAttribute(GateChainInterceptor.ACTOR_FINGERPRINT_ATTRIBUTE) instanceof String user)) {
             return refusal(HttpStatus.UNAUTHORIZED, "UNAUTHORIZED", "No session");
         }
-        if (!Set.of("sources", "policyId", "tufinRuns").containsAll(body.keySet())
-                || body.values().stream().anyMatch(v -> v != null && !(v instanceof String))) {
-            return refusal(HttpStatus.BAD_REQUEST, "BAD_REQUEST", "Only sources, policyId and tufinRuns are read");
+        if (!Set.of("sources", "policyId", "tufinRuns", "allFirewalls", "answeredPolicies", "resume").containsAll(body.keySet())
+                || body.entrySet().stream().anyMatch(e -> e.getValue() != null && !typed(e.getKey(), e.getValue()))) {
+            return refusal(HttpStatus.BAD_REQUEST, "BAD_REQUEST",
+                    "Only sources, policyId, tufinRuns, allFirewalls, answeredPolicies and resume are read");
+        }
+        SourceReachView.Earlier earlier = null;
+        if (body.get("answeredPolicies") != null || body.get("resume") != null) {
+            if (!(body.get("answeredPolicies") instanceof List<?> ids && body.get("resume") instanceof String resume)
+                    || !Boolean.TRUE.equals(body.get("allFirewalls"))) {
+                return refusal(HttpStatus.BAD_REQUEST, "BAD_REQUEST",
+                        "answeredPolicies and resume are read together, with allFirewalls");
+            }
+            earlier = new SourceReachView.Earlier(ids.stream().map(String.class::cast).collect(Collectors.toSet()), resume);
         }
         List<String> tufinRuns = body.get("tufinRuns") instanceof String text && !text.isBlank()
                 ? SourceReachView.runIds(text) : List.of();
@@ -119,25 +131,40 @@ public final class SourceReachController {
             var permit = heavy.tryEnter();
             if (permit == null) return PolicyBulkhead.busy();
             try (permit) {
-                return compute(sources, policyId, tufinRuns, PrivacyMaskingResponseBodyAdvice.isReplayViewer(request));
+                return compute(sources, policyId, tufinRuns, Boolean.TRUE.equals(body.get("allFirewalls")), earlier,
+                        PrivacyMaskingResponseBodyAdvice.isReplayViewer(request));
             }
         } finally {
             running.remove(user);
         }
     }
 
-    private ResponseEntity<?> compute(String sources, String policyId, List<String> tufinRuns, boolean masked) {
+    /** {@code allFirewalls} is a flag, {@code answeredPolicies} a list of policy ids, everything else a text. */
+    private static boolean typed(String key, Object value) {
+        return switch (key) {
+            case "allFirewalls" -> value instanceof Boolean;
+            case "answeredPolicies" -> value instanceof List<?> ids && ids.size() <= MAX_ANSWERED
+                    && ids.stream().allMatch(id -> id instanceof String text && text.length() <= 200);
+            case "resume" -> value instanceof String text && text.length() <= MAX_RESUME;
+            default -> value instanceof String;
+        };
+    }
+
+    private ResponseEntity<?> compute(String sources, String policyId, List<String> tufinRuns, boolean allFirewalls,
+            SourceReachView.Earlier earlier, boolean masked) {
         try {
             SourceReachReportBuilder.Source evidence = source.get();
             List<DeviceSummaryRecord> listed = devices.get();
             if (evidence == null || listed == null) return unavailable();
-            long end = nanos.getAsLong() + limit.toNanos();
+            long start = nanos.getAsLong();
+            long end = start + limit.toNanos();
+            long compareEnd = start + limit.toNanos() / 3 * 2;
             Map<String, Object> answer = SourceReachView.of(evidence, listed, sources, policyId, tufinRuns,
-                    masked, Instant.now(), () -> {
-                if (nanos.getAsLong() - end > 0) throw new TimeUp();
-            });
+                    masked, allFirewalls, SourceReachView.THREADS, Instant.now(), () -> {
+                if (nanos.getAsLong() - end > 0) throw new SourceReachView.TimeUp();
+            }, () -> nanos.getAsLong() - compareEnd > 0, earlier);
             return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(new SourceReachResponse(answer, masked));
-        } catch (TimeUp late) {
+        } catch (SourceReachView.TimeUp late) {
             return refusal(HttpStatus.SERVICE_UNAVAILABLE, "SOURCE_REACH_TIME_LIMIT",
                     "This answer takes longer than the " + limit.toSeconds() + " seconds the screen waits. "
                             + "The SRC-01 report computes the same answer without this limit.");

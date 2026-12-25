@@ -2,14 +2,16 @@
 
 ## Status
 
-**DRAFT.** Written 2026-12-25 for the Product Owner's question of that day ("on the ACI side it all comes down to the
-contracts, will you look at that too?"). It is the draft of stage P5b, contract evaluation, which
-`PO_DECISION_RECORD_2026_12_15_PATH_ANALYSIS_TUFIN_PARITY.md` (RATIFIED, Q12) puts after P5a as its own freeze. It would
-amend `PATH_ANALYSIS_DESIGN.md` (FROZEN) sections 3 to 5 for a fabric VRF node only, and sections 3 and 4 of
+**FROZEN for sections 1 to 6, 7 A and 10 (lanes L1 to L5, L7, L8)**, approved 2026-12-25 in
+`PO_DECISION_RECORD_2026_12_25_ACI_CONTRACT_EVALUATION.md`. **DRAFT for regular use of the count reads of 7 B and for
+the detail reads of 7 C.** It is stage P5b, contract evaluation, which
+`PO_DECISION_RECORD_2026_12_15_PATH_ANALYSIS_TUFIN_PARITY.md` (RATIFIED, Q12) puts after P5a as its own freeze. It
+amends `PATH_ANALYSIS_DESIGN.md` (FROZEN) sections 3 to 5 for a fabric VRF node only, and sections 3 and 4 of
 `PATH_ANALYSIS_DESIGN_AMENDMENT_2026_12_24_ACI_NODES.md` (DRAFT).
 
-It is not implementation authority. It approves no request, gate row, frequency, migration or code. No device was
-contacted to write it. P5a is not yet validated against a real environment.
+The only device requests approved are the 14 count requests of 7 B, for one measurement run. Written for the Product
+Owner's question of 2026-12-25 ("on the ACI side it all comes down to the contracts, will you look at that too?"). No
+device was contacted to write it. P5a is not yet validated against a real environment.
 
 ## 0. Sources and grades
 
@@ -372,7 +374,7 @@ All behind a new setting `ui2.topology.fabric-contracts.enabled`, **off by defau
 (`FABRIC_CONTRACTS_NOT_EVALUATED`). On, that caveat and `FABRIC_ESG_MULTISITE_NOT_READ` are dropped only from a decided
 answer. Group and contract names are shown as their stored pseudonym labels; the `aiview` view masks addresses as today.
 
-## 7. Missing reads (proposals only; none is approved)
+## 7. Missing reads (A needs no request; B: one measurement run approved; C and D not approved)
 
 Sizes are estimates, not measurements (no size was recorded in the measurement run). Every answer stays held in memory,
 parsed and discarded, with the existing secret-shaped property guard.

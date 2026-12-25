@@ -305,8 +305,7 @@ class ApicCommandMeasurementJobExecutorTest {
     void theEnabledRowsAreSentOnceEachInTheApprovedOrderWithTheOneTokenAndTheSessionEndsLast() throws Exception {
         var h = new Harness();
         h.channel.answer = target -> target.startsWith("/api/class/fvCtx.json") ? answer(200, page("fvCtx", 2, 2))
-                : target.startsWith("/api/class/fvESg.json") ? answer(200,
-                        "{\"totalCount\":\"1\",\"imdata\":[{\"fvESg\":{\"attributes\":{\"count\":\"0\"}}}]}")
+                : target.startsWith("/api/class/fvESg.json") ? answer(200, countAnswer("0"))
                 : answer(200, "{\"totalCount\":\"0\",\"imdata\":[]}");
         h.run("A0b,A9,A1,A0a,A15");
         assertEquals(List.of("POST /api/aaaLogin.json", "GET " + Row.A15.requestTarget(0), "GET " + Row.A1.requestTarget(0),
@@ -338,6 +337,7 @@ class ApicCommandMeasurementJobExecutorTest {
         assertEquals(2, a1.get("totalCount"));
         assertEquals(Map.of("fvCtx", 2), a1.get("objectCountByClass"));
         assertEquals(Map.of("fvCtx", List.of("dn", "name")), a1.get("propertyNamesByClass"), "names only, never a value");
+        assertEquals(true, projections.get(Row.A15.source()).get("countShape"));
         assertEquals(0, projections.get(Row.A15.source()).get("countValue"));
         Map<String, Object> a0b = projections.get(Row.A0B.source());
         assertEquals("OK", a0b.get("outcome"));
@@ -415,7 +415,7 @@ class ApicCommandMeasurementJobExecutorTest {
     @Test
     void unexpectedContentDiscardsTheRowStopsTheRunAndStillEndsTheSession() throws Exception {
         for (String body : List.of(
-                "{\"totalCount\":\"1\",\"imdata\":[{\"moCount\":{\"attributes\":{\"count\":\"3\"}}}]}",
+                "{\"totalCount\":\"1\",\"imdata\":[{\"fvCEp\":{\"attributes\":{\"count\":\"3\"}}}]}",
                 "{\"totalCount\":\"1\",\"imdata\":[{\"fvESg\":{\"attributes\":{\"count\":\"3\",\"shared" + "Key\":\"\"}}}]}")) {
             var h = new Harness();
             h.channel.answer = target -> answer(200, body);
@@ -434,6 +434,81 @@ class ApicCommandMeasurementJobExecutorTest {
             assertEquals("UNEXPECTED_CONTENT", projections.get(Row.A2.source()).get("reason"));
             assertEquals("OK", projections.get(Row.A0B.source()).get("outcome"));
         }
+    }
+
+    private static final List<Row> COUNT_ROWS = List.of(Row.A15, Row.C1, Row.C2, Row.C3, Row.C4, Row.C5, Row.C6, Row.C7, Row.C8,
+            Row.C9, Row.C10, Row.C11, Row.C12, Row.C13);
+    private static final String COUNT_RUN = "A0a,A15,C1,C2,C3,C4,C5,C6,C7,C8,C9,C10,C11,C12,C13,A0b";
+
+    private static String countAnswer(String count) {
+        return "{\"totalCount\":\"1\",\"imdata\":[{\"moCount\":{\"attributes\":{\"childAction\":\"\",\"count\":\"" + count
+                + "\",\"dn\":\"\",\"status\":\"\"}}}]}";
+    }
+
+    @Test
+    void theCountRunSendsExactlyTheFourteenNamedRequestsAndKeepsOnlyTheNumber() throws Exception {
+        var h = new Harness();
+        h.channel.answer = target -> answer(200, countAnswer(target.startsWith("/api/class/fvRsProtBy.json") ? "7" : "0"));
+        h.run(COUNT_RUN);
+        List<String> expected = new java.util.ArrayList<>(List.of("POST /api/aaaLogin.json"));
+        for (Row row : COUNT_ROWS) expected.add(row.literal());
+        expected.add("POST /api/aaaLogout.json");
+        assertEquals(expected, h.channel.sent, "only the named rows, each once, byte for byte");
+        assertEquals("COMPLETED", h.finalState);
+        var projections = h.projections();
+        assertEquals(16, projections.size());
+        for (Row row : COUNT_ROWS) {
+            Map<String, Object> projection = projections.get(row.source());
+            assertEquals("OK", projection.get("outcome"), row.name());
+            assertEquals(200, projection.get("httpStatus"), row.name());
+            assertTrue(projection.containsKey("elapsedMs"), row.name());
+            assertEquals(true, projection.get("countShape"), row.name());
+            assertEquals(row == Row.C1 ? 7 : 0, projection.get("countValue"), row.name());
+            assertFalse(projection.containsKey("propertyNamesByClass"), row.name());
+        }
+    }
+
+    @Test
+    void anyOtherShapeIsShapeNotKnownAndNeverZeroAndTheRunContinues() throws Exception {
+        for (String body : List.of(
+                "{\"totalCount\":\"0\",\"imdata\":[]}",
+                "{\"totalCount\":\"1\",\"imdata\":[]}",
+                "{\"imdata\":[{\"moCount\":{\"attributes\":{\"count\":\"0\"}}}]}",
+                "{\"totalCount\":\"2\",\"imdata\":[{\"moCount\":{\"attributes\":{\"count\":\"0\"}}},"
+                        + "{\"moCount\":{\"attributes\":{\"count\":\"0\"}}}]}",
+                "{\"totalCount\":\"1\",\"imdata\":[{\"moCount\":{\"attributes\":{}}}]}",
+                countAnswer(""), countAnswer("many"), countAnswer("-1"),
+                "{\"totalCount\":\"1\",\"imdata\":[{\"fvRsProtBy\":{\"attributes\":{\"count\":\"0\"}}}]}")) {
+            var h = new Harness();
+            h.channel.answer = target -> answer(200, target.startsWith("/api/class/fvRsProtBy.json") ? body : countAnswer("0"));
+            h.run("A0a,C1,C2,A0b");
+            Map<String, Object> c1 = h.projections().get(Row.C1.source());
+            assertEquals("SHAPE_NOT_KNOWN", c1.get("outcome"), body);
+            assertEquals(false, c1.get("countShape"), body);
+            assertFalse(c1.containsKey("countValue"), body);
+            assertEquals("OK", h.projections().get(Row.C2.source()).get("outcome"), body);
+            assertEquals("COMPLETED", h.finalState, body);
+        }
+    }
+
+    @Test
+    void aRefusedOrTimedOutCountCarriesNoNumber() throws Exception {
+        var h = new Harness();
+        h.channel.answer = target -> target.startsWith("/api/class/fvRsProtBy.json") ? answer(403, "{}")
+                : target.startsWith("/api/class/fvRsConsIf.json")
+                        ? new ApicRestChannel.Exchange.Failed(ApicRestChannel.Failure.TIMEOUT)
+                        : answer(200, countAnswer("2"));
+        h.run("A0a,C1,C2,C3,A0b");
+        var projections = h.projections();
+        assertEquals("HTTP_4XX", projections.get(Row.C1.source()).get("outcome"));
+        assertEquals(403, projections.get(Row.C1.source()).get("httpStatus"));
+        assertEquals("TIMEOUT", projections.get(Row.C2.source()).get("outcome"));
+        for (Row row : List.of(Row.C1, Row.C2)) {
+            assertEquals(false, projections.get(row.source()).get("countShape"), row.name());
+            assertFalse(projections.get(row.source()).containsKey("countValue"), row.name());
+        }
+        assertEquals(2, projections.get(Row.C3.source()).get("countValue"));
+        assertEquals(5, h.channel.sent.size(), "each request once");
     }
 
     @Test

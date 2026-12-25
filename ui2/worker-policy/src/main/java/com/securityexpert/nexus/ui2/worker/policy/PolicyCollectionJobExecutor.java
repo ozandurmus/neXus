@@ -184,7 +184,9 @@ public final class PolicyCollectionJobExecutor {
                 failures.addAll(snapshots.stream().flatMap(snapshot -> snapshot.failures().stream()).toList());
             }
             if (completeness != null) completeness.afterCollection(run.get(), request.get().withLease(epoch), observations, jobStart, lease, true);
-            recordGaps(jobId, epoch, failures);
+            var gaps = new java.util.ArrayList<>(failures);
+            gaps.addAll(observations.layerSettingGaps());
+            recordGaps(jobId, epoch, gaps);
             recordRun(jobId, epoch, request.get(), run.get().vendor(), runStarted);
             String reason = failures.stream().map(f -> f.layerRef() + ": " + f.reason()).findFirst().orElse("");
             String drop = resolveHeld(jobId, epoch, held, latest);

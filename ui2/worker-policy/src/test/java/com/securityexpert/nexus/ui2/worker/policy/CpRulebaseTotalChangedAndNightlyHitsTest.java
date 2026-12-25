@@ -103,6 +103,7 @@ class CpRulebaseTotalChangedAndNightlyHitsTest {
         List<String> commands = new CopyOnWriteArrayList<>();
         var gate1TotalChanges = new AtomicInteger();
         var collector = setupCollector(sessions, commands, command -> {
+            if (command.contains("show-access-layers")) return new ExecResult.Completed("{\"from\":0,\"to\":0,\"total\":0,\"access-layers\":[]}", 0);
             if (command.contains("show-domains")) {
                 return ok("{\"total\":1,\"objects\":[{\"uid\":\"" + DOMAIN_TRIAL_UID + "\",\"name\":\"" + DOMAIN_TRIAL_NAME + "\"}]}");
             }
@@ -185,6 +186,7 @@ class CpRulebaseTotalChangedAndNightlyHitsTest {
             List<String> beforeLayerACompleted = new CopyOnWriteArrayList<>();
 
             var collector = setupCollector(2, commands, command -> {
+                if (command.contains("show-access-layers")) return new ExecResult.Completed("{\"from\":0,\"to\":0,\"total\":0,\"access-layers\":[]}", 0);
                 if (command.contains("show-domains")) {
                     return ok("{\"total\":1,\"objects\":[{\"uid\":\"" + DOMAIN_TRIAL_UID + "\",\"name\":\"" + DOMAIN_TRIAL_NAME + "\"}]}");
                 }
@@ -280,6 +282,7 @@ class CpRulebaseTotalChangedAndNightlyHitsTest {
         int[] trialRuleCount = {2};
 
         var collector = setupCollector(sessions, commands, command -> {
+            if (command.contains("show-access-layers")) return new ExecResult.Completed("{\"from\":0,\"to\":0,\"total\":0,\"access-layers\":[]}", 0);
             if (command.contains("show-domains")) {
                 return ok("{\"total\":2,\"objects\":["
                     + "{\"uid\":\"" + DOMAIN_TRIAL_UID + "\",\"name\":\"" + DOMAIN_TRIAL_NAME + "\"},"

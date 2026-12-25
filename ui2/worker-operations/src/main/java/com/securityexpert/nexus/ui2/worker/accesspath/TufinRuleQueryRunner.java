@@ -272,6 +272,7 @@ public final class TufinRuleQueryRunner implements AutoCloseable {
         row.put("domain", d.domain());
         row.put("parentId", d.parentId());
         row.put("policyHolder", holder(d, family(d), parents));
+        row.put("managementAddress", d.address());
         return row;
     }
 

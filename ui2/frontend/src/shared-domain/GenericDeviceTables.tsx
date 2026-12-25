@@ -125,7 +125,11 @@ function TableSection({ deviceId, first, limit }: { readonly deviceId: string; r
   return (
     <Box component="section" aria-label={table.title} data-testid={`generic-table-${table.key}`}>
       <Typography component="h3" sx={{ ...TYPE.section, m: 0 }}>{table.title}</Typography>
-      {table.state === "NOT_READ" ? (
+      {table.state === "NOT_APPLICABLE" ? (
+        <Typography variant="body2" sx={{ mt: 0.5 }}>
+          {`${table.note} (read ${formatStamp(table.read_at)}, ${relativeAge(table.read_at ?? "")})`}
+        </Typography>
+      ) : table.state === "NOT_READ" ? (
         <Stack direction="row" spacing={1} alignItems="center" sx={{ mt: 0.5 }}>
           <StatusChip tone="unknown" dense label="not read" />
           {table.note && <Typography variant="body2" sx={{ color: m3.onSurfaceVar }}>{table.note}</Typography>}

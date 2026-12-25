@@ -148,8 +148,8 @@ class F5BigIpSshMeasurementJobExecutorTest {
                 }""");
     }
 
-    /** The server side: how one login shell behaves. */
-    private static final class FakeDevice {
+    /** The server side: how one login shell behaves. Shared with {@link F5SourceJobExecutorTest}. */
+    static final class FakeDevice {
         final String password = UUID.randomUUID().toString();
         final AtomicInteger passwordChecks = new AtomicInteger();
         final AtomicInteger shells = new AtomicInteger();
@@ -160,6 +160,8 @@ class F5BigIpSshMeasurementJobExecutorTest {
         String paged;
         String asked;
         String dropAt;
+        /** A command this login never answers. */
+        String hangOn;
         boolean noTerminal;
         boolean bash;
 
@@ -185,6 +187,7 @@ class F5BigIpSshMeasurementJobExecutorTest {
                 }
                 commands.add(command);
                 if (command.equals(dropAt)) return;
+                if (command.equals(hangOn)) continue;
                 write(out, command + "\r\n");
                 String answer = bash ? "bash: " + command.split(" ")[0] + ": command not found"
                         : answers.getOrDefault(command, "");
@@ -222,28 +225,19 @@ class F5BigIpSshMeasurementJobExecutorTest {
             return true;
         }
 
+        final List<Measurement> earlier = new ArrayList<>();
+
         @Override public List<Measurement> list(Optional<String> d, Optional<String> v, Optional<String> s, int limit) {
-            return List.of();
+            return earlier.stream().filter(m -> s.filter(m.source()::equals).isPresent()).toList();
         }
     }
 
-    @TempDir Path temporary;
-    private final FakeDevice device = new FakeDevice();
-    private final JobLeaseRepository leases = mock(JobLeaseRepository.class);
-    private final JobStepAttemptRepository attempts = mock(JobStepAttemptRepository.class);
-    private final DeviceRepository devices = mock(DeviceRepository.class);
-    private final ManagementEndpointSshTrustRepository trust = mock(ManagementEndpointSshTrustRepository.class);
-    private final Measurements measurements = new Measurements();
-    private SshServer server;
-    private TestEndpointAdmission admission;
-    private String password;
-
-    @BeforeEach
-    void start() throws IOException {
-        server = SshServer.setUpDefaultServer();
+    /** A started loopback SSH server that behaves like the login of {@code device}. */
+    static SshServer serve(FakeDevice device, Path directory) throws IOException {
+        SshServer server = SshServer.setUpDefaultServer();
         server.setHost("127.0.0.1");
         server.setPort(0);
-        server.setKeyPairProvider(new SimpleGeneratorHostKeyProvider(temporary.resolve("hostkey.ser")));
+        server.setKeyPairProvider(new SimpleGeneratorHostKeyProvider(directory.resolve("hostkey.ser")));
         server.setPasswordAuthenticator((user, given, session) -> {
             device.passwordChecks.incrementAndGet();
             return device.password.equals(given);
@@ -274,6 +268,23 @@ class F5BigIpSshMeasurementJobExecutorTest {
             @Override public void destroy(ChannelSession session) { }
         });
         server.start();
+        return server;
+    }
+
+    @TempDir Path temporary;
+    private final FakeDevice device = new FakeDevice();
+    private final JobLeaseRepository leases = mock(JobLeaseRepository.class);
+    private final JobStepAttemptRepository attempts = mock(JobStepAttemptRepository.class);
+    private final DeviceRepository devices = mock(DeviceRepository.class);
+    private final ManagementEndpointSshTrustRepository trust = mock(ManagementEndpointSshTrustRepository.class);
+    private final Measurements measurements = new Measurements();
+    private SshServer server;
+    private TestEndpointAdmission admission;
+    private String password;
+
+    @BeforeEach
+    void start() throws IOException {
+        server = serve(device, temporary);
         admission = new TestEndpointAdmission();
         password = device.password;
         when(trust.findActiveFingerprint(anyString(), anyInt(), anyString())).thenReturn(Optional.empty());
@@ -306,13 +317,17 @@ class F5BigIpSshMeasurementJobExecutorTest {
     }
 
     private void run(String allowed) {
+        run(allowed, "device-1");
+    }
+
+    private void run(String allowed, String namedDevice) {
         var transport = new SshExecTransport(ref -> new SshCredentialMaterial("synthetic", password.toCharArray(), null),
                 new PersistedManagementEndpointTrustResolver(trust, ref -> Optional.empty(), true), true)
                 .withPasswordQuestionAnswer();
         var waits = new F5TmshShell.Waits(Duration.ofSeconds(10), Duration.ofMillis(300), Duration.ofMillis(300),
                 Duration.ofMillis(500));
         new F5BigIpSshMeasurementJobExecutor(leases, attempts, devices, transport, gates(), measurements,
-                new F5BigIpSshMeasurement.Settings(allowed), System::nanoTime, waits)
+                new F5BigIpSshMeasurement.Settings(allowed, namedDevice), System::nanoTime, waits)
                 .execute("job-1", 1L, "device-1", "127.0.0.1", server.getPort(), "credential-ref");
     }
 
@@ -375,8 +390,66 @@ class F5BigIpSshMeasurementJobExecutorTest {
         assertEquals(List.of("destination", "ip-protocol", "profiles", "rules", "source-address-translation", "vlans-enabled"),
                 texts(virtual.at("/propertyNames/level1")));
         assertEquals(List.of("type"), texts(virtual.at("/propertyNames/level2")));
+        assertEquals(List.of("context"), texts(virtual.at("/propertyNames/level3")));
         assertEquals(1, stored(Row.S8).get("objectCount").asInt());
         assertEquals("MEASURED", virtual.get("rowState").asText());
+    }
+
+    @Test
+    void aPoolWithTwoMembersGivesMemberPropertyNamesAndCountsAndNoObjectName() throws IOException {
+        device.answers.put("list ltm pool recursive", """
+                ltm pool ROMEO/TANGO-pool {
+                    members {
+                        ROMEO/tango-node%2:http {
+                            address 192.0.2.30%2
+                            fqdn {
+                                autopopulate disabled
+                            }
+                            session monitor-enabled
+                        }
+                        ROMEO/sierra-node:http {
+                            address 192.0.2.31
+                        }
+                    }
+                    monitor tcp
+                }""");
+        run(all());
+
+        JsonNode pool = stored(Row.S8);
+        assertEquals(List.of("members", "monitor"), texts(pool.at("/propertyNames/level1")));
+        assertEquals(List.of(), texts(pool.at("/propertyNames/level2")));
+        assertEquals(List.of("address", "fqdn", "session"), texts(pool.at("/propertyNames/level3")));
+        assertEquals(1, pool.get("objectCount").asInt());
+        assertEquals(2, pool.get("level2BlockCount").asInt());
+        assertTrue(pool.get("percentPresent").asBoolean());
+        assertTrue(pool.get("partitionPrefixPresent").asBoolean());
+        assertFalse(stored(Row.S6).get("percentPresent").asBoolean());
+        assertFalse(stored(Row.S6).get("partitionPrefixPresent").asBoolean());
+        for (String name : List.of("tango-node", "sierra-node", "TANGO-pool", "ROMEO", "192.0.2."))
+            assertFalse(pool.toString().contains(name), name);
+    }
+
+    @Test
+    void anUnsetOrOtherDeviceSettingRefusesWithoutAConnection() {
+        for (String named : new String[] {null, "", "device-2", "DEVICE-1"}) run(all(), named);
+
+        assertEquals(0, device.passwordChecks.get());
+        assertEquals(0, device.shells.get());
+        assertTrue(measurements.rows.isEmpty());
+        verify(leases, org.mockito.Mockito.times(4)).transitionState(eq("job-1"), eq(1L), eq(JobState.CLAIMED),
+                eq(JobState.REJECTED), eq("system:worker"), eq("f5_ssh_measurement_claim_check"),
+                eq("F5_SSH_MEASUREMENT_DEVICE_NOT_NAMED"));
+    }
+
+    @Test
+    void aUnitThatAlreadyReceivedACommandIsNotMeasuredAgain() {
+        measurements.earlier.add(new SystemLogMeasurementRepository.Measurement("m-1", "device-1", "f5_bigip",
+                Row.S1.source(), Instant.now(), "{\"commandSent\": true}", "job-0"));
+        run(all());
+
+        assertEquals(0, device.passwordChecks.get());
+        verify(leases).transitionState(eq("job-1"), eq(1L), eq(JobState.CLAIMED), eq(JobState.REJECTED), eq("system:worker"),
+                eq("f5_ssh_measurement_claim_check"), eq("F5_SSH_MEASUREMENT_ALREADY_RUN"));
     }
 
     @Test

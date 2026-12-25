@@ -11,14 +11,15 @@ import java.util.Set;
 import java.util.function.UnaryOperator;
 
 /**
- * What the approved APIC and NetScaler reads say about routes and policy (V439). A source is its registered device row.
+ * What the approved APIC, NetScaler and F5 reads say about routes and policy (V439, V451). A source is its registered device
+ * row.
  * One request is one class of data: finishing a run replaces the rows of every request that answered {@link Outcome#OK}, in one
  * transaction; every other request keeps its earlier rows and their read time.
  */
 public interface TopologySourceRepository {
 
     enum SourceKind {
-        ACI_APIC("cisco_apic"), CITRIX_ADC("citrix_adc");
+        ACI_APIC("cisco_apic"), CITRIX_ADC("citrix_adc"), F5_BIGIP("f5_bigip");
 
         private final String vendor;
 
@@ -43,7 +44,11 @@ public interface TopologySourceRepository {
         N6(SourceKind.CITRIX_ADC, true), N7(SourceKind.CITRIX_ADC, true), N9(SourceKind.CITRIX_ADC, true),
         N11a(SourceKind.CITRIX_ADC, true), N11b(SourceKind.CITRIX_ADC, true), N12a(SourceKind.CITRIX_ADC, true),
         N12b(SourceKind.CITRIX_ADC, true), N12c(SourceKind.CITRIX_ADC, true), N12d(SourceKind.CITRIX_ADC, true),
-        N13a(SourceKind.CITRIX_ADC, true), N13b(SourceKind.CITRIX_ADC, true), N0b(SourceKind.CITRIX_ADC, false);
+        N13a(SourceKind.CITRIX_ADC, true), N13b(SourceKind.CITRIX_ADC, true), N0b(SourceKind.CITRIX_ADC, false),
+        S1(SourceKind.F5_BIGIP, true), S2(SourceKind.F5_BIGIP, true), S3(SourceKind.F5_BIGIP, true),
+        S4(SourceKind.F5_BIGIP, true), S5(SourceKind.F5_BIGIP, true), S6(SourceKind.F5_BIGIP, true),
+        S7(SourceKind.F5_BIGIP, true), S8(SourceKind.F5_BIGIP, true), S9(SourceKind.F5_BIGIP, true),
+        S10(SourceKind.F5_BIGIP, true);
 
         private final SourceKind kind;
         private final boolean data;
@@ -64,11 +69,12 @@ public interface TopologySourceRepository {
 
     /**
      * {@link #NO_OBJECTS_RETURNED}: answered, but not confirmed empty (NetScaler contract 3.4): the earlier rows stay. An
-     * APIC request that completely read zero objects is {@link #OK} with no rows.
+     * APIC request that completely read zero objects is {@link #OK} with no rows. {@link #PARSER_NOT_VALIDATED}: an F5 row
+     * (S8-S10) answered with objects before its parser is validated: only their count is kept (F5 contract 7).
      */
     enum Outcome {
         OK, NO_OBJECTS_RETURNED, NOT_SENT, HTTP_ERROR, DEVICE_ERROR, TIMEOUT, UNREADABLE, TRUNCATED, INCONSISTENT,
-        UNEXPECTED_CONTENT
+        UNEXPECTED_CONTENT, PARSER_NOT_VALIDATED
     }
 
     enum RunState { RUNNING, COMPLETE, PARTIAL, FAILED }
@@ -97,7 +103,8 @@ public interface TopologySourceRepository {
     record Snapshot(Map<Request, ClassRead> classes, Map<String, List<Map<String, String>>> tables) {
 
         private static final Set<String> ADDRESS_COLUMNS =
-                Set.of("network", "gateway", "address", "next_hop", "destination", "ip_pattern");
+                Set.of("network", "gateway", "address", "next_hop",
+                "destination", "ip_pattern", "source_network");
 
         public List<Map<String, String>> rows(String table) {
             return tables.getOrDefault(table, List.of());
@@ -114,7 +121,7 @@ public interface TopologySourceRepository {
                 for (Map<String, String> row : rows) {
                     Map<String, String> view = new LinkedHashMap<>();
                     row.forEach((column, value) -> {
-                        if (column.endsWith("_key")) {
+                        if (column.endsWith("_key") || column.endsWith("_keys")) {
                             return;
                         }
                         if (value != null && ADDRESS_COLUMNS.contains(column)) {
@@ -141,6 +148,11 @@ public interface TopologySourceRepository {
     RunState finishRun(String actor, String runId, Instant at, String failureCode, List<RequestResult> results);
 
     Optional<Run> latestRun(String deviceId);
+
+    /** The newest run of this source that has ended, whatever its outcome; empty when there is none. */
+    default Optional<Run> latestFinishedRun(String deviceId) {
+        return latestRun(deviceId).filter(run -> run.state() != RunState.RUNNING);
+    }
 
     /** The newest run of this source in which every read answered; empty when there is none. */
     Optional<Run> latestCompleteRun(String deviceId);

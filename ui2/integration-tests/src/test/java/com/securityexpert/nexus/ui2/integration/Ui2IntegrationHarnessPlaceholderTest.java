@@ -55,7 +55,7 @@ class Ui2IntegrationHarnessPlaceholderTest {
 
     @Test
     void flywayRunsBeforeAnyApplicationConnection() throws SQLException {
-        try (Ui2PostgresFixture fixture = Ui2PostgresFixture.create("harness_order")) {
+        try (Ui2PostgresFixture fixture = Ui2PostgresFixture.createForMigration("harness_order")) {
             // ui2_migrate first, against an empty database.
             try (Connection migrate = fixture.migrateConnection()) {
                 assertEquals(Ui2PostgresFixture.MIGRATE_ROLE, scalar(migrate, "SELECT current_user"));
@@ -77,7 +77,7 @@ class Ui2IntegrationHarnessPlaceholderTest {
 
     @Test
     void secondMigrateIsANoOp() throws SQLException {
-        try (Ui2PostgresFixture fixture = Ui2PostgresFixture.create("harness_second_migrate")) {
+        try (Ui2PostgresFixture fixture = Ui2PostgresFixture.createForMigration("harness_second_migrate")) {
             MigrateResult first = fixture.runFlyway();
             assertTrue(first.migrationsExecuted > 0);
 

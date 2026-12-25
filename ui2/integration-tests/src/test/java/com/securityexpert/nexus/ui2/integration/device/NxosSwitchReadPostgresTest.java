@@ -140,6 +140,20 @@ class NxosSwitchReadPostgresTest {
                     inventory.findRun(runId).orElseThrow().contexts().get(0).routes().stream()
                             .map(r -> r.routeId() + " " + r.protocol()).collect(java.util.stream.Collectors.toSet()));
 
+            // V450: HSRP disabled is stored as NOT_APPLICABLE, is the newest read of N7 and hides the older groups.
+            Instant third = second.plus(10, ChronoUnit.MINUTES);
+            reads.save(new SwitchReadRepository.Run("read-3", nexus, jobId, Optional.empty(), third, third, "COMPLETE",
+                    List.of(row("N7", "NOT_APPLICABLE", "FEATURE_DISABLED", null, third)),
+                    List.of(), List.of(), List.of(), List.of(), List.of()), "system:worker", "nxos_switch_read");
+            var withoutHsrp = new JooqSwitchFactsReader(tx).facts(nexus);
+            assertTrue(withoutHsrp.hsrpGroups().isEmpty());
+            assertTrue(withoutHsrp.classes().get("N7").notApplicable());
+            assertEquals(third, withoutHsrp.classes().get("N7").readAt());
+            assertEquals(new SwitchReadRepository.ClassRead("read-3", Optional.empty(), third, 0, true),
+                    reads.latestClassReads(List.of(nexus), List.of("N7")).get(nexus).get("N7"));
+            assertEquals("NOT_APPLICABLE", reads.summaries(List.of(nexus)).get(nexus).classes().stream()
+                    .filter(c -> c.rowId().equals("N7")).findFirst().orElseThrow().outcome());
+
             var devices = new JooqDeviceRepository(tx);
             assertTrue(devices.recordIdentityMismatch(nexus, Optional.of("SYN0CHASSIS2"), Optional.empty(), "system:worker",
                     "nxos_switch_identity_mismatch"));

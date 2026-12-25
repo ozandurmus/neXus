@@ -196,11 +196,13 @@ const pick = (label: string, onSelect: () => void) => (
   </Box>
 );
 
-export function MapSidePanel({ model, selected, labels, onSelect }: {
+export function MapSidePanel({ model, selected, labels, onSelect, intro }: {
   readonly model: MapModel;
   readonly selected: string;
   readonly labels: ApprovedLabelsRead;
   readonly onSelect: (id: string | null) => void;
+  /** What the caller knows of the chosen unit, above its own details. */
+  readonly intro?: ReactNode;
 }) {
   const close = () => onSelect(null);
   const unit = model.unitById.get(selected);
@@ -218,6 +220,7 @@ export function MapSidePanel({ model, selected, labels, onSelect }: {
         </Box>
         {flags.map((flag) => <Typography key={flag} variant="caption" sx={muted}>{FLAG_WORDS[flag] ?? flag}</Typography>)}
         {unit.deviceIds.map((id) => <DeviceLabelLine key={id} read={labels} deviceId={id} />)}
+        {intro}
         <UnitLinks key={unit.id} unit={unit} />
         <Interfaces model={model} unit={unit} />
         <Exits model={model} unit={unit} onSelect={onSelect} />

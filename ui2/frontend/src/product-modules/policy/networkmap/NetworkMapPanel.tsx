@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import Box from "@mui/material/Box";
+import Button from "@mui/material/Button";
 import Chip from "@mui/material/Chip";
 import Stack from "@mui/material/Stack";
 import TextField from "@mui/material/TextField";
@@ -7,6 +8,7 @@ import Typography from "@mui/material/Typography";
 
 import { getTopologyMap, type TopologyMapResponse } from "../../../auth/adminApi";
 import { LabelFilter, passesLabelFilter, useApprovedLabels, useLabelFilter } from "../../../shared-domain/LabelFilter";
+import { M3Button } from "../../../ui-kit/M3Widgets";
 import { vendorLabel } from "../../../ui-kit/presenters";
 import { RestrictedPanel, StatePanel, isRestricted } from "../../../ui-kit/States";
 import { formatStamp, relativeAge } from "../../../ui-kit/time";
@@ -30,6 +32,8 @@ import {
 } from "./mapModel";
 
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+/** Read by a screen reader, not drawn. */
+const UNSEEN = { position: "absolute", width: 1, height: 1, overflow: "hidden", clip: "rect(0 0 0 0)", whiteSpace: "nowrap" } as const;
 
 function FilterChip({ label, on, onClick }: { readonly label: string; readonly on: boolean; readonly onClick: () => void }) {
   return (
@@ -66,6 +70,35 @@ export function gapLines(data: TopologyMapResponse): string[] {
     lines.push(`The drawing is cut to its size limit: +${cut.units} more units, +${cut.networks} more networks, +${cut.links} more interface links, +${cut.exits} more leaving places are not shown.`);
   }
   return lines;
+}
+
+/** The counts in one short line; the whole account and every gap are in its tooltip. */
+export function shortCountsLine(data: TopologyMapResponse, now: Date = new Date()): string {
+  const c = data.counts;
+  if (!c) return "Counts UNKNOWN";
+  const cut = data.cut;
+  const isCut = !!cut && !!(cut.units || cut.networks || cut.links || cut.exits);
+  const gaps = gapLines(data).length - (isCut ? 1 : 0);
+  return [
+    `${plural(c.units, "unit")} on the map`,
+    `oldest device data ${c.oldest_collected_at ? relativeAge(c.oldest_collected_at, now) : "UNKNOWN"}`,
+    `map built ${relativeAge(data.built_at, now)}`,
+    gaps ? `${plural(gaps, "gap")} in what was read` : null,
+    isCut ? `drawing cut to its size limit, +${cut!.units} more units not shown` : null,
+  ].filter(Boolean).join(" · ");
+}
+
+/** A button that folds a part of the page open and shut, in the product's outlined style. */
+function FoldButton({ label, open, controls, onToggle }: {
+  readonly label: string; readonly open: boolean; readonly controls: string; readonly onToggle: () => void;
+}) {
+  return (
+    <Button onClick={onToggle} aria-expanded={open} aria-controls={controls}
+      sx={{ height: 36, px: 2, borderRadius: "20px", fontSize: 14, fontWeight: 500, textTransform: "none", whiteSpace: "nowrap",
+        color: m3.onSurface, border: `1px solid ${m3.outline}`, bgcolor: open ? m3.secondaryContainer : "transparent" }}>
+      {label} {open ? "\u25B4" : "\u25BE"}
+    </Button>
+  );
 }
 
 /** Why there is no simple view, when there is none. */
@@ -140,7 +173,7 @@ export function NetworkMapPanel() {
   if (failure) {
     return isRestricted(failure) ? <RestrictedPanel area="Network map" />
       : <StatePanel variant="error" title="The network map could not be read" body="Nothing is shown in its place."
-        action={<button type="button" onClick={() => { setFailure(null); reload(); }}>Retry</button>} />;
+        action={<M3Button emphasis="outlined" onClick={() => { setFailure(null); reload(); }}>Retry</M3Button>} />;
   }
   if (!data) return <StatePanel variant="empty" title="Reading the network map…" announce="status" />;
   if (data.status !== "BUILT") {
@@ -170,6 +203,8 @@ function BuiltMap({ data, reload }: { readonly data: TopologyMapResponse; readon
   const [detail, setDetail] = useState<"simple" | "detailed">("simple");
   const simple = !!middle && detail === "simple";
   const [labelValues, setLabelValues] = useLabelFilter();
+  const [filtersOpen, setFiltersOpen] = useState(false);
+  const [traceOpen, setTraceOpen] = useState(false);
   const [types, setTypes] = useState<readonly ProductType[]>([]);
   const between = useMemo(() => (middle ? buildSwitchModel(data, middle) : null), [data, middle]);
 
@@ -185,7 +220,7 @@ function BuiltMap({ data, reload }: { readonly data: TopologyMapResponse; readon
   const hiddenMatches = found.matches.length - matches.length;
   const shownUnits = model.units.filter((u) => visible.has(u.id)).length;
   const allVendors = [...new Set([
-    ...model.units.map((u) => u.vendor), ...(simple ? [...between!.devices.values()].map((d) => d.vendor) : []),
+    ...model.units.map((u) => u.vendor), ...(simple ? [...between!.devices.values()].map((d) => d.vendor).filter(Boolean) : []),
   ])].sort();
   const betweenFound = useMemo(() => (between ? searchSwitches(between, model, query) : null), [between, model, query]);
   const betweenPath = useMemo(() => (between && overlay ? pathOnSwitches(between, overlay) : null), [between, overlay]);
@@ -226,48 +261,49 @@ function BuiltMap({ data, reload }: { readonly data: TopologyMapResponse; readon
   const [toggled, setToggled] = useState<{ readonly key: string; readonly open: boolean } | null>(null);
   const groupOpen = toggled?.key === groupKey ? toggled.open : closed.length > 0 && (foundClosed || filtered);
 
-  const head = (
-    <>
-      <Box>
-        <Typography variant="body2" data-testid="map-counts" title={data.built_at ? `Built ${formatStamp(data.built_at)}` : undefined}>
-          {countsLine(data)}
-        </Typography>
-        {gapLines(data).map((line) => <Typography key={line} variant="caption" sx={{ display: "block", color: m3.onSurfaceVar }}>{line}</Typography>)}
-      </Box>
-      {middle ? (
-        <Box>
-          <Switch label="Simple or detailed" options={[["simple", "Simple"], ["detailed", "Detailed"]]} value={detail} onChange={setDetail} />
-        </Box>
-      ) : <Typography variant="body2" data-testid="map-no-simple" sx={{ color: m3.onSurfaceVar }}>{noSimpleLine(data)}</Typography>}
-    </>
-  );
+  const filtersOn = vendors.length + typeFilter.length + labelValues.length;
+  const countsFull = [countsLine(data), ...gapLines(data), data.built_at ? `Built ${formatStamp(data.built_at)}` : null].filter(Boolean).join("\n");
 
   return (
-    <Stack spacing={1.5} data-testid="network-map">
-      {head}
+    <Stack spacing={1} data-testid="network-map">
+      <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap data-testid="map-toolbar">
+        {middle ? <Switch label="Simple or detailed" options={[["simple", "Simple"], ["detailed", "Detailed"]]} value={detail} onChange={setDetail} /> : null}
+        <TextField size="small" label="Search name, address or network" value={query} sx={{ minWidth: 260 }}
+          onChange={(e) => { setQuery(e.target.value); setSelected(null); }} />
+        <FoldButton label={filtersOn ? `Filters (${filtersOn} on)` : "Filters"} open={filtersOpen} controls="map-filters" onToggle={() => setFiltersOpen(!filtersOpen)} />
+        <Switch label="Map or list" options={[["map", "Map"], ["list", "List"]]} value={view} onChange={setView} />
+        <FoldButton label="Trace a path" open={traceOpen} controls="map-trace-form" onToggle={() => setTraceOpen(!traceOpen)} />
+        <M3Button emphasis="outlined" onClick={reload}>Reload</M3Button>
+      </Stack>
+      {middle ? null : <Typography variant="body2" data-testid="map-no-simple" sx={{ color: m3.onSurfaceVar }}>{noSimpleLine(data)}</Typography>}
+      <Typography variant="caption" data-testid="map-counts" title={countsFull} tabIndex={0} sx={{ color: m3.onSurfaceVar }}>
+        {shortCountsLine(data)}
+        <Box component="span" sx={UNSEEN}> {countsFull}</Box>
+      </Typography>
+      <Stack id="map-filters" direction="row" spacing={1.5} alignItems="center" flexWrap="wrap" useFlexGap sx={{ display: filtersOpen ? "flex" : "none" }}>
+        {filtersOpen ? (
+          <>
+            {simple ? (
+              <Stack direction="row" spacing={0.75} role="group" aria-label="Product type filter" flexWrap="wrap" useFlexGap>
+                {TYPE_CHIPS.map(([type, word]) => <FilterChip key={type} label={word} on={types.includes(type)} onClick={() => setTypes(toggle(types, type))} />)}
+              </Stack>
+            ) : null}
+            <Stack direction="row" spacing={0.75} role="group" aria-label="Vendor filter" flexWrap="wrap" useFlexGap>
+              {allVendors.map((v) => <FilterChip key={v} label={vendorLabel(v)} on={vendors.includes(v)} onClick={() => setVendors(toggle(vendors, v))} />)}
+            </Stack>
+          </>
+        ) : null}
+        {labels.unreadable ? null : <LabelFilter read={labels} kind="DEVICE" ids={model.units.flatMap((u) => u.deviceIds)} value={labelValues} onChange={setLabelValues} />}
+      </Stack>
+      {labels.unreadable ? <LabelFilter read={labels} kind="DEVICE" value={labelValues} onChange={setLabelValues} /> : null}
 
-      <MapTrace model={model} traced={traced} overlay={overlay} onTraced={setTraced} onSelect={setSelected} />
+      <MapTrace model={model} traced={traced} overlay={overlay} onTraced={setTraced} onSelect={setSelected} open={traceOpen} />
       {stale ? (
         <StatePanel variant="not_evaluated" title="The path is from a newer map" announce="status"
           body="The topology was rebuilt after this map was loaded, so the path is not drawn over it."
-          action={<button type="button" onClick={reload}>Reload the map</button>} />
+          action={<M3Button emphasis="outlined" onClick={reload}>Reload the map</M3Button>} />
       ) : null}
 
-      <Stack direction="row" spacing={1.5} alignItems="center" flexWrap="wrap" useFlexGap>
-        <TextField size="small" label="Search name, address or network" value={query} sx={{ minWidth: 280 }}
-          onChange={(e) => { setQuery(e.target.value); setSelected(null); }} />
-        <Switch label="Map or list" options={[["map", "Map"], ["list", "List"]]} value={view} onChange={setView} />
-        {simple ? (
-          <Stack direction="row" spacing={0.75} role="group" aria-label="Product type filter" flexWrap="wrap" useFlexGap>
-            {TYPE_CHIPS.map(([type, word]) => <FilterChip key={type} label={word} on={types.includes(type)} onClick={() => setTypes(toggle(types, type))} />)}
-          </Stack>
-        ) : null}
-        <Stack direction="row" spacing={0.75} role="group" aria-label="Vendor filter" flexWrap="wrap" useFlexGap>
-          {allVendors.map((v) => <FilterChip key={v} label={vendorLabel(v)} on={vendors.includes(v)} onClick={() => setVendors(toggle(vendors, v))} />)}
-        </Stack>
-        <LabelFilter read={labels} kind="DEVICE" ids={model.units.flatMap((u) => u.deviceIds)} value={labelValues} onChange={setLabelValues} />
-        <button type="button" onClick={reload}>Reload</button>
-      </Stack>
       <Typography variant="caption" role="status" data-testid="map-search-summary" sx={{ color: m3.onSurfaceVar }}>
         {(simple ? [betweenFound!.summary,
           focus!.pass ? `${focus!.pass.boxes.size} of ${plural(between!.boxes.length, "firewall")} and ${focus!.pass.devices.size} of ${plural(between!.devices.size, "device")} in between pass the filters` : ""]

@@ -191,14 +191,19 @@ export interface GenericDeviceRow {
   readonly identity_warning: boolean;
   readonly last_job: { readonly kind: "confirm" | "read"; readonly state: string; readonly reason: string | null } | null;
   readonly read: GenericReadView | null;
+  /** The daily read: newest run that answered every class, whether it is stale, and the next planned one. */
+  readonly last_complete_read_at?: string | null;
+  readonly read_stale?: boolean | null;
+  readonly next_scheduled_read_at?: string | null;
+  readonly scheduled_reads_off?: boolean;
 }
 
 /** The regular read of a switch, an APIC or a NetScaler: counts and closed codes only. A class keeps the age of the read it came from. */
 export interface GenericReadView {
   readonly state: "COMPLETE" | "PARTIAL" | "FAILED";
   readonly finished_at: string;
-  readonly rows: { readonly row: string; readonly outcome: "OK" | "NOT_READ" | "NOT_SENT"; readonly reason: string | null }[];
-  readonly classes: { readonly row: string; readonly items: number | null; readonly skipped: number; readonly read_at: string }[];
+  readonly rows: { readonly row: string; readonly outcome: "OK" | "NOT_READ" | "NOT_SENT" | "NOT_APPLICABLE"; readonly reason: string | null }[];
+  readonly classes: { readonly row: string; readonly outcome?: "OK" | "NOT_APPLICABLE"; readonly items: number | null; readonly skipped: number; readonly read_at: string }[];
 }
 
 export interface GenericDevicesAnswer {
@@ -230,7 +235,7 @@ export interface GenericTableRow {
 export interface GenericDeviceTable {
   readonly key: string;
   readonly title: string;
-  readonly state: "READ" | "NOT_READ";
+  readonly state: "READ" | "NOT_READ" | "NOT_APPLICABLE";
   readonly read_at: string | null;
   readonly skipped: number;
   readonly note: string | null;
@@ -268,6 +273,30 @@ export function readGenericDevice(deviceId: string, query: GenericTableQuery = {
   }
   const suffix = params.toString();
   return call(`/api/v2/generic-devices/${encodeURIComponent(deviceId)}${suffix ? `?${suffix}` : ""}`, "GET");
+}
+
+/** An APIC's contracts as who may talk to whom, or the groups without a contract; the service pages and searches. */
+export interface AciContractsAnswer {
+  readonly limit: number;
+  readonly table: GenericDeviceTable;
+  readonly found_groups: readonly string[];
+  readonly found_more: number;
+  readonly address_note: string | null;
+}
+
+export interface AciContractsQuery {
+  readonly no_contract?: boolean;
+  readonly address?: string;
+  readonly offset?: number;
+}
+
+export function readAciContracts(deviceId: string, query: AciContractsQuery = {}): Promise<AciContractsAnswer> {
+  const params = new URLSearchParams();
+  if (query.no_contract) params.set("no_contract", "true");
+  if (query.address) params.set("address", query.address);
+  if (query.offset) params.set("offset", String(query.offset));
+  const suffix = params.toString();
+  return call(`/api/v2/generic-devices/${encodeURIComponent(deviceId)}/contracts${suffix ? `?${suffix}` : ""}`, "GET");
 }
 
 export type SwitchConfigSectionKey = "interfaces" | "vrfs" | "routes" | "access_lists" | "other";

@@ -77,7 +77,8 @@ class GenericDeviceDetailControllerTest {
                 summary("sw-1", "cisco_nxos", "SW-TANGO-04", "SYNTH-N9K", "10.3(1)"),
                 summary("apic-1", "cisco_apic", "APIC-TANGO-01", null, null),
                 summary("ns-1", "citrix_adc", "NS-TANGO-02", null, null),
-                summary("f5-1", "f5_bigip", "F5-TANGO-03", null, null)));
+                summary("f5-1", "f5_bigip", "F5-TANGO-03", null, null),
+                summary("rt-1", "cisco_iosxr", "RT-TANGO-05", null, null)));
     }
 
     private static MockHttpServletRequest request(boolean replayViewer) {
@@ -176,6 +177,36 @@ class GenericDeviceDetailControllerTest {
         assertEquals("PARTIAL", lastRead.get("state"));
         assertEquals(List.of(Map.of("part", "routes", "reason", "2 entries not readable"),
                 Map.of("part", "HSRP groups", "reason", "timed out")), lastRead.get("could_not_read"));
+    }
+
+    @Test
+    void aSwitchWithHsrpDisabledSaysSoAndIsNotMissingAnything() {
+        seedSwitch(List.of());
+        var facts = switchFacts.facts("sw-1");
+        var classes = new LinkedHashMap<>(facts.classes());
+        classes.put("N7", new SwitchFactsReader.ClassRead(AT, 0, true));
+        when(switchFacts.facts("sw-1")).thenReturn(new SwitchFactsReader.Facts(classes, facts.vrfs(), facts.features(),
+                facts.hsrpGroups(), facts.interfaces(), facts.routes()));
+        var run = new SwitchReadRepository.LastRun(AT, "COMPLETE",
+                List.of(outcome("N7", "NOT_APPLICABLE", "FEATURE_DISABLED", 0)));
+        when(switchReads.summaries(List.of("sw-1"))).thenReturn(Map.of("sw-1",
+                new SwitchReadRepository.Summary(Optional.of(run), Optional.of(AT), List.of())));
+
+        var body = page("sw-1", false);
+        var hsrp = table(body, "hsrp");
+        assertEquals("NOT_APPLICABLE", hsrp.get("state"));
+        assertEquals("HSRP is not in use on this switch.", hsrp.get("note"));
+        assertNull(hsrp.get("total"));
+        assertEquals(List.of(), ((Map<String, Object>) body.get("last_read")).get("could_not_read"));
+
+        // Sent again and refused: the older "not in use" does not stand.
+        var refused = new SwitchReadRepository.LastRun(AT, "PARTIAL",
+                List.of(outcome("N7", "NOT_READ", "COMMAND_REFUSED", 0)));
+        when(switchReads.summaries(List.of("sw-1"))).thenReturn(Map.of("sw-1",
+                new SwitchReadRepository.Summary(Optional.of(refused), Optional.of(AT), List.of())));
+        var again = table(page("sw-1", false), "hsrp");
+        assertEquals("NOT_READ", again.get("state"));
+        assertEquals("Not read: command refused.", again.get("note"));
     }
 
     @Test
@@ -372,13 +403,20 @@ class GenericDeviceDetailControllerTest {
     // ---- F5 and errors -------------------------------------------------------------------------------------------------
 
     @Test
-    void anF5HasNoReadSoEveryTableSaysNotRead() {
+    void anF5NeverReadSaysNotReadOnEveryTable() {
         var body = page("f5-1", false);
         assertEquals(List.of("virtual_servers", "own_addresses", "routes", "translation_pools"), keys(body));
         for (String key : keys(body)) {
             assertEquals("NOT_READ", table(body, key).get("state"));
             assertNull(table(body, key).get("total"));
         }
+        assertNull(body.get("last_read"));
+    }
+
+    @Test
+    void aRouterHasNoReadSoItShowsNoTableAndNeverAnF5One() {
+        var body = page("rt-1", false);
+        assertEquals(List.of(), keys(body));
         assertNull(body.get("last_read"));
     }
 

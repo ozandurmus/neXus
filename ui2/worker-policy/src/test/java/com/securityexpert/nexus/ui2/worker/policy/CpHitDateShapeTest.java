@@ -121,6 +121,7 @@ class CpHitDateShapeTest {
 
     private static ExecResult answer(String command) {
         String body;
+        if (command.contains("show-access-layers")) return new ExecResult.Completed("{\"from\":0,\"to\":0,\"total\":0,\"access-layers\":[]}", 0);
         if (command.contains("show-domains"))
             body = "{\"total\":1,\"objects\":[{\"uid\":\"" + DOMAIN_UID + "\",\"name\":\"DOM-TANGO-01\"}]}";
         else if (command.contains("show-last-published-session")) body = "{}";

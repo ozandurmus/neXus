@@ -339,6 +339,16 @@ public class DeviceCompositionConfiguration {
                 confirmCapability(com.securityexpert.nexus.ui2.jobs.diagnostic.F5BigIpSshMeasurement.CAPABILITY,
                         com.securityexpert.nexus.ui2.jobs.diagnostic.F5BigIpSshMeasurement.VENDOR,
                         com.securityexpert.nexus.ui2.jobs.diagnostic.F5BigIpSshMeasurement.PLATFORM_ROLE_SCOPE, TransportKind.SSH_EXEC),
+                // F5 BIG-IP enrolment confirm (contract 2026-12-25 lane R5, V453): placeholder steps; the worker resolves the S1
+                // SIGNED_OFF gate row against the live registry right before it sends the command.
+                confirmCapability(ConfirmCapabilityIds.DEVICE_CONFIRM_F5_BIGIP,
+                        com.securityexpert.nexus.ui2.jobs.diagnostic.F5BigIpRead.VENDOR,
+                        com.securityexpert.nexus.ui2.jobs.diagnostic.F5BigIpRead.PLATFORM_ROLE_SCOPE, TransportKind.SSH_EXEC),
+                // F5 BIG-IP regular read (contract 2026-12-25 lane R6, V455): placeholder steps; the worker resolves each of
+                // the ten SIGNED_OFF gate rows against the live registry right before it sends the command.
+                confirmCapability(com.securityexpert.nexus.ui2.jobs.diagnostic.F5BigIpRead.CAPABILITY,
+                        com.securityexpert.nexus.ui2.jobs.diagnostic.F5BigIpRead.VENDOR,
+                        com.securityexpert.nexus.ui2.jobs.diagnostic.F5BigIpRead.PLATFORM_ROLE_SCOPE, TransportKind.SSH_EXEC),
                 // Cisco ACI APIC command measurement (PO 2026-12-17, V409): placeholder steps like the Nexus measurement; the worker
                 // resolves each enabled MEASUREMENT_ONLY row against the live registry, and refuses before any contact when none is
                 // enabled or no bank-CA channel exists (2026-11-14 Q4; none in this build).

@@ -45,6 +45,7 @@ import sys
 import tarfile
 import tempfile
 import time
+import zlib
 
 NAMESPACE = "ui2-test"
 RUN = re.compile(r"ui2-test-run-[a-f0-9]{12}")
@@ -87,6 +88,20 @@ PYTEST_TARGETS_KEY = "pytest_targets"
 INTEGRATION_TESTS_KEY = "integration_tests"
 INTEGRATION_TEST_CLASS = re.compile(r"com\.securityexpert\.(?:[A-Za-z0-9_]+\.)*[A-Z][A-Za-z0-9_]*")
 MAX_INTEGRATION_TESTS = 40
+# One part of a split integration phase (test_shards.py): {"mode": "include"|"exclude", "classes": [...]} -- run only the
+# named classes, or every class except them. Nested classes go with their outer class.
+INTEGRATION_PART_KEY = "integration_part"
+PART_ENV = ("TEST_INTEGRATION_PART_MODE", "TEST_INTEGRATION_PART_CLASSES")
+# The ship's partial pretest: compile-only tasks, class filters of a test task, named vitest files.
+COMPILE_KEY, TEST_FILTERS_KEY, VITEST_FILES_KEY = "compile", "test_filters", "vitest_files"
+COMPILE_TASK = re.compile(r":[a-z0-9-]+:testClasses")
+VITEST_FILE = re.compile(r"(?:tests|src/product-modules/[a-z0-9-]+/tests)/[A-Za-z0-9_./-]{1,200}\.test\.tsx?")
+# A class filter: a qualified class, or its nested classes (`Foo$*`).
+TEST_CLASS_FILTER = re.compile(INTEGRATION_TEST_CLASS.pattern + r"(?:\$\*)?")
+# The daytime related selection (PO 2026-12-25): `vitest related` over changed files (related_scope.VITEST_ARG_RE).
+VITEST_RELATED_KEY = "vitest_related"
+VITEST_RELATED_FILE = re.compile(r"(?:src|tests|e2e)/[A-Za-z0-9_./@-]{1,200}\.(?:tsx?|jsx?|mjs|cjs|css|json|svg)")
+MAX_TEST_CLASSES, MAX_VITEST_FILES = 1500, 800
 TIME_SHIFT_ENV = ("TEST_TIME_SHIFT_DAYS", "TEST_TIME_SHIFT_FILES")
 TIME_SHIFT_FILE = re.compile(r"tests/[A-Za-z0-9_./-]{1,200}\.test\.tsx?")
 MAX_TIME_SHIFT_FILES, MAX_TIME_SHIFT_DAYS = 200, 366
@@ -94,6 +109,10 @@ PHASE_KEYS = {"name", "status", "reason", "exit_code", "duration_s", "tests", "f
 # The one optional key: the java phase's test cases that failed once and passed on the pod's single re-run (never more than
 # MAX_FLAKY per pod; a merged run may carry the sum of its shards).
 FLAKY_KEY = "flaky"
+# Where the integration phase's time went (TestRunSummary.java): seconds per test class, the seconds from the first class
+# start to the last class end, and the seconds the fixture spent building databases (summed over forks). Only that phase.
+TIMING_KEYS = {"classes", "window_s", "db_s"}
+MAX_CLASSES = 2000
 MAX_FLAKY = 40
 REASON = re.compile(r"[a-z_]{1,40}")
 FAILED_NAME = re.compile(r"[A-Za-z0-9 _.,:/>()#+$<-]{1,200}")
@@ -141,7 +160,9 @@ def validate_scope(scope):
     """{java: none|scoped|full, tasks: [...], integration: bool, vitest: bool[, tsc|pytest|governance|build: bool][,
     time_shift: {days, files}]} -> the same, or ValueError."""
     required = {"java", "tasks", "integration", "vitest"}
-    optional_keys = set(OPTIONAL_FLAGS) | {TIME_SHIFT_KEY, PYTEST_TARGETS_KEY, INTEGRATION_TESTS_KEY}
+    optional_keys = set(OPTIONAL_FLAGS) | {TIME_SHIFT_KEY, PYTEST_TARGETS_KEY, INTEGRATION_TESTS_KEY,
+                                           COMPILE_KEY, TEST_FILTERS_KEY, VITEST_FILES_KEY, VITEST_RELATED_KEY,
+                                           INTEGRATION_PART_KEY}
     if not isinstance(scope, dict) or not required <= set(scope) <= required | optional_keys:
         raise ValueError("scope keys")
     if INTEGRATION_TESTS_KEY in scope:
@@ -149,6 +170,12 @@ def validate_scope(scope):
         if not scope["integration"] or not isinstance(classes, list) or not classes or len(classes) > MAX_INTEGRATION_TESTS \
                 or not all(isinstance(c, str) and INTEGRATION_TEST_CLASS.fullmatch(c) for c in classes):
             raise ValueError("integration tests")
+    if INTEGRATION_PART_KEY in scope:
+        part = scope[INTEGRATION_PART_KEY]
+        if not scope["integration"] or INTEGRATION_TESTS_KEY in scope or not isinstance(part, dict) \
+                or set(part) != {"mode", "classes"} or part["mode"] not in ("include", "exclude") \
+                or not _named(part["classes"], INTEGRATION_TEST_CLASS, MAX_CLASSES):
+            raise ValueError("integration part")
     if TIME_SHIFT_KEY in scope:
         validate_time_shift(scope[TIME_SHIFT_KEY])
     if PYTEST_TARGETS_KEY in scope:
@@ -169,10 +196,34 @@ def validate_scope(scope):
                 raise ValueError("scope task")
     elif tasks:
         raise ValueError("tasks only for a scoped run")
+    validate_narrow(scope)
     if java == "none" and not scope["integration"] and not scope["vitest"] and not any(scope.get(k) for k in OPTIONAL_FLAGS) \
             and TIME_SHIFT_KEY not in scope:
         raise ValueError("empty scope")
     return scope
+
+
+def _named(values, pattern, limit):
+    return isinstance(values, list) and 0 < len(values) <= limit and len(set(values)) == len(values) \
+        and all(isinstance(v, str) and pattern.fullmatch(v) and ".." not in v for v in values)
+
+
+def validate_narrow(scope):
+    """The narrow-run keys: compile tasks and class filters need a scoped java run, vitest files the vitest phase."""
+    scoped = scope["java"] == "scoped"
+    if COMPILE_KEY in scope and not (scoped and _named(scope[COMPILE_KEY], COMPILE_TASK, 40)):
+        raise ValueError("compile tasks")
+    if TEST_FILTERS_KEY in scope:
+        filters = scope[TEST_FILTERS_KEY]
+        if not (scoped and isinstance(filters, dict) and filters and set(filters) <= set(scope["tasks"])
+                and all(_named(n, TEST_CLASS_FILTER, MAX_TEST_CLASSES) for n in filters.values())
+                and sum(map(len, filters.values())) <= MAX_TEST_CLASSES):
+            raise ValueError("test filters")
+    if VITEST_FILES_KEY in scope and not (scope["vitest"] and _named(scope[VITEST_FILES_KEY], VITEST_FILE, MAX_VITEST_FILES)):
+        raise ValueError("vitest files")
+    if VITEST_RELATED_KEY in scope and not (scope["vitest"] and VITEST_FILES_KEY not in scope
+                                            and _named(scope[VITEST_RELATED_KEY], VITEST_RELATED_FILE, MAX_VITEST_FILES)):
+        raise ValueError("vitest related files")
 
 
 def validate_time_shift(value):
@@ -200,7 +251,7 @@ def validate_summary(summary):
     seen = set()
     worst = 0
     for phase in summary["phases"]:
-        if not isinstance(phase, dict) or not PHASE_KEYS <= set(phase) <= PHASE_KEYS | {FLAKY_KEY} \
+        if not isinstance(phase, dict) or not PHASE_KEYS <= set(phase) <= PHASE_KEYS | {FLAKY_KEY} | TIMING_KEYS \
                 or phase.get("name") not in PHASES \
                 or phase["name"] in seen or phase["status"] not in ("PASS", "FAIL", "ERROR") \
                 or not isinstance(phase["reason"], str) or not REASON.fullmatch(phase["reason"]):
@@ -217,6 +268,8 @@ def validate_summary(summary):
         if phase["status"] == "PASS" and (phase["failures"] or phase["errors"] or phase["exit_code"] or failed
                                           or not phase["tests"]):
             raise ValueError("phase PASS contradicts its counts")
+        if TIMING_KEYS & set(phase):
+            validate_timing(phase)
         if FLAKY_KEY in phase:
             flaky = phase[FLAKY_KEY]
             if phase["name"] != "java" or phase["status"] != "PASS" or not isinstance(flaky, list) \
@@ -232,6 +285,17 @@ def validate_summary(summary):
     elif not summary["phases"] and summary["status"] != "ERROR":
         raise ValueError("no phase is never a pass")
     return summary
+
+
+def validate_timing(phase):
+    """The integration phase's timing keys: all of them, class names and whole seconds only."""
+    classes = phase.get("classes")
+    if phase["name"] != "integration" or not TIMING_KEYS <= set(phase) or not isinstance(classes, dict) \
+            or not 0 < len(classes) <= MAX_CLASSES:
+        raise ValueError("phase timing")
+    if not all(INTEGRATION_TEST_CLASS.fullmatch(name) for name in classes) \
+            or not all(type(v) is int and 0 <= v <= 10_000_000 for v in (*classes.values(), phase["window_s"], phase["db_s"])):
+        raise ValueError("phase timing values")
 
 
 def summary_from_logs(text):
@@ -285,6 +349,14 @@ def render_job(template, name, image, scope, deadline_s, origin="lane"):
     optional.update(zip(TIME_SHIFT_ENV, (str(shift.get("days", 0)), " ".join(shift.get("files") or []))))
     optional["TEST_PYTEST_TARGETS"] = " ".join(scope.get(PYTEST_TARGETS_KEY) or [])
     optional["TEST_INTEGRATION_TESTS"] = " ".join(scope.get(INTEGRATION_TESTS_KEY) or [])
+    part = scope.get(INTEGRATION_PART_KEY) or {}
+    optional.update(zip(PART_ENV, (part.get("mode", ""), " ".join(part.get("classes") or []))))
+    optional["TEST_COMPILE_TASKS"] = " ".join(scope.get(COMPILE_KEY) or [])
+    optional["TEST_CLASS_FILTERS"] = " ".join("%s=%s" % (task, name)
+                                              for task, names in (scope.get(TEST_FILTERS_KEY) or {}).items()
+                                              for name in names)
+    optional["TEST_VITEST_FILES"] = " ".join(scope.get(VITEST_FILES_KEY) or [])
+    optional["TEST_VITEST_RELATED"] = " ".join(scope.get(VITEST_RELATED_KEY) or [])
     runner["env"] = [e for e in runner["env"] if e["name"] not in optional] + [
         {"name": name_, "value": value} for name_, value in optional.items()]
     if not scope["integration"]:
@@ -974,7 +1046,7 @@ def run(name, commit, tree, deadline_s, payload, stdin, state):
     # Drain the whole bundle before any answer: an early exit must never leave the sender writing into a closed pipe.
     with open(bundle, "wb") as out:
         shutil.copyfileobj(stdin, out)
-    data = json.loads(base64.b64decode(payload, validate=True))
+    data = json.loads(zlib.decompress(base64.b64decode(payload, validate=True)))
     scope = validate_scope(data["scope"])
     state["origin"] = validate_origin(data.get("origin", "lane"))
     try:

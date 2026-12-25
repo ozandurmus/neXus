@@ -1180,20 +1180,44 @@ def get_scope(ctx: Context) -> dict:
 
 def _get_scope(ctx: Context) -> dict:
     if ctx.scope is None:
-        result = subprocess.run([sys.executable, "tools/delivery/pretest_scope.py", "--repo", str(ctx.worktree),
-                                 "--base", ctx.base_sha, "--branch", "HEAD"], cwd=str(ctx.worktree), capture_output=True,
-                                text=True, timeout=120)
         try:
+            # The related selection reads every Java source and asks GitHub for the nightly: minutes on a loaded host.
+            result = subprocess.run([sys.executable, "tools/delivery/pretest_scope.py", "--repo", str(ctx.worktree),
+                                     "--base", ctx.base_sha, "--branch", "HEAD"], cwd=str(ctx.worktree),
+                                    capture_output=True, text=True, timeout=600)
             ctx.scope = json.loads(result.stdout.strip().splitlines()[-1])
             if ctx.scope.get("scope") not in ("full", "scoped"):
                 raise ValueError("unknown scope")
-        except (ValueError, IndexError):
+        except (ValueError, IndexError, subprocess.TimeoutExpired):
             ctx.scope = {"scope": "full", "gradle_tasks": [], "frontend": True, "modules": [],
                          "why": "pretest_scope.py gave no usable answer; full suite", "project_plan_reader": True}
         # The pretest set this harness run selected its test steps from (one gate list), readable in the report.
         ctx.extras["gate_list"] = {k: ctx.scope.get(k) for k in ("scope", "gradle_tasks", "frontend", "why",
                                                                    "tool_tests", "project_plan_reader")}
+        _record_selection(ctx)
     return ctx.scope
+
+
+def related_of(ctx: Context) -> dict:
+    """The scope's related selection (PO 2026-12-25) when it is on and this run is carried by HOST-A, else {} (wide). The
+    deliberate `--carrier mac` run stays wide."""
+    related = get_scope(ctx).get("related") or {}
+    return related if related.get("on") and getattr(ctx.args, "carrier", "hosta") == "hosta" else {}
+
+
+def _record_selection(ctx: Context) -> None:
+    """The report says which selection ran and why (related_scope.py answers under `related`)."""
+    related = ctx.scope.get("related")
+    if not isinstance(related, dict):
+        return
+    ctx.extras["test_selection"] = {"mode": "related" if related.get("on") else "wide", "why": related.get("why", ""),
+                                    "nightly": related.get("nightly", ""),
+                                    "test_classes": related.get("test_classes"),
+                                    "frontend_files": len(related.get("vitest_files") or related.get("vitest_related") or [])}
+    line = "test selection: %s: %s | %s" % (ctx.extras["test_selection"]["mode"], related.get("why", ""),
+                                            related.get("nightly", ""))
+    ctx.notes.append(line)
+    ctx.say(line)
 
 
 def parse_junit(root: Path, pattern: str = "*/build/test-results/test/*.xml") -> tuple:
@@ -1539,6 +1563,7 @@ CMD_PHASES = ("pytest", "governance")
 FLAG_PHASES = ("build", "tsc", "pytest", "governance")
 # The Gradle task that holds ProjectPlanReaderTest; the pod runs whole test tasks only (a superset of the --tests filter).
 PROJECT_PLAN_READER_TASK = ":service:test"
+PROJECT_PLAN_READER_CLASS = "com.securityexpert.nexus.ui2.service.projectplan.ProjectPlanReaderTest"
 HOSTA_CARRIER_CMD = ["{python}", "tools/delivery/hosta_test_run.py", "--repo", "{worktree}"]
 HOSTA_EXIT = {"PASS": 0, "FAIL": 1, "ERROR": 2, "TIMEOUT": 2, "NOT_CONFIGURED": 3, "IMAGE_STALE": 3}
 # hosta_test_run.py reasons that mean the work on HOST-A died (a pod lost, never started or ended without a verdict): the
@@ -1625,8 +1650,12 @@ def hosta_plan(ctx: Context) -> dict:
     extra_tasks = [PROJECT_PLAN_READER_TASK] if any(s.get("builtin") == "project_plan_reader" for s in java_steps) else []
     extra_tasks += [t for t in accept["tasks"] if t not in extra_tasks]
     java, tasks = "none", []
+    test_filters, compile_tasks, vitest_files, vitest_related = {}, [], [], []
     if (ctx.worktree / "ui2" / "gradlew").exists():
-        if any(s.get("builtin") != "project_plan_reader" for s in java_steps):
+        if any(s.get("builtin") != "project_plan_reader" for s in java_steps) and related_of(ctx):
+            java = "scoped"
+            tasks, test_filters, compile_tasks = related_java(related_of(ctx), extra_tasks, accept["tasks"])
+        elif any(s.get("builtin") != "project_plan_reader" for s in java_steps):
             java = "scoped" if get_scope(ctx)["scope"] == "scoped" else "full"
             scoped_tasks = list(get_scope(ctx).get("gradle_tasks") or [])
             if java == "scoped" and [t for t in extra_tasks if t not in scoped_tasks]:
@@ -1645,12 +1674,35 @@ def hosta_plan(ctx: Context) -> dict:
         files = time_shift_files(ctx)
         if files:
             shift = {"days": int(wanted_steps("time_shift")[0].get("shift_days", 30)), "files": files}
+    # An accept command that runs vitest asks for the whole suite.
+    if wanted("vitest") and front and "vitest" not in accept["phases"] and related_of(ctx):
+        vitest_files = list(related_of(ctx).get("vitest_files") or [])
+        vitest_related = list(related_of(ctx).get("vitest_related") or [])
     return {"java": java, "integration": integration, "integration_tests": narrowed, "tasks": tasks,
+            "test_filters": test_filters, "compile": compile_tasks, "vitest_related": vitest_related,
+            "vitest_files": vitest_files,
             "vitest": (wanted("vitest") and front) or "vitest" in accept["phases"],
             "build": (wanted("build") and front) or "build" in accept["phases"],
             "tsc": (wanted("tsc") and front) or "tsc" in accept["phases"],
             "pytest": wanted("pytest") or "pytest" in accept["phases"],
             "governance": wanted("governance") or "governance" in accept["phases"], "time_shift": shift}
+
+
+def related_java(related: dict, extra_tasks: list, accept_tasks: list) -> tuple:
+    """(tasks, test_filters, compile) of a related java phase. An accept command's task runs whole, as it asked;
+    ProjectPlanReaderTest joins its task's filter, or is the filter of a task the selection did not hold."""
+    tasks = list(related["tasks"])
+    filters = {task: list(names) for task, names in (related.get("test_filters") or {}).items()}
+    for task in extra_tasks:
+        if task in accept_tasks:
+            filters.pop(task, None)
+        elif task in filters:
+            filters[task] += [PROJECT_PLAN_READER_CLASS] if PROJECT_PLAN_READER_CLASS not in filters[task] else []
+        elif task not in tasks:
+            filters[task] = [PROJECT_PLAN_READER_CLASS]
+        if task not in tasks:
+            tasks.append(task)
+    return tasks, filters, list(related.get("compile") or [])
 
 
 def _last_json(text: str) -> dict | None:
@@ -1688,10 +1740,12 @@ def _call_hosta(ctx: Context, only: list | None = None) -> dict:
     plan = hosta_plan(ctx)
     if only is not None:           # a retry of the phases a Mac death left open
         if "java" not in only:
-            plan["java"] = "none"
+            plan.update(java="none", tasks=[], test_filters={}, compile=[])
         plan["integration"] = plan["integration"] and "integration" in only
         plan["integration_tests"] = plan["integration_tests"] if plan["integration"] else []
         plan["vitest"] = plan["vitest"] and "vitest" in only
+        plan["vitest_files"] = plan["vitest_files"] if plan["vitest"] else []
+        plan["vitest_related"] = plan["vitest_related"] if plan["vitest"] else []
         for name in FLAG_PHASES:
             plan[name] = plan[name] and name in only
         plan["time_shift"] = plan["time_shift"] if "time_shift" in only else None
@@ -1712,6 +1766,12 @@ def _call_hosta(ctx: Context, only: list | None = None) -> dict:
     argv += ["--integration"] if plan["integration"] else []
     argv += ["--integration-tests", ",".join(plan["integration_tests"])] if plan["integration_tests"] else []
     argv += ["--vitest"] if plan["vitest"] else []
+    if plan["test_filters"]:
+        argv += ["--test-classes", ",".join("%s=%s" % (task, name)
+                                            for task, names in plan["test_filters"].items() for name in names)]
+    argv += ["--compile", ",".join(plan["compile"])] if plan["compile"] else []
+    argv += ["--vitest-files", ",".join(plan["vitest_files"])] if plan["vitest_files"] else []
+    argv += ["--vitest-related", ",".join(plan["vitest_related"])] if plan["vitest_related"] else []
     argv += ["--" + name for name in FLAG_PHASES if plan[name]]
     if plan["time_shift"]:
         argv += ["--time-shift", ",".join(plan["time_shift"]["files"]), "--time-shift-days", str(plan["time_shift"]["days"])]
@@ -1819,8 +1879,14 @@ def _phase_out(name: str, phase: dict, run: dict, ctx: Context | None = None) ->
     if name in ("tsc", "build"):
         counts = "%d type error(s)" % phase["failures"] if name == "tsc" else "npm run build"   # one check, never a test
     if name == "java":
-        counts = ("module tests (%s): %s" % (", ".join(run["plan"]["tasks"]), counts) if run["plan"]["tasks"]
-                  else "%s scope: %s" % (run["plan"]["java"], counts))
+        if run["plan"].get("test_filters") or run["plan"].get("compile"):
+            counts = "related tests (%d task(s), %d class filter(s)): %s" % (
+                len(run["plan"]["tasks"]), sum(map(len, run["plan"]["test_filters"].values())), counts)
+        else:
+            counts = ("module tests (%s): %s" % (", ".join(run["plan"]["tasks"]), counts) if run["plan"]["tasks"]
+                      else "%s scope: %s" % (run["plan"]["java"], counts))
+    if name == "vitest" and (run["plan"].get("vitest_files") or run["plan"].get("vitest_related")):
+        counts = "related tests: " + counts
     extra = {"carrier": "hosta", "run": run.get("run", ""), "tests": phase["tests"], "phase_reason": phase["reason"]}
     if name == "java" and "scope_tasks_match" in run:
         extra["scope_tasks_match"] = run["scope_tasks_match"]

@@ -8,6 +8,7 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.EnumSet;
+import java.util.HashSet;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -527,7 +528,15 @@ public final class TopologyBuilder {
                 nodesById.put(nodeId, node);
                 nodeKeyOf.put(nodeId, nodeKey);
                 String enforcement = facts.vrfEnforcement(vrf.key());
-                fabricPolicies.put(nodeId, new FabricModel.VrfPolicy(vrf.key(), enforcement, facts.policy()));
+                Set<String> l3Outs = new HashSet<>();
+                vrf.l3OutAddresses().forEach(a -> l3Outs.add(a.l3Out()));
+                vrf.staticRoutes().forEach(r -> l3Outs.add(r.l3Out()));
+                Set<String> domains = new HashSet<>();
+                vrf.gateways().forEach(g -> domains.add(g.bridgeDomain()));
+                l3Outs.remove(null);
+                domains.remove(null);
+                fabricPolicies.put(nodeId,
+                        new FabricModel.VrfPolicy(vrf.key(), enforcement, facts.policy(), domains, l3Outs));
             }
         }
 

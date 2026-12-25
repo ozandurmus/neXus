@@ -74,8 +74,52 @@ public final class FabricModel {
     public record StaticRoute(String l3Out, String destination, String kind, String nextHop) {
     }
 
-    /** What the redirect derivation reads for one VRF of one fabric. */
-    public record VrfPolicy(String vrfKey, String enforcement, Policy policy) {
+    /**
+     * What the redirect derivation and the contract question read for one VRF of one fabric. The two name sets say which
+     * kind of side an attachment of the VRF is on (ACI-contracts amendment 2026-12-25 §3.2).
+     */
+    public record VrfPolicy(String vrfKey, String enforcement, Policy policy, Set<String> bridgeDomainInterfaces,
+            Set<String> l3OutInterfaces) {
+        public VrfPolicy {
+            bridgeDomainInterfaces = Set.copyOf(bridgeDomainInterfaces);
+            l3OutInterfaces = Set.copyOf(l3OutInterfaces);
+        }
+
+        public VrfPolicy(String vrfKey, String enforcement, Policy policy) {
+            this(vrfKey, enforcement, policy, Set.of(), Set.of());
+        }
+    }
+
+    /** Where stored rows or a stored count come from. */
+    public record Read(String runId, Instant readAt) {
+    }
+
+    /** A complete count of one APIC class; a refused, missing or unreadable one has no record at all. */
+    public record ObjectCount(long objects, Read read) {
+    }
+
+    /**
+     * What a contract answer must prove beside the rules (ACI-contracts amendment 2026-12-25 §2). Present only when the
+     * server setting for contract evaluation is on.
+     *
+     * @param latestRunId           the newest finished run of the fabric, or null
+     * @param classes               contract row (A1, A2, ...) to the read behind its stored rows
+     * @param counts                APIC class to its stored complete count
+     * @param notStretched          a team confirmed that the fabric is not stretched over several sites
+     * @param shutDown              EPG key to yes, no or unknown; a missing EPG was not read
+     * @param enforcementDirections VRF key to ingress, egress, mixed or UNKNOWN; a missing VRF was not read
+     * @param labels                group key to its stored pseudonym label
+     */
+    public record Proof(String latestRunId, Map<String, Read> classes, Map<String, ObjectCount> counts,
+            boolean notStretched, Map<String, String> shutDown, Map<String, String> enforcementDirections,
+            Map<String, String> labels) {
+        public Proof {
+            classes = Map.copyOf(classes);
+            counts = Map.copyOf(counts);
+            shutDown = Map.copyOf(shutDown);
+            enforcementDirections = Map.copyOf(enforcementDirections);
+            labels = Map.copyOf(labels);
+        }
     }
 
     /**
@@ -83,13 +127,30 @@ public final class FabricModel {
      *
      * @param contractsRead true when A8 was read: without it nothing says whether any traffic is redirected
      * @param complete      true when every class a redirect is derived from was read
+     * @param proof         null while contract evaluation is switched off: the contracts are then never asked
      */
     public record Policy(boolean contractsRead, boolean complete, List<Group> groups, List<Relation> relations,
             Map<String, Contract> contracts, List<Clause> clauses, Map<String, List<FilterEntry>> filters,
             Map<String, Graph> graphs, List<Instance> instances, List<Selection> selections,
-            Map<String, Redirect> redirects) {
+            Map<String, Redirect> redirects, Addressing addressing, Proof proof) {
         public static final Policy NOT_READ = new Policy(false, false, List.of(), List.of(), Map.of(), List.of(),
                 Map.of(), Map.of(), List.of(), List.of(), Map.of());
+
+        public Policy(boolean contractsRead, boolean complete, List<Group> groups, List<Relation> relations,
+                Map<String, Contract> contracts, List<Clause> clauses, Map<String, List<FilterEntry>> filters,
+                Map<String, Graph> graphs, List<Instance> instances, List<Selection> selections,
+                Map<String, Redirect> redirects) {
+            this(contractsRead, complete, groups, relations, contracts, clauses, filters, graphs, instances, selections,
+                    redirects, Addressing.NOT_READ);
+        }
+
+        public Policy(boolean contractsRead, boolean complete, List<Group> groups, List<Relation> relations,
+                Map<String, Contract> contracts, List<Clause> clauses, Map<String, List<FilterEntry>> filters,
+                Map<String, Graph> graphs, List<Instance> instances, List<Selection> selections,
+                Map<String, Redirect> redirects, Addressing addressing) {
+            this(contractsRead, complete, groups, relations, contracts, clauses, filters, graphs, instances, selections,
+                    redirects, addressing, null);
+        }
 
         public Policy {
             groups = List.copyOf(groups);
@@ -101,7 +162,38 @@ public final class FabricModel {
             instances = List.copyOf(instances);
             selections = List.copyOf(selections);
             redirects = Map.copyOf(redirects);
+            Objects.requireNonNull(addressing, "addressing");
         }
+    }
+
+    /**
+     * The stored subnets an address can name a group by (ACI-contracts amendment 2026-12-25 §3.2).
+     *
+     * @param bridgeDomainsRead true when A2 and A3 were read: bridge domains, EPGs and their subnets
+     * @param externalsRead     true when A4 and A5 were read: L3Outs, external EPGs and their prefixes
+     */
+    public record Addressing(boolean bridgeDomainsRead, boolean externalsRead, List<BridgeDomain> bridgeDomains,
+            List<ExternalPrefix> externalPrefixes) {
+        public static final Addressing NOT_READ = new Addressing(false, false, List.of(), List.of());
+
+        public Addressing {
+            bridgeDomains = List.copyOf(bridgeDomains);
+            externalPrefixes = List.copyOf(externalPrefixes);
+        }
+    }
+
+    /** One bridge domain of a VRF: the subnets stored on it or on one of its EPGs, and every EPG of it. */
+    public record BridgeDomain(String vrfKey, List<String> networks, List<String> epgKeys) {
+        public BridgeDomain {
+            networks = List.copyOf(networks);
+            epgKeys = List.copyOf(epgKeys);
+        }
+    }
+
+    /**
+     * A prefix of an external EPG that classifies ({@code import-security}) or has a flag that was not understood.
+     */
+    public record ExternalPrefix(String groupKey, String network, boolean unknownFlag) {
     }
 
     public enum GroupKind { EPG, EXTERNAL_EPG, VZANY }
@@ -111,10 +203,17 @@ public final class FabricModel {
      *
      * @param preferred yes, no or unknown (preferred group membership)
      * @param networks  EPG: the subnets of its bridge domain and its own; external EPG: its classification prefixes
+     * @param tenantKey the group's tenant, or null when it is not known
+     * @param isolation intra-group isolation: enforced, unenforced, UNKNOWN or null (not known)
      */
-    public record Group(String key, GroupKind kind, String vrfKey, String preferred, List<String> networks) {
+    public record Group(String key, GroupKind kind, String vrfKey, String preferred, List<String> networks,
+            String tenantKey, String isolation) {
         public Group {
             networks = List.copyOf(networks);
+        }
+
+        public Group(String key, GroupKind kind, String vrfKey, String preferred, List<String> networks) {
+            this(key, kind, vrfKey, preferred, networks, null, null);
         }
     }
 
@@ -125,13 +224,47 @@ public final class FabricModel {
     public record Contract(String nameKey, String scope) {
     }
 
-    /** One filter reference or service graph of a subject; {@code direction} is BOTH, IN or OUT. */
+    /**
+     * One filter reference or service graph of a subject; {@code direction} is BOTH, IN or OUT.
+     *
+     * @param priorityOverride the deny level: default, another stored word, or null (not stored)
+     */
     public record Clause(String contractKey, String subjectKey, boolean graph, String direction, String filterKey,
-            String action, String reversePorts, String graphKey) {
+            String action, String reversePorts, String graphKey, String priorityOverride) {
+        public Clause(String contractKey, String subjectKey, boolean graph, String direction, String filterKey,
+                String action, String reversePorts, String graphKey) {
+            this(contractKey, subjectKey, graph, direction, filterKey, action, reversePorts, graphKey, null);
+        }
     }
 
     public record FilterEntry(String etherType, String protocol, String sourceFrom, String sourceTo,
-            String destinationFrom, String destinationTo) {
+            String destinationFrom, String destinationTo, EntryFlags flags) {
+        public FilterEntry {
+            Objects.requireNonNull(flags, "flags");
+        }
+
+        public FilterEntry(String etherType, String protocol, String sourceFrom, String sourceTo,
+                String destinationFrom, String destinationTo) {
+            this(etherType, protocol, sourceFrom, sourceTo, destinationFrom, destinationTo, EntryFlags.NOT_STORED);
+        }
+    }
+
+    /**
+     * The further match fields of a filter entry; null is a field that is not stored.
+     *
+     * @param tcpRules         unspecified, or any of syn, est, ack, rst, fin
+     * @param stateful         yes, no or unknown
+     * @param applyToFragments yes, no or unknown
+     * @param icmpv4Type       unspecified, or the type's word
+     * @param dscp             unspecified, or the matched value's word
+     */
+    public record EntryFlags(Set<String> tcpRules, String stateful, String applyToFragments, String icmpv4Type,
+            String dscp) {
+        public static final EntryFlags NOT_STORED = new EntryFlags(null, null, null, null, null);
+
+        public EntryFlags {
+            tcpRules = tcpRules == null ? null : Set.copyOf(tcpRules);
+        }
     }
 
     /** A service graph template. */

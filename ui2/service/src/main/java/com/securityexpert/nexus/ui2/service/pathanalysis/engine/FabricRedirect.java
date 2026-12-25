@@ -26,8 +26,10 @@ import com.securityexpert.nexus.ui2.service.policy.HopPolicyEvaluator.Tuple;
  * no traffic: contracts are read only to find a redirect.
  *
  * <p>Only one shape resolves: a one-node routed redirect graph on a both-directions subject with reversed filter ports,
- * between two groups of one VRF, with one exact device selection per connector and an applied instance. Every other
- * matching shape is UNKNOWN with its own reason.</p>
+ * between two groups of one VRF, with one exact device selection per connector and an applied instance. The contract is
+ * reached either directly (the source group consumes, the destination group provides) or through the VRF-wide group on
+ * both sides (amendment section 4a), where a more specific contract wins. Every other matching shape is UNKNOWN with its
+ * own reason.</p>
  */
 final class FabricRedirect {
     private FabricRedirect() {
@@ -70,9 +72,14 @@ final class FabricRedirect {
         }
         // Membership by address is inferred: every group the address could belong to must give the same answer.
         Set<Outcome> outcomes = new LinkedHashSet<>();
-        for (Optional<String> s : classify(vrf, source.get().host())) {
-            for (Optional<String> d : classify(vrf, destination.get().host())) {
-                outcomes.add(pair(vrf, s, d, tuple));
+        List<Optional<String>> sources = classify(vrf, source.get().host());
+        List<Optional<String>> destinations = classify(vrf, destination.get().host());
+        // "No group" beside a default external EPG is still an address of that EPG; alone, it is in no group at all.
+        boolean sourceGrouped = sources.stream().anyMatch(Optional::isPresent);
+        boolean destinationGrouped = destinations.stream().anyMatch(Optional::isPresent);
+        for (Optional<String> s : sources) {
+            for (Optional<String> d : destinations) {
+                outcomes.add(pair(vrf, s, d, sourceGrouped && destinationGrouped, tuple));
             }
         }
         if (outcomes.size() == 1) {
@@ -84,17 +91,19 @@ final class FabricRedirect {
     }
 
     /**
-     * The groups an address may belong to: the EPGs holding it (longest prefix), else the external EPGs (longest
-     * prefix; {@code 0.0.0.0/0} only beside "no group"). Empty optional = no group of its own.
+     * The groups an address may belong to: every EPG of the bridge domain holding it, whatever subnets an EPG has of its
+     * own, else the external EPGs (longest prefix; {@code 0.0.0.0/0} only beside "no group"). Empty optional = no group
+     * of its own. The redirect walk does not know the side of an address, so this stays the order it always had.
      */
     private static List<Optional<String>> classify(FabricModel.VrfPolicy vrf, long address) {
-        List<Optional<String>> out = new ArrayList<>(longest(vrf, GroupKind.EPG, address));
+        List<Optional<String>> out = new ArrayList<>(FabricGroupCandidates
+                .bridgeDomainEpgs(vrf.policy(), vrf.vrfKey(), address).stream().map(Optional::of).toList());
         if (!out.isEmpty()) {
             return out;
         }
         List<Group> externals = vrf.policy().groups().stream()
                 .filter(g -> g.kind() == GroupKind.EXTERNAL_EPG && g.vrfKey().equals(vrf.vrfKey())).toList();
-        out.addAll(longest(vrf, GroupKind.EXTERNAL_EPG, address));
+        out.addAll(longestExternal(externals, address));
         boolean onlyDefault = externals.stream().filter(g -> out.contains(Optional.of(g.key())))
                 .allMatch(g -> length(g, address) == 0);
         if (out.isEmpty() || onlyDefault) {
@@ -103,13 +112,10 @@ final class FabricRedirect {
         return out;
     }
 
-    private static List<Optional<String>> longest(FabricModel.VrfPolicy vrf, GroupKind kind, long address) {
+    private static List<Optional<String>> longestExternal(List<Group> externals, long address) {
         int best = -1;
         Set<String> keys = new TreeSet<>();
-        for (Group g : vrf.policy().groups()) {
-            if (g.kind() != kind || !g.vrfKey().equals(vrf.vrfKey())) {
-                continue;
-            }
+        for (Group g : externals) {
             int length = length(g, address);
             if (length > best) {
                 best = length;
@@ -128,7 +134,12 @@ final class FabricRedirect {
                 .mapToInt(Ipv4Prefix::length).max().orElse(-1);
     }
 
-    private static Outcome pair(FabricModel.VrfPolicy vrf, Optional<String> s, Optional<String> d, Tuple tuple) {
+    /** {@code termDependent}: the two readings of a one-direction term disagree. */
+    private record Candidate(String contract, List<Clause> subject, Match match, boolean termDependent) {
+    }
+
+    private static Outcome pair(FabricModel.VrfPolicy vrf, Optional<String> s, Optional<String> d, boolean grouped,
+            Tuple tuple) {
         FabricModel.Policy policy = vrf.policy();
         Set<String> wide = policy.groups().stream()
                 .filter(g -> g.kind() == GroupKind.VZANY && g.vrfKey().equals(vrf.vrfKey())).map(Group::key)
@@ -152,24 +163,21 @@ final class FabricRedirect {
         Set<String> applying = contracts(policy, consumers, false);
         applying.retainAll(contracts(policy, providers, true));
 
-        record Candidate(String contract, List<Clause> subject, Match match) {
-        }
         List<Candidate> candidates = new ArrayList<>();
-        boolean other = false;
+        List<Candidate> others = new ArrayList<>();
         for (String contract : applying) {
             if (!policy.contracts().containsKey(contract)) {
                 return Outcome.unknown(FABRIC_REDIRECT_NOT_EVALUABLE);
             }
             for (List<Clause> subject : subjects(policy, contract)) {
-                Match match = match(policy, subject, Set.of("BOTH", "IN"), tuple);
-                if (match == Match.NO) {
+                // Which term is consumer-to-provider is not stated (contracts amendment §5.9): both readings are taken.
+                Match in = match(policy, subject, Set.of("BOTH", "IN"), tuple);
+                Match out = match(policy, subject, Set.of("BOTH", "OUT"), tuple);
+                if (in == Match.NO && out == Match.NO) {
                     continue;
                 }
-                if (subject.stream().anyMatch(Clause::graph)) {
-                    candidates.add(new Candidate(contract, subject, match));
-                } else {
-                    other = true;
-                }
+                (subject.stream().anyMatch(Clause::graph) ? candidates : others)
+                        .add(new Candidate(contract, subject, in == out ? in : Match.MAYBE, in != out));
             }
         }
         if (candidates.isEmpty()) {
@@ -182,15 +190,47 @@ final class FabricRedirect {
             return redirected ? Outcome.unknown(FABRIC_REDIRECT_DIRECTION_UNPROVEN) : Outcome.NONE;
         }
         if (candidates.stream().anyMatch(c -> c.match() == Match.MAYBE)) {
-            return Outcome.unknown(FABRIC_REDIRECT_NOT_EVALUABLE);
+            return Outcome.unknown(candidates.stream().anyMatch(Candidate::termDependent)
+                    ? FABRIC_REDIRECT_DIRECTION_UNPROVEN : FABRIC_REDIRECT_NOT_EVALUABLE);
         }
         Set<String> ownConsumer = s.map(k -> contracts(policy, Set.of(k), false)).orElse(Set.of());
         Set<String> ownProvider = d.map(k -> contracts(policy, Set.of(k), true)).orElse(Set.of());
-        if (candidates.stream().anyMatch(c -> !ownConsumer.contains(c.contract()) || !ownProvider.contains(c.contract()))) {
-            return Outcome.unknown(FABRIC_POLICY_NOT_MODELLED); // reached through the VRF-wide group
-        }
-        if (other) {
-            return Outcome.unknown(FABRIC_CONTRACT_PRIORITY_UNPROVEN);
+        if (candidates.stream().allMatch(c -> ownConsumer.contains(c.contract()) && ownProvider.contains(c.contract()))) {
+            if (!others.isEmpty()) {
+                return Outcome.unknown(FABRIC_CONTRACT_PRIORITY_UNPROVEN);
+            }
+        } else {
+            // Through the VRF-wide group: only consumed and provided by it, and only between two groups of the VRF.
+            Set<String> vrfWide = contracts(policy, wide, false);
+            vrfWide.retainAll(contracts(policy, wide, true));
+            if (!grouped || candidates.stream().anyMatch(c -> !vrfWide.contains(c.contract())
+                    || ownConsumer.contains(c.contract()) && ownProvider.contains(c.contract()))) {
+                return Outcome.unknown(FABRIC_POLICY_NOT_MODELLED);
+            }
+            // A contract naming either group itself outranks the VRF-wide one (amendment section 4a).
+            // The other way round it also installs rules for this direction, on source ports that are not known.
+            Set<String> reverseConsumer = d.map(k -> contracts(policy, Set.of(k), false)).orElse(Set.of());
+            Set<String> reverseProvider = s.map(k -> contracts(policy, Set.of(k), true)).orElse(Set.of());
+            Set<String> reverse = contracts(policy, providers, false);
+            reverse.retainAll(contracts(policy, consumers, true));
+            reverse.removeIf(c -> !reverseConsumer.contains(c) && !reverseProvider.contains(c)
+                    || candidates.stream().anyMatch(x -> x.contract().equals(c)));
+            if (!policy.contracts().keySet().containsAll(reverse)) {
+                return Outcome.unknown(FABRIC_REDIRECT_NOT_EVALUABLE);
+            }
+            if (reverse.stream().flatMap(c -> subjects(policy, c).stream())
+                    .anyMatch(subject -> protocolMayMatch(policy, subject, tuple))) {
+                return Outcome.unknown(FABRIC_CONTRACT_PRIORITY_UNPROVEN);
+            }
+            List<Candidate> specific = others.stream()
+                    .filter(c -> ownConsumer.contains(c.contract()) || ownProvider.contains(c.contract())).toList();
+            if (!specific.isEmpty()) {
+                return specificWins(policy, specific, tuple) ? Outcome.NONE
+                        : Outcome.unknown(FABRIC_CONTRACT_PRIORITY_UNPROVEN);
+            }
+            if (!others.isEmpty()) {
+                return Outcome.unknown(FABRIC_CONTRACT_PRIORITY_UNPROVEN); // the same level: not settled
+            }
         }
         if (preferred(policy, s) && preferred(policy, d)) {
             return Outcome.unknown(FABRIC_POLICY_NOT_MODELLED);
@@ -199,7 +239,7 @@ final class FabricRedirect {
         for (Candidate candidate : candidates) {
             FabricModel.Contract contract = policy.contracts().get(candidate.contract());
             if (candidate.subject().stream().anyMatch(c -> "deny".equals(c.action()))
-                    || !List.of("context", "tenant", "global").contains(contract.scope())) {
+                    || !appliesInVrf(contract)) {
                 return Outcome.unknown(FABRIC_POLICY_NOT_MODELLED);
             }
             if (candidate.subject().stream().anyMatch(c -> !"BOTH".equals(c.direction()) || !"yes".equals(c.reversePorts()))) {
@@ -221,6 +261,20 @@ final class FabricRedirect {
             return Outcome.unknown(FABRIC_POLICY_NOT_MODELLED);
         }
         return new Outcome(null, bindings.stream().distinct().toList());
+    }
+
+    /**
+     * Whether the more specific contracts certainly take the packet past the VRF-wide redirect: nothing among them denies,
+     * and one permits it in both directions with a scope that applies inside the VRF.
+     */
+    private static boolean specificWins(FabricModel.Policy policy, List<Candidate> specific, Tuple tuple) {
+        return specific.stream().flatMap(c -> c.subject().stream()).allMatch(c -> "permit".equals(c.action()))
+                && specific.stream().anyMatch(c -> appliesInVrf(policy.contracts().get(c.contract()))
+                        && match(policy, c.subject(), Set.of("BOTH"), tuple) == Match.YES);
+    }
+
+    private static boolean appliesInVrf(FabricModel.Contract contract) {
+        return List.of("context", "tenant", "global").contains(contract.scope());
     }
 
     /** One graph of one contract: unknown, a routed insertion without redirect (no binding), or its binding. */

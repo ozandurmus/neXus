@@ -37,7 +37,7 @@ import com.securityexpert.nexus.ui2.platform.DeviceEnrollmentState;
 import com.securityexpert.nexus.ui2.worker.transport.ssh.PersistedManagementEndpointTrustResolver;
 
 /**
- * The configuration text read of the one registered switch (PO_DECISION_RECORD_2026_12_24_SWITCH_CONFIGURATION_TEXT), started by
+ * The configuration text read of the one approved switch (PO_DECISION_RECORD_2026_12_24_SWITCH_CONFIGURATION_TEXT), started by
  * hand: one SSH session on the pinned host key, the one literal {@code show running-config}, sent once. The answer is held in
  * memory, written only to the encrypted artefact store and dropped: no line of it reaches a log, a transcript, a job row or a
  * table column. An answer that did not end at the prompt (timeout, lost session, over {@value NxosSwitchConfigRead#MAX_BYTES}
@@ -55,10 +55,12 @@ public final class NxosSwitchConfigJobExecutor {
     private final SwitchConfigRepository versions;
     private final ArtefactStore artefacts;
     private final Clock clock;
+    private final String approvedDeviceId;
 
     public NxosSwitchConfigJobExecutor(JobLeaseRepository leases, JobStepAttemptRepository attempts,
             DeviceInventoryWriteRepository devices, DeviceTransport ssh, GateRegistryPort gates, SwitchConfigRepository versions,
-            ArtefactStore artefacts, Clock clock) {
+            ArtefactStore artefacts, Clock clock, String approvedDeviceId) {
+        this.approvedDeviceId = approvedDeviceId;
         this.leases = leases; this.attempts = attempts; this.devices = devices; this.ssh = ssh; this.gates = gates;
         this.versions = versions; this.artefacts = artefacts; this.clock = clock;
     }
@@ -97,7 +99,7 @@ public final class NxosSwitchConfigJobExecutor {
             reject(jobId, epoch, "DEVICE_NOT_ELIGIBLE_AT_CLAIM_TIME");
             return;
         }
-        if (versions.registeredSwitches() != 1) {
+        if (!NxosSwitchConfigRead.approvedFor(approvedDeviceId, deviceId)) {
             reject(jobId, epoch, "APPROVAL_COVERS_ONE_SWITCH");
             return;
         }

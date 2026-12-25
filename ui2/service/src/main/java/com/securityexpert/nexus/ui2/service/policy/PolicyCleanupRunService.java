@@ -81,6 +81,7 @@ public class PolicyCleanupRunService {
     private static final String OLD_LAST_HIT = "old", NO_LAST_HIT = "none";
     /** A warning word of an Unused candidate: zero hits and no last-hit date, never pre-selected (PO 2026-12-23). */
     private static final String NO_HIT_RECORDED = "NO_HIT_RECORDED";
+    private static final String RECENTLY_ADDED_OR_CHANGED = "RECENTLY_ADDED_OR_CHANGED", CHANGE_HISTORY_UNREADABLE = "CHANGE_HISTORY_UNREADABLE";
     private static final String SEEN_IN_LOGS = "SEEN_IN_LOGS", NOT_SEEN_IN_LOGS = "NOT_SEEN_IN_LOGS", LOGS_UNKNOWN = "LOGS_UNKNOWN";
     private static final org.slf4j.Logger LOG = org.slf4j.LoggerFactory.getLogger(PolicyCleanupRunService.class);
     private static final ObjectMapper JSON = new ObjectMapper();
@@ -1432,6 +1433,18 @@ public class PolicyCleanupRunService {
                 for (String key : List.of("hits", "lastHit", "hitSource", "hitsCollectedAt", "observedDays", "unusedBasis", "createdAt",
                         "modifiedAt")) {
                     facts.put(key, counter.get(key));
+                }
+                for (String key : List.of("referenceAt", "referenceKind", "referenceOrEarlier", "recentMark", "changeHistory")) {
+                    if (counter.get(key) != null) facts.put(key, counter.get(key));
+                }
+                // PO 2026-12-25: a rule added or changed within 90 days is not a removal candidate yet; it is never pre-selected.
+                if (counter.get("recentMark") != null) {
+                    warnings.add(RECENTLY_ADDED_OR_CHANGED);
+                    preselected = false;
+                }
+                if (counter.get("changeHistory") != null) {
+                    warnings.add(CHANGE_HISTORY_UNREADABLE);
+                    preselected = false;
                 }
                 // PO 2026-12-23: a rule with no hit recorded is its own sub-list and is never pre-selected.
                 if (noHit(facts)) {

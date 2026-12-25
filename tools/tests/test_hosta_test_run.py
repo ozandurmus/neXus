@@ -16,6 +16,7 @@ import stat
 import subprocess
 import sys
 import time
+import zlib
 
 import pytest
 import yaml
@@ -643,7 +644,7 @@ def test_remote_command_and_payload_fit_one_argument():
     s = {"java": "full", "tasks": [], "integration": True, "vitest": True}
     command = driver.remote_command(RUN_NAME, "a" * 40, "b" * 40, 2640, driver.payload(s))
     assert len(command) < 120_000  # Linux MAX_ARG_STRLEN is 128 KiB per argument
-    data = json.loads(base64.b64decode(driver.payload(s)))
+    data = json.loads(zlib.decompress(base64.b64decode(driver.payload(s))))
     assert set(data["files"]) == set(remote.RUNNER_FILES) and data["scope"] == s
 
 
@@ -822,7 +823,7 @@ if [ "$mode" = offline ]; then echo "No cached version of x:y:1 available for of
 # report directory (as Gradle does), logs "rerun <module> <class>" to $FAKE_LOG.rerun and passes only for a class listed in
 # FAKE_RERUN_PASS (default none: a repeat failure). FAKE_FAIL_CLASSES names the classes failing in `fail` mode (default BetaTest).
 rerun_class=""; prev=""
-for a in "$@"; do [ "$prev" = --tests ] && rerun_class=$a; prev=$a; done
+case " $* " in *" --continue "*) ;; *) for a in "$@"; do [ "$prev" = --tests ] && rerun_class=$a; prev=$a; done ;; esac
 report() {  # module class failures
   printf '<testsuite name="%s" tests="1" failures="%s" errors="0" skipped="0"><testcase classname="%s" name="%s"%s</testsuite>\n' \
     "$2" "$3" "$2" "$([ "$3" = 0 ] && echo works\(\) || echo breaks\(\))" \
@@ -929,6 +930,24 @@ def test_pod_runs_only_the_named_integration_classes(pod):
     assert integration.endswith(":integration-tests:test --tests com.securityexpert.ui2.ATest --tests com.securityexpert.ui2.BTest")
     assert all("--tests" not in line for line in args if line.startswith("java "))
     assert run_pod(pod, TEST_INTEGRATION_TESTS="--rerun-tasks")[0] == 2
+
+
+@pytest.mark.skipif(JAVA is None, reason="no JDK on this machine")
+@pytest.mark.parametrize("mode", ["include", "exclude"])
+def test_pod_runs_one_part_of_the_integration_phase_through_class_file_patterns(pod, mode):
+    code, summary, stdout = run_pod(pod, TEST_INTEGRATION_PART_MODE=mode,
+                                    TEST_INTEGRATION_PART_CLASSES="com.securityexpert.it.ATest")
+    assert code == 0, stdout
+    args = Path(str(pod["calls"]) + ".args").read_text().splitlines()
+    integration, = [line for line in args if line.startswith("integration ")]
+    assert "--init-script" in integration and "--tests" not in integration
+    assert all("--init-script" not in line for line in args if line.startswith("java "))
+    scratch = Path(pod["env"]["TEST_SCRATCH"])
+    assert (scratch / "integration-part.txt").read_text().splitlines() == [
+        "com/securityexpert/it/ATest.class", "com/securityexpert/it/ATest$*.class"]
+    assert "            %s(new File(" % mode in (scratch / "integration-part.gradle").read_text()
+    assert run_pod(pod, TEST_INTEGRATION_PART_MODE="other", TEST_INTEGRATION_PART_CLASSES="com.securityexpert.it.ATest")[0] == 2
+    assert run_pod(pod, TEST_INTEGRATION_PART_MODE=mode, TEST_INTEGRATION_PART_CLASSES="--rerun-tasks")[0] == 2
 
 
 @pytest.mark.skipif(JAVA is None, reason="no JDK on this machine")

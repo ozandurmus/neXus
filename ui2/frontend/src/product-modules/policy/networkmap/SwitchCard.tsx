@@ -1,17 +1,19 @@
 /**
- * What the simple map says of the thing pointed at or kept: a gateway with its firewalls, a firewall with all its
- * connections, or a middle device. It floats over the page, so that nothing on the map moves.
+ * What the simple map says of a gateway, a firewall or a middle device: a short card near the pointer for the one pointed
+ * at, and the full tables for the side panel of the one kept. Both float over the page, so that nothing on the map moves.
  */
-import { type ReactNode } from "react";
+import { type CSSProperties, type ReactNode } from "react";
 import Box from "@mui/material/Box";
 import Typography from "@mui/material/Typography";
 
 import type { TopologyMiddleDevice, TopologyMiddleGateway } from "../../../auth/adminApi";
+import { M3Button } from "../../../ui-kit/M3Widgets";
 import { relativeAge } from "../../../ui-kit/time";
 import { MONO, m3 } from "../../../theme/m3Theme";
 import { RADIUS } from "../../../theme/tokens";
 import { Table } from "./MapSidePanel";
-import { hangsOn, kindWord, plural, portKey, type FwBox, type FwConnection, type SwitchModel } from "./switchModel";
+import { makeWord } from "../../../shared-domain/ProductIcons";
+import { UNKNOWN_KIND, hangsOn, kindWord, plural, portKey, type FwBox, type FwConnection, type SwitchModel } from "./switchModel";
 
 /** At most this many rows of one list in the card; the rest is said as "+N more". */
 export const CARD_ROWS = 20;
@@ -31,8 +33,9 @@ const Mono = ({ children }: { readonly children: ReactNode }) => <span style={{ 
 const age = (at: string | null) => (at ? relativeAge(at) : "UNKNOWN");
 
 /** Where "this device holds the gateway" comes from. */
-export function holderWords(device: TopologyMiddleDevice, records: number): string {
-  return device.evidence === "DEVICE_READ" ? `read from the device ${age(device.read_at)}`
+export function holderWords(device: TopologyMiddleDevice, records: number, gatewayEvidence?: string): string {
+  if (device.kind === UNKNOWN_KIND) return "no path record or device read names a device for this gateway";
+  return device.evidence === "DEVICE_READ" && gatewayEvidence !== "PATH_RECORDS" ? `read from the device ${age(device.read_at)}`
     : `${plural(records, "path record")} ${records === 1 ? "names" : "name"} this device; not read from the switch itself`;
 }
 
@@ -62,7 +65,7 @@ function GatewayBody({ model, port, deviceId }: { readonly model: SwitchModel; r
         : <Line>These firewalls connect to this device; no gateway address is known for it.</Line>}
       <Line>On {device.name} ({kindWord(device)})</Line>
       {device.shown_together ? <Line strong>{SHOWN_TOGETHER}</Line> : null}
-      {gateway ? <Line>{holderWords(device, gateway.records)}</Line> : null}
+      {gateway ? <Line>{holderWords(device, gateway.records, gateway.evidence)}</Line> : null}
       {gateway && gateway.against > 0 ? (
         <Line strong>{plural(gateway.against, "path record")} {gateway.against === 1 ? "names" : "name"} another device for this gateway.</Line>
       ) : null}
@@ -73,7 +76,7 @@ function GatewayBody({ model, port, deviceId }: { readonly model: SwitchModel; r
   );
 }
 
-function FirewallBody({ model, box, onOpenUnit }: { readonly model: SwitchModel; readonly box: FwBox; readonly onOpenUnit: (nodeId: string) => void }) {
+export function FirewallBody({ model, box, onOpenUnit }: { readonly model: SwitchModel; readonly box: FwBox; readonly onOpenUnit: (nodeId: string) => void }) {
   return (
     <>
       <Line>
@@ -97,7 +100,7 @@ function FirewallBody({ model, box, onOpenUnit }: { readonly model: SwitchModel;
       {box.units.length > 1 ? (
         <Box sx={{ display: "flex", flexWrap: "wrap", gap: 1 }} aria-label="Units of this box">
           {box.units.slice(0, CARD_ROWS).map((u) => (
-            <button key={u.nodeId} type="button" onClick={() => onOpenUnit(u.nodeId)}>Panel: {u.context ?? "main"}</button>
+            <M3Button key={u.nodeId} emphasis="outlined" onClick={() => onOpenUnit(u.nodeId)}>Panel: {u.context ?? "main"}</M3Button>
           ))}
           <More n={box.units.length - CARD_ROWS} what="units" />
         </Box>
@@ -106,12 +109,13 @@ function FirewallBody({ model, box, onOpenUnit }: { readonly model: SwitchModel;
   );
 }
 
-function gatewayLine(g: TopologyMiddleGateway) {
+function gatewayLine(g: TopologyMiddleGateway, device: TopologyMiddleDevice) {
   return (
     <li key={g.id}>
       <Line>
         gateway <Mono>{g.address}</Mono> · network <Mono>{g.network ?? "UNKNOWN"}</Mono>{g.outside ? " · outside" : ""}
         {g.against > 0 ? ` · ${plural(g.against, "path record")} against` : ""}
+        {device.evidence === "DEVICE_READ" && g.evidence === "PATH_RECORDS" ? " · known from path records only" : ""}
       </Line>
     </li>
   );
@@ -128,7 +132,7 @@ function DeviceBody({ model, device }: { readonly model: SwitchModel; readonly d
       <More n={device.members.length - CARD_ROWS} what="members" />
       {device.shown_together ? <Line strong>{SHOWN_TOGETHER}</Line> : null}
       <Line>{holderWords(device, device.records)}</Line>
-      {gateways.length ? <Box component="ul" sx={{ m: 0, pl: 2 }}>{gateways.slice(0, CARD_ROWS).map(gatewayLine)}</Box> : null}
+      {gateways.length ? <Box component="ul" sx={{ m: 0, pl: 2 }}>{gateways.slice(0, CARD_ROWS).map((g) => gatewayLine(g, device))}</Box> : null}
       <More n={gateways.length - CARD_ROWS} what="gateways" />
       {linked.length ? <Line>Linked to {linked.slice(0, CARD_ROWS).join(", ")}</Line> : null}
       <More n={linked.length - CARD_ROWS} what="linked devices" />
@@ -143,38 +147,112 @@ export function cardTitle(model: SwitchModel, target: SwitchTarget): string {
   return target.deviceIds.length === 1 ? model.devices.get(target.deviceIds[0])!.name : `${target.deviceIds.length} devices`;
 }
 
-export function SwitchCard({ model, target, kept, left, onClose, onOpenUnit }: {
+/** The full account of what is kept, inside the side panel. A group of devices offers each one's own panel. */
+export function TargetBody({ model, target, onOpenUnit }: {
+  readonly model: SwitchModel; readonly target: SwitchTarget; readonly onOpenUnit: (id: string) => void;
+}) {
+  if (target.kind === "gateway") return <GatewayBody model={model} port={target.port} deviceId={target.deviceId} />;
+  if (target.kind === "firewall") {
+    const box = model.boxByKey.get(target.key);
+    return box ? <FirewallBody model={model} box={box} onOpenUnit={onOpenUnit} /> : null;
+  }
+  if (target.kind === "device") return <DeviceBody model={model} device={model.devices.get(target.id)!} />;
+  return (
+    <>
+      {target.deviceIds.slice(0, CARD_ROWS).map((id) => (
+        <Box key={id}>
+          <Line strong>{model.devices.get(id)!.name}</Line>
+          <M3Button emphasis="text" onClick={() => onOpenUnit(id)}>Panel: {model.devices.get(id)!.name}</M3Button>
+          <DeviceBody model={model} device={model.devices.get(id)!} />
+        </Box>
+      ))}
+      <More n={target.deviceIds.length - CARD_ROWS} what="devices" />
+    </>
+  );
+}
+
+// ---- the short card -------------------------------------------------------------------------------------------------
+
+const CARD_WIDTH_PX = 320;
+/** Connections or devices named on the short card; the rest is counted. */
+const SHORT_ROWS = 3;
+const GAP = 16;
+
+/**
+ * Where the short card stands: beside the pointer, on the side with room, and never left of the drawing's own frame, so
+ * that it never covers the menu.
+ */
+export function cardPlace(pointer: { readonly x: number; readonly y: number }, view: { readonly width: number; readonly height: number }, frameLeft: number): CSSProperties {
+  const floor = Math.max(frameLeft, 0) + 8;
+  const width = Math.max(160, Math.min(CARD_WIDTH_PX, view.width - floor - 8));
+  const beside = pointer.x + GAP + width <= view.width - 8 ? pointer.x + GAP : pointer.x - GAP - width;
+  const below = pointer.y <= view.height / 2;
+  return {
+    left: Math.max(beside, floor), width,
+    ...(below ? { top: pointer.y + GAP } : { bottom: view.height - pointer.y + GAP }),
+  };
+}
+
+const vendorOf = (device: TopologyMiddleDevice) => (device.kind === UNKNOWN_KIND ? null : makeWord(device.vendor));
+const deviceLine = (model: SwitchModel, device: TopologyMiddleDevice) =>
+  [kindWord(device), vendorOf(device), hangsOn(model, device)].filter(Boolean).join(" · ");
+
+/** The few lines of the short card, one fact each. */
+export function shortLines(model: SwitchModel, target: SwitchTarget): readonly string[] {
+  const more = (n: number, what: string) => (n > SHORT_ROWS ? [`+${n - SHORT_ROWS} more ${what}`] : []);
+  if (target.kind === "gateway") {
+    const gateway = model.gateways.get(target.port);
+    const device = model.devices.get(target.deviceId)!;
+    const firewalls = model.boxes.filter((b) => b.connections.some((c) => portKey(c.deviceId, c.gatewayId) === target.port)).length;
+    return [
+      gateway ? `network ${gateway.network ?? "UNKNOWN"}${gateway.outside ? " · outside (public) address" : ""}` : "no gateway address is known",
+      `on ${device.name} (${kindWord(device)})`,
+      ...(device.shown_together ? [SHOWN_TOGETHER] : []),
+      plural(firewalls, "firewall") + " on it",
+      ...(gateway && gateway.against > 0 ? [`${plural(gateway.against, "path record")} ${gateway.against === 1 ? "names" : "name"} another device`] : []),
+    ];
+  }
+  if (target.kind === "firewall") {
+    const box = model.boxByKey.get(target.key);
+    if (!box) return [];
+    return [
+      `${makeWord(box.vendor)} · ${box.clustered ? `cluster of ${box.memberCount}` : "single device"}`,
+      ...(box.standby ? [`has a standby copy: ${box.standby.names.join(", ")}`] : []),
+      ...(box.connections.length === 0 ? ["Its switch is not known yet."] : box.connections.slice(0, SHORT_ROWS).map((c) =>
+        `${model.devices.get(c.deviceId)!.name} · gateway ${model.gateways.get(c.gatewayId ?? "")?.address ?? "UNKNOWN"} · ${c.address ?? "address UNKNOWN"}`)),
+      ...more(box.connections.length, "connections"),
+    ];
+  }
+  if (target.kind === "device") {
+    const device = model.devices.get(target.id)!;
+    return [
+      deviceLine(model, device),
+      ...(device.members.length > 1 ? [device.members.join(", ")] : []),
+      ...(device.shown_together ? [SHOWN_TOGETHER] : []),
+    ];
+  }
+  const devices = target.deviceIds.map((id) => model.devices.get(id)!);
+  return [...devices.slice(0, SHORT_ROWS).map((d) => `${d.name}: ${[kindWord(d), vendorOf(d)].filter(Boolean).join(" · ")}`), ...more(devices.length, "devices")];
+}
+
+export function HoverCard({ model, target, note, place }: {
   readonly model: SwitchModel;
   readonly target: SwitchTarget;
-  /** Kept by a click or Enter: it takes the pointer and can be closed. */
-  readonly kept: boolean;
-  /** Stands at the left, when the side panel has the right. */
-  readonly left: boolean;
-  readonly onClose: () => void;
-  readonly onOpenUnit: (nodeId: string) => void;
+  /** What the drawing itself says of it: the path, or where else it is connected. */
+  readonly note: string | null;
+  readonly place: CSSProperties;
 }) {
-  const box = target.kind === "firewall" ? model.boxByKey.get(target.key) : undefined;
   return (
-    <Box data-testid="switch-card" role="region" aria-label="Details" data-kept={kept}
+    <Box data-testid="switch-card" role="tooltip"
+      style={place}
       sx={{
-        position: "fixed", bottom: 16, ...(left ? { left: 16 } : { right: 16 }), zIndex: 1250, width: "min(640px, calc(100vw - 32px))",
-        maxHeight: "46vh", overflow: "auto", p: 2, bgcolor: m3.scLowest, color: m3.onSurface, border: `1px solid ${m3.outline}`,
-        borderRadius: `${RADIUS.card}px`, boxShadow: m3.e2, pointerEvents: kept ? "auto" : "none",
+        position: "fixed", zIndex: 1250, p: 1.5, bgcolor: m3.scLowest, color: m3.onSurface, border: `1px solid ${m3.outline}`,
+        borderRadius: `${RADIUS.card}px`, boxShadow: m3.e2, pointerEvents: "none", overflowWrap: "anywhere",
       }}>
-      <Box sx={{ display: "flex", justifyContent: "space-between", gap: 1, alignItems: "flex-start" }}>
-        <Typography component="h4" variant="h6" sx={{ wordBreak: "break-word" }}>{cardTitle(model, target)}</Typography>
-        {kept ? <button type="button" onClick={onClose}>Close details</button> : null}
-      </Box>
-      {target.kind === "gateway" ? <GatewayBody model={model} port={target.port} deviceId={target.deviceId} />
-        : target.kind === "firewall" ? (box ? <FirewallBody model={model} box={box} onOpenUnit={onOpenUnit} /> : null)
-          : target.kind === "device" ? <DeviceBody model={model} device={model.devices.get(target.id)!} />
-            : target.deviceIds.slice(0, CARD_ROWS).map((id) => (
-              <Box key={id} sx={{ mt: 1 }}>
-                {target.deviceIds.length > 1 ? <Line strong>{model.devices.get(id)!.name}</Line> : null}
-                {target.deviceIds.length > 1 && kept ? <button type="button" onClick={() => onOpenUnit(id)}>Panel: {model.devices.get(id)!.name}</button> : null}
-                <DeviceBody model={model} device={model.devices.get(id)!} />
-              </Box>
-            ))}
+      <Typography component="p" variant="subtitle2">{cardTitle(model, target)}</Typography>
+      {shortLines(model, target).map((line, i) => <Line key={i}>{line}</Line>)}
+      {note ? <Line strong>{note}</Line> : null}
+      <Typography variant="caption" sx={{ display: "block", ...muted }}>Click or press Enter for the details.</Typography>
     </Box>
   );
 }

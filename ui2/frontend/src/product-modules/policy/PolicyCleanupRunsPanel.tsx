@@ -68,6 +68,8 @@ const WARNING_WORDS: Record<string, string> = {
   CP_LOG_RETENTION: "Traffic logs may not cover the whole period",
   FIRST_COLLECTION: "Disabled since before the first collection",
   NO_HIT_RECORDED: "No hit recorded by the management server, never pre-selected",
+  RECENTLY_ADDED_OR_CHANGED: "Added or changed within 90 days, not a removal candidate yet",
+  CHANGE_HISTORY_UNREADABLE: "Change history could not be read, not a removal candidate yet",
   SCHEDULE_NOT_ENDED: "Schedule has not ended yet: disabling or deleting changes behaviour immediately",
   SCHEDULE_ACTIVE: "Schedule is active or upcoming: disabling or deleting changes behaviour",
   SCHEDULE_UNKNOWN: "The schedule could not be read",

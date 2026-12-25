@@ -19,8 +19,8 @@ import com.securityexpert.nexus.ui2.platform.ActionClass;
  * those of {@link ApicCommandMeasurement}: the measurement and the regular read send the same bytes, under gate rows of their
  * own platform scope. The token refresh (A0c) and the endpoint security group count (A15) are not approved and are not here.
  *
- * <p>Two jobs issue them, both started by hand only: {@value #CONFIRM_CAPABILITY} (A0a, one page of A1, A0b) and
- * {@value #CAPABILITY} (all sixteen, in {@link #ISSUE_ORDER}). No schedule.</p>
+ * <p>Two jobs issue them, the confirm started by hand only: {@value #CONFIRM_CAPABILITY} (A0a, one page of A1, A0b) and
+ * {@value #CAPABILITY} (all sixteen, in {@link #ISSUE_ORDER}). The read also runs once a day at 06:00 (REAL_ENV_VALIDATED 2026-12-25).</p>
  */
 public final class ApicRead {
     private ApicRead() {}

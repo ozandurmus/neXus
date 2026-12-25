@@ -239,7 +239,14 @@ class AiviewMaskingLeakAuditTest {
             Map.entry("per_label", "counts per closed label word in the review sample result"),
             Map.entry("confirmed_by", "zone-matrix cell confirmation, tokenised by actors.token, never aiview"),
             Map.entry("two_factor", "ADM-01 closed flag (YES, NO, UNKNOWN) of a stored administrator account; 'actor' in 'factor' is not an identity, "
-                    + "and the account name beside it is tokenised in ConfigurationController"));
+                    + "and the account name beside it is tokenised in ConfigurationController"),
+            // Source reach: rows of rules that also need a user; numbers and a flag, never who the user is
+            Map.entry("needsUser", "SourceReachView: boolean on a row"),
+            Map.entry("userCounts", "SourceReachView: row numbers and fixed reason phrases"),
+            Map.entry("userMoreRows", "SourceReachView: a count"),
+            Map.entry("userEntryRules", "SourceReachView: a count"),
+            Map.entry("userDestinationAnyRules", "SourceReachView: a count"),
+            Map.entry("userDestinationsNotComputed", "SourceReachView: a count"));
 
     @Test
     void identityNamedKeysThatPassThroughAreReviewed() throws Exception {

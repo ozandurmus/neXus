@@ -29,6 +29,13 @@ public final class MgmtCliCommands {
                 + " offset " + quote(Integer.toString(offset)) + " details-level full";
     }
 
+    /** The access layers of a domain with their settings (PO 2026-12-25); one approved page size. */
+    public static String showAccessLayers(String domain, int offset) {
+        if (offset < 0) throw new IllegalArgumentException("Invalid layer page");
+        return "mgmt_cli -r true -d " + quote(domain) + " -f json show-access-layers limit 50 offset "
+                + quote(Integer.toString(offset)) + " details-level full";
+    }
+
     public static String showAccessRulebase(String domain, String layer, int offset) {
         return showAccessRulebase(domain, layer, offset, 100);
     }

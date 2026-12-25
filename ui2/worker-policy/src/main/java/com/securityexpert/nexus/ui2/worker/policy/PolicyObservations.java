@@ -30,6 +30,14 @@ public final class PolicyObservations {
     private final List<Cp> cp = new ArrayList<>();
     private final List<Pan> pan = new ArrayList<>();
 
+    private final List<String> layerSettingsNotRead = new ArrayList<>();
+
+    /** A domain whose layer settings were not read: a named gap of the job that never fails or shortens the collection. */
+    public synchronized void layerSettingsNotRead(String container) { layerSettingsNotRead.add(container); }
+    public synchronized List<com.securityexpert.nexus.ui2.policy.PolicySnapshot.CollectionFailure> layerSettingGaps() {
+        return layerSettingsNotRead.stream().map(container -> new com.securityexpert.nexus.ui2.policy.PolicySnapshot.CollectionFailure(
+                com.securityexpert.nexus.ui2.policy.PolicySnapshot.ref("cp-layer-settings", container), "LAYER_SETTINGS_NOT_READ")).toList();
+    }
     public synchronized void add(Cp observation) { cp.add(observation); }
     public synchronized void add(Pan observation) { pan.add(observation); }
     public synchronized List<Cp> cp() { return List.copyOf(cp); }

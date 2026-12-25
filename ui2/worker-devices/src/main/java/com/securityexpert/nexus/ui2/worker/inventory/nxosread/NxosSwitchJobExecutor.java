@@ -49,7 +49,7 @@ import com.securityexpert.nexus.ui2.worker.transport.ssh.PersistedManagementEndp
  *   <li>the enrollment confirm ({@link #confirm}): N1 and N2; the chassis serial is the identity, the board id the second token.
  *       Without a readable chassis serial the device stays {@code DRAFT};</li>
  *   <li>the read ({@link #read}): the eight literals in issue order, one SSH session, each sent once, no enable, no terminal
- *       setting, no retry. A row refused, empty, unreadable or timed out is "not read" and the next one is sent; a lost session
+ *       setting, no retry. N7 is not sent when N10 says HSRP is disabled: it is stored {@code NOT_APPLICABLE}. A row refused, empty, unreadable or timed out is "not read" and the next one is sent; a lost session
  *       leaves the rest {@code NOT_SENT}.</li>
  * </ul>
  *
@@ -249,6 +249,12 @@ public final class NxosSwitchJobExecutor {
         Optional<String> software = Optional.empty();
         int step = 0;
         for (Row row : Row.values()) {
+            // N10 is sent before N7: a switch whose answer says HSRP is disabled refuses the HSRP command.
+            if (row == Row.N7 && state.facts.hsrpDisabled()) {
+                state.rows.add(NxosSwitchFacts.outcome(row.name(), SwitchReadRepository.ROW_NOT_APPLICABLE, "FEATURE_DISABLED",
+                        null, clock.instant()));
+                continue;
+            }
             Answer answer = send(jobId, epoch, session, row, step++);
             if (!answer.sent()) throw new Abort(JobState.FAILED, "SESSION_LOST");
             NxosSwitchFacts.Counted counted = null;
@@ -328,7 +334,8 @@ public final class NxosSwitchJobExecutor {
             else rows.add(NxosSwitchFacts.outcome(row.name(), SwitchReadRepository.ROW_NOT_SENT,
                     stopReason == null ? "NOT_SENT" : stopReason, null, now));
         }
-        long ok = rows.stream().filter(o -> SwitchReadRepository.ROW_OK.equals(o.outcome())).count();
+        long ok = rows.stream().filter(o -> SwitchReadRepository.ROW_OK.equals(o.outcome())
+                || SwitchReadRepository.ROW_NOT_APPLICABLE.equals(o.outcome())).count();
         String runState = ok == rows.size() ? SwitchReadRepository.STATE_COMPLETE
                 : ok == 0 ? SwitchReadRepository.STATE_FAILED : SwitchReadRepository.STATE_PARTIAL;
         NxosSwitchFacts facts = refused ? new NxosSwitchFacts() : state.facts;

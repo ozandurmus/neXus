@@ -39,6 +39,31 @@ class PolicyLookupTest {
                 : "no rule matched; interzone-default applies (deny by default, override not collected)", result.get("lookupReason"));
         }
     }
+    /** One layer setting per section, each section its own layer; a section not named has none read. */
+    private static PolicySnapshot ends(PolicySnapshot s, Map<String, String> bySection) {
+        return new PolicySnapshot(s.metadata().withLayerEnds(s.sections().stream()
+                .map(x -> new LayerEnd("uid-" + x.id(), bySection.get(x.id()), List.of(x.id()))).toList()),
+                s.sections(), s.objects(), s.failures());
+    }
+    @Test void theReadEndOfALayerDecidesTrafficNoRuleMatches() {
+        var noMatch = edit(cpRule("r2", "Accept"), cell("host"), Map.of());
+        var one = sections("CP", cpSection("s1", null, noMatch));
+        for (String end : List.of("accept", "drop")) {
+            var result = run(ends(one, Map.of("s1", end)), query("203.0.113.8"));
+            assertEquals(end.equals("accept") ? "ALLOWED" : "DENIED", result.get("verdict"));
+            assertEquals(end.equals("accept") ? PolicyLookup.CP_END_ACCEPTS : PolicyLookup.CP_END_DROPS, result.get("lookupReason"));
+            assertNotNull(result.get("endLayerName"));
+            assertNull(result.get("decidingRule"));
+        }
+        var inline = sections("CP", cpSection("s1", null, cpRule("r1", "Apply Layer")), cpSection("child", "r1", noMatch));
+        assertEquals("DENIED", run(ends(inline, Map.of("s1", "accept", "child", "drop")), query("203.0.113.8")).get("verdict"));
+        assertEquals("ALLOWED", run(ends(inline, Map.of("s1", "drop", "child", "accept")), query("203.0.113.8")).get("verdict"));
+        assertEquals("UNKNOWN", run(ends(inline, Map.of("s1", "drop")), query("203.0.113.8")).get("verdict"));
+        var two = sections("CP", cpSection("s1", null, cpLayerRule("r1", 1, "LAYER-ALPHA", "Accept")),
+                cpSection("s2", null, edit(cpLayerRule("r2", 1, "LAYER-BRAVO", "Accept"), cell("host"), Map.of())));
+        assertEquals("ALLOWED", run(ends(two, Map.of("s2", "accept")), query("203.0.113.8")).get("verdict"));
+        assertEquals("DENIED", run(ends(two, Map.of("s2", "drop")), query("203.0.113.8")).get("verdict"));
+    }
     @Test void orderedLayersRequireEveryAllowAndRetainFirstProvenDeny() {
         for (String action : List.of("Accept", "Drop", "NO_MATCH")) {
             Rule second = cpLayerRule("r2", 1, "LAYER-BRAVO", action.equals("NO_MATCH") ? "Accept" : action);

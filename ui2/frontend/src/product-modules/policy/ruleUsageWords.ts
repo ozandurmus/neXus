@@ -39,6 +39,8 @@ const FLOW_REASONS: Readonly<Record<string, string>> = {
   "application constraint": "A rule depends on an application, which an address and a port cannot prove.",
   "unsupported rule constraint": "A rule carries a condition the lookup engine does not read.",
   "implicit cleanup action not collected": "No rule matched, and the policy's final cleanup action was not collected.",
+  "no rule matched; the end of the layer drops it": "No rule matched, and the layer is set to drop what no rule matches.",
+  "no rule matched; the end of the layer accepts it": "No rule matched, and the layer is set to accept what no rule matches.",
   "unresolved object": "A rule uses an object that is not in the stored policy snapshot.",
   "group cycle or depth limit": "A rule uses a group that contains itself or is nested too deeply.",
   "column count mismatch": "The row has a different number of columns than the header.",

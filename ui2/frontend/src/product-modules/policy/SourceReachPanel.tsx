@@ -1,8 +1,9 @@
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { Box, Button, Card, MenuItem, Stack, TextField, Typography } from "@mui/material";
 
 import {
-  askTufin, getSourceReach, listPolicies, responsesAreMasked, type PolicyMetadata, type SourceReachAnswer, type TufinProgress,
+  askTufin, getSourceReach, listPolicies, responsesAreMasked, type PolicyMetadata, type SourceReachAnswer,
+  type SourceReachCounts, type TufinProgress,
 } from "../../auth/adminApi";
 import { navigateTo } from "../../app-shell/urlParams";
 import { StatePanel } from "../../ui-kit/States";
@@ -13,6 +14,7 @@ import { policyOptionLabel } from "./PolicyLookupTab";
 import { isPolicyBusy, POLICY_BUSY_MESSAGE } from "./PolicyRuleViewer";
 import { SourceReachMatrix } from "./SourceReachMatrix";
 import { exportErrorText, exportSourceReach, type SourceReachExportOutcome, type SourceReachInput } from "./sourceReachExport";
+import { groupOf, mergeParts } from "./sourceReachModel";
 
 /**
  * "Source reach" (PO 2026-12-24): paste source addresses, press Show, get the finished answer: the counts, the matrix and
@@ -22,6 +24,7 @@ import { exportErrorText, exportSourceReach, type SourceReachExportOutcome, type
  */
 
 export const SOURCE_REACH_LIMITATION = "From the rules only. It does not prove that the traffic takes this path.";
+export const USER_RULES_SENTENCE = "These rules apply only to the named users; the address alone does not decide them.";
 
 interface Failure {
   readonly message: string;
@@ -110,7 +113,11 @@ function leftOut(answer: SourceReachAnswer, asking: boolean): string[] {
   const sum = (pick: (group: SourceReachAnswer["groups"][number]) => number) => answer.groups.reduce((total, group) => total + pick(group), 0);
   const notes: string[] = [];
   const any = sum(group => group.destinationAnyRules);
-  if (any > 0) notes.push(`${any} permit rules allow destination ANY; they are not in the numbers or the matrix.`);
+  const userAny = sum(group => group.userDestinationAnyRules);
+  if (any > 0) {
+    notes.push(`${any} permit rules allow destination ANY; they are not in the numbers or the matrix.`
+      + (userAny > 0 ? ` ${userAny} of them apply only to named users.` : ""));
+  }
   const cut = sum(group => group.destinationsNotComputed);
   if (cut > 0) notes.push(`+${cut} more destinations were not computed; what happens to them is not known.`);
   const { tufin } = answer;
@@ -158,13 +165,84 @@ function TufinStep({ tufin, stop }: { readonly tufin: Tufin; readonly stop: () =
   return tufin.note ? <Typography variant="body2" role="status" data-testid="source-reach-tufin">{tufin.note}</Typography> : null;
 }
 
-function Result({ answer, input, tufin, stop, choose }: {
+/** The whole matrix, asked when the reader opens it: under way, or why it did not come. */
+interface Whole {
+  readonly busy: boolean;
+  readonly failure: string | null;
+  /** The request was for the rest of an answer that came in parts. */
+  readonly rest?: boolean;
+}
+
+/** The first answer compares each destination with the firewalls on its known path; which ones it did not read, in words. */
+function notEvaluated(answer: SourceReachAnswer): string | null {
+  const names = answer.policiesNotEvaluated;
+  const named = names.slice(0, 10).join(", ") + (names.length > 10 ? `, +${names.length - 10} more` : "");
+  if (answer.resume !== undefined) {
+    return `The time limit came first: ${names.length} of ${answer.firewallPolicies} firewall policies are not evaluated yet: ${named}.`
+      + " A row that depends on them is not known.";
+  }
+  if (answer.allFirewalls) return null;
+  return "Each destination is compared with the firewalls on its known path only."
+    + (names.length > 0 ? ` ${names.length} of ${answer.firewallPolicies} firewall policies are not evaluated yet: ${named}.` : "")
+    + ` "All firewalls" evaluates every one.`;
+}
+
+const reasonWords = (counts: SourceReachCounts) =>
+  counts.reasons.length === 0 ? "" : `Not known, most often: ${counts.reasons.map(r => `${r.reason} (${r.rows})`).join("; ")}.`;
+
+/** The rules that also need a user: apart, closed until asked for, with their own numbers. */
+function UserRules({ answer, busy, evaluateAll }: {
+  readonly answer: SourceReachAnswer; readonly busy: boolean; readonly evaluateAll: () => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const group = useMemo(() => groupOf(answer, true), [answer]);
+  const sum = (pick: (g: SourceReachAnswer["groups"][number]) => number) => answer.groups.reduce((total, g) => total + pick(g), 0);
+  const counts = answer.userCounts;
+  const cut = sum(g => g.userDestinationsNotComputed);
+  const any = sum(g => g.userDestinationAnyRules);
+  if (counts.rows === 0 && any === 0) return null;
+  return (
+    <Card component="section" aria-label="Rules for named users only"
+      sx={{ p: 2, boxShadow: "none", border: `1px solid ${m3.outlineVar}`, borderRadius: `${RADIUS.card}px`, minWidth: 0 }}>
+      <Stack gap={1}>
+        <Stack direction="row" gap={1.5} alignItems="center" flexWrap="wrap">
+          <Typography sx={{ fontWeight: 600 }}>
+            Rules for named users only: {counts.rows} destinations{cut > 0 ? `, +${cut} of them not computed` : ""}
+          </Typography>
+          <Button size="small" variant="outlined" aria-expanded={open} onClick={() => setOpen(!open)}>
+            {open ? "Hide named-user rules" : "Show named-user rules"}
+          </Button>
+        </Stack>
+        <Typography variant="body2">{USER_RULES_SENTENCE}</Typography>
+        {open ? (
+          <>
+            <Typography variant="body2" sx={{ color: m3.onSurfaceVar }}>
+              Of these destinations: {counts.reachable} reachable, {counts.partly} partly reachable, {counts.blocked} blocked,{" "}
+              {counts.undecided} not known
+              {counts.notCompared > 0 ? `, ${counts.notCompared} not compared` : ""}
+              {counts.toBeChecked ? `, ${counts.toBeChecked} to be checked` : ""}
+              {counts.notThroughEntry ? `, ${counts.notThroughEntry} not through the entry firewall` : ""}. {reasonWords(counts)}
+              {any > 0 ? ` ${any} of these permit rules allow destination ANY and are in no row.` : ""}
+            </Typography>
+            <SourceReachMatrix answer={group} waiting={busy} evaluateAll={evaluateAll} label="Source reach matrix, named users"
+              emptyText="No destination of a named-user rule was computed." />
+          </>
+        ) : null}
+      </Stack>
+    </Card>
+  );
+}
+
+function Result({ answer, input, tufin, stop, choose, busy, whole, evaluateAll, evaluateRest }: {
   readonly answer: SourceReachAnswer; readonly input: SourceReachInput; readonly tufin: Tufin; readonly stop: () => void;
-  readonly choose: (policyId: string) => void;
+  readonly choose: (policyId: string) => void; readonly busy: boolean; readonly whole: Whole; readonly evaluateAll: () => void;
+  readonly evaluateRest: () => void;
 }) {
   const asking = tufin.progress !== null;
   const notes = leftOut(answer, asking);
   const { counts } = answer;
+  const partial = notEvaluated(answer);
+  const byAddress = useMemo(() => groupOf(answer, false), [answer]);
   return (
     <Stack gap={2} component="section" aria-label="Source reach result">
       <ExportButton input={input} waiting={asking} />
@@ -175,18 +253,19 @@ function Result({ answer, input, tufin, stop, choose }: {
             <CountTile label="destinations reachable" value={counts.reachable} />
             <CountTile label="destinations partly reachable" value={counts.partly} />
             <CountTile label="destinations blocked" value={counts.blocked} />
-            <CountTile label="destinations undecided" value={counts.undecided} />
+            <CountTile label="destinations not known" value={counts.undecided} />
             {counts.toBeChecked ? <CountTile label="destinations to be checked" value={counts.toBeChecked} /> : null}
             {counts.notThroughEntry ? <CountTile label="destinations not through the entry firewall" value={counts.notThroughEntry} /> : null}
           </Stack>
           <Typography variant="body2" sx={{ color: m3.onSurfaceVar }}>
-            Counted: one destination of one permit rule of the entry policy, for sources with the same answer. The result joins the
-            entry policy and the firewall the destination sits behind.
+            Counted: one destination of one permit rule of the entry policy that the source address alone decides, for sources with
+            the same answer. The result joins the entry policy and the firewall the destination sits behind.
             {counts.notCompared > 0 ? ` ${counts.notCompared} more are not compared (ICMP only, multicast or the source's own network).` : ""}
           </Typography>
+          {counts.reasons.length > 0 ? <Typography variant="body2" data-testid="source-reach-reasons">{reasonWords(counts)}</Typography> : null}
         </>
       ) : null}
-      <Unresolved answer={answer} choose={choose} waiting={asking} />
+      <Unresolved answer={answer} choose={choose} waiting={busy} />
       {notes.length > 0 ? (
         <Box component="ul" aria-label="Not in this answer" sx={{ m: 0, pl: 2.5 }}>
           {notes.map(note => <Typography component="li" variant="body2" key={note}>{note}</Typography>)}
@@ -198,7 +277,24 @@ function Result({ answer, input, tufin, stop, choose }: {
             {SOURCE_REACH_LIMITATION} Oldest policy snapshot used: {age(answer.oldestSnapshot)}
             {answer.snapshotsOfUnknownAge > 0 ? `; ${answer.snapshotsOfUnknownAge} of unknown age` : ""}. Oldest inventory: {age(answer.oldestInventory)}.
           </Typography>
-          <SourceReachMatrix answer={answer} />
+          {partial ? <Typography variant="body2" data-testid="source-reach-not-evaluated">{partial}</Typography> : null}
+          {answer.resume !== undefined ? (
+            <Box>
+              <Button variant="outlined" disabled={busy} onClick={evaluateRest}>
+                Evaluate the remaining {answer.policiesNotEvaluated.length} policies
+              </Button>
+            </Box>
+          ) : null}
+          {whole.busy ? <Typography variant="body2" role="status">{whole.rest ? "Evaluating the remaining policies…" : "Evaluating all firewalls…"}</Typography> : null}
+          {whole.failure ? (
+            <Typography variant="body2" role="alert" sx={{ color: m3.error }}>
+              {whole.rest ? "The remaining policies were not evaluated; the answer below is the part that was."
+                : "All firewalls were not evaluated; the answer below is the first one."} {whole.failure}
+            </Typography>
+          ) : null}
+          <SourceReachMatrix answer={byAddress} waiting={busy} evaluateAll={evaluateAll}
+            {...(answer.userCounts.rows > 0 ? { emptyText: "No destination is decided by the source address alone." } : {})} />
+          <UserRules answer={answer} busy={busy} evaluateAll={evaluateAll} />
         </>
       ) : null}
     </Stack>
@@ -218,6 +314,7 @@ export function SourceReachPanel() {
   const [shown, setShown] = useState<{ readonly answer: SourceReachAnswer; readonly input: SourceReachInput; readonly run: number } | null>(null);
   const [failed, setFailed] = useState<{ readonly failure: Failure; readonly input: SourceReachInput } | null>(null);
   const [masked, setMasked] = useState(responsesAreMasked());
+  const [whole, setWhole] = useState<Whole>({ busy: false, failure: null });
   const inFlight = useRef(false);
   const runs = useRef(0);
 
@@ -238,6 +335,7 @@ export function SourceReachPanel() {
     if (inFlight.current) return;
     inFlight.current = true; stopped.current = false;
     setBusy(true); setComputing(true); setShown(null); setFailed(null); setTufin({ progress: null, note: null });
+    setWhole({ busy: false, failure: null });
     const query = { sources: input.sources, ...(input.policyId ? { policyId: input.policyId } : {}) };
     const run = ++runs.current;
     try {
@@ -266,6 +364,37 @@ export function SourceReachPanel() {
     } catch (error) {
       setFailed({ failure: failureOf(error), input });
     } finally { inFlight.current = false; setBusy(false); setComputing(false); }
+  };
+
+  const evaluateAll = async () => {
+    if (inFlight.current || !shown) return;
+    inFlight.current = true;
+    setBusy(true); setWhole({ busy: true, failure: null });
+    const { sources: from, policyId: entry, tufinRuns } = shown.input;
+    try {
+      const answer = await getSourceReach({ sources: from, ...(entry ? { policyId: entry } : {}),
+        ...(tufinRuns ? { tufinRuns } : {}), allFirewalls: true });
+      setShown({ ...shown, answer });
+      setWhole({ busy: false, failure: null });
+    } catch (error) {
+      setWhole({ busy: false, failure: failureOf(error).message });
+    } finally { inFlight.current = false; setBusy(false); }
+  };
+
+  const evaluateRest = async () => {
+    if (inFlight.current || !shown?.answer.resume) return;
+    inFlight.current = true;
+    setBusy(true); setWhole({ busy: true, failure: null, rest: true });
+    const { sources: from, policyId: entry, tufinRuns } = shown.input;
+    const { evaluatedPolicyIds = [], resume } = shown.answer;
+    try {
+      const next = await getSourceReach({ sources: from, ...(entry ? { policyId: entry } : {}),
+        ...(tufinRuns ? { tufinRuns } : {}), allFirewalls: true, answeredPolicies: evaluatedPolicyIds, resume });
+      setShown({ ...shown, answer: mergeParts(shown.answer, next) });
+      setWhole({ busy: false, failure: null });
+    } catch (error) {
+      setWhole({ busy: false, failure: failureOf(error).message, rest: true });
+    } finally { inFlight.current = false; setBusy(false); }
   };
 
   const submit = (event: FormEvent) => {
@@ -303,7 +432,8 @@ export function SourceReachPanel() {
         </StatePanel>
       ) : null}
       {shown ? <Result key={shown.run} answer={shown.answer} input={shown.input} tufin={tufin}
-        stop={() => { stopped.current = true; }} choose={choose} /> : null}
+        stop={() => { stopped.current = true; }} choose={choose} busy={busy} whole={whole}
+        evaluateAll={() => { void evaluateAll(); }} evaluateRest={() => { void evaluateRest(); }} /> : null}
     </Stack>
   );
 }

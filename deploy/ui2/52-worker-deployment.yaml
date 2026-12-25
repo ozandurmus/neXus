@@ -130,6 +130,10 @@ spec:
               value: "30"
             - name: JAVA_TOOL_OPTIONS
               value: -Dui2.worker.claim-policy-fallback=true
+            # PO_DECISION_RECORD_2026_12_24_SWITCH_CONFIGURATION_TEXT: the approval of the configuration text read names one
+            # switch by its device id (opaque). Service and worker must carry the same value; unset = nothing is read.
+            - name: UI2_SWITCH_CONFIGURATION_DEVICE_ID
+              value: "8ec24c6a-d920-4450-95ec-2be9195ace3a"
             # BK-11: the distinct backup credential (Admin > Credentials: Backup-User-LDAP), never the collection credential.
             - name: UI2_CP_BACKUP_CREDENTIAL_REF
               value: "a5c22471-26af-4cb1-a13e-090311c88c96"

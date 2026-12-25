@@ -252,6 +252,7 @@ final class PolicyRiskyRules {
         var hits = rule.hitCounts();
         m.put("hits", hits == null ? null : hits.hits());
         m.put("lastHit", hits == null ? null : hits.lastHit());
+        if (hits != null && hits.counterState() != null) m.put("counterState", hits.counterState());
         return m;
     }
 

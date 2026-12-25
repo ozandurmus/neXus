@@ -63,7 +63,13 @@ export interface PolicyHitCounts {
   hits: number | null; firstHit: string | null; lastHit: string | null; source: "device" | "mds";
   collectedAt: string; level?: string | null;
   firewalls: { deviceId: string; context: string; hits: number | null; firstHit: string | null; lastHit: string | null;
-    createdAt: string | null; modifiedAt: string | null; collectedAt: string }[];
+    createdAt: string | null; modifiedAt: string | null; collectedAt: string;
+    /** Set when the rule is listed firewall by firewall at read time; `viaGroup` is the child device group it runs through. */
+    name?: string | null; viaGroup?: string | null }[];
+  /** Palo Alto only: the rule is enabled in Panorama and no firewall that answered the counter read lists it. */
+  counterState?: "NOT_ON_FIREWALL" | null;
+  /** Device groups that run the rule and have no stored hit counts for it. */
+  missingGroups?: string[];
 }
 
 export interface PolicyHygieneFinding { findingClass: string; severity: "HIGH" | "MEDIUM" | "LOW"; evidence: string }
@@ -275,7 +281,7 @@ export interface RiskyRuleRow {
   ruleId: string; number: number; name: string; sectionName?: string;
   source: PolicyCell; destination: PolicyCell; service: PolicyCell; application: PolicyCell;
   "source-user": string[]; riskMarks: RiskyList[]; riskUnknown: RiskyList[]; riskyPorts: number[];
-  hits: number | null; lastHit: string | null;
+  hits: number | null; lastHit: string | null; counterState?: "NOT_ON_FIREWALL" | null;
 }
 export interface RiskyRulesPage {
   vendor: string; supported: boolean; collectedAt?: string; complete?: boolean; assessed?: number; notAssessed?: number;
@@ -967,7 +973,9 @@ export interface PolicyRule {
   permissiveness?: { level: "Low" | "Medium" | "High" | "Unknown"; reasons: string[]; score?: number };
 }
 
-export interface PolicySection { id: string; name: string; source: string; parentRuleId: string | null; rules: PolicyRule[]; total: number }
+export interface PolicySection { id: string; name: string; source: string; parentRuleId: string | null; rules: PolicyRule[]; total: number;
+  /** Check Point access layers only: what the section's layer does with traffic no rule matches. */
+  layerEnd?: "ACCEPT" | "DROP" | "NOT_READ" }
 
 export interface PolicyPage { failures?: { layerRef: string; reason: string; layerName?: string; offset?: number }[]; policyKind?: "LOCAL_FIREWALL" | "MANAGEMENT"; metadata: PolicyMetadata; sections: PolicySection[]; objects: PolicyObject[]; page: number; pageSize: number; total: number; expiringHorizonDays?: number;
   /** Present only when `logState` was asked: what the "Seen in logs" filter counted. `unreadable` means no rule could be told apart and none was dropped. */
@@ -1100,6 +1108,8 @@ export interface PolicyLookupRule {
 
 export interface PolicyLookupDecision {
   verdict: "ALLOWED" | "DENIED" | "PARTIAL" | "UNKNOWN"; lookupReason: string;
+  /** The Check Point layer whose end decided, when no rule did. */
+  endLayerName?: string;
   decidingRule: PolicyLookupRule | null; undecidableRules: PolicyLookupRule[];
 }
 
@@ -1948,11 +1958,17 @@ export interface SourceReachPort {
   rule: SourceReachRule | null;
 }
 
-export interface SourceReachCell { policyId: string; value: SourceReachValue; reasons: string[]; ports: SourceReachPort[] }
+export interface SourceReachCell {
+  policyId: string; value: SourceReachValue; reasons: string[]; ports: SourceReachPort[];
+  /** Sent where a later ordered layer is why the answer is not known: what each layer says, in words. */
+  layerWords?: string;
+}
 
 /** One destination of one entry rule; `entry` and `others` point into `cells`. The rule fields are the entry rule's. */
 export interface SourceReachRow extends SourceReachRule {
-  group: number; sourceProven: boolean; destination: string; addresses: string; services: string[];
+  group: number; sourceProven: boolean;
+  /** The rule also needs a user: the source address alone does not decide it. */
+  needsUser: boolean; destination: string; addresses: string; services: string[];
   state: "COMPARED" | "ICMP_ONLY" | "MULTICAST" | "SOURCE_SUBNET";
   /** The entry policy together with the firewall in front of the destination; null for a row that is not compared. */
   result: SourceReachResult | null;
@@ -1968,32 +1984,50 @@ export interface SourceReachRow extends SourceReachRule {
 export interface SourceReachGroup {
   sources: string[]; entryPolicyId: string; entryPolicy: string; entryRules: number;
   destinationAnyRules: number; destinationsNotComputed: number;
+  /** The part of the rules above that also needs a user; `destinationsNotComputed` counts the other rules only. */
+  userEntryRules: number; userDestinationAnyRules: number; userDestinationsNotComputed: number;
 }
 
 export interface SourceReachChoice { policyId: string; label: string }
 
+export interface SourceReachCounts {
+  reachable: number; partly: number; blocked: number; undecided: number; notCompared: number;
+  /** Sent only when there is such a row. */
+  toBeChecked?: number; notThroughEntry?: number;
+  /** The two most frequent reasons of the rows that are not known. */
+  reasons: { reason: string; rows: number }[];
+}
+
 export interface SourceReachAnswer {
   computedAt: string; limitation: string;
-  counts: {
-    reachable: number; partly: number; blocked: number; undecided: number; notCompared: number;
-    /** Sent only when there is such a row. */
-    toBeChecked?: number; notThroughEntry?: number;
-  };
+  /** The rows of rules that need no user. */
+  counts: SourceReachCounts;
+  /** The rows of rules that also need a user; `rows` includes the ones not computed. */
+  userCounts: SourceReachCounts & { rows: number };
   /** The accesses whose firewall nothing on file names: `requests` are the lists to ask Tufin with (none for a masked view). */
   tufin: { accesses: number; requests: string[]; beyondLimit: number; answered: number; failed: number };
   dataCenterTableUnread: boolean;
   oldestSnapshot: string | null; snapshotsUsed: number; snapshotsOfUnknownAge: number;
   oldestInventory: string | null; firewallsWithoutInventory: number; firewallsInPolicies: number;
   columns: { policyId: string; label: string; destinationsBehind: number; collectedAt: string | null }[];
-  groups: SourceReachGroup[]; rows: SourceReachRow[]; cells: SourceReachCell[]; moreRows: number;
+  groups: SourceReachGroup[]; rows: SourceReachRow[]; cells: SourceReachCell[]; moreRows: number; userMoreRows: number;
   unresolved: { source: string; why: string; message: string; candidates: SourceReachChoice[]; moreCandidates: number }[];
   unreadable: { position: number; text: string | null }[]; sourcesBeyondLimit: number; maxSources: number;
   policiesNotRead: string[];
   /** Firewall policies no interface network is known of, out of {@link firewallPolicies}. */
   policiesWithoutNetworks: string[];
   firewallPolicies: number;
+  /** False: each destination is compared with the firewalls on its known path only. */
+  allFirewalls: boolean;
+  /** Firewall policies not read for this answer. */
+  policiesNotEvaluated: string[];
+  /** Sent only where the time did not hold every firewall: what the request for the rest carries. */
+  evaluatedPolicyIds?: string[];
+  resume?: string;
 }
 
 /** A read: a POST only so that the addresses stay out of the request line. Nothing is stored. */
-export const getSourceReach = (query: { sources: string; policyId?: string; tufinRuns?: string }) =>
+export const getSourceReach = (query: {
+  sources: string; policyId?: string; tufinRuns?: string; allFirewalls?: boolean; answeredPolicies?: string[]; resume?: string;
+}) =>
   call<SourceReachAnswer>("/api/v2/policy/source-reach", "POST", query);

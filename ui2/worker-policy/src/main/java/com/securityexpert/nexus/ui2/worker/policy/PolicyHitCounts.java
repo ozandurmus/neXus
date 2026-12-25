@@ -67,12 +67,16 @@ final class PolicyHitCounts {
         }
     }
     static HitCounts checkPoint(JsonNode node, String collectedAt) {
+        return checkPoint(node, collectedAt, null);
+    }
+    /** {@code createdAt}: the rule's {@code meta-info.creation-time} of the same answer, as an instant; else absent. */
+    static HitCounts checkPoint(JsonNode node, String collectedAt, String createdAt) {
         if (!node.isObject()) return null;
         String level = node.path("level").asText("");
         // No vendor free-form text is retained as telemetry.
         if (!Set.of("zero", "low", "medium", "high").contains(level)) level = null;
         return new HitCounts(counter(node.path("value").asText("")), cpDate(node.path("first-date")),
-                cpDate(node.path("last-date")), "mds", collectedAt, level, List.of());
+                cpDate(node.path("last-date")), "mds", collectedAt, level, List.of(), null, List.of(), createdAt);
     }
     static Map<String, FirewallHits> pan(Element response, Target target, String collectedAt) {
         if (!response.getTagName().equals("response") || !"success".equals(response.getAttribute("status")))

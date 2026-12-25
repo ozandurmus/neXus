@@ -20,7 +20,8 @@ public final class TopologyNameSealer {
         TENANT("TEN"), VRF("VRF"), BRIDGE_DOMAIN("BD"), EPG("EPG"), EXTERNAL_EPG("EXT"), L3OUT("L3O"), CONTRACT("CTR"),
         GRAPH("SGR"), REDIRECT_POLICY("PBR"), VIRTUAL_SERVER("VS"), SERVICE_GROUP("POOL"), SERVICE("POOL"),
         REAL_SERVER(null), SUBJECT(null), FILTER(null), GRAPH_NODE(null), DEVICE_SELECTION(null), LOGICAL_DEVICE(null),
-        CONTRACT_NAME(null), GRAPH_NAME(null), NODE_NAME(null);
+        CONTRACT_NAME(null), GRAPH_NAME(null), NODE_NAME(null), APPLICATION_PROFILE(null),
+        VLAN(null), TRAFFIC_GROUP(null), SNAT_POOL(null), SNAT_TRANSLATION(null);
 
         private final String prefix;
 

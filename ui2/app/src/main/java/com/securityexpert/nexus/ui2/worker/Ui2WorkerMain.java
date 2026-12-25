@@ -501,11 +501,12 @@ public final class Ui2WorkerMain {
                 leaseRepository, attemptRepository, deviceRepository, readOnlySsh, gateRegistry, deviceInventoryRepository,
                 new com.securityexpert.nexus.ui2.persistence.device.switchread.JooqSwitchReadRepository(transactionBoundary), false,
                 java.time.Clock.systemUTC());
-        // The configuration text read of the one registered switch (PO 2026-12-24, V445): the text goes to the artefact store only.
+        // The configuration text read of the one approved switch (PO 2026-12-24, V445): the text goes to the artefact store only.
         var nxosSwitchConfigExecutor = new com.securityexpert.nexus.ui2.worker.inventory.nxosread.NxosSwitchConfigJobExecutor(
                 leaseRepository, attemptRepository, deviceRepository, readOnlySsh, gateRegistry,
                 new com.securityexpert.nexus.ui2.persistence.device.switchread.JooqSwitchConfigRepository(transactionBoundary),
-                artefactStore, java.time.Clock.systemUTC());
+                artefactStore, java.time.Clock.systemUTC(), OverwatchEnv.get(
+                        com.securityexpert.nexus.ui2.jobs.switchread.NxosSwitchConfigRead.APPROVED_DEVICE_SETTING));
         // F5 BIG-IP and APIC measurement (PO 2026-12-23): HTTPS on the endpoint's pinned certificate; a changed one is refused.
         var measurementCertificateTrust = new com.securityexpert.nexus.ui2.persistence.https.HttpsCertificateTrustRepository(transactionBoundary);
         com.securityexpert.nexus.ui2.worker.transport.https.HttpsDeviceClient.CertificateObserver measurementPin =
@@ -523,6 +524,16 @@ public final class Ui2WorkerMain {
                 leaseRepository, attemptRepository, deviceRepository, readOnlySsh.withPasswordQuestionAnswer(), gateRegistry,
                 new com.securityexpert.nexus.ui2.persistence.diagnostic.JooqSystemLogMeasurementRepository(transactionBoundary),
                 com.securityexpert.nexus.ui2.jobs.diagnostic.F5BigIpSshMeasurement.Settings.fromEnvironment());
+        // F5 BIG-IP enrolment confirm and regular read (contract 2026-12-25 lanes R5 and R6, V453 and V455), started by hand
+        // only: one login per job, S1 or S1 to S10, logout. A changed host key is refused in either stored trust mode, before
+        // the password is sent. A refused login holds the credential reference; names are sealed under the topology key.
+        var f5SourceExecutor = new com.securityexpert.nexus.ui2.worker.diagnostic.F5SourceJobExecutor(
+                leaseRepository, attemptRepository, deviceRepository,
+                readOnlySsh.refusingChangedHostKey().withPasswordQuestionAnswer(), gateRegistry,
+                new com.securityexpert.nexus.ui2.persistence.topology.JooqTopologySourceRepository(transactionBoundary),
+                java.util.HexFormat.of().parseHex(hostnameFingerprint.ofContent("topology-source-seal-v1", new byte[0], 0, 0)),
+                credentialFailureAlerts,
+                com.securityexpert.nexus.ui2.persistence.topology.F5LoginRuns.of(transactionBoundary));
         // Citrix ADC read-only request measurement (PO 2026-12-23, V421): the MEASUREMENT_ONLY rows, each only while
         // UI2_CITRIX_ADC_MEASURE_ALLOWED names it (empty by default: nothing runs); pinned certificate as for F5 and APIC.
         var citrixAdcCommandMeasurementExecutor = new com.securityexpert.nexus.ui2.worker.diagnostic.CitrixAdcCommandMeasurementJobExecutor(
@@ -656,6 +667,7 @@ public final class Ui2WorkerMain {
                     .withApicCommandMeasurement(apicCommandMeasurementExecutor)
                     .withApicSource(apicSourceExecutor)
                     .withNetscalerSource(netscalerSourceExecutor)
+                    .withF5Source(f5SourceExecutor)
                     .withCredentialCanary(credentialCanaryExecutor)
                     .withPathValidation(pathValidationExecutor)
                     .withStaticRoutePreview(staticRoutePreviewExecutor)

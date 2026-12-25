@@ -6,8 +6,13 @@
 # Environment (set by the host side, validated there and again here):
 #   TEST_JAVA         none | scoped | full     scoped runs TEST_GRADLE_TASKS; full runs every module's test task
 #   TEST_GRADLE_TASKS ":worker:test :architecture-tests:test ..."   (scoped only; each token is :<module>:test)
+#   TEST_COMPILE_TASKS, TEST_CLASS_FILTERS (":a:test=b.FooTest"), TEST_VITEST_FILES: the partial pretest's narrow run
+#   TEST_VITEST_RELATED               changed ui2/frontend files: the vitest phase is `vitest related` (daytime selection)
 #   TEST_INTEGRATION  0 | 1                    :integration-tests:test against the sidecar
 #   TEST_INTEGRATION_TESTS "a.b.FooTest ..."   empty (the whole suite) or the only classes the integration phase runs
+#   TEST_INTEGRATION_PART_MODE include|exclude with TEST_INTEGRATION_PART_CLASSES "a.b.FooTest ...": one part of a split
+#   TEST_INTEGRATION_PART_CLASSES              integration phase runs only those classes, or every class but them (an init
+#                                              script adds the class-file patterns to :integration-tests:test)
 #   TEST_VITEST       0 | 1                    vitest run in ui2/frontend
 #   TEST_TSC          0 | 1                    `tsc --noEmit -p .` in ui2/frontend (the frontend_tsc check; phase `tsc`)
 #   TEST_PYTEST       0 | 1                    the Python tooling regression (checks.yaml live_tooling_regression: every test
@@ -107,11 +112,62 @@ elif [ "${TEST_JAVA:-none}" = full ]; then
   tasks=(test -x :integration-tests:test)
 fi
 
+# Gradle arguments: the compile tasks (a call of their own), and each test task followed by its own class filters.
+java_args=()
+compile_tasks=()
+for task in ${TEST_COMPILE_TASKS:-}; do
+  [[ "$task" =~ ^:[a-z0-9-]+:testClasses$ ]] && [ "${TEST_JAVA:-none}" = scoped ] || { error_line ERROR bad_scope; exit 2; }
+  compile_tasks+=("$task")
+done
+# read, not word splitting: a nested-class filter ends in `$*`, which must never meet the shell's globbing.
+class_filters=()
+read -r -a class_filters <<<"${TEST_CLASS_FILTERS:-}" || true
+class_pattern='^:[a-z0-9-]+:test=com\.securityexpert\.([A-Za-z0-9_]+\.)*[A-Z][A-Za-z0-9_]*(\$\*)?$'
+for entry in ${class_filters[@]+"${class_filters[@]}"}; do
+  [[ "$entry" =~ $class_pattern ]] \
+    && [ "${TEST_JAVA:-none}" = scoped ] && [[ " ${TEST_GRADLE_TASKS:-} " == *" ${entry%%=*} "* ]] \
+    || { error_line ERROR bad_scope; exit 2; }
+done
+for task in ${tasks[@]+"${tasks[@]}"}; do
+  java_args+=("$task")
+  for entry in ${class_filters[@]+"${class_filters[@]}"}; do
+    [ "${entry%%=*}" = "$task" ] && java_args+=(--tests "${entry#*=}")
+  done
+done
+
+vitest_files=()
+for file in ${TEST_VITEST_FILES:-}; do
+  if [[ ! "$file" =~ ^(tests|src/product-modules/[a-z0-9-]+/tests)/[A-Za-z0-9_./-]+\.test\.tsx?$ ]] || [[ "$file" == *..* ]]; then
+    error_line ERROR bad_scope; exit 2
+  fi
+  vitest_files+=("$file")
+done
+
+vitest_related=()
+read -r -a vitest_related <<<"${TEST_VITEST_RELATED:-}" || true
+for file in ${vitest_related[@]+"${vitest_related[@]}"}; do
+  if [[ ! "$file" =~ ^(src|tests|e2e)/[A-Za-z0-9_./@-]+\.(tsx?|jsx?|mjs|cjs|css|json|svg)$ ]] || [[ "$file" == *..* ]]; then
+    error_line ERROR bad_scope; exit 2
+  fi
+done
+
 integration_filter=()
 for name in ${TEST_INTEGRATION_TESTS:-}; do
   [[ "$name" =~ ^com\.securityexpert\.([A-Za-z0-9_]+\.)*[A-Z][A-Za-z0-9_]*$ ]] || { error_line ERROR bad_scope; exit 2; }
   integration_filter+=(--tests "$name")
 done
+
+part_mode=${TEST_INTEGRATION_PART_MODE:-}
+part_classes=()
+read -r -a part_classes <<<"${TEST_INTEGRATION_PART_CLASSES:-}" || true
+if [ -n "$part_mode" ] || [ "${#part_classes[@]}" -gt 0 ]; then
+  case "$part_mode" in include|exclude) ;; *) error_line ERROR bad_scope; exit 2 ;; esac
+  [ "${TEST_INTEGRATION:-0}" = 1 ] && [ "${#part_classes[@]}" -gt 0 ] && [ "${#integration_filter[@]}" -eq 0 ] \
+    || { error_line ERROR bad_scope; exit 2; }
+  for name in "${part_classes[@]}"; do
+    [[ "$name" =~ ^com\.securityexpert\.([A-Za-z0-9_]+\.)*[A-Z][A-Za-z0-9_]*$ ]] || { error_line ERROR bad_scope; exit 2; }
+  done
+fi
 
 # The image must have been seeded from exactly these dependency files; otherwise nothing runs.
 if [ ! -s "$seed" ] || ! fingerprint "$workspace" | cmp -s - "$seed"; then
@@ -194,7 +250,7 @@ if [ "${TEST_PYTEST:-0}" = 1 ] || [ "${TEST_GOVERNANCE:-0}" = 1 ]; then
   chmod 0700 "$py_tmp"
   chmod g-s "$py_tmp" 2>/dev/null || true
   printf '[safe]\n\tdirectory = *\n' > "$scratch/gitconfig"
-  py_unset=(-u TEST_BUILD -u TEST_TIME_SHIFT_DAYS -u TEST_TIME_SHIFT_FILES -u TEST_PYTEST_TARGETS -u TEST_JAVA -u TEST_GRADLE_TASKS -u TEST_INTEGRATION -u TEST_INTEGRATION_TESTS -u TEST_VITEST -u TEST_TSC -u TEST_PYTEST -u TEST_GOVERNANCE -u TEST_CPU_LIMIT -u TEST_VITEST_POOL -u TEST_PYTHON -u TEST_WORKSPACE -u TEST_RUNNER_SEED -u TEST_SCRATCH -u TEST_GRADLE_BIN -u TEST_NODE_MODULES -u GRADLE_USER_HOME -u GRADLE_RO_DEP_CACHE -u USER -u LOGNAME -u LNAME -u USERNAME)
+  py_unset=(-u TEST_INTEGRATION_PART_MODE -u TEST_INTEGRATION_PART_CLASSES -u TEST_COMPILE_TASKS -u TEST_CLASS_FILTERS -u TEST_VITEST_FILES -u TEST_VITEST_RELATED -u TEST_BUILD -u TEST_TIME_SHIFT_DAYS -u TEST_TIME_SHIFT_FILES -u TEST_PYTEST_TARGETS -u TEST_JAVA -u TEST_GRADLE_TASKS -u TEST_INTEGRATION -u TEST_INTEGRATION_TESTS -u TEST_VITEST -u TEST_TSC -u TEST_PYTEST -u TEST_GOVERNANCE -u TEST_CPU_LIMIT -u TEST_VITEST_POOL -u TEST_PYTHON -u TEST_WORKSPACE -u TEST_RUNNER_SEED -u TEST_SCRATCH -u TEST_GRADLE_BIN -u TEST_NODE_MODULES -u GRADLE_USER_HOME -u GRADLE_RO_DEP_CACHE -u USER -u LOGNAME -u LNAME -u USERNAME)
   pytest_base=("$python_bin" -m pytest -q -p no:cacheprovider -o junit_family=xunit2)
   if [ ! -e "$workspace/.git" ] && command -v git >/dev/null 2>&1; then
     at=@
@@ -244,7 +300,7 @@ rerun_flaky_java() {
   local line rc secs reason paths
   line=$(cat "$res")
   IFS=: read -r rc secs reason paths <<<"${line#java=}"
-  [ "$rc" != 0 ] && [ "$reason" = none ] || return 0
+  [ "$rc" != 0 ] && [ "$reason" = none ] && [ ! -e "$scratch/compile-failed" ] || return 0
   local listing
   listing=$(java "$summary_java" --failed-classes "${java_dirs[@]}" 2>>"$scratch/runner-setup.log") || return 0
   local entries=() cases=() modules=() kind dir cls case_name module
@@ -306,18 +362,52 @@ if [ "${#tasks[@]}" -gt 0 ]; then
     module=${module%/build.gradle.kts}
     [ "${module##*/}" = integration-tests ] || java_dirs+=("$module/build/test-results/test")
   done
-  run_phase java "$scratch/java.log" "${java_dirs[@]}" -- \
-    in_dir "$ui2" env GRADLE_USER_HOME="$gradle_home/java" "${gradle[@]}" --continue "${tasks[@]}" &
+  # Compile-only tasks never share a call with the tests: a module compiled but not tested has no order against
+  # :architecture-tests:test, and Gradle's implicit-dependency check then fails that task before it runs.
+  java_gradle() (
+    cd "$ui2" || exit 1
+    export GRADLE_USER_HOME="$gradle_home/java"
+    rc=0
+    if [ "${#compile_tasks[@]}" -gt 0 ]; then
+      "${gradle[@]}" --continue "${compile_tasks[@]}" || { rc=$?; : >"$scratch/compile-failed"; }
+    fi
+    "${gradle[@]}" --continue "${java_args[@]}" || rc=$?
+    exit "$rc"
+  )
+  rm -f "$scratch/compile-failed"
+  run_phase java "$scratch/java.log" "${java_dirs[@]}" -- java_gradle &
+fi
+# One part of the integration phase: the class files of the named classes (and their nested ones) in or out of the task.
+# The patterns are read from a file, so their number is no limit of the script language.
+integration_part=()
+if [ -n "$part_mode" ]; then
+  for name in "${part_classes[@]}"; do
+    printf '%s.class\n%s$*.class\n' "${name//.//}" "${name//.//}"
+  done >"$scratch/integration-part.txt"
+  cat >"$scratch/integration-part.gradle" <<GRADLE
+allprojects {
+    tasks.withType(Test).configureEach {
+        if (path == ':integration-tests:test') {
+            $part_mode(new File('$scratch/integration-part.txt').readLines())
+        }
+    }
+}
+GRADLE
+  integration_part=(--init-script "$scratch/integration-part.gradle")
 fi
 if [ "${TEST_INTEGRATION:-0}" = 1 ]; then
   run_phase integration "$scratch/integration.log" "$integration_ui2/integration-tests/build/test-results/test" -- \
-    in_dir "$integration_ui2" env GRADLE_USER_HOME="$gradle_home/integration" "${gradle[@]}" :integration-tests:test ${integration_filter[@]+"${integration_filter[@]}"} &
+    in_dir "$integration_ui2" env GRADLE_USER_HOME="$gradle_home/integration" "${gradle[@]}" :integration-tests:test ${integration_filter[@]+"${integration_filter[@]}"} ${integration_part[@]+"${integration_part[@]}"} &
 fi
 if [ "${TEST_VITEST:-0}" = 1 ]; then
   [ -d "$ui2/frontend" ] || { error_line ERROR no_source; exit 2; }
+  # A related selection (PO 2026-12-25) names changed files: `vitest related` runs the tests that import one of them.
+  vitest_mode=(run)
+  [ "${#vitest_related[@]}" -gt 0 ] && vitest_mode=(related --run)
   run_phase vitest "$scratch/vitest.log" "$results/vitest-junit.xml" -- \
-    in_dir "$ui2/frontend" env ${vitest_env[@]+"${vitest_env[@]}"} ./node_modules/.bin/vitest run --reporter=junit \
-    --outputFile="$results/vitest-junit.xml" &
+    in_dir "$ui2/frontend" env ${vitest_env[@]+"${vitest_env[@]}"} ./node_modules/.bin/vitest "${vitest_mode[@]}" --reporter=junit \
+    --outputFile="$results/vitest-junit.xml" ${vitest_files[@]+"${vitest_files[@]}"} \
+    ${vitest_related[@]+"${vitest_related[@]}"} &
 fi
 if [ "${#shift_files[@]}" -gt 0 ]; then
   [ -d "$ui2/frontend" ] || { error_line ERROR no_source; exit 2; }

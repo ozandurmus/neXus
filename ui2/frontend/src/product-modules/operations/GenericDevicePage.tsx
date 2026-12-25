@@ -16,9 +16,10 @@ import { vendorLabel } from "../../ui-kit/presenters";
 import { RestrictedPanel, StatePanel, isRestricted } from "../../ui-kit/States";
 import { formatStamp, relativeAge } from "../../ui-kit/time";
 import { useFetchOnMount } from "../../ui-kit/useFetchOnMount";
+import { AciContractsSection } from "./AciContractsSection";
 import { GenericDeviceConfigurationTab } from "./GenericDeviceConfigurationTab";
-import { connectionWord, lastCheckWords } from "./GenericDevicesPanel";
-import { jobRunning, jobWords } from "./genericReadWords";
+import { connectionWord, lastCheckWords } from "./generic/model";
+import { completeReadWords, jobRunning, jobWords, plannedReadWords } from "./genericReadWords";
 
 const READ_STATE_WORDS = { RUNNING: "running", COMPLETE: "complete", PARTIAL: "partial", FAILED: "failed" } as const;
 
@@ -73,8 +74,20 @@ export function GenericDevicePage({ deviceId }: { readonly deviceId: string }) {
         <Typography variant="body2" sx={{ color: m3.onSurfaceVar }}>{`Last connection check: ${lastCheckWords(d)}`}</Typography>
         {d.identity_warning && <StatusChip tone="warn" dense label="identity changed" />}
         {d.read_supported && d.enrollment_state === "DRAFT" && <Typography variant="body2">identity not confirmed</Typography>}
+        {d.vendor === "cisco_apic" && d.enrollment_state !== "DRAFT"
+          && <Typography variant="body2">confirmed, fabric identity UNKNOWN</Typography>}
+        {(d.vendor === "citrix_adc" || d.vendor === "f5_bigip") && d.enrollment_state !== "DRAFT"
+          && <Typography variant="body2">confirmed, unit identity UNKNOWN</Typography>}
       </Stack>
       <LastRead detail={data} />
+      {d.read_supported && d.vendor !== "f5_bigip" && (
+        <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap data-testid="generic-schedule">
+          <Typography variant="body2">
+            {`Last complete read: ${completeReadWords(d)} · Next planned read: ${plannedReadWords(d)}`}
+          </Typography>
+          {d.read_stale && <StatusChip tone="warn" dense label="stale" />}
+        </Stack>
+      )}
       {job && <Typography variant="body2">{job}</Typography>}
       <Stack direction="row" spacing={1.5} alignItems="center" flexWrap="wrap" useFlexGap>
         {d.read_supported ? (
@@ -82,11 +95,12 @@ export function GenericDevicePage({ deviceId }: { readonly deviceId: string }) {
             {d.enrollment_state === "DRAFT" ? "Confirm identity" : "Read now"}
           </M3Button>
         ) : (
-          <Typography variant="body2" sx={{ color: m3.onSurfaceVar }}>There is no read for this kind of device yet.</Typography>
+          <Typography variant="body2" sx={{ color: m3.onSurfaceVar }}>No read is available for this kind yet</Typography>
         )}
         <M3Button emphasis="text" onClick={refresh}>Refresh</M3Button>
       </Stack>
       {notice && <Typography role="status" variant="body2">{notice}</Typography>}
+      {d.vendor === "cisco_apic" && <AciContractsSection deviceId={deviceId} />}
       {d.vendor === "cisco_nxos" ? (
         <M3Tabs ariaLabel="Device data" tabs={[
           { label: "Read data", panel: <GenericDeviceTableList deviceId={deviceId} tables={data.tables} limit={data.limit} /> },

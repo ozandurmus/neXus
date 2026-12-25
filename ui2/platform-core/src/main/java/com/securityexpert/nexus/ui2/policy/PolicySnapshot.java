@@ -218,17 +218,30 @@ public record PolicySnapshot(Metadata metadata, List<Section> sections, Map<Stri
     /**
      * {@code inventoryProvenance} is null when the snapshot was mapped without an object inventory (Palo Alto, snapshots
      * stored before 2026-11-04, offline fixtures); otherwise it says how its Check Point objects were completed.
+     * {@code layerEnds} lists the Check Point access layers of the policy; empty for other vendors and for snapshots stored
+     * before the layer settings were read.
      */
     public record Metadata(String id, String sourceId, String sourceName, String vendor,
             String containerId, String containerName, String name, String collectedAt,
-            String artefactRef, List<Target> targets, InventoryProvenance inventoryProvenance) {
+            String artefactRef, List<Target> targets, InventoryProvenance inventoryProvenance, List<LayerEnd> layerEnds) {
         public Metadata(String id, String sourceId, String sourceName, String vendor, String containerId, String containerName,
                 String name, String collectedAt, String artefactRef, List<Target> targets) {
-            this(id, sourceId, sourceName, vendor, containerId, containerName, name, collectedAt, artefactRef, targets, null);
+            this(id, sourceId, sourceName, vendor, containerId, containerName, name, collectedAt, artefactRef, targets, null, List.of());
         }
-        public Metadata { targets = List.copyOf(targets); }
+        public Metadata(String id, String sourceId, String sourceName, String vendor, String containerId, String containerName,
+                String name, String collectedAt, String artefactRef, List<Target> targets, InventoryProvenance inventoryProvenance) {
+            this(id, sourceId, sourceName, vendor, containerId, containerName, name, collectedAt, artefactRef, targets,
+                    inventoryProvenance, List.of());
+        }
+        public Metadata { targets = List.copyOf(targets); layerEnds = layerEnds == null ? List.of() : List.copyOf(layerEnds); }
         public Metadata withInventoryProvenance(InventoryProvenance provenance) {
-            return new Metadata(id, sourceId, sourceName, vendor, containerId, containerName, name, collectedAt, artefactRef, targets, provenance);
+            return new Metadata(id, sourceId, sourceName, vendor, containerId, containerName, name, collectedAt, artefactRef, targets, provenance, layerEnds);
+        }
+        public Metadata withLayerEnds(List<LayerEnd> ends) {
+            return new Metadata(id, sourceId, sourceName, vendor, containerId, containerName, name, collectedAt, artefactRef, targets, inventoryProvenance, ends);
+        }
+        public Metadata withCollectedAt(String at) {
+            return new Metadata(id, sourceId, sourceName, vendor, containerId, containerName, name, at, artefactRef, targets, inventoryProvenance, layerEnds);
         }
     }
     /**
@@ -238,6 +251,75 @@ public record PolicySnapshot(Metadata metadata, List<Section> sections, Map<Stri
      * inventory is a separate, earlier management read than the rulebase, so its age is part of the evidence.
      */
     public record InventoryProvenance(int resolvedObjects, String oldestCollectedAt) {}
+    /** The two words of a Check Point layer's implicit cleanup action that are known; anything else is not read. */
+    public static final String LAYER_END_ACCEPT = "accept", LAYER_END_DROP = "drop";
+    /**
+     * One Check Point access layer (ordered or inline) of a snapshot: the vendor's layer uid, what the layer does with traffic
+     * none of its rules matches ({@code accept}, {@code drop}, or null when it was not read or is another word), and the
+     * ids of the sections that hold this layer's own rules.
+     */
+    public record LayerEnd(String layerUid, String action, List<String> sectionIds) {
+        public LayerEnd {
+            action = LAYER_END_ACCEPT.equals(action) || LAYER_END_DROP.equals(action) ? action : null;
+            sectionIds = sectionIds == null ? List.of() : List.copyOf(sectionIds);
+        }
+    }
+    /**
+     * The end of the one layer these sections belong to: {@code accept}, {@code drop}, or null (not read). Null too when a
+     * section is unknown to {@link Metadata#layerEnds()} or the sections belong to layers that do not agree.
+     */
+    public String layerEndAction(java.util.Collection<Section> layer) {
+        if (layer.isEmpty() || metadata == null) return null;
+        Map<String, LayerEnd> bySection = new java.util.HashMap<>();
+        for (LayerEnd end : metadata.layerEnds()) for (String id : end.sectionIds()) bySection.put(id, end);
+        String action = null;
+        java.util.Set<String> uids = new java.util.HashSet<>();
+        for (Section section : layer) {
+            LayerEnd end = bySection.get(section.id());
+            if (end == null || end.action() == null) return null;
+            uids.add(end.layerUid());
+            action = end.action();
+        }
+        return uids.size() == 1 ? action : null;
+    }
+    /** The layer's name as its rules carry it, else its first section's name. */
+    public static String layerName(java.util.Collection<Section> layer) {
+        for (Section section : layer) for (Rule rule : section.rules()) {
+            List<String> names = rule.extras().getOrDefault("layer-name", List.of());
+            if (names.size() == 1 && !names.get(0).isBlank()) return names.get(0);
+        }
+        return layer.stream().map(Section::name).findFirst().orElse("");
+    }
+    /**
+     * Layers that have no rule at all, each as its (empty) sections: an ordered layer when the parent is null, else the
+     * inline layer of that parent rule. Their end still decides. Only known from {@link Metadata#layerEnds()}.
+     */
+    public List<List<Section>> emptyLayers() {
+        if (metadata == null || metadata.layerEnds().isEmpty()) return List.of();
+        Map<String, Section> byId = new java.util.HashMap<>();
+        for (Section section : sections) byId.put(section.id(), section);
+        List<List<Section>> out = new java.util.ArrayList<>();
+        for (LayerEnd end : metadata.layerEnds()) {
+            Map<String, List<Section>> byParent = new java.util.LinkedHashMap<>();
+            for (String id : end.sectionIds()) {
+                Section section = byId.get(id);
+                if (section != null) byParent.computeIfAbsent(section.parentRuleId(), k -> new java.util.ArrayList<>()).add(section);
+            }
+            for (List<Section> layer : byParent.values())
+                if (layer.stream().allMatch(s -> s.rules().isEmpty())) out.add(layer);
+        }
+        return out;
+    }
+    /**
+     * The same snapshot with the layer settings of one read ({@code layer uid -> accept|drop}); a layer the read did not
+     * answer becomes not read, never a kept older value.
+     */
+    public PolicySnapshot withLayerEndActions(Map<String, String> byLayerUid) {
+        if (metadata == null || metadata.layerEnds().isEmpty()) return this;
+        List<LayerEnd> ends = metadata.layerEnds().stream()
+                .map(e -> new LayerEnd(e.layerUid(), byLayerUid.get(e.layerUid()), e.sectionIds())).toList();
+        return ends.equals(metadata.layerEnds()) ? this : new PolicySnapshot(metadata.withLayerEnds(ends), sections, objects, failures);
+    }
     /** Enrolled device IDs when matched; otherwise scoped opaque management-target references, never serial-derived joins. */
     public record Target(String deviceId, String name, String context, String syncStatus) {}
     public record Section(String id, String name, String source, String parentRuleId, List<Rule> rules) {
@@ -261,20 +343,49 @@ public record PolicySnapshot(Metadata metadata, List<Section> sections, Map<Stri
             return new Rule(id, uuid, number, name, enabled, source, destination, service, application, action, log, comment, extras, counts);
         }
     }
-    /** Null counters mean insufficient evidence, never zero. Breakdown uses opaque enrolled references. */
+    /**
+     * Null counters mean insufficient evidence, never zero. Breakdown uses opaque enrolled references.
+     * {@code createdAt} is the Check Point rule's {@code creation-time} (Palo Alto reports it per firewall); it lives here
+     * because the change history does not compare counters, so learning it is not a change of the rule.
+     * {@code counterState} and {@code missingGroups} are set only by the read that judges a Palo Alto rule over every
+     * firewall that runs it; a stored snapshot carries neither. {@code missingGroups} names the device groups that run
+     * the rule and have no stored counters for it.
+     */
     public record HitCounts(Long hits, String firstHit, String lastHit, String source, String collectedAt,
-            String level, List<FirewallHits> firewalls) {
-        public HitCounts { firewalls = firewalls == null ? List.of() : List.copyOf(firewalls); }
+            String level, List<FirewallHits> firewalls, String counterState, List<String> missingGroups, String createdAt) {
+        public HitCounts {
+            firewalls = firewalls == null ? List.of() : List.copyOf(firewalls);
+            missingGroups = missingGroups == null ? List.of() : List.copyOf(missingGroups);
+        }
+        public HitCounts(Long hits, String firstHit, String lastHit, String source, String collectedAt,
+                String level, List<FirewallHits> firewalls) {
+            this(hits, firstHit, lastHit, source, collectedAt, level, firewalls, null, List.of());
+        }
+        public HitCounts(Long hits, String firstHit, String lastHit, String source, String collectedAt,
+                String level, List<FirewallHits> firewalls, String counterState, List<String> missingGroups) {
+            this(hits, firstHit, lastHit, source, collectedAt, level, firewalls, counterState, missingGroups, null);
+        }
+        /** Panorama has the rule enabled; no firewall that answered the counter read lists it. */
+        public static final String NOT_ON_FIREWALL = "NOT_ON_FIREWALL";
         public static final String LEVEL_UNKNOWN = "UNKNOWN";
         /** Fills a missing level only; a vendor-supplied level is returned as is. */
         public HitCounts withLevel() {
             if (level != null) return this;
             String derived = "device".equals(source) && hits != null && hits == 0 && lastHit == null ? "zero" : LEVEL_UNKNOWN;
-            return new HitCounts(hits, firstHit, lastHit, source, collectedAt, derived, firewalls);
+            return new HitCounts(hits, firstHit, lastHit, source, collectedAt, derived, firewalls, counterState, missingGroups, createdAt);
         }
     }
+    /**
+     * One firewall's counter. {@code name} is set when the rule is listed firewall by firewall at read time, and
+     * {@code viaGroup} names the child device group through which that firewall runs the rule (null: the rule's own group).
+     */
     public record FirewallHits(String deviceId, String context, Long hits, String firstHit, String lastHit,
-            String createdAt, String modifiedAt, String collectedAt) {}
+            String createdAt, String modifiedAt, String collectedAt, String name, String viaGroup) {
+        public FirewallHits(String deviceId, String context, Long hits, String firstHit, String lastHit,
+                String createdAt, String modifiedAt, String collectedAt) {
+            this(deviceId, context, hits, firstHit, lastHit, createdAt, modifiedAt, collectedAt, null, null);
+        }
+    }
     public record Cell(List<String> refs, boolean negated) {
         public Cell { refs = List.copyOf(refs); }
     }

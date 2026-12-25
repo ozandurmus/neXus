@@ -5,6 +5,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 
 /**
  * The {@code topology_read} body. Raw for every role that reads inventory raw; for the replay viewer (aiview) the
@@ -113,14 +114,24 @@ public final class TopologyView {
         }
         TopologyGraph g = held.get();
         TopologyMap.Result map = TopologyMap.of(g);
+        Optional<MapMiddleSource.Middle> between = middle.middle(g, masked);
+        // A switch or fabric that the middle object draws is not drawn as a unit too.
+        Set<String> asDevices = between.map(MapMiddleSource.Middle::drawnNodeIds).orElse(Set.of());
+        List<TopologyGraph.Node> units = map.units().stream().filter(n -> !asDevices.contains(n.nodeId())).toList();
+        List<TopologyMap.Network> networks = map.networks().stream()
+                .map(n -> new TopologyMap.Network(n.segment(), without(n.nodeIds(), asDevices)))
+                .filter(n -> !n.nodeIds().isEmpty()).toList();
+        List<TopologyExits.Exit> exits = map.exits().stream()
+                .filter(e -> !without(e.nodeIds(), asDevices).isEmpty()).toList();
+
         body.put("snapshot_id", g.snapshotId());
         body.put("built_at", g.builtAt().toString());
         Map<String, Object> counts = new LinkedHashMap<>();
         counts.put("devices", g.counts().devices());
         counts.put("devices_without_inventory", g.counts().devicesWithoutInventory());
-        counts.put("units", map.totals().units());
-        counts.put("networks", map.totals().networks());
-        counts.put("exits", map.totals().exits());
+        counts.put("units", map.totals().units() - (map.units().size() - units.size()));
+        counts.put("networks", map.totals().networks() - (map.networks().size() - networks.size()));
+        counts.put("exits", map.totals().exits() - (map.exits().size() - exits.size()));
         counts.put("units_without_routes", map.unitsWithoutRoutes());
         counts.put("unplaced_routes", map.unplacedRoutes());
         counts.put("units_without_collected_at", map.unitsWithoutCollectedAt());
@@ -132,13 +143,13 @@ public final class TopologyView {
         cut.put("links", map.totals().links() - map.links().size());
         cut.put("exits", map.totals().exits() - map.exits().size());
         body.put("cut", cut);
-        body.put("nodes", map.units().stream().map(TopologyView::node).toList());
-        body.put("networks", map.networks().stream().map(n -> {
+        body.put("nodes", units.stream().map(TopologyView::node).toList());
+        body.put("networks", networks.stream().map(n -> {
             Map<String, Object> row = segment(n.segment());
             row.put("node_ids", n.nodeIds());
             return row;
         }).toList());
-        body.put("links", map.links().stream().map(a -> {
+        body.put("links", map.links().stream().filter(a -> !asDevices.contains(a.nodeId())).map(a -> {
             Map<String, Object> row = new LinkedHashMap<>();
             row.put("node_id", a.nodeId());
             row.put("segment_id", a.segmentId());
@@ -147,14 +158,18 @@ public final class TopologyView {
             row.put("zone", a.zone().orElse(null));
             return row;
         }).toList());
-        body.put("exits", map.exits().stream().map(e -> {
+        body.put("exits", exits.stream().map(e -> {
             Map<String, Object> row = exit(e);
             row.put("segment_id", e.segmentId());
-            row.put("node_ids", e.nodeIds());
+            row.put("node_ids", without(e.nodeIds(), asDevices));
             return row;
         }).toList());
-        middle.middle(g, masked).ifPresent(m -> body.put("middle", m));
+        between.ifPresent(m -> body.put("middle", m.body()));
         return body;
+    }
+
+    private static List<String> without(List<String> ids, Set<String> left) {
+        return ids.stream().filter(id -> !left.contains(id)).toList();
     }
 
     /** Ceiling of one unit's route list; the rest is counted in {@code cut}. */

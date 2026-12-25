@@ -15,7 +15,7 @@ import com.securityexpert.nexus.ui2.service.pathanalysis.topology.TopologyGraph;
 import com.securityexpert.nexus.ui2.service.pathanalysis.topology.TopologyInput;
 
 /**
- * The vendor rule UIDs of the policy a topology unit is bound to, read only and by the same target relation a path query
+ * The vendor rule UIDs (Palo Alto: rule names, see {@code TufinFirewallTie}) of the policy a topology unit is bound to, read only and by the same target relation a path query
  * binds hops with ({@link PathPolicyBinder}): the path check needs the UID behind the rule id a hop reports. A unit that no
  * stored policy, or more than one, names as a target has no rules here. NAT rules are left out.
  */
@@ -27,7 +27,7 @@ public final class PathFirewallRules {
         this.catalog = Objects.requireNonNull(catalog, "catalog");
     }
 
-    /** For one run: rule id to vendor UID of a node's policy; the catalogue and each policy are read once. */
+    /** For one run: rule id to vendor UID, for Palo Alto to the rule name; the catalogue and each policy are read once. */
     public Function<TopologyGraph.Node, Map<String, String>> forRun() {
         List<PolicySnapshot.Metadata> metadata = new ArrayList<>(catalog.catalog());
         Map<String, Map<String, String>> byPolicy = new HashMap<>();
@@ -85,9 +85,11 @@ public final class PathFirewallRules {
 
     private Map<String, String> rules(String policyId) {
         Map<String, String> out = new HashMap<>();
+        boolean paloAlto = catalog.find(policyId).map(s -> "PAN".equals(s.metadata().vendor())).orElse(false);
         securityRules(policyId).forEach(rule -> {
-            if (rule.uuid() != null && !rule.uuid().isBlank()) {
-                out.put(rule.id(), rule.uuid());
+            String key = paloAlto ? rule.name() : rule.uuid();
+            if (key != null && !key.isBlank()) {
+                out.put(rule.id(), key);
             }
         });
         return Map.copyOf(out);

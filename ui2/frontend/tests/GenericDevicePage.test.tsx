@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { ThemeProvider } from "@mui/material/styles";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -98,8 +98,22 @@ describe("Generic Device page", () => {
     expect(calls).toContain("POST /api/v2/generic-device-reads/dev-1");
 
     fireEvent.click(screen.getByRole("button", { name: "All generic devices" }));
-    expect(await screen.findByTestId("generic-row-dev-1")).toBeInTheDocument();
+    expect(await screen.findByRole("table", { name: "Generic devices" })).toBeInTheDocument();
     expect(window.location.search).not.toContain("generic_device");
+  });
+
+  it("says HSRP is not in use on a switch that has it disabled", async () => {
+    serve({
+      device: device("cisco_nxos"), last_read: null, limit: 50,
+      tables: [table("hsrp", "HSRP groups", columns(["group", "Group"]), [],
+        { state: "NOT_APPLICABLE", note: "HSRP is not in use on this switch.", total: null, matched: null })],
+    });
+    open();
+
+    const hsrp = await screen.findByTestId("generic-table-hsrp");
+    expect(hsrp).toHaveTextContent("HSRP is not in use on this switch. (read ");
+    expect(within(hsrp).queryByRole("table")).toBeNull();
+    expect(within(hsrp).queryByText("not read")).toBeNull();
   });
 
   it("shows an APIC's contracts with their protocol and ports, and no read button while there is no read", async () => {
@@ -121,7 +135,7 @@ describe("Generic Device page", () => {
     expect(screen.getByTestId("generic-device-facts")).toHaveTextContent("model not read · version not read");
     expect(screen.getByText("Last read: never read.")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Read now" })).toBeNull();
-    expect(screen.getByText("There is no read for this kind of device yet.")).toBeInTheDocument();
+    expect(screen.getByText("No read is available for this kind yet")).toBeInTheDocument();
   });
 
   it("opens a NetScaler virtual server to its real servers", async () => {
@@ -142,6 +156,29 @@ describe("Generic Device page", () => {
 
     expect(genericTableCsv(servers as never)).toBe(
       "Virtual server,Address,Pool or service,Real server,Port\r\nVS-0A1B2C,198.51.100.20,POOL-1,203.0.113.30,8443\r\n");
+  });
+
+  it("offers the confirm of a draft F5, and reads an enrolled one by hand with its identity unknown", async () => {
+    serve({
+      device: device("f5_bigip", { enrollment_state: "DRAFT", read_supported: true, last_successful_read_at: null }),
+      last_read: null, limit: 50, tables: [],
+    });
+    open();
+    expect(await screen.findByRole("button", { name: "Confirm identity" })).toBeEnabled();
+    expect(screen.getByText("identity not confirmed")).toBeInTheDocument();
+    expect(screen.queryByTestId("generic-schedule")).toBeNull();
+    cleanup();
+
+    serve({
+      device: device("f5_bigip", { enrollment_state: "ENROLLED", read_supported: true, last_successful_read_at: null }),
+      last_read: null, limit: 50, tables: [],
+    });
+    open();
+    expect(await screen.findByText("confirmed, unit identity UNKNOWN")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Confirm identity" })).toBeNull();
+    // Read by hand only: the button is there and no schedule line.
+    expect(screen.getByRole("button", { name: "Read now" })).toBeEnabled();
+    expect(screen.queryByTestId("generic-schedule")).toBeNull();
   });
 
   it("shows every F5 part as not read", async () => {

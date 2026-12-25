@@ -617,3 +617,16 @@ it("a failed ledger call leaves the rule detail intact", () => {
   expect(screen.getByLabelText("Seen in logs")).toHaveTextContent("Log evidence unavailable");
   expect(screen.getByText("Usage (counter)")).toBeInTheDocument();
 });
+it("says Not on the firewall yet, names what keeps a total UNKNOWN and marks firewalls of a child group", () => {
+  const row = { context: "CTX-TANGO-01", hits: null, firstHit: null, lastHit: null, createdAt: null, modifiedAt: null, collectedAt: "2026-10-02T00:00:00Z" };
+  const absent = { hits: null, firstHit: null, lastHit: null, source: "device" as const, collectedAt: "2026-10-02T00:00:00Z", counterState: "NOT_ON_FIREWALL" as const,
+    firewalls: [{ ...row, deviceId: "device-1", name: "FW-TANGO-04" }, { ...row, deviceId: "device-2", name: "FW-BRAVO-02", viaGroup: "DG-BRAVO" }] };
+  expect(usageWords({ hitCounts: absent })).toMatchObject({ hits: "Not on the firewall yet", state: "not-on-firewall" });
+  const gap = { ...absent, counterState: null, missingGroups: ["DG-TANGO"] };
+  expect(usageWords({ hitCounts: gap }).detail).toContain("No hit counts from device group DG-TANGO, firewall FW-TANGO-04, firewall FW-BRAVO-02 (child group DG-BRAVO).");
+  mount(<RuleDetailPanel rule={{ ...rule, hitCounts: absent }} section={section} metadata={{ ...metadata, vendor: "PAN" }} objects={objects} openObject={vi.fn()} />);
+  const table = screen.getByRole("table", { name: "Per-firewall hit counts" });
+  expect(within(table).getByText("FW-TANGO-04")).toBeInTheDocument();
+  expect(within(table).getByText("Through child group DG-BRAVO")).toBeInTheDocument();
+  expect(within(table).getAllByText("Not on the firewall yet")).toHaveLength(2);
+});

@@ -54,6 +54,11 @@ export function scheduleLabel(s: PolicySchedule) {
   const dayNames = ["", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
   return `${s.start ? `From ${date(s.start)} · ` : ""}${s.windows.map(w => `${w.months?.length ? `Months ${w.months.join(", ")} · ` : ""}${w.days.join(",") === "1,2,3,4,5" ? "Weekdays" : w.days.length ? w.days.map(d => dayNames[d]).join(", ") : w.monthDays.length ? `Days ${w.monthDays.join(", ")} of month` : "Daily"} ${w.start}–${w.end}`).join("; ")}${s.end ? ` · Until ${date(s.end)}` : ""} · ${zone}`;
 }
+const LAYER_END_WORDS = { ACCEPT: "accepted", DROP: "dropped", NOT_READ: "not read" } as const;
+/** The layer header line of a Check Point access layer; null for every other section. */
+const layerEndText = (section: PolicyPage["sections"][number]) => section.layerEnd ? `Traffic no rule matches: ${LAYER_END_WORDS[section.layerEnd]}` : null;
+const layerKey = (section: PolicyPage["sections"][number]) => `${section.parentRuleId ?? ""}|${section.rules[0]?.extras["layer-name"]?.[0] ?? section.name}`;
+
 /** Palo Alto sections other than plain security rules: the mapper's fixed names for NAT and overridden default rules. */
 const PAN_KINDS: Record<string, { phase: "Pre" | "Post"; kind: string }> = {
   "Pre rules": { phase: "Pre", kind: "" }, "Post rules": { phase: "Post", kind: "" },
@@ -159,7 +164,7 @@ export function SnapshotFreshnessChip({ at, now, sentence = true }: { at: string
   </Box>;
 }
 
-export type UsageState = "unknown" | "not-collected" | "never" | "partial" | "stale" | "recent";
+export type UsageState = "unknown" | "not-collected" | "not-on-firewall" | "never" | "partial" | "stale" | "recent";
 export interface UsageWords { hits: string; lastHit: string; detail: string; state: UsageState; /** Where the counters come from: as the management server reports them (no window is inferred). */ window: string }
 export const COUNTERS_AS_REPORTED = "Counters as the management server reports them";
 /** Cisco ASA and FortiGate hit counters are deferred (PO 2026-11-14 decision 7): no refresh collects them, so no text may promise one does. */
@@ -169,6 +174,14 @@ export const hitsNotReadVendorName = (vendor?: string): string | undefined => ve
 const hitsCollectionSentence = (vendor?: string) => vendor && HITS_NOT_READ_VENDORS[vendor]
   ? `${HITS_NOT_READ_VENDORS[vendor]} hit counts are not read in this phase, so a refresh will not add them; usage findings stay UNKNOWN.`
   : "A full refresh (incl. hit counts) collects them.";
+/** Names what keeps a Palo Alto total UNKNOWN: the device groups without counters and the firewalls that gave none. */
+function missingCounterWords(counts: NonNullable<PolicyRule["hitCounts"]>) {
+  if (counts.hits != null) return "";
+  const names = [...(counts.missingGroups ?? []).map(group => `device group ${group}`),
+    ...counts.firewalls.filter(f => f.hits == null && f.name).map(f => `firewall ${f.name}${f.viaGroup ? ` (child group ${f.viaGroup})` : ""}`)];
+  if (!names.length) return "";
+  return `No hit counts from ${names.slice(0, 5).join(", ")}${names.length > 5 ? ` +${names.length - 5} more` : ""}. `;
+}
 /**
  * The usage words of one rule, from the counter exactly as the management server returned it (design 2026-12-09 section 9 item 2).
  * `hitCounts` missing is UNKNOWN; `null` is "No counter returned"; zero hits with no last-hit date is "unused" by the manager's own
@@ -182,10 +195,13 @@ export function usageWords(rule: Pick<PolicyRule, "hitCounts" | "hygiene">, now:
   if (counts === null) return { hits: "No counter returned", lastHit: "No counter returned", detail: `The manager returned no counter for this rule. ${hitsCollectionSentence(vendor)}`, state: "not-collected", window };
   const level = counts.level && counts.level !== "UNKNOWN" ? ` · level ${counts.level}` : "";
   const provenance = `${counts.source === "mds" ? "Management server counters" : "Firewall counters"}${level} · collected ${formatStamp(counts.collectedAt)} · ${window}.`;
+  if (counts.counterState === "NOT_ON_FIREWALL") return { hits: "Not on the firewall yet", lastHit: "Not in the counter list",
+    detail: `Panorama has the rule; the firewall's counter list does not. This is not an unused rule. ${provenance}`, state: "not-on-firewall", window };
   if (isZeroHit(counts.hits, counts.lastHit)) return { hits: "0", lastHit: countersSinceDay(oldestFirstHit) ? zeroHitLastHitWords(oldestFirstHit) : "No date returned",
     detail: `${zeroHitSentence(oldestFirstHit)} ${provenance}`, state: "never", window };
   const hits = counts.hits == null ? "UNKNOWN" : counts.hits.toLocaleString("en-US");
-  if (!counts.lastHit) return { hits, lastHit: "UNKNOWN", detail: `${counts.hits == null ? "Hit count not reported by the source" : "Last-hit time not reported by the source"}. ${provenance}`, state: "partial", window };
+  const missing = missingCounterWords(counts);
+  if (!counts.lastHit) return { hits, lastHit: "UNKNOWN", detail: `${counts.hits == null ? "Hit count not reported by the source" : "Last-hit time not reported by the source"}. ${missing}${provenance}`, state: "partial", window };
   const last = Date.parse(counts.lastHit);
   if (!Number.isFinite(last)) return { hits, lastHit: "UNKNOWN", detail: `Last-hit time unreadable (${counts.lastHit}). ${provenance}`, state: "partial", window };
   // Stale is judged at the counters' collection time, as the hygiene `unused` finding and the usage presets are: a hit
@@ -214,6 +230,7 @@ export const REASON_GROUPS: readonly ReasonGroup[] = [
   // names the earlier rule as the subject, so nobody hunts for a constraint on a plain IPv4 rule that has none.
   { key: "earlier", label: "Earlier rule in this layer not provable", explain: "An earlier rule in the same layer could not be modelled (for example an identity, negated or time-bound match), so whether it covers this rule cannot be proven. Not a problem with this rule itself; which earlier rule is not yet recorded." },
   { key: "constraints", label: "Unsupported rule constraints", explain: "The rule uses a constraint the comparison does not model (for example a time or negated match)." },
+  { key: "not-on-firewall", label: "Not on the firewall yet", explain: "Panorama has the rule enabled, but no firewall that answered the counter read lists it. It is not judged as unused; check whether the configuration has been pushed." },
   { key: "hits", label: "Hit counters not collected", explain: `Usage findings need hit counters; none are stored for this rule. ${hitsCollectionSentence()}` },
   { key: "other", label: "Other evidence gap", explain: "The analysis gave a reason this screen does not group; the raw reason is shown beside it." },
 ];
@@ -226,6 +243,7 @@ export function reasonGroupFor(group: ReasonGroup, vendor?: string): ReasonGroup
 export function unknownReasonGroup(reason: string | null | undefined): ReasonGroup {
   const text = (reason ?? "").toLowerCase();
   if (/earlier rule/.test(text)) return reasonGroup("earlier");
+  if (/^not on the firewall yet/.test(text)) return reasonGroup("not-on-firewall");
   // Before the install-on test: "Hit counts are missing for a target." is a counter gap, not a target.
   if (/hit count|counter/.test(text)) return reasonGroup("hits");
   if (/gateway object/.test(text)) return reasonGroup("gateway-addresses");
@@ -629,7 +647,7 @@ function ruleColumns({ showApplication, objects, openObject, openHygiene, now, v
       const usage = usageWords(rule, now, staleDays, vendor, oldestFirstHit);
       const tone = usage.state === "stale" ? m3.warningInk : usage.state === "recent" ? m3.onSurface : m3.neutralInk;
       return <Box title={usage.detail} data-usage-state={usage.state} sx={{ minWidth: 0 }}>
-        <Box component="span" data-field="hits" sx={{ display: "block", fontSize: 12.5, fontWeight: usage.state === "unknown" || usage.state === "not-collected" ? 600 : 500, fontVariantNumeric: "tabular-nums", color: usage.state === "unknown" || usage.state === "not-collected" ? m3.neutralInk : undefined, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+        <Box component="span" data-field="hits" sx={{ display: "block", fontSize: 12.5, fontWeight: ["unknown", "not-collected", "not-on-firewall"].includes(usage.state) ? 600 : 500, fontVariantNumeric: "tabular-nums", color: ["unknown", "not-collected", "not-on-firewall"].includes(usage.state) ? m3.neutralInk : undefined, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
           {usage.hits}{usage.state === "never" || usage.state === "recent" || usage.state === "stale" || (usage.state === "partial" && usage.hits !== "UNKNOWN") ? " hits" : ""}</Box>
         <Box component="span" data-field="lastHit" sx={{ ...line2, color: tone, fontWeight: usage.state === "never" ? 600 : 400 }}>
           {usage.state === "recent" || usage.state === "stale" ? `last ${usage.lastHit}` : usage.state === "never" ? zeroHitLastHitWords(oldestFirstHit) : usage.state === "partial" ? "last hit UNKNOWN" : usage.lastHit}</Box>
@@ -771,10 +789,14 @@ export function PolicyRuleTable({ sections, collapsed, scrollTop, viewportHeight
     </TableCell>
   </TableRow>, SECTION_ROW_HEIGHT);
   if (showEmpty) for (const section of emptySections) append(() => <TableRow key={section.id} data-policy-section data-empty-section sx={{ height: SECTION_ROW_HEIGHT }}>
-    <TableCell colSpan={span} sx={{ py: 0, pl: 4, color: m3.onSurfaceVar, fontSize: 12.5, borderBottom: `1px solid ${m3.outlineVar}` }}>{sectionLabel(metadata, section)} · 0 rules</TableCell>
+    <TableCell colSpan={span} sx={{ py: 0, pl: 4, color: m3.onSurfaceVar, fontSize: 12.5, borderBottom: `1px solid ${m3.outlineVar}` }}>{sectionLabel(metadata, section)} · 0 rules{layerEndText(section) && ` · ${layerEndText(section)}`}</TableCell>
   </TableRow>, SECTION_ROW_HEIGHT);
   // A section whose rules sit on other pages (or are filtered out) has nothing to show here; its header would only repeat.
+  // The layer's end setting is said on the first header of each layer on the page, not on every section of it.
+  const layersSaid = new Set<string>();
   for (const section of sections.filter(section => section.total !== 0 && section.rules.length > 0)) {
+    const endText = layersSaid.has(layerKey(section)) ? null : layerEndText(section);
+    layersSaid.add(layerKey(section));
     append(() => <TableRow key={section.id} data-policy-section sx={{ height: SECTION_ROW_HEIGHT }}>
       <TableCell colSpan={span} sx={{ py: 0, bgcolor: m3.sc, borderBottom: `1px solid ${m3.outlineVar}`, borderTop: `1px solid ${m3.outlineVar}` }}>
         <Stack direction="row" alignItems="center" gap={1}>
@@ -783,6 +805,7 @@ export function PolicyRuleTable({ sections, collapsed, scrollTop, viewportHeight
             <Box component="span" sx={{ ...muted, fontWeight: 600, bgcolor: m3.scLowest, border: `1px solid ${m3.outlineVar}`, borderRadius: "10px", px: 0.75, fontSize: 11, lineHeight: "16px" }}>{section.total}</Box>
           </Button>
           {section.parentRuleId && <Typography variant="caption" sx={{ color: m3.onSurfaceVar }}>Inline layer · conditional on its parent rule</Typography>}
+          {endText && <Typography variant="caption" data-layer-end sx={{ color: m3.onSurfaceVar }}>{endText}</Typography>}
         </Stack>
       </TableCell>
     </TableRow>, SECTION_ROW_HEIGHT);
@@ -882,12 +905,14 @@ export function RuleDetailPanel({ rule, section, metadata, objects, openObject, 
             <PolicyRuleTightening key={rule.id} policy={metadata.id} ruleId={rule.id} ruleName={ruleLabel(rule.number, rule.name, undefined, { hash: true })} />
           </Box>}
           <RuleMetrics rule={rule} openRuleId={openRuleId} openHygiene={openHygiene} now={now} vendor={metadata.vendor} ledger={ledger} oldestFirstHit={metadata.oldestFirstHit} />
+          {!!rule.hitCounts?.missingGroups?.length && <Typography variant="body2" role="status">UNKNOWN: no stored hit counts from device group {rule.hitCounts.missingGroups.join(", ")}.</Typography>}
           {!!rule.hitCounts?.firewalls.length && <Box sx={{ overflowX: "auto" }}><Typography variant="body2">Hits: {rule.hitCounts.hits ?? "UNKNOWN"} · First hit: {rule.hitCounts.firstHit ? formatStamp(rule.hitCounts.firstHit) : "not reported"} · Source: {rule.hitCounts.source} · Collected: {formatStamp(rule.hitCounts.collectedAt)} · {usageWords(rule, now, 90, metadata.vendor).window}</Typography>
             {<Table size="small" aria-label="Per-firewall hit counts"><TableHead><TableRow>
               {["Firewall", "Context", "Hits", "First hit", "Last hit", "Created", "Modified", "Collected"].map(label => <TableCell key={label}>{label}</TableCell>)}
             </TableRow></TableHead><TableBody>{rule.hitCounts.firewalls.map(member => <TableRow key={`${member.deviceId}:${member.context}`}>
-              <TableCell>{metadata.targets.find(target => target.deviceId === member.deviceId)?.name ?? "Unmatched firewall"}</TableCell><TableCell>{member.context}</TableCell>
-              <TableCell>{member.hits ?? "UNKNOWN"}</TableCell><TableCell>{member.firstHit ?? "—"}</TableCell><TableCell>{member.lastHit ?? "—"}</TableCell>
+              <TableCell>{member.name ?? metadata.targets.find(target => target.deviceId === member.deviceId)?.name ?? "Unmatched firewall"}
+                {!!member.viaGroup && <Typography variant="caption" display="block" data-via-group>Through child group {member.viaGroup}</Typography>}</TableCell><TableCell>{member.context}</TableCell>
+              <TableCell>{member.hits ?? (rule.hitCounts?.counterState === "NOT_ON_FIREWALL" ? "Not on the firewall yet" : "UNKNOWN")}</TableCell><TableCell>{member.firstHit ?? "—"}</TableCell><TableCell>{member.lastHit ?? "—"}</TableCell>
               <TableCell>{member.createdAt ?? "—"}</TableCell><TableCell>{member.modifiedAt ?? "—"}</TableCell><TableCell>{member.collectedAt}</TableCell>
             </TableRow>)}</TableBody></Table>}
           </Box>}

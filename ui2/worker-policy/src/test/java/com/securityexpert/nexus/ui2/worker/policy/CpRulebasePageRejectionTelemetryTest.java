@@ -450,6 +450,7 @@ class CpRulebasePageRejectionTelemetryTest {
     }
 
     private static ExecResult baseAnswer(String command, boolean withSiblingLayer) {
+        if (command.contains("show-access-layers")) return new ExecResult.Completed("{\"from\":0,\"to\":0,\"total\":0,\"access-layers\":[]}", 0);
         if (command.contains("show-domains")) {
             return ok("{\"total\":1,\"objects\":[{\"uid\":\"" + DOMAIN_UID + "\",\"name\":\"" + DOMAIN + "\"}]}");
         }

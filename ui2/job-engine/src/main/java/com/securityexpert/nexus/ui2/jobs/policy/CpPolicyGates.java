@@ -54,6 +54,22 @@ public final class CpPolicyGates {
     public static void requireNatByUid(GateRegistryPort registry) {
         require(registry, NAT_BY_UID_COMMAND, 60, "none");
     }
+    /**
+     * The access layer settings (PO 2026-12-25). Deliberately in neither {@link #COMMANDS}, {@link #capability} nor
+     * {@link #requireAll}: without this gate the policy collection runs as before and the settings are not read.
+     */
+    public static final String ACCESS_LAYERS_GATE = "cp_policy_access_layers";
+    public static final String ACCESS_LAYERS_COMMAND =
+        "mgmt_cli -r true -d '<DOMAIN>' -f json show-access-layers limit 50 offset '<N>' details-level full";
+    /** Pseudo gate index of that read. */
+    public static final int ACCESS_LAYERS = 103;
+    public static void requireAccessLayers(GateRegistryPort registry) {
+        require(registry, ACCESS_LAYERS_COMMAND, 300, "none");
+    }
+    public static boolean accessLayersAvailable(GateRegistryPort registry) {
+        try { requireAccessLayers(registry); return true; }
+        catch (IllegalStateException unavailable) { return false; }
+    }
     public static final int PACKAGES_50 = 4;
     public static final int OBJECT_BASE = 5;
     public static final int LAST_PUBLISHED_SESSION = COMMANDS.size() - 1;

@@ -65,7 +65,8 @@ public final class WorkerClaimLoop {
             com.securityexpert.nexus.ui2.jobs.diagnostic.NetscalerRead.CAPABILITY, ConfirmCapabilityIds.DEVICE_CONFIRM_CITRIX_ADC,
             com.securityexpert.nexus.ui2.jobs.diagnostic.CpHitCountRetentionMeasurement.CAPABILITY,
             com.securityexpert.nexus.ui2.jobs.diagnostic.F5BigIpCommandMeasurement.CAPABILITY,
-            com.securityexpert.nexus.ui2.jobs.diagnostic.F5BigIpSshMeasurement.CAPABILITY,
+            com.securityexpert.nexus.ui2.jobs.diagnostic.F5BigIpSshMeasurement.CAPABILITY, ConfirmCapabilityIds.DEVICE_CONFIRM_F5_BIGIP,
+            com.securityexpert.nexus.ui2.jobs.diagnostic.F5BigIpRead.CAPABILITY,
             com.securityexpert.nexus.ui2.jobs.diagnostic.CitrixAdcCommandMeasurement.CAPABILITY,
             com.securityexpert.nexus.ui2.jobs.pathvalidation.PathValidation.CAPABILITY,
             com.securityexpert.nexus.ui2.jobs.staticroute.StaticRoutePreview.CAPABILITY,
@@ -286,7 +287,7 @@ public final class WorkerClaimLoop {
         this.nxosSwitchExecutor = executor; return this;
     }
     private com.securityexpert.nexus.ui2.worker.inventory.nxosread.NxosSwitchConfigJobExecutor nxosSwitchConfigExecutor;
-    /** The configuration text read of the one registered switch (PO 2026-12-24, V445). */
+    /** The configuration text read of the one approved switch (PO 2026-12-24, V445). */
     public WorkerClaimLoop withNxosSwitchConfig(
             com.securityexpert.nexus.ui2.worker.inventory.nxosread.NxosSwitchConfigJobExecutor executor) {
         this.nxosSwitchConfigExecutor = executor; return this;
@@ -302,6 +303,14 @@ public final class WorkerClaimLoop {
     /** The Cisco ACI APIC enrolment confirm and the regular read (contract 2026-12-24 lane A4). */
     public WorkerClaimLoop withApicSource(com.securityexpert.nexus.ui2.worker.diagnostic.ApicSourceJobExecutor executor) {
         this.apicSourceExecutor = executor;
+        return this;
+    }
+
+    private com.securityexpert.nexus.ui2.worker.diagnostic.F5SourceJobExecutor f5SourceExecutor;
+
+    /** The F5 BIG-IP enrolment confirm (contract 2026-12-25 lane R5). */
+    public WorkerClaimLoop withF5Source(com.securityexpert.nexus.ui2.worker.diagnostic.F5SourceJobExecutor executor) {
+        this.f5SourceExecutor = executor;
         return this;
     }
 
@@ -502,6 +511,7 @@ public final class WorkerClaimLoop {
             || capability.equals(com.securityexpert.nexus.ui2.jobs.diagnostic.CpHitCountRetentionMeasurement.CAPABILITY)
             || capability.equals(com.securityexpert.nexus.ui2.jobs.diagnostic.F5BigIpCommandMeasurement.CAPABILITY)
             || capability.equals(com.securityexpert.nexus.ui2.jobs.diagnostic.F5BigIpSshMeasurement.CAPABILITY)
+            || capability.equals(com.securityexpert.nexus.ui2.jobs.diagnostic.F5BigIpRead.CAPABILITY)
             || capability.equals(com.securityexpert.nexus.ui2.jobs.diagnostic.CitrixAdcCommandMeasurement.CAPABILITY)
             || capability.equals(com.securityexpert.nexus.ui2.jobs.pathvalidation.PathValidation.CAPABILITY)
             || capability.equals(com.securityexpert.nexus.ui2.jobs.staticroute.StaticRoutePreview.CAPABILITY) ? "DIAGNOSTIC" : "INVENTORY";
@@ -889,6 +899,24 @@ public final class WorkerClaimLoop {
                     f5SshMeasurementExecutor.execute(claimed.jobId(),claimed.leaseEpoch(),job.targetDeviceId(),
                         hostOf(endpoint.addressRef()),com.securityexpert.nexus.ui2.jobs.diagnostic.F5BigIpSshMeasurement.SSH_PORT,
                         device.credentialReferenceId());
+                }
+                return true;
+            }
+            boolean f5Confirm = ConfirmCapabilityIds.DEVICE_CONFIRM_F5_BIGIP.equals(job.capabilityId());
+            if (f5Confirm || com.securityexpert.nexus.ui2.jobs.diagnostic.F5BigIpRead.CAPABILITY.equals(job.capabilityId())) {
+                if (f5SourceExecutor == null) {
+                    leaseRepository.transitionState(claimed.jobId(), claimed.leaseEpoch(), com.securityexpert.nexus.ui2.jobs.JobState.CLAIMED,
+                            com.securityexpert.nexus.ui2.jobs.JobState.REJECTED, "system:worker",
+                            f5Confirm ? "confirm_claim_time_device_check" : "f5_read_claim_check", "EXECUTOR_UNAVAILABLE");
+                } else if (f5Confirm) {
+                    // The unit is registered by its HTTPS endpoint; the confirm and the read use SSH on the same address.
+                    f5SourceExecutor.confirm(claimed.jobId(), claimed.leaseEpoch(), job.targetDeviceId(),
+                            hostOf(endpoint.addressRef()), com.securityexpert.nexus.ui2.jobs.diagnostic.F5BigIpSshMeasurement.SSH_PORT,
+                            device.credentialReferenceId());
+                } else {
+                    f5SourceExecutor.read(claimed.jobId(), claimed.leaseEpoch(), job.targetDeviceId(),
+                            hostOf(endpoint.addressRef()), com.securityexpert.nexus.ui2.jobs.diagnostic.F5BigIpSshMeasurement.SSH_PORT,
+                            device.credentialReferenceId());
                 }
                 return true;
             }

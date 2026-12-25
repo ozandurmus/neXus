@@ -19,8 +19,8 @@ import com.securityexpert.nexus.ui2.platform.ActionClass;
  * those of {@link CitrixAdcCommandMeasurement}: the measurement and the regular read send the same bytes, under gate rows of
  * their own platform scope. No identity, partition, bound-policy, paged or {@code stat} request is approved, and none is here.
  *
- * <p>Two jobs issue them, both started by hand only: {@value #CONFIRM_CAPABILITY} (N0a, N15, N0b) and {@value #CAPABILITY}
- * (all fifteen, in {@link #ISSUE_ORDER}). No schedule.</p>
+ * <p>Two jobs issue them, the confirm started by hand only: {@value #CONFIRM_CAPABILITY} (N0a, N15, N0b) and {@value #CAPABILITY}
+ * (all fifteen, in {@link #ISSUE_ORDER}). The read also runs once a day at 06:00 (REAL_ENV_VALIDATED 2026-12-25).</p>
  */
 public final class NetscalerRead {
     private NetscalerRead() {}
