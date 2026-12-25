@@ -40,6 +40,7 @@ import com.securityexpert.nexus.ui2.persistence.device.inventory.InventoryAddres
 import com.securityexpert.nexus.ui2.persistence.device.inventory.InventoryContext;
 import com.securityexpert.nexus.ui2.persistence.device.inventory.InventoryInterface;
 import com.securityexpert.nexus.ui2.persistence.device.inventory.InventoryRun;
+import com.securityexpert.nexus.ui2.persistence.device.inventory.RouteNetworks;
 import com.securityexpert.nexus.ui2.policy.PolicySnapshot;
 import com.securityexpert.nexus.ui2.service.policy.PolicyQueryService;
 import com.securityexpert.nexus.ui2.service.policy.PolicyZeroHits;
@@ -296,7 +297,9 @@ public final class SourceReachReportBuilder implements ReportBuilder {
                 for (InventoryContext context : run.contexts()) {
                     if (!sameContext(policy.vendor(), run, context.context(), target.context())) continue;
                     for (InventoryInterface face : context.interfaces()) {
-                        for (InventoryAddress address : face.addresses()) network(policy.id(), address).ifPresent(out::add);
+                        for (InventoryAddress address : face.addresses()) {
+                            network(policy.id(), context, face.name(), address).ifPresent(out::add);
+                        }
                     }
                 }
             }
@@ -317,8 +320,11 @@ public final class SourceReachReportBuilder implements ReportBuilder {
         return !"CP".equals(vendor) && run.contexts().size() == 1;
     }
 
-    private static Optional<Network> network(String policyId, InventoryAddress address) {
-        String text = address.address().strip();
+    private static Optional<Network> network(String policyId, InventoryContext context, String interfaceName,
+            InventoryAddress address) {
+        // An address without a mask takes the network its routes prove, else it stays a /32.
+        String text = RouteNetworks.find(context, interfaceName, address.address()).map(RouteNetworks.Found::cidr)
+                .orElse(address.address().strip());
         int slash = text.indexOf('/');
         String length = slash < 0 ? "32" : text.substring(slash + 1);
         // A /0 is no connected network of anything.

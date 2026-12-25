@@ -399,6 +399,12 @@ final class ObjectBook {
         return s.problems().isEmpty() && !s.applicationDefault() ? s.lower() : null;
     }
 
+    /** Whether the object an application reference points to, by id or uid, is a group. */
+    boolean applicationGroup(Ref application) {
+        ServiceObject object = services.byReference(application);
+        return object != null && isGroup(object);
+    }
+
     // ------------------------------------------------------------------ members
 
     /** Collects the leaves of one side, keeping at most {@code budget} of them; all are counted. */

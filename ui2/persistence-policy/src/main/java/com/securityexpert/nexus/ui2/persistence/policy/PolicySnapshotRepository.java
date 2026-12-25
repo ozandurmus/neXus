@@ -174,6 +174,24 @@ public final class PolicySnapshotRepository {
         });
         return counter.finish(countedAt);
     }
+    /**
+     * One application object of a stored Palo Alto snapshot: an entry of the vendor content's default ports, or a policy's own
+     * application, group or filter. {@code collectedAt}: the newest UTC instant of the source's snapshots that hold this same
+     * object; {@code valuesJson}: its stored value texts.
+     */
+    public record PanApplicationObject(String sourceId, String collectedAt, String name, String type, String valuesJson) {}
+    /** Only these objects leave the database, one row per distinct content and source; no snapshot document is read out. */
+    public List<PanApplicationObject> panApplicationObjects() {
+        return transactions.inTransaction(db -> db.fetch("select p.metadata->>'sourceId' as source_id, "
+                + "to_char(max(p.collected_at) at time zone 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') as collected, "
+                + "o.value->>'name' as name, o.value->>'type' as type, (o.value->'values')::text as object_values "
+                + "from policy_snapshot p cross join lateral jsonb_each(p.snapshot->'objects') o "
+                + "where p.metadata->>'vendor' = 'PAN' "
+                + "and o.value->>'type' in ('application-defaults', 'application', 'application-group', 'application-filter') "
+                + "group by 1, 3, 4, 5")
+            .map(row -> new PanApplicationObject(row.get("source_id", String.class), row.get("collected", String.class),
+                row.get("name", String.class), row.get("type", String.class), row.get("object_values", String.class))));
+    }
     /** One stored Palo Alto device-group snapshot of a source, without its document: the container and the row version. */
     public record SourceSnapshot(String policyId, String containerId, String collectedAt, String version) {}
     /** The stored Palo Alto snapshots of one source (one per device group), by id; the version changes whenever the content does. */

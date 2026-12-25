@@ -384,7 +384,13 @@ final class PolicyObjects {
             return o.members().isEmpty() ? null : out;
         }
         if (!o.type().equals("application") || !o.members().isEmpty()) return null;
-        for (String value : o.values()) {
+        return defaultPortSet(o.values());
+    }
+
+    /** The {@code default/port} values of one application as a port set; {@code null} when none is readable. */
+    static PortSet defaultPortSet(List<String> values) {
+        PortSet out = PortSet.NONE;
+        for (String value : values) {
             if (!value.startsWith("default/port: ")) continue;
             String spec = value.substring("default/port: ".length()).strip();
             int slash = spec.indexOf('/');

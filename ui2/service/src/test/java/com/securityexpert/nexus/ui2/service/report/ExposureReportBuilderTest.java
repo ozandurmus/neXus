@@ -31,6 +31,7 @@ class ExposureReportBuilderTest {
         }
 
         boolean boundByInterfaceList;
+        String portsNote;
 
         @Override
         public Map<String, Object> export(String runId, boolean maskedView) {
@@ -44,7 +45,9 @@ class ExposureReportBuilderTest {
             read.put("counts", Map.of("rulesRead", 40, "hits", Map.of("ANY_SOURCE", 1, "SPECIFIC_EXTERNAL_SOURCE", 1), "nonWeb",
                     Map.of("ANY_SOURCE", 1), "excludedUserRules", 2, "leftOut", Map.of("DESTINATION_NOT_OWN", 7),
                     "notEvaluated", 1, "hitsNotKept", 0, "notEvaluatedNotKept", 0));
-            read.put("hits", List.of(rule("ANY_SOURCE", "3", "=1+1"), rule("SPECIFIC_EXTERNAL_SOURCE", "4", "synthetic-second")));
+            Map<String, Object> first = rule("ANY_SOURCE", "3", "=1+1");
+            if (portsNote != null) first.put("portsNote", portsNote);
+            read.put("hits", List.of(first, rule("SPECIFIC_EXTERNAL_SOURCE", "4", "synthetic-second")));
             Map<String, Object> undecided = rule("NOT_EVALUATED", "9", "synthetic-undecided");
             undecided.put("notEvaluatedReasons", List.of("DESTINATION:OBJECT_NOT_FOUND"));
             read.put("notEvaluated", List.of(undecided));
@@ -121,6 +124,18 @@ class ExposureReportBuilderTest {
         List<String> undecided = ReportFixtures.rows(doc, ExposureReportBuilder.NOT_EVALUATED).get(0);
         assertEquals("DESTINATION:OBJECT_NOT_FOUND", undecided.get(undecided.size() - 1));
         assertEquals(List.of(false), source.masked);
+    }
+
+    @Test
+    void aRuleWithApplicationDefaultPortsFromPanoramaSaysSoInItsSheet() {
+        List<String> without = ReportFixtures.rows(build(RUN, RAW), "exposure_group_ANY_SOURCE").get(0);
+        source.portsNote = "synthetic ports note";
+
+        ReportDocument doc = build(RUN, RAW);
+
+        List<String> noted = ReportFixtures.rows(doc, "exposure_group_ANY_SOURCE").get(0);
+        assertEquals(without.size() + 1, noted.size());
+        assertEquals("synthetic ports note", noted.get(noted.size() - 1));
     }
 
     @Test

@@ -238,6 +238,10 @@ public final class ExposureReportBuilder implements ReportBuilder {
                 "Source members", "destination_members", "Destination members", "service_members", "Service members", "cover",
                 "Covering drop rule", "comment", "Comment", "read_at", "Snapshot time"));
         if (group == null) columns.addAll(List.of("reason", "Not evaluated because"));
+        // Only where a listed rule has something to say about where its application default ports came from.
+        boolean portsColumn = read.stream().flatMap(f -> maps(f.get(key)).stream())
+                .anyMatch(r -> r.get("portsNote") != null && (group == null || group.equals(r.get("group"))));
+        if (portsColumn) columns.addAll(List.of("ports_from", "Application default ports"));
         List<List<Cell>> rows = new ArrayList<>();
         for (Map<String, Object> firewall : read) {
             for (Map<String, Object> rule : maps(firewall.get(key))) {
@@ -262,6 +266,7 @@ public final class ExposureReportBuilder implements ReportBuilder {
                         projected(memberWords(rule.get("serviceMembers"))), projected(cover(rule.get("coveringDrop"))),
                         projected(rule.get("comment")), projected(firewall.get("readAt"))));
                 if (group == null) row.add(projected(join(list(rule.get("notEvaluatedReasons")))));
+                if (portsColumn) row.add(projected(rule.get("portsNote")));
                 rows.add(row);
             }
         }

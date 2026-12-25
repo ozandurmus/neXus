@@ -161,7 +161,10 @@ export function RuleQueryRunView({ runId, title, canRun, rawAllowed, onChanged, 
     </> },
     { key: "source", header: "Source", wrap: true, render: ({ row }) => side(row.sources, row.sourceNegated) },
     { key: "destination", header: "Destination", wrap: true, render: ({ row }) => side(row.destinations, row.destinationNegated) },
-    { key: "ports", header: "Open ports", width: 116, wrap: true, mono: true, render: ({ row }) => capped(row.openPorts, 8) || "none" },
+    { key: "ports", header: "Open ports", width: 116, wrap: true, mono: true, render: ({ row }) => <>
+      {capped(row.openPorts, 8) || "none"}
+      <PortsNote row={row} />
+    </> },
     { key: "nonweb", header: "Non-web", width: 76, render: ({ row }) => row.opensNonWeb === null ? "UNKNOWN" : row.opensNonWeb ? "YES" : "NO" },
     { key: "group", header: filter.section === "HIT" ? "Group" : "Reason", width: 130, wrap: true,
       render: ({ row }) => filter.section === "HIT" ? GROUP_WORDS[row.group] ?? row.group : row.notEvaluatedReasons.join(", ") },
@@ -274,6 +277,17 @@ const CLOSE_KIND_WORDS: Readonly<Record<string, string>> = {
   POLICY: " (policy)", DEVICE: " (Overwatch device)", CLUSTER: " (Overwatch cluster)",
 };
 
+/** Where the ports of an application-default rule came from, and which applications' ports are not known. */
+function PortsNote({ row }: { readonly row: RuleQueryRow }) {
+  const unknown = row.unknownPortApplications ?? [];
+  return <>
+    {row.defaultPortsReadAt && <Typography variant="caption" display="block" sx={{ color: m3.onSurfaceVar }}>
+      application's default ports from Overwatch's Panorama read of <Ts at={row.defaultPortsReadAt} /></Typography>}
+    {unknown.length > 0 && <Typography variant="caption" display="block">
+      default ports not known for {capped(unknown, 5)}</Typography>}
+  </>;
+}
+
 function side(values: readonly string[], negated: boolean): string {
   return `${negated ? "NOT " : ""}${capped(values, 4) || "none"}`;
 }
@@ -367,6 +381,8 @@ function RuleDetail({ row, readAt }: { readonly row: RuleQueryRow; readonly read
         {list(row.askedSources.length || row.askedDestinations.length ? [...row.askedSources, ...row.askedDestinations] : row.ownNetworks)}</Field>
       <Field label="Service">{side(row.services, row.serviceNegated)}</Field>
       <Field label="Application">{list(row.applications)}</Field>
+      {(row.defaultPortsReadAt || !!row.unknownPortApplications?.length) && <Field label="Application default ports">
+        <PortsNote row={row} /></Field>}
       {row.urlCategories.length > 0 && <Field label="URL category">{list(row.urlCategories)}</Field>}
       <Members label="Source members" members={row.sourceMembers} />
       <Members label="Destination members" members={row.destinationMembers} />

@@ -320,6 +320,22 @@ class SourceReachReportBuilderTest {
     }
 
     @Test
+    void anAddressWithoutAMaskHoldsTheNetworkOfItsRouteWithoutANextHop() {
+        Estate estate = new Estate().device("dev-a", ReportFixtures.HOST_A, "192.0.2.1")
+                .add("synthetic-raw-policy-entry", entryPolicy());
+        InventoryRun run = estate.runs.get("dev-a");
+        var route = new com.securityexpert.nexus.ui2.persistence.device.inventory.InventoryRoute("r-1", "192.0.2.0/24",
+                Optional.empty(), Optional.of("eth1"), "static", Optional.empty());
+        estate.runs.put("dev-a", new InventoryRun(run.runId(), run.deviceId(), run.jobId(), run.collectedAt(), 1,
+                List.of(new InventoryContext(InventoryContext.PHYSICAL, run.contexts().get(0).interfaces(), List.of(route)))));
+
+        ReportDocument doc = estate.raw(CLIENT, null);
+
+        assertEquals("synthetic-raw-policy-entry [" + ReportFixtures.HOST_A + "]",
+                value(doc, SourceReachReportBuilder.SUMMARY, 0, "entry_policy"));
+    }
+
+    @Test
     void aDestinationOnNoInterfaceNetworkSitsBehindNoFirewall() {
         Estate estate = new Estate().device("dev-a", ReportFixtures.HOST_A, "192.0.2.1/24")
                 .add("synthetic-raw-policy-entry", entryPolicy());

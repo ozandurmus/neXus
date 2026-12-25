@@ -28,6 +28,7 @@ import com.securityexpert.nexus.ui2.persistence.device.inventory.InventoryHaFact
 import com.securityexpert.nexus.ui2.persistence.device.inventory.InventoryInterface;
 import com.securityexpert.nexus.ui2.persistence.device.inventory.InventoryRoute;
 import com.securityexpert.nexus.ui2.persistence.device.inventory.InventoryRun;
+import com.securityexpert.nexus.ui2.persistence.device.inventory.RouteNetworks;
 import com.securityexpert.nexus.ui2.service.pathanalysis.topology.TopologyGraph.Attachment;
 import com.securityexpert.nexus.ui2.service.pathanalysis.topology.TopologyGraph.Conflict;
 import com.securityexpert.nexus.ui2.service.pathanalysis.topology.TopologyGraph.ConflictKind;
@@ -56,8 +57,9 @@ import com.securityexpert.nexus.ui2.service.pathanalysis.topology.TopologyGraph.
  *       Gaia tables -> {@code PBR_PRESENT}); a Palo Alto node per virtual router.</li>
  *   <li><b>Attachments.</b> A Check Point cluster unit attaches through its {@code cluster_virtual} addresses (member
  *       addresses are evidence only); a Palo Alto HA pair through its {@code member} addresses (PAN has no VIP role);
- *       a standalone unit through its own addresses. A VIP without a prefix takes the prefix of the single connected
- *       route in the same context containing it, else {@code ADDRESS_PREFIX_UNKNOWN}.</li>
+ *       a standalone unit through its own addresses. An address without a prefix takes the one its routes prove
+ *       ({@link RouteNetworks}: connected route, else a route without a next hop), else, for a VIP, the management mask,
+ *       else {@code ADDRESS_PREFIX_UNKNOWN}.</li>
  *   <li><b>Segments.</b> Equal canonical prefixes join. A prefix that is not globally reachable (IANA special-purpose
  *       registry: private, shared, documentation, ...) joins only units a route corroborates (a next hop on one equals
  *       the other's address on that prefix) or an override joins; anything else stays apart as
@@ -73,6 +75,11 @@ import com.securityexpert.nexus.ui2.service.pathanalysis.topology.TopologyGraph.
  * </ol>
  */
 public final class TopologyBuilder {
+
+    private static final System.Logger LOG = System.getLogger(TopologyBuilder.class.getName());
+
+    /** Where the prefix of a firewall unit's address came from; counted once per address and build. */
+    private enum PrefixSource { ADDRESS, CONNECTED_ROUTE, ROUTE_WITHOUT_NEXT_HOP, MANAGEMENT, UNKNOWN }
 
     static final String MAIN_TABLE = "main";
     /** iproute2's kernel-reserved local table holds local/broadcast rows only; it is not policy routing. */
@@ -121,6 +128,9 @@ public final class TopologyBuilder {
 
         private final Set<TopologyGraph.SegmentAddress> disputedAddresses = new LinkedHashSet<>();
         private final Set<TopologyGraph.SegmentNode> standbyGateways = new LinkedHashSet<>();
+        private final Map<String, PrefixSource> prefixSources = new TreeMap<>();
+        /** Address -> whether the management mask equals the device's own prefix, for addresses that have both. */
+        private final Map<String, Boolean> managementAgrees = new TreeMap<>();
         private final Map<String, FabricModel.VrfPolicy> fabricPolicies = new LinkedHashMap<>();
 
         /** A switch's own claim on a virtual address: the group and the state it reports. */
@@ -196,6 +206,8 @@ public final class TopologyBuilder {
             edges.sort(Comparator.comparing(TopologyGraph.NextHopEdge::fromNodeId)
                     .thenComparing(TopologyGraph.NextHopEdge::segmentId).thenComparing(TopologyGraph.NextHopEdge::toNodeId));
 
+            logPrefixSources();
+
             int applied = (int) overrideResults.stream().filter(r -> r.status() != OverrideStatus.NO_MATCH).count();
             var counts = new TopologyGraph.Counts(devices.size(), withoutInventory, nodes.size(),
                     (int) nodes.stream().filter(n -> n.kind() == NodeKind.CLUSTER_UNIT).count(),
@@ -204,6 +216,21 @@ public final class TopologyBuilder {
             return new TopologyGraph(input.snapshotId(), input.builtAt(), nodes, segments, attachments, conflicts,
                     overrideResults, edges, counts, fingerprints(devices), disputedAddresses, standbyGateways,
                     fabricPolicies);
+        }
+
+        /** Counts only: no address, name or network is written. */
+        private void logPrefixSources() {
+            Map<PrefixSource, Integer> counts = new java.util.EnumMap<>(PrefixSource.class);
+            prefixSources.values().forEach(s -> counts.merge(s, 1, Integer::sum));
+            StringBuilder line = new StringBuilder("[TOPOLOGY_PREFIX_SOURCES]");
+            for (PrefixSource source : PrefixSource.values()) {
+                line.append(' ').append(source.name().toLowerCase(Locale.ROOT)).append('=')
+                        .append(counts.getOrDefault(source, 0).intValue());
+            }
+            long agree = managementAgrees.values().stream().filter(a -> a).count();
+            line.append(" management_agrees=").append(agree).append(" management_differs=")
+                    .append(managementAgrees.size() - agree);
+            LOG.log(System.Logger.Level.INFO, line.toString());
         }
 
         // ---- switches: routing-only units, one node per VRF (switch-nodes amendment 2026-12-24) --------------------
@@ -662,25 +689,37 @@ public final class TopologyBuilder {
                         if (host.isEmpty()) {
                             continue;
                         }
-                        Optional<Ipv4Prefix> prefix = host.get().prefix()
-                                .or(() -> connectedPrefix(ctx.get(), iface.name(), host.get().host()));
-                        boolean managementDerived = false;
-                        if (prefix.isEmpty() && InventoryAddress.ROLE_CLUSTER_VIRTUAL.equals(address.role())) {
-                            Integer length = managementMasks.get(host.get().hostText());
-                            if (length != null) {
-                                prefix = Optional.of(new Ipv4Prefix(host.get().host(), length));
-                                managementDerived = true;
-                            }
+                        String addressKey = nodeId + "|" + iface.name() + "|" + host.get().hostText();
+                        Optional<Ipv4Prefix> prefix = host.get().prefix();
+                        PrefixSource source = PrefixSource.ADDRESS;
+                        if (prefix.isEmpty()) {
+                            Optional<RouteNetworks.Found> routed = RouteNetworks.find(ctx.get(), iface.name(),
+                                    host.get().hostText());
+                            prefix = routed.flatMap(f -> Ipv4Prefix.parse(f.cidr()));
+                            source = routed.filter(RouteNetworks.Found::withoutNextHop).isPresent()
+                                    ? PrefixSource.ROUTE_WITHOUT_NEXT_HOP : PrefixSource.CONNECTED_ROUTE;
+                        }
+                        Integer managementLength = InventoryAddress.ROLE_CLUSTER_VIRTUAL.equals(address.role())
+                                ? managementMasks.get(host.get().hostText()) : null;
+                        if (prefix.isEmpty() && managementLength != null) {
+                            prefix = Optional.of(new Ipv4Prefix(host.get().host(), managementLength));
+                            source = PrefixSource.MANAGEMENT;
+                        } else if (prefix.isPresent() && managementLength != null) {
+                            managementAgrees.put(addressKey, prefix.get().length() == managementLength);
                         }
                         if (prefix.isEmpty()) {
+                            prefixSources.put(addressKey, PrefixSource.UNKNOWN);
                             conflict(ConflictKind.ADDRESS_PREFIX_UNKNOWN, Optional.of(d.deviceId()), Optional.empty(),
                                     Optional.of(context), Optional.empty(), Optional.empty(), List.of(nodeId));
                             continue;
                         }
+                        prefixSources.put(addressKey, source);
+                        boolean managementDerived = source == PrefixSource.MANAGEMENT;
+                        boolean fromRouteWithoutNextHop = source == PrefixSource.ROUTE_WITHOUT_NEXT_HOP;
                         Ipv4Prefix.HostAddress withLength = new Ipv4Prefix.HostAddress(host.get().host(),
                                 Optional.of(prefix.get().length()));
                         final Optional<Ipv4Prefix> bound = prefix;
-                        boolean corroborated = !managementDerived && ctx.get().routes().stream().anyMatch(r -> isConnected(r)
+                        boolean corroborated = !managementDerived && !fromRouteWithoutNextHop && ctx.get().routes().stream().anyMatch(r -> isConnected(r)
                                 && r.interfaceName().filter(iface.name()::equals).isPresent()
                                 && Ipv4Prefix.parse(r.destination()).filter(bound.get()::equals).isPresent());
                         boolean warp = checkPoint && iface.name().toLowerCase(Locale.ROOT).startsWith(WARP_PREFIX);
