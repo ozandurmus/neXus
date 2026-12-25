@@ -15,8 +15,9 @@ import com.securityexpert.nexus.ui2.persistence.device.DeviceSummaryRecord;
 
 /**
  * A Check Point virtual system found by the exact name its gateways report for it ({@code Name (VSID n)} in the latest
- * inventory run). The one rule for the rule queries and Source reach: the name must be reported by the members of exactly
- * one cluster or standalone gateway, each with the same VSID. No pattern match and no guessed VSID. Lives for one run.
+ * inventory run). The one rule for the rule queries and Source reach (its networks and its topology unit): the name must be
+ * reported by the members of exactly one cluster or standalone gateway, each with the same VSID. No pattern match and no
+ * guessed VSID. Lives for one run.
  */
 public final class VirtualSystemLookup {
 
@@ -28,7 +29,15 @@ public final class VirtualSystemLookup {
     }
 
     /** A virtual system as one gateway reports it; {@code owner} is its cluster, or the gateway when it has none. */
-    private record Reported(String owner, String vsid, InventoryRun run) {
+    private record Reported(String owner, String deviceId, String vsid, InventoryRun run) {
+    }
+
+    /** One gateway that reports a name, with the VSID it reports for it. */
+    public record Reporting(String deviceId, String vsid) {
+    }
+
+    /** The one virtual system of a name: its VSID and the gateways that report it. */
+    public record Located(String vsid, List<String> deviceIds) {
     }
 
     private final Map<String, List<Reported>> reported = new HashMap<>();
@@ -43,7 +52,8 @@ public final class VirtualSystemLookup {
             for (String part : run.virtualSystems().get().split(", ")) {
                 Matcher m = VIRTUAL_SYSTEM.matcher(part);
                 if (!m.matches()) continue;
-                reported.computeIfAbsent(m.group(1), k -> new ArrayList<>()).add(new Reported(owner, m.group(2), run));
+                reported.computeIfAbsent(m.group(1), k -> new ArrayList<>())
+                        .add(new Reported(owner, device.deviceId(), m.group(2), run));
             }
         }
     }
@@ -53,15 +63,28 @@ public final class VirtualSystemLookup {
         return hint != null && hint.toLowerCase(Locale.ROOT).contains("check");
     }
 
-    /** Empty: no such name, two unrelated owners or two VSIDs report it, or no reporting member's run holds the context. */
-    public List<Held> find(String name) {
+    /** Every gateway that reports this name; empty: no gateway does. */
+    public List<Reporting> reports(String name) {
+        return reported.getOrDefault(name, List.of()).stream().map(r -> new Reporting(r.deviceId(), r.vsid()))
+                .toList();
+    }
+
+    /** Empty: no such name, or two unrelated owners or two VSIDs report it. */
+    public Optional<Located> locate(String name) {
         List<Reported> found = reported.getOrDefault(name, List.of());
         if (found.stream().map(Reported::owner).distinct().count() != 1
                 || found.stream().map(Reported::vsid).distinct().count() != 1) {
-            return List.of();
+            return Optional.empty();
         }
+        return Optional.of(new Located(found.get(0).vsid(),
+                found.stream().map(Reported::deviceId).distinct().toList()));
+    }
+
+    /** Empty: {@link #locate} finds no one virtual system, or no reporting member's run holds its context. */
+    public List<Held> find(String name) {
+        if (locate(name).isEmpty()) return List.of();
         List<Held> out = new ArrayList<>();
-        for (Reported member : found) {
+        for (Reported member : reported.get(name)) {
             for (InventoryContext context : member.run().contexts()) {
                 if (member.vsid().equals(context.context())) out.add(new Held(context, member.run().collectedAt()));
             }

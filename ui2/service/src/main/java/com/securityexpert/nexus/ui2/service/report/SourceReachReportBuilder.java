@@ -265,6 +265,14 @@ public final class SourceReachReportBuilder implements ReportBuilder {
     static final String METHOD = "source_reach_method";
     static final String PATHS = "source_reach_paths";
     static final int PATH_CAP = 5_000;
+    /**
+     * Rule and destination rows the report computes per source address (the screen keeps
+     * {@link SourceReachEvaluator#MAX_ROWS}); one source at the limit fills {@link #MATRIX_CAP}. Time and memory grow with
+     * rows times firewall policies.
+     */
+    static final int REPORT_ROWS = 5_000;
+    /** Route walks of one report, so that the walk limit does not end it before the row limit does. */
+    static final int REPORT_WALKS = 5_000;
     private static final String FIREWALL_COLUMN = "fw_";
     /** Sources one run takes. */
     public static final int MAX_SOURCES = 20;
@@ -366,15 +374,24 @@ public final class SourceReachReportBuilder implements ReportBuilder {
     }
 
     /**
-     * @param carried per target device id whose networks are a virtual system's: the oldest run of the gateways that carry
-     *                it, which is the age of that evidence
+     * @param carried        per target device id whose networks are a virtual system's: the oldest run of the gateways that
+     *                       carry it, which is the age of that evidence
+     * @param virtualSystems {@code null} when no target may be a virtual system
      */
-    private record Networks(List<Network> list, Map<String, Instant> carried) {
+    private record Networks(List<Network> list, Map<String, Instant> carried, VirtualSystemLookup virtualSystems) {
     }
 
     /**
-     * The interface networks of every policy's targets. A Check Point target without an inventory run of its own, or bound
-     * to a virtual system, takes the networks its gateways hold for the virtual system of exactly its name
+     * A Check Point target that may stand for a virtual system: it has no inventory run of its own, or it is bound to a
+     * virtual system.
+     */
+    static boolean mayBeVirtualSystem(String vendor, InventoryRun run, PolicySnapshot.Target target) {
+        return "CP".equals(vendor) && target.name() != null && !target.name().isEmpty()
+                && (run == null || target.context() != null && !target.context().isEmpty());
+    }
+
+    /**
+     * The interface networks of every policy's targets. A target that {@link #mayBeVirtualSystem} takes the networks its gateways hold for the virtual system of exactly its name
      * ({@link VirtualSystemLookup}); a name not found there adds nothing.
      */
     private static Networks networks(Source source, List<PolicySnapshot.Metadata> policies,
@@ -385,8 +402,7 @@ public final class SourceReachReportBuilder implements ReportBuilder {
         for (PolicySnapshot.Metadata policy : policies) {
             for (PolicySnapshot.Target target : policy.targets()) {
                 InventoryRun run = target.deviceId() == null ? null : runs.get(target.deviceId());
-                if ("CP".equals(policy.vendor()) && target.name() != null && !target.name().isEmpty()
-                        && (run == null || target.context() != null && !target.context().isEmpty())) {
+                if (mayBeVirtualSystem(policy.vendor(), run, target)) {
                     if (virtualSystems == null) virtualSystems = virtualSystems(source, listed, runs);
                     List<VirtualSystemLookup.Held> held = virtualSystems.find(target.name());
                     if (!held.isEmpty()) {
@@ -405,7 +421,7 @@ public final class SourceReachReportBuilder implements ReportBuilder {
                 }
             }
         }
-        return new Networks(out, carried);
+        return new Networks(out, carried, virtualSystems);
     }
 
     /** The gateways' latest runs, those of policy targets not read a second time. */
@@ -482,7 +498,7 @@ public final class SourceReachReportBuilder implements ReportBuilder {
     /** The answer of one run before it is written: the report and the screen are two writings of this. */
     record Computed(Pasted pasted, List<PolicySnapshot.Metadata> catalog, List<PolicySnapshot.Metadata> firewalls,
             Map<String, DeviceSummaryRecord> devices, List<String> targets, Map<String, InventoryRun> runs,
-            Map<String, Instant> carried, List<Network> networks, List<NoEntry> noEntry,
+            Map<String, Instant> carried, VirtualSystemLookup virtualSystems, List<Network> networks, List<NoEntry> noEntry,
             Map<String, PolicySnapshot.Metadata> used, Set<String> unavailable, List<Group> groups, int evaluated) {
 
         /** When the inventory behind a target's networks was collected; {@code null}: none is stored. */
@@ -512,10 +528,11 @@ public final class SourceReachReportBuilder implements ReportBuilder {
      * Which policy the traffic of each source enters, and what that and every other firewall policy decide.
      *
      * @param given      the chosen entry policy; {@code null}: the one the inventory names per source
+     * @param rowLimit   rule and destination rows computed per source address; the rows beyond are counted, not computed
      * @param checkpoint run between the steps; a caller with a time limit throws from it
      */
     static Computed compute(Source source, String sourceAddresses, String given, List<DeviceSummaryRecord> listed,
-            Instant now, Runnable checkpoint) {
+            Instant now, int rowLimit, Runnable checkpoint) {
         Pasted pasted = parse(sourceAddresses);
 
         List<PolicySnapshot.Metadata> catalog = source.catalog();
@@ -568,7 +585,7 @@ public final class SourceReachReportBuilder implements ReportBuilder {
             List<PolicySnapshot.Metadata> others = firewalls.stream().filter(p -> !p.id().equals(chosen.getKey())).toList();
             List<Answer> answers = evaluate(source, chosen.getValue(), entry.get(), others,
                     subnets.getOrDefault(chosen.getKey(), List.of()).stream().map(Intervals::text).distinct().toList(),
-                    now, used, unavailable, cells, checkpoint);
+                    now, rowLimit, used, unavailable, cells, checkpoint);
             Map<Answer, List<String>> same = new LinkedHashMap<>();
             for (int i = 0; i < answers.size(); i++) {
                 same.computeIfAbsent(answers.get(i), k -> new ArrayList<>()).add(chosen.getValue().get(i));
@@ -577,8 +594,8 @@ public final class SourceReachReportBuilder implements ReportBuilder {
             same.forEach((answer, sources) -> groups.add(new Group(sources, entry.get(), answer.rows(), answer.entryRules(),
                     answer.destinationAny(), answer.rowsLeftOut())));
         }
-        return new Computed(pasted, catalog, firewalls, devices, targets, runs, found.carried(), networks, noEntry, used,
-                unavailable, groups, evaluated);
+        return new Computed(pasted, catalog, firewalls, devices, targets, runs, found.carried(), found.virtualSystems(),
+                networks, noEntry, used, unavailable, groups, evaluated);
     }
 
     /** Each group split by what the routes make of its sources. */
@@ -621,7 +638,7 @@ public final class SourceReachReportBuilder implements ReportBuilder {
         Source source = data.sourceReach();
         Masking mask = ctx.caller().maskedView() ? source.masking() : Masking.NONE;
         Computed computed = compute(source, ctx.parameters().sourceAddresses(), ctx.parameters().policyId(), data.devices(),
-                ctx.now(), () -> { });
+                ctx.now(), REPORT_ROWS, () -> { });
         Pasted pasted = computed.pasted();
         List<PolicySnapshot.Metadata> catalog = computed.catalog();
         List<PolicySnapshot.Metadata> firewalls = computed.firewalls();
@@ -640,9 +657,9 @@ public final class SourceReachReportBuilder implements ReportBuilder {
         Map<String, String> labels = labels(catalog, devices, mask);
 
         TopologyGraph graph = source.topology().orElse(null);
-        RouteFollower follower = graph == null ? null : new RouteFollower(graph, ctx.now(), RouteFollower.DEFAULT_WALKS);
-        Map<String, List<String>> unitPolicies = graph == null ? Map.of()
-                : SourceReachPaths.unitPolicies(graph, firewalls, runs::get);
+        RouteFollower follower = graph == null ? null : new RouteFollower(graph, ctx.now(), REPORT_WALKS);
+        SourceReachPaths.UnitPolicies unitPolicies = graph == null ? SourceReachPaths.UnitPolicies.NONE
+                : SourceReachPaths.unitPolicies(graph, firewalls, runs::get, computed.virtualSystems());
 
         List<String> notices = new ArrayList<>();
         notices.add("Path results follow the collected routes from the entry firewall; NAT is not applied to the walk. "
@@ -691,7 +708,7 @@ public final class SourceReachReportBuilder implements ReportBuilder {
                     + named(unavailable.stream().map(labels::get).sorted().toList()));
         }
 
-        List<Followed> followed = follow(computed, follower, unitPolicies);
+        List<Followed> followed = follow(computed, follower, unitPolicies.byUnit());
 
         List<String> tufinRuns = ctx.parameters().tufinRunIds();
         SourceReachTufin tufin = new SourceReachTufin(source.tufinAnswers(tufinRuns),
@@ -754,7 +771,7 @@ public final class SourceReachReportBuilder implements ReportBuilder {
 
     /** The other policies are read a few at a time; each source's rows gather one cell per policy. */
     private static List<Answer> evaluate(Source source, List<String> sources, PolicySnapshot entry,
-            List<PolicySnapshot.Metadata> others, List<String> subnets, Instant now,
+            List<PolicySnapshot.Metadata> others, List<String> subnets, Instant now, int rowLimit,
             Map<String, PolicySnapshot.Metadata> used, Set<String> unavailable,
             Map<SourceReachResult.Cell, SourceReachResult.Cell> cells, Runnable checkpoint) {
         SourceReachInput.Policy in = new SourceReachInput.Policy(entry);
@@ -773,7 +790,7 @@ public final class SourceReachReportBuilder implements ReportBuilder {
                 batch.add(new SourceReachInput.Policy(snapshot.get()));
             }
             var result = SourceReachEvaluator.evaluate(new SourceReachInput(sources, in, batch, subnets, now,
-                    SourceReachInput.DEFAULT_WORK), checkpoint).sources();
+                    SourceReachInput.DEFAULT_WORK, rowLimit), checkpoint).sources();
             if (first == null) {
                 first = result;
                 result.forEach(a -> {
@@ -1224,12 +1241,12 @@ public final class SourceReachReportBuilder implements ReportBuilder {
             add.accept("Tufin accesses answered / not answered / not asked", tufin.answered() + " / " + tufin.failed() + " / "
                     + notAsked);
             add.accept("Topology snapshot built", graph == null ? "none held" : graph.builtAt().toString());
-            add.accept("Route walks computed (limit " + RouteFollower.DEFAULT_WALKS + ")", Integer.toString(walks));
+            add.accept("Route walks computed (limit " + REPORT_WALKS + ")", Integer.toString(walks));
             add.accept("Entry policy", "Chosen in the request, or the one policy whose firewall has an interface on the "
                     + "source's narrowest connected network in the inventory.");
             add.accept("Virtual systems", "A Check Point virtual firewall without an inventory of its own has the networks "
-                    + "of the gateways that report a virtual system of exactly its name; a name two unrelated gateways "
-                    + "report is not used.");
+                    + "of the gateways that report a virtual system of exactly its name, and its policy belongs to their "
+                    + "topology unit of that VSID; a name two unrelated gateways report is not used.");
             add.accept("Destination is behind", "Named only when the destination lies in the interface network of exactly one "
                     + "policy's firewalls.");
             add.accept("Unknown results", "Zone or interface limited rules are not resolved (zone networks are not read), and an "
@@ -1240,6 +1257,7 @@ public final class SourceReachReportBuilder implements ReportBuilder {
                             .filter(r -> Boolean.FALSE.equals(r.enabled())).count()).sum()));
             add.accept("Entry rules with destination ANY, in no row",
                     Integer.toString(groups.stream().mapToInt(Group::destinationAny).sum()));
+            add.accept("Rows computed per source address, at most", Integer.toString(REPORT_ROWS));
             add.accept("Destinations beyond the limit, not computed",
                     Integer.toString(groups.stream().mapToInt(Group::rowsLeftOut).sum()));
             add.accept("Pasted entries that are no address", Integer.toString(pasted.unreadable().size()));
@@ -1353,7 +1371,8 @@ public final class SourceReachReportBuilder implements ReportBuilder {
             boolean limit = line.problem() == SourceReachPaths.Problem.NOT_COMPUTED;
             List<String> answers = judged.stream().map(this::answer).distinct().toList();
             String walkSays = answers.size() == 1 ? answers.get(0) : "the equal routes differ: " + join(answers, " | ");
-            String notWalked = (limit ? "not computed: " : "path not known: ") + line.problem().words;
+            String problem = firewalls.problemWords(line.problem(), entry);
+            String notWalked = (limit ? "not computed: " : "path not known: ") + problem;
             String tableSays = tableText(line, resolved.check());
             boolean contradicted = resolved.check() != null && resolved.check().contradicts();
             boolean otherReturn = walked && line.walk().returnDiffers() && result == SourceReachPaths.Result.TO_BE_CHECKED;
@@ -1381,7 +1400,7 @@ public final class SourceReachReportBuilder implements ReportBuilder {
             String path = judged.isEmpty() ? "not followed"
                     : join(judged.stream().map(j -> path(j.way())).distinct().toList(), " | ");
             String end = walked ? join(line.walk().ways().stream().map(this::end).distinct().toList(), " | ")
-                    : line.problem().words;
+                    : problem;
             String decisions = judged.isEmpty() ? entryDecides
                     : join(judged.stream().map(this::decisions).distinct().toList(), " | ");
             boolean noWay = found.kind() == SourceReachFirewalls.Kind.TO_BE_CHECKED && resolved.leftTopology()

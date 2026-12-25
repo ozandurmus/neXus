@@ -24,6 +24,7 @@ import com.securityexpert.nexus.ui2.accesspath.rulequery.Intervals;
 import com.securityexpert.nexus.ui2.persistence.accesspath.AccessPathStore;
 import com.securityexpert.nexus.ui2.persistence.device.inventory.InventoryAddress;
 import com.securityexpert.nexus.ui2.persistence.device.inventory.InventoryContext;
+import com.securityexpert.nexus.ui2.persistence.device.inventory.InventoryHaFact;
 import com.securityexpert.nexus.ui2.persistence.device.inventory.InventoryInterface;
 import com.securityexpert.nexus.ui2.persistence.device.inventory.InventoryRoute;
 import com.securityexpert.nexus.ui2.persistence.ipam.DcNetworkRepository;
@@ -137,7 +138,7 @@ class SourceReachReportBuilderTest {
             if (!routed) return Optional.empty();
             var facts = data.devices.stream().filter(d -> switches.stream().noneMatch(w -> w.deviceId().equals(d.deviceId())))
                     .map(d -> new TopologyInput.DeviceFacts(d.deviceId(), "check_point",
-                    d.observedHostname(), Optional.empty(), Optional.ofNullable(runs.get(d.deviceId())))).toList();
+                    d.observedHostname(), d.clusterMemberRef(), Optional.ofNullable(runs.get(d.deviceId())))).toList();
             return Optional.of(TopologyBuilder.build(new TopologyInput("tps-source-reach", ReportFixtures.NOW, facts,
                     List.of(), new byte[32], List.of(), Map.of(), switches)));
         }
@@ -264,6 +265,44 @@ class SourceReachReportBuilderTest {
             return new InventoryContext(context, List.of(new InventoryInterface("i-" + id + context, "eth" + context,
                     Optional.empty(), InventoryInterface.KIND_PHYSICAL, InventoryInterface.STATE_UP, List.of(address),
                     Optional.empty(), Optional.empty(), Optional.empty())), List.of());
+        }
+
+        /**
+         * One member of a VSX cluster that carries two virtual systems, VSID 2 (client network, transit) and VSID 3
+         * (transit, server network), with the cluster addresses; the first member is the active one.
+         */
+        Estate vsxMember(String id, String role, String virtualSystems) {
+            routed = true;
+            data.devices.add(ReportFixtures.device(id, "synthetic-raw-" + id, "check_point", "gateway",
+                    "synthetic-raw-cluster", true, null));
+            InventoryContext first = virtualContext(id, "2", List.of("eth1=192.0.2.1/24", "eth2=203.0.113.1/29"),
+                    "198.51.100.0/24 203.0.113.2 eth2");
+            InventoryContext second = virtualContext(id, "3", List.of("eth3=203.0.113.2/29", "eth4=198.51.100.1/24"),
+                    "192.0.2.0/24 203.0.113.1 eth3");
+            runs.put(id, new InventoryRun("run-" + id, id, "job-" + id, ReportFixtures.NOW.minus(Duration.ofHours(2)), 2,
+                    List.of(first, second),
+                    List.of(new InventoryHaFact("ha-" + id, InventoryContext.PHYSICAL, role, Optional.empty(),
+                            InventoryHaFact.SOURCE_CP_CPHAPROB_STAT)),
+                    Optional.of(virtualSystems)));
+            return this;
+        }
+
+        private InventoryContext virtualContext(String id, String context, List<String> interfaces, String statik) {
+            List<InventoryInterface> faces = new ArrayList<>();
+            List<InventoryRoute> routes = new ArrayList<>();
+            for (String text : interfaces) {
+                String[] part = text.split("=");
+                var address = new InventoryAddress("a-" + id + part[0], part[1], InventoryAddress.FAMILY_IPV4,
+                        InventoryAddress.ROLE_CLUSTER_VIRTUAL);
+                faces.add(new InventoryInterface("i-" + id + part[0], part[0], Optional.empty(),
+                        InventoryInterface.KIND_PHYSICAL, InventoryInterface.STATE_UP, List.of(address), Optional.empty(),
+                        Optional.empty(), Optional.empty()));
+                var network = Intervals.network(part[1]).orElseThrow();
+                routes.add(route(id + context, routes.size(), network.text(), null, part[0], false));
+            }
+            String[] part = statik.split(" ");
+            routes.add(route(id + context, routes.size(), part[0], part[1], part[2], false));
+            return new InventoryContext(context, faces, routes);
         }
 
         Estate add(String name, Policy policy) {
@@ -764,6 +803,91 @@ class SourceReachReportBuilderTest {
         assertEquals(List.of(), screen(estate, CLIENT, null, false).get("policiesWithoutNetworks"));
     }
 
+    // ------------------------------------------------------------------ paths through virtual firewalls
+
+    private static final String VS_A = "synthetic-raw-vs-a";
+    private static final String VS_B = "synthetic-raw-vs-b";
+
+    private static Policy firstSystemPolicy() {
+        Policy entry = new Policy(ENTRY, "CP").onVirtualSystem("vs-obj-a", VS_A);
+        entry.rule("synthetic-raw-rule-web", "Accept", List.of(entry.host("synthetic-raw-host-client", CLIENT)),
+                List.of(entry.host("synthetic-raw-host-server", SERVER)), List.of(entry.tcp("443"), entry.tcp("8080")));
+        return entry.cleanup();
+    }
+
+    /** Two VSX cluster members that carry two virtual systems, one policy per virtual system. */
+    private Estate twoVirtualSystems(String reportedByBoth) {
+        Policy inner = new Policy(EDGE, "CP").onVirtualSystem("vs-obj-b", VS_B);
+        inner.rule("synthetic-raw-rule-inner", "Accept", List.of("any"),
+                List.of(inner.host("synthetic-raw-host-server", SERVER)), List.of(inner.tcp("443")));
+        return new Estate().virtualSystemObject("vs-obj-a", VS_A).virtualSystemObject("vs-obj-b", VS_B)
+                .vsxMember("gw-1", "active", reportedByBoth).vsxMember("gw-2", "standby", reportedByBoth)
+                .add("synthetic-raw-policy-entry", firstSystemPolicy())
+                .add("synthetic-raw-policy-inner", inner.cleanup());
+    }
+
+    private static final String BOTH = VS_A + " (VSID 2), " + VS_B + " (VSID 3)";
+
+    @Test
+    void theWalkStartsAtAVirtualFirewallAndCrossesTheSecondOneWithItsPolicy() {
+        Estate estate = twoVirtualSystems(BOTH);
+
+        ReportDocument doc = estate.raw(CLIENT, null);
+
+        assertEquals("PARTLY", only(doc, "result"), only(doc, "answer"));
+        assertEquals("synthetic-raw-gw-1 (context 2) > synthetic-raw-gw-1 (context 3)", only(doc, "path"));
+        assertEquals("synthetic-raw-gw-1 (context 2): PASSES; synthetic-raw-gw-1 (context 3): PARTLY",
+                only(doc, "decisions"));
+        assertTrue(only(doc, "answer").contains("dropped at synthetic-raw-gw-1 (context 3) by rule 2 "
+                + "synthetic-raw-rule-cleanup-" + EDGE + " (tcp/8080)"), only(doc, "answer"));
+        assertEquals("1", ReportFixtures.kpis(doc, "source_reach").get("Path result lines PARTLY"));
+
+        Map<String, Object> answer = screen(estate, CLIENT, null, false);
+        assertEquals(EDGE, list(answer, "rows").get(0).get("behind"));
+        assertEquals("PARTLY", list(answer, "rows").get(0).get("result"));
+    }
+
+    @Test
+    void aVirtualEntryFirewallWhoseNameTwoVsidsReportTiesToNoUnitAndTheLineSaysWhy() {
+        // The first member reports the entry name with VSID 2, the second with VSID 3.
+        Estate estate = new Estate().virtualSystemObject("vs-obj-a", VS_A)
+                .vsxMember("gw-1", "active", VS_A + " (VSID 2)").vsxMember("gw-2", "standby", VS_A + " (VSID 3)")
+                .add("synthetic-raw-policy-entry", firstSystemPolicy());
+
+        ReportDocument doc = estate.raw(CLIENT, ENTRY);
+
+        assertEquals("path not known: the entry firewall is not in the topology: " + SourceReachPaths.NAME_NOT_ONE,
+                only(doc, "answer"));
+        String note = (String) list(screen(estate, CLIENT, ENTRY, false), "rows").get(0).get("firewallNote");
+        assertTrue(note.contains(SourceReachPaths.NAME_NOT_ONE), note);
+    }
+
+    @Test
+    void anEntryFirewallNoGatewayReportsSaysSo() {
+        Estate estate = twoVirtualSystems(VS_B + " (VSID 3)");
+
+        ReportDocument doc = estate.raw(CLIENT, ENTRY);
+
+        // The second system's network names the destination firewall; the walk's column still says why there is none.
+        assertEquals("the entry firewall is not in the topology: " + SourceReachPaths.NAME_NOT_REPORTED,
+                only(doc, "end"));
+    }
+
+    @Test
+    void anAmbiguousSecondVirtualFirewallStaysUnknownWithItsReason() {
+        Estate estate = twoVirtualSystems(BOTH);
+        // An unrelated gateway reports the second name too.
+        estate.vsxGateway("gw-3", null, VS_B + " (VSID 7)", "198.18.9.1/24");
+
+        ReportDocument doc = estate.raw(CLIENT, null);
+
+        assertEquals("RULES UNKNOWN", only(doc, "result"), only(doc, "answer"));
+        assertTrue(only(doc, "decisions").contains("synthetic-raw-gw-1 (context 3): UNKNOWN (no stored policy is proven "
+                + "for this firewall: " + SourceReachPaths.NAME_NOT_ONE + ")"), only(doc, "decisions"));
+        String note = (String) list(screen(estate, CLIENT, null, false), "rows").get(0).get("firewallNote");
+        assertTrue(note.contains("Rules not known on the path: " + SourceReachPaths.NAME_NOT_ONE), note);
+    }
+
     // ------------------------------------------------------------------ paths
 
     private static final String ENTRY_FW = "FW-TANGO-01";
@@ -1239,6 +1363,30 @@ class SourceReachReportBuilderTest {
         assertEquals(List.of("198.51.100.0/25"), followed.parts().stream().map(p -> p.addresses().text()).toList());
         assertEquals("198.51.100.128/25", followed.notComputed().text());
         assertEquals(1, follower.walks());
+    }
+
+    @Test
+    void theReportComputesMoreRowsThanTheScreenAndTheScreenSaysHowManyItLeftOut() {
+        Policy entry = new Policy(ENTRY, "CP").on("dev-a", ENTRY_FW);
+        entry.host("client", CLIENT);
+        List<String> destinations = new ArrayList<>();
+        for (int i = 0; i < 2_400; i++) destinations.add(entry.host("host-" + i, "198.51.100." + (2 + i % 120)));
+        entry.rule("permit", "Accept", List.of("client"), destinations, List.of(entry.tcp("443")));
+        Estate estate = inLine(entry.cleanup(), pathSecond(EDGE, "dev-b", SECOND_FW, "443"));
+
+        long started = System.nanoTime();
+        ReportDocument doc = assertTimeout(TestTimeouts.scaled(Duration.ofSeconds(40)), () -> estate.raw(CLIENT, null));
+        System.out.println("source reach report, 2400 rows, 2 firewalls: "
+                + Duration.ofNanos(System.nanoTime() - started).toMillis() + " ms");
+
+        assertEquals(2_400, table(doc, SourceReachReportBuilder.PATHS).rows().size());
+        assertEquals(2_400, table(doc, SourceReachReportBuilder.MATRIX).rows().size());
+        assertFalse(doc.notices().stream().anyMatch(n -> n.contains("more destinations were not computed")),
+                doc.notices().toString());
+        assertTrue(column(doc, "result").stream().allMatch("WORKS"::equals));
+
+        Map<String, Object> answer = screen(estate, CLIENT, null, false);
+        assertEquals(400, list(answer, "groups").get(0).get("destinationsNotComputed"));
     }
 
     @Test

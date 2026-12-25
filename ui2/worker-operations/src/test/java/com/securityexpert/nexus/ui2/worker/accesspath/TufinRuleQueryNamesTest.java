@@ -352,6 +352,20 @@ class TufinRuleQueryNamesTest {
         assertEquals(List.of(), holder.facts().interfaceNetworks());
     }
 
+    @Test
+    void aPolicyBoundVirtualSystemHoldsTheNetworksItsGatewaysReportForItsName() {
+        device("d1", "check_point", "FW-TANGO-04", null, null);
+        vsInventory("d1", "synthetic-target (VSID 3)", context("physical", null, "198.51.100.1/24", null),
+                context("3", null, "203.0.113.1/24", null));
+        policy("CP", "synthetic-policy", "DOM-SYNTHETIC", "vs-object/synthetic-virtual-system");
+
+        EstateFacts.Holder holder = estate().holder(List.of("DOM-SYNTHETIC"), FirewallContext.Family.CHECK_POINT);
+
+        assertEquals(0, holder.unknown());
+        assertEquals(List.of("203.0.113.0/24"), holder.facts().interfaceNetworks());
+        assertEquals(SEEN, holder.facts().collectedAt());
+    }
+
     // ------------------------------------------------------------------ names
 
     private void twoGateways() {
