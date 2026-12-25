@@ -29,6 +29,8 @@ CODEQL_WORKFLOW_PATH = Path(__file__).resolve().parents[2] / ".github" / "workfl
 ACTION_SHA_RE = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_./-]+@[0-9a-f]{40}$")
 
 FULL_SUITE_LINE = "run: python -m pytest -q -n auto --dist worksteal"
+NIGHTLY_JOBS = ("nightly-scripts", "nightly-java-unit", "nightly-integration", "nightly-frontend-check",
+                "nightly-vitest", "full-regression")
 
 
 def _read_workflow() -> str:
@@ -64,6 +66,12 @@ def test_workflow_yaml_parses():
         "targeted-regression",
         "integration",
         "dependency-scan",
+        # 2026-12-25: the nightly full regression in parallel jobs; `full-regression` is their verdict.
+        "nightly-scripts",
+        "nightly-java-unit",
+        "nightly-integration",
+        "nightly-frontend-check",
+        "nightly-vitest",
     }
 
 
@@ -169,17 +177,18 @@ def test_component_selections_are_explicit_and_separate():
 
 def test_full_regression_runs_nightly_and_on_manual_dispatch_only():
     """PO 2026-11-24: the delivery Mac's pretest runs the suite before the merge; GitHub runs the full suite nightly
-    and on dispatch, never per PR or push."""
+    and on dispatch, never per PR or push. Which job holds what: test_nightly_regression.py."""
     text = _read_workflow()
-    full_block = _job_block(text, "full-regression")
-    assert "needs: regression-scope" in full_block
-    assert "if: always() && (github.event_name == 'workflow_dispatch' || github.event_name == 'schedule')" in full_block
     assert "cron: '30 0 * * *'" in text
-    assert "github.event_name == 'push'" not in full_block
-    assert "classification == 'full'" not in full_block
-    full_suite_lines = [line.strip() for line in full_block.splitlines() if line.strip() == FULL_SUITE_LINE]
+    for job_id in NIGHTLY_JOBS:
+        block = _job_block(text, job_id)
+        assert "github.event_name == 'workflow_dispatch' || github.event_name == 'schedule'" in block, job_id
+        assert "github.event_name == 'push'" not in block, job_id
+        assert "classification == 'full'" not in block, job_id
+    full_suite_lines = [line.strip() for line in _job_block(text, "nightly-scripts").splitlines()
+                        if line.strip() == FULL_SUITE_LINE]
     assert full_suite_lines, (
-        "the `full-regression` job must still run "
+        "the `nightly-scripts` job must still run "
         "the unrestricted full pytest suite, in parallel (DEV.TEST.1) -- "
         "every test still executes, just distributed across pytest-xdist "
         "workers under one aggregate exit code"
@@ -187,7 +196,7 @@ def test_full_regression_runs_nightly_and_on_manual_dispatch_only():
 
 
 def test_full_regression_job_retains_the_same_cheap_gates():
-    full_block = _job_block(_read_workflow(), "full-regression")
+    full_block = _job_block(_read_workflow(), "nightly-scripts")
     for expected in (
         "python3 tools/privacy/repository_privacy_check.py",
         "python -m pytest -q tools/tests/test_live_project_governance.py",
@@ -273,7 +282,8 @@ def test_all_workflows_pin_actions_by_sha_and_use_no_secrets():
         assert "secrets." not in text, f"{wf_path.name} must not require secrets"
         doc = yaml.safe_load(text)
         for job_name, job in doc.get("jobs", {}).items():
-            assert job.get("timeout-minutes", 10) <= 30, f"{wf_path.name}:{job_name} timeout too high"
+            limit = 40 if job_name in NIGHTLY_JOBS else 30  # G2818: 40 minutes per nightly job, no ship waits
+            assert job.get("timeout-minutes", 10) <= limit, f"{wf_path.name}:{job_name} timeout too high"
             for step in job.get("steps", []):
                 if "uses" in step:
                     assert ACTION_SHA_RE.match(step["uses"]), (
@@ -287,16 +297,17 @@ def test_ci_uses_only_tooling_python_dependencies_and_java_regression():
     for forbidden in ("-r requirements.txt", "-r requirements-console.txt", "compileall", "python main.py", "tests/test_architecture_convergence.py", ":discovery:unitTest"):
         assert forbidden not in commands
     assert "-r requirements-dev.txt" in commands
-    full = _job_block(_read_workflow(), "full-regression")
-    assert "unitTest architectureTest" in full
-    assert "npx tsc --noEmit -p ." in full
-    assert "npx vitest run" in full
-    assert "npm run build" in full
+    assert "nightly_regression.py java" in _job_block(_read_workflow(), "nightly-java-unit")
+    check = _job_block(_read_workflow(), "nightly-frontend-check")
+    assert "npx tsc --noEmit -p ." in check
+    assert "npm run build" in check
+    assert "npx vitest run" in _job_block(_read_workflow(), "nightly-vitest")
 
 
 def test_integration_job_gates_the_merge_against_a_real_postgres_16():
     """2026-11-13: ui2/integration-tests drifted red while it ran only after a `ship --full` merge. The job runs
-    before the merge on every pull request that touches Java, migration or SQL paths, and on manual dispatch; the
+    before the merge on every pull request that touches Java, migration or SQL paths (the nightly and a manual dispatch
+    run the suite in shards, nightly-integration); the
     ship waits for it because it is not a post-merge check. It uses the fixture's UI2_TEST_JDBC_URL carrier against
     a throwaway postgres:16 on the runner -- no password and no secret in the workflow."""
     import sys
@@ -305,7 +316,7 @@ def test_integration_job_gates_the_merge_against_a_real_postgres_16():
 
     workflow = yaml.safe_load(_read_workflow())
     job = workflow["jobs"]["integration"]
-    assert job["if"] == "github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch'"
+    assert job["if"] == "github.event_name == 'pull_request'"
     assert "integration" not in standalone_orchestrate.POST_MERGE_CHECKS
     runs = "\n".join(step.get("run", "") for step in job["steps"])
     assert ":integration-tests:test" in runs
