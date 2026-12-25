@@ -99,7 +99,7 @@ public class ReportConfiguration {
                         .withRuleQueries(ruleQuerySource(ruleQueries.getIfAvailable()))
                         .withSourceReach(SourceReachReportBuilder.Source.of(policyQueries.getIfAvailable(),
                                 inventory.getIfAvailable(), names, addresses, topology.getIfAvailable(),
-                                dataCenterNetworks.getIfAvailable())),
+                                dataCenterNetworks.getIfAvailable(), accessPath.getIfAvailable())),
                 new JooqReportRunStore(transactionBoundary), reportStore(artefactStoreAccess, transactionBoundary),
                 new ReportDocumentMasker(new ReportProjectionMasker(names, addresses)), executor,
                 new ReportAccess(rbac, registry), Clock.systemUTC(),

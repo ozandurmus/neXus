@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import fcntl
 import json
+import os
+import signal
 import subprocess
 import sys
 import time
@@ -349,3 +351,119 @@ def test_two_passes_at_the_same_time_take_a_hand_over_once(world):
         out, err = p.communicate(timeout=120)
         assert p.returncode == 0, (out, err)
     assert len(world.rows()) == 1 and len(world.gate_calls(1)) == 1
+
+
+# ---- a newer hand-over ends the older check ----------------------------------------------------------------------------
+
+# Like harness-gate.sh around lane_harness.py: a bash with an EXIT trap waits for a harness whose step runs in a session of
+# its own, and the harness, when stopped, kills that step hard.
+GATE_STUB = """#!/bin/bash
+trap 'echo "$1" >> "$GATE_CALLS.unlocked"' EXIT
+rc=$(python3 "$GATE_CALLS.harness.py" "$1")
+echo "$1 $rc" >> "$GATE_CALLS.finished"
+"""
+HARNESS_STUB = """import os, signal, subprocess, sys
+step = subprocess.Popen([sys.executable, __file__.replace("harness.py", "step.py"), sys.argv[1]], start_new_session=True,
+                        stdout=subprocess.DEVNULL)
+def stop(*_):
+    os.killpg(step.pid, signal.SIGKILL)
+    sys.exit(1)
+signal.signal(signal.SIGTERM, stop)
+step.wait()
+"""
+STEP_STUB = """import os, signal, sys, time
+base = os.environ["GATE_CALLS"] + "." + sys.argv[1]
+def stop(*_):
+    open(base + ".cleaned", "w").close()
+    sys.exit(0)
+signal.signal(signal.SIGTERM, stop)
+open(base + ".ready", "w").write(str(os.getpid()))
+time.sleep(120)
+"""
+
+
+class Checks:
+    def __init__(self, world):
+        self.world = world
+        for suffix, text in (("harness.py", HARNESS_STUB), ("step.py", STEP_STUB)):
+            Path(f"{world.calls}.{suffix}").write_text(text)
+        stub = Path(world.ops.env["NEXUS_SEAT_GATE"])
+        stub.write_text(GATE_STUB)
+        world.ops.env["NEXUS_SEAT_END_WAIT_S"] = "20"
+        self.steps: list[int] = []
+
+    def started(self, **kw) -> str:
+        lane, _ = self.world.taken_lane(**kw)
+        ready = Path(f"{self.world.calls}.{lane}.ready")
+        end = time.monotonic() + 20
+        while not (ready.exists() and ready.read_text()):
+            assert time.monotonic() < end, "the check did not start"
+            time.sleep(0.05)
+        self.steps.append(int(ready.read_text()))
+        return lane
+
+    def gate_record(self, lane: str) -> Path:
+        return self.world.state / "seat" / "gates" / lane
+
+    @staticmethod
+    def alive(pid: int) -> bool:
+        state = subprocess.run(["ps", "-o", "stat=", "-p", str(pid)], capture_output=True, text=True) \
+            if not Path("/proc/self/stat").exists() else None
+        if state is not None:
+            return bool(state.stdout.strip()) and not state.stdout.strip().startswith("Z")
+        try:
+            return Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[0] != "Z"
+        except OSError:
+            return False
+
+    def stop_all(self) -> None:
+        records = list((self.world.state / "seat" / "gates").glob("*"))
+        pids = [int(r.read_text().split()[0].split("=")[1]) for r in records] + self.steps
+        for pid in pids:
+            try:
+                os.killpg(pid, signal.SIGKILL)
+            except (ProcessLookupError, PermissionError):
+                pass
+
+
+@pytest.fixture
+def checks(world):
+    made = Checks(world)
+    yield made
+    made.stop_all()
+
+
+def test_a_newer_hand_over_ends_the_older_check_and_its_step_cleans_up(world, checks):
+    old = checks.started()
+    gate = int(checks.gate_record(old).read_text().split()[0].split("=")[1])
+    new = checks.started(files={"ui2/route.txt": "better\n"})
+    assert not checks.alive(gate) and not checks.alive(checks.steps[0])
+    assert Path(f"{world.calls}.{old}.cleaned").exists(), "the step took TERM before the harness could kill it"
+    assert old in Path(f"{world.calls}.unlocked").read_text().split()
+    assert not Path(f"{world.calls}.finished").exists(), "the ended gate goes no further"
+    assert "superseded_kind=handover" in (world.state / "ship-queue" / "superseded" / f"{old}.ship").read_text()
+    assert world.log().count(f"ended the check of lane {old}") == 1
+    assert checks.alive(checks.steps[1]) and checks.gate_record(new).exists() and not checks.gate_record(old).exists()
+
+
+def test_a_recycled_process_number_is_not_touched(world, checks):
+    old = checks.started()
+    record = checks.gate_record(old)
+    record.write_text(record.read_text().split("\n")[0] + "\nstarted=another time\n")
+    pid = int(record.read_text().split()[0].split("=")[1])
+    checks.steps.append(pid)   # for the clean-up: the record is dropped
+    checks.started(files={"ui2/route.txt": "better\n"})
+    assert checks.alive(pid) and checks.alive(checks.steps[0])
+    assert not (world.state / "ship-queue" / "superseded" / f"{old}.ship").exists()
+
+
+@pytest.mark.parametrize("case", ["in flight", "no newer hand-over"])
+def test_a_check_that_must_go_on_is_left_alone(world, checks, case):
+    old = checks.started()
+    if case == "in flight":
+        world.record("inflight/D1", old)
+        checks.started(files={"ui2/route.txt": "better\n"})
+    else:
+        world.run("once")
+    assert checks.alive(checks.steps[0]) and checks.gate_record(old).exists()
+    assert "ended the check" not in world.log()

@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { ThemeProvider } from "@mui/material/styles";
 import { m3Theme } from "../src/theme/m3Theme";
 import { SOURCE_REACH_LIMITATION, SourceReachPanel } from "../src/product-modules/policy/SourceReachPanel";
-import type { SourceReachAnswer, SourceReachRow, SourceReachValue } from "../src/auth/adminApi";
+import type { SourceReachAnswer, SourceReachResult, SourceReachRow, SourceReachValue } from "../src/auth/adminApi";
 
 const port = (verdict: "PASSES" | "DROPPED", ports: string, rule: string) => ({
   verdict, ports: [ports], addresses: "198.51.100.7", reason: null,
@@ -11,9 +11,9 @@ const port = (verdict: "PASSES" | "DROPPED", ports: string, rule: string) => ({
 });
 const cell = (policyId: string, value: SourceReachValue, ports: ReturnType<typeof port>[] = []) =>
   ({ policyId, value, reasons: value === "UNKNOWN" ? ["zone evidence not collected"] : [], ports });
-const row = (destination: string, result: SourceReachValue, behind: string | null, others: number[]): SourceReachRow => ({
+const row = (destination: string, result: SourceReachResult, behind: string | null, others: number[]): SourceReachRow => ({
   group: 0, ruleId: "entry-id/web", ruleNumber: "12", ruleName: "RULE-WEB", section: "", sourceProven: true, destination,
-  addresses: "198.51.100.7", services: ["tcp/443", "tcp/8080"], state: "COMPARED", result, behind, entry: 0, others,
+  addresses: "198.51.100.7", services: ["tcp/443", "tcp/8080"], state: "COMPARED", result, behind, crossed: [], firewallNote: null, entry: 0, others,
 });
 
 const answer: SourceReachAnswer = {
@@ -35,8 +35,47 @@ const answer: SourceReachAnswer = {
     cell("edge-id", "UNKNOWN"),
   ],
   moreRows: 0, unresolved: [], unreadable: [], sourcesBeyondLimit: 0, maxSources: 20, policiesNotRead: [],
+  tufin: { accesses: 0, requests: [], beyondLimit: 0, answered: 0, failed: 0 }, dataCenterTableUnread: false,
   policiesWithoutNetworks: [], firewallPolicies: 3,
 };
+
+// The second step: two destinations whose firewall nothing on file names.
+const RUN_ID = "22222222-aaaa-4bbb-8ccc-000000000002";
+const toAsk: SourceReachAnswer = {
+  ...answer,
+  rows: [answer.rows[0], { ...answer.rows[1], firewallNote: "Firewall in front: not known: not asked in Tufin" }],
+  tufin: { accesses: 2, requests: ["192.0.2.10 198.51.100.7 tcp 443\n192.0.2.10 198.51.100.9 any"], beyondLimit: 0, answered: 0, failed: 0 },
+};
+const asked: SourceReachAnswer = {
+  ...answer,
+  counts: { reachable: 1, partly: 1, blocked: 0, undecided: 0, notCompared: 0 },
+  rows: [answer.rows[0], {
+    ...answer.rows[1], result: "NO_OTHER_FIREWALL", firewallNote: "Firewall in front: Tufin's opinion: no other firewall",
+  }],
+  tufin: { accesses: 0, requests: [], beyondLimit: 0, answered: 2, failed: 1 },
+};
+
+/** The access path report beside the source reach stub; `start` holds the run back until the test lets it go. */
+function stubTufin(enabled: boolean, start: Promise<unknown> = Promise.resolve()) {
+  const calls: Call[] = [];
+  vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const path = String(input).split("?")[0];
+    const body = typeof init?.body === "string" ? JSON.parse(init.body) as Record<string, unknown> : null;
+    calls.push({ path, body });
+    if (path.endsWith("/api/v2/policy/devices")) return json({ policies: [], devices: [] });
+    if (path.endsWith("/api/v2/policy/source-reach")) return json(body?.tufinRuns ? asked : toAsk);
+    if (path.endsWith("/api/v2/access-path-reports")) {
+      return init?.method === "POST" ? json({ query: { queryId: "query-1" } }) : json({ enabled, canRun: true, queries: [] });
+    }
+    if (path.endsWith("/queries/query-1/runs")) {
+      await start;
+      return json({ run: { runId: RUN_ID, state: "DONE", pairsDone: 2, pairsTotal: 2, failureCode: null } });
+    }
+    if (path.endsWith("/api/v2/reports/runs")) return json({ run_id: "11111111-run", state: "SUCCEEDED", downloadable: true, error_code: null });
+    return json({});
+  }));
+  return calls;
+}
 
 const json = (body: unknown, status = 200, headers: Record<string, string> = {}) =>
   new Response(JSON.stringify(body), { status, headers });
@@ -180,6 +219,41 @@ describe("Source reach", () => {
     expect(await screen.findByText(/no permit rule of POL-ENTRY \[FW-JULIET-06\] matches/)).toBeInTheDocument();
     expect(screen.getByText(/2 permit rules allow destination ANY/)).toBeInTheDocument();
     expect(screen.getByTestId("source-reach-no-rows")).toHaveTextContent("No destination");
+  });
+
+  it("shows the rules answer first, then asks Tufin and finishes with what it said", async () => {
+    let release = () => {};
+    const calls = stubTufin(true, new Promise<void>(resolve => { release = resolve; }));
+    vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+    await show();
+    expect(await screen.findByText(/Step 2 of 2: asking Tufin, 0 of 2/)).toBeInTheDocument();
+    // The answer from the rules is already on the screen.
+    expect(matrix()).toHaveTextContent("Firewall in front: not known: not asked in Tufin");
+    expect(screen.getByRole("button", { name: "Export" })).toBeDisabled();
+    release();
+    await waitFor(() => expect(matrix()).toHaveTextContent("Firewall in front: Tufin's opinion: no other firewall"));
+    expect(screen.queryByText(/asking Tufin/)).not.toBeInTheDocument();
+    expect(within(matrix()).getByText("no other firewall")).toHaveAttribute("data-value", "NO_OTHER_FIREWALL");
+    expect(screen.getByText("Tufin did not answer 1 of 3 accesses; those rows say so.")).toBeInTheDocument();
+    expect(calls.find(c => c.path.endsWith("/api/v2/access-path-reports") && c.body)?.body)
+      .toEqual({ name: "Source reach", lines: toAsk.tufin.requests[0], save: false });
+    expect(calls.filter(c => c.path.endsWith("/source-reach")).map(c => c.body))
+      .toEqual([{ sources: "192.0.2.10" }, { sources: "192.0.2.10", tufinRuns: RUN_ID }]);
+    await waitFor(() => expect(screen.getByRole("button", { name: "Export" })).toBeEnabled());
+    fireEvent.click(screen.getByRole("button", { name: "Export" }));
+    await screen.findByText(/Excel report downloaded/);
+    expect(calls.find(c => c.path.endsWith("/reports/runs"))?.body)
+      .toEqual({ template_id: "SRC-01", source_addresses: "192.0.2.10", tufin_runs: RUN_ID, projection: "MASKED", format: "XLSX" });
+  });
+
+  it("leaves the rows not known with the Tufin connection off", async () => {
+    const calls = stubTufin(false);
+    await show();
+    expect(await screen.findByText("The Tufin connection is off.")).toBeInTheDocument();
+    expect(matrix()).toHaveTextContent("Firewall in front: not known: not asked in Tufin");
+    expect(screen.getByText(/2 accesses to destinations whose firewall is not known have not been asked/)).toBeInTheDocument();
+    expect(calls.filter(c => c.path.endsWith("/source-reach"))).toHaveLength(1);
+    expect(calls.some(c => c.path.endsWith("/runs"))).toBe(false);
   });
 
   it("says how many firewall policies have no known network and names them", async () => {

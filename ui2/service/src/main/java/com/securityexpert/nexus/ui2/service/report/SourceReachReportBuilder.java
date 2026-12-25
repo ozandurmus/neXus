@@ -34,6 +34,7 @@ import com.securityexpert.nexus.ui2.accesspath.sourcereach.SourceReachResult.Por
 import com.securityexpert.nexus.ui2.accesspath.sourcereach.SourceReachResult.Row;
 import com.securityexpert.nexus.ui2.accesspath.sourcereach.SourceReachResult.RowState;
 import com.securityexpert.nexus.ui2.accesspath.sourcereach.SourceReachResult.RuleRef;
+import com.securityexpert.nexus.ui2.persistence.accesspath.AccessPathStore;
 import com.securityexpert.nexus.ui2.persistence.device.DeviceSummaryRecord;
 import com.securityexpert.nexus.ui2.persistence.device.inventory.DeviceInventoryRepository;
 import com.securityexpert.nexus.ui2.persistence.device.inventory.InventoryAddress;
@@ -44,6 +45,7 @@ import com.securityexpert.nexus.ui2.persistence.device.inventory.RouteNetworks;
 import com.securityexpert.nexus.ui2.persistence.device.inventory.VirtualSystemLookup;
 import com.securityexpert.nexus.ui2.persistence.ipam.DcNetworkRepository;
 import com.securityexpert.nexus.ui2.policy.PolicySnapshot;
+import com.securityexpert.nexus.ui2.service.accesspath.AccessPathService;
 import com.securityexpert.nexus.ui2.service.ipam.DcNetworkLookup;
 import com.securityexpert.nexus.ui2.service.pathanalysis.query.RouteFollower;
 import com.securityexpert.nexus.ui2.service.pathanalysis.topology.TopologyGraph;
@@ -100,6 +102,11 @@ public final class SourceReachReportBuilder implements ReportBuilder {
             return Optional.empty();
         }
 
+        /** The stored pairs of these access path runs, the questions already asked in Tufin. */
+        default List<AccessPathStore.Pair> tufinAnswers(List<String> runIds) {
+            return List.of();
+        }
+
         /** Over the stored policies and inventory; {@code null} without both (the answer then fails closed). */
         static Source of(PolicyQueryService policies, DeviceInventoryRepository inventory, TopologyNamePseudonymizer names,
                 SubnetPreservingIpMasker addresses) {
@@ -129,10 +136,11 @@ public final class SourceReachReportBuilder implements ReportBuilder {
 
         /**
          * The same with what the path results need. Without a topology no path is followed and without the data center
-         * network table none is checked; the report says so.
+         * network table none is checked; the report says so. Without the access path report no Tufin answer is read.
          */
         static Source of(PolicyQueryService policies, DeviceInventoryRepository inventory, TopologyNamePseudonymizer names,
-                SubnetPreservingIpMasker addresses, TopologyService topology, DcNetworkRepository dataCenterNetworks) {
+                SubnetPreservingIpMasker addresses, TopologyService topology, DcNetworkRepository dataCenterNetworks,
+                AccessPathService accessPath) {
             Source stored = of(policies, inventory, names, addresses);
             if (stored == null) return null;
             return new Source() {
@@ -159,6 +167,11 @@ public final class SourceReachReportBuilder implements ReportBuilder {
                 @Override
                 public Optional<TopologyGraph> topology() {
                     return topology == null ? Optional.empty() : topology.current();
+                }
+
+                @Override
+                public List<AccessPathStore.Pair> tufinAnswers(List<String> runIds) {
+                    return accessPath == null || runIds.isEmpty() ? List.of() : accessPath.answeredPairs(runIds);
                 }
 
                 @Override
@@ -453,7 +466,7 @@ public final class SourceReachReportBuilder implements ReportBuilder {
     }
 
     /** The sources of one group that the routes lead the same way. */
-    private record Followed(List<String> sources, Group group, List<SourceReachPaths.Line> lines) {
+    record Followed(List<String> sources, Group group, List<SourceReachPaths.Line> lines) {
     }
 
     /**
@@ -568,6 +581,41 @@ public final class SourceReachReportBuilder implements ReportBuilder {
                 unavailable, groups, evaluated);
     }
 
+    /** Each group split by what the routes make of its sources. */
+    static List<Followed> follow(Computed computed, RouteFollower follower, Map<String, List<String>> unitPolicies) {
+        List<Followed> followed = new ArrayList<>();
+        for (Group group : computed.groups()) {
+            String entry = group.entry().metadata().id();
+            List<String> entryUnits = unitPolicies.entrySet().stream().filter(e -> e.getValue().contains(entry))
+                    .map(Map.Entry::getKey).toList();
+            Map<List<SourceReachPaths.Line>, List<String>> same = new LinkedHashMap<>();
+            for (String text : group.sources()) {
+                same.computeIfAbsent(SourceReachPaths.follow(follower, entryUnits, Intervals.network(text).orElseThrow(),
+                        group.rows(), SourceReachReportBuilder::intervals), k -> new ArrayList<>()).add(text);
+            }
+            same.forEach((lines, sources) -> followed.add(new Followed(sources, group, lines)));
+        }
+        return followed;
+    }
+
+    /** The vendor rule UIDs of every firewall policy, to tell which stored policy a firewall of Tufin runs. */
+    static Map<String, Set<String>> ruleUids(Source source, List<PolicySnapshot.Metadata> firewalls, Runnable checkpoint) {
+        Map<String, Set<String>> out = new LinkedHashMap<>();
+        for (PolicySnapshot.Metadata policy : firewalls) {
+            checkpoint.run();
+            source.find(policy.id()).ifPresent(snapshot -> {
+                Set<String> uids = new LinkedHashSet<>();
+                for (PolicySnapshot.Section section : snapshot.sections()) {
+                    if (PolicySnapshot.rulebaseKind(snapshot.metadata(), section) == PolicySnapshot.RulebaseKind.NAT) continue;
+                    section.rules().stream().map(PolicySnapshot.Rule::uuid).filter(u -> u != null && !u.isBlank())
+                            .forEach(uids::add);
+                }
+                out.put(policy.id(), uids);
+            });
+        }
+        return out;
+    }
+
     @Override
     public ReportDocument build(Context ctx, ReportData data) {
         Source source = data.sourceReach();
@@ -643,22 +691,24 @@ public final class SourceReachReportBuilder implements ReportBuilder {
                     + named(unavailable.stream().map(labels::get).sorted().toList()));
         }
 
-        List<Followed> followed = new ArrayList<>();
-        for (Group group : groups) {
-            String entry = group.entry().metadata().id();
-            List<String> entryUnits = unitPolicies.entrySet().stream().filter(e -> e.getValue().contains(entry))
-                    .map(Map.Entry::getKey).toList();
-            Map<List<SourceReachPaths.Line>, List<String>> same = new LinkedHashMap<>();
-            for (String text : group.sources()) {
-                same.computeIfAbsent(SourceReachPaths.follow(follower, entryUnits, Intervals.network(text).orElseThrow(),
-                        group.rows(), SourceReachReportBuilder::intervals), k -> new ArrayList<>()).add(text);
-            }
-            same.forEach((lines, sources) -> followed.add(new Followed(sources, group, lines)));
-        }
+        List<Followed> followed = follow(computed, follower, unitPolicies);
+
+        List<String> tufinRuns = ctx.parameters().tufinRunIds();
+        SourceReachTufin tufin = new SourceReachTufin(source.tufinAnswers(tufinRuns),
+                () -> ruleUids(source, firewalls, () -> { }));
+        SourceReachFirewalls behindFirewalls = new SourceReachFirewalls(unitPolicies, networks, table, tufin, labels, mask);
 
         Writer writer = new Writer(mask, labels, networks);
-        PathWriter pathWriter = new PathWriter(writer, graph, unitPolicies, devices, table, ctx.now());
+        PathWriter pathWriter = new PathWriter(writer, graph, behindFirewalls, devices, table, ctx.now());
         Table paths = pathWriter.paths(followed, notices);
+        if (!tufinRuns.isEmpty()) {
+            notices.add("Tufin's answers are shown as Tufin's opinion; they are not fed back into the route walk. Accesses "
+                    + "answered: " + tufin.answered() + ", not answered: " + tufin.failed() + ".");
+        }
+        if (!behindFirewalls.unasked().isEmpty()) {
+            notices.add(behindFirewalls.unasked().size() + " accesses to destinations whose firewall is not known were not "
+                    + "asked in Tufin.");
+        }
         Table summary = writer.summary(groups, notices);
         Table matrix = writer.matrix(groups, used, notices);
         Table ports = writer.ports(groups, notices);
@@ -695,7 +745,8 @@ public final class SourceReachReportBuilder implements ReportBuilder {
         }
 
         int noTargets = catalog.size() - firewalls.size();
-        Table method = writer.method(computed, noTargets, graph, follower == null ? 0 : follower.walks());
+        Table method = writer.method(computed, noTargets, graph, follower == null ? 0 : follower.walks(), tufin,
+                behindFirewalls.unasked().size());
         Section section = new Section("source_reach", "Source reach across firewalls", planes, kpis,
                 List.of(paths, summary, matrix, ports, method), List.of());
         return ReportBuilder.document(ctx, planes, notices, List.of(section));
@@ -1149,7 +1200,8 @@ public final class SourceReachReportBuilder implements ReportBuilder {
 
         // -------------------------------------------------------------- method
 
-        Table method(Computed computed, int noTargets, TopologyGraph graph, int walks) {
+        Table method(Computed computed, int noTargets, TopologyGraph graph, int walks, SourceReachTufin tufin,
+                int notAsked) {
             List<Group> groups = computed.groups();
             Map<String, PolicySnapshot.Metadata> used = computed.used();
             Map<String, DeviceSummaryRecord> devices = computed.devices();
@@ -1163,7 +1215,14 @@ public final class SourceReachReportBuilder implements ReportBuilder {
             add.accept("Path results", "The collected routes are followed from the entry firewall by longest prefix; the "
                     + "rules answer of each crossed firewall is its cell of the matrix. NAT, policy-based routing tables and "
                     + "zones are not applied to the walk. Works means the destination network is reached and every crossed "
-                    + "firewall passes. The data center network table is only a cross-check.");
+                    + "firewall passes. Where the walk stays in the known topology the data center network table is only a "
+                    + "cross-check.");
+            add.accept("Destination firewall beyond the known topology", "Only where the routes leave the known topology (or "
+                    + "none are held): the interface network of exactly one policy's firewalls, then the data center network "
+                    + "table, then Tufin's path, which is Tufin's opinion and is not fed back into the walk. Two sources that "
+                    + "disagree make the line TO BE CHECKED.");
+            add.accept("Tufin accesses answered / not answered / not asked", tufin.answered() + " / " + tufin.failed() + " / "
+                    + notAsked);
             add.accept("Topology snapshot built", graph == null ? "none held" : graph.builtAt().toString());
             add.accept("Route walks computed (limit " + RouteFollower.DEFAULT_WALKS + ")", Integer.toString(walks));
             add.accept("Entry policy", "Chosen in the request, or the one policy whose firewall has an interface on the "
@@ -1210,7 +1269,7 @@ public final class SourceReachReportBuilder implements ReportBuilder {
     private static final class PathWriter {
         private final Writer writer;
         private final TopologyGraph graph;
-        private final Map<String, List<String>> unitPolicies;
+        private final SourceReachFirewalls firewalls;
         private final Map<String, DeviceSummaryRecord> devices;
         private final DcNetworkLookup table;
         private final Instant now;
@@ -1219,11 +1278,11 @@ public final class SourceReachReportBuilder implements ReportBuilder {
         private final Map<SourceReachPaths.Result, Integer> results = new EnumMap<>(SourceReachPaths.Result.class);
         private final Map<String, Instant> collected = new LinkedHashMap<>();
 
-        PathWriter(Writer writer, TopologyGraph graph, Map<String, List<String>> unitPolicies,
+        PathWriter(Writer writer, TopologyGraph graph, SourceReachFirewalls firewalls,
                 Map<String, DeviceSummaryRecord> devices, DcNetworkLookup table, Instant now) {
             this.writer = writer;
             this.graph = graph;
-            this.unitPolicies = unitPolicies;
+            this.firewalls = firewalls;
             this.devices = devices;
             this.table = table;
             this.now = now;
@@ -1232,7 +1291,7 @@ public final class SourceReachReportBuilder implements ReportBuilder {
 
         /** What one line says, in the words of the report. */
         private record Said(SourceReachPaths.Result result, String answer, String path, String end, String decisions,
-                String passing, String table, String routes) {
+                String passing, String table, String routes, String behind) {
         }
 
         Table paths(List<Followed> followed, List<String> notices) {
@@ -1240,7 +1299,8 @@ public final class SourceReachReportBuilder implements ReportBuilder {
                     "Rule name", "destination", "Destination", "addresses", "Addresses", "services", "Services",
                     "result", "Result", "answer", "Answer", "path", "Firewalls in order", "end", "Where the walk ends",
                     "decisions", "What the crossed firewalls decide", "passing", "Ports passing end to end", "table",
-                    "Data center network table", "routes", "Routes collected");
+                    "Data center network table", "routes", "Routes collected", "firewall_by",
+                    "Destination firewall and who says so");
             List<List<Cell>> rows = new ArrayList<>();
             int left = 0;
             boolean notComputed = false;
@@ -1256,7 +1316,7 @@ public final class SourceReachReportBuilder implements ReportBuilder {
                         continue;
                     }
                     Row row = group.rows().get(line.row());
-                    Said said = say(group, row, line);
+                    Said said = say(group, row, line, same.sources().get(0));
                     results.merge(said.result(), 1, Integer::sum);
                     notComputed |= said.result() == SourceReachPaths.Result.NOT_COMPUTED;
                     rows.add(List.of(projected(join(same.sources().stream().map(writer.mask::address).toList())), projected(row.entryRule().number()),
@@ -1265,7 +1325,8 @@ public final class SourceReachReportBuilder implements ReportBuilder {
                                     : line.addresses().text())),
                             projected(join(row.services())), Cell.status(said.result().status()), projected(said.answer()),
                             projected(said.path()), projected(said.end()), projected(said.decisions()),
-                            projected(said.passing()), projected(said.table()), projected(said.routes())));
+                            projected(said.passing()), projected(said.table()), projected(said.routes()),
+                            projected(said.behind())));
                 }
             }
             if (left > 0) notices.add("Path results: +" + left + " more lines are not listed.");
@@ -1276,72 +1337,80 @@ public final class SourceReachReportBuilder implements ReportBuilder {
             return new Table(PATHS, "Path results", columns, rows, "There is no destination to follow.");
         }
 
-        private Said say(Group group, Row row, SourceReachPaths.Line line) {
+        private Said say(Group group, Row row, SourceReachPaths.Line line, String source) {
             String entry = group.entry().metadata().id();
             String entryDecides = row.entry() == null ? "" : "the entry policy itself: " + SourceReachPaths
                     .decision(entry, row.entry(), line.addresses(), SourceReachReportBuilder::intervals).value();
             if (row.state() != RowState.COMPARED) {
                 return new Said(SourceReachPaths.Result.NOT_COMPARED, "not compared: " + words(row.state()), "not followed",
-                        "not followed", "", "", tableText(line, null), "not followed");
+                        "not followed", "", "", tableText(line, null), "not followed", "not compared");
             }
-            if (line.walk() == null) {
-                boolean limit = line.problem() == SourceReachPaths.Problem.NOT_COMPUTED;
-                String answer = (limit ? "not computed: " : "path not known: ") + line.problem().words;
-                return new Said(limit ? SourceReachPaths.Result.NOT_COMPUTED : SourceReachPaths.Result.PATH_NOT_KNOWN,
-                        answer, "not followed", line.problem().words, entryDecides, "", tableText(line, null),
-                        "not followed");
-            }
-            List<SourceReachPaths.Judged> judged = new ArrayList<>();
-            for (var way : line.walk().ways()) {
-                List<SourceReachPaths.Decision> decisions = way.units().stream()
-                        .map(unit -> unit.routingOnly() ? SourceReachPaths.Decision.NONE
-                                : decide(unit.nodeId(), entry, row, line))
-                        .toList();
-                judged.add(SourceReachPaths.judge(way, decisions, line.addresses(), SourceReachReportBuilder::intervals,
-                        SourceReachReportBuilder::ports));
-            }
-            SourceReachPaths.Result result = SourceReachPaths.combine(judged);
+            SourceReachFirewalls.Resolved resolved = firewalls.resolve(group, source, line);
+            SourceReachPaths.Result result = resolved.result();
+            SourceReachFirewalls.Finding found = resolved.finding();
+            List<SourceReachPaths.Judged> judged = resolved.judged();
+            boolean walked = line.walk() != null;
+            boolean limit = line.problem() == SourceReachPaths.Problem.NOT_COMPUTED;
             List<String> answers = judged.stream().map(this::answer).distinct().toList();
-            String answer = answers.size() == 1 ? answers.get(0)
-                    : "the equal routes differ: " + join(answers, " | ");
-            String walkSays = answer;
-            if (line.walk().returnDiffers() && result == SourceReachPaths.Result.WORKS) {
-                result = SourceReachPaths.Result.TO_BE_CHECKED;
-                answer = "to be checked: the routes back to the source cross other units; toward the destination it "
-                        + walkSays;
+            String walkSays = answers.size() == 1 ? answers.get(0) : "the equal routes differ: " + join(answers, " | ");
+            String notWalked = (limit ? "not computed: " : "path not known: ") + line.problem().words;
+            String tableSays = tableText(line, resolved.check());
+            boolean contradicted = resolved.check() != null && resolved.check().contradicts();
+            boolean otherReturn = walked && line.walk().returnDiffers() && result == SourceReachPaths.Result.TO_BE_CHECKED;
+            boolean named = resolved.leftTopology() && (found.kind() == SourceReachFirewalls.Kind.FIREWALLS
+                    || found.kind() == SourceReachFirewalls.Kind.NO_OTHER);
+
+            String answer = walked ? walkSays : notWalked;
+            if (named) {
+                answer = (result == SourceReachPaths.Result.NO_OTHER_FIREWALL ? "no other firewall" : walkSays)
+                        + "; destination firewall " + found.words();
+            } else if (resolved.leftTopology() && found.kind() == SourceReachFirewalls.Kind.NOT_THROUGH_ENTRY) {
+                answer = "does not pass the entry firewall (" + found.words() + ")";
+            } else if (resolved.leftTopology() && found.kind() == SourceReachFirewalls.Kind.TO_BE_CHECKED) {
+                answer = "to be checked: " + found.words();
             }
-            SourceReachPaths.TableCheck check = check(line, line.walk());
-            String tableSays = tableText(line, check);
-            if (check != null && check.contradicts()) {
-                result = SourceReachPaths.Result.TO_BE_CHECKED;
+            if (contradicted) {
                 answer = "to be checked: the walk says \"" + walkSays + "\" through "
                         + join(judged.stream().map(j -> path(j.way())).distinct().toList(), " | ")
                         + "; the data center table says " + tableSays;
+            } else if (otherReturn) {
+                answer = "to be checked: the routes back to the source cross other units; toward the destination it "
+                        + answer;
             }
-            List<String> routes = judged.stream().flatMap(j -> j.way().units().stream()).map(u -> u.nodeId()).distinct()
-                    .toList();
-            return new Said(result, answer, join(judged.stream().map(j -> path(j.way())).distinct().toList(), " | "),
-                    join(judged.stream().map(j -> end(j.way())).distinct().toList(), " | "),
-                    join(judged.stream().map(this::decisions).distinct().toList(), " | "),
-                    join(judged.stream().map(j -> passing(row, j)).distinct().toList(), " | "), tableSays,
-                    routesAge(routes));
+
+            String path = judged.isEmpty() ? "not followed"
+                    : join(judged.stream().map(j -> path(j.way())).distinct().toList(), " | ");
+            String end = walked ? join(line.walk().ways().stream().map(this::end).distinct().toList(), " | ")
+                    : line.problem().words;
+            String decisions = judged.isEmpty() ? entryDecides
+                    : join(judged.stream().map(this::decisions).distinct().toList(), " | ");
+            boolean noWay = found.kind() == SourceReachFirewalls.Kind.TO_BE_CHECKED && resolved.leftTopology()
+                    || found.kind() == SourceReachFirewalls.Kind.NOT_THROUGH_ENTRY;
+            String passing = judged.isEmpty() ? "" : noWay ? "not known"
+                    : join(judged.stream().map(j -> passing(row, j)).distinct().toList(), " | ");
+            List<String> routes = walked ? line.walk().ways().stream().flatMap(w -> w.units().stream()).map(u -> u.nodeId())
+                    .distinct().toList() : List.of();
+            return new Said(result, answer, path, end, decisions, passing, tableSays,
+                    walked ? routesAge(routes) : "not followed", behindText(resolved, entry, tableSays));
         }
 
-        private SourceReachPaths.Decision decide(String nodeId, String entry, Row row, SourceReachPaths.Line line) {
-            List<String> policies = unitPolicies.getOrDefault(nodeId, List.of());
-            // The entry policy was chosen or proven for the request; on the units it is installed on it is theirs.
-            String policy = policies.size() == 1 ? policies.get(0) : policies.contains(entry) ? entry : null;
-            if (policy == null) {
-                return SourceReachPaths.unknown(null, policies.isEmpty() ? "no stored policy is proven for this firewall"
-                        : "several stored policies name this firewall");
+        private String behindText(SourceReachFirewalls.Resolved resolved, String entry, String tableSays) {
+            SourceReachFirewalls.Finding found = resolved.finding();
+            if (found.by() != SourceReachFirewalls.By.ROUTE_WALK || found.kind() == SourceReachFirewalls.Kind.NOT_KNOWN) {
+                return found.words();
             }
-            SourceReachResult.Cell cell = policy.equals(entry) ? row.entry()
-                    : row.others().stream().filter(c -> c.policyId().equals(policy)).findFirst().orElse(null);
-            return cell == null ? SourceReachPaths.unknown(policy, "its policy could not be read")
-                    : SourceReachPaths.decision(policy, cell, line.addresses(), SourceReachReportBuilder::intervals);
+            List<String> last = resolved.judged().stream().map(j -> j.way().units().stream().filter(u -> !u.routingOnly())
+                    .reduce((first, second) -> second).map(u -> unit(u.nodeId())).orElse("not known")).distinct().toList();
+            String walk = join(last, " | ") + ", by the route walk";
+            return resolved.check() != null && resolved.check().contradicts()
+                    ? "to be checked: " + walk + "; the data center network table says " + tableSays : walk;
         }
 
         private String unit(String nodeId) {
+            if (nodeId.startsWith(SourceReachFirewalls.POLICY_UNIT)) {
+                return writer.labels.getOrDefault(nodeId.substring(SourceReachFirewalls.POLICY_UNIT.length()),
+                        "a policy that is not stored");
+            }
             TopologyGraph.Node node = nodes.get(nodeId);
             var member = node.members().stream()
                     .filter(m -> node.activeMemberDeviceId().map(m.deviceId()::equals).orElse(true))
@@ -1457,18 +1526,10 @@ public final class SourceReachReportBuilder implements ReportBuilder {
             };
         }
 
-        private SourceReachPaths.TableCheck check(SourceReachPaths.Line line, RouteFollower.Walk walk) {
-            if (table == null || line.addresses().isEmpty()) return null;
-            java.util.function.Function<RouteFollower.Way, List<String>> last = way -> way.units().stream()
-                    .filter(u -> !u.routingOnly()).reduce((first, second) -> second)
-                    .map(u -> unitPolicies.getOrDefault(u.nodeId(), List.of())).orElse(List.of());
-            return SourceReachPaths.check(table, line.addresses(), walk, (way, policy) -> last.apply(way).contains(policy),
-                    way -> !last.apply(way).isEmpty());
-        }
-
         private String tableText(SourceReachPaths.Line line, SourceReachPaths.TableCheck known) {
             if (table == null) return "no table stored";
-            SourceReachPaths.TableCheck check = known != null ? known : check(line, null);
+            SourceReachPaths.TableCheck check = known != null ? known : line.addresses().isEmpty() ? null
+                    : SourceReachPaths.check(table, line.addresses(), null, (way, policy) -> false, way -> false);
             if (check == null) return "not asked";
             List<String> says = check.answers().stream().map(answer -> switch (answer.status()) {
                 case POLICY -> "names " + writer.labels.getOrDefault(answer.policyId(), "a policy that is not stored");
@@ -1641,6 +1702,7 @@ public final class SourceReachReportBuilder implements ReportBuilder {
         fills.put("PARTLY", fill(wb, 0xFF, 0xEB, 0x9C));
         fills.put("BLOCKED", fill(wb, 0xFF, 0xC7, 0xCE));
         fills.put("UNKNOWN", fill(wb, 0xD9, 0xD9, 0xD9));
+        fills.put("NO OTHER FIREWALL", fills.get("PASSES"));
         for (Section section : d.sections()) {
             for (Table table : section.tables()) {
                 XSSFSheet sheet = wb.createSheet(table.title());
@@ -1671,7 +1733,8 @@ public final class SourceReachReportBuilder implements ReportBuilder {
                         if (!table.columns().get(i).key().equals("result")) continue;
                         String result = row.get(i).text();
                         CellStyle style = fills.get("WORKS".equals(result) ? "PASSES"
-                                : "PARTLY".equals(result) || "BLOCKED".equals(result) ? result : "UNKNOWN");
+                                : "PARTLY".equals(result) || "BLOCKED".equals(result) || "NO OTHER FIREWALL".equals(result)
+                                        ? result : "UNKNOWN");
                         sheet.getRow(at).getCell(i).setCellStyle(style);
                     }
                     if (!MATRIX.equals(table.id())) continue;

@@ -4,30 +4,35 @@ import {
   TableBody, TableCell, TableHead, TableRow, TextField, ToggleButton, ToggleButtonGroup, Typography,
 } from "@mui/material";
 
-import type { SourceReachAnswer, SourceReachCell, SourceReachRow, SourceReachRule, SourceReachValue } from "../../auth/adminApi";
+import type {
+  SourceReachAnswer, SourceReachCell, SourceReachResult, SourceReachRow, SourceReachRule,
+} from "../../auth/adminApi";
 import { navigateTo } from "../../app-shell/urlParams";
 import { m3 } from "../../theme/m3Theme";
 import { RADIUS, UNKNOWN_HATCH } from "../../theme/tokens";
 import {
-  DEFAULT_FILTER, STATE_WORD, VALUE_WORD, slot, visibleColumns, visibleRows, type MatrixColumn, type MatrixFilter,
+  DEFAULT_FILTER, STATE_WORD, VALUE_WORD, isUndecided, slot, visibleColumns, visibleRows, type MatrixColumn, type MatrixFilter,
 } from "./sourceReachModel";
 
 /** Rows drawn at first and added by "Show more": a wide matrix of many rows stays usable. */
 export const ROW_STEP = 200;
 
-const TONE: Readonly<Record<SourceReachValue, { bg: string; fg: string; hatch?: boolean }>> = {
+const TONE: Readonly<Record<SourceReachResult, { bg: string; fg: string; hatch?: boolean }>> = {
   PASSES: { bg: m3.successContainer, fg: m3.onSuccessContainer },
   PARTLY: { bg: m3.warningContainer, fg: m3.onWarningContainer },
   BLOCKED: { bg: m3.errorContainer, fg: m3.onErrorContainer },
   UNKNOWN: { bg: m3.scHigh, fg: m3.onSurface, hatch: true },
+  NO_OTHER_FIREWALL: { bg: m3.successContainer, fg: m3.onSuccessContainer },
+  NOT_THROUGH_ENTRY: { bg: m3.scHigh, fg: m3.onSurface, hatch: true },
+  TO_BE_CHECKED: { bg: m3.warningContainer, fg: m3.onWarningContainer, hatch: true },
 };
 
-const chipSx = (value: SourceReachValue) => ({
+const chipSx = (value: SourceReachResult) => ({
   display: "inline-block", px: 1, py: 0.25, borderRadius: `${RADIUS.card}px`, fontSize: 13, fontWeight: 600, whiteSpace: "nowrap",
   bgcolor: TONE[value].bg, color: TONE[value].fg, ...(TONE[value].hatch ? { backgroundImage: UNKNOWN_HATCH } : {}),
 });
 
-function ValueChip({ value }: { readonly value: SourceReachValue }) {
+function ValueChip({ value }: { readonly value: SourceReachResult }) {
   return <Box component="span" data-value={value} sx={chipSx(value)}>{VALUE_WORD[value]}</Box>;
 }
 
@@ -100,6 +105,8 @@ function CellButton({ cell, destination, policy, open }: Selected & { readonly o
 }
 
 function behindWords(answer: SourceReachAnswer, row: SourceReachRow): string {
+  // The server's own line: which firewall and who says so, or why none is known.
+  if (row.firewallNote) return row.firewallNote;
   if (row.behind === null) return "Firewall in front: not known from the inventory";
   if (row.behind === answer.groups[row.group]?.entryPolicyId) return "Behind the entry firewall";
   const column = answer.columns.find(c => c.policyId === row.behind);
@@ -148,7 +155,7 @@ export function SourceReachMatrix({ answer }: { readonly answer: SourceReachAnsw
   const [selected, setSelected] = useState<Selected | null>(null);
   const rows = useMemo(() => visibleRows(answer, filter), [answer, filter]);
   const columns = useMemo(() => visibleColumns(answer, rows, filter.scope), [answer, rows, filter.scope]);
-  const hidden = filter.problemsOnly ? answer.rows.filter(row => row.result === "UNKNOWN" && !rows.includes(row)).length : 0;
+  const hidden = filter.problemsOnly ? answer.rows.filter(row => isUndecided(row.result) && !rows.includes(row)).length : 0;
   const shown = rows.slice(0, limit);
   const change = (next: Partial<MatrixFilter>) => { setFilter(previous => ({ ...previous, ...next })); setLimit(ROW_STEP); };
 

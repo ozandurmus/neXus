@@ -69,7 +69,7 @@ public final class ReportsController {
             String format, String policy_id, String outcome, Boolean include_blocks_appendix, String assessment_id,
             String license_scope, String proposal_id, String finding_queue, Integer unused_days, String finding_action,
             String access_run_id, String labels,
-            String source_addresses) {
+            String source_addresses, String tufin_runs) {
     }
 
     private static final ObjectMapper JSON = new ObjectMapper();
@@ -307,7 +307,8 @@ public final class ReportsController {
                 .withFindingAction(body.finding_action())
                 .withAccessRun(template, body.access_run_id())
                 .withSourceReach(template, body.source_addresses())
-                .withLabels(template, body.labels());
+                .withLabels(template, body.labels())
+                .withTufinRuns(template, body.tufin_runs());
     }
 
     /** The cached installation setting; a failed read falls back to the last-resort default, the report still builds. */

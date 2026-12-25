@@ -40,7 +40,8 @@ final class SourceReachPaths {
     static final int TABLE_RANGES = 32;
 
     enum Result {
-        WORKS, PARTLY, BLOCKED, RULES_UNKNOWN, PATH_NOT_KNOWN, TO_BE_CHECKED, NOT_COMPUTED, NOT_COMPARED;
+        WORKS, PARTLY, BLOCKED, NO_OTHER_FIREWALL, NOT_THROUGH_ENTRY, RULES_UNKNOWN, PATH_NOT_KNOWN, TO_BE_CHECKED,
+        NOT_COMPUTED, NOT_COMPARED;
 
         String status() {
             return name().replace('_', ' ');
@@ -240,10 +241,11 @@ final class SourceReachPaths {
         Set<Result> results = new LinkedHashSet<>();
         ways.forEach(w -> results.add(w.result()));
         if (results.size() == 1) return results.iterator().next();
-        for (Result first : List.of(Result.PATH_NOT_KNOWN, Result.RULES_UNKNOWN)) {
+        for (Result first : List.of(Result.PATH_NOT_KNOWN, Result.RULES_UNKNOWN, Result.TO_BE_CHECKED)) {
             if (results.contains(first)) return first;
         }
-        return Result.PARTLY;
+        if (results.contains(Result.NOT_THROUGH_ENTRY)) return Result.TO_BE_CHECKED;
+        return results.equals(Set.of(Result.WORKS, Result.NO_OTHER_FIREWALL)) ? Result.WORKS : Result.PARTLY;
     }
 
     // ------------------------------------------------------------------ the data center table

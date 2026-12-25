@@ -37,6 +37,7 @@ public record AccessPathInput(String name, List<String> sources, List<String> de
     private static final Pattern PORT_PROTOCOL = Pattern.compile("(?<![0-9])([0-9]{1,5})[^0-9]{0,3}?(?<![a-z])(tcp|udp)(?![a-z])");
     private static final Pattern LIST_BEFORE = Pattern.compile("[0-9]\\s*[,;/\\-]\\s*$");
     private static final Pattern DIGIT = Pattern.compile("[0-9]");
+    private static final Pattern ANY_WORD = Pattern.compile("(?<![a-z])any(?![a-z])");
 
     public AccessPathInput {
         sources = List.copyOf(sources);
@@ -92,7 +93,7 @@ public record AccessPathInput(String name, List<String> sources, List<String> de
     }
 
     /**
-     * One access per line: two IPv4 addresses (source first) and one TCP or UDP port, in any layout. Blank lines and lines
+     * One access per line: two IPv4 addresses (source first) and one TCP or UDP port, or the word {@code any}, in any layout. Blank lines and lines
      * starting with {@code #} are skipped. A line that cannot be read is listed by its number in {@code unreadableLines},
      * never dropped silently; a repeated access is asked once.
      */
@@ -142,7 +143,12 @@ public record AccessPathInput(String name, List<String> sources, List<String> de
         }
         if (addresses.size() != 2) return null;
         String rest = LINE_ADDRESS.matcher(line).replaceAll(" ").toLowerCase(Locale.ROOT);
-        if (PROTOCOL.matcher(rest).results().count() != 1) return null;
+        long protocols = PROTOCOL.matcher(rest).results().count();
+        // Every service is said by its own word, with no number beside it.
+        if (protocols == 0 && ANY_WORD.matcher(rest).results().count() == 1 && !DIGIT.matcher(rest).find()) {
+            return new Access(addresses.get(0), addresses.get(1), ANY);
+        }
+        if (protocols != 1) return null;
         String protocol;
         String port;
         String before;

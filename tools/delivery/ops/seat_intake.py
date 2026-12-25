@@ -12,13 +12,15 @@ The protocol is the README of the seat branch (`git show origin/seat/ozan:README
 A hand-over is pinned by its sha and becomes a lane (branch lane/q-<name>, worktree, lane-queue/done meta and outcome)
 that harness-gate.sh checks with the harness next to this script, never the branch's copy. A change of tools/, scripts/,
 .githooks/, .github/, deploy/ or security/ runs nothing until `take`. The meta carries repair_of=peer, so a failed check
-is held and returned instead of starting a repair lane. Nothing here deletes a branch, force-pushes, deploys or touches
+is held and returned instead of starting a repair lane. A newer hand-over of a branch ends the check this script started
+for the older one (seat/gates/ records its process). Nothing here deletes a branch, force-pushes, deploys or touches
 main.
 
 State: $NEXUS_OPS_STATE/seat/ (users, taken.tsv, needs-review/, ignored), logs/seat-intake.log; ALERT lines also go to
 logs/lane-runner.log. Environment: NEXUS_OPS_STATE, NEXUS_OPS_CODO, NEXUS_OPS_REPO, NEXUS_OPS_DIR (as ops_lib.sh),
 NEXUS_REAL_NAMES (the local name list, default ~/.config/nexus/real-names), NEXUS_SEAT_GATE (test seam: the gate
-script), NEXUS_SEAT_TRIES, NEXUS_SEAT_SLEEP_SCALE. Standard library only.
+script), NEXUS_SEAT_TRIES, NEXUS_SEAT_SLEEP_SCALE, NEXUS_SEAT_END_WAIT_S (how long an ended check's steps may take to
+clean up, default 90). Standard library only.
 """
 from __future__ import annotations
 
@@ -29,6 +31,7 @@ import json
 import os
 import random
 import re
+import signal
 import subprocess
 import sys
 import time
@@ -104,6 +107,48 @@ def run_git(repo: str | Path, *args: str, env: dict | None = None, check: bool =
     if check and out.returncode != 0:
         raise SeatError(f"git {args[0]} failed: {one_line(out.stderr)}")
     return out
+
+
+def process_table() -> dict[int, tuple[int, int, str, str]]:
+    """pid -> (parent pid, process group, state, start time); {} when it cannot be read."""
+    table = {}
+    if Path("/proc/self/stat").exists():
+        for entry in os.listdir("/proc"):
+            if not entry.isdigit():
+                continue
+            try:
+                rest = Path("/proc", entry, "stat").read_text(errors="replace").rsplit(")", 1)[1].split()
+                table[int(entry)] = (int(rest[1]), int(rest[2]), rest[0], rest[19])
+            except (OSError, ValueError, IndexError):
+                continue
+        return table
+    try:
+        listed = subprocess.run(["ps", "-A", "-o", "pid=,ppid=,pgid=,stat=,lstart="], capture_output=True, text=True,
+                                timeout=30, env=dict(os.environ, LC_ALL="C"))
+    except (OSError, subprocess.SubprocessError):
+        return {}
+    for line in listed.stdout.splitlines():
+        parts = line.split(None, 4)
+        if len(parts) == 5:
+            table[int(parts[0])] = (int(parts[1]), int(parts[2]), parts[3], parts[4].strip())
+    return table
+
+
+def signal_group(group: int, sig: int) -> None:
+    try:
+        os.killpg(group, sig)
+    except (ProcessLookupError, PermissionError):
+        pass
+
+
+def wait_groups_gone(groups: set[int], seconds: float) -> bool:
+    end = time.monotonic() + seconds
+    while True:
+        if not any(g in groups and not state.startswith("Z") for _, g, state, _ in process_table().values()):
+            return True
+        if time.monotonic() >= end:
+            return False
+        time.sleep(0.2)
 
 
 class Seat:
@@ -424,8 +469,44 @@ class Seat:
         self.logs.mkdir(parents=True, exist_ok=True)
         with open(self.logs / f"seat-gate-{name}.out", "ab") as out:
             # Its own session: launchd ending this job must not end the gate.
-            subprocess.Popen(["/bin/bash", gate, name], cwd=str(self.state), env=env, stdin=subprocess.DEVNULL,
-                             stdout=out, stderr=out, start_new_session=True)
+            process = subprocess.Popen(["/bin/bash", gate, name], cwd=str(self.state), env=env, stdin=subprocess.DEVNULL,
+                                       stdout=out, stderr=out, start_new_session=True)
+        # Its own session, so its process group is its pid; the start time tells it from a later user of the number.
+        started = process_table().get(process.pid, (0, 0, "", ""))[3]
+        try:
+            write_atomic(self.seat / "gates" / name, f"pid={process.pid}\nstarted={started}\n")
+        except OSError as error:
+            self.log(f"the check of lane {name} is not recorded, a newer hand-over cannot end it: {error}")
+
+    def end_check(self, lane: str) -> bool:
+        """End the check start_gate started for this lane, if that very process still runs. The harness runs its steps in
+        sessions of their own and kills them hard when it is stopped, so: freeze the gate's group, let each step group
+        (found by parent links) take TERM and remove its test Job, then end the gate. True when a check was ended."""
+        record = self.seat / "gates" / lane
+        fields = read_fields(record)
+        if not fields:
+            return False
+        pid = int(fields["pid"]) if fields.get("pid", "").isdigit() else 0
+        found = process_table().get(pid)
+        record.unlink(missing_ok=True)
+        if pid <= 1 or not found or not fields.get("started") or found[1] != pid or found[2].startswith("Z") \
+                or found[3] != fields["started"] or pid == os.getpgrp():
+            return False
+        signal_group(pid, signal.SIGSTOP)
+        try:
+            table = process_table()
+            gate = {p for p, row in table.items() if row[1] == pid}
+            steps = {row[1] for row in table.values() if row[0] in gate and row[1] != pid and row[1] > 1}
+            for group in steps:
+                signal_group(group, signal.SIGTERM)
+            if not wait_groups_gone(steps, float(os.environ.get("NEXUS_SEAT_END_WAIT_S", "90"))):
+                self.log(f"a step of the check of lane {lane} did not end in time")
+            signal_group(pid, signal.SIGTERM)
+        finally:
+            signal_group(pid, signal.SIGCONT)
+        if not wait_groups_gone({pid}, 15):
+            signal_group(pid, signal.SIGKILL)
+        return True
 
     # ---- where a lane stands -------------------------------------------------------------------------------------------
     def record(self, folder: str, lane: str) -> Path:
@@ -460,14 +541,19 @@ class Seat:
         return found
 
     def supersede(self, rows: list[dict]) -> None:
-        """A newer hand-over of a branch replaces an older one that still waits; an in-flight one is never touched."""
+        """A newer hand-over of a branch replaces an older one that is checked or waits; an in-flight one is never
+        touched."""
         for index, row in enumerate(rows):
             newer = next((r["sha"] for r in rows[index + 1:] if r["branch"] == row["branch"]), "")
             if not newer:
                 newer = self.waiting(row["branch"]).get("sha", "")
             if not newer or row["lane"] == "-" or row["answer"] == "live":
                 continue
-            for lane in self.family(row["lane"]):
+            family = self.family(row["lane"])
+            in_flight = any(any(self.sq.glob(f"inflight/*/{lane}.ship")) for lane in family)
+            ended = not in_flight and self.end_check(row["lane"])
+            moved = False
+            for lane in family:
                 for folder in ("", "held"):
                     source = self.record(folder, lane)
                     target = self.record("superseded", lane)
@@ -476,9 +562,16 @@ class Seat:
                         os.replace(source, target)
                     except FileNotFoundError:
                         continue
+                    moved = moved or lane == row["lane"]
                     with open(target, "a", encoding="utf-8") as out:
                         out.write(f"superseded_by=handover-{newer[:12]}\nsuperseded_kind=handover\n")
                     self.log(f"superseded lane {lane}: {row['branch']} has a newer hand-over {newer[:12]}")
+            if ended:
+                if not moved:
+                    write_atomic(self.record("superseded", row["lane"]),
+                                 f"branch=lane/q-{row['lane']}\nname={row['lane']}\n"
+                                 f"superseded_by=handover-{newer[:12]}\nsuperseded_kind=handover\n")
+                self.log(f"ended the check of lane {row['lane']}: {row['branch']} has a newer hand-over {newer[:12]}")
 
     def release_name(self, lane: str) -> str:
         try:
