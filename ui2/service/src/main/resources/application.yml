@@ -42,6 +42,10 @@ ui2:
     # OFF until the Product Owner accepts it on a measured result; off leaves topology and paths unchanged.
     switch-nodes:
       enabled: ${UI2_TOPOLOGY_SWITCH_NODES_ENABLED:false}
+    # ACI fabric VRFs as routing nodes (PATH_ANALYSIS_DESIGN_AMENDMENT_2026_12_24_ACI_NODES.md, DRAFT).
+    # OFF until the Product Owner accepts it on a measured result; off reads no APIC row and changes nothing.
+    fabric-nodes:
+      enabled: ${UI2_TOPOLOGY_FABRIC_NODES_ENABLED:false}
   disk-headroom:
     # Disk headroom alert (docs/operations/DISK_HEADROOM_ALERT.md): percent of a volume used. Warning raises a syslog
     # notification; critical also makes the top-bar health light read "degraded". Invalid values fall back to 80/90/2.

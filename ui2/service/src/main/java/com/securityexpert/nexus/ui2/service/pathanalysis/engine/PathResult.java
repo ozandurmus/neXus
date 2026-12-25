@@ -103,10 +103,10 @@ public record PathResult(PathQuery query, String topologySnapshotId, Instant com
             Optional<Security> postNatSecurity, boolean policyStale, Optional<Instant> policyCollectedAt,
             String ownVerdict, String verdict, String reason, List<String> reasons, List<String> caveats,
             List<String> notes, Set<String> flags, Optional<HopPolicyEvaluator.ExpiredSkip> skippedExpired,
-            Optional<SwitchUnit> switchUnit) {
+            Optional<RoutingUnit> routingUnit) {
         public Hop {
             skippedExpired = skippedExpired == null ? Optional.empty() : skippedExpired;
-            switchUnit = switchUnit == null ? Optional.empty() : switchUnit;
+            routingUnit = routingUnit == null ? Optional.empty() : routingUnit;
             reasons = List.copyOf(reasons);
             caveats = List.copyOf(caveats);
             notes = List.copyOf(notes);
@@ -115,10 +115,10 @@ public record PathResult(PathQuery query, String topologySnapshotId, Instant com
     }
 
     /**
-     * What a switch hop shows beyond its node id: the name the device list shows (raw here, masked by the response
-     * layer) and when the switch evidence it forwarded on was read.
+     * What a switch or fabric hop shows beyond its node id: the name the device list shows (raw here, masked by the
+     * response layer) and when the evidence it forwarded on was read.
      */
-    public record SwitchUnit(String deviceId, Optional<String> name, Instant evidenceAt) {
+    public record RoutingUnit(String deviceId, Optional<String> name, Instant evidenceAt) {
     }
 
     /**
@@ -147,10 +147,10 @@ public record PathResult(PathQuery query, String topologySnapshotId, Instant com
      * ({@code reverseTranslated}); the destination port of return traffic is the unmodelled source port.
      */
     public record ReturnHop(int index, String nodeId, String source, String destination, boolean reverseTranslated,
-            Optional<RouteUsed> route, Endpoint egress, List<String> reasons, Optional<SwitchUnit> switchUnit) {
+            Optional<RouteUsed> route, Endpoint egress, List<String> reasons, Optional<RoutingUnit> routingUnit) {
         public ReturnHop {
             reasons = List.copyOf(reasons);
-            switchUnit = switchUnit == null ? Optional.empty() : switchUnit;
+            routingUnit = routingUnit == null ? Optional.empty() : routingUnit;
         }
     }
 

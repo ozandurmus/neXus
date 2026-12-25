@@ -16,7 +16,7 @@ public final class PathReasons {
     public static final String ALLOWED_TO_EDGE = "ALLOWED_TO_EDGE";
     /** A hop downstream of an UNKNOWN hop: its own evaluation holds only if the upstream unknown resolves favourably. */
     public static final String CONDITIONAL = "CONDITIONAL";
-    /** A switch hop: it forwards by its routes and neither allows nor denies. Never an overall verdict. */
+    /** A switch or fabric hop: it forwards only and neither allows nor denies. Never an overall verdict. */
     public static final String ROUTING_ONLY = "ROUTING_ONLY";
 
     // ---- branch terminations -------------------------------------------------------------------------------------
@@ -33,10 +33,39 @@ public final class PathReasons {
     public static final String NEXT_VR_UNRESOLVED = "NEXT_VR_UNRESOLVED";
     public static final String CONNECTED_SEGMENT_UNKNOWN = "CONNECTED_SEGMENT_UNKNOWN";
     public static final String ENGINE_DATA_ERROR = "ENGINE_DATA_ERROR";
-    /** A switch route resolves its next hop in another VRF; the walk does not follow it. */
+    /** A switch or fabric route leaves through another VRF; the walk does not follow it. */
     public static final String NEXT_HOP_OTHER_VRF = "NEXT_HOP_OTHER_VRF";
-    /** The branch crossed switches only: nothing on it decides whether the traffic is allowed. */
+    /** The branch crossed switches and fabric VRFs only: nothing on it decides whether the traffic is allowed. */
     public static final String NO_FIREWALL_ON_PATH = "NO_FIREWALL_ON_PATH";
+
+    // ---- ACI fabric (ACI-nodes amendment 2026-12-24) -------------------------------------------------------------
+    /** Only a learned route of an L3Out would explain the destination; learned routes are not in the approved reads. */
+    public static final String FABRIC_DYNAMIC_ROUTE_NOT_READ = "FABRIC_DYNAMIC_ROUTE_NOT_READ";
+    /** A routing class of the fabric was not read: only connected networks forward. */
+    public static final String FABRIC_ROUTES_NOT_READ = "FABRIC_ROUTES_NOT_READ";
+    /** What would decide a redirect was not read, or a filter cannot be evaluated against the packet. */
+    public static final String FABRIC_REDIRECT_NOT_EVALUABLE = "FABRIC_REDIRECT_NOT_EVALUABLE";
+    /** The groups the addresses may belong to give different answers. */
+    public static final String FABRIC_REDIRECT_SELECTOR_AMBIGUOUS = "FABRIC_REDIRECT_SELECTOR_AMBIGUOUS";
+    /** Which contract wins (another matching contract beside the redirect) is not derived. */
+    public static final String FABRIC_CONTRACT_PRIORITY_UNPROVEN = "FABRIC_CONTRACT_PRIORITY_UNPROVEN";
+    /** The redirect is not proven for this direction of the flow. */
+    public static final String FABRIC_REDIRECT_DIRECTION_UNPROVEN = "FABRIC_REDIRECT_DIRECTION_UNPROVEN";
+    /** No device selection, policy or destination was read, or no enrolled firewall holds the destination address. */
+    public static final String FABRIC_REDIRECT_BINDING_MISSING = "FABRIC_REDIRECT_BINDING_MISSING";
+    /** More than one unit or interface could be the redirect target. */
+    public static final String FABRIC_REDIRECT_BINDING_AMBIGUOUS = "FABRIC_REDIRECT_BINDING_AMBIGUOUS";
+    /**
+     * A matching service graph or contract shape this engine does not model, or a redirect in a VRF of unknown
+     * enforcement. (Not {@code FABRIC_REDIRECT_NOT_MODELLED}: that code marks an ACI cutover segment.)
+     */
+    public static final String FABRIC_POLICY_NOT_MODELLED = "FABRIC_POLICY_NOT_MODELLED";
+    /** Several redirect destinations: which one a flow hashes to, in either direction, is not established. */
+    public static final String PBR_HASH_SYMMETRY_UNVERIFIED = "PBR_HASH_SYMMETRY_UNVERIFIED";
+    /** A failed redirect destination may let traffic pass without the firewall. */
+    public static final String PBR_DOWN_ACTION_PERMIT = "PBR_DOWN_ACTION_PERMIT";
+    public static final String PBR_DOWN_ACTION_BYPASS = "PBR_DOWN_ACTION_BYPASS";
+    public static final String PBR_DOWN_ACTION_UNKNOWN = "PBR_DOWN_ACTION_UNKNOWN";
 
     // ---- overall / branch reasons --------------------------------------------------------------------------------
     public static final String ALL_HOPS_ALLOWED = "ALL_HOPS_ALLOWED";
@@ -115,6 +144,16 @@ public final class PathReasons {
     public static final String SWITCH_HSRP_NOT_READ = "SWITCH_HSRP_NOT_READ";
     /** NAT is enabled on the switch and is not evaluated; the same code as the node flag, so it is shown once. */
     public static final String SWITCH_NAT_PRESENT = "SWITCH_NAT_PRESENT";
+
+    /** A fabric hop forwards by what the APIC has configured, not by a switch's forwarding table. */
+    public static final String FABRIC_CONFIG_DERIVED_ROUTING = "FABRIC_CONFIG_DERIVED_ROUTING";
+    public static final String FABRIC_CONTRACTS_NOT_EVALUATED = "FABRIC_CONTRACTS_NOT_EVALUATED";
+    public static final String FABRIC_ESG_MULTISITE_NOT_READ = "FABRIC_ESG_MULTISITE_NOT_READ";
+    public static final String FABRIC_EVIDENCE_STALE = "FABRIC_EVIDENCE_STALE";
+    public static final String FABRIC_EVIDENCE_INCOMPLETE = "FABRIC_EVIDENCE_INCOMPLETE";
+    public static final String FABRIC_VRF_UNENFORCED = "FABRIC_VRF_UNENFORCED";
+    /** The hop's next unit comes from a service graph and redirect policy the APIC declares. */
+    public static final String FABRIC_REDIRECT_FROM_APIC_INTENT = "FABRIC_REDIRECT_FROM_APIC_INTENT";
 
     // ---- notes / warnings ----------------------------------------------------------------------------------------
     public static final String HA_ROUTE_DRIFT = "HA_ROUTE_DRIFT";

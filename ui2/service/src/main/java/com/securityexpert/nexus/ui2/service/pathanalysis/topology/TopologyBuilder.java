@@ -68,6 +68,8 @@ import com.securityexpert.nexus.ui2.service.pathanalysis.topology.TopologyGraph.
  *   <li><b>Next hops.</b> A route whose next hop no enrolled unit holds exits into a cloud on that segment.</li>
  *   <li><b>Switches</b> (only when {@link TopologyInput#switches} is filled): one routing-only {@code ROUTER} node per
  *       VRF; a virtual address belongs to the HSRP member that reports itself active (two, or none: ambiguous).</li>
+ *   <li><b>ACI fabrics</b> (only when {@link TopologyInput#fabrics} is filled): one routing-only {@code FABRIC_VRF} node
+ *       per VRF. Two VRFs are never joined by a shared or equal network.</li>
  * </ol>
  */
 public final class TopologyBuilder {
@@ -81,6 +83,11 @@ public final class TopologyBuilder {
     /** The context the switch read stores when a VRF name could not be read. */
     static final String SWITCH_UNKNOWN_VRF = "(unknown)";
     private static final String SWITCH_MANAGEMENT_INTERFACE = "mgmt";
+    static final String FABRIC_VENDOR = "cisco_apic";
+    /** Route {@code protocol} words of a fabric VRF that never forward: each ends the walk with its own reason. */
+    public static final String FABRIC_ROUTE_LEARNED_NOT_READ = "learned-not-read";
+    public static final String FABRIC_ROUTE_NOT_READ = "routes-not-read";
+    public static final String FABRIC_ROUTE_OTHER_VRF = "shared-from-other-vrf";
 
     private TopologyBuilder() {
     }
@@ -114,6 +121,7 @@ public final class TopologyBuilder {
 
         private final Set<TopologyGraph.SegmentAddress> disputedAddresses = new LinkedHashSet<>();
         private final Set<TopologyGraph.SegmentNode> standbyGateways = new LinkedHashSet<>();
+        private final Map<String, FabricModel.VrfPolicy> fabricPolicies = new LinkedHashMap<>();
 
         /** A switch's own claim on a virtual address: the group and the state it reports. */
         private record Claim(int group, String state) {
@@ -167,6 +175,8 @@ public final class TopologyBuilder {
             units.forEach(this::buildUnit);
             input.switches().stream().sorted(Comparator.comparing(TopologyInput.SwitchFacts::deviceId))
                     .forEach(this::buildSwitch);
+            input.fabrics().stream().sorted(Comparator.comparing(FabricModel.Facts::deviceId))
+                    .forEach(this::buildFabric);
 
             List<Segment> segments = new ArrayList<>();
             List<Attachment> attachments = new ArrayList<>();
@@ -192,7 +202,8 @@ public final class TopologyBuilder {
                     (int) nodes.stream().filter(n -> n.kind() == NodeKind.CLOUD).count(), segments.size(),
                     attachments.size(), conflicts.size(), applied, overrideResults.size() - applied);
             return new TopologyGraph(input.snapshotId(), input.builtAt(), nodes, segments, attachments, conflicts,
-                    overrideResults, edges, counts, fingerprints(devices), disputedAddresses, standbyGateways);
+                    overrideResults, edges, counts, fingerprints(devices), disputedAddresses, standbyGateways,
+                    fabricPolicies);
         }
 
         // ---- switches: routing-only units, one node per VRF (switch-nodes amendment 2026-12-24) --------------------
@@ -395,6 +406,139 @@ public final class TopologyBuilder {
                     run.notCollected());
             return new TopologyInput.DeviceFacts(device.deviceId(), device.vendor(), device.hostname(),
                     device.clusterMemberRef(), Optional.of(renamed));
+        }
+
+        // ---- ACI fabrics: routing-only units, one node per VRF (ACI-nodes amendment 2026-12-24) --------------------
+
+        /**
+         * A VRF enters when something in it routes. Bridge domain gateways and L3Out interface addresses hold next
+         * hops; their networks, the L3Out static routes and, as routes that never forward, the external networks and
+         * other VRFs' shared networks feed the route lookup. A bridge domain with unicast routing off has no gateway.
+         */
+        private void buildFabric(FabricModel.Facts facts) {
+            for (FabricModel.Vrf vrf : facts.vrfs().stream().sorted(Comparator.comparing(FabricModel.Vrf::key)).toList()) {
+                if (vrf.gateways().isEmpty() && vrf.l3OutAddresses().isEmpty() && vrf.staticRoutes().isEmpty()) {
+                    continue;
+                }
+                String nodeKey = "d:" + facts.deviceId() + "|" + vrf.key();
+                String nodeId = id("tn-", "node|" + nodeKey);
+                EnumSet<NodeFlag> flags = EnumSet.noneOf(NodeFlag.class);
+                flags.addAll(facts.flags());
+                Set<String> interfaceNames = new TreeSet<>();
+                Map<String, Candidate> nodeCandidates = new TreeMap<>();
+                Map<String, InventoryRoute> routes = new TreeMap<>();
+                for (FabricModel.Gateway g : vrf.gateways()) {
+                    if ("no".equals(g.routed())) {
+                        continue;
+                    }
+                    Optional<Ipv4Prefix> network = Ipv4Prefix.parse(g.network());
+                    if (network.isEmpty()) {
+                        continue; // IPv6 is not used
+                    }
+                    Optional<Ipv4Prefix.HostAddress> host = Ipv4Prefix.parseHost(g.address())
+                            .filter(h -> network.get().contains(h.host()));
+                    if (!"yes".equals(g.routed()) || host.isEmpty()) {
+                        fabricRoute(routes, nodeKey, network.get().toString(), Optional.empty(), Optional.empty(),
+                                FABRIC_ROUTE_NOT_READ, Optional.empty());
+                        flags.add(NodeFlag.FABRIC_EVIDENCE_INCOMPLETE);
+                        continue;
+                    }
+                    interfaceNames.add(g.bridgeDomain());
+                    fabricAttachment(nodeCandidates, nodeId, g.bridgeDomain(), host.get().host(), network.get());
+                    fabricRoute(routes, nodeKey, network.get().toString(), Optional.empty(),
+                            Optional.of(g.bridgeDomain()), InventoryRoute.PROTOCOL_CONNECTED,
+                            Optional.of(InventoryRoute.NEXT_HOP_CONNECTED));
+                }
+                for (FabricModel.L3OutAddress a : vrf.l3OutAddresses()) {
+                    if (a.address().contains(":")) {
+                        continue;
+                    }
+                    Optional<Ipv4Prefix.HostAddress> host = Ipv4Prefix.parseHost(a.address());
+                    Optional<Ipv4Prefix> network = host.flatMap(Ipv4Prefix.HostAddress::prefix);
+                    if (network.isEmpty()) {
+                        conflict(ConflictKind.ADDRESS_PREFIX_UNKNOWN, Optional.of(facts.deviceId()), Optional.empty(),
+                                Optional.of(InventoryContext.PHYSICAL), Optional.empty(), Optional.empty(), List.of(nodeId));
+                        flags.add(NodeFlag.FABRIC_EVIDENCE_INCOMPLETE);
+                        continue;
+                    }
+                    interfaceNames.add(a.l3Out());
+                    fabricAttachment(nodeCandidates, nodeId, a.l3Out(), host.get().host(), network.get());
+                    fabricRoute(routes, nodeKey, network.get().toString(), Optional.empty(), Optional.of(a.l3Out()),
+                            InventoryRoute.PROTOCOL_CONNECTED, Optional.of(InventoryRoute.NEXT_HOP_CONNECTED));
+                }
+                for (FabricModel.StaticRoute r : vrf.staticRoutes()) {
+                    Optional<Ipv4Prefix> destination = Ipv4Prefix.parse(r.destination());
+                    // Without every routing class a default route would take what an unread class may explain.
+                    if (destination.isEmpty() || !vrf.routesRead() && destination.get().length() == 0) {
+                        continue;
+                    }
+                    boolean toAddress = "IP".equals(r.kind()) && r.nextHop() != null && !r.nextHop().contains(":");
+                    fabricRoute(routes, nodeKey, destination.get().toString(),
+                            toAddress ? Optional.of(r.nextHop()) : Optional.empty(), Optional.of(r.l3Out()),
+                            InventoryRoute.PROTOCOL_STATIC, toAddress ? Optional.of(InventoryRoute.NEXT_HOP_IP)
+                                    : "DISCARD".equals(r.kind()) ? Optional.of(InventoryRoute.NEXT_HOP_DISCARD)
+                                            : Optional.empty());
+                }
+                if (!vrf.routesRead()) {
+                    flags.add(NodeFlag.FABRIC_EVIDENCE_INCOMPLETE);
+                    fabricRoute(routes, nodeKey, "0.0.0.0/0", Optional.empty(), Optional.empty(), FABRIC_ROUTE_NOT_READ,
+                            Optional.empty());
+                }
+                List<Ipv4Prefix> configured = routes.values().stream()
+                        .map(r -> Ipv4Prefix.parse(r.destination()).orElseThrow()).toList();
+                neverForwarding(routes, nodeKey, vrf.sharedElsewhere(), FABRIC_ROUTE_OTHER_VRF, configured);
+                neverForwarding(routes, nodeKey, vrf.externalNetworks(), FABRIC_ROUTE_LEARNED_NOT_READ, configured);
+                candidates.addAll(nodeCandidates.values());
+                interfacesByNode.put(nodeId, interfaceNames);
+                Node node = new Node(nodeId, NodeKind.FABRIC_VRF, FABRIC_VENDOR, Optional.empty(),
+                        InventoryContext.PHYSICAL, Optional.of(vrf.label()),
+                        List.of(new Member(facts.deviceId(), facts.name(), Optional.empty(), Optional.of(facts.stamp()),
+                                Optional.of(facts.evidenceAt()))),
+                        Optional.of(facts.deviceId()), flags, List.copyOf(routes.values()));
+                nodesByKey.put(nodeKey, node);
+                nodesById.put(nodeId, node);
+                nodeKeyOf.put(nodeId, nodeKey);
+                String enforcement = facts.vrfEnforcement(vrf.key());
+                fabricPolicies.put(nodeId, new FabricModel.VrfPolicy(vrf.key(), enforcement, facts.policy()));
+            }
+        }
+
+        private void fabricAttachment(Map<String, Candidate> into, String nodeId, String interfaceName, long host,
+                Ipv4Prefix network) {
+            Candidate c = new Candidate(nodeId, interfaceName,
+                    new Ipv4Prefix.HostAddress(host, Optional.of(network.length())), network,
+                    InventoryAddress.ROLE_MEMBER, Optional.empty(), true, false,
+                    Optional.of(InventoryInterface.GRADE_CONFIG_DERIVED));
+            into.put(c.key(), c);
+        }
+
+        private void fabricRoute(Map<String, InventoryRoute> routes, String nodeKey, String destination,
+                Optional<String> nextHop, Optional<String> interfaceName, String protocol, Optional<String> kind) {
+            String key = destination + "|" + nextHop.orElse("") + "|" + interfaceName.orElse("") + "|" + protocol + "|"
+                    + kind.orElse("");
+            routes.put(key, new InventoryRoute(id("tr-", "route|" + nodeKey + "|" + key), destination, nextHop,
+                    interfaceName, protocol, Optional.empty(), Optional.of(true), Optional.of(false), Optional.empty(),
+                    kind));
+        }
+
+        /**
+         * A network the fabric knows of and cannot forward: it wins the lookup over a shorter prefix, so that a default
+         * route never takes it by guess. A configured route of the VRF (not a default) that covers it forwards it.
+         */
+        private void neverForwarding(Map<String, InventoryRoute> routes, String nodeKey, List<String> networks,
+                String why, List<Ipv4Prefix> configured) {
+            for (String text : networks) {
+                Optional<Ipv4Prefix> network = Ipv4Prefix.parse(text);
+                if (network.isEmpty()) {
+                    continue;
+                }
+                Ipv4Prefix p = network.get();
+                boolean covered = configured.stream().anyMatch(c -> p.length() == 0 ? c.length() == 0
+                        : c.length() > 0 && c.contains(p));
+                if (!covered) {
+                    fabricRoute(routes, nodeKey, p.toString(), Optional.empty(), Optional.empty(), why, Optional.empty());
+                }
+            }
         }
 
         // ---- step 1/2: units, nodes, candidate attachments -------------------------------------------------------
@@ -811,19 +955,26 @@ public final class TopologyBuilder {
                 Components comps = new Components();
                 nodes.forEach(comps::add);
                 List<String> nodeList = List.copyOf(nodes);
+                // Fabric VRFs are left out of the joins between devices: two of them on one network are two networks.
+                List<String> fabric = nodeList.stream().filter(this::fabricVrf).toList();
+                List<String> devicesHere = nodeList.stream().filter(n -> !fabricVrf(n)).toList();
                 if (prefix.globallyReachable()) {
-                    nodeList.forEach(n -> comps.union(nodeList.get(0), n));
+                    List<String> joined = fabric.size() > 1 ? devicesHere : nodeList;
+                    joined.forEach(n -> comps.union(joined.get(0), n));
                 } else {
-                    for (int i = 0; i < nodeList.size(); i++) {
-                        for (int j = i + 1; j < nodeList.size(); j++) {
-                            if (corroborated(nodeList.get(i), nodeList.get(j), members)) {
-                                comps.union(nodeList.get(i), nodeList.get(j));
+                    for (int i = 0; i < devicesHere.size(); i++) {
+                        for (int j = i + 1; j < devicesHere.size(); j++) {
+                            if (corroborated(devicesHere.get(i), devicesHere.get(j), members)) {
+                                comps.union(devicesHere.get(i), devicesHere.get(j));
                             }
                         }
                     }
                 }
                 if (!prefix.globallyReachable()) {
                     joinHsrpPairs(members, comps);
+                    if (fabric.size() == 1) {
+                        joinFabric(fabric.get(0), devicesHere, members, comps);
+                    }
                 }
                 int componentsBefore = (int) nodes.stream().map(comps::find).distinct().count();
                 Set<List<String>> declaredApart = new TreeSet<>(Comparator.comparing(Object::toString));
@@ -918,6 +1069,31 @@ public final class TopologyBuilder {
                 statuses.put(id, OverrideStatus.APPLIED);
             }
             statuses.forEach((id, status) -> results.add(new OverrideResult(id, status, Optional.empty())));
+        }
+
+        private boolean fabricVrf(String nodeId) {
+            return nodesById.get(nodeId).kind() == NodeKind.FABRIC_VRF;
+        }
+
+        /**
+         * The fabric joins the devices a route corroborates it with -- unless the joined network would then hold one
+         * address twice, which makes them duplicates of each other: then it joins none of them.
+         */
+        private void joinFabric(String fabric, List<String> devicesHere, List<Candidate> members, Components comps) {
+            List<String> linked = devicesHere.stream().filter(n -> corroborated(fabric, n, members)).toList();
+            Set<String> roots = new TreeSet<>();
+            linked.forEach(n -> roots.add(comps.find(n)));
+            roots.add(comps.find(fabric));
+            Map<String, String> holder = new TreeMap<>();
+            for (Candidate c : members) {
+                if (roots.contains(comps.find(c.nodeId()))) {
+                    String other = holder.putIfAbsent(c.host().hostText(), c.nodeId());
+                    if (other != null && !other.equals(c.nodeId()) && c.claim().isEmpty()) {
+                        return;
+                    }
+                }
+            }
+            linked.forEach(n -> comps.union(fabric, n));
         }
 
         private static boolean allPairsDeclaredApart(Map<String, List<String>> componentNodes, Set<List<String>> apart) {
@@ -1131,6 +1307,7 @@ public final class TopologyBuilder {
                         d.latestRun().map(InventoryRun::collectedAt), d.clusterMemberRef()));
             }
             input.switches().forEach(s -> inventory.add(switchLine(s.deviceId(), s.stamp())));
+            input.fabrics().forEach(f -> inventory.add(fabricLine(f.deviceId(), f.stamp())));
             List<String> overrides = new ArrayList<>();
             for (TopologyLinkOverride o : input.overrides()) {
                 overrides.add(o.overrideId() + "|" + o.revokedAt().map(Object::toString).orElse("") + "|"
@@ -1151,6 +1328,11 @@ public final class TopologyBuilder {
     /** One switch's contribution to the inventory fingerprint: the read runs its facts come from. */
     static String switchLine(String deviceId, String stamp) {
         return "switch|" + deviceId + "|" + stamp;
+    }
+
+    /** One fabric's contribution to the inventory fingerprint: the class reads its facts come from. */
+    static String fabricLine(String deviceId, String stamp) {
+        return "fabric|" + deviceId + "|" + stamp;
     }
 
     /** The inventory fingerprint of a set of {@link #inventoryLine} values (order independent). */

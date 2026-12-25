@@ -14,6 +14,7 @@ import com.securityexpert.nexus.ui2.persistence.device.DeviceDeclaredNameReposit
 import com.securityexpert.nexus.ui2.persistence.device.DeviceRepository;
 import com.securityexpert.nexus.ui2.persistence.device.inventory.DeviceInventoryRepository;
 import com.securityexpert.nexus.ui2.persistence.device.switchread.JooqSwitchReadRepository;
+import com.securityexpert.nexus.ui2.persistence.topology.JooqTopologySourceRepository;
 
 /** Path analysis stage A3 composition: the V186 repository and the in-memory topology service. */
 @Configuration
@@ -45,15 +46,29 @@ public class TopologyConfiguration {
                 : SwitchTopologySource.NONE;
     }
 
+    /**
+     * ACI fabric VRFs as routing nodes (ACI-nodes amendment 2026-12-24, DRAFT). Off until the Product Owner accepts it
+     * on a measured result; off means no APIC row is read and the topology is unchanged.
+     */
+    @Bean
+    public FabricTopologySource fabricTopologySource(
+            @Value("${ui2.topology.fabric-nodes.enabled:false}") boolean enabled, DeviceRepository deviceRepository,
+            DeviceDeclaredNameRepository declaredNames, TransactionBoundary transactionBoundary) {
+        return enabled
+                ? new StoredFabricTopologySource(deviceRepository, declaredNames,
+                        new JooqTopologySourceRepository(transactionBoundary))
+                : FabricTopologySource.NONE;
+    }
+
     @Bean
     public TopologyService topologyService(DeviceRepository deviceRepository,
             DeviceInventoryRepository deviceInventoryRepository, TopologyRepository topologyRepository,
             ManagementVsSource managementVsSource,
             org.springframework.beans.factory.ObjectProvider<InterfaceNameSource> interfaceNameSource,
-            SwitchTopologySource switchTopologySource) {
+            SwitchTopologySource switchTopologySource, FabricTopologySource fabricTopologySource) {
         return new TopologyService(deviceRepository, deviceInventoryRepository, topologyRepository, Clock.systemUTC(),
                 managementVsSource, interfaceNameSource.getIfAvailable(() -> InterfaceNameSource.NONE),
-                switchTopologySource);
+                switchTopologySource, fabricTopologySource);
     }
 
     /**
