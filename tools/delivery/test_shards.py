@@ -276,8 +276,9 @@ def plan(scope, modules, durations, default_s, shards, quota, pod_max, template,
         loads.append(sum(units[t] for t in group))
     if extras:
         flags = {k: scope[k] for k in extras}          # time_shift carries its days and files, the others are True
-        if "vitest" in flags and scope.get("vitest_files"):
-            flags["vitest_files"] = list(scope["vitest_files"])
+        for key in ("vitest_files", "vitest_related"):
+            if "vitest" in flags and scope.get(key):
+                flags[key] = list(scope[key])
         weight = sum(float(durations.get(k, default_s)) for k in extras)
         if vitest_alone:
             shards_out.append({"java": "none", "tasks": [], "integration": False, "vitest": False, **flags})

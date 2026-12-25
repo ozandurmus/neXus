@@ -14,6 +14,7 @@ import sys
 import tarfile
 import threading
 import time
+import zlib
 
 import pytest
 
@@ -184,8 +185,8 @@ def decision(tmp_path, monkeypatch):
         builds.append((key, limit_s))
         return state["fake_build_result"]
     state = {"poll": 0.01, "lane_build": fake_build, "fake_build_result": (LANE_REF, None)}
-    payload = __import__("base64").b64encode(json.dumps({"job": {}, "files": {}, "scope": {
-        "java": "none", "tasks": [], "integration": False, "vitest": True}}).encode()).decode()
+    payload = __import__("base64").b64encode(zlib.compress(json.dumps({"job": {}, "files": {}, "scope": {
+        "java": "none", "tasks": [], "integration": False, "vitest": True}}).encode())).decode()
 
     def go(deadline_s=2640, name="ui2-test-run-0123456789ab"):
         try:
@@ -309,8 +310,8 @@ def test_a_tree_without_dependency_files_keeps_the_former_stale_answer(tmp_path,
     git(source, "update-ref", "refs/test-run/x", commit)
     bundle = subprocess.run(["git", "-C", str(source), "bundle", "create", "-", "refs/test-run/x"], capture_output=True,
                             check=True).stdout
-    payload = __import__("base64").b64encode(json.dumps({"job": {}, "files": {}, "scope": {
-        "java": "none", "tasks": [], "integration": False, "vitest": True}}).encode()).decode()
+    payload = __import__("base64").b64encode(zlib.compress(json.dumps({"job": {}, "files": {}, "scope": {
+        "java": "none", "tasks": [], "integration": False, "vitest": True}}).encode())).decode()
     decision.answers.append(STALE)
     result = remote.run("ui2-test-run-0123456789ab", commit, git(source, "rev-parse", commit + "^{tree}"), 2640, payload,
                         io.BytesIO(bundle), decision.state)

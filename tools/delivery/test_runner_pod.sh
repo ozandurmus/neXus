@@ -7,6 +7,7 @@
 #   TEST_JAVA         none | scoped | full     scoped runs TEST_GRADLE_TASKS; full runs every module's test task
 #   TEST_GRADLE_TASKS ":worker:test :architecture-tests:test ..."   (scoped only; each token is :<module>:test)
 #   TEST_COMPILE_TASKS, TEST_CLASS_FILTERS (":a:test=b.FooTest"), TEST_VITEST_FILES: the partial pretest's narrow run
+#   TEST_VITEST_RELATED               changed ui2/frontend files: the vitest phase is `vitest related` (daytime selection)
 #   TEST_INTEGRATION  0 | 1                    :integration-tests:test against the sidecar
 #   TEST_INTEGRATION_TESTS "a.b.FooTest ..."   empty (the whole suite) or the only classes the integration phase runs
 #   TEST_VITEST       0 | 1                    vitest run in ui2/frontend
@@ -115,14 +116,18 @@ for task in ${TEST_COMPILE_TASKS:-}; do
   [[ "$task" =~ ^:[a-z0-9-]+:testClasses$ ]] && [ "${TEST_JAVA:-none}" = scoped ] || { error_line ERROR bad_scope; exit 2; }
   compile_tasks+=("$task")
 done
-for entry in ${TEST_CLASS_FILTERS:-}; do
-  [[ "$entry" =~ ^:[a-z0-9-]+:test=com\.securityexpert\.([A-Za-z0-9_]+\.)*[A-Z][A-Za-z0-9_]*$ ]] \
+# read, not word splitting: a nested-class filter ends in `$*`, which must never meet the shell's globbing.
+class_filters=()
+read -r -a class_filters <<<"${TEST_CLASS_FILTERS:-}" || true
+class_pattern='^:[a-z0-9-]+:test=com\.securityexpert\.([A-Za-z0-9_]+\.)*[A-Z][A-Za-z0-9_]*(\$\*)?$'
+for entry in ${class_filters[@]+"${class_filters[@]}"}; do
+  [[ "$entry" =~ $class_pattern ]] \
     && [ "${TEST_JAVA:-none}" = scoped ] && [[ " ${TEST_GRADLE_TASKS:-} " == *" ${entry%%=*} "* ]] \
     || { error_line ERROR bad_scope; exit 2; }
 done
 for task in ${tasks[@]+"${tasks[@]}"}; do
   java_args+=("$task")
-  for entry in ${TEST_CLASS_FILTERS:-}; do
+  for entry in ${class_filters[@]+"${class_filters[@]}"}; do
     [ "${entry%%=*}" = "$task" ] && java_args+=(--tests "${entry#*=}")
   done
 done
@@ -133,6 +138,14 @@ for file in ${TEST_VITEST_FILES:-}; do
     error_line ERROR bad_scope; exit 2
   fi
   vitest_files+=("$file")
+done
+
+vitest_related=()
+read -r -a vitest_related <<<"${TEST_VITEST_RELATED:-}" || true
+for file in ${vitest_related[@]+"${vitest_related[@]}"}; do
+  if [[ ! "$file" =~ ^(src|tests|e2e)/[A-Za-z0-9_./@-]+\.(tsx?|jsx?|mjs|cjs|css|json|svg)$ ]] || [[ "$file" == *..* ]]; then
+    error_line ERROR bad_scope; exit 2
+  fi
 done
 
 integration_filter=()
@@ -222,7 +235,7 @@ if [ "${TEST_PYTEST:-0}" = 1 ] || [ "${TEST_GOVERNANCE:-0}" = 1 ]; then
   chmod 0700 "$py_tmp"
   chmod g-s "$py_tmp" 2>/dev/null || true
   printf '[safe]\n\tdirectory = *\n' > "$scratch/gitconfig"
-  py_unset=(-u TEST_COMPILE_TASKS -u TEST_CLASS_FILTERS -u TEST_VITEST_FILES -u TEST_BUILD -u TEST_TIME_SHIFT_DAYS -u TEST_TIME_SHIFT_FILES -u TEST_PYTEST_TARGETS -u TEST_JAVA -u TEST_GRADLE_TASKS -u TEST_INTEGRATION -u TEST_INTEGRATION_TESTS -u TEST_VITEST -u TEST_TSC -u TEST_PYTEST -u TEST_GOVERNANCE -u TEST_CPU_LIMIT -u TEST_VITEST_POOL -u TEST_PYTHON -u TEST_WORKSPACE -u TEST_RUNNER_SEED -u TEST_SCRATCH -u TEST_GRADLE_BIN -u TEST_NODE_MODULES -u GRADLE_USER_HOME -u GRADLE_RO_DEP_CACHE -u USER -u LOGNAME -u LNAME -u USERNAME)
+  py_unset=(-u TEST_COMPILE_TASKS -u TEST_CLASS_FILTERS -u TEST_VITEST_FILES -u TEST_VITEST_RELATED -u TEST_BUILD -u TEST_TIME_SHIFT_DAYS -u TEST_TIME_SHIFT_FILES -u TEST_PYTEST_TARGETS -u TEST_JAVA -u TEST_GRADLE_TASKS -u TEST_INTEGRATION -u TEST_INTEGRATION_TESTS -u TEST_VITEST -u TEST_TSC -u TEST_PYTEST -u TEST_GOVERNANCE -u TEST_CPU_LIMIT -u TEST_VITEST_POOL -u TEST_PYTHON -u TEST_WORKSPACE -u TEST_RUNNER_SEED -u TEST_SCRATCH -u TEST_GRADLE_BIN -u TEST_NODE_MODULES -u GRADLE_USER_HOME -u GRADLE_RO_DEP_CACHE -u USER -u LOGNAME -u LNAME -u USERNAME)
   pytest_base=("$python_bin" -m pytest -q -p no:cacheprovider -o junit_family=xunit2)
   if [ ! -e "$workspace/.git" ] && command -v git >/dev/null 2>&1; then
     at=@
@@ -355,9 +368,13 @@ if [ "${TEST_INTEGRATION:-0}" = 1 ]; then
 fi
 if [ "${TEST_VITEST:-0}" = 1 ]; then
   [ -d "$ui2/frontend" ] || { error_line ERROR no_source; exit 2; }
+  # A related selection (PO 2026-12-25) names changed files: `vitest related` runs the tests that import one of them.
+  vitest_mode=(run)
+  [ "${#vitest_related[@]}" -gt 0 ] && vitest_mode=(related --run)
   run_phase vitest "$scratch/vitest.log" "$results/vitest-junit.xml" -- \
-    in_dir "$ui2/frontend" env ${vitest_env[@]+"${vitest_env[@]}"} ./node_modules/.bin/vitest run --reporter=junit \
-    --outputFile="$results/vitest-junit.xml" ${vitest_files[@]+"${vitest_files[@]}"} &
+    in_dir "$ui2/frontend" env ${vitest_env[@]+"${vitest_env[@]}"} ./node_modules/.bin/vitest "${vitest_mode[@]}" --reporter=junit \
+    --outputFile="$results/vitest-junit.xml" ${vitest_files[@]+"${vitest_files[@]}"} \
+    ${vitest_related[@]+"${vitest_related[@]}"} &
 fi
 if [ "${#shift_files[@]}" -gt 0 ]; then
   [ -d "$ui2/frontend" ] || { error_line ERROR no_source; exit 2; }

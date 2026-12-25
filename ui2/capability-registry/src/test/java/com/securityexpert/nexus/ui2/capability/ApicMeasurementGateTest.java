@@ -19,8 +19,9 @@ import org.junit.jupiter.api.Test;
 import com.securityexpert.nexus.ui2.platform.ActionClass;
 
 /**
- * The 18 Cisco ACI APIC measurement rows (PO 2026-12-17; docs/design/ACI_APIC_COMMAND_GATE_PROPOSAL_2026_12_16.md section 2): the
- * fixture and the V410 migration carry exactly the proposal's literals, every row is a MEASUREMENT_ONLY class 0 read with no retry
+ * The 31 Cisco ACI APIC measurement rows (18: PO 2026-12-17, docs/design/ACI_APIC_COMMAND_GATE_PROPOSAL_2026_12_16.md section 2;
+ * 13 count rows: PO_DECISION_RECORD_2026_12_25_ACI_CONTRACT_EVALUATION.md): the
+ * fixture and the V410 and V448 migrations carry exactly those literals, every row is a MEASUREMENT_ONLY class 0 read with no retry
  * and a 30 s timeout, and the general resolver never resolves one (so no collection, diagnostic read or capability step can issue
  * it).
  */
@@ -60,6 +61,19 @@ class ApicMeasurementGateTest {
         PROPOSAL.put("a14", "GET /api/class/vnsGraphInst.json?rsp-subtree=children&rsp-subtree-class=vnsNodeInst"
                 + "&order-by=vnsGraphInst.dn|asc" + PAGE);
         PROPOSAL.put("a15", "GET /api/class/fvESg.json?rsp-subtree-include=count");
+        PROPOSAL.put("c1", "GET /api/class/fvRsProtBy.json?rsp-subtree-include=count");
+        PROPOSAL.put("c2", "GET /api/class/fvRsConsIf.json?rsp-subtree-include=count");
+        PROPOSAL.put("c3", "GET /api/class/vzRsAnyToConsIf.json?rsp-subtree-include=count");
+        PROPOSAL.put("c4", "GET /api/class/fvRsSecInherited.json?rsp-subtree-include=count");
+        PROPOSAL.put("c5", "GET /api/class/fvRsIntraEpg.json?rsp-subtree-include=count");
+        PROPOSAL.put("c6", "GET /api/class/vzProvLbl.json?rsp-subtree-include=count");
+        PROPOSAL.put("c7", "GET /api/class/vzConsLbl.json?rsp-subtree-include=count");
+        PROPOSAL.put("c8", "GET /api/class/vzProvSubjLbl.json?rsp-subtree-include=count");
+        PROPOSAL.put("c9", "GET /api/class/vzConsSubjLbl.json?rsp-subtree-include=count");
+        PROPOSAL.put("c10", "GET /api/class/vzProvCtrctLbl.json?rsp-subtree-include=count");
+        PROPOSAL.put("c11", "GET /api/class/vzConsCtrctLbl.json?rsp-subtree-include=count");
+        PROPOSAL.put("c12", "GET /api/class/vzException.json?rsp-subtree-include=count");
+        PROPOSAL.put("c13", "GET /api/class/l2extInstP.json?rsp-subtree-include=count");
     }
 
     private static List<GateRow> fixture() {
@@ -74,9 +88,9 @@ class ApicMeasurementGateTest {
     }
 
     @Test
-    void theFixtureHoldsExactlyTheEighteenProposalLiteralsAsMeasurementOnlyReads() {
+    void theFixtureHoldsExactlyTheApprovedLiteralsAsMeasurementOnlyReads() {
         List<GateRow> rows = apicRows();
-        assertEquals(18, rows.size(), "exactly the 18 proposal rows as measurement rows");
+        assertEquals(31, rows.size(), "exactly the 31 approved rows as measurement rows");
         for (GateRow row : rows) {
             assertTrue(row.gateId().startsWith("apic_measure_"), row.gateId());
             String expected = PROPOSAL.get(row.gateId().substring("apic_measure_".length()));
@@ -125,24 +139,30 @@ class ApicMeasurementGateTest {
     }
 
     @Test
-    void theMigrationInsertsTheSameEighteenRows() throws Exception {
+    void theMigrationsInsertTheSameRows() throws Exception {
+        List<GateRow> counts = apicRows().stream().filter(row -> row.gateId().startsWith("apic_measure_c")).toList();
+        assertEquals(13, counts.size());
+        assertMigration("__apic_command_measurement.sql", apicRows().stream().filter(row -> !counts.contains(row)).toList());
+        assertMigration("__apic_count_measurement.sql", counts);
+    }
+
+    private static void assertMigration(String suffix, List<GateRow> expected) throws Exception {
         Path migrations = Paths.get(System.getProperty("user.dir")).getParent()
                 .resolve("service/src/main/resources/db/migration");
         String sql;
         try (Stream<Path> files = Files.list(migrations)) {
-            Path file = files.filter(p -> p.getFileName().toString().endsWith("__apic_command_measurement.sql")).findFirst()
-                    .orElseThrow();
+            Path file = files.filter(p -> p.getFileName().toString().endsWith(suffix)).findFirst().orElseThrow();
             sql = Files.readString(file);
         }
-        for (GateRow row : apicRows()) {
+        for (GateRow row : expected) {
             String tuple = "('" + row.gateId() + "', 'cisco_apic', 'cisco_apic_cluster', 'not_applicable', 'HTTPS',\n     '"
                     + row.canonicalCommandKey() + "', 'read', 'MEASUREMENT_ONLY', " + row.timeoutS() + ", 'none',\n     '"
                     + row.maxFrequency().replace("'", "''") + "',\n     '" + row.sessionReuseRule().replace("'", "''") + "',\n     '"
                     + row.unsupportedBehaviorRef().replace("'", "''") + "',\n     '" + row.secretOutputRisk().replace("'", "''") + "',\n";
-            assertTrue(sql.contains(tuple), "V410 row equals the fixture row: " + row.gateId());
+            assertTrue(sql.contains(tuple), "migration row equals the fixture row: " + row.gateId());
             assertTrue(sql.contains("'" + row.sourceDocumentPointer() + "')"), row.gateId());
         }
-        assertEquals(18, sql.split("'MEASUREMENT_ONLY', ", -1).length - 1, "18 rows inserted");
+        assertEquals(expected.size(), sql.split("'MEASUREMENT_ONLY', ", -1).length - 1, suffix + ": rows inserted");
         assertTrue(sql.contains("ON CONFLICT (gate_id) DO NOTHING"), "repeatable");
     }
 }

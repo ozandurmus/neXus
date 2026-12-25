@@ -21,6 +21,9 @@ selects its test steps from this same function (tools/delivery/lane_harness.py, 
 tools/tests/test_lane_harness_gate_list.py pins jt.sh's tooling commands to PRETEST_TOOL_TESTS / PRETEST_TOOL_COMMANDS,
 so a harness PASS means the pretest set already passed for that lane's tree.
 
+Related selection (PO 2026-12-25): the command line adds a `related` entry (related_scope.py): the narrower set the check and
+the ship pretest run by day. Every other key stays the wide selection, which runs when `related.on` is false.
+
 Module map (Fable module-independence review 2026-12-02, step 1): every changed path is looked up in ui2/MODULE_MAP.yaml
 first (`load_module_map`, longest prefix wins). An unmapped path, or one the map marks shared (the cross-module
 contracts: platform-core, job-engine, capability registry, scheduler, persistence shared types, the worker composition
@@ -812,6 +815,19 @@ def lane_paths(repo: Path, base: str, branch: str, refs: list[str]) -> dict[str,
     return lanes
 
 
+def related_of(verdict: dict, repo: Path, base: str, head: str = "HEAD") -> dict:
+    """related_scope.select for this verdict (PO 2026-12-25: by day only the tests related to the change). The verdict's
+    own keys stay the wide selection; a module that cannot be loaded leaves it wide."""
+    try:
+        here = str(Path(__file__).resolve().parent)
+        if here not in sys.path:
+            sys.path.insert(0, here)
+        import related_scope
+        return related_scope.select(verdict, repo, base, head)
+    except Exception as error:  # fail closed
+        return {"on": False, "why": "selection error: %s" % type(error).__name__}
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--repo", type=Path, default=REPO)
@@ -836,6 +852,12 @@ def main(argv: list[str] | None = None) -> int:
         verdict = gate_list(paths, args.repo, lanes)
         if args.full:
             verdict.update(full("--full requested"))
+    if args.full or args.paths_from_stdin or paths is None:
+        verdict["related"] = {"on": False, "why": "no related selection without a diff, or with --full"}
+    else:
+        verdict["related"] = related_of(verdict, args.repo, args.base, args.branch)
+    print("test selection: %s | %s" % ("related" if verdict["related"]["on"] else "wide (%s)" % verdict["related"]["why"],
+                                       verdict["related"].get("nightly", "nightly: not asked")), file=sys.stderr)
     print(json.dumps(verdict))
     return 0
 
