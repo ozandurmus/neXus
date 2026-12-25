@@ -74,7 +74,7 @@ export function readState(d: GenericDeviceRow): ReadState {
   }
   if (d.enrollment_state === "DRAFT") {
     const failed = d.last_job !== null && FAILED_JOB_STATES.has(d.last_job.state);
-    return { tone: failed ? "bad" : "warn", word: failed ? "identity not confirmed, last try failed" : "identity not confirmed",
+    return { tone: failed ? "bad" : "warn", word: failed ? "not confirmed, last try failed" : "identity not confirmed",
       at: null, detail, rank: failed ? 1 : 2 };
   }
   const identity = d.vendor === "cisco_apic" ? "confirmed, fabric identity UNKNOWN"
