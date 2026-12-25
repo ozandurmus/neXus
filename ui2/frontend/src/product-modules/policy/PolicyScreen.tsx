@@ -15,6 +15,7 @@ import { cancelJob, listPolicies, getPolicyCollectionStatus, type PolicyCollecti
 
 import { useRuleLedger } from "./useRuleLedger";
 import { LOG_FILTER_UNAVAILABLE_SENTENCE, LOG_STATE_CHOICES, LOG_STATE_LABEL, hasRuleLedger, logFilterSentence, logStateRequest, type LogStateChoice } from "./ruleLedgerWords";
+import { rulesIncomplete } from "./narrowingEligibility";
 import { PolicyRuleTable, RuleDetailPanel, policyVendorKind, RuleHistory, SnapshotFreshnessChip, freshnessColor, scheduleLabel, snapshotFreshness, reportPolicyLoadError, policyFailureText, hitsNotReadVendorName, type FreshnessState } from "./PolicyRuleViewer";
 import { installationSummary, syncStatusWords } from "./policyFirewalls";
 import { distinctRuleLines, ruleCountsBrief, ruleCountsOf, ruleCountsText, SHARED_RULES_SENTENCE, sumRuleCounts, type RuleCountTotals } from "./policyRuleCounts";
@@ -1076,6 +1077,7 @@ export function PolicyScreen({ preview = false }: { preview?: boolean }) {
               <Box role="region" aria-label="Policy rulebase" ref={rulebase} sx={{ flexShrink: 0, minWidth: 0 }}>
                 <PolicyRuleTable key={data.metadata.id} sections={data.sections} collapsed={collapsed} scrollTop={scrollTop} viewportHeight={viewport} stickyTop={stickyTop}
                   metadata={data.metadata} objects={objects} openObject={openObject} openRuleId={id => void openRuleId(id)} sort={ruleSort} now={now} ledger={ruleLedger}
+                  incomplete={rulesIncomplete(data.failures)}
                   openHygiene={openFinding}
                   selected={selectedRules} onSelect={id => setSelectedRules(previous => toggle(previous, id))}
                   toggle={id => setCollapsed(previous => toggle(previous, id))}
@@ -1103,6 +1105,7 @@ export function PolicyScreen({ preview = false }: { preview?: boolean }) {
           section={drawer.detail?.section ?? data!.sections.find(section => section.rules.some(rule => rule.id === drawer.rule?.id))!}
           objects={drawer.detail ? new Map(drawer.detail.objects.map(o => [o.id, o])) : objects} openObject={id => void openObject(id, drawer.detail?.metadata.id ?? selected)} openRuleId={id => void openRuleId(id, 90, drawer.detail?.metadata.id ?? selected)}
           openHygiene={openFinding} now={now}
+          incomplete={(drawer.detail?.metadata.id ?? data?.metadata.id) === data?.metadata.id && rulesIncomplete(data?.failures)}
           ledger={(drawer.detail?.metadata.id ?? data?.metadata.id) === data?.metadata.id ? ruleLedger : undefined} />}
       </Box>
     </Drawer>

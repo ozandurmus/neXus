@@ -23,16 +23,11 @@ import { DEFAULT_FRESHNESS_THRESHOLDS, useFreshnessThresholds, type FreshnessThr
 import { DEFAULT_SNAPSHOT_OLD_DAYS, DEFAULT_SNAPSHOT_STALE_HOURS } from "../../auth/policyScheduleSettingsApi";
 import { fitColumns, useElementWidth, type ColumnPriority } from "../../ui-kit/fitColumns";
 import { ruleLabel, ruleLabelText } from "./ruleLabel";
+import { isPolicyBusy, POLICY_BUSY_MESSAGE } from "./policyBusy";
+import { offersNarrowing } from "./narrowingEligibility";
+import { PolicyRuleTightening } from "./PolicyRuleTightening";
 
-/**
- * The policy bulkhead answers `503 {"error":"POLICY_BUSY"}` (Retry-After: 5) when every analysis slot is taken. It is a
- * wait, never bad input, a rejected upload or a broken snapshot: every Policy tab says so in the same words.
- */
-export const POLICY_BUSY_MESSAGE = "Policy analysis is busy; retry in a few seconds.";
-export function isPolicyBusy(error: unknown): boolean {
-  const failure = error as { status?: unknown; body?: { error?: unknown } } | null;
-  return failure?.body?.error === "POLICY_BUSY";
-}
+export { POLICY_BUSY_MESSAGE, isPolicyBusy };
 /** The busy sentence when the failure is the bulkhead, else the caller's own sentence. */
 export function policyFailureText(error: unknown, fallback: string) { return isPolicyBusy(error) ? POLICY_BUSY_MESSAGE : fallback; }
 export function reportPolicyLoadError(scope: "snapshots" | "rules" | "object" | "history" | "inventory" | "usage", error: unknown) {
@@ -713,12 +708,14 @@ const RuleRow = memo(function RuleRow({ rule, ruleKey, open, checked, columns, o
  * SERVICES · ACTION as the reading order, objects as named chips), section groups as collapsible header rows, and an
  * inline detail panel per expanded row holding everything the rule carries. Only rows inside the scroll window render.
  */
-export function PolicyRuleTable({ sections, collapsed, scrollTop, viewportHeight = 0, stickyTop = 0, toggle, objects, metadata, openObject, selected, onSelect, openRuleId, openHygiene, headerSelect, sort, now = new Date(), ledger = LEDGER_UNAVAILABLE }: {
+export function PolicyRuleTable({ sections, collapsed, scrollTop, viewportHeight = 0, stickyTop = 0, toggle, objects, metadata, openObject, selected, onSelect, openRuleId, openHygiene, headerSelect, sort, now = new Date(), ledger = LEDGER_UNAVAILABLE, incomplete = false }: {
   sections: PolicyPage["sections"]; collapsed: Set<string>; scrollTop: number; viewportHeight?: number; stickyTop?: number; toggle: (id: string) => void;
   objects: Map<string, PolicyObject>; metadata: PolicyMetadata; openObject: (id: string) => void;
   selected: Set<string>; onSelect: (id: string) => void; openRuleId?: (id: string) => void; openHygiene?: (findingClass: string) => void; headerSelect?: React.ReactNode; sort?: ServerTableSortState; now?: Date;
   /** The usage ledger's facts for the rules of this page (log evidence, separate from the counters); absent reads as unavailable. */
   ledger?: RuleLedgerLoad;
+  /** Not every rule of the policy was collected: the service would refuse to narrow any of them. */
+  incomplete?: boolean;
 }) {
   const fallbackSort = useServerTableSort();
   const activeSort = sort ?? fallbackSort;
@@ -799,7 +796,7 @@ export function PolicyRuleTable({ sections, collapsed, scrollTop, viewportHeight
             {detailColumns.length > 0 && <Box data-rule-extra-columns aria-label="Columns not shown in the row" role="group" sx={{ mb: 1.5, pb: 1.5, borderBottom: `1px solid ${m3.outlineVar}` }}>
               <ColumnDetail columns={detailColumns.map(c => ({ key: c.key, header: c.label, render: () => c.cell(rule, { open: () => undefined }) }))} row={rule} index={0} />
             </Box>}
-            <RuleDetailPanel inline rule={rule} section={section} metadata={metadata} objects={objects} openObject={openObject} openRuleId={openRuleId} openHygiene={openHygiene} now={now} ledger={ledger} />
+            <RuleDetailPanel inline rule={rule} section={section} metadata={metadata} objects={objects} openObject={openObject} openRuleId={openRuleId} openHygiene={openHygiene} now={now} ledger={ledger} incomplete={incomplete} />
           </Box>
         </TableCell>
       </MeasuredRow>, heights[key] ?? DETAIL_ESTIMATE);
@@ -860,7 +857,7 @@ export function RuleHistory({ policy, rule = "" }: { policy: string; rule?: stri
     </Table><Stack direction="row"><Button disabled={page === 0} onClick={() => setPage(p => p - 1)}>Previous revisions</Button><Button disabled={revisions.length < 200} onClick={() => setPage(p => p + 1)}>Next revisions</Button></Stack>
   </Box>;
 }
-export function RuleDetailPanel({ rule, section, metadata, objects, openObject, openRuleId, openHygiene, inline = false, now = new Date(), ledger = LEDGER_UNAVAILABLE }: { rule: PolicyRule; section: PolicySection; metadata: PolicyMetadata; objects: Map<string, PolicyObject>; openObject: (id: string) => void; openRuleId?: (id: string) => void; openHygiene?: (findingClass: string) => void; inline?: boolean; now?: Date; ledger?: RuleLedgerLoad }) {
+export function RuleDetailPanel({ rule, section, metadata, objects, openObject, openRuleId, openHygiene, inline = false, now = new Date(), ledger = LEDGER_UNAVAILABLE, incomplete = false }: { rule: PolicyRule; section: PolicySection; metadata: PolicyMetadata; objects: Map<string, PolicyObject>; openObject: (id: string) => void; openRuleId?: (id: string) => void; openHygiene?: (findingClass: string) => void; inline?: boolean; now?: Date; ledger?: RuleLedgerLoad; incomplete?: boolean }) {
   const [tab, setTab] = useState("Overview");
   const cells: [string, PolicyCell][] = [["Source", rule.source], ["Destination", rule.destination], ["Service", rule.service], ["Application", rule.application]];
   const extraRefs = [...new Set((rule.extras.time ?? []).concat(rule.extras.schedule ?? []))];
@@ -881,6 +878,9 @@ export function RuleDetailPanel({ rule, section, metadata, objects, openObject, 
       </Stack><Box sx={{ minWidth: 0 }}>
         {tab === "Overview" && <Box sx={{ display: "grid", gap: 1.5 }}>
           <RuleFields rule={rule} objects={objects} openObject={openObject} />
+          {!incomplete && offersNarrowing(permissivenessWords(rule).level, rule, section, metadata) && <Box sx={{ minWidth: 0, "&:empty": { display: "none" } }}>
+            <PolicyRuleTightening key={rule.id} policy={metadata.id} ruleId={rule.id} ruleName={ruleLabel(rule.number, rule.name, undefined, { hash: true })} />
+          </Box>}
           <RuleMetrics rule={rule} openRuleId={openRuleId} openHygiene={openHygiene} now={now} vendor={metadata.vendor} ledger={ledger} oldestFirstHit={metadata.oldestFirstHit} />
           {!!rule.hitCounts?.firewalls.length && <Box sx={{ overflowX: "auto" }}><Typography variant="body2">Hits: {rule.hitCounts.hits ?? "UNKNOWN"} · First hit: {rule.hitCounts.firstHit ? formatStamp(rule.hitCounts.firstHit) : "not reported"} · Source: {rule.hitCounts.source} · Collected: {formatStamp(rule.hitCounts.collectedAt)} · {usageWords(rule, now, 90, metadata.vendor).window}</Typography>
             {<Table size="small" aria-label="Per-firewall hit counts"><TableHead><TableRow>
