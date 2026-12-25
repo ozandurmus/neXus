@@ -192,7 +192,7 @@ public class PolicyCleanupRunService {
         this.narrowingAllowed = allowed;
     }
 
-    /** The separate switch of narrowing from an uploaded log (off until the Product Owner decides), and where its choice is kept. */
+    /** The separate switch of narrowing from an uploaded log (on unless the installation turns it off), and where its choice is kept. */
     void uploadedLogNarrowing(boolean allowed, PolicyCleanupUploadedLog.Store store) {
         this.uploadedLogAllowed = allowed;
         this.uploadedChoices = store;

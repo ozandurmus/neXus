@@ -153,6 +153,8 @@ describe("Send to approval", () => {
     return screen.findByRole("dialog", { name: "Send to approval" });
   };
   const columns = { source: "src", destination: "dst", port: "dport", protocol: "proto", rule: "rule", time: "time", ruleId: "r1" };
+  const REASON = "Synthetic reason for the test";
+  const writeReason = (dialog: HTMLElement) => fireEvent.change(within(dialog).getByRole("textbox", { name: /Reason/ }), { target: { value: REASON } });
 
   it("is absent unless the server says the result can be sent", async () => {
     mount(answer({ resultSha256: SHA }));
@@ -169,10 +171,11 @@ describe("Send to approval", () => {
     expect(dialog.textContent).toContain("2 new rules for the broad rule #7 · RULE-TANGO-7.");
     expect(dialog.textContent).toContain("Overwatch changes nothing on the firewall. An administrator adds the rules by hand after the approval.");
     fireEvent.change(within(dialog).getByRole("spinbutton", { name: "Waiting days" }), { target: { value: "14" } });
+    writeReason(dialog);
     await waitFor(() => expect(within(dialog).getByRole("button", { name: "Send" })).toBeEnabled());
     fireEvent.click(within(dialog).getByRole("button", { name: "Send" }));
     expect(await screen.findByText(/a cleanup run was created/)).toBeTruthy();
-    expect(sent).toEqual([{ file: "log.csv", mapping: { ...columns, choice: "SEVERAL", resultSha256: SHA, positions: "1,2", waitDays: "14" } }]);
+    expect(sent).toEqual([{ file: "log.csv", mapping: { ...columns, choice: "SEVERAL", resultSha256: SHA, positions: "1,2", reason: REASON, waitDays: "14" } }]);
     fireEvent.click(screen.getByRole("button", { name: "Open cleanup run" }));
     expect(openRun).toHaveBeenCalledWith("run-1");
   });
@@ -184,10 +187,40 @@ describe("Send to approval", () => {
     fireEvent.click(await screen.findByRole("radio", { name: /^One rule/ }));
     const dialog = await openDialog();
     expect(dialog.textContent).toContain("1 new rule for the broad rule");
+    writeReason(dialog);
     await waitFor(() => expect(within(dialog).getByRole("button", { name: "Send" })).toBeEnabled());
     fireEvent.click(within(dialog).getByRole("button", { name: "Send" }));
     await screen.findByText(/a cleanup run was created/);
-    expect(sent[0].mapping).toEqual({ ...columns, choice: "SINGLE", resultSha256: SHA });
+    expect(sent[0].mapping).toEqual({ ...columns, choice: "SINGLE", resultSha256: SHA, reason: REASON });
+  });
+
+  // Product Owner, 2026-12-25, Q31 (a), condition 1: the gaps and the days of a log under 90 days are shown before sending.
+  it.each<[number, string]>([
+    [30, "The log has traffic on 30 days. A cleanup run normally asks for 90."],
+    [0, "It is not known on how many days the log has traffic. A cleanup run normally asks for 90."],
+  ])("shows the gaps and %i counted days of a short log before sending", async (observedDays, words) => {
+    mountSend(sendable({ status: "INSUFFICIENT_EVIDENCE", evidenceGaps: ["OBSERVATION_TOO_SHORT"],
+      evidence: { observedDays, periodStart: "", periodEnd: "", ruleRows: 2, rowCount: 2 } }));
+    await analyse();
+    const dialog = await openDialog();
+    expect(within(dialog).getByText(words)).toBeTruthy();
+    expect(within(dialog).getByRole("list", { name: "Evidence gaps" }).textContent).toContain("Too few days with traffic");
+    expect(screen.queryByText(/Traffic on 0 days/)).toBeNull();
+  });
+
+  // Condition 2: a reason before the run starts, also when the evidence has no gaps.
+  it("sends nothing without a reason, also when the evidence has no gaps", async () => {
+    const { sent } = mountSend(sendable());
+    await analyse();
+    const dialog = await openDialog();
+    expect(within(dialog).queryByRole("list", { name: "Evidence gaps" })).toBeNull();
+    const send = within(dialog).getByRole("button", { name: "Send" }) as HTMLButtonElement;
+    expect(send.disabled).toBe(true);
+    fireEvent.change(within(dialog).getByRole("textbox", { name: /Reason/ }), { target: { value: "          " } });
+    expect(send.disabled).toBe(true);
+    expect((within(dialog).getByRole("textbox", { name: /Reason/ }) as HTMLTextAreaElement).required).toBe(true);
+    expect(dialog.textContent).toContain("an uploaded log needs a reason");
+    expect(sent).toEqual([]);
   });
 
   it("needs a reason when the evidence has gaps", async () => {
@@ -212,6 +245,7 @@ describe("Send to approval", () => {
     fireEvent.click(await screen.findByRole("checkbox", { name: "Send rule 2" }));
     const dialog = await openDialog();
     expect(dialog.textContent).toContain("1 of 2 observed source, destination and port combinations are left out");
+    writeReason(dialog);
     await waitFor(() => expect(within(dialog).getByRole("button", { name: "Send" })).toBeEnabled());
     fireEvent.click(within(dialog).getByRole("button", { name: "Send" }));
     await screen.findByText(/a cleanup run was created/);
@@ -284,6 +318,7 @@ describe("Send to approval", () => {
     mountSend(sendable(), { code, error: code }, 409);
     await analyse();
     const dialog = await openDialog();
+    writeReason(dialog);
     await waitFor(() => expect(within(dialog).getByRole("button", { name: "Send" })).toBeEnabled());
     fireEvent.click(within(dialog).getByRole("button", { name: "Send" }));
     await waitFor(() => expect(dialog.textContent).toContain(words));

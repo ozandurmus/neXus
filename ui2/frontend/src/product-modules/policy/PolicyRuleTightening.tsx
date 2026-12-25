@@ -101,7 +101,7 @@ const SEND_WORDS: Readonly<Record<string, string>> = {
   PROPOSAL_WRITE_NOT_PERMITTED: "Your role may not start a cleanup run.",
   UPLOADED_LOG_NARROWING_OFF: "Narrowing from an uploaded log is switched off.",
   RESULT_CHANGED: "The result is no longer the one you chose from. Run the analysis again.",
-  REASON_REQUIRED: "The evidence has gaps; give a reason.",
+  REASON_REQUIRED: "Give a reason.",
   REASON_INVALID: "A reason has 10 to 2000 characters.",
   PLAN_TOO_LARGE: "The chosen rules are too long for one plan. Choose fewer rules.",
   CHOICE_INVALID: "The choice was not accepted. Run the analysis again.",
@@ -133,6 +133,16 @@ function sendFailure(failure: unknown): string {
     : `Upload rejected. ${body?.error ?? "Check the CSV and column mapping."}`;
 }
 
+/** The days a cleanup run normally asks its evidence to cover. */
+const CLEANUP_DAYS = 90;
+/** On how many days the log has traffic. The server counts 0 when the rows carry no time: then the number is not known. */
+export function logDaysWords(days: number | null | undefined): string {
+  const asks = `A cleanup run normally asks for ${CLEANUP_DAYS}.`;
+  if (!days || days < 0) return `It is not known on how many days the log has traffic. ${asks}`;
+  const has = `The log has traffic on ${days === 1 ? "1 day" : `${days} days`}.`;
+  return days < CLEANUP_DAYS ? `${has} ${asks}` : has;
+}
+
 /** The result together with the file and columns that produced it: later changes of the form never reach the send. */
 interface Analysed { readonly id: number; readonly file: File; readonly mapping: Record<string, string>; readonly result: RuleTighteningResult }
 interface Target { readonly policy: string; readonly ruleId: string; readonly broadRule: string }
@@ -153,9 +163,8 @@ function SendToApproval({ analysed, target, option, positions, gaps, portsMayCha
   const total = result.distinctFlows ?? 0;
   const leftOut = option === "single" ? 0 : total - several.reduce((sum, r, i) => positions.includes(i + 1) ? sum + r.distinctFlows : sum, 0);
   const partial = option === "several" && positions.length < several.length;
-  const required = (result.evidenceGaps?.length ?? 0) > 0 || result.status === "INSUFFICIENT_EVIDENCE";
   const text = reason.trim();
-  const reasonFits = text === "" ? !required : text.length >= 10 && text.length <= 2000;
+  const reasonFits = text.length >= 10 && text.length <= 2000;
   const waitFits = wait === "" || (/^\d{1,2}$/.test(wait) && Number(wait) >= 1 && Number(wait) <= 90);
 
   const send = async () => {
@@ -165,7 +174,7 @@ function SendToApproval({ analysed, target, option, positions, gaps, portsMayCha
     try {
       const answer = await sendTighteningToCleanup(target.policy, target.ruleId, file, mapping, {
         choice: option === "single" ? "SINGLE" : "SEVERAL", resultSha256: result.resultSha256 ?? "",
-        ...(option === "several" ? { positions } : {}), ...(text ? { reason: text } : {}), ...(wait ? { waitDays: Number(wait) } : {}),
+        ...(option === "several" ? { positions } : {}), reason: text, ...(wait ? { waitDays: Number(wait) } : {}),
       });
       if (!answer?.cleanupRun?.runId) setError("The answer could not be read. Check Cleanup runs before you send again.");
       else { onSent(answer.cleanupRun.runId); setOpen(false); }
@@ -186,14 +195,15 @@ function SendToApproval({ analysed, target, option, positions, gaps, portsMayCha
       <DialogContent>
         <Typography variant="body2">{count === 1 ? "1 new rule" : `${count} new rules`} for the broad rule {target.broadRule}.</Typography>
         <Typography variant="body2" sx={{ mt: 1 }}>Overwatch changes nothing on the firewall. An administrator adds the rules by hand after the approval.</Typography>
+        <Typography variant="body2" sx={{ mt: 1 }}>{logDaysWords(result.evidence?.observedDays)}</Typography>
         {partial && <Alert severity="warning" sx={{ mt: 1 }}>
           Not all proposed rules are chosen: {leftOut} of {total} observed source, destination and port combinations are left out. The new rules do not allow them.</Alert>}
         {portsMayChange && <Alert severity="warning" sx={{ mt: 1 }}>{DYNAMIC_PORTS_WARNING}</Alert>}
         {gaps.length > 0 && <Box component="ul" aria-label="Evidence gaps" sx={{ m: 0, mt: 1, pl: 2.5 }}>
           {gaps.map(code => <li key={code}><Typography variant="body2">{reasonWords(code)}</Typography></li>)}</Box>}
-        <TextField size="small" fullWidth multiline minRows={2} label="Reason" required={required} disabled={busy} value={reason} sx={{ mt: 2 }}
+        <TextField size="small" fullWidth multiline minRows={2} label="Reason" required disabled={busy} value={reason} sx={{ mt: 2 }}
           onChange={e => setReason(e.target.value)} error={text !== "" && !reasonFits}
-          helperText={required ? "10 to 2000 characters; needed because the evidence has gaps" : "Optional, 10 to 2000 characters"} />
+          helperText="10 to 2000 characters; an uploaded log needs a reason" />
         <TextField size="small" type="number" label="Waiting days" disabled={busy} value={wait} sx={{ mt: 2 }}
           onChange={e => setWait(e.target.value)} error={!waitFits} helperText="1 to 90; empty uses the default" />
         {busy && <Typography role="status" variant="body2" sx={{ mt: 1 }}>Sending… the file is uploaded and calculated again, which may take several minutes.</Typography>}
@@ -251,7 +261,7 @@ function Result({ analysed, target, busy, onLeaveOut }: {
     <Alert severity={result.status === "PROVISIONAL_RECOMMENDATION" && exact ? "info" : "warning"}>{statusWords}</Alert>
     {gaps.length > 0 && <Box component="ul" aria-label="What limits this result" sx={{ m: 0, mt: 1, pl: 2.5 }}>
       {gaps.map(code => <li key={code}><Typography variant="body2">{reasonWords(code)}</Typography></li>)}</Box>}
-    {result.evidence && <Typography variant="body2" sx={{ mt: 1 }}>Traffic on {result.evidence.observedDays} days · {result.distinctFlows ?? "UNKNOWN"} different source, destination and port combinations
+    {result.evidence && <Typography variant="body2" sx={{ mt: 1 }}>Traffic on {result.evidence.observedDays > 0 ? result.evidence.observedDays : "an unknown number of"} days · {result.distinctFlows ?? "UNKNOWN"} different source, destination and port combinations
       {typeof result.flowsSeenOnOneDay === "number" ? ` · ${result.flowsSeenOnOneDay} of them seen on one day only` : ""}.</Typography>}
     {replies ? <RepliesBlock replies={replies} busy={busy} onLeaveOut={onLeaveOut} />
       : couldAsk && <Typography variant="caption" display="block" sx={{ mt: 1, color: m3.onSurfaceVar }}>Map the reply packets column to see destinations that never answered.</Typography>}
