@@ -67,7 +67,7 @@ Source: Ozan (Product Owner), commit `76221b30e` on branch `seat/ozan`. Decision
 Notes for the review:
 
 - The stored I14 counts and `DEFINITION_VERSION` are unchanged; no migration.
-- A chosen result is exported as CSV. Sending it into a cleanup run is section 7 and is switched off.
+- A chosen result is exported as CSV. While rules can be ticked, the file holds only the ticked rules, with their screen numbers. Sending it into a cleanup run is section 7 and is switched off.
 
 ## 7. Sending a choice into a cleanup run (draft)
 
