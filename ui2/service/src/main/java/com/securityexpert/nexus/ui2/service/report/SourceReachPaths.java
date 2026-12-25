@@ -19,12 +19,14 @@ import com.securityexpert.nexus.ui2.accesspath.sourcereach.SourceReachResult.Por
 import com.securityexpert.nexus.ui2.accesspath.sourcereach.SourceReachResult.PortVerdict;
 import com.securityexpert.nexus.ui2.accesspath.sourcereach.SourceReachResult.Row;
 import com.securityexpert.nexus.ui2.accesspath.sourcereach.SourceReachResult.RowState;
+import com.securityexpert.nexus.ui2.persistence.device.inventory.VirtualSystemLookup;
 import com.securityexpert.nexus.ui2.service.ipam.DcNetworkLookup;
 import com.securityexpert.nexus.ui2.service.pathanalysis.query.RouteFollower;
 import com.securityexpert.nexus.ui2.service.pathanalysis.query.RouteFollower.End;
 import com.securityexpert.nexus.ui2.service.pathanalysis.query.RouteFollower.Walk;
 import com.securityexpert.nexus.ui2.service.pathanalysis.query.RouteFollower.Way;
 import com.securityexpert.nexus.ui2.service.pathanalysis.topology.TopologyGraph;
+import com.securityexpert.nexus.ui2.service.pathanalysis.topology.TopologyInput;
 
 /**
  * SRC-01's path answer (PO 2026-12-24): each destination of the source reach result, followed by the routes from the entry
@@ -299,29 +301,71 @@ final class SourceReachPaths {
     // ------------------------------------------------------------------ which policy a unit runs
 
     /**
-     * The stored policies installed on a unit: a target names one of its members in the unit's context. One unit with none
-     * or several is not decided here.
+     * @param byUnit    the stored policies installed on each unit
+     * @param unitWhy   per unit of a virtual system a policy names without being tied to it, why
+     * @param policyWhy per policy with a target that could be a virtual system and ties to no unit, why
      */
-    static Map<String, List<String>> unitPolicies(TopologyGraph graph,
+    record UnitPolicies(Map<String, List<String>> byUnit, Map<String, String> unitWhy, Map<String, String> policyWhy) {
+        static final UnitPolicies NONE = new UnitPolicies(Map.of(), Map.of(), Map.of());
+    }
+
+    static final String NAME_NOT_REPORTED = "no gateway reports a virtual system of the target firewall's name";
+    static final String NAME_NOT_ONE =
+            "the virtual system name of the target firewall is reported by unrelated gateways or with two VSIDs";
+    static final String NO_UNIT = "the topology holds no unit for the target's virtual system";
+
+    /**
+     * The stored policies installed on a unit: a target names one of its members in the unit's context. A Check Point target
+     * that may be a virtual system ({@link SourceReachReportBuilder#mayBeVirtualSystem}) belongs to the unit whose members
+     * are the gateways that report its name and whose context is their VSID ({@link VirtualSystemLookup}). One unit with
+     * none or several is not decided here.
+     *
+     * @param virtualSystems {@code null} when no target may be a virtual system
+     */
+    static UnitPolicies unitPolicies(TopologyGraph graph,
             List<com.securityexpert.nexus.ui2.policy.PolicySnapshot.Metadata> firewalls,
-            java.util.function.Function<String, com.securityexpert.nexus.ui2.persistence.device.inventory.InventoryRun> runs) {
-        Map<String, List<String>> out = new LinkedHashMap<>();
-        for (TopologyGraph.Node node : graph.nodes()) {
-            if (node.kind() == TopologyGraph.NodeKind.CLOUD) continue;
-            Set<String> found = new LinkedHashSet<>();
-            for (var policy : firewalls) {
-                for (var target : policy.targets()) {
-                    if (node.members().stream().noneMatch(m -> m.deviceId().equals(target.deviceId()))) continue;
-                    var run = runs.apply(target.deviceId());
-                    if (run != null && SourceReachReportBuilder.sameContext(policy.vendor(), run, node.context(),
-                            target.context())) {
-                        found.add(policy.id());
+            java.util.function.Function<String, com.securityexpert.nexus.ui2.persistence.device.inventory.InventoryRun> runs,
+            VirtualSystemLookup virtualSystems) {
+        List<TopologyGraph.Node> units = graph.nodes().stream().filter(n -> n.kind() != TopologyGraph.NodeKind.CLOUD).toList();
+        Map<String, Set<String>> found = new LinkedHashMap<>();
+        units.forEach(n -> found.put(n.nodeId(), new LinkedHashSet<>()));
+        Map<String, String> unitWhy = new LinkedHashMap<>();
+        Map<String, String> policyWhy = new LinkedHashMap<>();
+        for (var policy : firewalls) {
+            for (var target : policy.targets()) {
+                var run = target.deviceId() == null ? null : runs.apply(target.deviceId());
+                if (virtualSystems != null && SourceReachReportBuilder.mayBeVirtualSystem(policy.vendor(), run, target)) {
+                    var located = virtualSystems.locate(target.name());
+                    if (located.isPresent()) {
+                        List<TopologyGraph.Node> carrying = units.stream().filter(n -> located.get().deviceIds().stream()
+                                .anyMatch(id -> carries(n, id, located.get().vsid()))).toList();
+                        if (carrying.isEmpty()) policyWhy.put(policy.id(), NO_UNIT);
+                        carrying.forEach(n -> found.get(n.nodeId()).add(policy.id()));
+                        continue;
+                    }
+                    var reports = virtualSystems.reports(target.name());
+                    policyWhy.put(policy.id(), reports.isEmpty() ? NAME_NOT_REPORTED : NAME_NOT_ONE);
+                    units.stream().filter(n -> reports.stream().anyMatch(r -> carries(n, r.deviceId(), r.vsid())))
+                            .forEach(n -> unitWhy.put(n.nodeId(), NAME_NOT_ONE));
+                }
+                // An own inventory run places the target as before.
+                if (run == null) continue;
+                for (TopologyGraph.Node node : units) {
+                    if (node.members().stream().anyMatch(m -> m.deviceId().equals(target.deviceId()))
+                            && SourceReachReportBuilder.sameContext(policy.vendor(), run, node.context(), target.context())) {
+                        found.get(node.nodeId()).add(policy.id());
                     }
                 }
             }
-            out.put(node.nodeId(), List.copyOf(found));
         }
-        return out;
+        Map<String, List<String>> byUnit = new LinkedHashMap<>();
+        found.forEach((node, policies) -> byUnit.put(node, List.copyOf(policies)));
+        return new UnitPolicies(byUnit, unitWhy, policyWhy);
+    }
+
+    private static boolean carries(TopologyGraph.Node node, String deviceId, String vsid) {
+        return TopologyInput.VENDOR_CHECK_POINT.equals(node.vendor()) && node.context().equals(vsid)
+                && node.members().stream().anyMatch(m -> m.deviceId().equals(deviceId));
     }
 
     /** The oldest route evidence among the units, by the run of each unit's routing member; {@code null}: not known. */

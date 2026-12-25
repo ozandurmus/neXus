@@ -17,9 +17,10 @@ import com.securityexpert.nexus.ui2.policy.PolicySnapshot;
  * @param sourceSubnets the source's own subnets where known ({@code a.b.c.d/len}); a pasted network is always its own subnet
  * @param asOf          schedules proven expired at this instant leave their rule out; {@code null}: no rule is left out
  * @param workLimit     rule comparisons one cell may take before it is UNKNOWN
+ * @param rowLimit      rows computed per source; a row beyond is counted and not computed
  */
 public record SourceReachInput(List<String> sources, Policy entry, List<Policy> others, List<String> sourceSubnets,
-        Instant asOf, int workLimit) {
+        Instant asOf, int workLimit, int rowLimit) {
 
     public static final int DEFAULT_WORK = 250_000;
 
@@ -29,6 +30,12 @@ public record SourceReachInput(List<String> sources, Policy entry, List<Policy> 
         others = List.copyOf(others);
         sourceSubnets = sourceSubnets == null ? List.of() : List.copyOf(sourceSubnets);
         if (workLimit < 0) throw new IllegalArgumentException("SOURCE_REACH_WORK_LIMIT_INVALID");
+        if (rowLimit < 0) throw new IllegalArgumentException("SOURCE_REACH_ROW_LIMIT_INVALID");
+    }
+
+    public SourceReachInput(List<String> sources, Policy entry, List<Policy> others, List<String> sourceSubnets,
+            Instant asOf, int workLimit) {
+        this(sources, entry, others, sourceSubnets, asOf, workLimit, SourceReachEvaluator.MAX_ROWS);
     }
 
     public SourceReachInput(List<String> sources, Policy entry, List<Policy> others) {

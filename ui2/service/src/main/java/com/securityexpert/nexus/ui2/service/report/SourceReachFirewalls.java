@@ -64,6 +64,8 @@ final class SourceReachFirewalls {
     }
 
     private final Map<String, List<String>> unitPolicies;
+    private final Map<String, String> unitWhy;
+    private final Map<String, String> policyWhy;
     private final List<SourceReachReportBuilder.Network> networks;
     private final DcNetworkLookup table;
     private final SourceReachTufin tufin;
@@ -71,14 +73,30 @@ final class SourceReachFirewalls {
     private final SourceReachReportBuilder.Masking mask;
     private final Set<Access> wanted = new LinkedHashSet<>();
 
-    SourceReachFirewalls(Map<String, List<String>> unitPolicies, List<SourceReachReportBuilder.Network> networks,
+    SourceReachFirewalls(SourceReachPaths.UnitPolicies unitPolicies, List<SourceReachReportBuilder.Network> networks,
             DcNetworkLookup table, SourceReachTufin tufin, Map<String, String> labels, SourceReachReportBuilder.Masking mask) {
-        this.unitPolicies = unitPolicies;
+        this.unitPolicies = unitPolicies.byUnit();
+        this.unitWhy = unitPolicies.unitWhy();
+        this.policyWhy = unitPolicies.policyWhy();
         this.networks = networks;
         this.table = table;
         this.tufin = tufin;
         this.labels = labels;
         this.mask = mask;
+    }
+
+    /** The words of a line that has no walk; a virtual entry firewall that ties to no unit says why. */
+    String problemWords(Problem problem, String entry) {
+        String why = problem == Problem.ENTRY_NOT_IN_TOPOLOGY ? policyWhy.get(entry) : null;
+        return why == null ? problem.words : problem.words + ": " + why;
+    }
+
+    /** Why a unit of this line's walk has no policy, where a virtual system's name is the reason; empty: it is not. */
+    List<String> unitReasons(Line line, String entry) {
+        if (line.walk() == null) return List.of();
+        return line.walk().ways().stream().flatMap(w -> w.units().stream())
+                .filter(u -> !u.routingOnly() && policyOf(u.nodeId(), entry) == null)
+                .map(u -> unitWhy.get(u.nodeId())).filter(Objects::nonNull).distinct().toList();
     }
 
     /** The accesses the lines resolved so far need from Tufin and have not asked it for. */
@@ -234,8 +252,10 @@ final class SourceReachFirewalls {
     private Decision decide(String nodeId, String entry, Row row, Intervals addresses) {
         String policy = policyOf(nodeId, entry);
         if (policy == null) {
-            return SourceReachPaths.unknown(null, unitPolicies.getOrDefault(nodeId, List.of()).isEmpty()
-                    ? "no stored policy is proven for this firewall" : "several stored policies name this firewall");
+            String why = unitWhy.get(nodeId);
+            return SourceReachPaths.unknown(null, !unitPolicies.getOrDefault(nodeId, List.of()).isEmpty()
+                    ? "several stored policies name this firewall"
+                    : "no stored policy is proven for this firewall" + (why == null ? "" : ": " + why));
         }
         SourceReachResult.Cell cell = policy.equals(entry) ? row.entry()
                 : row.others().stream().filter(c -> c.policyId().equals(policy)).findFirst().orElse(null);
