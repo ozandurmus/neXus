@@ -1958,11 +1958,17 @@ export interface SourceReachPort {
   rule: SourceReachRule | null;
 }
 
-export interface SourceReachCell { policyId: string; value: SourceReachValue; reasons: string[]; ports: SourceReachPort[] }
+export interface SourceReachCell {
+  policyId: string; value: SourceReachValue; reasons: string[]; ports: SourceReachPort[];
+  /** Sent where a later ordered layer is why the answer is not known: what each layer says, in words. */
+  layerWords?: string;
+}
 
 /** One destination of one entry rule; `entry` and `others` point into `cells`. The rule fields are the entry rule's. */
 export interface SourceReachRow extends SourceReachRule {
-  group: number; sourceProven: boolean; destination: string; addresses: string; services: string[];
+  group: number; sourceProven: boolean;
+  /** The rule also needs a user: the source address alone does not decide it. */
+  needsUser: boolean; destination: string; addresses: string; services: string[];
   state: "COMPARED" | "ICMP_ONLY" | "MULTICAST" | "SOURCE_SUBNET";
   /** The entry policy together with the firewall in front of the destination; null for a row that is not compared. */
   result: SourceReachResult | null;
@@ -1978,24 +1984,33 @@ export interface SourceReachRow extends SourceReachRule {
 export interface SourceReachGroup {
   sources: string[]; entryPolicyId: string; entryPolicy: string; entryRules: number;
   destinationAnyRules: number; destinationsNotComputed: number;
+  /** The part of the rules above that also needs a user; `destinationsNotComputed` counts the other rules only. */
+  userEntryRules: number; userDestinationAnyRules: number; userDestinationsNotComputed: number;
 }
 
 export interface SourceReachChoice { policyId: string; label: string }
 
+export interface SourceReachCounts {
+  reachable: number; partly: number; blocked: number; undecided: number; notCompared: number;
+  /** Sent only when there is such a row. */
+  toBeChecked?: number; notThroughEntry?: number;
+  /** The two most frequent reasons of the rows that are not known. */
+  reasons: { reason: string; rows: number }[];
+}
+
 export interface SourceReachAnswer {
   computedAt: string; limitation: string;
-  counts: {
-    reachable: number; partly: number; blocked: number; undecided: number; notCompared: number;
-    /** Sent only when there is such a row. */
-    toBeChecked?: number; notThroughEntry?: number;
-  };
+  /** The rows of rules that need no user. */
+  counts: SourceReachCounts;
+  /** The rows of rules that also need a user; `rows` includes the ones not computed. */
+  userCounts: SourceReachCounts & { rows: number };
   /** The accesses whose firewall nothing on file names: `requests` are the lists to ask Tufin with (none for a masked view). */
   tufin: { accesses: number; requests: string[]; beyondLimit: number; answered: number; failed: number };
   dataCenterTableUnread: boolean;
   oldestSnapshot: string | null; snapshotsUsed: number; snapshotsOfUnknownAge: number;
   oldestInventory: string | null; firewallsWithoutInventory: number; firewallsInPolicies: number;
   columns: { policyId: string; label: string; destinationsBehind: number; collectedAt: string | null }[];
-  groups: SourceReachGroup[]; rows: SourceReachRow[]; cells: SourceReachCell[]; moreRows: number;
+  groups: SourceReachGroup[]; rows: SourceReachRow[]; cells: SourceReachCell[]; moreRows: number; userMoreRows: number;
   unresolved: { source: string; why: string; message: string; candidates: SourceReachChoice[]; moreCandidates: number }[];
   unreadable: { position: number; text: string | null }[]; sourcesBeyondLimit: number; maxSources: number;
   policiesNotRead: string[];
@@ -2006,8 +2021,13 @@ export interface SourceReachAnswer {
   allFirewalls: boolean;
   /** Firewall policies not read for this answer. */
   policiesNotEvaluated: string[];
+  /** Sent only where the time did not hold every firewall: what the request for the rest carries. */
+  evaluatedPolicyIds?: string[];
+  resume?: string;
 }
 
 /** A read: a POST only so that the addresses stay out of the request line. Nothing is stored. */
-export const getSourceReach = (query: { sources: string; policyId?: string; tufinRuns?: string; allFirewalls?: boolean }) =>
+export const getSourceReach = (query: {
+  sources: string; policyId?: string; tufinRuns?: string; allFirewalls?: boolean; answeredPolicies?: string[]; resume?: string;
+}) =>
   call<SourceReachAnswer>("/api/v2/policy/source-reach", "POST", query);

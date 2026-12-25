@@ -94,6 +94,13 @@ class SourceReachControllerTest {
         assertEquals("BAD_REQUEST", error(ask(Map.of("sources", 7))));
         assertEquals("BAD_REQUEST", error(ask(Map.of("sources", SOURCE, "allFirewalls", "true"))));
         assertEquals(200, ask(Map.of("sources", SOURCE, "allFirewalls", true)).getStatusCode().value());
+        assertEquals("BAD_REQUEST", error(ask(Map.of("sources", SOURCE, "allFirewalls", true, "resume", "v1"))));
+        assertEquals("BAD_REQUEST", error(ask(Map.of("sources", SOURCE, "allFirewalls", true, "answeredPolicies", "id",
+                "resume", "v1"))));
+        assertEquals("BAD_REQUEST", error(ask(Map.of("sources", SOURCE, "allFirewalls", true, "answeredPolicies",
+                List.of(7), "resume", "v1"))));
+        assertEquals("BAD_REQUEST", error(ask(Map.of("sources", SOURCE, "allFirewalls", true, "answeredPolicies",
+                List.of("id"), "resume", "not one"))));
         ResponseEntity<?> unknown = ask(Map.of("sources", SOURCE, "policyId", "no-such-id"));
         assertEquals(404, unknown.getStatusCode().value());
         assertEquals("POLICY_NOT_FOUND", error(unknown));

@@ -19,7 +19,9 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.BooleanSupplier;
 import java.util.function.IntFunction;
+import java.util.stream.Stream;
 
 import org.apache.poi.ss.usermodel.CellStyle;
 import org.apache.poi.ss.usermodel.FillPatternType;
@@ -282,6 +284,9 @@ public final class SourceReachReportBuilder implements ReportBuilder {
     /** Route walks of one report, so that the walk limit does not end it before the row limit does. */
     static final int REPORT_WALKS = 5_000;
     private static final String FIREWALL_COLUMN = "fw_";
+    /** The column that tells the two groups apart; present only where some row needs a user. */
+    private static final String GROUP_COLUMN = "applies_to";
+    private static final String GROUP_LABEL = "Applies to";
     /** Sources one run takes. */
     public static final int MAX_SOURCES = 20;
     static final int SUMMARY_CAP = 10_000;
@@ -481,12 +486,26 @@ public final class SourceReachReportBuilder implements ReportBuilder {
         return ReportTemplate.SRC_01;
     }
 
-    /** The sources of one entry policy that have the same matching rules and results. */
+    /**
+     * The sources of one entry policy that have the same matching rules and results. The {@code user} numbers are the
+     * part of the rules that also need a user; {@code rowsLeftOut} counts the other ones only.
+     */
     record Group(List<String> sources, PolicySnapshot entry, List<Row> rows, int entryRules, int destinationAny,
-            int rowsLeftOut) {
+            int rowsLeftOut, int userEntryRules, int userDestinationAny, int userRowsLeftOut) {
     }
 
-    private record Answer(int entryRules, int destinationAny, List<Row> rows, int rowsLeftOut) {
+    /** What makes two sources one group; {@code previous}: the group an earlier part of the answer put the source in. */
+    private record Answer(SourceReachResult.SourceAnswer counts, List<Row> rows, int previous) {
+    }
+
+    /**
+     * A screen answer of every firewall that may stop part way.
+     *
+     * @param answered       policies an earlier part compared; read again only where a row's firewall path needs them
+     * @param previousGroups per source the group of the earlier part; empty for the first part
+     * @param late           whether the time for comparing is over; a part always compares at least one more policy
+     */
+    record Partial(Set<String> answered, Map<String, Integer> previousGroups, BooleanSupplier late) {
     }
 
     /** The sources of one group that the routes lead the same way. */
@@ -508,7 +527,7 @@ public final class SourceReachReportBuilder implements ReportBuilder {
             Map<String, DeviceSummaryRecord> devices, List<String> targets, Map<String, InventoryRun> runs,
             Map<String, Instant> carried, VirtualSystemLookup virtualSystems, List<Network> networks, List<NoEntry> noEntry,
             Map<String, PolicySnapshot.Metadata> used, Set<String> unavailable, List<Group> groups, int evaluated,
-            List<String> notEvaluated, long comparisons) {
+            List<String> notEvaluated, long comparisons, Set<String> compared) {
 
         /** When the inventory behind a target's networks was collected; {@code null}: none is stored. */
         Instant inventoryAt(String deviceId) {
@@ -556,7 +575,7 @@ public final class SourceReachReportBuilder implements ReportBuilder {
     static Computed compute(Source source, String sourceAddresses, String given, List<DeviceSummaryRecord> listed,
             Instant now, int rowLimit, Runnable checkpoint) {
         return evaluate(source, locate(source, sourceAddresses, given, listed, checkpoint), now, rowLimit, null, 1,
-                checkpoint);
+                checkpoint, null);
     }
 
     static Located locate(Source source, String sourceAddresses, String given, List<DeviceSummaryRecord> listed,
@@ -617,10 +636,12 @@ public final class SourceReachReportBuilder implements ReportBuilder {
      * The entry policies first; then each other policy that is needed is read once and compared with the rows that need it,
      * {@code threads} policies at a time. The answer is the same for any number of threads.
      *
-     * @param needs {@code null}: every row is compared with every firewall policy
+     * @param needs   {@code null}: every row is compared with every firewall policy
+     * @param partial not {@code null}: every row is compared with every firewall policy as far as the time goes, the
+     *                policies {@code needs} names first; {@code notEvaluated} are the ones the time did not reach
      */
     static Computed evaluate(Source source, Located located, Instant now, int rowLimit, Needs needs, int threads,
-            Runnable checkpoint) {
+            Runnable checkpoint, Partial partial) {
         List<PolicySnapshot.Metadata> firewalls = located.firewalls();
         List<NoEntry> noEntry = new ArrayList<>(located.noEntry());
         Set<String> unavailable = new LinkedHashSet<>();
@@ -642,7 +663,7 @@ public final class SourceReachReportBuilder implements ReportBuilder {
                     new SourceReachInput.Policy(entry.get()), List.of(), subnets, now, SourceReachInput.DEFAULT_WORK,
                     rowLimit), checkpoint);
             List<List<Set<String>>> wanted = null;
-            if (needs != null) {
+            if (needs != null && partial == null) {
                 wanted = new ArrayList<>();
                 for (int s = 0; s < chosen.getValue().size(); s++) {
                     wanted.add(needs.of(chosen.getKey(), chosen.getValue().get(s), reach.sources().get(s).rows()));
@@ -651,20 +672,52 @@ public final class SourceReachReportBuilder implements ReportBuilder {
             entered.add(new Entered(chosen.getKey(), chosen.getValue(), entry.get(), reach, wanted));
         }
 
-        List<PolicySnapshot.Metadata> others = firewalls.stream().filter(p -> entered.stream().anyMatch(e -> needs == null
+        // What the result of a row depends on; known before the first policy is compared, so it is compared first.
+        Set<String> onPath = new LinkedHashSet<>();
+        if (partial != null && needs != null) {
+            for (Entered e : entered) {
+                for (int s = 0; s < e.sources().size(); s++) {
+                    needs.of(e.id(), e.sources().get(s), e.reach().sources().get(s).rows()).forEach(onPath::addAll);
+                }
+            }
+        }
+        List<PolicySnapshot.Metadata> others = firewalls.stream().filter(p -> entered.stream().anyMatch(e -> e.needs() == null
                 ? !e.id().equals(p.id())
                 : e.needs().stream().anyMatch(rows -> rows.stream().anyMatch(set -> set.contains(p.id())))
-                        && !e.id().equals(p.id()))).toList();
+                        && !e.id().equals(p.id())))
+                .filter(p -> partial == null || onPath.contains(p.id()) || !partial.answered().contains(p.id()))
+                .sorted(Comparator.comparing((PolicySnapshot.Metadata p) -> !onPath.contains(p.id()))).toList();
         // An entry policy that is also another entry's second firewall is already read.
         Map<String, PolicySnapshot> held = new HashMap<>();
         entered.forEach(e -> held.put(e.id(), e.snapshot()));
-        List<Optional<Compared>> compared = each(others.size(), threads, i -> compare(source, others.get(i).id(), held,
-                entered, now, cells, checkpoint));
+        Set<String> stopped = ConcurrentHashMap.newKeySet();
+        AtomicInteger added = new AtomicInteger();
+        List<Optional<Compared>> compared = each(others.size(), threads, i -> {
+            String id = others.get(i).id();
+            if (partial == null) return compare(source, id, held, entered, now, cells, checkpoint);
+            try {
+                var found = compare(source, id, held, entered, now, cells, () -> {
+                    if (added.get() > 0 && partial.late().getAsBoolean()) throw new SourceReachView.TimeUp();
+                    checkpoint.run();
+                });
+                if (found.isPresent() && !partial.answered().contains(id)) added.incrementAndGet();
+                return found;
+            } catch (SourceReachView.TimeUp late) {
+                stopped.add(id);
+                return Optional.empty();
+            }
+        });
+        // A part that added nothing is no answer.
+        if (!stopped.isEmpty() && added.get() == 0) throw new SourceReachView.TimeUp();
 
         Map<String, Compared> byPolicy = new LinkedHashMap<>();
-        for (int i = 0; i < others.size(); i++) {
-            String id = others.get(i).id();
-            compared.get(i).ifPresentOrElse(c -> byPolicy.put(id, c), () -> unavailable.add(id));
+        Map<String, Optional<Compared>> read = new HashMap<>();
+        for (int i = 0; i < others.size(); i++) read.put(others.get(i).id(), compared.get(i));
+        // In the order of the policies, whichever was compared first.
+        for (PolicySnapshot.Metadata policy : firewalls) {
+            var column = read.get(policy.id());
+            if (column == null || stopped.contains(policy.id())) continue;
+            column.ifPresentOrElse(c -> byPolicy.put(policy.id(), c), () -> unavailable.add(policy.id()));
         }
 
         Map<String, PolicySnapshot.Metadata> used = new LinkedHashMap<>();
@@ -689,21 +742,30 @@ public final class SourceReachReportBuilder implements ReportBuilder {
                         if (cell != null) second.add(cell);
                     }
                     rows.add(new Row(row.entryRule(), row.sourceProven(), row.destination(), row.addresses(), row.services(),
-                            row.state(), own, List.copyOf(second)));
+                            row.state(), own, List.copyOf(second), row.needsUser()));
                 }
-                same.computeIfAbsent(new Answer(answer.entryRules(), answer.destinationAnyLeftOut(), rows,
-                        answer.rowsLeftOut()), k -> new ArrayList<>()).add(entry.sources().get(s));
+                // The counts of the rules, without the source and its rows, which the key holds by themselves.
+                var counts = new SourceReachResult.SourceAnswer("", null, answer.entryRules(), answer.destinationAnyLeftOut(),
+                        List.of(), answer.rowsLeftOut(), answer.userEntryRules(), answer.userDestinationAnyLeftOut(),
+                        answer.userRowsLeftOut());
+                int previous = partial == null ? 0 : partial.previousGroups().getOrDefault(entry.sources().get(s), 0);
+                same.computeIfAbsent(new Answer(counts, rows, previous), k -> new ArrayList<>()).add(entry.sources().get(s));
             }
             evaluated += entry.sources().size();
             same.forEach((answer, sources) -> groups.add(new Group(sources, entry.snapshot(), answer.rows(),
-                    answer.entryRules(), answer.destinationAny(), answer.rowsLeftOut())));
+                    answer.counts().entryRules(), answer.counts().destinationAnyLeftOut(), answer.counts().rowsLeftOut(),
+                    answer.counts().userEntryRules(), answer.counts().userDestinationAnyLeftOut(),
+                    answer.counts().userRowsLeftOut())));
         }
-        List<String> notEvaluated = needs == null || entered.isEmpty() ? List.of()
-                : firewalls.stream().map(PolicySnapshot.Metadata::id)
-                        .filter(id -> !used.containsKey(id) && !unavailable.contains(id)).toList();
+        List<String> notEvaluated = partial != null
+                ? firewalls.stream().map(PolicySnapshot.Metadata::id).filter(stopped::contains).toList()
+                : needs == null || entered.isEmpty() ? List.of()
+                        : firewalls.stream().map(PolicySnapshot.Metadata::id)
+                                .filter(id -> !used.containsKey(id) && !unavailable.contains(id)).toList();
         return new Computed(located.pasted(), located.catalog(), firewalls, located.devices(), located.targets(),
                 located.runs(), located.carried(), located.virtualSystems(), located.networks(), noEntry, used, unavailable,
-                groups, evaluated, notEvaluated, byPolicy.values().stream().mapToLong(Compared::comparisons).sum());
+                groups, evaluated, notEvaluated, byPolicy.values().stream().mapToLong(Compared::comparisons).sum(),
+                Set.copyOf(byPolicy.keySet()));
     }
 
     /** Reads and prepares one other policy and compares it with the rows that ask it; empty: it could not be read. */
@@ -890,13 +952,24 @@ public final class SourceReachReportBuilder implements ReportBuilder {
                 + " could not be read."));
         int compared = (int) used.keySet().stream().filter(id -> !byId.get(id).targets().isEmpty()).count();
 
+        long userRows = groups.stream().flatMap(g -> g.rows().stream()).filter(Row::needsUser).count();
+        if (userRows > 0) {
+            notices.add(userRows + " rows come from rules that apply only to the named users; the address alone does not "
+                    + "decide them. They are listed after the others and are not in the numbers of the others.");
+        }
         for (Group group : groups) {
             String who = String.join(", ", group.sources());
             if (group.entryRules() == 0) notices.add(who + ": no permit rule of the entry policy matches.");
             if (group.destinationAny() > 0) {
-                notices.add(who + ": " + group.destinationAny() + " entry rules permit destination ANY and are in no row.");
+                notices.add(who + ": " + group.destinationAny() + " entry rules permit destination ANY and are in no row"
+                        + (group.userDestinationAny() > 0 ? "; " + group.userDestinationAny() + " of them apply only to named "
+                                + "users." : "."));
             }
             if (group.rowsLeftOut() > 0) notices.add(who + ": +" + group.rowsLeftOut() + " more destinations were not computed.");
+            if (group.userRowsLeftOut() > 0) {
+                notices.add(who + ": +" + group.userRowsLeftOut() + " more destinations of rules for named users only were not "
+                        + "computed.");
+            }
         }
 
         if (!unavailable.isEmpty()) {
@@ -936,12 +1009,15 @@ public final class SourceReachReportBuilder implements ReportBuilder {
         kpis.add(new Kpi("Source addresses evaluated", Integer.toString(evaluated), "INFO"));
         kpis.add(new Kpi("Source addresses without an entry policy", Integer.toString(noEntry), noEntry > 0 ? "UNKNOWN" : "INFO"));
         kpis.add(new Kpi("Entry rules that match", Integer.toString(groups.stream().mapToInt(Group::entryRules).sum()), "INFO"));
-        kpis.add(new Kpi("Rule and destination rows", Integer.toString(groups.stream().mapToInt(g -> g.rows().size()).sum()), "INFO"));
+        kpis.add(new Kpi("Rule and destination rows", Long.toString(groups.stream().mapToInt(g -> g.rows().size()).sum()
+                - userRows), "INFO"));
+        if (userRows > 0) kpis.add(new Kpi("Rows for named users only", Long.toString(userRows), "INFO"));
         kpis.add(new Kpi("Firewall policies in the matrix", Integer.toString(compared), "INFO"));
         kpis.add(new Kpi("Firewall policies without a known network", Integer.toString(unknownNetworks.size()),
                 unknownNetworks.isEmpty() ? "INFO" : "UNKNOWN"));
         Map<CellValue, Integer> values = new EnumMap<>(CellValue.class);
-        groups.forEach(g -> g.rows().forEach(r -> r.others().forEach(c -> values.merge(c.value(), 1, Integer::sum))));
+        groups.forEach(g -> g.rows().stream().filter(r -> !r.needsUser())
+                .forEach(r -> r.others().forEach(c -> values.merge(c.value(), 1, Integer::sum))));
         for (CellValue value : CellValue.values()) {
             kpis.add(new Kpi("Second-firewall results " + value, Integer.toString(values.getOrDefault(value, 0)),
                     value == CellValue.UNKNOWN && values.containsKey(value) ? "UNKNOWN" : "INFO"));
@@ -1044,6 +1120,24 @@ public final class SourceReachReportBuilder implements ReportBuilder {
 
     // ------------------------------------------------------------------ written the same way in the report and the screen
 
+    /** The rows of each entry rule that does, or does not, also need a user; the rules in the order of their numbers. */
+    static List<List<Integer>> byRule(Group group, boolean needsUser) {
+        return byRule(group).values().stream()
+                .map(indexes -> indexes.stream().filter(i -> group.rows().get(i).needsUser() == needsUser).toList())
+                .filter(indexes -> !indexes.isEmpty()).toList();
+    }
+
+    /** The two groups of every table: what the source address decides first, then what needs a named user. */
+    private static final boolean[] NEEDS_USER = {false, true};
+
+    private static boolean anyNeedsUser(List<Group> groups) {
+        return groups.stream().anyMatch(g -> g.rows().stream().anyMatch(Row::needsUser));
+    }
+
+    private static String appliesTo(Row row) {
+        return row.needsUser() ? "named users only" : "the source address";
+    }
+
     /** The rows of each entry rule, the rules in the order of their numbers. */
     static Map<String, List<Integer>> byRule(Group group) {
         Map<String, List<Integer>> found = new LinkedHashMap<>();
@@ -1069,11 +1163,39 @@ public final class SourceReachReportBuilder implements ReportBuilder {
                 .collect(java.util.stream.Collectors.joining(", "));
     }
 
+    /**
+     * What each ordered layer says, where a later one is why the answer is not known: "Layer 1 permits by rule 5.
+     * Layer 2 (name): not known, reason." Empty where the cell has no such layers.
+     */
+    static String layerWords(SourceReachResult.Cell cell, Masking mask) {
+        List<String> out = new ArrayList<>();
+        for (SourceReachResult.Layer layer : cell.layers()) {
+            List<String> says = new ArrayList<>();
+            if (!layer.permits().isEmpty()) says.add("permits by " + ruleNumbers(layer.permits()));
+            if (!layer.drops().isEmpty()) says.add("drops by " + ruleNumbers(layer.drops()));
+            if (layer.droppedNoRule()) says.add("drops what no rule matches");
+            boolean unknown = !layer.unknown().isEmpty();
+            String head = "Layer " + layer.number()
+                    + (unknown && !layer.name().isBlank() ? " (" + mask.section(layer.name()) + ")" : "");
+            if (unknown) says.add("not known, " + String.join(", ", layer.unknown().stream()
+                    .map(r -> SourceReachResult.projectedReason(r, mask::section)).toList()));
+            // Nothing dropped, nothing unknown and no rule named: the end of the layer accepted all of it.
+            if (says.isEmpty()) says.add("permits what no rule matches");
+            out.add(head + (unknown && says.size() == 1 ? ": " : " ") + String.join("; ", says) + ".");
+        }
+        return String.join(" ", out);
+    }
+
+    private static String ruleNumbers(List<RuleRef> rules) {
+        return (rules.size() == 1 ? "rule " : "rules ")
+                + rules.stream().map(RuleRef::number).collect(java.util.stream.Collectors.joining(", "));
+    }
+
     // ------------------------------------------------------------------ tables
 
     /** What one firewall says about one row, by rule, without the addresses. */
     private record Outcome(CellValue entry, CellValue value, Map<String, Set<String>> passes, Map<String, Set<String>> drops,
-            Map<String, Set<String>> unknown) {
+            Map<String, Set<String>> unknown, String layers) {
     }
 
     private record SummaryKey(Outcome outcome, List<Integer> rows) {
@@ -1131,17 +1253,22 @@ public final class SourceReachReportBuilder implements ReportBuilder {
                     "Passing ports (permitting rule)", "dropped", "Dropped ports (dropping rule)", "unknown",
                     "Unknown ports (why)", "behind", "Destination is behind", "hits", "Rule hits", "last_hit", "Last hit",
                     "since", "Counters count since");
+            boolean grouped = anyNeedsUser(groups);
+            if (grouped) columns.add(2, new Column(GROUP_COLUMN, GROUP_LABEL));
             List<List<Cell>> rows = new ArrayList<>();
             int left = 0;
-            for (Group group : groups) {
-                Map<String, PolicySnapshot.Rule> rules = new HashMap<>();
-                group.entry().sections().forEach(s -> s.rules().forEach(r -> rules.putIfAbsent(r.id(), r)));
-                String since = PolicyZeroHits.oldestFirstHit(group.entry());
-                for (List<List<Cell>> ruleLines : byRule(group).values().stream()
-                        .map(indexes -> ruleLines(group, indexes, rules, since)).toList()) {
-                    for (List<Cell> line : ruleLines) {
-                        if (rows.size() < SUMMARY_CAP) rows.add(line);
-                        else left++;
+            for (boolean needsUser : NEEDS_USER) {
+                for (Group group : groups) {
+                    Map<String, PolicySnapshot.Rule> rules = new HashMap<>();
+                    group.entry().sections().forEach(s -> s.rules().forEach(r -> rules.putIfAbsent(r.id(), r)));
+                    String since = PolicyZeroHits.oldestFirstHit(group.entry());
+                    for (List<Integer> indexes : byRule(group, needsUser)) {
+                        for (List<Cell> found : ruleLines(group, indexes, rules, since)) {
+                            List<Cell> line = new ArrayList<>(found);
+                            if (grouped) line.add(2, projected(appliesTo(group.rows().get(indexes.get(0)))));
+                            if (rows.size() < SUMMARY_CAP) rows.add(line);
+                            else left++;
+                        }
                     }
                 }
             }
@@ -1184,7 +1311,9 @@ public final class SourceReachReportBuilder implements ReportBuilder {
                                 outcome.value() == null ? Cell.text("no other firewall policy was read")
                                         : Cell.status(outcome.value().name()),
                                 who, servicesPassing(group.rows().get(e.getKey().rows().get(0)).services(), outcome),
-                                byRuleText(outcome.passes()), byRuleText(outcome.drops()), byRuleText(outcome.unknown())));
+                                byRuleText(outcome.passes()), byRuleText(outcome.drops()),
+                                join(Stream.of(byRuleText(outcome.unknown()), outcome.layers()).filter(t -> !t.isEmpty())
+                                        .toList(), "; ")));
                     });
             apart.forEach((state, at) -> out.add(line(group, at, rules, since, "not compared",
                     Cell.text("not compared: " + words(state)), List.of(), "not compared", "", "", "")));
@@ -1236,7 +1365,10 @@ public final class SourceReachReportBuilder implements ReportBuilder {
                     unknown.put("(" + String.join(", ", cell.reasons()) + ")", new LinkedHashSet<>(row.services()));
                 }
             }
-            return new Outcome(row.entry().value(), cell == null ? null : cell.value(), passes, drops, unknown);
+            String entryLayers = layerWords(row.entry(), mask);
+            String layers = join(Stream.of(entryLayers.isEmpty() ? "" : "the entry policy: " + entryLayers,
+                    cell == null ? "" : layerWords(cell, mask)).filter(t -> !t.isEmpty()).toList(), " ");
+            return new Outcome(row.entry().value(), cell == null ? null : cell.value(), passes, drops, unknown, layers);
         }
 
         private static String byRuleText(Map<String, Set<String>> byRule) {
@@ -1280,11 +1412,14 @@ public final class SourceReachReportBuilder implements ReportBuilder {
             for (int i = 0; i < policies.size(); i++) {
                 columns.add(new Column(FIREWALL_COLUMN + i, labels.get(policies.get(i))));
             }
+            boolean grouped = anyNeedsUser(groups);
+            if (grouped) columns.add(2, new Column(GROUP_COLUMN, GROUP_LABEL));
             List<List<Cell>> rows = new ArrayList<>();
             int left = 0;
-            for (Group group : groups) {
+            for (boolean needsUser : NEEDS_USER) {
+              for (Group group : groups) {
                 String entry = group.entry().metadata().id();
-                for (List<Integer> indexes : byRule(group).values()) {
+                for (List<Integer> indexes : byRule(group, needsUser)) {
                     for (int index : indexes) {
                         if (rows.size() >= MATRIX_CAP) {
                             left++;
@@ -1308,9 +1443,11 @@ public final class SourceReachReportBuilder implements ReportBuilder {
                             if (policy.equals(sitsBehind)) text += " (destination behind)";
                             line.add(Cell.status(text));
                         }
+                        if (grouped) line.add(2, projected(appliesTo(row)));
                         rows.add(line);
                     }
                 }
+              }
             }
             if (left > 0) notices.add("Firewall matrix: +" + left + " more rows are not listed.");
             return new Table(MATRIX, "Firewall matrix", columns, rows, "There is no destination to compare.");
@@ -1322,10 +1459,13 @@ public final class SourceReachReportBuilder implements ReportBuilder {
             List<Column> columns = ReportBuilder.columns("sources", "Source addresses", "entry_rule", "Entry rule",
                     "destination", "Destination", "addresses", "Addresses", "firewalls", "Firewall policies", "verdict",
                     "Verdict", "ports", "Ports", "rule", "Deciding rule", "reason", "Reason");
+            boolean grouped = anyNeedsUser(groups);
+            if (grouped) columns.add(1, new Column(GROUP_COLUMN, GROUP_LABEL));
             List<List<Cell>> rows = new ArrayList<>();
             int left = 0;
-            for (Group group : groups) {
-                for (List<Integer> indexes : byRule(group).values()) {
+            for (boolean needsUser : NEEDS_USER) {
+              for (Group group : groups) {
+                for (List<Integer> indexes : byRule(group, needsUser)) {
                     for (int index : indexes) {
                         Row row = group.rows().get(index);
                         if (row.state() != RowState.COMPARED) continue;
@@ -1341,8 +1481,11 @@ public final class SourceReachReportBuilder implements ReportBuilder {
                             }
                             for (PortResult result : cell.ports()) {
                                 String rule = result.rule() == null ? "" : ruleText(result.rule());
+                                String reason = Objects.requireNonNullElse(reason(result), "");
+                                String layers = result.verdict() == PortVerdict.UNKNOWN ? layerWords(cell, mask) : "";
+                                if (!layers.isEmpty()) reason = reason + "; " + layers;
                                 lines.computeIfAbsent(new PortKey(index, result.verdict(), result.ports(), result.addresses(),
-                                        rule, Objects.requireNonNullElse(reason(result), "")), k -> new ArrayList<>()).add(who);
+                                        rule, reason), k -> new ArrayList<>()).add(who);
                             }
                         }
                         for (var line : lines.entrySet()) {
@@ -1351,14 +1494,18 @@ public final class SourceReachReportBuilder implements ReportBuilder {
                                 continue;
                             }
                             PortKey key = line.getKey();
-                            rows.add(List.of(projected(sources(group)), projected(row.entryRule().number()),
+                            List<Cell> written = new ArrayList<>(List.of(projected(sources(group)),
+                                    projected(row.entryRule().number()),
                                     projected(destination(row)), projected(addresses(key.addresses())),
                                     projected(join(line.getValue())), Cell.status(key.verdict().name()),
                                     projected(join(key.ports())), projected(key.rule().isEmpty() ? "no rule" : key.rule()),
                                     projected(key.reason())));
+                            if (grouped) written.add(1, projected(appliesTo(row)));
+                            rows.add(written);
                         }
                     }
                 }
+              }
             }
             if (left > 0) notices.add("Port by port: +" + left + " more rows are not listed.");
             return new Table(PORTS, "Port by port", columns, rows, "There is no destination to compare.");
@@ -1409,6 +1556,10 @@ public final class SourceReachReportBuilder implements ReportBuilder {
             add.accept("Rows computed per source address, at most", Integer.toString(REPORT_ROWS));
             add.accept("Destinations beyond the limit, not computed",
                     Integer.toString(groups.stream().mapToInt(Group::rowsLeftOut).sum()));
+            if (groups.stream().anyMatch(g -> g.userEntryRules() > 0)) {
+                add.accept("Entry rules that apply only to named users", "their rows follow the others; destinations of "
+                        + "them beyond the limit: " + groups.stream().mapToInt(Group::userRowsLeftOut).sum());
+            }
             add.accept("Pasted entries that are no address", Integer.toString(pasted.unreadable().size()));
             add.accept("Addresses beyond the limit of " + MAX_SOURCES, Integer.toString(pasted.beyondLimit().size()));
             add.accept("Addresses without an entry policy", Integer.toString(noEntry));
@@ -1468,13 +1619,17 @@ public final class SourceReachReportBuilder implements ReportBuilder {
                     "decisions", "What the crossed firewalls decide", "passing", "Ports passing end to end", "table",
                     "Data center network table", "routes", "Routes collected", "firewall_by",
                     "Destination firewall and who says so");
+            boolean grouped = anyNeedsUser(followed.stream().map(Followed::group).toList());
+            if (grouped) columns.add(1, new Column(GROUP_COLUMN, GROUP_LABEL));
             List<List<Cell>> rows = new ArrayList<>();
             int left = 0;
             boolean notComputed = false;
-            for (Followed same : followed) {
+            for (boolean needsUser : NEEDS_USER) {
+              for (Followed same : followed) {
                 Group group = same.group();
                 // In the order of the rule numbers, as the other sheets.
                 List<SourceReachPaths.Line> lines = same.lines().stream()
+                        .filter(l -> group.rows().get(l.row()).needsUser() == needsUser)
                         .sorted(Comparator.comparingLong(l -> number(group.rows().get(l.row()).entryRule().number())))
                         .toList();
                 for (SourceReachPaths.Line line : lines) {
@@ -1484,9 +1639,9 @@ public final class SourceReachReportBuilder implements ReportBuilder {
                     }
                     Row row = group.rows().get(line.row());
                     Said said = say(group, row, line, same.sources().get(0));
-                    results.merge(said.result(), 1, Integer::sum);
+                    if (!needsUser) results.merge(said.result(), 1, Integer::sum);
                     notComputed |= said.result() == SourceReachPaths.Result.NOT_COMPUTED;
-                    rows.add(List.of(projected(join(same.sources().stream().map(writer.mask::address).toList())), projected(row.entryRule().number()),
+                    List<Cell> written = new ArrayList<>(List.of(projected(join(same.sources().stream().map(writer.mask::address).toList())), projected(row.entryRule().number()),
                             projected(writer.mask.rule(row.entryRule().name())), projected(writer.destination(row)),
                             projected(writer.addresses(line.addresses().isEmpty() ? row.addresses()
                                     : line.addresses().text())),
@@ -1494,7 +1649,10 @@ public final class SourceReachReportBuilder implements ReportBuilder {
                             projected(said.path()), projected(said.end()), projected(said.decisions()),
                             projected(said.passing()), projected(said.table()), projected(said.routes()),
                             projected(said.behind())));
+                    if (grouped) written.add(1, projected(appliesTo(row)));
+                    rows.add(written);
                 }
+              }
             }
             if (left > 0) notices.add("Path results: +" + left + " more lines are not listed.");
             if (notComputed) {
@@ -1552,6 +1710,17 @@ public final class SourceReachReportBuilder implements ReportBuilder {
                     : problem;
             String decisions = judged.isEmpty() ? entryDecides
                     : join(judged.stream().map(this::decisions).distinct().toList(), " | ");
+            // Where a later ordered layer is why a crossed firewall is not known, what each of its layers says.
+            Set<String> crossedPolicies = new LinkedHashSet<>();
+            judged.forEach(j -> j.decisions().forEach(d -> crossedPolicies.add(d.policyId())));
+            List<SourceReachResult.Cell> cells = new ArrayList<>(List.of(row.entry()));
+            row.others().stream().filter(c -> crossedPolicies.contains(c.policyId())).forEach(cells::add);
+            for (SourceReachResult.Cell cell : cells) {
+                String layers = layerWords(cell, writer.mask);
+                if (!layers.isEmpty()) {
+                    decisions = join(List.of(decisions, writer.labels.get(cell.policyId()) + ": " + layers), "; ");
+                }
+            }
             boolean noWay = found.kind() == SourceReachFirewalls.Kind.TO_BE_CHECKED && resolved.leftTopology()
                     || found.kind() == SourceReachFirewalls.Kind.NOT_THROUGH_ENTRY;
             String passing = judged.isEmpty() ? "" : noWay ? "not known"
@@ -1805,7 +1974,8 @@ public final class SourceReachReportBuilder implements ReportBuilder {
      */
     static Table pageForm(Table table) {
         if (PATHS.equals(table.id())) {
-            Set<String> kept = Set.of("sources", "rule", "destination", "addresses", "result", "answer", "path", "routes");
+            Set<String> kept = Set.of("sources", GROUP_COLUMN, "rule", "destination", "addresses", "result", "answer", "path",
+                    "routes");
             List<Integer> at = new ArrayList<>();
             for (int i = 0; i < table.columns().size(); i++) {
                 if (kept.contains(table.columns().get(i).key())) at.add(i);
@@ -1818,8 +1988,8 @@ public final class SourceReachReportBuilder implements ReportBuilder {
                     : table.rows().size() + " port result rows: see the XLSX or CSV file.");
         }
         if (SUMMARY.equals(table.id())) {
-            Set<String> kept = Set.of("sources", "rule", "destinations", "destination_count", "result", "firewalls",
-                    "services_passing", "passing", "dropped", "unknown", "behind");
+            Set<String> kept = Set.of("sources", GROUP_COLUMN, "rule", "destinations", "destination_count", "result",
+                    "firewalls", "services_passing", "passing", "dropped", "unknown", "behind");
             List<Integer> at = new ArrayList<>();
             for (int i = 0; i < table.columns().size(); i++) {
                 if (kept.contains(table.columns().get(i).key())) at.add(i);
@@ -1830,6 +2000,10 @@ public final class SourceReachReportBuilder implements ReportBuilder {
         if (!MATRIX.equals(table.id())) return table;
         List<Column> columns = new ArrayList<>(ReportBuilder.columns("sources", "Source addresses", "rule", "Rule",
                 "destination", "Destination", "behind", "Destination is behind"));
+        if (table.columns().stream().anyMatch(c -> GROUP_COLUMN.equals(c.key()))) {
+            columns.add(1, new Column(GROUP_COLUMN, GROUP_LABEL));
+        }
+        int described = columns.size();
         for (CellValue value : CellValue.values()) columns.add(new Column(value.name(), value.name()));
         List<List<Cell>> rows = new ArrayList<>();
         for (List<Cell> row : table.rows()) {
@@ -1846,7 +2020,7 @@ public final class SourceReachReportBuilder implements ReportBuilder {
                 }
             }
             List<Cell> line = new ArrayList<>();
-            for (Column column : columns.subList(0, 4)) line.add(first.get(column.key()));
+            for (Column column : columns.subList(0, described)) line.add(first.get(column.key()));
             for (CellValue value : CellValue.values()) line.add(projected(named(by.getOrDefault(value.name(), List.of()))));
             rows.add(line);
         }

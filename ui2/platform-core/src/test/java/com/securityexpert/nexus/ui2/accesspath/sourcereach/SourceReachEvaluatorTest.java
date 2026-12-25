@@ -730,7 +730,7 @@ class SourceReachEvaluatorTest {
 
             List<PreparedPolicy.Decided> decided = new PreparedPolicy(f.policy(), null).decide(
                     Intervals.network(SOURCE).orElseThrow(), Intervals.network("198.51.100.0/24").orElseThrow(),
-                    PortSet.tcp(22, 443), new PreparedPolicy.Budget(SourceReachInput.DEFAULT_WORK));
+                    PortSet.tcp(22, 443), new PreparedPolicy.Budget(SourceReachInput.DEFAULT_WORK), null);
 
             for (int host : HOSTS) {
                 Intervals address = Intervals.network("198.51.100." + host).orElseThrow();
@@ -782,5 +782,66 @@ class SourceReachEvaluatorTest {
                 answer.rows().stream().map(r -> r.others().get(0).value()).toList());
         assertEquals(List.of(CellValue.PASSES, CellValue.UNKNOWN),
                 answer.rows().stream().map(r -> r.others().get(1).value()).toList());
+    }
+
+    @Test
+    void theRowLimitIsSpentOnTheRulesTheAddressProvesFirstAndEachGroupSaysWhatItLeftOut() {
+        Fixture entry = cp("FW-ALFA-01");
+        entry.object("staff", "access-role", List.of(), List.of("networks: any"), "DYNAMIC");
+        String client = entry.host("client", SOURCE);
+        String https = entry.tcp("443");
+        // 800 rows, 680 of them from rules of named users; every address-proven rule comes late among them.
+        for (int i = 0; i < 800; i++) {
+            boolean proven = i % 20 >= 17;
+            entry.rule("rule-" + i, "Accept", proven ? client : "staff",
+                    entry.host("host-" + i, "198.51." + (100 + i / 250) + "." + (i % 250)), https);
+        }
+
+        SourceAnswer answer = SourceReachEvaluator.evaluate(new SourceReachInput(List.of(SOURCE), entry.policy(), List.of(),
+                List.of(), null, SourceReachInput.DEFAULT_WORK, 200)).sources().get(0);
+
+        List<Row> proven = answer.rows().stream().filter(r -> !r.needsUser()).toList();
+        assertEquals(120, proven.size(), "every address-proven rule is in the answer");
+        assertTrue(proven.stream().allMatch(Row::sourceProven));
+        assertEquals(proven, answer.rows().subList(0, 120), "and comes first");
+        assertEquals(80, answer.rows().stream().filter(Row::needsUser).count());
+        assertEquals(0, answer.rowsLeftOut());
+        assertEquals(600, answer.userRowsLeftOut());
+        assertEquals(800, answer.entryRules());
+        assertEquals(680, answer.userEntryRules());
+    }
+
+    @Test
+    void aRoleBesideAHostThatHoldsTheSourceNeedsNoUser() {
+        Fixture entry = cp("FW-ALFA-01");
+        entry.object("staff", "access-role", List.of(), List.of("networks: any"), "DYNAMIC");
+        entry.rule("either", "Accept", cell("staff", entry.host("client", SOURCE)),
+                cell(entry.host("server", "198.51.100.20")), cell(entry.tcp("443")), Map.of(), true);
+
+        Row row = answer(entry).rows().get(0);
+
+        assertTrue(!row.needsUser() && row.sourceProven());
+    }
+
+    @Test
+    void aLaterOrderedLayerThatIsNotKnownSaysPerLayerWhatIsKnown() {
+        Fixture entry = cp("FW-ALFA-01");
+        String client = entry.host("client", SOURCE);
+        String server = entry.host("server", "198.51.100.20");
+        entry.rule("web", "Accept", client, server, entry.tcp("443"));
+        entry.section("CP access layer", null);
+        entry.object("moving", "dynamic-object", List.of(), List.of(), "DYNAMIC");
+        entry.rule("apps", "Accept", cell("any"), cell("moving"), cell("any"), Map.of("layer-name", List.of("Apps")), true);
+
+        Cell cell = answer(entry).rows().stream().filter(r -> r.destination().equals("server")).findFirst().orElseThrow()
+                .entry();
+
+        assertEquals(CellValue.UNKNOWN, cell.value());
+        assertEquals(2, cell.layers().size());
+        assertEquals("web", cell.layers().get(0).permits().get(0).name());
+        assertTrue(cell.layers().get(0).unknown().isEmpty());
+        assertEquals("Apps", cell.layers().get(1).name());
+        assertEquals(List.of("dynamic or unsupported object type"), cell.layers().get(1).unknown());
+        assertTrue(cell.layers().get(1).permits().isEmpty() && cell.layers().get(1).drops().isEmpty());
     }
 }
