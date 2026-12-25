@@ -3,6 +3,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { ThemeProvider } from "@mui/material/styles";
 import { m3Theme } from "../src/theme/m3Theme";
 import { OpenCleanupRunContext, PolicyRuleTightening, optionRules, reasonWords, tighteningCsv, wholeNumber } from "../src/product-modules/policy/PolicyRuleTightening";
+import { readReplies, repliesSentence, replyHeader } from "../src/product-modules/policy/PolicyRuleReplies";
+import { fields, suggestMapping } from "../src/product-modules/policy/offlineCsv";
 import { cellSentence } from "../src/product-modules/policy/PolicyRuleNarrowing";
 import type { RuleTighteningResult } from "../src/auth/adminApi";
 import { downloadText } from "../src/ui-kit/csv";
@@ -438,5 +440,195 @@ describe("What to narrow", () => {
     expect(cellSentence(cell("DESTINATION", { growth: "UNKNOWN" })))
       .toBe("Destination: 27 different values. Can be narrowed. The log is too short, or has rows without a time, to see whether new ones keep appearing.");
     expect(cellSentence(cell("SOMETHING_NEW", { verdict: "SOMETHING_NEW" }))).toBe("UNKNOWN: 27 different values. UNKNOWN verdict.");
+  });
+});
+
+describe("Which destinations answered", () => {
+  type Replies = NonNullable<RuleTighteningResult["replies"]>;
+  const HEADER = "src,dst,dport,proto,rule,time,packets_in";
+  const SHA = "a".repeat(64);
+  const columns = { source: "src", destination: "dst", port: "dport", protocol: "proto", rule: "rule", time: "time", replies: "packets_in", ruleId: "r1" };
+  const replies = (over: Partial<Replies> = {}): Replies => ({
+    leftOut: false, answered: 27, unanswered: 42, oneWay: 0, unknown: 0, unansweredFlows: 60, unansweredRows: 80, unansweredCount: 90,
+    unansweredEndpoints: [{ destination: "198.51.100.99/32", service: "tcp/23", flowCount: 5, sources: 4, firstSeen: "2026-10-01T10:00:00Z", lastSeen: "2026-10-02T10:00:00Z" }],
+    unansweredEndpointsTotal: 42, ...over });
+  const whole = () => answer({ canSendToCleanup: true, resultSha256: SHA, replies: replies() });
+  const without = () => answer({ canSendToCleanup: true, resultSha256: "b".repeat(64), status: "INSUFFICIENT_EVIDENCE", evidenceGaps: ["UNANSWERED_LEFT_OUT"],
+    proposedRules: [line(1, "192.0.2.10/32", "198.51.100.10/32", "tcp/443")], replies: replies({ leftOut: true }) });
+  const ok = (body: unknown, status = 200) => () => Promise.resolve(new Response(JSON.stringify(body), { status }));
+
+  /** Each analysis takes the next reply; a send is recorded and accepted. */
+  function mountReplies(...queue: (() => Promise<Response>)[]) {
+    const sent: { url: string; mapping: Record<string, string>; file: File }[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+      if (String(url).includes("/offline-analyses?")) return MAY();
+      if (!(init?.body instanceof FormData)) return new Response("{}", { status: 200 });
+      sent.push({ url: String(url), mapping: JSON.parse(String(init.body.get("mapping"))), file: init.body.get("file") as File });
+      if (String(url).endsWith("/cleanup-run")) return new Response(JSON.stringify({ cleanupRun: { runId: "run-1" } }), { status: 201 });
+      return queue.shift()!();
+    }));
+    render(<ThemeProvider theme={m3Theme}><PolicyRuleTightening policy="p1" ruleId="r1" /></ThemeProvider>);
+    return sent;
+  }
+  async function start(header = HEADER) {
+    const confirm = await upload(header);
+    await waitFor(() => expect(confirm).toBeEnabled());
+    fireEvent.click(confirm);
+    await waitFor(() => expect(screen.getByRole("button", { name: "Find narrower rules" })).toBeEnabled());
+    fireEvent.click(screen.getByRole("button", { name: "Find narrower rules" }));
+    await screen.findByRole("region", { name: "Narrower rules" });
+  }
+  const box = () => screen.getByRole("checkbox", { name: "Leave out the ones that never answered (42)" }) as HTMLInputElement;
+  const toggle = async () => { await waitFor(() => expect(box()).toBeEnabled()); fireEvent.click(box()); };
+  const rows = () => within(screen.getByRole("table", { name: "Proposed rules" })).getAllByRole("row");
+
+  it("suggests the reply column only when one header fits and leaves the other uploads alone", () => {
+    expect(replyHeader(["src", "Packets_In"])).toBe("Packets_In");
+    expect(replyHeader(["packets_in", "pkts_received"])).toBeUndefined();
+    expect(replyHeader(["packets_out"])).toBeUndefined();
+    expect(Object.values(suggestMapping(["src", "packets_in"]))).not.toContain("packets_in");
+    expect(fields).not.toContain("replies");
+  });
+
+  it("can be mapped by hand and must not repeat another column", async () => {
+    const sent = mountReplies(ok(whole()));
+    const confirm = await upload("src,dst,dport,proto,rule,time,back");
+    const choose = async (option: string) => {
+      fireEvent.mouseDown(await screen.findByRole("combobox", { name: /Reply packets/ }));
+      fireEvent.click(await screen.findByRole("option", { name: option }));
+    };
+    await choose("src");
+    expect(confirm).toBeDisabled();
+    await choose("back");
+    await waitFor(() => expect(confirm).toBeEnabled());
+    fireEvent.click(confirm);
+    await waitFor(() => expect(screen.getByRole("button", { name: "Find narrower rules" })).toBeEnabled());
+    fireEvent.click(screen.getByRole("button", { name: "Find narrower rules" }));
+    await screen.findByRole("region", { name: "Narrower rules" });
+    expect(sent[0].mapping).toEqual({ ...columns, replies: "back" });
+  });
+
+  it("takes a typed column name when the file cannot be previewed", async () => {
+    vi.stubGlobal("DecompressionStream", undefined);
+    const sent = mountReplies(ok(whole()));
+    fireEvent.click(await screen.findByRole("button", { name: "Narrow this rule from a log" }));
+    fireEvent.change(screen.getByLabelText("Traffic log CSV file"), { target: { files: [new File(["x"], "log.csv.gz")] } });
+    await screen.findByRole("textbox", { name: /Source IP/ });
+    for (const [label, value] of [["Source IP", "src"], ["Destination IP", "dst"], ["Destination port", "dport"], ["Protocol", "proto"],
+      ["Log rule id", "rule"], ["Time", "time"], ["Reply packets", "packets_in"]]) {
+      fireEvent.change(screen.getByRole("textbox", { name: new RegExp(`^${label}`) }), { target: { value } });
+    }
+    const confirm = screen.getByRole("checkbox", { name: "I confirm the columns" });
+    await waitFor(() => expect(confirm).toBeEnabled());
+    fireEvent.click(confirm);
+    await waitFor(() => expect(screen.getByRole("button", { name: "Find narrower rules" })).toBeEnabled());
+    fireEvent.click(screen.getByRole("button", { name: "Find narrower rules" }));
+    await screen.findByRole("region", { name: "Narrower rules" });
+    expect(sent[0].mapping).toEqual(columns);
+  });
+
+  it("asks for the column when it was not mapped and sends no key for it", async () => {
+    const sent = mountReplies(ok(answer()));
+    await start("src,dst,dport,proto,rule,time");
+    expect(screen.getByText("Map the reply packets column to see destinations that never answered.")).toBeTruthy();
+    expect(sent[0].mapping).not.toHaveProperty("replies");
+    expect(sent[0].mapping).not.toHaveProperty("leaveOutUnanswered");
+  });
+
+  it.each<[string, Partial<RuleTighteningResult>]>([
+    ["the rule cannot be narrowed", { status: "NOT_ELIGIBLE", distinctFlows: undefined, proposedRules: undefined, singleRule: undefined }],
+    ["the log holds no traffic of the rule", { status: "NO_TRAFFIC_OBSERVED", distinctFlows: 0, proposedRules: undefined, singleRule: undefined }],
+    ["there are too many flows to analyse", { status: "MANUAL_REVIEW_REQUIRED", reasons: ["FLOW_LIMIT_EXCEEDED"], proposedRules: undefined, singleRule: undefined }],
+  ])("does not ask for the column when %s", async (_name, over) => {
+    mountReplies(ok(answer(over)));
+    await start("src,dst,dport,proto,rule,time");
+    expect(screen.queryByText(/Map the reply packets column/)).toBeNull();
+  });
+
+  it("shows nothing for a malformed answer", async () => {
+    const bad = { leftOut: "no" } as unknown as Replies;
+    expect(readReplies(answer({ replies: bad }))).toBeNull();
+    mountReplies(ok(answer({ replies: bad })));
+    await start();
+    expect(screen.queryByText("Which destinations answered")).toBeNull();
+    expect(screen.queryByText(/Map the reply packets column/)).toBeNull();
+    expect(screen.queryByRole("checkbox", { name: /Leave out/ })).toBeNull();
+  });
+
+  it("words the counts and leaves out empty groups", () => {
+    expect(repliesSentence(replies({ oneWay: 3, unknown: 1 }))).toBe(
+      "27 destination and port pairs answered, 42 never answered, 3 are one-way UDP and are kept, 1 is UNKNOWN because rows have no reply count and is kept.");
+    expect(repliesSentence(replies({ answered: 0, unanswered: 1 }))).toBe("1 destination and port pair never answered.");
+  });
+
+  it("keeps the list closed, says when it is cut and exports it", async () => {
+    mountReplies(ok(whole()));
+    await start();
+    expect(screen.queryByRole("table", { name: "Destinations that never answered" })).toBeNull();
+    expect(box().checked).toBe(false);
+    fireEvent.click(screen.getByRole("button", { name: "Show the 42 that never answered" }));
+    expect((await screen.findByRole("table", { name: "Destinations that never answered" })).textContent).toContain("198.51.100.99/32");
+    expect(screen.getByText("The first 1 of 42 are shown.")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Export (CSV)" }));
+    expect(downloadText).toHaveBeenCalledWith("never-answered.csv",
+      '"Destination","Service","Connections","Sources","Last seen"\r\n"198.51.100.99/32","tcp/23","5","4","2026-10-02T10:00:00Z"');
+  });
+
+  it("computes again with the same file when ticked and unticked", async () => {
+    let release = (_response: Response) => {};
+    const sent = mountReplies(ok(whole()), () => new Promise<Response>(done => { release = done; }), ok(whole()));
+    await start();
+    await toggle();
+    expect(await screen.findByText(/Analysing…/)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Send to approval" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Export rules (CSV)" })).toBeNull();
+    await act(async () => release(new Response(JSON.stringify(without()), { status: 200 })));
+    await waitFor(() => expect(rows()).toHaveLength(2));
+    expect(box().checked).toBe(true);
+    const region = screen.getByRole("region", { name: "Narrower rules" }).textContent;
+    expect(region).toContain("Destinations that never answered are left out of these rules, as you chose.");
+    expect(region).toContain("without the destinations that never answered, which you left out.");
+    await toggle();
+    await waitFor(() => expect(rows()).toHaveLength(3));
+    expect(box().checked).toBe(false);
+    expect(sent.map(s => s.mapping)).toEqual([columns, { ...columns, leaveOutUnanswered: "true" }, columns]);
+    expect(sent[1].file.name).toBe(sent[0].file.name);
+  });
+
+  it("brings the previous result back when the new analysis fails", async () => {
+    mountReplies(ok(whole()), ok({ error: "Synthetic failure" }, 400));
+    await start();
+    fireEvent.click(screen.getByRole("checkbox", { name: "Send rule 2" }));
+    await toggle();
+    expect(await screen.findByText("Upload rejected. Synthetic failure")).toBeTruthy();
+    expect(box().checked).toBe(false);
+    expect((screen.getByRole("checkbox", { name: "Send rule 2" }) as HTMLInputElement).checked).toBe(false);
+  });
+
+  it("ignores an answer for a file that was replaced meanwhile", async () => {
+    let release = (_response: Response) => {};
+    mountReplies(ok(whole()), () => new Promise<Response>(done => { release = done; }));
+    await start();
+    await toggle();
+    const other = new File(["x"], "other.txt");
+    fireEvent.change(screen.getByLabelText("Traffic log CSV file"), { target: { files: [other] } });
+    await act(async () => release(new Response(JSON.stringify(without()), { status: 200 })));
+    expect(screen.queryByRole("region", { name: "Narrower rules" })).toBeNull();
+    expect(screen.queryByText(/Analysing…/)).toBeNull();
+  });
+
+  it("sends both keys after leaving out", async () => {
+    const sent = mountReplies(ok(whole()), ok(without()));
+    await start();
+    await toggle();
+    await waitFor(() => expect(box().checked).toBe(true));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Send to approval" })).toBeEnabled());
+    fireEvent.click(screen.getByRole("button", { name: "Send to approval" }));
+    const dialog = await screen.findByRole("dialog", { name: "Send to approval" });
+    fireEvent.change(within(dialog).getByRole("textbox", { name: /Reason/ }), { target: { value: "Synthetic reason for the test" } });
+    await waitFor(() => expect(within(dialog).getByRole("button", { name: "Send" })).toBeEnabled());
+    fireEvent.click(within(dialog).getByRole("button", { name: "Send" }));
+    await screen.findByText(/a cleanup run was created/);
+    expect(sent[2].mapping).toMatchObject({ replies: "packets_in", leaveOutUnanswered: "true", resultSha256: "b".repeat(64) });
   });
 });
