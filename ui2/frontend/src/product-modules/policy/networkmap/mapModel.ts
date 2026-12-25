@@ -444,6 +444,8 @@ export interface PathStep {
   readonly verdict: string;
   readonly reason: string;
   readonly blocked: boolean;
+  /** Where this unit's route sends the packet next, as the query gave it; null when it did not. */
+  readonly nextHop: string | null;
 }
 export interface PathOverlay {
   readonly steps: readonly PathStep[];
@@ -490,7 +492,7 @@ export function pathOverlay(model: MapModel, result: PathResult, branchId: strin
     } else missing += 1;
     steps.push({
       hopIndex: hop.hop_index, nodeId: hop.node_id, name: unit?.name ?? "a unit that is not on the map", onMap: !!unit,
-      verdict: hop.verdict, reason: hop.verdict_reason, blocked: isBlocked,
+      verdict: hop.verdict, reason: hop.verdict_reason, blocked: isBlocked, nextHop: hop.route?.next_hop ?? null,
     });
   }
   const lit = new Set<string>(unitIds);

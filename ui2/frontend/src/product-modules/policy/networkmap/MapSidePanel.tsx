@@ -171,7 +171,7 @@ function Routes({ unit }: { readonly unit: MapUnit }) {
   );
 }
 
-function Frame({ title, onClose, children }: { readonly title: string; readonly onClose: () => void; readonly children: ReactNode }) {
+export function Frame({ title, onClose, children }: { readonly title: string; readonly onClose: () => void; readonly children: ReactNode }) {
   return (
     <Card component="aside" aria-label="Selected on the map" data-testid="map-panel"
       sx={{ border: `1px solid ${m3.outlineVar}`, boxShadow: "none", borderRadius: `${RADIUS.card}px`, p: 2, bgcolor: m3.scLowest, maxHeight: "70vh", overflow: "auto", minWidth: 0 }}>

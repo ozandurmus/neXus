@@ -48,6 +48,8 @@ export interface FwBox {
   readonly vendor: string;
   readonly memberNames: readonly string[];
   readonly memberCount: number;
+  /** The members' device ids: what a label filter is asked about. */
+  readonly deviceIds: readonly string[];
   readonly clustered: boolean;
   readonly units: readonly FwUnit[];
   readonly site: string | null;
@@ -60,6 +62,8 @@ export interface DeviceLink { readonly a: string; readonly b: string; readonly r
 export interface SwitchModel {
   readonly boxes: readonly FwBox[];
   readonly boxByKey: ReadonlyMap<string, FwBox>;
+  /** map node id -> key of the box that draws it; a hidden standby copy belongs to the box it copies. */
+  readonly boxOfNode: ReadonlyMap<string, string>;
   readonly devices: ReadonlyMap<string, TopologyMiddleDevice>;
   readonly gateways: ReadonlyMap<string, TopologyMiddleGateway>;
   /** Links between two middle devices, once per pair. */
@@ -97,6 +101,12 @@ export function buildSwitchModel(data: TopologyMapResponse, middle: TopologyMidd
     if (list) list.push(node); else grouped.set(key, [node]);
   }
   const keyOfNode = new Map([...grouped].flatMap(([key, list]) => list.map((n) => [n.node_id, key] as const)));
+
+  const boxOfNode = new Map(keyOfNode);
+  for (const copy of copies) {
+    const key = copy.of_node_ids.map((id) => keyOfNode.get(id)).find((k) => !!k);
+    if (key) for (const id of copy.node_ids) boxOfNode.set(id, key);
+  }
 
   const standby = new Map<string, StandbyNote>();
   for (const copy of copies) {
@@ -153,6 +163,7 @@ export function buildSwitchModel(data: TopologyMapResponse, middle: TopologyMidd
       vendor: list[0].vendor,
       memberNames: [...new Set([...members.values()].filter((h): h is string => !!h))].sort(byText),
       memberCount: members.size,
+      deviceIds: [...members.keys()],
       clustered: members.size > 1 || list.some((n) => !!n.cluster_member_ref),
       units: list.map((n) => ({ nodeId: n.node_id, context: n.context && n.context !== "physical" ? n.context : null })),
       site: list.map((n) => siteOfNode.get(n.node_id)).filter((s): s is string => !!s).sort(byText)[0] ?? null,
@@ -171,7 +182,7 @@ export function buildSwitchModel(data: TopologyMapResponse, middle: TopologyMidd
     }
   }
   const links = [...pairs.values()].sort((x, y) => byText(`${x.a}|${x.b}`, `${y.a}|${y.b}`));
-  return { boxes, boxByKey: new Map(boxes.map((b) => [b.key, b])), devices, gateways, links, connected };
+  return { boxes, boxByKey: new Map(boxes.map((b) => [b.key, b])), boxOfNode, devices, gateways, links, connected };
 }
 
 // ---- sites ----------------------------------------------------------------------------------------------------------
