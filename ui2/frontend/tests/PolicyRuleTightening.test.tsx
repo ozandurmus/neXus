@@ -4,6 +4,9 @@ import { ThemeProvider } from "@mui/material/styles";
 import { m3Theme } from "../src/theme/m3Theme";
 import { OpenCleanupRunContext, PolicyRuleTightening, optionRules, reasonWords, tighteningCsv, wholeNumber } from "../src/product-modules/policy/PolicyRuleTightening";
 import type { RuleTighteningResult } from "../src/auth/adminApi";
+import { downloadText } from "../src/ui-kit/csv";
+
+vi.mock("../src/ui-kit/csv", async (original) => ({ ...(await original<typeof import("../src/ui-kit/csv")>()), downloadText: vi.fn() }));
 
 const line = (position: number, source: string, destination: string, service: string) =>
   ({ position, source: [source], destination: [destination], service: [service], distinctFlows: 1, flowCount: 1, firstSeen: "", lastSeen: "" });
@@ -43,7 +46,7 @@ async function analyse() {
   await waitFor(() => expect(screen.getByRole("button", { name: "Find narrower rules" })).toBeEnabled());
   fireEvent.click(screen.getByRole("button", { name: "Find narrower rules" }));
 }
-afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
+afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); vi.mocked(downloadText).mockClear(); });
 
 describe("Narrow this rule from a log", () => {
   it("sends the confirmed columns with the rule and shows the exact rules", async () => {
@@ -210,6 +213,64 @@ describe("Send to approval", () => {
     fireEvent.click(within(dialog).getByRole("button", { name: "Send" }));
     await screen.findByText(/a cleanup run was created/);
     expect(sent[0].mapping).toMatchObject({ choice: "SEVERAL", positions: "1" });
+  });
+
+  const row = (...cells: string[]) => cells.map(cell => `"${cell}"`).join(",");
+  const HEADER = row("Position", "Source", "Destination", "Service");
+  const ROW_1 = row("1", "192.0.2.10/32", "198.51.100.10/32", "tcp/443");
+  const ROW_2 = row("2", "192.0.2.20/32", "198.51.100.20/32", "tcp/1521");
+  const ROW_3 = row("3", "192.0.2.30/32", "198.51.100.30/32", "tcp/22");
+  const three = () => sendable({ distinctFlows: 3, rulesNeeded: 3,
+    proposedRules: [...answer().proposedRules!, line(3, "192.0.2.30/32", "198.51.100.30/32", "tcp/22")] });
+  const exportCsv = async (name: string) => {
+    await waitFor(() => expect(screen.getByRole("button", { name })).toBeEnabled());
+    fireEvent.click(screen.getByRole("button", { name }));
+    expect(downloadText).toHaveBeenCalledTimes(1);
+    const [file, text] = vi.mocked(downloadText).mock.calls[0];
+    expect(file).toBe("narrower-rules.csv");
+    return text;
+  };
+
+  it("exports every rule while all are ticked", async () => {
+    mountSend(three());
+    await analyse();
+    await screen.findByRole("table", { name: "Proposed rules" });
+    expect(await exportCsv("Export rules (CSV)")).toBe([HEADER, ROW_1, ROW_2, ROW_3].join("\r\n"));
+  });
+
+  it.each([
+    [1, [ROW_2, ROW_3]],
+    [2, [ROW_1, ROW_3]],
+  ])("leaves unticked rule %i out of the file and keeps the screen positions", async (position, rows) => {
+    mountSend(three());
+    await analyse();
+    fireEvent.click(await screen.findByRole("checkbox", { name: `Send rule ${position}` }));
+    expect(await exportCsv("Export 2 of 3 rules (CSV)")).toBe([HEADER, ...rows].join("\r\n"));
+  });
+
+  it("cannot export while no rule is ticked", async () => {
+    mountSend(sendable());
+    await analyse();
+    fireEvent.click(await screen.findByRole("checkbox", { name: "Send rule 1" }));
+    fireEvent.click(screen.getByRole("checkbox", { name: "Send rule 2" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Export 0 of 2 rules (CSV)" })).toBeDisabled());
+  });
+
+  it("exports every rule when there are no checkboxes because the result cannot be sent", async () => {
+    mount(answer());
+    await analyse();
+    await screen.findByRole("table", { name: "Proposed rules" });
+    expect(screen.queryByRole("checkbox", { name: "Send rule 1" })).toBeNull();
+    expect(await exportCsv("Export rules (CSV)")).toBe([HEADER, ROW_1, ROW_2].join("\r\n"));
+  });
+
+  it("exports the one rule whole when it is chosen, whatever was unticked before", async () => {
+    mountSend(sendable({ singleRule: { selectable: true, combinations: "2", unobservedCombinations: "0",
+      source: ["192.0.2.10/32"], destination: ["198.51.100.10/32"], service: ["tcp/443"] } }));
+    await analyse();
+    fireEvent.click(await screen.findByRole("checkbox", { name: "Send rule 1" }));
+    fireEvent.click(screen.getByRole("radio", { name: /^One rule/ }));
+    expect(await exportCsv("Export rules (CSV)")).toBe([HEADER, ROW_1].join("\r\n"));
   });
 
   it.each([
