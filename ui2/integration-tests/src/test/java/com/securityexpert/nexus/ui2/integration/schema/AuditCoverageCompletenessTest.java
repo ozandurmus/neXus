@@ -127,7 +127,9 @@ class AuditCoverageCompletenessTest {
             // V436 data center network table: one count-only row per statement of a replace; the VRF mapping row by row
             Map.entry("ipam_dc_network", Set.of("tr_audit_ipam_dc_network_insert", "tr_audit_ipam_dc_network_update",
                     "tr_audit_ipam_dc_network_delete")),
-            Map.entry("ipam_vrf_mapping", Set.of("tr_audit_ipam_vrf_mapping")));
+            Map.entry("ipam_vrf_mapping", Set.of("tr_audit_ipam_vrf_mapping")),
+            // V444 the mapping per VRF and tenant, with a second-site target: row by row
+            Map.entry("ipam_vrf_tenant_mapping", Set.of("tr_audit_ipam_vrf_tenant_mapping")));
 
     /**
      * Tables that are not operator- or configuration-mutation-bearing, each

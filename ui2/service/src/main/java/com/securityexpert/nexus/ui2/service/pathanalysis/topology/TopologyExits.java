@@ -26,9 +26,14 @@ public final class TopologyExits {
      * @param network      the segment's network, empty when the segment declares none
      * @param vsxLink      the address lies on a VSX warp link, which stays unpaired: not a switch or router to add
      * @param sharePercent share of all routes that leave the known network, one decimal
+     * @param segmentId    the segment the address lies on
+     * @param nodeIds      the units whose routes point at it, sorted
      */
     public record Exit(String address, Optional<Ipv4Prefix> network, int routeCount, int firewallCount,
-            boolean defaultRoute, boolean vsxLink, double sharePercent) {
+            boolean defaultRoute, boolean vsxLink, double sharePercent, String segmentId, List<String> nodeIds) {
+        public Exit {
+            nodeIds = List.copyOf(nodeIds);
+        }
     }
 
     /**
@@ -46,12 +51,15 @@ public final class TopologyExits {
         private final String address;
         private final Optional<Ipv4Prefix> network;
         private final boolean vsxLink;
+        private final String segmentId;
         private final Set<String> firewalls = new TreeSet<>();
+        private final Set<String> nodeIds = new TreeSet<>();
         private int routes;
         private boolean defaultRoute;
 
-        private Tally(String address, Optional<Ipv4Prefix> network, boolean vsxLink) {
+        private Tally(String address, String segmentId, Optional<Ipv4Prefix> network, boolean vsxLink) {
             this.address = address;
+            this.segmentId = segmentId;
             this.network = network;
             this.vsxLink = vsxLink;
         }
@@ -92,11 +100,11 @@ public final class TopologyExits {
                     continue;
                 }
                 TopologyGraph.NextHop hop = g.resolveNextHop(node.nodeId(), route.interfaceName(), route.nextHop().get());
-                String segmentId;
+                String found;
                 if (hop instanceof TopologyGraph.NextHop.ToCloud to) {
-                    segmentId = to.segmentId();
+                    found = to.segmentId();
                 } else if (hop instanceof TopologyGraph.NextHop.Unheld unheld) {
-                    segmentId = unheld.segmentId();
+                    found = unheld.segmentId();
                 } else {
                     if (hop instanceof TopologyGraph.NextHop.Unreachable) {
                         unplaced++;
@@ -104,14 +112,16 @@ public final class TopologyExits {
                     continue;
                 }
                 String address = Ipv4Prefix.parseHost(route.nextHop().get()).orElseThrow().hostText();
+                String segmentId = found;
                 String key = segmentId + "|" + address;
                 if (held.contains(key)) {
                     continue;
                 }
-                Tally t = tallies.computeIfAbsent(key, k -> new Tally(address,
+                Tally t = tallies.computeIfAbsent(key, k -> new Tally(address, segmentId,
                         networks.getOrDefault(segmentId, Optional.empty()), vsxSegments.contains(segmentId)));
                 t.routes++;
                 t.firewalls.add(firewall);
+                t.nodeIds.add(node.nodeId());
                 t.defaultRoute |= isDefault(route);
                 total++;
             }
@@ -119,7 +129,7 @@ public final class TopologyExits {
         List<Exit> exits = new ArrayList<>();
         for (Tally t : tallies.values()) {
             exits.add(new Exit(t.address, t.network, t.routes, t.firewalls.size(), t.defaultRoute, t.vsxLink,
-                    Math.round(t.routes * 1000.0 / total) / 10.0));
+                    Math.round(t.routes * 1000.0 / total) / 10.0, t.segmentId, List.copyOf(t.nodeIds)));
         }
         exits.sort(Comparator.comparingInt(Exit::routeCount).reversed()
                 .thenComparing(Comparator.comparingInt(Exit::firewallCount).reversed())

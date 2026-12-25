@@ -105,6 +105,10 @@ class PathTopologyCliParityTest {
                 Row.noBody("topology"));
         table.put("GET /api/v2/topology/exits",
                 Row.noBody("topology-exits"));
+        table.put("GET /api/v2/topology/map",
+                Row.noBody("topology-map"));
+        table.put("GET /api/v2/topology/map/nodes/{id}/routes",
+                Row.noBody("topology-map-routes", OVERRIDE));
         table.put("GET /api/v2/topology/overrides",
                 Row.noBody("topology-overrides"));
         table.put("POST /api/v2/topology/overrides",
@@ -208,7 +212,7 @@ class PathTopologyCliParityTest {
         Files.writeString(csv, csvBody, StandardCharsets.UTF_8);
         Map<String, Row> table = commands(csv);
         List<String> routes = controllerRoutes();
-        assertEquals(19, routes.size(),
+        assertEquals(21, routes.size(),
                 "a controller's mapping count changed; extend PathTopologyCli and this table: " + routes);
         assertEquals(routes.size(), new TreeSet<>(routes).size(), "a route is mapped twice: " + routes);
         assertRouteTableParity(routes, table);
@@ -326,6 +330,9 @@ class PathTopologyCliParityTest {
                 new String[] {"path-validation", "bad id"},
                 new String[] {"path-validation", VALIDATION, "extra"},
                 new String[] {"topology", "extra"},
+                new String[] {"topology-map", "extra"},
+                new String[] {"topology-map-routes"},
+                new String[] {"topology-map-routes", "bad id"},
                 new String[] {"topology-overrides", "extra"},
                 new String[] {"topology-override-add"},
                 new String[] {"topology-override-add", OVERRIDE_JSON, "extra"},

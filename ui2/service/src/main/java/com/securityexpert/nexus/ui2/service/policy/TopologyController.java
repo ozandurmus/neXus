@@ -15,6 +15,7 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RestController;
 
+import com.securityexpert.nexus.ui2.service.pathanalysis.topology.TopologyGraph;
 import com.securityexpert.nexus.ui2.service.pathanalysis.topology.TopologyService;
 import com.securityexpert.nexus.ui2.service.pathanalysis.topology.TopologyView;
 import com.securityexpert.nexus.ui2.service.privacy.PrivacyMaskingResponseBodyAdvice;
@@ -55,6 +56,25 @@ public final class TopologyController {
             topology.requestRefreshCheck();
         }
         return ok(TopologyView.exits(topology.current()));
+    }
+
+    /** The bounded drawing of the Network map: units, networks, links and the places where paths leave. */
+    @GetMapping("/api/v2/topology/map")
+    public ResponseEntity<?> map(HttpServletRequest request) {
+        if (!PrivacyMaskingResponseBodyAdvice.isReplayViewer(request)) {
+            topology.requestRefreshCheck();
+        }
+        return ok(TopologyView.map(topology.current()));
+    }
+
+    /** One unit's routes, asked only when the unit is opened. An id of an earlier snapshot is not found. */
+    @GetMapping("/api/v2/topology/map/nodes/{nodeId}/routes")
+    public ResponseEntity<?> mapRoutes(@PathVariable String nodeId) {
+        var held = topology.current();
+        return held.flatMap(g -> g.node(nodeId).filter(n -> n.kind() != TopologyGraph.NodeKind.CLOUD)
+                        .map(n -> TopologyView.nodeRoutes(g.snapshotId(), n)))
+                .<ResponseEntity<?>>map(TopologyController::ok)
+                .orElseGet(() -> refusal(new TopologyService.Refusal("TOPOLOGY_NODE_NOT_FOUND", 404)));
     }
 
     @GetMapping("/api/v2/topology/overrides")

@@ -1,0 +1,201 @@
+import { useCallback, useEffect, useMemo, useState } from "react";
+import Box from "@mui/material/Box";
+import Chip from "@mui/material/Chip";
+import Stack from "@mui/material/Stack";
+import TextField from "@mui/material/TextField";
+import Typography from "@mui/material/Typography";
+
+import { getTopologyMap, type TopologyMapResponse } from "../../../auth/adminApi";
+import { LabelFilter, passesLabelFilter, useApprovedLabels, useLabelFilter } from "../../../shared-domain/LabelFilter";
+import { vendorLabel } from "../../../ui-kit/presenters";
+import { RestrictedPanel, StatePanel, isRestricted } from "../../../ui-kit/States";
+import { formatStamp, relativeAge } from "../../../ui-kit/time";
+import { m3 } from "../../../theme/m3Theme";
+import { RADIUS } from "../../../theme/tokens";
+import { TopologyRebuildAction } from "../pathanalysis/TopologyRebuildAction";
+import { MapCanvas, ShapeOutline } from "./MapCanvas";
+import { MapList } from "./MapList";
+import { MapSidePanel } from "./MapSidePanel";
+import { MapTrace, type Traced } from "./MapTrace";
+import {
+  DEVICE_TYPE_WORD, buildDrawing, buildModel, layoutDrawing, pathOverlay, search, visibleIds, type DeviceType, type MapUnit,
+} from "./mapModel";
+
+const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+
+/** The snapshot's counts in one line; every count says what it counts and the age is the age of the evidence. */
+export function countsLine(data: TopologyMapResponse, now: Date = new Date()): string {
+  const c = data.counts;
+  if (!c) return "Counts UNKNOWN";
+  return [
+    `${plural(c.devices, "firewall device")} read, ${plural(c.units, "unit")} on the map`,
+    plural(c.networks, "network"),
+    `${plural(c.exits, "place")} where paths leave the known network`,
+    `oldest device data ${c.oldest_collected_at ? relativeAge(c.oldest_collected_at, now) : "UNKNOWN"}`,
+    `map built ${relativeAge(data.built_at, now)}`,
+  ].join(" · ");
+}
+
+/** What the snapshot could not say: each line is an absence, never counted as fine. */
+export function gapLines(data: TopologyMapResponse): string[] {
+  const c = data.counts;
+  const cut = data.cut;
+  const lines: string[] = [];
+  if (c?.devices_without_inventory) lines.push(`${plural(c.devices_without_inventory, "device")} with no inventory read: its links are UNKNOWN.`);
+  if (c?.units_without_routes) lines.push(`${plural(c.units_without_routes, "unit")} with no route read: where its paths leave is UNKNOWN.`);
+  if (c?.unplaced_routes) lines.push(`${plural(c.unplaced_routes, "route")} with a next hop on no attached network: not drawn.`);
+  if (c?.units_without_collected_at) lines.push(`${plural(c.units_without_collected_at, "unit")} with an unknown data age.`);
+  if (cut && (cut.units || cut.networks || cut.links || cut.exits)) {
+    lines.push(`The drawing is cut to its size limit: +${cut.units} more units, +${cut.networks} more networks, +${cut.links} more interface links, +${cut.exits} more leaving places are not shown.`);
+  }
+  return lines;
+}
+
+const LEGEND: readonly (readonly [DeviceType | "network" | "exit", string])[] = [
+  ["firewall", DEVICE_TYPE_WORD.firewall], ["switch", DEVICE_TYPE_WORD.switch], ["aci", DEVICE_TYPE_WORD.aci],
+  ["load_balancer", DEVICE_TYPE_WORD.load_balancer], ["network", "Network of 3+ units"], ["exit", "Unread device (paths leave)"],
+];
+
+function Legend() {
+  return (
+    <Stack direction="row" spacing={2} flexWrap="wrap" useFlexGap aria-label="Legend" role="list">
+      {LEGEND.map(([shape, word]) => (
+        <Stack key={shape} direction="row" spacing={0.75} alignItems="center" role="listitem">
+          <Box sx={{ position: "relative", width: 22, height: 14 }}>
+            <ShapeOutline shape={shape} stroke={m3.outline} strokeWidth={1.25} fill={shape === "exit" ? m3.scHigh : m3.scLowest} />
+          </Box>
+          <Typography variant="caption" sx={{ color: m3.onSurfaceVar }}>{word}</Typography>
+        </Stack>
+      ))}
+      <Typography variant="caption" sx={{ color: m3.onSurfaceVar }}>Lines are shared networks; a network only one unit is on is counted on the unit.</Typography>
+    </Stack>
+  );
+}
+
+/**
+ * The Network map (PO 2026-12-24): the latest topology snapshot drawn, searched and filtered, with one unit opened in a
+ * side panel and a Trace path laid over it. Read only; nothing is sent to a device. A masked session sees what the server
+ * masked, as in the topology read.
+ */
+export function NetworkMapPanel() {
+  const [data, setData] = useState<TopologyMapResponse | null>(null);
+  const [failure, setFailure] = useState<unknown>(null);
+  const [loads, setLoads] = useState(0);
+  const reload = useCallback(() => setLoads((n) => n + 1), []);
+  useEffect(() => {
+    let live = true;
+    getTopologyMap()
+      .then((answer) => {
+        if (!live) return;
+        if (Array.isArray(answer?.nodes) && Array.isArray(answer.networks) && Array.isArray(answer.links) && Array.isArray(answer.exits)) {
+          setData(answer); setFailure(null);
+        } else setFailure(new Error("UNEXPECTED_RESULT_SHAPE"));
+      })
+      .catch((error) => { if (live) setFailure(error); });
+    return () => { live = false; };
+  }, [loads]);
+
+  if (failure) {
+    return isRestricted(failure) ? <RestrictedPanel area="Network map" />
+      : <StatePanel variant="error" title="The network map could not be read" body="Nothing is shown in its place."
+        action={<button type="button" onClick={() => { setFailure(null); reload(); }}>Retry</button>} />;
+  }
+  if (!data) return <StatePanel variant="empty" title="Reading the network map…" announce="status" />;
+  if (data.status !== "BUILT") {
+    return (
+      <StatePanel variant="not_evaluated" title="Topology not built" announce="status" action={<TopologyRebuildAction onBuilt={reload} />}
+        body="No topology is held in memory, so there is nothing to draw."
+        nextStep="A Security Administrator can build it from the stored inventory (no device is contacted)." />
+    );
+  }
+  return <BuiltMap key={data.snapshot_id} data={data} reload={reload} />;
+}
+
+function BuiltMap({ data, reload }: { readonly data: TopologyMapResponse; readonly reload: () => void }) {
+  const model = useMemo(() => buildModel(data), [data]);
+  const drawing = useMemo(() => buildDrawing(model), [model]);
+  // Laid out once on everything, so that a filter hides without moving what stays.
+  const positions = useMemo(() => layoutDrawing(drawing), [drawing]);
+  const [view, setView] = useState<"map" | "list">("map");
+  const [query, setQuery] = useState("");
+  const [vendors, setVendors] = useState<readonly string[]>([]);
+  const [selected, setSelected] = useState<string | null>(null);
+  const [traced, setTraced] = useState<Traced | null>(null);
+  const labels = useApprovedLabels();
+  const [labelValues, setLabelValues] = useLabelFilter();
+
+  const stale = !!traced && traced.result.snapshot_id !== data.snapshot_id;
+  const overlay = useMemo(() => (traced && !stale ? pathOverlay(model, traced.result, traced.branchId) : null), [model, traced, stale]);
+  const found = useMemo(() => search(model, query), [model, query]);
+  const visible = useMemo(() => {
+    const passes = (unit: MapUnit) => (vendors.length === 0 || vendors.includes(unit.vendor))
+      && (labelValues.length === 0 || unit.deviceIds.some((id) => passesLabelFilter(labels, "DEVICE", id, labelValues)));
+    return visibleIds(model, drawing, passes, overlay?.unitIds);
+  }, [model, drawing, vendors, labels, labelValues, overlay]);
+  const matches = useMemo(() => found.matches.filter((id) => visible.has(id)), [found, visible]);
+  const hiddenMatches = found.matches.length - matches.length;
+  const shownUnits = model.units.filter((u) => visible.has(u.id)).length;
+  const allVendors = [...new Set(model.units.map((u) => u.vendor))].sort();
+
+  return (
+    <Stack spacing={1.5} data-testid="network-map">
+      <Box>
+        <Typography variant="body2" data-testid="map-counts" title={data.built_at ? `Built ${formatStamp(data.built_at)}` : undefined}>
+          {countsLine(data)}
+        </Typography>
+        {gapLines(data).map((line) => <Typography key={line} variant="caption" sx={{ display: "block", color: m3.onSurfaceVar }}>{line}</Typography>)}
+      </Box>
+
+      <MapTrace model={model} traced={traced} overlay={overlay} onTraced={setTraced} onSelect={setSelected} />
+      {stale ? (
+        <StatePanel variant="not_evaluated" title="The path is from a newer map" announce="status"
+          body="The topology was rebuilt after this map was loaded, so the path is not drawn over it."
+          action={<button type="button" onClick={reload}>Reload the map</button>} />
+      ) : null}
+
+      <Stack direction="row" spacing={1.5} alignItems="center" flexWrap="wrap" useFlexGap>
+        <TextField size="small" label="Search name, address or network" value={query} sx={{ minWidth: 280 }}
+          onChange={(e) => { setQuery(e.target.value); setSelected(null); }} />
+        <Box role="group" aria-label="Map or list" sx={{ display: "inline-flex" }}>
+          {(["map", "list"] as const).map((v) => (
+            <Box key={v} component="button" type="button" aria-pressed={view === v} onClick={() => setView(v)}
+              sx={{ font: "inherit", fontSize: 13, px: 2, height: 36, cursor: "pointer", border: `1px solid ${m3.outlineVar}`,
+                bgcolor: view === v ? m3.secondaryContainer : "transparent", color: view === v ? m3.onSecondaryContainer : m3.onSurface,
+                borderRadius: v === "map" ? `${RADIUS.button}px 0 0 ${RADIUS.button}px` : `0 ${RADIUS.button}px ${RADIUS.button}px 0` }}>
+              {v === "map" ? "Map" : "List"}
+            </Box>
+          ))}
+        </Box>
+        <Stack direction="row" spacing={0.75} role="group" aria-label="Vendor filter" flexWrap="wrap" useFlexGap>
+          {allVendors.map((v) => {
+            const on = vendors.includes(v);
+            return (
+              <Chip key={v} size="small" label={vendorLabel(v)} aria-pressed={on} clickable
+                onClick={() => setVendors(on ? vendors.filter((x) => x !== v) : [...vendors, v])}
+                sx={{ borderRadius: "8px", border: `1px solid ${on ? m3.primary : m3.outlineVar}`, bgcolor: on ? m3.secondaryContainer : m3.scLow }} />
+            );
+          })}
+        </Stack>
+        <LabelFilter read={labels} kind="DEVICE" ids={model.units.flatMap((u) => u.deviceIds)} value={labelValues} onChange={setLabelValues} />
+        <button type="button" onClick={reload}>Reload</button>
+      </Stack>
+      <Typography variant="caption" role="status" data-testid="map-search-summary" sx={{ color: m3.onSurfaceVar }}>
+        {[found.summary, hiddenMatches > 0 ? `${hiddenMatches} of them hidden by the filters` : "",
+          shownUnits < model.units.length ? `Showing ${shownUnits} of ${model.units.length} units` : ""].filter(Boolean).join(" · ")}
+      </Typography>
+
+      <Box sx={{ display: "grid", gap: 2, gridTemplateColumns: selected ? { xs: "1fr", lg: "minmax(0, 1fr) 420px" } : "1fr", alignItems: "start" }}>
+        {model.units.length === 0 ? (
+          <StatePanel variant="empty" title="No unit in the snapshot" body="The topology was built from no firewall inventory, so there is nothing to draw." />
+        ) : view === "map" ? (
+          <MapCanvas model={model} drawing={drawing} positions={positions} visible={visible} selected={selected}
+            matches={matches} overlay={overlay} onSelect={setSelected} />
+        ) : (
+          <MapList model={model} visible={visible} selected={selected} matches={matches} overlay={overlay} onSelect={setSelected} />
+        )}
+        {selected ? <MapSidePanel model={model} selected={selected} labels={labels} onSelect={setSelected} /> : null}
+      </Box>
+      <Legend />
+    </Stack>
+  );
+}

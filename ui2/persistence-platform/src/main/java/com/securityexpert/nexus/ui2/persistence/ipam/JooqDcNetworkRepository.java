@@ -62,23 +62,36 @@ public final class JooqDcNetworkRepository implements DcNetworkRepository {
 
     @Override
     public List<VrfMapping> mappings() {
-        return transactions.inTransaction(db -> db.fetch("select vrf, target, policy_id from ipam_vrf_mapping order by vrf")
-                .map(r -> new VrfMapping(r.get("vrf", String.class), Target.valueOf(r.get("target", String.class)),
-                        r.get("policy_id", String.class))));
+        return transactions.inTransaction(db -> db.fetch("select vrf, tenant, target, policy_id, second_target, "
+                        + "second_policy_id from ipam_vrf_tenant_mapping order by vrf, tenant nulls first")
+                .map(r -> new VrfMapping(r.get("vrf", String.class), r.get("tenant", String.class),
+                        Target.valueOf(r.get("target", String.class)), r.get("policy_id", String.class),
+                        target(r.get("second_target", String.class)), r.get("second_policy_id", String.class))));
+    }
+
+    private static Target target(String stored) {
+        return stored == null ? null : Target.valueOf(stored);
     }
 
     @Override
-    public void saveMappings(String actor, List<VrfMapping> set, List<String> removed) {
+    public void saveMappings(String actor, List<VrfMapping> set, List<VrfKey> removed) {
         audited.inTransaction(actor, MAPPING_ACTION, db -> {
             for (VrfMapping mapping : set) {
-                db.execute("insert into ipam_vrf_mapping as m (mapping_id, vrf, target, policy_id, updated_by) "
-                                + "values (?, ?, ?, ?, ?) on conflict (vrf) do update set target = excluded.target, "
-                                + "policy_id = excluded.policy_id, updated_at = now(), updated_by = excluded.updated_by "
-                                + "where (m.target, m.policy_id) is distinct from (excluded.target, excluded.policy_id)",
-                        UUID.randomUUID().toString(), mapping.vrf(), mapping.target().name(), mapping.policyId(), actor);
+                db.execute("insert into ipam_vrf_tenant_mapping as m (mapping_id, vrf, tenant, target, policy_id, "
+                                + "second_target, second_policy_id, updated_by) values (?, ?, ?, ?, ?, ?, ?, ?) "
+                                + "on conflict (vrf, tenant) do update set target = excluded.target, "
+                                + "policy_id = excluded.policy_id, second_target = excluded.second_target, "
+                                + "second_policy_id = excluded.second_policy_id, updated_at = now(), "
+                                + "updated_by = excluded.updated_by "
+                                + "where (m.target, m.policy_id, m.second_target, m.second_policy_id) is distinct from "
+                                + "(excluded.target, excluded.policy_id, excluded.second_target, excluded.second_policy_id)",
+                        UUID.randomUUID().toString(), mapping.vrf(), mapping.tenant(), mapping.target().name(),
+                        mapping.policyId(), mapping.secondTarget() == null ? null : mapping.secondTarget().name(),
+                        mapping.secondPolicyId(), actor);
             }
-            for (String vrf : removed) {
-                db.execute("delete from ipam_vrf_mapping where vrf = ?", vrf);
+            for (VrfKey key : removed) {
+                db.execute("delete from ipam_vrf_tenant_mapping where vrf = ? and tenant is not distinct from cast(? as text)",
+                        key.vrf(), key.tenant());
             }
             return null;
         });
