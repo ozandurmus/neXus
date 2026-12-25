@@ -366,14 +366,19 @@ final class TopologyDeviceTables {
         return DeviceTable.of(key, title, columns, oldest, 0, note, rows);
     }
 
-    /** What the reader must know about one class; null when it was read and the last run did not miss it. */
     private String note(Request request) {
+        return note(snapshot, lastOutcomes, request);
+    }
+
+    /** What the reader must know about one class; null when it was read and the last run did not miss it. */
+    static String note(Snapshot snapshot, Map<Request, Outcome> lastOutcomes, Request request) {
+        boolean read = snapshot.classes().containsKey(request);
         Outcome outcome = lastOutcomes.get(request);
         boolean missed = outcome != null && outcome != Outcome.OK;
         String why = !missed ? null : outcome == Outcome.NO_OBJECTS_RETURNED
                 ? "answered with no objects, not confirmed empty" : DeviceValues.words(outcome.name());
         String part = PARTS.get(request);
-        if (!read(request)) return "Not read: " + part + (why == null ? "." : " (" + why + ").");
+        if (!read) return "Not read: " + part + (why == null ? "." : " (" + why + ").");
         return missed ? "Not read in the last run: " + part + " (" + why + "); shown from the earlier read." : null;
     }
 

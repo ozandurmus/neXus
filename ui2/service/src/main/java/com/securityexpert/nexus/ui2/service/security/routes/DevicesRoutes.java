@@ -40,6 +40,8 @@ public final class DevicesRoutes {
             Map.entry("GET /api/v2/generic-devices", ActionRegistry.DEVICE_READ),
             // One Generic Device with the tables of what was read (stored data only).
             Map.entry("GET /api/v2/generic-devices/*", ActionRegistry.DEVICE_READ),
+            // An APIC's stored contracts as who may talk to whom, projected like the page itself.
+            Map.entry("GET /api/v2/generic-devices/*/contracts", ActionRegistry.DEVICE_READ),
             // A switch's stored configuration: section names and line counts like the page itself; the masked text and the
             // comparison of two versions like a stored firewall configuration's text.
             Map.entry("GET /api/v2/generic-devices/*/configuration", ActionRegistry.DEVICE_READ),
