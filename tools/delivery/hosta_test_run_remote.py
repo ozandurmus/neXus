@@ -87,6 +87,11 @@ PYTEST_TARGETS_KEY = "pytest_targets"
 INTEGRATION_TESTS_KEY = "integration_tests"
 INTEGRATION_TEST_CLASS = re.compile(r"com\.securityexpert\.(?:[A-Za-z0-9_]+\.)*[A-Z][A-Za-z0-9_]*")
 MAX_INTEGRATION_TESTS = 40
+# The ship's partial pretest: compile-only tasks, class filters of a test task, named vitest files.
+COMPILE_KEY, TEST_FILTERS_KEY, VITEST_FILES_KEY = "compile", "test_filters", "vitest_files"
+COMPILE_TASK = re.compile(r":[a-z0-9-]+:testClasses")
+VITEST_FILE = re.compile(r"(?:tests|src/product-modules/[a-z0-9-]+/tests)/[A-Za-z0-9_./-]{1,200}\.test\.tsx?")
+MAX_TEST_CLASSES, MAX_VITEST_FILES = 150, 150
 TIME_SHIFT_ENV = ("TEST_TIME_SHIFT_DAYS", "TEST_TIME_SHIFT_FILES")
 TIME_SHIFT_FILE = re.compile(r"tests/[A-Za-z0-9_./-]{1,200}\.test\.tsx?")
 MAX_TIME_SHIFT_FILES, MAX_TIME_SHIFT_DAYS = 200, 366
@@ -141,7 +146,8 @@ def validate_scope(scope):
     """{java: none|scoped|full, tasks: [...], integration: bool, vitest: bool[, tsc|pytest|governance|build: bool][,
     time_shift: {days, files}]} -> the same, or ValueError."""
     required = {"java", "tasks", "integration", "vitest"}
-    optional_keys = set(OPTIONAL_FLAGS) | {TIME_SHIFT_KEY, PYTEST_TARGETS_KEY, INTEGRATION_TESTS_KEY}
+    optional_keys = set(OPTIONAL_FLAGS) | {TIME_SHIFT_KEY, PYTEST_TARGETS_KEY, INTEGRATION_TESTS_KEY,
+                                           COMPILE_KEY, TEST_FILTERS_KEY, VITEST_FILES_KEY}
     if not isinstance(scope, dict) or not required <= set(scope) <= required | optional_keys:
         raise ValueError("scope keys")
     if INTEGRATION_TESTS_KEY in scope:
@@ -169,10 +175,31 @@ def validate_scope(scope):
                 raise ValueError("scope task")
     elif tasks:
         raise ValueError("tasks only for a scoped run")
+    validate_narrow(scope)
     if java == "none" and not scope["integration"] and not scope["vitest"] and not any(scope.get(k) for k in OPTIONAL_FLAGS) \
             and TIME_SHIFT_KEY not in scope:
         raise ValueError("empty scope")
     return scope
+
+
+def _named(values, pattern, limit):
+    return isinstance(values, list) and 0 < len(values) <= limit and len(set(values)) == len(values) \
+        and all(isinstance(v, str) and pattern.fullmatch(v) and ".." not in v for v in values)
+
+
+def validate_narrow(scope):
+    """The narrow-run keys: compile tasks and class filters need a scoped java run, vitest files the vitest phase."""
+    scoped = scope["java"] == "scoped"
+    if COMPILE_KEY in scope and not (scoped and _named(scope[COMPILE_KEY], COMPILE_TASK, 40)):
+        raise ValueError("compile tasks")
+    if TEST_FILTERS_KEY in scope:
+        filters = scope[TEST_FILTERS_KEY]
+        if not (scoped and isinstance(filters, dict) and filters and set(filters) <= set(scope["tasks"])
+                and all(_named(n, INTEGRATION_TEST_CLASS, MAX_TEST_CLASSES) for n in filters.values())
+                and sum(map(len, filters.values())) <= MAX_TEST_CLASSES):
+            raise ValueError("test filters")
+    if VITEST_FILES_KEY in scope and not (scope["vitest"] and _named(scope[VITEST_FILES_KEY], VITEST_FILE, MAX_VITEST_FILES)):
+        raise ValueError("vitest files")
 
 
 def validate_time_shift(value):
@@ -285,6 +312,11 @@ def render_job(template, name, image, scope, deadline_s, origin="lane"):
     optional.update(zip(TIME_SHIFT_ENV, (str(shift.get("days", 0)), " ".join(shift.get("files") or []))))
     optional["TEST_PYTEST_TARGETS"] = " ".join(scope.get(PYTEST_TARGETS_KEY) or [])
     optional["TEST_INTEGRATION_TESTS"] = " ".join(scope.get(INTEGRATION_TESTS_KEY) or [])
+    optional["TEST_COMPILE_TASKS"] = " ".join(scope.get(COMPILE_KEY) or [])
+    optional["TEST_CLASS_FILTERS"] = " ".join("%s=%s" % (task, name)
+                                              for task, names in (scope.get(TEST_FILTERS_KEY) or {}).items()
+                                              for name in names)
+    optional["TEST_VITEST_FILES"] = " ".join(scope.get(VITEST_FILES_KEY) or [])
     runner["env"] = [e for e in runner["env"] if e["name"] not in optional] + [
         {"name": name_, "value": value} for name_, value in optional.items()]
     if not scope["integration"]:

@@ -248,6 +248,9 @@ def plan(scope, modules, durations, default_s, shards, quota, pod_max, template,
         if narrowed:
             units[INTEGRATION_TASK] = min(units[INTEGRATION_TASK], 60.0 + 15.0 * len(narrowed))
     extras = [k for k in EXTRA_PHASES if scope.get(k)]
+    narrow = {k: scope[k] for k in ("compile", "test_filters") if scope.get(k)}
+    if narrow:
+        shards = 1   # a narrow run is one Gradle call: the compile tasks and the class filters stay with their tasks
     java_pods, separate = fit_shards(template, quota, pod_max, shards, scope["integration"], bool(extras), vitest_pod)
     one = {"shards": [dict(scope)], "java_pods": 1, "vitest_pod": False,
            "loads": [sum(units.values())], "why": ""}
@@ -267,10 +270,14 @@ def plan(scope, modules, durations, default_s, shards, quota, pod_max, template,
                  "vitest": False}
         if integration and narrowed:
             shard["integration_tests"] = list(narrowed)
+        if java_tasks:
+            shard.update(narrow)
         shards_out.append(shard)
         loads.append(sum(units[t] for t in group))
     if extras:
         flags = {k: scope[k] for k in extras}          # time_shift carries its days and files, the others are True
+        if "vitest" in flags and scope.get("vitest_files"):
+            flags["vitest_files"] = list(scope["vitest_files"])
         weight = sum(float(durations.get(k, default_s)) for k in extras)
         if vitest_alone:
             shards_out.append({"java": "none", "tasks": [], "integration": False, "vitest": False, **flags})
