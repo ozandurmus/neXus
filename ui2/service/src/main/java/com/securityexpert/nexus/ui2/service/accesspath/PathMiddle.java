@@ -16,7 +16,6 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
-import java.util.UUID;
 import java.util.function.Function;
 import java.util.function.Predicate;
 import java.util.regex.Pattern;
@@ -40,8 +39,8 @@ import com.securityexpert.nexus.ui2.service.pathanalysis.topology.TopologyInput;
  * {@code shownTogether} draws several numbered hops as one object and says so.</p>
  *
  * <ul>
- *   <li>A firewall hop is a unit of the graph only by its rules, never by its name: every rule UID (compared as RFC 4122
- *       values) is in the unit's policy; for Palo Alto, whose two sides carry different UIDs, every rule name.</li>
+ *   <li>A firewall hop is a unit of the graph only by its rules, never by its name: the tie is
+ *       {@link TufinFirewallTie}.</li>
  *   <li>The address a middle device holds is the next hop of the firewall's longest-prefix route, to the pair's
  *       destination ("onward") or back to its source ("return"). Several candidate units must agree on it.</li>
  *   <li>A device read that holds the address wins over records. Switches that hold one HSRP group and virtual address
@@ -85,8 +84,6 @@ final class PathMiddle {
 
     private static final List<String> KIND_ORDER = List.of(SWITCH, ROUTER, ACI, LOAD_BALANCER, OTHER);
     private static final Pattern DIGITS = Pattern.compile("[0-9]+");
-    private static final Pattern UUID_FORM =
-            Pattern.compile("[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}");
     private static final ObjectMapper MAPPER = new ObjectMapper();
 
     private PathMiddle() {
@@ -167,16 +164,11 @@ final class PathMiddle {
             return vendors.isEmpty() ? "" : vendors.iterator().next();
         }
 
-        private boolean paloAlto() {
-            return java.util.stream.Stream.concat(vendors.stream(), ruleVendors.stream())
-                    .map(v -> v.toLowerCase(Locale.ROOT)).anyMatch(v -> v.contains("palo") || v.contains("panorama"));
+        private TufinFirewallTie.Rules rules() {
+            Set<String> words = new TreeSet<>(vendors);
+            words.addAll(ruleVendors);
+            return new TufinFirewallTie.Rules(TufinFirewallTie.paloAlto(words), uids, ruleNames);
         }
-    }
-
-    /** A UID as its RFC 4122 value (braces and letter case are only notation); anything else stays the exact text. */
-    static Object uid(String text) {
-        String bare = text.startsWith("{") && text.endsWith("}") ? text.substring(1, text.length() - 1) : text;
-        return UUID_FORM.matcher(bare).matches() ? UUID.fromString(bare) : text;
     }
 
     /** From the hop's type and vendor words; what is not recognised is {@code other}. */
@@ -207,16 +199,15 @@ final class PathMiddle {
         private final TopologyGraph.Node node;
         /** The box: a cluster, or one device; every context and routing instance of it. */
         private final String box;
-        private final PathFirewallRules.Identifiers policy;
-        private final Set<Object> uids = new LinkedHashSet<>();
+        private final TufinFirewallTie.Rules rules;
         private final List<Entry> table = new ArrayList<>();
 
         private Unit(TopologyGraph.Node node, PathFirewallRules.Identifiers policy) {
             this.node = node;
             this.box = node.clusterMemberRef().map(ref -> "c:" + ref).orElseGet(() -> "d:" + node.members().stream()
                     .map(TopologyGraph.Member::deviceId).min(Comparator.naturalOrder()).orElseThrow());
-            this.policy = policy;
-            policy.uids().forEach(u -> uids.add(uid(u)));
+            this.rules = TufinFirewallTie.Rules.of(TopologyInput.VENDOR_PALO_ALTO.equals(node.vendor()), policy.uids(),
+                    policy.names());
             for (InventoryRoute route : node.routes()) {
                 if (route.active().filter(a -> !a).isPresent()) {
                     continue;
@@ -947,7 +938,7 @@ final class PathMiddle {
                 add(named.ruleVendors, rule.vendor());
                 add(named.ruleNames, rule.ruleName());
                 if (rule.ruleUid() != null && !rule.ruleUid().isBlank()) {
-                    named.uids.add(uid(rule.ruleUid()));
+                    named.uids.add(TufinFirewallTie.uid(rule.ruleUid()));
                 }
             }
             out.add(new Parsed(record.sourceIp(), record.destinationIp(), record.readAt(), routes));
@@ -964,10 +955,8 @@ final class PathMiddle {
     // ------------------------------------------------------------------ which unit, which address
 
     private static List<Unit> candidates(Named named, List<Unit> units) {
-        boolean paloAlto = named.paloAlto();
-        return units.stream().filter(u -> TopologyInput.VENDOR_PALO_ALTO.equals(u.node.vendor())
-                ? paloAlto && !named.ruleNames.isEmpty() && u.policy.names().containsAll(named.ruleNames)
-                : !paloAlto && !named.uids.isEmpty() && u.uids.containsAll(named.uids)).toList();
+        TufinFirewallTie.Rules said = named.rules();
+        return units.stream().filter(u -> u.rules.holds(said)).toList();
     }
 
     /** The one firewall among the candidates: the only cluster, else the only box (a standby copy shares its policy). */

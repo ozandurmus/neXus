@@ -101,6 +101,49 @@ class PathComparatorTest {
     }
 
     @Test
+    void ruleIdsInTufinsSpellingCorrelateAndMatchTheDecidingRule() {
+        Map<String, String> ids = Map.of(T_ALLOW, "ad730063-1111-4bbb-8ccc-0000000000a1", B_ALLOW,
+                "ad730063-2222-4bbb-8ccc-0000000000b2");
+        List<AccessPathStore.RuleRow> rows = List.of(row(T04, "{AD730063-1111-4BBB-8CCC-0000000000A1}", "PERMITS"),
+                row(B02, "{AD730063-2222-4BBB-8CCC-0000000000B2}", "PERMITS"));
+        PairOutcome o = compareWith(open(route(T04, B02), rows), false, ids);
+        assertEquals("ALL_COMPARED_LEVELS_MATCH", o.reason());
+    }
+
+    @Test
+    void aPaloAltoFirewallIsCorrelatedAndComparedByRuleNames() {
+        Map<String, String> names = Map.of(T_ALLOW, "allow-t", B_ALLOW, "allow-b");
+        PairOutcome o = compareWith(open(route(T04, B02),
+                List.of(panRow(T04, "allow-t"), panRow(B02, "allow-b"))), true, names);
+        assertEquals("ALL_COMPARED_LEVELS_MATCH", o.reason());
+
+        PairOutcome other = compareWith(open(route(T04, B02),
+                List.of(panRow(T04, "another"), panRow(B02, "allow-b"))), true, names);
+        assertEquals("FIREWALL_NOT_CORRELATED", other.pathReason());
+    }
+
+    /** A Palo Alto row: Tufin's id is not the firewall's. */
+    private static AccessPathStore.RuleRow panRow(String firewall, String ruleName) {
+        return new AccessPathStore.RuleRow(firewall, "Paloalto", "NOTE", "1", ruleName, "foreign-" + ruleName, "[]", false,
+                "[]", false, "[]", false, "[{\"name\":\"Any\",\"type\":null}]", "allow", "Network", "PERMITS", false,
+                null, null, null);
+    }
+
+    /** The fixture firewalls with their rule keys renamed by {@code keys}. */
+    private PairOutcome compareWith(AccessPathStore.Pair pair, boolean paloAlto, Map<String, String> keys) {
+        Map<String, PathComparator.Firewall> renamed = new java.util.LinkedHashMap<>();
+        firewalls.forEach((node, f) -> {
+            Map<String, String> of = new java.util.LinkedHashMap<>();
+            f.ruleKeyByRuleId().forEach((id, key) -> of.put(id, keys.getOrDefault(key, key)));
+            renamed.put(node, new PathComparator.Firewall(f.key(), f.cluster(), f.deviceId(), f.context(), paloAlto, of,
+                    f.routesAt()));
+        });
+        PathResult result = PathCheckFixtures.path(graph, pair.sourceIp(), pair.destinationIp());
+        return PathComparator.compare(pair, result, renamed,
+                PathComparator.correlate(List.of(pair), renamed.values()), Instant.parse("2026-11-04T06:00:00Z"));
+    }
+
+    @Test
     void aRuleTufinCannotNameIsNotEvaluable() {
         PairOutcome o = compare(open(route(T04, B02),
                 List.of(row(T04, T_ALLOW, "BLOCKS_SERVICES"), row(B02, B_ALLOW, "PERMITS"))));
@@ -152,7 +195,8 @@ class PathComparatorTest {
 
     @Test
     void twoNamesAreOneClusterOnlyWhenTufinShowsThemAsAlternatives() {
-        var cluster = new PathComparator.Firewall("c:one|physical", true, "dev-t04", "physical", Map.of("r", T_ALLOW), null);
+        var cluster = new PathComparator.Firewall("c:one|physical", true, "dev-t04", "physical", false,
+                Map.of("r", T_ALLOW), null);
         List<AccessPathStore.RuleRow> rules = List.of(row("FW-ALPHA-01", T_ALLOW, "PERMITS"),
                 row("FW-ALPHA-02", T_ALLOW, "PERMITS"));
         var alternatives = open(PathCheckFixtures.detail(false,
@@ -165,7 +209,8 @@ class PathComparatorTest {
         assertTrue(none.keyByName().isEmpty());
         assertEquals("FIREWALL_SEVERAL_CANDIDATES", none.reason("FW-ALPHA-01"));
 
-        var twin = new PathComparator.Firewall("d:two|physical", false, "dev-b02", "physical", Map.of("r", T_ALLOW), null);
+        var twin = new PathComparator.Firewall("d:two|physical", false, "dev-b02", "physical", false,
+                Map.of("r", T_ALLOW), null);
         assertEquals("FIREWALL_SEVERAL_CANDIDATES", PathComparator.correlate(
                 List.of(open(route("FW-ALPHA-01"), rules.subList(0, 1))), List.of(cluster, twin)).reason("FW-ALPHA-01"));
     }

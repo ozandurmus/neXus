@@ -1217,7 +1217,7 @@ class SourceReachReportBuilderTest {
 
     /**
      * A stored answer of Tufin for {@link #CLIENT} to {@code to} on tcp 443: one route per text, its firewalls written
-     * {@code NAME=rule uid} and comma separated.
+     * {@code NAME=rule uid[=rule name[=vendor]]} and comma separated.
      */
     private static AccessPathStore.Pair tufinPair(String to, String... routes) {
         List<String> written = new ArrayList<>();
@@ -1227,7 +1227,8 @@ class SourceReachReportBuilderTest {
             for (String firewall : route.split(",")) {
                 String[] part = firewall.split("=");
                 names.add("{\"name\":\"" + part[0] + "\"}");
-                rules.add(new AccessPathStore.RuleRow(part[0], "check_point", "NOTE", "1", "r", part[1], "[]", false, "[]", false,
+                rules.add(new AccessPathStore.RuleRow(part[0], part.length > 3 ? part[3] : "check_point", "NOTE", "1",
+                        part.length > 2 ? part[2] : "r", part[1], "[]", false, "[]", false,
                         "[]", false, "[]", "Accept", null, null, false, null, null, null));
             }
             String list = "[" + String.join(",", names) + "]";
@@ -1463,6 +1464,91 @@ class SourceReachReportBuilderTest {
         assertEquals("TO BE CHECKED", only(disagrees, "result"));
         assertEquals("to be checked: the routes cross second-policy [" + SECOND_FW + "]; Tufin's opinion: no other firewall",
                 only(disagrees, "answer"));
+    }
+
+    // ------------------------------------------------------------------ which stored policy a firewall of Tufin runs
+
+    private static final String WEB_ID = "ad730063-1111-4bbb-8ccc-0000000000a1";
+    private static final String EDGE_ID = "ad730063-2222-4bbb-8ccc-0000000000b2";
+
+    /** As Tufin writes an id the stored policy holds in lower case without braces. */
+    private static String tufinSpelling(String id) {
+        return "{" + id.toUpperCase(java.util.Locale.ROOT) + "}";
+    }
+
+    private static Policy serverPolicy(String policyId, String vendor, String deviceId, String deviceName, String rule) {
+        Policy policy = new Policy(policyId, vendor).on(deviceId, deviceName);
+        policy.rule(rule, "Accept", List.of("any"), List.of(policy.host("synthetic-raw-host-server", SERVER)),
+                List.of(policy.tcp("443")));
+        return policy.cleanup();
+    }
+
+    /** {@link #apart} with rule ids in UUID form. */
+    private Estate apartWithIds() {
+        return apart()
+                .add("synthetic-raw-policy-entry", serverPolicy(ENTRY, "CP", "dev-a", ReportFixtures.HOST_A, WEB_ID))
+                .add("synthetic-raw-policy-edge", serverPolicy(EDGE, "CP", "dev-c", ReportFixtures.HOST_C, EDGE_ID));
+    }
+
+    @Test
+    void ruleIdsInTufinsSpellingTieTheStoredPolicy() {
+        Estate estate = apartWithIds();
+        estate.answers.add(tufinPair(SERVER,
+                "FW-TUFIN-ENTRY=" + tufinSpelling(WEB_ID) + ",FW-TUFIN-EDGE=" + tufinSpelling(EDGE_ID)));
+
+        Map<String, Object> row = list(screen(estate, CLIENT, null, false), "rows").get(0);
+
+        assertEquals("Firewall in front: Tufin's opinion: passes " + edgeLabel(), row.get("firewallNote"));
+        assertEquals(EDGE, row.get("behind"));
+        assertEquals("Tufin's opinion: passes " + edgeLabel(), only(estate.raw(CLIENT, null), "firewall_by"));
+    }
+
+    @Test
+    void aRouteWithoutTheEntryFirewallIsStillFoundWithTufinsSpelling() {
+        Estate estate = apartWithIds();
+        estate.answers.add(tufinPair(SERVER, "FW-TUFIN-EDGE=" + tufinSpelling(EDGE_ID)));
+
+        assertEquals("NOT_THROUGH_ENTRY", list(screen(estate, CLIENT, null, false), "rows").get(0).get("result"));
+    }
+
+    @Test
+    void aPaloAltoFirewallIsTiedByItsRuleNamesNeverByTufinsIds() {
+        Estate estate = apart().add("synthetic-raw-policy-edge", edgePolicy("PAN"));
+        estate.answers.add(tufinPair(SERVER, TUFIN_ENTRY + ",FW-TUFIN-EDGE=" + tufinSpelling(EDGE_ID)
+                + "=synthetic-raw-rule-edge-web=Paloalto"));
+
+        Map<String, Object> row = list(screen(estate, CLIENT, null, false), "rows").get(0);
+        assertEquals("Firewall in front: Tufin's opinion: passes " + edgeLabel(), row.get("firewallNote"));
+
+        estate.answers.set(0, tufinPair(SERVER, TUFIN_ENTRY + ",FW-TUFIN-EDGE=synthetic-raw-rule-edge-web=other=Paloalto"));
+        Map<String, Object> other = list(screen(estate, CLIENT, null, false), "rows").get(0);
+        assertEquals("UNKNOWN", other.get("result"), "an equal id is not Palo Alto's proof");
+    }
+
+    @Test
+    void twoPoliciesHoldingTheSameRuleIdsLeaveTheFirewallUntied() {
+        Estate estate = apartWithIds().device("dev-b", ReportFixtures.HOST_B, "198.18.77.1/24")
+                .add("synthetic-raw-policy-twin", serverPolicy("twin-id", "CP", "dev-b", ReportFixtures.HOST_B, EDGE_ID));
+        estate.answers.add(tufinPair(SERVER,
+                "FW-TUFIN-ENTRY=" + tufinSpelling(WEB_ID) + ",FW-TUFIN-EDGE=" + tufinSpelling(EDGE_ID)));
+
+        Map<String, Object> row = list(screen(estate, CLIENT, null, false), "rows").get(0);
+
+        assertEquals("UNKNOWN", row.get("result"), "every stored policy passes, the firewall may be none of them");
+        assertEquals("Firewall in front: not known: Tufin names a firewall that matches no one stored policy; "
+                + "not tied to a stored policy: FW-TUFIN-EDGE", row.get("firewallNote"));
+    }
+
+    @Test
+    void anUntiedFirewallBesideTiedOnesNamesBothAndTheRowStaysUnknown() {
+        Estate estate = apart();
+        estate.answers.add(tufinPair(SERVER, TUFIN_ENTRY + "," + TUFIN_EDGE + ",FW-TUFIN-OTHER=synthetic-raw-rule-nowhere"));
+
+        Map<String, Object> row = list(screen(estate, CLIENT, null, false), "rows").get(0);
+
+        assertEquals("UNKNOWN", row.get("result"));
+        assertEquals("Firewall in front: not known: Tufin names a firewall that matches no one stored policy; its path "
+                + "passes " + edgeLabel() + "; not tied to a stored policy: FW-TUFIN-OTHER", row.get("firewallNote"));
     }
 
     private static DcNetworkLookup dcTable(String policyId) {

@@ -23,6 +23,7 @@ import com.securityexpert.nexus.ui2.persistence.accesspath.PathComparisonStore.P
 import com.securityexpert.nexus.ui2.service.pathanalysis.engine.PathReasons;
 import com.securityexpert.nexus.ui2.service.pathanalysis.engine.PathResult;
 import com.securityexpert.nexus.ui2.service.pathanalysis.topology.TopologyGraph;
+import com.securityexpert.nexus.ui2.service.pathanalysis.topology.TopologyInput;
 
 /**
  * Compares one stored Tufin answer with the Overwatch path of the same source, destination and service, at the levels of
@@ -31,10 +32,10 @@ import com.securityexpert.nexus.ui2.service.pathanalysis.topology.TopologyGraph;
  *
  * <ul>
  *   <li>An Overwatch UNKNOWN is never a mismatch: the pair is {@code OVERWATCH_UNDECIDED}.</li>
- *   <li>A firewall of Tufin is one of Overwatch only when every rule UID Tufin gave for it, as the exact string, is in the
- *       policy of exactly that Overwatch firewall. A name is never compared. Tufin stores no interface address, so shared
- *       rule UIDs are the only proof.</li>
- *   <li>A UID that would match only when braces or letter case are ignored is reported, not treated as equal.</li>
+ *   <li>A firewall of Tufin is one of Overwatch only by {@link TufinFirewallTie}, when the policy of exactly that
+ *       Overwatch firewall holds its rules. A device name is never compared. Tufin stores no interface address, so shared
+ *       rules are the only proof.</li>
+ *   <li>A UID that is not in UUID form and differs only in braces or letter case is reported, not treated as equal.</li>
  * </ul>
  */
 final class PathComparator {
@@ -81,13 +82,15 @@ final class PathComparator {
     }
 
     /**
-     * A firewall of Overwatch: a cluster or a device in one context. {@code uidByRuleId}: of the policy it is bound to;
+     * A firewall of Overwatch: a cluster or a device in one context. {@code ruleKeyByRuleId}: of the policy it is bound to,
+     * what Tufin's rows are compared with (the rule UID; for Palo Alto the rule name);
      * {@code routesAt}: the newest inventory read of its members ({@code null}: none).
      */
-    record Firewall(String key, boolean cluster, String deviceId, String context, Map<String, String> uidByRuleId,
-            Instant routesAt) {
-        Set<String> uids() {
-            return Set.copyOf(uidByRuleId.values());
+    record Firewall(String key, boolean cluster, String deviceId, String context, boolean paloAlto,
+            Map<String, String> ruleKeyByRuleId, Instant routesAt) {
+        TufinFirewallTie.Rules rules() {
+            Set<String> keys = Set.copyOf(ruleKeyByRuleId.values());
+            return TufinFirewallTie.Rules.of(paloAlto, paloAlto ? Set.of() : keys, paloAlto ? keys : Set.of());
         }
     }
 
@@ -106,11 +109,12 @@ final class PathComparator {
             Instant routesAt = node.members().stream().flatMap(m -> m.collectedAt().stream()).max(Instant::compareTo)
                     .orElse(null);
             Firewall found = new Firewall(key, node.clusterMemberRef().isPresent(),
-                    node.activeMemberDeviceId().orElse(members.get(0)), node.context(), rules.apply(node), routesAt);
+                    node.activeMemberDeviceId().orElse(members.get(0)), node.context(),
+                    TopologyInput.VENDOR_PALO_ALTO.equals(node.vendor()), rules.apply(node), routesAt);
             byKey.merge(key, found, (a, b) -> {
-                Map<String, String> both = new LinkedHashMap<>(a.uidByRuleId());
-                both.putAll(b.uidByRuleId());
-                return new Firewall(a.key(), a.cluster() || b.cluster(), a.deviceId(), a.context(), both,
+                Map<String, String> both = new LinkedHashMap<>(a.ruleKeyByRuleId());
+                both.putAll(b.ruleKeyByRuleId());
+                return new Firewall(a.key(), a.cluster() || b.cluster(), a.deviceId(), a.context(), a.paloAlto(), both,
                         newest(a.routesAt(), b.routesAt()));
             });
         }
@@ -163,35 +167,28 @@ final class PathComparator {
 
     /** Over every pair of the run: each Tufin firewall name is one Overwatch firewall, or a reason why it is none. */
     static Correlation correlate(List<AccessPathStore.Pair> pairs, Collection<Firewall> firewalls) {
-        Map<String, Set<String>> uids = new LinkedHashMap<>();
         List<List<Passed>> routes = new ArrayList<>();
         for (AccessPathStore.Pair pair : pairs) {
             TufinAnswer answer = answer(pair.detailJson());
-            if (answer != null) {
-                routes.addAll(answer.routes());
-                answer.routes().forEach(r -> r.forEach(p -> uids.computeIfAbsent(p.name(), k -> new LinkedHashSet<>())));
-            }
-            for (AccessPathStore.RuleRow rule : pair.rules()) {
-                Set<String> of = uids.computeIfAbsent(rule.firewall(), k -> new LinkedHashSet<>());
-                if (rule.ruleUid() != null && !rule.ruleUid().isBlank()) of.add(rule.ruleUid());
-            }
+            if (answer != null) routes.addAll(answer.routes());
         }
         Map<String, Firewall> byKey = new LinkedHashMap<>();
         firewalls.forEach(f -> byKey.put(f.key(), f));
         Map<String, String> keyByName = new LinkedHashMap<>();
         Map<String, String> reasonByName = new LinkedHashMap<>();
-        uids.forEach((name, of) -> {
-            if (of.isEmpty()) {
+        TufinFirewallTie.named(pairs).forEach((name, of) -> {
+            if (of.empty()) {
                 reasonByName.put(name, FIREWALL_NO_RULE_UID);
                 return;
             }
-            List<Firewall> holders = byKey.values().stream().filter(f -> f.uids().containsAll(of)).toList();
+            List<Firewall> holders = byKey.values().stream().filter(f -> f.rules().holds(of)).toList();
             if (holders.size() == 1) {
                 keyByName.put(name, holders.get(0).key());
             } else if (holders.size() > 1) {
                 reasonByName.put(name, FIREWALL_SEVERAL);
             } else {
-                boolean otherForm = byKey.values().stream().anyMatch(f -> forms(f.uids()).containsAll(forms(of)));
+                boolean otherForm = !of.paloAlto() && byKey.values().stream().filter(f -> !f.paloAlto())
+                        .anyMatch(f -> forms(f.rules().uids()).containsAll(forms(of.uids())));
                 reasonByName.put(name, otherForm ? RULE_UID_FORM : FIREWALL_NOT_IN_OVERWATCH);
             }
         });
@@ -231,9 +228,9 @@ final class PathComparator {
         return route.stream().filter(p -> p.name().equals(name)).map(Passed::mandatory).findFirst().orElse(null);
     }
 
-    private static Set<String> forms(Set<String> uids) {
+    private static Set<String> forms(Set<Object> uids) {
         Set<String> out = new LinkedHashSet<>();
-        uids.forEach(u -> out.add(form(u)));
+        uids.forEach(u -> out.add(form(u.toString())));
         return out;
     }
 
@@ -385,11 +382,12 @@ final class PathComparator {
 
     // ---- L3 -----------------------------------------------------------------------------------------------------
 
-    private record Decider(String uid, boolean permits) {
+    /** {@code key}: the rule UID, for Palo Alto the rule name; empty when Tufin gave none. */
+    private record Decider(String key, boolean permits) {
     }
 
     /** The last rule reached in each list of a firewall, when it takes all of the traffic asked about. */
-    private static List<Decider> deciders(AccessPathStore.Pair pair, Set<String> names) {
+    private static List<Decider> deciders(AccessPathStore.Pair pair, Set<String> names, boolean paloAlto) {
         Map<List<String>, AccessPathStore.RuleRow> last = new LinkedHashMap<>();
         for (AccessPathStore.RuleRow row : pair.rules()) {
             if (names.contains(row.firewall())) {
@@ -400,7 +398,8 @@ final class PathComparator {
         for (AccessPathStore.RuleRow row : last.values()) {
             boolean permits = "PERMITS".equals(row.note()) || "PERMITS_ALL".equals(row.note());
             if ((permits || "BLOCKS_REMAINING".equals(row.note())) && anyApplication(row.applicationsJson())) {
-                out.add(new Decider(row.ruleUid() == null ? "" : row.ruleUid(), permits));
+                String key = paloAlto ? row.ruleName() : row.ruleUid();
+                out.add(new Decider(key == null ? "" : key, permits));
             }
         }
         return out;
@@ -439,7 +438,7 @@ final class PathComparator {
                     }
                 });
                 if (names.isEmpty()) continue;
-                Level level = rule(hop, firewall, deciders(pair, names));
+                Level level = rule(hop, firewall, deciders(pair, names, firewall.paloAlto()));
                 if (MISMATCH.equals(level.outcome())) return level;
                 if (MATCH.equals(level.outcome())) compared++;
                 else if (open == null) open = level.reason();
@@ -451,17 +450,19 @@ final class PathComparator {
 
     private static Level rule(PathResult.Hop hop, Firewall firewall, List<Decider> theirs) {
         Optional<PathResult.Security> security = hop.security();
-        String uid = security.flatMap(PathResult.Security::decidingRule).map(r -> r.get("ruleId"))
-                .map(id -> firewall.uidByRuleId().get(String.valueOf(id))).orElse(null);
-        if (uid == null) return Level.open(OVERWATCH_RULE_NOT_KNOWN);
+        String ours = security.flatMap(PathResult.Security::decidingRule).map(r -> r.get("ruleId"))
+                .map(id -> firewall.ruleKeyByRuleId().get(String.valueOf(id))).orElse(null);
+        if (ours == null) return Level.open(OVERWATCH_RULE_NOT_KNOWN);
         if (theirs.isEmpty()) return Level.open(TUFIN_NO_DECIDING_RULE);
         boolean permits = PathReasons.ALLOWED.equals(security.get().verdict());
-        List<Decider> same = theirs.stream().filter(d -> d.uid().equals(uid)).toList();
+        boolean paloAlto = firewall.paloAlto();
+        List<Decider> same = theirs.stream().filter(d -> paloAlto ? d.key().equals(ours)
+                : TufinFirewallTie.uid(d.key()).equals(TufinFirewallTie.uid(ours))).toList();
         if (!same.isEmpty()) {
             return same.stream().anyMatch(d -> d.permits() == permits) ? Level.MATCHED : new Level(MISMATCH, ACTION_DIFFERS);
         }
-        if (theirs.stream().anyMatch(d -> d.uid().isEmpty())) return Level.open(FIREWALL_NO_RULE_UID);
-        if (theirs.stream().anyMatch(d -> form(d.uid()).equals(form(uid)))) return Level.open(RULE_UID_FORM);
+        if (theirs.stream().anyMatch(d -> d.key().isEmpty())) return Level.open(FIREWALL_NO_RULE_UID);
+        if (!paloAlto && theirs.stream().anyMatch(d -> form(d.key()).equals(form(ours)))) return Level.open(RULE_UID_FORM);
         return new Level(MISMATCH, RULE_DIFFERS);
     }
 
