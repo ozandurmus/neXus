@@ -17,7 +17,7 @@ import { MapSidePanel } from "./MapSidePanel";
 import { MiddlePanel } from "./MiddlePanel";
 import type { MapModel } from "./mapModel";
 import { SwitchCard, type SwitchTarget } from "./SwitchCard";
-import { ProductIcon, SHAPE_COLOR, VendorMark, shapeOf, vendorMark } from "./SwitchIcons";
+import { ProductIcon, SHAPE_COLOR, VendorMark, shapeOf, vendorMark } from "../../../shared-domain/ProductIcons";
 import {
   layoutSwitches, type PlacedDevice, type PlacedSide, type SwitchLayout, type Tone,
 } from "./switchLayout";

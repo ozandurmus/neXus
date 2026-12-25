@@ -1,8 +1,9 @@
 /**
- * The simple map's own drawings: one shape per product type and a short vendor mark written beside or on it. No vendor's
- * logo is used. Colour helps and is never the only sign: the shape says the type, the letters say the vendor.
+ * The product's own device drawings, used by the Network map and the Generic Devices list: one shape per product type and a
+ * short vendor mark written beside or on it. No vendor's logo is used. Colour helps and is never the only sign: the shape
+ * says the type, the letters say the vendor.
  */
-import { MONO, m3 } from "../../../theme/m3Theme";
+import { MONO, m3 } from "../theme/m3Theme";
 
 export type ProductShape = "firewall" | "switch" | "aci" | "load_balancer" | "router" | "other";
 

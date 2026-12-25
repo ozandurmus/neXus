@@ -33,6 +33,13 @@ const REASON_WORDS: Readonly<Record<string, string>> = {
   SSH_CONNECT_TIMEOUT: "connection timed out",
   BUSINESS_HOURS_ACK_REQUIRED: "business hours were not acknowledged",
   NO_OBJECTS_RETURNED: "no objects returned, not confirmed empty",
+  BUSINESS_HOURS_CONFIRM_REQUIRED: "business hours were not confirmed",
+  DEVICE_DISABLED: "disabled",
+  DEVICE_NOT_ENROLLED: "identity not confirmed",
+  RUN_ALREADY_ACTIVE: "a job is already running for this device",
+  SOURCE_RUN_LIMIT_REACHED: "too many APIC and NetScaler reads are already running",
+  NO_REGULAR_READ_FOR_THIS_KIND: "no regular read for this kind",
+  NOT_A_GENERIC_DEVICE: "no longer registered",
 };
 
 export function reasonWords(reason: string | null): string {
@@ -82,4 +89,35 @@ export function readFacts(read: GenericReadView, vendor: string): string[] {
   const others = read.rows.filter((r) => !counted.includes(r.row) && r.outcome === "NOT_READ")
     .map((r) => `${names[r.row] ?? r.row}: not read (${reasonWords(r.reason)})`);
   return [...facts, ...others];
+}
+
+/** The few counts a list row shows for a kind; every other one is counted as "more" and read on the device page. */
+const KEY_COUNTS: Readonly<Record<string, ReadonlyArray<readonly [string, string]>>> = {
+  cisco_nxos: [["N4", "VRFs"], ["N5", "interfaces"], ["N6", "route prefixes"]],
+  cisco_apic: [["A1", "VRFs"], ["A2", "bridge domains"], ["A3", "endpoint groups"]],
+  citrix_adc: [["N9", "virtual servers"], ["N12a", "service groups"], ["N7", "routes"]],
+};
+
+export interface KeyCounts {
+  readonly shown: readonly string[];
+  /** How many further entries the full list holds. */
+  readonly more: number;
+  readonly all: readonly string[];
+}
+
+/** The two or three counts of a row. A class not read is said as such, never as zero; one the reads say nothing of is left out. */
+export function keyCounts(read: GenericReadView, vendor: string): KeyCounts {
+  const shown: string[] = [];
+  for (const [id, name] of KEY_COUNTS[vendor] ?? []) {
+    const notRead = read.rows.some((r) => r.row === id && r.outcome !== "OK");
+    const held = read.classes.find((c) => c.row === id);
+    if (held && held.items !== null) {
+      const skipped = held.skipped > 0 ? `, ${held.skipped} not readable` : "";
+      shown.push(`${name}: ${held.items}${skipped}${notRead ? " (earlier read)" : ""}`);
+    } else if (notRead) {
+      shown.push(`${name}: not read`);
+    }
+  }
+  const all = readFacts(read, vendor);
+  return { shown, more: Math.max(0, all.length - shown.length), all };
 }

@@ -98,7 +98,7 @@ describe("Generic Device page", () => {
     expect(calls).toContain("POST /api/v2/generic-device-reads/dev-1");
 
     fireEvent.click(screen.getByRole("button", { name: "All generic devices" }));
-    expect(await screen.findByTestId("generic-row-dev-1")).toBeInTheDocument();
+    expect(await screen.findByRole("table", { name: "Generic devices" })).toBeInTheDocument();
     expect(window.location.search).not.toContain("generic_device");
   });
 

@@ -17,7 +17,7 @@ import { RestrictedPanel, StatePanel, isRestricted } from "../../ui-kit/States";
 import { formatStamp, relativeAge } from "../../ui-kit/time";
 import { useFetchOnMount } from "../../ui-kit/useFetchOnMount";
 import { GenericDeviceConfigurationTab } from "./GenericDeviceConfigurationTab";
-import { connectionWord, lastCheckWords } from "./GenericDevicesPanel";
+import { connectionWord, lastCheckWords } from "./generic/model";
 import { jobRunning, jobWords } from "./genericReadWords";
 
 const READ_STATE_WORDS = { RUNNING: "running", COMPLETE: "complete", PARTIAL: "partial", FAILED: "failed" } as const;
@@ -73,6 +73,10 @@ export function GenericDevicePage({ deviceId }: { readonly deviceId: string }) {
         <Typography variant="body2" sx={{ color: m3.onSurfaceVar }}>{`Last connection check: ${lastCheckWords(d)}`}</Typography>
         {d.identity_warning && <StatusChip tone="warn" dense label="identity changed" />}
         {d.read_supported && d.enrollment_state === "DRAFT" && <Typography variant="body2">identity not confirmed</Typography>}
+        {d.vendor === "cisco_apic" && d.enrollment_state !== "DRAFT"
+          && <Typography variant="body2">confirmed, fabric identity UNKNOWN</Typography>}
+        {d.vendor === "citrix_adc" && d.enrollment_state !== "DRAFT"
+          && <Typography variant="body2">confirmed, unit identity UNKNOWN</Typography>}
       </Stack>
       <LastRead detail={data} />
       {job && <Typography variant="body2">{job}</Typography>}

@@ -1832,9 +1832,13 @@ export interface ScriptSchedulePreview {
 export const previewScriptSchedule = (schedule: string) =>
   call<ScriptSchedulePreview>(`/api/v2/scripts/schedule-preview?schedule=${encodeURIComponent(schedule)}`, "GET");
 
-/** Generic Devices: starts the confirm (DRAFT switch) or the regular read (enrolled switch) by hand. */
-export function requestGenericDeviceRead(deviceId: string): Promise<{ outcome: "CONFIRM_REQUESTED" | "READ_REQUESTED"; job_id: string }> {
-  return call(`/api/v2/generic-device-reads/${encodeURIComponent(deviceId)}`, "POST", {});
+/**
+ * Generic Devices: starts the confirm (DRAFT switch) or the regular read (enrolled switch) by hand. {@code scope}: only a bulk
+ * run passes one, so its devices share one business-hours confirmation.
+ */
+export function requestGenericDeviceRead(deviceId: string,
+    scope?: BusinessHoursAckScope): Promise<{ outcome: "CONFIRM_REQUESTED" | "READ_REQUESTED"; job_id: string }> {
+  return call(`/api/v2/generic-device-reads/${encodeURIComponent(deviceId)}`, "POST", {}, scope);
 }
 
 /** Reads the switch's configuration text now (one literal, on the one registered switch, by hand only). */
@@ -1843,6 +1847,7 @@ export function requestSwitchConfigurationRead(deviceId: string): Promise<{ outc
 }
 
 /** Generic Devices: queues a connection check; the worker does it (no login, no command). */
-export function requestGenericDeviceCheck(deviceId: string): Promise<{ outcome: "REQUESTED" | "ALREADY_REQUESTED" }> {
-  return call(`/api/v2/generic-device-checks/${encodeURIComponent(deviceId)}`, "POST", {});
+export function requestGenericDeviceCheck(deviceId: string,
+    scope?: BusinessHoursAckScope): Promise<{ outcome: "REQUESTED" | "ALREADY_REQUESTED" }> {
+  return call(`/api/v2/generic-device-checks/${encodeURIComponent(deviceId)}`, "POST", {}, scope);
 }
