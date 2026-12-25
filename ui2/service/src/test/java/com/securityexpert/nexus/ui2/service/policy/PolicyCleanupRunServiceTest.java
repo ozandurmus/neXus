@@ -178,6 +178,19 @@ class PolicyCleanupRunServiceTest {
         assertFalse(((List<?>) candidates.get(1).get("warnings")).contains("NO_HIT_RECORDED"));
     }
 
+    @Test
+    void aRuleChangedTenDaysAgoIsMarkedAndNotPreSelected() {
+        String last = START.minus(Duration.ofDays(400)).toString();
+        Rule changed = PolicyHygieneTest.edit(cp("r-new", 1, "Accept", "net", "any"), PolicyHygieneTest.cell("net"),
+                Map.of("last-modified", List.of(START.minus(Duration.ofDays(10)).toString())));
+        current = collected(0, withHits(changed, 3L, last), busy());
+        var candidate = list(run(service.get(start("UNUSED"))), "candidates").get(0);
+        assertEquals("r-new", candidate.get("ruleId"));
+        assertEquals("CHANGED_30", candidate.get("recentMark"));
+        assertEquals(false, candidate.get("preselected"), "a rule changed within 90 days is not a removal candidate yet");
+        assertTrue(((List<?>) candidate.get("warnings")).contains("RECENTLY_ADDED_OR_CHANGED"));
+    }
+
     private String lastProposal(String runId) {
         return runs.find(runId).orElseThrow().steps().stream().filter(s -> "ACTION".equals(s.kind()))
                 .reduce((first, second) -> second).orElseThrow().proposalId();

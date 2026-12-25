@@ -58,7 +58,8 @@ import com.securityexpert.nexus.ui2.service.security.GateChainInterceptor;
  * <p>POL-01 (Policy Insights cleanup and change proposal; PDF, CSV, XLSX) takes either one {@code proposal_id} or
  * {@code policy_id} with a {@code finding_queue} and an optional {@code unused_days} (omitted: the installation Unused setting, which the report prints with its origin);
  * {@link ReportParameters} refuses them on every other template and an unknown proposal or policy is refused with 404 {@code PROPOSAL_NOT_FOUND} or
- * {@code POLICY_NOT_FOUND}.</p>
+ * {@code POLICY_NOT_FOUND}. With {@code policy_ids} (at most 50) instead, POL-01 is the unused-rule workbook over those
+ * policies (PO 2026-12-25).</p>
  */
 @RestController
 public final class ReportsController {
@@ -69,7 +70,7 @@ public final class ReportsController {
             String format, String policy_id, String outcome, Boolean include_blocks_appendix, String assessment_id,
             String license_scope, String proposal_id, String finding_queue, Integer unused_days, String finding_action,
             String access_run_id, String labels,
-            String source_addresses, String tufin_runs) {
+            String source_addresses, String tufin_runs, List<String> policy_ids) {
     }
 
     private static final ObjectMapper JSON = new ObjectMapper();
@@ -301,6 +302,13 @@ public final class ReportsController {
     }
 
     private ReportParameters parameters(ReportTemplate template, ReportRequest body) {
+        if (body.policy_ids() != null) {
+            boolean other = java.util.stream.Stream.of(body.from(), body.to(), body.framework(), body.policy_id(), body.outcome(),
+                    body.assessment_id(), body.license_scope(), body.proposal_id(), body.finding_action(), body.access_run_id(),
+                    body.labels(), body.source_addresses(), body.tufin_runs()).anyMatch(v -> v != null && !v.isBlank())
+                    || body.unused_days() != null || Boolean.TRUE.equals(body.include_blocks_appendix());
+            return ReportParameters.unusedRules(template, body.policy_ids(), body.finding_queue(), other, service.now());
+        }
         return ReportParameters.parse(template, body.from(), body.to(), body.framework(), body.policy_id(), body.outcome(),
                 body.include_blocks_appendix(), body.assessment_id(), body.license_scope(), body.proposal_id(),
                 body.finding_queue(), body.unused_days(), installationUnusedDays(), service.now())

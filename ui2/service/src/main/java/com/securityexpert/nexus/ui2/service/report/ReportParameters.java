@@ -38,7 +38,51 @@ import com.securityexpert.nexus.ui2.service.zonematrix.ZoneMatrixSummaryView;
 public record ReportParameters(LocalDate from, LocalDate to, String framework, String policyId, String outcome,
         boolean includeBlocksAppendix, String assessmentId, String licenseScope, String proposalId, String findingQueue,
         Integer unusedDays, boolean unusedDaysFromSetting, String findingAction, String accessRunId, String labels,
-        String labelWords, String sourceAddresses, String tufinRuns) {
+        String labelWords, String sourceAddresses, String tufinRuns, String policyIds) {
+
+    /** Every parameter but the policy list of the unused-rule workbook. */
+    public ReportParameters(LocalDate from, LocalDate to, String framework, String policyId, String outcome,
+            boolean includeBlocksAppendix, String assessmentId, String licenseScope, String proposalId, String findingQueue,
+            Integer unusedDays, boolean unusedDaysFromSetting, String findingAction, String accessRunId, String labels,
+            String labelWords, String sourceAddresses, String tufinRuns) {
+        this(from, to, framework, policyId, outcome, includeBlocksAppendix, assessmentId, licenseScope, proposalId, findingQueue,
+                unusedDays, unusedDaysFromSetting, findingAction, accessRunId, labels, labelWords, sourceAddresses, tufinRuns, null);
+    }
+
+    /** The {@code parameters_json} key of POL-01's policy list. */
+    public static final String POLICY_IDS = "policy_ids";
+    /** Most policies one unused-rule workbook takes. */
+    public static final int MAX_POLICY_IDS = 50;
+
+    /**
+     * POL-01 over several policies (PO 2026-12-25): the unused-rule workbook. It takes only the policy ids (at most
+     * {@link #MAX_POLICY_IDS}; a repeated id counts once) and, if named, the {@code unused} queue: its groups are fixed, so it takes
+     * no unused days, and no date range, proposal or single policy.
+     */
+    public static ReportParameters unusedRules(ReportTemplate template, List<String> ids, String findingQueue,
+            boolean otherParameterGiven, Instant now) {
+        if (!template.policyProposalParameters()) throw new Invalid("INVALID_PARAMETER", "This report takes no policy list");
+        if (otherParameterGiven || findingQueue != null && !findingQueue.isBlank() && !"unused".equals(findingQueue.strip())) {
+            throw new Invalid("INVALID_PARAMETER", "A policy list report takes only the policy ids (the unused-rule workbook)");
+        }
+        List<String> chosen = ids.stream().map(id -> id == null ? "" : id.strip()).distinct().toList();
+        if (chosen.isEmpty()) throw new Invalid("POLICY_REPORT_TARGET_REQUIRED", "This report needs at least one policy id");
+        if (chosen.size() > MAX_POLICY_IDS) {
+            throw new Invalid("INVALID_PARAMETER", "This report takes at most " + MAX_POLICY_IDS + " policies");
+        }
+        if (chosen.stream().anyMatch(id -> id.isEmpty() || id.length() > 200 || id.indexOf(',') >= 0
+                || id.chars().anyMatch(Character::isISOControl))) {
+            throw new Invalid("INVALID_POLICY_ID", "Policy ids are opaque identifiers");
+        }
+        LocalDate today = now.atZone(JobWindowPolicy.ZONE_ID).toLocalDate();
+        return new ReportParameters(today, today, null, null, null, false, null, null, null, null, null, false, null, null, null,
+                null, null, null, String.join(",", chosen));
+    }
+
+    /** The chosen policies of the unused-rule workbook; empty for every other report. */
+    public List<String> policyIdList() {
+        return policyIds == null ? List.of() : List.of(policyIds.split(","));
+    }
 
     /** Every parameter but the Tufin runs of SRC-01. */
     public ReportParameters(LocalDate from, LocalDate to, String framework, String policyId, String outcome,
@@ -332,6 +376,8 @@ public record ReportParameters(LocalDate from, LocalDate to, String framework, S
     public Map<String, String> headerMap() {
         Map<String, String> m = asMap();
         m.remove(LABEL_IDS);
+        // The workbook names every policy; the header says only how many were asked for.
+        if (m.remove(POLICY_IDS) != null) m.put("policies_asked", Integer.toString(policyIdList().size()));
         return m;
     }
 
@@ -470,6 +516,12 @@ public record ReportParameters(LocalDate from, LocalDate to, String framework, S
         // ACC-01 is one stored access path run as it is: no date range is part of its run.
         if (accessRunId != null) {
             m.put(ACCESS_RUN_ID, accessRunId);
+            return m;
+        }
+        // POL-01 over several policies: the unused-rule workbook.
+        if (policyIds != null) {
+            m.put(POLICY_IDS, policyIds);
+            m.put(FINDING_QUEUE, "unused");
             return m;
         }
         // POL-01 is one stored proposal, or one policy queue as stored now: no date range is part of its run.

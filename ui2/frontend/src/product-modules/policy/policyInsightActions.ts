@@ -766,7 +766,15 @@ export function unusedObservationSentence(page: PolicyInsightsPage | null): stri
 }
 /** The fixed sentences an Unused row adds to its counter: why it is offered and, with no hit, what that does not prove. */
 export const unusedRowSentences = (insight: PolicyInsight): string[] =>
-  insight.evidence.filter(e => e.startsWith("Offered:") || e.startsWith("No hit recorded by the management server."));
+  insight.evidence.filter(e => e.startsWith("Offered:") || e.startsWith("No hit recorded by the management server.")
+    || e.startsWith("Not a removal candidate yet:") || e.startsWith("Creation date:"));
+const RECENT_MARK_WORDS: Record<string, string> = {
+  ADDED_30: "Added in the last 30 days", ADDED_90: "Added in the last 90 days",
+  CHANGED_30: "Changed in the last 30 days", CHANGED_90: "Changed in the last 90 days",
+};
+/** The mark of a young Unused row ("Added in the last 30 days"), counted back from the counter collection; null when it has none. */
+export const recentMarkWord = (counter: Record<string, unknown> | undefined): string | null =>
+  typeof counter?.recentMark === "string" ? RECENT_MARK_WORDS[counter.recentMark] ?? null : null;
 export interface I9ScheduleStateWords { state: string; end: string | null; zone: string | null; evaluated: string }
 /**
  * What an I9 insight says about its schedule, in words and never as its wire name: the state (Ended / Expiring within N days /
@@ -898,6 +906,18 @@ export function unusedSubKind(insight: PolicyInsight): UnusedSubKind {
   // The manager's own counter: zero hits and no last-hit date is "zero hits"; any rule with a last-hit date is judged by that date.
   if (!insight.counter?.lastHit && (insight.counter?.hits === 0 || insight.counter?.level === "zero")) return "ZERO_HITS";
   return "OLD_LAST_HIT";
+}
+
+/**
+ * PO 2026-12-25: the group of an unused row by the age of its last hit when the counter was collected: 180 days and more, 90 to
+ * 180 days, or null (no hit recorded, not evaluable, or a date that cannot be read). "No hit recorded" is the never-hit group.
+ */
+export function unusedAgeGroup(insight: PolicyInsight, snapshotCollectedAt?: string | null): "DAYS_180" | "DAYS_90" | null {
+  if (unusedSubKind(insight) !== "OLD_LAST_HIT") return null;
+  const last = insight.counter?.lastHit, at = insight.counter?.hitsCollectedAt ?? snapshotCollectedAt;
+  if (typeof last !== "string" || typeof at !== "string") return null;
+  const days = (Date.parse(at) - Date.parse(last)) / 86_400_000;
+  return days >= 180 ? "DAYS_180" : days >= 90 ? "DAYS_90" : null;
 }
 
 export function isAnyAnyBroad(insight: PolicyInsight): boolean {
@@ -1037,6 +1057,8 @@ export function matchesQueueSubFilter(insight: PolicyInsight, queue: ActionQueue
       const sk = unusedSubKind(insight);
       if (subFilter === "all_unused") return sk !== "NOT_EVALUABLE";
       if (subFilter === "old_last_hit") return sk === "OLD_LAST_HIT";
+      if (subFilter === "no_hit_180d") return unusedAgeGroup(insight, snapshotCollectedAt) === "DAYS_180";
+      if (subFilter === "no_hit_90d") return unusedAgeGroup(insight, snapshotCollectedAt) === "DAYS_90";
       if (subFilter === "zero_hits") return sk === "ZERO_HITS";
       if (subFilter === "hits_missing") return sk === "NOT_EVALUABLE";
       return true;
@@ -1108,6 +1130,8 @@ export function queueSubFilters(queue: ActionQueueSlug, allInsights: readonly Po
       return [
         { id: "all_unused", label: "All unused", count: noHitsAtAll ? null : countFor("all_unused"), whatItCounts: "rules offered as unused: an old last hit, or no hit recorded" },
         { id: "old_last_hit", label: "Last hit older than the threshold", count: noHitsAtAll ? null : countFor("old_last_hit"), whatItCounts: "rules whose last-hit date, as the manager reports it, is older than the threshold" },
+        { id: "no_hit_180d", label: "Last hit 180 d and more", count: noHitsAtAll ? null : countFor("no_hit_180d"), whatItCounts: "offered rules whose last hit was 180 days or more before the counter was collected" },
+        { id: "no_hit_90d", label: "Last hit 90 to 180 d", count: noHitsAtAll ? null : countFor("no_hit_90d"), whatItCounts: "offered rules whose last hit was 90 days or more, and less than 180, before the counter was collected" },
         { id: "zero_hits", label: "No hit recorded", count: noHitsAtAll ? null : countFor("zero_hits"), whatItCounts: "rules with zero hits and no last-hit date on the management server, a separate list that is never pre-selected" },
         { id: "hits_missing", label: "No counter returned", count: hitsMissing, whatItCounts: "rules for which the manager returned no counter" },
       ];

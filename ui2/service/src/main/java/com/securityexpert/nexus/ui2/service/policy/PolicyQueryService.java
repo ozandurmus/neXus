@@ -1672,7 +1672,7 @@ public final class PolicyQueryService {
         var partial = partialShadow(snapshot, hygiene, union);
         return PolicyInsights.analyze(snapshot, hygiene, evidenceIndex(snapshot), Map.of(), days, union, partial, merge(snapshot), reorder(snapshot, partial),
             unusedMembers(snapshot), panObjectsReader.apply(snapshot), disabledRulesReader.apply(snapshot), observedNarrower(snapshot, hygiene),
-            observationReader.apply(snapshot, hygiene));
+            observationReader.apply(snapshot, hygiene), () -> ruleHistory(snapshot));
     }
     /**
      * Policy Insights S4 (count storage contract sections 5 and 6, FROZEN 2026-12-17): the report of one stored collection for the count
@@ -1691,7 +1691,7 @@ public final class PolicyQueryService {
         PolicyReorder.Result reorder = slot(() -> PolicyReorder.analyze(snapshot, partial));
         return PolicyInsights.analyze(snapshot, hygiene, evidenceIndex(snapshot), Map.of(), days, union, partial, merge, reorder,
             unusedMembers(snapshot, ledgerDay), panObjectsReader.apply(snapshot), disabledRulesReader.apply(snapshot), observedNarrower(snapshot, hygiene, ledgerDay),
-            observationReader.apply(snapshot, hygiene));
+            observationReader.apply(snapshot, hygiene), () -> ruleHistory(snapshot));
     }
     /** One CPU-bound pass in one analysis slot. */
     private <T> T slot(java.util.function.Supplier<T> pass) {
@@ -1704,6 +1704,10 @@ public final class PolicyQueryService {
     volatile java.util.function.BiFunction<PolicySnapshot, PolicyHygiene.Result, PolicyObservationFacts.Result> observationReader = this::observation;
     private PolicyObservationFacts.Result observation(PolicySnapshot snapshot, PolicyHygiene.Result hygiene) {
         return PolicyObservationFacts.read(transactionsForSearch, snapshot, PolicyObservationFacts.unusedCandidates(hygiene));
+    }
+    /** The policy change history the reference dates read ({@link RuleReferenceDates}); read only. */
+    public RuleReferenceDates.History ruleHistory(PolicySnapshot snapshot) {
+        return PolicyRuleChangeFacts.read(transactionsForSearch, snapshot);
     }
     /** Test seam: the read of V120 disabled-since evidence and V208 actor attribution for I8 rules. */
     volatile java.util.function.Function<PolicySnapshot, Map<String, PolicyInsights.DisabledFact>> disabledRulesReader = this::disabledRules;

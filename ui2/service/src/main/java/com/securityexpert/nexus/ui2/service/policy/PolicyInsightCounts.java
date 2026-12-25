@@ -28,8 +28,10 @@ public final class PolicyInsightCounts {
      * observation days, so the unused counts of version 1 mean something else.
      * Version 3 (2026-12-25): a Palo Alto rule is judged over its own firewalls and those of the child device groups, so the
      * counts of version 2 mean something else.
+     * Version 4 (PO 2026-12-25): a real change of a rule inside the unused window voids the vendor date that proved its age, so
+     * the unused counts of version 3 mean something else.
      */
-    public static final int DEFINITION_VERSION = 3;
+    public static final int DEFINITION_VERSION = 4;
 
     /** Engine sentence or word -> closed reason code; one constant (contract U3), enumerated from source. */
     static final Map<String, String> REASON_CODES = reasonCodes();
