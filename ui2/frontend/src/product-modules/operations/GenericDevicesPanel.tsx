@@ -22,7 +22,7 @@ import { RestrictedPanel, StatePanel, isRestricted } from "../../ui-kit/States";
 import { nextTableSort, type TableSort, type TableSortState } from "../../ui-kit/tableSort";
 import { BulkProgress } from "./generic/BulkProgress";
 import { startBulkRun, type BulkRun, type BulkState } from "./generic/bulkRun";
-import { genericColumns } from "./generic/columns";
+import { TABLE_MIN_WIDTH, genericColumns } from "./generic/columns";
 import {
   ACTION_LABELS, SORT_COLUMNS, applyTile, eligibility, kindLabel, orderDevices, refusalFor, searchAndKind, viewFromSearch,
   type BulkAction,
@@ -193,8 +193,8 @@ export function GenericDevicesPanel({ pollMs = 3000, refreshMs = 5000 }: { reado
               onClear={() => setSelected(new Set())} onStart={start} />
           )}
           <Box sx={{ overflowX: "auto" }}>
-            <Box sx={{ minWidth: 1730 }}>
-              <DataTable<GenericDeviceRow> ariaLabel="Generic devices" testId="generic-table" maxHeight="70vh"
+            <Box sx={{ minWidth: TABLE_MIN_WIDTH }}>
+              <DataTable<GenericDeviceRow> ariaLabel="Generic devices" testId="generic-table" maxHeight="70vh" fitColumns
                 columns={genericColumns(selection, open)} rows={shown.slice(offset, offset + size)} rowKey={(d) => d.device_id}
                 actions={rowMenu} onRowClick={(d) => open(d.device_id)} sort={sort}
                 emptyText="No device matches the search and filters."

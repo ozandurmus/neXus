@@ -296,6 +296,21 @@ describe("Generic Devices list", () => {
     expect(screen.getByRole("menuitem", { name: "Open" })).not.toHaveAttribute("aria-disabled", "true");
     expect(document.body.textContent).not.toMatch(/192\.0\.2\./);
   });
+
+  it("keeps a long name whole on hover and says the unconfirmed states in words that fit", async () => {
+    const name = "SITE-TANGO-DC1-ROOM2-RACK14-PURPOSE-SW01";
+    serve([
+      row(1, { name, read_supported: true, last_job: { kind: "confirm", state: "FAILED", reason: "AUTH_FAILED" } }),
+      row(2, { read_supported: true }),
+    ]);
+    open();
+    await screen.findByRole("table", { name: "Generic devices" });
+    const long = rowOf(name);
+    expect(within(long).getByRole("button", { name }).closest("td")).toHaveAttribute("title", name);
+    expect(within(long).getByText("not confirmed, last try failed")).toBeInTheDocument();
+    expect(within(rowOf("SW-TANGO-02")).getByText("identity not confirmed")).toBeInTheDocument();
+    expect(within(table()).getByRole("button", { name: "Last good read" })).toBeInTheDocument();
+  });
 });
 
 describe("a switch without HSRP", () => {
