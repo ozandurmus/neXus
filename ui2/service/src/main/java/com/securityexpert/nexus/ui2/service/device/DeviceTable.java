@@ -18,7 +18,7 @@ import java.util.function.Supplier;
  * @param childColumns the columns of the rows that open under a row ({@code children}); empty when rows do not open
  */
 record DeviceTable(String key, String title, List<Column> columns, List<Column> childColumns, Instant readAt, int skipped,
-        String note, List<Supplier<Map<String, Object>>> rows) {
+        String note, List<Supplier<Map<String, Object>>> rows, boolean applicable) {
 
     record Column(String key, String label) {}
 
@@ -28,11 +28,16 @@ record DeviceTable(String key, String title, List<Column> columns, List<Column> 
 
     static DeviceTable of(String key, String title, List<Column> columns, Instant readAt, int skipped, String note,
             List<Supplier<Map<String, Object>>> rows) {
-        return new DeviceTable(key, title, columns, List.of(), readAt, skipped, note, rows);
+        return new DeviceTable(key, title, columns, List.of(), readAt, skipped, note, rows, true);
     }
 
     static DeviceTable notRead(String key, String title, List<Column> columns, String note) {
         return of(key, title, columns, null, 0, note, List.of());
+    }
+
+    /** The thing the table lists does not exist on the device: {@code note} says so, and there is no total. */
+    static DeviceTable notApplicable(String key, String title, List<Column> columns, Instant readAt, String note) {
+        return new DeviceTable(key, title, columns, List.of(), readAt, 0, note, List.of(), false);
     }
 
     /** A row in column order; values are pairs of column key and value. */
@@ -49,7 +54,7 @@ record DeviceTable(String key, String title, List<Column> columns, List<Column> 
         Map<String, Object> view = new LinkedHashMap<>();
         view.put("key", key);
         view.put("title", title);
-        view.put("state", readAt == null ? "NOT_READ" : "READ");
+        view.put("state", !applicable ? "NOT_APPLICABLE" : readAt == null ? "NOT_READ" : "READ");
         view.put("read_at", readAt == null ? null : readAt.toString());
         view.put("skipped", skipped);
         view.put("note", note);
@@ -70,8 +75,8 @@ record DeviceTable(String key, String title, List<Column> columns, List<Column> 
                 matched++;
             }
         }
-        view.put("total", readAt == null ? null : rows.size());
-        view.put("matched", readAt == null ? null : matched);
+        view.put("total", readAt == null || !applicable ? null : rows.size());
+        view.put("matched", readAt == null || !applicable ? null : matched);
         view.put("offset", offset);
         view.put("rows", shown);
         return view;

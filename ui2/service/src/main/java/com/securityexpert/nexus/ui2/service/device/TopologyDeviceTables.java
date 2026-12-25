@@ -314,7 +314,7 @@ final class TopologyDeviceTables {
         DeviceTable base = table("virtual_servers", "Virtual servers", virtualServerColumns(), List.of(N9, N13a), servers, toRow);
         return new DeviceTable(base.key(), base.title(), base.columns(),
                 List.of(col("pool", "Pool or service"), col("via", "Bound as"), col("address", "Real server"), col("port", "Port")),
-                base.readAt(), base.skipped(), base.note(), base.rows());
+                base.readAt(), base.skipped(), base.note(), base.rows(), true);
     }
 
     private String serverAddress(Map<String, String> server) {

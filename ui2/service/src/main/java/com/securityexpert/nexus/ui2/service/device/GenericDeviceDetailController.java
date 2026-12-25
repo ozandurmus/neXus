@@ -170,6 +170,9 @@ public final class GenericDeviceDetailController {
             List<Map<String, Object>> missed = new ArrayList<>();
             for (SwitchReadRepository.RowOutcome row : run.rows()) {
                 String part = SwitchDeviceTables.PARTS.getOrDefault(row.rowId(), row.rowId());
+                if (SwitchReadRepository.ROW_NOT_APPLICABLE.equals(row.outcome())) {
+                    continue;
+                }
                 if (!SwitchReadRepository.ROW_OK.equals(row.outcome())) {
                     missed.add(missed(part, DeviceValues.words(row.reason().orElse(null))));
                 } else if (row.skippedCount() > 0) {

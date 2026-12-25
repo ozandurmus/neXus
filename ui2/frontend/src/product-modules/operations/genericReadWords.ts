@@ -92,8 +92,12 @@ export function readFacts(read: GenericReadView, vendor: string): string[] {
     const name = names[id];
     const now = read.rows.find((r) => r.row === id);
     const held = read.classes.find((c) => c.row === id);
-    const notRead = !!now && now.outcome !== "OK";
-    if (held && held.items !== null) {
+    const notRead = !!now && now.outcome !== "OK" && now.outcome !== "NOT_APPLICABLE";
+    // HSRP disabled: nothing to read. A later run that sent the command and failed has found it not disabled.
+    if (now?.outcome === "NOT_APPLICABLE" || (held?.outcome === "NOT_APPLICABLE" && now?.outcome !== "NOT_READ")) {
+      const earlier = notRead && held ? `, read ${relativeAge(held.read_at)}, not read this run` : "";
+      facts.push(`HSRP is not in use on this switch${earlier}`);
+    } else if (held && held.items !== null) {
       const skipped = held.skipped > 0 ? `, ${held.skipped} not readable` : "";
       const earlier = notRead ? `, read ${relativeAge(held.read_at)}, not read this run` : "";
       facts.push(`${name}: ${held.items}${skipped}${earlier}`);
@@ -124,7 +128,7 @@ export interface KeyCounts {
 export function keyCounts(read: GenericReadView, vendor: string): KeyCounts {
   const shown: string[] = [];
   for (const [id, name] of KEY_COUNTS[vendor] ?? []) {
-    const notRead = read.rows.some((r) => r.row === id && r.outcome !== "OK");
+    const notRead = read.rows.some((r) => r.row === id && r.outcome !== "OK" && r.outcome !== "NOT_APPLICABLE");
     const held = read.classes.find((c) => c.row === id);
     if (held && held.items !== null) {
       const skipped = held.skipped > 0 ? `, ${held.skipped} not readable` : "";

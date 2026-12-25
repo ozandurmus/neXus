@@ -102,7 +102,8 @@ public final class StoredSwitchTopologySource implements SwitchTopologySource {
             flags.add(TopologyGraph.NodeFlag.SWITCH_EVIDENCE_INCOMPLETE);
         }
         // A feature that is off has nothing to read; one that is on, or of unread state, leaves virtual addresses unknown.
-        if (hsrpRead.isEmpty() && !"disabled".equals(features.get("hsrp"))) {
+        // A NOT_APPLICABLE read says "no group" only while the newest features read still says the feature is off.
+        if ((hsrpRead.isEmpty() || hsrpRead.get().notApplicable()) && !"disabled".equals(features.get("hsrp"))) {
             flags.add(TopologyGraph.NodeFlag.SWITCH_HSRP_NOT_READ);
         }
         if ("enabled".equals(features.get("nat"))) {
