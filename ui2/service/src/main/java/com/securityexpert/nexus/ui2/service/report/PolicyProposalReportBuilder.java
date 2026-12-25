@@ -10,7 +10,9 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 
+import com.securityexpert.nexus.ui2.policy.PolicySnapshot;
 import com.securityexpert.nexus.ui2.service.policy.PolicyCpUnusedCaveat;
+import com.securityexpert.nexus.ui2.service.policy.RuleReferenceDates;
 import com.securityexpert.nexus.ui2.service.policy.PolicyInsights;
 import com.securityexpert.nexus.ui2.service.policy.PolicyProposalObservation;
 import com.securityexpert.nexus.ui2.service.policy.PolicyProposalService;
@@ -126,6 +128,16 @@ public final class PolicyProposalReportBuilder implements ReportBuilder {
             return Optional.empty();
         }
 
+        /** The latest stored snapshot of one policy as the screens judge it (the unused-rule workbook). */
+        default Optional<PolicySnapshot> snapshot(String policyId) {
+            return Optional.empty();
+        }
+
+        /** The policy change history of one snapshot, for the rules' reference dates. */
+        default RuleReferenceDates.History ruleHistory(PolicySnapshot snapshot) {
+            return RuleReferenceDates.History.NONE;
+        }
+
         /** The screen route's projection for a masked view (the aiview projection of the Policy screens). */
         Map<String, Object> masked(Map<String, Object> body);
 
@@ -167,6 +179,16 @@ public final class PolicyProposalReportBuilder implements ReportBuilder {
                 }
 
                 @Override
+                public Optional<PolicySnapshot> snapshot(String policyId) {
+                    return policies.find(policyId);
+                }
+
+                @Override
+                public RuleReferenceDates.History ruleHistory(PolicySnapshot snapshot) {
+                    return policies.ruleHistory(snapshot);
+                }
+
+                @Override
                 public Map<String, Object> masked(Map<String, Object> body) {
                     return policies.maskedForReport(body);
                 }
@@ -199,6 +221,7 @@ public final class PolicyProposalReportBuilder implements ReportBuilder {
     public ReportDocument build(Context ctx, ReportData data) {
         Source source = data.policyProposals();
         ReportParameters p = ctx.parameters();
+        if (p.policyIds() != null) return PolicyUnusedRulesReport.build(ctx, source);
         boolean masked = ctx.caller().maskedView();
         Map<String, Object> proposal = null;
         String policyId;

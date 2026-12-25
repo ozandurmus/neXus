@@ -345,12 +345,14 @@ public record PolicySnapshot(Metadata metadata, List<Section> sections, Map<Stri
     }
     /**
      * Null counters mean insufficient evidence, never zero. Breakdown uses opaque enrolled references.
+     * {@code createdAt} is the Check Point rule's {@code creation-time} (Palo Alto reports it per firewall); it lives here
+     * because the change history does not compare counters, so learning it is not a change of the rule.
      * {@code counterState} and {@code missingGroups} are set only by the read that judges a Palo Alto rule over every
      * firewall that runs it; a stored snapshot carries neither. {@code missingGroups} names the device groups that run
      * the rule and have no stored counters for it.
      */
     public record HitCounts(Long hits, String firstHit, String lastHit, String source, String collectedAt,
-            String level, List<FirewallHits> firewalls, String counterState, List<String> missingGroups) {
+            String level, List<FirewallHits> firewalls, String counterState, List<String> missingGroups, String createdAt) {
         public HitCounts {
             firewalls = firewalls == null ? List.of() : List.copyOf(firewalls);
             missingGroups = missingGroups == null ? List.of() : List.copyOf(missingGroups);
@@ -359,6 +361,10 @@ public record PolicySnapshot(Metadata metadata, List<Section> sections, Map<Stri
                 String level, List<FirewallHits> firewalls) {
             this(hits, firstHit, lastHit, source, collectedAt, level, firewalls, null, List.of());
         }
+        public HitCounts(Long hits, String firstHit, String lastHit, String source, String collectedAt,
+                String level, List<FirewallHits> firewalls, String counterState, List<String> missingGroups) {
+            this(hits, firstHit, lastHit, source, collectedAt, level, firewalls, counterState, missingGroups, null);
+        }
         /** Panorama has the rule enabled; no firewall that answered the counter read lists it. */
         public static final String NOT_ON_FIREWALL = "NOT_ON_FIREWALL";
         public static final String LEVEL_UNKNOWN = "UNKNOWN";
@@ -366,7 +372,7 @@ public record PolicySnapshot(Metadata metadata, List<Section> sections, Map<Stri
         public HitCounts withLevel() {
             if (level != null) return this;
             String derived = "device".equals(source) && hits != null && hits == 0 && lastHit == null ? "zero" : LEVEL_UNKNOWN;
-            return new HitCounts(hits, firstHit, lastHit, source, collectedAt, derived, firewalls, counterState, missingGroups);
+            return new HitCounts(hits, firstHit, lastHit, source, collectedAt, derived, firewalls, counterState, missingGroups, createdAt);
         }
     }
     /**

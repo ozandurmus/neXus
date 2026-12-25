@@ -52,6 +52,10 @@ public final class XlsxReportRenderer implements ReportRenderer {
                 AccessPathReportBuilder.writeWorkbook(wb, bold, d);
                 return finish(wb, d);
             }
+            if (PolicyUnusedRulesReport.isUnusedRules(d)) {
+                PolicyUnusedRulesReport.writeWorkbook(wb, bold, d);
+                return finish(wb, d);
+            }
             if (SourceReachReportBuilder.TEMPLATE_ID.equals(d.templateId())) {
                 SourceReachReportBuilder.writeWorkbook(wb, bold, d);
                 return finish(wb, d);

@@ -56,7 +56,7 @@ import {
   bulkSetBasketOption, changeItem, changeListCsv, changeListText,
   clearLegacyLocalProposals, convertLegacyLocalToBasketItems, defaultOptionForInsight, defaultSubFilter,
   deriveInvalidatedKeptRules, deriveKeptRules, disabledObservation, formatCappedItems, formatProposalFreeText,
-  allInsightsTotal, expiringChipLabel, expiredQueueScheduleText, extraCardCounts, formatProposalTitle, isObjectInsight, i9HorizonDays, i9SubKind, pageHorizonDays, scheduleBoundWord, scheduleUsedByWords, SCHEDULE_EXTENSION_NOTICE, shadowedButHit, unusedObservationSentence, unusedRowSentences, insightGradeColor, insightParties, insightSuggestion,
+  allInsightsTotal, expiringChipLabel, expiredQueueScheduleText, extraCardCounts, formatProposalTitle, isObjectInsight, i9HorizonDays, i9SubKind, pageHorizonDays, scheduleBoundWord, scheduleUsedByWords, SCHEDULE_EXTENSION_NOTICE, shadowedButHit, unusedObservationSentence, unusedRowSentences, recentMarkWord, insightGradeColor, insightParties, insightSuggestion,
   invalidatedKeptRecordForInsight, isLegacyChangeListMigrated,
   keptRecordForInsight, loadBasket, loadChangeList, loadSavedProposals, matchesQueueSubFilter,
   matchesReviewFilter, UNOBSERVED_COMBINATIONS_WARNING, mayAllowUnobserved, observedNarrowerEntries, observedNarrowerSummary, offeredOptionsForInsight, parseProposalDriftError, primaryRuleRef, queueCardSummaries,
@@ -1882,6 +1882,10 @@ export function PolicyInsightsTab({
               sx={{ color: m3.onSurfaceVar }}>{sentence}</Typography>)}
             {typeof c.createdAt === "string" && <Typography variant="caption" display="block" sx={{ color: m3.onSurfaceVar }}>Rule created {formatStamp(c.createdAt)}</Typography>}
             {typeof c.modifiedAt === "string" && <Typography variant="caption" display="block" sx={{ color: m3.onSurfaceVar }}>Rule last changed {formatStamp(c.modifiedAt)}</Typography>}
+            {typeof c.referenceAt === "string" && <Typography variant="caption" display="block" data-field="referenceAt" sx={{ color: m3.onSurfaceVar }}>
+              Reference date: {c.referenceKind === "ADDED" ? "added" : "changed"} {formatStamp(c.referenceAt)}{c.referenceOrEarlier === true ? " or earlier" : ""}
+            </Typography>}
+            {recentMarkWord(c) && <Box sx={{ mt: 0.5 }}><StatusPill dense tone="warn" word={recentMarkWord(c)!} fact="unused-recent-rule" /></Box>}
           </TableCell>
           <TableCell>
             <Typography variant="caption" display="block">{sourceWord}</Typography>

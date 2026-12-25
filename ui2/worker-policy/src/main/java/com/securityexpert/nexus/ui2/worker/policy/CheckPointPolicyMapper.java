@@ -221,7 +221,8 @@ public final class CheckPointPolicyMapper {
                     node.path("enabled").isBoolean() ? node.path("enabled").asBoolean() : null,
                     cell(meta, node, "source", dict, objects), cell(meta, node, "destination", dict, objects),
                     cell(meta, node, "service", dict, objects), new Cell(List.of(), false),
-                    action(node, dict), resolve(node.path("track").path("type"), dict), node.path("comments").asText(""), extras, PolicyHitCounts.checkPoint(node.path("hits"), meta.collectedAt())));
+                    action(node, dict), resolve(node.path("track").path("type"), dict), node.path("comments").asText(""), extras,
+                    PolicyHitCounts.checkPoint(node.path("hits"), meta.collectedAt(), modifiedTime(node.path("meta-info").path("creation-time")))));
             if (node.has("inline-layer")) {
                 flush(sections, keys, section, name, parent, pending);
                 layer(meta, CheckPointPolicyCollector.inlineUid(node.path("inline-layer")), ruleId, layers, dict, objects, sections, keys, path);

@@ -64,6 +64,14 @@ describe("unused is judged from the manager's own counter", () => {
     // Zero hits with a recorded last hit is judged by that date, not as "zero hits".
     expect(unusedSubKind(row("x", "I10", "SUPPORTED", 21, { hits: 0, lastHit: "2026-01-01T00:00:00Z", level: "zero" }))).toBe("OLD_LAST_HIT");
   });
+  it("groups an old last hit by its age at the counter collection; a row without a hit date is in neither group", () => {
+    const old = (lastHit: string) => row("x", "I10", "SUPPORTED", 22, { hits: 3, lastHit, hitsCollectedAt: AT });
+    const groupsOf = (i: PolicyInsight) => ["no_hit_180d", "no_hit_90d"].filter(sub => matchesQueueSubFilter(i, "unused", sub, AT));
+    expect(groupsOf(old("2026-06-10T10:00:00Z"))).toEqual(["no_hit_180d"]);
+    expect(groupsOf(old("2026-06-11T10:00:00Z"))).toEqual(["no_hit_90d"]);
+    expect(groupsOf(old("2026-11-01T10:00:00Z"))).toEqual([]);
+    expect(groupsOf(rows.find(i => i.insightId === "i10a")!)).toEqual([]);
+  });
   it("says plainly that no counter was returned and carries no hedge wording on the Unused card", () => {
     const card = queueCardSummaries(rows, page(rows), 180).find(c => c.slug === "unused")!;
     expect(card.breakdown).toBe("by the manager's last-hit date · +10 no counter returned");

@@ -89,6 +89,13 @@ public final class PolicyInsights {
         UNUSED_BY_OBSERVATION = "Offered: no management server date shows the age of the rule, and Overwatch has watched it for the whole unused window.",
         NO_HIT_NOT_PROVEN = "No hit recorded by the management server. Not proven: that the counter was never reset.",
         NO_HIT_NOT_PROVEN_CP = "No hit recorded by the management server. Not proven: that the counter was never reset, or that the server keeps hit data for the whole window (its retention period is not known).";
+    /**
+     * PO 2026-12-25: what an I10 row says about its {@link RuleReferenceDates reference date}. A rule added or changed within
+     * {@link RuleReferenceDates#YOUNG_DAYS} days is listed and marked, and is not a removal candidate yet.
+     */
+    static final String NOT_CANDIDATE_RECENT = "Not a removal candidate yet: the rule was added or changed within the last 90 days.",
+        CREATED_OR_EARLIER = "Creation date: many rules share it, so the rule may be older than this date.",
+        NOT_CANDIDATE_HISTORY_UNREADABLE = "Not a removal candidate yet: the rulebase carries one modification stamp and the change history cannot be read.";
     /** Why a rule with an unused counter is not offered: fixed words, the day counts travel in the observation summary. */
     static final String UNUSED_UNDER_OBSERVATION = "No management server date shows that the rule is older than the unused window, and Overwatch has watched it for fewer days; the rule is held for now.",
         UNUSED_OBSERVATION_UNPROVEN = "No management server date shows that the rule is older than the unused window, and the days Overwatch has watched it cannot be read; the rule is held.",
@@ -142,6 +149,7 @@ public final class PolicyInsights {
     /** Every evidence string an insight carries besides {@link PolicyHygiene#EVIDENCE}; PolicyPrivacy passes these unchanged. */
     public static final Set<String> EVIDENCE = Set.of(I3_SAME, I3_DIFFERENT, I3_INLINE, I3_BUDGET, I4_PARTIAL, I4_BUDGET, I5_MERGE, I5_BUDGET, I7_SAFE, I7_INSPECTION, I7_BUDGET,
         I5_MERGE_PAN, I7_SAFE_PAN, SHADOW_INCOMPLETE, UNUSED_UNDER_OBSERVATION, UNUSED_OBSERVATION_UNPROVEN,
+        NOT_CANDIDATE_RECENT, CREATED_OR_EARLIER, NOT_CANDIDATE_HISTORY_UNREADABLE,
         UNUSED_BY_LAST_HIT, UNUSED_BY_CREATION, UNUSED_BY_MODIFICATION, UNUSED_BY_OBSERVATION, NO_HIT_NOT_PROVEN, NO_HIT_NOT_PROVEN_CP, TIMED_BOUNDED_EVIDENCE, TIMED_OPEN_EVIDENCE, I11_NOT_COLLECTED, I11_LEDGER_PAN, I12_NOT_COMPARABLE,
         PolicyInsightsUnusedMember.EVIDENCE, PolicyInsightsUnusedMember.PROPOSAL, PolicyInsightsUnusedMemberFacts.LEDGER_UNREADABLE,
         PolicyInsightsUnusedMemberFacts.LEDGER_EMPTY, PolicyInsightsUnusedMemberFacts.RULE_KEY_MISSING, PanObjectInsights.INDICATED_EVIDENCE,
@@ -367,7 +375,22 @@ public final class PolicyInsights {
             PolicyUnionCover.Result union, PolicyPartialShadow.Result partial, PolicyMerge.Result merge, PolicyReorder.Result reorder,
             PolicyInsightsUnusedMemberFacts.Result members, PanObjectInsights.Result panObjects, Map<String, DisabledFact> disabledFacts,
             PolicyInsightsObservedNarrowerFacts.Result narrower, PolicyObservationFacts.Result observation) {
+        return analyze(snapshot, hygiene, index, windowDays, thresholdDays, union, partial, merge, reorder, members, panObjects, disabledFacts, narrower,
+            observation, () -> RuleReferenceDates.History.NONE);
+    }
+    /**
+     * @param history the policy change history of the package ({@link PolicyRuleChangeFacts}); asked only when a rule with an
+     *                unused counter needs it for its reference date
+     */
+    static Report analyze(PolicySnapshot snapshot, PolicyHygiene.Result hygiene, PolicyDomainIndex index, Map<String, Integer> windowDays, int thresholdDays,
+            PolicyUnionCover.Result union, PolicyPartialShadow.Result partial, PolicyMerge.Result merge, PolicyReorder.Result reorder,
+            PolicyInsightsUnusedMemberFacts.Result members, PanObjectInsights.Result panObjects, Map<String, DisabledFact> disabledFacts,
+            PolicyInsightsObservedNarrowerFacts.Result narrower, PolicyObservationFacts.Result observation,
+            java.util.function.Supplier<RuleReferenceDates.History> history) {
         var meta = snapshot.metadata();
+        Map<String, RuleReferenceDates.Dates> referenceDates = hygiene.rules().values().stream()
+                .anyMatch(a -> a.findings().stream().anyMatch(f -> f.findingClass().equals("unused")))
+            ? RuleReferenceDates.of(snapshot, history) : Map.of();
         Map<String, Integer> scheduleUse = scheduleReferenceCounts(snapshot);
         List<Insight> timedInventory = new ArrayList<>();
         int[] unusedGate = new int[5]; // under observation, unproven, offered by last hit, by vendor date, by observation
@@ -428,7 +451,7 @@ public final class PolicyInsights {
                     scheduleInsight(snapshot, section, rule, a, f, scheduleObjects, hygiene.expiringHorizonDays(), scheduleUse, insights);
                 }
                 if (insights.size() == before) timedInventory(snapshot, section, rule, a, scheduleObjects, scheduleUse, timedInventory);
-                unused(snapshot, rule, a, windowDays, thresholdDays, observation, unusedGate, zeroHits, insights);
+                unused(snapshot, rule, a, windowDays, thresholdDays, observation, referenceDates.get(rule.id()), unusedGate, zeroHits, insights);
             }
         }
         if (index != null) objects(meta, index, insights);
@@ -1015,10 +1038,11 @@ public final class PolicyInsights {
      * <p>What offers it (PO 2026-12-23, decision record 2026-12-23): a last-hit date needs nothing more, whatever Overwatch has
      * observed. A rule with no last hit is offered when a vendor date proves it is at least the window old at counter collection
      * time (Palo Alto: the newest rule creation time over the firewalls; Check Point: the rule's last change), else only after
-     * Overwatch observed it for the window (Q19).
+     * Overwatch observed it for the window (Q19). PO 2026-12-25: a real change within the window voids the vendor date, and the
+     * row carries the rule's reference date with its mark.
      */
     private static void unused(PolicySnapshot snapshot, Rule rule, PolicyHygiene.Assessment a, Map<String, Integer> windowDays, int thresholdDays,
-            PolicyObservationFacts.Result observation, int[] gate, String zeroHits, List<Insight> out) {
+            PolicyObservationFacts.Result observation, RuleReferenceDates.Dates dates, int[] gate, String zeroHits, List<Insight> out) {
         var meta = snapshot.metadata();
         var finding = a.findings().stream().filter(f -> f.findingClass().equals("unused")).findFirst();
         if (finding.isEmpty()) return;
@@ -1032,6 +1056,9 @@ public final class PolicyInsights {
         int window = Math.max(UNUSED_MINIMUM_DAYS, thresholdDays);
         String basis = null, why = null;
         VendorAge age = noHit ? vendorAge(meta.vendor(), rule, window) : null;
+        java.time.Instant counted = h == null ? null : instant(h.collectedAt());
+        if (age != null && dates != null && dates.changed() != null && counted != null
+                && dates.changed().isAfter(counted.minus(java.time.Duration.ofDays(window)))) age = null;
         if (!noHit) { gate[2]++; basis = BASIS_LAST_HIT; why = UNUSED_BY_LAST_HIT; }
         else if (age != null) {
             gate[3]++; basis = age.basis(); why = BASIS_RULE_CREATED.equals(basis) ? UNUSED_BY_CREATION : UNUSED_BY_MODIFICATION;
@@ -1050,9 +1077,22 @@ public final class PolicyInsights {
         List<String> evidence = new ArrayList<>(List.of(PolicyHygiene.ZERO_HITS_NO_LAST_HIT.equals(found) ? zeroHits : found));
         if (basis != null) { counter.put("unusedBasis", basis); evidence.add(why); }
         if (noHit) evidence.add("CP".equals(meta.vendor()) ? NO_HIT_NOT_PROVEN_CP : NO_HIT_NOT_PROVEN);
+        if (dates != null) referenceFacts(dates, counted != null ? counted : instant(meta.collectedAt()), counter, evidence);
         out.add(new Insight(PolicySnapshot.ref("insight", meta.id(), "I10", rule.id()), "I10", SUPPORTED, "package",
             List.of(new RuleRef(rule.id(), rule.number(), rule.name(), "subject")), List.of(),
             SUPPORTED, NONE, List.of(), List.copyOf(evidence), counter));
+    }
+
+    /** The reference date of an I10 rule and, when it is young or unreadable, why the rule is not a removal candidate yet. */
+    private static void referenceFacts(RuleReferenceDates.Dates dates, java.time.Instant anchor, Map<String, Object> counter, List<String> evidence) {
+        if (dates.at() != null) {
+            counter.put("referenceAt", dates.at().toString());
+            counter.put("referenceKind", dates.kind());
+            if (dates.orEarlier()) { counter.put("referenceOrEarlier", true); evidence.add(CREATED_OR_EARLIER); }
+        }
+        String mark = dates.mark(anchor);
+        if (mark != null) { counter.put("recentMark", mark); evidence.add(NOT_CANDIDATE_RECENT); }
+        if (dates.historyUnreadable()) { counter.put("changeHistory", "UNREADABLE"); evidence.add(NOT_CANDIDATE_HISTORY_UNREADABLE); }
     }
 
     /** A vendor date that proves a rule existed for the whole unused window: which date it is and its instant. */

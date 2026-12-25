@@ -19,6 +19,17 @@ class PolicyMappersTest {
         assertEquals(7L, rules.get(0).hitCounts().hits()); assertEquals("mds", rules.get(0).hitCounts().source());
         assertNull(rules.get(1).hitCounts());
     }
+    @Test void checkpointKeepsTheRuleCreationTimeBesideItsHitCount() throws Exception {
+        var json = new ObjectMapper().readTree(fixture("check-point.json"));
+        var first = (com.fasterxml.jackson.databind.node.ObjectNode) json.get(0).path("rulebase").get(0).path("rulebase").get(0);
+        first.putObject("hits").put("value", 0);
+        first.putObject("meta-info").putObject("creation-time")
+                .put("posix", java.time.Instant.parse("2026-09-01T08:00:00Z").toEpochMilli()).put("iso-8601", "2026-09-01T08:00+0000");
+        var rules = new CheckPointPolicyMapper().map(metadata("CP"), List.of(json.get(0), json.get(1)))
+                .sections().stream().flatMap(s -> s.rules().stream()).toList();
+        assertEquals("2026-09-01T08:00:00Z", rules.get(0).hitCounts().createdAt());
+        assertFalse(rules.get(0).extras().containsKey("creation-time"), "an extras key would read as a change of every rule");
+    }
     private Metadata metadata(String vendor) { return new Metadata("policy-1", "manager-1", "Synthetic manager", vendor,
             "container-1", "Synthetic container", "Synthetic policy", "2026-10-01T12:00:00Z", "artifact-1",
             List.of(new Target("device-1", "FW-TANGO-04", "vsys1", "UNKNOWN"), new Target("device-1", "FW-TANGO-04", "vsys2", "UNKNOWN"))); }

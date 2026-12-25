@@ -118,6 +118,8 @@ const POLICY_QUEUES: readonly { readonly id: string; readonly label: string }[] 
   { id: "all", label: "All insights" },
 ];
 const PROPOSAL_ID = RUN_ID;
+/** POL-01 over several policies: the server takes at most this many. */
+const MAX_REPORT_POLICIES = 50;
 
 export function ReportsScreen() {
   const catalogue = useFetchOnMount(getReportCatalogue, reportError);
@@ -249,12 +251,16 @@ function RunPanel({ catalogue, error, template, onTemplate, onGenerated }: {
   // Date-range reports (including ZM-01, contract 7.3 / Q15 A): refuse From after To; equal or one-sided stays allowed.
   const periodReversed = !byAssessment && !byPolicy && !bySources && from !== "" && to !== "" && from > to;
   const proposalValid = PROPOSAL_ID.test(proposalId.trim());
-  const policyValid = policyId.trim() !== "" && POLICY_QUEUES.some(q => q.id === findingQueue)
+  // Several policy ids in the field (comma or space separated) ask for the unused-rule workbook over them.
+  const policyList = [...new Set(policyId.split(/[\s,]+/).filter(Boolean))];
+  const severalPolicies = policyList.length > 1;
+  const policyValid = severalPolicies ? findingQueue === "unused" && policyList.length <= MAX_REPORT_POLICIES
+    : policyId.trim() !== "" && POLICY_QUEUES.some(q => q.id === findingQueue)
     && Number.isInteger(Number(unusedDays)) && Number(unusedDays) >= 1 && Number(unusedDays) <= 36500;
   const policyTargetValid = proposalId.trim() !== "" ? proposalValid : policyValid;
-  const policyKeys = (): Partial<ReportRequest> => proposalId.trim() !== "" ? { proposal_id: proposalId.trim() } : {
-    policy_id: policyId.trim(), finding_queue: findingQueue, unused_days: Number(unusedDays),
-  };
+  const policyKeys = (): Partial<ReportRequest> => proposalId.trim() !== "" ? { proposal_id: proposalId.trim() }
+    : severalPolicies ? { policy_ids: policyList, finding_queue: findingQueue }
+    : { policy_id: policyId.trim(), finding_queue: findingQueue, unused_days: Number(unusedDays) };
   const labelKind = card.label_parameter === "DEVICE" || card.label_parameter === "POLICY" ? card.label_parameter : null;
   const request = (format?: ReportFormat, tufinRuns?: string): ReportRequest => ({
     template_id: card.template_id,
@@ -353,7 +359,10 @@ function RunPanel({ catalogue, error, template, onTemplate, onGenerated }: {
                   inputProps={{ "data-proposal-id": true }} />
                 {proposalId.trim() === "" && <>
                   <TextField label="Policy id" size="small" value={policyId} onChange={e => setPolicyId(e.target.value)}
-                    error={policyId.trim() === ""} sx={{ minWidth: 260 }} inputProps={{ "data-policy-id": true }} />
+                    error={policyId.trim() === "" || (severalPolicies && !policyValid)} sx={{ minWidth: 260 }} inputProps={{ "data-policy-id": true }}
+                    helperText={severalPolicies
+                      ? `${policyList.length} policies: unused-rule workbook (Excel), Unused queue only, at most ${MAX_REPORT_POLICIES}; fixed 90 and 180 day groups.`
+                      : "Several ids, comma separated, give one unused-rule workbook."} />
                   <TextField label="Finding queue" select size="small" value={findingQueue} onChange={e => setFindingQueue(e.target.value)} sx={{ minWidth: 190 }}>
                     {POLICY_QUEUES.map(q => <MenuItem key={q.id} value={q.id}>{q.label}</MenuItem>)}
                   </TextField>

@@ -135,6 +135,8 @@ export interface ReportRequest {
   /** The Broad queue's rule action filter (ALLOW, DENY or OTHER); omitted for every action. */
   readonly finding_action?: string;
   readonly unused_days?: number;
+  /** POL-01 only: several policies (at most 50) make the unused-rule workbook; it takes no `policy_id` and no `unused_days`. */
+  readonly policy_ids?: readonly string[];
   /** ACC-01 and EXP-01: the id of one stored Tufin run. */
   readonly access_run_id?: string;
   /** SRC-01 only: one pasted list of source addresses in any layout; `policy_id` names the entry policy, omitted for the inventory's. */

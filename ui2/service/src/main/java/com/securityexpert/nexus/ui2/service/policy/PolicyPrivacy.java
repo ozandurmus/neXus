@@ -365,7 +365,11 @@ public final class PolicyPrivacy {
         if (key.equals("natUidProbe")) return com.securityexpert.nexus.ui2.policy.PolicySnapshot.NAT_UID_PROBE_OUTCOMES.contains(text) ? text : "UNKNOWN";
         if (key.equals("reason")) return text.equals("COLLECTION_SKIPPED") || text.equals(PolicyProposal.BUDGET) ? text : safeReason(text);
         if (key.equals("unusedBasis")) return PolicyInsights.UNUSED_BASES.contains(text) ? text : "UNKNOWN";
-        if (Set.of("firstHit", "lastHit", PolicyZeroHits.FIELD, "createdAt", "modifiedAt", "startedAt", "lastActivityAt", "publishTime", "hitsCollectedAt", "rangeStart", "rangeEnd",
+        // The reference date of an unused rule (RuleReferenceDates): closed words; the date passes as a time below.
+        if (key.equals("referenceKind")) return RuleReferenceDates.KINDS.contains(text) ? text : "UNKNOWN";
+        if (key.equals("recentMark")) return RuleReferenceDates.MARKS.contains(text) ? text : "UNKNOWN";
+        if (key.equals("changeHistory")) return "UNREADABLE".equals(text) ? text : "UNKNOWN";
+        if (Set.of("firstHit", "lastHit", PolicyZeroHits.FIELD, "createdAt", "modifiedAt", "referenceAt", "startedAt", "lastActivityAt", "publishTime", "hitsCollectedAt", "rangeStart", "rangeEnd",
                 "scheduleEnd", "observedDisabledSince", "firstCollectionAt", "windowStartAt", "newestEvidenceAt").contains(key)) {
             try { return java.time.Instant.parse(text).toString(); } catch (RuntimeException invalid) { return null; }
         }
