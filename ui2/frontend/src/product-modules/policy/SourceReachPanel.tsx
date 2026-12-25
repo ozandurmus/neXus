@@ -158,13 +158,30 @@ function TufinStep({ tufin, stop }: { readonly tufin: Tufin; readonly stop: () =
   return tufin.note ? <Typography variant="body2" role="status" data-testid="source-reach-tufin">{tufin.note}</Typography> : null;
 }
 
-function Result({ answer, input, tufin, stop, choose }: {
+/** The whole matrix, asked when the reader opens it: under way, or why it did not come. */
+interface Whole {
+  readonly busy: boolean;
+  readonly failure: string | null;
+}
+
+/** The first answer compares each destination with the firewalls on its known path; which ones it did not read, in words. */
+function notEvaluated(answer: SourceReachAnswer): string | null {
+  if (answer.allFirewalls) return null;
+  const names = answer.policiesNotEvaluated;
+  const named = names.slice(0, 10).join(", ") + (names.length > 10 ? `, +${names.length - 10} more` : "");
+  return "Each destination is compared with the firewalls on its known path only."
+    + (names.length > 0 ? ` ${names.length} of ${answer.firewallPolicies} firewall policies are not evaluated yet: ${named}.` : "")
+    + ` "All firewalls" evaluates every one.`;
+}
+
+function Result({ answer, input, tufin, stop, choose, busy, whole, evaluateAll }: {
   readonly answer: SourceReachAnswer; readonly input: SourceReachInput; readonly tufin: Tufin; readonly stop: () => void;
-  readonly choose: (policyId: string) => void;
+  readonly choose: (policyId: string) => void; readonly busy: boolean; readonly whole: Whole; readonly evaluateAll: () => void;
 }) {
   const asking = tufin.progress !== null;
   const notes = leftOut(answer, asking);
   const { counts } = answer;
+  const partial = notEvaluated(answer);
   return (
     <Stack gap={2} component="section" aria-label="Source reach result">
       <ExportButton input={input} waiting={asking} />
@@ -186,7 +203,7 @@ function Result({ answer, input, tufin, stop, choose }: {
           </Typography>
         </>
       ) : null}
-      <Unresolved answer={answer} choose={choose} waiting={asking} />
+      <Unresolved answer={answer} choose={choose} waiting={busy} />
       {notes.length > 0 ? (
         <Box component="ul" aria-label="Not in this answer" sx={{ m: 0, pl: 2.5 }}>
           {notes.map(note => <Typography component="li" variant="body2" key={note}>{note}</Typography>)}
@@ -198,7 +215,14 @@ function Result({ answer, input, tufin, stop, choose }: {
             {SOURCE_REACH_LIMITATION} Oldest policy snapshot used: {age(answer.oldestSnapshot)}
             {answer.snapshotsOfUnknownAge > 0 ? `; ${answer.snapshotsOfUnknownAge} of unknown age` : ""}. Oldest inventory: {age(answer.oldestInventory)}.
           </Typography>
-          <SourceReachMatrix answer={answer} />
+          {partial ? <Typography variant="body2" data-testid="source-reach-not-evaluated">{partial}</Typography> : null}
+          {whole.busy ? <Typography variant="body2" role="status">Evaluating all firewalls…</Typography> : null}
+          {whole.failure ? (
+            <Typography variant="body2" role="alert" sx={{ color: m3.error }}>
+              All firewalls were not evaluated; the answer below is the first one. {whole.failure}
+            </Typography>
+          ) : null}
+          <SourceReachMatrix answer={answer} waiting={busy} evaluateAll={evaluateAll} />
         </>
       ) : null}
     </Stack>
@@ -218,6 +242,7 @@ export function SourceReachPanel() {
   const [shown, setShown] = useState<{ readonly answer: SourceReachAnswer; readonly input: SourceReachInput; readonly run: number } | null>(null);
   const [failed, setFailed] = useState<{ readonly failure: Failure; readonly input: SourceReachInput } | null>(null);
   const [masked, setMasked] = useState(responsesAreMasked());
+  const [whole, setWhole] = useState<Whole>({ busy: false, failure: null });
   const inFlight = useRef(false);
   const runs = useRef(0);
 
@@ -238,6 +263,7 @@ export function SourceReachPanel() {
     if (inFlight.current) return;
     inFlight.current = true; stopped.current = false;
     setBusy(true); setComputing(true); setShown(null); setFailed(null); setTufin({ progress: null, note: null });
+    setWhole({ busy: false, failure: null });
     const query = { sources: input.sources, ...(input.policyId ? { policyId: input.policyId } : {}) };
     const run = ++runs.current;
     try {
@@ -266,6 +292,21 @@ export function SourceReachPanel() {
     } catch (error) {
       setFailed({ failure: failureOf(error), input });
     } finally { inFlight.current = false; setBusy(false); setComputing(false); }
+  };
+
+  const evaluateAll = async () => {
+    if (inFlight.current || !shown) return;
+    inFlight.current = true;
+    setBusy(true); setWhole({ busy: true, failure: null });
+    const { sources: from, policyId: entry, tufinRuns } = shown.input;
+    try {
+      const answer = await getSourceReach({ sources: from, ...(entry ? { policyId: entry } : {}),
+        ...(tufinRuns ? { tufinRuns } : {}), allFirewalls: true });
+      setShown({ ...shown, answer });
+      setWhole({ busy: false, failure: null });
+    } catch (error) {
+      setWhole({ busy: false, failure: failureOf(error).message });
+    } finally { inFlight.current = false; setBusy(false); }
   };
 
   const submit = (event: FormEvent) => {
@@ -303,7 +344,8 @@ export function SourceReachPanel() {
         </StatePanel>
       ) : null}
       {shown ? <Result key={shown.run} answer={shown.answer} input={shown.input} tufin={tufin}
-        stop={() => { stopped.current = true; }} choose={choose} /> : null}
+        stop={() => { stopped.current = true; }} choose={choose} busy={busy} whole={whole}
+        evaluateAll={() => { void evaluateAll(); }} /> : null}
     </Stack>
   );
 }

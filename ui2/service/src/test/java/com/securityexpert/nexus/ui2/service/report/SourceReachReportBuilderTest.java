@@ -2,6 +2,7 @@ package com.securityexpert.nexus.ui2.service.report;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTimeout;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -11,10 +12,13 @@ import java.io.ByteArrayInputStream;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import org.apache.poi.ss.usermodel.FillPatternType;
 import org.apache.poi.xssf.usermodel.XSSFWorkbook;
@@ -117,6 +121,11 @@ class SourceReachReportBuilderTest {
         private final ReportFixtures.Data data = new ReportFixtures.Data();
         /** A catalogued policy whose snapshot cannot be read. */
         private String unreadable;
+        /** The snapshots read, in no order; {@code parseMillis} stands for what reading a stored policy costs. */
+        private final List<String> loads = Collections.synchronizedList(new ArrayList<>());
+        private final AtomicInteger loading = new AtomicInteger();
+        private final AtomicInteger loadingAtMost = new AtomicInteger();
+        private long parseMillis;
         /** Set by {@link #unit}: the topology is then built from the runs by the real builder. */
         private boolean routed;
         private DcNetworkLookup dcTable;
@@ -317,6 +326,15 @@ class SourceReachReportBuilderTest {
 
         @Override
         public Optional<PolicySnapshot> find(String policyId) {
+            loads.add(policyId);
+            loadingAtMost.accumulateAndGet(loading.incrementAndGet(), Math::max);
+            try {
+                if (parseMillis > 0) Thread.sleep(parseMillis);
+            } catch (InterruptedException interrupted) {
+                throw new IllegalStateException(interrupted);
+            } finally {
+                loading.decrementAndGet();
+            }
             return policyId.equals(unreadable) ? Optional.empty() : Optional.ofNullable(policies.get(policyId));
         }
 
@@ -602,9 +620,128 @@ class SourceReachReportBuilderTest {
 
     // ------------------------------------------------------------------ the screen's answer
 
+    /**
+     * The whole matrix. Every scenario asked here is also asked as the screen first asks it: one and four threads answer
+     * the same, and the first answer says of each row what the matrix says, or that it is not known.
+     */
     private static Map<String, Object> screen(Estate estate, String sources, String entry, boolean masked) {
-        return SourceReachView.of(estate, estate.data.devices, sources, entry, estate.tufinRuns(), masked, ReportFixtures.NOW,
-                () -> { });
+        Map<String, Object> whole = screen(estate, sources, entry, masked, true, 1);
+        assertEquals(whole, screen(estate, sources, entry, masked, true, 4));
+        Map<String, Object> first = screen(estate, sources, entry, masked, false, 1);
+        assertEquals(first, screen(estate, sources, entry, masked, false, 4));
+        assertEquals(asked(whole), asked(first));
+        assertEquals(list(whole, "rows").size(), list(first, "rows").size());
+        for (int i = 0; i < list(whole, "rows").size(); i++) {
+            Map<String, Object> all = list(whole, "rows").get(i);
+            Map<String, Object> some = list(first, "rows").get(i);
+            for (String key : List.of("destination", "behind", "crossed", "firewallNote", "state")) {
+                assertEquals(all.get(key), some.get(key), key);
+            }
+            if (!Objects.equals(all.get("result"), some.get("result"))) assertEquals("UNKNOWN", some.get("result"));
+        }
+        return whole;
+    }
+
+    private static Map<String, Object> screen(Estate estate, String sources, String entry, boolean masked,
+            boolean allFirewalls, int threads) {
+        return SourceReachView.of(estate, estate.data.devices, sources, entry, estate.tufinRuns(), masked, allFirewalls,
+                threads, ReportFixtures.NOW, () -> { });
+    }
+
+    /**
+     * The shape measured live: one entry policy with 255 matching rules and 800 rule and destination rows, 70 other
+     * firewall policies. Five of them hold 640 of the destinations; 160 are on no firewall's network.
+     */
+    private Estate manyFirewalls() {
+        Estate estate = new Estate().device("dev-a", ReportFixtures.HOST_A, "192.0.2.1/24");
+        Policy entry = new Policy(ENTRY, "CP").on("dev-a", ReportFixtures.HOST_A);
+        List<String> source = List.of(entry.host("synthetic-raw-host-client", CLIENT),
+                entry.host("synthetic-raw-host-client2", CLIENT_2));
+        String https = entry.tcp("443");
+        int row = 0;
+        for (int rule = 0; rule < 255; rule++) {
+            List<String> destinations = new ArrayList<>();
+            for (int i = rule < 35 ? 4 : 3; i > 0; i--, row++) {
+                int host = row % 200;
+                destinations.add(entry.host("synthetic-raw-host-" + host,
+                        host < 160 ? "198.51.100." + host : "203.0.113." + host));
+            }
+            entry.rule("synthetic-raw-rule-" + rule, "Accept", source, destinations, List.of(https));
+        }
+        estate.add("synthetic-raw-policy-entry", entry.cleanup());
+        for (int i = 0; i < 70; i++) {
+            String id = "other-" + (100 + i);
+            estate.device("dev-" + id, "FW-TANGO-" + (100 + i),
+                    i < 5 ? "198.51.100." + (32 * i + 30) + "/27" : "198.18." + i + ".1/24");
+            Policy other = new Policy(id, "CP").on("dev-" + id, "FW-TANGO-" + (100 + i));
+            other.rule("synthetic-raw-rule-" + id, "Accept", List.of("any"),
+                    List.of(other.host("synthetic-raw-host-server", SERVER)), List.of(other.tcp("443")));
+            estate.add("synthetic-raw-policy-" + id, other.cleanup());
+        }
+        return estate;
+    }
+
+    private static long comparisons(Map<String, Object> answer) {
+        return list(answer, "rows").stream().mapToLong(r -> ((List<?>) r.get("others")).size()).sum();
+    }
+
+    @Test
+    void theFirstAnswerReadsOnlyTheFirewallsOnThePathAndThreadsChangeNothing() {
+        Estate estate = manyFirewalls();
+        estate.parseMillis = 5;
+
+        Map<String, Object> first = screen(estate, CLIENT, null, false, false, 4);
+
+        assertEquals(List.of(ENTRY, "other-100", "other-101", "other-102", "other-103", "other-104"),
+                estate.loads.stream().sorted().toList());
+        assertEquals(255, list(first, "groups").get(0).get("entryRules"));
+        assertEquals(800, list(first, "rows").size());
+        assertEquals(640, comparisons(first));
+        assertEquals(65, ((List<?>) first.get("policiesNotEvaluated")).size());
+        assertEquals(false, first.get("allFirewalls"));
+        assertEquals(6, list(first, "columns").size());
+        assertEquals(160, list(first, "rows").stream().filter(r -> r.get("behind") == null).count());
+        assertTrue(list(first, "rows").stream().filter(r -> r.get("behind") == null)
+                .allMatch(r -> "UNKNOWN".equals(r.get("result"))), "no firewall named: not known, never passing");
+        assertEquals(first, screen(estate, CLIENT, null, false, false, 1));
+
+        estate.loads.clear();
+        estate.loadingAtMost.set(0);
+        Map<String, Object> whole = screen(estate, CLIENT, null, false, true, 4);
+        assertEquals(71, estate.loads.size());
+        assertTrue(estate.loadingAtMost.get() > 1 && estate.loadingAtMost.get() <= 4, "" + estate.loadingAtMost);
+        assertEquals(800 * 70, comparisons(whole));
+        assertEquals(List.of(), whole.get("policiesNotEvaluated"));
+        assertEquals(whole, screen(estate, CLIENT, null, false, true, 1));
+        for (int i = 0; i < 800; i++) {
+            assertEquals(list(whole, "rows").get(i).get("result"), list(first, "rows").get(i).get("result"));
+        }
+        // Two sources and a masked view, the same for any number of threads.
+        String both = CLIENT + " " + CLIENT_2;
+        assertEquals(screen(estate, both, null, true, false, 1), screen(estate, both, null, true, false, 4));
+    }
+
+    @Test
+    void aFailureOnOneThreadEndsTheOthersBeforeItIsThrown() {
+        AtomicInteger working = new AtomicInteger();
+        var failure = new IllegalStateException("synthetic");
+
+        var thrown = assertThrows(IllegalStateException.class, () -> SourceReachReportBuilder.each(40, 4, i -> {
+            working.incrementAndGet();
+            try {
+                if (i == 3) throw failure;
+                Thread.sleep(2);
+                return i;
+            } catch (InterruptedException interrupted) {
+                throw new AssertionError(interrupted);
+            } finally {
+                working.decrementAndGet();
+            }
+        }));
+
+        assertSame(failure, thrown);
+        assertEquals(0, working.get());
+        assertEquals(List.of(0, 1, 2, 3, 4), SourceReachReportBuilder.each(5, 4, i -> i));
     }
 
     @SuppressWarnings("unchecked")

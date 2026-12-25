@@ -36,7 +36,7 @@ const answer: SourceReachAnswer = {
   ],
   moreRows: 0, unresolved: [], unreadable: [], sourcesBeyondLimit: 0, maxSources: 20, policiesNotRead: [],
   tufin: { accesses: 0, requests: [], beyondLimit: 0, answered: 0, failed: 0 }, dataCenterTableUnread: false,
-  policiesWithoutNetworks: [], firewallPolicies: 3,
+  policiesWithoutNetworks: [], firewallPolicies: 3, allFirewalls: true, policiesNotEvaluated: [],
 };
 
 // The second step: two destinations whose firewall nothing on file names.
@@ -139,6 +139,36 @@ describe("Source reach", () => {
     fireEvent.change(screen.getByLabelText("Search the matrix"), { target: { value: "srv-lost" } });
     expect(within(matrix()).queryByText("SRV-WEB")).not.toBeInTheDocument();
     expect(within(matrix()).getByText("SRV-LOST")).toBeInTheDocument();
+  });
+
+  it("names the firewalls the first answer did not evaluate and asks for all of them when they are opened", async () => {
+    const first: SourceReachAnswer = {
+      ...answer, allFirewalls: false, policiesNotEvaluated: ["POL-OTHER [FW-BRAVO-02]"],
+      columns: [answer.columns[0]], rows: [{ ...answer.rows[0], others: [1] }, { ...answer.rows[1], others: [] }],
+    };
+    const calls = stub(body => json(body.allFirewalls ? answer : first));
+    await show();
+    expect(await screen.findByTestId("source-reach-not-evaluated"))
+      .toHaveTextContent("1 of 3 firewall policies are not evaluated yet: POL-OTHER [FW-BRAVO-02].");
+    expect(calls.filter(c => c.path.endsWith("/source-reach"))).toHaveLength(1);
+    fireEvent.click(screen.getByRole("button", { name: "All firewalls" }));
+    await waitFor(() => expect(headers().some(h => h.startsWith("POL-OTHER"))).toBe(true));
+    expect(screen.queryByTestId("source-reach-not-evaluated")).not.toBeInTheDocument();
+    expect(calls.filter(c => c.path.endsWith("/source-reach")).map(c => c.body))
+      .toEqual([{ sources: "192.0.2.10" }, { sources: "192.0.2.10", allFirewalls: true }]);
+  });
+
+  it("keeps the first answer when all firewalls cannot be evaluated, and words no missing cell as an answer", async () => {
+    const first: SourceReachAnswer = { ...answer, allFirewalls: false, policiesNotEvaluated: [],
+      rows: [answer.rows[0], { ...answer.rows[1], others: [3] }] };
+    stub(body => body.allFirewalls
+      ? json({ error: "SOURCE_REACH_TIME_LIMIT", message: "This answer takes longer than the screen waits." }, 503) : json(first));
+    await show();
+    await screen.findByRole("table", { name: "Source reach matrix" });
+    fireEvent.click(screen.getByRole("button", { name: "All firewalls" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("All firewalls were not evaluated");
+    expect(within(matrix()).getByText("not evaluated")).toBeInTheDocument();
+    expect(screen.getByRole("group", { name: "destinations partly reachable: 1" })).toBeInTheDocument();
   });
 
   it("opens the ports of a cell with the deciding rule of each, linked to the rule list", async () => {

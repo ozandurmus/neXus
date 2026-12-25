@@ -3,6 +3,7 @@ package com.securityexpert.nexus.ui2.service.report;
 import java.time.Instant;
 import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Comparator;
 import java.util.EnumMap;
 import java.util.HashMap;
@@ -13,6 +14,12 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.IntFunction;
 
 import org.apache.poi.ss.usermodel.CellStyle;
 import org.apache.poi.ss.usermodel.FillPatternType;
@@ -280,8 +287,8 @@ public final class SourceReachReportBuilder implements ReportBuilder {
     static final int MATRIX_CAP = 5_000;
     static final int PORT_CAP = 20_000;
     static final int PAGE_CAP = 2_000;
-    /** Policy snapshots held at once beside the entry policy's. */
-    private static final int BATCH = 10;
+    /** Threads that read, prepare and compare policies for one screen answer; each holds one policy snapshot at a time. */
+    static final int THREADS = 4;
     private static final int CELL_CAP = 4000;
     private static final int NAMED = 20;
     private static final String NOT_KNOWN = "not known from the inventory";
@@ -499,7 +506,8 @@ public final class SourceReachReportBuilder implements ReportBuilder {
     record Computed(Pasted pasted, List<PolicySnapshot.Metadata> catalog, List<PolicySnapshot.Metadata> firewalls,
             Map<String, DeviceSummaryRecord> devices, List<String> targets, Map<String, InventoryRun> runs,
             Map<String, Instant> carried, VirtualSystemLookup virtualSystems, List<Network> networks, List<NoEntry> noEntry,
-            Map<String, PolicySnapshot.Metadata> used, Set<String> unavailable, List<Group> groups, int evaluated) {
+            Map<String, PolicySnapshot.Metadata> used, Set<String> unavailable, List<Group> groups, int evaluated,
+            List<String> notEvaluated, long comparisons) {
 
         /** When the inventory behind a target's networks was collected; {@code null}: none is stored. */
         Instant inventoryAt(String deviceId) {
@@ -524,8 +532,21 @@ public final class SourceReachReportBuilder implements ReportBuilder {
         }
     }
 
+    /** What is known before a rule is read: the pasted list, the inventory and which policy each source enters. */
+    record Located(Pasted pasted, List<PolicySnapshot.Metadata> catalog, List<PolicySnapshot.Metadata> firewalls,
+            Map<String, DeviceSummaryRecord> devices, List<String> targets, Map<String, InventoryRun> runs,
+            Map<String, Instant> carried, VirtualSystemLookup virtualSystems, List<Network> networks, List<NoEntry> noEntry,
+            Map<String, List<String>> byEntry, Map<String, List<Intervals>> subnets) {
+    }
+
+    /** Which firewall policies beside the entry one each row of one source is compared with, one set per row. */
+    interface Needs {
+        List<Set<String>> of(String entry, String source, List<Row> rows);
+    }
+
     /**
-     * Which policy the traffic of each source enters, and what that and every other firewall policy decide.
+     * Which policy the traffic of each source enters, and what that and every other firewall policy decide: the whole
+     * matrix, on the caller's thread.
      *
      * @param given      the chosen entry policy; {@code null}: the one the inventory names per source
      * @param rowLimit   rule and destination rows computed per source address; the rows beyond are counted, not computed
@@ -533,6 +554,12 @@ public final class SourceReachReportBuilder implements ReportBuilder {
      */
     static Computed compute(Source source, String sourceAddresses, String given, List<DeviceSummaryRecord> listed,
             Instant now, int rowLimit, Runnable checkpoint) {
+        return evaluate(source, locate(source, sourceAddresses, given, listed, checkpoint), now, rowLimit, null, 1,
+                checkpoint);
+    }
+
+    static Located locate(Source source, String sourceAddresses, String given, List<DeviceSummaryRecord> listed,
+            Runnable checkpoint) {
         Pasted pasted = parse(sourceAddresses);
 
         List<PolicySnapshot.Metadata> catalog = source.catalog();
@@ -566,13 +593,40 @@ public final class SourceReachReportBuilder implements ReportBuilder {
             byEntry.computeIfAbsent(entry, k -> new ArrayList<>()).add(text);
             if (holders.network() != null) subnets.computeIfAbsent(entry, k -> new ArrayList<>()).add(holders.network());
         }
+        return new Located(pasted, catalog, firewalls, devices, targets, runs, found.carried(), found.virtualSystems(),
+                networks, noEntry, byEntry, subnets);
+    }
 
-        Map<String, PolicySnapshot.Metadata> used = new LinkedHashMap<>();
+    /** The sources of one entry policy while its rows are compared. */
+    private record Entered(String id, List<String> sources, PolicySnapshot snapshot, SourceReachEvaluator.Reach reach,
+            List<List<Set<String>>> needs) {
+
+        /** {@code needs} of {@code null}: every row is compared with every other firewall. */
+        boolean asks(int source, int row, String policyId) {
+            return !id.equals(policyId) && reach.questions().get(source).get(row) != null
+                    && (needs == null || needs.get(source).get(row).contains(policyId));
+        }
+    }
+
+    /** One other policy's cells: per entry, source and row, {@code null} where the row was not asked. */
+    private record Compared(PolicySnapshot.Metadata metadata, List<SourceReachResult.Cell[][]> cells, long comparisons) {
+    }
+
+    /**
+     * The entry policies first; then each other policy that is needed is read once and compared with the rows that need it,
+     * {@code threads} policies at a time. The answer is the same for any number of threads.
+     *
+     * @param needs {@code null}: every row is compared with every firewall policy
+     */
+    static Computed evaluate(Source source, Located located, Instant now, int rowLimit, Needs needs, int threads,
+            Runnable checkpoint) {
+        List<PolicySnapshot.Metadata> firewalls = located.firewalls();
+        List<NoEntry> noEntry = new ArrayList<>(located.noEntry());
         Set<String> unavailable = new LinkedHashSet<>();
-        Map<SourceReachResult.Cell, SourceReachResult.Cell> cells = new HashMap<>();
-        List<Group> groups = new ArrayList<>();
-        int evaluated = 0;
-        for (var chosen : byEntry.entrySet()) {
+        Map<SourceReachResult.Cell, SourceReachResult.Cell> cells = new ConcurrentHashMap<>();
+
+        List<Entered> entered = new ArrayList<>();
+        for (var chosen : located.byEntry().entrySet()) {
             checkpoint.run();
             Optional<PolicySnapshot> entry = source.find(chosen.getKey());
             if (entry.isEmpty()) {
@@ -581,54 +635,192 @@ public final class SourceReachReportBuilder implements ReportBuilder {
                         new NoEntry(text, NoEntry.Why.POLICY_UNREADABLE, List.of(chosen.getKey()))));
                 continue;
             }
-            used.put(chosen.getKey(), entry.get().metadata());
-            List<PolicySnapshot.Metadata> others = firewalls.stream().filter(p -> !p.id().equals(chosen.getKey())).toList();
-            List<Answer> answers = evaluate(source, chosen.getValue(), entry.get(), others,
-                    subnets.getOrDefault(chosen.getKey(), List.of()).stream().map(Intervals::text).distinct().toList(),
-                    now, rowLimit, used, unavailable, cells, checkpoint);
-            Map<Answer, List<String>> same = new LinkedHashMap<>();
-            for (int i = 0; i < answers.size(); i++) {
-                same.computeIfAbsent(answers.get(i), k -> new ArrayList<>()).add(chosen.getValue().get(i));
+            List<String> subnets = located.subnets().getOrDefault(chosen.getKey(), List.of()).stream().map(Intervals::text)
+                    .distinct().toList();
+            var reach = SourceReachEvaluator.reach(new SourceReachInput(chosen.getValue(),
+                    new SourceReachInput.Policy(entry.get()), List.of(), subnets, now, SourceReachInput.DEFAULT_WORK,
+                    rowLimit), checkpoint);
+            List<List<Set<String>>> wanted = null;
+            if (needs != null) {
+                wanted = new ArrayList<>();
+                for (int s = 0; s < chosen.getValue().size(); s++) {
+                    wanted.add(needs.of(chosen.getKey(), chosen.getValue().get(s), reach.sources().get(s).rows()));
+                }
             }
-            evaluated += answers.size();
-            same.forEach((answer, sources) -> groups.add(new Group(sources, entry.get(), answer.rows(), answer.entryRules(),
-                    answer.destinationAny(), answer.rowsLeftOut())));
+            entered.add(new Entered(chosen.getKey(), chosen.getValue(), entry.get(), reach, wanted));
         }
-        return new Computed(pasted, catalog, firewalls, devices, targets, runs, found.carried(), found.virtualSystems(),
-                networks, noEntry, used, unavailable, groups, evaluated);
+
+        List<PolicySnapshot.Metadata> others = firewalls.stream().filter(p -> entered.stream().anyMatch(e -> needs == null
+                ? !e.id().equals(p.id())
+                : e.needs().stream().anyMatch(rows -> rows.stream().anyMatch(set -> set.contains(p.id())))
+                        && !e.id().equals(p.id()))).toList();
+        // An entry policy that is also another entry's second firewall is already read.
+        Map<String, PolicySnapshot> held = new HashMap<>();
+        entered.forEach(e -> held.put(e.id(), e.snapshot()));
+        List<Optional<Compared>> compared = each(others.size(), threads, i -> compare(source, others.get(i).id(), held,
+                entered, now, cells, checkpoint));
+
+        Map<String, Compared> byPolicy = new LinkedHashMap<>();
+        for (int i = 0; i < others.size(); i++) {
+            String id = others.get(i).id();
+            compared.get(i).ifPresentOrElse(c -> byPolicy.put(id, c), () -> unavailable.add(id));
+        }
+
+        Map<String, PolicySnapshot.Metadata> used = new LinkedHashMap<>();
+        List<Group> groups = new ArrayList<>();
+        int evaluated = 0;
+        for (int e = 0; e < entered.size(); e++) {
+            Entered entry = entered.get(e);
+            used.put(entry.id(), entry.snapshot().metadata());
+            byPolicy.forEach((id, column) -> {
+                if (!id.equals(entry.id())) used.put(id, column.metadata());
+            });
+            Map<Answer, List<String>> same = new LinkedHashMap<>();
+            for (int s = 0; s < entry.sources().size(); s++) {
+                var answer = entry.reach().sources().get(s);
+                List<Row> rows = new ArrayList<>();
+                for (int r = 0; r < answer.rows().size(); r++) {
+                    Row row = answer.rows().get(r);
+                    var own = row.entry() == null ? null : cells.computeIfAbsent(row.entry(), c -> c);
+                    List<SourceReachResult.Cell> second = new ArrayList<>();
+                    for (Compared column : byPolicy.values()) {
+                        var cell = column.cells().get(e) == null ? null : column.cells().get(e)[s][r];
+                        if (cell != null) second.add(cell);
+                    }
+                    rows.add(new Row(row.entryRule(), row.sourceProven(), row.destination(), row.addresses(), row.services(),
+                            row.state(), own, List.copyOf(second)));
+                }
+                same.computeIfAbsent(new Answer(answer.entryRules(), answer.destinationAnyLeftOut(), rows,
+                        answer.rowsLeftOut()), k -> new ArrayList<>()).add(entry.sources().get(s));
+            }
+            evaluated += entry.sources().size();
+            same.forEach((answer, sources) -> groups.add(new Group(sources, entry.snapshot(), answer.rows(),
+                    answer.entryRules(), answer.destinationAny(), answer.rowsLeftOut())));
+        }
+        List<String> notEvaluated = needs == null || entered.isEmpty() ? List.of()
+                : firewalls.stream().map(PolicySnapshot.Metadata::id)
+                        .filter(id -> !used.containsKey(id) && !unavailable.contains(id)).toList();
+        return new Computed(located.pasted(), located.catalog(), firewalls, located.devices(), located.targets(),
+                located.runs(), located.carried(), located.virtualSystems(), located.networks(), noEntry, used, unavailable,
+                groups, evaluated, notEvaluated, byPolicy.values().stream().mapToLong(Compared::comparisons).sum());
+    }
+
+    /** Reads and prepares one other policy and compares it with the rows that ask it; empty: it could not be read. */
+    private static Optional<Compared> compare(Source source, String policyId, Map<String, PolicySnapshot> held,
+            List<Entered> entered, Instant now, Map<SourceReachResult.Cell, SourceReachResult.Cell> cells,
+            Runnable checkpoint) {
+        checkpoint.run();
+        PolicySnapshot snapshot = held.get(policyId);
+        if (snapshot == null) snapshot = source.find(policyId).orElse(null);
+        if (snapshot == null) return Optional.empty();
+        checkpoint.run();
+        var second = new SourceReachEvaluator.Second(new SourceReachInput.Policy(snapshot), now);
+        List<SourceReachResult.Cell[][]> out = new ArrayList<>();
+        long comparisons = 0;
+        for (Entered entry : entered) {
+            if (entry.id().equals(policyId)) {
+                out.add(null);
+                continue;
+            }
+            SourceReachResult.Cell[][] found = new SourceReachResult.Cell[entry.sources().size()][];
+            for (int s = 0; s < found.length; s++) {
+                var questions = entry.reach().questions().get(s);
+                found[s] = new SourceReachResult.Cell[questions.size()];
+                for (int r = 0; r < questions.size(); r++) {
+                    if (!entry.asks(s, r, policyId)) continue;
+                    found[s][r] = cells.computeIfAbsent(
+                            second.cell(questions.get(r), SourceReachInput.DEFAULT_WORK, checkpoint), c -> c);
+                    comparisons++;
+                }
+            }
+            out.add(found);
+        }
+        return Optional.of(new Compared(snapshot.metadata(), out, comparisons));
+    }
+
+    /**
+     * {@code work} of {@code 0..size-1} on at most {@code threads} threads, the calling one among them; the answers in index
+     * order. It returns or throws only when no thread is still at work, so a permit the caller holds covers all of it.
+     */
+    @SuppressWarnings("unchecked")
+    static <T> List<T> each(int size, int threads, IntFunction<T> work) {
+        Object[] out = new Object[size];
+        AtomicInteger next = new AtomicInteger();
+        AtomicReference<Throwable> failed = new AtomicReference<>();
+        Runnable worker = () -> {
+            for (int i; failed.get() == null && (i = next.getAndIncrement()) < size;) {
+                try {
+                    out[i] = work.apply(i);
+                } catch (Throwable thrown) {
+                    failed.compareAndSet(null, thrown);
+                }
+            }
+        };
+        int helpers = Math.min(threads, size) - 1;
+        if (helpers < 1) worker.run();
+        else {
+            // Closing waits for the helpers.
+            try (ExecutorService pool = Executors.newFixedThreadPool(helpers)) {
+                for (int i = 0; i < helpers; i++) pool.execute(worker);
+                worker.run();
+            }
+        }
+        if (failed.get() instanceof Error error) throw error;
+        if (failed.get() != null) throw (RuntimeException) failed.get();
+        return (List<T>) Arrays.asList(out);
     }
 
     /** Each group split by what the routes make of its sources. */
     static List<Followed> follow(Computed computed, RouteFollower follower, Map<String, List<String>> unitPolicies) {
+        return follow(computed, (entry, source, rows) -> lines(follower, unitPolicies, entry, source, rows));
+    }
+
+    /** The same with lines the caller already has or walks itself. */
+    static List<Followed> follow(Computed computed, Walked walked) {
         List<Followed> followed = new ArrayList<>();
         for (Group group : computed.groups()) {
             String entry = group.entry().metadata().id();
-            List<String> entryUnits = unitPolicies.entrySet().stream().filter(e -> e.getValue().contains(entry))
-                    .map(Map.Entry::getKey).toList();
             Map<List<SourceReachPaths.Line>, List<String>> same = new LinkedHashMap<>();
             for (String text : group.sources()) {
-                same.computeIfAbsent(SourceReachPaths.follow(follower, entryUnits, Intervals.network(text).orElseThrow(),
-                        group.rows(), SourceReachReportBuilder::intervals), k -> new ArrayList<>()).add(text);
+                same.computeIfAbsent(walked.lines(entry, text, group.rows()), k -> new ArrayList<>()).add(text);
             }
             same.forEach((lines, sources) -> followed.add(new Followed(sources, group, lines)));
         }
         return followed;
     }
 
+    /** The lines of one source's rows; the walk reads a row's state and addresses only, never its cells. */
+    interface Walked {
+        List<SourceReachPaths.Line> lines(String entry, String source, List<Row> rows);
+    }
+
+    static List<SourceReachPaths.Line> lines(RouteFollower follower, Map<String, List<String>> unitPolicies, String entry,
+            String source, List<Row> rows) {
+        List<String> entryUnits = unitPolicies.entrySet().stream().filter(e -> e.getValue().contains(entry))
+                .map(Map.Entry::getKey).toList();
+        return SourceReachPaths.follow(follower, entryUnits, Intervals.network(source).orElseThrow(), rows,
+                SourceReachReportBuilder::intervals);
+    }
+
     /** The vendor rule UIDs of every firewall policy, to tell which stored policy a firewall of Tufin runs. */
-    static Map<String, Set<String>> ruleUids(Source source, List<PolicySnapshot.Metadata> firewalls, Runnable checkpoint) {
-        Map<String, Set<String>> out = new LinkedHashMap<>();
-        for (PolicySnapshot.Metadata policy : firewalls) {
+    static Map<String, Set<String>> ruleUids(Source source, List<PolicySnapshot.Metadata> firewalls, int threads,
+            Runnable checkpoint) {
+        List<Optional<Set<String>>> read = each(firewalls.size(), threads, i -> {
             checkpoint.run();
-            source.find(policy.id()).ifPresent(snapshot -> {
+            return source.find(firewalls.get(i).id()).map(snapshot -> {
                 Set<String> uids = new LinkedHashSet<>();
                 for (PolicySnapshot.Section section : snapshot.sections()) {
                     if (PolicySnapshot.rulebaseKind(snapshot.metadata(), section) == PolicySnapshot.RulebaseKind.NAT) continue;
                     section.rules().stream().map(PolicySnapshot.Rule::uuid).filter(u -> u != null && !u.isBlank())
                             .forEach(uids::add);
                 }
-                out.put(policy.id(), uids);
+                return uids;
             });
+        });
+        Map<String, Set<String>> out = new LinkedHashMap<>();
+        for (int i = 0; i < firewalls.size(); i++) {
+            String id = firewalls.get(i).id();
+            read.get(i).ifPresent(uids -> out.put(id, uids));
         }
         return out;
     }
@@ -712,7 +904,7 @@ public final class SourceReachReportBuilder implements ReportBuilder {
 
         List<String> tufinRuns = ctx.parameters().tufinRunIds();
         SourceReachTufin tufin = new SourceReachTufin(source.tufinAnswers(tufinRuns),
-                () -> ruleUids(source, firewalls, () -> { }));
+                () -> ruleUids(source, firewalls, 1, () -> { }));
         SourceReachFirewalls behindFirewalls = new SourceReachFirewalls(unitPolicies, networks, table, tufin, labels, mask);
 
         Writer writer = new Writer(mask, labels, networks);
@@ -767,60 +959,6 @@ public final class SourceReachReportBuilder implements ReportBuilder {
         Section section = new Section("source_reach", "Source reach across firewalls", planes, kpis,
                 List.of(paths, summary, matrix, ports, method), List.of());
         return ReportBuilder.document(ctx, planes, notices, List.of(section));
-    }
-
-    /** The other policies are read a few at a time; each source's rows gather one cell per policy. */
-    private static List<Answer> evaluate(Source source, List<String> sources, PolicySnapshot entry,
-            List<PolicySnapshot.Metadata> others, List<String> subnets, Instant now, int rowLimit,
-            Map<String, PolicySnapshot.Metadata> used, Set<String> unavailable,
-            Map<SourceReachResult.Cell, SourceReachResult.Cell> cells, Runnable checkpoint) {
-        SourceReachInput.Policy in = new SourceReachInput.Policy(entry);
-        List<SourceReachResult.SourceAnswer> first = null;
-        List<List<List<SourceReachResult.Cell>>> gathered = new ArrayList<>();
-        for (int from = 0; from == 0 || from < others.size(); from += BATCH) {
-            List<SourceReachInput.Policy> batch = new ArrayList<>();
-            for (var metadata : others.subList(from, Math.min(from + BATCH, others.size()))) {
-                checkpoint.run();
-                Optional<PolicySnapshot> snapshot = source.find(metadata.id());
-                if (snapshot.isEmpty()) {
-                    unavailable.add(metadata.id());
-                    continue;
-                }
-                used.put(metadata.id(), snapshot.get().metadata());
-                batch.add(new SourceReachInput.Policy(snapshot.get()));
-            }
-            var result = SourceReachEvaluator.evaluate(new SourceReachInput(sources, in, batch, subnets, now,
-                    SourceReachInput.DEFAULT_WORK, rowLimit), checkpoint).sources();
-            if (first == null) {
-                first = result;
-                result.forEach(a -> {
-                    List<List<SourceReachResult.Cell>> rows = new ArrayList<>();
-                    a.rows().forEach(r -> rows.add(new ArrayList<>()));
-                    gathered.add(rows);
-                });
-            }
-            for (int s = 0; s < result.size(); s++) {
-                var rows = result.get(s).rows();
-                for (int r = 0; r < rows.size(); r++) {
-                    for (var cell : rows.get(r).others()) {
-                        gathered.get(s).get(r).add(cells.computeIfAbsent(cell, c -> c));
-                    }
-                }
-            }
-        }
-        List<Answer> out = new ArrayList<>();
-        for (int s = 0; s < first.size(); s++) {
-            var answer = first.get(s);
-            List<Row> rows = new ArrayList<>();
-            for (int r = 0; r < answer.rows().size(); r++) {
-                Row row = answer.rows().get(r);
-                var own = row.entry() == null ? null : cells.computeIfAbsent(row.entry(), c -> c);
-                rows.add(new Row(row.entryRule(), row.sourceProven(), row.destination(), row.addresses(), row.services(),
-                        row.state(), own, List.copyOf(gathered.get(s).get(r))));
-            }
-            out.add(new Answer(answer.entryRules(), answer.destinationAnyLeftOut(), rows, answer.rowsLeftOut()));
-        }
-        return out;
     }
 
     // ------------------------------------------------------------------ notices

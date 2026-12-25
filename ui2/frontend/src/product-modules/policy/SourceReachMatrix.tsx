@@ -1,4 +1,4 @@
-import { Fragment, useMemo, useState, type ReactNode } from "react";
+import { Fragment, useEffect, useMemo, useState, type ReactNode } from "react";
 import {
   Box, Button, ButtonBase, Checkbox, Dialog, DialogActions, DialogContent, DialogTitle, FormControlLabel, Stack, Table,
   TableBody, TableCell, TableHead, TableRow, TextField, ToggleButton, ToggleButtonGroup, Typography,
@@ -140,6 +140,7 @@ function MatrixRow({ answer, row, columns, filter, open }: {
               : found.kind === "entry" ? <Muted>entry policy</Muted>
               : found.kind === "not-read" ? <ValueChip value="UNKNOWN" />
               : found.kind === "not-compared" ? <Muted>not compared</Muted>
+              : found.kind === "not-evaluated" ? <Muted>not evaluated</Muted>
               : <><Box component="span" aria-hidden="true" sx={{ color: m3.onSurfaceVar }}>—</Box>
                   <Box component="span" sx={{ position: "absolute", width: 1, height: 1, overflow: "hidden", clip: "rect(0 0 0 0)" }}>not in front of this destination</Box></>}
           </TableCell>
@@ -149,7 +150,12 @@ function MatrixRow({ answer, row, columns, filter, open }: {
   );
 }
 
-export function SourceReachMatrix({ answer }: { readonly answer: SourceReachAnswer }) {
+export function SourceReachMatrix({ answer, waiting, evaluateAll }: {
+  readonly answer: SourceReachAnswer;
+  /** Another computation of this answer is under way; all firewalls are asked for after it. */
+  readonly waiting: boolean;
+  readonly evaluateAll: () => void;
+}) {
   const [filter, setFilter] = useState<MatrixFilter>(DEFAULT_FILTER);
   const [limit, setLimit] = useState(ROW_STEP);
   const [selected, setSelected] = useState<Selected | null>(null);
@@ -158,6 +164,11 @@ export function SourceReachMatrix({ answer }: { readonly answer: SourceReachAnsw
   const hidden = filter.problemsOnly ? answer.rows.filter(row => isUndecided(row.result) && !rows.includes(row)).length : 0;
   const shown = rows.slice(0, limit);
   const change = (next: Partial<MatrixFilter>) => { setFilter(previous => ({ ...previous, ...next })); setLimit(ROW_STEP); };
+  const wantsAll = filter.scope === "all" && !answer.allFirewalls;
+  // Asked once per answer: a failed request is asked again only when "All firewalls" is chosen again.
+  useEffect(() => {
+    if (wantsAll && !waiting) evaluateAll();
+  }, [wantsAll, waiting, answer]); // eslint-disable-line react-hooks/exhaustive-deps
 
   return (
     <Stack gap={1.5}>
