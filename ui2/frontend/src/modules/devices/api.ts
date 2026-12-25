@@ -270,6 +270,30 @@ export function readGenericDevice(deviceId: string, query: GenericTableQuery = {
   return call(`/api/v2/generic-devices/${encodeURIComponent(deviceId)}${suffix ? `?${suffix}` : ""}`, "GET");
 }
 
+/** An APIC's contracts as who may talk to whom, or the groups without a contract; the service pages and searches. */
+export interface AciContractsAnswer {
+  readonly limit: number;
+  readonly table: GenericDeviceTable;
+  readonly found_groups: readonly string[];
+  readonly found_more: number;
+  readonly address_note: string | null;
+}
+
+export interface AciContractsQuery {
+  readonly no_contract?: boolean;
+  readonly address?: string;
+  readonly offset?: number;
+}
+
+export function readAciContracts(deviceId: string, query: AciContractsQuery = {}): Promise<AciContractsAnswer> {
+  const params = new URLSearchParams();
+  if (query.no_contract) params.set("no_contract", "true");
+  if (query.address) params.set("address", query.address);
+  if (query.offset) params.set("offset", String(query.offset));
+  const suffix = params.toString();
+  return call(`/api/v2/generic-devices/${encodeURIComponent(deviceId)}/contracts${suffix ? `?${suffix}` : ""}`, "GET");
+}
+
 export type SwitchConfigSectionKey = "interfaces" | "vrfs" | "routes" | "access_lists" | "other";
 
 export interface SwitchConfigVersion {
