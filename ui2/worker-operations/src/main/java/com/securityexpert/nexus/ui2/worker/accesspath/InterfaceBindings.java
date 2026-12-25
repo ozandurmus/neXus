@@ -79,10 +79,13 @@ final class InterfaceBindings {
         return out;
     }
 
-    /** {@code inbound}, {@code outbound}, or {@code null} for anything else. */
+    /**
+     * {@code inbound}, {@code outbound}, or {@code null} for anything else. The interface list writes {@code INSIDE} for a list
+     * bound with {@code access-group ... in}. The meaning of {@code OUTSIDE} is not proven, so it is not a direction here.
+     */
     private static String direction(String word) {
         return switch (word == null ? "" : word.strip().toLowerCase(Locale.ROOT)) {
-            case "in", "inbound" -> "inbound";
+            case "in", "inbound", "inside" -> "inbound";
             case "out", "outbound" -> "outbound";
             default -> null;
         };

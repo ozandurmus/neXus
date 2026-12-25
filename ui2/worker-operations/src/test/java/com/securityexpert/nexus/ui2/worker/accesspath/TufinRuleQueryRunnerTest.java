@@ -408,6 +408,16 @@ class TufinRuleQueryRunnerTest {
     }
 
     @Test
+    void theInterfaceListWritesInsideForAnInboundList() {
+        asa(interfaces(iface("outside", "acl-one", "INSIDE", false), iface("outside", "peer-a,peer-b", "OUTSIDE", false),
+                iface("inside", "acl-two", "OUTSIDE", false)));
+
+        assertBound("synthetic-1");
+        assertTrue(store.firewalls.get(1).summaryJson().contains("\"LIST_NOT_BOUND\":1"),
+                store.firewalls.get(1).summaryJson());
+    }
+
+    @Test
     void anEmptyOrUnknownDirectionIsNotGuessed() {
         asa(interfaces(iface("outside", "acl-one", "", false), iface("outside", "acl-two", "sideways", false)));
 
