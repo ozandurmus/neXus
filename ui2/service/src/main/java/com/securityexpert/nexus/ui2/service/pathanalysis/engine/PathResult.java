@@ -102,14 +102,23 @@ public record PathResult(PathQuery query, String topologySnapshotId, Instant com
             Tuple packetOut, Optional<RouteUsed> route, Optional<NatApplied> nat, Optional<Security> security,
             Optional<Security> postNatSecurity, boolean policyStale, Optional<Instant> policyCollectedAt,
             String ownVerdict, String verdict, String reason, List<String> reasons, List<String> caveats,
-            List<String> notes, Set<String> flags, Optional<HopPolicyEvaluator.ExpiredSkip> skippedExpired) {
+            List<String> notes, Set<String> flags, Optional<HopPolicyEvaluator.ExpiredSkip> skippedExpired,
+            Optional<SwitchUnit> switchUnit) {
         public Hop {
             skippedExpired = skippedExpired == null ? Optional.empty() : skippedExpired;
+            switchUnit = switchUnit == null ? Optional.empty() : switchUnit;
             reasons = List.copyOf(reasons);
             caveats = List.copyOf(caveats);
             notes = List.copyOf(notes);
             flags = Set.copyOf(flags);
         }
+    }
+
+    /**
+     * What a switch hop shows beyond its node id: the name the device list shows (raw here, masked by the response
+     * layer) and when the switch evidence it forwarded on was read.
+     */
+    public record SwitchUnit(String deviceId, Optional<String> name, Instant evidenceAt) {
     }
 
     /**
@@ -138,9 +147,10 @@ public record PathResult(PathQuery query, String topologySnapshotId, Instant com
      * ({@code reverseTranslated}); the destination port of return traffic is the unmodelled source port.
      */
     public record ReturnHop(int index, String nodeId, String source, String destination, boolean reverseTranslated,
-            Optional<RouteUsed> route, Endpoint egress, List<String> reasons) {
+            Optional<RouteUsed> route, Endpoint egress, List<String> reasons, Optional<SwitchUnit> switchUnit) {
         public ReturnHop {
             reasons = List.copyOf(reasons);
+            switchUnit = switchUnit == null ? Optional.empty() : switchUnit;
         }
     }
 

@@ -25,7 +25,7 @@ import {
   type PathValidation,
   type TopologySnapshotView,
 } from "../../../auth/adminApi";
-import { VendorBadge } from "../../../ui-kit/States";
+import { UnitBadge, unitName } from "./HopUnit";
 import { StatusPill } from "../../../ui-kit/StatusPill";
 import { MONO, m3 } from "../../../theme/m3Theme";
 import { LABEL_UPPER, RADIUS, TYPE } from "../../../theme/tokens";
@@ -443,7 +443,7 @@ export function buildPathDiagramModel(
       const verdictColor = HOP_VERDICT_SIDE[hop.verdict] ?? m3.outline;
       const deviceView = hopValidation(validation, vBranchId, branch, hop);
       const isHighlighted = highlightedHop?.branchId === branch.branch_id && highlightedHop?.hopIndex === hop.hop_index;
-      const safeNodeName = hop.node_id;
+      const safeNodeName = unitName(hop);
 
       if (!pathUnitFirstDiagramNode.has(hop.node_id)) {
         pathUnitFirstDiagramNode.set(hop.node_id, {
@@ -505,7 +505,7 @@ export function buildPathDiagramModel(
               }}
             >
               <Stack direction="row" spacing={0.75} alignItems="center" flexWrap="wrap" useFlexGap>
-                <VendorBadge vendor={hop.vendor} />
+                <UnitBadge hop={hop} />
                 <Typography component="span" sx={{ fontFamily: MONO, fontWeight: 700, fontSize: 12, color: m3.onSurface, overflowWrap: "anywhere" }}>
                   {safeNodeName}
                 </Typography>
@@ -662,7 +662,7 @@ export function buildPathDiagramModel(
         rb.hops.forEach((rh, rhIdx) => {
           const hopCol = Math.max(1, totalCols - rhIdx * 2);
           const returnHopId = `return-hop-${branch.branch_id}-${rbIdx}-${rh.hop_index}`;
-          const safeName = rh.node_id;
+          const safeName = unitName(rh);
           const asymmetric = retStatus === "ASYMMETRIC";
 
           nodes.push({

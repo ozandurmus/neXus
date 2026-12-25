@@ -96,7 +96,9 @@ final class PathComparator {
         Map<String, Firewall> byKey = new LinkedHashMap<>();
         Map<String, String> keyByNode = new LinkedHashMap<>();
         for (TopologyGraph.Node node : graph.nodes()) {
-            if (node.kind() == TopologyGraph.NodeKind.CLOUD || node.members().isEmpty()) continue;
+            // A switch is not a firewall: it has no policy, and Tufin's route lists firewalls only.
+            if (node.kind() == TopologyGraph.NodeKind.CLOUD || node.kind() == TopologyGraph.NodeKind.ROUTER
+                    || node.members().isEmpty()) continue;
             List<String> members = node.members().stream().map(TopologyGraph.Member::deviceId).sorted().toList();
             String key = node.clusterMemberRef().map(ref -> "c:" + ref).orElseGet(() -> "d:" + members.get(0)) + "|"
                     + node.context();
@@ -355,6 +357,7 @@ final class PathComparator {
     private static List<String> sequence(PathResult.Branch branch, Map<String, Firewall> byNode) {
         List<String> out = new ArrayList<>();
         for (PathResult.Hop hop : branch.hops()) {
+            if (hop.switchUnit().isPresent()) continue; // Tufin's route lists firewalls only
             Firewall firewall = byNode.get(hop.nodeId());
             String key = firewall == null ? hop.nodeId() : firewall.key();
             if (out.isEmpty() || !out.get(out.size() - 1).equals(key)) out.add(key);

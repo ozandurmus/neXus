@@ -30,6 +30,11 @@ public interface DeviceInventoryRepository {
     /** The newest run for one device, fully reassembled with its contexts, or empty if none was ever recorded. */
     Optional<InventoryRun> findLatestRun(String deviceId);
 
+    /** One run by its id, fully reassembled, or empty. */
+    default Optional<InventoryRun> findRun(String runId) {
+        return Optional.empty();
+    }
+
     /** True when the device has at least one recorded run; reads no child rows. */
     default boolean hasRun(String deviceId) {
         return findLatestRun(deviceId).isPresent();

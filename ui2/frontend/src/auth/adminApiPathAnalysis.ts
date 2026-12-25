@@ -97,6 +97,9 @@ export interface PathHop {
   readonly caveats: readonly string[];
   readonly notes: readonly string[];
   readonly flags: readonly string[];
+  /** Switch hops (`node_kind` ROUTER) only: the name the device list shows and when the switch's routes were read. */
+  readonly hostname?: string | null;
+  readonly evidence_collected_at?: string | null;
 }
 export interface PathReturnHop {
   readonly hop_index: number;
@@ -107,6 +110,9 @@ export interface PathReturnHop {
   readonly route: PathRoute | null;
   readonly egress: PathEndpoint;
   readonly reasons: readonly string[];
+  readonly device_id?: string | null;
+  readonly hostname?: string | null;
+  readonly evidence_collected_at?: string | null;
 }
 export interface PathReturnBranch { readonly termination: string; readonly return_status: string; readonly hops: readonly PathReturnHop[] }
 export interface PathReturnPath { readonly return_status: string; readonly return_reason: string; readonly branches: readonly PathReturnBranch[] }

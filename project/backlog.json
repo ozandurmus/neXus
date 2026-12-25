@@ -1043,6 +1043,15 @@
       "priority": "P2",
       "target": "",
       "note": ""
+    },
+    {
+      "id": "topology_network_map_drawing",
+      "category": "topology",
+      "title": "Network map drawn from the path topology (switches, load balancers, path exits)",
+      "status": "planned",
+      "priority": "P2",
+      "target": "PO 2026-12-24",
+      "note": ""
     }
   ]
 }

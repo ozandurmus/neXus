@@ -43,6 +43,7 @@ import com.securityexpert.nexus.ui2.service.pathanalysis.topology.TopologyInput;
 import com.securityexpert.nexus.ui2.service.policy.HopNatEvaluator;
 import com.securityexpert.nexus.ui2.service.policy.HopPolicyEvaluator;
 import com.securityexpert.nexus.ui2.service.policy.HopPolicyEvaluator.Tuple;
+import com.securityexpert.nexus.ui2.service.report.Freshness;
 
 /**
  * Stage A4 path engine (PATH_ANALYSIS_DESIGN.md §5 and §7 A4, FROZEN; F§4.1/4.2/4.7 adopted; PO record 2026-11-03
@@ -73,6 +74,9 @@ import com.securityexpert.nexus.ui2.service.policy.HopPolicyEvaluator.Tuple;
  * applied it. If the return crosses a stateful unit (every Phase A unit is one) the forward path did not, or skips one
  * it did, the branch is {@code ASYMMETRIC}: never ALLOWED -- UNKNOWN with {@code OUT_OF_STATE_DROP_LIKELY}. A return walk
  * that ends without proving either way leaves the allow caveated ({@code RETURN_PATH_UNPROVEN}).</p>
+ *
+ * <p><b>Switches</b> ({@code ROUTER} nodes) forward by their routes only: no policy, no deny, no state for the return
+ * path check, and a branch crossing no firewall is never allowed.</p>
  *
  * <p><b>Bounds.</b> Hop limit, loop detection on (unit, packet), a work budget counting unit visits forward and back.
  * Bad data never throws: an unexpected failure is {@code UNKNOWN (ENGINE_DATA_ERROR)} with no detail, so no value can
@@ -242,6 +246,12 @@ public final class PathEngine {
                         }
                     }
                 }
+                // A switch that only stands by for a virtual address another switch holds here is not the gateway.
+                List<Start> gateways = found.stream().filter(st -> !standby(st.ingress().orElseThrow().segmentId(),
+                        st.node().nodeId())).toList();
+                if (!gateways.isEmpty()) {
+                    found = new ArrayList<>(gateways);
+                }
                 found.sort(Comparator.comparing((Start st) -> st.node().nodeId()));
                 List<IngressCandidate> candidates = found.stream().map(st -> candidate(st.node(), st.ingress())).toList();
                 if (longest.size() > 1) {
@@ -368,6 +378,10 @@ public final class PathEngine {
             }
             if (node.flags().contains(NodeFlag.HA_ROUTE_DRIFT)) {
                 notes.add(HA_ROUTE_DRIFT); // informational only (design §4 amendment 2026-11-04)
+            }
+            if (node.kind() == NodeKind.ROUTER) {
+                return router(new Context(node, ingress, tuple, index, tainted, nodeReasons, caveats, notes,
+                        Optional.empty(), null));
             }
             boolean checkPoint = TopologyInput.VENDOR_CHECK_POINT.equals(node.vendor());
             boolean paloAlto = TopologyInput.VENDOR_PALO_ALTO.equals(node.vendor());
@@ -522,6 +536,88 @@ public final class PathEngine {
             return out;
         }
 
+        /**
+         * A switch (switch-nodes amendment 2026-12-24): routing only. No policy is asked and the packet is unchanged;
+         * the hop neither allows nor denies, and anything that stops the walk here makes it UNKNOWN.
+         */
+        private List<Choice> router(Context ctx) {
+            Node node = ctx.node();
+            long destination = host(ctx.tuple().destination());
+            RouteLookup.Result lookup = RouteLookup.lookup(node, destination);
+            List<Choice> out = new ArrayList<>();
+            if (lookup.routes().isEmpty()) {
+                Step stop = new Stop(NO_ROUTE, Optional.empty());
+                out.add(new Choice(routerHop(ctx, Optional.empty(), stop, lookup.taints(), false), stop));
+                return out;
+            }
+            for (InventoryRoute route : lookup.routes()) {
+                Step step = step(node, route, destination);
+                out.add(new Choice(routerHop(ctx, Optional.of(route), step, lookup.taints(), lookup.ecmp()), step));
+            }
+            return out;
+        }
+
+        private Hop routerHop(Context ctx, Optional<InventoryRoute> route, Step step, List<String> taints, boolean ecmp) {
+            Node node = ctx.node();
+            List<String> reasons = new ArrayList<>(taints);
+            if (step instanceof Stop stop) {
+                reasons.add(stop.reason());
+            }
+            List<String> notes = new ArrayList<>(ctx.notes());
+            if (step instanceof Exit
+                    && route.flatMap(r -> Ipv4Prefix.parse(r.destination().strip())).filter(p -> p.length() == 0).isPresent()) {
+                notes.add(EXIT_VIA_DEFAULT_ROUTE);
+            }
+            List<String> caveats = new ArrayList<>(ctx.caveats());
+            caveats.add(SWITCH_ACL_NOT_READ);
+            Optional<PathResult.SwitchUnit> unit = switchUnit(node);
+            if (unit.filter(u -> u.evidenceAt().plus(Freshness.STALE_AFTER).isBefore(computedAt)).isPresent()) {
+                caveats.add(SWITCH_EVIDENCE_STALE);
+            }
+            if (node.flags().contains(NodeFlag.SWITCH_EVIDENCE_INCOMPLETE)) {
+                caveats.add(SWITCH_EVIDENCE_INCOMPLETE);
+            }
+            if (node.flags().contains(NodeFlag.SWITCH_HSRP_NOT_READ)) {
+                caveats.add(SWITCH_HSRP_NOT_READ);
+            }
+            if (node.flags().contains(NodeFlag.SWITCH_NAT_PRESENT)) {
+                caveats.add(SWITCH_NAT_PRESENT);
+            }
+            String own = reasons.isEmpty() ? ROUTING_ONLY : UNKNOWN;
+            if (reasons.isEmpty()) {
+                reasons.add(ROUTING_ONLY);
+            }
+            String verdict = ctx.tainted() && !UNKNOWN.equals(own) ? CONDITIONAL : own;
+            Set<String> flags = new TreeSet<>();
+            node.flags().forEach(f -> flags.add(f.name()));
+            Optional<RouteUsed> used = route.map(r -> new RouteUsed(r.routeId(), r.destination(), r.nextHop(),
+                    r.interfaceName(), r.protocol(), r.nextHopKind(), ecmp));
+            return new Hop(ctx.index(), node.nodeId(), node.kind().name(), node.vendor(), node.context(), node.routingTable(),
+                    node.activeMemberDeviceId(), endpoint(ctx.ingress(), Optional.empty(), node),
+                    endpoint(egressOf(step), route.flatMap(InventoryRoute::interfaceName), node), ctx.tuple(), ctx.tuple(),
+                    used, Optional.empty(), Optional.empty(), Optional.empty(), false, Optional.empty(), own, verdict,
+                    reasons.get(0), dedupe(reasons), dedupe(caveats), dedupe(notes), flags, Optional.empty(), unit);
+        }
+
+        /** Present for a switch only; its member's collection time is the read time of the oldest class used. */
+        private static Optional<PathResult.SwitchUnit> switchUnit(Node node) {
+            if (node.kind() != NodeKind.ROUTER) {
+                return Optional.empty();
+            }
+            TopologyGraph.Member member = node.members().get(0);
+            return Optional.of(new PathResult.SwitchUnit(member.deviceId(), member.hostname(),
+                    member.collectedAt().orElseThrow()));
+        }
+
+        private boolean standby(String segmentId, String nodeId) {
+            return graph.standbyGateways().contains(new TopologyGraph.SegmentNode(segmentId, nodeId));
+        }
+
+        private boolean router(String nodeId) {
+            Node n = nodes.get(nodeId);
+            return n != null && n.kind() == NodeKind.ROUTER;
+        }
+
         private record Context(Node node, Optional<Attachment> ingress, Tuple tuple, int index, boolean tainted,
                 List<String> nodeReasons, List<String> caveats, List<String> notes,
                 Optional<HopPolicySource.Bound> bound, String unboundReason) {
@@ -623,7 +719,8 @@ public final class PathEngine {
             return new Hop(ctx.index(), node.nodeId(), node.kind().name(), node.vendor(), node.context(), node.routingTable(),
                     node.activeMemberDeviceId(), ingressEnd, egressEnd, ctx.tuple(), out, used, nat, pre, post, stale,
                     ctx.bound().flatMap(HopPolicySource.Bound::collectedAt), own, verdict, reason, dedupe(reasons),
-                    dedupe(caveats), dedupe(notes), flags, Optional.ofNullable(hop).map(HopPolicyEvaluator.Hop::skippedExpired));
+                    dedupe(caveats), dedupe(notes), flags, Optional.ofNullable(hop).map(HopPolicyEvaluator.Hop::skippedExpired),
+                    Optional.empty());
         }
 
         private static Security security(HopPolicyEvaluator.Verdict v) {
@@ -653,6 +750,18 @@ public final class PathEngine {
         /** What forwarding on {@code route} does with a packet to {@code destination} at {@code node}. Pure. */
         private Step step(Node node, InventoryRoute route, long destination) {
             Optional<String> kind = route.nextHopKind();
+            if (node.kind() == NodeKind.ROUTER) {
+                // A switch never denies; a next hop in another VRF and a path of unread shape are never followed.
+                if (kind.filter(InventoryRoute.NEXT_HOP_DISCARD::equals).isPresent()) {
+                    return new Stop(ROUTE_DISCARD, Optional.empty());
+                }
+                if (kind.filter(InventoryRoute.NEXT_HOP_NEXT_VR::equals).isPresent()) {
+                    return new Stop(NEXT_HOP_OTHER_VRF, Optional.empty());
+                }
+                if (kind.isEmpty() && !InventoryRoute.PROTOCOL_CONNECTED.equals(route.protocol())) {
+                    return new Stop(NEXT_HOP_KIND_UNKNOWN, Optional.empty());
+                }
+            }
             if (kind.filter(InventoryRoute.NEXT_HOP_DISCARD::equals).isPresent()) {
                 return new Drop();
             }
@@ -848,6 +957,7 @@ public final class PathEngine {
         private Branch branch(String id, Finished f) {
             List<Hop> hops = f.hops();
             boolean anyUnknown = hops.stream().anyMatch(h -> UNKNOWN.equals(h.ownVerdict()));
+            boolean switchesOnly = !hops.isEmpty() && hops.stream().allMatch(h -> h.switchUnit().isPresent());
             List<String> caveats = new ArrayList<>(), warnings = new ArrayList<>();
             hops.forEach(h -> caveats.addAll(h.caveats()));
             String verdict;
@@ -863,8 +973,8 @@ public final class PathEngine {
                     returnPath = ReturnPath.notComputed(BLOCKED);
                 }
                 case DELIVERED -> {
-                    verdict = anyUnknown ? UNKNOWN : ALLOWED;
-                    reason = anyUnknown ? UNKNOWN_HOP : ALL_HOPS_ALLOWED;
+                    verdict = anyUnknown || switchesOnly ? UNKNOWN : ALLOWED;
+                    reason = anyUnknown ? UNKNOWN_HOP : switchesOnly ? NO_FIREWALL_ON_PATH : ALL_HOPS_ALLOWED;
                     returnPath = returnPath(f);
                     if (ASYMMETRIC.equals(returnPath.status())) {
                         warnings.add(OUT_OF_STATE_DROP_LIKELY);
@@ -878,8 +988,8 @@ public final class PathEngine {
                 }
                 case EXITS_KNOWN_TOPOLOGY -> {
                     if (query.edgeMode()) {
-                        verdict = anyUnknown ? UNKNOWN : ALLOWED_TO_EDGE;
-                        reason = anyUnknown ? UNKNOWN_HOP : EXITS_KNOWN_TOPOLOGY;
+                        verdict = anyUnknown || switchesOnly ? UNKNOWN : ALLOWED_TO_EDGE;
+                        reason = anyUnknown ? UNKNOWN_HOP : switchesOnly ? NO_FIREWALL_ON_PATH : EXITS_KNOWN_TOPOLOGY;
                     } else {
                         verdict = UNKNOWN;
                         reason = EXITS_KNOWN_TOPOLOGY;
@@ -913,14 +1023,16 @@ public final class PathEngine {
             Set<String> forwardUnits = new TreeSet<>();
             Map<String, Hop> forwardAt = new HashMap<>();
             for (Hop h : f.hops()) {
-                forwardUnits.add(stateKey(nodes.get(h.nodeId())));
+                if (!router(h.nodeId())) {
+                    forwardUnits.add(stateKey(nodes.get(h.nodeId())));
+                }
                 forwardAt.putIfAbsent(h.nodeId(), h);
             }
             List<ReturnBranch> branches = new ArrayList<>();
             int[] started = {0};
             Set<String> seen = new HashSet<>();
             for (Attachment a : attachmentsOn(delivered.segmentId())) {
-                if (cloud(a.nodeId()) || !seen.add(a.nodeId())) {
+                if (cloud(a.nodeId()) || standby(a.segmentId(), a.nodeId()) || !seen.add(a.nodeId())) {
                     continue;
                 }
                 if (started[0]++ >= limits.maxBranches()) {
@@ -977,7 +1089,8 @@ public final class PathEngine {
             reasons.addAll(lookup.taints());
             if (lookup.routes().isEmpty()) {
                 List<ReturnHop> h = new ArrayList<>(hops);
-                h.add(new ReturnHop(hops.size() + 1, node.nodeId(), src, dst, reversed, Optional.empty(), Endpoint.NONE, reasons));
+                h.add(new ReturnHop(hops.size() + 1, node.nodeId(), src, dst, reversed, Optional.empty(), Endpoint.NONE, reasons,
+                        switchUnit(node)));
                 out.add(returnBranch(NO_ROUTE, h, forwardUnits));
                 return;
             }
@@ -997,7 +1110,7 @@ public final class PathEngine {
                 h.add(new ReturnHop(hops.size() + 1, node.nodeId(), src, dst, reversed,
                         Optional.of(new RouteUsed(route.routeId(), route.destination(), route.nextHop(), route.interfaceName(),
                                 route.protocol(), route.nextHopKind(), lookup.ecmp())),
-                        endpoint(egressOf(step), route.interfaceName(), node), reasons));
+                        endpoint(egressOf(step), route.interfaceName(), node), reasons, switchUnit(node)));
                 switch (step) {
                     case Deliver d -> out.add(returnBranch(DELIVERED, h, forwardUnits));
                     case Exit e -> out.add(returnBranch(EXITS_KNOWN_TOPOLOGY, h, forwardUnits));
@@ -1010,7 +1123,8 @@ public final class PathEngine {
 
         private ReturnBranch returnBranch(String termination, List<ReturnHop> hops, Set<String> forwardUnits) {
             Set<String> units = new TreeSet<>();
-            hops.forEach(h -> units.add(stateKey(nodes.get(h.nodeId()))));
+            // A switch keeps no connection state: it is not a unit of the return path check.
+            hops.stream().filter(h -> !router(h.nodeId())).forEach(h -> units.add(stateKey(nodes.get(h.nodeId()))));
             boolean extra = units.stream().anyMatch(u -> !forwardUnits.contains(u));
             boolean tainted = hops.stream().anyMatch(h -> !h.reasons().isEmpty());
             String status;

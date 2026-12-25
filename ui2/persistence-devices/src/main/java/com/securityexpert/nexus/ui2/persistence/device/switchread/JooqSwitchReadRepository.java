@@ -69,6 +69,60 @@ public final class JooqSwitchReadRepository implements SwitchReadRepository {
     }
 
     @Override
+    public Map<String, Map<String, ClassRead>> latestClassReads(List<String> deviceIds, List<String> rowIds) {
+        return transactions.inTransaction(dsl -> {
+            Map<String, Map<String, ClassRead>> out = new LinkedHashMap<>();
+            // Run and row tables only; the facts are read per class by run id when a topology is built.
+            for (String deviceId : deviceIds) {
+                Map<String, ClassRead> classes = new LinkedHashMap<>();
+                for (Record r : dsl.fetch("select distinct on (r.row_id) r.row_id, s.run_id, s.inventory_run_id, r.read_at, "
+                        + "r.skipped_count from switch_read_row r join switch_read_run s on s.run_id = r.run_id "
+                        + "where s.device_id = {0} and r.outcome = 'OK' order by r.row_id, r.read_at desc, s.run_id desc",
+                        deviceId)) {
+                    String rowId = r.get("row_id", String.class);
+                    if (rowIds.contains(rowId)) {
+                        classes.put(rowId, new ClassRead(r.get("run_id", String.class),
+                                Optional.ofNullable(r.get("inventory_run_id", String.class)),
+                                r.get("read_at", Timestamp.class).toInstant(), r.get("skipped_count", Integer.class)));
+                    }
+                }
+                if (!classes.isEmpty()) out.put(deviceId, classes);
+            }
+            return out;
+        });
+    }
+
+    @Override
+    public List<HsrpGroup> hsrpGroups(String runId) {
+        return transactions.inTransaction(dsl -> dsl.fetch("select interface_name, group_no, ipv6, priority, preempt, state, "
+                + "virtual_address from switch_hsrp_group where run_id = {0} order by ordinal", runId)
+                .stream().map(r -> new HsrpGroup(r.get("interface_name", String.class), r.get("group_no", Integer.class),
+                        r.get("ipv6", Boolean.class), Optional.ofNullable(r.get("priority", Integer.class)),
+                        r.get("preempt", Boolean.class), r.get("state", String.class),
+                        Optional.ofNullable(r.get("virtual_address", String.class))))
+                .toList());
+    }
+
+    @Override
+    public List<Feature> features(String runId) {
+        return transactions.inTransaction(dsl -> dsl.fetch("select feature, state from switch_feature where run_id = {0}", runId)
+                .stream().map(r -> new Feature(r.get("feature", String.class), r.get("state", String.class)))
+                .toList());
+    }
+
+    @Override
+    public Map<String, String> routeSources(String inventoryRunId) {
+        return transactions.inTransaction(dsl -> {
+            Map<String, String> out = new LinkedHashMap<>();
+            for (Record r : dsl.fetch("select d.route_id, d.source from switch_route_detail d join device_route x "
+                    + "on x.route_id = d.route_id where x.run_id = {0} and d.source is not null", inventoryRunId)) {
+                out.put(r.get("route_id", String.class), r.get("source", String.class));
+            }
+            return out;
+        });
+    }
+
+    @Override
     public Map<String, Summary> summaries(List<String> deviceIds) {
         return transactions.inTransaction(dsl -> {
             Map<String, Summary> out = new LinkedHashMap<>();

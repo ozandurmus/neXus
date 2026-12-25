@@ -10,8 +10,10 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
 import com.securityexpert.nexus.ui2.persistence.TransactionBoundary;
+import com.securityexpert.nexus.ui2.persistence.device.DeviceDeclaredNameRepository;
 import com.securityexpert.nexus.ui2.persistence.device.DeviceRepository;
 import com.securityexpert.nexus.ui2.persistence.device.inventory.DeviceInventoryRepository;
+import com.securityexpert.nexus.ui2.persistence.device.switchread.JooqSwitchReadRepository;
 
 /** Path analysis stage A3 composition: the V186 repository and the in-memory topology service. */
 @Configuration
@@ -28,13 +30,30 @@ public class TopologyConfiguration {
         return new PolicyManagementVsSource(transactionBoundary, mapper);
     }
 
+    /**
+     * Switches as routing nodes (switch-nodes amendment 2026-12-24, DRAFT). Off until the Product Owner accepts it on a
+     * measured result; off means no switch row is read and the topology is unchanged.
+     */
+    @Bean
+    public SwitchTopologySource switchTopologySource(
+            @Value("${ui2.topology.switch-nodes.enabled:false}") boolean enabled, DeviceRepository deviceRepository,
+            DeviceDeclaredNameRepository declaredNames, DeviceInventoryRepository deviceInventoryRepository,
+            TransactionBoundary transactionBoundary) {
+        return enabled
+                ? new StoredSwitchTopologySource(deviceRepository, declaredNames, deviceInventoryRepository,
+                        new JooqSwitchReadRepository(transactionBoundary))
+                : SwitchTopologySource.NONE;
+    }
+
     @Bean
     public TopologyService topologyService(DeviceRepository deviceRepository,
             DeviceInventoryRepository deviceInventoryRepository, TopologyRepository topologyRepository,
             ManagementVsSource managementVsSource,
-            org.springframework.beans.factory.ObjectProvider<InterfaceNameSource> interfaceNameSource) {
+            org.springframework.beans.factory.ObjectProvider<InterfaceNameSource> interfaceNameSource,
+            SwitchTopologySource switchTopologySource) {
         return new TopologyService(deviceRepository, deviceInventoryRepository, topologyRepository, Clock.systemUTC(),
-                managementVsSource, interfaceNameSource.getIfAvailable(() -> InterfaceNameSource.NONE));
+                managementVsSource, interfaceNameSource.getIfAvailable(() -> InterfaceNameSource.NONE),
+                switchTopologySource);
     }
 
     /**

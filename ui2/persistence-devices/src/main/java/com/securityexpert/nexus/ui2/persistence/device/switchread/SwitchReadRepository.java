@@ -85,7 +85,30 @@ public interface SwitchReadRepository {
         public static final Summary NEVER = new Summary(Optional.empty(), Optional.empty(), List.of());
     }
 
+    /** The newest {@code OK} row of one class of a device, and the run that holds that class's facts. */
+    record ClassRead(String runId, Optional<String> inventoryRunId, Instant readAt, int skippedCount) {}
+
     void save(Run run, String actorFingerprint, String actionId);
+
+    /** For each device, the newest {@code OK} read of every class named in {@code rowIds} that has one, by row id. */
+    default Map<String, Map<String, ClassRead>> latestClassReads(List<String> deviceIds, List<String> rowIds) {
+        return Map.of();
+    }
+
+    /** The HSRP groups one run stored. */
+    default List<HsrpGroup> hsrpGroups(String runId) {
+        return List.of();
+    }
+
+    /** The feature states one run stored. */
+    default List<Feature> features(String runId) {
+        return List.of();
+    }
+
+    /** Route id to the vendor's source class, for the routes of one inventory run; routes without one are absent. */
+    default Map<String, String> routeSources(String inventoryRunId) {
+        return Map.of();
+    }
 
     /** One entry per device that has at least one run. */
     Map<String, Summary> summaries(List<String> deviceIds);
