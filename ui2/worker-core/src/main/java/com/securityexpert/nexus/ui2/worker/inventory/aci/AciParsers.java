@@ -73,6 +73,13 @@ public final class AciParsers {
             Map.entry("eigrp", 88), Map.entry("ospfigp", 89), Map.entry("pim", 103), Map.entry("l2tp", 115));
     private static final Map<String, Integer> PORTS = Map.of("ftpData", 20, "ssh", 22, "smtp", 25, "dns", 53, "http", 80,
             "pop3", 110, "https", 443, "rtsp", 554);
+    // The documented values of vzEntry (Cisco model metadata, class vz:Entry), kept as the fabric writes them.
+    private static final Map<String, String> ICMPV4_TYPES = same("unspecified", "echo-rep", "dst-unreach", "src-quench", "echo",
+            "time-exceeded");
+    private static final Map<String, String> ICMPV6_TYPES = same("unspecified", "dst-unreach", "time-exceeded", "echo-req",
+            "echo-rep", "nbr-solicit", "nbr-advert", "redirect");
+    private static final Map<String, String> DSCP = same("unspecified", "CS0", "CS1", "CS2", "CS3", "CS4", "CS5", "CS6", "CS7",
+            "AF11", "AF12", "AF13", "AF21", "AF22", "AF23", "AF31", "AF32", "AF33", "AF41", "AF42", "AF43", "EF", "VA");
 
     public static final Parser<Vrf> VRFS = new Parser<>(Row.A1, "fvCtx.dn fvCtx.pcEnfPref fvCtx.pcEnfDir",
             (n, seen) -> new Vrf(dn(n), word(n, "pcEnfPref", words(Enforcement.class)),
@@ -86,10 +93,11 @@ public final class AciParsers {
 
     public static final Parser<Epg> EPGS = new Parser<>(Row.A3,
             "fvAEPg.dn fvAEPg.pcEnfPref fvAEPg.prefGrMemb fvAEPg.isAttrBasedEPg fvRsBd.tDn fvRsProv.tDn fvRsProv.matchT "
-                    + "fvRsCons.tDn fvSubnet.ip",
+                    + "fvRsCons.tDn fvSubnet.ip fvAEPg.shutdown",
             (n, seen) -> new Epg(dn(n), word(n, "pcEnfPref", words(Enforcement.class)),
                     word(n, "prefGrMemb", words(GroupMembership.class)), flag(n, "isAttrBasedEPg"), relation(n, "fvRsBd"),
-                    providers(n), consumers(n), n.children("fvSubnet").stream().map(s -> prefix(s, "ip")).toList()));
+                    providers(n), consumers(n), n.children("fvSubnet").stream().map(s -> prefix(s, "ip")).toList(),
+                    flag(n, "shutdown")));
 
     public static final Parser<L3Out> L3OUTS = new Parser<>(Row.A4, "l3extOut.dn l3extRsEctx.tDn",
             (n, seen) -> new L3Out(dn(n), relation(n, "l3extRsEctx")));
@@ -120,14 +128,19 @@ public final class AciParsers {
     public static final Parser<Contract> CONTRACTS = new Parser<>(Row.A8,
             "vzBrCP.dn vzBrCP.scope vzSubj.revFltPorts vzSubj.consMatchT vzSubj.provMatchT vzRsSubjFiltAtt.tDn "
                     + "vzRsSubjFiltAtt.action vzRsSubjGraphAtt.tDn vzRsFiltAtt.tDn vzRsInTermGraphAtt.tDn "
-                    + "vzRsOutTermGraphAtt.tDn",
+                    + "vzRsOutTermGraphAtt.tDn vzRsSubjFiltAtt.priorityOverride vzRsFiltAtt.action "
+                    + "vzRsFiltAtt.priorityOverride",
             (n, seen) -> new Contract(dn(n), word(n, "scope", words(ContractScope.class)),
                     n.children("vzSubj").stream().map(AciParsers::subject).toList()));
 
     public static final Parser<FilterEntry> FILTER_ENTRIES = new Parser<>(Row.A9,
-            "vzEntry.dn vzEntry.etherT vzEntry.prot vzEntry.dFromPort vzEntry.dToPort vzEntry.sFromPort vzEntry.sToPort",
+            "vzEntry.dn vzEntry.etherT vzEntry.prot vzEntry.dFromPort vzEntry.dToPort vzEntry.sFromPort vzEntry.sToPort "
+                    + "vzEntry.tcpRules vzEntry.stateful vzEntry.applyToFrag vzEntry.icmpv4T vzEntry.icmpv6T "
+                    + "vzEntry.matchDscp",
             (n, seen) -> new FilterEntry(dn(n), word(n, "etherT", etherTypes()), protocol(n), port(n, "dFromPort"),
-                    port(n, "dToPort"), port(n, "sFromPort"), port(n, "sToPort")));
+                    port(n, "dToPort"), port(n, "sFromPort"), port(n, "sToPort"), bits(n, "tcpRules", TcpRule.class),
+                    flag(n, "stateful"), flag(n, "applyToFrag"), word(n, "icmpv4T", ICMPV4_TYPES),
+                    word(n, "icmpv6T", ICMPV6_TYPES), word(n, "matchDscp", DSCP)));
 
     public static final Parser<VrfWide> VRF_WIDE = new Parser<>(Row.A10,
             "vzAny.dn vzAny.prefGrMemb vzRsAnyToProv.tDn vzRsAnyToProv.matchT vzRsAnyToCons.tDn",
@@ -211,13 +224,22 @@ public final class AciParsers {
 
     private static Subject subject(Node n) {
         return new Subject(flag(n, "revFltPorts"), word(n, "consMatchT", MATCH), word(n, "provMatchT", MATCH),
-                n.children("vzRsSubjFiltAtt").stream()
-                        .map(f -> new FilterRef(opaque(f, "tDn"), word(f, "action", words(FilterAction.class)))).toList(),
+                filterRefs(n, "vzRsSubjFiltAtt"),
                 targets(n, "vzRsSubjGraphAtt"),
                 n.children("vzInTerm").stream()
-                        .map(t -> new Term(targets(t, "vzRsFiltAtt"), targets(t, "vzRsInTermGraphAtt"))).toList(),
+                        .map(t -> new Term(filterRefs(t, "vzRsFiltAtt"), targets(t, "vzRsInTermGraphAtt"))).toList(),
                 n.children("vzOutTerm").stream()
-                        .map(t -> new Term(targets(t, "vzRsFiltAtt"), targets(t, "vzRsOutTermGraphAtt"))).toList());
+                        .map(t -> new Term(filterRefs(t, "vzRsFiltAtt"), targets(t, "vzRsOutTermGraphAtt"))).toList());
+    }
+
+    private static List<FilterRef> filterRefs(Node n, String childClass) {
+        return n.children(childClass).stream().map(f -> new FilterRef(opaque(f, "tDn"),
+                word(f, "action", words(FilterAction.class)),
+                word(f, "priorityOverride", words(PriorityOverride.class)))).toList();
+    }
+
+    private static Map<String, String> same(String... words) {
+        return Arrays.stream(words).collect(Collectors.toUnmodifiableMap(w -> w, w -> w));
     }
 
     private static Map<String, EtherType> etherTypes() {

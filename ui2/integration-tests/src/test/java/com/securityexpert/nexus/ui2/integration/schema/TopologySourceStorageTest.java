@@ -309,6 +309,61 @@ class TopologySourceStorageTest {
     }
 
     @Test
+    void theContractDetailColumnsAreWrittenReadBackAndRefuseFreeText() throws SQLException {
+        String apic = device("cisco_apic");
+        Sealed tenant = seal(Namespace.TENANT, "synthetic-tenant");
+        Sealed epg = seal(Namespace.EPG, "synthetic-epg-dn");
+        var contract = seal(Namespace.CONTRACT, "synthetic-contract-dn").key();
+        var subject = seal(Namespace.SUBJECT, "synthetic-subject").key();
+        var filter = seal(Namespace.FILTER, "synthetic-filter").key();
+        var profile = seal(Namespace.APPLICATION_PROFILE, "synthetic-profile-dn").key();
+        run(apic, SourceKind.ACI_APIC, AT, List.of(
+                ok(Request.A1, AT, new TopologyRow.AciObject("VRF", seal(Namespace.VRF, "synthetic-vrf-dn"), tenant, null,
+                        "enforced", null, null, null, "ingress", null, null)),
+                ok(Request.A3, AT,
+                        new TopologyRow.AciObject("EPG", epg, tenant, null, "unenforced", "no", "no", null, null, profile,
+                                "yes"),
+                        new TopologyRow.ContractRelation(epg.key(), "PROVIDES", contract, "AtmostOne")),
+                ok(Request.A8, AT, new TopologyRow.ContractClause(contract, subject, "FILTER", "IN", filter, null, "yes", null,
+                        "level2", "All", "UNKNOWN")),
+                ok(Request.A9, AT, new TopologyRow.FilterEntry(filter, "ip", "6", "unspecified", "unspecified", "443", "443",
+                        List.of("ack", "syn"), "yes", "unknown", "echo", "UNKNOWN", "CS6"))));
+
+        Snapshot read = repository.read(apic);
+        assertEquals("ingress", read.rows("ts_aci_object").get(0).get("enforcement_direction"));
+        Map<String, String> group = read.rows("ts_aci_object").get(1);
+        assertEquals(profile.hex(), group.get("app_profile_key"));
+        assertEquals("yes", group.get("shut_down"));
+        assertEquals("AtmostOne", read.rows("ts_contract_relation").get(0).get("match_type"));
+        Map<String, String> clause = read.rows("ts_contract_clause").get(0);
+        assertEquals("level2", clause.get("priority_override"));
+        assertEquals("All", clause.get("consumer_match"));
+        assertEquals("UNKNOWN", clause.get("provider_match"));
+        assertEquals(null, clause.get("action"), "not present");
+        Map<String, String> entry = read.rows("ts_filter_entry").get(0);
+        assertEquals("[\"ack\", \"syn\"]", entry.get("tcp_rules"));
+        assertEquals("yes", entry.get("stateful"));
+        assertEquals("unknown", entry.get("apply_to_fragments"));
+        assertEquals("echo", entry.get("icmpv4_type"));
+        assertEquals("UNKNOWN", entry.get("icmpv6_type"));
+        assertEquals("CS6", entry.get("dscp"));
+        assertFalse(read.masked(address -> address).rows("ts_aci_object").get(1).containsKey("app_profile_key"));
+
+        // A word the schema does not list is refused, so no description can be written into these columns.
+        Instant later = AT.plusSeconds(60);
+        for (TopologyRow free : List.of(
+                new TopologyRow.FilterEntry(filter, "ip", "6", null, null, null, null, List.of("payroll"), null, null, null,
+                        null, null),
+                new TopologyRow.FilterEntry(filter, "ip", "6", null, null, null, null, null, null, null, null, null,
+                        "payroll"))) {
+            String runId = repository.startRun(ACTOR, apic, SourceKind.ACI_APIC, later);
+            assertThrows(RuntimeException.class, () -> repository.finishRun(ACTOR, runId, later, null,
+                    List.of(ok(Request.A9, later, free))));
+        }
+        assertEquals(1, repository.read(apic).rows("ts_filter_entry").size());
+    }
+
+    @Test
     void aRunReplacesWhatAnsweredAndAFailedRequestKeepsItsRowsAndAge() throws SQLException {
         String apic = device("cisco_apic");
         run(apic, SourceKind.ACI_APIC, AT, apicRead(AT, "198.51.100.128/25"));

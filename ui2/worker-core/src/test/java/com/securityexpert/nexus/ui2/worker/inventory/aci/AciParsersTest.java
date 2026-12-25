@@ -201,6 +201,52 @@ class AciParsersTest {
         assertEquals(RoutingMode.REDIRECT, instance.nodes().get(0).routing().value());
     }
 
+    // ------------------------------------------------------------------ contract details of the same answers
+
+    @Test
+    void theContractDetailsOfTheApprovedAnswersAreKeptAsClosedWords() {
+        Epg epg = only(one(AciParsers.EPGS,
+                mo("fvAEPg", "'dn':'uni/tn-TANGO/ap-A/epg-E','shutdown':'yes','descr':'synthetic-marker'")));
+        assertTrue(epg.shutDown().value());
+
+        Contract contract = only(one(AciParsers.CONTRACTS, mo("vzBrCP", "'dn':'" + BRC_DN + "'",
+                mo("vzSubj", "'consMatchT':'None','provMatchT':'AtmostOne'",
+                        mo("vzRsSubjFiltAtt", "'tDn':'" + FLT_DN + "','action':'deny','priorityOverride':'level3'"),
+                        mo("vzInTerm", "'name':''", mo("vzRsFiltAtt",
+                                "'tDn':'" + FLT_DN + "','action':'permit','priorityOverride':'default'"))))));
+        Subject subject = contract.subjects().get(0);
+        assertEquals(MatchType.NONE, subject.consumerMatch().value());
+        assertEquals(PriorityOverride.LEVEL3, subject.filters().get(0).priorityOverride().value());
+        FilterRef term = subject.inTerms().get(0).filters().get(0);
+        assertEquals(FilterAction.PERMIT, term.action().value());
+        assertEquals(PriorityOverride.DEFAULT, term.priorityOverride().value());
+
+        FilterEntry entry = only(one(AciParsers.FILTER_ENTRIES, mo("vzEntry", "'dn':'" + FLT_DN + "/e-web',"
+                + "'tcpRules':'syn,ack','stateful':'yes','applyToFrag':'no','icmpv4T':'echo-rep','icmpv6T':'nbr-advert',"
+                + "'matchDscp':'AF11'")));
+        assertEquals(Set.of(TcpRule.SYN, TcpRule.ACK), entry.tcpRules().value());
+        assertTrue(entry.stateful().value());
+        assertFalse(entry.applyToFragments().value());
+        assertEquals("echo-rep", entry.icmpv4Type().value());
+        assertEquals("nbr-advert", entry.icmpv6Type().value());
+        assertEquals("AF11", entry.dscp().value());
+        assertFalse(epg.toString().contains("synthetic-marker"), "a description is not kept");
+    }
+
+    @Test
+    void aContractDetailThatIsUnknownOrMissingSaysWhich() {
+        FilterEntry odd = only(one(AciParsers.FILTER_ENTRIES, mo("vzEntry", "'dn':'" + FLT_DN + "/e-odd',"
+                + "'tcpRules':'syn,other','stateful':'maybe','icmpv4T':'ECHO','matchDscp':'46'")));
+        assertEquals(Unknown.UNKNOWN_WORD, odd.tcpRules().reason());
+        assertEquals(Unknown.UNKNOWN_WORD, odd.stateful().reason());
+        assertEquals(Unknown.UNKNOWN_WORD, odd.icmpv4Type().reason());
+        assertEquals(Unknown.UNKNOWN_WORD, odd.dscp().reason());
+        assertEquals(Unknown.MISSING, odd.applyToFragments().reason());
+        assertEquals(Unknown.MISSING, odd.icmpv6Type().reason());
+        assertEquals(Unknown.MISSING,
+                only(one(AciParsers.EPGS, mo("fvAEPg", "'dn':'uni/tn-TANGO/ap-A/epg-E'"))).shutDown().reason());
+    }
+
     // ------------------------------------------------------------------ empty, pages, unknowns, errors, limits
 
     @Test

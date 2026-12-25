@@ -511,6 +511,52 @@ class ApicSourceJobExecutorTest {
         assertEquals("FAILED", h.finalState);
     }
 
+    @Test
+    void theContractDetailsAreStoredAsWordsUnknownOrNotPresent() {
+        var h = enrolled();
+        h.apic.classes.put("fvCtx", one(mo("fvCtx", "'dn':'" + VRF + "','pcEnfDir':'sideways'")));
+        h.apic.classes.put("fvAEPg", one(mo("fvAEPg",
+                "'dn':'" + TENANT + "/ap-A/epg-ECHO','shutdown':'no','descr':'synthetic-marker'",
+                mo("fvRsBd", "'tDn':'" + BD + "'"), mo("fvRsProv", "'tDn':'" + BRC + "','matchT':'All'"),
+                mo("fvRsCons", "'tDn':'" + BRC + "'"))));
+        h.apic.classes.put("vzBrCP", one(mo("vzBrCP", "'dn':'" + BRC + "'", mo("vzSubj", "'consMatchT':'AtleastOne'",
+                mo("vzRsSubjFiltAtt", "'tDn':'" + FILTER + "','action':'deny','priorityOverride':'level1'"),
+                mo("vzInTerm", "'name':''", mo("vzRsFiltAtt", "'tDn':'" + FILTER + "','action':'deny'")),
+                mo("vzOutTerm", "'name':''", mo("vzRsFiltAtt", "'tDn':'" + FILTER + "','priorityOverride':'top'"))))));
+        h.apic.classes.put("vzEntry", one(mo("vzEntry",
+                "'dn':'" + FILTER + "/e-HTTPS','tcpRules':'est,other','stateful':'no','matchDscp':'EF'")));
+
+        h.read();
+
+        var vrf = (TopologyRow.AciObject) h.storage.rows(Request.A1).get(0);
+        assertEquals("UNKNOWN", vrf.enforcementDirection());
+        var epg = (TopologyRow.AciObject) h.storage.rows(Request.A3).get(0);
+        assertEquals("no", epg.shutDown());
+        assertTrue(epg.appProfile() != null, "the application profile of the dn is kept as a key");
+        var relations = h.storage.rows(Request.A3).stream().filter(r -> r instanceof TopologyRow.ContractRelation)
+                .map(r -> ((TopologyRow.ContractRelation) r).matchType()).toList();
+        assertEquals(java.util.Arrays.asList("All", null), relations, "a consumer relation has no match type");
+
+        var clauses = h.storage.rows(Request.A8).stream().filter(r -> r instanceof TopologyRow.ContractClause)
+                .map(r -> (TopologyRow.ContractClause) r).toList();
+        assertEquals(List.of("BOTH", "IN", "OUT"), clauses.stream().map(TopologyRow.ContractClause::direction).toList());
+        assertEquals("level1", clauses.get(0).priorityOverride());
+        assertEquals("deny", clauses.get(1).action());
+        assertEquals(null, clauses.get(1).priorityOverride(), "not present");
+        assertEquals(null, clauses.get(2).action(), "not present");
+        assertEquals("UNKNOWN", clauses.get(2).priorityOverride());
+        assertTrue(clauses.stream().allMatch(c -> "AtleastOne".equals(c.consumerMatch()) && c.providerMatch() == null));
+
+        var entry = (TopologyRow.FilterEntry) h.storage.rows(Request.A9).get(0);
+        assertEquals(List.of("UNKNOWN"), entry.tcpRules());
+        assertEquals("no", entry.stateful());
+        assertEquals("EF", entry.dscp());
+        assertEquals(null, entry.applyToFragments());
+        assertEquals(null, entry.icmpv4Type());
+        assertFalse(h.storage.results.values().stream().flatMap(r -> r.rows().stream())
+                .anyMatch(r -> r.columns().toString().contains("synthetic-marker")), "no description is stored");
+    }
+
     // ------------------------------------------------------------------ before any contact
 
     @Test

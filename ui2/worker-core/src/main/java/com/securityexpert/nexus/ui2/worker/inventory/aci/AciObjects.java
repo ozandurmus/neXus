@@ -29,6 +29,8 @@ public final class AciObjects {
     public enum NextHopKind { IP, DISCARD }
     public enum ContractScope { APPLICATION_PROFILE, TENANT, CONTEXT, GLOBAL }
     public enum FilterAction { PERMIT, DENY }
+    public enum PriorityOverride { DEFAULT, LEVEL1, LEVEL2, LEVEL3 }
+    public enum TcpRule { UNSPECIFIED, SYN, ACK, FIN, RST, EST }
     public enum EtherType { UNSPECIFIED, IP, IPV4, IPV6, ARP, FCOE, MAC_SECURITY, MPLS_UCAST, TRILL }
     public enum FunctionType { NONE, GOTO, GOTHROUGH, L2, L1 }
     public enum RoutingMode { UNSPECIFIED, REDIRECT }
@@ -52,10 +54,11 @@ public final class AciObjects {
     /** An {@code fvRsProv} or {@code fvRsCons}; {@code match} is read for providers only. */
     public record ContractRef(AciValue<AciOpaque> contract, AciValue<MatchType> match) {}
 
-    /** A3 {@code fvAEPg}. */
+    /** A3 {@code fvAEPg}; {@code shutDown} is the EPG's {@code shutdown}. */
     public record Epg(AciValue<AciOpaque> dn, AciValue<Enforcement> intraEpg, AciValue<GroupMembership> preferredGroup,
                       AciValue<Boolean> attributeBased, AciValue<AciOpaque> bridgeDomain, List<ContractRef> provided,
-                      List<ContractRef> consumed, List<AciValue<AciOpaque>> subnets) implements Identified {}
+                      List<ContractRef> consumed, List<AciValue<AciOpaque>> subnets, AciValue<Boolean> shutDown)
+            implements Identified {}
 
     /** A4 {@code l3extOut}. */
     public record L3Out(AciValue<AciOpaque> dn, AciValue<AciOpaque> vrf) implements Identified {}
@@ -83,11 +86,12 @@ public final class AciObjects {
     public record StaticRoute(AciValue<AciOpaque> dn, AciValue<AciOpaque> prefix, AciValue<Integer> preference,
                               AciValue<NextHopKind> withoutNextHop, List<NextHop> nextHops) implements Identified {}
 
-    /** A {@code vzRsSubjFiltAtt} or a per-direction {@code vzRsFiltAtt}; {@code action} is read on the subject's own only. */
-    public record FilterRef(AciValue<AciOpaque> filter, AciValue<FilterAction> action) {}
+    /** A {@code vzRsSubjFiltAtt} or a per-direction {@code vzRsFiltAtt}. */
+    public record FilterRef(AciValue<AciOpaque> filter, AciValue<FilterAction> action,
+                            AciValue<PriorityOverride> priorityOverride) {}
 
     /** A {@code vzInTerm} or {@code vzOutTerm}. */
-    public record Term(List<AciValue<AciOpaque>> filters, List<AciValue<AciOpaque>> graphs) {}
+    public record Term(List<FilterRef> filters, List<AciValue<AciOpaque>> graphs) {}
 
     /** A {@code vzSubj}. A subject with terms has them in {@code inTerms} / {@code outTerms}. */
     public record Subject(AciValue<Boolean> reverseFilterPorts, AciValue<MatchType> consumerMatch,
@@ -103,10 +107,15 @@ public final class AciObjects {
     /** An IP protocol; {@code any} is the documented {@code unspecified}. */
     public record Protocol(boolean any, int number) {}
 
-    /** A9 {@code vzEntry}; its filter is the parent of its {@code dn}. */
+    /**
+     * A9 {@code vzEntry}; its filter is the parent of its {@code dn}. The ICMP types and {@code dscp} are the fabric's own
+     * documented words.
+     */
     public record FilterEntry(AciValue<AciOpaque> dn, AciValue<EtherType> etherType, AciValue<Protocol> protocol,
                               AciValue<Port> destinationFrom, AciValue<Port> destinationTo, AciValue<Port> sourceFrom,
-                              AciValue<Port> sourceTo) implements Identified {}
+                              AciValue<Port> sourceTo, AciValue<Set<TcpRule>> tcpRules, AciValue<Boolean> stateful,
+                              AciValue<Boolean> applyToFragments, AciValue<String> icmpv4Type, AciValue<String> icmpv6Type,
+                              AciValue<String> dscp) implements Identified {}
 
     /** A10 {@code vzAny}; its VRF is the parent of its {@code dn}. */
     public record VrfWide(AciValue<AciOpaque> dn, AciValue<PreferredGroup> preferredGroup, List<ContractRef> provided,
