@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ThemeProvider } from "@mui/material/styles";
 import { m3Theme } from "../src/theme/m3Theme";
 import * as api from "../src/auth/adminApi";
-import type { TopologyMapNode, TopologyMapResponse, TopologyMiddle, TopologyMiddleDevice } from "../src/auth/adminApi";
+import type { PathResult, TopologyMapNode, TopologyMapResponse, TopologyMiddle, TopologyMiddleDevice } from "../src/auth/adminApi";
 import * as labelsApi from "../src/modules/platform-shared/labelsApi";
 import { NetworkMapPanel } from "../src/product-modules/policy/networkmap/NetworkMapPanel";
 import { evidenceLine } from "../src/product-modules/policy/networkmap/SwitchView";
@@ -366,7 +366,7 @@ describe("the simple map screen", () => {
     fireEvent.keyDown(screen.getByTestId("switch-device-md-core").querySelector("button")!, { key: "Enter" });
     expect(screen.getByTestId("switch-card")).toHaveAttribute("data-kept", "true");
     expect(screen.getByTestId("switch-card")).toHaveTextContent("SW-BRAVO");
-    expect(screen.queryByTestId("map-panel")).not.toBeInTheDocument();
+    expect(within(screen.getByTestId("map-panel")).getByRole("heading", { name: "SW-BRAVO" })).toBeInTheDocument();
     fireEvent.click(screen.getByTestId("switch-canvas"));
     expect(screen.queryByTestId("switch-card")).not.toBeInTheDocument();
   });
@@ -411,5 +411,137 @@ describe("the simple map screen", () => {
     themed();
     expect(await screen.findByTestId("map-no-simple")).toHaveTextContent("no path record and no device read says what stands between");
     expect(screen.queryByTestId("switch-canvas")).not.toBeInTheDocument();
+  });
+});
+
+// ---- search, filters, the traced path, the list and the panel on the simple map --------------------------------------
+
+const hop = (hop_index: number, node_id: string, nextHop: string | null) => ({
+  hop_index, node_id, ingress: { segment_id: null }, egress: { segment_id: null }, verdict: "ALLOWED",
+  verdict_reason: "FIRST_MATCHING_RULE", route: nextHop ? { next_hop: nextHop } : null,
+});
+/** Through three units of one device, the core switch, a step with no known device and into the other site. */
+const PATH = {
+  status: "COMPUTED", snapshot_id: "tps-1", verdict: "ALLOWED", verdict_reason: "FIRST_MATCHING_RULE", blocking_hop: null,
+  ingress: { ingress_mode: "AUTO", ingress_status: "RESOLVED", candidates: [] },
+  branches: [{
+    branch_id: "b1", verdict: "ALLOWED", verdict_reason: "FIRST_MATCHING_RULE", termination: "DELIVERED", blocking_hop_index: null, warnings: [],
+    hops: [hop(1, "n-a1", null), hop(2, "n-a1v", null), hop(3, "n-a1w", "192.0.2.1"), hop(4, "n-a3", "192.0.2.250"), hop(5, "n-s1", null)],
+  }],
+} as unknown as PathResult;
+
+function withThirdUnit(): TopologyMapResponse {
+  const data = estate();
+  return { ...data, nodes: [...data.nodes, node("n-a1w", "cisco_asa", "FW-TANGO-01", { cluster_member_ref: clusterOf("n-a1"), context: "vsys3" })] };
+}
+
+const search = (value: string) => fireEvent.change(screen.getByLabelText("Search name, address or network"), { target: { value } });
+const summary = () => screen.getByTestId("map-search-summary");
+const chip = (group: string, name: RegExp) => within(screen.getByRole("group", { name: group })).getByRole("button", { name });
+
+describe("search, filters and the traced path on the simple map", () => {
+  it("lights a gateway, an interface address, a firewall and a middle device, and counts what it counts", async () => {
+    themed();
+    await canvas();
+    search("192.0.2.33");
+    expect(summary()).toHaveTextContent("1 match: 1 gateway");
+    expect(port("g-b")).toHaveAttribute("data-match", "true");
+    expect([faded(port("g-b")), faded(port("g-a"))]).toEqual([false, true]);
+    search("192.0.2.42");
+    expect(summary()).toHaveTextContent("2 matches: 2 firewalls");
+    expect(fw("a1")).toHaveAttribute("data-match", "true");
+    expect([faded(fw("a1")), faded(fw("a2")), faded(fw("b1"))]).toEqual([false, false, true]);
+    search("sw-delta");
+    expect(summary()).toHaveTextContent("1 match: 1 device in between");
+    expect(screen.getByTestId("switch-device-md-atm")).toHaveAttribute("data-match", "true");
+    search("");
+    expect(faded(fw("b1"))).toBe(false);
+  });
+
+  it("names a hit in another site or in the closed box, with a button that opens it", async () => {
+    themed();
+    await canvas();
+    search("UNIFORM");
+    expect(screen.getByRole("list", { name: "Matches not drawn here" })).toHaveTextContent("FW-UNIFORM-01 among the firewalls whose switch is not known yet");
+    fireEvent.click(screen.getByRole("button", { name: "Open that list" }));
+    expect(screen.getByRole("button", { name: "FW-UNIFORM-01" })).toHaveAttribute("data-match", "true");
+    search("SIERRA-01");
+    expect(screen.getByRole("list", { name: "Matches not drawn here" })).toHaveTextContent("FW-SIERRA-01 in South");
+    fireEvent.click(screen.getByRole("button", { name: "Open South" }));
+    expect(screen.getByTestId("switch-site")).toHaveTextContent("South");
+    expect(fw("s1")).toHaveAttribute("data-match", "true");
+  });
+
+  it("fades what a type or vendor filter leaves out", async () => {
+    themed();
+    await canvas();
+    fireEvent.click(chip("Product type filter", /^Switch$/));
+    expect([faded(fw("a1")), faded(screen.getByTestId("switch-device-md-core")), faded(screen.getByTestId("switch-device-md-aci1"))]).toEqual([true, false, true]);
+    fireEvent.click(chip("Product type filter", /^Switch$/));
+    fireEvent.click(chip("Vendor filter", /Palo Alto/));
+    expect([faded(fw("a4")), faded(fw("a1")), faded(screen.getByTestId("switch-device-md-core"))]).toEqual([false, true, false]);
+    expect(summary()).toHaveTextContent("pass the filters");
+  });
+
+  it("lays the path over the map: hops once per device, the device in between, an unknown step and the other site", async () => {
+    getTopologyMap.mockResolvedValue(withThirdUnit());
+    vi.mocked(api.queryPath).mockReset().mockResolvedValue(PATH);
+    themed();
+    await canvas();
+    fireEvent.change(screen.getByLabelText("Source"), { target: { value: "198.51.100.130" } });
+    fireEvent.change(screen.getByLabelText("Destination"), { target: { value: "203.0.113.9" } });
+    fireEvent.click(screen.getByRole("button", { name: "Trace on the map" }));
+    await screen.findByTestId("map-path");
+    expect(screen.getAllByTestId("switch-fw-cl-a1")).toHaveLength(1);
+    expect(fw("a1")).toHaveTextContent("hop 1–3");
+    expect(fw("a3")).toHaveTextContent("hop 4");
+    expect([faded(fw("a1")), faded(fw("a3")), faded(fw("b1"))]).toEqual([false, false, true]);
+    expect(faded(screen.getByTestId("switch-device-md-core"))).toBe(false);
+    expect(faded(screen.getByTestId("switch-device-md-aci1"))).toBe(true);
+    const steps = screen.getByRole("list", { name: "Between the firewalls of the path" });
+    expect(steps).toHaveTextContent("FW-TANGO-01 — SW-BRAVO (gateway 192.0.2.1) — FW-TANGO-03");
+    expect(steps).toHaveTextContent("FW-TANGO-03 — device in between not known — FW-SIERRA-01");
+    expect(screen.getByRole("button", { name: /South, 2 firewalls/ })).toHaveTextContent("on the traced path: hop 5");
+    fireEvent.click(screen.getByRole("button", { name: /South, 2 firewalls/ }));
+    expect(fw("s1")).toHaveTextContent("hop 5");
+  });
+
+  it("draws a plain line with words for a step with no known device between two cards of one site", async () => {
+    vi.mocked(api.queryPath).mockReset().mockResolvedValue({
+      ...PATH, branches: [{ ...PATH.branches[0], hops: [hop(1, "n-a1", "192.0.2.250"), hop(2, "n-a3", null)] }],
+    } as unknown as PathResult);
+    themed();
+    await canvas();
+    fireEvent.change(screen.getByLabelText("Source"), { target: { value: "198.51.100.130" } });
+    fireEvent.change(screen.getByLabelText("Destination"), { target: { value: "203.0.113.9" } });
+    fireEvent.click(screen.getByRole("button", { name: "Trace on the map" }));
+    expect(await screen.findByTestId("switch-unknown-step")).toHaveTextContent("device in between not known");
+    expect(document.querySelector('[data-line="unknown:0"]')).not.toBeNull();
+  });
+
+  it("lists the middle devices with their gateways, firewalls, evidence and age", async () => {
+    themed();
+    await canvas();
+    fireEvent.click(screen.getByRole("button", { name: "List" }));
+    const table = screen.getByRole("table", { name: "Devices between the firewalls" });
+    const row = (name: string) => within(table).getByRole("button", { name }).closest("tr")!;
+    for (const text of ["switch", "192.0.2.1, 192.0.2.33", "16", "path records", "oldest of all path records 4 d ago"]) {
+      expect(row("SW-BRAVO")).toHaveTextContent(text);
+    }
+    expect(row("SW-SIERRA")).toHaveTextContent("read from the device");
+    expect(row("SW-SIERRA")).toHaveTextContent("read 24 h ago");
+  });
+
+  it("opens a side panel for a middle device with gateways, firewalls, neighbours and evidence", async () => {
+    themed();
+    await canvas();
+    fireEvent.click(screen.getByTestId("switch-device-md-core").querySelector("button")!);
+    const panel = screen.getByTestId("map-panel");
+    expect(within(panel).getByRole("table", { name: "Gateways of this device" })).toHaveTextContent("192.0.2.33");
+    const attached = within(panel).getByRole("table", { name: "Attached firewalls" });
+    expect(attached).toHaveTextContent("FW-TANGO-01");
+    expect(attached).toHaveTextContent("192.0.2.10");
+    expect(within(panel).getByRole("button", { name: "LB-LIMA" })).toBeInTheDocument();
+    expect(panel).toHaveTextContent("not read from the switch itself");
   });
 });

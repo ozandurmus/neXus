@@ -171,6 +171,7 @@ export function SwitchCard({ model, target, kept, left, onClose, onOpenUnit }: {
             : target.deviceIds.slice(0, CARD_ROWS).map((id) => (
               <Box key={id} sx={{ mt: 1 }}>
                 {target.deviceIds.length > 1 ? <Line strong>{model.devices.get(id)!.name}</Line> : null}
+                {target.deviceIds.length > 1 && kept ? <button type="button" onClick={() => onOpenUnit(id)}>Panel: {model.devices.get(id)!.name}</button> : null}
                 <DeviceBody model={model} device={model.devices.get(id)!} />
               </Box>
             ))}
