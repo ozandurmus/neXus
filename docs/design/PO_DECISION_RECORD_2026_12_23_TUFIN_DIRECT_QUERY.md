@@ -119,6 +119,9 @@ an access list without any interface, so the two internet queries answered `NOT 
 2. **Binding.** Only the interface's name, `acl_name`, `direction` and `global` are read; no raw answer is stored or logged. An
    access list is bound to the interfaces whose `acl_name` is exactly its name, with their direction (`in`/`inbound`,
    `out`/`outbound`); `global` true binds it as a global list. An empty or other direction is not guessed.
+   Measured 2026-12-25 on four real devices: the list writes `INSIDE` and `OUTSIDE`. `INSIDE` is read as inbound: all 67 real
+   bindings are `access-group ... in` and none is `out` (`ASA_FGT_POLICY_SHAPE_MEASUREMENT_2026_11_14.md`). The meaning of
+   `OUTSIDE`, seen on lists that look like VPN tunnel lists, is not proven; it binds nothing.
 3. **Never open behind something unread.** A list no interface names stays unbound and its rules are left out with the existing
    reason. An interface list that cannot be read, is empty or names no access list leaves the firewall as before.
 4. The firewall's line says that the binding came from the interface list, on the screen, in the export and in the command
