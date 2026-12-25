@@ -1,24 +1,40 @@
 import Box from "@mui/material/Box";
 import Typography from "@mui/material/Typography";
 
+import type { TopologyMiddle } from "../../../auth/adminApi";
 import { vendorLabel } from "../../../ui-kit/presenters";
 import { MONO, m3 } from "../../../theme/m3Theme";
 import { Age, Table } from "./MapSidePanel";
+import { middleAge } from "./MiddlePanel";
+import { kindWord, type SwitchModel } from "./switchModel";
 import { DEVICE_TYPE_WORD, SAME_ADDRESS_WORDS, junctionId, type MapModel, type PathOverlay } from "./mapModel";
 
 export const LIST_ROWS = 500;
+
+/** The switches, load balancers, routers and fabrics as the list reads them. */
+export interface MiddleList {
+  readonly model: SwitchModel;
+  readonly middle: TopologyMiddle;
+  /** The device ids the filters leave. */
+  readonly visible: ReadonlySet<string>;
+  readonly matches: ReadonlySet<string>;
+  /** `dev:` ids a traced path lights. */
+  readonly onPath: ReadonlySet<string>;
+}
 
 /**
  * The drawing's data as tables, every row a button: the way to read and to choose without a pointer. Search matches and
  * the units of a traced path come first.
  */
-export function MapList({ model, visible, selected, matches, overlay, onSelect }: {
+export function MapList({ model, visible, selected, matches, overlay, onSelect, between }: {
   readonly model: MapModel;
   readonly visible: ReadonlySet<string>;
   readonly selected: string | null;
   readonly matches: readonly string[];
   readonly overlay: PathOverlay | null;
   readonly onSelect: (id: string) => void;
+  /** Absent when the map answer says nothing of what stands between the firewalls. */
+  readonly between?: MiddleList | null;
 }) {
   const matched = new Set(matches);
   const rank = (id: string) => {
@@ -49,8 +65,29 @@ export function MapList({ model, visible, selected, matches, overlay, onSelect }
   const units = sorted(model.units.filter((u) => visible.has(u.id)), (u) => u.id);
   const points = sorted(model.points.filter((p) => visible.has(p.id)), (p) => p.id);
   const networks = sorted([...model.networks.values()].filter((n) => visible.has(junctionId(n.segment_id))), (n) => junctionId(n.segment_id));
+  const middleMark = (id: string) => [between!.onPath.has(`dev:${id}`) ? "on the traced path" : null, between!.matches.has(id) ? "match" : null]
+    .filter(Boolean).join(" · ");
+  const devices = between ? [...between.model.devices.values()].filter((d) => between.visible.has(d.id))
+    .sort((a, b) => Number(!middleMark(a.id)) - Number(!middleMark(b.id))) : [];
   return (
     <Box data-testid="network-map-list" sx={{ minWidth: 0, maxHeight: "70vh", overflow: "auto", display: "flex", flexDirection: "column", gap: 2 }}>
+      {between ? (
+        <Box>
+          <Typography component="h3" variant="subtitle2">Devices between the firewalls ({devices.length})</Typography>
+          <Table label="Devices between the firewalls" head={["Type", "Name", "Gateways", "Firewalls", "Evidence", "Age", "Marked"]}
+            rows={devices.slice(0, LIST_ROWS).map((d) => {
+              const gateways = [...between.model.gateways.values()].filter((g) => g.device_id === d.id).map((g) => g.address);
+              return [
+                kindWord(d), name(d.id, d.name),
+                gateways.length ? `${gateways.slice(0, 5).join(", ")}${gateways.length > 5 ? ` +${gateways.length - 5} more` : ""}` : "none known",
+                between.model.connected.get(d.id)?.length ?? 0,
+                d.evidence === "DEVICE_READ" ? "read from the device" : "path records",
+                middleAge(d, between.middle), middleMark(d.id),
+              ];
+            })} />
+          {more(devices.length)}
+        </Box>
+      ) : null}
       <Box>
         <Typography component="h3" variant="subtitle2">Units ({units.length})</Typography>
         <Table label="Units on the map" head={["Name", "Type", "Vendor", "Shared networks", "Own networks", "Places it routes to", "Data read", "Marked"]}

@@ -18,14 +18,27 @@ import { MapClosedGroup } from "./MapClosedGroup";
 import { MapList } from "./MapList";
 import { MapSidePanel } from "./MapSidePanel";
 import { MapTrace, type Traced } from "./MapTrace";
-import { SwitchView } from "./SwitchView";
-import { usableMiddle } from "./switchModel";
+import { MiddlePanel } from "./MiddlePanel";
+import {
+  TYPE_CHIPS, filterSwitches, pathOnSwitches, searchLight, searchSwitches, type ProductType,
+} from "./switchFocus";
+import { SwitchView, type SwitchFocus } from "./SwitchView";
+import { buildSwitchModel, usableMiddle } from "./switchModel";
 import { canvasShape, layoutDrawing, placeOpened } from "./mapLayout";
 import {
   DEVICE_TYPE_WORD, buildDrawing, buildModel, openDrawing, pathOverlay, search, visibleIds, type DeviceType, type MapUnit,
 } from "./mapModel";
 
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+
+function FilterChip({ label, on, onClick }: { readonly label: string; readonly on: boolean; readonly onClick: () => void }) {
+  return (
+    <Chip size="small" label={label} aria-pressed={on} clickable onClick={onClick}
+      sx={{ borderRadius: "8px", border: `1px solid ${on ? m3.primary : m3.outlineVar}`, bgcolor: on ? m3.secondaryContainer : m3.scLow }} />
+  );
+}
+
+const toggle = <T,>(list: readonly T[], value: T) => (list.includes(value) ? list.filter((x) => x !== value) : [...list, value]);
 
 /** The snapshot's counts in one line; every count says what it counts and the age is the age of the evidence. */
 export function countsLine(data: TopologyMapResponse, now: Date = new Date()): string {
@@ -157,6 +170,8 @@ function BuiltMap({ data, reload }: { readonly data: TopologyMapResponse; readon
   const [detail, setDetail] = useState<"simple" | "detailed">("simple");
   const simple = !!middle && detail === "simple";
   const [labelValues, setLabelValues] = useLabelFilter();
+  const [types, setTypes] = useState<readonly ProductType[]>([]);
+  const between = useMemo(() => (middle ? buildSwitchModel(data, middle) : null), [data, middle]);
 
   const stale = !!traced && traced.result.snapshot_id !== data.snapshot_id;
   const overlay = useMemo(() => (traced && !stale ? pathOverlay(model, traced.result, traced.branchId) : null), [model, traced, stale]);
@@ -169,7 +184,35 @@ function BuiltMap({ data, reload }: { readonly data: TopologyMapResponse; readon
   const matches = useMemo(() => found.matches.filter((id) => visible.has(id)), [found, visible]);
   const hiddenMatches = found.matches.length - matches.length;
   const shownUnits = model.units.filter((u) => visible.has(u.id)).length;
-  const allVendors = [...new Set(model.units.map((u) => u.vendor))].sort();
+  const allVendors = [...new Set([
+    ...model.units.map((u) => u.vendor), ...(simple ? [...between!.devices.values()].map((d) => d.vendor) : []),
+  ])].sort();
+  const betweenFound = useMemo(() => (between ? searchSwitches(between, model, query) : null), [between, model, query]);
+  const betweenPath = useMemo(() => (between && overlay ? pathOnSwitches(between, overlay) : null), [between, overlay]);
+  const typeFilter = simple ? types : [];
+  const pass = useMemo(() => (between ? filterSwitches(between, {
+    vendors, types: typeFilter,
+    labelled: labelValues.length ? (box) => box.deviceIds.some((id) => passesLabelFilter(labels, "DEVICE", id, labelValues)) : null,
+  }) : null), [between, vendors, typeFilter.join(), labels, labelValues]);
+  const focus = useMemo((): SwitchFocus | null => {
+    if (!between) return null;
+    const hits = betweenFound!.hits;
+    const light = searchLight(between, hits);
+    return {
+      lit: hits.length || betweenPath ? new Set([...light.lit, ...(betweenPath?.lit ?? [])]) : null,
+      match: light.match, hits, path: betweenPath,
+      pass: vendors.length || labelValues.length || typeFilter.length ? pass : null,
+    };
+  }, [between, betweenFound, betweenPath, pass, vendors, labelValues, typeFilter.join()]);
+  const listMatches = useMemo(() => {
+    if (!simple) return matches;
+    const boxes = new Set(betweenFound!.hits.filter((h) => h.kind === "firewall").map((h) => h.id));
+    return model.units.filter((u) => boxes.has(between!.boxOfNode.get(u.id) ?? "")).map((u) => u.id);
+  }, [simple, matches, betweenFound, model, between]);
+  const listVisible = useMemo(() => (simple
+    ? visibleIds(model, (u) => !focus!.pass || focus!.pass.boxes.has(between!.boxOfNode.get(u.id) ?? ""), overlay?.unitIds)
+    : visible), [simple, focus, visible, model, between, overlay]);
+  const middleSelected = !!selected && !!between?.devices.has(selected);
   const opened = useMemo(() => openDrawing(model, drawing, {
     ids: [...matches.filter((id) => model.pointById.has(id)), ...(overlay ? [...overlay.unitIds, ...(overlay.leavesTo ? [overlay.leavesTo] : [])] : [])],
     chosen: selected,
@@ -192,22 +235,12 @@ function BuiltMap({ data, reload }: { readonly data: TopologyMapResponse; readon
         {gapLines(data).map((line) => <Typography key={line} variant="caption" sx={{ display: "block", color: m3.onSurfaceVar }}>{line}</Typography>)}
       </Box>
       {middle ? (
-        <Stack direction="row" spacing={1.5} alignItems="center">
+        <Box>
           <Switch label="Simple or detailed" options={[["simple", "Simple"], ["detailed", "Detailed"]]} value={detail} onChange={setDetail} />
-          {simple ? <button type="button" onClick={reload}>Reload</button> : null}
-        </Stack>
+        </Box>
       ) : <Typography variant="body2" data-testid="map-no-simple" sx={{ color: m3.onSurfaceVar }}>{noSimpleLine(data)}</Typography>}
     </>
   );
-
-  if (simple) {
-    return (
-      <Stack spacing={1.5} data-testid="network-map">
-        {head}
-        <SwitchView data={data} middle={middle} mapModel={model} labels={labels} />
-      </Stack>
-    );
-  }
 
   return (
     <Stack spacing={1.5} data-testid="network-map">
@@ -224,40 +257,50 @@ function BuiltMap({ data, reload }: { readonly data: TopologyMapResponse; readon
         <TextField size="small" label="Search name, address or network" value={query} sx={{ minWidth: 280 }}
           onChange={(e) => { setQuery(e.target.value); setSelected(null); }} />
         <Switch label="Map or list" options={[["map", "Map"], ["list", "List"]]} value={view} onChange={setView} />
+        {simple ? (
+          <Stack direction="row" spacing={0.75} role="group" aria-label="Product type filter" flexWrap="wrap" useFlexGap>
+            {TYPE_CHIPS.map(([type, word]) => <FilterChip key={type} label={word} on={types.includes(type)} onClick={() => setTypes(toggle(types, type))} />)}
+          </Stack>
+        ) : null}
         <Stack direction="row" spacing={0.75} role="group" aria-label="Vendor filter" flexWrap="wrap" useFlexGap>
-          {allVendors.map((v) => {
-            const on = vendors.includes(v);
-            return (
-              <Chip key={v} size="small" label={vendorLabel(v)} aria-pressed={on} clickable
-                onClick={() => setVendors(on ? vendors.filter((x) => x !== v) : [...vendors, v])}
-                sx={{ borderRadius: "8px", border: `1px solid ${on ? m3.primary : m3.outlineVar}`, bgcolor: on ? m3.secondaryContainer : m3.scLow }} />
-            );
-          })}
+          {allVendors.map((v) => <FilterChip key={v} label={vendorLabel(v)} on={vendors.includes(v)} onClick={() => setVendors(toggle(vendors, v))} />)}
         </Stack>
         <LabelFilter read={labels} kind="DEVICE" ids={model.units.flatMap((u) => u.deviceIds)} value={labelValues} onChange={setLabelValues} />
         <button type="button" onClick={reload}>Reload</button>
       </Stack>
       <Typography variant="caption" role="status" data-testid="map-search-summary" sx={{ color: m3.onSurfaceVar }}>
-        {[found.summary, hiddenMatches > 0 ? `${hiddenMatches} of them hidden by the filters` : "",
-          shownUnits < model.units.length ? `Showing ${shownUnits} of ${model.units.length} units` : ""].filter(Boolean).join(" · ")}
+        {(simple ? [betweenFound!.summary,
+          focus!.pass ? `${focus!.pass.boxes.size} of ${plural(between!.boxes.length, "firewall")} and ${focus!.pass.devices.size} of ${plural(between!.devices.size, "device")} in between pass the filters` : ""]
+          : [found.summary, hiddenMatches > 0 ? `${hiddenMatches} of them hidden by the filters` : "",
+            shownUnits < model.units.length ? `Showing ${shownUnits} of ${model.units.length} units` : ""]).filter(Boolean).join(" · ")}
       </Typography>
 
-      <Box sx={{ display: "grid", gap: 2, gridTemplateColumns: selected ? { xs: "1fr", lg: "minmax(0, 1fr) 420px" } : "1fr", alignItems: "start" }}>
-        {model.units.length === 0 ? (
-          <StatePanel variant="empty" title="No unit in the snapshot" body="The topology was built from no firewall inventory, so there is nothing to draw." />
-        ) : view === "map" ? (
-          <MapCanvas model={model} drawing={opened} positions={positions} visible={visible} selected={selected}
-            matches={matches} overlay={overlay} onSelect={setSelected} layout={layout} shape={shape} />
-        ) : (
-          <MapList model={model} visible={visible} selected={selected} matches={matches} overlay={overlay} onSelect={setSelected} />
-        )}
-        {selected ? <MapSidePanel model={model} selected={selected} labels={labels} onSelect={setSelected} /> : null}
-      </Box>
-      {view === "map" ? (
+      {simple && view === "map" ? (
+        <SwitchView data={data} middle={middle} mapModel={model} labels={labels} model={between!} focus={focus!} />
+      ) : (
+        <Box sx={{ display: "grid", gap: 2, gridTemplateColumns: selected ? { xs: "1fr", lg: "minmax(0, 1fr) 420px" } : "1fr", alignItems: "start" }}>
+          {model.units.length === 0 ? (
+            <StatePanel variant="empty" title="No unit in the snapshot" body="The topology was built from no firewall inventory, so there is nothing to draw." />
+          ) : view === "map" ? (
+            <MapCanvas model={model} drawing={opened} positions={positions} visible={visible} selected={middleSelected ? null : selected}
+              matches={matches} overlay={overlay} onSelect={setSelected} layout={layout} shape={shape} />
+          ) : (
+            <MapList model={model} visible={listVisible} selected={selected} matches={listMatches} overlay={overlay} onSelect={setSelected}
+              between={between ? {
+                model: between, middle: middle!, onPath: betweenPath?.lit ?? new Set(),
+                visible: focus!.pass?.devices ?? new Set(between.devices.keys()),
+                matches: new Set(betweenFound!.hits.flatMap((h) => (h.kind === "device" ? [h.id] : h.kind === "gateway" ? [between.gateways.get(h.id)!.device_id] : []))),
+              } : null} />
+          )}
+          {!selected ? null : middleSelected ? <MiddlePanel model={between!} middle={middle!} deviceId={selected} onSelect={setSelected} />
+            : <MapSidePanel model={model} selected={selected} labels={labels} onSelect={setSelected} />}
+        </Box>
+      )}
+      {!simple && view === "map" ? (
         <MapClosedGroup model={model} ids={closed} total={drawing.closed.length} hidden={drawing.hidden} matches={matches}
           selected={selected} open={groupOpen} onToggle={(open) => setToggled({ key: groupKey, open })} onSelect={setSelected} />
       ) : null}
-      <Legend />
+      {!simple ? <Legend /> : null}
     </Stack>
   );
 }
