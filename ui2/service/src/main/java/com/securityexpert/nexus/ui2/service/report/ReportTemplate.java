@@ -77,8 +77,8 @@ public enum ReportTemplate {
                     + "on which firewalls, and which firewalls were NOT READ and which rules were not evaluated?",
             List.of(ActionRegistry.ACCESS_PATH_REPORT_READ), false),
     SRC_01("SRC-01", "Source reach across firewalls", "Network / Security / Change",
-            "Which destinations does the policy at the sources' entry permit them to reach, what do the rules of every other "
-                    + "firewall policy decide for the same traffic, and which answers are unknown?",
+            "Which destinations does the policy at the sources' entry permit them to reach, which firewalls does the traffic "
+                    + "cross by the routes, what do their rules decide, and which answers are unknown?",
             List.of(ActionRegistry.POLICY_READ), false);
 
     private final String id;

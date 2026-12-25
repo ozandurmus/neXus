@@ -4,7 +4,7 @@ import Typography from "@mui/material/Typography";
 import { vendorLabel } from "../../../ui-kit/presenters";
 import { MONO, m3 } from "../../../theme/m3Theme";
 import { Age, Table } from "./MapSidePanel";
-import { DEVICE_TYPE_WORD, junctionId, type MapModel, type PathOverlay } from "./mapModel";
+import { DEVICE_TYPE_WORD, SAME_ADDRESS_WORDS, junctionId, type MapModel, type PathOverlay } from "./mapModel";
 
 export const LIST_ROWS = 500;
 
@@ -47,7 +47,7 @@ export function MapList({ model, visible, selected, matches, overlay, onSelect }
     ? <Typography variant="caption" sx={{ color: m3.onSurfaceVar }}>+{n - LIST_ROWS} more; narrow with the search or the filters</Typography> : null;
 
   const units = sorted(model.units.filter((u) => visible.has(u.id)), (u) => u.id);
-  const exits = sorted(model.exits.filter((e) => visible.has(e.id)), (e) => e.id);
+  const points = sorted(model.points.filter((p) => visible.has(p.id)), (p) => p.id);
   const networks = sorted([...model.networks.values()].filter((n) => visible.has(junctionId(n.segment_id))), (n) => junctionId(n.segment_id));
   return (
     <Box data-testid="network-map-list" sx={{ minWidth: 0, maxHeight: "70vh", overflow: "auto", display: "flex", flexDirection: "column", gap: 2 }}>
@@ -61,13 +61,14 @@ export function MapList({ model, visible, selected, matches, overlay, onSelect }
         {more(units.length)}
       </Box>
       <Box>
-        <Typography component="h3" variant="subtitle2">Places where paths leave the known network ({exits.length})</Typography>
-        <Table label="Places where paths leave the known network" head={["Address", "Network", "Routes", "Firewalls", "Marked"]}
-          rows={exits.slice(0, LIST_ROWS).map((e) => [
-            <Box key="n" component="span" sx={{ fontFamily: MONO }}>{name(e.id, e.address)}</Box>,
-            e.network ?? "UNKNOWN", e.route_count, e.firewall_count, mark(e.id),
+        <Typography component="h3" variant="subtitle2">Places where paths leave the known network ({points.length}{points.some((p) => p.merged) ? "; an address several units use is one row" : ""})</Typography>
+        <Table label="Places where paths leave the known network" head={["Address", "Network", "Units", "Routes", "Firewalls", "Marked"]}
+          rows={points.slice(0, LIST_ROWS).map((p) => [
+            <Box key="n" component="span" sx={{ fontFamily: MONO }}>{name(p.id, p.address)}</Box>,
+            p.merged ? `${p.rows.length} networks: ${SAME_ADDRESS_WORDS}` : p.rows[0].network ?? "UNKNOWN",
+            p.nodeIds.length, p.routeCount, p.firewallCount, mark(p.id),
           ])} />
-        {more(exits.length)}
+        {more(points.length)}
       </Box>
       <Box>
         <Typography component="h3" variant="subtitle2">Networks three or more units are on ({networks.length})</Typography>
