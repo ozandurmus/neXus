@@ -223,7 +223,11 @@ class RuleTighteningAnalysisTest {
             csv(HEADER + row("192.0.2.1", "198.51.100.1", 443, EARLY) + row("192.0.2.3", "198.51.100.3", 443, LATE)), mapping(), "r1", new Limits(1000, 50, 1, 2));
         assertEquals("", narrowing(result).get("recommended"));
         for (int i = 0; i < 2; i++) assertEquals("TOO_MANY_VALUES", cellView(result, i).get("reason"));
-        for (String id : ids(result)) assertEquals(false, option(result, id).get("available"));
+        assertEquals(List.of("SOURCE", "DESTINATION", "SOURCE+DESTINATION"), ids(result));
+        assertEquals(false, option(result, "SOURCE").get("available")); assertEquals(false, option(result, "DESTINATION").get("available"));
+        // Two rules with one entry each are within the limits; it is not recommended because both cells are kept.
+        var pairs = option(result, "SOURCE+DESTINATION");
+        assertEquals(true, pairs.get("available")); assertEquals(2, pairs.get("rulesNeeded"));
     }
 
     @Test void anOptionOverTheRuleLimitIsNotAvailable() throws Exception {
