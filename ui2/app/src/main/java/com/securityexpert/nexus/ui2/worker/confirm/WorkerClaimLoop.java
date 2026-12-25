@@ -286,7 +286,7 @@ public final class WorkerClaimLoop {
         this.nxosSwitchExecutor = executor; return this;
     }
     private com.securityexpert.nexus.ui2.worker.inventory.nxosread.NxosSwitchConfigJobExecutor nxosSwitchConfigExecutor;
-    /** The configuration text read of the one registered switch (PO 2026-12-24, V445). */
+    /** The configuration text read of the one approved switch (PO 2026-12-24, V445). */
     public WorkerClaimLoop withNxosSwitchConfig(
             com.securityexpert.nexus.ui2.worker.inventory.nxosread.NxosSwitchConfigJobExecutor executor) {
         this.nxosSwitchConfigExecutor = executor; return this;

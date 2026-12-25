@@ -17,6 +17,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.UUID;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -46,8 +47,9 @@ class GenericDeviceConfigurationControllerTest {
     private final DeviceRepository devices = mock(DeviceRepository.class);
     private final SwitchConfigRepository versions = mock(SwitchConfigRepository.class);
     private final ArtefactStore artefacts = mock(ArtefactStore.class);
+    private static final String APPROVED = UUID.randomUUID().toString();
     private final GenericDeviceConfigurationController controller =
-            new GenericDeviceConfigurationController(devices, versions, artefacts);
+            new GenericDeviceConfigurationController(devices, versions, artefacts, APPROVED);
 
     private static SwitchConfigRepository.Version version(String id, String at) {
         return new SwitchConfigRepository.Version(id, "sw-1", "job-" + id, "ref-" + id, new byte[] {1}, "key-1", "hash-" + id,
@@ -64,7 +66,6 @@ class GenericDeviceConfigurationControllerTest {
         device("sw-1", "cisco_nxos");
         when(versions.versions("sw-1")).thenReturn(List.of(version("v2", "2026-12-24T11:00:00Z"),
                 version("v1", "2026-12-24T10:00:00Z")));
-        when(versions.registeredSwitches()).thenReturn(1);
         when(versions.lastJob(any(), any())).thenReturn(Optional.of(new SwitchConfigRepository.LastJob("nxos_configuration_read",
                 "COMPLETED", Optional.of("NXOS_CONFIGURATION_STORED"))));
         when(artefacts.retrieve(any(), any(), anyBoolean())).thenAnswer(call -> new ByteArrayInputStream(
@@ -95,8 +96,16 @@ class GenericDeviceConfigurationControllerTest {
                 list(body, "sections").stream().map(s -> s.get("section")).toList());
         assertTrue((Integer) body.get("withheld_values") > 0);
         assertTrue((Integer) body.get("withheld_lines") > 0);
-        assertEquals(null, body.get("read_blocked"));
+        assertEquals("APPROVAL_COVERS_ONE_SWITCH", body.get("read_blocked"));
         assertFalse(body.toString().contains(SECRET));
+    }
+
+    @Test
+    void onlyTheSwitchTheApprovalNamesIsNotBlocked() {
+        device(APPROVED, "cisco_nxos");
+        assertEquals(null, body(controller.overview(APPROVED, null, request(false))).get("read_blocked"));
+        var unset = new GenericDeviceConfigurationController(devices, versions, artefacts, null);
+        assertEquals("APPROVAL_COVERS_ONE_SWITCH", body(unset.overview(APPROVED, null, request(false))).get("read_blocked"));
     }
 
     @Test
@@ -154,7 +163,7 @@ class GenericDeviceConfigurationControllerTest {
                 body(controller.text("sw-1", null, "secrets", null, null, null, request(false))).get("error"));
         verifyNoInteractions(artefacts);
 
-        var noStore = new GenericDeviceConfigurationController(devices, versions, null);
+        var noStore = new GenericDeviceConfigurationController(devices, versions, null, APPROVED);
         assertEquals(503, noStore.text("sw-1", null, null, null, null, null, request(false)).getStatusCode().value());
     }
 

@@ -110,13 +110,15 @@ function Stored({ deviceId, version, onVersion }: {
       {data.last_read_job && <Typography variant="body2">{jobLine(data.last_read_job)}</Typography>}
       {data.read_blocked && (
         <Typography variant="body2">
-          The approval to read this text covers one registered switch. More than one is registered, so nothing is read.
+          The approval to read this text covers one switch, and it does not name this one. Nothing is read from this switch.
         </Typography>
       )}
       <Stack direction="row" spacing={1.5} alignItems="center" flexWrap="wrap" useFlexGap>
-        <M3Button emphasis="outlined" plane={PLANE_OPERATIONS} disabled={running || !!data.read_blocked} onClick={() => void read()}>
-          Read configuration now
-        </M3Button>
+        {!data.read_blocked && (
+          <M3Button emphasis="outlined" plane={PLANE_OPERATIONS} disabled={running} onClick={() => void read()}>
+            Read configuration now
+          </M3Button>
+        )}
         <M3Button emphasis="text" onClick={refresh}>Refresh</M3Button>
         {versions.length > 1 && (
           <TextField select size="small" SelectProps={{ native: true }} label="Version" value={shown?.version_id ?? ""}

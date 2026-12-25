@@ -64,7 +64,6 @@ class NxosSwitchConfigPostgresTest {
             Instant first = Instant.now().minus(1, ChronoUnit.HOURS).truncatedTo(ChronoUnit.SECONDS);
             Instant second = first.plus(10, ChronoUnit.MINUTES);
 
-            assertEquals(1, versions.registeredSwitches());
             assertEquals(List.of(), versions.versions(nexus));
             versions.add(version("v1", nexus, first));
             versions.add(version("v2", nexus, second));
@@ -95,7 +94,6 @@ class NxosSwitchConfigPostgresTest {
 
             assertTrue(new JooqDeviceRepository(tx).deleteDevice(nexus, null, Ui2Rows.ACTOR, Ui2Rows.ACTION).deleted());
             assertEquals(0, Ui2Rows.count(db, "select count(*) from switch_config_version"));
-            assertEquals(0, versions.registeredSwitches());
         }
     }
 }

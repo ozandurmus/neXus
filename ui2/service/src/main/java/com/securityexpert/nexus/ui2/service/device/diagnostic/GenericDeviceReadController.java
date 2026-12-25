@@ -26,6 +26,7 @@ import com.securityexpert.nexus.ui2.persistence.device.GenericDevices;
 import com.securityexpert.nexus.ui2.persistence.device.switchread.JooqSwitchConfigRepository;
 import com.securityexpert.nexus.ui2.persistence.device.switchread.SwitchConfigRepository;
 import com.securityexpert.nexus.ui2.platform.DeviceEnrollmentState;
+import com.securityexpert.nexus.ui2.platform.OverwatchEnv;
 import com.securityexpert.nexus.ui2.service.device.ApicSourceJobs;
 import com.securityexpert.nexus.ui2.service.security.ActionRegistry;
 import com.securityexpert.nexus.ui2.service.security.GateChainInterceptor;
@@ -48,18 +49,21 @@ public final class GenericDeviceReadController {
     private final JobAdmissionService admission;
     private final ApicSourceJobs apicJobs;
     private final SwitchConfigRepository configurations;
+    private final String approvedSwitchId;
 
     @Autowired
     public GenericDeviceReadController(DeviceRepository devices, JobAdmissionService admission, TransactionBoundary transactions) {
-        this(devices, admission, ApicSourceJobs.of(transactions), new JooqSwitchConfigRepository(transactions));
+        this(devices, admission, ApicSourceJobs.of(transactions), new JooqSwitchConfigRepository(transactions),
+                OverwatchEnv.get(NxosSwitchConfigRead.APPROVED_DEVICE_SETTING));
     }
 
     GenericDeviceReadController(DeviceRepository devices, JobAdmissionService admission, ApicSourceJobs apicJobs) {
-        this(devices, admission, apicJobs, null);
+        this(devices, admission, apicJobs, null, null);
     }
 
     GenericDeviceReadController(DeviceRepository devices, JobAdmissionService admission, ApicSourceJobs apicJobs,
-            SwitchConfigRepository configurations) {
+            SwitchConfigRepository configurations, String approvedSwitchId) {
+        this.approvedSwitchId = approvedSwitchId;
         this.devices = devices;
         this.admission = admission;
         this.apicJobs = apicJobs;
@@ -68,7 +72,7 @@ public final class GenericDeviceReadController {
 
     /**
      * "Read configuration" on the switch's page (PO_DECISION_RECORD_2026_12_24_SWITCH_CONFIGURATION_TEXT): the one literal, in a
-     * job of its own, by hand. Only an enrolled Cisco NX-OS switch, and only while it is the one registered switch.
+     * job of its own, by hand. Only an enrolled Cisco NX-OS switch, and only the one the approval names.
      */
     @PostMapping("/api/v2/generic-device-reads/{deviceId}/configuration")
     public ResponseEntity<Map<String, Object>> readConfiguration(@PathVariable String deviceId, HttpServletRequest request) {
@@ -79,7 +83,7 @@ public final class GenericDeviceReadController {
         if (!NxosSwitchConfigRead.VENDOR.equals(device.vendorHint())) return refused("NO_CONFIGURATION_READ_FOR_THIS_KIND");
         if (device.disabled()) return refused("DEVICE_DISABLED");
         if (device.enrollmentState() != DeviceEnrollmentState.ENROLLED) return refused("DEVICE_NOT_ENROLLED");
-        if (configurations.registeredSwitches() != 1) return refused("APPROVAL_COVERS_ONE_SWITCH");
+        if (!NxosSwitchConfigRead.approvedFor(approvedSwitchId, deviceId)) return refused("APPROVAL_COVERS_ONE_SWITCH");
         boolean running = configurations.lastJob(deviceId, List.of(NxosSwitchConfigRead.CAPABILITY))
                 .filter(job -> !JobState.valueOf(job.state()).isTerminal()).isPresent();
         if (running) return refused("RUN_ALREADY_ACTIVE");
