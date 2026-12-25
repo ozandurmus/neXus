@@ -545,6 +545,13 @@ def _image_transfer_fault(deploy_log: str) -> bool:
     return side is not None or _registry_fetch_failed(deploy_log)
 
 
+def _nothing_applied(deploy_log: str) -> bool:
+    """True only when the deploy script itself says it stopped before any change (run_build.sh and hosta_deploy.sh print
+    the whole line "no changes applied") and no module result line exists. Anything else is not certain."""
+    lines = deploy_log.splitlines()
+    return "no changes applied" in lines and not any(line.startswith('{"module":') for line in lines)
+
+
 def _deploy(skip_security: str | None = None, targets: tuple[str, ...] | None = None,
             packet_analysis_image: bool = True, script_exec_image: bool | None = None) -> None:
     """tools/delivery/hosta_deploy.sh with its exit-4 retry (a job in flight), then ui2-configuration set to the service image.
@@ -613,7 +620,11 @@ def _deploy(skip_security: str | None = None, targets: tuple[str, ...] | None = 
                 raise SystemExit("security gate summary malformed; ship stopped") from None
     if rc != 0:
         # The fixed word right after the exit code: shipq3.sh blames nobody for a broken download.
-        fault = " " + image_build.TRANSFER_FAULT_WORD if _image_transfer_fault(log.read_text(errors="replace")) else ""
+        text = log.read_text(errors="replace")
+        fault = " " + image_build.TRANSFER_FAULT_WORD if _image_transfer_fault(text) else ""
+        # Likewise: shipq3.sh rolls nothing back and queues no revert for a deploy that never changed anything.
+        if not fault and _nothing_applied(text):
+            fault = " NOTHING_APPLIED"
         raise SystemExit(f"deploy failed (rc={rc}){fault}; see {log}: " + " | ".join(t[:160] for t in tail))
     if len(snapshot_ids) != 1:
         raise SystemExit("one release snapshot required; ship stopped")
@@ -946,6 +957,45 @@ def _refresh_host_tree(commit: str) -> bool:
         return False
     lines = probe.stdout.split() if probe.returncode == 0 else []
     return bool(lines) and lines[-1] == commit
+
+
+# A read of the deploy tree's uncommitted tracked changes (--no-optional-locks: not even the index is written). The
+# pipeline never cleans, stashes or overwrites that tree: a person does.
+HOST_TREE_STATUS = r"""set -eu
+echo HOST_TREE_BEGIN
+git --no-optional-locks -c safe.directory=/opt/nexus -C /opt/nexus status --porcelain -z --untracked-files=no --no-renames
+"""
+
+
+def _host_tree_dirty() -> set[str] | None:
+    """Tracked paths with uncommitted changes in HOST-A's deploy tree; None when it could not be read."""
+    host = _host()
+    if host is None:
+        return None
+    try:
+        probe = subprocess.run(["ssh", *hosta_ssh.HOSTA_SSH_OPTIONS, "-o", "BatchMode=yes", host, "bash", "-s"],
+                               input=HOST_TREE_STATUS, capture_output=True, text=True, timeout=120)
+    except (OSError, subprocess.SubprocessError, UnicodeError):
+        return None
+    _, found, listing = probe.stdout.partition("HOST_TREE_BEGIN\n")
+    if probe.returncode != 0 or not found:
+        return None
+    return {entry[3:] for entry in listing.split("\0") if len(entry) > 3}    # "XY path"
+
+
+def _stop_on_dirty_host_tree(branch: str) -> None:
+    """Stop before anything is pushed or merged when the host's pull would refuse this change (2026-12-25, D20261225-17).
+    An unreadable tree does not stop the ship."""
+    dirty = _host_tree_dirty()
+    if not dirty:
+        return
+    changed = _git("diff", "--name-only", "--no-renames", "-z", "origin/main..." + branch).split("\0")
+    hit = sorted(dirty.intersection(changed))
+    if not hit:
+        return
+    more = " +%d more" % (len(hit) - 3) if len(hit) > 3 else ""
+    raise SystemExit("HOST_TREE_DIRTY %s%s: uncommitted changes in the host checkout; nothing pushed or merged"
+                     % (" ".join(hit[:3]), more))
 
 
 def _deployed_state_check(branch: str) -> tuple[bool, str]:
@@ -2122,6 +2172,7 @@ def _ship(args: argparse.Namespace) -> int:
                        capture_output=True)
     if gate.returncode != 0 or "Gate:                 PASS" not in gate.stdout:
         raise SystemExit("privacy gate did not pass on the shipped branch; nothing pushed")
+    _stop_on_dirty_host_tree(branch)
     fast_path = False
     frontend_path = False
     module_plan = {"all": True, "targets": (), "modules": [], "why": "every target"}
