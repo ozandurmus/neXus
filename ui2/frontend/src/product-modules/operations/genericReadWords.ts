@@ -11,6 +11,15 @@ const ROW_NAMES: Readonly<Record<string, string>> = {
 };
 const COUNTED = ["N4", "N5", "N6", "N7", "A1", "A2", "A3", "A4", "A7", "A8"];
 
+/** A NetScaler numbers its requests N too, so its names are its own (NETSCALER_REGULAR_READ_CONTRACT_2026_12_24 3.1). */
+const NETSCALER_ROW_NAMES: Readonly<Record<string, string>> = {
+  N15: "forwarding modes", N5: "IP addresses", N6: "subnet to VLAN bindings", N7: "routes",
+  N9: "load balancing virtual servers", N11a: "service group bindings", N11b: "service bindings", N12a: "service groups",
+  N12b: "service group members", N12c: "services", N12d: "server objects", N13a: "content switching virtual servers",
+  N13b: "content switching bindings",
+};
+const NETSCALER_COUNTED = ["N5", "N7", "N9", "N13a", "N12a", "N12b", "N12c", "N12d"];
+
 const REASON_WORDS: Readonly<Record<string, string>> = {
   CHASSIS_SERIAL_NOT_READ: "the chassis serial could not be read, so the switch stays unconfirmed",
   COMMAND_REFUSED: "command refused",
@@ -23,6 +32,7 @@ const REASON_WORDS: Readonly<Record<string, string>> = {
   TCP_CONNECT_FAILED: "no connection",
   SSH_CONNECT_TIMEOUT: "connection timed out",
   BUSINESS_HOURS_ACK_REQUIRED: "business hours were not acknowledged",
+  NO_OBJECTS_RETURNED: "no objects returned, not confirmed empty",
 };
 
 export function reasonWords(reason: string | null): string {
@@ -51,10 +61,13 @@ export function jobWords(d: GenericDeviceRow): string | null {
  * What the reads hold, one entry per counted class. A class not read in the newest run shows the earlier count with its own
  * age; one never read says why. It is never shown as zero.
  */
-export function readFacts(read: GenericReadView): string[] {
+export function readFacts(read: GenericReadView, vendor: string): string[] {
   const facts: string[] = [];
-  for (const id of COUNTED) {
-    const name = ROW_NAMES[id];
+  const netscaler = vendor === "citrix_adc";
+  const names = netscaler ? NETSCALER_ROW_NAMES : ROW_NAMES;
+  const counted = netscaler ? NETSCALER_COUNTED : COUNTED;
+  for (const id of counted) {
+    const name = names[id];
     const now = read.rows.find((r) => r.row === id);
     const held = read.classes.find((c) => c.row === id);
     const notRead = !!now && now.outcome !== "OK";
@@ -66,7 +79,7 @@ export function readFacts(read: GenericReadView): string[] {
       facts.push(`${name}: not read (${reasonWords(now.reason)})`);
     }
   }
-  const others = read.rows.filter((r) => !COUNTED.includes(r.row) && r.outcome === "NOT_READ")
-    .map((r) => `${ROW_NAMES[r.row] ?? r.row}: not read (${reasonWords(r.reason)})`);
+  const others = read.rows.filter((r) => !counted.includes(r.row) && r.outcome === "NOT_READ")
+    .map((r) => `${names[r.row] ?? r.row}: not read (${reasonWords(r.reason)})`);
   return [...facts, ...others];
 }

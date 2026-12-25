@@ -33,11 +33,18 @@ public final class ConfirmCapabilityIds {
      */
     public static final String DEVICE_CONFIRM_CISCO_APIC = "device_confirm_cisco_apic";
 
+    /**
+     * NetScaler over its NITRO API (NETSCALER_REGULAR_READ_CONTRACT_2026_12_24.md 4.1): pinned certificate, login, one
+     * {@code nsmode} read, logout; the unit identity stays UNKNOWN. Started by hand only.
+     */
+    public static final String DEVICE_CONFIRM_CITRIX_ADC = "device_confirm_citrix_adc";
+
     /** Cisco Nexus switch over SSH (V442): show version and show inventory; the chassis serial is the identity. */
     public static final String DEVICE_CONFIRM_CISCO_NXOS = "device_confirm_cisco_nxos";
 
     public static final Set<String> ALL = Set.of(DEVICE_CONFIRM_CHECK_POINT, DEVICE_CONFIRM_PALO_ALTO, DEVICE_CONFIRM_HTTPS,
-            DEVICE_CONFIRM_CISCO_ASA, DEVICE_CONFIRM_FORTIGATE, DEVICE_CONFIRM_CISCO_NXOS, DEVICE_CONFIRM_CISCO_APIC);
+            DEVICE_CONFIRM_CISCO_ASA, DEVICE_CONFIRM_FORTIGATE, DEVICE_CONFIRM_CISCO_NXOS, DEVICE_CONFIRM_CISCO_APIC,
+            DEVICE_CONFIRM_CITRIX_ADC);
 
     private ConfirmCapabilityIds() {
     }

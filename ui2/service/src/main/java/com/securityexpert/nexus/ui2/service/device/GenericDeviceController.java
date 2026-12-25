@@ -16,6 +16,7 @@ import org.springframework.web.bind.annotation.RestController;
 
 import com.securityexpert.nexus.ui2.jobs.admission.ConfirmCapabilityIds;
 import com.securityexpert.nexus.ui2.jobs.diagnostic.ApicRead;
+import com.securityexpert.nexus.ui2.jobs.diagnostic.NetscalerRead;
 import com.securityexpert.nexus.ui2.jobs.switchread.NxosSwitchConfigRead;
 import com.securityexpert.nexus.ui2.jobs.switchread.NxosSwitchRead;
 import com.securityexpert.nexus.ui2.persistence.TransactionBoundary;
@@ -105,18 +106,18 @@ public final class GenericDeviceController {
             row.put("last_checked_at", state == null ? null : state.lastCheckedAt().toString());
             row.put("state_changed_at", state == null ? null : state.stateChangedAt().toString());
             row.put("check_requested", pending.contains(device.deviceId()));
-            // A Cisco NX-OS switch and a Cisco APIC have a regular read; the others stay "never read".
-            boolean apic = ApicRead.VENDOR.equals(device.vendorHint());
-            boolean readSupported = apic || NxosSwitchRead.VENDOR.equals(device.vendorHint());
+            // A Cisco NX-OS switch, a Cisco APIC and a NetScaler have a regular read; the others stay "never read".
+            boolean source = ApicRead.VENDOR.equals(device.vendorHint()) || NetscalerRead.VENDOR.equals(device.vendorHint());
+            boolean readSupported = source || NxosSwitchRead.VENDOR.equals(device.vendorHint());
             var read = reads.getOrDefault(device.deviceId(), SwitchReadRepository.Summary.NEVER);
             row.put("enrollment_state", device.enrollmentState().name());
             row.put("read_supported", readSupported);
             row.put("identity_warning", readSupported && devices.findConfirmFacts(device.deviceId())
                     .map(f -> DeviceConfirmFacts.IDENTITY_MISMATCH_OPEN.equals(f.identityMismatchState())).orElse(false));
             row.put("last_job", readSupported ? lastJob(device.deviceId()) : null);
-            row.put("last_successful_read_at", (apic ? sources.latestCompleteRun(device.deviceId())
+            row.put("last_successful_read_at", (source ? sources.latestCompleteRun(device.deviceId())
                     .map(TopologySourceRepository.Run::finishedAt) : read.lastReadAt()).map(Instant::toString).orElse(null));
-            row.put("read", apic ? apicReadView(device.deviceId())
+            row.put("read", source ? sourceReadView(device.deviceId())
                     : read.lastRun().map(last -> readView(last, read.classes())).orElse(null));
             rows.add(row);
         }
@@ -152,8 +153,10 @@ public final class GenericDeviceController {
         return view;
     }
 
-    /** The same form for an APIC: the newest ended run and the object count of each class; no name, address or key. */
-    private Map<String, Object> apicReadView(String deviceId) {
+    /**
+     * The same form for an APIC or a NetScaler: the newest ended run and the object count of each class; no name, address or key.
+     */
+    private Map<String, Object> sourceReadView(String deviceId) {
         var run = sources.latestRun(deviceId).orElse(null);
         // A run in progress shows as the job; its outcomes are not there yet.
         if (run == null || run.finishedAt() == null) return null;
@@ -180,7 +183,7 @@ public final class GenericDeviceController {
         return view;
     }
 
-    /** The newest job of a switch or an APIC when it is its confirm or read: in progress, or why it failed. */
+    /** The newest job of a switch, an APIC or a NetScaler when it is its confirm or read: in progress, or why it failed. */
     private Map<String, Object> lastJob(String deviceId) {
         JobRow job = jobs.findMostRecentByTargetDeviceId(deviceId).orElse(null);
         if (job == null) return null;
@@ -196,9 +199,11 @@ public final class GenericDeviceController {
             state = before.state();
             reason = before.reason().orElse(null);
         }
-        boolean confirm = Set.of(ConfirmCapabilityIds.DEVICE_CONFIRM_CISCO_NXOS, ConfirmCapabilityIds.DEVICE_CONFIRM_CISCO_APIC)
-                .contains(type);
-        if (!confirm && !Set.of(NxosSwitchRead.CAPABILITY, ApicRead.CAPABILITY).contains(type)) return null;
+        boolean confirm = Set.of(ConfirmCapabilityIds.DEVICE_CONFIRM_CISCO_NXOS, ConfirmCapabilityIds.DEVICE_CONFIRM_CISCO_APIC,
+                ConfirmCapabilityIds.DEVICE_CONFIRM_CITRIX_ADC).contains(type);
+        if (!confirm && !Set.of(NxosSwitchRead.CAPABILITY, ApicRead.CAPABILITY, NetscalerRead.CAPABILITY).contains(type)) {
+            return null;
+        }
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("kind", confirm ? "confirm" : "read");
         out.put("state", state);

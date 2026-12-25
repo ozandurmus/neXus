@@ -353,6 +353,12 @@ public class DeviceCompositionConfiguration {
                 confirmCapability(com.securityexpert.nexus.ui2.jobs.diagnostic.ApicRead.CAPABILITY,
                         com.securityexpert.nexus.ui2.jobs.diagnostic.ApicRead.VENDOR,
                         com.securityexpert.nexus.ui2.jobs.diagnostic.ApicRead.PLATFORM_ROLE_SCOPE, TransportKind.HTTPS),
+                confirmCapability(ConfirmCapabilityIds.DEVICE_CONFIRM_CITRIX_ADC,
+                        com.securityexpert.nexus.ui2.jobs.diagnostic.NetscalerRead.VENDOR,
+                        com.securityexpert.nexus.ui2.jobs.diagnostic.NetscalerRead.PLATFORM_ROLE_SCOPE, TransportKind.HTTPS),
+                confirmCapability(com.securityexpert.nexus.ui2.jobs.diagnostic.NetscalerRead.CAPABILITY,
+                        com.securityexpert.nexus.ui2.jobs.diagnostic.NetscalerRead.VENDOR,
+                        com.securityexpert.nexus.ui2.jobs.diagnostic.NetscalerRead.PLATFORM_ROLE_SCOPE, TransportKind.HTTPS),
                 // Citrix ADC command measurement (PO 2026-12-23, V421): placeholder steps like the Nexus measurement; the worker
                 // resolves each enabled MEASUREMENT_ONLY row against the live registry, and refuses before any contact when none is
                 // enabled.

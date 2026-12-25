@@ -98,9 +98,10 @@ public final class DeviceAddSingleService {
 
     /**
      * Citrix ADC (NetScaler) read-only over NITRO (HTTPS) with an api_password credential by reference (PO 2026-12-23;
-     * CITRIX_ADC_COMMAND_GATE_PROPOSAL_2026_12_23.md): role gateway only (a load balancer in the data path). No confirm
-     * capability exists, so the unit is registered DRAFT with no job, exactly like f5_bigip; only its own measurement may run
-     * while it is DRAFT. Outside VENDOR_MAPPINGS for the same reason as APIC.
+     * CITRIX_ADC_COMMAND_GATE_PROPOSAL_2026_12_23.md): role gateway only (a load balancer in the data path). The unit is
+     * registered DRAFT with no job: its enrolment confirm ({@code device_confirm_citrix_adc},
+     * NETSCALER_REGULAR_READ_CONTRACT_2026_12_24.md 4.1) is started by hand from the Generic Devices list or the command line,
+     * never by registration. Outside VENDOR_MAPPINGS for the same reason as APIC.
      */
     static final String CITRIX_ADC = "citrix_adc";
 

@@ -230,12 +230,23 @@ class PathValidationFenceTest {
         assertEquals(caseBody(Files.readString(migrations.resolve(apicRead))).replace("'proxysg_configuration_collect') THEN",
                 "'proxysg_configuration_collect','nxos_configuration_read') THEN"),
                 caseBody(Files.readString(migrations.resolve(nxosConfig))));
+        // V446 (NetScaler confirm and regular read, PO 2026-12-24) is V445's mapping plus the confirm in the inventory branch and
+        // the read in the diagnostics branch, and nothing else.
+        String netscalerRead;
+        try (var found = Files.list(migrations)) {
+            netscalerRead = found.map(p -> p.getFileName().toString())
+                    .filter(n -> n.endsWith("__netscaler_topology_read.sql")).findFirst().orElseThrow();
+        }
+        assertEquals(caseBody(Files.readString(migrations.resolve(nxosConfig)))
+                .replace("'device_confirm_cisco_apic',", "'device_confirm_cisco_apic','device_confirm_citrix_adc',")
+                .replace("'citrix_adc_command_measurement',", "'citrix_adc_command_measurement','netscaler_topology_read',"),
+                caseBody(Files.readString(migrations.resolve(netscalerRead))));
         try (var files = Files.list(migrations)) {
             assertEquals(List.of("V178__pan_config_sync_remediation.sql", "V188__path_analysis_validation.sql",
                     "V207__credential_failure_alert.sql", "V212__asa_failover_readiness.sql",
                     "V247__fgt_failover_readiness.sql", "V252__static_route_r0_preview.sql",
                     "V258__script_execution_slice2.sql", "V297__fgt_failover_execution.sql", refresh, nexus, retention, f5, apic, citrix, f5Ssh, nxosSwitch,
-                    apicRead, nxosConfig),
+                    apicRead, nxosConfig, netscalerRead),
                     files.map(p -> p.getFileName().toString()).filter(n -> {
                         try {
                             return Files.readString(migrations.resolve(n)).contains("CREATE OR REPLACE FUNCTION ui2_job_module")

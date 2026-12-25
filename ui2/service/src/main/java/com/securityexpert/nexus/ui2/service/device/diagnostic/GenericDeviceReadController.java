@@ -16,6 +16,7 @@ import com.securityexpert.nexus.ui2.jobs.admission.AdmissionResult;
 import com.securityexpert.nexus.ui2.jobs.admission.ConfirmCapabilityIds;
 import com.securityexpert.nexus.ui2.jobs.admission.JobAdmissionService;
 import com.securityexpert.nexus.ui2.jobs.diagnostic.ApicRead;
+import com.securityexpert.nexus.ui2.jobs.diagnostic.NetscalerRead;
 import com.securityexpert.nexus.ui2.jobs.switchread.NxosSwitchConfigRead;
 import com.securityexpert.nexus.ui2.jobs.switchread.NxosSwitchRead;
 import com.securityexpert.nexus.ui2.persistence.TransactionBoundary;
@@ -36,8 +37,9 @@ import jakarta.servlet.http.HttpServletRequest;
  * confirm (identity: {@code show version} and {@code show inventory}); an enrolled one gets the regular read. The job is queued
  * for the worker: the service contacts no device. Admission applies the job window and the business-hours acknowledgement.
  * A Cisco APIC works the same way (SWITCH_AND_ACI_REGULAR_READ_CONTRACT_2026_12_24.md 3.2, 3.3 and 4.2): its confirm is a login
- * and one page of one read, and at most {@value ApicRead#MAX_CONCURRENT_RUNS} APIC reads run at once, one per unit. The other
- * kinds have no regular read.
+ * and one page of one read, and at most {@value ApicRead#MAX_CONCURRENT_RUNS} source reads run at once, one per unit. A
+ * NetScaler (NETSCALER_REGULAR_READ_CONTRACT_2026_12_24.md 3 and 4.1) shares that limit: its confirm is a login, one
+ * {@code nsmode} read and a logout. The other kinds have no regular read.
  */
 @RestController
 public final class GenericDeviceReadController {
@@ -92,15 +94,18 @@ public final class GenericDeviceReadController {
             return ResponseEntity.status(HttpStatus.NOT_FOUND).body(Map.of("error", "NOT_A_GENERIC_DEVICE"));
         }
         boolean apic = ApicRead.VENDOR.equals(device.vendorHint());
-        if (!apic && !NxosSwitchRead.VENDOR.equals(device.vendorHint())) return refused("NO_REGULAR_READ_FOR_THIS_KIND");
+        boolean netscaler = NetscalerRead.VENDOR.equals(device.vendorHint());
+        boolean source = apic || netscaler;
+        if (!source && !NxosSwitchRead.VENDOR.equals(device.vendorHint())) return refused("NO_REGULAR_READ_FOR_THIS_KIND");
         if (device.disabled()) return refused("DEVICE_DISABLED");
         boolean draft = device.enrollmentState() == DeviceEnrollmentState.DRAFT;
-        if (apic) {
+        if (source) {
             if (!draft && !device.enrollmentState().permitsReadCollection()) return refused("DEVICE_NOT_ENROLLED");
             if (apicJobs.running(deviceId)) return refused("RUN_ALREADY_ACTIVE");
             if (!draft && apicJobs.activeReads() >= ApicRead.MAX_CONCURRENT_RUNS) return refused("SOURCE_RUN_LIMIT_REACHED");
         }
         String capability = apic ? (draft ? ConfirmCapabilityIds.DEVICE_CONFIRM_CISCO_APIC : ApicRead.CAPABILITY)
+                : netscaler ? (draft ? ConfirmCapabilityIds.DEVICE_CONFIRM_CITRIX_ADC : NetscalerRead.CAPABILITY)
                 : draft ? ConfirmCapabilityIds.DEVICE_CONFIRM_CISCO_NXOS : NxosSwitchRead.CAPABILITY;
         return submit(capability, deviceId, draft ? "CONFIRM_REQUESTED" : "READ_REQUESTED", request,
                 ActionRegistry.GENERIC_DEVICE_READ_RUN);

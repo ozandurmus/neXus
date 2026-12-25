@@ -185,7 +185,7 @@ export interface GenericDeviceRow {
   readonly check_requested: boolean;
   readonly last_successful_read_at: string | null;
   readonly enrollment_state: string;
-  /** A Cisco NX-OS switch and a Cisco APIC have a regular read. */
+  /** A Cisco NX-OS switch, a Cisco APIC and a NetScaler have a regular read. */
   readonly read_supported: boolean;
   /** A later read presented another serial or board id than the recorded one. */
   readonly identity_warning: boolean;
@@ -193,7 +193,7 @@ export interface GenericDeviceRow {
   readonly read: GenericReadView | null;
 }
 
-/** The regular read of a switch or an APIC: counts and closed codes only. A class keeps the age of the read it came from. */
+/** The regular read of a switch, an APIC or a NetScaler: counts and closed codes only. A class keeps the age of the read it came from. */
 export interface GenericReadView {
   readonly state: "COMPLETE" | "PARTIAL" | "FAILED";
   readonly finished_at: string;
