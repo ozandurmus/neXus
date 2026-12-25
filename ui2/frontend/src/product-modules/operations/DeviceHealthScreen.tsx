@@ -1,6 +1,6 @@
 import { LogFleetFindingsPanel } from "../../shared-domain/LogFleetFindingsPanel";
 import { LogRareEventsPanel } from "../../shared-domain/LogRareEventsPanel";
-import { GenericDevicesPanel } from "./GenericDevicesPanel";
+import { GenericDevicesTab } from "./GenericDevicesTab";
 import { ModuleTabsPage } from "./ModuleTabsPage";
 import { SystemHealthPanel } from "./SystemHealthPanel";
 
@@ -23,11 +23,12 @@ export function DeviceHealthScreen() {
       title="Device health"
       subtitle="Stored health facts per gateway, the fleet's new and rare log templates, and the reachability of generic devices."
       ariaLabel="Device health sections"
+      clearOnSwitch={["generic_device"]}
       tabs={[
         { slug: "metrics", label: "Health metrics", aliases: ["health"], panel: <SystemHealthPanel /> },
         { slug: "log-fleet-findings", label: "Fleet log findings", panel: <LogFleetFindingsPanel /> },
         { slug: "log-rare-events", label: "Rare log events", panel: <LogRareEventsPanel /> },
-        { slug: "generic-devices", label: "Generic Devices", panel: <GenericDevicesPanel /> },
+        { slug: "generic-devices", label: "Generic Devices", panel: <GenericDevicesTab /> },
       ]}
     />
   );

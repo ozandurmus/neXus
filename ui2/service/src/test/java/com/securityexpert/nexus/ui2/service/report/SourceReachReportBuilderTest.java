@@ -391,6 +391,109 @@ class SourceReachReportBuilderTest {
         assertEquals("PARTLY", value(masked, SourceReachReportBuilder.SUMMARY, 0, "result"));
     }
 
+    // ------------------------------------------------------------------ the screen's answer
+
+    private static Map<String, Object> screen(Estate estate, String sources, String entry, boolean masked) {
+        return SourceReachView.of(estate, estate.data.devices, sources, entry, masked, ReportFixtures.NOW, () -> { });
+    }
+
+    @SuppressWarnings("unchecked")
+    private static List<Map<String, Object>> list(Map<String, Object> from, String key) {
+        return (List<Map<String, Object>>) from.get(key);
+    }
+
+    private static Map<?, ?> counts(Map<String, Object> answer) {
+        return (Map<?, ?>) answer.get("counts");
+    }
+
+    @Test
+    void theScreenHasTheCountsTheHoldingFirewallFirstAndTheDecidingRuleOfEachPort() {
+        Map<String, Object> answer = screen(twoFirewalls("CP"), CLIENT, null, false);
+
+        assertEquals(Map.of("reachable", 0, "partly", 1, "blocked", 0, "undecided", 0, "notCompared", 0), counts(answer));
+        assertEquals("2026-11-05T06:00:00Z", answer.get("oldestSnapshot"));
+        assertEquals(EDGE, list(answer, "columns").get(0).get("policyId"));
+        assertEquals(1, list(answer, "columns").get(0).get("destinationsBehind"));
+        assertEquals(0, list(answer, "columns").get(1).get("destinationsBehind"));
+        Map<String, Object> row = list(answer, "rows").get(0);
+        assertEquals("PARTLY", row.get("result"));
+        assertEquals(EDGE, row.get("behind"));
+        assertEquals("synthetic-raw-host-server", row.get("destination"));
+        List<Map<String, Object>> cells = list(answer, "cells");
+        assertEquals("PASSES", cells.get((Integer) row.get("entry")).get("value"));
+        Map<String, Object> edge = cells.get((Integer) ((List<?>) row.get("others")).get(0));
+        assertEquals("PARTLY", edge.get("value"));
+        List<Map<String, Object>> ports = list(edge, "ports");
+        assertEquals("PASSES", ports.get(0).get("verdict"));
+        assertEquals(List.of("tcp/443"), ports.get(0).get("ports"));
+        assertEquals(EDGE + "/synthetic-raw-rule-edge-web", ((Map<?, ?>) ports.get(0).get("rule")).get("ruleId"));
+        assertEquals("DROPPED", ports.get(1).get("verdict"));
+    }
+
+    @Test
+    void anUnknownFirewallInFrontMakesTheDestinationUndecidedNeverReachable() {
+        Map<String, Object> answer = screen(twoFirewalls("OTHER"), CLIENT, null, false);
+
+        assertEquals(0, counts(answer).get("reachable"));
+        assertEquals(1, counts(answer).get("undecided"));
+        assertEquals("UNKNOWN", list(answer, "rows").get(0).get("result"));
+    }
+
+    @Test
+    void aDestinationWhoseFirewallTheInventoryDoesNotProveIsUndecidedUnlessEveryFirewallPasses() {
+        Estate estate = new Estate().device("dev-a", ReportFixtures.HOST_A, "192.0.2.1/24")
+                .device("dev-c", ReportFixtures.HOST_C, "203.0.113.1/24")
+                .add("synthetic-raw-policy-entry", entryPolicy())
+                .add("synthetic-raw-policy-edge", edgePolicy("CP"));
+
+        Map<String, Object> answer = screen(estate, CLIENT, null, false);
+
+        assertEquals(null, list(answer, "rows").get(0).get("behind"));
+        assertEquals("UNKNOWN", list(answer, "rows").get(0).get("result"));
+        assertEquals(0, counts(answer).get("reachable"));
+    }
+
+    @Test
+    void severalEntryPoliciesComeBackAsChoicesAndNothingFoundIsAnEmptyAnswerThatSaysWhy() {
+        Estate estate = twoFirewalls("CP").device("dev-b", ReportFixtures.HOST_B, "192.0.2.2/24")
+                .add("synthetic-raw-policy-second", new Policy("second-id", "CP").on("dev-b", ReportFixtures.HOST_B).cleanup());
+
+        Map<String, Object> open = screen(estate, CLIENT, null, false);
+
+        assertTrue(list(open, "rows").isEmpty());
+        Map<String, Object> unresolved = list(open, "unresolved").get(0);
+        assertEquals("SEVERAL_OWNERS", unresolved.get("why"));
+        assertEquals(List.of(ENTRY, "second-id"),
+                list(unresolved, "candidates").stream().map(c -> c.get("policyId").toString()).sorted().toList());
+
+        Map<String, Object> none = screen(estate, "203.0.113.5 junk", ENTRY, false);
+        assertTrue(list(none, "rows").isEmpty());
+        assertEquals(0, list(none, "groups").get(0).get("entryRules"));
+        assertEquals("junk", list(none, "unreadable").get(0).get("text"));
+    }
+
+    @Test
+    void theMaskedScreenCarriesNoRealNameOrAddress() throws Exception {
+        Map<String, Object> answer = screen(twoFirewalls("CP"), CLIENT + " synthetic-raw-typo", null, true);
+
+        // Rule ids are opaque ids (this fixture builds them from names), as on the policy screens.
+        String body = new com.fasterxml.jackson.databind.ObjectMapper().writeValueAsString(answer)
+                .replaceAll("\"ruleId\":\"[^\"]*\"", "");
+        for (String real : List.of("synthetic-raw", CLIENT, SERVER)) assertFalse(body.contains(real), real + " in " + body);
+        assertEquals("PARTLY", list(answer, "rows").get(0).get("result"));
+        assertTrue(list(answer, "columns").get(0).get("label").toString().startsWith("POL-"));
+    }
+
+    @Test
+    void theCheckpointEndsAScreenComputation() {
+        Estate estate = twoFirewalls("CP");
+        int[] left = {4};
+        assertThrows(IllegalStateException.class, () -> SourceReachView.of(estate, estate.data.devices, CLIENT, null, false,
+                ReportFixtures.NOW, () -> {
+                    if (--left[0] == 0) throw new IllegalStateException("time");
+                }));
+    }
+
     // ------------------------------------------------------------------ size
 
     @Test

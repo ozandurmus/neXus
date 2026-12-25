@@ -35,11 +35,13 @@ import com.securityexpert.nexus.ui2.accesspath.sourcereach.SourceReachResult.Row
 import com.securityexpert.nexus.ui2.accesspath.sourcereach.SourceReachResult.RowState;
 import com.securityexpert.nexus.ui2.accesspath.sourcereach.SourceReachResult.RuleRef;
 import com.securityexpert.nexus.ui2.persistence.device.DeviceSummaryRecord;
+import com.securityexpert.nexus.ui2.persistence.device.inventory.DeviceInventoryRepository;
 import com.securityexpert.nexus.ui2.persistence.device.inventory.InventoryAddress;
 import com.securityexpert.nexus.ui2.persistence.device.inventory.InventoryContext;
 import com.securityexpert.nexus.ui2.persistence.device.inventory.InventoryInterface;
 import com.securityexpert.nexus.ui2.persistence.device.inventory.InventoryRun;
 import com.securityexpert.nexus.ui2.policy.PolicySnapshot;
+import com.securityexpert.nexus.ui2.service.policy.PolicyQueryService;
 import com.securityexpert.nexus.ui2.service.policy.PolicyZeroHits;
 import com.securityexpert.nexus.ui2.service.privacy.SubnetPreservingIpMasker;
 import com.securityexpert.nexus.ui2.service.privacy.TopologyNamePseudonymizer;
@@ -78,6 +80,33 @@ public final class SourceReachReportBuilder implements ReportBuilder {
 
         /** The pseudonyms of a masked view. */
         Masking masking();
+
+        /** Over the stored policies and inventory; {@code null} without both (the answer then fails closed). */
+        static Source of(PolicyQueryService policies, DeviceInventoryRepository inventory, TopologyNamePseudonymizer names,
+                SubnetPreservingIpMasker addresses) {
+            if (policies == null || inventory == null) return null;
+            return new Source() {
+                @Override
+                public List<PolicySnapshot.Metadata> catalog() {
+                    return policies.catalog();
+                }
+
+                @Override
+                public Optional<PolicySnapshot> find(String policyId) {
+                    return policies.find(policyId);
+                }
+
+                @Override
+                public List<InventoryRun> latestInventory(List<String> deviceIds) {
+                    return deviceIds.isEmpty() ? List.of() : inventory.findLatestRuns(deviceIds);
+                }
+
+                @Override
+                public Masking masking() {
+                    return Masking.of(names, addresses);
+                }
+            };
+        }
     }
 
     /** How a name or an address is written. */
@@ -205,11 +234,11 @@ public final class SourceReachReportBuilder implements ReportBuilder {
     // ------------------------------------------------------------------ what the inventory says
 
     /** A connected network of an interface of one of a policy's targets. */
-    private record Network(String policyId, Intervals set, int length) {
+    record Network(String policyId, Intervals set, int length) {
     }
 
     /** The holders of the most specific connected network that contains the whole set. */
-    private record Holders(Set<String> policies, Intervals network, int length) {
+    record Holders(Set<String> policies, Intervals network, int length) {
         static Holders of(List<Network> networks, Intervals asked) {
             Set<String> policies = new LinkedHashSet<>();
             Intervals found = null;
@@ -228,7 +257,7 @@ public final class SourceReachReportBuilder implements ReportBuilder {
     }
 
     /** The one policy whose interface network holds the destination; {@code null} where the inventory does not prove it. */
-    private static String behind(List<Network> networks, String addresses) {
+    static String behind(List<Network> networks, String addresses) {
         Intervals set = intervals(addresses);
         if (set.isEmpty()) return null;
         Holders holders = Holders.of(networks, set);
@@ -241,7 +270,7 @@ public final class SourceReachReportBuilder implements ReportBuilder {
     }
 
     /** The text the engine writes for an address set, read back. */
-    private static Intervals intervals(String text) {
+    static Intervals intervals(String text) {
         List<Intervals> out = new ArrayList<>();
         for (String part : text.split(", ")) {
             String[] range = part.split(" - ", -1);
@@ -305,53 +334,65 @@ public final class SourceReachReportBuilder implements ReportBuilder {
     }
 
     /** The sources of one entry policy that have the same matching rules and results. */
-    private record Group(List<String> sources, PolicySnapshot entry, List<Row> rows, int entryRules, int destinationAny,
+    record Group(List<String> sources, PolicySnapshot entry, List<Row> rows, int entryRules, int destinationAny,
             int rowsLeftOut) {
     }
 
     private record Answer(int entryRules, int destinationAny, List<Row> rows, int rowsLeftOut) {
     }
 
-    @Override
-    public ReportDocument build(Context ctx, ReportData data) {
-        Source source = data.sourceReach();
-        Masking mask = ctx.caller().maskedView() ? source.masking() : Masking.NONE;
-        Pasted pasted = parse(ctx.parameters().sourceAddresses());
+    /**
+     * A source that has no answer: why, and the policies that could be its entry (for {@code POLICY_UNREADABLE} the chosen
+     * one; empty when the inventory names none).
+     */
+    record NoEntry(String source, Why why, List<String> candidates) {
+        enum Why {
+            SEVERAL_OWNERS, NO_OWNER, PARTLY_OWNED, POLICY_UNREADABLE
+        }
+    }
+
+    /** The answer of one run before it is written: the report and the screen are two writings of this. */
+    record Computed(Pasted pasted, List<PolicySnapshot.Metadata> catalog, List<PolicySnapshot.Metadata> firewalls,
+            Map<String, DeviceSummaryRecord> devices, List<String> targets, Map<String, InventoryRun> runs,
+            List<Network> networks, List<NoEntry> noEntry, Map<String, PolicySnapshot.Metadata> used,
+            Set<String> unavailable, List<Group> groups, int evaluated) {
+    }
+
+    /**
+     * Which policy the traffic of each source enters, and what that and every other firewall policy decide.
+     *
+     * @param given      the chosen entry policy; {@code null}: the one the inventory names per source
+     * @param checkpoint run between the steps; a caller with a time limit throws from it
+     */
+    static Computed compute(Source source, String sourceAddresses, String given, List<DeviceSummaryRecord> listed,
+            Instant now, Runnable checkpoint) {
+        Pasted pasted = parse(sourceAddresses);
 
         List<PolicySnapshot.Metadata> catalog = source.catalog();
         List<PolicySnapshot.Metadata> firewalls = catalog.stream().filter(p -> !p.targets().isEmpty())
                 .sorted(Comparator.comparing((PolicySnapshot.Metadata p) -> p.name()).thenComparing(p -> p.id())).toList();
-        String given = ctx.parameters().policyId();
         if (given != null && catalog.stream().noneMatch(p -> p.id().equals(given))) throw notFound();
 
         Map<String, DeviceSummaryRecord> devices = new HashMap<>();
-        data.devices().forEach(d -> devices.put(d.deviceId(), d));
+        listed.forEach(d -> devices.put(d.deviceId(), d));
         List<String> targets = firewalls.stream().flatMap(p -> p.targets().stream()).map(PolicySnapshot.Target::deviceId)
                 .filter(id -> id != null && devices.containsKey(id)).distinct().toList();
         Map<String, InventoryRun> runs = new HashMap<>();
+        checkpoint.run();
         source.latestInventory(targets).forEach(run -> runs.put(run.deviceId(), run));
         List<Network> networks = networks(firewalls, runs);
-
-        Map<String, PolicySnapshot.Metadata> byId = new LinkedHashMap<>();
-        catalog.forEach(p -> byId.put(p.id(), p));
-        Map<String, String> labels = labels(catalog, devices, mask);
-
-        List<String> notices = new ArrayList<>();
-        notices.add(SourceReachResult.LIMITATION + " The matrix proves no path.");
-        pastedNotices(pasted, ctx.caller().maskedView(), notices);
 
         // Which policy the traffic of each source enters.
         Map<String, List<String>> byEntry = new LinkedHashMap<>();
         Map<String, List<Intervals>> subnets = new HashMap<>();
-        int noEntry = 0;
+        List<NoEntry> noEntry = new ArrayList<>();
         for (String text : pasted.sources()) {
             Intervals asked = Intervals.network(text).orElseThrow();
             Holders holders = Holders.of(networks, asked);
             String entry = given;
             if (entry == null && holders.policies().size() == 1) entry = holders.policies().iterator().next();
             if (entry == null) {
-                noEntry++;
-                notices.add(noEntryNotice(text, asked, holders, networks, firewalls.size(), labels));
+                noEntry.add(noEntry(text, asked, holders, networks));
                 continue;
             }
             byEntry.computeIfAbsent(entry, k -> new ArrayList<>()).add(text);
@@ -364,18 +405,19 @@ public final class SourceReachReportBuilder implements ReportBuilder {
         List<Group> groups = new ArrayList<>();
         int evaluated = 0;
         for (var chosen : byEntry.entrySet()) {
+            checkpoint.run();
             Optional<PolicySnapshot> entry = source.find(chosen.getKey());
             if (entry.isEmpty()) {
-                noEntry += chosen.getValue().size();
                 unavailable.add(chosen.getKey());
-                notices.add("The entry policy of " + String.join(", ", chosen.getValue()) + " could not be read.");
+                chosen.getValue().forEach(text -> noEntry.add(
+                        new NoEntry(text, NoEntry.Why.POLICY_UNREADABLE, List.of(chosen.getKey()))));
                 continue;
             }
             used.put(chosen.getKey(), entry.get().metadata());
             List<PolicySnapshot.Metadata> others = firewalls.stream().filter(p -> !p.id().equals(chosen.getKey())).toList();
             List<Answer> answers = evaluate(source, chosen.getValue(), entry.get(), others,
                     subnets.getOrDefault(chosen.getKey(), List.of()).stream().map(Intervals::text).distinct().toList(),
-                    ctx.now(), used, unavailable, cells);
+                    now, used, unavailable, cells, checkpoint);
             Map<Answer, List<String>> same = new LinkedHashMap<>();
             for (int i = 0; i < answers.size(); i++) {
                 same.computeIfAbsent(answers.get(i), k -> new ArrayList<>()).add(chosen.getValue().get(i));
@@ -384,6 +426,47 @@ public final class SourceReachReportBuilder implements ReportBuilder {
             same.forEach((answer, sources) -> groups.add(new Group(sources, entry.get(), answer.rows(), answer.entryRules(),
                     answer.destinationAny(), answer.rowsLeftOut())));
         }
+        return new Computed(pasted, catalog, firewalls, devices, targets, runs, networks, noEntry, used, unavailable, groups,
+                evaluated);
+    }
+
+    @Override
+    public ReportDocument build(Context ctx, ReportData data) {
+        Source source = data.sourceReach();
+        Masking mask = ctx.caller().maskedView() ? source.masking() : Masking.NONE;
+        Computed computed = compute(source, ctx.parameters().sourceAddresses(), ctx.parameters().policyId(), data.devices(),
+                ctx.now(), () -> { });
+        Pasted pasted = computed.pasted();
+        List<PolicySnapshot.Metadata> catalog = computed.catalog();
+        List<PolicySnapshot.Metadata> firewalls = computed.firewalls();
+        Map<String, DeviceSummaryRecord> devices = computed.devices();
+        List<String> targets = computed.targets();
+        Map<String, InventoryRun> runs = computed.runs();
+        List<Network> networks = computed.networks();
+        Map<String, PolicySnapshot.Metadata> used = computed.used();
+        Set<String> unavailable = computed.unavailable();
+        List<Group> groups = computed.groups();
+        int evaluated = computed.evaluated();
+        int noEntry = computed.noEntry().size();
+
+        Map<String, PolicySnapshot.Metadata> byId = new LinkedHashMap<>();
+        catalog.forEach(p -> byId.put(p.id(), p));
+        Map<String, String> labels = labels(catalog, devices, mask);
+
+        List<String> notices = new ArrayList<>();
+        notices.add(SourceReachResult.LIMITATION + " The matrix proves no path.");
+        pastedNotices(pasted, ctx.caller().maskedView(), notices);
+
+        Map<String, List<String>> unread = new LinkedHashMap<>();
+        for (NoEntry none : computed.noEntry()) {
+            if (none.why() == NoEntry.Why.POLICY_UNREADABLE) {
+                unread.computeIfAbsent(none.candidates().get(0), k -> new ArrayList<>()).add(none.source());
+            } else {
+                notices.add(noEntryNotice(none, firewalls.size(), labels));
+            }
+        }
+        unread.values().forEach(sources -> notices.add("The entry policy of " + String.join(", ", sources)
+                + " could not be read."));
         int compared = (int) used.keySet().stream().filter(id -> !byId.get(id).targets().isEmpty()).count();
 
         for (Group group : groups) {
@@ -435,13 +518,14 @@ public final class SourceReachReportBuilder implements ReportBuilder {
     private static List<Answer> evaluate(Source source, List<String> sources, PolicySnapshot entry,
             List<PolicySnapshot.Metadata> others, List<String> subnets, Instant now,
             Map<String, PolicySnapshot.Metadata> used, Set<String> unavailable,
-            Map<SourceReachResult.Cell, SourceReachResult.Cell> cells) {
+            Map<SourceReachResult.Cell, SourceReachResult.Cell> cells, Runnable checkpoint) {
         SourceReachInput.Policy in = new SourceReachInput.Policy(entry);
         List<SourceReachResult.SourceAnswer> first = null;
         List<List<List<SourceReachResult.Cell>>> gathered = new ArrayList<>();
         for (int from = 0; from == 0 || from < others.size(); from += BATCH) {
             List<SourceReachInput.Policy> batch = new ArrayList<>();
             for (var metadata : others.subList(from, Math.min(from + BATCH, others.size()))) {
+                checkpoint.run();
                 Optional<PolicySnapshot> snapshot = source.find(metadata.id());
                 if (snapshot.isEmpty()) {
                     unavailable.add(metadata.id());
@@ -451,7 +535,7 @@ public final class SourceReachReportBuilder implements ReportBuilder {
                 batch.add(new SourceReachInput.Policy(snapshot.get()));
             }
             var result = SourceReachEvaluator.evaluate(new SourceReachInput(sources, in, batch, subnets, now,
-                    SourceReachInput.DEFAULT_WORK)).sources();
+                    SourceReachInput.DEFAULT_WORK), checkpoint).sources();
             if (first == null) {
                 first = result;
                 result.forEach(a -> {
@@ -499,25 +583,32 @@ public final class SourceReachReportBuilder implements ReportBuilder {
         if (pasted.sources().isEmpty()) notices.add("No entry of the pasted list is an IPv4 address or network.");
     }
 
-    private static String noEntryNotice(String text, Intervals asked, Holders holders, List<Network> networks, int firewalls,
-            Map<String, String> labels) {
+    /** Why the inventory names no one entry policy for a source, and which policies hold its network or a part of it. */
+    private static NoEntry noEntry(String text, Intervals asked, Holders holders, List<Network> networks) {
         Set<String> candidates = new LinkedHashSet<>(holders.policies());
-        String why;
-        if (candidates.size() > 1) {
-            why = "several policies have a firewall with an interface on its network";
-        } else {
-            networks.stream().filter(n -> n.set().intersects(asked)).forEach(n -> candidates.add(n.policyId()));
-            why = candidates.isEmpty()
-                    ? "no policy's firewall has an interface on its network, by the inventory"
-                    : "no single interface network holds all of it; these hold a part";
-        }
-        String listed = candidates.isEmpty() ? "any of the " + firewalls + " firewall policies"
-                : named(candidates.stream().map(id -> labels.get(id) + " (policy id " + id + ")").toList());
-        return text + ": no entry policy was chosen (" + why + "). Choose one and run again: " + listed;
+        if (candidates.size() > 1) return new NoEntry(text, NoEntry.Why.SEVERAL_OWNERS, List.copyOf(candidates));
+        networks.stream().filter(n -> n.set().intersects(asked)).forEach(n -> candidates.add(n.policyId()));
+        return new NoEntry(text, candidates.isEmpty() ? NoEntry.Why.NO_OWNER : NoEntry.Why.PARTLY_OWNED,
+                List.copyOf(candidates));
+    }
+
+    static String why(NoEntry.Why why) {
+        return switch (why) {
+            case SEVERAL_OWNERS -> "several policies have a firewall with an interface on its network";
+            case NO_OWNER -> "no policy's firewall has an interface on its network, by the inventory";
+            case PARTLY_OWNED -> "no single interface network holds all of it; these hold a part";
+            case POLICY_UNREADABLE -> "the entry policy could not be read";
+        };
+    }
+
+    private static String noEntryNotice(NoEntry none, int firewalls, Map<String, String> labels) {
+        String listed = none.candidates().isEmpty() ? "any of the " + firewalls + " firewall policies"
+                : named(none.candidates().stream().map(id -> labels.get(id) + " (policy id " + id + ")").toList());
+        return none.source() + ": no entry policy was chosen (" + why(none.why()) + "). Choose one and run again: " + listed;
     }
 
     /** "Policy [FW-A +2 more]": a column needs the firewall, two policies may carry one name. */
-    private static Map<String, String> labels(List<PolicySnapshot.Metadata> catalog, Map<String, DeviceSummaryRecord> devices,
+    static Map<String, String> labels(List<PolicySnapshot.Metadata> catalog, Map<String, DeviceSummaryRecord> devices,
             Masking mask) {
         Map<String, String> out = new HashMap<>();
         Set<String> taken = new LinkedHashSet<>();
@@ -552,6 +643,33 @@ public final class SourceReachReportBuilder implements ReportBuilder {
         return new PlaneAsOf(name, known.stream().max(Comparator.naturalOrder()).orElse(null),
                 known.stream().min(Comparator.naturalOrder()).orElse(null), known.size(), Math.max(total, known.size()), stale,
                 unit);
+    }
+
+    // ------------------------------------------------------------------ written the same way in the report and the screen
+
+    /** The rows of each entry rule, the rules in the order of their numbers. */
+    static Map<String, List<Integer>> byRule(Group group) {
+        Map<String, List<Integer>> found = new LinkedHashMap<>();
+        for (int i = 0; i < group.rows().size(); i++) {
+            found.computeIfAbsent(group.rows().get(i).entryRule().ruleId(), k -> new ArrayList<>()).add(i);
+        }
+        Map<String, List<Integer>> ordered = new LinkedHashMap<>();
+        found.entrySet().stream()
+                .sorted(Comparator.comparingLong(e -> number(group.rows().get(e.getValue().get(0)).entryRule().number())))
+                .forEach(e -> ordered.put(e.getKey(), e.getValue()));
+        return ordered;
+    }
+
+    static String destination(Masking mask, String name) {
+        return name.startsWith("not ") ? "not " + mask.object(name.substring(4)) : mask.object(name);
+    }
+
+    /** {@code a}, {@code a.b.c.d/len} and {@code a - b}, as the engine writes them. */
+    static String addresses(Masking mask, String text) {
+        if (mask == Masking.NONE || text.isEmpty()) return text;
+        return java.util.Arrays.stream(text.split(", ")).map(part -> java.util.Arrays.stream(part.split(" - "))
+                .map(mask::address).collect(java.util.stream.Collectors.joining(" - ")))
+                .collect(java.util.stream.Collectors.joining(", "));
     }
 
     // ------------------------------------------------------------------ tables
@@ -590,16 +708,11 @@ public final class SourceReachReportBuilder implements ReportBuilder {
         }
 
         private String destination(Row row) {
-            String name = row.destination();
-            return name.startsWith("not ") ? "not " + mask.object(name.substring(4)) : mask.object(name);
+            return SourceReachReportBuilder.destination(mask, row.destination());
         }
 
-        /** {@code a}, {@code a.b.c.d/len} and {@code a - b}, as the engine writes them. */
         private String addresses(String text) {
-            if (mask == Masking.NONE || text.isEmpty()) return text;
-            return java.util.Arrays.stream(text.split(", ")).map(part -> java.util.Arrays.stream(part.split(" - "))
-                    .map(mask::address).collect(java.util.stream.Collectors.joining(" - ")))
-                    .collect(java.util.stream.Collectors.joining(", "));
+            return SourceReachReportBuilder.addresses(mask, text);
         }
 
         private String ruleText(RuleRef rule) {
@@ -632,19 +745,6 @@ public final class SourceReachReportBuilder implements ReportBuilder {
             }
             if (left > 0) notices.add("Summary: +" + left + " more rows are not listed.");
             return new Table(SUMMARY, "Summary", columns, rows, "No permit rule of an entry policy matches the source addresses.");
-        }
-
-        /** The rows of each entry rule, the rules in the order of their numbers. */
-        private static Map<String, List<Integer>> byRule(Group group) {
-            Map<String, List<Integer>> found = new LinkedHashMap<>();
-            for (int i = 0; i < group.rows().size(); i++) {
-                found.computeIfAbsent(group.rows().get(i).entryRule().ruleId(), k -> new ArrayList<>()).add(i);
-            }
-            Map<String, List<Integer>> ordered = new LinkedHashMap<>();
-            found.entrySet().stream()
-                    .sorted(Comparator.comparingLong(e -> number(group.rows().get(e.getValue().get(0)).entryRule().number())))
-                    .forEach(e -> ordered.put(e.getKey(), e.getValue()));
-            return ordered;
         }
 
         private List<List<Cell>> ruleLines(Group group, List<Integer> indexes, Map<String, PolicySnapshot.Rule> rules,
@@ -913,12 +1013,12 @@ public final class SourceReachReportBuilder implements ReportBuilder {
         };
     }
 
-    private static long number(String text) {
+    static long number(String text) {
         return text != null && text.matches("[0-9]{1,9}") ? Long.parseLong(text) : Long.MAX_VALUE;
     }
 
     /** One port text of the engine: {@code any}, {@code tcp/443}, {@code udp/1-9}, {@code icmp}, {@code other IP protocol}. */
-    private static PortSet ports(String text) {
+    static PortSet ports(String text) {
         if (text.equals("any")) {
             return new PortSet(PortSet.ALL.tcp(), PortSet.ALL.udp(), false, false);
         }
@@ -963,7 +1063,7 @@ public final class SourceReachReportBuilder implements ReportBuilder {
         return Cell.projected(text.isEmpty() ? "none" : text.length() > CELL_CAP ? text.substring(0, CELL_CAP) + " (cut)" : text);
     }
 
-    private static Instant instant(String text) {
+    static Instant instant(String text) {
         try {
             return text == null || text.isBlank() ? null : Instant.parse(text);
         } catch (DateTimeParseException unreadable) {

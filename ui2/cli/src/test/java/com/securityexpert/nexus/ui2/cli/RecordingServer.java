@@ -19,12 +19,16 @@ final class RecordingServer implements AutoCloseable {
     }
 
     final List<Seen> seen = new ArrayList<>();
+    /** The raw query of every request that had one; {@link #lines} holds the path alone. */
+    final List<String> queries = new ArrayList<>();
     private final HttpServer server;
 
     RecordingServer(int status, String answer) throws Exception {
         byte[] bytes = answer.getBytes(StandardCharsets.UTF_8);
         server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         server.createContext("/", exchange -> {
+            String query = exchange.getRequestURI().getRawQuery();
+            if (query != null) queries.add(query);
             seen.add(new Seen(exchange.getRequestMethod(), exchange.getRequestURI().getRawPath(),
                     exchange.getRequestHeaders().getFirst("X-CSRF-Token"),
                     new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8)));
