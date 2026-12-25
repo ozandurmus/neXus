@@ -183,6 +183,7 @@ public final class GenericDeviceController {
         view.put("classes", classes.stream().map(row -> {
             Map<String, Object> out = new LinkedHashMap<>();
             out.put("row", row.rowId());
+            out.put("outcome", row.outcome());
             out.put("items", row.itemCount().orElse(null));
             out.put("skipped", row.skippedCount());
             out.put("read_at", row.readAt().toString());

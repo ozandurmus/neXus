@@ -102,6 +102,20 @@ describe("Generic Device page", () => {
     expect(window.location.search).not.toContain("generic_device");
   });
 
+  it("says HSRP is not in use on a switch that has it disabled", async () => {
+    serve({
+      device: device("cisco_nxos"), last_read: null, limit: 50,
+      tables: [table("hsrp", "HSRP groups", columns(["group", "Group"]), [],
+        { state: "NOT_APPLICABLE", note: "HSRP is not in use on this switch.", total: null, matched: null })],
+    });
+    open();
+
+    const hsrp = await screen.findByTestId("generic-table-hsrp");
+    expect(hsrp).toHaveTextContent("HSRP is not in use on this switch. (read ");
+    expect(within(hsrp).queryByRole("table")).toBeNull();
+    expect(within(hsrp).queryByText("not read")).toBeNull();
+  });
+
   it("shows an APIC's contracts with their protocol and ports, and no read button while there is no read", async () => {
     serve({
       device: device("cisco_apic"), last_read: null, limit: 50,

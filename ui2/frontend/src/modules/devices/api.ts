@@ -202,8 +202,8 @@ export interface GenericDeviceRow {
 export interface GenericReadView {
   readonly state: "COMPLETE" | "PARTIAL" | "FAILED";
   readonly finished_at: string;
-  readonly rows: { readonly row: string; readonly outcome: "OK" | "NOT_READ" | "NOT_SENT"; readonly reason: string | null }[];
-  readonly classes: { readonly row: string; readonly items: number | null; readonly skipped: number; readonly read_at: string }[];
+  readonly rows: { readonly row: string; readonly outcome: "OK" | "NOT_READ" | "NOT_SENT" | "NOT_APPLICABLE"; readonly reason: string | null }[];
+  readonly classes: { readonly row: string; readonly outcome?: "OK" | "NOT_APPLICABLE"; readonly items: number | null; readonly skipped: number; readonly read_at: string }[];
 }
 
 export interface GenericDevicesAnswer {
@@ -235,7 +235,7 @@ export interface GenericTableRow {
 export interface GenericDeviceTable {
   readonly key: string;
   readonly title: string;
-  readonly state: "READ" | "NOT_READ";
+  readonly state: "READ" | "NOT_READ" | "NOT_APPLICABLE";
   readonly read_at: string | null;
   readonly skipped: number;
   readonly note: string | null;

@@ -12,7 +12,11 @@ import java.util.Map;
 public interface SwitchFactsReader {
 
     /** When one class was read and how many entries of the answer could not be stored. */
-    record ClassRead(Instant readAt, int skipped) {}
+    record ClassRead(Instant readAt, int skipped, boolean notApplicable) {
+        public ClassRead(Instant readAt, int skipped) {
+            this(readAt, skipped, false);
+        }
+    }
 
     record Interface(String vrf, String name, String kind, String state, List<String> addresses) {
         public Interface {

@@ -95,6 +95,26 @@ class StoredSwitchTopologySourceTest {
     }
 
     @Test
+    void aNotApplicableHsrpReadIsNoGroupAndNotUnreadWhileTheFeatureIsStillOff() {
+        when(devices.listGeneric()).thenReturn(List.of(generic("dev-sw1", TopologyInput.VENDOR_CISCO_NXOS)));
+        when(declared.findAll()).thenReturn(Map.of());
+        when(reads.latestClassReads(anyList(), anyList())).thenReturn(Map.of("dev-sw1", Map.of(
+                "N5", new ClassRead("read-1", Optional.empty(), NEWER, 0),
+                "N6", new ClassRead("read-1", Optional.empty(), NEWER, 0),
+                "N7", new ClassRead("read-1", Optional.empty(), NEWER, 0, true),
+                "N10", new ClassRead("read-1", Optional.empty(), NEWER, 0))));
+        var source = new StoredSwitchTopologySource(devices, declared, inventory, reads);
+
+        when(reads.features("read-1")).thenReturn(List.of(new SwitchReadRepository.Feature("hsrp", "disabled")));
+        assertEquals(Set.of(), source.load().get(0).flags());
+        assertEquals(List.of(), source.load().get(0).hsrp());
+
+        // A later features read finds HSRP on: the old "not in use" no longer answers.
+        when(reads.features("read-1")).thenReturn(List.of(new SwitchReadRepository.Feature("hsrp", "enabled")));
+        assertEquals(Set.of(TopologyGraph.NodeFlag.SWITCH_HSRP_NOT_READ), source.load().get(0).flags());
+    }
+
+    @Test
     void withTheSettingOffNothingIsReadAtAll() {
         TransactionBoundary transactions = mock(TransactionBoundary.class);
         SwitchTopologySource off = new TopologyConfiguration().switchTopologySource(false, devices, declared, inventory,

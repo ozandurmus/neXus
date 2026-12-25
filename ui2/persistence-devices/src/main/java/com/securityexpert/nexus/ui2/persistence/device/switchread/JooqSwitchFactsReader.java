@@ -30,12 +30,13 @@ public final class JooqSwitchFactsReader implements SwitchFactsReader {
         return transactions.inTransaction(dsl -> {
             Map<String, ClassRead> classes = new LinkedHashMap<>();
             Map<String, Source> sources = new LinkedHashMap<>();
-            for (Record r : dsl.fetch("select distinct on (r.row_id) r.row_id, r.read_at, r.skipped_count, s.run_id, "
+            for (Record r : dsl.fetch("select distinct on (r.row_id) r.row_id, r.read_at, r.skipped_count, r.outcome, s.run_id, "
                     + "s.inventory_run_id from switch_read_row r join switch_read_run s on s.run_id = r.run_id "
-                    + "where s.device_id = {0} and r.outcome = 'OK' order by r.row_id, r.read_at desc, s.run_id desc", deviceId)) {
+                    + "where s.device_id = {0} and r.outcome in ('OK', 'NOT_APPLICABLE') order by r.row_id, r.read_at desc, s.run_id desc", deviceId)) {
                 String row = r.get("row_id", String.class);
                 classes.put(row, new ClassRead(r.get("read_at", Timestamp.class).toInstant(),
-                        r.get("skipped_count", Integer.class)));
+                        r.get("skipped_count", Integer.class),
+                        SwitchReadRepository.ROW_NOT_APPLICABLE.equals(r.get("outcome", String.class))));
                 sources.put(row, new Source(r.get("run_id", String.class), r.get("inventory_run_id", String.class)));
             }
             return new Facts(classes, vrfs(dsl, sources.get("N4")), features(dsl, sources.get("N10")),

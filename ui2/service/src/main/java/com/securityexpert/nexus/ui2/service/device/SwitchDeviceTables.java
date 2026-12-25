@@ -70,13 +70,18 @@ final class SwitchDeviceTables {
             String key, String title, String rowId, List<DeviceTable.Column> columns, List<T> items,
             Function<T, Map<String, Object>> toRow) {
         SwitchReadRepository.RowOutcome now = lastRun.stream().filter(r -> r.rowId().equals(rowId)).findFirst().orElse(null);
-        boolean failedNow = now != null && !SwitchReadRepository.ROW_OK.equals(now.outcome());
+        boolean failedNow = now != null && !SwitchReadRepository.ROW_OK.equals(now.outcome())
+                && !SwitchReadRepository.ROW_NOT_APPLICABLE.equals(now.outcome());
         String why = failedNow ? DeviceValues.words(now.reason().orElse(null)) : null;
         SwitchFactsReader.ClassRead read = facts.classes().get(rowId);
-        if (read == null) {
+        // An earlier "not in use" does not stand once the command was sent again and failed: the feature was not off then.
+        if (read == null || read.notApplicable() && failedNow && SwitchReadRepository.ROW_NOT_READ.equals(now.outcome())) {
             return DeviceTable.notRead(key, title, columns, why == null ? null : "Not read: " + why + ".");
         }
         Instant at = read.readAt();
+        if (read.notApplicable()) {
+            return DeviceTable.notApplicable(key, title, columns, at, "HSRP is not in use on this switch.");
+        }
         String note = failedNow ? "Not read in the last run (" + why + "); these rows are from the earlier read." : null;
         List<Supplier<Map<String, Object>>> rows = items.stream()
                 .<Supplier<Map<String, Object>>>map(item -> () -> toRow.apply(item)).toList();

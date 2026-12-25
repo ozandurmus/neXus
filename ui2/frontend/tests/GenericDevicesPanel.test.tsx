@@ -7,6 +7,8 @@ import { TILES } from "../src/product-modules/operations/generic/model";
 import { m3Theme } from "../src/theme/m3Theme";
 import { formatStamp } from "../src/ui-kit/time";
 import { SessionContext } from "../src/ui-kit/gateContext";
+import type { GenericReadView } from "../src/auth/adminApi";
+import { readFacts } from "../src/product-modules/operations/genericReadWords";
 
 const ago = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
 
@@ -295,3 +297,18 @@ describe("Generic Devices list", () => {
     expect(document.body.textContent).not.toMatch(/192\.0\.2\./);
   });
 });
+
+describe("a switch without HSRP", () => {
+  const at = new Date().toISOString();
+  const read = (outcome: "NOT_APPLICABLE" | "NOT_READ"): GenericReadView => ({
+    state: outcome === "NOT_READ" ? "PARTIAL" : "COMPLETE", finished_at: at,
+    rows: [{ row: "N7", outcome, reason: outcome === "NOT_READ" ? "COMMAND_REFUSED" : "FEATURE_DISABLED" }],
+    classes: [{ row: "N7", outcome: "NOT_APPLICABLE", items: null, skipped: 0, read_at: at }],
+  });
+
+  it("says HSRP is not in use, and not read once the command was refused again", () => {
+    expect(readFacts(read("NOT_APPLICABLE"), "cisco_nxos")).toEqual(["HSRP is not in use on this switch"]);
+    expect(readFacts(read("NOT_READ"), "cisco_nxos")).toEqual(["HSRP groups: not read (command refused)"]);
+  });
+});
+

@@ -69,6 +69,12 @@ final class NxosSwitchFacts {
         return new Counted(known, unread);
     }
 
+    /** Only a read answer that says so: an unread or unlisted HSRP state is not "disabled". */
+    boolean hsrpDisabled() {
+        return features.contains(new SwitchReadRepository.Feature(word(NxosDeviceParsers.Feature.HSRP),
+                word(NxosDeviceParsers.FeatureState.DISABLED)));
+    }
+
     Counted vdcs(NxosDeviceParsers.Vdcs read) {
         for (var vdc : read.vdcs()) {
             vdcs.add(new SwitchReadRepository.Vdc(value(vdc.id()), vdc.state().known() ? word(vdc.state().value()) : "unknown"));
