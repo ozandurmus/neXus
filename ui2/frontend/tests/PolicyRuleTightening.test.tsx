@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { ThemeProvider } from "@mui/material/styles";
 import { m3Theme } from "../src/theme/m3Theme";
 import { OpenCleanupRunContext, PolicyRuleTightening, optionRules, reasonWords, tighteningCsv, wholeNumber } from "../src/product-modules/policy/PolicyRuleTightening";
+import { cellSentence } from "../src/product-modules/policy/PolicyRuleNarrowing";
 import type { RuleTighteningResult } from "../src/auth/adminApi";
 import { downloadText } from "../src/ui-kit/csv";
 
@@ -284,5 +285,158 @@ describe("Send to approval", () => {
     await waitFor(() => expect(within(dialog).getByRole("button", { name: "Send" })).toBeEnabled());
     fireEvent.click(within(dialog).getByRole("button", { name: "Send" }));
     await waitFor(() => expect(dialog.textContent).toContain(words));
+  });
+});
+
+describe("What to narrow", () => {
+  type Narrowing = NonNullable<RuleTighteningResult["narrowing"]>;
+  const cell = (name: string, over: Partial<Narrowing["cells"][number]> = {}): Narrowing["cells"][number] =>
+    ({ cell: name, verdict: "NARROW", reason: "", observedValues: 27, entries: 27, growth: "STABLE", lateValues: 0, ...over });
+  const openRule = (position: number, destination: string) =>
+    ({ position, source: null, destination: [destination], service: null, distinctFlows: 1, flowCount: 1, firstSeen: "", lastSeen: "" });
+  const option = (cells: string[], over: Partial<Narrowing["options"][number]> = {}): Narrowing["options"][number] => ({
+    id: cells.join("+"), cells, exact: false, available: true, reason: "", rulesNeeded: 2, combinationsAfter: "3436",
+    rules: [openRule(1, "198.51.100.10/32"), openRule(2, "198.51.100.20/32")], ...over });
+  const EXACT = ["SOURCE", "DESTINATION", "SERVICE"];
+  const narrowing = (exactAvailable: boolean, recommended = "DESTINATION"): Narrowing => ({
+    cells: [cell("SOURCE", { verdict: "KEEP", reason: "TOO_MANY_VALUES", observedValues: 1718 }), cell("DESTINATION"),
+      cell("SERVICE", { verdict: "KEEP", reason: "ALREADY_NARROW", observedValues: 1 })],
+    options: [
+      option(EXACT, exactAvailable ? { exact: true, rules: undefined, combinationsAfter: "2" }
+        : { exact: true, available: false, reason: "RULE_EXPANSION_LIMIT_EXCEEDED", rulesNeeded: 120, rules: undefined, combinationsAfter: undefined }),
+      option(["DESTINATION"]),
+    ],
+    recommended,
+  });
+  const dmz = (recommended?: string) => answer({ status: "MANUAL_REVIEW_REQUIRED", reasons: ["RULE_EXPANSION_LIMIT_EXCEEDED"], proposedRules: undefined,
+    singleRule: undefined, combinationsAfter: undefined, canSendToCleanup: true, resultSha256: "a".repeat(64), narrowing: narrowing(false, recommended) });
+  const both = () => answer({ canSendToCleanup: true, resultSha256: "a".repeat(64), narrowing: narrowing(true) });
+  const radio = (name: RegExp) => screen.getByRole("radio", { name }) as HTMLInputElement;
+
+  it("preselects the recommendation for a rule that cannot be narrowed whole", async () => {
+    mount(dmz());
+    await analyse();
+    const table = await screen.findByRole("table", { name: "Proposed rules" });
+    expect(radio(/^Destination only · 2 rules · allows 3,436 combinations/).checked).toBe(true);
+    expect(within(table).getAllByText("As in the rule today")).toHaveLength(4);
+    const says = screen.getByRole("list", { name: "What the log says" }).textContent;
+    expect(says).toContain("Source: 1,718 different values. Better left as it is: too many to list.");
+    expect(says).toContain("Destination: 27 different values. Can be narrowed.");
+    expect(says).toContain("Service: already as narrow as the traffic.");
+    const region = screen.getByRole("region", { name: "Narrower rules" }).textContent;
+    expect(region).toContain("You can narrow part of the rule below.");
+    expect(region).toContain("The source stays as it is today, so these rules also allow sources that were never seen in the log.");
+    expect(region).toContain("With the narrower rules: 3,436.");
+    expect(region).toContain("Only the option that narrows everything can be sent to approval for now.");
+    expect(screen.queryByRole("button", { name: "Send to approval" })).toBeNull();
+    expect(screen.queryByRole("checkbox", { name: "Send rule 1" })).toBeNull();
+  });
+
+  it("exports every rule of a part option and marks the open cells", async () => {
+    mount(dmz());
+    await analyse();
+    fireEvent.click(await screen.findByRole("button", { name: "Export rules (CSV)" }));
+    expect(vi.mocked(downloadText).mock.calls[0][1]).toBe([
+      '"Position","Source","Destination","Service"',
+      '"1","UNCHANGED","198.51.100.10/32","UNCHANGED"',
+      '"2","UNCHANGED","198.51.100.20/32","UNCHANGED"',
+    ].join("\r\n"));
+  });
+
+  it("disables an unavailable option and says why", async () => {
+    mount(dmz());
+    await analyse();
+    await screen.findByRole("table", { name: "Proposed rules" });
+    expect(radio(/^Source, destination and service: not available, it needs more rules, or longer lists in a rule, than the limit allows \(rules needed: 120\)/).disabled).toBe(true);
+  });
+
+  it("gives the exact view with the send only for the option that narrows everything", async () => {
+    mount(both());
+    await analyse();
+    await screen.findByRole("table", { name: "Proposed rules" });
+    expect(screen.queryByRole("button", { name: "Send to approval" })).toBeNull();
+    fireEvent.click(radio(/^Source, destination and service/));
+    expect(screen.getByRole("button", { name: "Send to approval" })).toBeTruthy();
+    expect(screen.getByRole("checkbox", { name: "Send rule 1" })).toBeTruthy();
+    expect(screen.getByRole("radio", { name: /^One rule/ })).toBeTruthy();
+    expect(screen.queryByText("As in the rule today")).toBeNull();
+    fireEvent.click(radio(/^Destination only/));
+    expect(screen.queryByRole("button", { name: "Send to approval" })).toBeNull();
+  });
+
+  it("selects nothing when the server recommends nothing", async () => {
+    mount(dmz(""));
+    await analyse();
+    expect(await screen.findByText("Overwatch recommends none of these. Choose one yourself or review the rule by hand.")).toBeTruthy();
+    expect(screen.queryByRole("table")).toBeNull();
+    expect(radio(/^Destination only/).checked).toBe(false);
+    fireEvent.click(radio(/^Destination only/));
+    expect(screen.getByRole("table", { name: "Proposed rules" })).toBeTruthy();
+  });
+
+  it.each([["missing", undefined], ["malformed", { options: "many" } as unknown as Narrowing]])("stays as before when the choices are %s", async (_name, value) => {
+    mount(answer({ narrowing: value }));
+    await analyse();
+    await screen.findByRole("table", { name: "Proposed rules" });
+    expect(screen.queryByRole("radiogroup", { name: "What to narrow" })).toBeNull();
+    expect(screen.queryByRole("list", { name: "What the log says" })).toBeNull();
+  });
+
+  it("starts again from the recommendation after a new analysis", async () => {
+    mount(both());
+    await analyse();
+    await screen.findByRole("table", { name: "Proposed rules" });
+    fireEvent.click(radio(/^Source, destination and service/));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Find narrower rules" })).toBeEnabled());
+    fireEvent.click(screen.getByRole("button", { name: "Find narrower rules" }));
+    await screen.findByRole("table", { name: "Proposed rules" });
+    expect(radio(/^Destination only/).checked).toBe(true);
+  });
+
+  const withRule = (rule: object) => {
+    const value = narrowing(true);
+    value.options[1] = option(["DESTINATION"], { rules: [rule as never] });
+    return value;
+  };
+  const without = (key: "source" | "destination") => { const rule: Record<string, unknown> = openRule(1, "198.51.100.10/32"); delete rule[key]; return rule; };
+
+  it.each<[string, object]>([
+    ["a narrowed cell is null", { ...openRule(1, "198.51.100.10/32"), destination: null }],
+    ["a narrowed cell is absent", without("destination")],
+    ["a narrowed cell is empty", { ...openRule(1, "198.51.100.10/32"), destination: [] }],
+    ["a cell that is not narrowed carries values", { ...openRule(1, "198.51.100.10/32"), source: ["192.0.2.10/32"] }],
+  ])("counts the choices as missing when %s", async (_name, rule) => {
+    mount(answer({ narrowing: withRule(rule) }));
+    await analyse();
+    await screen.findByRole("table", { name: "Proposed rules" });
+    expect(screen.queryByRole("radiogroup", { name: "What to narrow" })).toBeNull();
+    expect(screen.queryByText("As in the rule today")).toBeNull();
+  });
+
+  it("accepts an absent key for a cell that is not narrowed", async () => {
+    mount(answer({ narrowing: withRule(without("source")) }));
+    await analyse();
+    const table = await screen.findByRole("table", { name: "Proposed rules" });
+    expect(within(table).getAllByText("As in the rule today")).toHaveLength(2);
+  });
+
+  it("does not speak of rules below while only the exact option is offered and nothing is selected", async () => {
+    const value = narrowing(true, "");
+    value.options = [value.options[0]];
+    mount(answer({ narrowing: value }));
+    await analyse();
+    await screen.findByRole("radiogroup", { name: "What to narrow" });
+    const region = screen.getByRole("region", { name: "Narrower rules" }).textContent;
+    expect(region).toContain("Choose what to narrow below.");
+    expect(region).not.toContain("rules below");
+    expect(screen.queryByRole("table")).toBeNull();
+  });
+
+  it("words growth and unknown values without guessing", () => {
+    expect(cellSentence(cell("SOURCE", { verdict: "KEEP", reason: "STILL_GROWING", observedValues: 340, lateValues: 60, growth: "GROWING" })))
+      .toBe("Source: 340 different values, 60 of them first seen in the last quarter of the period. Better left as it is: new ones keep appearing.");
+    expect(cellSentence(cell("DESTINATION", { growth: "UNKNOWN" })))
+      .toBe("Destination: 27 different values. Can be narrowed. The log is too short, or has rows without a time, to see whether new ones keep appearing.");
+    expect(cellSentence(cell("SOMETHING_NEW", { verdict: "SOMETHING_NEW" }))).toBe("UNKNOWN: 27 different values. UNKNOWN verdict.");
   });
 });
