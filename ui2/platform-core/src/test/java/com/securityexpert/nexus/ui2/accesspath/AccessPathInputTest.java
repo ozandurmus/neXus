@@ -66,6 +66,14 @@ class AccessPathInputTest {
     }
 
     @Test
+    void theWordAnyAsksEveryServiceAndANumberBesideItIsNotRead() {
+        AccessPathInput input = AccessPathInput.ofLines("q",
+                "192.0.2.10 198.51.100.20 any\n192.0.2.10 198.51.100.20 any 443\n192.0.2.10 198.51.100.21 company");
+        assertEquals(List.of(new AccessPathInput.Access("192.0.2.10", "198.51.100.20", "any")), input.accesses());
+        assertEquals(List.of(2, 3), input.unreadableLines());
+    }
+
+    @Test
     void anUnreadableLineIsNamedByItsNumberAndNeverDropped() {
         String text = String.join("\n", "# synthetic request", "192.0.2.10 198.51.100.20 TCP 443", "",
                 "192.0.2.10 198.51.100.20", "192.0.2.10 TCP 443", "192.0.2.0/24 198.51.100.20 TCP 443",

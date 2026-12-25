@@ -139,6 +139,8 @@ export interface ReportRequest {
   readonly access_run_id?: string;
   /** SRC-01 only: one pasted list of source addresses in any layout; `policy_id` names the entry policy, omitted for the inventory's. */
   readonly source_addresses?: string;
+  /** SRC-01 only: ids of the stored Tufin runs that asked for the firewalls nothing on file names, comma separated. */
+  readonly tufin_runs?: string;
   /** Label ids and `none.<groupId>`, comma separated (refused on a report whose `label_parameter` is NONE). */
   readonly labels?: string;
   readonly projection: ReportProjection;
@@ -188,3 +190,6 @@ export const getReportRun = (runId: string) => call<ReportRunView>(`/api/v2/repo
 
 /** A plain GET with the session cookie: the server audits the download before the first byte. */
 export const reportDownloadHref = (runId: string) => `/api/v2/reports/runs/${encodeURIComponent(runId)}/download`;
+
+/** The second step of source reach: Tufin, through the access path report's own requests. */
+export { askTufin, type TufinAsked, type TufinProgress } from "./askTufin";

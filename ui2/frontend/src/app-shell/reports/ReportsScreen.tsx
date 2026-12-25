@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Alert, Box, Checkbox, FormControlLabel, MenuItem, Stack, Table, TableBody, TableCell, TableContainer, TableHead, TableRow, TextField, Typography } from "@mui/material";
 import {
+  askTufin, getSourceReach, type TufinProgress,
   generateReport, getReportCatalogue, getReportRun, listPolicies, listReportRuns, listZoneMatrixPolicies, previewReport, reportDownloadHref, type PolicyMetadata, type ZoneMatrixPolicyItem,
   type ApiError, type ReportCatalogue, type ReportDocumentView, type ReportFormat, type ReportProjection,
   type ReportPermissions, type ReportRequest, type ReportRunView, type ReportTemplateCard,
@@ -212,7 +213,16 @@ function RunPanel({ catalogue, error, template, onTemplate, onGenerated }: {
   const labels = formatLabelFilter(labelValues);
   const poll = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(() => () => { if (poll.current) clearTimeout(poll.current); }, []);
-  useEffect(() => { setDoc(null); setFailure(null); setMessage(null); }, [template, labels]);
+  // SRC-01 runs in two steps: the rules, then Tufin for the destinations whose firewall nothing on file names.
+  const [tufin, setTufin] = useState<{ readonly progress: TufinProgress | null; readonly note: string | null }>({ progress: null, note: null });
+  const tufinStopped = useRef(false);
+  // Changes when the report on screen changes or the screen is left: a second step still running belongs to nobody.
+  const generation = useRef(0);
+  const tufinKept = useRef<{ readonly input: string; readonly runs: readonly string[] } | null>(null);
+  useEffect(() => () => { generation.current++; }, []);
+  useEffect(() => {
+    generation.current++; setDoc(null); setFailure(null); setMessage(null); setTufin({ progress: null, note: null });
+  }, [template, labels]);
   const zoneMatrix = catalogue?.templates.find(t => t.template_id === template)?.zone_matrix_parameters === true;
   const policies = useZoneMatrixPolicies(zoneMatrix);
   const entryPolicies = useEntryPolicies(catalogue?.templates.find(t => t.template_id === template)?.source_reach_parameters === true);
@@ -246,8 +256,9 @@ function RunPanel({ catalogue, error, template, onTemplate, onGenerated }: {
     policy_id: policyId.trim(), finding_queue: findingQueue, unused_days: Number(unusedDays),
   };
   const labelKind = card.label_parameter === "DEVICE" || card.label_parameter === "POLICY" ? card.label_parameter : null;
-  const request = (format?: ReportFormat): ReportRequest => ({
+  const request = (format?: ReportFormat, tufinRuns?: string): ReportRequest => ({
     template_id: card.template_id,
+    ...(bySources && tufinRuns ? { tufin_runs: tufinRuns } : {}),
     ...(byAssessment ? { assessment_id: assessmentId.trim() } : byPolicy ? policyKeys()
       : bySources ? { source_addresses: sources.trim(), ...(entryPolicy.trim() ? { policy_id: entryPolicy.trim() } : {}) } : { from, to }),
     projection: effectiveProjection,
@@ -258,9 +269,47 @@ function RunPanel({ catalogue, error, template, onTemplate, onGenerated }: {
   });
   const blocked = busy || card.missing_reads.length > 0 || (byAssessment && !assessmentValid) || (byPolicy && !policyTargetValid)
     || (bySources && sources.trim() === "") || periodReversed;
+  /** Step two of SRC-01. It never stops the report: whatever Tufin does, the report is built with what was answered. */
+  const askForFirewalls = async (mine: number): Promise<string | undefined> => {
+    const input = `${entryPolicy.trim()}\n${sources.trim()}`;
+    const kept = tufinKept.current?.input === input ? tufinKept.current.runs : [];
+    const known = kept.join(",") || undefined;
+    tufinStopped.current = false;
+    setTufin({ progress: null, note: null });
+    try {
+      const answer = await getSourceReach({
+        sources: sources.trim(), ...(entryPolicy.trim() ? { policyId: entryPolicy.trim() } : {}),
+        ...(known ? { tufinRuns: known } : {}),
+      });
+      if (answer.tufin.requests.length === 0 || generation.current !== mine) return known;
+      const asked = await askTufin(answer.tufin.requests, {
+        onProgress: progress => setTufin({ progress, note: null }),
+        cancelled: () => tufinStopped.current || generation.current !== mine,
+      });
+      // The server takes five runs: the newest ones.
+      const runIds = [...kept, ...asked.runIds].slice(-5);
+      if (asked.stopped === null) tufinKept.current = { input, runs: runIds };
+      setTufin({ progress: null, note: asked.stopped });
+      return runIds.join(",") || undefined;
+    } catch (e) {
+      setTufin({ progress: null, note: `Tufin was not asked: ${reportError(e)}` });
+      return known;
+    }
+  };
   const runPreview = async () => {
     setBusy(true); setFailure(null); setMessage(null);
-    try { setDoc(await previewReport(request())); } catch (e) { setFailure(reportError(e)); setDoc(null); } finally { setBusy(false); }
+    const mine = generation.current;
+    try {
+      const rules = await previewReport(request());
+      if (generation.current !== mine) return;
+      setDoc(rules);
+      if (bySources) {
+        const tufinRuns = await askForFirewalls(mine);
+        if (!tufinRuns || generation.current !== mine) return;
+        const finished = await previewReport(request(undefined, tufinRuns));
+        if (generation.current === mine) setDoc(finished);
+      }
+    } catch (e) { setFailure(reportError(e)); setDoc(null); } finally { setBusy(false); }
   };
   const follow = (runId: string, attempts: number) => {
     poll.current = setTimeout(async () => {
@@ -274,8 +323,11 @@ function RunPanel({ catalogue, error, template, onTemplate, onGenerated }: {
   };
   const runGenerate = async (format: ReportFormat) => {
     setBusy(true); setFailure(null); setMessage(null);
+    const mine = generation.current;
     try {
-      const queued = await generateReport(request(format));
+      const tufinRuns = bySources ? await askForFirewalls(mine) : undefined;
+      if (generation.current !== mine) return;
+      const queued = await generateReport(request(format, tufinRuns));
       setRun(queued);
       setMessage(`${card.template_id} ${format} requested; it stays available for ${catalogue.retention_days} days under History.`);
       if (queued.state === "QUEUED" || queued.state === "RUNNING") follow(queued.run_id, 40); else onGenerated();
@@ -343,7 +395,13 @@ function RunPanel({ catalogue, error, template, onTemplate, onGenerated }: {
       {failure && <Alert severity="error">{failure}</Alert>}
       {message && <Alert severity="info">{message}</Alert>}
       {run && <RunLine run={run} />}
-      {busy && !doc && <Typography>Building the report…</Typography>}
+      {tufin.progress && <Stack direction="row" spacing={1} sx={{ flexWrap: "wrap", gap: 1, alignItems: "center" }}>
+        <Typography variant="body2" role="status" data-report-tufin>
+          Step 2 of 2: asking Tufin, {tufin.progress.done} of {tufin.progress.total}.</Typography>
+        <M3Button emphasis="tonal" onClick={() => { tufinStopped.current = true; }}>Stop asking</M3Button>
+      </Stack>}
+      {tufin.note && <Alert severity="info" data-report-tufin>{tufin.note}</Alert>}
+      {busy && !doc && !tufin.progress && <Typography>Building the report…</Typography>}
       {doc && <ReportDocumentPanel doc={doc} />}
     </Stack>
   );

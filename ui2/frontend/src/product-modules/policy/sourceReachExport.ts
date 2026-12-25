@@ -7,6 +7,8 @@ export interface SourceReachInput {
   readonly sources: string;
   /** Absent: found from the inventory, as on the screen. */
   readonly policyId?: string;
+  /** The stored Tufin runs the screen's answer used, comma separated; the report reads the same ones. */
+  readonly tufinRuns?: string;
 }
 
 export interface SourceReachExportOutcome {
@@ -23,6 +25,7 @@ export async function exportSourceReach(input: SourceReachInput,
   sleep: (ms: number) => Promise<void> = ms => new Promise(resolve => setTimeout(resolve, ms))): Promise<SourceReachExportOutcome> {
   let run = await generateReport({
     template_id: "SRC-01", source_addresses: input.sources, ...(input.policyId ? { policy_id: input.policyId } : {}),
+    ...(input.tufinRuns ? { tufin_runs: input.tufinRuns } : {}),
     projection: "MASKED", format: "XLSX",
   });
   for (let attempt = 0; (run.state === "QUEUED" || run.state === "RUNNING") && attempt < POLL_ATTEMPTS; attempt++) {

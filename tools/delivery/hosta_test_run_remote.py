@@ -18,6 +18,8 @@ Waiting and the time limit. While a Job cannot be created yet, every look prints
 outside the order) and the creation prints `STARTED`. The run's deadline is counted from the creation of the Job; the
 wait has its own bound, QUEUE_WAIT_MAX_S, and ends as `queue_timeout`. A lane or harness run that is cut while it still
 waits keeps its place for TICKET_KEEP_S: the next call for the same origin, tree and scope takes it over (waiting_ticket).
+Waiting runs start in the order they began to wait, except that a short lane run goes before harness runs that have waited
+less than HARNESS_OVERTAKE_MAX_S (PO 2026-12-25).
 
 Lane test images (ship failure class 41). When the candidate's own dependency files differ from the recorded image (the pod
 answers IMAGE_STALE), the host side keys the candidate's dependency fingerprint (the same file set and text as
@@ -118,6 +120,8 @@ ROOM_SPACING_S = 90         # a pod shows in the load only after its source copy
 LANE_GATE_LOCK = Path.home() / ".config" / "nexus" / "test-origin-gate.lock"
 TICKET_STALE_S = 60         # a waiting run renews its ticket on every look; one not renewed this long has no session left
 TICKET_KEEP_S = 600         # an abandoned ticket keeps its place this long for a new call of the same run, then is removed
+# A harness run that has waited this long is no longer overtaken by a short lane run (waiting_ticket.order).
+HARNESS_OVERTAKE_MAX_S = 20 * 60
 # The bound of one call's wait for pods, all its Jobs together (answer `queue_timeout`). The run's own time limit starts
 # only when its Job is created. The Mac session holds the same bound (hosta_test_run.py RunLimit), as does the harness step.
 QUEUE_WAIT_MAX_S = 90 * 60
@@ -663,13 +667,16 @@ class waiting_ticket:
 
     A run cut while it waits parks its ticket (moved to test-parked/, a directory of its own: a run of an older checkout,
     which knows nothing of parking, then never takes a parked ticket for a waiting run); a session that died without doing
-    so leaves one that is no longer renewed. Either kind holds nobody back, is taken over by the next call with the same
-    `key` (take_over) and is removed after TICKET_KEEP_S. The file says the key, the seconds taken over from earlier calls and when this call
-    began to wait; its modification time is the last moment this call was waiting. A file that cannot be read is never
+    so leaves one that is no longer renewed. The waiting order is the order the waits began, with short lane runs ahead of
+    young harness runs (order). Either abandoned kind holds nobody back, is taken over by the next call with the same
+    `key` (take_over) and is removed after TICKET_KEEP_S. The file says the key, the seconds taken over from earlier calls,
+    when this call began to wait, the run's origin and whether it is short (a ticket of an older checkout lacks the last
+    two and is ordered by time only); its modification time is the last moment this call was waiting. A file that cannot be read is never
     taken over: the run then waits as any new one."""
 
-    def __init__(self, name, key=None):
+    def __init__(self, name, key=None, origin=None, short=False):
         self.name, self.key = name, key
+        self.origin, self.short = origin, short
         self.prior_s = 0  # the waiting time taken over from earlier calls of this run
         self.since = None
         self.path = LANE_GATE_LOCK.with_name("test-waiting") / ("%020d-%s" % (time.time_ns(), name))
@@ -688,10 +695,14 @@ class waiting_ticket:
             now = time.time()
             if not self.path.exists():
                 self.since = now if self.since is None else self.since
-                self.path.write_text(json.dumps({"key": self.key, "prior_s": self.prior_s, "since": self.since}))
+                self.path.write_text(self._content())
             os.utime(self.path, (now, now))
         except OSError:
             pass
+
+    def _content(self):
+        return json.dumps({"key": self.key, "prior_s": self.prior_s, "since": self.since,
+                           "origin": self.origin, "short": self.short})
 
     def take_over(self):
         """Take the place of the oldest abandoned ticket of this run that is older than this one. The rename is atomic, so
@@ -717,28 +728,52 @@ class waiting_ticket:
             self.drop()
             self.path, self.prior_s, self.since = mine, waited, now
             try:
-                mine.write_text(json.dumps({"key": self.key, "prior_s": waited, "since": now}))
+                mine.write_text(self._content())
                 os.utime(mine, (now, now))
             except OSError:
                 pass
             return
 
     def ahead(self):
-        """How many runs that began to wait earlier still wait. Expired tickets are removed on the way."""
-        count = 0
+        """How many waiting runs start before this one (order). Expired tickets are removed on the way."""
+        waiting = [self.path]
         for other in self._listed(self.parked) + self._listed(self.path.parent):
             try:
                 age = time.time() - other.stat().st_mtime
                 if age >= TICKET_KEEP_S:
                     other.unlink()
-                elif other.parent != self.parked and other.name < self.path.name and age < TICKET_STALE_S:
-                    count += 1
+                elif other.parent != self.parked and other.name != self.path.name and age < TICKET_STALE_S:
+                    waiting.append(other)
             except OSError:
                 pass  # that run ended between the listing and the look
-        return count
+        return self.order(waiting).index(self.path)
+
+    def order(self, tickets):
+        """The tickets in the order their runs start: by the time the wait began, but every short lane run goes before
+        the first harness run that has waited less than HARNESS_OVERTAKE_MAX_S, and so before all that follow that one."""
+        line = sorted(tickets, key=lambda entry: entry.name)
+        facts = [self._facts(entry) for entry in line]
+        for start, (origin, _, waited) in enumerate(facts):
+            if origin == "harness" and waited < HARNESS_OVERTAKE_MAX_S:
+                rest = list(zip(line[start:], facts[start:]))
+                rest.sort(key=lambda item: not (item[1][0] == "lane" and item[1][1]))  # stable: time among equals
+                return line[:start] + [entry for entry, _ in rest]
+        return line
+
+    def _facts(self, ticket):
+        """(origin, short, seconds waited) of a ticket; (None, False, 0) when it does not say (older checkout, unreadable,
+        half written): such a run keeps its place by time."""
+        if ticket == self.path:
+            waited = self.prior_s + max(0, time.time() - self.since) if self.since is not None else self.prior_s
+            return self.origin, self.short, waited
+        try:
+            data = json.loads(ticket.read_text())
+            return data["origin"], data["short"] is True, data["prior_s"] + max(0, time.time() - data["since"])
+        except (OSError, ValueError, KeyError, TypeError):
+            return None, False, 0
 
     def first(self):
-        """True when no run that began to wait earlier still waits."""
+        """True when no waiting run starts before this one."""
         return self.ahead() == 0
 
     def park(self):
@@ -761,7 +796,7 @@ class waiting_ticket:
 def lane_slot_free(short, first=True):
     """Whether one more lane or harness Job may start now. The first lane_pod_max() always may; more only without a
     pretest and with room on the host. While a pretest runs, all test pods together stay at PRETEST_TOTAL_PODS. Only the
-    run that has waited longest (`first`) may take a place; the extra place of short runs is outside that order."""
+    run first in the waiting order (`first`) may take a place; the extra place of short runs is outside that order."""
     used, limit = lane_pods_in_use(), lane_pod_max()
     if not first and not (short and used >= max(limit, LANE_POD_BURST)):
         return False
@@ -816,11 +851,12 @@ def create_job(job, until, state, short=False, key=None):
     created, False when `until` passed first. Any other refusal raises. A lane or harness Job (origin label not `pretest`)
     is also held back while lane_pod_max() such Jobs are unfinished, so the last pods of the quota stay free for the
     ship pretest (class 52); a pretest Job is never held back by that rule. Without a
-    pretest it may also use the host's free room (lane_slot_free). Waiting lane and harness Jobs start in the order they
-    began to wait (waiting_ticket); a run cut while waiting, or out of waiting time, keeps its place under `key`."""
+    pretest it may also use the host's free room (lane_slot_free). Waiting lane and harness Jobs start in the order of
+    waiting_ticket.order; a run cut while waiting, or out of waiting time, keeps its place under `key`."""
     data = json.dumps(job).encode()
-    gated = job["metadata"].get("labels", {}).get(ORIGIN_LABEL) != "pretest"
-    ticket = waiting_ticket(job["metadata"]["name"], key) if gated else None
+    origin = job["metadata"].get("labels", {}).get(ORIGIN_LABEL)
+    gated = origin != "pretest"
+    ticket = waiting_ticket(job["metadata"]["name"], key, origin, short) if gated else None
     began, created = time.monotonic(), False
     try:
         while True:

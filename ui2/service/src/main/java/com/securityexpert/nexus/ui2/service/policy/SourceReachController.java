@@ -26,6 +26,9 @@ import org.springframework.web.bind.annotation.RestController;
 import com.securityexpert.nexus.ui2.persistence.device.DeviceRepository;
 import com.securityexpert.nexus.ui2.persistence.device.DeviceSummaryRecord;
 import com.securityexpert.nexus.ui2.persistence.device.inventory.DeviceInventoryRepository;
+import com.securityexpert.nexus.ui2.persistence.ipam.DcNetworkRepository;
+import com.securityexpert.nexus.ui2.service.accesspath.AccessPathService;
+import com.securityexpert.nexus.ui2.service.pathanalysis.topology.TopologyService;
 import com.securityexpert.nexus.ui2.service.privacy.PrivacyMaskingResponseBodyAdvice;
 import com.securityexpert.nexus.ui2.service.privacy.SubnetPreservingIpMasker;
 import com.securityexpert.nexus.ui2.service.privacy.TopologyNamePseudonymizer;
@@ -39,7 +42,8 @@ import com.securityexpert.nexus.ui2.service.security.GateChainInterceptor;
  * "Source reach" (PO 2026-12-24): a read of stored policy snapshots and stored inventory, computed on request and not
  * stored. A POST only so that the pasted addresses stay out of the request line; it changes nothing. One computation at a
  * time per user, inside the policy bulkhead, with a time limit: past it the answer is a refusal that names the SRC-01
- * report, which has none.
+ * report, which has none. It asks Tufin nothing: {@code tufinRuns} only names access path runs whose stored answers it
+ * reads (the same roles that read policies read those).
  */
 @RestController
 public final class SourceReachController {
@@ -63,8 +67,11 @@ public final class SourceReachController {
     @Autowired
     public SourceReachController(PolicyQueryService policies, ObjectProvider<DeviceInventoryRepository> inventory,
             ObjectProvider<DeviceRepository> devices, TopologyNamePseudonymizer names, SubnetPreservingIpMasker addresses,
-            PolicyBulkhead heavy, @Value("${ui2.policy.source-reach.time-limit-seconds:30}") long limitSeconds) {
-        this(() -> SourceReachReportBuilder.Source.of(policies, inventory.getIfAvailable(), names, addresses),
+            PolicyBulkhead heavy, @Value("${ui2.policy.source-reach.time-limit-seconds:30}") long limitSeconds,
+            ObjectProvider<TopologyService> topology, ObjectProvider<DcNetworkRepository> dataCenterNetworks,
+            ObjectProvider<AccessPathService> accessPath) {
+        this(() -> SourceReachReportBuilder.Source.of(policies, inventory.getIfAvailable(), names, addresses,
+                        topology.getIfAvailable(), dataCenterNetworks.getIfAvailable(), accessPath.getIfAvailable()),
                 () -> {
                     DeviceRepository repository = devices.getIfAvailable();
                     return repository == null ? null : repository.listAll();
@@ -87,10 +94,13 @@ public final class SourceReachController {
         if (!(request.getAttribute(GateChainInterceptor.ACTOR_FINGERPRINT_ATTRIBUTE) instanceof String user)) {
             return refusal(HttpStatus.UNAUTHORIZED, "UNAUTHORIZED", "No session");
         }
-        if (!Set.of("sources", "policyId").containsAll(body.keySet())
+        if (!Set.of("sources", "policyId", "tufinRuns").containsAll(body.keySet())
                 || body.values().stream().anyMatch(v -> v != null && !(v instanceof String))) {
-            return refusal(HttpStatus.BAD_REQUEST, "BAD_REQUEST", "Only sources and policyId are read");
+            return refusal(HttpStatus.BAD_REQUEST, "BAD_REQUEST", "Only sources, policyId and tufinRuns are read");
         }
+        List<String> tufinRuns = body.get("tufinRuns") instanceof String text && !text.isBlank()
+                ? SourceReachView.runIds(text) : List.of();
+        if (tufinRuns == null) return refusal(HttpStatus.BAD_REQUEST, "BAD_REQUEST", "Not Tufin run ids");
         String sources = body.get("sources") instanceof String text ? text.strip() : "";
         String policyId = body.get("policyId") instanceof String text && !text.isBlank() ? text.strip() : null;
         if (sources.isEmpty()) return refusal(HttpStatus.BAD_REQUEST, "SOURCE_ADDRESSES_REQUIRED", "Paste at least one source address");
@@ -109,20 +119,21 @@ public final class SourceReachController {
             var permit = heavy.tryEnter();
             if (permit == null) return PolicyBulkhead.busy();
             try (permit) {
-                return compute(sources, policyId, PrivacyMaskingResponseBodyAdvice.isReplayViewer(request));
+                return compute(sources, policyId, tufinRuns, PrivacyMaskingResponseBodyAdvice.isReplayViewer(request));
             }
         } finally {
             running.remove(user);
         }
     }
 
-    private ResponseEntity<?> compute(String sources, String policyId, boolean masked) {
+    private ResponseEntity<?> compute(String sources, String policyId, List<String> tufinRuns, boolean masked) {
         try {
             SourceReachReportBuilder.Source evidence = source.get();
             List<DeviceSummaryRecord> listed = devices.get();
             if (evidence == null || listed == null) return unavailable();
             long end = nanos.getAsLong() + limit.toNanos();
-            Map<String, Object> answer = SourceReachView.of(evidence, listed, sources, policyId, masked, Instant.now(), () -> {
+            Map<String, Object> answer = SourceReachView.of(evidence, listed, sources, policyId, tufinRuns,
+                    masked, Instant.now(), () -> {
                 if (nanos.getAsLong() - end > 0) throw new TimeUp();
             });
             return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(new SourceReachResponse(answer, masked));

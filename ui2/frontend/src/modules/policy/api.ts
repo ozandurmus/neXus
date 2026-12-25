@@ -1914,6 +1914,9 @@ export function listZoneMatrixPolicies(): Promise<ZoneMatrixPoliciesResponse> {
 /** What a rule set decides for one destination; UNKNOWN is never a pass. */
 export type SourceReachValue = "PASSES" | "PARTLY" | "BLOCKED" | "UNKNOWN";
 
+/** A row's result: a cell's value, or what the path itself says. */
+export type SourceReachResult = SourceReachValue | "NO_OTHER_FIREWALL" | "NOT_THROUGH_ENTRY" | "TO_BE_CHECKED";
+
 export interface SourceReachRule { ruleId: string; ruleNumber: string; ruleName: string; section: string }
 
 export interface SourceReachPort {
@@ -1929,9 +1932,13 @@ export interface SourceReachRow extends SourceReachRule {
   group: number; sourceProven: boolean; destination: string; addresses: string; services: string[];
   state: "COMPARED" | "ICMP_ONLY" | "MULTICAST" | "SOURCE_SUBNET";
   /** The entry policy together with the firewall in front of the destination; null for a row that is not compared. */
-  result: SourceReachValue | null;
-  /** The policy whose firewall the inventory proves to hold the destination; null where it proves none. */
+  result: SourceReachResult | null;
+  /** The policy of the firewall the destination sits behind; null where nothing on file or in Tufin names one. */
   behind: string | null;
+  /** The policies of the firewalls the path crosses after the entry firewall. */
+  crossed: string[];
+  /** The server's line on that firewall and who says so; null for a row that is not compared. */
+  firewallNote: string | null;
   entry: number | null; others: number[];
 }
 
@@ -1944,7 +1951,14 @@ export interface SourceReachChoice { policyId: string; label: string }
 
 export interface SourceReachAnswer {
   computedAt: string; limitation: string;
-  counts: { reachable: number; partly: number; blocked: number; undecided: number; notCompared: number };
+  counts: {
+    reachable: number; partly: number; blocked: number; undecided: number; notCompared: number;
+    /** Sent only when there is such a row. */
+    toBeChecked?: number; notThroughEntry?: number;
+  };
+  /** The accesses whose firewall nothing on file names: `requests` are the lists to ask Tufin with (none for a masked view). */
+  tufin: { accesses: number; requests: string[]; beyondLimit: number; answered: number; failed: number };
+  dataCenterTableUnread: boolean;
   oldestSnapshot: string | null; snapshotsUsed: number; snapshotsOfUnknownAge: number;
   oldestInventory: string | null; firewallsWithoutInventory: number; firewallsInPolicies: number;
   columns: { policyId: string; label: string; destinationsBehind: number; collectedAt: string | null }[];
@@ -1958,5 +1972,5 @@ export interface SourceReachAnswer {
 }
 
 /** A read: a POST only so that the addresses stay out of the request line. Nothing is stored. */
-export const getSourceReach = (query: { sources: string; policyId?: string }) =>
+export const getSourceReach = (query: { sources: string; policyId?: string; tufinRuns?: string }) =>
   call<SourceReachAnswer>("/api/v2/policy/source-reach", "POST", query);

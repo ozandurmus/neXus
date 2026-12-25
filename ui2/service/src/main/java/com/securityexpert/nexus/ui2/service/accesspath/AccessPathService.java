@@ -129,6 +129,27 @@ public final class AccessPathService {
         return body;
     }
 
+    /**
+     * Every pair of these runs as stored, for the source reach report: it reads the path only. An unknown id is no run.
+     * A pair that was not answered carries its run's failure code.
+     */
+    public List<AccessPathStore.Pair> answeredPairs(List<String> runIds) {
+        List<AccessPathStore.Pair> out = new ArrayList<>();
+        for (String runId : runIds) {
+            AccessPathStore.Run run = store.run(runId).orElse(null);
+            if (run == null) continue;
+            for (int offset = 0; offset < run.pairsTotal(); offset += PAGE_SIZE) {
+                for (AccessPathStore.Pair p : store.pairs(run.runId(), offset, PAGE_SIZE)) {
+                    out.add("DONE".equals(p.state()) || p.failureCode() != null || run.failureCode() == null ? p
+                            : new AccessPathStore.Pair(p.pairNo(), p.sourceIp(), p.destinationIp(), p.service(), p.state(),
+                                    run.failureCode(), p.verdict(), p.readAt(), p.detailJson(), p.excludedUserRules(),
+                                    p.ciscoListsIgnored(), p.unverifiedSourceRules(), p.rules()));
+                }
+            }
+        }
+        return out;
+    }
+
     // ------------------------------------------------------------------ writes
 
     Map<String, Object> create(String actor, String name, List<String> sources, List<String> destinations, String service,

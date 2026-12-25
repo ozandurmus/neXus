@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Box, Button, Card, MenuItem, Stack, TextField, Typography } from "@mui/material";
 
 import {
-  getSourceReach, listPolicies, responsesAreMasked, type PolicyMetadata, type SourceReachAnswer,
+  askTufin, getSourceReach, listPolicies, responsesAreMasked, type PolicyMetadata, type SourceReachAnswer, type TufinProgress,
 } from "../../auth/adminApi";
 import { navigateTo } from "../../app-shell/urlParams";
 import { StatePanel } from "../../ui-kit/States";
@@ -15,9 +15,10 @@ import { SourceReachMatrix } from "./SourceReachMatrix";
 import { exportErrorText, exportSourceReach, type SourceReachExportOutcome, type SourceReachInput } from "./sourceReachExport";
 
 /**
- * "Source reach" (PO 2026-12-24): paste source addresses, press Show, get the finished answer: four counts, the matrix and
- * an export. Stored policies and inventory only; computed on request, nothing is stored. A choice the inventory cannot make
- * comes back as buttons.
+ * "Source reach" (PO 2026-12-24): paste source addresses, press Show, get the finished answer: the counts, the matrix and
+ * an export. It runs in two visible steps: first from the stored policies and inventory, then Tufin is asked for the
+ * destinations whose firewall nothing on file names, and the answer is computed once more with what it said. A choice the
+ * inventory cannot make comes back as buttons.
  */
 
 export const SOURCE_REACH_LIMITATION = "From the rules only. It does not prove that the traffic takes this path.";
@@ -41,7 +42,7 @@ function failureOf(error: unknown): Failure {
   return { message: message ?? "Source reach could not be computed. Nothing is known about what the source reaches.", offerReport: false };
 }
 
-function ExportButton({ input }: { readonly input: SourceReachInput }) {
+function ExportButton({ input, waiting = false }: { readonly input: SourceReachInput; readonly waiting?: boolean }) {
   const [busy, setBusy] = useState(false);
   const [outcome, setOutcome] = useState<SourceReachExportOutcome | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
@@ -51,7 +52,7 @@ function ExportButton({ input }: { readonly input: SourceReachInput }) {
   };
   return (
     <Stack direction="row" gap={1} alignItems="center" flexWrap="wrap">
-      <Button variant="contained" disabled={busy} onClick={() => { void run(); }}>{busy ? "Building the report…" : "Export"}</Button>
+      <Button variant="contained" disabled={busy || waiting} onClick={() => { void run(); }}>{busy ? "Building the report…" : "Export"}</Button>
       <Typography variant="caption" sx={{ color: m3.onSurfaceVar }}>The SRC-01 Excel report of the same input, masked for sharing.</Typography>
       {outcome ? (
         <Typography variant="caption" role="status">
@@ -75,7 +76,9 @@ function CountTile({ label, value }: { readonly label: string; readonly value: n
 
 const age = (iso: string | null) => iso === null ? "unknown" : `${relativeAge(iso)} (${formatStamp(iso)})`;
 
-function Unresolved({ answer, choose }: { readonly answer: SourceReachAnswer; readonly choose: (policyId: string) => void }) {
+function Unresolved({ answer, choose, waiting }: {
+  readonly answer: SourceReachAnswer; readonly choose: (policyId: string) => void; readonly waiting: boolean;
+}) {
   if (answer.unresolved.length === 0) return null;
   return (
     <StatePanel variant="unknown" title={`No answer for ${answer.unresolved.length} source${answer.unresolved.length === 1 ? "" : "s"}`}
@@ -87,7 +90,8 @@ function Unresolved({ answer, choose }: { readonly answer: SourceReachAnswer; re
             {item.candidates.length > 0 ? (
               <Stack direction="row" gap={0.75} flexWrap="wrap" alignItems="center">
                 {item.candidates.map(choice => (
-                  <Button key={choice.policyId} size="small" variant="outlined" sx={{ textTransform: "none" }} onClick={() => choose(choice.policyId)}>
+                  <Button key={choice.policyId} size="small" variant="outlined" sx={{ textTransform: "none" }} disabled={waiting}
+                    onClick={() => choose(choice.policyId)}>
                     Enter at {choice.label}
                   </Button>
                 ))}
@@ -102,13 +106,20 @@ function Unresolved({ answer, choose }: { readonly answer: SourceReachAnswer; re
 }
 
 /** What the answer leaves out, in words; nothing is left out silently. */
-function leftOut(answer: SourceReachAnswer): string[] {
+function leftOut(answer: SourceReachAnswer, asking: boolean): string[] {
   const sum = (pick: (group: SourceReachAnswer["groups"][number]) => number) => answer.groups.reduce((total, group) => total + pick(group), 0);
   const notes: string[] = [];
   const any = sum(group => group.destinationAnyRules);
   if (any > 0) notes.push(`${any} permit rules allow destination ANY; they are not in the numbers or the matrix.`);
   const cut = sum(group => group.destinationsNotComputed);
   if (cut > 0) notes.push(`+${cut} more destinations were not computed; what happens to them is not known.`);
+  const { tufin } = answer;
+  if (!asking && tufin.accesses > 0) {
+    notes.push(`${tufin.accesses} accesses to destinations whose firewall is not known have not been asked in Tufin.`);
+  }
+  if (tufin.beyondLimit > 0) notes.push(`+${tufin.beyondLimit} accesses are more than one answer asks Tufin; they stay not known.`);
+  if (tufin.failed > 0) notes.push(`Tufin did not answer ${tufin.failed} of ${tufin.answered + tufin.failed} accesses; those rows say so.`);
+  if (answer.dataCenterTableUnread) notes.push("The data center network table could not be read; no firewall is taken from it.");
   answer.groups.filter(group => group.entryRules === 0)
     .forEach(group => notes.push(`${group.sources.join(", ")}: no permit rule of ${group.entryPolicy} matches.`));
   if (answer.unreadable.length > 0) {
@@ -127,14 +138,37 @@ function leftOut(answer: SourceReachAnswer): string[] {
   return notes;
 }
 
-function Result({ answer, input, choose }: {
-  readonly answer: SourceReachAnswer; readonly input: SourceReachInput; readonly choose: (policyId: string) => void;
+/** The second step, in the words of the brief: what is being asked now, or why the asking ended early. */
+interface Tufin {
+  readonly progress: TufinProgress | null;
+  readonly note: string | null;
+}
+
+function TufinStep({ tufin, stop }: { readonly tufin: Tufin; readonly stop: () => void }) {
+  if (tufin.progress) {
+    return (
+      <Stack direction="row" gap={1} alignItems="center" flexWrap="wrap">
+        <Typography variant="body2" role="status" data-testid="source-reach-tufin">
+          Step 2 of 2: asking Tufin, {tufin.progress.done} of {tufin.progress.total}. The answer below is from the rules so far.
+        </Typography>
+        <Button size="small" variant="outlined" onClick={stop}>Stop asking</Button>
+      </Stack>
+    );
+  }
+  return tufin.note ? <Typography variant="body2" role="status" data-testid="source-reach-tufin">{tufin.note}</Typography> : null;
+}
+
+function Result({ answer, input, tufin, stop, choose }: {
+  readonly answer: SourceReachAnswer; readonly input: SourceReachInput; readonly tufin: Tufin; readonly stop: () => void;
+  readonly choose: (policyId: string) => void;
 }) {
-  const notes = leftOut(answer);
+  const asking = tufin.progress !== null;
+  const notes = leftOut(answer, asking);
   const { counts } = answer;
   return (
     <Stack gap={2} component="section" aria-label="Source reach result">
-      <ExportButton input={input} />
+      <ExportButton input={input} waiting={asking} />
+      <TufinStep tufin={tufin} stop={stop} />
       {answer.groups.length > 0 ? (
         <>
           <Stack direction="row" gap={1.5} flexWrap="wrap">
@@ -142,6 +176,8 @@ function Result({ answer, input, choose }: {
             <CountTile label="destinations partly reachable" value={counts.partly} />
             <CountTile label="destinations blocked" value={counts.blocked} />
             <CountTile label="destinations undecided" value={counts.undecided} />
+            {counts.toBeChecked ? <CountTile label="destinations to be checked" value={counts.toBeChecked} /> : null}
+            {counts.notThroughEntry ? <CountTile label="destinations not through the entry firewall" value={counts.notThroughEntry} /> : null}
           </Stack>
           <Typography variant="body2" sx={{ color: m3.onSurfaceVar }}>
             Counted: one destination of one permit rule of the entry policy, for sources with the same answer. The result joins the
@@ -150,7 +186,7 @@ function Result({ answer, input, choose }: {
           </Typography>
         </>
       ) : null}
-      <Unresolved answer={answer} choose={choose} />
+      <Unresolved answer={answer} choose={choose} waiting={asking} />
       {notes.length > 0 ? (
         <Box component="ul" aria-label="Not in this answer" sx={{ m: 0, pl: 2.5 }}>
           {notes.map(note => <Typography component="li" variant="body2" key={note}>{note}</Typography>)}
@@ -175,6 +211,10 @@ export function SourceReachPanel() {
   const [policies, setPolicies] = useState<readonly PolicyMetadata[]>([]);
   const [listFailed, setListFailed] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [computing, setComputing] = useState(false);
+  const [tufin, setTufin] = useState<Tufin>({ progress: null, note: null });
+  const stopped = useRef(false);
+  const gone = useRef(false);
   const [shown, setShown] = useState<{ readonly answer: SourceReachAnswer; readonly input: SourceReachInput; readonly run: number } | null>(null);
   const [failed, setFailed] = useState<{ readonly failure: Failure; readonly input: SourceReachInput } | null>(null);
   const [masked, setMasked] = useState(responsesAreMasked());
@@ -191,15 +231,41 @@ export function SourceReachPanel() {
     return () => { active = false; window.removeEventListener("nx-masked", on); };
   }, []);
 
+  // Leaving the screen ends the second step: its Tufin run is cancelled rather than left for nobody.
+  useEffect(() => { gone.current = false; return () => { gone.current = true; }; }, []);
+
   const show = async (input: SourceReachInput) => {
     if (inFlight.current) return;
-    inFlight.current = true; setBusy(true); setShown(null); setFailed(null);
+    inFlight.current = true; stopped.current = false;
+    setBusy(true); setComputing(true); setShown(null); setFailed(null); setTufin({ progress: null, note: null });
+    const query = { sources: input.sources, ...(input.policyId ? { policyId: input.policyId } : {}) };
+    const run = ++runs.current;
     try {
-      const answer = await getSourceReach({ sources: input.sources, ...(input.policyId ? { policyId: input.policyId } : {}) });
-      setShown({ answer, input, run: ++runs.current });
+      const answer = await getSourceReach(query);
+      setShown({ answer, input, run });
+      setComputing(false);
+      if (answer.tufin.requests.length === 0) return;
+      const asked = await askTufin(answer.tufin.requests, {
+        onProgress: progress => setTufin({ progress, note: null }),
+        cancelled: () => stopped.current || gone.current,
+      });
+      if (gone.current) return;
+      let note = asked.stopped;
+      if (asked.runIds.length > 0) {
+        const tufinRuns = asked.runIds.join(",");
+        try {
+          const finished = await getSourceReach({ ...query, tufinRuns });
+          setShown({ answer: finished, input: { ...input, tufinRuns }, run });
+        } catch (error) {
+          // The rules answer stays; the export has no time limit and reads the same runs.
+          setShown({ answer, input: { ...input, tufinRuns }, run });
+          note = `${note ? `${note} ` : ""}The answer with Tufin's part could not be computed here; the export reads it. ${failureOf(error).message}`;
+        }
+      }
+      setTufin({ progress: null, note });
     } catch (error) {
       setFailed({ failure: failureOf(error), input });
-    } finally { inFlight.current = false; setBusy(false); }
+    } finally { inFlight.current = false; setBusy(false); setComputing(false); }
   };
 
   const submit = (event: FormEvent) => {
@@ -230,13 +296,14 @@ export function SourceReachPanel() {
           <Box><Button type="submit" variant="contained" disabled={busy || sources.trim() === ""}>Show</Button></Box>
         </Stack>
       </Box>
-      {busy ? <StatePanel variant="empty" title="Computing from the stored policies…" announce="status" /> : null}
+      {computing ? <StatePanel variant="empty" title="Computing from the stored policies…" announce="status" /> : null}
       {failed ? (
         <StatePanel variant="error" title={failed.failure.message}>
           {failed.failure.offerReport ? <ExportButton input={failed.input} /> : null}
         </StatePanel>
       ) : null}
-      {shown ? <Result key={shown.run} answer={shown.answer} input={shown.input} choose={choose} /> : null}
+      {shown ? <Result key={shown.run} answer={shown.answer} input={shown.input} tufin={tufin}
+        stop={() => { stopped.current = true; }} choose={choose} /> : null}
     </Stack>
   );
 }

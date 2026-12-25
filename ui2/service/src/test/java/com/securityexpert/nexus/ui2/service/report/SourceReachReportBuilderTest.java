@@ -21,6 +21,7 @@ import org.apache.poi.xssf.usermodel.XSSFWorkbook;
 import org.junit.jupiter.api.Test;
 
 import com.securityexpert.nexus.ui2.accesspath.rulequery.Intervals;
+import com.securityexpert.nexus.ui2.persistence.accesspath.AccessPathStore;
 import com.securityexpert.nexus.ui2.persistence.device.inventory.InventoryAddress;
 import com.securityexpert.nexus.ui2.persistence.device.inventory.InventoryContext;
 import com.securityexpert.nexus.ui2.persistence.device.inventory.InventoryInterface;
@@ -119,6 +120,17 @@ class SourceReachReportBuilderTest {
         private boolean routed;
         private DcNetworkLookup dcTable;
         private final List<TopologyInput.SwitchFacts> switches = new ArrayList<>();
+        /** What the stored Tufin run {@link #TUFIN_RUN} holds; empty: Tufin was not asked. */
+        private final List<AccessPathStore.Pair> answers = new ArrayList<>();
+
+        @Override
+        public List<AccessPathStore.Pair> tufinAnswers(List<String> runIds) {
+            return runIds.isEmpty() ? List.of() : List.copyOf(answers);
+        }
+
+        private List<String> tufinRuns() {
+            return answers.isEmpty() ? List.of() : List.of(TUFIN_RUN);
+        }
 
         @Override
         public Optional<TopologyGraph> topology() {
@@ -281,6 +293,7 @@ class SourceReachReportBuilderTest {
 
         ReportDocument build(String sources, String entry, ProjectionMode mode) {
             ReportParameters parameters = parameters(sources, entry);
+            if (!answers.isEmpty()) parameters = parameters.withTufinRuns(ReportTemplate.SRC_01, TUFIN_RUN);
             ReportBuilder.Caller caller = new ReportBuilder.Caller(mode, false, true, false, mode == ProjectionMode.RAW);
             return ReportBuilder.forTemplate(ReportTemplate.SRC_01).build(new ReportBuilder.Context(ReportTemplate.SRC_01,
                     parameters, ReportFixtures.NOW, "synthetic-actor", caller), data);
@@ -363,6 +376,10 @@ class SourceReachReportBuilderTest {
         assertEquals(ENTRY, parameters(CLIENT, ENTRY).asMap().get("policy_id"));
         assertThrows(ReportParameters.Invalid.class, () -> parameters(" , ; ", null));
         assertThrows(ReportParameters.Invalid.class, () -> parameters("1".repeat(5000), null));
+        assertEquals(TUFIN_RUN, parameters(CLIENT, null).withTufinRuns(ReportTemplate.SRC_01, TUFIN_RUN).asMap()
+                .get("tufin_runs"));
+        assertThrows(ReportParameters.Invalid.class,
+                () -> parameters(CLIENT, null).withTufinRuns(ReportTemplate.SRC_01, "not-a-run"));
         assertThrows(ReportParameters.Invalid.class, () -> ReportParameters.parse(ReportTemplate.SRC_01, "2026-11-01", null,
                 null, ReportFixtures.NOW));
         assertThrows(ReportParameters.Invalid.class, () -> ReportParameters
@@ -547,7 +564,8 @@ class SourceReachReportBuilderTest {
     // ------------------------------------------------------------------ the screen's answer
 
     private static Map<String, Object> screen(Estate estate, String sources, String entry, boolean masked) {
-        return SourceReachView.of(estate, estate.data.devices, sources, entry, masked, ReportFixtures.NOW, () -> { });
+        return SourceReachView.of(estate, estate.data.devices, sources, entry, estate.tufinRuns(), masked, ReportFixtures.NOW,
+                () -> { });
     }
 
     @SuppressWarnings("unchecked")
@@ -910,12 +928,280 @@ class SourceReachReportBuilderTest {
 
     @Test
     void withoutATopologyNoPathIsGuessed() {
-        ReportDocument doc = twoFirewalls("CP").raw(CLIENT, null);
+        ReportDocument doc = apart().raw(CLIENT, null);
 
         assertEquals("PATH NOT KNOWN", only(doc, "result"));
         assertEquals("path not known: no topology snapshot is held", only(doc, "answer"));
         assertEquals("the entry policy itself: PASSES", only(doc, "decisions"));
         assertTrue(doc.notices().stream().anyMatch(n -> n.startsWith("No topology snapshot")), doc.notices().toString());
+    }
+
+    // ------------------------------------------------------------------ the firewall beyond the known topology
+
+    private static final String TUFIN_RUN = "22222222-aaaa-4bbb-8ccc-000000000002";
+    private static final String SERVER_2 = "198.51.100.218";
+    private static final String NOT_ASKED = "Firewall in front: not known: not asked in Tufin";
+
+    private static String edgeLabel() {
+        return "synthetic-raw-policy-edge [" + ReportFixtures.HOST_C + "]";
+    }
+
+    /** The two firewalls of {@link #twoFirewalls}, but no interface network holds the server and no topology is held. */
+    private Estate apart() {
+        return new Estate().device("dev-a", ReportFixtures.HOST_A, "192.0.2.1/24")
+                .device("dev-c", ReportFixtures.HOST_C, "203.0.113.1/24")
+                .add("synthetic-raw-policy-entry", entryPolicy())
+                .add("synthetic-raw-policy-edge", edgePolicy("CP"));
+    }
+
+    /**
+     * A stored answer of Tufin for {@link #CLIENT} to {@code to} on tcp 443: one route per text, its firewalls written
+     * {@code NAME=rule uid} and comma separated.
+     */
+    private static AccessPathStore.Pair tufinPair(String to, String... routes) {
+        List<String> written = new ArrayList<>();
+        List<AccessPathStore.RuleRow> rules = new ArrayList<>();
+        for (String route : routes) {
+            List<String> names = new ArrayList<>();
+            for (String firewall : route.split(",")) {
+                String[] part = firewall.split("=");
+                names.add("{\"name\":\"" + part[0] + "\"}");
+                rules.add(new AccessPathStore.RuleRow(part[0], "check_point", "NOTE", "1", "r", part[1], "[]", false, "[]", false,
+                        "[]", false, "[]", "Accept", null, null, false, null, null, null));
+            }
+            String list = "[" + String.join(",", names) + "]";
+            written.add("{\"hops\":" + list + ",\"firewalls\":" + list + "}");
+        }
+        return new AccessPathStore.Pair(1, CLIENT, to, "tcp:443", "DONE", null, "OPEN_ROUTE", ReportFixtures.NOW,
+                "{\"routes\":[" + String.join(",", written) + "]}", 0, 0, 0, rules);
+    }
+
+    private static final String TUFIN_ENTRY = "FW-TUFIN-ENTRY=synthetic-raw-rule-web";
+    private static final String TUFIN_EDGE = "FW-TUFIN-EDGE=synthetic-raw-rule-edge-web";
+
+    /** A table whose one network holds {@link #SERVER} and is served by one policy. */
+    private static DcNetworkLookup holding(String policyId) {
+        return table("198.51.100.128/25", null, DcNetworkRepository.Target.POLICY, policyId, null, null);
+    }
+
+    private static Map<?, ?> asked(Map<String, Object> answer) {
+        return (Map<?, ?>) answer.get("tufin");
+    }
+
+    private static DcNetworkLookup table(String network, String secondSite, DcNetworkRepository.Target target, String policyId,
+            DcNetworkRepository.Target secondTarget, String secondPolicyId) {
+        var row = new DcNetworkRepository.Row(null, null, network, "vrf-blue", null, null, secondSite);
+        return new DcNetworkLookup(List.of(row), List.of(new DcNetworkRepository.VrfMapping("vrf-blue", null, target, policyId,
+                secondTarget, secondPolicyId)));
+    }
+
+    @Test
+    void theRouteWalkNamesTheFirewallInFront() {
+        Map<String, Object> answer = screen(inLine(pathEntry(DB, "443"), pathSecond(EDGE, "dev-b", SECOND_FW, "443")), CLIENT,
+                null, false);
+
+        Map<String, Object> row = list(answer, "rows").get(0);
+        assertEquals("PASSES", row.get("result"));
+        assertEquals(EDGE, row.get("behind"));
+        assertEquals("Behind second-policy [" + SECOND_FW + "], by the route walk", row.get("firewallNote"));
+        assertEquals(0, asked(answer).get("accesses"));
+    }
+
+    @Test
+    void theInterfaceNetworkOfOnePolicyNamesTheFirewallWhereNoTopologyIsHeld() {
+        Estate estate = twoFirewalls("CP");
+
+        Map<String, Object> row = list(screen(estate, CLIENT, null, false), "rows").get(0);
+        ReportDocument doc = estate.raw(CLIENT, null);
+
+        assertEquals("PARTLY", row.get("result"));
+        assertEquals("Firewall in front: " + edgeLabel() + ", by the interface network", row.get("firewallNote"));
+        assertEquals("PARTLY", only(doc, "result"));
+        assertEquals(edgeLabel() + ", by the interface network", only(doc, "firewall_by"));
+        assertTrue(only(doc, "answer").endsWith("destination firewall " + edgeLabel() + ", by the interface network"),
+                only(doc, "answer"));
+    }
+
+    @Test
+    void theDataCenterTableNamesTheFirewallAndASwitchThereMeansNoOtherOne() {
+        Estate estate = apart();
+        estate.dcTable = holding(EDGE);
+        Map<String, Object> firewall = list(screen(estate, CLIENT, null, false), "rows").get(0);
+        assertEquals("PARTLY", firewall.get("result"));
+        assertEquals(EDGE, firewall.get("behind"));
+        assertEquals("Firewall in front: " + edgeLabel() + ", by the data center network table", firewall.get("firewallNote"));
+
+        estate.dcTable = table("198.51.100.0/25", null, DcNetworkRepository.Target.POLICY, EDGE, null, null);
+        assertEquals(NOT_ASKED, list(screen(estate, CLIENT, null, false), "rows").get(0).get("firewallNote"),
+                "a network that does not hold the destination says nothing");
+
+        estate.dcTable = table("198.51.100.128/25", null, DcNetworkRepository.Target.SWITCH, null, null, null);
+        Map<String, Object> answer = screen(estate, CLIENT, null, false);
+        assertEquals("NO_OTHER_FIREWALL", list(answer, "rows").get(0).get("result"));
+        assertEquals("Firewall in front: no other firewall (switch), by the data center network table",
+                list(answer, "rows").get(0).get("firewallNote"));
+        assertEquals(1, counts(answer).get("reachable"));
+        assertEquals("NO OTHER FIREWALL", only(estate.raw(CLIENT, null), "result"));
+    }
+
+    @Test
+    void aSecondSiteNetworkIsAnsweredByTheSecondTargetOfItsVrf() {
+        Estate estate = apart();
+        estate.dcTable = table("198.18.100.0/25", "198.51.100.128/25", DcNetworkRepository.Target.SWITCH, null,
+                DcNetworkRepository.Target.POLICY, EDGE);
+
+        Map<String, Object> row = list(screen(estate, CLIENT, null, false), "rows").get(0);
+
+        assertEquals("PARTLY", row.get("result"));
+        assertEquals(EDGE, row.get("behind"));
+        assertEquals("Firewall in front: " + edgeLabel() + ", by the data center network table", row.get("firewallNote"));
+    }
+
+    @Test
+    void anInterfaceNetworkAndATableThatDisagreeGiveBothAnswersAndNeitherIsPicked() {
+        Estate estate = twoFirewalls("CP");
+        estate.dcTable = holding(ENTRY);
+
+        Map<String, Object> answer = screen(estate, CLIENT, null, false);
+
+        Map<String, Object> row = list(answer, "rows").get(0);
+        assertEquals("TO_BE_CHECKED", row.get("result"));
+        assertEquals(null, row.get("behind"));
+        assertEquals("Firewall in front: the interface network says " + edgeLabel()
+                + "; the data center network table says the entry firewall", row.get("firewallNote"));
+        assertEquals(1, counts(answer).get("toBeChecked"));
+        assertEquals(0, counts(answer).get("reachable"));
+        assertEquals("TO BE CHECKED", only(estate.raw(CLIENT, null), "result"));
+    }
+
+    @Test
+    void aPastedSourceBecomesAFinishedReportThroughTufin() {
+        Estate estate = apart();
+
+        // First step: the rules. The row is not known and the request for Tufin is ready.
+        Map<String, Object> first = screen(estate, CLIENT, null, false);
+        assertEquals("UNKNOWN", list(first, "rows").get(0).get("result"));
+        assertEquals(1, asked(first).get("accesses"));
+        assertEquals(List.of(CLIENT + " " + SERVER + " tcp 443"), asked(first).get("requests"));
+
+        // Second step: Tufin's path passes the entry firewall and one more.
+        estate.answers.add(tufinPair(SERVER, TUFIN_ENTRY + "," + TUFIN_EDGE));
+        Map<String, Object> finished = screen(estate, CLIENT, null, false);
+        ReportDocument doc = estate.raw(CLIENT, null);
+
+        Map<String, Object> row = list(finished, "rows").get(0);
+        assertEquals("PARTLY", row.get("result"));
+        assertEquals(EDGE, row.get("behind"));
+        assertEquals("Firewall in front: Tufin's opinion: passes " + edgeLabel(), row.get("firewallNote"));
+        assertEquals(0, asked(finished).get("accesses"));
+        assertEquals(1, asked(finished).get("answered"));
+        assertEquals("PARTLY", only(doc, "result"));
+        assertEquals("Tufin's opinion: passes " + edgeLabel(), only(doc, "firewall_by"));
+        assertTrue(doc.notices().stream().anyMatch(n -> n.contains("answered: 1, not answered: 0")), doc.notices().toString());
+        assertFalse(doc.notices().stream().anyMatch(n -> n.contains("were not asked in Tufin")), doc.notices().toString());
+    }
+
+    @Test
+    void tufinShowingOnlyTheEntryFirewallMeansNoOtherOne() {
+        Estate estate = apart();
+        estate.answers.add(tufinPair(SERVER, TUFIN_ENTRY));
+
+        Map<String, Object> row = list(screen(estate, CLIENT, null, false), "rows").get(0);
+
+        assertEquals("NO_OTHER_FIREWALL", row.get("result"));
+        assertEquals("Firewall in front: Tufin's opinion: no other firewall", row.get("firewallNote"));
+        assertEquals("NO OTHER FIREWALL", only(estate.raw(CLIENT, null), "result"));
+    }
+
+    @Test
+    void aTufinPathThatAvoidsTheEntryFirewallSaysSo() {
+        Estate estate = apart();
+        estate.answers.add(tufinPair(SERVER, TUFIN_EDGE));
+
+        Map<String, Object> answer = screen(estate, CLIENT, null, false);
+        ReportDocument doc = estate.raw(CLIENT, null);
+
+        assertEquals("NOT_THROUGH_ENTRY", list(answer, "rows").get(0).get("result"));
+        assertEquals(1, counts(answer).get("notThroughEntry"));
+        assertEquals(0, counts(answer).get("reachable"));
+        assertEquals("NOT THROUGH ENTRY", only(doc, "result"));
+        assertEquals("does not pass the entry firewall (Tufin's opinion: does not pass the entry firewall)", only(doc, "answer"));
+    }
+
+    @Test
+    void withTufinOffTheRowsStayNotKnownAndAMaskedViewGetsNoRequest() {
+        Estate estate = apart();
+
+        ReportDocument doc = estate.raw(CLIENT, null);
+        Map<String, Object> masked = screen(estate, CLIENT, null, true);
+
+        assertEquals("PATH NOT KNOWN", only(doc, "result"));
+        assertEquals("not known: not asked in Tufin", only(doc, "firewall_by"));
+        assertTrue(doc.notices().stream().anyMatch(n -> n.startsWith("1 accesses") && n.contains("were not asked in Tufin")),
+                doc.notices().toString());
+        assertEquals(1, asked(masked).get("accesses"));
+        assertEquals(List.of(), asked(masked).get("requests"));
+    }
+
+    @Test
+    void tufinFailingForSomeRowsStillGivesACompleteResult() {
+        Policy entry = new Policy(ENTRY, "CP").on("dev-a", ReportFixtures.HOST_A);
+        String client = entry.host("client", CLIENT);
+        String https = entry.tcp("443");
+        entry.rule("synthetic-raw-rule-web", "Accept", List.of(client), List.of(entry.host("server", SERVER)), List.of(https));
+        entry.rule("synthetic-raw-rule-db", "Accept", List.of(client), List.of(entry.host("db", SERVER_2)), List.of(https));
+        Estate estate = apart().add("synthetic-raw-policy-entry", entry.cleanup());
+        estate.answers.add(tufinPair(SERVER, TUFIN_ENTRY + "," + TUFIN_EDGE));
+        estate.answers.add(new AccessPathStore.Pair(2, CLIENT, SERVER_2, "tcp:443", "FAILED", "TUFIN_TIMEOUT", null, null, null,
+                0, 0, 0, List.of()));
+
+        Map<String, Object> answer = screen(estate, CLIENT, null, false);
+        ReportDocument doc = estate.raw(CLIENT, null);
+
+        assertEquals("PASSES", list(answer, "rows").get(0).get("result"));
+        assertEquals("UNKNOWN", list(answer, "rows").get(1).get("result"));
+        assertEquals("Firewall in front: not known: Tufin did not answer (TUFIN_TIMEOUT)",
+                list(answer, "rows").get(1).get("firewallNote"));
+        assertEquals(1, asked(answer).get("answered"));
+        assertEquals(1, asked(answer).get("failed"));
+        assertEquals(0, asked(answer).get("accesses"), "a failed access is not asked again by itself");
+        assertEquals(List.of("WORKS", "PATH NOT KNOWN"), column(doc, "result"));
+    }
+
+    @Test
+    void moreThanTwoHundredUnknownDestinationsAreAskedInSeveralRequests() {
+        Policy entry = new Policy(ENTRY, "CP").on("dev-a", ReportFixtures.HOST_A);
+        String client = entry.host("client", CLIENT);
+        String https = entry.tcp("443");
+        for (int i = 0; i < 250; i++) {
+            entry.rule("permit-" + i, "Accept", List.of(client), List.of(entry.host("host-" + i, "198.18.200." + i)),
+                    List.of(https));
+        }
+        Estate estate = apart().add("synthetic-raw-policy-entry", entry.cleanup());
+
+        Map<String, Object> answer = screen(estate, CLIENT, null, false);
+
+        assertEquals(250, asked(answer).get("accesses"));
+        assertEquals(0, asked(answer).get("beyondLimit"));
+        assertEquals(List.of(200, 50), ((List<?>) asked(answer).get("requests")).stream()
+                .map(request -> request.toString().split("\n").length).toList());
+    }
+
+    @Test
+    void whereTheWalkLeavesTheTopologyTufinContinuesItButCannotDropAFirewallTheWalkCrossed() {
+        Estate estate = inLine(pathEntry("198.18.5.5", "443"), pathSecond(EDGE, "dev-b", SECOND_FW, "443"));
+        String entry = "FW-TUFIN-ENTRY=web";
+
+        estate.answers.add(tufinPair("198.18.5.5", entry + ",FW-TUFIN-SECOND=permit"));
+        ReportDocument agrees = estate.raw(CLIENT, null);
+        assertEquals("WORKS", only(agrees, "result"), only(agrees, "answer"));
+        assertEquals("Tufin's opinion: passes second-policy [" + SECOND_FW + "]", only(agrees, "firewall_by"));
+
+        estate.answers.set(0, tufinPair("198.18.5.5", entry));
+        ReportDocument disagrees = estate.raw(CLIENT, null);
+        assertEquals("TO BE CHECKED", only(disagrees, "result"));
+        assertEquals("to be checked: the routes cross second-policy [" + SECOND_FW + "]; Tufin's opinion: no other firewall",
+                only(disagrees, "answer"));
     }
 
     private static DcNetworkLookup dcTable(String policyId) {

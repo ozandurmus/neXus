@@ -38,7 +38,16 @@ import com.securityexpert.nexus.ui2.service.zonematrix.ZoneMatrixSummaryView;
 public record ReportParameters(LocalDate from, LocalDate to, String framework, String policyId, String outcome,
         boolean includeBlocksAppendix, String assessmentId, String licenseScope, String proposalId, String findingQueue,
         Integer unusedDays, boolean unusedDaysFromSetting, String findingAction, String accessRunId, String labels,
-        String labelWords, String sourceAddresses) {
+        String labelWords, String sourceAddresses, String tufinRuns) {
+
+    /** Every parameter but the Tufin runs of SRC-01. */
+    public ReportParameters(LocalDate from, LocalDate to, String framework, String policyId, String outcome,
+            boolean includeBlocksAppendix, String assessmentId, String licenseScope, String proposalId, String findingQueue,
+            Integer unusedDays, boolean unusedDaysFromSetting, String findingAction, String accessRunId, String labels,
+            String labelWords, String sourceAddresses) {
+        this(from, to, framework, policyId, outcome, includeBlocksAppendix, assessmentId, licenseScope, proposalId, findingQueue,
+                unusedDays, unusedDaysFromSetting, findingAction, accessRunId, labels, labelWords, sourceAddresses, null);
+    }
 
     /** Every parameter but the pasted source addresses of SRC-01. */
     public ReportParameters(LocalDate from, LocalDate to, String framework, String policyId, String outcome,
@@ -412,6 +421,25 @@ public record ReportParameters(LocalDate from, LocalDate to, String framework, S
                 value);
     }
 
+    /**
+     * {@code this} with the access path runs that asked Tufin for SRC-01 (comma separated ids); refused on every other
+     * template. It is the last step: the other {@code with} methods drop it.
+     */
+    public ReportParameters withTufinRuns(ReportTemplate template, String ids) {
+        if (ids == null || ids.isBlank()) return this;
+        if (!template.sourceReachParameters()) throw new Invalid("INVALID_PARAMETER", "This report takes no Tufin runs");
+        List<String> runs = SourceReachFirewalls.runIds(ids);
+        if (runs == null) throw new Invalid("INVALID_PARAMETER", "Tufin runs are at most " + SourceReachFirewalls.MAX_RUNS
+                + " run ids");
+        return new ReportParameters(from, to, framework, policyId, outcome, includeBlocksAppendix, assessmentId, licenseScope,
+                proposalId, findingQueue, unusedDays, unusedDaysFromSetting, findingAction, accessRunId, labels, labelWords,
+                sourceAddresses, String.join(",", runs));
+    }
+
+    public List<String> tufinRunIds() {
+        return tufinRuns == null ? List.of() : List.of(tufinRuns.split(","));
+    }
+
     /** True when this POL-01 run names one stored proposal (otherwise one policy queue). */
     public boolean proposalMode() {
         return proposalId != null;
@@ -463,6 +491,7 @@ public record ReportParameters(LocalDate from, LocalDate to, String framework, S
             int notRun = pasted.unreadable().size() + pasted.beyondLimit().size();
             if (notRun > 0) m.put("entries_not_run", Integer.toString(notRun));
             if (policyId != null) m.put(POLICY_ID, policyId);
+            if (tufinRuns != null) m.put("tufin_runs", tufinRuns);
             return m;
         }
         // ACI-01 is the stored assessment as it is: no date range is part of its run.

@@ -601,3 +601,83 @@ def test_the_wait_has_its_own_bound_and_its_own_reason(monkeypatch, tmp_path):
 
 def test_the_bound_of_the_wait_is_ninety_minutes():
     assert remote.QUEUE_WAIT_MAX_S == 90 * 60
+
+
+# ------------------------------------------------------------------------------------------------ short lane runs first
+
+def waiting(clock, name, origin, short=False):
+    clock.now += 1
+    ticket = remote.waiting_ticket(name, name, origin, short)
+    ticket.renew()
+    return ticket
+
+
+def line(*tickets):
+    """The names in start order, as every one of the runs sees it."""
+    for ticket in tickets:
+        ticket.renew()
+    places = {ticket.name: ticket.ahead() for ticket in tickets}
+    return sorted(places, key=places.get)
+
+
+def test_a_short_lane_run_goes_before_harness_runs(monkeypatch, tmp_path):
+    clock = Clock(monkeypatch, tmp_path)
+    tickets = [waiting(clock, "h1", "harness"), waiting(clock, "h2", "harness", True), waiting(clock, "s", "lane", True)]
+    assert line(*tickets) == ["s", "h1", "h2"]
+    assert tickets[2].first() and not tickets[0].first() and tickets[1].ahead() == 2
+
+
+def test_two_short_lane_runs_and_two_long_ones_keep_the_order_of_time(monkeypatch, tmp_path):
+    clock = Clock(monkeypatch, tmp_path)
+    assert line(waiting(clock, "s1", "lane", True), waiting(clock, "s2", "lane", True)) == ["s1", "s2"]
+    for entry in (tmp_path / "gate" / "test-waiting").iterdir():
+        entry.unlink()
+    assert line(waiting(clock, "l1", "lane"), waiting(clock, "l2", "lane")) == ["l1", "l2"]
+
+
+def test_a_harness_run_that_waited_twenty_minutes_is_not_overtaken(monkeypatch, tmp_path):
+    clock = Clock(monkeypatch, tmp_path)
+    old = waiting(clock, "old", "harness")
+    for _ in range(40):  # renewed all along, as a live run is
+        clock.now += 30
+        old.renew()
+    one, two = waiting(clock, "h1", "harness"), waiting(clock, "h2", "harness")
+    short = waiting(clock, "s", "lane", True)
+    assert line(old, one, two, short) == ["old", "s", "h1", "h2"]
+    assert remote.HARNESS_OVERTAKE_MAX_S == 20 * 60
+
+
+def test_waiting_time_taken_over_counts_for_the_twenty_minutes(monkeypatch, tmp_path):
+    clock = Clock(monkeypatch, tmp_path)
+    cut = waiting(clock, "first", "harness")
+    clock.now += remote.HARNESS_OVERTAKE_MAX_S
+    cut.renew()
+    cut.park()
+    short = waiting(clock, "s", "lane", True)
+    again = remote.waiting_ticket("again", "first", "harness")
+    clock.now += 1
+    again.renew()
+    again.take_over()
+    assert line(again, short) == ["again", "s"]
+    assert json.loads(again.path.read_text())["origin"] == "harness"
+
+
+@pytest.mark.parametrize("content", ['{"key": "k", "prior_s": 0, "since": 0}', "", "not json"])
+def test_a_ticket_of_an_older_checkout_keeps_its_place_by_time(monkeypatch, tmp_path, content):
+    clock = Clock(monkeypatch, tmp_path)
+    older = waiting(clock, "older", None)
+    older.path.write_text(content)
+    remote.os.utime(older.path, (clock.now, clock.now))
+    short = waiting(clock, "s", "lane", True)
+    assert short.ahead() == 1
+
+
+def test_the_job_of_a_short_lane_run_starts_past_a_waiting_harness_run(monkeypatch, tmp_path):
+    gate = Gate(monkeypatch, tmp_path, [0])
+    harness = remote.waiting_ticket("harness", None, "harness")
+    harness.renew()
+    assert remote.create_job(render("lane"), 20, {"poll": 5}, short=False) is False
+    lines = []
+    monkeypatch.setattr(remote, "say", lines.append)
+    assert remote.create_job(render("lane"), 20, {"poll": 5}, short=True) is True
+    assert gate.created == ["lane"] and lines == [remote.STARTED]

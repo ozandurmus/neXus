@@ -86,6 +86,30 @@ describe("SRC-01 report parameters", () => {
     expect(screen.getByRole("button", { name: "Preview" })).toBeEnabled();
   });
 
+  it("asks Tufin after the rules preview and previews again with its run", async () => {
+    const previews = server();
+    const base = globalThis.fetch as unknown as (url: string, init?: RequestInit) => Promise<Response>;
+    const run = "22222222-aaaa-4bbb-8ccc-000000000002";
+    const json = (body: unknown) => Promise.resolve(new Response(JSON.stringify(body), { status: 200 }));
+    vi.stubGlobal("fetch", vi.fn((url: string, init?: RequestInit) => {
+      if (url === "/api/v2/policy/source-reach") {
+        return json({ tufin: { accesses: 1, requests: ["192.0.2.10 198.51.100.7 tcp 443"], beyondLimit: 0, answered: 0, failed: 0 } });
+      }
+      if (url === "/api/v2/access-path-reports") {
+        return json(init?.method === "POST" ? { query: { queryId: "query-1" } } : { enabled: true, canRun: true, queries: [] });
+      }
+      if (url.endsWith("/queries/query-1/runs")) return json({ run: { runId: run, state: "DONE", pairsDone: 1, failureCode: null } });
+      return base(url, init);
+    }));
+    await openSourceReach();
+    paste("192.0.2.10");
+    await waitFor(() => expect(screen.getByRole("button", { name: "Preview" })).toBeEnabled());
+    fireEvent.click(screen.getByRole("button", { name: "Preview" }));
+    await waitFor(() => expect(previews).toHaveLength(2));
+    expect(previews[0]).not.toHaveProperty("tufin_runs");
+    expect(previews[1]).toMatchObject({ source_addresses: "192.0.2.10", tufin_runs: run });
+  });
+
   it("names the stored parameters", () => {
     expect(parameterLabel("source_addresses", "192.0.2.10")).toBe("sources 192.0.2.10");
     expect(parameterLabel("entries_not_run", "2")).toBe("2 entries not run");
