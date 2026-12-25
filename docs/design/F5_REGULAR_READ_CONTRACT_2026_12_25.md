@@ -49,6 +49,8 @@ Trace uses the data only after the load-balancer semantics freeze (TS step T1) a
 - **Transport:** SSH port 22 of the registered address (the registered endpoint itself is HTTPS), the unit's credential
   reference. Proposed account: dedicated, read-only, role Auditor with tmsh terminal access [V9], all partitions. Whether
   that role may run all ten commands is `UNKNOWN` until measured with that account. The login shell must be tmsh.
+  **Amended 2026-12-25:** the credential reference already registered on the units is used, no new account
+  (`PO_DECISION_RECORD_2026_12_25_F5_REGULAR_READ.md` section 5a).
 - **Host key:** recorded on first contact; the first contact does not prove who answered (2026-12-23 record section 6).
   A changed key: X-4, decision D-2.
 - **Identity:** none of the ten rows has an established serial or other unit identity. Proposed `DRAFT` → `ENROLLED` by a

@@ -60,6 +60,18 @@ public final class PathReasons {
      * enforcement. (Not {@code FABRIC_REDIRECT_NOT_MODELLED}: that code marks an ACI cutover segment.)
      */
     public static final String FABRIC_POLICY_NOT_MODELLED = "FABRIC_POLICY_NOT_MODELLED";
+    /** Contract evaluation (ACI-contracts amendment 2026-12-25 §6): blocked by the implicit deny. */
+    public static final String FABRIC_CONTRACT_NO_PERMIT = "FABRIC_CONTRACT_NO_PERMIT";
+    /** Blocked by a deny filter. */
+    public static final String FABRIC_CONTRACT_DENY = "FABRIC_CONTRACT_DENY";
+    /** Partly: the first packet passes and the reply does not, or only to particular client ports. */
+    public static final String FABRIC_CONTRACT_RETURN_BLOCKED = "FABRIC_CONTRACT_RETURN_BLOCKED";
+    /** Partly: the first packet passes only from particular source ports. */
+    public static final String FABRIC_CONTRACT_SOURCE_PORT_ONLY = "FABRIC_CONTRACT_SOURCE_PORT_ONLY";
+    /** Something the answer depends on is not read, or not proven absent. */
+    public static final String FABRIC_CONTRACT_NOT_READ = "FABRIC_CONTRACT_NOT_READ";
+    /** A filter, scope, term or flag cannot be decided. */
+    public static final String FABRIC_CONTRACT_NOT_EVALUABLE = "FABRIC_CONTRACT_NOT_EVALUABLE";
     /** Several redirect destinations: which one a flow hashes to, in either direction, is not established. */
     public static final String PBR_HASH_SYMMETRY_UNVERIFIED = "PBR_HASH_SYMMETRY_UNVERIFIED";
     /** A failed redirect destination may let traffic pass without the firewall. */

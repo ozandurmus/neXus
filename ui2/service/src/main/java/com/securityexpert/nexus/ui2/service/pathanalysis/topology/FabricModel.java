@@ -111,10 +111,17 @@ public final class FabricModel {
      *
      * @param preferred yes, no or unknown (preferred group membership)
      * @param networks  EPG: the subnets of its bridge domain and its own; external EPG: its classification prefixes
+     * @param tenantKey the group's tenant, or null when it is not known
+     * @param isolation intra-group isolation: enforced, unenforced, UNKNOWN or null (not known)
      */
-    public record Group(String key, GroupKind kind, String vrfKey, String preferred, List<String> networks) {
+    public record Group(String key, GroupKind kind, String vrfKey, String preferred, List<String> networks,
+            String tenantKey, String isolation) {
         public Group {
             networks = List.copyOf(networks);
+        }
+
+        public Group(String key, GroupKind kind, String vrfKey, String preferred, List<String> networks) {
+            this(key, kind, vrfKey, preferred, networks, null, null);
         }
     }
 
@@ -125,13 +132,47 @@ public final class FabricModel {
     public record Contract(String nameKey, String scope) {
     }
 
-    /** One filter reference or service graph of a subject; {@code direction} is BOTH, IN or OUT. */
+    /**
+     * One filter reference or service graph of a subject; {@code direction} is BOTH, IN or OUT.
+     *
+     * @param priorityOverride the deny level: default, another stored word, or null (not stored)
+     */
     public record Clause(String contractKey, String subjectKey, boolean graph, String direction, String filterKey,
-            String action, String reversePorts, String graphKey) {
+            String action, String reversePorts, String graphKey, String priorityOverride) {
+        public Clause(String contractKey, String subjectKey, boolean graph, String direction, String filterKey,
+                String action, String reversePorts, String graphKey) {
+            this(contractKey, subjectKey, graph, direction, filterKey, action, reversePorts, graphKey, null);
+        }
     }
 
     public record FilterEntry(String etherType, String protocol, String sourceFrom, String sourceTo,
-            String destinationFrom, String destinationTo) {
+            String destinationFrom, String destinationTo, EntryFlags flags) {
+        public FilterEntry {
+            Objects.requireNonNull(flags, "flags");
+        }
+
+        public FilterEntry(String etherType, String protocol, String sourceFrom, String sourceTo,
+                String destinationFrom, String destinationTo) {
+            this(etherType, protocol, sourceFrom, sourceTo, destinationFrom, destinationTo, EntryFlags.NOT_STORED);
+        }
+    }
+
+    /**
+     * The further match fields of a filter entry; null is a field that is not stored.
+     *
+     * @param tcpRules         unspecified, or any of syn, est, ack, rst, fin
+     * @param stateful         yes, no or unknown
+     * @param applyToFragments yes, no or unknown
+     * @param icmpv4Type       unspecified, or the type's word
+     * @param dscp             unspecified, or the matched value's word
+     */
+    public record EntryFlags(Set<String> tcpRules, String stateful, String applyToFragments, String icmpv4Type,
+            String dscp) {
+        public static final EntryFlags NOT_STORED = new EntryFlags(null, null, null, null, null);
+
+        public EntryFlags {
+            tcpRules = tcpRules == null ? null : Set.copyOf(tcpRules);
+        }
     }
 
     /** A service graph template. */
