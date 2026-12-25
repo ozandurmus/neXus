@@ -82,6 +82,16 @@ public final class DeviceAddSingleService {
     /** F5 BIG-IP: role gateway only (a load balancer in the data path), no confirm capability yet. */
     static final String F5_BIGIP = "f5_bigip";
 
+    /**
+     * Cisco IOS XR and IOS / IOS XE routers (PO 2026-12-25: add all devices, reachability first): role gateway only,
+     * registered DRAFT over SSH with no job. There is no approved read for them, so nothing but the connection check ever
+     * reaches them. Never treated as {@code cisco_nxos}. Outside VENDOR_MAPPINGS for the same reason as APIC.
+     */
+    static final String IOSXR = "cisco_iosxr";
+    static final String IOS = "cisco_ios";
+
+    private static final VendorMapping ROUTER_MAPPING = new VendorMapping("ssh_exec", null);
+
     private static final VendorMapping FORTIMANAGER = new VendorMapping("https", ConfirmCapabilityIds.DEVICE_CONFIRM_HTTPS);
 
     /**
@@ -114,6 +124,9 @@ public final class DeviceAddSingleService {
         }
         if ((NXOS.equals(vendor) || F5_BIGIP.equals(vendor)) && !"gateway".equals(role)) {
             return null;
+        }
+        if (IOSXR.equals(vendor) || IOS.equals(vendor)) {
+            return "gateway".equals(role) ? ROUTER_MAPPING : null;
         }
         if (APIC.equals(vendor)) {
             return "management_server".equals(role) ? APIC_MAPPING : null;
@@ -154,8 +167,8 @@ public final class DeviceAddSingleService {
     private com.securityexpert.nexus.ui2.persistence.device.DeviceSecretReferenceRepository secrets;
 
     /**
-     * A vendor whose registration admits no enrollment confirm (Cisco NX-OS, F5 BIG-IP, Citrix ADC, and Cisco APIC, whose
-     * confirm is started by hand): there is no confirm to retry.
+     * A vendor whose registration admits no enrollment confirm (Cisco NX-OS, F5 BIG-IP, Citrix ADC, Cisco IOS XR / IOS routers,
+     * and Cisco APIC, whose confirm is started by hand): there is no confirm to retry.
      */
     static final String REASON_CONFIRM_NOT_AVAILABLE = "confirm_not_available_for_vendor";
 
@@ -373,7 +386,7 @@ public final class DeviceAddSingleService {
         }
 
         if (mapping.capabilityId() == null) {
-            // Registered DRAFT, no confirm job: the vendor has no enrollment confirm yet (Cisco NX-OS, F5 BIG-IP, Cisco APIC, Citrix ADC, see mappingFor).
+            // Registered DRAFT, no confirm job: the vendor has no enrollment confirm yet (Cisco NX-OS, F5 BIG-IP, Cisco APIC, Citrix ADC, Cisco IOS XR / IOS, see mappingFor).
             return new Outcome.Admitted(registered.deviceId(), null);
         }
         AdmissionResult admission = jobAdmissionService.submit(mapping.capabilityId(), registered.deviceId(),

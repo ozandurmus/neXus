@@ -82,7 +82,7 @@ export function GenericDevicePage({ deviceId }: { readonly deviceId: string }) {
             {d.enrollment_state === "DRAFT" ? "Confirm identity" : "Read now"}
           </M3Button>
         ) : (
-          <Typography variant="body2" sx={{ color: m3.onSurfaceVar }}>There is no read for this kind of device yet.</Typography>
+          <Typography variant="body2" sx={{ color: m3.onSurfaceVar }}>No read is available for this kind yet</Typography>
         )}
         <M3Button emphasis="text" onClick={refresh}>Refresh</M3Button>
       </Stack>

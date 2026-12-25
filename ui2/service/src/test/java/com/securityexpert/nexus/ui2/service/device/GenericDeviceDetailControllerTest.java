@@ -77,7 +77,8 @@ class GenericDeviceDetailControllerTest {
                 summary("sw-1", "cisco_nxos", "SW-TANGO-04", "SYNTH-N9K", "10.3(1)"),
                 summary("apic-1", "cisco_apic", "APIC-TANGO-01", null, null),
                 summary("ns-1", "citrix_adc", "NS-TANGO-02", null, null),
-                summary("f5-1", "f5_bigip", "F5-TANGO-03", null, null)));
+                summary("f5-1", "f5_bigip", "F5-TANGO-03", null, null),
+                summary("rt-1", "cisco_iosxr", "RT-TANGO-05", null, null)));
     }
 
     private static MockHttpServletRequest request(boolean replayViewer) {
@@ -379,6 +380,13 @@ class GenericDeviceDetailControllerTest {
             assertEquals("NOT_READ", table(body, key).get("state"));
             assertNull(table(body, key).get("total"));
         }
+        assertNull(body.get("last_read"));
+    }
+
+    @Test
+    void aRouterHasNoReadSoItShowsNoTableAndNeverAnF5One() {
+        var body = page("rt-1", false);
+        assertEquals(List.of(), keys(body));
         assertNull(body.get("last_read"));
     }
 

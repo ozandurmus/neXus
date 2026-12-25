@@ -121,7 +121,7 @@ describe("Generic Device page", () => {
     expect(screen.getByTestId("generic-device-facts")).toHaveTextContent("model not read · version not read");
     expect(screen.getByText("Last read: never read.")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Read now" })).toBeNull();
-    expect(screen.getByText("There is no read for this kind of device yet.")).toBeInTheDocument();
+    expect(screen.getByText("No read is available for this kind yet")).toBeInTheDocument();
   });
 
   it("opens a NetScaler virtual server to its real servers", async () => {
