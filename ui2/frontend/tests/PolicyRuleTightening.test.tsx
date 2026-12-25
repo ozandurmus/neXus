@@ -465,9 +465,12 @@ describe("What to narrow", () => {
     expect(screen.queryByText(PORTS)).toBeNull();
     fireEvent.click(radio(/^Source, destination and service/));
     expect(screen.getByText(PORTS)).toBeTruthy();
+    await waitFor(() => expect(screen.getByRole("button", { name: "Send to approval" })).toBeEnabled());
     fireEvent.click(screen.getByRole("button", { name: "Send to approval" }));
-    expect(within(await screen.findByRole("dialog", { name: "Send to approval" })).getByText(PORTS)).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    const dialog = await screen.findByRole("dialog", { name: "Send to approval" });
+    expect(within(dialog).getByText(PORTS)).toBeTruthy();
+    await waitFor(() => expect(within(dialog).getByRole("button", { name: "Cancel" })).toBeEnabled());
+    fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     fireEvent.click(radio(/^Destination only/));
     expect(screen.queryByText(PORTS)).toBeNull();
@@ -482,6 +485,7 @@ describe("What to narrow", () => {
       await screen.findByRole("table", { name: "Proposed rules" });
       fireEvent.click(radio(/^Source, destination and service/));
       expect(screen.queryByText(PORTS)).toBeNull();
+      await waitFor(() => expect(screen.getByRole("button", { name: "Send to approval" })).toBeEnabled());
       fireEvent.click(screen.getByRole("button", { name: "Send to approval" }));
       expect(within(await screen.findByRole("dialog", { name: "Send to approval" })).queryByText(PORTS)).toBeNull();
     });
