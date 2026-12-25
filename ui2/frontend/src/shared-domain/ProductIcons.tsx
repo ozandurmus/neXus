@@ -68,6 +68,12 @@ export function ProductIcon({ shape, vendor, size = 34 }: { readonly shape: Prod
           <circle cx="23" cy="9" r="3" fill={m3.onPrimary} />
           {[4, 14, 24].map((x) => <rect key={x} x={x} y="22" width="6" height="6" rx="1.500" fill={m3.onPrimary} />)}
         </>
+      ) : shape === "load_balancer" && mark === "CTX" ? (
+        <>
+          {/* NetScaler: a hexagon with straight parallel flows. F5 and any other balancer keep the round fan. */}
+          <path d="M9 1.500H25L33 17L25 32.500H9L1 17Z" fill={fill} />
+          <path d="M8 11H25M22 8L25 11L22 14M26 23H9M12 20L9 23L12 26M11 17H23" {...stroke} />
+        </>
       ) : shape === "load_balancer" ? (
         <>
           <circle cx="17" cy="17" r="16" fill={fill} />
