@@ -91,17 +91,19 @@ final class FabricRedirect {
     }
 
     /**
-     * The groups an address may belong to: the EPGs holding it (longest prefix), else the external EPGs (longest
-     * prefix; {@code 0.0.0.0/0} only beside "no group"). Empty optional = no group of its own.
+     * The groups an address may belong to: every EPG of the bridge domain holding it, whatever subnets an EPG has of its
+     * own, else the external EPGs (longest prefix; {@code 0.0.0.0/0} only beside "no group"). Empty optional = no group
+     * of its own. The redirect walk does not know the side of an address, so this stays the order it always had.
      */
     private static List<Optional<String>> classify(FabricModel.VrfPolicy vrf, long address) {
-        List<Optional<String>> out = new ArrayList<>(longest(vrf, GroupKind.EPG, address));
+        List<Optional<String>> out = new ArrayList<>(FabricGroupCandidates
+                .bridgeDomainEpgs(vrf.policy(), vrf.vrfKey(), address).stream().map(Optional::of).toList());
         if (!out.isEmpty()) {
             return out;
         }
         List<Group> externals = vrf.policy().groups().stream()
                 .filter(g -> g.kind() == GroupKind.EXTERNAL_EPG && g.vrfKey().equals(vrf.vrfKey())).toList();
-        out.addAll(longest(vrf, GroupKind.EXTERNAL_EPG, address));
+        out.addAll(longestExternal(externals, address));
         boolean onlyDefault = externals.stream().filter(g -> out.contains(Optional.of(g.key())))
                 .allMatch(g -> length(g, address) == 0);
         if (out.isEmpty() || onlyDefault) {
@@ -110,13 +112,10 @@ final class FabricRedirect {
         return out;
     }
 
-    private static List<Optional<String>> longest(FabricModel.VrfPolicy vrf, GroupKind kind, long address) {
+    private static List<Optional<String>> longestExternal(List<Group> externals, long address) {
         int best = -1;
         Set<String> keys = new TreeSet<>();
-        for (Group g : vrf.policy().groups()) {
-            if (g.kind() != kind || !g.vrfKey().equals(vrf.vrfKey())) {
-                continue;
-            }
+        for (Group g : externals) {
             int length = length(g, address);
             if (length > best) {
                 best = length;
@@ -135,7 +134,8 @@ final class FabricRedirect {
                 .mapToInt(Ipv4Prefix::length).max().orElse(-1);
     }
 
-    private record Candidate(String contract, List<Clause> subject, Match match) {
+    /** {@code termDependent}: the two readings of a one-direction term disagree. */
+    private record Candidate(String contract, List<Clause> subject, Match match, boolean termDependent) {
     }
 
     private static Outcome pair(FabricModel.VrfPolicy vrf, Optional<String> s, Optional<String> d, boolean grouped,
@@ -170,12 +170,14 @@ final class FabricRedirect {
                 return Outcome.unknown(FABRIC_REDIRECT_NOT_EVALUABLE);
             }
             for (List<Clause> subject : subjects(policy, contract)) {
-                Match match = match(policy, subject, Set.of("BOTH", "IN"), tuple);
-                if (match == Match.NO) {
+                // Which term is consumer-to-provider is not stated (contracts amendment §5.9): both readings are taken.
+                Match in = match(policy, subject, Set.of("BOTH", "IN"), tuple);
+                Match out = match(policy, subject, Set.of("BOTH", "OUT"), tuple);
+                if (in == Match.NO && out == Match.NO) {
                     continue;
                 }
                 (subject.stream().anyMatch(Clause::graph) ? candidates : others)
-                        .add(new Candidate(contract, subject, match));
+                        .add(new Candidate(contract, subject, in == out ? in : Match.MAYBE, in != out));
             }
         }
         if (candidates.isEmpty()) {
@@ -188,7 +190,8 @@ final class FabricRedirect {
             return redirected ? Outcome.unknown(FABRIC_REDIRECT_DIRECTION_UNPROVEN) : Outcome.NONE;
         }
         if (candidates.stream().anyMatch(c -> c.match() == Match.MAYBE)) {
-            return Outcome.unknown(FABRIC_REDIRECT_NOT_EVALUABLE);
+            return Outcome.unknown(candidates.stream().anyMatch(Candidate::termDependent)
+                    ? FABRIC_REDIRECT_DIRECTION_UNPROVEN : FABRIC_REDIRECT_NOT_EVALUABLE);
         }
         Set<String> ownConsumer = s.map(k -> contracts(policy, Set.of(k), false)).orElse(Set.of());
         Set<String> ownProvider = d.map(k -> contracts(policy, Set.of(k), true)).orElse(Set.of());
