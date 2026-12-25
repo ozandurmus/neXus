@@ -250,7 +250,8 @@ public final class TufinRuleQueryService {
             body.put("totals", totals);
         }
         if ("DEVICES".equals(run.kind())) {
-            body.put("devices", maps(result.get("devices")).stream().map(d -> masked ? maskedDevice(d) : d).toList());
+            body.put("devices", maps(result.get("devices")).stream()
+                    .map(d -> masked ? maskedDevice(d) : listedDevice(d)).toList());
         }
         if ("BY_ADDRESS".equals(run.kind())) {
             body.put("addresses", addresses(run, firewalls, !unknown.isEmpty(),
@@ -413,6 +414,13 @@ public final class TufinRuleQueryService {
         return out;
     }
 
+    /** A list stored before the management address was kept answers {@code null} for it. */
+    private static Map<String, Object> listedDevice(Map<String, Object> device) {
+        Map<String, Object> out = new LinkedHashMap<>(device);
+        out.putIfAbsent("managementAddress", null);
+        return out;
+    }
+
     private Map<String, Object> maskedDevice(Map<String, Object> device) {
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("id", null);
@@ -422,6 +430,7 @@ public final class TufinRuleQueryService {
         out.put("domain", masking.device(string(device, "domain")));
         out.put("parentId", null);
         out.put("policyHolder", device.get("policyHolder"));
+        out.put("managementAddress", masking.address(string(device, "managementAddress")));
         return out;
     }
 

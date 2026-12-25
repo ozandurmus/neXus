@@ -44,7 +44,8 @@ class TufinRuleQueryRunnerTest {
             {"devices":{"device":[
               {"id":1,"name":"DOM-SYNTHETIC","vendor":"Checkpoint","model":"cp_mds","virtual_type":"management"},
               {"id":2,"name":"FW-TANGO-04","vendor":"Checkpoint","model":"cp_gateway","parent_id":1,
-               "installed_policy":"synthetic-policy"}]}}
+               "installed_policy":"synthetic-policy","ip":"192.0.2.20"},
+              {"id":3,"name":"FW-TANGO-05","vendor":"Checkpoint","model":"cp_gateway","parent_id":1,"ip":"  "}]}}
             """;
 
     private static final String NETWORK_OBJECTS = """
@@ -237,12 +238,17 @@ class TufinRuleQueryRunnerTest {
     }
 
     @Test
-    void theDeviceListRunKeepsTheNamesForChoosing() {
+    void theDeviceListRunKeepsTheNamesForChoosing() throws Exception {
         run("DEVICES");
 
         assertEquals("DONE", store.state);
         assertTrue(store.result.contains("\"name\":\"DOM-SYNTHETIC\"") && store.result.contains("\"policyHolder\":true"));
         assertEquals(List.of(API), requests);
+        var rows = new com.fasterxml.jackson.databind.ObjectMapper().readTree(store.result).get("devices");
+        // Missing, present as Tufin writes it, blank.
+        assertTrue(rows.get(0).get("managementAddress").isNull());
+        assertEquals("192.0.2.20", rows.get(1).get("managementAddress").asText());
+        assertTrue(rows.get(2).get("managementAddress").isNull());
     }
 
     // ------------------------------------------------------------------ application default ports from Panorama

@@ -232,10 +232,28 @@ class TufinRuleQueryServiceTest {
         service.start("synthetic-actor", request("DEVICES", List.of()));
         store.state = "DONE";
         store.result = write(Map.of("devices", List.of(Map.of("id", "2", "name", "FW-TANGO-04", "vendor", "Checkpoint",
-                "model", "cp_gateway", "domain", "DOM-SYNTHETIC", "parentId", "1", "policyHolder", false))));
+                "model", "cp_gateway", "domain", "DOM-SYNTHETIC", "parentId", "1", "policyHolder", false,
+                "managementAddress", "192.0.2.10"))));
 
         assertMasked(service.run(store.runId, true));
+        assertEquals(new SubnetPreservingIpMasker(new byte[32]).mask("192.0.2.10"),
+                list(service.run(store.runId, true), "devices").get(0).get("managementAddress"));
         assertEquals("FW-TANGO-04", list(service.run(store.runId, false), "devices").get(0).get("name"));
+        assertEquals("192.0.2.10", list(service.run(store.runId, false), "devices").get(0).get("managementAddress"));
+    }
+
+    @Test
+    void aDeviceListStoredWithoutManagementAddressesAnswersNull() {
+        service.start("synthetic-actor", request("DEVICES", List.of()));
+        store.state = "DONE";
+        store.result = write(Map.of("devices", List.of(Map.of("id", "2", "name", "FW-TANGO-04", "vendor", "Checkpoint",
+                "model", "cp_gateway", "domain", "DOM-SYNTHETIC", "policyHolder", false))));
+
+        for (boolean masked : List.of(false, true)) {
+            Map<String, Object> device = list(service.run(store.runId, masked), "devices").get(0);
+            assertTrue(device.containsKey("managementAddress"));
+            assertEquals(null, device.get("managementAddress"));
+        }
     }
 
     @Test
