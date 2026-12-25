@@ -85,7 +85,8 @@ public final class TopologyExits {
         int unplaced = 0;
         int withoutRoutes = 0;
         for (TopologyGraph.Node node : g.nodes()) {
-            if (node.kind() == TopologyGraph.NodeKind.CLOUD) {
+            // Counts are about firewalls; a switch node only holds next hops here.
+            if (node.kind() == TopologyGraph.NodeKind.CLOUD || node.kind() == TopologyGraph.NodeKind.ROUTER) {
                 continue;
             }
             if (node.routes().isEmpty()) {

@@ -66,6 +66,8 @@ import com.securityexpert.nexus.ui2.service.pathanalysis.topology.TopologyGraph.
  *       {@code wrp*} links stay their own cloud segment.</li>
  *   <li><b>Overrides</b> apply last; one that no longer matches is reported, never dropped.</li>
  *   <li><b>Next hops.</b> A route whose next hop no enrolled unit holds exits into a cloud on that segment.</li>
+ *   <li><b>Switches</b> (only when {@link TopologyInput#switches} is filled): one routing-only {@code ROUTER} node per
+ *       VRF; a virtual address belongs to the HSRP member that reports itself active (two, or none: ambiguous).</li>
  * </ol>
  */
 public final class TopologyBuilder {
@@ -74,6 +76,11 @@ public final class TopologyBuilder {
     /** iproute2's kernel-reserved local table holds local/broadcast rows only; it is not policy routing. */
     private static final Set<String> NOT_PBR_TABLES = Set.of(MAIN_TABLE, "local");
     private static final String WARP_PREFIX = "wrp";
+    /** NX-OS built-in VRF of the {@code mgmt0} interface; exact name. */
+    static final String SWITCH_MANAGEMENT_VRF = "management";
+    /** The context the switch read stores when a VRF name could not be read. */
+    static final String SWITCH_UNKNOWN_VRF = "(unknown)";
+    private static final String SWITCH_MANAGEMENT_INTERFACE = "mgmt";
 
     private TopologyBuilder() {
     }
@@ -105,11 +112,28 @@ public final class TopologyBuilder {
         private final Map<String, String> nodeKeyOf = new LinkedHashMap<>();
         private final Comparator<String> byNodeKey = Comparator.comparing((String id) -> nodeKeyOf.getOrDefault(id, id));
 
+        private final Set<TopologyGraph.SegmentAddress> disputedAddresses = new LinkedHashSet<>();
+        private final Set<TopologyGraph.SegmentNode> standbyGateways = new LinkedHashSet<>();
+
+        /** A switch's own claim on a virtual address: the group and the state it reports. */
+        private record Claim(int group, String state) {
+        }
+
         /** One attachable address of a node, before segments exist. */
         private record Candidate(String nodeId, String interfaceName, Ipv4Prefix.HostAddress host, Ipv4Prefix prefix,
-                String role, Optional<String> zone, boolean corroborated, boolean warp, Optional<String> grade) {
+                String role, Optional<String> zone, boolean corroborated, boolean warp, Optional<String> grade,
+                Optional<Claim> claim) {
+            Candidate(String nodeId, String interfaceName, Ipv4Prefix.HostAddress host, Ipv4Prefix prefix,
+                    String role, Optional<String> zone, boolean corroborated, boolean warp, Optional<String> grade) {
+                this(nodeId, interfaceName, host, prefix, role, zone, corroborated, warp, grade, Optional.empty());
+            }
+
             String key() {
                 return nodeId + "|" + interfaceName + "|" + host.hostText() + "/" + prefix.length();
+            }
+
+            boolean active() {
+                return claim.filter(c -> TopologyInput.HSRP_ACTIVE.equals(c.state())).isPresent();
             }
         }
 
@@ -141,6 +165,8 @@ public final class TopologyBuilder {
                 units.computeIfAbsent(unitKey, k -> new ArrayList<>()).add(device);
             }
             units.forEach(this::buildUnit);
+            input.switches().stream().sorted(Comparator.comparing(TopologyInput.SwitchFacts::deviceId))
+                    .forEach(this::buildSwitch);
 
             List<Segment> segments = new ArrayList<>();
             List<Attachment> attachments = new ArrayList<>();
@@ -166,7 +192,176 @@ public final class TopologyBuilder {
                     (int) nodes.stream().filter(n -> n.kind() == NodeKind.CLOUD).count(), segments.size(),
                     attachments.size(), conflicts.size(), applied, overrideResults.size() - applied);
             return new TopologyGraph(input.snapshotId(), input.builtAt(), nodes, segments, attachments, conflicts,
-                    overrideResults, edges, counts, fingerprints(devices));
+                    overrideResults, edges, counts, fingerprints(devices), disputedAddresses, standbyGateways);
+        }
+
+        // ---- switches: routing-only units, one node per VRF (switch-nodes amendment 2026-12-24) --------------------
+
+        /**
+         * A switch enters only when its routes were read. The management VRF, a VRF whose name was not read and every
+         * management interface are left out, so none of them ever joins a data segment. An interface that is down
+         * holds no address. A {@code direct} route is a connected one; a {@code local} or {@code hsrp} host route names
+         * the switch's own address and carries no transit traffic.
+         */
+        private void buildSwitch(TopologyInput.SwitchFacts facts) {
+            List<InventoryContext> vrfs = facts.contexts().stream()
+                    .filter(c -> !SWITCH_MANAGEMENT_VRF.equals(c.context()) && !SWITCH_UNKNOWN_VRF.equals(c.context()))
+                    .sorted(Comparator.comparing(InventoryContext::context)).toList();
+            if (vrfs.stream().allMatch(c -> c.routes().isEmpty())) {
+                return;
+            }
+            Map<String, String> nodeOfInterface = new LinkedHashMap<>();
+            Map<String, List<Candidate>> addressesOfInterface = new LinkedHashMap<>();
+            for (InventoryContext vrf : vrfs) {
+                String nodeKey = "d:" + facts.deviceId() + "|" + vrf.context();
+                String nodeId = id("tn-", "node|" + nodeKey);
+                List<InventoryRoute> routes = switchRoutes(vrf, facts.routeSources());
+                InventoryContext context = new InventoryContext(vrf.context(), vrf.interfaces(), routes);
+                Set<String> interfaceNames = new TreeSet<>();
+                Map<String, Candidate> nodeCandidates = new TreeMap<>();
+                for (InventoryInterface iface : vrf.interfaces()) {
+                    if (managementInterface(iface.name()) || InventoryInterface.STATE_DOWN.equals(iface.state())) {
+                        continue;
+                    }
+                    interfaceNames.add(iface.name());
+                    nodeOfInterface.put(iface.name(), nodeId);
+                    for (InventoryAddress address : iface.addresses()) {
+                        if (!InventoryAddress.FAMILY_IPV4.equals(address.family())) {
+                            continue;
+                        }
+                        Optional<Ipv4Prefix.HostAddress> host = Ipv4Prefix.parseHost(address.address());
+                        if (host.isEmpty()) {
+                            continue;
+                        }
+                        Optional<Ipv4Prefix> prefix = host.get().prefix()
+                                .or(() -> connectedPrefix(context, iface.name(), host.get().host()));
+                        if (prefix.isEmpty()) {
+                            conflict(ConflictKind.ADDRESS_PREFIX_UNKNOWN, Optional.of(facts.deviceId()), Optional.empty(),
+                                    Optional.of(vrf.context()), Optional.empty(), Optional.empty(), List.of(nodeId));
+                            continue;
+                        }
+                        boolean corroborated = routes.stream().anyMatch(r -> isConnected(r)
+                                && r.interfaceName().filter(iface.name()::equals).isPresent()
+                                && Ipv4Prefix.parse(r.destination()).filter(prefix.get()::equals).isPresent());
+                        Candidate c = new Candidate(nodeId, iface.name(), new Ipv4Prefix.HostAddress(host.get().host(),
+                                Optional.of(prefix.get().length())), prefix.get(), InventoryAddress.ROLE_MEMBER,
+                                Optional.empty(), corroborated, false, iface.evidenceGrade());
+                        nodeCandidates.merge(c.key(), c, (a, b) -> a.corroborated() ? a : b);
+                        addressesOfInterface.computeIfAbsent(iface.name(), k -> new ArrayList<>()).add(c);
+                    }
+                }
+                candidates.addAll(nodeCandidates.values());
+                interfacesByNode.put(nodeId, interfaceNames);
+                Node node = new Node(nodeId, NodeKind.ROUTER, TopologyInput.VENDOR_CISCO_NXOS, Optional.empty(),
+                        InventoryContext.PHYSICAL, Optional.of(vrf.context()),
+                        List.of(new Member(facts.deviceId(), facts.name(), Optional.empty(), Optional.of(facts.stamp()),
+                                Optional.of(facts.evidenceAt()))),
+                        Optional.of(facts.deviceId()), facts.flags(), routes);
+                nodesByKey.put(nodeKey, node);
+                nodesById.put(nodeId, node);
+                nodeKeyOf.put(nodeId, nodeKey);
+            }
+            virtualAddresses(facts, nodeOfInterface, addressesOfInterface);
+        }
+
+        /**
+         * The virtual address of an HSRP group takes the prefix of the switch's own address on the same interface
+         * (exact interface name, never a normalised one). Every speaker is a claimant; who holds it is decided per
+         * segment, once the segments exist.
+         */
+        private void virtualAddresses(TopologyInput.SwitchFacts facts, Map<String, String> nodeOfInterface,
+                Map<String, List<Candidate>> addressesOfInterface) {
+            Map<String, Candidate> claims = new TreeMap<>();
+            for (TopologyInput.HsrpGroup group : facts.hsrp()) {
+                Optional<Ipv4Prefix.HostAddress> vip = Ipv4Prefix.parseHost(group.virtualAddress())
+                        .filter(h -> h.length().isEmpty());
+                String nodeId = nodeOfInterface.get(group.interfaceName());
+                if (vip.isEmpty() || nodeId == null) {
+                    continue;
+                }
+                Optional<Candidate> own = addressesOfInterface.getOrDefault(group.interfaceName(), List.of()).stream()
+                        .filter(c -> c.prefix().contains(vip.get().host()))
+                        .max(Comparator.comparingInt((Candidate c) -> c.prefix().length()));
+                if (own.isEmpty()) {
+                    conflict(ConflictKind.ADDRESS_PREFIX_UNKNOWN, Optional.of(facts.deviceId()), Optional.empty(),
+                            Optional.of(InventoryContext.PHYSICAL), Optional.empty(), Optional.empty(), List.of(nodeId));
+                    continue;
+                }
+                Ipv4Prefix prefix = own.get().prefix();
+                Candidate c = new Candidate(nodeId, group.interfaceName(), new Ipv4Prefix.HostAddress(vip.get().host(),
+                        Optional.of(prefix.length())), prefix, InventoryAddress.ROLE_CLUSTER_VIRTUAL, Optional.empty(),
+                        false, false, own.get().grade(), Optional.of(new Claim(group.group(), group.state())));
+                claims.merge(c.key(), c, (a, b) -> a.active() ? a : b);
+            }
+            candidates.addAll(claims.values());
+        }
+
+        private static boolean managementInterface(String name) {
+            return name.toLowerCase(Locale.ROOT).startsWith(SWITCH_MANAGEMENT_INTERFACE);
+        }
+
+        private static List<InventoryRoute> switchRoutes(InventoryContext vrf, Map<String, String> sources) {
+            List<InventoryRoute> out = new ArrayList<>();
+            for (InventoryRoute r : vrf.routes()) {
+                String source = sources.getOrDefault(r.routeId(), "");
+                if ("local".equals(source) || "hsrp".equals(source)
+                        || r.interfaceName().filter(Run::managementInterface).isPresent()) {
+                    continue;
+                }
+                out.add("direct".equals(source) ? new InventoryRoute(r.routeId(), r.destination(), Optional.empty(),
+                        r.interfaceName(), InventoryRoute.PROTOCOL_CONNECTED, r.routeTable(), r.active(), r.ecmp(),
+                        r.metric(), Optional.of(InventoryRoute.NEXT_HOP_CONNECTED)) : r);
+            }
+            return out;
+        }
+
+        /**
+         * Two switches that report one group and one virtual address, one as active and the other as standby, share
+         * that network: the pair's own complementary states are the corroboration. Any other combination (a third
+         * claimant of either state, as with a second site using the same addresses) joins nothing here.
+         */
+        private static void joinHsrpPairs(List<Candidate> members, Components comps) {
+            Map<String, List<Candidate>> byGroup = new TreeMap<>();
+            for (Candidate c : members) {
+                c.claim().ifPresent(claim -> byGroup.computeIfAbsent(c.host().hostText() + "|" + claim.group(),
+                        k -> new ArrayList<>()).add(c));
+            }
+            for (List<Candidate> claimants : byGroup.values()) {
+                List<Candidate> active = claimants.stream().filter(Candidate::active).toList();
+                List<Candidate> standby = claimants.stream()
+                        .filter(c -> TopologyInput.HSRP_STANDBY.equals(c.claim().orElseThrow().state())).toList();
+                if (active.size() == 1 && standby.size() == 1) {
+                    comps.union(active.get(0).nodeId(), standby.get(0).nodeId());
+                }
+            }
+        }
+
+        /**
+         * Within one segment the virtual address belongs to the switch that says it is active. The others' claims are
+         * not attached. Two active claimants, or none, keep every claim and mark the address disputed.
+         */
+        private List<Candidate> holders(List<Candidate> onSegment, String segmentId) {
+            Map<String, List<Candidate>> claims = new TreeMap<>();
+            onSegment.stream().filter(c -> c.claim().isPresent())
+                    .forEach(c -> claims.computeIfAbsent(c.host().hostText(), k -> new ArrayList<>()).add(c));
+            Set<Candidate> dropped = new java.util.HashSet<>();
+            claims.forEach((host, claimants) -> {
+                Set<String> active = new TreeSet<>();
+                claimants.stream().filter(Candidate::active).forEach(c -> active.add(c.nodeId()));
+                if (active.size() != 1) {
+                    disputedAddresses.add(new TopologyGraph.SegmentAddress(segmentId, host));
+                    return;
+                }
+                for (Candidate c : claimants) {
+                    if (!c.active()) {
+                        dropped.add(c);
+                        if (!active.contains(c.nodeId())) {
+                            standbyGateways.add(new TopologyGraph.SegmentNode(segmentId, c.nodeId()));
+                        }
+                    }
+                }
+            });
+            return dropped.isEmpty() ? onSegment : onSegment.stream().filter(c -> !dropped.contains(c)).toList();
         }
 
         /**
@@ -627,6 +822,9 @@ public final class TopologyBuilder {
                         }
                     }
                 }
+                if (!prefix.globallyReachable()) {
+                    joinHsrpPairs(members, comps);
+                }
                 int componentsBefore = (int) nodes.stream().map(comps::find).distinct().count();
                 Set<List<String>> declaredApart = new TreeSet<>(Comparator.comparing(Object::toString));
                 Set<String> touching = new TreeSet<>();
@@ -678,10 +876,8 @@ public final class TopologyBuilder {
                     String segmentId = id("ts-", "segment|" + prefix + "|" + String.join(",", componentMembers));
                     segments.add(new Segment(segmentId, Optional.of(prefix), kind, Optional.empty()));
                     Map<String, String> hostOwner = new TreeMap<>();
-                    for (Candidate c : members) {
-                        if (!componentMembers.contains(c.nodeId())) {
-                            continue;
-                        }
+                    for (Candidate c : holders(members.stream().filter(m -> componentMembers.contains(m.nodeId())).toList(),
+                            segmentId)) {
                         segmentOfCandidate.put(c.key(), segmentId);
                         attachments.add(toAttachment(c, segmentId));
                         String owner = hostOwner.putIfAbsent(c.host().hostText(), c.nodeId());
@@ -854,7 +1050,8 @@ public final class TopologyBuilder {
                 }
             }
             // Holders never change below: a cloud carries no address, so one index serves the whole pass.
-            NextHopResolver resolver = new NextHopResolver(List.copyOf(nodesById.values()), segments, attachments);
+            NextHopResolver resolver = new NextHopResolver(List.copyOf(nodesById.values()), segments, attachments,
+                    disputedAddresses);
             List<Node> routing = nodesById.values().stream().filter(n -> n.kind() != NodeKind.CLOUD)
                     .sorted(Comparator.comparing(Node::nodeId)).toList();
             Map<String, Integer> edgeCounts = new TreeMap<>();
@@ -933,6 +1130,7 @@ public final class TopologyBuilder {
                 inventory.add(inventoryLine(d.deviceId(), d.latestRun().map(InventoryRun::runId),
                         d.latestRun().map(InventoryRun::collectedAt), d.clusterMemberRef()));
             }
+            input.switches().forEach(s -> inventory.add(switchLine(s.deviceId(), s.stamp())));
             List<String> overrides = new ArrayList<>();
             for (TopologyLinkOverride o : input.overrides()) {
                 overrides.add(o.overrideId() + "|" + o.revokedAt().map(Object::toString).orElse("") + "|"
@@ -948,6 +1146,11 @@ public final class TopologyBuilder {
             Optional<String> clusterMemberRef) {
         return deviceId + "|" + runId.orElse("") + "|" + collectedAt.map(Instant::toString).orElse("") + "|"
                 + clusterMemberRef.map(TopologyBuilder::sha256).orElse("");
+    }
+
+    /** One switch's contribution to the inventory fingerprint: the read runs its facts come from. */
+    static String switchLine(String deviceId, String stamp) {
+        return "switch|" + deviceId + "|" + stamp;
     }
 
     /** The inventory fingerprint of a set of {@link #inventoryLine} values (order independent). */

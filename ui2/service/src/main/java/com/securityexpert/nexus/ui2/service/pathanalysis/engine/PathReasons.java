@@ -16,6 +16,8 @@ public final class PathReasons {
     public static final String ALLOWED_TO_EDGE = "ALLOWED_TO_EDGE";
     /** A hop downstream of an UNKNOWN hop: its own evaluation holds only if the upstream unknown resolves favourably. */
     public static final String CONDITIONAL = "CONDITIONAL";
+    /** A switch hop: it forwards by its routes and neither allows nor denies. Never an overall verdict. */
+    public static final String ROUTING_ONLY = "ROUTING_ONLY";
 
     // ---- branch terminations -------------------------------------------------------------------------------------
     public static final String DELIVERED = "DELIVERED";
@@ -31,6 +33,10 @@ public final class PathReasons {
     public static final String NEXT_VR_UNRESOLVED = "NEXT_VR_UNRESOLVED";
     public static final String CONNECTED_SEGMENT_UNKNOWN = "CONNECTED_SEGMENT_UNKNOWN";
     public static final String ENGINE_DATA_ERROR = "ENGINE_DATA_ERROR";
+    /** A switch route resolves its next hop in another VRF; the walk does not follow it. */
+    public static final String NEXT_HOP_OTHER_VRF = "NEXT_HOP_OTHER_VRF";
+    /** The branch crossed switches only: nothing on it decides whether the traffic is allowed. */
+    public static final String NO_FIREWALL_ON_PATH = "NO_FIREWALL_ON_PATH";
 
     // ---- overall / branch reasons --------------------------------------------------------------------------------
     public static final String ALL_HOPS_ALLOWED = "ALL_HOPS_ALLOWED";
@@ -100,6 +106,15 @@ public final class PathReasons {
     public static final String SOURCE_IS_UNIT_ADDRESS = "SOURCE_IS_UNIT_ADDRESS";
     /** The query destination is an address an enrolled unit holds itself (to-the-box traffic, not modelled as such). */
     public static final String DESTINATION_IS_UNIT_ADDRESS = "DESTINATION_IS_UNIT_ADDRESS";
+
+    /** A switch hop is routing only: an access list there may still drop the traffic. */
+    public static final String SWITCH_ACL_NOT_READ = "SWITCH_ACL_NOT_READ";
+    /** The switch's routes, interfaces or HSRP groups are older than the inventory freshness limit. */
+    public static final String SWITCH_EVIDENCE_STALE = "SWITCH_EVIDENCE_STALE";
+    public static final String SWITCH_EVIDENCE_INCOMPLETE = "SWITCH_EVIDENCE_INCOMPLETE";
+    public static final String SWITCH_HSRP_NOT_READ = "SWITCH_HSRP_NOT_READ";
+    /** NAT is enabled on the switch and is not evaluated; the same code as the node flag, so it is shown once. */
+    public static final String SWITCH_NAT_PRESENT = "SWITCH_NAT_PRESENT";
 
     // ---- notes / warnings ----------------------------------------------------------------------------------------
     public static final String HA_ROUTE_DRIFT = "HA_ROUTE_DRIFT";

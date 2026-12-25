@@ -37,6 +37,11 @@ spring:
 ui2:
   scheduling:
     enabled: ${UI2_SCHEDULING_ENABLED:true}
+  topology:
+    # Cisco switches as routing nodes in the path engine (PATH_ANALYSIS_DESIGN_AMENDMENT_2026_12_24_SWITCH_NODES.md, DRAFT).
+    # OFF until the Product Owner accepts it on a measured result; off leaves topology and paths unchanged.
+    switch-nodes:
+      enabled: ${UI2_TOPOLOGY_SWITCH_NODES_ENABLED:false}
   disk-headroom:
     # Disk headroom alert (docs/operations/DISK_HEADROOM_ALERT.md): percent of a volume used. Warning raises a syslog
     # notification; critical also makes the top-bar health light read "degraded". Invalid values fall back to 80/90/2.

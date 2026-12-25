@@ -100,6 +100,15 @@ class NxosSwitchReadPostgresTest {
             assertEquals(first, routes.readAt(), "the class not read keeps its earlier count and age");
             assertEquals(Optional.of(1), routes.itemCount());
 
+            // What a topology build reads (switch-nodes amendment 2026-12-24): per class the newest OK row and its facts.
+            var classes = reads.latestClassReads(List.of(nexus, firewall), List.of("N4", "N6")).get(nexus);
+            assertEquals("read-2", classes.get("N4").runId());
+            assertEquals(new SwitchReadRepository.ClassRead("read-1", Optional.of(runId), first, 0), classes.get("N6"));
+            assertEquals("Vlan10", reads.hsrpGroups("read-1").get(0).interfaceName());
+            assertEquals(List.of(new SwitchReadRepository.Feature("hsrp", "enabled")), reads.features("read-1"));
+            assertEquals(java.util.Map.of(routeId, "static"), reads.routeSources(runId));
+            assertEquals(routeId, inventory.findRun(runId).orElseThrow().contexts().get(0).routes().get(0).routeId());
+
             var devices = new JooqDeviceRepository(tx);
             assertTrue(devices.recordIdentityMismatch(nexus, Optional.of("SYN0CHASSIS2"), Optional.empty(), "system:worker",
                     "nxos_switch_identity_mismatch"));

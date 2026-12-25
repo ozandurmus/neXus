@@ -114,6 +114,14 @@ public final class JooqDeviceInventoryRepository implements DeviceInventoryRepos
     }
 
     @Override
+    public Optional<InventoryRun> findRun(String runId) {
+        return transactionBoundary.inTransaction(dsl -> dsl.fetch(
+                "select run_id, device_id, job_id, collected_at, context_count, virtual_systems, not_collected "
+                        + "from device_inventory_run where run_id = {0}", runId)
+                .stream().findFirst().map(row -> assemble(dsl, row)));
+    }
+
+    @Override
     public boolean hasRun(String deviceId) {
         return transactionBoundary.inTransaction(dsl -> Boolean.TRUE.equals(dsl.fetchOne(
                 "select exists(select 1 from device_inventory_run where device_id = {0}) as present", deviceId)
