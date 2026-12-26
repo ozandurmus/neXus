@@ -145,6 +145,9 @@ const UNREAD_ROWS = 20;
 /** At most this many firewalls are named in a device box that has none under it. */
 const BOX_NAMES = 3;
 
+/** At most this many firewalls of a box under the core are named on its short card. */
+const FOLD_NAMES = 10;
+
 /** Under this width a device box has no room for gateway buttons beside its title. */
 const WIDE_DEVICE = 480;
 /** Under this width, as in the row under a core pair, the box's name takes the vendor mark's room and a smaller icon. */
@@ -204,11 +207,39 @@ function DeviceBox({ model, placed, opacity, match, pointing }: {
   const holds = balancersOn(model, `dev:${device.id}`).length > 0;
   const room = placed.width - (unknown ? 30 : narrow ? 48 : 74) - (marked ? 36 : 0) - extra.length * 140 - (rest ? 110 : 0) - (holds ? 80 : 0);
   const unread = device.unread_links ?? 0;
+  const label = [`${device.name}: ${sub}`, unread ? unreadWords(unread) : null, unknown ? null : makeWord(device.vendor), names].filter(Boolean).join(" · ");
+  const badge = unread ? (
+    <span data-testid={`switch-unread-${device.id}`} title={`${unreadWords(unread)}: ${unreadNetworks(model, device.id, UNREAD_ROWS)}`}
+      style={{ flex: "none", fontSize: 11, lineHeight: "14px", fontWeight: 700, padding: "0 5px", borderRadius: 8, border: `1px solid ${m3.outline}`, background: m3.scLowest, color: m3.onSurface }}>
+      {unread} not read
+    </span>
+  ) : null;
+  if (placed.tall) {
+    const gateways = placed.extraPorts.length;
+    const line: CSSProperties = { display: "block", width: "100%", fontSize: 11, lineHeight: "13px", ...ellipsis };
+    return (
+      <div data-testid={`switch-device-${placed.id}`} data-kind={device.kind} data-faded={opacity(`dev:${placed.id}`) < 1} data-match={match.has(`dev:${placed.id}`)} data-open={placed.fold?.open}
+        style={{ ...at(placed.x, placed.y, placed.width, placed.height), opacity: opacity(`dev:${placed.id}`), background: unknown ? m3.scLowest : SHAPE_FILL[shape], border: `2px ${unknown ? "dashed" : "solid"} ${color}`, borderRadius: 12, overflow: "hidden", ...ring(match.has(`dev:${placed.id}`)) }}>
+        <button type="button" {...pointing({ kind: "device", id: placed.id })} aria-expanded={placed.fold?.open}
+          aria-label={[label, placed.fold ? plural(placed.fold.keys.length, "firewall") + (placed.fold.open ? " shown under it" : " not drawn") : null].filter(Boolean).join(" · ")}
+          style={{ ...button, border: 0, background: "transparent", display: "flex", flexDirection: "column", alignItems: "center", textAlign: "center", gap: 1, padding: "3px 4px", width: "100%", height: "100%" }}>
+          {unknown ? null : <ProductIcon shape={shape} vendor={device.vendor} size={24} />}
+          <Name name={device.name} width={placed.width - 12} size={12.5} color={open ? TONE_INK.outside : SHAPE_INK[shape]} />
+          <span style={{ ...line, color: m3.onSurfaceVar }}>{unknown ? "not known" : kindWord(device)}</span>
+          <span data-testid="map-box-count" style={{ ...line, fontWeight: 700 }}>
+            {plural(count, "firewall")}{placed.fold ? (placed.fold.open ? " ▾" : " ▸") : ""}{gateways ? ` · ${gateways} gw` : ""}
+          </span>
+          {badge}
+        </button>
+        <HostedBalancers model={model} host={`dev:${device.id}`} match={match} pointing={pointing} style={{ position: "absolute", left: 4, top: 4 }} />
+      </div>
+    );
+  }
   return (
     <div data-testid={`switch-device-${placed.id}`} data-kind={device.kind} data-faded={opacity(`dev:${placed.id}`) < 1} data-match={match.has(`dev:${placed.id}`)}
       style={{ ...at(placed.x, placed.y, placed.width, placed.height), opacity: opacity(`dev:${placed.id}`), background: unknown ? m3.scLowest : SHAPE_FILL[shape], border: `2px ${unknown ? "dashed" : "solid"} ${color}`, borderRadius: 14, display: "flex", alignItems: "center", gap: 6, paddingRight: 8, overflow: "hidden", ...ring(match.has(`dev:${placed.id}`)) }}>
       <button type="button" {...pointing({ kind: "device", id: placed.id })}
-        aria-label={[`${device.name}: ${sub}`, unread ? unreadWords(unread) : null, unknown ? null : makeWord(device.vendor), names].filter(Boolean).join(" · ")}
+        aria-label={label}
         style={{ ...button, border: 0, background: "transparent", display: "flex", alignItems: "center", gap: narrow ? 6 : 12, padding: `0 4px ${names ? 0 : 4}px ${narrow ? 6 : 12}px`, flex: 1, minWidth: 0, height: "100%" }}>
         {unknown ? null : <ProductIcon shape={shape} vendor={device.vendor} size={narrow ? 24 : undefined} />}
         <span style={{ minWidth: 0, display: "block" }}>
@@ -217,12 +248,7 @@ function DeviceBox({ model, placed, opacity, match, pointing }: {
             {unknown || narrow ? null : <VendorMark vendor={device.vendor} />}
           </span>
           <span style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 12, color: m3.onSurfaceVar }}>
-            {unread ? (
-              <span data-testid={`switch-unread-${device.id}`} title={`${unreadWords(unread)}: ${unreadNetworks(model, device.id, UNREAD_ROWS)}`}
-                style={{ flex: "none", fontSize: 11, lineHeight: "14px", fontWeight: 700, padding: "0 5px", borderRadius: 8, border: `1px solid ${m3.outline}`, background: m3.scLowest, color: m3.onSurface }}>
-                {unread} not read
-              </span>
-            ) : null}
+            {badge}
             <span style={{ minWidth: 0, ...ellipsis }}>{sub}</span>
           </span>
           {names ? <span data-testid="map-box-firewalls" style={{ display: "block", fontSize: 11, lineHeight: "13px", fontWeight: 700, ...ellipsis }}>{names}</span> : null}
@@ -252,7 +278,7 @@ function sideWords(model: SwitchModel, placed: PlacedSide, lined: boolean): { ti
     .filter((id) => !placed.deviceIds.includes(id)).map((id) => linkName(model.devices.get(id)!)).sort(byText);
   const where = lined ? "" : linkedTo.length ? ` · on ${linkedTo.join(", ")}` : " · no link known";
   const full = [devices.map((d) => `${d.name} (${makeWord(d.vendor)})`).join(", "),
-    placed.network ? `on ${placed.network}` : where.replace(/^ · /, "")].filter(Boolean).join(" · ");
+    placed.network ? `on ${placed.networks?.join(", ") ?? placed.network}` : where.replace(/^ · /, "")].filter(Boolean).join(" · ");
   if (devices.length === 1 && !placed.network) return { title: shortName(devices[0]), sub: `${kindWord(devices[0])} · ${marks}${where}`, full };
   const pairs = devices.every((d) => d.members.length === 2 && !d.shown_together);
   const noun = placed.kind === "router" ? "router" : "load balancer";
@@ -479,6 +505,15 @@ export function SwitchDrawing({ model, layout, target, focus, pointing, onSite }
   );
 }
 
+/** What a box under the core says of the firewalls it can show: their number and names. */
+function foldNote(model: SwitchModel, placed: PlacedDevice | undefined): string | null {
+  const fold = placed?.fold;
+  if (!fold) return null;
+  const names = fold.keys.map((key) => model.boxByKey.get(key)!.name);
+  const more = names.length > FOLD_NAMES ? `, +${names.length - FOLD_NAMES} more` : "";
+  return `${plural(names.length, "firewall")} ${fold.open ? "shown under it" : "not drawn"}: ${names.slice(0, FOLD_NAMES).join(", ")}${more}`;
+}
+
 /** Why the server drew no device for a gateway (`left_out`), in words; an unnamed reason is shown as sent. */
 const REASON_WORDS: Readonly<Record<string, string>> = {
   no_record: "no path record or device read names a device",
@@ -572,7 +607,12 @@ export function SwitchView({ data, middle, mapModel, labels, model, focus }: {
     return () => window.removeEventListener("resize", measure);
   }, []);
   const [site, setSite] = useState<string | null | undefined>(undefined);
-  const layout = useMemo(() => layoutSwitches(model, { width, site }), [model, width, site]);
+  /** Boxes under the core the reader opened or closed. */
+  const [toggled, setToggled] = useState<ReadonlyMap<string, boolean>>(new Map());
+  // What a search or a path points at has to be drawn: the box holding it opens.
+  const revealKey = [...focus.match, ...(focus.path?.lit ?? [])].filter((id) => id.startsWith("fw:") || id.startsWith("gw:")).sort().join("\n");
+  const layout = useMemo(() => layoutSwitches(model, { width, site, open: toggled, reveal: new Set(revealKey.split("\n")) }),
+    [model, width, site, toggled, revealKey]);
   /** Pointed at, with where the pointer (or the focused element) is. */
   const [hovered, setHovered] = useState<{ readonly target: SwitchTarget; readonly x: number; readonly y: number } | null>(null);
   const [kept, setKept] = useState<SwitchTarget | null>(null);
@@ -594,6 +634,8 @@ export function SwitchView({ data, middle, mapModel, labels, model, focus }: {
     // The short card goes: the side panel is the one panel of what is kept.
     setHovered(null);
     setKept(next);
+    const fold = next.kind === "device" ? layout.devices.find((d) => d.id === next.id)?.fold : undefined;
+    if (fold) setToggled((before) => new Map(before).set((next as { readonly id: string }).id, !fold.open));
     setPanel(next.kind === "firewall" ? model.boxByKey.get(next.key)?.units[0]?.nodeId ?? null
       : next.kind === "device" ? next.id : next.kind === "side" && next.deviceIds.length === 1 ? next.deviceIds[0] : null);
   };
@@ -663,7 +705,8 @@ export function SwitchView({ data, middle, mapModel, labels, model, focus }: {
 
   const close = (id: string | null) => { if (id) setPanel(id); else clear(); };
   const unitBox = panel && !model.devices.has(panel) ? model.boxByKey.get(model.boxOfNode.get(panel) ?? "") : undefined;
-  const hoverNote = hovered?.target.kind === "firewall" && focus.path ? pathNote(focus.path, hovered.target.key) : null;
+  const hoverNote = hovered?.target.kind === "firewall" && focus.path ? pathNote(focus.path, hovered.target.key)
+    : hovered?.target.kind === "device" ? foldNote(model, layout.devices.find((d) => d.id === (hovered.target as { readonly id: string }).id)) : null;
   const empty = model.boxes.length === 0 && model.devices.size === 0;
   return (
     <Box data-testid="switch-view" sx={{ display: "flex", flexDirection: "column", gap: 1, minWidth: 0 }}>
@@ -673,6 +716,7 @@ export function SwitchView({ data, middle, mapModel, labels, model, focus }: {
         </Typography>
         <Typography variant="caption" sx={{ color: m3.onSurfaceVar }}>
           Firewalls connect to the switch, load balancer and ACI fabric between them. The number on a line is the firewall's own address on that side; point at a port, a device or a firewall, click it for the detail.
+          {layout.devices.some((d) => d.fold) ? " A click or Enter on a narrow box under the core shows or hides its firewalls." : ""}
         </Typography>
       </Box>
       {elsewhere.length ? (
