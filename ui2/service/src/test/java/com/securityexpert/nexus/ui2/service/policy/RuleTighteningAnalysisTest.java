@@ -199,6 +199,14 @@ class RuleTighteningAnalysisTest {
         assertEquals(true, option(result, "SOURCE+DESTINATION").get("exact"));
     }
 
+    /** Only the proposed rules say on how many days they were seen; the rules of an option do not. */
+    private static List<Map<Object, Object>> withoutDays(Object rules) {
+        return ((List<?>) rules).stream().map(rule -> {
+            var copy = new LinkedHashMap<Object, Object>((Map<?, ?>) rule); assertNotNull(copy.remove("daysSeen"));
+            return (Map<Object, Object>) copy;
+        }).toList();
+    }
+
     @Test void allThreeCellsAreNarrowedWhenEachCanBeAndPairsStayPairs() throws Exception {
         var result = run(broad(), FOUR);
         for (int i = 0; i < 3; i++) {
@@ -211,7 +219,7 @@ class RuleTighteningAnalysisTest {
         assertEquals("SOURCE+DESTINATION+SERVICE", narrowing(result).get("recommended"));
         var all = option(result, "SOURCE+DESTINATION+SERVICE");
         assertEquals(true, all.get("exact")); assertEquals(result.get("combinationsAfter"), all.get("combinationsAfter"));
-        assertEquals(result.get("proposedRules"), all.get("rules"));
+        assertEquals(withoutDays(result.get("proposedRules")), all.get("rules"));
         var pairs = option(result, "DESTINATION+SERVICE");
         assertEquals(3, pairs.get("rulesNeeded")); assertEquals("12884901888", pairs.get("combinationsAfter"));
         for (Object value : (List<?>) pairs.get("rules")) {
@@ -294,7 +302,7 @@ class RuleTighteningAnalysisTest {
         assertEquals("SOURCE+DESTINATION", narrowing(result).get("recommended"));
         var all = option(result, "SOURCE+DESTINATION+SERVICE");
         assertEquals(true, all.get("available")); assertEquals(true, all.get("exact"));
-        assertEquals(result.get("proposedRules"), all.get("rules"));
+        assertEquals(withoutDays(result.get("proposedRules")), all.get("rules"));
         assertTrue(all.get("rules").toString().contains("udp/52418"));
     }
 

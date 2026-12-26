@@ -90,6 +90,31 @@ final class RuleTightening {
         return new Synthesis(within, best.size(), widest, within ? List.copyOf(best) : List.of());
     }
 
+    /**
+     * The same synthesis as values: per rule the source, destination and service values, without limits. For the practical proposal,
+     * whose destinations may stand for a written network and so have no address text.
+     */
+    static List<List<List<Long>>> blocks(Collection<Flow> observed) {
+        List<Block> start = new ArrayList<>(observed.size());
+        for (Flow f : new TreeSet<>(observed)) start.add(new Block(List.of(List.of(f.cell(0)), List.of(f.cell(1)), List.of(f.cell(2)))));
+        List<Block> best = null; long bestRuns = 0;
+        for (int[] order : ORDERS) {
+            if (Thread.currentThread().isInterrupted()) throw new java.util.concurrent.CancellationException("ANALYSIS_INTERRUPTED");
+            List<Block> blocks = start;
+            for (int before = -1; before != blocks.size(); ) {
+                before = blocks.size();
+                for (int cell : order) blocks = join(blocks, cell);
+            }
+            long runs = 0;
+            for (Block block : blocks) for (List<Long> cell : block.cells()) {
+                long previous = -2;
+                for (long value : cell) { if (value != previous + 1) runs++; previous = value; }
+            }
+            if (best == null || blocks.size() < best.size() || blocks.size() == best.size() && runs < bestRuns) { best = blocks; bestRuns = runs; }
+        }
+        return best.stream().map(Block::cells).toList();
+    }
+
     /** All relations in one rule: the three lists of observed values. It allows every combination of them, observed or not. */
     static Proposed single(Collection<Flow> observed) {
         List<List<Long>> cells = new ArrayList<>();

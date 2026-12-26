@@ -702,6 +702,13 @@ class PolicyCleanupUploadedLogTest {
         assertEquals("REASON_REQUIRED", ((Map<?, ?>) noReason.getBody()).get("code"));
         assertTrue(choices.stored.isEmpty() && runs.runs.isEmpty());
 
+        for (String practical : new String[]{",\"practical\":\"true\"", ",\"practicalOff\":\"RARE_FLOW\""}) {
+            var refused = admin.sendToCleanup(id, request(false, chosen + sha + practical));
+            assertEquals(400, refused.getStatusCode().value());
+            assertEquals("PRACTICAL_NOT_SENDABLE", ((Map<?, ?>) refused.getBody()).get("code"));
+        }
+        assertTrue(choices.stored.isEmpty() && runs.runs.isEmpty());
+
         var created = admin.sendToCleanup(id, request(false, chosen + sha + ",\"waitDays\":\"10\""));
         assertEquals(201, created.getStatusCode().value(), String.valueOf(created.getBody()));
         assertEquals(1, choices.stored.size());

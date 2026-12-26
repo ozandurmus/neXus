@@ -1273,7 +1273,7 @@ export function uploadOfflineAnalysis(policy: string, file: File, mapping: Recor
 
 /** One proposed narrower rule: exact entries and what each rests on. */
 export interface TighteningRule {
-  position: number; source: string[]; destination: string[]; service: string[]; distinctFlows: number; flowCount: number; firstSeen: string; lastSeen: string;
+  position: number; source: string[]; destination: string[]; service: string[]; distinctFlows: number; flowCount: number; firstSeen: string; lastSeen: string; daysSeen?: number;
 }
 /** The same traffic in one rule; `selectable` only when it opens nothing that was not observed. The lists are absent when too long. */
 export interface TighteningSingleRule {
@@ -1312,6 +1312,21 @@ export interface RuleTighteningResult {
     unansweredFlows: number; unansweredRows: number; unansweredCount: number;
     unansweredEndpoints: { destination: string; service: string; flowCount: number; sources: number; firstSeen: string; lastSeen: string }[];
     unansweredEndpointsTotal: number;
+  };
+  /**
+   * Present only when `practical` was asked for: a second proposal made of findings the operator can switch off. `replay` is null for a
+   * log that is too short or has no times; the `network*` keys belong to the effect NETWORK.
+   */
+  practical?: {
+    findings: {
+      id: string; kind: string; applied: boolean; effect: string; values: string[]; valuesTotal: number; network?: string; networkName?: string | null;
+      networkAddresses?: number; distinctFlows: number; flowCount: number; daysSeen: number; firstSeen: string; lastSeen: string;
+    }[];
+    rules: (TighteningRule & { unobservedCombinations: string })[];
+    rulesExact: number; rulesPractical: number; coveredFlows: number; coveredCount: number; leftOutFlows: number; leftOutCount: number;
+    unobservedCombinations: string;
+    replay: { learnedDays: number; replayedDays: number; replayedCount: number; exactCut: number; practicalCut: number } | null;
+    reasons: string[];
   };
 }
 /** Narrower rules for one broad rule from one log file. `mapping` is the column mapping and must name the rule column. */

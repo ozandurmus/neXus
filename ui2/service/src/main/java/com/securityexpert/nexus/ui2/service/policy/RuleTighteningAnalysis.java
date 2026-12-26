@@ -20,6 +20,7 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
+import java.util.BitSet;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -66,6 +67,12 @@ final class RuleTighteningAnalysis {
     /** What a relation, or a proposed rule, rests on. */
     static final class Seen {
         long count; Instant first, last;
+        /** The days the relation was seen on, as indexes of the run's day list; null when none. */
+        BitSet days;
+        void seenOn(int index) {
+            if (days == null) days = new BitSet();
+            days.set(index);
+        }
         void add(long n, Instant time) {
             count += n;
             if (time == null) return;
@@ -75,6 +82,10 @@ final class RuleTighteningAnalysis {
         void add(Seen other) {
             add(other.count, other.first);
             if (other.last != null) add(0, other.last);
+            if (other.days != null) {
+                if (days == null) days = new BitSet();
+                days.or(other.days);
+            }
         }
         boolean oneDay() { return first != null && day(first).equals(day(last)); }
     }
@@ -83,6 +94,12 @@ final class RuleTighteningAnalysis {
     private record Eligible(Match match, Box box, String reason) {}
 
     static Map<String, Object> analyze(PolicySnapshot snapshot, InputStream input, Map<String, String> mapping, String ruleId, Limits limits) throws IOException {
+        return analyze(snapshot, input, mapping, ruleId, limits, null);
+    }
+
+    /** {@code practical} is null unless the practical proposal was asked for too ({@link RuleTighteningPractical}). */
+    static Map<String, Object> analyze(PolicySnapshot snapshot, InputStream input, Map<String, String> mapping, String ruleId, Limits limits,
+            RuleTighteningPractical.Options practical) throws IOException {
         if (ruleId == null || ruleId.isBlank()) throw new IllegalArgumentException("RULE_REQUIRED: name the rule to analyse");
         if (!mapping.containsKey("rule")) throw new IllegalArgumentException("CSV_MAPPING: a rule identity column is required");
         var fields = new HashMap<>(mapping);
@@ -97,6 +114,8 @@ final class RuleTighteningAnalysis {
 
         Map<String, Set<String>> names = names(snapshot);
         Map<Flow, Seen> flows = new HashMap<>(); Set<LocalDate> days = new HashSet<>();
+        Map<LocalDate, Integer> dayIndex = new HashMap<>(); List<LocalDate> indexed = new ArrayList<>();
+        Map<Flow, RuleTighteningPractical.Daily> daily = new HashMap<>();
         long rows = 0, invalid = 0, accepted = 0, otherRule = 0, unknownRule = 0, unknownInside = 0, unidentified = 0, notAccepted = 0, unrecognised = 0, unsupported = 0, outside = 0, untimed = 0;
         Instant first = null, last = null;
         var csv = new OfflineCsv(input, OfflineCsv.MAX_BYTES); var headers = csv.next(); var columns = OfflineCsv.mapping(headers, fields);
@@ -138,7 +157,13 @@ final class RuleTighteningAnalysis {
             if (time == null) untimed++;
             else { days.add(day(time)); if (first == null || time.isBefore(first)) first = time; if (last == null || time.isAfter(last)) last = time; }
             var flow = new Flow(from, to, port + (protocol.equals("udp") ? RuleTightening.UDP_OFFSET : 0));
-            flows.computeIfAbsent(flow, k -> new Seen()).add(count, time);
+            Seen seen = flows.computeIfAbsent(flow, k -> new Seen());
+            seen.add(count, time);
+            if (time != null) {
+                int index = dayIndex.computeIfAbsent(day(time), day -> { indexed.add(day); return indexed.size() - 1; });
+                seen.seenOn(index);
+                if (practical != null) daily.computeIfAbsent(flow, k -> new RuleTighteningPractical.Daily()).add(index, count);
+            }
             if (replies != null) replies.add(row, flow, time);
             if (flows.size() > limits.maxFlows()) {
                 out.put("distinctFlows", flows.size());
@@ -189,6 +214,9 @@ final class RuleTighteningAnalysis {
         out.put("rulesNeeded", synthesis.rulesNeeded());
         // Also when the three cells together end without a proposal: narrowing only some of them may still be possible.
         out.put("narrowing", RuleTighteningCells.evaluate(flows, days, untimed > 0, eligible.match(), eligible.box(), synthesis, limits));
+        // Also past the rule limit of the exact result: the practical one may fit.
+        if (practical != null) out.put("practical", RuleTighteningPractical.evaluate(practical, flows, daily, indexed, untimed == 0,
+            eligible.box(), cellSize(eligible.match(), 2), limits, synthesis.rulesNeeded()));
         if (!synthesis.withinLimits()) return end(out, Status.MANUAL_REVIEW_REQUIRED, List.of("RULE_EXPANSION_LIMIT_EXCEEDED"));
         var checks = RuleTighteningValidator.validate(synthesis.rules(), flows.keySet(), eligible.box());
         out.put("checks", checks.stream().map(RuleTighteningAnalysis::view).toList());
@@ -371,6 +399,7 @@ final class RuleTighteningAnalysis {
             var view = new LinkedHashMap<String, Object>();
             view.put("position", i + 1); view.put("source", rules.get(i).source()); view.put("destination", rules.get(i).destination()); view.put("service", rules.get(i).service());
             basis(view, relations[i], totals.get(i));
+            view.put("daysSeen", totals.get(i).days == null ? 0 : totals.get(i).days.cardinality());
             out.add(view);
         }
         return out;

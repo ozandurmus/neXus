@@ -58,7 +58,7 @@ describe("Narrow this rule from a log", () => {
     const table = await screen.findByRole("table", { name: "Proposed rules" });
     expect(within(table).getAllByRole("row")).toHaveLength(3);
     expect(sent).toEqual([{ url: expect.stringContaining("/api/v2/policy/policies/p1/rule-tightening"),
-      mapping: { source: "src", destination: "dst", port: "dport", protocol: "proto", rule: "rule", time: "time", ruleId: "r1" } }]);
+      mapping: { source: "src", destination: "dst", port: "dport", protocol: "proto", rule: "rule", time: "time", practical: "true", ruleId: "r1" } }]);
   });
 
   it("shows one rule that would open unobserved access, with its cost, and does not let it be chosen", async () => {
@@ -441,6 +441,7 @@ describe("What to narrow", () => {
   it("exports every rule of a part option and marks the open cells", async () => {
     mount(dmz());
     await analyse();
+    await waitFor(() => expect(screen.getByRole("button", { name: "Export rules (CSV)" })).toBeEnabled());
     fireEvent.click(await screen.findByRole("button", { name: "Export rules (CSV)" }));
     expect(vi.mocked(downloadText).mock.calls[0][1]).toBe([
       '"Position","Source","Destination","Service"',
@@ -599,7 +600,7 @@ describe("Which destinations answered", () => {
   type Replies = NonNullable<RuleTighteningResult["replies"]>;
   const HEADER = "src,dst,dport,proto,rule,time,packets_in";
   const SHA = "a".repeat(64);
-  const columns = { source: "src", destination: "dst", port: "dport", protocol: "proto", rule: "rule", time: "time", replies: "packets_in", ruleId: "r1" };
+  const columns = { source: "src", destination: "dst", port: "dport", protocol: "proto", rule: "rule", time: "time", replies: "packets_in", practical: "true", ruleId: "r1" };
   const replies = (over: Partial<Replies> = {}): Replies => ({
     leftOut: false, answered: 27, unanswered: 42, oneWay: 0, unknown: 0, unansweredFlows: 60, unansweredRows: 80, unansweredCount: 90,
     unansweredEndpoints: [{ destination: "198.51.100.99", service: "tcp/23", flowCount: 5, sources: 4, firstSeen: "2026-10-01T10:00:00Z", lastSeen: "2026-10-02T10:00:00Z" }],

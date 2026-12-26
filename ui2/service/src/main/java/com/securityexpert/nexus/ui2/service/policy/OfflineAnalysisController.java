@@ -28,6 +28,8 @@ public final class OfflineAnalysisController {
     /** Null in the tests that need no cleanup run. */
     private final PolicyCleanupRunService cleanupRuns;
     private final ActionRegistry actions = new ActionRegistry();
+    /** What the practical rule-tightening proposal may know about addresses. */
+    private final RuleTighteningPractical.Facts facts;
     public OfflineAnalysisController(PolicyQueryService policies, OfflineAnalysisService analyses, RbacEvaluator rbac) {
         this(policies, analyses, rbac, new PolicyBulkhead());
     }
@@ -37,9 +39,20 @@ public final class OfflineAnalysisController {
     public OfflineAnalysisController(PolicyQueryService policies, OfflineAnalysisService analyses, RbacEvaluator rbac, PolicyBulkhead heavy, OfflineRuleBinder binder) {
         this(policies, analyses, rbac, heavy, binder, null);
     }
-    @org.springframework.beans.factory.annotation.Autowired
     public OfflineAnalysisController(PolicyQueryService policies, OfflineAnalysisService analyses, RbacEvaluator rbac, PolicyBulkhead heavy, OfflineRuleBinder binder,
             PolicyCleanupRunService cleanupRuns) {
+        this(policies, analyses, rbac, heavy, binder, cleanupRuns, RuleTighteningPractical.Facts.NONE);
+    }
+    @org.springframework.beans.factory.annotation.Autowired
+    public OfflineAnalysisController(PolicyQueryService policies, OfflineAnalysisService analyses, RbacEvaluator rbac, PolicyBulkhead heavy, OfflineRuleBinder binder,
+            PolicyCleanupRunService cleanupRuns,
+            org.springframework.beans.factory.ObjectProvider<com.securityexpert.nexus.ui2.persistence.TransactionBoundary> transactions,
+            org.springframework.beans.factory.ObjectProvider<com.securityexpert.nexus.ui2.persistence.ipam.IpamNetworkRepository> ipam) {
+        this(policies, analyses, rbac, heavy, binder, cleanupRuns, RuleTighteningPractical.stored(transactions.getIfAvailable(), ipam.getIfAvailable()));
+    }
+    OfflineAnalysisController(PolicyQueryService policies, OfflineAnalysisService analyses, RbacEvaluator rbac, PolicyBulkhead heavy, OfflineRuleBinder binder,
+            PolicyCleanupRunService cleanupRuns, RuleTighteningPractical.Facts facts) {
+        this.facts = facts;
         this.policies = policies; this.analyses = analyses; this.rbac = rbac; this.heavy = heavy; this.binder = binder; this.cleanupRuns = cleanupRuns;
     }
     @GetMapping("/api/v2/policy/policies/{id}/offline-analyses")
@@ -83,7 +96,7 @@ public final class OfflineAnalysisController {
             var found = policies.find(id);
             if (found.isEmpty()) return error(404, "POLICY_NOT_FOUND");
             snapshot.set(found.get()); return null;
-        }, (mapping, filename, csv) -> tightening(snapshot.get(), csv, mapping), result -> {
+        }, (mapping, filename, csv) -> tightening(snapshot.get(), csv, mapping, facts), result -> {
             result.put("resultSha256", PolicyCleanupUploadedLog.resultDigest(snapshot.get(), result));
             result.put("canSendToCleanup", cleanupRuns != null && cleanupRuns.uploadedLogNarrowing() && mayStartCleanup(request));
             return ok(result);
@@ -107,10 +120,14 @@ public final class OfflineAnalysisController {
             if (found.isEmpty()) return error(404, "POLICY_NOT_FOUND");
             snapshot.set(found.get()); return null;
         }, (mapping, filename, csv) -> {
+            // Only the exact proposal can be sent: its choices are exact, which a practical one is not.
+            if (mapping.containsKey("practical") || mapping.containsKey("practicalOff")) return new Sent(filename, null, null, null, null);
             var choice = new PolicyCleanupUploadedLog.Request(mapping.remove("choice"), mapping.remove("positions"), mapping.remove("reason"));
             String waitDays = mapping.remove("waitDays"), resultSha256 = mapping.remove("resultSha256");
-            return new Sent(filename, tightening(snapshot.get(), csv, mapping), choice, waitDays, resultSha256);
+            return new Sent(filename, tightening(snapshot.get(), csv, mapping, facts), choice, waitDays, resultSha256);
         }, sent -> {
+            if (sent.result() == null) return refuse(new PolicyProposalService.Refusal(400, "PRACTICAL_NOT_SENDABLE",
+                    "Only the exact proposal can be sent into a cleanup run."));
             // A newer policy, another file or another maxRules gives other rules: a position would then name another rule.
             if (!PolicyCleanupUploadedLog.resultDigest(snapshot.get(), sent.result()).equals(sent.resultSha256())) {
                 return refuse(new PolicyProposalService.Refusal(409, "RESULT_CHANGED",
@@ -124,7 +141,8 @@ public final class OfflineAnalysisController {
         });
     }
     private static Map<String, Object> tightening(com.securityexpert.nexus.ui2.policy.PolicySnapshot snapshot, InputStream csv,
-            Map<String, String> mapping) throws IOException {
+            Map<String, String> mapping, RuleTighteningPractical.Facts facts) throws IOException {
+        var practical = RuleTighteningPractical.take(mapping, facts);
         String ruleId = mapping.remove("ruleId"), maxRules = mapping.remove("maxRules");
         var limits = RuleTightening.Limits.DEFAULT;
         if (maxRules != null) {
@@ -132,7 +150,7 @@ public final class OfflineAnalysisController {
                 throw new IllegalArgumentException("CSV_MAPPING: maxRules must be between 1 and " + RuleTightening.Limits.MOST_RULES);
             limits = limits.withMaxRules(Integer.parseInt(maxRules));
         }
-        return RuleTighteningAnalysis.analyze(snapshot, csv, mapping, ruleId, limits);
+        return RuleTighteningAnalysis.analyze(snapshot, csv, mapping, ruleId, limits, practical);
     }
     /** The action a cleanup run is started with; never the break-glass root identity, as in {@link PolicyCleanupRunController}. */
     private boolean mayStartCleanup(HttpServletRequest request) {
