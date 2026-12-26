@@ -56,4 +56,9 @@ public interface PathPolicyCatalog {
 
     /** The recorded serial of an enrolled Palo Alto firewall, only when it is unique both ways; empty = UNKNOWN. */
     Optional<String> panSerial(String deviceId);
+
+    /** Whether the policy's manager no longer delivers it (a caveat on the hop, never a verdict). */
+    default boolean notDelivered(String policyId) {
+        return false;
+    }
 }

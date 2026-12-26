@@ -29,12 +29,17 @@ public interface HopPolicySource {
      *              hop is {@code UNKNOWN (STALE_OR_OUT_OF_SYNC_POLICY)} and the last-known evaluation is context only
      * @param tie   how the policy was tied when not by device and context: a note code the hop shows
      */
-    record Bound(HopPolicyEvaluator.Prepared prepared, Optional<Instant> collectedAt, boolean stale, Optional<String> tie)
-            implements HopPolicy {
+    record Bound(HopPolicyEvaluator.Prepared prepared, Optional<Instant> collectedAt, boolean stale, Optional<String> tie,
+            boolean notDelivered) implements HopPolicy {
         public Bound {
             Objects.requireNonNull(prepared, "prepared");
             collectedAt = collectedAt == null ? Optional.empty() : collectedAt;
             tie = tie == null ? Optional.empty() : tie;
+        }
+
+        /** Delivered by its manager (or not known to be withdrawn). */
+        public Bound(HopPolicyEvaluator.Prepared prepared, Optional<Instant> collectedAt, boolean stale, Optional<String> tie) {
+            this(prepared, collectedAt, stale, tie, false);
         }
 
         /** Tied by device and context. */

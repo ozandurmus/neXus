@@ -228,6 +228,8 @@ export interface ContainerSummary {
   policyIds: string[]; counts?: RuleCountTotals; gateways: string[]; collectedAt: string;
   /** The management server's reported sync state of every (package, target) pair, raw (UNKNOWN when it made no claim). */
   syncStates?: string[];
+  /** How many of the container's policies the manager no longer delivers. */
+  notDelivered?: number;
 }
 export function summarizeContainers(policies: readonly PolicyMetadata[]): ContainerSummary[] {
   const groups = new Map<string, PolicyMetadata[]>();
@@ -242,6 +244,7 @@ export function summarizeContainers(policies: readonly PolicyMetadata[]): Contai
       containerName: items[0].containerName, policyIds: items.map(p => p.id), gateways,
       syncStates: items.flatMap(p => p.targets.map(t => t.syncStatus)),
       counts: sumRuleCounts(items),
+      notDelivered: items.filter(p => p.delivery === "NOT_DELIVERED").length,
       collectedAt: stamps.length ? new Date(Math.max(...stamps)).toISOString() : "" };
   });
 }
@@ -334,7 +337,8 @@ function ContainerSummaryTable({ rows, sourceCount, now, open }: { rows: Contain
             return <TableRow key={row.key} hover>
               <TableCell scope="row">{name}</TableCell>
               <TableCell>{displayName(row.sourceName, "Management server")}<Typography variant="caption" display="block" sx={{ color: m3.onSurfaceVar }}>{vendorLabel(row.vendor)}</Typography></TableCell>
-              <TableCell>{row.policyIds.length}</TableCell>
+              <TableCell>{row.policyIds.length}
+                {!!row.notDelivered && <Typography variant="caption" display="block" sx={{ color: m3.warningInk }}>{row.notDelivered} no longer delivered by the manager</Typography>}</TableCell>
               <TableCell>{row.counts ? row.counts.access.toLocaleString("en-US") : "UNKNOWN"}
                 {row.counts && row.counts.inheritedAccess > 0 && <Typography variant="caption" display="block" sx={{ color: m3.onSurfaceVar }}>{row.counts.inheritedAccess.toLocaleString("en-US")} inherited</Typography>}</TableCell>
               <TableCell>{row.counts ? row.counts.nat.toLocaleString("en-US") : "UNKNOWN"}
@@ -850,6 +854,7 @@ export function PolicyScreen({ preview = false }: { preview?: boolean }) {
         {headerMetadata && <Box component="section" aria-label="Snapshot" sx={{ display: "contents" }}>
           {data?.policyKind === "LOCAL_FIREWALL" && <Chip size="small" label="local firewall policy" />}
           <SnapshotFreshnessChip at={headerMetadata.collectedAt} now={now} sentence={false} />
+          {headerMetadata.deliveryNote && <Typography role="status" variant="caption" sx={{ color: m3.warningInk, fontWeight: 600 }}>{headerMetadata.deliveryNote}</Typography>}
           {headerFreshness && (headerFreshness.state === "stale" || headerFreshness.state === "old")
             && <Typography role="status" variant="caption" sx={{ color: freshnessColor(headerFreshness.state), fontWeight: 500 }}>{headerFreshness.reason}</Typography>}
           {headerMetadata.targets.length === 0 ? <Chip size="small" label="Unassigned" />
@@ -983,6 +988,7 @@ export function PolicyScreen({ preview = false }: { preview?: boolean }) {
                       onClick={() => { setSelected(policy.id); setPage(0); setCollapsed(new Set()); setPickerOpen(false); }}>
                       <Box component="span" aria-label={dot.label} title={dot.title} data-freshness={dot.state} sx={{ width: 6, height: 6, borderRadius: "50%", bgcolor: dot.color, mr: 1, flexShrink: 0 }} />{displayName(policy.name, "Policy")}</Button>
                   </Stack><Typography variant="caption" sx={{ pl: 4 }}>{ruleCountsBrief(ruleCountsOf(policy))}</Typography>
+                    {policy.deliveryNote && <Typography variant="caption" display="block" sx={{ pl: 4, color: m3.warningInk }}>{policy.deliveryNote}</Typography>}
                     <Box sx={{ pl: 4 }}><LabelChips read={labelRead} kind="POLICY" id={policy.id} /></Box></Box>); })}
               </Box>;
             })}

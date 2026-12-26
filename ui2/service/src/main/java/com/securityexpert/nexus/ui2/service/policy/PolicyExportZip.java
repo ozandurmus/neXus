@@ -48,7 +48,8 @@ final class PolicyExportZip {
                     var csv = policies.rulesCsv(snapshot, "", masked, "", days, "", "",
                         ledger == null ? null : ids -> ledger.rulesForPolicy(id, ids), "", contents);
                     body = csv.body();
-                    note = Stream.of(csv.capped() ? "The file holds only the first rules" : "",
+                    note = Stream.of(String.valueOf(view.getOrDefault("deliveryNote", "")),
+                        csv.capped() ? "The file holds only the first rules" : "",
                         csv.cellsCut() ? "Some contents cells left members out" : "",
                         snapshot.ruleComplete() ? "" : "Stored policy is incomplete").filter(s -> !s.isEmpty()).collect(Collectors.joining("; "));
                 }

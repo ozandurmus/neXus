@@ -60,6 +60,8 @@ public final class PolicyLookupController {
             var bounds = policies.memberBounds(snapshot.get());
             result = PolicyLookup.evaluate(masked ? searchable(snapshot.get()) : snapshot.get(), query, 250000, Instant.now(), policies.scheduleObjects(snapshot.get()), policies.horizon(),
                 masked ? masked(bounds) : bounds);
+            // The verdict is the stored rules' verdict; it says so when the manager no longer delivers them.
+            result.body().putAll(policies.deliveryFields(snapshot.get().metadata()));
         } finally { permit.close(); }
         try {
             // Append-only authorization audit includes the completed read's masked context; database supplies time.

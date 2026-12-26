@@ -472,6 +472,7 @@ public final class PathEngine {
             }
             Optional<String> ingressZone = ingress.flatMap(Attachment::zone);
             bound.flatMap(HopPolicySource.Bound::tie).ifPresent(notes::add);
+            if (bound.map(HopPolicySource.Bound::notDelivered).orElse(false)) caveats.add(PathReasons.POLICY_NOT_DELIVERED_BY_MANAGER);
             Context ctx = new Context(node, ingress, tuple, index, tainted, nodeReasons, caveats, notes, bound, unboundReason);
 
             if (bound.isPresent() && paloAlto) {

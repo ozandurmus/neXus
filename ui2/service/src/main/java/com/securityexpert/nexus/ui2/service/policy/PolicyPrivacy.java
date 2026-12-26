@@ -270,6 +270,13 @@ public final class PolicyPrivacy {
         if (key.equals("changedAt") || key.equals("observedAt")) {
             try { return java.time.Instant.parse(text).toString(); } catch (RuntimeException invalid) { return null; }
         }
+        // A stored policy's delivery by its manager: a closed word, a time and the one fixed sentence.
+        if (key.equals("delivery")) return Set.of("DELIVERED", "NOT_DELIVERED", "NOT_KNOWN").contains(text) ? text : "NOT_KNOWN";
+        if (key.equals("notDeliveredSince")) {
+            try { return java.time.Instant.parse(text).toString(); } catch (RuntimeException invalid) { return null; }
+        }
+        if (key.equals("deliveryNote")) return text.matches("The manager no longer delivers this policy \\(last read (\\d{1,2} [A-Z][a-z]{2}( \\d{4})?|UNKNOWN)\\)")
+                ? text : "Withheld in AIView";
         if (key.equals("actorState")) return Set.of("MATCHED", "AMBIGUOUS").contains(text) ? text : "UNKNOWN";
         if (key.equals("nextCursor")) return text.matches("[A-Za-z0-9_-]{1,1024}") ? text : "";
         if (key.equals("revision")) return text.matches("[0-9]+") ? text : "";

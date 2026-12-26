@@ -54,6 +54,11 @@ public final class StoredPathPolicyCatalog implements PathPolicyCatalog {
     }
 
     @Override
+    public boolean notDelivered(String policyId) {
+        return policies.notDelivered(policyId);
+    }
+
+    @Override
     public List<PolicyCollectionRepository.TargetBinding> bindings(String policyId) {
         return collections.targetBindings(policyId);
     }

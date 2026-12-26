@@ -1,4 +1,5 @@
-import { inventoryDeviceLogsHref } from "../../contracts/links";
+import Link from "@mui/material/Link";
+import { inventoryDeviceLogsHref, moduleEntryHref } from "../../contracts/links";
 import { useEffect, useState } from "react";
 import Box from "@mui/material/Box";
 import Dialog from "@mui/material/Dialog";
@@ -372,6 +373,9 @@ export function SystemHealthPanel({ now = new Date() }: { readonly now?: Date })
           : "The first computation did not finish within the bounded wait and the server reports scheduled computation is off.")}
         code={apiReason ?? undefined}
         action={<M3Button emphasis="outlined" onClick={retry}>Retry</M3Button>} /> : null}
+      {data.policies_not_delivered === null ? <Typography role="status" sx={{ ...TYPE.label, color: m3.onSurfaceVar }}>Policies no longer delivered by their manager: UNKNOWN</Typography>
+        : data.policies_not_delivered ? <Typography role="status" sx={{ ...TYPE.label, color: m3.warningInk }}>
+          Policies no longer delivered by their manager: {data.policies_not_delivered}. <Link href={moduleEntryHref("policy")}>Open Policy</Link></Typography> : null}
       {data.computation.state === "REFRESHING" ? <Typography role="status" sx={{ ...TYPE.label, color: m3.onSurfaceVar }}>Snapshot older than {Math.round(data.computation.snapshot_ttl_seconds / 60)} min; a refresh is running in the background.</Typography> : null}
       {canCollect && (
         <Box sx={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 1.5, flexWrap: "wrap" }}>

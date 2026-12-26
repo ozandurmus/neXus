@@ -55,6 +55,7 @@ final class PolicyRulesCsv {
     static final String RULEBASE_HEADER = ",Rulebase";
     /** The 22 counter columns, the rulebase column and the four schedule columns, for the overload that carries no ledger. */
     static final String COUNTER_HEADER = HEADER + RULEBASE_HEADER + SCHEDULE_HEADER + "\r\n";
+    static final String DELIVERY_HEADER = ",Manager delivery";
     private static final String SEP = " | ";
     private static final String UNRESOLVED = "Unresolved object";
     private static final String[] MONTHS = {"Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"};
@@ -89,17 +90,19 @@ final class PolicyRulesCsv {
         Map<?, ?> metadata = body.get("metadata") instanceof Map<?, ?> m ? m : Map.of();
         String policy = text(metadata.get("name")), collectedAt = text(metadata.get("collectedAt"));
         String zeroHits = PolicyZeroHits.sentence(metadata.get(PolicyZeroHits.FIELD));
+        // Only for a policy its manager no longer delivers: one more column, the last, on every row. Other files are unchanged.
+        String delivery = text(metadata.get("deliveryNote"));
         Map<String, Map<?, ?>> objects = new HashMap<>();
         if (body.get("objects") instanceof List<?> list) for (Object o : list) if (o instanceof Map<?, ?> m && m.get("id") != null) objects.put(String.valueOf(m.get("id")), m);
         StringBuilder csv = new StringBuilder(HEADER + (ledger == null ? "" : LEDGER_HEADER) + RULEBASE_HEADER + SCHEDULE_HEADER
-            + (contents == null ? "" : PolicyRuleContents.HEADER) + "\r\n");
+            + (contents == null ? "" : PolicyRuleContents.HEADER) + (delivery.isEmpty() ? "" : DELIVERY_HEADER) + "\r\n");
         if (body.get("sections") instanceof List<?> sections) for (Object s : sections) {
             if (!(s instanceof Map<?, ?> section) || !(section.get("rules") instanceof List<?> rules)) continue;
             String sectionName = text(section.get("name"));
             String rulebase = text(section.get("rulebase")).isEmpty() ? "UNKNOWN" : text(section.get("rulebase"));
             for (Object r : rules) {
                 if (!(r instanceof Map<?, ?> rule)) continue;
-                row(csv, policy, sectionName, rule, objects, collectedAt, zeroHits, ledger, rulebase, contents);
+                row(csv, policy, sectionName, rule, objects, collectedAt, zeroHits, ledger, rulebase, contents, delivery);
             }
         }
         boolean capped = matched > cap;
@@ -108,7 +111,8 @@ final class PolicyRulesCsv {
     }
 
     private static void row(StringBuilder csv, String policy, String section, Map<?, ?> rule, Map<String, Map<?, ?>> objects, String collectedAt,
-            String zeroHits, Map<String, RouRuleLedgerView.RuleLedger> ledger, String rulebase, PolicyRuleContents contents) {
+            String zeroHits, Map<String, RouRuleLedgerView.RuleLedger> ledger, String rulebase, PolicyRuleContents contents,
+            String delivery) {
         Map<?, ?> extras = rule.get("extras") instanceof Map<?, ?> m ? m : Map.of();
         var hits = hits(rule.get("hitCounts"), zeroHits);
         List<Object> fields = Arrays.asList(policy, rule.get("number"), section, RuleLabel.text(text(rule.get("name")), text(rule.get("comment"))), enabled(rule.get("enabled")), actionWord(text(rule.get("action"))),
@@ -123,6 +127,7 @@ final class PolicyRulesCsv {
         fields.add(rulebase);
         fields.addAll(Arrays.asList(scheduleCells(rule)));
         if (contents != null) for (String column : List.of("source", "destination", "service")) fields.add(contents.cell(rule.get(column)));
+        if (!delivery.isEmpty()) fields.add(delivery);
         csv.append(fields.stream().map(PolicyQueryService::csvCell).collect(Collectors.joining(","))).append("\r\n");
     }
 
