@@ -73,6 +73,9 @@ export { collectionOutcome };
 const RULE_PAGE_SIZE = 200;
 // The content pane's padding; the sticky rule toolbar extends over it so scrolled rows never show above the toolbar.
 const PANE_PADDING = 16;
+/** A window this low cannot hold the header card and a useful list together: the page scrolls and the list keeps this height. */
+const SHORT_WINDOW = "@media (max-height: 700px)";
+const SHORT_WINDOW_PANE_PX = 480;
 const QUERY_HELP = "Fields: source.ip, destination.ip, service, application, action, name, comment, user, zone.from, zone.to, enabled, expired, time. Schedule filters: schedule='active' (always, active, upcoming, expired), expiring=true, recurring=true. Hit filters: lasthit.days>90, hits=0. AND / OR / NOT, parentheses; plain text searches names and comments.";
 // Labels are presentation only; identifiers remain unchanged as request keys.
 const displayName = (name: string | undefined, fallback: string) =>
@@ -858,7 +861,10 @@ export function PolicyScreen({ preview = false }: { preview?: boolean }) {
           bgcolor: !sync.reported ? "transparent" : sync.tone === "good" ? m3.success : sync.tone === "warn" ? m3.warning : m3.outline, border: sync.reported ? undefined : `1px solid ${m3.outline}` }} /></Stack>} /></Tooltip>;
   };
   return <UnusedDaysContext.Provider value={unusedSetting}><SnapshotFreshnessContext.Provider value={freshnessSetting}><ScreenRoot screenType="list">
-    <Box sx={{ width: "100%", height: "calc(100dvh - 116px)", minHeight: 0, display: "flex", flexDirection: "column" }}>
+    {/* The height is what the shell leaves under its bars and inside the page padding, so no number is guessed here. The inner box is out of flow: a long
+        list must not stretch the page. In a short window it returns to the flow and the page scrolls instead. */}
+    <Box sx={{ flex: 1, minHeight: 0, position: "relative" }}>
+    <Box sx={{ position: "absolute", inset: 0, display: "flex", flexDirection: "column", [SHORT_WINDOW]: { position: "static" } }}>
     <ScopeBar label="Policy scope"
       scope={<>
         <Typography variant="h2" sx={{ fontSize: 20, lineHeight: "28px", fontWeight: 500, m: 0 }}>Policy</Typography>
@@ -898,9 +904,8 @@ export function PolicyScreen({ preview = false }: { preview?: boolean }) {
         {/* The old fifth Changes tab is Changes and install > Policy rule revisions (step 8b); this link opens it scoped to the policy open here. */}
         {selected && <Button size="small" variant="outlined" component="a" href={policyRevisionsHref(selected)} sx={{ textTransform: "none", borderRadius: "16px" }}
           title="Opens Changes and install, policy rule revisions, scoped to this policy">Rule revisions</Button>}
-      </>}
-      actions={!preview &&
-        <Tooltip title="Refresh snapshots"><IconButton aria-label="Refresh snapshots" onClick={() => setRevision(n => n + 1)}><Box component="span" aria-hidden="true" sx={{ fontSize: 26, lineHeight: 1 }}>↻</Box></IconButton></Tooltip>} />
+        {!preview && <Tooltip title="Refresh snapshots"><IconButton aria-label="Refresh snapshots" onClick={() => setRevision(n => n + 1)}><Box component="span" aria-hidden="true" sx={{ fontSize: 26, lineHeight: 1 }}>↻</Box></IconButton></Tooltip>}
+      </>} />
     {!preview && <ManagerReadsNotice />}
     {/* Said once for the whole screen, next to the other default-threshold notes: the chips and counts below use 24 h / 7 d because the stored setting could not be read. */}
     {freshnessSetting.loaded && freshnessSetting.isDefault && <Typography role="status" variant="caption" data-testid="freshness-default-note" sx={{ color: m3.onSurfaceVar, px: 1, pt: 0.5 }}>{DEFAULT_FRESHNESS_NOTE}</Typography>}
@@ -1028,8 +1033,8 @@ export function PolicyScreen({ preview = false }: { preview?: boolean }) {
       </Paper>
      </ClickAwayListener>
     </Popper>
-    <Box sx={{ mt: 1.5, flex: 1, minHeight: 0, display: "flex", flexDirection: "column" }}>
-      <Box component="section" aria-label="Policy content" ref={content} onScroll={tab === "Rules & Containers" ? syncRuleWindow : undefined} sx={{ minWidth: 0, minHeight: 0, display: "flex", flexDirection: "column", overflowY: "auto", overflowX: "hidden", bgcolor: m3.scLowest, borderRadius: 3, p: 2, border: `1px solid ${m3.outlineVar}`, '& > :not([role="region"])': { flexShrink: 0 } }}>
+    <Box sx={{ mt: 1.5, flex: 1, minHeight: 0, display: "flex", flexDirection: "column", [SHORT_WINDOW]: { flex: "none" } }}>
+      <Box component="section" aria-label="Policy content" ref={content} onScroll={tab === "Rules & Containers" ? syncRuleWindow : undefined} sx={{ minWidth: 0, minHeight: 0, display: "flex", flexDirection: "column", overflowY: "auto", overflowX: "hidden", bgcolor: m3.scLowest, borderRadius: 3, p: 2, border: `1px solid ${m3.outlineVar}`, '& > :not([role="region"])': { flexShrink: 0 }, [SHORT_WINDOW]: { height: SHORT_WINDOW_PANE_PX } }}>
         {collectionStatus && <Typography role="status" sx={{ mb: 1 }}>{collectionStatus}</Typography>}
         {/* Grouped tab bar (roadmap 2.5): the group word sits above the first tab of its group behind a hairline; the
             accessible name of every tab stays its own label. */}
@@ -1160,6 +1165,7 @@ export function PolicyScreen({ preview = false }: { preview?: boolean }) {
         </Box>
           </Box>
         </Box>
+    </Box>
     </Box>
     <Drawer anchor="right" open={drawer !== null} onClose={close}>
       <Box role="dialog" aria-modal="true" aria-label={drawer?.rule ? "Rule details" : drawer?.history ? "Policy history" : "Object details"} sx={{ width: { xs: "90vw", sm: drawer?.rule || drawer?.history ? 960 : 520 }, p: 3, overflowWrap: "anywhere" }}>
