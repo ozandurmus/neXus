@@ -225,6 +225,16 @@ public final class PolicyCollectionJobExecutor {
     static final int DROP_MIN_RULES = 20;
 
     /**
+     * The drop guard's verdict for a snapshot a resumed attempt would take over from its own checkpoint: the collector
+     * stores a checkpoint also for a snapshot the guard held back, and a held snapshot was never stored completely, so
+     * it is read again. A published one compares equal to the stored snapshot and is taken over.
+     */
+    static boolean heldByDropGuard(PolicyCollectionRepository repository, com.securityexpert.nexus.ui2.policy.PolicySnapshot snapshot) {
+        return snapshot.ruleComplete() && repository.ruleFacts(snapshot.metadata().id())
+            .filter(before -> before.ruleComplete() && sharpDrop(before.rules(), snapshot.ruleCount())).isPresent();
+    }
+
+    /**
      * Publishes each held snapshot whose container this job recorded as CHANGED (a new CP published session or PAN
      * content version: the drop may be a real deletion); refuses the rest, so the last rule-complete snapshot stays
      * current. Returns the job failure reason for refused snapshots (counts only), or empty. A failed job reaches the
