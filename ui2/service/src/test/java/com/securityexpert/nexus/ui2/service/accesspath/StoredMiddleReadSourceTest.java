@@ -2,8 +2,11 @@ package com.securityexpert.nexus.ui2.service.accesspath;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import java.time.Instant;
@@ -14,6 +17,7 @@ import java.util.Optional;
 
 import org.junit.jupiter.api.Test;
 
+import com.securityexpert.nexus.ui2.persistence.accesspath.AccessPathStore;
 import com.securityexpert.nexus.ui2.persistence.device.DeviceDeclaredNameRepository;
 import com.securityexpert.nexus.ui2.persistence.device.DeviceRepository;
 import com.securityexpert.nexus.ui2.persistence.device.DeviceSummaryRecord;
@@ -30,7 +34,11 @@ import com.securityexpert.nexus.ui2.persistence.topology.TopologySourceRepositor
 import com.securityexpert.nexus.ui2.persistence.topology.TopologySourceRepository.Request;
 import com.securityexpert.nexus.ui2.persistence.topology.TopologySourceRepository.Snapshot;
 import com.securityexpert.nexus.ui2.platform.DeviceEnrollmentState;
+import com.securityexpert.nexus.ui2.service.pathanalysis.query.PathFirewallRules;
 import com.securityexpert.nexus.ui2.service.pathanalysis.topology.Ipv4Prefix;
+import com.securityexpert.nexus.ui2.service.pathanalysis.topology.TopologyGraph;
+import com.securityexpert.nexus.ui2.service.privacy.SubnetPreservingIpMasker;
+import com.securityexpert.nexus.ui2.service.privacy.TopologyNamePseudonymizer;
 
 /** What the stored switch, APIC and NetScaler reads say a device holds itself. Synthetic data only. */
 class StoredMiddleReadSourceTest {
@@ -107,9 +115,13 @@ class StoredMiddleReadSourceTest {
                         Map.of("kind", "BD", "object_key", "bd2", "unicast_routing", "no"),
                         Map.of("kind", "EPG", "object_key", "epg", "parent_key", "bd1")),
                         "ts_aci_subnet", List.of(
-                                Map.of("owner_kind", "BD", "owner_key", "bd1", "gateway", "192.0.2.1/24"),
-                                Map.of("owner_kind", "BD", "owner_key", "bd2", "gateway", "192.0.2.65/26"),
-                                Map.of("owner_kind", "EPG", "owner_key", "epg", "gateway", "192.0.2.129/25"),
+                                // As the collector writes it: the gateway bare, the length with the network.
+                                Map.of("owner_kind", "BD", "owner_key", "bd1", "network", "192.0.2.0/24",
+                                        "gateway", "192.0.2.1"),
+                                Map.of("owner_kind", "BD", "owner_key", "bd2", "network", "192.0.2.64/26",
+                                        "gateway", "192.0.2.65"),
+                                Map.of("owner_kind", "EPG", "owner_key", "epg", "network", "192.0.2.128/25",
+                                        "gateway", "192.0.2.129"),
                                 external),
                         "ts_address", List.of(Map.of("role", "ACI_L3OUT_IF", "address", "198.51.100.5/29")))));
         when(sources.read("dev-ns")).thenReturn(new Snapshot(
@@ -189,6 +201,31 @@ class StoredMiddleReadSourceTest {
 
         assertEquals(List.of(new MiddleReadSource.Read("dev-sw", "switch", "cisco_nxos", Optional.empty(), OLDER,
                 List.of(), List.of(new MiddleReadSource.NextHop("192.0.2.1", true)), 0)), source.load());
+    }
+
+    @Test
+    void theFabricSubnetsAreReadOncePerStamp() {
+        listed(generic("dev-apic", "cisco_apic", DeviceEnrollmentState.ENROLLED));
+        when(sources.read("dev-apic")).thenReturn(new Snapshot(
+                Map.of(Request.A2, new TopologySourceRepository.ClassRead("run-1", OLDER, 1)),
+                Map.of("ts_aci_subnet", List.of(Map.of("owner_kind", "BD", "owner_key", "bd1",
+                        "network", "192.0.2.0/24", "gateway", "192.0.2.1")))));
+        when(sources.classCounts("dev-apic")).thenReturn(List.of(new ClassCount(Request.A2, 1, OLDER)));
+        var store = mock(AccessPathStore.class);
+        when(store.pathRecordStamp()).thenReturn(new AccessPathStore.PathRecordStamp(0, null));
+        byte[] key = new byte[32];
+        var service = new PathMiddleService(store, () -> n -> PathFirewallRules.Identifiers.NONE, null,
+                new TopologyNamePseudonymizer(key), new SubnetPreservingIpMasker(key), source);
+        var graph = new TopologyGraph("tps-1", OLDER, List.of(), List.of(), List.of(), List.of(), List.of(), List.of(),
+                new TopologyGraph.Counts(0, 0, 0, 0, 0, 0, 0, 0, 0, 0), new TopologyGraph.Fingerprints("i", "o"));
+
+        assertTrue(service.middle(graph, false).isPresent());
+        assertTrue(service.middle(graph, false).isPresent());
+        verify(sources, times(1)).read("dev-apic");
+
+        when(sources.classCounts("dev-apic")).thenReturn(List.of(new ClassCount(Request.A2, 1, NEWER)));
+        assertTrue(service.middle(graph, false).isPresent());
+        verify(sources, times(2)).read("dev-apic");
     }
 
     @Test

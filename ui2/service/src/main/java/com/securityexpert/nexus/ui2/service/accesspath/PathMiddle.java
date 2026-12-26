@@ -63,6 +63,10 @@ import com.securityexpert.nexus.ui2.service.pathanalysis.topology.TopologyInput;
  *       site rules leave more than one segment, it is attached to none. Its default next hop links it to what holds that
  *       address. Two load balancers with one floating self address on one network are one object. {@code coverage} counts
  *       every read device as drawn or, with one closed reason, not drawn.</li>
+ *   <li>A read load balancer attached to no network of the map is attached to what holds its default next hop on its own
+ *       network ({@code byDefaultGateway}): a firewall unit, or a read switch or ACI fabric, which is then drawn. Not
+ *       exactly one holder: it is not attached by this rule. {@code attachedBy} says which of the two attached a
+ *       device.</li>
  * </ul>
  */
 final class PathMiddle {
@@ -97,8 +101,14 @@ final class PathMiddle {
     static final String NO_NETWORK_IN_MAP = "NO_NETWORK_IN_MAP";
     static final String AMBIGUOUS_NETWORK = "AMBIGUOUS_NETWORK";
     static final String OTHER_ROUTE_DOMAIN = "OTHER_ROUTE_DOMAIN";
+    /** A load balancer in no network of the map whose default next hop no firewall, switch or fabric read holds. */
+    static final String DEFAULT_GATEWAY_NOT_READ = "DEFAULT_GATEWAY_NOT_READ";
     /** Drawn by the rules, but beyond the ceiling of one answer. */
     static final String OVER_LIMIT = "OVER_LIMIT";
+
+    /* What attaches a device to the drawing ({@code attached_by}). */
+    static final String NETWORK = "NETWORK";
+    static final String DEFAULT_GATEWAY = "DEFAULT_GATEWAY";
 
     /** A router that this many firewalls on one network send to is drawn as a switch. */
     private static final int SWITCHING_USERS = 3;
@@ -124,9 +134,14 @@ final class PathMiddle {
     record Site(Ipv4Prefix block, String location) {
     }
 
-    /** {@code shownTogether}: several drawn as one object by a drawing choice; a pair proven by HSRP is not. */
+    /**
+     * {@code shownTogether}: several drawn as one object by a drawing choice; a pair proven by HSRP is not.
+     * {@code attachedBy}: {@code NETWORK} when it has a gateway or stands in a network, {@code DEFAULT_GATEWAY} for a load
+     * balancer attached only by what holds its default next hop, null when neither attaches it (records that only put it
+     * beside another, or a switch or fabric drawn only for the load balancers it holds).
+     */
     record Device(String id, String kind, String vendor, List<String> members, boolean shownTogether, String site,
-            String evidence, int records, Instant readAt) {
+            String evidence, int records, Instant readAt, String attachedBy) {
     }
 
     /**
@@ -355,6 +370,8 @@ final class PathMiddle {
         private ReadObject read;
         /** Record names added to the read names that the read does not prove to be one object. */
         private boolean unproven;
+        /** Networks it meets a load balancer on by that one's default gateway; says its site when nothing else does. */
+        private final Set<Ipv4Prefix> meets = new TreeSet<>();
         /** Devices of the records that name this read device's address, whether they were merged into it or not. */
         private final Set<DeviceDraft> aliases = new LinkedHashSet<>();
 
@@ -626,6 +643,19 @@ final class PathMiddle {
             }
         }
 
+        /** The sites of the firewalls that hold an address on the segment. */
+        private Set<String> firewallSites(TopologyGraph.Segment segment, Map<String, String> siteOfNode) {
+            Set<String> out = new TreeSet<>();
+            held.get(segment.segmentId()).values().forEach(nodes -> nodes
+                    .forEach(node -> Optional.ofNullable(siteOfNode.get(node)).ifPresent(out::add)));
+            return out;
+        }
+
+        /** Whether a firewall holds one of these addresses there: then the device's equal network is another one. */
+        private boolean holdsOneOf(TopologyGraph.Segment segment, List<MiddleReadSource.Held> addresses) {
+            return addresses.stream().anyMatch(h -> held.get(segment.segmentId()).containsKey(h.address().hostText()));
+        }
+
         /** The segments of the most specific network that equals or holds this one. */
         private List<TopologyGraph.Segment> holding(Ipv4Prefix own) {
             List<TopologyGraph.Segment> out = new ArrayList<>();
@@ -670,12 +700,6 @@ final class PathMiddle {
         Map<DeviceDraft, Set<String>> assigned = new HashMap<>();
         nets.values().forEach(pieces -> pieces.stream().filter(p -> p.read != null)
                 .forEach(p -> assigned.computeIfAbsent(p.read, k -> new TreeSet<>()).add(p.key.segmentId())));
-        Function<TopologyGraph.Segment, Set<String>> firewallSites = segment -> {
-            Set<String> out = new TreeSet<>();
-            networks.held.get(segment.segmentId()).values().forEach(nodes -> nodes
-                    .forEach(node -> Optional.ofNullable(siteOfNode.get(node)).ifPresent(out::add)));
-            return out;
-        };
         for (ReadObject object : objects) {
             Set<String> withGateway = Optional.ofNullable(readDrafts.get(object)).map(assigned::get).orElse(Set.of());
             ownNetworks(object).forEach((own, addresses) -> {
@@ -684,9 +708,8 @@ final class PathMiddle {
                         .filter(c -> withGateway.contains(c.segmentId())).toList();
                 if (placed.isEmpty()) {
                     placed = candidates.stream()
-                            .filter(c -> compatible(object.sites, firewallSites.apply(c)))
-                            .filter(c -> addresses.stream().noneMatch(h -> networks.held.get(c.segmentId())
-                                    .containsKey(h.address().hostText())))
+                            .filter(c -> compatible(object.sites, networks.firewallSites(c, siteOfNode)))
+                            .filter(c -> !networks.holdsOneOf(c, addresses))
                             .toList();
                     if (placed.size() > 1) {
                         object.ambiguous = true;
@@ -698,13 +721,67 @@ final class PathMiddle {
                     addresses.forEach(h -> object.stands.add(
                             new Stand(segment.segmentId(), network, h.address().hostText(), h.floating())));
                     location(blocks, network).ifPresent(object.standSites::add);
-                    object.standFirewallSites.addAll(firewallSites.apply(segment));
+                    object.standFirewallSites.addAll(networks.firewallSites(segment, siteOfNode));
                 }
             });
             if (!object.stands.isEmpty()) {
                 draft(object, readDrafts);
             }
         }
+    }
+
+    /**
+     * What holds the default next hop of a load balancer that stands in no network: one read switch or fabric
+     * ({@code holder}) or one firewall unit ({@code nodeId}), else neither and {@code reason} says why not.
+     */
+    private record ByGateway(ReadObject holder, String nodeId, Set<String> addresses, Set<Ipv4Prefix> networks,
+            String reason) {
+        private boolean attached() {
+            return reason == null;
+        }
+    }
+
+    /**
+     * The next hop is on a network of the load balancer's own. A read switch or fabric holds it on an equal network and a
+     * site that does not contradict; a firewall unit holds it on a segment of that network, by the same site and
+     * own-address rules as for standing there. Several holders decide nothing. Empty: no default next hop to ask about.
+     */
+    private static Optional<ByGateway> byDefaultGateway(ReadObject balancer, List<ReadObject> objects, Networks networks,
+            Map<String, String> boxOfNode, Map<String, String> copies, Map<String, String> siteOfNode) {
+        Set<Ipv4Prefix> own = ownNetworks(balancer).keySet();
+        Set<ReadObject> devices = new LinkedHashSet<>();
+        Map<String, String> byBox = new TreeMap<>();
+        Set<String> addresses = new TreeSet<>();
+        Set<Ipv4Prefix> met = new TreeSet<>();
+        balancer.nextHops.forEach((address, defaultRoute) -> {
+            long host = Ipv4Prefix.parseHost(address).orElseThrow().host();
+            Optional<Ipv4Prefix> network = own.stream().filter(n -> n.contains(host))
+                    .max(Comparator.comparingInt(Ipv4Prefix::length));
+            // A route to an address of its own is a connected one.
+            if (!defaultRoute || network.isEmpty() || balancer.held.containsKey(host)) {
+                return;
+            }
+            addresses.add(address);
+            met.add(network.get());
+            objects.stream().filter(o -> SWITCH.equals(o.kind) || ACI.equals(o.kind))
+                    .filter(o -> o.holds(host, network) && compatible(balancer.sites, o.sites))
+                    .forEach(devices::add);
+            networks.segments.values().stream()
+                    .filter(segment -> segment.network().equals(network)
+                            && compatible(balancer.sites, networks.firewallSites(segment, siteOfNode))
+                            && !networks.holdsOneOf(segment, ownNetworks(balancer).get(network.get())))
+                    .forEach(segment -> networks.held.get(segment.segmentId()).getOrDefault(address, Set.of())
+                            .forEach(node -> byBox.merge(boxOfNode.get(node), node,
+                                    (a, b) -> a.compareTo(b) <= 0 ? a : b)));
+        });
+        if (addresses.isEmpty()) {
+            return Optional.empty();
+        }
+        byBox.keySet().removeIf(box -> copies.containsKey(box) && byBox.containsKey(copies.get(box)));
+        int holders = devices.size() + byBox.size();
+        return Optional.of(new ByGateway(holders == 1 ? devices.stream().findFirst().orElse(null) : null,
+                holders == 1 ? byBox.values().stream().findFirst().orElse(null) : null, addresses, met,
+                holders == 1 ? null : holders == 0 ? DEFAULT_GATEWAY_NOT_READ : AMBIGUOUS_NETWORK));
     }
 
     /**
@@ -1026,6 +1103,27 @@ final class PathMiddle {
         merge(assignReads(nets, holder, readDrafts, byHop, boxOfNode), byHop);
         Networks networks = new Networks(graph, segments);
         stand(objects, networks, nets, readDrafts, siteOfNode, blocks);
+        // Load balancers in no network of the map. Before names are joined: a holder drawn for one is then one object
+        // with the records' device of its names.
+        Set<DeviceDraft> onPieces = new LinkedHashSet<>();
+        nets.values().forEach(pieces -> pieces.stream().filter(p -> p.read != null).forEach(p -> onPieces.add(p.read)));
+        Map<ReadObject, ByGateway> byGateway = new LinkedHashMap<>();
+        for (ReadObject object : objects) {
+            DeviceDraft own = readDrafts.get(object);
+            if (!LOAD_BALANCER.equals(object.kind) || !object.stands.isEmpty() || own != null && onPieces.contains(own)) {
+                continue;
+            }
+            byDefaultGateway(object, objects, networks, boxOfNode, copies, siteOfNode)
+                    .ifPresent(found -> byGateway.put(object, found));
+        }
+        byGateway.forEach((object, found) -> {
+            if (found.attached()) {
+                draft(object, readDrafts).meets.addAll(found.networks());
+                if (found.holder() != null) {
+                    draft(found.holder(), readDrafts).meets.addAll(found.networks());
+                }
+            }
+        });
         joinByName(nets, byHop, objects, readDrafts, blocks);
         Map<String, String> siteOfBox = new HashMap<>();
         siteOfNode.forEach((node, site) -> {
@@ -1119,6 +1217,16 @@ final class PathMiddle {
                 drawn.add(draft);
             }
         });
+        // A gateway the records gave a load balancer after all puts it in that network: not by its default gateway then.
+        byGateway.keySet().removeIf(object -> readDrafts.containsKey(object) && !readDrafts.get(object).gateways.isEmpty());
+        byGateway.forEach((object, found) -> {
+            if (found.attached()) {
+                drawn.add(readDrafts.get(object));
+                if (found.holder() != null) {
+                    drawn.add(readDrafts.get(found.holder()));
+                }
+            }
+        });
 
         // ---- the lists -------------------------------------------------------------------------------------------
         List<DeviceDraft> ordered = drawn.stream()
@@ -1137,6 +1245,12 @@ final class PathMiddle {
                 d.read.stands.stream().map(Stand::network).distinct()
                         .forEach(n -> location(blocks, n).ifPresent(gatewaySites::add));
             }
+            if (gatewaySites.isEmpty()) {
+                d.meets.forEach(n -> location(blocks, n).ifPresent(gatewaySites::add));
+            }
+            ByGateway attached = d.read == null ? null : byGateway.get(d.read);
+            String attachedBy = attached != null && attached.attached() ? DEFAULT_GATEWAY
+                    : !d.gateways.isEmpty() || d.read != null && !d.read.stands.isEmpty() ? NETWORK : null;
             Instant readAt = d.read != null ? d.read.readAt
                     : d.records.stream().map(i -> records.get(i).readAt()).filter(Objects::nonNull)
                             .max(Comparator.naturalOrder()).orElse(null);
@@ -1144,7 +1258,7 @@ final class PathMiddle {
             devices.add(new Device(id, d.kind, d.vendor, List.copyOf(d.members), together,
                     UNKNOWN_DEVICE.equals(d.kind) ? d.site : most(gatewaySites).orElse(null),
                     UNKNOWN_DEVICE.equals(d.kind) ? NO_EVIDENCE : d.read != null ? DEVICE_READ : PATH_RECORDS,
-                    d.records.size(), readAt));
+                    d.records.size(), readAt, attachedBy));
         }
 
         List<Held> placed = held.stream().filter(h -> deviceIds.containsKey(h.device()))
@@ -1236,8 +1350,12 @@ final class PathMiddle {
                         if (d.read.held.containsKey(Ipv4Prefix.parseHost(address).orElseThrow().host())) {
                             return;
                         }
-                        String holderId = holderOf(address, d.read, networks, readDrafts, deviceIds, gatewayIds,
-                                boxOfNode, copies);
+                        ByGateway found = byGateway.get(d.read);
+                        // What attached it is what holds that address.
+                        String holderId = found != null && found.attached() && found.addresses().contains(address)
+                                ? found.holder() == null ? found.nodeId() : deviceIds.get(readDrafts.get(found.holder()))
+                                : holderOf(address, d.read, networks, readDrafts, deviceIds, gatewayIds, boxOfNode,
+                                        copies);
                         nextHops.add(new NextHopOf(id, address, holderId, hop.getValue()));
                         if (hop.getValue() && holderId != null && !holderId.equals(id)
                                 && linked.add(new TreeSet<>(List.of(id, holderId)))) {
@@ -1256,8 +1374,10 @@ final class PathMiddle {
                 of[1] += object.deviceIds.size();
                 continue;
             }
+            String byDefault = Optional.ofNullable(byGateway.get(object)).map(ByGateway::reason).orElse(null);
             String reason = draft != null && drawn.contains(draft) ? OVER_LIMIT
-                    : object.ambiguous ? AMBIGUOUS_NETWORK
+                    : object.ambiguous || AMBIGUOUS_NETWORK.equals(byDefault) ? AMBIGUOUS_NETWORK
+                    : byDefault != null ? byDefault
                     : !ownNetworks(object).isEmpty() ? NO_NETWORK_IN_MAP
                     : object.otherDomain > 0 ? OTHER_ROUTE_DOMAIN : NO_ADDRESS;
             notDrawn.computeIfAbsent(object.kind, k -> new TreeMap<>())
