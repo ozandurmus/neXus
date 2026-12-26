@@ -430,6 +430,7 @@ final class PathComparator {
             }
         }
         int compared = 0;
+        boolean tiedByName = false;
         for (PathResult.Branch branch : result.branches()) {
             for (PathResult.Hop hop : branch.hops()) {
                 Firewall firewall = byNode.get(hop.nodeId());
@@ -444,12 +445,17 @@ final class PathComparator {
                 if (names.isEmpty()) continue;
                 Level level = rule(hop, firewall, deciders(pair, names, firewall.paloAlto()));
                 if (MISMATCH.equals(level.outcome())) return level;
-                if (MATCH.equals(level.outcome())) compared++;
+                if (MATCH.equals(level.outcome())) {
+                    compared++;
+                    tiedByName |= hop.notes().contains(PathReasons.POLICY_TIED_BY_VIRTUAL_SYSTEM_NAME);
+                }
                 else if (open == null) open = level.reason();
             }
         }
         if (open != null) return Level.open(open);
-        return compared == 0 ? Level.open(NO_COMMON_FIREWALL) : Level.MATCHED;
+        if (compared == 0) return Level.open(NO_COMMON_FIREWALL);
+        // A matched level names no reason, except that one of its policies was tied by a virtual system's name.
+        return tiedByName ? new Level(MATCH, PathReasons.POLICY_TIED_BY_VIRTUAL_SYSTEM_NAME) : Level.MATCHED;
     }
 
     private static Level rule(PathResult.Hop hop, Firewall firewall, List<Decider> theirs) {

@@ -7,6 +7,7 @@ import org.springframework.context.annotation.Configuration;
 
 import com.securityexpert.nexus.ui2.persistence.TransactionBoundary;
 import com.securityexpert.nexus.ui2.persistence.device.DeviceRepository;
+import com.securityexpert.nexus.ui2.persistence.device.inventory.DeviceInventoryRepository;
 import com.securityexpert.nexus.ui2.persistence.policy.CutoverRepository;
 import com.securityexpert.nexus.ui2.persistence.policy.PolicyCollectionRepository;
 import com.securityexpert.nexus.ui2.service.pathanalysis.topology.InterfaceNameSource;
@@ -24,17 +25,19 @@ public class PathQueryConfiguration {
 
     @Bean
     public PathPolicyBinder pathPolicyBinder(PolicyQueryService policyQueryService, TransactionBoundary transactionBoundary,
-            DeviceRepository deviceRepository) {
+            DeviceRepository deviceRepository, DeviceInventoryRepository deviceInventoryRepository) {
         return new PathPolicyBinder(new StoredPathPolicyCatalog(policyQueryService,
-                new PolicyCollectionRepository(transactionBoundary), new PolicyFirewallNames(deviceRepository)));
+                new PolicyCollectionRepository(transactionBoundary), new PolicyFirewallNames(deviceRepository),
+                deviceRepository, deviceInventoryRepository));
     }
 
     /** The rule UIDs behind a unit's policy, for the path check against Tufin (read only, the binder's own relation). */
     @Bean
     public PathFirewallRules pathFirewallRules(PolicyQueryService policyQueryService, TransactionBoundary transactionBoundary,
-            DeviceRepository deviceRepository) {
+            DeviceRepository deviceRepository, DeviceInventoryRepository deviceInventoryRepository) {
         return new PathFirewallRules(new StoredPathPolicyCatalog(policyQueryService,
-                new PolicyCollectionRepository(transactionBoundary), new PolicyFirewallNames(deviceRepository)));
+                new PolicyCollectionRepository(transactionBoundary), new PolicyFirewallNames(deviceRepository),
+                deviceRepository, deviceInventoryRepository));
     }
 
     /** Cisco ASA interface names for the topology build, from the stored configurations (ASA policy step 8). */

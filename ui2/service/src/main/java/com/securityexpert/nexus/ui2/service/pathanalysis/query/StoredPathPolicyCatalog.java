@@ -4,7 +4,14 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.function.Function;
+import java.util.stream.Collectors;
 
+import com.securityexpert.nexus.ui2.persistence.device.DeviceRepository;
+import com.securityexpert.nexus.ui2.persistence.device.DeviceSummaryRecord;
+import com.securityexpert.nexus.ui2.persistence.device.inventory.DeviceInventoryRepository;
+import com.securityexpert.nexus.ui2.persistence.device.inventory.InventoryRun;
+import com.securityexpert.nexus.ui2.persistence.device.inventory.VirtualSystemLookup;
 import com.securityexpert.nexus.ui2.persistence.policy.PolicyCollectionRepository;
 import com.securityexpert.nexus.ui2.policy.PolicySnapshot;
 import com.securityexpert.nexus.ui2.service.policy.ClusterMemberBounds;
@@ -15,7 +22,8 @@ import com.securityexpert.nexus.ui2.service.policy.PolicyQueryService;
  * {@link PathPolicyCatalog} over the stored policy plane: snapshots through {@link PolicyQueryService} (its versioned
  * parse cache and single-flight load, so a path query never re-parses an unchanged snapshot), bindings from V185
  * {@code policy_target_binding}, serials from {@link PolicyFirewallNames} (the exact serial relation the Policy screen
- * uses: a serial shared by two devices proves neither).
+ * uses: a serial shared by two devices proves neither), virtual system names from the Check Point gateways' latest
+ * inventory run headers.
  */
 public final class StoredPathPolicyCatalog implements PathPolicyCatalog {
 
@@ -23,8 +31,13 @@ public final class StoredPathPolicyCatalog implements PathPolicyCatalog {
     private final PolicyCollectionRepository collections;
     private final PolicyFirewallNames firewalls;
 
+    private final DeviceRepository devices;
+    private final DeviceInventoryRepository inventory;
+
     public StoredPathPolicyCatalog(PolicyQueryService policies, PolicyCollectionRepository collections,
-            PolicyFirewallNames firewalls) {
+            PolicyFirewallNames firewalls, DeviceRepository devices, DeviceInventoryRepository inventory) {
+        this.devices = Objects.requireNonNull(devices, "devices");
+        this.inventory = Objects.requireNonNull(inventory, "inventory");
         this.policies = Objects.requireNonNull(policies, "policies");
         this.collections = Objects.requireNonNull(collections, "collections");
         this.firewalls = Objects.requireNonNull(firewalls, "firewalls");
@@ -58,6 +71,16 @@ public final class StoredPathPolicyCatalog implements PathPolicyCatalog {
     @Override
     public java.time.Duration expiringHorizon() {
         return policies.expiringHorizon();
+    }
+
+    @Override
+    public Optional<VirtualSystemTie.Estate> virtualSystems() {
+        List<DeviceSummaryRecord> listed = devices.listAll();
+        Map<String, InventoryRun> runs = inventory
+                .findLatestRunHeaders(listed.stream().map(DeviceSummaryRecord::deviceId).toList()).stream()
+                .collect(Collectors.toMap(InventoryRun::deviceId, Function.identity(), (first, second) -> first));
+        return Optional.of(new VirtualSystemTie.Estate(
+                new VirtualSystemLookup(listed, id -> Optional.ofNullable(runs.get(id))), runs::get));
     }
 
     @Override

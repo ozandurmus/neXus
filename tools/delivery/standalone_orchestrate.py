@@ -2025,7 +2025,10 @@ def _preview_e2e(repo: Path, commit: str) -> None:
         result = subprocess.run(argv, input=wrapper, capture_output=True, text=True, timeout=PREVIEW_TIMEOUT_S)
         # The wrapper returns timings, masked API diagnostics and a derived verdict.
         failed_tests = []
+        last_phase = "no phase"
+        verdict = False
         for line in result.stdout.splitlines():
+            verdict = verdict or line == "PREVIEW E2E: PASS" or line.startswith("PREVIEW E2E: FAIL")
             # Failed test titles (spec:line and the title written in the spec file) and counts only; no log text.
             if (re.fullmatch(r"PREVIEW E2E FAILED TEST: e2e/[A-Za-z0-9_.-]+\.spec\.ts:\d+ [^\r\n]{1,300}", line)
                     or re.fullmatch(r"PREVIEW E2E COUNTS: failed=(\d+|\?) passed=(\d+|\?) flaky=(\d+|\?)", line)):
@@ -2034,11 +2037,17 @@ def _preview_e2e(repo: Path, commit: str) -> None:
                         continue
                     failed_tests.append(line[len("PREVIEW E2E FAILED TEST: "):])
                 print(line, flush=True)
-            elif (re.fullmatch(r"TIMING preview_[a-z_]+ [0-9.]+", line)
+            elif (re.fullmatch(r"TIMING preview_[a-z_0-9]+ [0-9.]+", line)
                     or re.fullmatch(r"PREVIEW IMAGES: tree=[0-9a-f]{40} service=sha256:[0-9a-f]{64} e2e=sha256:[0-9a-f]{64}", line)
                     or re.fullmatch(r"PREVIEW DB SOURCE: (golden|live) reason=[A-Z_]+", line)
                     or line.startswith(("PREVIEW STEP: ", "PREVIEW E2E: FAIL"))):
                 print(line, flush=True)
+                if line.startswith("TIMING "):
+                    last_phase = line.split()[1]
+        if not verdict:
+            # The output was cut (ssh 255 = the connection) or the wrapper died: ship-runner.sh reads "E2E: INFRA" as an
+            # infrastructure failure. Only the exit code is printed; the ssh error text may hold an address.
+            print(f"PREVIEW E2E: INFRA output ended after {last_phase}, exit {result.returncode}", flush=True)
         if result.returncode != 0 or "PREVIEW E2E: PASS" not in result.stdout.splitlines():
             _record_preview_failures(failed_tests, repo, commit)
             reason = ("; first failed test: " + failed_tests[0]) if failed_tests else ""

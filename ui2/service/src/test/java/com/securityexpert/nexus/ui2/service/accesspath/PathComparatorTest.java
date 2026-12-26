@@ -26,6 +26,7 @@ import org.junit.jupiter.api.Test;
 
 import com.securityexpert.nexus.ui2.persistence.accesspath.AccessPathStore;
 import com.securityexpert.nexus.ui2.persistence.accesspath.PathComparisonStore.PairOutcome;
+import com.securityexpert.nexus.ui2.service.pathanalysis.engine.PathReasons;
 import com.securityexpert.nexus.ui2.service.pathanalysis.engine.PathResult;
 import com.securityexpert.nexus.ui2.service.pathanalysis.topology.TopologyGraph;
 
@@ -43,6 +44,33 @@ class PathComparatorTest {
 
     private static AccessPathStore.Pair open(String detail, List<AccessPathStore.RuleRow> rules) {
         return pair(1, CLIENT, SERVER, "OPEN_ROUTE", detail, rules);
+    }
+
+    @Test
+    void aMatchedRuleOfAPolicyTiedByAVirtualSystemsNameSaysSo() {
+        AccessPathStore.Pair pair = open(route(T04, B02), bothPermit());
+        PathResult result = PathCheckFixtures.path(graph, pair.sourceIp(), pair.destinationIp());
+        var tied = result.branches().stream().map(b -> new PathResult.Branch(b.branchId(), b.verdict(), b.reason(),
+                b.termination(), b.hops().stream().map(h -> new PathResult.Hop(h.index(), h.nodeId(), h.nodeKind(),
+                        h.vendor(), h.context(), h.routingTable(), h.deviceId(), h.ingress(), h.egress(), h.packetIn(),
+                        h.packetOut(), h.route(), h.nat(), h.security(), h.postNatSecurity(), h.policyStale(),
+                        h.policyCollectedAt(), h.ownVerdict(), h.verdict(), h.reason(), h.reasons(), h.caveats(),
+                        List.of(PathReasons.POLICY_TIED_BY_VIRTUAL_SYSTEM_NAME), h.flags(), h.skippedExpired(),
+                        h.routingUnit(), h.fabricContracts())).toList(),
+                b.returnPath(), b.caveats(), b.warnings(), b.blockingHopIndex())).toList();
+        var byName = new PathResult(result.query(), result.topologySnapshotId(), result.computedAt(), result.verdict(),
+                result.reason(), result.plain(), result.caveats(), result.warnings(), result.ingress(), tied,
+                result.ecmpTruncated(), result.asymmetric(), result.blockingHop(), result.executiveSummary(),
+                result.limitations());
+
+        PairOutcome o = PathComparator.compare(pair, byName, graph, firewalls,
+                PathComparator.correlate(List.of(pair), firewalls.values()), Instant.parse("2026-11-04T06:00:00Z"));
+
+        assertEquals("MATCH", o.outcome());
+        assertEquals("ALL_COMPARED_LEVELS_MATCH", o.reason());
+        assertEquals("MATCH", o.ruleLevel());
+        assertEquals("POLICY_TIED_BY_VIRTUAL_SYSTEM_NAME", o.ruleReason());
+        assertNull(compare(pair).ruleReason(), "a policy tied by device says nothing");
     }
 
     @Test

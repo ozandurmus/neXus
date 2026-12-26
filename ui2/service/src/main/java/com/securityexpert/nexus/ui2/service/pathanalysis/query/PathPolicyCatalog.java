@@ -46,6 +46,14 @@ public interface PathPolicyCatalog {
         return com.securityexpert.nexus.ui2.policy.PolicySchedule.DEFAULT_EXPIRING_HORIZON;
     }
 
+    /**
+     * The Check Point virtual systems of the stored inventory, read when a query meets one (run headers only). Empty: this
+     * catalog holds no inventory, so no policy is tied by name.
+     */
+    default Optional<VirtualSystemTie.Estate> virtualSystems() {
+        return Optional.empty();
+    }
+
     /** The recorded serial of an enrolled Palo Alto firewall, only when it is unique both ways; empty = UNKNOWN. */
     Optional<String> panSerial(String deviceId);
 }

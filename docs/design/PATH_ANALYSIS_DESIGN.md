@@ -190,6 +190,16 @@ the graph held at that moment. A replay viewer (aiview) never raises the check (
 `topology_rebuild` and its RBAC are unchanged. Not `@Scheduled` (scheduling is disabled in development mode);
 `ui2.topology.auto-rebuild.enabled=false` turns it off.
 
+Amendment 2026-12-26 (PO decision, `PO_DECISION_RECORD_2026_12_26_VIRTUAL_SYSTEM_POLICY_BY_NAME.md`; this one relation
+and no other): a CP unit whose context is a VSID (not 0) is no longer `POLICY_CONTEXT_UNPROVEN` when the stored inventory
+names it. It is tied to the one policy target whose name is the virtual system's name as the unit's gateways report it
+(exact name; the members of exactly one cluster or standalone gateway; one VSID), and the rest of the binding (binding
+rows, staleness, out of sync) runs with that target's device id and context. The hop carries the note
+`POLICY_TIED_BY_VIRTUAL_SYSTEM_NAME`; the path check against Tufin names the same code on a matched deciding-rule level.
+Refusals: `VIRTUAL_SYSTEM_NAME_NOT_REPORTED`, `VIRTUAL_SYSTEM_NAME_NOT_ONE`, `VIRTUAL_SYSTEM_NOT_A_POLICY_TARGET`,
+`POLICY_BINDING_AMBIGUOUS`. A VSID is still never compared with a target's virtual-system reference. The inventory run
+headers are read at most once per query, and only when the path meets a virtual system.
+
 ## 6. Disagreements and resolutions
 
 | Topic | Resolution |

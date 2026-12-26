@@ -96,6 +96,20 @@ ship_infra_reason() {
   if [ -f "$source" ]; then text=$(cat "$source"); else text=$source; fi
   printf '%s\n' "$text" | grep -iE 'e2e runner image|preview.*image build|service.*image build|image build.*(fail|error)|runner image unavailable|kaniko|npm.*(ECONNRESET|ECONNREFUSED|fetch|ERR!)|ECONNRESET|ECONNREFUSED|registry.*(error|fail|timeout)|network.*(error|fail|timeout)|maven.*(fetch|timeout|ECONN|error)|could not (resolve|get)|pull.*image.*(fail|timeout)|proxy.*(error|timeout)' | tail -1 | cut -c1-400
 }
+# ship_failure_reason <ship log>: the line(s) of the "FAILED <branch>:" entry of a ship that did not pass (shipq3.sh).
+# Informational lines (timings, the preview's database source, images, steps and counts, pregate and deploy summaries) are
+# never the reason: on 2026-12-26 "PREVIEW DB SOURCE: ..." became it and the infrastructure rule of ship-runner.sh did not
+# match. A preview verdict line (FAIL, or INFRA for output that ended without one) comes first: the runner reads only the
+# first line of the entry. The last line of the log (the ship's own exit message) follows.
+ship_failure_reason() {
+  local text verdict last
+  text=$(grep -vE '^(TIMING |PREVIEW (DB SOURCE|IMAGES|STEP|E2E COUNTS): |SECURITY PREGATE SUMMARY: |DEPLOY_TARGETS )|^[[:space:]]*$' "$1" 2>/dev/null)
+  verdict=$(printf '%s\n' "$text" | grep -E '^PREVIEW E2E: (FAIL|INFRA)' | tail -1)
+  if [ -z "$verdict" ]; then printf '%s\n' "$text" | tail -2 | cut -c1-240; return 0; fi
+  last=$(printf '%s\n' "$text" | tail -1)
+  printf '%s\n' "$verdict" | cut -c1-240
+  [ "$last" = "$verdict" ] || printf '%s\n' "$last" | cut -c1-240
+}
 # ship_live_service_changed <log>: 0 only when deploy evidence says a module/live service changed.
 ship_live_service_changed() {
   local log=$1

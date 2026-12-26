@@ -421,6 +421,7 @@ public final class PathEngine {
                 bound = Optional.empty();
             }
             Optional<String> ingressZone = ingress.flatMap(Attachment::zone);
+            bound.flatMap(HopPolicySource.Bound::tie).ifPresent(notes::add);
             Context ctx = new Context(node, ingress, tuple, index, tainted, nodeReasons, caveats, notes, bound, unboundReason);
 
             if (bound.isPresent() && paloAlto) {

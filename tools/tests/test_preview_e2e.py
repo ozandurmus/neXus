@@ -2398,3 +2398,42 @@ def test_failed_test_report_keeps_the_failing_step(monkeypatch, fetch_fails):
     preview.report_failed_tests(ROOT, "ns", "job")
     line = preview.failure_line(preview.PreviewFailure("OTHER", "RuntimeError"))
     assert "step=wait e2e job" in line and "step=logs" not in line
+
+
+CUT_OUTPUT = ("PREVIEW DB SOURCE: golden reason=GOLDEN_CURRENT\nTIMING preview_database 61.2\n")
+
+
+@pytest.mark.parametrize("code,output,expected", [
+    (255, CUT_OUTPUT, "PREVIEW E2E: INFRA output ended after preview_database, exit 255"),
+    (0, "", "PREVIEW E2E: INFRA output ended after no phase, exit 0"),
+    (1, CUT_OUTPUT + "TIMING preview_build_e2e 3.0\n", "PREVIEW E2E: INFRA output ended after preview_build_e2e, exit 1"),
+    (1, CUT_OUTPUT + "PREVIEW E2E: FAIL phase=preview_e2e step=synthetic\n", None),
+    (0, CUT_OUTPUT + "PREVIEW E2E: PASS\n", None),
+])
+def test_output_without_a_verdict_is_reported_as_infrastructure(monkeypatch, capsys, code, output, expected):
+    address = ".".join(["192", "0", "2", "7"])
+    monkeypatch.setattr(sa, "_git", lambda *a, **kw: "")
+    monkeypatch.setattr(sa.subprocess, "run", lambda *a, **kw: subprocess.CompletedProcess(
+        a, code, output, "ssh: connect to host " + address + " port 22: Connection refused\n"))
+    try:
+        sa._preview_e2e(ROOT, COMMIT)
+    except SystemExit as stop:
+        assert str(stop) == "preview e2e failed; stopped before PR merge"
+    captured = capsys.readouterr()
+    infra = [line for line in captured.out.splitlines() if line.startswith("PREVIEW E2E: INFRA")]
+    assert infra == ([expected] if expected else [])
+    assert address not in captured.out + captured.err
+
+
+def test_phase_names_with_a_digit_pass_both_filters(monkeypatch, capsys):
+    lines = ["TIMING preview_e2e 1.5", "TIMING preview_build_e2e 2"]
+    monkeypatch.setattr(sa, "_git", lambda *a, **kw: "")
+    monkeypatch.setattr(sa.subprocess, "run", lambda *a, **kw: subprocess.CompletedProcess(
+        a, 0, "\n".join(lines + ["PREVIEW E2E: PASS"]) + "\n", ""))
+    sa._preview_e2e(ROOT, COMMIT)
+    assert set(lines) <= set(capsys.readouterr().out.splitlines())
+    monkeypatch.undo()
+    source = (ROOT / "tools/e2e/hosta_preview_e2e.sh").read_text()
+    program = source[source.index("awk '") + 5:source.rindex("'")]
+    out = subprocess.run(["awk", program], input="\n".join(lines) + "\n", capture_output=True, text=True, check=True)
+    assert out.stdout.splitlines() == lines
