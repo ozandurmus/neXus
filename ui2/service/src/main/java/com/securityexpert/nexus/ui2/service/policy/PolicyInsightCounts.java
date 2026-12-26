@@ -34,8 +34,10 @@ public final class PolicyInsightCounts {
      * were unresolved for them are now judged.
      * Version 6 (2026-12-26): a cluster object's addresses are read from its members (amendment G1 second source), so the
      * shadowing counts of version 5 mean something else.
+     * Version 7 (PO 2026-12-26): an allow rule with a large network in source and in destination is High, and a large IPv4
+     * range counts as a large network, so the I6 counts of version 6 mean something else.
      */
-    public static final int DEFINITION_VERSION = 6;
+    public static final int DEFINITION_VERSION = 7;
 
     /** Engine sentence or word -> closed reason code; one constant (contract U3), enumerated from source. */
     static final Map<String, String> REASON_CODES = reasonCodes();

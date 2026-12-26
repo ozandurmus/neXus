@@ -87,3 +87,19 @@ never entered the score and still do not. Palo Alto has no access-role object cl
 Implementation: `PolicyRuleMetrics` (decisions 3-4, wildcard reason), `CheckPointPolicyMapper`, `CpObjectTypes`,
 `PolicyNormalization`, `PolicyRuleQuery`, `PolicyQueryService.breadthObjects`, `PolicyHygiene`; tests in
 `PolicyPermissivenessCheckPointShapesTest` and `PolicyMappersTest.checkpointAddressRangesCarryTheirFirstAndLastAddresses`.
+
+## 6. Addendum — 2026-12-26: a large network on both sides
+
+**Status: RATIFIED — PO APPROVED (chat, 2026-12-26: "Evet sayılsın").** The Product Owner showed an allow rule with a
+/8 and a /16 in source and in destination and six named services that was Medium (2 points) and so missing from the
+broad list.
+
+5. **Large network on both sides.** An allow rule with a Large CIDR in source and in destination gets 2 more points, so
+   it is High (1 + 1 + 2 = 4) whatever its service is. Deny and drop rules keep the table of section 2.
+6. **Large range.** An IPv4 address range of at least 65,536 addresses (the size of a /16) counts as a Large CIDR of its
+   field, 1 point. Before, a range never got a point.
+
+Approximate effect measured on the 110 stored policies before the change: about 700 High allow rules become about 810.
+
+Implementation: `PolicyRuleMetrics` (`LARGE_BOTH_SIDES_POINTS`, `largeRange`), `PolicyInsightCounts.DEFINITION_VERSION` 7
+(every stored count is due again; no re-collection), test `PolicyPermissivenessCausesTest.largeNetworksOnBothSidesOfAnAllowRuleAreHigh`.

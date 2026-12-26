@@ -138,8 +138,9 @@ final class PolicyRuleMetrics {
     /**
      * Scoring per PO_DECISION_RECORD_2026_10_20_POLICY_PERMISSIVENESS_SCORING.md (documented in
      * POLICY_HYGIENE_W1_A_NOTES.md): Any source, Any destination and Any service 3 points each; Any application 1 point,
-     * but 0 when the service is specific or application-default; each Large CIDR (IPv4 prefix <= 16) or Broad service
-     * range (>= 1024 ports) 1 point; 0 Low, 1-3 Medium, >= 4 High. Any unassessable selector makes the verdict Unknown
+     * but 0 when the service is specific or application-default; each Large CIDR (IPv4 prefix <= 16, or an IPv4 range of
+     * at least 65,536 addresses) or Broad service range (>= 1024 ports) 1 point; an allow rule with a Large CIDR in source
+     * and in destination {@link #LARGE_BOTH_SIDES_POINTS} more (PO 2026-12-26, section 6 of the record); 0 Low, 1-3 Medium, >= 4 High. Any unassessable selector makes the verdict Unknown
      * irrespective of the score, and the Unknown names its causes. {@code vendor} "PAN" enables the predefined rule.
      * Check Point (any vendor but PAN), addendum of the same record: an access role is a specific selection (0 points,
      * {@link #ACCESS_ROLE}); a security zone adds 1 point once per rule ({@link #ZONE}).
@@ -165,9 +166,45 @@ final class PolicyRuleMetrics {
         for (String field : List.of("source", "destination", "service")) if (reasons.contains("Any " + field)) score += 3;
         if (reasons.contains("Any application")) score += 1;
         score += (int) reasons.stream().filter(s -> s.startsWith("Large ") || s.startsWith("Broad ") || s.equals(ZONE)).count();
+        if (reasons.contains("Large CIDR in source") && reasons.contains("Large CIDR in destination") && allows(r)) score += LARGE_BOTH_SIDES_POINTS;
         if (known && score == 0 && !reasons.contains(ANY_APPLICATION_SPECIFIC_SERVICE)) reasons.add(NO_BROAD);
         reasons.addAll(gaps);
         return permissiveness(!known ? "Unknown" : score >= 4 ? "High" : score >= 1 ? "Medium" : "Low", List.copyOf(reasons), score);
+    }
+    /** PO 2026-12-26: a large network on both sides of an allow rule is High (1 + 1 + 2 = 4) whatever the service is. */
+    static final int LARGE_BOTH_SIDES_POINTS = 2;
+    /** The size of an IPv4 /16: from here on a range counts as a Large CIDR. */
+    private static final long LARGE_ADDRESSES = 65_536;
+    private static final Set<String> ALLOW_ACTIONS = Set.of("accept", "allow", "permit");
+    private static boolean allows(Rule r) {
+        return r.action() != null && ALLOW_ACTIONS.contains(r.action().strip().toLowerCase(java.util.Locale.ROOT));
+    }
+    /** Whether an object is one IPv4 range (Check Point first/last pair, or {@code ip-range: a-b}) of at least {@link #LARGE_ADDRESSES}. */
+    private static boolean largeRange(List<String> values) {
+        String first = null, last = null;
+        for (String v : values) {
+            if (v.startsWith("ip-range: ")) {
+                String[] ends = v.substring(10).split("-");
+                if (ends.length == 2 && wide(ends[0], ends[1])) return true;
+            } else if (v.startsWith("ipv4-address-first: ") || v.startsWith("ip-address-first: ")) first = v.substring(v.indexOf(": ") + 2);
+            else if (v.startsWith("ipv4-address-last: ") || v.startsWith("ip-address-last: ")) last = v.substring(v.indexOf(": ") + 2);
+        }
+        return first != null && last != null && wide(first, last);
+    }
+    private static boolean wide(String first, String last) {
+        long from = ipv4(first), to = ipv4(last);
+        return from >= 0 && to >= from && to - from + 1 >= LARGE_ADDRESSES;
+    }
+    /** The address as a number, or -1 when the text is not a dotted IPv4 address. */
+    private static long ipv4(String text) {
+        String[] parts = text.strip().split("\\.", -1);
+        if (parts.length != 4) return -1;
+        long value = 0;
+        for (String part : parts) {
+            if (!part.matches("[0-9]{1,3}") || Integer.parseInt(part) > 255) return -1;
+            value = value * 256 + Integer.parseInt(part);
+        }
+        return value;
     }
     /** The gaps after which a cell may still stand for "any": a reference whose identity is not established. */
     private static final Set<String> UNREAD_FOR_ANY = Set.of(BUDGET, NOT_COLLECTED, APPLICATION_NOT_COLLECTED, SERVICE_NOT_COLLECTED,
@@ -237,6 +274,7 @@ final class PolicyRuleMetrics {
         }
         if (o.members().isEmpty() && o.values().isEmpty())
             return fail(gaps, Set.of("group", "address-group", "service-group", "application-group").contains(o.type()) ? EMPTY_GROUP : NO_VALUES);
+        if (largeRange(o.values())) reasons.add("Large CIDR in " + field);
         for (String v : o.values()) {
             if (--budget[0] < 0) return fail(gaps, BUDGET);
             if (v.startsWith("fqdn:")) return fail(gaps, FQDN);
