@@ -9,7 +9,7 @@ import { NetworkMapPanel, coverageLines, shortCountsLine } from "../src/product-
 import { cardPlace } from "../src/product-modules/policy/networkmap/SwitchCard";
 import { makeWord } from "../src/shared-domain/ProductIcons";
 import { evidenceLine, reasonLines } from "../src/product-modules/policy/networkmap/SwitchView";
-import { CARD_WIDTH, MARGIN, PITCH, layoutSwitches, type Rect, type SwitchLayout } from "../src/product-modules/policy/networkmap/switchLayout";
+import { CARD_WIDTH, MARGIN, PITCH, TALL_WIDTH, layoutSwitches, type Rect, type SwitchLayout } from "../src/product-modules/policy/networkmap/switchLayout";
 import { corePairs } from "../src/product-modules/policy/networkmap/corePair";
 import { buildSwitchModel, fitName, shortAddress, siteGroups, unplacedBalancers } from "../src/product-modules/policy/networkmap/switchModel";
 
@@ -142,6 +142,8 @@ function large(): TopologyMapResponse {
 }
 
 const modelOf = (data: TopologyMapResponse) => buildSwitchModel(data, data.middle!);
+/** Every firewall asked for, so that no box under a core stays closed. */
+const everything = (model: ReturnType<typeof modelOf>) => new Set(model.boxes.map((b) => `fw:${b.key}`));
 
 function boxesOf(layout: SwitchLayout): (Rect & { readonly what: string })[] {
   return [
@@ -242,9 +244,10 @@ describe("the simple map's model and places", () => {
       const model = modelOf(data);
       for (const width of [1900, 1520, 1100, 700]) {
         for (const { site } of siteGroups(model)) {
-          const layout = layoutSwitches(model, { width, site });
-          expect(crossings(layout)).toEqual([]);
-          expect(overlaps(layout)).toEqual([]);
+          for (const layout of [layoutSwitches(model, { width, site }), layoutSwitches(model, { width, site, reveal: everything(model) })]) {
+            expect(crossings(layout)).toEqual([]);
+            expect(overlaps(layout)).toEqual([]);
+          }
         }
       }
     }
@@ -252,11 +255,12 @@ describe("the simple map's model and places", () => {
 
   it("wraps rows to the width and still draws every firewall once", () => {
     const model = modelOf(large());
-    const layout = layoutSwitches(model, { width: 1100 });
+    const layout = layoutSwitches(model, { width: 1100, reveal: everything(model) });
     const rows = new Set(layout.firewalls.map((f) => f.y));
     expect(rows.size).toBeGreaterThan(3);
     expect(Math.max(...layout.firewalls.map((f) => f.x + f.width))).toBeLessThanOrEqual(layout.width);
-    const keys = siteGroups(model).flatMap((s) => layoutSwitches(model, { width: 1100, site: s.site }).firewalls.map((f) => f.key));
+    const keys = siteGroups(model)
+      .flatMap((s) => layoutSwitches(model, { width: 1100, site: s.site, reveal: everything(model) }).firewalls.map((f) => f.key));
     expect(keys.sort()).toEqual(model.boxes.filter((b) => b.connections.length).map((b) => b.key).sort());
   });
 
@@ -419,7 +423,9 @@ describe("the simple map screen", () => {
     getTopologyMap.mockResolvedValue(large());
     themed();
     await canvas();
-    expect(screen.getAllByTestId(/^switch-fw-/).length).toBeGreaterThan(70);
+    // The core's own firewalls are drawn; those of a closed box under it are counted on the box.
+    expect(screen.getAllByTestId(/^switch-fw-/).length).toBeGreaterThanOrEqual(60);
+    expect(screen.getAllByTestId("map-box-count").length).toBeGreaterThan(10);
   });
 
   it("shows today's map with the reason when the answer has no middle", async () => {
@@ -1283,7 +1289,7 @@ describe("the core pair stands in the middle", () => {
     }
   });
 
-  it("gives the core's own firewalls a column of the same row", () => {
+  it("puts the core's own firewalls under the row, fed down the left edge and never across a box", () => {
     const data = coreEstate();
     const middle = data.middle!;
     const own = [1, 2].map((i) => node(`n-own-${i}`, "check_point", `FW-TANGO-own-${i}`));
@@ -1295,10 +1301,7 @@ describe("the core pair stands in the middle", () => {
     const row = PAIRS.map((i) => layout.devices.find((d) => d.id === `md-p${i}`)!);
     const cards = layout.firewalls.filter((f) => f.key.startsWith("cl-own"));
     expect(cards).toHaveLength(2);
-    for (const card of cards) {
-      expect(card.y).toBeGreaterThan(coreOf(layout).y);
-      expect(card.x).toBeGreaterThan(Math.max(...row.map((d) => d.x + d.width)));
-    }
+    for (const card of cards) expect(card.y).toBeGreaterThan(Math.max(...row.map((d) => d.y + d.height)));
     for (const [i, d] of row.entries()) expect(linkTo(layout, `md-p${i + 1}`).points).toHaveLength(2);
     expect([...crowding(layout), ...overlaps(layout), ...crossings(layout)]).toEqual([]);
   });
@@ -1359,5 +1362,153 @@ describe("the core pair stands in the middle", () => {
     expect(tie()).not.toBeNull();
     fireEvent.blur(router);
     expect(tie()).toBeNull();
+  });
+});
+
+// ---- the measured shape of a large site -----------------------------------------------------------------------------
+
+const NEIGHBOURS = ["p1", "p2", "p3", "p4", "p5", "p6", "p7", "p8", "p9", "x1", "x2"];
+const HELD: Readonly<Record<string, number>> = { p1: 4, p2: 2, p3: 2, p4: 2, p5: 2, p6: 2, p7: 2, p8: 2, p9: 2, x1: 3, x2: 1 };
+/** Seven networks with load balancers between two of the core's firewalls; the first two between the same two. */
+const BETWEEN: readonly (readonly [number, number])[] = [[0, 1], [0, 1], [3, 4], [6, 7], [9, 10], [11, 12], [13, 14]];
+
+/**
+ * A core pair with 15 firewalls, nine of them also on one of three outside switches; nine switch pairs and two fabrics
+ * joined to the core, each with firewalls of its own; seven balancer networks between firewalls.
+ */
+function measured(): TopologyMapResponse {
+  const data = estate();
+  const own = Array.from({ length: 15 }, (_, i) => node(`n-c${nn(i)}`, VENDORS[i % 4], `FW-TANGO-${nn(i)}`));
+  const held = NEIGHBOURS.flatMap((id) => Array.from({ length: HELD[id] }, (_, i) => node(`n-${id}k${i}`, VENDORS[i % 4], `FW-JULIET-${id}-${i}`)));
+  const nodes = [...own, ...held];
+  const outer = [1, 2, 3];
+  return {
+    ...data, nodes,
+    networks: BETWEEN.map(([a, b], i) => ({ segment_id: `ts-${i}`, segment_kind: "SHARED", network: `203.0.113.${i * 32}/27`, node_ids: [own[a].node_id, own[b].node_id] })),
+    middle: {
+      ...data.middle!,
+      devices: [
+        device("md-core", "switch", "SW-CORE"),
+        ...outer.map((i) => device(`md-o${i}`, "switch", `SW-OUTER-${nn(i)}`)),
+        ...NEIGHBOURS.map((id) => device(`md-${id}`, id.startsWith("x") ? "aci" : "switch", `SW-${id.toUpperCase()}-SIERRA`,
+          id.startsWith("x") ? { members: [] } : {})),
+        ...BETWEEN.map((_, i) => device(`md-lb${i}`, "load_balancer", `LB-KILO-${nn(i)}`)),
+      ],
+      gateways: [
+        gateway("g-c", "md-core", "192.0.2.1"),
+        ...outer.map((i) => gateway(`g-o${i}`, `md-o${i}`, `198.51.100.${i}`, { outside: true })),
+        ...NEIGHBOURS.map((id, i) => gateway(`g-${id}`, `md-${id}`, `192.0.2.${i + 2}`)),
+      ],
+      attachments: [
+        ...own.map((n, i) => attach("g-c", n.node_id, `192.0.2.${20 + i}`)),
+        ...own.slice(0, 9).map((n, i) => attach(`g-o${Math.floor(i / 3) + 1}`, n.node_id, `198.51.100.${20 + i}`)),
+        ...held.map((n, i) => attach(`g-${n.node_id.slice(2).split("k")[0]}`, n.node_id, `192.0.2.${100 + i}`)),
+      ],
+      links: [...NEIGHBOURS.map((id) => link("md-core", `md-${id}`)), ...outer.map((i) => link(`md-o${i}`, "md-core"))],
+      networks_of: BETWEEN.map((_, i) => ({ device_id: `md-lb${i}`, network_id: `ts-${i}`, address: `203.0.113.${i * 32 + 2}`, evidence: "DEVICE_READ", floating: false })),
+      unit_sites: nodes.map((n) => ({ node_id: n.node_id, site: "North" })),
+      standby_copies: [], next_hops: [], coverage: [],
+    },
+  };
+}
+
+describe("the core's neighbours stand beside each other with their own lines", () => {
+  const rowOf = (layout: SwitchLayout) => NEIGHBOURS.map((id) => layout.devices.find((d) => d.id === `md-${id}`)!);
+  const coreLinks = (layout: SwitchLayout) => layout.lines.filter((l) => l.link && l.ends.includes("dev:md-core"));
+  const sound = (layout: SwitchLayout) => [...crowding(layout), ...overlaps(layout), ...crossings(layout)];
+  /** The x of the stretch of a link that reaches the core. */
+  const coreX = (line: SwitchLayout["lines"][number]) =>
+    (line.link!.a === "md-core" ? line.points[0][0] : line.points[line.points.length - 1][0]);
+
+  it("stays about two screens high at 1700 px, every link of the core its own short path", () => {
+    const layout = layoutSwitches(modelOf(measured()), { width: 1700 });
+    expect(layout.height).toBeLessThanOrEqual(2400);
+    const core = layout.devices.find((d) => d.id === "md-core")!;
+    const row = rowOf(layout);
+    expect(row.every((d) => d.tall && d.width === TALL_WIDTH && d.height > 0.7 * d.width)).toBe(true);
+    const ys = [...new Set(row.map((d) => d.y))].sort((a, b) => a - b);
+    expect(ys).toHaveLength(2);
+    expect(ys[0] - (core.y + core.height)).toBeLessThan(60);
+    const links = coreLinks(layout);
+    expect(links).toHaveLength(NEIGHBOURS.length + 3);
+    for (const line of links) {
+      expect(line.routed).toBeFalsy();
+      // Straight, or bent once on the way from the box.
+      expect(line.points.length).toBeLessThanOrEqual(3);
+    }
+    expect(new Set(links.filter((l) => l.link!.a === "md-core").map(coreX)).size).toBe(NEIGHBOURS.length);
+    expect(sound(layout)).toEqual([]);
+    expect(layout.firewalls.filter((f) => f.key.startsWith("cl-c"))).toHaveLength(15);
+  });
+
+  it("makes one card of two networks between the same two firewalls, and leaves no hole in a column", () => {
+    const layout = layoutSwitches(modelOf(measured()), { width: 1700 });
+    const cards = layout.sides.filter((s) => s.network);
+    expect(cards).toHaveLength(6);
+    expect(cards.find((s) => s.deviceIds.length === 2)).toMatchObject({ network: "2 networks", networks: ["203.0.113.0/27", "203.0.113.32/27"] });
+    // In the column under each outside switch the cards stand two beside each other; only the last row may be short.
+    for (const id of [1, 2, 3].map((i) => `md-o${i}`)) {
+      const top = layout.devices.find((d) => d.id === id)!;
+      const inside = [...layout.firewalls, ...cards].filter((r) => r.x >= top.x && r.x + r.width <= top.x + top.width
+        && r.y > top.y && r.y < layout.devices.find((d) => d.id === "md-core")!.y);
+      const rows = [...new Set(inside.map((r) => r.y))].sort((a, b) => a - b).map((y) => inside.filter((r) => r.y === y).length);
+      expect(rows.slice(0, -1).every((n) => n >= 2)).toBe(true);
+      expect(rows.length).toBeLessThanOrEqual(Math.ceil(inside.length / 2));
+    }
+  });
+
+  it("draws the firewalls of a box only while it is open, at any width and with all of them open", () => {
+    const model = modelOf(measured());
+    const ids = NEIGHBOURS.map((id) => `md-${id}`);
+    for (const width of [1700, 1100, 700]) {
+      const closed = layoutSwitches(model, { width, open: new Map(ids.map((id) => [id, false])) });
+      expect(closed.firewalls.filter((f) => !f.key.startsWith("cl-c"))).toEqual([]);
+      expect(rowOf(closed).every((d) => d.fold!.open === false && d.fold!.keys.length > 0)).toBe(true);
+      const all = layoutSwitches(model, { width, open: new Map(ids.map((id) => [id, true])) });
+      expect(all.firewalls).toHaveLength(model.boxes.length);
+      expect([...sound(closed), ...sound(all)]).toEqual([]);
+      // Nothing of the row moves when a box opens.
+      expect(rowOf(all).map((d) => [d.x, d.y])).toEqual(rowOf(closed).map((d) => [d.x, d.y]));
+    }
+    // By itself a box opens only while the height goal holds.
+    expect(layoutSwitches(model, { width: 1700 }).height).toBeLessThanOrEqual(2400);
+  });
+
+  it("opens and closes a box by mouse and by keyboard, and says its firewalls while it is closed", async () => {
+    getTopologyMap.mockResolvedValue(measured());
+    themed();
+    await canvas();
+    const box = () => screen.getByTestId("switch-device-md-p1");
+    const button = () => within(box()).getAllByRole("button")[0];
+    const drawn = () => screen.queryByTestId("switch-fw-cl-p1k0");
+    const open = () => box().getAttribute("data-open") === "true";
+    const first = open();
+    expect(!!drawn()).toBe(first);
+    fireEvent.click(button());
+    expect(open()).toBe(!first);
+    expect(!!drawn()).toBe(!first);
+    fireEvent.keyDown(button(), { key: "Enter" });
+    expect(open()).toBe(first);
+    if (open()) fireEvent.click(button());
+    expect(drawn()).toBeNull();
+    expect(button()).toHaveAttribute("aria-expanded", "false");
+    fireEvent.keyDown(window, { key: "Escape" });
+    fireEvent.mouseEnter(button());
+    expect(screen.getByTestId("switch-card")).toHaveTextContent("4 firewalls not drawn: FW-JULIET-p1-0, FW-JULIET-p1-1");
+  });
+
+  it("opens the box that holds a search hit", async () => {
+    getTopologyMap.mockResolvedValue(measured());
+    themed();
+    await canvas();
+    const box = screen.getByTestId("switch-device-md-p1");
+    if (box.getAttribute("data-open") === "true") fireEvent.click(within(box).getAllByRole("button")[0]);
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(screen.queryByTestId("switch-fw-cl-p1k0")).not.toBeInTheDocument();
+    search("FW-JULIET-p1-0");
+    expect(fw("p1k0")).toHaveAttribute("data-match", "true");
+    expect(screen.queryByRole("list", { name: "Matches not drawn here" })).not.toBeInTheDocument();
+    search("");
+    expect(screen.queryByTestId("switch-fw-cl-p1k0")).not.toBeInTheDocument();
   });
 });

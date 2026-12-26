@@ -4,9 +4,10 @@
  *
  * From the top: the middle devices with an outside gateway and the gateways no device is known for; the firewalls that hang on them; the middle device with the
  * most firewalls; the firewalls that hang only on it; then the other switches and ACI fabrics with their own firewalls.
- * A site with a core pair (`corePair.ts`) has it in the middle at full width, and directly under it in one row the
- * switches and fabrics joined to it, each with its firewalls, the core's own firewalls in a column of that row; the drawing
- * grows wider rather than wrap that row. What has no link to the core stands after it.
+ * A core pair (`corePair.ts`), or a core that joins many switches and fabrics, has them directly under it as narrow, tall
+ * boxes in one row (two staggered rows when more than `ONE_ROW` do not fit), each joined by its own straight line. Their
+ * firewalls stand in a column under them only while the box is open; the core's own firewalls follow below, fed down the
+ * left edge. The drawing grows wider rather than wrap a row. What has no link to the core stands after it.
  * Load balancers stand left, beside what they serve (those with nothing drawn to stand beside are only listed), routers
  * and the other sites right. Every box keeps the frame's margin. A connection that would need a line across a box is a
  * mark naming it instead. A row that wraps repeats its port as a rail fed from the box's side, so that no line crosses
@@ -41,10 +42,20 @@ const NAMING_WIDTH = 440;
 /** A port reaches a little past its cards, so that an address fits on a port of one card. */
 export const PORT_REACH = 6;
 const MIN_MAIN = 2 * PITCH + 2 * GUTTER;
-/** In the row under a core pair a column of firewalls gets another card beside it before it grows past this many. */
-const CORE_ROW_DEPTH = 6;
-/** A box of that row is not widened past this. */
-const CORE_ROW_WIDEST = 520;
+/** A core that joins at least this many switches and fabrics holds them in one row under it, core pair or not. */
+const HUB_MIN_JOINS = 4;
+/** Up to this many boxes under such a core are never split into two rows. */
+const ONE_ROW = 10;
+/** A box of that row, and the step from one to the next: its column of firewalls fits into one step. */
+export const TALL_WIDTH = 144;
+export const TALL_HEIGHT = 112;
+const TALL_PITCH = 160;
+const TALL_GAP = TALL_PITCH - TALL_WIDTH;
+const TALL_ROW_GAP = 28;
+/** Above a card of such a column, for its address. */
+const STACK_GAP = 24;
+/** A box is opened by itself only while the drawing stays at most this high: about two screens. */
+export const HEIGHT_GOAL = 2200;
 const columnWidth = (columns: number) => columns * PITCH - CARD_GAP + 2 * GUTTER;
 
 export type Tone = "outside" | "inside" | "aci" | "lb" | "plain";
@@ -59,6 +70,15 @@ export interface PlacedDevice extends Rect {
   readonly linkedTo: readonly string[];
   /** The firewalls on this device when none of them hangs under it, so that its box is not empty. */
   readonly elsewhere: readonly string[];
+  /** A narrow, tall box of the row under a core. */
+  readonly tall?: boolean;
+  /** Set when the box holds firewalls that stand nowhere else: which, and whether they are drawn under it. */
+  readonly fold?: Fold;
+}
+export interface Fold {
+  /** The box keys of those firewalls. */
+  readonly keys: readonly string[];
+  readonly open: boolean;
 }
 export interface PlacedPort extends Rect {
   readonly id: string;
@@ -78,8 +98,10 @@ export interface PlacedSide extends Rect {
   readonly id: string;
   readonly kind: "load_balancer" | "router";
   readonly deviceIds: readonly string[];
-  /** Set for the one box of a network's load balancers: the network's prefix, or "network UNKNOWN". */
+  /** Set for the one box of a network's load balancers: the network's prefix, "network UNKNOWN", or how many networks. */
   readonly network?: string;
+  /** Every prefix of a box made of several networks' load balancers between the same firewalls. */
+  readonly networks?: readonly string[];
   /** Set for a box that stands in a row of firewall cards: the holding firewalls no line reaches, by name. */
   readonly alsoOn?: readonly string[];
 }
@@ -146,11 +168,12 @@ interface Hung {
   readonly between?: Between[];
 }
 
-/** The load balancers of one network that two or more firewalls hold. */
+/** The load balancers that the same two or more firewalls hold, over one network or several. */
 interface Between {
   readonly id: string;
   readonly ids: readonly string[];
   readonly network: string;
+  readonly networks?: readonly string[];
   readonly holders: readonly string[];
 }
 
@@ -159,7 +182,10 @@ type Slot = { readonly hung: Hung } | { readonly between: Between };
 
 const slotCount = (hung: readonly Hung[]) => hung.reduce((n, h) => n + 1 + (h.between?.length ?? 0), 0);
 
-/** The rows of a column: a firewall, its boxes and the partner that follows it stay in one row where they fit. */
+/**
+ * The rows of a column: a firewall, its boxes and the partner that follows it stay in one row where they fit. No row is
+ * left short while a later card fits into it, and what is longer than a row runs on into the next.
+ */
 function slotRows(hung: readonly Hung[], columns: number): Slot[][] {
   const units: Slot[][] = [];
   let joined = false;
@@ -171,10 +197,18 @@ function slotRows(hung: readonly Hung[], columns: number): Slot[][] {
     joined = !!next && !!h.between?.some((b) => b.holders.includes(next.box.key));
   });
   const rows: Slot[][] = [];
-  for (const unit of units) {
-    const last = rows[rows.length - 1];
-    if (last && last.length + unit.length <= columns) { last.push(...unit); continue; }
-    for (let k = 0; k < unit.length; k += columns) rows.push(unit.slice(k, k + columns));
+  while (units.length) {
+    const row: Slot[] = [];
+    while (row.length < columns && units.length) {
+      const room = columns - row.length;
+      if (units[0].length > columns) row.push(...units[0].splice(0, room));
+      else {
+        const i = units.findIndex((unit) => unit.length <= room);
+        if (i < 0) break;
+        row.push(...units.splice(i, 1)[0]);
+      }
+    }
+    rows.push(row);
   }
   return rows;
 }
@@ -184,8 +218,8 @@ interface Draft {
   lines: PlacedLine[];
   pills: PlacedPill[];
   firewalls: (PlacedFirewall & { readonly alsoOn: string[] })[];
-  /** Load balancer boxes in the rows of cards. */
-  between: { readonly box: PlacedSide; readonly holders: readonly string[] }[];
+  /** Load balancer boxes in the rows of cards; `near` are the holders right above or below one in a column. */
+  between: { readonly box: PlacedSide; readonly holders: readonly string[]; readonly near?: string[] }[];
   /** Lines from a column's last row down to the device below, finished when that device's height is known. */
   down: { card: Rect; hung: Hung; group: number }[];
 }
@@ -228,6 +262,8 @@ const barOf = (run: { readonly left: number; readonly right: number }, y: number
  */
 function hangColumn(model: SwitchModel, draft: Draft, hung: readonly Hung[], at: {
   readonly x: number; readonly width: number; readonly top: number; readonly columns: number; readonly group: number;
+  /** The device's lower edge when the column stands further down: every row is then a rail fed from there. */
+  readonly from?: number;
 }, pendingRails: ((lowerTop: number) => void)[]): number {
   let bottom = at.top;
   const inner = at.width - 2 * GUTTER;
@@ -237,31 +273,28 @@ function hangColumn(model: SwitchModel, draft: Draft, hung: readonly Hung[], at:
     const last = k === rows.length - 1;
     const rowWidth = row.length * PITCH - CARD_GAP;
     const start = at.x + GUTTER + Math.max(0, (inner - rowWidth) / 2);
-    const railY = k === 0 ? at.top - PORT_HEIGHT / 2 : bottom + ROW_GAP;
+    const rail = k > 0 || at.from !== undefined;
+    const railY = k > 0 ? bottom + ROW_GAP : at.from !== undefined ? at.top : at.top - PORT_HEIGHT / 2;
     const portBottom = railY + PORT_HEIGHT;
     const cardY = portBottom + STEM;
     const cards = row.flatMap((slot, i) => ("hung" in slot
       ? [{ hung: slot.hung, x: start + i * PITCH, port: primaryPort(slot.hung.box, slot.hung.upper) }] : []));
     row.forEach((slot, i) => {
       if (!("between" in slot)) return;
-      const { id, ids, network, holders } = slot.between;
-      draft.between.push({
-        holders,
-        box: { id, kind: "load_balancer", deviceIds: ids, network, x: start + i * PITCH, y: cardY, width: CARD_WIDTH, height: CARD_HEIGHT },
-      });
+      draft.between.push(betweenBox(slot.between, start + i * PITCH, cardY));
     });
     for (const run of runs(cards)) {
       const upper = cards[0].hung.upper;
       const tone = toneOf(model, upper, run.port);
       const id = `port:${upper}:${run.port}:${at.group}:${k}:${run.left}`;
-      draft.ports.push({ id, port: run.port, deviceId: upper, tone, rail: k > 0, ...barOf(run, railY) });
-      if (k > 0) {
+      draft.ports.push({ id, port: run.port, deviceId: upper, tone, rail, ...barOf(run, railY) });
+      if (rail) {
         const feed = at.x + GUTTER / 2;
         const over = railY - 8;
         const centre = run.centres[0];
         draft.lines.push({
           id: `feed:${id}`, tone, ends: [`dev:${upper}`, id], needs: [`dev:${upper}`], any: [`gw:${run.port}`],
-          points: [[feed, at.top], [feed, over], [centre, over], [centre, railY]],
+          points: [[feed, at.from ?? at.top], [feed, over], [centre, over], [centre, railY]],
         });
       }
     }
@@ -314,6 +347,75 @@ function hangColumn(model: SwitchModel, draft: Draft, hung: readonly Hung[], at:
   return bottom;
 }
 
+const betweenBox = ({ id, ids, network, networks, holders }: Between, x: number, y: number) => ({
+  holders,
+  box: {
+    id, kind: "load_balancer" as const, deviceIds: ids, network, ...(networks ? { networks } : {}), x, y, width: CARD_WIDTH, height: CARD_HEIGHT,
+  },
+});
+
+/**
+ * The firewalls of an open box under a core: one column of cards under it, one port bar for each of its gateways, fed
+ * down a strip left of the cards. `top` below the box means the column stands further down, on a line straight from it.
+ */
+function hangStack(model: SwitchModel, draft: Draft, hung: readonly Hung[], device: string, box: Rect, top: number): number {
+  const centre = box.x + box.width / 2;
+  const left = centre - CARD_WIDTH / 2;
+  const edge = box.y + box.height;
+  const first = top > edge ? top : edge - PORT_HEIGHT / 2;
+  const feed = centre - TALL_PITCH / 2 + 3;
+  if (first > edge) {
+    draft.lines.push({
+      id: `trunk:${device}`, tone: toneOf(model, device, null), ends: [`dev:${device}`], needs: [`dev:${device}`], any: [],
+      points: [[centre, edge], [centre, first]],
+    });
+  }
+  let y: number = first;
+  /** The gateway's bar the cards now being placed hang on, and its top. */
+  let barPort = "";
+  let barTop: number = first;
+  for (const [i, h] of hung.entries()) {
+    const port = primaryPort(h.box, device);
+    const tone = toneOf(model, device, port);
+    const sameBar = barPort === port;
+    if (!sameBar) {
+      const later = barPort !== "";
+      const barY: number = later ? y + ROW_GAP / 2 : y;
+      const id = `port:${device}:${port}:stack:${barY}`;
+      draft.ports.push({ id, port, deviceId: device, tone, rail: later, ...barOf({ left, right: left + CARD_WIDTH }, barY) });
+      if (later) {
+        draft.lines.push({
+          id: `feed:${id}`, tone, ends: [`dev:${device}`, id], needs: [`dev:${device}`], any: [`gw:${port}`],
+          points: [[feed, first + PORT_HEIGHT / 2], [feed, barY + PORT_HEIGHT / 2], [left - PORT_REACH, barY + PORT_HEIGHT / 2]],
+        });
+      }
+      barPort = port;
+      barTop = barY;
+      y = barY + PORT_HEIGHT;
+    }
+    const card: Rect = { x: left, y: y + STACK_GAP, width: CARD_WIDTH, height: CARD_HEIGHT };
+    draft.firewalls.push({ key: h.box.key, alsoOn: h.also, ...card });
+    draft.lines.push({
+      id: `up:${h.box.key}`, tone, ends: [`fw:${h.box.key}`, `dev:${device}`], needs: [`dev:${device}`, `fw:${h.box.key}`, `gw:${port}`], any: [],
+      points: [[left - PORT_REACH, barTop + PORT_HEIGHT / 2], [feed, barTop + PORT_HEIGHT / 2], [feed, card.y + 40], [left, card.y + 40]],
+    });
+    draft.pills.push({ id: `pill:${h.box.key}:${device}`, x: centre, y: card.y - 11, boxKey: h.box.key, deviceId: device, port, tone });
+    y = card.y + CARD_HEIGHT;
+    // What the card above shares with this one stands between them.
+    for (const b of (sameBar ? hung[i - 1]?.between : undefined) ?? []) {
+      if (b.holders.includes(h.box.key)) draft.between.find((d) => d.box.id === b.id)?.near?.push(h.box.key);
+    }
+    let from = h.box.key;
+    for (const b of h.between ?? []) {
+      const top: number = y + STACK_GAP;
+      draft.between.push({ ...betweenBox(b, left, top), near: [from] });
+      y = top + CARD_HEIGHT;
+      from = "";
+    }
+  }
+  return y;
+}
+
 /** Columns for the groups that stand side by side under the top devices: each at least two when there is room. */
 function shareColumns(counts: readonly number[], columns: number): number[] {
   const least = columns >= 2 * counts.length ? 2 : 1;
@@ -332,7 +434,31 @@ function shareColumns(counts: readonly number[], columns: number): number[] {
   return out;
 }
 
-export function layoutSwitches(model: SwitchModel, options: { readonly width: number; readonly site?: string | null }): SwitchLayout {
+export interface LayoutOptions {
+  readonly width: number;
+  readonly site?: string | null;
+  /** Boxes the reader opened or closed, by device id; the others are open while the height goal holds. */
+  readonly open?: ReadonlyMap<string, boolean>;
+  /** `fw:` and `gw:` ids that have to be drawn: a box that holds one is open. */
+  readonly reveal?: ReadonlySet<string>;
+}
+
+export function layoutSwitches(model: SwitchModel, options: LayoutOptions): SwitchLayout {
+  const { width, site } = options;
+  const draw = (opened: ReadonlySet<string>) => drawSwitches(model, { width, site }, opened);
+  // By itself: all boxes if the drawing stays in the goal, else those with the fewest firewalls while it does.
+  const folds = draw(new Set()).devices.flatMap((d) => (d.fold ? [{ id: d.id, count: d.fold.keys.length }] : []))
+    .sort((a, b) => a.count - b.count || byText(a.id, b.id));
+  const auto = new Set(folds.map((f) => f.id));
+  if (folds.length && draw(auto).height > HEIGHT_GOAL) {
+    auto.clear();
+    for (const { id } of folds) if (draw(new Set([...auto, id])).height <= HEIGHT_GOAL) auto.add(id);
+  }
+  return drawSwitches(model, options, auto);
+}
+
+/** `auto`: the boxes under a core that are open without the reader having said so. */
+function drawSwitches(model: SwitchModel, options: LayoutOptions, auto: ReadonlySet<string>): SwitchLayout {
   const sites = siteGroups(model);
   const open = sites.find((s) => s.site === options.site) ?? sites[0] ?? { site: null, boxKeys: new Set<string>(), deviceIds: new Set<string>() };
   const devices = [...model.devices.values()].filter((d) => open.deviceIds.has(d.id) && !model.hosted.has(d.id));
@@ -391,6 +517,9 @@ export function layoutSwitches(model: SwitchModel, options: { readonly width: nu
     .sort((a, b) => Number(unnamed(a)) - Number(unnamed(b)) || Number(balancerOrRouter(a)) - Number(balancerOrRouter(b))
       || joins(b) - joins(a) || byFirewalls(a, b))[0] ?? null;
   const bottoms = rest.filter((id) => id !== core).sort(byFirewalls);
+  /** The core that holds what is joined to it in one row under it. */
+  const hub = core && (core === pairCore || (switching(core) && joins(core) >= HUB_MIN_JOINS)) ? core : null;
+  const joined = hub ? bottoms.filter((id) => neighbours(hub).some((n) => n.id === id)) : [];
 
   // ---- which firewall hangs where ----
   const attachedBalancer = (box: FwBox) => towards(box).some((id) => side(id) && model.devices.get(id)!.kind === "load_balancer");
@@ -415,6 +544,14 @@ export function layoutSwitches(model: SwitchModel, options: { readonly width: nu
     }
   }
 
+  // ---- which boxes under the core are open ----
+  const folds = new Map<string, Fold>(joined.filter((id) => bottomHung.get(id)!.length).map((id) => {
+    const wanted = bottomHung.get(id)!.some((h) => options.reveal?.has(`fw:${h.box.key}`))
+      || [...options.reveal ?? []].some((r) => r.startsWith("gw:")
+        && (model.gateways.get(r.slice(3))?.device_id === id || r === `gw:none:${id}`));
+    return [id, { keys: bottomHung.get(id)!.map((h) => h.box.key).sort(byText), open: wanted || (options.open?.get(id) ?? auto.has(id)) }];
+  }));
+
   // ---- load balancers between two firewalls take a slot beside one of them, a partner of the same column next to it ----
   const onNetwork = new Map<string, { network: string | null; nodeIds: readonly string[]; ids: string[] }>();
   for (const d of balancers) {
@@ -424,19 +561,33 @@ export function layoutSwitches(model: SwitchModel, options: { readonly width: nu
     group.ids.push(d.id);
     onNetwork.set(home.segmentId, group);
   }
-  const columnsOfCards = [...topGroups.values(), coreHung, ...bottomHung.values()];
-  for (const [segmentId, group] of onNetwork) {
+  // A column that is closed takes nothing: what it shares then stands at the side.
+  const columnsOfCards = [...topGroups.values(), coreHung, ...[...bottomHung].flatMap(([id, list]) => (folds.get(id)?.open === false ? [] : [list]))];
+  /** The networks the same firewalls hold are one box. */
+  const sameHolders = new Map<string, { holders: string[]; segments: string[] }>();
+  for (const [segmentId, group] of [...onNetwork].sort((a, b) => byText(a[0], b[0]))) {
     const holders = [...new Set(group.ids.flatMap((id) => firewallHolders(model, id)))].sort(byText);
     if (holders.length < 2) continue;
+    const same = sameHolders.get(holders.join("|")) ?? { holders, segments: [] };
+    same.segments.push(segmentId);
+    sameHolders.set(holders.join("|"), same);
+  }
+  for (const { holders, segments } of sameHolders.values()) {
     // The column with most of the holders.
     const mine = (list: readonly Hung[]) => list.filter((h) => holders.includes(h.box.key));
     const list = [...columnsOfCards].sort((a, b) => mine(b).length - mine(a).length)[0];
     const [first, second] = mine(list);
     if (!first) continue;
-    const box = { id: `side:lb:net:${segmentId}`, ids: group.ids, network: group.network ?? "network UNKNOWN", holders };
+    const groups = segments.map((id) => onNetwork.get(id)!);
+    const networks = [...new Set(groups.map((g) => g.network ?? "network UNKNOWN"))].sort(byText);
+    const box = {
+      id: `side:lb:net:${segments[0]}`, ids: [...new Set(groups.flatMap((g) => g.ids))],
+      network: networks.length > 1 ? `${networks.length} networks` : networks[0],
+      ...(networks.length > 1 ? { networks } : {}), holders,
+    };
     const host = list[list.indexOf(first)];
     list[list.indexOf(first)] = { ...host, between: [...(host.between ?? []), box] };
-    onNetwork.delete(segmentId);
+    for (const id of segments) onNetwork.delete(id);
     if (second) pairs.push([first.box.key, second.box.key]);
   }
   /** The partner of a box is moved next to it, after the sorting of its column. */
@@ -450,31 +601,21 @@ export function layoutSwitches(model: SwitchModel, options: { readonly width: nu
     return list;
   };
 
-  // ---- the one row under a core pair: what is joined to it, and last the core's own firewalls (`id` null) ----
-  const joined = pairCore ? bottoms.filter((id) => neighbours(pairCore).some((n) => n.id === id)) : [];
-  const coreRow = (pairCore ? [...joined, ...(coreHung.length ? [null] : [])] : []).map((id) => {
-    const count = slotCount(id === null ? coreHung : bottomHung.get(id)!);
-    const cols = Math.max(1, Math.ceil(count / CORE_ROW_DEPTH));
-    return { id, count, cols, x: 0, width: columnWidth(cols) };
-  });
-  if (coreRow.length) {
-    const used = () => coreRow.reduce((sum, item) => sum + item.width, GROUP_GAP * (coreRow.length - 1));
-    mainWidth = Math.max(mainWidth, used());
+  // ---- the row of tall boxes under the core: one, or two with the second standing in the gaps of the first ----
+  const narrowRow = new Map<string, { x: number; row: number }>();
+  if (joined.length) {
+    const fits = Math.floor((mainWidth - 2 * GUTTER + TALL_GAP) / TALL_PITCH);
+    const two = joined.length > ONE_ROW && joined.length > fits;
+    const inFirst = two ? Math.ceil(joined.length / 2) : joined.length;
+    const span = inFirst * TALL_PITCH - TALL_GAP + (two && joined.length % 2 === 0 ? TALL_PITCH / 2 : 0);
+    mainWidth = Math.max(mainWidth, span + 2 * GUTTER);
     columns = columnsIn(mainWidth);
-    // Room that is left goes first to more cards beside each other where a column is deepest, then to the boxes' names.
-    while (mainWidth - used() >= PITCH) {
-      const deepest = coreRow.filter((i) => i.count > i.cols).sort((a, b) => b.count / b.cols - a.count / a.cols)[0];
-      if (!deepest) break;
-      deepest.cols += 1;
-      deepest.width += PITCH;
-    }
-    const spare = Math.floor((mainWidth - used()) / coreRow.length);
-    let x = mainX;
-    for (const item of coreRow) {
-      item.width += Math.max(0, Math.min(spare, CORE_ROW_WIDEST - item.width));
-      item.x = x;
-      x += item.width + GROUP_GAP;
-    }
+    const start = mainX + GUTTER + Math.floor((mainWidth - 2 * GUTTER - span) / 2);
+    joined.forEach((id, i) => {
+      const row = two ? i % 2 : 0;
+      const at = two ? Math.floor(i / 2) : i;
+      narrowRow.set(id, { x: start + at * TALL_PITCH + row * (TALL_PITCH / 2), row });
+    });
   }
 
   const draft: Draft = { ports: [], lines: [], pills: [], firewalls: [], between: [], down: [] };
@@ -533,7 +674,7 @@ export function layoutSwitches(model: SwitchModel, options: { readonly width: nu
       || byText(portOrder(model, a.box, core), portOrder(model, b.box, core))
       || byText(`${a.below ?? ""}|${a.box.name}|${a.box.key}`, `${b.below ?? ""}|${b.box.name}|${b.box.key}`));
     together(coreHung);
-    bottom = pairCore ? coreTop + DEVICE_HEIGHT : Math.max(coreTop + DEVICE_HEIGHT, hangColumn(model, draft, coreHung, {
+    bottom = hub ? coreTop + DEVICE_HEIGHT : Math.max(coreTop + DEVICE_HEIGHT, hangColumn(model, draft, coreHung, {
       x: mainX, width: mainWidth, top: coreTop + DEVICE_HEIGHT, columns, group: tops.length,
     }, rails));
   }
@@ -542,9 +683,9 @@ export function layoutSwitches(model: SwitchModel, options: { readonly width: nu
   const cardOf = new Map(draft.firewalls.map((f) => [f.key, f]));
   const lastRow = new Set((slotRows(coreHung, columns).at(-1) ?? []).flatMap((s) => ("hung" in s ? [s.hung] : [])));
   const parents = new Map<string, Hung[]>();
-  // Under a core pair the card names its second device; no line runs from the core's column into another box.
+  // Under a core with its row the card names its second device; no line runs from the core's firewalls into another box.
   coreHung.forEach((h) => {
-    if (!h.below || pairCore) return;
+    if (!h.below || hub) return;
     if (!lastRow.has(h)) { h.also.unshift(h.below); return; }
     const list = parents.get(h.below);
     if (list) list.push(h); else parents.set(h.below, [h]);
@@ -557,9 +698,7 @@ export function layoutSwitches(model: SwitchModel, options: { readonly width: nu
   /** A device with no firewall under it names them in its box, which needs the room. */
   const blockWidth = (id: string) => Math.min(mainWidth, Math.max(BLOCK_MIN, blockColumns(id) * PITCH - CARD_GAP + 2 * GUTTER, titleWidth(id),
     bottomHung.get(id)!.length === 0 && model.connected.get(id)?.length ? NAMING_WIDTH : 0));
-  const rows: { id: string; x: number; width: number }[][] = [coreRow.flatMap(({ id, x, width }) => (id ? [{ id, x, width }] : []))];
-  /** The first row another box may be packed into. */
-  const firstPacked = pairCore ? 1 : 0;
+  const rows: { id: string; x: number; width: number }[][] = [[]];
   const parented = bottoms.filter((id) => parents.has(id))
     .sort((a, b) => centreOf(parents.get(a)![0]) - centreOf(parents.get(b)![0]) || byText(a, b));
   const loose = bottoms.filter((id) => !parents.has(id) && !joined.includes(id));
@@ -578,7 +717,7 @@ export function layoutSwitches(model: SwitchModel, options: { readonly width: nu
   for (const id of loose) {
     const width = blockWidth(id);
     let placed = false;
-    for (let r = firstPacked; r < rows.length && !placed; r++) {
+    for (let r = 0; r < rows.length && !placed; r++) {
       let x = mainX;
       for (const other of [...rows[r]].sort((a, b) => a.x - b.x)) {
         if (x + width + GROUP_GAP <= other.x) break;
@@ -590,22 +729,41 @@ export function layoutSwitches(model: SwitchModel, options: { readonly width: nu
   }
   const rowOf = new Map<string, number>();
   let group = tops.length + 1;
-  const own = coreRow.find((item) => item.id === null);
-  const ownBottom = own ? hangColumn(model, draft, coreHung, {
-    x: own.x, width: own.width, top: coreTop + DEVICE_HEIGHT, columns: own.cols, group: tops.length,
-  }, rails) : 0;
-  if (!joined.length) bottom = Math.max(bottom, ownBottom);
+  const byCard = (device: string) => (a: Hung, b: Hung) => byText(portOrder(model, a.box, device), portOrder(model, b.box, device))
+    || byText(`${a.box.name}|${a.box.key}`, `${b.box.name}|${b.box.key}`);
+  // ---- under a core: the tall boxes, the columns of the open ones, then the core's own firewalls ----
+  if (joined.length) {
+    const rowY = (row: number) => coreTop + DEVICE_HEIGHT + CHANNEL + row * (TALL_HEIGHT + TALL_ROW_GAP);
+    for (const [id, at] of narrowRow) placedDevices.set(id, { x: at.x, y: rowY(at.row), width: TALL_WIDTH, height: TALL_HEIGHT });
+    bottom = Math.max(...[...narrowRow.keys()].map((id) => placedDevices.get(id)!.y + TALL_HEIGHT));
+    const lastRowOfBoxes = Math.max(...[...narrowRow.values()].map((at) => at.row));
+    // The columns of the first row stand side by side, those of the second under them: a box's line runs between cards.
+    for (let row = 0; row <= lastRowOfBoxes; row++) {
+      const open = joined.filter((id) => narrowRow.get(id)!.row === row && folds.get(id)?.open);
+      const rowsEnd = rowY(lastRowOfBoxes) + TALL_HEIGHT;
+      const top = row === lastRowOfBoxes && bottom === rowsEnd ? 0 : bottom + ROW_GAP;
+      let end = bottom;
+      for (const id of open) {
+        const box = placedDevices.get(id)!;
+        end = Math.max(end, hangStack(model, draft, together(bottomHung.get(id)!.sort(byCard(id))), id, box, top));
+        group += 1;
+      }
+      bottom = end;
+    }
+    if (coreHung.length) {
+      bottom = hangColumn(model, draft, coreHung, {
+        x: mainX, width: mainWidth, top: bottom + CHANNEL, from: coreTop + DEVICE_HEIGHT, columns, group: tops.length,
+      }, rails);
+    }
+  }
   let rowTop = bottom + CHANNEL;
   rows.filter((row) => row.length).forEach((row, r) => {
-    let rowBottom = Math.max(rowTop + DEVICE_HEIGHT, r === 0 && joined.length ? ownBottom : 0);
+    let rowBottom = rowTop + DEVICE_HEIGHT;
     for (const block of [...row].sort((a, b) => a.x - b.x)) {
       rowOf.set(block.id, r);
       placedDevices.set(block.id, { x: block.x, y: rowTop, width: block.width, height: DEVICE_HEIGHT });
-      const hung = bottomHung.get(block.id)!.sort((a, b) => byText(portOrder(model, a.box, block.id), portOrder(model, b.box, block.id))
-        || byText(`${a.box.name}|${a.box.key}`, `${b.box.name}|${b.box.key}`));
-      rowBottom = Math.max(rowBottom, hangColumn(model, draft, together(hung), {
-        x: block.x, width: block.width, top: rowTop + DEVICE_HEIGHT,
-        columns: coreRow.find((item) => item.id === block.id)?.cols ?? blockColumns(block.id), group: group++,
+      rowBottom = Math.max(rowBottom, hangColumn(model, draft, together(bottomHung.get(block.id)!.sort(byCard(block.id))), {
+        x: block.x, width: block.width, top: rowTop + DEVICE_HEIGHT, columns: blockColumns(block.id), group: group++,
       }, rails));
     }
     bottom = rowBottom;
@@ -663,7 +821,19 @@ export function layoutSwitches(model: SwitchModel, options: { readonly width: nu
     const two = placedDevices.get(second)!;
     let points: [number, number][];
     let routed: boolean;
-    if (one.y === two.y) {
+    const under = first === hub && narrowRow.has(second) ? second : null;
+    const fromTop = second === hub ? tops.indexOf(first) : -1;
+    if (under) {
+      const x = two.x + two.width / 2;
+      points = [[x, one.y + one.height], [x, two.y]];
+      routed = false;
+    } else if (fromTop >= 0 && tops.length > 1 && straight(one, two) === null) {
+      // Out of the top box into the strip beside it, and down to the core.
+      const x = fromTop === 0 ? one.x + one.width + GROUP_GAP / 2 : one.x - GROUP_GAP / 2;
+      const side = fromTop === 0 ? one.x + one.width : one.x;
+      points = [[side, one.y + 46], [x, one.y + 46], [x, two.y]];
+      routed = false;
+    } else if (one.y === two.y) {
       const over = one.y - 8;
       points = [[one.x + one.width - 12, one.y], [one.x + one.width - 12, over], [two.x + 12, over], [two.x + 12, two.y]];
       routed = [...placedDevices.values()].some((r) => r.y === one.y && r.x > one.x && r.x < two.x);
@@ -699,16 +869,19 @@ export function layoutSwitches(model: SwitchModel, options: { readonly width: nu
   const atFirewall: { id: string; card: (typeof draft.firewalls)[number] }[] = [];
   const unplaced = [...unplacedBalancers(model)];
   // A line to each holder that stands right beside its box; the other holders are named in the box.
-  for (const { box, holders } of draft.between) {
+  for (const { box, holders, near } of draft.between) {
     const unlined: string[] = [];
     for (const key of holders) {
       const card = draft.firewalls.find((f) => f.key === key);
       const beside = card && card.y === box.y && Math.abs(card.x - box.x) === PITCH;
-      if (!beside) { unlined.push(model.boxByKey.get(key)!.name); continue; }
+      const stacked = !!card && !!near?.includes(key);
+      if (!card || !(beside || stacked)) { unlined.push(model.boxByKey.get(key)!.name); continue; }
       const y = box.y + 40;
+      const x = box.x + box.width / 2;
       draft.lines.push({
         id: `side:${box.id}:fw:${key}`, tone: "lb", ends: [box.id, `fw:${key}`], needs: [], any: box.deviceIds.map((id) => `dev:${id}`),
-        points: card.x > box.x ? [[box.x + box.width, y], [card.x, y]] : [[box.x, y], [card.x + card.width, y]],
+        points: stacked ? (card.y < box.y ? [[x, card.y + card.height], [x, box.y]] : [[x, box.y + box.height], [x, card.y]])
+          : card.x > box.x ? [[box.x + box.width, y], [card.x, y]] : [[box.x, y], [card.x + card.width, y]],
       });
       for (const id of box.deviceIds) {
         const at = card.alsoOn.indexOf(id);
@@ -872,6 +1045,8 @@ export function layoutSwitches(model: SwitchModel, options: { readonly width: nu
     .flatMap((l) => l.needs.filter((n) => n.startsWith("dev:"))));
   const placed: PlacedDevice[] = [...placedDevices].map(([id, rect]) => ({
     id, ...rect,
+    ...(narrowRow.has(id) ? { tall: true } : {}),
+    ...(folds.has(id) ? { fold: folds.get(id)! } : {}),
     elsewhere: hanging.has(`dev:${id}`) ? [] : (model.connected.get(id) ?? []).map((key) => model.boxByKey.get(key)!.name),
     extraPorts: [...model.gateways.values()].filter((g) => g.device_id === id && !onPort.has(g.id)).map((g) => g.id),
     linkedTo: [...new Set(linkedTo.get(id) ?? [])].sort(byText),
