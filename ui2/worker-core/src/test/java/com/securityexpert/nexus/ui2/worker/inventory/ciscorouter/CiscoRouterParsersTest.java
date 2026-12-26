@@ -456,4 +456,17 @@ class CiscoRouterParsersTest {
         assertEquals(Optional.of(RouterGatewayParsers.State.BACKUP), groups.get(2).state());
         assertEquals(Outcome.NOT_READABLE, RouterGatewayParsers.vrrp("Et1/0 1 100 3609 Y Master 192.0.2.3").outcome());
     }
+
+    @Test
+    void theSoftwareLineNamesTheKindAndNeitherOrBothNameNone() {
+        assertEquals(java.util.Optional.of(RouterKind.IOS_XR),
+                RouterIdentityParsers.namedKind("Cisco IOS XR Software, Version 7.3.2[Default]"));
+        assertEquals(java.util.Optional.of(RouterKind.IOS),
+                RouterIdentityParsers.namedKind("Cisco IOS XE Software, Version 17.03.04a"));
+        assertEquals(java.util.Optional.of(RouterKind.IOS),
+                RouterIdentityParsers.namedKind("Cisco IOS Software, Synthetic, Version 15.9(3)M, RELEASE"));
+        assertEquals(java.util.Optional.empty(), RouterIdentityParsers.namedKind("Synthetic answer"));
+        assertEquals(java.util.Optional.empty(), RouterIdentityParsers.namedKind(
+                "Cisco IOS XR Software, Version 7.3.2\nCisco IOS XE Software, Version 17.03.04a"));
+    }
 }

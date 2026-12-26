@@ -64,3 +64,16 @@ device reads you approved").
 The first ASR trial ended after 0.08 s and the password was never sent: IOS XR asks for it as a `keyboard-interactive`
 question. The router login may answer that question under the rules of the F5 jobs: one credential submission per connection,
 exactly one hidden question, nothing sent to a password-change question or to a changed host key. No new command.
+
+## Addendum 2026-12-26 — one more connection when the router closes before the password
+
+Question: "Router, şifre sorulmadan bağlantıyı kapatırsa bir kez daha denensin mi?" ("If the router closes the connection
+before asking for the password, shall it be tried once more?")
+
+Answer: "Evet, denensin" ("Yes, try it"), PO APPROVED 2026-12-26 (chat).
+
+Seen: two of eleven logins were closed within 25 ms, before any password was sent; a second start worked. For the router
+jobs only, and only for `CONNECTION_CLOSED_BEFORE_LOGIN` or `CONNECTION_CLOSED_BEFORE_PASSWORD`, the job connects once
+more after 10 seconds, with its own ledgered login step. Never after a password was sent, a refused login, a changed host
+key, a negotiation failure or a timeout, never a third time, and a reclaimed job still replays nothing.
+

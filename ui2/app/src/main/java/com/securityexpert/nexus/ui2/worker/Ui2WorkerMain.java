@@ -508,7 +508,7 @@ public final class Ui2WorkerMain {
                 leaseRepository, attemptRepository, deviceRepository, readOnlySsh, gateRegistry, deviceInventoryRepository,
                 new com.securityexpert.nexus.ui2.persistence.device.switchread.JooqSwitchReadRepository(transactionBoundary), false,
                 java.time.Clock.systemUTC());
-        // Cisco router confirm and read (PO 2026-12-26, V459): hand-started only; the login of the trial (one attempt, a changed
+        // Cisco router confirm and read (PO 2026-12-26, V459): by hand, the read also daily at 06:00; the login of the trial (one attempt, a changed
         // host key refused before the password, one hidden password question answered). A refused login holds the router kind.
         var ciscoRouterExecutor = new com.securityexpert.nexus.ui2.worker.inventory.routerread.CiscoRouterReadJobExecutor(
                 leaseRepository, attemptRepository, deviceRepository,

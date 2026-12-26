@@ -2,6 +2,7 @@ package com.securityexpert.nexus.ui2.service.device;
 
 import java.time.Clock;
 import java.time.Instant;
+import java.util.Arrays;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.logging.Logger;
@@ -13,24 +14,28 @@ import com.securityexpert.nexus.ui2.jobs.JobState;
 import com.securityexpert.nexus.ui2.jobs.admission.AdmissionResult;
 import com.securityexpert.nexus.ui2.jobs.admission.JobAdmissionService;
 import com.securityexpert.nexus.ui2.jobs.diagnostic.ApicRead;
+import com.securityexpert.nexus.ui2.jobs.routerread.CiscoRouterRead;
 import com.securityexpert.nexus.ui2.jobs.switchread.NxosSwitchRead;
 import com.securityexpert.nexus.ui2.persistence.TransactionBoundary;
 import com.securityexpert.nexus.ui2.persistence.device.DeviceRecord;
 import com.securityexpert.nexus.ui2.persistence.device.DeviceRepository;
 import com.securityexpert.nexus.ui2.persistence.device.DeviceSummaryRecord;
 import com.securityexpert.nexus.ui2.persistence.device.switchread.JooqSwitchReadRepository;
+import com.securityexpert.nexus.ui2.persistence.device.switchread.RouterLoginHold;
 import com.securityexpert.nexus.ui2.persistence.device.switchread.SwitchReadRepository;
 import com.securityexpert.nexus.ui2.persistence.jobrecords.JobRecordDao;
+import com.securityexpert.nexus.ui2.persistence.topology.F5LoginHistory;
 import com.securityexpert.nexus.ui2.persistence.topology.JooqTopologySourceRepository;
 import com.securityexpert.nexus.ui2.persistence.topology.TopologySourceRepository;
 import com.securityexpert.nexus.ui2.platform.JobWindowPolicy;
 import com.securityexpert.nexus.ui2.service.security.ActionRegistry;
 
 /**
- * Submits the daily read of the switches, the APIC and the NetScaler through the normal job admission; the service contacts
+ * Submits the daily read of the switches, the APIC, the NetScaler and the Cisco routers through the normal job admission; the service contacts
  * no device. Safe to call many times in the window: the idempotency key holds one scheduled job per unit and day, so a run
  * that was missed or failed is not repeated that day. A unit with a job still running, or a source over the limit of
- * {@value ApicRead#MAX_CONCURRENT_RUNS} concurrent source reads, is left for the next call.
+ * {@value ApicRead#MAX_CONCURRENT_RUNS} concurrent source reads, is left for the next call. Routers share that limit. A
+ * router kind held after a refused login, and a router whose own last login was refused, are not started by the schedule.
  */
 @Component
 public class GenericDailyReadService {
@@ -45,17 +50,24 @@ public class GenericDailyReadService {
     private final JobAdmissionService admission;
     private final JobWindowPolicy windows;
     private final Clock clock;
+    private final RouterLoginHold routerHold;
+    private final F5LoginHistory routerLogins;
 
     @Autowired
     public GenericDailyReadService(DeviceRepository devices, TransactionBoundary transactions, JobRecordDao jobs,
             JobAdmissionService admission) {
         this(devices, new JooqSwitchReadRepository(transactions), new JooqTopologySourceRepository(transactions),
-                ApicSourceJobs.of(transactions), jobs, admission, JobWindowPolicy.SYSTEM, Clock.systemUTC());
+                ApicSourceJobs.of(transactions), jobs, admission, JobWindowPolicy.SYSTEM, Clock.systemUTC(),
+                RouterLoginHold.of(transactions, CiscoRouterRead.LOGIN_JOB_TYPES,
+                        Arrays.stream(JobState.values()).filter(state -> !state.isTerminal()).map(Enum::name).toList()),
+                F5LoginHistory.of(transactions, CiscoRouterRead.LOGIN_JOB_TYPES));
     }
 
     GenericDailyReadService(DeviceRepository devices, SwitchReadRepository switchReads, TopologySourceRepository sources,
             ApicSourceJobs sourceJobs, JobRecordDao jobs, JobAdmissionService admission, JobWindowPolicy windows,
-            Clock clock) {
+            Clock clock, RouterLoginHold routerHold, F5LoginHistory routerLogins) {
+        this.routerHold = Objects.requireNonNull(routerHold, "routerHold");
+        this.routerLogins = Objects.requireNonNull(routerLogins, "routerLogins");
         this.devices = Objects.requireNonNull(devices, "devices");
         this.switchReads = Objects.requireNonNull(switchReads, "switchReads");
         this.sources = Objects.requireNonNull(sources, "sources");
@@ -87,7 +99,9 @@ public class GenericDailyReadService {
         String capability = GenericDailyReadSchedule.capability(vendor).orElse(null);
         if (capability == null) return false;
         boolean disabled = devices.find(device.deviceId()).map(DeviceRecord::disabled).orElse(true);
-        boolean source = !NxosSwitchRead.VENDOR.equals(vendor);
+        boolean router = CiscoRouterRead.VENDORS.contains(vendor);
+        // Where the last read is stored: the switch read tables (switches and routers) or the topology source runs.
+        boolean source = !router && !NxosSwitchRead.VENDOR.equals(vendor);
         if (!GenericDailyReadSchedule.due(vendor, device.enrollmentState(), disabled, lastComplete(device.deviceId(), source),
                 now)) {
             return false;
@@ -95,7 +109,8 @@ public class GenericDailyReadService {
         boolean running = jobs.findMostRecentByTargetDeviceId(device.deviceId())
                 .filter(job -> !JobState.valueOf(job.state()).isTerminal()).isPresent();
         if (running) return false;
-        if (source && sourceJobs.activeReads() >= ApicRead.MAX_CONCURRENT_RUNS) return false;
+        if (router && (routerHold.held(vendor) || routerLogins.unit(device.deviceId()).lastLoginRefused())) return false;
+        if ((source || router) && sourceJobs.activeReads() >= ApicRead.MAX_CONCURRENT_RUNS) return false;
         AdmissionResult result = admission.submit(capability, device.deviceId(),
                 "daily-read:" + device.deviceId() + ":" + GenericDailyReadSchedule.day(now), actor,
                 ActionRegistry.GENERIC_DEVICE_READ_RUN);

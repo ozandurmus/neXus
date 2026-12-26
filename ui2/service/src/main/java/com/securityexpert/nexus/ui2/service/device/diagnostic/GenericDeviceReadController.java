@@ -60,7 +60,7 @@ import jakarta.servlet.http.HttpServletRequest;
  * and for a unit whose own last login was refused; both can still be started one by one. A Cisco IOS XR or IOS router (PO
  * 2026-12-26) works like an F5 on refusals: a {@code DRAFT} one gets its confirm (the whole read, whose chassis serial becomes
  * the identity), an enrolled one the read; the routers share the source limit; after a refused login of a kind only a
- * {@code security_admin} starts, one router alone.
+ * {@code security_admin} starts, one router alone. The daily read takes enrolled routers too.
  */
 @RestController
 public final class GenericDeviceReadController {

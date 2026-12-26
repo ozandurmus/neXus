@@ -32,6 +32,15 @@ public interface DeviceInventoryWriteRepository extends DeviceReadRepository {
     boolean recordConfirmSuccess(String deviceId, DeviceConfirmFacts facts, String actorFingerprint, String actionId);
 
     /**
+     * A {@code DRAFT} router answered as the other Cisco kind: its kind becomes the one it named. An enrolled device never
+     * changes kind. True when the row changed.
+     */
+    default boolean correctDraftRouterKind(String deviceId, String fromVendor, String toVendor, String actorFingerprint,
+            String actionId) {
+        throw new UnsupportedOperationException("correctDraftRouterKind");
+    }
+
+    /**
      * A later contact presented another identity than the recorded baseline: the identity warning opens with what was
      * presented. The baseline ({@code recorded_identity_*}) is never replaced here.
      */

@@ -7,10 +7,12 @@ import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.function.Consumer;
 
 import com.securityexpert.nexus.ui2.capability.GateRegistryPort;
 import com.securityexpert.nexus.ui2.capability.GateResolution;
 import com.securityexpert.nexus.ui2.jobs.JobState;
+import com.securityexpert.nexus.ui2.jobs.diagnostic.ClosedConnection;
 import com.securityexpert.nexus.ui2.jobs.diagnostic.F5LoginQuestion;
 import com.securityexpert.nexus.ui2.jobs.diagnostic.RouterCommandTrial;
 import com.securityexpert.nexus.ui2.jobs.diagnostic.RouterCommandTrial.Row;
@@ -48,12 +50,16 @@ import com.securityexpert.nexus.ui2.worker.transport.ssh.PersistedManagementEndp
 import com.securityexpert.nexus.ui2.worker.transport.ssh.SshExecTransport;
 
 /**
- * The read of one Cisco IOS XR or IOS router (PO_DECISION_RECORD_2026_12_26_ROUTER_READ_COMMANDS.md), started by hand:
+ * The read of one Cisco IOS XR or IOS router (PO_DECISION_RECORD_2026_12_26_ROUTER_READ_COMMANDS.md), started by hand or
+ * by the daily schedule:
  *
  * <ul>
  *   <li>one SSH session and one login attempt per job, ledgered as step 0; the transport given here sends the credential once
  *       and refuses a changed host key before it. A job queued before another router of the kind was refused does not log
- *       in;</li>
+ *       in. A connection the router closes before the password was sent is opened once more after 10 seconds, ledgered as
+ *       attempt 2 of step 0 (decision addendum);</li>
+ *   <li>a {@code show version} answer that names the other kind ends the job with nothing further sent; a {@code DRAFT}
+ *       router's kind is corrected to it, an {@code ENROLLED} one never changes;</li>
  *   <li>the approved literals of the kind in order, each sent once: no {@code enable}, no terminal setting, no retry. The
  *       guarded route literals are sent only under the size guard of contract section 5;</li>
  *   <li>identity is judged right after the inventory answer. On a {@code DRAFT} router (the confirm job) the chassis serial
@@ -72,6 +78,9 @@ public final class CiscoRouterReadJobExecutor {
     private static final String SERIAL_NOT_READ = "CHASSIS_SERIAL_NOT_READ";
     private static final String NOT_READABLE = "ANSWER_NOT_READABLE";
     private static final String ACTION = "cisco_router_read";
+    static final String KIND_CORRECTED = "ROUTER_KIND_CORRECTED";
+    static final String KIND_DIFFERS = "ROUTER_KIND_DIFFERS";
+    static final Duration RECONNECT_PAUSE = Duration.ofSeconds(10);
 
     private final JobLeaseRepository leases;
     private final JobStepAttemptRepository attempts;
@@ -83,15 +92,34 @@ public final class CiscoRouterReadJobExecutor {
     private final RouterLoginHold hold;
     private final boolean strictIdentity;
     private final Clock clock;
+    private final Consumer<Duration> pause;
 
     /** {@code ssh} must send the credential once per connect and must refuse a changed host key. */
     public CiscoRouterReadJobExecutor(JobLeaseRepository leases, JobStepAttemptRepository attempts,
             DeviceInventoryWriteRepository devices, DeviceTransport ssh, GateRegistryPort gates,
             DeviceInventoryRepository inventory, SwitchReadRepository reads, RouterLoginHold hold, boolean strictIdentity,
             Clock clock) {
+        this(leases, attempts, devices, ssh, gates, inventory, reads, hold, strictIdentity, clock,
+                CiscoRouterReadJobExecutor::sleep);
+    }
+
+    CiscoRouterReadJobExecutor(JobLeaseRepository leases, JobStepAttemptRepository attempts,
+            DeviceInventoryWriteRepository devices, DeviceTransport ssh, GateRegistryPort gates,
+            DeviceInventoryRepository inventory, SwitchReadRepository reads, RouterLoginHold hold, boolean strictIdentity,
+            Clock clock, Consumer<Duration> pause) {
+        this.pause = pause;
         this.leases = leases; this.attempts = attempts; this.devices = devices; this.ssh = ssh; this.gates = gates;
         this.inventory = inventory; this.reads = reads; this.hold = hold; this.strictIdentity = strictIdentity;
         this.clock = clock;
+    }
+
+    private static void sleep(Duration duration) {
+        try {
+            Thread.sleep(duration.toMillis());
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+            throw new Abort(JobState.FAILED, "RECONNECT_INTERRUPTED");
+        }
     }
 
     /** The job stops; nothing further is sent. */
@@ -122,6 +150,8 @@ public final class CiscoRouterReadJobExecutor {
         final Instant startedAt;
         final CiscoRouterFacts facts;
         boolean enrolled;
+        /** The other vendor kind the first answer named, else null. */
+        String namedOtherVendor;
         Run(Instant startedAt, CiscoRouterFacts facts) { this.startedAt = startedAt; this.facts = facts; }
     }
 
@@ -198,12 +228,21 @@ public final class CiscoRouterReadJobExecutor {
         finish(jobId, epoch, end, reason);
     }
 
-    /** Step 0 is the login: recorded before the contact, so a reclaimed job never logs in a second time. */
+    /**
+     * Step 0 is the login: recorded before the contact, so a reclaimed job never logs in a second time. Only a connection
+     * closed before the password was sent is opened once more, as its own ledgered attempt of the step.
+     */
     private TransportSession login(String jobId, long epoch, Row first, String host, int port, String credentialRef) {
-        String attempt = preContact(jobId, epoch, 0, resolve(first));
-        ConnectResult connected = ssh.connect(new ConnectionTarget(UUID.randomUUID().toString(), host, port),
-                new ConnectSpec(credentialRef, PersistedManagementEndpointTrustResolver.scopeRef(host, port), Optional.empty()),
-                Duration.ofSeconds(30));
+        String attempt = preContact(jobId, epoch, 0, 1, resolve(first));
+        ConnectResult connected = connect(host, port, credentialRef);
+        if (closedBeforePassword(connected)) {
+            writeOutcome(attempt, epoch, false, connected.withLedgerNote(NxosSwitchJobExecutor.connectReason(connected)),
+                    null, null);
+            pause.accept(RECONNECT_PAUSE);
+            if (hold.refusedSinceSubmitted(jobId)) throw new Abort(JobState.FAILED, HOLD);
+            attempt = preContact(jobId, epoch, 0, 2, resolve(first));
+            connected = connect(host, port, credentialRef);
+        }
         if (!(connected instanceof ConnectResult.Authenticated authenticated)) {
             boolean classed = connected instanceof ConnectResult.AuthenticationFailed failed
                     && SshExecTransport.isLoginRefusalClass(failed.reason());
@@ -224,6 +263,18 @@ public final class CiscoRouterReadJobExecutor {
         return authenticated.session();
     }
 
+    private ConnectResult connect(String host, int port, String credentialRef) {
+        return ssh.connect(new ConnectionTarget(UUID.randomUUID().toString(), host, port),
+                new ConnectSpec(credentialRef, PersistedManagementEndpointTrustResolver.scopeRef(host, port), Optional.empty()),
+                Duration.ofSeconds(30));
+    }
+
+    private static boolean closedBeforePassword(ConnectResult connected) {
+        if (!(connected instanceof ConnectResult.ConnectionClosed)) return false;
+        String reason = NxosSwitchJobExecutor.connectReason(connected);
+        return ClosedConnection.BEFORE_LOGIN.equals(reason) || ClosedConnection.BEFORE_PASSWORD.equals(reason);
+    }
+
     private void sendRows(String jobId, long epoch, String deviceId, TransportSession session, List<Row> rows, Run run,
             boolean confirm) {
         long started = clock.millis();
@@ -236,10 +287,18 @@ public final class CiscoRouterReadJobExecutor {
                 run.facts.failed(row, guarded.get());
                 continue;
             }
-            send(jobId, epoch, session, row, step++, left, run.facts);
+            send(jobId, epoch, session, row, step++, left, run);
+            if (run.namedOtherVendor != null) otherKind(deviceId, row.vendor(), run.namedOtherVendor, confirm);
             // Identity is read first: judged right after the inventory answer, before anything else is asked.
             if (row == run.facts.identityRow()) identity(deviceId, run, confirm);
         }
+    }
+
+    /** The first answer named the other kind: nothing further is sent. Only a {@code DRAFT} router changes its kind. */
+    private void otherKind(String deviceId, String vendor, String named, boolean confirm) {
+        boolean corrected = confirm
+                && devices.correctDraftRouterKind(deviceId, vendor, named, ACTOR, "cisco_router_kind_corrected");
+        throw new Abort(JobState.FAILED, corrected ? KIND_CORRECTED : KIND_DIFFERS);
     }
 
     /** Contract section 5: a size not known or not readable, or above the limit, and the route literal is not sent. */
@@ -252,11 +311,11 @@ public final class CiscoRouterReadJobExecutor {
     }
 
     /** One command: gate again, ledger, one send, parse, discard. A lost session ends the job. */
-    private void send(String jobId, long epoch, TransportSession session, Row row, int step, long leftMs,
-            CiscoRouterFacts facts) {
+    private void send(String jobId, long epoch, TransportSession session, Row row, int step, long leftMs, Run run) {
+        CiscoRouterFacts facts = run.facts;
         GateResolution.Known gate = resolve(row);
         if (!attempts.findByJobAndStep(jobId, step).isEmpty()) throw new Abort(JobState.OUTCOME_UNKNOWN, "PRIOR_ATTEMPT_NOT_REPLAYED");
-        String attempt = preContact(jobId, epoch, step, gate);
+        String attempt = preContact(jobId, epoch, step, 1, gate);
         Held held = new Held();
         try {
             StreamedInteractiveResult result = ssh.execInteractiveStreaming(session, new ExecSpec(row.literal()),
@@ -273,6 +332,7 @@ public final class CiscoRouterReadJobExecutor {
             if (notSent != null) {
                 facts.failed(row, notSent);
             } else {
+                if (row == Row.XR1 || row == Row.IO1) run.namedOtherVendor = otherVendor(row, held.text());
                 parse(row, held.text(), facts);
             }
             if (result.kind() == StreamedInteractiveResult.Kind.SESSION_LOST
@@ -282,6 +342,13 @@ public final class CiscoRouterReadJobExecutor {
         } finally {
             held.discard();
         }
+    }
+
+    private static String otherVendor(Row row, String text) {
+        return RouterIdentityParsers.namedKind(text)
+                .map(kind -> kind == RouterKind.IOS_XR ? RouterCommandTrial.VENDOR_IOSXR : RouterCommandTrial.VENDOR_IOS)
+                .filter(named -> !named.equals(row.vendor()))
+                .orElse(null);
     }
 
     private static void parse(Row row, String text, CiscoRouterFacts facts) {
@@ -431,8 +498,8 @@ public final class CiscoRouterReadJobExecutor {
         return CiscoRouterRead.gate(row, gates).orElseThrow(() -> new Abort(JobState.FAILED, GATE_NOT_KNOWN));
     }
 
-    private String preContact(String jobId, long epoch, int step, GateResolution.Known gate) {
-        String attempt = attempts.insertPreContact(jobId, epoch, step, gate.gateId(), "read", 1);
+    private String preContact(String jobId, long epoch, int step, int number, GateResolution.Known gate) {
+        String attempt = attempts.insertPreContact(jobId, epoch, step, gate.gateId(), "read", number);
         if (attempt == null || !attempts.markBoundaryCrossed(attempt, epoch)) {
             throw new Abort(JobState.OUTCOME_UNKNOWN, "PRE_CONTACT_UNCERTAIN");
         }

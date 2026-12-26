@@ -13,7 +13,7 @@ import com.securityexpert.nexus.ui2.service.schedule.ScheduledJobFamily;
 
 /**
  * Collects the enrolled fleet at the shared six-hour slots; in the 06:00 slot it also starts the one daily read of the
- * switches, the APIC and the NetScaler, under the same switch and system actor.
+ * switches, the APIC, the NetScaler and the Cisco routers, under the same switch and system actor.
  */
 @Component
 public class NightlyInventoryScheduler {

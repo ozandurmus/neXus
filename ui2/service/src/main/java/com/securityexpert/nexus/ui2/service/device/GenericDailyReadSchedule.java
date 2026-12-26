@@ -8,14 +8,17 @@ import java.util.Optional;
 
 import com.securityexpert.nexus.ui2.jobs.diagnostic.ApicRead;
 import com.securityexpert.nexus.ui2.jobs.diagnostic.NetscalerRead;
+import com.securityexpert.nexus.ui2.jobs.diagnostic.RouterCommandTrial;
+import com.securityexpert.nexus.ui2.jobs.routerread.CiscoRouterRead;
 import com.securityexpert.nexus.ui2.jobs.switchread.NxosSwitchRead;
 import com.securityexpert.nexus.ui2.platform.DeviceEnrollmentState;
 import com.securityexpert.nexus.ui2.platform.JobWindowPolicy;
 
 /**
  * When the one scheduled read of a day is due (SWITCH_AND_ACI_REGULAR_READ_CONTRACT_2026_12_24.md 3.3 and 3.4,
- * NETSCALER_REGULAR_READ_CONTRACT_2026_12_24.md 3.3): 06:00 Europe/Istanbul, a Cisco NX-OS switch, a Cisco APIC and a
- * NetScaler, enrolled and not disabled. The F5 has no approved regular read and is never scheduled. A complete read made
+ * NETSCALER_REGULAR_READ_CONTRACT_2026_12_24.md 3.3, PO_DECISION_RECORD_2026_12_26_ROUTER_READ_COMMANDS.md section 2):
+ * 06:00 Europe/Istanbul, a Cisco NX-OS switch, a Cisco APIC, a NetScaler and a Cisco IOS XR or IOS router, enrolled and
+ * not disabled. The F5 has no approved regular read and is never scheduled. A complete read made
  * earlier the same day, by anyone, is that day's read. Pure: the caller gives the time.
  */
 public final class GenericDailyReadSchedule {
@@ -28,7 +31,9 @@ public final class GenericDailyReadSchedule {
     private static final Map<String, String> CAPABILITY_BY_VENDOR = Map.of(
             NxosSwitchRead.VENDOR, NxosSwitchRead.CAPABILITY,
             ApicRead.VENDOR, ApicRead.CAPABILITY,
-            NetscalerRead.VENDOR, NetscalerRead.CAPABILITY);
+            NetscalerRead.VENDOR, NetscalerRead.CAPABILITY,
+            RouterCommandTrial.VENDOR_IOSXR, CiscoRouterRead.CAPABILITY,
+            RouterCommandTrial.VENDOR_IOS, CiscoRouterRead.CAPABILITY);
 
     private GenericDailyReadSchedule() {}
 

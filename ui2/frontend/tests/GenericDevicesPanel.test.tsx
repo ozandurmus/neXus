@@ -11,7 +11,7 @@ import { m3Theme } from "../src/theme/m3Theme";
 import { formatStamp } from "../src/ui-kit/time";
 import { SessionContext } from "../src/ui-kit/gateContext";
 import type { GenericDeviceRow, GenericReadView } from "../src/auth/adminApi";
-import { plannedReadWords, readFacts } from "../src/product-modules/operations/genericReadWords";
+import { plannedReadWords, readFacts, reasonWords } from "../src/product-modules/operations/genericReadWords";
 
 const ago = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
 
@@ -280,7 +280,7 @@ describe("Generic Devices list", () => {
     expect(within(screen.getByRole("list", { name: "Failures" })).getByText("SW-TANGO-01: login failed")).toBeInTheDocument();
   });
 
-  it("words a router's counts and reasons with its own names and plans no scheduled read", () => {
+  it("words a router's counts and reasons with its own names and plans no read for a refused login", () => {
     const read = {
       rows: [{ row: "N6", outcome: "OK", reason: null }, { row: "N8", outcome: "NOT_READ", reason: "XR9_TABLE_TOO_LARGE" }],
       classes: [
@@ -290,7 +290,10 @@ describe("Generic Devices list", () => {
     } as unknown as GenericReadView;
     expect(readFacts(read, "cisco_iosxr")).toEqual(
       ["routing tables: 3", "default table route prefixes: 12", "other table route prefixes: not read (the table is too large to read)"]);
-    expect(plannedReadWords(enrolled(1, { vendor: "cisco_ios" }) as unknown as GenericDeviceRow)).toBe("no scheduled read");
+    const planned = { vendor: "cisco_ios", next_scheduled_read_at: ago(-60), login_held: true };
+    expect(plannedReadWords(enrolled(1, planned) as unknown as GenericDeviceRow)).toBe("none: a router login was refused");
+    expect(reasonWords("ROUTER_KIND_CORRECTED")).toContain("start the read again");
+    expect(reasonWords("ROUTER_KIND_DIFFERS")).toContain("kind was not changed");
   });
 
   it("lists a router under its own kind, with the router drawing", async () => {
