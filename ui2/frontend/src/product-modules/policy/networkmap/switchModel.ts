@@ -7,6 +7,7 @@
 import type {
   TopologyMapNode, TopologyMapResponse, TopologyMiddle, TopologyMiddleDevice, TopologyMiddleGateway, TopologyUnreadLink,
 } from "../../../auth/adminApi";
+import { foldCorePairs, hopOnly, type SwitchDevice } from "./corePair";
 
 export const byText = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
 
@@ -88,7 +89,7 @@ export interface SwitchModel {
   readonly boxByKey: ReadonlyMap<string, FwBox>;
   /** map node id -> key of the box that draws it; a hidden standby copy belongs to the box it copies. */
   readonly boxOfNode: ReadonlyMap<string, string>;
-  readonly devices: ReadonlyMap<string, TopologyMiddleDevice>;
+  readonly devices: ReadonlyMap<string, SwitchDevice>;
   readonly gateways: ReadonlyMap<string, TopologyMiddleGateway>;
   /** Links between two middle devices, once per pair. */
   readonly links: readonly DeviceLink[];
@@ -116,7 +117,8 @@ function nameOf(node: TopologyMapNode): string | null {
   return (active ?? node.members[0])?.hostname ?? node.members.find((m) => m.hostname)?.hostname ?? null;
 }
 
-export function buildSwitchModel(data: TopologyMapResponse, middle: TopologyMiddle): SwitchModel {
+export function buildSwitchModel(data: TopologyMapResponse, answered: TopologyMiddle): SwitchModel {
+  const middle = foldCorePairs(answered);
   // A device nothing names is called by the gateway it stands for.
   const named = [...middle.devices, ...(middle.other_switches ?? [])].map((d) => (d.kind === UNKNOWN_KIND
     ? { ...d, name: `Device not known: gateway ${middle.gateways.find((g) => g.device_id === d.id)?.address ?? "UNKNOWN"}` } : d));
@@ -171,12 +173,11 @@ export function buildSwitchModel(data: TopologyMapResponse, middle: TopologyMidd
     });
   }
   // A link no record says, only a read device's default next hop, is no permanent line: it is shown when pointed at.
-  const hopPairs = new Set((middle.next_hops ?? []).flatMap((h) => (h.default && h.holder_id
-    ? [`${h.device_id}|${h.holder_id}`, `${h.holder_id}|${h.device_id}`] : [])));
+  const skipped = hopOnly(middle);
   const pairs = new Map<string, DeviceLink>();
   for (const link of middle.links) {
     const networks = link.shared_networks ?? 0;
-    if (!devices.has(link.a) || (link.records === 0 && !networks && hopPairs.has(`${link.a}|${link.b}`))) continue;
+    if (!devices.has(link.a) || skipped(link)) continue;
     if (devices.has(link.b)) {
       if (link.a === link.b) continue;
       const [a, b] = [link.a, link.b].sort(byText);
@@ -477,12 +478,23 @@ export function siteGroups(model: SwitchModel): readonly SiteGroup[] {
 export const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
 /** "switch pair", "ACI fabric": what a middle device is called. Two or more members drawn together are not called a pair. */
-export function kindWord(device: TopologyMiddleDevice): string {
+export function kindWord(device: SwitchDevice): string {
+  if (device.core_pair) return "core pair";
   const base = device.kind === "switch" ? "switch" : device.kind === "router" ? "router"
     : device.kind === "aci" ? "ACI fabric" : device.kind === "load_balancer" ? "load balancer" : "device";
   if (device.kind === "aci" || device.members.length !== 2) return base;
   return device.shown_together ? base : `${base} pair`;
 }
+
+/** The networks of a device's links to devices that are not read, `cap` of them, the rest counted. */
+export function unreadNetworks(model: SwitchModel, id: string, cap: number): string {
+  const listed = (model.unread.get(id) ?? []).slice(0, cap).map((u) => u.network);
+  const more = (model.devices.get(id)?.unread_links ?? 0) - listed.length;
+  return [...listed, ...(more > 0 ? [`+${more} more`] : [])].join(", ");
+}
+
+/** What a core pair box stands for, wherever it is described. */
+export const CORE_PAIR_BASIS = "drawn as one: the two are linked and join the same switches";
 
 /** What hangs on a middle device: "2 switches, 15 firewalls, 3 load balancer pairs". */
 export function hangsOn(model: SwitchModel, device: TopologyMiddleDevice): string {

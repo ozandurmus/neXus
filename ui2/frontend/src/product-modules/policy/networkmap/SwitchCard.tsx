@@ -13,7 +13,9 @@ import { MONO, m3 } from "../../../theme/m3Theme";
 import { RADIUS } from "../../../theme/tokens";
 import { Table } from "./MapSidePanel";
 import { makeWord } from "../../../shared-domain/ProductIcons";
-import { UNKNOWN_KIND, hangsOn, kindWord, plural, portKey, type FwBox, type FwConnection, type SwitchModel } from "./switchModel";
+import {
+  CORE_PAIR_BASIS, UNKNOWN_KIND, hangsOn, kindWord, plural, portKey, unreadNetworks, type FwBox, type FwConnection, type SwitchModel,
+} from "./switchModel";
 
 /** At most this many rows of one list in the card; the rest is said as "+N more". */
 export const CARD_ROWS = 20;
@@ -22,6 +24,7 @@ export type SwitchTarget =
   | { readonly kind: "gateway"; readonly port: string; readonly deviceId: string }
   | { readonly kind: "device"; readonly id: string }
   | { readonly kind: "firewall"; readonly key: string }
+  | { readonly kind: "link"; readonly a: string; readonly b: string }
   | { readonly kind: "side"; readonly id: string; readonly deviceIds: readonly string[] };
 
 const muted = { color: m3.onSurfaceVar };
@@ -145,6 +148,7 @@ function DeviceBody({ model, device }: { readonly model: SwitchModel; readonly d
   return (
     <>
       <Line>{kindWord(device)} · {hangsOn(model, device)}</Line>
+      {model.devices.get(device.id)?.core_pair ? <Line strong>{CORE_PAIR_BASIS}</Line> : null}
       {device.members.length ? <Line>{device.members.slice(0, CARD_ROWS).join(", ")}</Line> : null}
       <More n={device.members.length - CARD_ROWS} what="members" />
       {device.shown_together ? <Line strong>{SHOWN_TOGETHER}</Line> : null}
@@ -162,6 +166,7 @@ function DeviceBody({ model, device }: { readonly model: SwitchModel; readonly d
 export function cardTitle(model: SwitchModel, target: SwitchTarget): string {
   if (target.kind === "gateway") return `gateway ${model.gateways.get(target.port)?.address ?? "unknown"}`;
   if (target.kind === "firewall") return model.boxByKey.get(target.key)?.name ?? "Not on the map";
+  if (target.kind === "link") return `${model.devices.get(target.a)!.name} to ${model.devices.get(target.b)!.name}`;
   if (target.kind === "device") return model.devices.get(target.id)?.name ?? "Not on the map";
   if (target.deviceIds.length === 1) return model.devices.get(target.deviceIds[0])!.name;
   const balancers = target.deviceIds.every((id) => model.devices.get(id)!.kind === "load_balancer");
@@ -178,18 +183,29 @@ export function TargetBody({ model, target, onOpenUnit }: {
     return box ? <FirewallBody model={model} box={box} onOpenUnit={onOpenUnit} /> : null;
   }
   if (target.kind === "device") return <DeviceBody model={model} device={model.devices.get(target.id)!} />;
+  const ids = target.kind === "link" ? [target.a, target.b] : target.deviceIds;
   return (
     <>
-      {target.deviceIds.slice(0, CARD_ROWS).map((id) => (
+      {target.kind === "link" ? <Line strong>{linkWords(model, target.a, target.b)}</Line> : null}
+      {ids.slice(0, CARD_ROWS).map((id) => (
         <Box key={id}>
           <Line strong>{model.devices.get(id)!.name}</Line>
           <M3Button emphasis="text" onClick={() => onOpenUnit(id)}>Panel: {model.devices.get(id)!.name}</M3Button>
           <DeviceBody model={model} device={model.devices.get(id)!} />
         </Box>
       ))}
-      <More n={target.deviceIds.length - CARD_ROWS} what="devices" />
+      <More n={ids.length - CARD_ROWS} what="devices" />
     </>
   );
+}
+
+/** What a link between two middle devices rests on. */
+function linkWords(model: SwitchModel, a: string, b: string): string {
+  const link = model.links.find((l) => (l.a === a && l.b === b) || (l.a === b && l.b === a));
+  return [
+    link?.networks ? `${plural(link.networks, "network")} both hold an address in` : null,
+    link?.records ? plural(link.records, "path record") : null,
+  ].filter(Boolean).join(" · ") || "linked; no shared network or path record is counted";
 }
 
 // ---- the short card -------------------------------------------------------------------------------------------------
@@ -244,13 +260,16 @@ export function shortLines(model: SwitchModel, target: SwitchTarget): readonly s
       ...more(box.connections.length, "connections"),
     ];
   }
+  if (target.kind === "link") return [linkWords(model, target.a, target.b)];
   if (target.kind === "device") {
     const device = model.devices.get(target.id)!;
     return [
       deviceLine(model, device),
+      ...(device.core_pair ? [CORE_PAIR_BASIS] : []),
       ...(device.members.length > 1 ? [device.members.join(", ")] : []),
       ...(device.shown_together ? [SHOWN_TOGETHER] : []),
       ...standLines(model, device.id),
+      ...(device.unread_links ? [`${device.unread_links} not read: ${unreadNetworks(model, device.id, CARD_ROWS)}`] : []),
     ];
   }
   const devices = target.deviceIds.map((id) => model.devices.get(id)!);

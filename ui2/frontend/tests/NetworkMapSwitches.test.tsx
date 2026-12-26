@@ -10,6 +10,7 @@ import { cardPlace } from "../src/product-modules/policy/networkmap/SwitchCard";
 import { makeWord } from "../src/shared-domain/ProductIcons";
 import { evidenceLine, reasonLines } from "../src/product-modules/policy/networkmap/SwitchView";
 import { CARD_WIDTH, MARGIN, PITCH, layoutSwitches, type Rect, type SwitchLayout } from "../src/product-modules/policy/networkmap/switchLayout";
+import { corePairs } from "../src/product-modules/policy/networkmap/corePair";
 import { buildSwitchModel, fitName, shortAddress, siteGroups, unplacedBalancers } from "../src/product-modules/policy/networkmap/switchModel";
 
 vi.mock("../src/auth/adminApi", async (importOriginal) => ({
@@ -1080,7 +1081,7 @@ describe("switches linked by the networks they share", () => {
     expect(coverage).toHaveTextContent("3 of 5 switches with a known link");
     expect(coverage).toHaveTextContent("2 links to devices that are not read");
     const access = screen.getByTestId("switch-device-md-a");
-    expect(access).toHaveTextContent("2 links to devices that are not read");
+    expect(access).toHaveTextContent("2 not read");
     expect(screen.queryByText("192.0.2.6")).not.toBeInTheDocument();
     const lines = () => [...document.querySelectorAll('[data-line^="link:"]')];
     fireEvent.mouseEnter(within(access).getAllByRole("button")[0]);
@@ -1189,5 +1190,174 @@ describe("balancers stand by what holds them", () => {
     expect(lines()).toHaveLength(0);
     fireEvent.click(within(box).getAllByRole("button")[0]);
     expect(lines()).toHaveLength(7);
+  });
+});
+
+// ---- the core pair in the middle ------------------------------------------------------------------------------------
+
+const PAIRS = [1, 2, 3, 4, 5, 6, 7, 8];
+const CORE = ["md-c1", "md-c2"];
+
+/**
+ * An outside switch with three firewalls, two core switches linked to each other and to eight pairs below them (the last
+ * an ACI fabric) with their firewalls, one pair that is linked only to another pair, and a router path records name.
+ */
+function coreEstate(): TopologyMapResponse {
+  const data = estate();
+  const single = (id: string, name: string, over: Partial<TopologyMiddleDevice> = {}) =>
+    device(id, "switch", name, { members: [name], evidence: "DEVICE_READ", read_at: "2026-12-23T12:00:00Z", records: 0, ...over });
+  const pairs = PAIRS.map((i) => device(`md-p${i}`, i === 8 ? "aci" : "switch", `SW-TANGO-${nn(i)}`, i === 8 ? { members: [] } : {}));
+  const hung = [...PAIRS.map((i) => ({ id: `p${i}`, count: i === 1 ? 5 : 2 })), { id: "far", count: 1 }, { id: "out", count: 3 }];
+  const nodes = hung.flatMap(({ id, count }) => Array.from({ length: count }, (_, i) =>
+    node(`n-${id}-${i}`, VENDORS[i % 4], `FW-TANGO-${id}-${i}`)));
+  const shared = (a: string, b: string) => ({ a, b, records: 0, shared_networks: 1, evidence: "DEVICE_READ" });
+  return {
+    ...data, nodes,
+    middle: {
+      ...data.middle!,
+      devices: [
+        single("md-c1", "SW-CORE-01", { unread_links: 12 }), single("md-c2", "SW-CORE-02"), ...pairs,
+        device("md-far", "switch", "SW-FAR"), device("md-out", "switch", "SW-OUT"), device("md-rt", "router", "RT-MIKE"),
+      ],
+      gateways: [
+        ...PAIRS.map((i) => gateway(`g-p${i}`, `md-p${i}`, `192.0.2.${i}`)), gateway("g-far", "md-far", "192.0.2.20"),
+        gateway("g-out", "md-out", "198.51.100.1", { outside: true }),
+      ],
+      attachments: nodes.map((n, i) => attach(`g-${n.node_id.split("-")[1]}`, n.node_id, `203.0.113.${i + 1}`)),
+      links: [
+        shared("md-c1", "md-c2"), ...CORE.flatMap((c) => [...PAIRS.map((i) => shared(c, `md-p${i}`)), shared(c, "md-out")]),
+        shared("md-p2", "md-far"), link("md-c1", "md-rt"),
+      ],
+      unread_links: [1, 2].map((i) => ({ device_id: "md-c1", address: `192.0.2.${200 + i}`, network: `192.0.2.${200 + i}/30`, other_addresses: [] })),
+      unit_sites: nodes.map((n) => ({ node_id: n.node_id, site: "North" })),
+      standby_copies: [], networks_of: [], next_hops: [], coverage: [],
+    },
+  };
+}
+
+describe("the core pair stands in the middle", () => {
+  const coreOf = (layout: SwitchLayout) => layout.devices.find((d) => d.id === "md-c1")!;
+  const linkTo = (layout: SwitchLayout, id: string) => layout.lines.find((l) => l.link && l.ends.includes("dev:md-c1") && l.ends.includes(`dev:${id}`))!;
+
+  it("makes one box of two linked switches with nearly the same neighbours, by the links and never the names", () => {
+    const middle = coreEstate().middle!;
+    const ids = (m: TopologyMiddle) => corePairs(m).map(([a, b]) => [a.id, b.id]);
+    expect(ids(middle)).toEqual([["md-c1", "md-c2"]]);
+    // Not linked to each other; too few neighbours in common; two sites.
+    expect(ids({ ...middle, links: middle.links.filter((l) => !(l.a === "md-c1" && l.b === "md-c2")) })).toEqual([]);
+    expect(ids({ ...middle, links: middle.links.filter((l) => !(l.a === "md-c2" && /md-p[1-4]/.test(l.b))) })).toEqual([]);
+    expect(ids({ ...middle, devices: middle.devices.map((d) => (d.id === "md-c2" ? { ...d, site: "South" } : d)) })).toEqual([]);
+    // One neighbour of its own each way does not part them.
+    expect(ids({ ...middle, links: middle.links.filter((l) => !(l.a === "md-c2" && l.b === "md-p3")) })).toEqual([["md-c1", "md-c2"]]);
+    expect(corePairs(estate().middle!)).toEqual([]);
+
+    const model = modelOf(coreEstate());
+    expect(model.devices.has("md-c2")).toBe(false);
+    expect(model.devices.get("md-c1")).toMatchObject({ name: "SW-CORE-01 / SW-CORE-02", members: ["SW-CORE-01", "SW-CORE-02"], core_pair: true, unread_links: 12 });
+  });
+
+  it("puts the core at full width over one row of the eight, each joined by its own short line, and the rest after", () => {
+    const model = modelOf(coreEstate());
+    for (const width of [1700, 1100]) {
+      const layout = layoutSwitches(model, { width });
+      const core = coreOf(layout);
+      const at = (id: string) => layout.devices.find((d) => d.id === id)!;
+      const row = PAIRS.map((i) => at(`md-p${i}`));
+      expect(new Set(row.map((d) => d.y)).size).toBe(1);
+      expect(row[0].y).toBeGreaterThan(core.y + core.height);
+      expect(row[0].y - (core.y + core.height)).toBeLessThan(60);
+      expect(at("md-out").y).toBeLessThan(core.y);
+      expect(at("md-far").y).toBeGreaterThan(row[0].y);
+      expect(core.width).toBeGreaterThanOrEqual(Math.max(...row.map((d) => d.x + d.width)) - Math.min(...row.map((d) => d.x)));
+      const links = row.map((d) => linkTo(layout, d.id));
+      for (const [i, line] of links.entries()) {
+        expect(line.routed).toBeUndefined();
+        expect(line.points).toEqual([[line.points[0][0], core.y + core.height], [line.points[0][0], row[i].y]]);
+      }
+      expect(new Set(links.map((l) => l.points[0][0])).size).toBe(8);
+      expect(layout.firewalls).toHaveLength(model.boxes.length);
+      for (const card of layout.firewalls.filter((f) => /-p\d/.test(f.key))) expect(card.y).toBeGreaterThan(row[0].y);
+      expect([...crowding(layout), ...overlaps(layout), ...crossings(layout)]).toEqual([]);
+      // About two screens.
+      expect(layout.height).toBeLessThan(2000);
+    }
+  });
+
+  it("gives the core's own firewalls a column of the same row", () => {
+    const data = coreEstate();
+    const middle = data.middle!;
+    const own = [1, 2].map((i) => node(`n-own-${i}`, "check_point", `FW-TANGO-own-${i}`));
+    const layout = layoutSwitches(modelOf({ ...data, nodes: [...data.nodes, ...own], middle: {
+      ...middle, gateways: [...middle.gateways, gateway("g-c", "md-c1", "192.0.2.30")],
+      attachments: [...middle.attachments, ...own.map((n, i) => attach("g-c", n.node_id, `192.0.2.${31 + i}`))],
+      unit_sites: [...middle.unit_sites, ...own.map((n) => ({ node_id: n.node_id, site: "North" }))],
+    } }), { width: 1700 });
+    const row = PAIRS.map((i) => layout.devices.find((d) => d.id === `md-p${i}`)!);
+    const cards = layout.firewalls.filter((f) => f.key.startsWith("cl-own"));
+    expect(cards).toHaveLength(2);
+    for (const card of cards) {
+      expect(card.y).toBeGreaterThan(coreOf(layout).y);
+      expect(card.x).toBeGreaterThan(Math.max(...row.map((d) => d.x + d.width)));
+    }
+    for (const [i, d] of row.entries()) expect(linkTo(layout, `md-p${i + 1}`).points).toHaveLength(2);
+    expect([...crowding(layout), ...overlaps(layout), ...crossings(layout)]).toEqual([]);
+  });
+
+  it("lights exactly what belongs to a box or a line, the same by pointer and by focus", async () => {
+    getTopologyMap.mockResolvedValue(coreEstate());
+    themed();
+    await canvas();
+    const box = (id: string) => screen.getByTestId(`switch-device-${id}`);
+    const lit = () => [...document.querySelectorAll('[data-line^="link:"][data-faded="false"]')].map((l) => l.getAttribute("data-line")).sort();
+    const line = screen.getByTestId("switch-link:md-c1:md-p3");
+    for (const [on, off] of [[fireEvent.mouseEnter, fireEvent.mouseLeave], [fireEvent.focus, fireEvent.blur]]) {
+      on(line);
+      expect(lit()).toEqual(["link:md-c1:md-p3"]);
+      expect([faded(box("md-c1")), faded(box("md-p3")), faded(box("md-p4")), faded(box("md-far"))]).toEqual([false, false, true, true]);
+      expect(screen.getByTestId("switch-card")).toHaveTextContent("SW-CORE-01 / SW-CORE-02 to SW-TANGO-03");
+      off(line);
+      const pair = within(box("md-p2")).getAllByRole("button")[0];
+      on(pair);
+      expect(lit()).toEqual(["link:md-c1:md-p2", "link:md-p2:md-far"]);
+      expect([faded(box("md-c1")), faded(box("md-far")), faded(box("md-p3"))]).toEqual([false, false, true]);
+      off(pair);
+    }
+    expect(box("md-c1")).toHaveTextContent("core pair");
+    fireEvent.click(line);
+    expect(screen.getByTestId("switch-panel")).toHaveTextContent("drawn as one: the two are linked and join the same switches");
+  });
+
+  it("names the other side at each end of a line that runs round other boxes", async () => {
+    const data = coreEstate();
+    const middle = data.middle!;
+    // Two boxes of the row that are not beside each other.
+    getTopologyMap.mockResolvedValue({ ...data, middle: { ...middle, links: [...middle.links, { a: "md-p1", b: "md-p8", records: 2 }] } });
+    themed();
+    await canvas();
+    const ends = [0, 1].map((i) => screen.getByTestId(`switch-end-link:md-p1:md-p8-${i}`));
+    expect(ends.map((e) => e.textContent)).toEqual(["to SW-TANGO-08", "to SW-TANGO-01"]);
+    fireEvent.focus(ends[0]);
+    expect(document.querySelectorAll('[data-line^="link:"][data-faded="false"]')).toHaveLength(1);
+    expect(screen.queryByTestId("switch-end-link:md-c1:md-p1-0")).not.toBeInTheDocument();
+  });
+
+  it("counts links that are not read in a small number with the networks on hover, and ties a router only while pointed at", async () => {
+    getTopologyMap.mockResolvedValue(coreEstate());
+    themed();
+    await canvas();
+    const unread = screen.getByTestId("switch-unread-md-c1");
+    expect(unread).toHaveTextContent("12 not read");
+    expect(unread.getAttribute("title")).toBe("12 links to devices that are not read: 192.0.2.201/30, 192.0.2.202/30, +10 more");
+    fireEvent.mouseEnter(within(screen.getByTestId("switch-device-md-c1")).getAllByRole("button")[0]);
+    expect(screen.getByTestId("switch-card")).toHaveTextContent("12 not read: 192.0.2.201/30, 192.0.2.202/30, +10 more");
+    fireEvent.mouseLeave(within(screen.getByTestId("switch-device-md-c1")).getAllByRole("button")[0]);
+
+    const router = screen.getByTestId("switch-side:rt:md-c1");
+    const tie = () => document.querySelector('[data-line="side:side:rt:md-c1"]');
+    expect(tie()).toBeNull();
+    fireEvent.focus(router);
+    expect(tie()).not.toBeNull();
+    fireEvent.blur(router);
+    expect(tie()).toBeNull();
   });
 });

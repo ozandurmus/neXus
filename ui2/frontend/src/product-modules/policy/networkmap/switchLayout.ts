@@ -4,6 +4,9 @@
  *
  * From the top: the middle devices with an outside gateway and the gateways no device is known for; the firewalls that hang on them; the middle device with the
  * most firewalls; the firewalls that hang only on it; then the other switches and ACI fabrics with their own firewalls.
+ * A site with a core pair (`corePair.ts`) has it in the middle at full width, and directly under it in one row the
+ * switches and fabrics joined to it, each with its firewalls, the core's own firewalls in a column of that row; the drawing
+ * grows wider rather than wrap that row. What has no link to the core stands after it.
  * Load balancers stand left, beside what they serve (those with nothing drawn to stand beside are only listed), routers
  * and the other sites right. Every box keeps the frame's margin. A connection that would need a line across a box is a
  * mark naming it instead. A row that wraps repeats its port as a rail fed from the box's side, so that no line crosses
@@ -38,6 +41,11 @@ const NAMING_WIDTH = 440;
 /** A port reaches a little past its cards, so that an address fits on a port of one card. */
 export const PORT_REACH = 6;
 const MIN_MAIN = 2 * PITCH + 2 * GUTTER;
+/** In the row under a core pair a column of firewalls gets another card beside it before it grows past this many. */
+const CORE_ROW_DEPTH = 6;
+/** A box of that row is not widened past this. */
+const CORE_ROW_WIDEST = 520;
+const columnWidth = (columns: number) => columns * PITCH - CARD_GAP + 2 * GUTTER;
 
 export type Tone = "outside" | "inside" | "aci" | "lb" | "plain";
 
@@ -93,6 +101,12 @@ export interface PlacedLine {
   readonly any: readonly string[];
   /** A link between two middle devices that share this many networks, when more than one. */
   readonly count?: number;
+  /** The two middle devices of a link line. */
+  readonly link?: { readonly a: string; readonly b: string };
+  /** A link whose two boxes are not neighbours: it runs round the others, and each end names the other side. */
+  readonly routed?: boolean;
+  /** Drawn only while one of these middle devices is pointed at or kept. */
+  readonly whilePointed?: readonly string[];
 }
 export interface PlacedPill {
   readonly id: string;
@@ -352,7 +366,10 @@ export function layoutSwitches(model: SwitchModel, options: { readonly width: nu
     const n = switching(id) ? neighbours(id).filter((other) => here.has(other.id) && switching(other.id)).length : 0;
     return n >= 2 ? n : 0;
   };
-  let tops = devices.map((d) => d.id).filter((id) => !side(id) && (outside(id) || unnamed(id)) && fwCount.get(id)! > 0
+  /** The core pair that joins the most here; it stands in the middle even with an outside gateway of its own. */
+  const pairCore = devices.map((d) => d.id).filter((id) => model.devices.get(id)!.core_pair && joins(id) > 0)
+    .sort((a, b) => joins(b) - joins(a) || byFirewalls(a, b))[0] ?? null;
+  let tops = devices.map((d) => d.id).filter((id) => id !== pairCore && !side(id) && (outside(id) || unnamed(id)) && fwCount.get(id)! > 0
     && model.devices.get(id)!.kind !== "load_balancer").sort(byFirewalls);
 
   const pairs: [string, string][] = [];
@@ -365,11 +382,12 @@ export function layoutSwitches(model: SwitchModel, options: { readonly width: nu
   const hasRight = routers.length > 0 || otherSites.length > 0;
   const mainX = MARGIN + (hasLeft ? SIDE_WIDTH + SIDE_GAP : 0);
   const rightSpace = hasRight ? RIGHT_WIDTH + SIDE_GAP + 8 : 40;
-  const mainWidth = Math.max(options.width - mainX - rightSpace - MARGIN, MIN_MAIN);
-  const columns = Math.max(1, Math.floor((mainWidth - 2 * GUTTER + CARD_GAP) / PITCH));
+  let mainWidth = Math.max(options.width - mainX - rightSpace - MARGIN, MIN_MAIN);
+  const columnsIn = (width: number) => Math.max(1, Math.floor((width - 2 * GUTTER + CARD_GAP) / PITCH));
+  let columns = columnsIn(mainWidth);
   tops = tops.slice(0, Math.max(1, Math.floor((mainWidth + GROUP_GAP) / (PITCH + 2 * GUTTER - CARD_GAP + GROUP_GAP))));
   const rest = devices.map((d) => d.id).filter((id) => !tops.includes(id) && !side(id));
-  const core = [...rest].filter((id) => fwCount.get(id)! > 0 || joins(id) > 0)
+  const core = pairCore ?? [...rest].filter((id) => fwCount.get(id)! > 0 || joins(id) > 0)
     .sort((a, b) => Number(unnamed(a)) - Number(unnamed(b)) || Number(balancerOrRouter(a)) - Number(balancerOrRouter(b))
       || joins(b) - joins(a) || byFirewalls(a, b))[0] ?? null;
   const bottoms = rest.filter((id) => id !== core).sort(byFirewalls);
@@ -432,6 +450,33 @@ export function layoutSwitches(model: SwitchModel, options: { readonly width: nu
     return list;
   };
 
+  // ---- the one row under a core pair: what is joined to it, and last the core's own firewalls (`id` null) ----
+  const joined = pairCore ? bottoms.filter((id) => neighbours(pairCore).some((n) => n.id === id)) : [];
+  const coreRow = (pairCore ? [...joined, ...(coreHung.length ? [null] : [])] : []).map((id) => {
+    const count = slotCount(id === null ? coreHung : bottomHung.get(id)!);
+    const cols = Math.max(1, Math.ceil(count / CORE_ROW_DEPTH));
+    return { id, count, cols, x: 0, width: columnWidth(cols) };
+  });
+  if (coreRow.length) {
+    const used = () => coreRow.reduce((sum, item) => sum + item.width, GROUP_GAP * (coreRow.length - 1));
+    mainWidth = Math.max(mainWidth, used());
+    columns = columnsIn(mainWidth);
+    // Room that is left goes first to more cards beside each other where a column is deepest, then to the boxes' names.
+    while (mainWidth - used() >= PITCH) {
+      const deepest = coreRow.filter((i) => i.count > i.cols).sort((a, b) => b.count / b.cols - a.count / a.cols)[0];
+      if (!deepest) break;
+      deepest.cols += 1;
+      deepest.width += PITCH;
+    }
+    const spare = Math.floor((mainWidth - used()) / coreRow.length);
+    let x = mainX;
+    for (const item of coreRow) {
+      item.width += Math.max(0, Math.min(spare, CORE_ROW_WIDEST - item.width));
+      item.x = x;
+      x += item.width + GROUP_GAP;
+    }
+  }
+
   const draft: Draft = { ports: [], lines: [], pills: [], firewalls: [], between: [], down: [] };
   const placedDevices = new Map<string, Rect>();
   const rails: ((lowerTop: number) => void)[] = [];
@@ -488,7 +533,7 @@ export function layoutSwitches(model: SwitchModel, options: { readonly width: nu
       || byText(portOrder(model, a.box, core), portOrder(model, b.box, core))
       || byText(`${a.below ?? ""}|${a.box.name}|${a.box.key}`, `${b.below ?? ""}|${b.box.name}|${b.box.key}`));
     together(coreHung);
-    bottom = Math.max(coreTop + DEVICE_HEIGHT, hangColumn(model, draft, coreHung, {
+    bottom = pairCore ? coreTop + DEVICE_HEIGHT : Math.max(coreTop + DEVICE_HEIGHT, hangColumn(model, draft, coreHung, {
       x: mainX, width: mainWidth, top: coreTop + DEVICE_HEIGHT, columns, group: tops.length,
     }, rails));
   }
@@ -497,8 +542,9 @@ export function layoutSwitches(model: SwitchModel, options: { readonly width: nu
   const cardOf = new Map(draft.firewalls.map((f) => [f.key, f]));
   const lastRow = new Set((slotRows(coreHung, columns).at(-1) ?? []).flatMap((s) => ("hung" in s ? [s.hung] : [])));
   const parents = new Map<string, Hung[]>();
+  // Under a core pair the card names its second device; no line runs from the core's column into another box.
   coreHung.forEach((h) => {
-    if (!h.below) return;
+    if (!h.below || pairCore) return;
     if (!lastRow.has(h)) { h.also.unshift(h.below); return; }
     const list = parents.get(h.below);
     if (list) list.push(h); else parents.set(h.below, [h]);
@@ -511,10 +557,12 @@ export function layoutSwitches(model: SwitchModel, options: { readonly width: nu
   /** A device with no firewall under it names them in its box, which needs the room. */
   const blockWidth = (id: string) => Math.min(mainWidth, Math.max(BLOCK_MIN, blockColumns(id) * PITCH - CARD_GAP + 2 * GUTTER, titleWidth(id),
     bottomHung.get(id)!.length === 0 && model.connected.get(id)?.length ? NAMING_WIDTH : 0));
-  const rows: { id: string; x: number; width: number }[][] = [[]];
+  const rows: { id: string; x: number; width: number }[][] = [coreRow.flatMap(({ id, x, width }) => (id ? [{ id, x, width }] : []))];
+  /** The first row another box may be packed into. */
+  const firstPacked = pairCore ? 1 : 0;
   const parented = bottoms.filter((id) => parents.has(id))
     .sort((a, b) => centreOf(parents.get(a)![0]) - centreOf(parents.get(b)![0]) || byText(a, b));
-  const loose = bottoms.filter((id) => !parents.has(id));
+  const loose = bottoms.filter((id) => !parents.has(id) && !joined.includes(id));
   let cursor = mainX;
   parented.forEach((id, i) => {
     const centre = centreOf(parents.get(id)![0]);
@@ -530,7 +578,7 @@ export function layoutSwitches(model: SwitchModel, options: { readonly width: nu
   for (const id of loose) {
     const width = blockWidth(id);
     let placed = false;
-    for (let r = 0; r < rows.length && !placed; r++) {
+    for (let r = firstPacked; r < rows.length && !placed; r++) {
       let x = mainX;
       for (const other of [...rows[r]].sort((a, b) => a.x - b.x)) {
         if (x + width + GROUP_GAP <= other.x) break;
@@ -541,17 +589,23 @@ export function layoutSwitches(model: SwitchModel, options: { readonly width: nu
     if (!placed) rows.push([{ id, x: mainX, width }]);
   }
   const rowOf = new Map<string, number>();
-  let rowTop = bottom + CHANNEL;
   let group = tops.length + 1;
+  const own = coreRow.find((item) => item.id === null);
+  const ownBottom = own ? hangColumn(model, draft, coreHung, {
+    x: own.x, width: own.width, top: coreTop + DEVICE_HEIGHT, columns: own.cols, group: tops.length,
+  }, rails) : 0;
+  if (!joined.length) bottom = Math.max(bottom, ownBottom);
+  let rowTop = bottom + CHANNEL;
   rows.filter((row) => row.length).forEach((row, r) => {
-    let rowBottom = rowTop + DEVICE_HEIGHT;
+    let rowBottom = Math.max(rowTop + DEVICE_HEIGHT, r === 0 && joined.length ? ownBottom : 0);
     for (const block of [...row].sort((a, b) => a.x - b.x)) {
       rowOf.set(block.id, r);
       placedDevices.set(block.id, { x: block.x, y: rowTop, width: block.width, height: DEVICE_HEIGHT });
       const hung = bottomHung.get(block.id)!.sort((a, b) => byText(portOrder(model, a.box, block.id), portOrder(model, b.box, block.id))
         || byText(`${a.box.name}|${a.box.key}`, `${b.box.name}|${b.box.key}`));
       rowBottom = Math.max(rowBottom, hangColumn(model, draft, together(hung), {
-        x: block.x, width: block.width, top: rowTop + DEVICE_HEIGHT, columns: blockColumns(block.id), group: group++,
+        x: block.x, width: block.width, top: rowTop + DEVICE_HEIGHT,
+        columns: coreRow.find((item) => item.id === block.id)?.cols ?? blockColumns(block.id), group: group++,
       }, rails));
     }
     bottom = rowBottom;
@@ -608,16 +662,20 @@ export function layoutSwitches(model: SwitchModel, options: { readonly width: nu
     const one = placedDevices.get(first)!;
     const two = placedDevices.get(second)!;
     let points: [number, number][];
+    let routed: boolean;
     if (one.y === two.y) {
       const over = one.y - 8;
       points = [[one.x + one.width - 12, one.y], [one.x + one.width - 12, over], [two.x + 12, over], [two.x + 12, two.y]];
+      routed = [...placedDevices.values()].some((r) => r.y === one.y && r.x > one.x && r.x < two.x);
     } else {
       const x = straight(one, two);
       points = x === null ? [...toLane(first), ...toLane(second).reverse()] : [[x, one.y + one.height], [x, two.y]];
+      routed = x === null;
     }
     draft.lines.push({
       id: `link:${first}:${second}`, tone: toneOf(model, second, null), ends: [`dev:${first}`, `dev:${second}`],
       needs: [`dev:${first}`, `dev:${second}`], any: [], points, ...((l.networks ?? 0) > 1 ? { count: l.networks } : {}),
+      link: { a: first, b: second }, ...(routed ? { routed } : {}),
     });
   }
 
@@ -760,6 +818,9 @@ export function layoutSwitches(model: SwitchModel, options: { readonly width: nu
     // A router of a lower switch or with no link stands at the side without a line.
     else rightAlone.push(d.id);
   }
+  /** Routers only path records name are tied to what they are linked to only while pointed at. */
+  const whilePointed = (ids: readonly string[]) =>
+    (ids.every((id) => model.devices.get(id)!.evidence === "PATH_RECORDS") ? { whilePointed: ids } : {});
   const anchorRight = (anchor: string | null | undefined): PlacedSide | null => {
     const ids = anchor ? rightAnchored.get(anchor) : undefined;
     if (!ids) return null;
@@ -768,7 +829,7 @@ export function layoutSwitches(model: SwitchModel, options: { readonly width: nu
     const box = placeRight(`side:rt:${anchor}`, ids, middle - SIDE_HEIGHT / 2);
     draft.lines.push({
       id: `side:${box.id}`, tone: "plain", ends: [box.id, `dev:${anchor}`], needs: [`dev:${anchor}`], any: ids.map((id) => `dev:${id}`),
-      points: [[to.x + to.width, middle], [rightX, middle]],
+      points: [[to.x + to.width, middle], [rightX, middle]], ...whilePointed(ids),
     });
     return box;
   };
@@ -799,7 +860,7 @@ export function layoutSwitches(model: SwitchModel, options: { readonly width: nu
     const [from, to] = fitAbove ? [neighbour.placed.y + SIDE_HEIGHT, coreRouters.y] : [coreRouters.y + SIDE_HEIGHT, neighbour.placed.y];
     draft.lines.push({
       id: "site-link", tone: "plain", ends: [`site:${siteWord(neighbour.placed.site)}`, coreRouters.id], needs: [], any: coreRouters.deviceIds.map((id) => `dev:${id}`),
-      points: [[x, from], [x, to]],
+      points: [[x, from], [x, to]], ...whilePointed(coreRouters.deviceIds),
     });
   }
   rightFree = Math.max(rightFree, siteY);

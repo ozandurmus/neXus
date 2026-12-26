@@ -7,7 +7,7 @@ import { relativeAge } from "../../../ui-kit/time";
 import { MONO, m3 } from "../../../theme/m3Theme";
 import { Frame, PANEL_ROWS, Table } from "./MapSidePanel";
 import { defaultHopWords, holderWords, standWords } from "./SwitchCard";
-import { UNKNOWN_KIND, hangsOn, kindWord, siteWord, type SwitchModel } from "./switchModel";
+import { CORE_PAIR_BASIS, UNKNOWN_KIND, hangsOn, kindWord, siteWord, type SwitchModel } from "./switchModel";
 
 const muted = { color: m3.onSurfaceVar };
 const Mono = ({ children }: { readonly children: string }) => <span style={{ fontFamily: MONO }}>{children}</span>;
@@ -43,6 +43,7 @@ export function MiddlePanel({ model, middle, deviceId, onSelect }: {
       <Typography variant="body2" sx={muted}>{kindWord(device)}{device.kind === UNKNOWN_KIND ? "" : ` · ${vendorLabel(device.vendor)}`} · {siteWord(device.site)} · {hangsOn(model, device)}</Typography>
       {device.members.length ? <Typography variant="body2">{device.members.slice(0, PANEL_ROWS).join(", ")}</Typography> : null}
       {device.shown_together ? <Typography variant="body2" sx={{ fontWeight: 600 }}>shown together; not proven to be a pair</Typography> : null}
+      {device.core_pair ? <Typography variant="body2" sx={{ fontWeight: 600 }}>{CORE_PAIR_BASIS}</Typography> : null}
       <Box>
         <Typography component="h4" variant="subtitle2">Gateways ({gateways.length})</Typography>
         {gateways.length ? (
