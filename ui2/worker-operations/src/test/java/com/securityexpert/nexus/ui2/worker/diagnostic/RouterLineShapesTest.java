@@ -12,6 +12,7 @@ import java.util.stream.IntStream;
 import org.junit.jupiter.api.Test;
 
 import com.securityexpert.nexus.ui2.jobs.diagnostic.RouterCommandTrial.Row;
+import com.securityexpert.nexus.ui2.worker.inventory.ciscorouter.RouterSizeCounts;
 
 /** The line shapes and the size counts of the router trial, on synthetic answers only. */
 class RouterLineShapesTest {

@@ -34,6 +34,7 @@ import com.securityexpert.nexus.ui2.jobs.transport.TransportSession;
 import com.securityexpert.nexus.ui2.persistence.device.DeviceRecord;
 import com.securityexpert.nexus.ui2.persistence.device.DeviceRepository;
 import com.securityexpert.nexus.ui2.persistence.diagnostic.SystemLogMeasurementRepository;
+import com.securityexpert.nexus.ui2.worker.inventory.ciscorouter.RouterSizeCounts;
 import com.securityexpert.nexus.ui2.worker.transport.EndpointRuntime;
 import com.securityexpert.nexus.ui2.worker.transport.ssh.PersistedManagementEndpointTrustResolver;
 import com.securityexpert.nexus.ui2.worker.transport.ssh.SshExecTransport;

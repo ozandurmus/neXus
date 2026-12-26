@@ -12,6 +12,7 @@ import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
 import com.securityexpert.nexus.ui2.jobs.diagnostic.RouterCommandTrial.Row;
+import com.securityexpert.nexus.ui2.worker.inventory.ciscorouter.RouterText;
 
 /**
  * The line shapes of one router answer: what the lines look like, without what they say. A shape keeps only the words of the
@@ -58,10 +59,6 @@ final class RouterLineShapes {
             + "Invalid input detected marker Incomplete Ambiguous command Unknown authorized Authorization authorization "
             + "failed Command This task permission denied").split(" ")).collect(Collectors.toUnmodifiableSet());
 
-    private static final Pattern SECRET = Pattern.compile(
-            "(?i)\\b(password|passwd|secret|community|key-string|pre-shared|preshared|passphrase)\\b"
-                    + "|-----BEGIN|\\bkey\\s+[0-9]\\s+\\S|\\$[0-9]\\$");
-
     private static final Pattern TOKEN = Pattern.compile(
             // 1 prefix or address (IPv4)
             "(?<ip4>(?<![\\w.])\\d{1,3}(?:\\.\\d{1,3}){3}(?<len4>/\\d{1,2})?(?![\\w]|\\.\\d))"
@@ -86,7 +83,7 @@ final class RouterLineShapes {
 
     static Shapes of(Row row, List<String> lines) {
         for (String line : lines) {
-            if (SECRET.matcher(line).find()) return new Shapes(List.of(), 0, true);
+            if (RouterText.secretShaped(line)) return new Shapes(List.of(), 0, true);
         }
         boolean vrfTable = row == Row.XR3 || row == Row.IO3;
         Map<String, Long> counts = new LinkedHashMap<>();

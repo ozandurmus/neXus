@@ -3,7 +3,7 @@
 ## Status
 
 **FROZEN -- PO APPROVED 2026-12-26**, sections 1 to 7, by `PO_DECISION_RECORD_2026_12_26_ROUTER_READ_COMMANDS.md`. Section 8
-stays `UNKNOWN` until the trial run. This document adds no code, gate row or migration. No router was logged in to while
+stays `UNKNOWN` until the trial run (measured the same day: section 9). This document adds no code, gate row or migration. No router was logged in to while
 writing it.
 
 Model: `SWITCH_AND_ACI_REGULAR_READ_CONTRACT_2026_12_24.md` and
@@ -83,6 +83,53 @@ ACL contents, policy-based routing rules, BGP neighbours, running configuration,
 Column layouts of XR10, XR11 and IO9; how a next hop in another VRF and a discard route are printed; whether an ASR is an
 IOS XR 64-bit system; whether the registered account may run every row (IOS XR checks task rights: `rib`, `ipv4`,
 `network`, `sysmgr`, `basic-services`, `hsrp`, `vrrp`, all read).
+
+## 9. Measurement of 2026-12-26 (record; sections 1 to 7 unchanged)
+
+One IOS XR router and one IOS XE router. Sizes and counts only; the value-free line shapes are kept outside the repository.
+Parsers: `worker-core`, package `worker.inventory.ciscorouter`. No job, gate row or migration.
+
+| Row | Outcome | Bytes | Lines | Count |
+| --- | --- | --- | --- | --- |
+| XR1 | OK | 460 | 16 | |
+| XR2 | OK | 3625 | 97 | |
+| XR3 | OK | 50 | 4 | |
+| XR4 | OK | 8768 | 225 | |
+| XR5 | OK | 8768 | 225 | |
+| XR6 | OK | 841 | 12 | 3737 routes |
+| XR7 | OK | 1750 | 36 | 8 routes, 4 tables |
+| XR8 | OK | 520675 | 6850 | |
+| XR9 | OK | 2673 | 64 | |
+| XR10 | OK | 386 | 9 | |
+| XR11 | EMPTY | 30 | 1 | |
+| IO1 | OK | 2517 | 58 | |
+| IO2 | OK | 2407 | 61 | |
+| IO3 | OK | 1315 | 17 | 6 tables |
+| IO4 | OK | 42029 | 1115 | |
+| IO5 | OK | 742 | 13 | 4329 routes |
+| IO6 | OK | 245606 | 4366 | |
+| IO7 | OK | 969406 | 16613 | |
+| IO8 | EMPTY | 0 | 0 | |
+| IO9 | OK | 79 | 1 | |
+
+Settled for the two measured routers:
+
+- The registered account may run every row (XR11 and IO8 answered empty).
+- `show ipv4 vrf all interface` is accepted and was equal to `show ipv4 interface`.
+- `show route vrf all` printed three system tables (`**`) and one named table, and no default table. `show ip route vrf *`
+  printed the default table first, without a `Routing Table:` line.
+- A discard route on IOS XR was printed as `via <address>, <age>, Null0`.
+- Size totals: on IOS XR the total equals the printed prefixes. On IOS the default-table lines suggest that the total is the
+  printed prefixes plus the `subnetted` header lines; the parser returns both numbers.
+- XR10 and IO9 print their column headers without a group.
+
+Still `UNKNOWN`:
+
+- Group rows of XR10, XR11, IO8 and IO9 (none was printed; the parsers follow Cisco's documented columns; IOS XR's sample
+  was not readable, so its columns are those of the measured header).
+- How a next hop in another VRF is printed (none was identified), and the form of a discard route on IOS.
+- Whether an ASR is an IOS XR 64-bit system.
+- Whether the other six ASR routers answer alike.
 
 ## Sources (cisco.com, read 2026-12-26)
 
