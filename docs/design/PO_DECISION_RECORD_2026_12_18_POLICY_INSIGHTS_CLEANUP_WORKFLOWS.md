@@ -55,6 +55,11 @@ question and answered by the Product Owner on 2026-12-18.
 | **Q33** | Flows 11, 12, 13 (NSPM gap items) | `"1'e gerek yok şu an için. 2 yapılabilir. Öneri sunulabilir hit count ya da iyi pratikte nasıl olmalı diye araştırıp getirebiliriz. 3 için ise toplu adlandırma niye ihtiyaç var anlamadım"` | **Flow 11 (App-ID migration):** deferred ("not now"). **Flow 12 (rule ordering):** **included as a read-only RECOMMENDATION only** (hit count + vendor best practice; first write an official vendor-guidance research record citing official vendor docs, then surface read-only recommendations; no automatic reorder — superseding 2026-12-09 `"should not do"` for the recommendation form only). **Flow 13 (bulk object renaming):** **dropped**. |
 | **Q34** | Delivery order & engine | Yes | Deliver in section 16 order (`Steps 1-6` read-only, `Steps 7-11` W0 runs, `Step 12` W0 vendor scripts, `Step 13` W1 promotion last); **every step on Antigravity**. |
 
+**Amendment 2026-12-26 to Q31 (Product Owner; decision 2026-12-25, answer (a), by poll):** an uploaded traffic log may also start
+a Flow 9b narrowing run, also when it covers fewer than 90 days, on two conditions: the gaps of the log are shown on the screen,
+and the user writes a reason before the run starts. The Q31 row above is unchanged and still holds for a run from `I14` and the
+usage ledger. Source: branch `seat/ozan`, commits `03bf3d6bc` (decision) and `80ad495b1` (this amendment).
+
 ## What this record authorizes
 
 - Freezing **`docs/design/POLICY_INSIGHTS_CLEANUP_WORKFLOWS_DESIGN_2026_12_18.md`** (`FROZEN (PO 2026-12-18)`) as
