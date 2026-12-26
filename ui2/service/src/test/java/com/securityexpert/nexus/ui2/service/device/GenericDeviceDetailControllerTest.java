@@ -346,6 +346,18 @@ class GenericDeviceDetailControllerTest {
     }
 
     @Test
+    void theRedirectTableShowsNoUnspecifiedAddress() {
+        Sealed policy = seal(Namespace.REDIRECT_POLICY, "synthetic-policy");
+        Map<String, List<Map<String, String>>> tables = new HashMap<>();
+        put(tables, Request.A13, new TopologyRow.RedirectPolicy(policy, "sip-dip-protocol", "no", "no", "deny", "L3"),
+                new TopologyRow.RedirectDestination(policy.key(), "203.0.113.10"),
+                new TopologyRow.RedirectDestination(policy.key(), "0.0.0.0"));
+        seedSource("apic-1", readAt(AT, Request.A13), tables, Map.of());
+
+        assertEquals("203.0.113.10", rows(table(page("apic-1", false), "redirects")).get(0).get("destinations"));
+    }
+
+    @Test
     void theReplayViewerSeesNoStoredAciAddress() {
         seedApic();
         String all = page("apic-1", true).toString();
