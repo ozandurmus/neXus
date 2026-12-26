@@ -246,7 +246,12 @@ class AiviewMaskingLeakAuditTest {
             Map.entry("userMoreRows", "SourceReachView: a count"),
             Map.entry("userEntryRules", "SourceReachView: a count"),
             Map.entry("userDestinationAnyRules", "SourceReachView: a count"),
-            Map.entry("userDestinationsNotComputed", "SourceReachView: a count"));
+            Map.entry("userDestinationsNotComputed", "SourceReachView: a count"),
+            // F5 logins on the Generic Devices list: an ordinal, flags and a time, never the account or its reference
+            Map.entry("login_account", "GenericDeviceController: an ordinal of this answer for units that share an account"),
+            Map.entry("login_held", "GenericDeviceController: boolean"),
+            Map.entry("login_refused", "GenericDeviceController: boolean"),
+            Map.entry("last_login_at", "GenericDeviceController: a timestamp"));
 
     @Test
     void identityNamedKeysThatPassThroughAreReviewed() throws Exception {

@@ -74,7 +74,12 @@ public interface TopologySourceRepository {
      */
     enum Outcome {
         OK, NO_OBJECTS_RETURNED, NOT_SENT, HTTP_ERROR, DEVICE_ERROR, TIMEOUT, UNREADABLE, TRUNCATED, INCONSISTENT,
-        UNEXPECTED_CONTENT, PARSER_NOT_VALIDATED
+        UNEXPECTED_CONTENT, PARSER_NOT_VALIDATED;
+
+        /** The request answered: read, blank, or counted before its parser is validated. */
+        public boolean answeredOrCountedOnly() {
+            return this == OK || this == NO_OBJECTS_RETURNED || this == PARSER_NOT_VALIDATED;
+        }
     }
 
     enum RunState { RUNNING, COMPLETE, PARTIAL, FAILED }
@@ -156,6 +161,24 @@ public interface TopologySourceRepository {
 
     /** The newest run of this source in which every read answered; empty when there is none. */
     Optional<Run> latestCompleteRun(String deviceId);
+
+    /**
+     * As {@link #latestCompleteRun}, also counting a run whose only unread classes are the count-only ones
+     * ({@code PARSER_NOT_VALIDATED}, F5 contract 7): the unit counts as read.
+     */
+    default Optional<Run> latestReadRun(String deviceId) {
+        return latestCompleteRun(deviceId);
+    }
+
+    /** The view word of a run that is partial only because of count-only classes. */
+    String COMPLETE_EXCEPT_COUNTS = "COMPLETE_EXCEPT_COUNTS";
+
+    /** The state word a screen gets for this run; the stored state stays as it is. */
+    static String viewState(Run run, Map<Request, Outcome> outcomes) {
+        boolean countsOnly = run.kind() == SourceKind.F5_BIGIP && run.state() == RunState.PARTIAL && outcomes.entrySet()
+                .stream().filter(e -> e.getKey().data()).allMatch(e -> e.getValue().answeredOrCountedOnly());
+        return countsOnly ? COMPLETE_EXCEPT_COUNTS : run.state().name();
+    }
 
     /** How many objects the last complete answer of one request held, and its age. */
     record ClassCount(Request request, Integer objects, Instant readAt) {

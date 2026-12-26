@@ -22,6 +22,8 @@ public final class JooqCredentialFailureAlertRepository implements CredentialFai
 
     private static final Pattern SCHEDULED_KEY = Pattern.compile(":scheduled:(\\d{4}-\\d{2}-\\d{2})$");
     private static final String CHECK_POINT = "check_point";
+    /** Its alert's {@code run_device_ids} is the hold ({@link #hold}), never a scheduled-run set. */
+    private static final String F5 = "f5_bigip";
 
     private final AuditedTransactionBoundary audited;
 
@@ -59,7 +61,7 @@ public final class JooqCredentialFailureAlertRepository implements CredentialFai
         Objects.requireNonNull(deviceId, "deviceId");
         return audited.inTransaction(ACTOR, ACTION_UPDATED, dsl -> {
             dsl.execute("select pg_advisory_xact_lock(hashtext('credential_failure_alert:' || {0}))", digest);
-            Optional<LocalDate> day = jobId == null ? Optional.empty() : dsl.fetchOptional(
+            Optional<LocalDate> day = jobId == null || F5.equals(vendor) ? Optional.empty() : dsl.fetchOptional(
                     "select submitted_by_actor_fingerprint, idempotency_key from jobs where job_id = {0}", jobId)
                     .flatMap(r -> scheduledDay(r.get("submitted_by_actor_fingerprint", String.class),
                             r.get("idempotency_key", String.class)));
@@ -115,6 +117,23 @@ public final class JooqCredentialFailureAlertRepository implements CredentialFai
         return audited.inTransaction(ACTOR, ACTION_UPDATED, dsl -> dsl.fetchOptional(
                 "select 1 from credential_failure_alert where credential_ref_digest = {0} and closed_at is null", digest)
                 .isPresent());
+    }
+
+    @Override
+    public boolean hold(String credentialRef, String deviceId) {
+        String digest = CredentialRefDigest.of(credentialRef);
+        return audited.inTransaction(ACTOR, ACTION_HOLD, dsl -> dsl.execute(
+                "update credential_failure_alert set run_device_ids = {0}::text[], changed_at = now() "
+                        + "where credential_ref_digest = {1} and closed_at is null and cardinality(run_device_ids) = 0",
+                array(java.util.Set.of(deviceId)), digest) > 0);
+    }
+
+    @Override
+    public boolean isHeld(String credentialRef) {
+        String digest = CredentialRefDigest.of(credentialRef);
+        return audited.inTransaction(ACTOR, ACTION_UPDATED, dsl -> dsl.fetchOptional(
+                "select 1 from credential_failure_alert where credential_ref_digest = {0} and closed_at is null "
+                        + "and cardinality(run_device_ids) > 0", digest).isPresent());
     }
 
     @Override

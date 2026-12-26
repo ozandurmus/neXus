@@ -38,6 +38,7 @@ const REASON_WORDS: Readonly<Record<string, string>> = {
   TMSH_NOT_AVAILABLE: "the login has no tmsh shell",
   PARSER_NOT_VALIDATED: "objects returned, their parser is not validated yet",
   F5_CREDENTIAL_HOLD: "a login with this account was refused; a security administrator starts one unit to try it again",
+  F5_LOGIN_REFUSED_LAST_TIME: "its last login was refused; start it alone to try it again",
   F5_CREDENTIAL_IN_USE: "another F5 login with this account is running",
   F5_VERSION_NOT_ANSWERED: "the version command was not answered",
   SSH_NEGOTIATION_FAILED: "no SSH algorithm in common",
@@ -88,6 +89,7 @@ export function jobWords(d: GenericDeviceRow): string | null {
   const what = job.kind === "confirm" ? "identity confirmation" : "read";
   if (jobRunning(d)) return `${what} in progress`;
   if (job.state === "COMPLETED") return null;
+  if (job.state === "CANCELLED") return `last ${what} not run: ${reasonWords(job.reason)}`;
   if (job.state === "OUTCOME_UNKNOWN") return `last ${what}: outcome UNKNOWN (${reasonWords(job.reason)})`;
   return `last ${what} failed: ${reasonWords(job.reason)}`;
 }

@@ -23,6 +23,8 @@ import com.securityexpert.nexus.ui2.jobs.diagnostic.NetscalerRead;
 import com.securityexpert.nexus.ui2.jobs.switchread.NxosSwitchConfigRead;
 import com.securityexpert.nexus.ui2.jobs.switchread.NxosSwitchRead;
 import com.securityexpert.nexus.ui2.persistence.TransactionBoundary;
+import com.securityexpert.nexus.ui2.persistence.artefact.CredentialFailureAlertRepository;
+import com.securityexpert.nexus.ui2.persistence.artefact.JooqCredentialFailureAlertRepository;
 import com.securityexpert.nexus.ui2.persistence.device.DeviceConfirmFacts;
 import com.securityexpert.nexus.ui2.persistence.device.DeviceDeclaredNameRepository;
 import com.securityexpert.nexus.ui2.persistence.device.DeviceRecord;
@@ -36,6 +38,7 @@ import com.securityexpert.nexus.ui2.persistence.diagnostic.GenericDeviceConnecti
 import com.securityexpert.nexus.ui2.persistence.diagnostic.JooqGenericDeviceConnectionRepository;
 import com.securityexpert.nexus.ui2.persistence.jobrecords.JobRecordDao;
 import com.securityexpert.nexus.ui2.persistence.jobrecords.JobRow;
+import com.securityexpert.nexus.ui2.persistence.topology.F5LoginHistory;
 import com.securityexpert.nexus.ui2.persistence.topology.JooqTopologySourceRepository;
 import com.securityexpert.nexus.ui2.persistence.topology.TopologySourceRepository;
 import com.securityexpert.nexus.ui2.platform.DeviceEnrollmentState;
@@ -64,6 +67,8 @@ public final class GenericDeviceController {
     private final TopologySourceRepository sources;
     /** Null only where no configuration read exists (older tests). */
     private SwitchConfigRepository configurations;
+    private CredentialFailureAlertRepository alerts = CredentialFailureAlertRepository.NONE;
+    private F5LoginHistory f5Logins = F5LoginHistory.NONE;
     private final FamilySwitch switches;
     private final Clock clock;
     private static final Pattern CLOSED_CODE = Pattern.compile("[A-Z][A-Z0-9_]{0,59}");
@@ -75,6 +80,14 @@ public final class GenericDeviceController {
                 new JooqSwitchReadRepository(transactions), jobs, new JooqTopologySourceRepository(transactions), switches,
                 Clock.systemUTC());
         this.configurations = new JooqSwitchConfigRepository(transactions);
+        withF5Logins(new JooqCredentialFailureAlertRepository(transactions),
+                F5LoginHistory.of(transactions, F5BigIpRead.LOGIN_JOB_TYPES));
+    }
+
+    GenericDeviceController withF5Logins(CredentialFailureAlertRepository alerts, F5LoginHistory history) {
+        this.alerts = alerts;
+        this.f5Logins = history;
+        return this;
     }
 
     GenericDeviceController(DeviceRepository devices, DeviceDeclaredNameRepository declaredNames,
@@ -110,6 +123,11 @@ public final class GenericDeviceController {
                 .map(DeviceSummaryRecord::deviceId).toList());
         Instant now = clock.instant();
         boolean schedulingOn = switches.isOn(ScheduledJobFamily.NIGHTLY_INVENTORY);
+        // F5 logins: which units share an account (an ordinal of this answer, never the reference), and what refused.
+        Map<String, F5LoginHistory.Unit> logins = generic.stream().anyMatch(d -> F5BigIpRead.VENDOR.equals(d.vendorHint()))
+                ? f5Logins.units() : Map.of();
+        Map<String, Integer> accounts = new LinkedHashMap<>();
+        Map<String, Boolean> heldAccounts = new LinkedHashMap<>();
         for (DeviceSummaryRecord device : generic) {
             String known = device.observedHostname().orElseGet(() -> declared.containsKey(device.deviceId())
                     ? declared.get(device.deviceId()).name() : null);
@@ -119,8 +137,18 @@ public final class GenericDeviceController {
             row.put("name", masked ? pseudonym(known, device) : known != null ? known : device.managementIp().orElse(null));
             row.put("vendor", device.vendorHint());
             // The summary row does not carry the flag; these lists are short.
-            boolean disabled = devices.find(device.deviceId()).map(DeviceRecord::disabled).orElse(false);
+            Optional<DeviceRecord> record = devices.find(device.deviceId());
+            boolean disabled = record.map(DeviceRecord::disabled).orElse(false);
             row.put("disabled", disabled);
+            if (F5BigIpRead.VENDOR.equals(device.vendorHint())) {
+                String reference = record.map(DeviceRecord::credentialReferenceId).orElse(null);
+                F5LoginHistory.Unit login = logins.getOrDefault(device.deviceId(), F5LoginHistory.Unit.NEVER);
+                row.put("login_account", reference == null ? null
+                        : accounts.computeIfAbsent(reference, r -> accounts.size() + 1));
+                row.put("login_held", reference != null && heldAccounts.computeIfAbsent(reference, alerts::isHeld));
+                row.put("login_refused", login.lastLoginRefused());
+                row.put("last_login_at", login.lastLoginAt().map(Instant::toString).orElse(null));
+            }
             // Never checked stays UNKNOWN; it is never shown as reachable.
             row.put("connection_state", state == null ? "UNKNOWN" : state.state().name());
             row.put("last_check_result", state == null ? null : state.lastResult().name());
@@ -137,7 +165,7 @@ public final class GenericDeviceController {
             row.put("identity_warning", readSupported && devices.findConfirmFacts(device.deviceId())
                     .map(f -> DeviceConfirmFacts.IDENTITY_MISMATCH_OPEN.equals(f.identityMismatchState())).orElse(false));
             row.put("last_job", readSupported ? lastJob(device.deviceId()) : null);
-            row.put("last_successful_read_at", (source ? sources.latestCompleteRun(device.deviceId())
+            row.put("last_successful_read_at", (source ? lastSourceRead(device)
                     .map(TopologySourceRepository.Run::finishedAt) : read.lastReadAt()).map(Instant::toString).orElse(null));
             putSchedule(row, device, source, disabled, schedulingOn, now);
             row.put("read", source ? sourceReadView(device.deviceId())
@@ -160,7 +188,8 @@ public final class GenericDeviceController {
         // The F5 has a read and no schedule: its complete read has an age, and nothing makes it stale.
         boolean kind = GenericDailyReadSchedule.capability(device.vendorHint()).isPresent();
         Optional<Instant> complete = source
-                ? sources.latestCompleteRun(device.deviceId()).map(TopologySourceRepository.Run::finishedAt)
+                ? lastSourceRead(device)
+                        .map(TopologySourceRepository.Run::finishedAt)
                 : kind ? switchReads.latestCompleteReadAt(device.deviceId()) : Optional.empty();
         boolean scheduled = GenericDailyReadSchedule.scheduled(device.vendorHint(), device.enrollmentState(), disabled);
         row.put("last_complete_read_at", complete.map(Instant::toString).orElse(null));
@@ -168,6 +197,12 @@ public final class GenericDeviceController {
         row.put("next_scheduled_read_at", scheduled && schedulingOn
                 ? GenericDailyReadSchedule.nextPlanned(complete, now).toString() : null);
         row.put("scheduled_reads_off", scheduled && !schedulingOn);
+    }
+
+    /** The newest run that counts as a read; for an F5 the count-only classes do not stand against it. */
+    private Optional<TopologySourceRepository.Run> lastSourceRead(DeviceSummaryRecord device) {
+        return F5BigIpRead.VENDOR.equals(device.vendorHint()) ? sources.latestReadRun(device.deviceId())
+                : sources.latestCompleteRun(device.deviceId());
     }
 
     /** Counts and closed codes only: no VRF, interface, address or peer leaves through this list. */
@@ -204,9 +239,11 @@ public final class GenericDeviceController {
         // A run in progress shows as the job; its outcomes are not there yet.
         if (run == null || run.finishedAt() == null) return null;
         Map<String, Object> view = new LinkedHashMap<>();
-        view.put("state", run.state().name());
+        var outcomes = sources.outcomes(run.runId());
+        // F5 contract 7: pools and source pools are counted and not evaluated yet; that alone is not a partial read.
+        view.put("state", TopologySourceRepository.viewState(run, outcomes));
         view.put("finished_at", run.finishedAt().toString());
-        view.put("rows", sources.outcomes(run.runId()).entrySet().stream().filter(e -> e.getKey().data()).map(e -> {
+        view.put("rows", outcomes.entrySet().stream().filter(e -> e.getKey().data()).map(e -> {
             boolean ok = e.getValue() == TopologySourceRepository.Outcome.OK;
             boolean notSent = e.getValue() == TopologySourceRepository.Outcome.NOT_SENT;
             Map<String, Object> out = new LinkedHashMap<>();

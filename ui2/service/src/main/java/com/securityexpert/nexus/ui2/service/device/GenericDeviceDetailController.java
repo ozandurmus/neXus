@@ -201,7 +201,7 @@ public final class GenericDeviceDetailController {
                 .filter(e -> e.getKey().data() && e.getValue() != TopologySourceRepository.Outcome.OK)
                 .map(e -> missed(TopologyDeviceTables.PARTS.get(e.getKey()), DeviceValues.words(e.getValue().name())))
                 .toList();
-        return lastRead(run.state().name(), run.finishedAt() == null ? null : run.finishedAt().toString(), missed);
+        return lastRead(TopologySourceRepository.viewState(run, outcomes), run.finishedAt() == null ? null : run.finishedAt().toString(), missed);
     }
 
     private Read sourceRead(String deviceId, boolean aci, DeviceValues values) {

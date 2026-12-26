@@ -275,8 +275,8 @@ final class NotificationMailRouter {
                 }
                 if (type.equals("backup_failure")) {
                     // V207: an open backup credential failure alert that opened, or whose failed device count changed, since the watermark.
-                    for (Record r : dsl.fetch("select credential_ref_digest, failed_device_count, first_failure_at, changed_at "
-                            + "from credential_failure_alert where closed_at is null and changed_at > {0} "
+                    for (Record r : dsl.fetch("select credential_ref_digest, failed_device_count, first_failure_at, changed_at, "
+                            + "vendor, cardinality(run_device_ids) as holding from credential_failure_alert where closed_at is null and changed_at > {0} "
                             + "order by changed_at, alert_id", Timestamp.from(from))) {
                         Instant changedAt = at(r, "changed_at");
                         Instant firstFailureAt = at(r, "first_failure_at");
@@ -285,7 +285,7 @@ final class NotificationMailRouter {
                         Integer count = r.get("failed_device_count", Integer.class);
                         String detail = "failed authentication on " + count
                                 + " device(s) since " + firstFailureAt
-                                + "; scheduled backups for it are held";
+                                + "; " + NotificationForwarder.credentialAlertEffect(r);
                         lines.add(changedAt + "  backup credential " + digest + " " + detail + "  /backups");
                         structuredRows.add(List.of(changedAt.toString(), "backup credential " + safe(digest),
                                 "credential_failure_alert", detail, "/backups"));

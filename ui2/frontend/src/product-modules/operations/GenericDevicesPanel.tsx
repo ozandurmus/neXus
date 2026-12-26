@@ -124,9 +124,10 @@ export function GenericDevicesPanel({ pollMs = 3000, refreshMs = 5000 }: { reado
           : "Check requested. The list refreshes by itself.");
       } else {
         const answer = await requestGenericDeviceRead(deviceId);
-        setNotice(answer.outcome === "CONFIRM_REQUESTED"
-          ? "Identity confirmation started. The list refreshes by itself."
-          : "Read started. The list refreshes by itself.");
+        const d = devices.find((row) => row.device_id === deviceId);
+        // Contract 4.3: the person is warned, not refused.
+        const warning = d?.login_held || d?.login_refused ? " A further refused login counts against the account." : "";
+        setNotice(`${answer.outcome === "CONFIRM_REQUESTED" ? "Identity confirmation started" : "Read started"}. The list refreshes by itself.${warning}`);
       }
       refresh();
     } catch (err) {
@@ -145,12 +146,15 @@ export function GenericDevicesPanel({ pollMs = 3000, refreshMs = 5000 }: { reado
 
   const start = (action: BulkAction) => {
     const scope = newBusinessHoursAckScope();
+    const runId = crypto.randomUUID();
     setNotice(null);
     handle.current?.abort();
     handle.current = startBulkRun({
       action,
-      devices: eligibility(action, chosen).can.map((d) => ({ deviceId: d.device_id, name: d.name ?? "UNKNOWN name", vendor: d.vendor })),
-      send: (deviceId) => (action === "check" ? requestGenericDeviceCheck(deviceId, scope) : requestGenericDeviceRead(deviceId, scope)),
+      devices: eligibility(action, chosen).can.map((d) => ({ deviceId: d.device_id, name: d.name ?? "UNKNOWN name", vendor: d.vendor,
+        loginAccount: d.login_account ?? null, lastLoginAt: d.last_login_at ?? null })),
+      send: (deviceId) => (action === "check" ? requestGenericDeviceCheck(deviceId, scope)
+        : requestGenericDeviceRead(deviceId, scope, runId)),
       reload: async () => (await reload()).devices,
       wait: () => new Promise((resolve) => setTimeout(resolve, pollMs)),
       onChange: setRun,

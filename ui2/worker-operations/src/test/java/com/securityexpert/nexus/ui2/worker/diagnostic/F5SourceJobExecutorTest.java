@@ -2,6 +2,7 @@ package com.securityexpert.nexus.ui2.worker.diagnostic;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
@@ -51,6 +52,7 @@ import com.securityexpert.nexus.ui2.persistence.device.DeviceRepository;
 import com.securityexpert.nexus.ui2.persistence.device.EndpointRecord;
 import com.securityexpert.nexus.ui2.persistence.discovery.ManagementEndpointSshTrustRepository;
 import com.securityexpert.nexus.ui2.persistence.discovery.SshHostKeyPolicyStore;
+import com.securityexpert.nexus.ui2.persistence.topology.F5LoginHistory;
 import com.securityexpert.nexus.ui2.persistence.topology.F5LoginRuns;
 import com.securityexpert.nexus.ui2.persistence.topology.TopologyRow;
 import com.securityexpert.nexus.ui2.persistence.topology.TopologySourceRepository;
@@ -59,6 +61,7 @@ import com.securityexpert.nexus.ui2.persistence.topology.TopologySourceRepositor
 import com.securityexpert.nexus.ui2.persistence.topology.TopologySourceRepository.RequestResult;
 import com.securityexpert.nexus.ui2.persistence.topology.TopologySourceRepository.RunState;
 import com.securityexpert.nexus.ui2.platform.DeviceEnrollmentState;
+import com.securityexpert.nexus.ui2.worker.transport.EndpointRuntime;
 import com.securityexpert.nexus.ui2.worker.transport.TestEndpointAdmission;
 import com.securityexpert.nexus.ui2.worker.transport.ssh.PersistedManagementEndpointTrustResolver;
 import com.securityexpert.nexus.ui2.worker.transport.ssh.SshCredentialMaterial;
@@ -95,6 +98,9 @@ class F5SourceJobExecutorTest {
     private final Storage storage = new Storage();
     /** Another F5 login job with this credential is running. */
     private boolean credentialInUse;
+    /** The run this job belongs to (null: a person started it by itself) and what the unit's own last login said. */
+    private F5LoginHistory.Run run;
+    private boolean unitLastRefused;
     private UnaryOperator<Duration> answerWait = UnaryOperator.identity();
     /** The steps the ledger holds, so a job claimed again finds what the first claim recorded. */
     private final List<Integer> ledger = new ArrayList<>();
@@ -160,7 +166,17 @@ class F5SourceJobExecutorTest {
             assertEquals(List.of("CLAIMED", "EXECUTING"), states);
             return credentialInUse;
         };
+        F5LoginHistory history = new F5LoginHistory() {
+            @Override public Map<String, Unit> units() {
+                return Map.of("device-1", new Unit(unitLastRefused, Optional.empty()));
+            }
+
+            @Override public Optional<Run> run(String jobId, String credentialReferenceId) {
+                return Optional.ofNullable(run);
+            }
+        };
         return new F5SourceJobExecutor(leases, attempts, devices, transport, registry, storage, new byte[32], alerts, logins,
+                history,
                 waits, Clock.systemUTC(), answerWait);
     }
 
@@ -416,7 +432,7 @@ class F5SourceJobExecutorTest {
         }
         assertEquals(RunState.PARTIAL, storage.state);
         assertEquals("CLASS_NOT_READ", storage.failureCode);
-        assertReadFinished(JobState.COMPLETED, "F5_READ_PARTIAL");
+        assertReadFinished(JobState.COMPLETED, "F5_READ_POOLS_NOT_EVALUATED");
         verify(alerts).closeOnSuccess("credential-ref");
         assertLoggedOut();
     }
@@ -540,11 +556,12 @@ class F5SourceJobExecutorTest {
     }
 
     @Test
-    void aBusyCredentialAndAUnitThatIsNotEnrolledAreRefusedWithoutContact() {
+    void aBusyCredentialIsDeferredAndAUnitThatIsNotEnrolledIsRefusedWithoutContact() {
         enrolledUnit();
         credentialInUse = true;
-        read();
-        assertRefused("F5_CREDENTIAL_IN_USE");
+        // The job is put back by the claim loop, not ended.
+        assertThrows(EndpointRuntime.AdmissionWait.class, this::read);
+        verify(leases, never()).transitionState(anyString(), anyLong(), any(), any(), anyString(), anyString());
 
         credentialInUse = false;
         register("f5_bigip", DeviceEnrollmentState.DRAFT, false);
@@ -557,6 +574,100 @@ class F5SourceJobExecutorTest {
     }
 
     /** The storage: what a run was ended with; a data request not named is NOT_SENT, as the real one records it. */
+    private void refuseLogins() {
+        server.setUserAuthFactories(List.of(org.apache.sshd.server.auth.keyboard.UserAuthKeyboardInteractiveFactory.INSTANCE));
+        password = UUID.randomUUID().toString();
+    }
+
+    private void refusedReadWith(F5LoginHistory.Run ofRun, int refusedUnitsInAlert) {
+        enrolledUnit();
+        refuseLogins();
+        run = ofRun;
+        when(alerts.recordAuthenticationFailure(anyString(), anyString(), anyString(), anyString())).thenReturn(
+                new CredentialFailureAlertRepository.Recorded(true, true, refusedUnitsInAlert, 0, Optional.empty()));
+        read();
+        assertReadFinished(JobState.FAILED, "AUTH_FAILED");
+    }
+
+    @Test
+    void theRefusedFirstLoginOfARunHoldsTheAccount() {
+        refusedReadWith(new F5LoginHistory.Run(0, 0), 1);
+        verify(alerts).hold("credential-ref", "device-1");
+    }
+
+    @Test
+    void oneUnitRefusedLaterInARunDoesNotHold() {
+        refusedReadWith(new F5LoginHistory.Run(3, 0), 1);
+        verify(alerts, never()).hold(anyString(), anyString());
+    }
+
+    @Test
+    void theSecondRefusedUnitOfARunHoldsEvenAfterALoginInBetweenClosedTheAlert() {
+        refusedReadWith(new F5LoginHistory.Run(3, 1), 1);
+        verify(alerts).hold("credential-ref", "device-1");
+    }
+
+    @Test
+    void oneHandStartedRefusalDoesNotHoldAndASecondRefusedUnitDoes() {
+        refusedReadWith(null, 1);
+        verify(alerts, never()).hold(anyString(), anyString());
+        ledger.clear();
+        when(alerts.recordAuthenticationFailure(anyString(), anyString(), anyString(), anyString())).thenReturn(
+                new CredentialFailureAlertRepository.Recorded(false, true, 2, 0, Optional.empty()));
+        read();
+        verify(alerts).hold("credential-ref", "device-1");
+    }
+
+    @Test
+    void aUnitAlreadyRefusedLastTimeSetsNoHoldWhenTriedByHandAgain() {
+        unitLastRefused = true;
+        refusedReadWith(null, 2);
+        verify(alerts, never()).hold(anyString(), anyString());
+    }
+
+    @Test
+    void aLoginThatCannotBeReachedCountsForNothing() {
+        enrolledUnit();
+        run = new F5LoginHistory.Run(0, 1);
+        int closed = server.getPort();
+        try {
+            server.stop(true);
+        } catch (IOException failure) {
+            throw new java.io.UncheckedIOException(failure);
+        }
+        executor(gates()).read("job-1", 1L, "device-1", "127.0.0.1", closed, "credential-ref");
+        verify(alerts, never()).recordAuthenticationFailure(anyString(), anyString(), anyString(), anyString());
+        verify(alerts, never()).hold(anyString(), anyString());
+    }
+
+    @Test
+    void aJobOfARunIsNotRunWhileTheAccountIsHeldAndAJobStartedByItselfIs() {
+        enrolledUnit();
+        when(alerts.isHeld("credential-ref")).thenReturn(true);
+        run = new F5LoginHistory.Run(0, 0);
+        read();
+        verify(leases).transitionState("job-1", 1L, JobState.CLAIMED, JobState.CANCELLED, "system:worker",
+                "f5_read_claim_check", "F5_CREDENTIAL_HOLD");
+        assertEquals(0, device.passwordChecks.get());
+        assertTrue(ledger.isEmpty());
+
+        run = null;
+        read();
+        assertEquals(1, device.passwordChecks.get());
+        verify(alerts).closeOnSuccess("credential-ref");
+    }
+
+    @Test
+    void aJobOfARunLeavesAUnitAloneWhoseLastLoginWasRefused() {
+        register("f5_bigip", DeviceEnrollmentState.DRAFT, false);
+        unitLastRefused = true;
+        run = new F5LoginHistory.Run(1, 0);
+        confirm();
+        verify(leases).transitionState("job-1", 1L, JobState.CLAIMED, JobState.CANCELLED, "system:worker",
+                "confirm_claim_time_device_check", "F5_LOGIN_REFUSED_LAST_TIME");
+        assertEquals(0, device.passwordChecks.get());
+    }
+
     private static final class Storage implements TopologySourceRepository {
         int started;
         String failureCode;

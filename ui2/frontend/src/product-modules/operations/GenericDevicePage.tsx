@@ -21,7 +21,8 @@ import { GenericDeviceConfigurationTab } from "./GenericDeviceConfigurationTab";
 import { connectionWord, lastCheckWords } from "./generic/model";
 import { completeReadWords, jobRunning, jobWords, plannedReadWords } from "./genericReadWords";
 
-const READ_STATE_WORDS = { RUNNING: "running", COMPLETE: "complete", PARTIAL: "partial", FAILED: "failed" } as const;
+const READ_STATE_WORDS = { RUNNING: "running", COMPLETE: "complete", PARTIAL: "partial", FAILED: "failed",
+  COMPLETE_EXCEPT_COUNTS: "read; pools not evaluated yet" } as const;
 
 /**
  * One Generic Device (PO 2026-12-24): what it is, whether Overwatch can reach it, how the last read went and the tables of

@@ -182,6 +182,17 @@ public class NotificationForwarder {
     }
 
     /**
+     * What an open alert stops. An F5 account is held only after a refused first login or a second refused unit
+     * (F5_REGULAR_READ_CONTRACT_2026_12_25.md 4.3); its hold is the alert's {@code run_device_ids}.
+     */
+    static String credentialAlertEffect(Record alert) {
+        if (!"f5_bigip".equals(alert.get("vendor", String.class))) return "scheduled backups for it are held";
+        Integer holding = alert.get("holding", Integer.class);
+        return holding != null && holding > 0 ? "F5 reads with it are on hold until one unit, started by itself, logs in"
+                : "F5 reads with it are not on hold";
+    }
+
+    /**
      * V207: a backup credential failed authentication. One ERROR line per alert that opened or whose failed device
      * count changed since the watermark (an update that changes nothing sends nothing); the watermark advances only past
      * lines that were sent. The line names the credential by its digest, never its reference, and no device.
@@ -190,8 +201,8 @@ public class NotificationForwarder {
         List<Record> rows = transactionBoundary.inTransaction(dsl -> {
             Record state = dsl.fetchOne("select value from notification_state where key = {0}", CREDENTIAL_ALERT_WATERMARK_KEY);
             Instant from = state == null ? Instant.EPOCH : Instant.parse(state.get("value", String.class));
-            return dsl.fetch("select credential_ref_digest, failed_device_count, first_failure_at, changed_at, closed_at "
-                    + "from credential_failure_alert where changed_at > {0} order by changed_at, alert_id limit 100",
+            return dsl.fetch("select credential_ref_digest, failed_device_count, first_failure_at, changed_at, closed_at, "
+                    + "vendor, cardinality(run_device_ids) as holding from credential_failure_alert where changed_at > {0} order by changed_at, alert_id limit 100",
                     Timestamp.from(from));
         });
         if (rows.isEmpty()) {
@@ -203,7 +214,7 @@ public class NotificationForwarder {
             if (r.get("closed_at") == null) {
                 String message = "backup credential " + r.get("credential_ref_digest", String.class)
                         + " failed authentication on " + r.get("failed_device_count", Integer.class) + " device(s) since "
-                        + r.get("first_failure_at", Timestamp.class).toInstant() + "; scheduled backups for it are held";
+                        + r.get("first_failure_at", Timestamp.class).toInstant() + "; " + credentialAlertEffect(r);
                 try {
                     syslog.send(settings, SyslogSender.Severity.ERROR, CREDENTIAL_ALERT_TAG, message);
                     com.securityexpert.nexus.ui2.platform.metrics.NexusMetrics.recordNotificationSend("syslog_credential_alert", "success");

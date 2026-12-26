@@ -16,6 +16,7 @@ export function BulkProgress({ run, onStop, onClose }: {
 }) {
   const failures = run.items.filter((i) => i.status === "failed");
   const notSent = countOf(run, "not_sent");
+  const notRun = run.items.filter((i) => i.status === "not_sent" && i.reason);
   const refused = refusedLogins(run);
   return (
     <Stack spacing={0.75} data-testid="generic-bulk-progress" role="region" aria-label="Bulk run"
@@ -36,6 +37,12 @@ export function BulkProgress({ run, onStop, onClose }: {
           {`The account was refused by ${refused} devices. Nothing more was sent, so that it is not locked.`}
         </Typography>
       )}
+      {run.heldAccounts > 0 && (
+        <Typography variant="body2" role="alert" sx={{ color: m3.criticalInk, fontWeight: 600 }}>
+          A login was refused: the other F5 units with that account were not sent, so that it is not locked. One unit can
+          still be started by itself.
+        </Typography>
+      )}
       {run.stop === "user" && <Typography variant="body2">Stopped. Nothing new is sent; what is already queued goes on.</Typography>}
       {run.stop === "business_hours" && <Typography variant="body2">Business hours were not confirmed. Nothing more was sent.</Typography>}
       {run.refreshFailed && !run.finished && (
@@ -45,6 +52,13 @@ export function BulkProgress({ run, onStop, onClose }: {
         <Box component="ul" aria-label="Failures" sx={{ m: 0, pl: 2.5, maxHeight: 160, overflowY: "auto" }}>
           {failures.map((f) => (
             <Typography key={f.deviceId} component="li" variant="caption" sx={{ display: "list-item" }}>{`${f.name}: ${f.reason}`}</Typography>
+          ))}
+        </Box>
+      )}
+      {notRun.length > 0 && (
+        <Box component="ul" aria-label="Not run" sx={{ m: 0, pl: 2.5, maxHeight: 160, overflowY: "auto" }}>
+          {notRun.map((n) => (
+            <Typography key={n.deviceId} component="li" variant="caption" sx={{ display: "list-item" }}>{`${n.name}: ${n.reason}`}</Typography>
           ))}
         </Box>
       )}
