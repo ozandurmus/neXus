@@ -33,6 +33,7 @@ val javaProjects = listOf(
     "worker-configuration",
     "worker-devices",
     "worker-policy",
+    "worker-change",
     "worker-operations",
     "app",
     "scheduler",

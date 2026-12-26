@@ -12,12 +12,15 @@ import javax.net.ssl.X509ExtendedTrustManager;
 import javax.security.auth.x500.X500Principal;
 import com.securityexpert.nexus.ui2.persistence.https.HttpsCertificateTrustRepository.Certificate;
 
-/** Trust is the persisted leaf pin, not a public-root chain; the callback runs before HTTP credentials are sent. */
-final class CertificatePinningTrustManager extends X509ExtendedTrustManager {
-    @FunctionalInterface interface Observer { void observe(Certificate certificate) throws CertificateException; }
+/**
+ * Trust is the persisted leaf pin, not a public-root chain; the callback runs before HTTP credentials are sent. Public so
+ * the rule change clients of {@code worker-change} pin their manager with the same class.
+ */
+public final class CertificatePinningTrustManager extends X509ExtendedTrustManager {
+    @FunctionalInterface public interface Observer { void observe(Certificate certificate) throws CertificateException; }
     private final Observer observer;
 
-    CertificatePinningTrustManager(Observer observer) { this.observer = observer; }
+    public CertificatePinningTrustManager(Observer observer) { this.observer = observer; }
 
     @Override public void checkServerTrusted(X509Certificate[] chain, String authType) throws CertificateException {
         if (chain == null || chain.length == 0) throw new CertificateException("missing HTTPS leaf certificate");

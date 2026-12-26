@@ -23,6 +23,7 @@ dependencies {
     api(project(":worker-configuration"))
     api(project(":worker-devices"))
     api(project(":worker-policy"))
+    api(project(":worker-change"))
     api(project(":worker-operations"))
     implementation(project(":packet-analysis"))
     implementation(libs.hikari)

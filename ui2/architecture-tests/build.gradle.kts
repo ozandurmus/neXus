@@ -22,6 +22,7 @@ dependencies {
     testImplementation(project(":worker-configuration"))
     testImplementation(project(":worker-devices"))
     testImplementation(project(":worker-policy"))
+    testImplementation(project(":worker-change"))
     testImplementation(project(":worker-operations"))
     testImplementation(project(":app"))
     testImplementation(project(":scheduler"))

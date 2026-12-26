@@ -66,7 +66,7 @@ modules:
       - "/api/v2/path-analysis"
       - "/api/v2/topology"
   backup:
-    gradle_tests: [":service:test", ":worker-core:test", ":worker-backup:test", ":worker-compliance:test", ":worker-configuration:test", ":worker-devices:test", ":worker-policy:test", ":worker-operations:test", ":app:test", ":architecture-tests:test"]
+    gradle_tests: [":service:test", ":worker-core:test", ":worker-change:test", ":worker-backup:test", ":worker-compliance:test", ":worker-configuration:test", ":worker-devices:test", ":worker-policy:test", ":worker-operations:test", ":app:test", ":architecture-tests:test"]
     deploy_targets: [backup, worker]
     ui_bundle: true
     shared: false
@@ -82,7 +82,7 @@ modules:
       - "/devices/*/backup-target"
       - "/devices/*/backup-baseline"
   devices:
-    gradle_tests: [":persistence-devices:test", ":service:test", ":worker-core:test", ":worker-backup:test", ":worker-compliance:test", ":worker-configuration:test", ":worker-devices:test", ":worker-policy:test", ":worker-operations:test", ":app:test", ":architecture-tests:test"]
+    gradle_tests: [":persistence-devices:test", ":service:test", ":worker-core:test", ":worker-change:test", ":worker-backup:test", ":worker-compliance:test", ":worker-configuration:test", ":worker-devices:test", ":worker-policy:test", ":worker-operations:test", ":app:test", ":architecture-tests:test"]
     deploy_targets: [worker]
     ui_bundle: true
     shared: false
@@ -99,7 +99,7 @@ modules:
       - "/api/v2/lifecycle"
       - "/api/v2/software-history"
   configuration:
-    gradle_tests: [":persistence-configuration:test", ":service:test", ":worker-core:test", ":worker-backup:test", ":worker-compliance:test", ":worker-configuration:test", ":worker-devices:test", ":worker-policy:test", ":worker-operations:test", ":app:test", ":architecture-tests:test"]
+    gradle_tests: [":persistence-configuration:test", ":service:test", ":worker-core:test", ":worker-change:test", ":worker-backup:test", ":worker-compliance:test", ":worker-configuration:test", ":worker-devices:test", ":worker-policy:test", ":worker-operations:test", ":app:test", ":architecture-tests:test"]
     deploy_targets: [configuration, worker]
     ui_bundle: true
     shared: false
@@ -127,7 +127,7 @@ modules:
       - "/api/v2/compliance"
       - "/devices/*/compliance"
   operations:
-    gradle_tests: [":persistence-failover:test", ":persistence-diagnostics:test", ":persistence-script:test", ":service:test", ":worker-core:test", ":worker-backup:test", ":worker-compliance:test", ":worker-configuration:test", ":worker-devices:test", ":worker-policy:test", ":worker-operations:test", ":app:test", ":architecture-tests:test"]
+    gradle_tests: [":persistence-failover:test", ":persistence-diagnostics:test", ":persistence-script:test", ":service:test", ":worker-core:test", ":worker-backup:test", ":worker-compliance:test", ":worker-configuration:test", ":worker-devices:test", ":worker-policy:test", ":worker-operations:test", ":worker-change:test", ":app:test", ":architecture-tests:test"]
     deploy_targets: [worker]
     ui_bundle: true
     shared: false
@@ -153,7 +153,7 @@ modules:
       - "/api/v2/log-templates"
       - "/api/v2/log-suppressions"
   tools:
-    gradle_tests: [":persistence:test", ":persistence-policy:test", ":persistence-devices:test", ":persistence-configuration:test", ":persistence-failover:test", ":persistence-diagnostics:test", ":persistence-script:test", ":persistence-platform:test", ":job-engine:test", ":service:test", ":worker-core:test", ":worker-backup:test", ":worker-compliance:test", ":worker-configuration:test", ":worker-devices:test", ":worker-policy:test", ":worker-operations:test", ":app:test", ":scheduler:test", ":cli:test", ":architecture-tests:test", ":packet-analysis:test"]
+    gradle_tests: [":persistence:test", ":persistence-policy:test", ":persistence-devices:test", ":persistence-configuration:test", ":persistence-failover:test", ":persistence-diagnostics:test", ":persistence-script:test", ":persistence-platform:test", ":job-engine:test", ":service:test", ":worker-core:test", ":worker-change:test", ":worker-backup:test", ":worker-compliance:test", ":worker-configuration:test", ":worker-devices:test", ":worker-policy:test", ":worker-operations:test", ":app:test", ":scheduler:test", ":cli:test", ":architecture-tests:test", ":packet-analysis:test"]
     deploy_targets: [packet-analysis]
     ui_bundle: true
     shared: false
@@ -166,7 +166,7 @@ modules:
   # Module structure step 2 (OVERWATCH_MODULE_STRUCTURE_CONTRACT.md section 9 row 2): the data sanitizer and the reports
   # leave tools; reports are a shell surface, the sanitizer an Operations forensic tool.
   sanitizer:
-    gradle_tests: [":persistence:test", ":job-engine:test", ":service:test", ":worker-core:test", ":worker-backup:test", ":worker-compliance:test", ":worker-configuration:test", ":worker-devices:test", ":worker-policy:test", ":worker-operations:test", ":app:test", ":scheduler:test", ":cli:test", ":architecture-tests:test", ":sanitizer:test", ":persistence-configuration:test", ":persistence-devices:test", ":persistence-diagnostics:test", ":persistence-failover:test", ":persistence-platform:test", ":persistence-policy:test", ":persistence-script:test"]
+    gradle_tests: [":persistence:test", ":job-engine:test", ":service:test", ":worker-core:test", ":worker-change:test", ":worker-backup:test", ":worker-compliance:test", ":worker-configuration:test", ":worker-devices:test", ":worker-policy:test", ":worker-operations:test", ":app:test", ":scheduler:test", ":cli:test", ":architecture-tests:test", ":sanitizer:test", ":persistence-configuration:test", ":persistence-devices:test", ":persistence-diagnostics:test", ":persistence-failover:test", ":persistence-platform:test", ":persistence-policy:test", ":persistence-script:test"]
     deploy_targets: [service]
     ui_bundle: true
     shared: false
@@ -177,7 +177,7 @@ modules:
     route_prefixes:
       - "/api/v2/sanitize"
   reporting:
-    gradle_tests: [":persistence:test", ":job-engine:test", ":service:test", ":worker-core:test", ":worker-backup:test", ":worker-compliance:test", ":worker-configuration:test", ":worker-devices:test", ":worker-policy:test", ":worker-operations:test", ":app:test", ":scheduler:test", ":cli:test", ":architecture-tests:test", ":persistence-configuration:test", ":persistence-devices:test", ":persistence-diagnostics:test", ":persistence-failover:test", ":persistence-platform:test", ":persistence-policy:test", ":persistence-script:test"]
+    gradle_tests: [":persistence:test", ":job-engine:test", ":service:test", ":worker-core:test", ":worker-change:test", ":worker-backup:test", ":worker-compliance:test", ":worker-configuration:test", ":worker-devices:test", ":worker-policy:test", ":worker-operations:test", ":app:test", ":scheduler:test", ":cli:test", ":architecture-tests:test", ":persistence-configuration:test", ":persistence-devices:test", ":persistence-diagnostics:test", ":persistence-failover:test", ":persistence-platform:test", ":persistence-policy:test", ":persistence-script:test"]
     deploy_targets: [service]
     ui_bundle: true
     shared: false
@@ -301,6 +301,7 @@ paths:
   # and the boot jar) run in every worker role, so a change there stays shared; ui2/worker/ is the compatibility aggregate.
   - {prefix: ui2/worker/, module: platform-shared}
   - {prefix: ui2/worker-core/, module: platform-shared}
+  - {prefix: ui2/worker-change/, module: platform-shared}
   - {prefix: ui2/app/, module: platform-shared}
 
   # ---- platform code that runs only in the service pod (not shared) ------------------------------------------------

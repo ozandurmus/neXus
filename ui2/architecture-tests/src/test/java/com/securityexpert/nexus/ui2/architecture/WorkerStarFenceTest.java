@@ -52,7 +52,7 @@ class WorkerStarFenceTest {
     void theWorkerUnitsAreTheOnesTheBuildIncludes() throws IOException {
         // A rename or a removal must reach this test on purpose: the known units, in the order of the build.
         assertEquals(List.of("worker-backup", "worker-compliance", "worker-configuration", "worker-devices", "worker-policy",
-                "worker-operations"), units());
+                "worker-change", "worker-operations"), units());
     }
 
     @Test
