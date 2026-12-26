@@ -16,6 +16,9 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import com.securityexpert.nexus.ui2.persistence.TransactionBoundary;
+import com.securityexpert.nexus.ui2.persistence.artefact.CredentialFailureAlertRepository;
+import com.securityexpert.nexus.ui2.persistence.artefact.JooqCredentialFailureAlertRepository;
+import com.securityexpert.nexus.ui2.persistence.device.DeviceRecord;
 import com.securityexpert.nexus.ui2.persistence.device.DeviceRepository;
 import com.securityexpert.nexus.ui2.persistence.device.DeviceSummaryRecord;
 import com.securityexpert.nexus.ui2.persistence.device.switchread.JooqSwitchFactsReader;
@@ -54,12 +57,20 @@ public final class GenericDeviceDetailController {
     private final TopologySourceRepository sources;
     private final TopologyNamePseudonymizer names;
     private final SubnetPreservingIpMasker addresses;
+    private CredentialFailureAlertRepository alerts = CredentialFailureAlertRepository.NONE;
 
     @Autowired
     public GenericDeviceDetailController(DeviceRepository devices, GenericDeviceController list,
             TransactionBoundary transactions, TopologyNamePseudonymizer names, SubnetPreservingIpMasker addresses) {
         this(devices, list, new JooqSwitchReadRepository(transactions), new JooqSwitchFactsReader(transactions),
                 new JooqTopologySourceRepository(transactions), names, addresses);
+        this.alerts = new JooqCredentialFailureAlertRepository(transactions);
+    }
+
+    /** The credential failure alerts behind the F5 hold; none unless given. */
+    GenericDeviceDetailController withAlerts(CredentialFailureAlertRepository repository) {
+        this.alerts = Objects.requireNonNull(repository, "alerts");
+        return this;
     }
 
     GenericDeviceDetailController(DeviceRepository devices, GenericDeviceController list, SwitchReadRepository switchReads,
@@ -110,6 +121,10 @@ public final class GenericDeviceDetailController {
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("device", device);
         body.put("last_read", read.lastRead());
+        if ("f5_bigip".equals(listed.get("vendor"))) {
+            body.put("hold", F5DeviceTables.hold(devices.find(deviceId).map(DeviceRecord::credentialReferenceId)
+                    .map(alerts::isHeld).orElse(false)));
+        }
         body.put("limit", size);
         body.put("tables", tables.stream().map(t -> t.page(needle, from, size)).toList());
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(new GenericDeviceResponse(masked, body));
@@ -156,7 +171,7 @@ public final class GenericDeviceDetailController {
         return switch (vendor) {
             case "cisco_nxos" -> switchRead(deviceId, values);
             case "cisco_apic", "citrix_adc" -> sourceRead(deviceId, "cisco_apic".equals(vendor), values);
-            case "f5_bigip" -> f5Read(deviceId);
+            case "f5_bigip" -> f5Read(deviceId, values);
             // No read exists for the other kinds (IOS XR and IOS routers): no table at all, never an empty one.
             default -> new Read(List.of(), null, null);
         };
@@ -185,14 +200,28 @@ public final class GenericDeviceDetailController {
                 summary.lastReadAt().map(Object::toString).orElse(null));
     }
 
-    /** How the last read of an F5 went. Its stored rows have no table yet (contract lane R8): the tables say so. */
-    private Read f5Read(String deviceId) {
-        TopologySourceRepository.Run run = sources.latestRun(deviceId).orElse(null);
-        Map<String, Object> lastRead = run == null ? null : lastRead(run, sources.outcomes(run.runId()));
+    /** How the last read of an F5 went and what it stored. A run still going shows as the job; the tables wait for its end. */
+    private Read f5Read(String deviceId, DeviceValues values) {
+        TopologySourceRepository.Run newest = sources.latestRun(deviceId).orElse(null);
+        TopologySourceRepository.Run ended = sources.latestFinishedRun(deviceId).orElse(null);
+        Map<String, Object> lastRead = null;
+        if (newest != null) {
+            Map<TopologySourceRepository.Request, TopologySourceRepository.Outcome> outcomes =
+                    sources.outcomes(newest.runId());
+            lastRead = lastRead(newest, outcomes);
+            lastRead.put("could_not_read", outcomes.entrySet().stream()
+                    .filter(e -> e.getKey().data() && e.getValue() != TopologySourceRepository.Outcome.OK)
+                    .map(e -> missed(TopologyDeviceTables.PARTS.get(e.getKey()), F5DeviceTables.outcomeWords(e.getValue())))
+                    .toList());
+            lastRead.put("failure_code", newest.failureCode());
+        }
+        TopologySourceRepository.Snapshot snapshot = sources.read(deviceId);
         List<TopologySourceRepository.ClassCount> stored = sources.classCounts(deviceId);
-        return new Read(TopologyDeviceTables.f5(!stored.isEmpty()), lastRead, stored.stream()
-                .map(TopologySourceRepository.ClassCount::readAt).max(java.time.Instant::compareTo).map(Object::toString)
-                .orElse(null));
+        List<DeviceTable> tables = F5DeviceTables.tables(snapshot, ended,
+                ended == null ? Map.of() : sources.outcomes(ended.runId()),
+                ended == null ? Map.of() : sources.requestCounts(ended.runId()), stored, values);
+        return new Read(tables, lastRead, stored.stream().map(TopologySourceRepository.ClassCount::readAt)
+                .max(java.time.Instant::compareTo).map(Object::toString).orElse(null));
     }
 
     private static Map<String, Object> lastRead(TopologySourceRepository.Run run,

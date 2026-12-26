@@ -19,7 +19,7 @@ import { useFetchOnMount } from "../../ui-kit/useFetchOnMount";
 import { AciContractsSection } from "./AciContractsSection";
 import { GenericDeviceConfigurationTab } from "./GenericDeviceConfigurationTab";
 import { connectionWord, lastCheckWords } from "./generic/model";
-import { completeReadWords, jobRunning, jobWords, plannedReadWords } from "./genericReadWords";
+import { completeReadWords, jobRunning, jobWords, plannedReadWords, reasonWords } from "./genericReadWords";
 
 const READ_STATE_WORDS = { RUNNING: "running", COMPLETE: "complete", PARTIAL: "partial", FAILED: "failed",
   COMPLETE_EXCEPT_COUNTS: "read; pools not evaluated yet" } as const;
@@ -81,6 +81,12 @@ export function GenericDevicePage({ deviceId }: { readonly deviceId: string }) {
           && <Typography variant="body2">confirmed, unit identity UNKNOWN</Typography>}
       </Stack>
       <LastRead detail={data} />
+      {data.hold && (
+        <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap data-testid="generic-hold">
+          <StatusChip tone="warn" dense label="login held" />
+          <Typography variant="body2">{`${data.hold.code}: ${data.hold.reason} ${data.hold.how_cleared}`}</Typography>
+        </Stack>
+      )}
       {d.read_supported && d.vendor !== "f5_bigip" && (
         <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap data-testid="generic-schedule">
           <Typography variant="body2">
@@ -126,6 +132,9 @@ function LastRead({ detail }: { readonly detail: GenericDeviceDetail }) {
         {last.finished_at ? ` · ${formatStamp(last.finished_at)} (${relativeAge(last.finished_at)})` : ""}
         {successful && successful !== last.finished_at ? ` · last successful read ${relativeAge(successful)}` : ""}
       </Typography>
+      {last.failure_code && (
+        <Typography variant="body2">{`Reason: ${last.failure_code} (${reasonWords(last.failure_code)}).`}</Typography>
+      )}
       {last.could_not_read.length > 0 && (
         <Typography variant="body2">
           {`Could not read: ${last.could_not_read.map((c) => `${c.part} (${c.reason})`).join("; ")}.`}

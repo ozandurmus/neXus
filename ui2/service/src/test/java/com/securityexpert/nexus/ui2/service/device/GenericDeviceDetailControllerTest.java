@@ -22,13 +22,16 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.mock.web.MockHttpServletRequest;
 
+import com.securityexpert.nexus.ui2.persistence.artefact.CredentialFailureAlertRepository;
 import com.securityexpert.nexus.ui2.persistence.device.DeviceDeclaredNameRepository;
+import com.securityexpert.nexus.ui2.persistence.device.DeviceRecord;
 import com.securityexpert.nexus.ui2.persistence.device.DeviceRepository;
 import com.securityexpert.nexus.ui2.persistence.device.DeviceSummaryRecord;
 import com.securityexpert.nexus.ui2.persistence.device.switchread.SwitchFactsReader;
 import com.securityexpert.nexus.ui2.persistence.device.switchread.SwitchReadRepository;
 import com.securityexpert.nexus.ui2.persistence.diagnostic.GenericDeviceConnectionRepository;
 import com.securityexpert.nexus.ui2.persistence.jobrecords.JobRecordDao;
+import com.securityexpert.nexus.ui2.persistence.topology.F5LoginHistory;
 import com.securityexpert.nexus.ui2.persistence.topology.TopologyNameSealer;
 import com.securityexpert.nexus.ui2.persistence.topology.TopologyNameSealer.Namespace;
 import com.securityexpert.nexus.ui2.persistence.topology.TopologyNameSealer.Sealed;
@@ -414,15 +417,132 @@ class GenericDeviceDetailControllerTest {
 
     // ---- F5 and errors -------------------------------------------------------------------------------------------------
 
+    private static final List<String> F5_TABLES = List.of("read_rows", "limits", "virtual_servers", "own_addresses",
+            "routes", "route_domains", "translation_pools");
+
     @Test
     void anF5NeverReadSaysNotReadOnEveryTable() {
+        when(sources.read("f5-1")).thenReturn(new TopologySourceRepository.Snapshot(Map.of(), Map.of()));
         var body = page("f5-1", false);
-        assertEquals(List.of("virtual_servers", "own_addresses", "routes", "translation_pools"), keys(body));
+        assertEquals(F5_TABLES, keys(body));
         for (String key : keys(body)) {
-            assertEquals("NOT_READ", table(body, key).get("state"));
-            assertNull(table(body, key).get("total"));
+            assertEquals("NOT_READ", table(body, key).get("state"), key);
+            assertNull(table(body, key).get("total"), key);
+            assertTrue(((String) table(body, key).get("note")).contains("TOPOLOGY_SOURCE_NOT_READ"), key);
         }
         assertNull(body.get("last_read"));
+        assertNull(body.get("hold"));
+    }
+
+    /** S1 to S7 read (S5 not this time: refused), S8 and S9 counted only, S10 with no objects. */
+    private Sealed seedF5() {
+        Sealed server = seal(Namespace.VIRTUAL_SERVER, "synthetic-f5-vs");
+        var pool = seal(Namespace.SERVICE_GROUP, "synthetic-f5-pool").key();
+        Map<String, List<Map<String, String>>> tables = new HashMap<>();
+        put(tables, Request.S3, new TopologyRow.RouteDomain(0, null, "yes", List.of()));
+        put(tables, Request.S4, new TopologyRow.SelfAddress("192.0.2.20/24", 0, "yes", null, null));
+        put(tables, Request.S5, new TopologyRow.Route(null, 0, "0.0.0.0/0", "IP", "192.0.2.1", null));
+        put(tables, Request.S6, new TopologyRow.DeviceTableRoute(null, "203.0.113.0/24", "DISCARD", null));
+        put(tables, Request.S7, new TopologyRow.F5VirtualServer(server, "STANDARD", 0, "198.51.100.20", "255.255.255.255",
+                443, "TCP", "198.51.100.0/24", "yes", "unknown", "unknown", "disabled", List.of(), "yes", "UNKNOWN", null,
+                "yes", "unknown"), new TopologyRow.Binding(server.key(), "SERVICE_GROUP", pool));
+        var read = readAt(AT, Request.S1, Request.S2, Request.S3, Request.S4, Request.S5, Request.S6, Request.S7);
+        read.put(Request.S5, EARLIER);
+        var classes = new LinkedHashMap<Request, TopologySourceRepository.ClassRead>();
+        read.forEach((request, at) -> classes.put(request, new TopologySourceRepository.ClassRead("run-1", at, 1)));
+        when(sources.read("f5-1")).thenReturn(new TopologySourceRepository.Snapshot(classes, tables));
+        var run = new TopologySourceRepository.Run("run-2", TopologySourceRepository.SourceKind.F5_BIGIP,
+                TopologySourceRepository.RunState.PARTIAL, "CLASS_NOT_READ", AT, AT);
+        when(sources.latestRun("f5-1")).thenReturn(Optional.of(run));
+        when(sources.latestFinishedRun("f5-1")).thenReturn(Optional.of(run));
+        var outcomes = new LinkedHashMap<Request, Outcome>();
+        read.keySet().forEach(request -> outcomes.put(request, Outcome.OK));
+        outcomes.put(Request.S5, Outcome.DEVICE_ERROR);
+        outcomes.put(Request.S8, Outcome.PARSER_NOT_VALIDATED);
+        outcomes.put(Request.S9, Outcome.PARSER_NOT_VALIDATED);
+        outcomes.put(Request.S10, Outcome.NO_OBJECTS_RETURNED);
+        when(sources.outcomes("run-2")).thenReturn(outcomes);
+        when(sources.requestCounts("run-2")).thenReturn(Map.of(Request.S8, 3, Request.S9, 2));
+        when(sources.classCounts("f5-1")).thenReturn(read.entrySet().stream().map(e -> new TopologySourceRepository.ClassCount(
+                e.getKey(), e.getKey() == Request.S2 ? 2 : 1, e.getValue())).toList());
+        return server;
+    }
+
+    @Test
+    void anF5ShowsEachRowItsCountsAndEveryMissingPartInItsWords() {
+        Sealed server = seedF5();
+        var body = page("f5-1", false);
+        assertEquals(F5_TABLES, keys(body));
+
+        var parts = rows(table(body, "read_rows"));
+        assertEquals(10, parts.size());
+        assertEquals("refused", parts.get(4).get("state"));
+        assertEquals("earlier data kept, shown with its age", parts.get(4).get("meaning"));
+        assertEquals(EARLIER.toString(), parts.get(4).get("read_at"));
+        assertEquals("3", parts.get(7).get("objects"));
+        assertTrue(((String) parts.get(7).get("meaning")).startsWith("PARSER_NOT_VALIDATED"));
+        assertEquals("not read", parts.get(9).get("objects"), "a blank answer is not zero");
+        assertTrue(((String) parts.get(9).get("meaning")).startsWith("NO_OBJECTS_RETURNED"));
+
+        var codes = rows(table(body, "limits")).stream().map(r -> r.get("code")).toList();
+        assertEquals(List.of("LB_PAIR_SYNC_NOT_READ", "TOPOLOGY_SOURCE_SCOPE_NOT_READ", "LB_CONTEXT_UNPROVEN",
+                "LB_SOURCE_TRANSLATION_UNKNOWN", "LB_PROGRAMMABLE_LOGIC", "PARSER_NOT_VALIDATED"), codes);
+
+        var vs = rows(table(body, "virtual_servers")).get(0);
+        assertEquals(server.label(), vs.get("name"));
+        assertTrue(((String) vs.get("pool")).matches("POOL-[0-9a-f]{12} \\(members UNKNOWN\\)"), String.valueOf(vs));
+        assertEquals("UNKNOWN", vs.get("translation"));
+        assertEquals("UNKNOWN", vs.get("translate_address"));
+        assertEquals("198.51.100.20", vs.get("address"));
+
+        var routes = table(body, "routes");
+        assertEquals(List.of("configured", "device table"), rows(routes).stream().map(r -> r.get("grade")).toList());
+        assertEquals(EARLIER.toString(), routes.get("read_at"));
+        assertEquals("yes", rows(table(body, "own_addresses")).get(0).get("floating"));
+        var pools = table(body, "translation_pools");
+        assertEquals("NOT_READ", pools.get("state"));
+        assertTrue(((String) pools.get("note")).contains("2 object(s)"));
+        assertEquals("CLASS_NOT_READ", ((Map<String, Object>) body.get("last_read")).get("failure_code"));
+        assertFalse(body.toString().contains(seal(Namespace.SERVICE_GROUP, "synthetic-f5-pool").key().hex()));
+    }
+
+    @Test
+    void theReplayViewerSeesNoStoredF5Address() {
+        Sealed server = seedF5();
+        String all = page("f5-1", true).toString();
+        for (String raw : List.of("192.0.2.20", "192.0.2.1,", "198.51.100.20", "198.51.100.0", "203.0.113.0", "F5-TANGO-03",
+                server.key().hex())) {
+            assertFalse(all.contains(raw), raw);
+        }
+        assertTrue(all.contains(server.label()));
+        assertTrue(all.contains("POOL-"));
+    }
+
+    @Test
+    void aHeldF5AccountIsSaidOnThePageAndInTheListWithHowItIsCleared() {
+        when(sources.read("f5-1")).thenReturn(new TopologySourceRepository.Snapshot(Map.of(), Map.of()));
+        var record = mock(DeviceRecord.class);
+        when(record.credentialReferenceId()).thenReturn("ref-synthetic");
+        when(devices.find("f5-1")).thenReturn(Optional.of(record));
+        var alerts = mock(CredentialFailureAlertRepository.class);
+        // One refused unit opens the alert; that alone is no hold.
+        when(alerts.hasOpenAlert("ref-synthetic")).thenReturn(true);
+        when(alerts.isHeld("ref-synthetic")).thenReturn(false);
+        var list = new GenericDeviceController(devices, DeviceDeclaredNameRepository.NONE,
+                mock(GenericDeviceConnectionRepository.class), names, switchReads, mock(JobRecordDao.class), sources)
+                .withF5Logins(alerts, F5LoginHistory.NONE);
+        var held = new GenericDeviceDetailController(devices, list, switchReads, switchFacts, sources, names, masker)
+                .withAlerts(alerts);
+
+        assertNull(held.detail("f5-1", null, null, null, null, request(true)).getBody().body().get("hold"));
+        when(alerts.isHeld("ref-synthetic")).thenReturn(true);
+        var body = held.detail("f5-1", null, null, null, null, request(true)).getBody().body();
+        var hold = (Map<String, Object>) body.get("hold");
+        assertEquals("F5_CREDENTIAL_HOLD", hold.get("code"));
+        assertTrue(((String) hold.get("how_cleared")).contains("security administrator"));
+        var listed = (List<Map<String, Object>>) list.list(request(false)).getBody().body().get("devices");
+        assertEquals(java.util.Arrays.asList(null, null, null, true, null),
+                listed.stream().map(r -> r.get("login_held")).toList());
     }
 
     @Test
@@ -437,6 +557,7 @@ class GenericDeviceDetailControllerTest {
         var missing = controller.detail("fw-1", null, null, null, null, request(false));
         assertEquals(404, missing.getStatusCode().value());
         assertEquals("NOT_A_GENERIC_DEVICE", missing.getBody().body().get("error"));
+        when(sources.read("f5-1")).thenReturn(new TopologySourceRepository.Snapshot(Map.of(), Map.of()));
         var unknown = controller.detail("f5-1", "contracts", null, null, null, request(false));
         assertEquals(400, unknown.getStatusCode().value());
         assertEquals("UNKNOWN_TABLE", unknown.getBody().body().get("error"));

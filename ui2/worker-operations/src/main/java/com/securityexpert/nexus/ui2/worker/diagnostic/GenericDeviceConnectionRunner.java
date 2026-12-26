@@ -7,6 +7,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 
+import com.securityexpert.nexus.ui2.jobs.diagnostic.F5BigIpSshMeasurement;
 import com.securityexpert.nexus.ui2.persistence.TransactionBoundary;
 import com.securityexpert.nexus.ui2.persistence.device.GenericDevices;
 import com.securityexpert.nexus.ui2.persistence.diagnostic.GenericDeviceConnectionRepository;
@@ -96,6 +97,8 @@ public final class GenericDeviceConnectionRunner implements AutoCloseable {
                 port = Integer.parseInt(address.substring(colon + 1));
                 address = address.substring(0, colon);
             }
+            // The F5's registered port is its HTTPS one; the read and so the check use SSH on the same address.
+            if ("f5_bigip".equals(due.vendorHint())) port = F5BigIpSshMeasurement.SSH_PORT;
             if (overSsh) {
                 answer = probe.ssh(address, port);
             } else {

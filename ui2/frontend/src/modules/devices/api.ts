@@ -261,7 +261,11 @@ export interface GenericDeviceDetail {
     readonly state: "RUNNING" | "COMPLETE" | "COMPLETE_EXCEPT_COUNTS" | "PARTIAL" | "FAILED";
     readonly finished_at: string | null;
     readonly could_not_read: ReadonlyArray<{ readonly part: string; readonly reason: string }>;
+    /** F5 only: why the run failed or stopped, as a closed code. */
+    readonly failure_code?: string | null;
   } | null;
+  /** F5 only: the hold on refused logins of the unit's account, and how it is cleared. */
+  readonly hold?: { readonly code: string; readonly reason: string; readonly how_cleared: string } | null;
   readonly limit: number;
   readonly tables: readonly GenericDeviceTable[];
 }

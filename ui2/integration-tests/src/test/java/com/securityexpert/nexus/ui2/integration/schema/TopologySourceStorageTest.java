@@ -529,6 +529,10 @@ class TopologySourceStorageTest {
         assertEquals(ofRequest(before, "ts_route", "S6", "next_hop"), ofRequest(after, "ts_route", "S6", "next_hop"));
         String runId = repository.latestRun(f5).orElseThrow().runId();
         assertEquals(Outcome.PARSER_NOT_VALIDATED, repository.outcomes(runId).get(Request.S8));
+        Map<Request, Integer> counts = repository.requestCounts(runId);
+        assertEquals(3, counts.get(Request.S8), "the count the F5 page shows for a row that stored nothing");
+        assertEquals(0, counts.get(Request.S9));
+        assertFalse(counts.containsKey(Request.S6), "a timed out row has no count, which is not zero");
         try (var db = fixture.migrateConnection()) {
             assertEquals(1, Ui2Rows.count(db, "select count(*) from topology_source_read_request where run_id = '" + runId
                     + "' and request_id = 'S8' and object_count = 3"), "only the count of an unvalidated parser is kept");

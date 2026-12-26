@@ -68,6 +68,19 @@ class GenericDeviceConnectionRunnerTest {
     }
 
     @Test
+    void anF5IsAskedOnItsSshPortWhateverPortItsHttpsEndpointHas() {
+        List<String> dialled = new ArrayList<>();
+        Store store = new Store();
+        store.due.add(due("f5-1", "f5_bigip", "192.0.2.10:443"));
+        store.due.add(due("f5-2", "f5_bigip", "192.0.2.11"));
+        new GenericDeviceConnectionRunner(store, new GenericDeviceProbe((host, port, timeout) -> {
+            dialled.add(host + " " + port);
+            throw new ConnectException("refused");
+        }, Duration.ofSeconds(1)), NO_PINS).tick();
+        assertEquals(List.of("192.0.2.10 22", "192.0.2.11 22"), dialled);
+    }
+
+    @Test
     void theSwitchIsAskedOnItsSshPortOneDeviceAtATimeAndTheDefaultHttpsPortIsUsedOtherwise() {
         List<String> dialled = new ArrayList<>();
         int[] open = new int[1];
@@ -99,7 +112,7 @@ class GenericDeviceConnectionRunnerTest {
         store.due.add(due("d7", "cisco_ios", "192.0.2.7"));
         new GenericDeviceConnectionRunner(store, new GenericDeviceProbe(dialer, Duration.ofSeconds(10)), NO_PINS).tick();
 
-        assertEquals(List.of("192.0.2.1 22", "192.0.2.2 2222", "192.0.2.3 443", "192.0.2.4 8443", "192.0.2.6 22",
+        assertEquals(List.of("192.0.2.1 22", "192.0.2.2 2222", "192.0.2.3 443", "192.0.2.4 22", "192.0.2.6 22",
                 "192.0.2.7 22"), dialled);
         assertEquals(GenericDeviceConnectionRepository.Result.REACHABLE, store.states.get("d1").lastResult());
         assertEquals(GenericDeviceConnectionRepository.Result.NO_ROUTE_OR_REFUSED, store.states.get("d3").lastResult());
