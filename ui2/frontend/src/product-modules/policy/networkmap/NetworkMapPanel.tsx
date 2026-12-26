@@ -6,7 +6,7 @@ import Stack from "@mui/material/Stack";
 import TextField from "@mui/material/TextField";
 import Typography from "@mui/material/Typography";
 
-import { getTopologyMap, type TopologyMapResponse } from "../../../auth/adminApi";
+import { getTopologyMap, type TopologyMapResponse, type TopologyMiddle } from "../../../auth/adminApi";
 import { LabelFilter, passesLabelFilter, useApprovedLabels, useLabelFilter } from "../../../shared-domain/LabelFilter";
 import { M3Button } from "../../../ui-kit/M3Widgets";
 import { vendorLabel } from "../../../ui-kit/presenters";
@@ -86,6 +86,30 @@ export function shortCountsLine(data: TopologyMapResponse, now: Date = new Date(
     gaps ? `${plural(gaps, "gap")} in what was read` : null,
     isCut ? `drawing cut to its size limit, +${cut!.units} more units not shown` : null,
   ].filter(Boolean).join(" · ");
+}
+
+const KIND_WORDS: Readonly<Record<string, readonly [string, string]>> = {
+  switch: ["switch", "switches"], router: ["router", "routers"], aci: ["ACI fabric", "ACI fabrics"],
+  load_balancer: ["load balancer", "load balancers"],
+};
+const NOT_DRAWN_WORDS: Readonly<Record<string, string>> = {
+  NO_ADDRESS: "no address of its own was read",
+  NO_NETWORK_IN_MAP: "none of its networks has a firewall on the map",
+  AMBIGUOUS_NETWORK: "its network is used in several places, so where it stands is not known",
+  OTHER_ROUTE_DOMAIN: "its addresses are in another route domain",
+  OVER_LIMIT: "the map is at its size limit",
+};
+
+/** How many of the read devices of each kind are drawn, and why the others are not; null when the answer does not say. */
+export function coverageLines(middle: TopologyMiddle | null): { readonly line: string; readonly why: readonly string[] } | null {
+  const rows = (middle?.coverage ?? []).filter((c) => c.read > 0);
+  if (!rows.length) return null;
+  const word = (kind: string, n: number) => (KIND_WORDS[kind] ?? ["device", "devices"])[n === 1 ? 0 : 1];
+  return {
+    line: `Read devices drawn: ${rows.map((c) => `${c.drawn} of ${c.read} ${word(c.kind, c.read)}`).join(" · ")}`,
+    why: rows.flatMap((c) => Object.entries(c.not_drawn).filter(([, n]) => n > 0)
+      .map(([reason, n]) => `${n} ${word(c.kind, n)} not drawn: ${NOT_DRAWN_WORDS[reason] ?? reason}`)),
+  };
 }
 
 /** A button that folds a part of the page open and shut, in the product's outlined style. */
@@ -200,6 +224,7 @@ function BuiltMap({ data, reload }: { readonly data: TopologyMapResponse; readon
   const [traced, setTraced] = useState<Traced | null>(null);
   const labels = useApprovedLabels();
   const middle = usableMiddle(data);
+  const coverage = coverageLines(middle);
   const [detail, setDetail] = useState<"simple" | "detailed">("simple");
   const simple = !!middle && detail === "simple";
   const [labelValues, setLabelValues] = useLabelFilter();
@@ -296,6 +321,13 @@ function BuiltMap({ data, reload }: { readonly data: TopologyMapResponse; readon
         {labels.unreadable ? null : <LabelFilter read={labels} kind="DEVICE" ids={model.units.flatMap((u) => u.deviceIds)} value={labelValues} onChange={setLabelValues} />}
       </Stack>
       {labels.unreadable ? <LabelFilter read={labels} kind="DEVICE" value={labelValues} onChange={setLabelValues} /> : null}
+      {coverage ? (
+        <Typography variant="caption" data-testid="map-coverage" title={coverage.why.join("\n") || "Every read device is drawn."} tabIndex={0}
+          sx={{ color: m3.onSurfaceVar }}>
+          {coverage.line}
+          <Box component="span" sx={UNSEEN}> {coverage.why.join(". ")}</Box>
+        </Typography>
+      ) : null}
 
       <MapTrace model={model} traced={traced} overlay={overlay} onTraced={setTraced} onSelect={setSelected} open={traceOpen} />
       {stale ? (

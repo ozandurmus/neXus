@@ -74,11 +74,12 @@ export function MapList({ model, visible, selected, matches, overlay, onSelect, 
       {between ? (
         <Box>
           <Typography component="h3" variant="subtitle2">Devices between the firewalls ({devices.length})</Typography>
-          <Table label="Devices between the firewalls" head={["Type", "Name", "Gateways", "Firewalls", "Evidence", "Age", "Marked"]}
+          <Table label="Devices between the firewalls" head={["Type", "Name", "Own addresses", "Gateways", "Firewalls", "Evidence", "Age", "Marked"]}
             rows={devices.slice(0, LIST_ROWS).map((d) => {
               const gateways = [...between.model.gateways.values()].filter((g) => g.device_id === d.id).map((g) => g.address);
               return [
-                kindWord(d), name(d.id, d.name),
+                kindWord(d), name(d.id, d.name), (between.model.stands.get(d.id) ?? []).slice(0, 5).map((s) => s.address).join(", ")
+                  + ((between.model.stands.get(d.id)?.length ?? 0) > 5 ? ` +${between.model.stands.get(d.id)!.length - 5} more` : "") || "none read",
                 gateways.length ? `${gateways.slice(0, 5).join(", ")}${gateways.length > 5 ? ` +${gateways.length - 5} more` : ""}` : "none known",
                 between.model.connected.get(d.id)?.length ?? 0,
                 d.evidence === "DEVICE_READ" ? "read from the device" : d.evidence === "NONE" ? "none" : "path records",

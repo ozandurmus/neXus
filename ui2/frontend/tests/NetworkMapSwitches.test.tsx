@@ -832,3 +832,105 @@ describe("one box per device, the internet side, no empty box", () => {
       .toMatch(/^FW-TANGO-01, FW-TANGO-02, FW-TANGO-03, \+4 more$/);
   });
 });
+
+// ---- read devices attached by network -------------------------------------------------------------------------------
+
+/** The estate with what a newer server adds: load balancers and a switch that stand in networks of the map. */
+function standing(): TopologyMapResponse {
+  const base = estate();
+  const middle = base.middle!;
+  const stand = (device_id: string, network_id: string, address: string) =>
+    ({ device_id, network_id, address, evidence: "DEVICE_READ", floating: false });
+  const hop = (device_id: string, address: string, holder_id: string) => ({ device_id, address, holder_id, default: true });
+  return {
+    ...base,
+    networks: [
+      { segment_id: "ts-a", segment_kind: "SHARED", network: "192.0.2.1/27", node_ids: ["n-a1", "n-a2"] },
+      { segment_id: "ts-b", segment_kind: "SHARED", network: "192.0.2.33/27", node_ids: ["n-b1"] },
+    ],
+    middle: {
+      ...middle,
+      devices: [
+        ...middle.devices, device("md-lb3", "load_balancer", "LB-NOVEMBER"), device("md-lb4", "load_balancer", "LB-OSCAR", { vendor: "citrix_adc" }),
+        device("md-new", "switch", "SW-TANGO", { evidence: "DEVICE_READ" }),
+      ],
+      // The default next hop of a read device comes as a link with no record, to a device or to a firewall unit.
+      links: [...middle.links, { a: "md-lb3", b: "n-b1", records: 0 }, { a: "md-core", b: "md-lb4", records: 0 }],
+      networks_of: [
+        stand("md-lb1", "ts-a", "192.0.2.4"), stand("md-lb2", "ts-a", "192.0.2.5"), stand("md-lb3", "ts-b", "192.0.2.36"),
+        stand("md-lb4", "ts-b", "192.0.2.37"), stand("md-new", "ts-a", "192.0.2.6"),
+      ],
+      next_hops: [hop("md-lb1", "192.0.2.1", "md-core"), hop("md-lb3", "192.0.2.51", "n-b1"), hop("md-lb4", "192.0.2.33", "md-core")],
+      coverage: [
+        { kind: "switch", read: 1, drawn: 1, not_drawn: {} },
+        { kind: "load_balancer", read: 6, drawn: 4, not_drawn: { NO_NETWORK_IN_MAP: 2 } },
+      ],
+    },
+  };
+}
+
+describe("read devices drawn by the network they stand in", () => {
+  beforeEach(() => { getTopologyMap.mockResolvedValue(standing()); });
+  const layoutOf = () => layoutSwitches(modelOf(standing()), { width: 1520 });
+
+  it("draws one load balancer box per network with its count, and no line beyond one for it", () => {
+    const layout = layoutOf();
+    const nets = layout.sides.filter((s) => s.network);
+    expect(nets.map((s) => [s.id, [...s.deviceIds].sort()])).toEqual([
+      ["side:lb:net:ts-a", ["md-lb1", "md-lb2"]], ["side:lb:net:ts-b", ["md-lb3", "md-lb4"]],
+    ]);
+    for (const box of nets) expect(layout.lines.filter((l) => l.ends.includes(box.id))).toHaveLength(1);
+    expect(layout.unplaced).not.toContain("md-lb3");
+    expect(layout.ports.map((p) => p.port)).not.toContain("none:md-lb3");
+    expect(layout.lines.map((l) => l.id).filter((id) => id.startsWith("link:") && /md-lb|n-b1/.test(id))).toEqual([]);
+    expect(crossings(layout)).toEqual([]);
+    expect(overlaps(layout)).toEqual([]);
+    // A switch that only stands in a network is linked once to the device that holds that network's gateway.
+    expect(modelOf(standing()).links.filter((l) => l.a === "md-new" || l.b === "md-new")).toEqual([{ a: "md-core", b: "md-new", records: 0 }]);
+  });
+
+  it("names the box, and shows members, networks and the default next hop when pointed at, clicked or focused", async () => {
+    themed();
+    await canvas();
+    const box = screen.getByTestId("switch-side:lb:net:ts-a");
+    expect(box).toHaveTextContent("2 load balancer pairs");
+    expect(box.getAttribute("aria-label")).toContain("LB-KILO (");
+    expect(box.getAttribute("aria-label")).toContain("on 192.0.2.1/27");
+    expect(document.querySelector('[data-line^="hop:"]')).toBeNull();
+    fireEvent.mouseEnter(box);
+    const card = screen.getByTestId("switch-card");
+    expect(card).toHaveTextContent("2 load balancers");
+    expect(card).toHaveTextContent("LB-KILO-1, LB-KILO-2");
+    expect(card).toHaveTextContent("on 192.0.2.1/27 as 192.0.2.4");
+    expect(card).toHaveTextContent("default next hop 192.0.2.1 on SW-BRAVO");
+    expect(document.querySelector('[data-line="hop:md-lb1:md-core"]')).not.toBeNull();
+    fireEvent.mouseLeave(box);
+    expect(document.querySelector('[data-line^="hop:"]')).toBeNull();
+    fireEvent.click(box);
+    const panel = screen.getByTestId("switch-panel");
+    expect(panel).toHaveTextContent("LB-LIMA");
+    expect(within(panel).getByRole("button", { name: "Panel: LB-KILO" })).toBeInTheDocument();
+  });
+
+  it("says under the filters how many read devices are drawn, and why the others are not", async () => {
+    themed();
+    await canvas();
+    const line = screen.getByTestId("map-coverage");
+    expect(line).toHaveTextContent("Read devices drawn: 1 of 1 switch · 4 of 6 load balancers");
+    expect(line).toHaveAttribute("title", "2 load balancers not drawn: none of its networks has a firewall on the map");
+    expect(line).toHaveAttribute("tabindex", "0");
+  });
+
+  it("finds a standing device by name and by its own address, and lists that address", async () => {
+    themed();
+    await canvas();
+    search("LB-NOVEMBER");
+    expect(screen.getByTestId("switch-side:lb:net:ts-b")).toHaveAttribute("data-match", "true");
+    search("192.0.2.36");
+    expect(screen.getByTestId("switch-side:lb:net:ts-b")).toHaveAttribute("data-match", "true");
+    search("");
+    fireEvent.click(screen.getByRole("button", { name: "List" }));
+    const table = screen.getByRole("table", { name: "Devices between the firewalls" });
+    expect(within(table).getByText("LB-NOVEMBER").closest("tr")).toHaveTextContent("192.0.2.36");
+  });
+});
