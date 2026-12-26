@@ -52,7 +52,7 @@ it("draws the cards in the agreed order and says All insights is every finding",
   mount();
   const cards = (await strip()).querySelectorAll("[data-queue-card]");
   expect([...cards].map(el => el.getAttribute("data-queue-card"))).toEqual(
-    ["all", "risky", "broad", "expired", "disabled", "shadowed", "unused", "reorder", "objects", "not-evaluated", "proposals"]);
+    ["decisions", "all", "risky", "broad", "expired", "disabled", "shadowed", "unused", "reorder", "objects", "not-evaluated", "proposals"]);
   expect(card("all")).toHaveTextContent("every finding");
   expect(card("all")).not.toHaveTextContent("sum of the cards");
 });
