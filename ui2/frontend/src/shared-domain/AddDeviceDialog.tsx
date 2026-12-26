@@ -26,7 +26,7 @@ import { CreateCredentialDialog } from "./CreateCredentialDialog";
 import { M3Button, StatusChip } from "../ui-kit/M3Widgets";
 import { PLANE_ADMIN } from "../app-shell/actionAccess";
 import { useFetchOnMount } from "../ui-kit/useFetchOnMount";
-import { CONNECTION_CLOSED_WORDS } from "../ui-kit/presenters";
+import { CONNECTION_CLOSED_AFTER_PASSWORD_WORDS, CONNECTION_CLOSED_WORDS } from "../ui-kit/presenters";
 import {
   addDeviceSingle,
   getDevice,
@@ -58,6 +58,7 @@ const DISCOVERY_FAILURE_COPY: Record<string, string> = {
   CONNECT_TIMEOUT: "SSH connection timed out before trust could be verified.",
   CONNECTION_CLOSED_BEFORE_LOGIN: CONNECTION_CLOSED_WORDS,
   CONNECTION_CLOSED_BEFORE_PASSWORD: CONNECTION_CLOSED_WORDS,
+  CONNECTION_CLOSED_AFTER_PASSWORD: CONNECTION_CLOSED_AFTER_PASSWORD_WORDS,
 };
 const FAILURE_REASON_PREFIX = "failure_reason_class:";
 const GENERIC_DISCOVERY_FAILURE = "Discovery did not complete.";

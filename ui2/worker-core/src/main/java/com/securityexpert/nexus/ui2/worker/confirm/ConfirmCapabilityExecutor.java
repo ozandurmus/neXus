@@ -90,7 +90,7 @@ public final class ConfirmCapabilityExecutor {
             LOG.log(System.Logger.Level.WARNING,
                     "[CONFIRM_FAILED] Connect failed for {0}:{1} after {2}ms: {3}",
                     target.host(), target.port(), elapsed, describeConnect(connectResult));
-            return new ConfirmResult.ConnectFailed(describeConnect(connectResult));
+            return new ConfirmResult.ConnectFailed(describeConnect(connectResult), connectResult.ledgerNote());
         }
         TransportSession session = authenticated.session();
         boolean preferInteractiveShell =

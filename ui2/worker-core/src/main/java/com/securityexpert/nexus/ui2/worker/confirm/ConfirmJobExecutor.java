@@ -204,7 +204,9 @@ public final class ConfirmJobExecutor {
 
     private boolean recordAttemptOutcome(String attemptId, long leaseEpoch, Object result) {
         String outcome = describeOutcomeToken(result);
-        return attemptRepository.writeOutcome(attemptId, leaseEpoch, outcome, null, 0L, 0L, fingerprintOf(result));
+        String note = result instanceof ConfirmResult.ConnectFailed failed && !failed.ledgerNote().isEmpty()
+                ? failed.ledgerNote() : null;
+        return attemptRepository.writeOutcome(attemptId, leaseEpoch, outcome, note, 0L, 0L, fingerprintOf(result));
     }
 
     private static String describeOutcomeToken(Object result) {

@@ -186,7 +186,7 @@ public final class RouterCommandTrialJobExecutor {
                     && SshExecTransport.isLoginRefusalClass(failed.reason());
             String reason = refused ? ((ConnectResult.AuthenticationFailed) connected).reason()
                     : NexusCommandMeasurementJobExecutor.connectReason(connected);
-            outcome(attempt, epoch, false, reason, null, null);
+            outcome(attempt, epoch, false, connected.withLedgerNote(reason), null, null);
             // A login that ended on a question before the password was sent is not a refused login: it holds nothing.
             throw new Abort(JobState.FAILED,
                     refused && reason.startsWith(AUTH_FAILED) ? AUTH_FAILED : F5LoginQuestion.jobReason(reason));
