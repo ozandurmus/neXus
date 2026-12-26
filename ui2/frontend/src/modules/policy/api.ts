@@ -1006,12 +1006,30 @@ export async function downloadPolicyRules(id: string, q: string, hitFilter = "",
   if (!response.ok) throw { status: response.status, body: await response.json().catch(() => ({ error: "Rules export failed" })) } satisfies ApiError;
   return { blob: await response.blob(), capped: response.headers.get("X-Rows-Capped") === "true", cut: response.headers.get("X-Cells-Cut") === "true" };
 }
-/** Every stored policy as one CSV each plus `index.csv`, in one ZIP file. One such download runs at a time (503 `POLICY_BUSY` otherwise). */
-export async function downloadAllPolicies(contents: boolean): Promise<Blob> {
-  const response = await fetch(`/api/v2/policy/export.zip${contents ? "?contents=true" : ""}`, { credentials: "include" });
+/**
+ * Every stored policy as one CSV each plus `index.csv`, in one ZIP file. One such download runs at a time (503 `POLICY_BUSY` otherwise).
+ * `onBytes` is called with the bytes that arrived so far (the size is not known beforehand: the server writes the file as it prepares it).
+ * A stream that breaks, or ends without the ZIP's end record, is an error: a half file is never handed back.
+ */
+export async function downloadAllPolicies(contents: boolean, signal?: AbortSignal, onBytes?: (received: number) => void): Promise<Blob> {
+  const response = await fetch(`/api/v2/policy/export.zip${contents ? "?contents=true" : ""}`, { credentials: "include", signal });
   if (!response.ok) throw { status: response.status, body: await response.json().catch(() => ({ error: "Policy download failed" })) } satisfies ApiError;
-  return response.blob();
+  const chunks: Uint8Array[] = [];
+  let received = 0, tail = new Uint8Array(0);
+  const reader = response.body?.getReader();
+  for (let part = await reader?.read(); part && !part.done; part = await reader!.read()) {
+    const chunk = part.value;
+    chunks.push(chunk);
+    received += chunk.length;
+    tail = new Uint8Array([...tail, ...chunk.subarray(-ZIP_END_LENGTH)].slice(-ZIP_END_LENGTH));
+    onBytes?.(received);
+  }
+  // The server writes no archive comment, so a whole file ends with the 22-byte end record that starts "PK\5\6".
+  if (tail.length < ZIP_END_LENGTH || tail[0] !== 0x50 || tail[1] !== 0x4b || tail[2] !== 0x05 || tail[3] !== 0x06)
+    throw new TypeError("Incomplete ZIP"); // the screen reads it like a broken connection
+  return new Blob(chunks, { type: "application/zip" });
 }
+const ZIP_END_LENGTH = 22;
 export const getPolicyObject = (id: string, policy: string) => call<{ object: PolicyObject }>(`/api/v2/policy/objects/${encodeURIComponent(id)}?policy=${encodeURIComponent(policy)}`, "GET");
 
 /** The stored schedule evaluated at `asOf` by the server (closed words only); absent for an object without a schedule. */

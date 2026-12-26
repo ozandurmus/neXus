@@ -4,7 +4,6 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyInt;
-import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
@@ -82,8 +81,10 @@ class PolicyDeliveryWordsTest {
         Map<String, Object> view = new LinkedHashMap<>(Map.of("sourceName", "PANORAMA-01", "containerName", "DG-01", "name", "DG-01"));
         view.putAll(withdrawn());
         when(policies.metadata(metadata)).thenReturn(view);
-        when(policies.find("p1")).thenReturn(Optional.of(snapshot));
-        when(policies.rulesCsv(any(), anyString(), anyBoolean(), anyString(), anyInt(), anyString(), anyString(), any(), anyString(), anyBoolean()))
+        var reads = mock(PolicyQueryService.ExportReads.class);
+        when(policies.exportReads()).thenReturn(reads);
+        when(reads.find("p1")).thenReturn(Optional.of(snapshot));
+        when(reads.rulesCsv(any(), anyBoolean(), anyInt(), any(), anyBoolean()))
                 .thenReturn(new PolicyQueryService.RulesCsv(new byte[0], false, false));
         var out = new ByteArrayOutputStream();
         new PolicyExportZip(policies, null).write(out, List.of(metadata), false, false, 180);
