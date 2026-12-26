@@ -238,6 +238,8 @@ describe("legacy route rewrites", () => {
     ["?screen=offline_analysis", "/m/policy/rule-usage?mode=policy", "rule_usage", "policy", "rule-usage", "rule-usage"],
     ["?screen=zone_matrix", "/m/policy/zone-matrix", "zone_matrix", "policy", "zone-matrix", "zone-matrix"],
     ["?screen=cutover", "/m/policy/cutover", "cutover", "policy", "cutover", "cutover"],
+    // Rule changes (Operations rail, canonical under /m/change)
+    ["?screen=rule_changes", "/m/change/rule-jobs", "rule_changes", "operations", "rule-changes", "operations-rule-changes"],
     // Recovery
     ["?screen=backups", "/m/recovery/fleet", "backups", "recovery", "backups", "recovery-fleet"],
     ["/backups", "/m/recovery/fleet", "backups", "recovery", "backups", "recovery-fleet"],

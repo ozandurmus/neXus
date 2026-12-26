@@ -140,6 +140,7 @@ export const MODULE_RAILS: Readonly<Record<ActiveBusinessModuleId, readonly Flat
     { id: "operations-ha", label: "HA and failover", icon: "operations", canonicalPath: "/m/operations/ha", href: "/m/operations/ha", legacyHref: "?screen=operations", screen: "operations" },
     { id: "operations-jobs", label: "Jobs", icon: "list", canonicalPath: "/m/operations/jobs", href: "/m/operations/jobs", legacyHref: "?screen=operations&tab=jobs", screen: "operations" },
     { id: "operations-health", label: "Device health", icon: "devices", canonicalPath: "/m/operations/health", href: "/m/operations/health", legacyHref: "?screen=operations&tab=health", screen: "operations" },
+    { id: "operations-rule-changes", label: "Rule changes", icon: "policy", canonicalPath: "/m/change/rule-jobs", href: "/m/change/rule-jobs", legacyHref: "?screen=rule_changes", screen: "rule_changes" },
     { id: "operations-automation", label: "Automation and routes", icon: "config", canonicalPath: "/m/operations/automation", href: "/m/operations/automation", legacyHref: "?screen=operations&tab=routes", screen: "operations" },
     { id: "operations-diagnostics", label: "Diagnostics and support", icon: "tools", canonicalPath: "/m/operations/diagnostics", href: "/m/operations/diagnostics", legacyHref: "?screen=diagnostics", screen: "diagnostics" },
     { id: "operations-forensics", label: "Forensic tools", icon: "search", canonicalPath: "/m/operations/forensics", href: "/m/operations/forensics", legacyHref: "?screen=packet_analysis", screen: "packet_analysis" },
@@ -244,6 +245,7 @@ export const NAV_LEAVES: readonly NavLeaf[] = [
   { id: "operations-ha", label: "HA and failover", screen: "operations", href: "/m/operations/ha", legacyHref: "?screen=operations", owner: "operations", railId: "operations-ha" },
   { id: "operations-jobs", label: "Jobs", screen: "operations", href: "/m/operations/jobs", legacyHref: "?screen=operations&tab=jobs", owner: "operations", railId: "operations-jobs" },
   { id: "operations-health", label: "Device health", screen: "operations", href: "/m/operations/health", legacyHref: "?screen=operations&tab=health", owner: "operations", railId: "operations-health" },
+  { id: "rule-changes", label: "Rule changes", screen: "rule_changes", href: "/m/change/rule-jobs", legacyHref: "?screen=rule_changes", owner: "operations", railId: "operations-rule-changes" },
   { id: "operations-routes", label: "Static routes", screen: "operations", href: "/m/operations/automation?tab=routes", legacyHref: "?screen=operations&tab=routes", owner: "operations", railId: "operations-automation" },
   { id: "operations-script-execution", label: "Script execution", screen: "operations", href: "/m/operations/automation?tab=scripts", legacyHref: "?screen=operations&tab=script-execution", owner: "operations", railId: "operations-automation" },
   { id: "operations-event-trigger", label: "Event trigger", screen: "operations", href: "/admin/collection?section=event-trigger", legacyHref: "?screen=operations&tab=event-trigger", owner: "shell", railId: "admin-collection", adminSection: "fleet-setup" },
@@ -328,7 +330,16 @@ function forensicsPermitted(session: NavSessionGrants | null | undefined): boole
   return session.permissions.includes("PacketAnalysis") || session.permissions.includes("Sanitizer");
 }
 
-/** Flat 3-6 item rail for an active business module. */
+/**
+ * Rule changes is read by the administrators who prepare jobs and, masked, by the engineering persona. The session carries no
+ * flag of its own for it, so the planes those roles hold stand in; the server decides every request.
+ */
+function ruleChangesPermitted(session: NavSessionGrants | null | undefined): boolean {
+  if (!session?.permissions || session.permissions.length === 0) return true;
+  return session.permissions.includes("Operations") || session.permissions.includes("Admin") || engineeringShown(session);
+}
+
+/** Flat item rail for an active business module. */
 export function visibleModuleRailItems(
   moduleId: ActiveBusinessModuleId,
   session: NavSessionGrants | null | undefined,
@@ -337,6 +348,9 @@ export function visibleModuleRailItems(
   return MODULE_RAILS[moduleId].filter((item) => {
     if (item.id === "operations-forensics" && item.id !== activeRailId) {
       return forensicsPermitted(session);
+    }
+    if (item.id === "operations-rule-changes" && item.id !== activeRailId) {
+      return ruleChangesPermitted(session);
     }
     return true;
   });
@@ -473,6 +487,7 @@ export function leafShown(
     if (session && session.entitledModules !== undefined) {
       const entitled = parseEntitledModules(session.entitledModules);
       if (!entitled.includes(leaf.owner)) return false;
+      if (leaf.id === "rule-changes" && leaf.id !== activeId) return ruleChangesPermitted(session);
       if (leaf.id === "sanitizer" && leaf.id !== activeId) return sanitizerPermitted(session);
       if (leaf.id === "packet-analysis" && leaf.id !== activeId) {
         return !session.permissions || session.permissions.length === 0 || session.permissions.includes("PacketAnalysis");

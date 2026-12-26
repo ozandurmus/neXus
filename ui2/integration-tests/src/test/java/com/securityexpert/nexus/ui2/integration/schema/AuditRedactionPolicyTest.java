@@ -59,6 +59,18 @@ class AuditRedactionPolicyTest {
             // generic_device_check_request (V438): ids, the actor fingerprint and the time
             "generic_device_check_request.request_id", "generic_device_check_request.device_id",
             "generic_device_check_request.requested_by", "generic_device_check_request.requested_at",
+            // rule_change_job / rule_change_export (V463): ids, closed words, settings, counts, digest, actors and times;
+            // the job name, description text and candidate names are tier-2 redacted
+            "rule_change_job.job_id", "rule_change_job.action", "rule_change_job.state", "rule_change_job.revision",
+            "rule_change_job.chosen_candidate_id", "rule_change_job.list_made_at", "rule_change_job.ticked_classes",
+            "rule_change_job.first_batch", "rule_change_job.rules_per_commit", "rule_change_job.after_batch",
+            "rule_change_job.commit_wait_minutes", "rule_change_job.stop_after_failures", "rule_change_job.start_at",
+            "rule_change_job.digest", "rule_change_job.line_count", "rule_change_job.selected_rules",
+            "rule_change_job.part_count", "rule_change_job.created_at", "rule_change_job.created_by",
+            "rule_change_job.updated_at", "rule_change_job.updated_by", "rule_change_job.checked_at",
+            "rule_change_job.cancelled_at", "rule_change_job.cancelled_by", "rule_change_export.export_id",
+            "rule_change_export.job_id", "rule_change_export.digest", "rule_change_export.rule_count",
+            "rule_change_export.exported_at", "rule_change_export.exported_by",
             // rule_change_* (V462): ids, switch words, the actor fingerprint, times and the certificate fingerprint; the
             // reasons, the target name and the certificate names are tier-2 redacted
             "rule_change_vendor_switch.changed_at", "rule_change_vendor_switch.changed_by",
@@ -1150,6 +1162,8 @@ class AuditRedactionPolicyTest {
             "static_route_preview.command_plan_json", 2, "static_route_preview.inverse_plan_json", 2,
             // V188 (decea8d5): the transient matcher plan of an (unaudited) validation hop.
             "path_validation_hop.plan", 2,
+            // V463 rule change jobs: the job name and description text are free text, candidates carry estate names.
+            "rule_change_job.name", 2, "rule_change_job.description_text", 2, "rule_change_job.candidates", 2,
             // V462 rule change switches: free-text reasons, the target's name and the manager certificate's names.
             "rule_change_vendor_switch.reason", 2, "rule_change_target_permission.reason", 2,
             "rule_change_account_permission.reason", 2, "rule_change_target_permission.target_name", 2,

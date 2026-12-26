@@ -1,0 +1,393 @@
+package com.securityexpert.nexus.ui2.service.change;
+
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
+import java.util.Optional;
+import java.util.UUID;
+import java.util.function.Function;
+import java.util.function.Supplier;
+import java.util.stream.Collectors;
+
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.ObjectMapper;
+
+import com.securityexpert.nexus.ui2.persistence.policy.PolicyRuleIndexRepository;
+import com.securityexpert.nexus.ui2.persistence.policy.RuleChangeJobRepository;
+import com.securityexpert.nexus.ui2.policy.PolicySnapshot;
+import com.securityexpert.nexus.ui2.policy.RuleChangeDigest;
+import com.securityexpert.nexus.ui2.service.privacy.TopologyNamePseudonymizer;
+
+/**
+ * The records of rule change jobs up to the check (docs/design/RULE_CHANGE_JOBS_CONTRACT_2026_12_26.md): create, read,
+ * change, tick, cancel, export. A job keeps the list as it was checked; no manager or device is contacted.
+ */
+public final class RuleChangeJobService {
+
+    static final int LISTED = 100, NAME_MAX = 120, DESCRIPTION_MAX = 200;
+    /** Measured on 2026-12-25/26 (design section 7): seconds to write one rule and to commit, Palo Alto only. */
+    private static final double WRITE_MIN = 1.3, WRITE_MAX = 1.8;
+    private static final int COMMIT_MIN = 85, COMMIT_MAX = 336;
+    private static final Set<String> ACTIONS = Set.of("DISABLE", "DELETE");
+
+    /** A request that cannot be taken: {@code status} and the closed code of the answer. */
+    static final class Refusal extends RuntimeException {
+        private final int status;
+        private final String code;
+        private final String field;
+
+        Refusal(int status, String code, String field) {
+            super(code);
+            this.status = status;
+            this.code = code;
+            this.field = field;
+        }
+
+        int status() {
+            return status;
+        }
+
+        Map<String, String> body() {
+            return field == null ? Map.of("error", code) : Map.of("error", code, "field", field);
+        }
+    }
+
+    private final RuleChangeJobRepository jobs;
+    private final RuleChangeCheck check;
+    private final TopologyNamePseudonymizer names;
+    private final ObjectMapper json = new ObjectMapper();
+
+    /** @param names the pseudonyms of the masked answer; null refuses a masked request */
+    public RuleChangeJobService(RuleChangeJobRepository jobs, PolicyRuleIndexRepository index,
+            Supplier<Map<String, String>> delivery, Function<String, Optional<PolicySnapshot>> policies,
+            TopologyNamePseudonymizer names) {
+        this.jobs = Objects.requireNonNull(jobs);
+        this.check = new RuleChangeCheck(index, delivery, policies);
+        this.names = names;
+    }
+
+    public RuleChangeJobApi.JobList list(boolean masked) {
+        RuleChangeJobView view = view(masked);
+        var listed = jobs.list(LISTED).stream().map(view::summary).toList();
+        return new RuleChangeJobApi.JobList(listed, Math.max(0, jobs.count() - listed.size()));
+    }
+
+    public RuleChangeJobApi.JobView read(String jobId, boolean masked) {
+        return render(stored(jobId), view(masked));
+    }
+
+    public RuleChangeJobApi.JobView create(RuleChangeJobApi.JobRequest request, String actor) {
+        if (request == null) throw new Refusal(400, "BODY_REQUIRED", null);
+        String name = name(request.name());
+        String action = action(request.action());
+        RuleChangeJobRepository.Job settings = settings(name, action, request.settings(), null);
+        Instant listMade = instant(request.listMadeAt(), "listMadeAt");
+        var checked = check.run(action, request.lines(), blankToNull(request.candidateId()), listMade);
+        String now = now();
+        var stored = assemble(UUID.randomUUID().toString(), 1, name, action, settings, listMade, List.of(), checked, now, now);
+        jobs.create(stored, actor);
+        return read(stored.job().jobId(), false);
+    }
+
+    /** A field left out keeps its stored value; an empty text clears the chosen policy, the list time or the start time. */
+    public RuleChangeJobApi.JobView change(String jobId, RuleChangeJobApi.JobRequest request, String actor) {
+        if (request == null) throw new Refusal(400, "BODY_REQUIRED", null);
+        var before = open(jobId);
+        var job = before.job();
+        String name = request.name() == null ? job.name() : name(request.name());
+        String action = request.action() == null ? job.action() : action(request.action());
+        var settings = settings(name, action, request.settings(), job);
+        Instant listMade = request.listMadeAt() == null ? RuleChangeCheck.instant(job.listMadeAt())
+                : instant(request.listMadeAt(), "listMadeAt");
+        boolean newList = request.lines() != null;
+        List<String> lines = newList ? request.lines() : pasted(before.items());
+        // A new list is chosen for anew, and its risky rules are left out again.
+        String kept = request.candidateId() == null && !newList ? job.chosenCandidateId() : blankToNull(request.candidateId());
+        RuleChangeCheck.Checked checked;
+        try {
+            checked = check.run(action, lines, kept, listMade);
+        } catch (RuleListResolver.Refusal refusal) {
+            // The policy chosen before is no longer stored: propose again.
+            if (request.candidateId() != null || !"UNKNOWN_CANDIDATE".equals(refusal.code())) throw refusal;
+            checked = check.run(action, lines, null, listMade);
+        }
+        var after = assemble(jobId, job.revision(), name, action, settings, listMade, newList ? List.of() : job.tickedClasses(),
+                checked, job.createdAt(), now());
+        if (!jobs.replace(after, actor, "rule_change_job_update")) throw new Refusal(409, "CHANGED_MEANWHILE", null);
+        return read(jobId, false);
+    }
+
+    /** Ticking a class selects the rules whose every warning class is ticked; nothing else changes. */
+    public RuleChangeJobApi.JobView tick(String jobId, RuleChangeJobApi.TickRequest request, String actor) {
+        if (request == null || request.warningClass() == null || request.ticked() == null) {
+            throw new Refusal(400, "BODY_REQUIRED", null);
+        }
+        if (!RuleChangeCheck.WARNING_CLASSES.contains(request.warningClass())) {
+            throw new Refusal(400, "UNKNOWN_WARNING_CLASS", null);
+        }
+        var before = open(jobId);
+        var job = before.job();
+        List<String> ticked = RuleChangeCheck.WARNING_CLASSES.stream()
+                .filter(c -> c.equals(request.warningClass()) ? request.ticked() : job.tickedClasses().contains(c)).toList();
+        List<RuleChangeJobRepository.Item> items = before.items().stream()
+                .map(i -> withTick(i, selected(i.result(), i.warningClasses(), ticked))).toList();
+        var after = new RuleChangeJobRepository.Stored(with(job, ticked, before.parts(), items), before.parts(), items);
+        if (!jobs.replace(after, actor, "rule_change_job_tick")) throw new Refusal(409, "CHANGED_MEANWHILE", null);
+        return read(jobId, false);
+    }
+
+    public RuleChangeJobApi.JobView cancel(String jobId, String actor) {
+        open(jobId);
+        if (!jobs.cancel(jobId, actor)) throw new Refusal(409, "CHANGED_MEANWHILE", null);
+        return read(jobId, false);
+    }
+
+    /** The selected rules as a workbook; the export is recorded before the bytes leave. */
+    public byte[] export(String jobId, String actor) {
+        var stored = stored(jobId);
+        Map<Integer, RuleChangeJobRepository.Part> parts = stored.parts().stream()
+                .collect(Collectors.toMap(RuleChangeJobRepository.Part::partNo, p -> p));
+        List<List<String>> checkPoint = new ArrayList<>(), paloAlto = new ArrayList<>();
+        for (var item : inRunOrder(stored.items())) {
+            var part = parts.get(item.partNo());
+            if ("CP".equals(part.vendor())) checkPoint.add(List.of(part.target(), part.policyName(), item.uid()));
+            else paloAlto.add(List.of(part.target(), item.name()));
+        }
+        byte[] bytes = RuleChangeExport.workbook(checkPoint, paloAlto);
+        jobs.recordExport(jobId, stored.job().digest(), checkPoint.size() + paloAlto.size(), actor);
+        return bytes;
+    }
+
+    // ---- assembling ---------------------------------------------------------------------------------------------------
+
+    private RuleChangeJobRepository.Stored assemble(String jobId, int revision, String name, String action,
+            RuleChangeJobRepository.Job settings, Instant listMade, List<String> ticked, RuleChangeCheck.Checked checked,
+            String createdAt, String checkedAt) {
+        List<RuleChangeJobRepository.Part> parts = checked.parts().stream().map(p -> new RuleChangeJobRepository.Part(
+                p.partNo(), p.policyId(), p.vendor(), p.managerId(), p.manager(), p.target(), p.policy(), p.collectedAt(),
+                p.complete(), p.delivery())).toList();
+        List<RuleChangeJobRepository.Item> items = checked.items().stream().map(i -> new RuleChangeJobRepository.Item(
+                i.line(), i.text(), i.kind(), i.result(), i.reason(), i.duplicateOf(), i.partNo(), i.uid(), i.name(),
+                i.layerUid(), i.layer(), i.rulebase(), i.position(), i.contentDigest(), i.warnings(),
+                selected(i.result(), i.warnings(), ticked), write(i.detail()))).toList();
+        var job = new RuleChangeJobRepository.Job(jobId, name, action, checked.draft() ? "DRAFT" : "CHECKED", revision,
+                checked.chosen(), listMade == null ? null : listMade.toString(), ticked, settings.firstBatch(),
+                settings.rulesPerCommit(), settings.description(), settings.afterBatch(), settings.commitWaitMinutes(),
+                settings.stopAfterFailures(), settings.startAt(), "", items.size(), 0, parts.size(), write(checked.candidates()),
+                createdAt, checkedAt, checkedAt, null);
+        return new RuleChangeJobRepository.Stored(with(job, ticked, parts, items), parts, items);
+    }
+
+    /** The job with these ticks, its selected rule count and the digest over what is selected. */
+    private static RuleChangeJobRepository.Job with(RuleChangeJobRepository.Job job, List<String> ticked,
+            List<RuleChangeJobRepository.Part> parts, List<RuleChangeJobRepository.Item> items) {
+        Map<Integer, RuleChangeJobRepository.Part> byNo = parts.stream()
+                .collect(Collectors.toMap(RuleChangeJobRepository.Part::partNo, p -> p));
+        List<RuleChangeDigest.Rule> rules = inRunOrder(items).stream().map(i -> {
+            var part = byNo.get(i.partNo());
+            return new RuleChangeDigest.Rule(part.managerId(), part.target(), i.uid(), i.name(),
+                    i.layerUid() != null ? i.layerUid() : i.layer(), i.contentDigest());
+        }).toList();
+        String digest = RuleChangeDigest.job(job.action(), null, digestSettings(job), List.of(), rules);
+        return new RuleChangeJobRepository.Job(job.jobId(), job.name(), job.action(), job.state(), job.revision(),
+                job.chosenCandidateId(), job.listMadeAt(), ticked, job.firstBatch(), job.rulesPerCommit(), job.description(),
+                job.afterBatch(), job.commitWaitMinutes(), job.stopAfterFailures(), job.startAt(), digest, job.lineCount(),
+                rules.size(), job.partCount(), job.candidatesJson(), job.createdAt(), job.updatedAt(), job.checkedAt(),
+                job.cancelledAt());
+    }
+
+    private static Map<String, String> digestSettings(RuleChangeJobRepository.Job job) {
+        Map<String, String> settings = new LinkedHashMap<>();
+        settings.put("firstBatch", Integer.toString(job.firstBatch()));
+        settings.put("rulesPerCommit", Integer.toString(job.rulesPerCommit()));
+        settings.put("description", job.description());
+        settings.put("afterBatch", job.afterBatch());
+        settings.put("commitWaitMinutes", Integer.toString(job.commitWaitMinutes()));
+        settings.put("stopAfterFailures", Integer.toString(job.stopAfterFailures()));
+        settings.put("startAt", job.startAt());
+        return settings;
+    }
+
+    /** The selected rules, policy by policy, each in list order. */
+    private static List<RuleChangeJobRepository.Item> inRunOrder(List<RuleChangeJobRepository.Item> items) {
+        return items.stream().filter(RuleChangeJobRepository.Item::ticked)
+                .sorted(Comparator.comparing(RuleChangeJobRepository.Item::partNo)
+                        .thenComparingInt(RuleChangeJobRepository.Item::lineNo))
+                .toList();
+    }
+
+    static boolean selected(String result, List<String> warnings, List<String> ticked) {
+        return RuleChangeCheck.WILL_CHANGE.equals(result)
+                || RuleChangeCheck.NEEDS_A_LOOK.equals(result) && ticked.containsAll(warnings);
+    }
+
+    private static RuleChangeJobRepository.Item withTick(RuleChangeJobRepository.Item i, boolean ticked) {
+        return new RuleChangeJobRepository.Item(i.lineNo(), i.inputText(), i.kind(), i.result(), i.reason(), i.duplicateOf(),
+                i.partNo(), i.uid(), i.name(), i.layerUid(), i.layer(), i.rulebase(), i.position(), i.contentDigest(),
+                i.warningClasses(), ticked, i.detailJson());
+    }
+
+    /** The stored list with its line numbers, blank lines included. */
+    private static List<String> pasted(List<RuleChangeJobRepository.Item> items) {
+        List<String> lines = new ArrayList<>();
+        for (var item : items) {
+            while (lines.size() < item.lineNo() - 1) lines.add("");
+            lines.add(item.inputText());
+        }
+        return lines;
+    }
+
+    // ---- reading ------------------------------------------------------------------------------------------------------
+
+    private RuleChangeJobApi.JobView render(RuleChangeJobRepository.Stored stored, RuleChangeJobView view) {
+        var job = stored.job();
+        Map<Integer, String> vendors = stored.parts().stream()
+                .collect(Collectors.toMap(RuleChangeJobRepository.Part::partNo, RuleChangeJobRepository.Part::vendor));
+        Map<String, Integer> results = RuleChangeJobView.zeroes(RuleChangeCheck.RESULTS);
+        Map<String, Integer> warnings = RuleChangeJobView.zeroes(RuleChangeCheck.WARNING_CLASSES);
+        int notKnown = 0;
+        List<RuleChangeJobApi.ItemView> items = new ArrayList<>();
+        for (var item : stored.items()) {
+            var detail = read(item.detailJson(), new TypeReference<RuleChangeCheck.Detail>() { });
+            results.merge(item.result(), 1, Integer::sum);
+            item.warningClasses().forEach(c -> warnings.merge(c, 1, Integer::sum));
+            if (item.partNo() != null && detail.hits() == null && detail.lastHit() == null) notKnown++;
+            items.add(view.item(item, detail, item.partNo() == null ? null : vendors.get(item.partNo())));
+        }
+        var parts = stored.parts().stream().map(p -> {
+            var of = stored.items().stream().filter(i -> Objects.equals(i.partNo(), p.partNo())).toList();
+            return view.part(p, of.size(), (int) of.stream().filter(RuleChangeJobRepository.Item::ticked).count());
+        }).toList();
+        var candidates = read(job.candidatesJson(), new TypeReference<List<RuleChangeJobApi.CandidateView>>() { })
+                .stream().map(view::candidate).toList();
+        return new RuleChangeJobApi.JobView(job.jobId(), view.jobName(job.name()), job.action(), job.state(), job.digest(),
+                job.createdAt(), job.updatedAt(), job.checkedAt(), job.cancelledAt(), job.listMadeAt(),
+                job.chosenCandidateId(), view.settings(job), job.tickedClasses(), job.lineCount(), job.selectedRules(),
+                results, warnings, job.listMadeAt() != null, notKnown, parts, items, candidates, estimate(stored));
+    }
+
+    /** Commits are per policy; the first, small batch is taken once, from the first Palo Alto policy. */
+    static RuleChangeJobApi.Estimate estimate(RuleChangeJobRepository.Stored stored) {
+        int paloAlto = 0, checkPoint = 0, commits = 0;
+        boolean first = stored.job().firstBatch() > 0;
+        for (var part : stored.parts()) {
+            int rules = (int) stored.items().stream()
+                    .filter(i -> i.ticked() && Objects.equals(i.partNo(), part.partNo())).count();
+            if (!"PAN".equals(part.vendor())) {
+                checkPoint += rules;
+                continue;
+            }
+            paloAlto += rules;
+            if (first && rules > 0) {
+                commits++;
+                rules -= Math.min(rules, stored.job().firstBatch());
+                first = false;
+            }
+            commits += (rules + stored.job().rulesPerCommit() - 1) / stored.job().rulesPerCommit();
+        }
+        return new RuleChangeJobApi.Estimate(paloAlto, commits, (int) Math.round(paloAlto * WRITE_MIN) + commits * COMMIT_MIN,
+                (int) Math.round(paloAlto * WRITE_MAX) + commits * COMMIT_MAX, checkPoint,
+                checkPoint > 0 ? "NOT_MEASURED_YET" : null);
+    }
+
+    private RuleChangeJobRepository.Stored stored(String jobId) {
+        if (jobId == null || jobId.length() != 36) throw new Refusal(404, "JOB_NOT_FOUND", null);
+        return jobs.find(jobId).orElseThrow(() -> new Refusal(404, "JOB_NOT_FOUND", null));
+    }
+
+    private RuleChangeJobRepository.Stored open(String jobId) {
+        var stored = stored(jobId);
+        if ("CANCELLED".equals(stored.job().state())) throw new Refusal(409, "JOB_CANCELLED", null);
+        return stored;
+    }
+
+    private RuleChangeJobView view(boolean masked) {
+        if (masked && names == null) throw new IllegalStateException("rule change projection unavailable");
+        return new RuleChangeJobView(masked ? names : null);
+    }
+
+    // ---- request values -----------------------------------------------------------------------------------------------
+
+    private static String name(String name) {
+        String value = name == null ? "" : name.strip();
+        if (value.isEmpty() || value.length() > NAME_MAX || value.indexOf(0) >= 0) {
+            throw new Refusal(400, "NAME_REQUIRED", "name");
+        }
+        return value;
+    }
+
+    private static String action(String action) {
+        if (action == null || !ACTIONS.contains(action)) throw new Refusal(400, "ACTION_NOT_SUPPORTED", "action");
+        return action;
+    }
+
+    /** The settings of design section 5; a value left out keeps the stored one, or takes the default. Only these fields are read. */
+    static RuleChangeJobRepository.Job settings(String name, String action, RuleChangeJobApi.SettingsRequest request,
+            RuleChangeJobRepository.Job stored) {
+        var asked = request != null ? request
+                : new RuleChangeJobApi.SettingsRequest(null, null, null, null, null, null, null);
+        int firstBatch = number(asked.firstBatch(), stored == null ? 10 : stored.firstBatch(), 0, 50, "firstBatch");
+        int perCommit = number(asked.rulesPerCommit(), stored == null ? 500 : stored.rulesPerCommit(), 1, 500,
+                "rulesPerCommit");
+        int wait = number(asked.commitWaitMinutes(), stored == null ? 30 : stored.commitWaitMinutes(), 15, 60,
+                "commitWaitMinutes");
+        int failures = number(asked.stopAfterFailures(), stored == null ? 5 : stored.stopAfterFailures(), 1, 50,
+                "stopAfterFailures");
+        String description = asked.description() != null ? asked.description()
+                : stored != null ? stored.description() : "Disabled by Overwatch job " + name;
+        if (description.length() > DESCRIPTION_MAX || description.indexOf(0) >= 0) {
+            throw new Refusal(400, "SETTING_OUT_OF_RANGE", "description");
+        }
+        String after = asked.afterBatch() != null ? asked.afterBatch() : stored != null ? stored.afterBatch() : "GO_ON";
+        if (!"GO_ON".equals(after) && !"WAIT".equals(after)) throw new Refusal(400, "SETTING_OUT_OF_RANGE", "afterBatch");
+        Instant startAt = asked.startAt() != null ? instant(asked.startAt(), "startAt")
+                : stored != null ? RuleChangeCheck.instant(stored.startAt()) : null;
+        return new RuleChangeJobRepository.Job(null, name, action, null, 0, null, null, List.of(), firstBatch, perCommit,
+                description, after, wait, failures, startAt == null ? null : startAt.toString(), null, 0, 0, 0, null, null,
+                null, null, null);
+    }
+
+    private static int number(Integer asked, int otherwise, int min, int max, String field) {
+        int value = asked == null ? otherwise : asked;
+        if (value < min || value > max) throw new Refusal(400, "SETTING_OUT_OF_RANGE", field);
+        return value;
+    }
+
+    /** Null for an empty text. */
+    private static Instant instant(String text, String field) {
+        if (text == null || text.isBlank()) return null;
+        Instant value = RuleChangeCheck.instant(text);
+        if (value == null) throw new Refusal(400, "TIME_NOT_READABLE", field);
+        return value;
+    }
+
+    private static String blankToNull(String text) {
+        return text == null || text.isBlank() || text.indexOf(0) >= 0 ? null : text;
+    }
+
+    private static String now() {
+        return Instant.now().truncatedTo(java.time.temporal.ChronoUnit.SECONDS).toString();
+    }
+
+    private String write(Object value) {
+        try {
+            return json.writeValueAsString(value);
+        } catch (JsonProcessingException failed) {
+            throw new IllegalStateException(failed);
+        }
+    }
+
+    private <T> T read(String text, TypeReference<T> type) {
+        try {
+            return json.readValue(text, type);
+        } catch (JsonProcessingException failed) {
+            throw new IllegalStateException("stored rule change record not readable", failed);
+        }
+    }
+}

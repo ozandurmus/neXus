@@ -544,6 +544,21 @@ export function rewriteToCanonicalUrl(
     }
   }
 
+  // Rule changes: the list, the new job page and one page per job. It is a screen of the Operations rail.
+  const ruleJobMatch = !hasLegacyScreenParam ? /^\/m\/change\/rule-jobs(?:\/([^/]+))?$/.exec(cleanPath) : null;
+  if (ruleJobMatch) {
+    params.delete("screen");
+    const target = ruleJobMatch[1]
+      ? `/m/change/rule-jobs/${encodeURIComponent(decodeURIComponent(ruleJobMatch[1]))}`
+      : "/m/change/rule-jobs";
+    return finalizeResolution(rawPathname, normalizedSearch, hash, target, params, {
+      screen: "rule_changes",
+      owner: "operations",
+      leafId: "rule-changes",
+      railId: "operations-rule-changes",
+    });
+  }
+
   if (!hasLegacyScreenParam && /^\/m\/change(?:\/|$)/.test(cleanPath)) {
     params.delete("screen");
     const proposalMatch = /^\/m\/change\/proposals\/([^/]+)$/.exec(cleanPath);
@@ -779,6 +794,15 @@ export function rewriteToCanonicalUrl(
       owner: "policy",
       leafId: "cutover",
       railId: "cutover",
+    });
+  }
+
+  if (screen === "rule_changes") {
+    return finalizeResolution(rawPathname, normalizedSearch, hash, "/m/change/rule-jobs", params, {
+      screen: "rule_changes",
+      owner: "operations",
+      leafId: "rule-changes",
+      railId: "operations-rule-changes",
     });
   }
 

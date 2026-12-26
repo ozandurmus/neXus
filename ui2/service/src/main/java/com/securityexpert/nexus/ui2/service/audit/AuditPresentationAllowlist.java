@@ -34,6 +34,13 @@ public final class AuditPresentationAllowlist {
      * identity, locations, device-derived content and free text are redacted.
      */
     private static final Map<String, Set<String>> AUDITED_IN_FULL = Map.ofEntries(
+            Map.entry("rule_change_job", Set.of(
+                    "job_id", "action", "state", "revision", "chosen_candidate_id", "list_made_at", "ticked_classes",
+                    "first_batch", "rules_per_commit", "after_batch", "commit_wait_minutes", "stop_after_failures", "start_at",
+                    "digest", "line_count", "selected_rules", "part_count", "created_at", "created_by", "updated_at",
+                    "updated_by", "checked_at", "cancelled_at", "cancelled_by")),
+            Map.entry("rule_change_export", Set.of(
+                    "export_id", "job_id", "digest", "rule_count", "exported_at", "exported_by")),
             Map.entry("rule_change_vendor_switch", Set.of(
                     "changed_at", "changed_by", "enabled", "vendor")),
             Map.entry("rule_change_target_permission", Set.of(
