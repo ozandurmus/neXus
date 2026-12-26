@@ -25,6 +25,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.TreeMap;
 import java.util.UUID;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -44,15 +45,18 @@ import com.securityexpert.nexus.ui2.capability.GateRegistryFixtureLoader;
 import com.securityexpert.nexus.ui2.capability.GateRegistryPort;
 import com.securityexpert.nexus.ui2.capability.GateRow;
 import com.securityexpert.nexus.ui2.jobs.JobState;
+import com.securityexpert.nexus.ui2.jobs.diagnostic.F5BigIpRead;
 import com.securityexpert.nexus.ui2.jobs.diagnostic.F5BigIpSshMeasurement;
 import com.securityexpert.nexus.ui2.jobs.diagnostic.F5BigIpSshMeasurement.Row;
 import com.securityexpert.nexus.ui2.jobs.lease.JobLeaseRepository;
 import com.securityexpert.nexus.ui2.jobs.stepattempt.JobStepAttemptRepository;
+import com.securityexpert.nexus.ui2.persistence.artefact.CredentialFailureAlertRepository;
 import com.securityexpert.nexus.ui2.persistence.device.DeviceRecord;
 import com.securityexpert.nexus.ui2.persistence.device.DeviceRepository;
 import com.securityexpert.nexus.ui2.persistence.device.EndpointRecord;
 import com.securityexpert.nexus.ui2.persistence.diagnostic.SystemLogMeasurementRepository;
 import com.securityexpert.nexus.ui2.persistence.discovery.ManagementEndpointSshTrustRepository;
+import com.securityexpert.nexus.ui2.persistence.topology.F5LoginRuns;
 import com.securityexpert.nexus.ui2.platform.DeviceEnrollmentState;
 import com.securityexpert.nexus.ui2.worker.transport.TestEndpointAdmission;
 import com.securityexpert.nexus.ui2.worker.transport.ssh.PersistedManagementEndpointTrustResolver;
@@ -281,6 +285,10 @@ class F5BigIpSshMeasurementJobExecutorTest {
     private SshServer server;
     private TestEndpointAdmission admission;
     private String password;
+    private final CredentialFailureAlertRepository alerts = mock(CredentialFailureAlertRepository.class);
+    /** What the executor asked about running F5 logins; {@code busy} answers yes. */
+    private final List<List<String>> loginQuestions = new ArrayList<>();
+    private boolean busy;
 
     @BeforeEach
     void start() throws IOException {
@@ -304,8 +312,12 @@ class F5BigIpSshMeasurementJobExecutorTest {
     }
 
     private void register(String vendor) {
+        register(vendor, DeviceEnrollmentState.DRAFT);
+    }
+
+    private void register(String vendor, DeviceEnrollmentState state) {
         when(devices.find("device-1")).thenReturn(Optional.of(new DeviceRecord("device-1", "gateway", vendor, "manual",
-                Instant.now(), false, DeviceEnrollmentState.DRAFT, false, "credential-ref")));
+                Instant.now(), false, state, false, "credential-ref")));
         when(devices.findEndpointByDeviceId("device-1")).thenReturn(Optional.of(
                 new EndpointRecord("endpoint-1", "device-1", "https", "127.0.0.1", Instant.now())));
     }
@@ -326,8 +338,14 @@ class F5BigIpSshMeasurementJobExecutorTest {
                 .withPasswordQuestionAnswer();
         var waits = new F5TmshShell.Waits(Duration.ofSeconds(10), Duration.ofMillis(300), Duration.ofMillis(300),
                 Duration.ofMillis(500));
+        F5LoginRuns logins = (credential, exceptJob, jobTypes, states) -> {
+            assertEquals("credential-ref", credential);
+            assertEquals("job-1", exceptJob);
+            loginQuestions.add(jobTypes);
+            return busy;
+        };
         new F5BigIpSshMeasurementJobExecutor(leases, attempts, devices, transport, gates(), measurements,
-                new F5BigIpSshMeasurement.Settings(allowed, namedDevice), System::nanoTime, waits)
+                new F5BigIpSshMeasurement.Settings(allowed, namedDevice), alerts, logins, System::nanoTime, waits)
                 .execute("job-1", 1L, "device-1", "127.0.0.1", server.getPort(), "credential-ref");
     }
 
@@ -393,40 +411,223 @@ class F5BigIpSshMeasurementJobExecutorTest {
         assertEquals(List.of("context"), texts(virtual.at("/propertyNames/level3")));
         assertEquals(1, stored(Row.S8).get("objectCount").asInt());
         assertEquals("MEASURED", virtual.get("rowState").asText());
+        assertTrue(virtual.has("level2BlockCount"));
+        assertEquals("LISTED", stored(Row.S8).at("/propertyNames/state").asText());
+        assertFalse(stored(Row.S8).has("level2BlockCount"));
+    }
+
+    /** {@code path -> "blocks/count {class=n}"} of a stored S8, S9 or S10 row. */
+    private static Map<String, String> shape(JsonNode row) {
+        Map<String, String> paths = new TreeMap<>();
+        row.at("/propertyNames/paths").forEach(entry -> paths.put(entry.get("path").asText(),
+                entry.get("blocks").asInt() + "/" + entry.get("count").asInt() + " " + entry.get("values")));
+        return paths;
+    }
+
+    private static final String POOLS = """
+            ltm pool ROMEO/TANGO-pool {
+                members {
+                    ROMEO/tango-node%2:http {
+                        address 192.0.2.30%2
+                        fqdn {
+                            autopopulate disabled
+                        }
+                        session monitor-enabled
+                    }
+                    webnode:443 {
+                        address 2001:db8::5
+                        priority-group 5
+                        metadata {
+                            sierra-entry {
+                                value synthetic-text
+                            }
+                        }
+                    }
+                }
+                monitor min 1 of {
+                    tcp
+                    sierra-monitor
+                }
+            }
+            ltm pool TANGO-pool-b {
+                description "synthetic-text { with a brace
+                and a second line }"
+                members {
+                    db01.example.test:https {
+                        address 192.0.2.31
+                    }
+                }
+                monitor min 1 of { tcp sierra-monitor }
+                allow-snat yes
+                app-service none
+                service-down-action reset
+                slow-ramp-time https
+            }""";
+
+    @Test
+    void poolsGiveEveryLevelAsAPathWithCountsAndValueClassesAndNoName() throws IOException {
+        register("f5_bigip", DeviceEnrollmentState.ENROLLED);
+        device.answers.put("list ltm pool recursive", POOLS);
+        run("S8");
+
+        assertFinished(JobState.COMPLETED, "F5_SSH_MEASUREMENT_RECORDED");
+        assertEquals(List.of("list ltm pool recursive"), device.commands);
+        JsonNode pool = stored(Row.S8);
+        Map<String, String> expected = new TreeMap<>();
+        expected.put("allow-snat", "0/1 {\"yes/no word\":1}");
+        expected.put("app-service", "0/1 {\"none\":1}");
+        expected.put("description", "0/1 {\"other\":1}");
+        expected.put("members", "2/2 {}");
+        expected.put("members > <item>", "3/3 {}");
+        expected.put("members > <item> > address", "0/3 {\"address\":2,\"address%number\":1}");
+        expected.put("members > <item> > fqdn", "1/1 {}");
+        expected.put("members > <item> > fqdn > autopopulate", "0/1 {\"enabled/disabled word\":1}");
+        expected.put("members > <item> > metadata", "1/1 {}");
+        expected.put("members > <item> > metadata > <item>", "1/1 {}");
+        expected.put("members > <item> > metadata > <item> > value", "0/1 {\"other\":1}");
+        expected.put("members > <item> > priority-group", "0/1 {\"number\":1}");
+        expected.put("members > <item> > session", "0/1 {\"other\":1}");
+        expected.put("monitor", "2/2 {}");
+        expected.put("monitor > <item>", "0/4 {}");
+        expected.put("service-down-action", "0/1 {\"other\":1}");
+        expected.put("slow-ramp-time", "0/1 {\"port word\":1}");
+        assertEquals(expected, shape(pool));
+        assertEquals("LISTED", pool.at("/propertyNames/state").asText());
+        assertEquals(2, pool.get("objectCount").asInt());
+        assertEquals("OK", pool.get("outcome").asText());
+        assertEquals("MEASURED", pool.get("rowState").asText());
+        assertTrue(pool.get("percentPresent").asBoolean());
+        assertTrue(pool.get("partitionPrefixPresent").asBoolean());
+        for (String value : List.of("tango-node", "webnode", "sierra-entry", "sierra-monitor", "db01", "example.test",
+                "TANGO-pool", "ROMEO", "192.0.2.", "2001:db8", "synthetic-text", "monitor-enabled", "reset", "tcp"))
+            assertFalse(pool.toString().contains(value), value + " in " + pool);
     }
 
     @Test
-    void aPoolWithTwoMembersGivesMemberPropertyNamesAndCountsAndNoObjectName() throws IOException {
-        device.answers.put("list ltm pool recursive", """
-                ltm pool ROMEO/TANGO-pool {
+    void sourceAddressPoolsAndTranslationsGiveTheirShape() throws IOException {
+        device.answers.put("list ltm snatpool recursive", """
+                ltm snatpool TANGO-snat-a {
                     members {
-                        ROMEO/tango-node%2:http {
-                            address 192.0.2.30%2
-                            fqdn {
-                                autopopulate disabled
+                        192.0.2.40
+                        ROMEO/tango-translation
+                    }
+                }
+                ltm snatpool sierra-snat {
+                    members {
+                        sierratranslation
+                        198.51.100.7%2
+                    }
+                }""");
+        device.answers.put("list ltm snat-translation recursive", """
+                ltm snat-translation 192.0.2.40 {
+                    address 192.0.2.40
+                    arp enabled
+                    connection-limit 0
+                    traffic-group traffic-group-1
+                    disabled
+                }
+                ltm snat-translation sierratranslation {
+                    address 198.51.100.7%2
+                    inherited-traffic-group no
+                }""");
+        run("S9,S10");
+
+        assertEquals(Map.of("members", "2/2 {}", "members > <item>", "0/4 {}"), shape(stored(Row.S9)));
+        assertEquals(Map.of("address", "0/2 {\"address\":1,\"address%number\":1}", "arp",
+                "0/1 {\"enabled/disabled word\":1}", "connection-limit", "0/1 {\"number\":1}", "disabled",
+                "0/1 {\"none\":1}", "inherited-traffic-group", "0/1 {\"yes/no word\":1}", "traffic-group",
+                "0/1 {\"other\":1}"), shape(stored(Row.S10)));
+        for (String value : List.of("tango-translation", "sierratranslation", "sierra-snat", "TANGO", "ROMEO", "192.0.2.",
+                "198.51.100.", "traffic-group-1"))
+            for (String[] entry : measurements.rows) assertFalse(entry[2].contains(value), value + " in " + entry[2]);
+    }
+
+    /** Every place of an S8 to S10 answer that carries a name or a value, filled with names of every form. */
+    @Test
+    void aNameThatLooksLikeAnAddressOrAHostNameNeverAppearsInTheStoredText() throws IOException {
+        List<String> names = List.of("zz-tango", "zz-tango-04.example.test", "192.0.2.99", "2001:db8::99", "zzromeo",
+                "Common/zz-sierra", "/Common/zz-sierra2", "zz_under", "ZZ-UPPER", "\"zz quoted name\"", "198.51.100.9%7");
+        StringBuilder pools = new StringBuilder();
+        StringBuilder snatPools = new StringBuilder();
+        StringBuilder translations = new StringBuilder();
+        for (String name : names) {
+            pools.append("""
+                    ltm pool %1$s {
+                        description %1$s
+                        members {
+                            %1$s {
+                                address %1$s
+                                fqdn {
+                                    name %1$s
+                                }
+                                metadata {
+                                    %1$s {
+                                        value %1$s
+                                    }
+                                }
                             }
-                            session monitor-enabled
+                            %1$s:http { }
+                            zzplain {
+                                zzinner {
+                                    %1$s {
+                                    }
+                                }
+                            }
                         }
-                        ROMEO/sierra-node:http {
-                            address 192.0.2.31
+                        monitor min 1 of { %1$s zz-two }
+                        profiles {
+                            %1$s
                         }
                     }
-                    monitor tcp
-                }""");
+                    """.formatted(name));
+            snatPools.append("""
+                    ltm snatpool %1$s {
+                        members {
+                            %1$s
+                        }
+                    }
+                    """.formatted(name));
+            translations.append("""
+                    ltm snat-translation %1$s {
+                        address %1$s
+                        traffic-group %1$s
+                    }
+                    """.formatted(name));
+        }
+        device.answers.put("list ltm pool recursive", pools.toString().strip());
+        device.answers.put("list ltm snatpool recursive", snatPools.toString().strip());
+        device.answers.put("list ltm snat-translation recursive", translations.toString().strip());
+        run("S8,S9,S10");
+
+        assertEquals(3, measurements.rows.size());
+        for (String[] entry : measurements.rows) {
+            JsonNode row = JSON.readTree(entry[2]);
+            assertEquals("OK", row.get("outcome").asText(), entry[2]);
+            assertEquals(names.size(), row.get("objectCount").asInt());
+            String text = entry[2].toLowerCase(java.util.Locale.ROOT);
+            for (String fragment : List.of("zz", "example", "192.0.2", "2001:db8", "198.51.100", "quoted"))
+                assertFalse(text.contains(fragment), fragment + " in " + entry[2]);
+        }
+    }
+
+    @Test
+    void aSecondRunWithTheSameAccountDoesNotLogIn() {
+        busy = true;
         run(all());
 
-        JsonNode pool = stored(Row.S8);
-        assertEquals(List.of("members", "monitor"), texts(pool.at("/propertyNames/level1")));
-        assertEquals(List.of(), texts(pool.at("/propertyNames/level2")));
-        assertEquals(List.of("address", "fqdn", "session"), texts(pool.at("/propertyNames/level3")));
-        assertEquals(1, pool.get("objectCount").asInt());
-        assertEquals(2, pool.get("level2BlockCount").asInt());
-        assertTrue(pool.get("percentPresent").asBoolean());
-        assertTrue(pool.get("partitionPrefixPresent").asBoolean());
-        assertFalse(stored(Row.S6).get("percentPresent").asBoolean());
-        assertFalse(stored(Row.S6).get("partitionPrefixPresent").asBoolean());
-        for (String name : List.of("tango-node", "sierra-node", "TANGO-pool", "ROMEO", "192.0.2."))
-            assertFalse(pool.toString().contains(name), name);
+        assertEquals(0, device.passwordChecks.get());
+        assertTrue(measurements.rows.isEmpty());
+        assertEquals(List.of(F5BigIpRead.LOGIN_JOB_TYPES), loginQuestions);
+        verify(leases).transitionState(eq("job-1"), eq(1L), eq(JobState.CLAIMED), eq(JobState.REJECTED), eq("system:worker"),
+                eq("f5_ssh_measurement_claim_check"), eq("F5_CREDENTIAL_IN_USE"));
+    }
+
+    @Test
+    void aLoginThatSucceedsClosesTheHoldOfTheAccount() {
+        run("S1");
+
+        verify(alerts).closeOnSuccess("credential-ref");
+        verify(alerts, org.mockito.Mockito.never()).recordAuthenticationFailure(any(), any(), any(), any());
     }
 
     @Test
@@ -482,6 +683,8 @@ class F5BigIpSshMeasurementJobExecutorTest {
         assertEquals("NOT_SENT", stored(Row.S1).get("rowState").asText());
         assertEquals("AUTH_FAILED offered=keyboard-interactive", stored(Row.S1).get("reason").asText());
         assertEquals(10, measurements.rows.size());
+        verify(alerts).recordAuthenticationFailure("credential-ref", "f5_bigip", "job-1", "device-1");
+        verify(alerts, org.mockito.Mockito.never()).closeOnSuccess(anyString());
     }
 
     @Test

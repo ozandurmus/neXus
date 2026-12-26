@@ -8,12 +8,14 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.function.LongSupplier;
+import java.util.function.Supplier;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.securityexpert.nexus.ui2.capability.GateRegistryPort;
 import com.securityexpert.nexus.ui2.capability.GateResolution;
 import com.securityexpert.nexus.ui2.jobs.JobState;
 import com.securityexpert.nexus.ui2.jobs.admission.TopologyMeasurementTargets;
+import com.securityexpert.nexus.ui2.jobs.diagnostic.F5BigIpRead;
 import com.securityexpert.nexus.ui2.jobs.diagnostic.F5BigIpSshMeasurement;
 import com.securityexpert.nexus.ui2.jobs.diagnostic.F5BigIpSshMeasurement.Row;
 import com.securityexpert.nexus.ui2.jobs.lease.JobLeaseRepository;
@@ -23,9 +25,11 @@ import com.securityexpert.nexus.ui2.jobs.transport.ConnectSpec;
 import com.securityexpert.nexus.ui2.jobs.transport.ConnectionTarget;
 import com.securityexpert.nexus.ui2.jobs.transport.DeviceTransport;
 import com.securityexpert.nexus.ui2.jobs.transport.TransportSession;
+import com.securityexpert.nexus.ui2.persistence.artefact.CredentialFailureAlertRepository;
 import com.securityexpert.nexus.ui2.persistence.device.DeviceRecord;
 import com.securityexpert.nexus.ui2.persistence.device.DeviceRepository;
 import com.securityexpert.nexus.ui2.persistence.diagnostic.SystemLogMeasurementRepository;
+import com.securityexpert.nexus.ui2.persistence.topology.F5LoginRuns;
 import com.securityexpert.nexus.ui2.worker.transcript.JobTranscriptScope;
 import com.securityexpert.nexus.ui2.worker.transport.ssh.PersistedManagementEndpointTrustResolver;
 import com.securityexpert.nexus.ui2.worker.transport.ssh.SshExecTransport;
@@ -37,7 +41,11 @@ import com.securityexpert.nexus.ui2.worker.transport.ssh.SshExecTransport;
  * <ul>
  *   <li>Before any session: the unit is the one {@value F5BigIpSshMeasurement#DEVICE_SETTING} names and no earlier job
  *       sent it a command (the measurement runs once).</li>
- *   <li>Before any session: an enabled {@code f5_bigip} gateway (enrolled or {@code DRAFT}) with its registered endpoint, at
+ *   <li>The regular read's login rules (contract 4.3): no session while another F5 login with the same credential reference
+ *       runs; a refused login opens the credential failure alert of the reference, a successful one closes it. A changed
+ *       host key is refused by the transport given here.</li>
+ *   <li>Before any session: an enabled {@code f5_bigip} gateway (enrolled or {@code DRAFT}; an enrolled one is how a unit
+ *       with pools is measured) with its registered endpoint, at
  *       least one row enabled by {@value F5BigIpSshMeasurement#ALLOWED_SETTING}, every enabled row's own gate resolving.
  *       Otherwise the job is rejected and nothing is contacted.</li>
  *   <li>One SSH session and one login attempt per job: the login is ledgered as step 0 before it is made and is never
@@ -61,9 +69,12 @@ public final class F5BigIpSshMeasurementJobExecutor {
     private final GateRegistryPort gates;
     private final SystemLogMeasurementRepository measurements;
     private final F5BigIpSshMeasurement.Settings settings;
+    private final CredentialFailureAlertRepository alerts;
+    private final F5LoginRuns logins;
     private final LongSupplier nanoClock;
     private final F5TmshShell.Waits waits;
     private final ObjectMapper json = new ObjectMapper();
+    private static final System.Logger LOG = System.getLogger(F5BigIpSshMeasurementJobExecutor.class.getName());
 
     /**
      * {@code ssh} must send the credential once per connect and may answer the password question
@@ -71,15 +82,18 @@ public final class F5BigIpSshMeasurementJobExecutor {
      */
     public F5BigIpSshMeasurementJobExecutor(JobLeaseRepository leases, JobStepAttemptRepository attempts, DeviceRepository devices,
             DeviceTransport ssh, GateRegistryPort gates, SystemLogMeasurementRepository measurements,
-            F5BigIpSshMeasurement.Settings settings) {
-        this(leases, attempts, devices, ssh, gates, measurements, settings, System::nanoTime, F5TmshShell.Waits.DEVICE);
+            F5BigIpSshMeasurement.Settings settings, CredentialFailureAlertRepository alerts, F5LoginRuns logins) {
+        this(leases, attempts, devices, ssh, gates, measurements, settings, alerts, logins, System::nanoTime,
+                F5TmshShell.Waits.DEVICE);
     }
 
     F5BigIpSshMeasurementJobExecutor(JobLeaseRepository leases, JobStepAttemptRepository attempts, DeviceRepository devices,
             DeviceTransport ssh, GateRegistryPort gates, SystemLogMeasurementRepository measurements,
-            F5BigIpSshMeasurement.Settings settings, LongSupplier nanoClock, F5TmshShell.Waits waits) {
+            F5BigIpSshMeasurement.Settings settings, CredentialFailureAlertRepository alerts, F5LoginRuns logins,
+            LongSupplier nanoClock, F5TmshShell.Waits waits) {
         this.leases = leases; this.attempts = attempts; this.devices = devices; this.ssh = ssh; this.gates = gates;
-        this.measurements = measurements; this.settings = settings; this.nanoClock = nanoClock; this.waits = waits;
+        this.measurements = measurements; this.settings = settings; this.alerts = alerts; this.logins = logins;
+        this.nanoClock = nanoClock; this.waits = waits;
     }
 
     /** A step the job could not record, a withdrawn gate or a lost lease: the job stops; nothing further is sent. */
@@ -120,6 +134,11 @@ public final class F5BigIpSshMeasurementJobExecutor {
                 return;
             }
         }
+        if (logins.active(credentialRef, jobId, F5BigIpRead.LOGIN_JOB_TYPES,
+                List.of(JobState.CLAIMED.name(), JobState.EXECUTING.name()))) {
+            reject(jobId, epoch, F5SourceJobExecutor.CREDENTIAL_IN_USE);
+            return;
+        }
         if (!leases.transitionState(jobId, epoch, JobState.CLAIMED, JobState.EXECUTING, ACTOR, "f5_ssh_measurement_start")) return;
         TransportSession session = null;
         F5TmshShell shell = null;
@@ -133,10 +152,14 @@ public final class F5BigIpSshMeasurementJobExecutor {
                     Duration.ofSeconds(30));
             if (!(connected instanceof ConnectResult.Authenticated authenticated)) {
                 String reason = loginReason(connected);
+                if (connected instanceof ConnectResult.AuthenticationFailed && reason.startsWith(F5SourceJobExecutor.AUTH_FAILED)) {
+                    alert(() -> alerts.recordAuthenticationFailure(credentialRef, F5BigIpSshMeasurement.VENDOR, jobId, deviceId));
+                }
                 outcome(login, epoch, false, reason, null, null);
                 throw new Abort(JobState.FAILED, reason);
             }
             session = authenticated.session();
+            alert(() -> alerts.closeOnSuccess(credentialRef));
             outcome(login, epoch, true, null, null, null);
             long runStarted = nanoClock.getAsLong();
             int step = 1;
@@ -179,6 +202,16 @@ public final class F5BigIpSshMeasurementJobExecutor {
         } finally {
             if (shell != null) shell.close();
             if (session != null) ssh.disconnect(session);
+        }
+    }
+
+    /** The alert never changes what happened on the device: a write that fails is logged without the reference. */
+    private static void alert(Supplier<?> write) {
+        try {
+            write.get();
+        } catch (RuntimeException failed) {
+            LOG.log(System.Logger.Level.WARNING, "F5 credential failure alert not written: {0}",
+                    failed.getClass().getSimpleName());
         }
     }
 

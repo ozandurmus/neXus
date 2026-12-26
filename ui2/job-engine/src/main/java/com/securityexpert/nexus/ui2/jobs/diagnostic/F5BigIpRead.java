@@ -44,8 +44,11 @@ public final class F5BigIpRead {
     public static final Set<String> DEVICE_CAPABILITIES = Set.of(CONFIRM_CAPABILITY, CAPABILITY,
             F5BigIpSshMeasurement.CAPABILITY, F5BigIpCommandMeasurement.CAPABILITY);
 
-    /** The jobs that log in with the unit's account for the confirm or the regular read (contract 4.3). */
-    public static final List<String> LOGIN_JOB_TYPES = List.of(CONFIRM_CAPABILITY, CAPABILITY);
+    /**
+     * The jobs that log in with the unit's account over SSH (contract 4.3): the confirm, the regular read and the SSH
+     * measurement, which may run on an enrolled unit and follows the same hold and one-login rules (lane V1).
+     */
+    public static final List<String> LOGIN_JOB_TYPES = List.of(CONFIRM_CAPABILITY, CAPABILITY, F5BigIpSshMeasurement.CAPABILITY);
 
     public static String gateId(Row row) {
         return "f5_read_" + row.name().toLowerCase(Locale.ROOT);
