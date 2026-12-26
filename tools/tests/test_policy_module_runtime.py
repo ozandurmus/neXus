@@ -190,7 +190,9 @@ def test_claim_sql_constants_match_and_all_device_opens_are_admitted():
     base = ROOT / "ui2/worker-core" / pkg
     audited = ROOT / "ui2/worker" / pkg
     ssh = (base / "ssh/SshExecTransport.java").read_text()
-    assert ssh.index("EndpointRuntime.ssh(") < ssh.index("preSocket.connect(")
+    # The one TCP connection of a login (LoginSocket) opens after the endpoint admission.
+    assert ssh.count("line.connect(") == 1 and "preSocket" not in ssh
+    assert ssh.index("EndpointRuntime.ssh(") < ssh.index("line.connect(")
     assert "checkAdmission(session)" in ssh
     assert "EndpointRuntime.http(" in (audited / "xmlapi/PanXmlApiTransport.java").read_text()
     assert "EndpointRuntime.http(" in (audited / "https/HttpsDeviceClient.java").read_text()

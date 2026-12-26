@@ -497,7 +497,14 @@ before the command is issued. Class 2+ stays outside this amendment.
 **PO Amendment (2026-11-18, static route writes).** One static IPv4 route add or
 delete may run only under the conditions of
 `docs/design/PO_DECISION_RECORD_2026_11_18_STATIC_ROUTE_CONFIGURATION_WRITES.md`
-(RATIFIED); all other class 2-4 writes stay prohibited.
+(RATIFIED); all other class 2-4 writes stay prohibited, except the next amendment.
+
+**PO Amendment (2026-12-26, rule disable and delete).** Disabling, enabling
+again, deleting and creating again a security rule on Panorama or a Check Point
+management domain, with the commit or publish that belongs to it, may run only
+as a rule change job under
+`docs/design/PO_DECISION_RECORD_2026_12_26_RULE_CHANGE_JOBS.md` (RATIFIED);
+install and push stay prohibited.
 
 New/changed device commands require the network-device command gate
 (`docs/AI_DEVELOPMENT_PROTOCOL.md`) before implementation — vendor,

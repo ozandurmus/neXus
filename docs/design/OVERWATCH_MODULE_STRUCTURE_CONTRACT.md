@@ -283,7 +283,8 @@ To ensure single-module roles (`backup_admin`, `policy_engineer`, `operation_adm
 - **Every class 3 / class 4 device-writing surface sits exclusively in the `change` module, 1:1 with the `ui2-change` runtime unit (`NEVER_GENERAL`).** This includes:
   - **Policy installation** (future P2 verify / P3–P4 install execution),
   - **Static routes** (future R1 static-route add/delete),
-  - **Future rule disable / delete / policy object modification**.
+  - **Rule disable / delete** as rule change jobs (PO 2026-12-26, `PO_DECISION_RECORD_2026_12_26_RULE_CHANGE_JOBS.md`), and future policy object modification.
+- **Menu place (PO 2026-12-26):** a menu entry may stand in the Operations group while its routes, rights and writes belong to the `change` module. The entry "Rule changes" does.
 - **Read-only / analysis modules stop at a proposed-change record (Step 10 capability only).** Policy Manager, Operations, Inventory, and Recovery MUST NEVER host class 3/4 execution buttons, forms, or write credentials. Once Step 10 (`change` write contract) is frozen and built — and **never before Step 10** — initiating a change from Policy Manager (e.g., disabling an unused rule) or Operations (e.g., proposing a static route from R0 preview) will create or link an immutable **proposed-change record** (carrying opaque entity IDs, target revision pin, and `correlation_id`) and hand off via a deep link into **Change**. Steps 1–9 build zero proposed-change creation endpoints or UI controls.
 - **Current read-only surfaces stay read-only:** Today's P1 Policy installation monitoring (`GET /api/v2/operations/policy-install/status` in Policy Manager) and R0 Static routes preview (`POST/GET /api/v2/operations/static-route/preview` in Operations) issue zero write commands and contain zero write controls.
 - **Existing class 1 and scheduled-script boundaries unchanged (Phase 2 D3; `AGENTS.md:451-466`):**
