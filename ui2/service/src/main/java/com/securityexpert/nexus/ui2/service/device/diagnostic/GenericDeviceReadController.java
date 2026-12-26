@@ -10,6 +10,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import com.securityexpert.nexus.ui2.jobs.JobState;
@@ -29,6 +30,7 @@ import com.securityexpert.nexus.ui2.persistence.device.DeviceRepository;
 import com.securityexpert.nexus.ui2.persistence.device.GenericDevices;
 import com.securityexpert.nexus.ui2.persistence.device.switchread.JooqSwitchConfigRepository;
 import com.securityexpert.nexus.ui2.persistence.device.switchread.SwitchConfigRepository;
+import com.securityexpert.nexus.ui2.persistence.topology.F5LoginHistory;
 import com.securityexpert.nexus.ui2.platform.DeviceEnrollmentState;
 import com.securityexpert.nexus.ui2.platform.OverwatchEnv;
 import com.securityexpert.nexus.ui2.service.device.ApicSourceJobs;
@@ -51,7 +53,8 @@ import jakarta.servlet.http.HttpServletRequest;
  * per start, refused while another F5 login of the same credential reference runs. While that reference's credential failure
  * alert is open (a login was refused) the masked persona starts no read, and a {@code security_admin} starts one unit alone:
  * the login that succeeds closes the alert (contract 4.3). While it is open a confirm starts alone too. The other kinds have
- * no read.
+ * no read. A start that belongs to a bulk action says so ({@code run}): for an F5 it is refused while the account is held,
+ * and for a unit whose own last login was refused; both can still be started one by one.
  */
 @RestController
 public final class GenericDeviceReadController {
@@ -62,12 +65,14 @@ public final class GenericDeviceReadController {
     private final SwitchConfigRepository configurations;
     private final String approvedSwitchId;
     private final CredentialFailureAlertRepository alerts;
+    private final F5LoginHistory logins;
 
     @Autowired
     public GenericDeviceReadController(DeviceRepository devices, JobAdmissionService admission, TransactionBoundary transactions) {
         this(devices, admission, ApicSourceJobs.of(transactions), new JooqSwitchConfigRepository(transactions),
                 OverwatchEnv.get(NxosSwitchConfigRead.APPROVED_DEVICE_SETTING),
-                new JooqCredentialFailureAlertRepository(transactions));
+                new JooqCredentialFailureAlertRepository(transactions),
+                F5LoginHistory.of(transactions, F5BigIpRead.LOGIN_JOB_TYPES));
     }
 
     GenericDeviceReadController(DeviceRepository devices, JobAdmissionService admission, ApicSourceJobs apicJobs) {
@@ -81,6 +86,13 @@ public final class GenericDeviceReadController {
 
     GenericDeviceReadController(DeviceRepository devices, JobAdmissionService admission, ApicSourceJobs apicJobs,
             SwitchConfigRepository configurations, String approvedSwitchId, CredentialFailureAlertRepository alerts) {
+        this(devices, admission, apicJobs, configurations, approvedSwitchId, alerts, F5LoginHistory.NONE);
+    }
+
+    GenericDeviceReadController(DeviceRepository devices, JobAdmissionService admission, ApicSourceJobs apicJobs,
+            SwitchConfigRepository configurations, String approvedSwitchId, CredentialFailureAlertRepository alerts,
+            F5LoginHistory logins) {
+        this.logins = logins;
         this.alerts = alerts;
         this.approvedSwitchId = approvedSwitchId;
         this.devices = devices;
@@ -107,11 +119,20 @@ public final class GenericDeviceReadController {
                 .filter(job -> !JobState.valueOf(job.state()).isTerminal()).isPresent();
         if (running) return refused("RUN_ALREADY_ACTIVE");
         return submit(NxosSwitchConfigRead.CAPABILITY, deviceId, "CONFIGURATION_READ_REQUESTED", request,
-                ActionRegistry.GENERIC_DEVICE_CONFIGURATION_READ_RUN);
+                ActionRegistry.GENERIC_DEVICE_CONFIGURATION_READ_RUN, "");
+    }
+
+    /** One unit started by a person, by itself. */
+    ResponseEntity<Map<String, Object>> read(String deviceId, HttpServletRequest request) {
+        return read(deviceId, null, request);
     }
 
     @PostMapping("/api/v2/generic-device-reads/{deviceId}")
-    public ResponseEntity<Map<String, Object>> read(@PathVariable String deviceId, HttpServletRequest request) {
+    public ResponseEntity<Map<String, Object>> read(@PathVariable String deviceId,
+            @RequestParam(name = "run", required = false) String run, HttpServletRequest request) {
+        if (run != null && !F5LoginHistory.RUN_ID.matcher(run).matches()) {
+            return ResponseEntity.status(HttpStatus.BAD_REQUEST).body(Map.of("error", "INVALID_RUN"));
+        }
         DeviceRecord device = devices.find(deviceId).filter(d -> GenericDevices.isGeneric(d.vendorHint())).orElse(null);
         if (device == null) {
             return ResponseEntity.status(HttpStatus.NOT_FOUND).body(Map.of("error", "NOT_A_GENERIC_DEVICE"));
@@ -130,6 +151,11 @@ public final class GenericDeviceReadController {
             if (apicJobs.running(deviceId)) return refused("RUN_ALREADY_ACTIVE");
             String reference = device.credentialReferenceId();
             boolean held = reference != null && alerts.hasOpenAlert(reference);
+            // The rest of a bulk action stops at the hold and leaves a refused unit alone; a single start never does.
+            if (run != null) {
+                if (logins.unit(deviceId).lastLoginRefused()) return refused("F5_LOGIN_REFUSED_LAST_TIME");
+                if (reference != null && alerts.isHeld(reference)) return refused("F5_CREDENTIAL_HOLD");
+            }
             if (draft) {
                 int limit = !held && anF5UnitHasLoggedIn(reference) ? F5BigIpRead.MAX_CONCURRENT_RUNS : 1;
                 if (apicJobs.activeF5Logins() >= limit) return refused("SOURCE_RUN_LIMIT_REACHED");
@@ -150,7 +176,7 @@ public final class GenericDeviceReadController {
                 : netscaler ? (draft ? ConfirmCapabilityIds.DEVICE_CONFIRM_CITRIX_ADC : NetscalerRead.CAPABILITY)
                 : draft ? ConfirmCapabilityIds.DEVICE_CONFIRM_CISCO_NXOS : NxosSwitchRead.CAPABILITY;
         return submit(capability, deviceId, draft ? "CONFIRM_REQUESTED" : "READ_REQUESTED", request,
-                ActionRegistry.GENERIC_DEVICE_READ_RUN);
+                ActionRegistry.GENERIC_DEVICE_READ_RUN, f5 && run != null ? ":bulk:" + run : "");
     }
 
     /** An enrolled F5 unit with the same credential reference: that account has already logged in. */
@@ -164,10 +190,10 @@ public final class GenericDeviceReadController {
     }
 
     private ResponseEntity<Map<String, Object>> submit(String capability, String deviceId, String outcome,
-            HttpServletRequest request, String actionId) {
+            HttpServletRequest request, String actionId, String runSuffix) {
         String actor = (String) request.getAttribute(GateChainInterceptor.ACTOR_FINGERPRINT_ATTRIBUTE);
-        AdmissionResult result = admission.submit(capability, deviceId, capability + ":" + deviceId + ":" + UUID.randomUUID(),
-                actor, actionId);
+        AdmissionResult result = admission.submit(capability, deviceId,
+                capability + ":" + deviceId + ":" + UUID.randomUUID() + runSuffix, actor, actionId);
         return switch (result) {
             case AdmissionResult.Admitted admitted -> accepted(outcome, admitted.jobId());
             case AdmissionResult.Deduplicated deduplicated -> accepted(outcome, deduplicated.jobId());

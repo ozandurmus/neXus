@@ -31,6 +31,7 @@ import com.securityexpert.nexus.ui2.persistence.artefact.CredentialFailureAlertR
 import com.securityexpert.nexus.ui2.persistence.device.DeviceConfirmFacts;
 import com.securityexpert.nexus.ui2.persistence.device.DeviceRecord;
 import com.securityexpert.nexus.ui2.persistence.device.DeviceRepository;
+import com.securityexpert.nexus.ui2.persistence.topology.F5LoginHistory;
 import com.securityexpert.nexus.ui2.persistence.topology.F5LoginRuns;
 import com.securityexpert.nexus.ui2.persistence.topology.TopologyNameSealer;
 import com.securityexpert.nexus.ui2.persistence.topology.TopologyRow;
@@ -65,9 +66,11 @@ import com.securityexpert.nexus.ui2.worker.transport.ssh.SshExecTransport;
  *   <li>One SSH session and one login attempt per job: the login is ledgered as step 0 before it is made and is never made
  *       again, also when the job is claimed again. The transport given here sends the credential once and refuses a changed
  *       host key in either stored trust mode, before the credential is sent.</li>
- *   <li>A refused login opens the credential failure alert of the reference; a login that succeeds closes it. While it is
- *       open the service admits one read at a time, started by a person (contract 4.3): every read is started by hand, so
- *       nothing is refused here for it. A lane that adds a schedule holds its own jobs. A second read with the reference of a running F5 login is refused.</li>
+ *   <li>A refused login opens the credential failure alert of the reference; a login that succeeds closes it, the hold
+ *       included. The hold (contract 4.3) is set when the first login of a run (bulk action or schedule) is refused, or when a
+ *       second unit is refused; a unit whose own last login was refused sets none. While it is set a job of a run is not
+ *       run ({@code F5_CREDENTIAL_HOLD}), nor is one of a unit whose own last login was refused; a job a person started by
+ *       itself is never refused for either. A read whose reference has another F5 login running is deferred, not ended.</li>
  *   <li>A login that cannot run tmsh is {@code TMSH_NOT_AVAILABLE}; no shell mode is switched.</li>
  *   <li>An answer is held in memory only and dropped; the job transcript gets the command and counts.</li>
  *   <li>The logout is the end of the session, after success and failure alike: no logout command exists.</li>
@@ -78,7 +81,9 @@ public final class F5SourceJobExecutor {
     static final String CONFIRMED = "F5_CONFIRMED_IDENTITY_UNKNOWN";
     static final String AUTH_FAILED = "AUTH_FAILED";
     static final String VERSION_NOT_ANSWERED = "F5_VERSION_NOT_ANSWERED";
-    static final String CREDENTIAL_IN_USE = "F5_CREDENTIAL_IN_USE";
+    static final String CREDENTIAL_HOLD = "F5_" + "CREDENTIAL_HOLD";
+    static final String LOGIN_REFUSED_LAST_TIME = "F5_LOGIN_REFUSED_LAST_TIME";
+    static final String POOLS_NOT_EVALUATED = "F5_READ_POOLS_NOT_EVALUATED";
     static final String SESSION_LOST = "SESSION_LOST";
     static final String READ_NOT_STORED = "F5_READ_NOT_STORED";
 
@@ -93,6 +98,7 @@ public final class F5SourceJobExecutor {
     private final F5TopologyRows rows;
     private final CredentialFailureAlertRepository alerts;
     private final F5LoginRuns logins;
+    private final F5LoginHistory history;
     private final F5TmshShell.Waits waits;
     private final Clock clock;
     private final UnaryOperator<Duration> answerWait;
@@ -104,19 +110,19 @@ public final class F5SourceJobExecutor {
      */
     public F5SourceJobExecutor(JobLeaseRepository leases, JobStepAttemptRepository attempts, DeviceRepository devices,
             DeviceTransport ssh, GateRegistryPort gates, TopologySourceRepository sources, byte[] sealingKey,
-            CredentialFailureAlertRepository alerts, F5LoginRuns logins) {
-        this(leases, attempts, devices, ssh, gates, sources, sealingKey, alerts, logins, F5TmshShell.Waits.DEVICE,
+            CredentialFailureAlertRepository alerts, F5LoginRuns logins, F5LoginHistory history) {
+        this(leases, attempts, devices, ssh, gates, sources, sealingKey, alerts, logins, history, F5TmshShell.Waits.DEVICE,
                 Clock.systemUTC(), UnaryOperator.identity());
     }
 
     F5SourceJobExecutor(JobLeaseRepository leases, JobStepAttemptRepository attempts, DeviceRepository devices,
             DeviceTransport ssh, GateRegistryPort gates, TopologySourceRepository sources, byte[] sealingKey,
-            CredentialFailureAlertRepository alerts, F5LoginRuns logins, F5TmshShell.Waits waits, Clock clock,
-            UnaryOperator<Duration> answerWait) {
+            CredentialFailureAlertRepository alerts, F5LoginRuns logins, F5LoginHistory history, F5TmshShell.Waits waits,
+            Clock clock, UnaryOperator<Duration> answerWait) {
         this.leases = leases; this.attempts = attempts; this.devices = devices; this.ssh = ssh; this.gates = gates;
         this.sources = sources;
         this.rows = new F5TopologyRows(new TopologyNameSealer(sealingKey));
-        this.alerts = alerts; this.logins = logins; this.waits = waits; this.clock = clock;
+        this.alerts = alerts; this.logins = logins; this.history = history; this.waits = waits; this.clock = clock;
         this.answerWait = answerWait;
     }
 
@@ -141,6 +147,7 @@ public final class F5SourceJobExecutor {
             reject(jobId, epoch, "confirm_claim_time_device_check", "F5_READ_GATE_NOT_KNOWN");
             return;
         }
+        if (notRun(jobId, epoch, deviceId, "confirm_claim_time_device_check", credentialRef)) return;
         if (!leases.transitionState(jobId, epoch, JobState.CLAIMED, JobState.EXECUTING, ACTOR, "confirm_claim_to_executing")) return;
         try {
             if (!attempts.findByJobAndStep(jobId, 0).isEmpty()) throw new Abort(JobState.OUTCOME_UNKNOWN, "PRIOR_ATTEMPT_NOT_REPLAYED");
@@ -229,6 +236,12 @@ public final class F5SourceJobExecutor {
             reject(jobId, epoch, "f5_read_claim_check", refusal.get());
             return;
         }
+        if (notRun(jobId, epoch, deviceId, "f5_read_claim_check", credentialRef)) return;
+        // One login per account at a time: the job waits its turn (the claim loop puts it back).
+        if (logins.active(credentialRef, jobId, F5BigIpRead.LOGIN_JOB_TYPES,
+                List.of(JobState.CLAIMED.name(), JobState.EXECUTING.name()))) {
+            throw new EndpointRuntime.AdmissionWait();
+        }
         if (!leases.transitionState(jobId, epoch, JobState.CLAIMED, JobState.EXECUTING, ACTOR, "f5_read_start")) return;
         Reading reading = new Reading();
         String runId = null;
@@ -257,11 +270,20 @@ public final class F5SourceJobExecutor {
         for (Row row : F5BigIpSshMeasurement.ISSUE_ORDER) {
             if (F5BigIpRead.gate(row, gates).isEmpty()) return Optional.of("F5_READ_GATE_NOT_KNOWN");
         }
-        if (logins.active(credentialRef, jobId, F5BigIpRead.LOGIN_JOB_TYPES,
-                List.of(JobState.CLAIMED.name(), JobState.EXECUTING.name()))) {
-            return Optional.of(CREDENTIAL_IN_USE);
-        }
         return Optional.empty();
+    }
+
+    /**
+     * A job of a run (bulk action or schedule) is not run while its account is held, or when this unit's own last login was
+     * refused; the job a person started by itself is never stopped here (contract 4.3). True when the job was ended.
+     */
+    private boolean notRun(String jobId, long epoch, String deviceId, String action, String credentialRef) {
+        if (history.run(jobId, credentialRef).isEmpty()) return false;
+        String code = alerts.isHeld(credentialRef) ? CREDENTIAL_HOLD
+                : history.unit(deviceId).lastLoginRefused() ? LOGIN_REFUSED_LAST_TIME : null;
+        if (code == null) return false;
+        leases.transitionState(jobId, epoch, JobState.CLAIMED, JobState.CANCELLED, ACTOR, action, code);
+        return true;
     }
 
     /** The one session: login, S1 to S10 in order, close. */
@@ -408,13 +430,16 @@ public final class F5SourceJobExecutor {
             failureCode = "CLASS_NOT_READ";
         }
         RunState state = store(runId, failureCode, results);
+        boolean countsOnly = state == RunState.PARTIAL && reading.stopReason == null && results.stream()
+                .allMatch(r -> r.outcome() == Outcome.OK || r.outcome() == Outcome.NO_OBJECTS_RETURNED
+                        || r.outcome() == Outcome.PARSER_NOT_VALIDATED);
         if (state == null) {
             finish(jobId, epoch, JobState.FAILED, "f5_read_finished", READ_NOT_STORED);
         } else if (state == RunState.FAILED || reading.failsJob) {
             finish(jobId, epoch, JobState.FAILED, "f5_read_finished", failureCode == null ? "F5_READ_FAILED" : failureCode);
         } else {
             finish(jobId, epoch, JobState.COMPLETED, "f5_read_finished",
-                    state == RunState.COMPLETE ? "F5_READ_COMPLETE" : "F5_READ_PARTIAL");
+                    state == RunState.COMPLETE ? "F5_READ_COMPLETE" : countsOnly ? POOLS_NOT_EVALUATED : "F5_READ_PARTIAL");
         }
     }
 
@@ -459,7 +484,7 @@ public final class F5SourceJobExecutor {
             String detail = loginDetail(connected);
             String reason = terminalReason(connected, detail);
             if (AUTH_FAILED.equals(reason)) {
-                alert(() -> alerts.recordAuthenticationFailure(credentialRef, F5BigIpRead.VENDOR, jobId, deviceId));
+                alert(() -> refusedLogin(jobId, deviceId, credentialRef));
             }
             outcome(login, epoch, false, detail, null, null);
             throw new Abort(JobState.FAILED, reason);
@@ -473,6 +498,18 @@ public final class F5SourceJobExecutor {
         } finally {
             if (!recorded) ssh.disconnect(authenticated.session());
         }
+    }
+
+    /** Opens or updates the alert and sets the hold when contract 4.3 says so. */
+    private boolean refusedLogin(String jobId, String deviceId, String credentialRef) {
+        // A unit that was already refused last time says nothing new about the account.
+        boolean known = history.unit(deviceId).lastLoginRefused();
+        var recorded = alerts.recordAuthenticationFailure(credentialRef, F5BigIpRead.VENDOR, jobId, deviceId);
+        if (known) return false;
+        boolean runStops = history.run(jobId, credentialRef)
+                .map(run -> run.loggedIn() == 0 || run.refusedOtherUnits() > 0).orElse(false);
+        return (runStops || recorded.failedDeviceCount() >= CredentialFailureAlertRepository.HOLD_DEVICE_THRESHOLD)
+                && alerts.hold(credentialRef, deviceId);
     }
 
     /** The alert never changes what happened on the device: a write that fails is logged without the reference. */

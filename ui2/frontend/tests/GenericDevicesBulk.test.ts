@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import type { GenericDeviceRow, GenericReadView } from "../src/auth/adminApi";
 import { countOf, startBulkRun, type BulkState } from "../src/product-modules/operations/generic/bulkRun";
-import type { BulkAction } from "../src/product-modules/operations/generic/model";
+import { eligibility, lastReadPartialOrFailed, readState, refusalFor, type BulkAction } from "../src/product-modules/operations/generic/model";
 import { keyCounts, readFacts } from "../src/product-modules/operations/genericReadWords";
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
@@ -157,5 +157,115 @@ describe("F5 read words", () => {
       "configured routes: not read (reason not recorded)", "virtual servers: 2",
       "pools: not read (objects returned, their parser is not validated yet)",
     ]);
+  });
+});
+
+describe("Generic Devices bulk run over F5 units that share an account", () => {
+  /** Units named a1.. and b1.. on two accounts; a job ends only when the test says so. */
+  function f5(units: ReadonlyArray<readonly [string, number, string?]>, send: (id: string) => Promise<unknown> = () => Promise.resolve({})) {
+    const rows = new Map(units.map(([id]) => [id, { device_id: id, vendor: "f5_bigip", last_job: null } as unknown as GenericDeviceRow]));
+    const sent: string[] = [];
+    let release: (() => void) | null = null;
+    let state: BulkState | null = null;
+    const job = (id: string, stateName: string, reason: string | null) => rows.set(id,
+      { ...rows.get(id)!, last_job: { kind: "read", state: stateName, reason } });
+    const run = startBulkRun({
+      action: "read",
+      devices: units.map(([deviceId, loginAccount, lastLoginAt]) => ({ deviceId, name: deviceId, vendor: "f5_bigip", loginAccount, lastLoginAt })),
+      send: (id) => { sent.push(id); job(id, "EXECUTING", null); return send(id); },
+      reload: () => Promise.resolve([...rows.values()]),
+      wait: () => new Promise<void>((resolve) => { release = resolve; }),
+      onChange: (next) => { state = next; },
+    });
+    return {
+      run, sent, state: () => state!,
+      async end(ended: ReadonlyArray<readonly [string, string | null]>, stateName?: string) {
+        await settle();
+        for (const [id, reason] of ended) job(id, stateName ?? (reason ? "FAILED" : "COMPLETED"), reason);
+        await settle();
+        release?.();
+        await settle();
+      },
+    };
+  }
+
+  it("starts one unit of an account at a time, the latest login first", async () => {
+    const h = f5([["a1", 1], ["a2", 1, "2026-01-02T00:00:00Z"], ["b1", 2]]);
+    expect(h.sent).toEqual(["a2", "b1"]);
+    await h.end([["a2", null], ["b1", null]]);
+    expect(h.sent).toEqual(["a2", "b1", "a1"]);
+    await h.end([["a1", "F5_READ_POOLS_NOT_EVALUATED"]], "COMPLETED");
+    await h.run.done;
+    expect(countOf(h.state(), "done")).toBe(3);
+    expect(h.state().items.map((i) => i.reason)).toContain("read; pools not evaluated yet");
+  });
+
+  it("starts nothing else of an account whose first login was refused, and leaves the other account alone", async () => {
+    const h = f5([["a1", 1], ["a2", 1], ["a3", 1], ["b1", 2], ["b2", 2]]);
+    await h.end([["a1", "AUTH_FAILED"], ["b1", null]]);
+    expect(h.sent).toEqual(["a1", "b1", "b2"]);
+    await h.end([["b2", null]]);
+    await h.run.done;
+    expect(countOf(h.state(), "not_sent")).toBe(2);
+    expect(h.state().heldAccounts).toBe(1);
+    expect(h.state().stop).toBeNull();
+  });
+
+  it("goes on after one later refusal and holds the account at the second, an unreachable unit not counting", async () => {
+    const h = f5([["a1", 1], ["a2", 1], ["a3", 1], ["a4", 1], ["a5", 1], ["a6", 1]]);
+    await h.end([["a1", null]]);
+    await h.end([["a2", "AUTH_FAILED"]]);
+    await h.end([["a3", "TCP_CONNECT_FAILED"]]);
+    expect(h.sent).toEqual(["a1", "a2", "a3", "a4"]);
+    await h.end([["a4", "AUTH_FAILED"]]);
+    await h.run.done;
+    expect(h.sent).toHaveLength(4);
+    expect(countOf(h.state(), "not_sent")).toBe(2);
+    expect(h.state().heldAccounts).toBe(1);
+  });
+
+  it("puts a unit back when another login of its account is running, and never shows it as failed", async () => {
+    let refused = false;
+    const h = f5([["a1", 1], ["a2", 1]], () => {
+      if (refused) return Promise.resolve({});
+      refused = true;
+      return Promise.reject({ status: 409, body: { error: "F5_CREDENTIAL_IN_USE" } });
+    });
+    await h.end([]);
+    expect(h.sent).toEqual(["a1", "a1"]);
+    await h.end([["a1", "F5_CREDENTIAL_IN_USE"]], "REJECTED");
+    expect(h.sent).toEqual(["a1", "a1", "a1"]);
+    await h.end([["a1", null]]);
+    await h.end([["a2", null]]);
+    await h.run.done;
+    expect(countOf(h.state(), "done")).toBe(2);
+    expect(countOf(h.state(), "failed")).toBe(0);
+  });
+
+  it("stops the rest of an account the service holds, without calling it a failure", async () => {
+    const h = f5([["a1", 1], ["a2", 1]], () => Promise.reject({ status: 409, body: { error: "F5_CREDENTIAL_HOLD" } }));
+    await h.run.done;
+    expect(h.sent).toEqual(["a1"]);
+    expect(countOf(h.state(), "not_sent")).toBe(2);
+    expect(countOf(h.state(), "failed")).toBe(0);
+  });
+
+  it("is left out of a bulk confirm or read when its last login was refused, and can still be started alone", () => {
+    const unit = (change: Partial<GenericDeviceRow>) => ({ device_id: "a1", vendor: "f5_bigip", disabled: false, read_supported: true,
+      enrollment_state: "ENROLLED", last_job: null, ...change }) as unknown as GenericDeviceRow;
+    for (const change of [{ login_refused: true }, { login_held: true }]) {
+      expect(eligibility("read", [unit(change)]).can).toHaveLength(0);
+      expect(refusalFor("read", unit(change))).toBeNull();
+      expect(eligibility("check", [unit(change)]).can).toHaveLength(1);
+    }
+  });
+
+  it("shows a read without pools as read, not partial", () => {
+    const row = { vendor: "f5_bigip", disabled: false, read_supported: true, enrollment_state: "ENROLLED", last_job: null,
+      last_successful_read_at: "2026-01-01T00:00:00Z",
+      read: { state: "COMPLETE_EXCEPT_COUNTS", finished_at: "2026-01-01T00:00:00Z", rows: [], classes: [] },
+    } as unknown as GenericDeviceRow;
+    expect(readState(row)).toMatchObject({ tone: "ok", word: "read; pools not evaluated yet" });
+    expect(lastReadPartialOrFailed(row)).toBe(false);
   });
 });

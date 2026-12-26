@@ -175,6 +175,17 @@ public final class JooqTopologySourceRepository implements TopologySourceReposit
         return newestRun(deviceId, "and state = 'COMPLETE' ");
     }
 
+    @Override
+    public Optional<Run> latestReadRun(String deviceId) {
+        String data = java.util.Arrays.stream(TopologySourceRepository.Request.values())
+                .filter(TopologySourceRepository.Request::data).map(Enum::name)
+                .collect(java.util.stream.Collectors.joining("','", "'", "'"));
+        return newestRun(deviceId, "and (state = 'COMPLETE' or (state = 'PARTIAL' and not exists ("
+                + "select 1 from topology_source_read_request q where q.run_id = topology_source_read_run.run_id "
+                + "and q.request_id in (" + data + ") "
+                + "and q.outcome not in ('OK', 'NO_OBJECTS_RETURNED', 'PARSER_NOT_VALIDATED')))) ");
+    }
+
     /** {@code filter} is a fixed clause of this class, never a value from a caller. */
     private Optional<Run> newestRun(String deviceId, String filter) {
         return transactions.inTransaction(db -> Optional.ofNullable(db.fetchOne(
