@@ -17,6 +17,7 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -24,6 +25,8 @@ import java.util.Optional;
 import java.util.Set;
 
 import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.mock.env.MockEnvironment;
 import org.springframework.mock.web.MockHttpServletRequest;
 
 import com.fasterxml.jackson.core.type.TypeReference;
@@ -178,7 +181,7 @@ class PolicyCleanupUploadedLogTest {
         assertEquals(REASON, row.get("operatorReason"));
         var planned = (List<?>) row.get("plannedRules");
         assertEquals(3, planned.size());
-        assertEquals(List.of("192.0.2.10/31"), ((Map<?, ?>) planned.get(0)).get("source"));
+        assertEquals(List.of("192.0.2.10-192.0.2.11"), ((Map<?, ?>) planned.get(0)).get("source"));
         assertEquals(List.of("tcp/443"), ((Map<?, ?>) planned.get(0)).get("service"));
         assertEquals(0, ((Number) row.get("leftOutRelations")).intValue());
     }
@@ -190,7 +193,7 @@ class PolicyCleanupUploadedLogTest {
         assertEquals(2, ((Number) row.get("leftOutRelations")).intValue());
         assertEquals(List.of("PARTIAL_COVERAGE"), row.get("warnings"));
 
-        var single = new PolicyCleanupUploadedLog.Request("SINGLE", null, null);
+        var single = new PolicyCleanupUploadedLog.Request("SINGLE", null, REASON);
         assertEquals("SINGLE_RULE_NOT_SELECTABLE", code(choose(FOUR, single)));
         var chosen = choose(PolicyCleanupUploadedLogTest.row("192.0.2.10", "198.51.100.10", 443, EARLY)
                 + PolicyCleanupUploadedLogTest.row("192.0.2.15", "198.51.100.10", 443, LATE), single);
@@ -205,17 +208,17 @@ class PolicyCleanupUploadedLogTest {
 
     @Test
     void everyRefusalHasItsClosedCode() throws Exception {
-        assertEquals("NO_TRAFFIC_OBSERVED", code(choose("192.0.2.99,198.51.100.99,23,tcp,uuid-r1," + LATE + ",deny\n", several("1", null))));
+        assertEquals("NO_TRAFFIC_OBSERVED", code(choose("192.0.2.99,198.51.100.99,23,tcp,uuid-r1," + LATE + ",deny\n", several("1", REASON))));
         assertEquals("MANUAL_REVIEW_REQUIRED", code(PolicyCleanupUploadedLog.choose(current, RuleTighteningAnalysis.analyze(current,
-                OfflineAnalysisTest.csv(HEADER + FOUR), mapping(), "r1", TWO_DAYS.withMaxRules(2)), several("1", null))));
-        assertEquals("VALIDATION_FAILED", code(PolicyCleanupUploadedLog.choose(current, Map.of("status", "VALIDATION_FAILED"), several("1", null))));
-        assertEquals("NOT_ELIGIBLE", code(PolicyCleanupUploadedLog.choose(current, Map.of("status", "NOT_ELIGIBLE"), several("1", null))));
-        assertEquals("NO_PROPOSED_RULES", code(PolicyCleanupUploadedLog.choose(current, Map.of("status", "INSUFFICIENT_EVIDENCE"), several("1", null))));
-        assertEquals("CHOICE_INVALID", code(choose(FOUR, new PolicyCleanupUploadedLog.Request("BOTH", null, null))));
+                OfflineAnalysisTest.csv(HEADER + FOUR), mapping(), "r1", TWO_DAYS.withMaxRules(2)), several("1", REASON))));
+        assertEquals("VALIDATION_FAILED", code(PolicyCleanupUploadedLog.choose(current, Map.of("status", "VALIDATION_FAILED"), several("1", REASON))));
+        assertEquals("NOT_ELIGIBLE", code(PolicyCleanupUploadedLog.choose(current, Map.of("status", "NOT_ELIGIBLE"), several("1", REASON))));
+        assertEquals("NO_PROPOSED_RULES", code(PolicyCleanupUploadedLog.choose(current, Map.of("status", "INSUFFICIENT_EVIDENCE"), several("1", REASON))));
+        assertEquals("CHOICE_INVALID", code(choose(FOUR, new PolicyCleanupUploadedLog.Request("BOTH", null, REASON))));
         for (String bad : new String[] {null, "", "0", "1,1", "4", "1, 2", "1,"}) {
-            assertEquals("POSITIONS_INVALID", code(choose(FOUR, several(bad, null))), String.valueOf(bad));
+            assertEquals("POSITIONS_INVALID", code(choose(FOUR, several(bad, REASON))), String.valueOf(bad));
         }
-        assertEquals("POSITIONS_INVALID", code(choose(FOUR, new PolicyCleanupUploadedLog.Request("SINGLE", "1", null))));
+        assertEquals("POSITIONS_INVALID", code(choose(FOUR, new PolicyCleanupUploadedLog.Request("SINGLE", "1", REASON))));
         assertEquals("REASON_INVALID", code(choose(FOUR, several("1", "too short"))));
         String oneDay = row("192.0.2.10", "198.51.100.10", 443, EARLY);
         assertEquals("REASON_REQUIRED", code(choose(oneDay, several("1", "  "))));
@@ -224,21 +227,74 @@ class PolicyCleanupUploadedLogTest {
         assertEquals(List.of("OBSERVATION_TOO_SHORT"), withReason.record().get("evidenceGaps"));
     }
 
+    /** Product Owner, 2026-12-25, Q31 (a), condition 1: a log under 90 days may start a run, and its days and gaps are shown. */
+    @Test
+    void q31ConditionOneALogUnder90DaysStartsARunThatShowsItsDaysAndGaps() throws Exception {
+        var chosen = choose(row("192.0.2.10", "198.51.100.10", 443, EARLY), several("1", REASON));
+        var answer = service.createFromUploadedLog(ACTOR, current.metadata().id(), "synthetic.csv", chosen.record(), null);
+        assertTrue(answer.isOk(), () -> String.valueOf(answer.refusal()));
+        var row = candidate((String) ((Map<?, ?>) answer.body().get("cleanupRun")).get("runId"));
+        assertEquals(1, ((Number) row.get("observedDays")).intValue());
+        assertEquals(List.of("OBSERVATION_TOO_SHORT"), row.get("warnings"));
+        assertEquals(REASON, row.get("operatorReason"));
+    }
+
+    /** Product Owner, 2026-12-25, Q31 (a), condition 2: without a reason nothing starts, also when the evidence has no gaps. */
+    @Test
+    void q31ConditionTwoWithoutAReasonNothingStartsOrIsStored() throws Exception {
+        assertEquals(List.of(), run(current, FOUR).get("evidenceGaps"));
+        for (String blank : new String[] {null, "", "   "}) {
+            assertEquals("REASON_REQUIRED", code(choose(FOUR, several("1", blank))), String.valueOf(blank));
+            assertEquals("REASON_REQUIRED", code(choose(FOUR, new PolicyCleanupUploadedLog.Request("SINGLE", null, blank))));
+        }
+        String id = current.metadata().id();
+        var admin = controller(service, RoleToken.SECURITY_ADMIN);
+        String shown = (String) ((PolicyResponse) admin.tighten(id, request(false, "")).getBody()).body().get("resultSha256");
+        var refused = admin.sendToCleanup(id,
+                request(false, ",\"choice\":\"SEVERAL\",\"positions\":\"1,2,3\",\"resultSha256\":\"" + shown + "\""));
+        assertEquals(400, refused.getStatusCode().value());
+        assertEquals("REASON_REQUIRED", ((Map<?, ?>) refused.getBody()).get("code"));
+        assertTrue(choices.stored.isEmpty() && runs.runs.isEmpty());
+    }
+
+    @Test
+    void theSwitchIsOnWithoutThePropertyAndFalseStillTurnsItOff() {
+        String value = Arrays.stream(PolicyCleanupRunConfiguration.class.getDeclaredMethods())
+                .filter(m -> m.getName().equals("policyCleanupRunService"))
+                .flatMap(m -> Arrays.stream(m.getParameters()))
+                .map(p -> p.getAnnotation(Value.class))
+                .filter(v -> v != null && v.value().contains("uploaded-log-narrowing"))
+                .findFirst().orElseThrow().value();
+        var environment = new MockEnvironment();
+        assertEquals("true", environment.resolveRequiredPlaceholders(value));
+        environment.setProperty("ui2.policy-cleanup.uploaded-log-narrowing", "false");
+        assertEquals("false", environment.resolveRequiredPlaceholders(value));
+    }
+
     @Test
     void aPlanLongerThanTheReasonFieldIsRefusedAndNeverCut() throws Exception {
         var rows = new StringBuilder();
-        // 180 addresses no two of which make one block, so every one is written out.
+        // 180 addresses no two of which are consecutive, so every one is written out.
         for (int i = 0; i < 90; i++) {
             rows.append(row("192.0.2." + i * 2, "198.51.100.10", 443, EARLY));
             rows.append(row("198.51.100." + i * 2, "198.51.100.10", 443, LATE));
         }
-        assertEquals("PLAN_TOO_LARGE", code(choose(rows.toString(), several("1", null))));
+        assertEquals("PLAN_TOO_LARGE", code(choose(rows.toString(), several("1", REASON))));
+    }
+
+    @Test
+    void aPlanWithRangesIsReadBackAsItWasWritten() {
+        var rules = List.of(Map.of("position", 2, "source", List.of("192.0.2.10-192.0.2.20", "192.0.2.30"),
+                        "destination", List.of("198.51.100.10"), "service", List.of("tcp/80-90", "udp/53")),
+                Map.of("position", 3, "source", List.of("203.0.113.1"), "destination", List.of("198.51.100.1-198.51.100.2"),
+                        "service", List.of("tcp/443")));
+        assertEquals(rules, PolicyCleanupUploadedLog.parsePlan(PolicyCleanupUploadedLog.planText(rules)));
     }
 
     @Test
     void objectsThatCannotBeResolvedAreRefusedSinceAChangeOfThemWouldNotShow() throws Exception {
         var result = run(current, FOUR);
-        var chosen = choose(FOUR, several("1", null)).record();
+        var chosen = choose(FOUR, several("1", REASON)).record();
         var unknown = new LinkedHashMap<>(chosen);
         unknown.put("objectsHash", "UNKNOWN");
         assertEquals("OBJECTS_NOT_RESOLVED", PolicyCleanupUploadedLog.staleReason(current, unknown));
@@ -246,12 +302,12 @@ class PolicyCleanupUploadedLogTest {
         objects.put("cycle", new PolicySnapshot.PolicyObject("cycle", "OBJ-GROUP-02", "group", List.of("cycle"), List.of(), "RESOLVED"));
         current = snapshot(List.of(dated(rule("r1", "cycle", "any", "allow", true))), objects);
         assertEquals("OBJECTS_NOT_RESOLVED", PolicyCleanupUploadedLog.staleReason(current, chosen));
-        assertEquals("OBJECTS_NOT_RESOLVED", code(PolicyCleanupUploadedLog.choose(current, result, several("1", null))));
+        assertEquals("OBJECTS_NOT_RESOLVED", code(PolicyCleanupUploadedLog.choose(current, result, several("1", REASON))));
     }
 
     @Test
     void whileTheSwitchIsOffNothingIsStored() throws Exception {
-        var chosen = choose(FOUR, several("1", null));
+        var chosen = choose(FOUR, several("1", REASON));
         var refused = service(runs, false).createFromUploadedLog(ACTOR, current.metadata().id(), "synthetic.csv", chosen.record(), null);
         assertEquals("UPLOADED_LOG_NARROWING_OFF", refused.refusal().code());
         assertTrue(choices.stored.isEmpty() && runs.runs.isEmpty());
@@ -261,7 +317,7 @@ class PolicyCleanupUploadedLogTest {
     void aRunThatCannotBeCreatedLeavesNoStoredChoice() throws Exception {
         var broken = mock(PolicyCleanupRunRepository.class);
         when(broken.create(anyString(), any(), any())).thenThrow(new IllegalStateException("synthetic"));
-        var chosen = choose(FOUR, several("1", null));
+        var chosen = choose(FOUR, several("1", REASON));
         assertThrows(IllegalStateException.class, () -> service(broken, true)
                 .createFromUploadedLog(ACTOR, current.metadata().id(), "synthetic.csv", chosen.record(), null));
         assertTrue(choices.stored.isEmpty());
@@ -312,6 +368,8 @@ class PolicyCleanupUploadedLogTest {
         var masked = PolicyPrivacy.mask(Map.of("cleanupRun", view(runId)), "", new TopologyNamePseudonymizer(new byte[32]),
                 new SubnetPreservingIpMasker(new byte[32]));
         String text = masked.toString();
+        // The approver still reads on how many days the log has traffic.
+        assertTrue(text.contains("observedDays=2"), text);
         for (String raw : List.of("192.0.2.", "198.51.100.", "OBJ-RULE-r1", REASON)) assertFalse(text.contains(raw), raw);
         assertTrue(text.contains("tcp/443") && text.contains("reason present") && text.contains("UPLOADED_LOG"), text);
     }
@@ -363,7 +421,7 @@ class PolicyCleanupUploadedLogTest {
                     ? new PolicySnapshot.PolicyObject(object, "OBJ-TEST-" + object, "service", List.of(),
                             List.of("protocol: " + part[0], "port: " + part[1]), "RESOLVED")
                     : new PolicySnapshot.PolicyObject(object, "OBJ-TEST-" + object, "address", List.of(),
-                            List.of("ip-netmask: " + entry), "RESOLVED"));
+                            List.of((entry.contains("-") ? "ip-range: " : "ip-netmask: ") + entry), "RESOLVED"));
             ids.add(object);
         }
         return new Cell(ids, false);
@@ -441,7 +499,7 @@ class PolicyCleanupUploadedLogTest {
         assertTrue(((List<?>) plan.get("warnings")).contains("NOT_PROOF_OF_UNUSED"));
         var rows = (List<?>) reportBlock(run.runId()).get("narrowRules");
         assertEquals(3, rows.size());
-        assertEquals(List.of("192.0.2.10/31"), ((Map<?, ?>) rows.get(0)).get("source"));
+        assertEquals(List.of("192.0.2.10-192.0.2.11"), ((Map<?, ?>) rows.get(0)).get("source"));
         // The switch stops new approvals only.
         service.uploadedLogNarrowing(false, choices);
         throughAllStages(run);
@@ -450,7 +508,7 @@ class PolicyCleanupUploadedLogTest {
     @Test
     void theSingleRuleGoesThroughAllStages() throws Exception {
         var chosen = choose(row("192.0.2.10", "198.51.100.10", 443, EARLY) + row("192.0.2.15", "198.51.100.10", 443, LATE),
-                new PolicyCleanupUploadedLog.Request("SINGLE", null, null));
+                new PolicyCleanupUploadedLog.Request("SINGLE", null, REASON));
         var created = service.createFromUploadedLog(ACTOR, current.metadata().id(), "synthetic.csv", chosen.record(), null);
         var run = approved((String) ((Map<?, ?>) created.body().get("cleanupRun")).get("runId"));
         assertEquals(1, run.rules().size());
@@ -468,6 +526,19 @@ class PolicyCleanupUploadedLogTest {
         assertEquals(Map.of("found", 2, "planned", 3), plan(id).get("observedRules"));
         assertEquals("NOT_OBSERVED_YET", plan(id).get("observation"));
         assertEquals("MERGED_RULE_NOT_OBSERVED", gate(id).get("reason"));
+    }
+
+    @Test
+    void aPlannedRangeIsRecognisedWhenTheNewRuleHoldsItsAddressesOneByOne() throws Exception {
+        var run = approved(start("1,2,3"));
+        Rule n1 = run.rules().get(0);
+        for (String host : List.of("192.0.2.10", "192.0.2.11")) {
+            objects.put(host, new PolicySnapshot.PolicyObject(host, "OBJ-TEST-" + host, "address", List.of(),
+                    List.of("ip-netmask: " + host + "/32"), "RESOLVED"));
+        }
+        Rule hosts = copy(n1, "n1", true, new Cell(List.of("192.0.2.10", "192.0.2.11"), false), n1.destination(), n1.service(), null);
+        collect(1, List.of(hosts, run.rules().get(1), run.rules().get(2)), broadRule(true, 5));
+        assertEquals("CREATED_OBSERVED", plan(run.runId()).get("observation"));
     }
 
     @Test

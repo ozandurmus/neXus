@@ -15,8 +15,8 @@ const line = (position: number, source: string, destination: string, service: st
   ({ position, source: [source], destination: [destination], service: [service], distinctFlows: 1, flowCount: 1, firstSeen: "", lastSeen: "" });
 const answer = (over: Partial<RuleTighteningResult> = {}): RuleTighteningResult => ({
   status: "PROVISIONAL_RECOMMENDATION", reasons: [], ruleId: "r1", limitations: ["Observed traffic is not authorized traffic."], evidenceGaps: [], distinctFlows: 2, rulesNeeded: 2,
-  proposedRules: [line(1, "192.0.2.10/32", "198.51.100.10/32", "tcp/443"), line(2, "192.0.2.20/32", "198.51.100.20/32", "tcp/1521")],
-  singleRule: { selectable: false, combinations: "8", unobservedCombinations: "6", source: ["192.0.2.10/32", "192.0.2.20/32"], destination: ["198.51.100.10/32", "198.51.100.20/32"], service: ["tcp/443", "tcp/1521"] },
+  proposedRules: [line(1, "192.0.2.10", "198.51.100.10", "tcp/443"), line(2, "192.0.2.20", "198.51.100.20", "tcp/1521")],
+  singleRule: { selectable: false, combinations: "8", unobservedCombinations: "6", source: ["192.0.2.10", "192.0.2.20"], destination: ["198.51.100.10", "198.51.100.20"], service: ["tcp/443", "tcp/1521"] },
   combinationsBefore: "2417851639229258349412352", combinationsAfter: "2", placement: "Directly above the original rule.",
   afterRemoval: { outcome: "NO_LATER_ALLOW", laterAllowRules: 0, undecidedRules: 0, coveredByLaterAllow: false }, ...over });
 
@@ -89,6 +89,24 @@ describe("Narrow this rule from a log", () => {
     expect((await screen.findByRole("list", { name: "What limits this result" })).textContent).toContain("than the limit allows");
   });
 
+  it("shows all of sixty rules with their number", async () => {
+    const rules = Array.from({ length: 60 }, (_v, i) => line(i + 1, `192.0.2.${i}`, "198.51.100.10", "tcp/443"));
+    mount(answer({ proposedRules: rules, rulesNeeded: 60, distinctFlows: 60 }));
+    await analyse();
+    const table = await screen.findByRole("table", { name: "Proposed rules" });
+    expect(within(table).getAllByRole("row")).toHaveLength(61);
+    expect(screen.getByText("60 rules")).toBeTruthy();
+    expect(screen.getByRole("region", { name: "Narrower rules" }).textContent).not.toContain("by hand");
+  });
+
+  it.each(["RULE_EXPANSION_LIMIT_EXCEEDED", "FLOW_LIMIT_EXCEEDED"])("says what to do next, not to work by hand, for %s", async (reason) => {
+    mount(answer({ status: "MANUAL_REVIEW_REQUIRED", reasons: [reason], proposedRules: undefined, singleRule: undefined }));
+    await analyse();
+    const region = await screen.findByRole("region", { name: "Narrower rules" });
+    expect(region.textContent).toContain("Analyse a shorter period or fewer rows.");
+    expect(region.textContent).not.toContain("by hand");
+  });
+
   it("cannot be sent without a rule column", async () => {
     const sent = mount(answer());
     const confirm = await upload("src,dst,dport,proto,other,time");
@@ -153,6 +171,8 @@ describe("Send to approval", () => {
     return screen.findByRole("dialog", { name: "Send to approval" });
   };
   const columns = { source: "src", destination: "dst", port: "dport", protocol: "proto", rule: "rule", time: "time", ruleId: "r1" };
+  const REASON = "Synthetic reason for the test";
+  const writeReason = (dialog: HTMLElement) => fireEvent.change(within(dialog).getByRole("textbox", { name: /Reason/ }), { target: { value: REASON } });
 
   it("is absent unless the server says the result can be sent", async () => {
     mount(answer({ resultSha256: SHA }));
@@ -169,25 +189,56 @@ describe("Send to approval", () => {
     expect(dialog.textContent).toContain("2 new rules for the broad rule #7 · RULE-TANGO-7.");
     expect(dialog.textContent).toContain("Overwatch changes nothing on the firewall. An administrator adds the rules by hand after the approval.");
     fireEvent.change(within(dialog).getByRole("spinbutton", { name: "Waiting days" }), { target: { value: "14" } });
+    writeReason(dialog);
     await waitFor(() => expect(within(dialog).getByRole("button", { name: "Send" })).toBeEnabled());
     fireEvent.click(within(dialog).getByRole("button", { name: "Send" }));
     expect(await screen.findByText(/a cleanup run was created/)).toBeTruthy();
-    expect(sent).toEqual([{ file: "log.csv", mapping: { ...columns, choice: "SEVERAL", resultSha256: SHA, positions: "1,2", waitDays: "14" } }]);
+    expect(sent).toEqual([{ file: "log.csv", mapping: { ...columns, choice: "SEVERAL", resultSha256: SHA, positions: "1,2", reason: REASON, waitDays: "14" } }]);
     fireEvent.click(screen.getByRole("button", { name: "Open cleanup run" }));
     expect(openRun).toHaveBeenCalledWith("run-1");
   });
 
   it("sends one rule without positions when it may be chosen", async () => {
     const { sent } = mountSend(sendable({ singleRule: { selectable: true, combinations: "2", unobservedCombinations: "0",
-      source: ["192.0.2.10/32"], destination: ["198.51.100.10/32"], service: ["tcp/443"] } }));
+      source: ["192.0.2.10"], destination: ["198.51.100.10"], service: ["tcp/443"] } }));
     await analyse();
     fireEvent.click(await screen.findByRole("radio", { name: /^One rule/ }));
     const dialog = await openDialog();
     expect(dialog.textContent).toContain("1 new rule for the broad rule");
+    writeReason(dialog);
     await waitFor(() => expect(within(dialog).getByRole("button", { name: "Send" })).toBeEnabled());
     fireEvent.click(within(dialog).getByRole("button", { name: "Send" }));
     await screen.findByText(/a cleanup run was created/);
-    expect(sent[0].mapping).toEqual({ ...columns, choice: "SINGLE", resultSha256: SHA });
+    expect(sent[0].mapping).toEqual({ ...columns, choice: "SINGLE", resultSha256: SHA, reason: REASON });
+  });
+
+  // Product Owner, 2026-12-25, Q31 (a), condition 1: the gaps and the days of a log under 90 days are shown before sending.
+  it.each<[number, string]>([
+    [30, "The log has traffic on 30 days. A cleanup run normally asks for 90."],
+    [0, "It is not known on how many days the log has traffic. A cleanup run normally asks for 90."],
+  ])("shows the gaps and %i counted days of a short log before sending", async (observedDays, words) => {
+    mountSend(sendable({ status: "INSUFFICIENT_EVIDENCE", evidenceGaps: ["OBSERVATION_TOO_SHORT"],
+      evidence: { observedDays, periodStart: "", periodEnd: "", ruleRows: 2, rowCount: 2 } }));
+    await analyse();
+    const dialog = await openDialog();
+    expect(within(dialog).getByText(words)).toBeTruthy();
+    expect(within(dialog).getByRole("list", { name: "Evidence gaps" }).textContent).toContain("Too few days with traffic");
+    expect(screen.queryByText(/Traffic on 0 days/)).toBeNull();
+  });
+
+  // Condition 2: a reason before the run starts, also when the evidence has no gaps.
+  it("sends nothing without a reason, also when the evidence has no gaps", async () => {
+    const { sent } = mountSend(sendable());
+    await analyse();
+    const dialog = await openDialog();
+    expect(within(dialog).queryByRole("list", { name: "Evidence gaps" })).toBeNull();
+    const send = within(dialog).getByRole("button", { name: "Send" }) as HTMLButtonElement;
+    expect(send.disabled).toBe(true);
+    fireEvent.change(within(dialog).getByRole("textbox", { name: /Reason/ }), { target: { value: "          " } });
+    expect(send.disabled).toBe(true);
+    expect((within(dialog).getByRole("textbox", { name: /Reason/ }) as HTMLTextAreaElement).required).toBe(true);
+    expect(dialog.textContent).toContain("an uploaded log needs a reason");
+    expect(sent).toEqual([]);
   });
 
   it("needs a reason when the evidence has gaps", async () => {
@@ -212,6 +263,7 @@ describe("Send to approval", () => {
     fireEvent.click(await screen.findByRole("checkbox", { name: "Send rule 2" }));
     const dialog = await openDialog();
     expect(dialog.textContent).toContain("1 of 2 observed source, destination and port combinations are left out");
+    writeReason(dialog);
     await waitFor(() => expect(within(dialog).getByRole("button", { name: "Send" })).toBeEnabled());
     fireEvent.click(within(dialog).getByRole("button", { name: "Send" }));
     await screen.findByText(/a cleanup run was created/);
@@ -220,11 +272,11 @@ describe("Send to approval", () => {
 
   const row = (...cells: string[]) => cells.map(cell => `"${cell}"`).join(",");
   const HEADER = row("Position", "Source", "Destination", "Service");
-  const ROW_1 = row("1", "192.0.2.10/32", "198.51.100.10/32", "tcp/443");
-  const ROW_2 = row("2", "192.0.2.20/32", "198.51.100.20/32", "tcp/1521");
-  const ROW_3 = row("3", "192.0.2.30/32", "198.51.100.30/32", "tcp/22");
+  const ROW_1 = row("1", "192.0.2.10", "198.51.100.10", "tcp/443");
+  const ROW_2 = row("2", "192.0.2.20", "198.51.100.20", "tcp/1521");
+  const ROW_3 = row("3", "192.0.2.30", "198.51.100.30", "tcp/22");
   const three = () => sendable({ distinctFlows: 3, rulesNeeded: 3,
-    proposedRules: [...answer().proposedRules!, line(3, "192.0.2.30/32", "198.51.100.30/32", "tcp/22")] });
+    proposedRules: [...answer().proposedRules!, line(3, "192.0.2.30", "198.51.100.30", "tcp/22")] });
   const exportCsv = async (name: string) => {
     await waitFor(() => expect(screen.getByRole("button", { name })).toBeEnabled());
     fireEvent.click(screen.getByRole("button", { name }));
@@ -269,21 +321,73 @@ describe("Send to approval", () => {
 
   it("exports the one rule whole when it is chosen, whatever was unticked before", async () => {
     mountSend(sendable({ singleRule: { selectable: true, combinations: "2", unobservedCombinations: "0",
-      source: ["192.0.2.10/32"], destination: ["198.51.100.10/32"], service: ["tcp/443"] } }));
+      source: ["192.0.2.10"], destination: ["198.51.100.10"], service: ["tcp/443"] } }));
     await analyse();
     fireEvent.click(await screen.findByRole("checkbox", { name: "Send rule 1" }));
     fireEvent.click(screen.getByRole("radio", { name: /^One rule/ }));
     expect(await exportCsv("Export rules (CSV)")).toBe([HEADER, ROW_1].join("\r\n"));
   });
 
+  it("unticks all, then sends and exports only the two ticked rules", async () => {
+    const { sent } = mountSend(three());
+    await analyse();
+    await screen.findByRole("table", { name: "Proposed rules" });
+    const all = () => screen.getByRole("checkbox", { name: "Send all rules" }) as HTMLInputElement;
+    expect(all().checked).toBe(true);
+    expect(screen.getByText("3 rules")).toBeTruthy();
+    fireEvent.click(all());
+    expect(all().checked).toBe(false);
+    expect(screen.getByText("3 rules, 0 ticked")).toBeTruthy();
+    await waitFor(() => expect(screen.getByRole("button", { name: "Export 0 of 3 rules (CSV)" })).toBeDisabled());
+    expect(screen.getByRole("button", { name: "Send to approval" })).toBeDisabled();
+    fireEvent.click(screen.getByRole("checkbox", { name: "Send rule 1" }));
+    fireEvent.click(screen.getByRole("checkbox", { name: "Send rule 3" }));
+    expect(all().getAttribute("data-indeterminate")).toBe("true");
+    expect(screen.getByText("3 rules, 2 ticked")).toBeTruthy();
+    expect(await exportCsv("Export 2 of 3 rules (CSV)")).toBe([HEADER, ROW_1, ROW_3].join("\r\n"));
+    const dialog = await openDialog();
+    writeReason(dialog);
+    await waitFor(() => expect(within(dialog).getByRole("button", { name: "Send" })).toBeEnabled());
+    fireEvent.click(within(dialog).getByRole("button", { name: "Send" }));
+    await screen.findByText(/a cleanup run was created/);
+    expect(sent[0].mapping).toMatchObject({ choice: "SEVERAL", positions: "1,3" });
+  });
+
+  it("ticks all again from a partial choice", async () => {
+    mountSend(three());
+    await analyse();
+    fireEvent.click(await screen.findByRole("checkbox", { name: "Send rule 2" }));
+    fireEvent.click(screen.getByRole("checkbox", { name: "Send all rules" }));
+    expect((screen.getByRole("checkbox", { name: "Send rule 2" }) as HTMLInputElement).checked).toBe(true);
+    expect(screen.getByText("3 rules")).toBeTruthy();
+  });
+
+  it.each<[string, number, string]>([
+    ["with a several rules option", 2, "This one rule is too long for one plan. Choose the several rules option and tick fewer rules, or use the CSV export."],
+    ["without one", 1, "This rule is too long for one plan. Use the CSV export."],
+  ])("says what to do when the one rule is too long, %s", async (_name, count, words) => {
+    const one = { selectable: true, combinations: "2", unobservedCombinations: "0", source: ["192.0.2.10"], destination: ["198.51.100.10"], service: ["tcp/443"] };
+    mountSend(sendable({ singleRule: one, proposedRules: answer().proposedRules!.slice(0, count) }), { code: "PLAN_TOO_LARGE", error: "PLAN_TOO_LARGE" }, 409);
+    await analyse();
+    await screen.findByRole("table", { name: "Proposed rules" });
+    // With one proposed rule there is nothing to choose between: the single rule is sent as that one rule.
+    if (count > 1) fireEvent.click(screen.getByRole("radio", { name: /^One rule/ }));
+    const dialog = await openDialog();
+    writeReason(dialog);
+    await waitFor(() => expect(within(dialog).getByRole("button", { name: "Send" })).toBeEnabled());
+    fireEvent.click(within(dialog).getByRole("button", { name: "Send" }));
+    await waitFor(() => expect(dialog.textContent).toContain(words));
+  });
+
   it.each([
     ["RESULT_CHANGED", "Run the analysis again"],
-    ["PLAN_TOO_LARGE", "Choose fewer rules"],
+    ["PLAN_TOO_LARGE", "Tick fewer rules"],
     ["SOMETHING_NEW", "Upload rejected. SOMETHING_NEW"],
   ])("says what the refusal %s means", async (code, words) => {
     mountSend(sendable(), { code, error: code }, 409);
     await analyse();
     const dialog = await openDialog();
+    writeReason(dialog);
     await waitFor(() => expect(within(dialog).getByRole("button", { name: "Send" })).toBeEnabled());
     fireEvent.click(within(dialog).getByRole("button", { name: "Send" }));
     await waitFor(() => expect(dialog.textContent).toContain(words));
@@ -298,7 +402,7 @@ describe("What to narrow", () => {
     ({ position, source: null, destination: [destination], service: null, distinctFlows: 1, flowCount: 1, firstSeen: "", lastSeen: "" });
   const option = (cells: string[], over: Partial<Narrowing["options"][number]> = {}): Narrowing["options"][number] => ({
     id: cells.join("+"), cells, exact: false, available: true, reason: "", rulesNeeded: 2, combinationsAfter: "3436",
-    rules: [openRule(1, "198.51.100.10/32"), openRule(2, "198.51.100.20/32")], ...over });
+    rules: [openRule(1, "198.51.100.10"), openRule(2, "198.51.100.20")], ...over });
   const EXACT = ["SOURCE", "DESTINATION", "SERVICE"];
   const narrowing = (exactAvailable: boolean, recommended = "DESTINATION"): Narrowing => ({
     cells: [cell("SOURCE", { verdict: "KEEP", reason: "TOO_MANY_VALUES", observedValues: 1718 }), cell("DESTINATION"),
@@ -340,8 +444,8 @@ describe("What to narrow", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Export rules (CSV)" }));
     expect(vi.mocked(downloadText).mock.calls[0][1]).toBe([
       '"Position","Source","Destination","Service"',
-      '"1","UNCHANGED","198.51.100.10/32","UNCHANGED"',
-      '"2","UNCHANGED","198.51.100.20/32","UNCHANGED"',
+      '"1","UNCHANGED","198.51.100.10","UNCHANGED"',
+      '"2","UNCHANGED","198.51.100.20","UNCHANGED"',
     ].join("\r\n"));
   });
 
@@ -369,7 +473,7 @@ describe("What to narrow", () => {
   it("selects nothing when the server recommends nothing", async () => {
     mount(dmz(""));
     await analyse();
-    expect(await screen.findByText("Overwatch recommends none of these. Choose one yourself or review the rule by hand.")).toBeTruthy();
+    expect(await screen.findByText("Overwatch recommends none of these. Choose one yourself.")).toBeTruthy();
     expect(screen.queryByRole("table")).toBeNull();
     expect(radio(/^Destination only/).checked).toBe(false);
     fireEvent.click(radio(/^Destination only/));
@@ -400,13 +504,13 @@ describe("What to narrow", () => {
     value.options[1] = option(["DESTINATION"], { rules: [rule as never] });
     return value;
   };
-  const without = (key: "source" | "destination") => { const rule: Record<string, unknown> = openRule(1, "198.51.100.10/32"); delete rule[key]; return rule; };
+  const without = (key: "source" | "destination") => { const rule: Record<string, unknown> = openRule(1, "198.51.100.10"); delete rule[key]; return rule; };
 
   it.each<[string, object]>([
-    ["a narrowed cell is null", { ...openRule(1, "198.51.100.10/32"), destination: null }],
+    ["a narrowed cell is null", { ...openRule(1, "198.51.100.10"), destination: null }],
     ["a narrowed cell is absent", without("destination")],
-    ["a narrowed cell is empty", { ...openRule(1, "198.51.100.10/32"), destination: [] }],
-    ["a cell that is not narrowed carries values", { ...openRule(1, "198.51.100.10/32"), source: ["192.0.2.10/32"] }],
+    ["a narrowed cell is empty", { ...openRule(1, "198.51.100.10"), destination: [] }],
+    ["a cell that is not narrowed carries values", { ...openRule(1, "198.51.100.10"), source: ["192.0.2.10"] }],
   ])("counts the choices as missing when %s", async (_name, rule) => {
     mount(answer({ narrowing: withRule(rule) }));
     await analyse();
@@ -498,11 +602,11 @@ describe("Which destinations answered", () => {
   const columns = { source: "src", destination: "dst", port: "dport", protocol: "proto", rule: "rule", time: "time", replies: "packets_in", ruleId: "r1" };
   const replies = (over: Partial<Replies> = {}): Replies => ({
     leftOut: false, answered: 27, unanswered: 42, oneWay: 0, unknown: 0, unansweredFlows: 60, unansweredRows: 80, unansweredCount: 90,
-    unansweredEndpoints: [{ destination: "198.51.100.99/32", service: "tcp/23", flowCount: 5, sources: 4, firstSeen: "2026-10-01T10:00:00Z", lastSeen: "2026-10-02T10:00:00Z" }],
+    unansweredEndpoints: [{ destination: "198.51.100.99", service: "tcp/23", flowCount: 5, sources: 4, firstSeen: "2026-10-01T10:00:00Z", lastSeen: "2026-10-02T10:00:00Z" }],
     unansweredEndpointsTotal: 42, ...over });
   const whole = () => answer({ canSendToCleanup: true, resultSha256: SHA, replies: replies() });
   const without = () => answer({ canSendToCleanup: true, resultSha256: "b".repeat(64), status: "INSUFFICIENT_EVIDENCE", evidenceGaps: ["UNANSWERED_LEFT_OUT"],
-    proposedRules: [line(1, "192.0.2.10/32", "198.51.100.10/32", "tcp/443")], replies: replies({ leftOut: true }) });
+    proposedRules: [line(1, "192.0.2.10", "198.51.100.10", "tcp/443")], replies: replies({ leftOut: true }) });
   const ok = (body: unknown, status = 200) => () => Promise.resolve(new Response(JSON.stringify(body), { status }));
 
   /** Each analysis takes the next reply; a send is recorded and accepted. */
@@ -615,11 +719,11 @@ describe("Which destinations answered", () => {
     expect(screen.queryByRole("table", { name: "Destinations that never answered" })).toBeNull();
     expect(box().checked).toBe(false);
     fireEvent.click(screen.getByRole("button", { name: "Show the 42 that never answered" }));
-    expect((await screen.findByRole("table", { name: "Destinations that never answered" })).textContent).toContain("198.51.100.99/32");
+    expect((await screen.findByRole("table", { name: "Destinations that never answered" })).textContent).toContain("198.51.100.99");
     expect(screen.getByText("The first 1 of 42 are shown.")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Export (CSV)" }));
     expect(downloadText).toHaveBeenCalledWith("never-answered.csv",
-      '"Destination","Service","Connections","Sources","Last seen"\r\n"198.51.100.99/32","tcp/23","5","4","2026-10-02T10:00:00Z"');
+      '"Destination","Service","Connections","Sources","Last seen"\r\n"198.51.100.99","tcp/23","5","4","2026-10-02T10:00:00Z"');
   });
 
   it("computes again with the same file when ticked and unticked", async () => {

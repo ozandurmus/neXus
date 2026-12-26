@@ -20,7 +20,7 @@ import {
   type CleanupPlannedRule, type CleanupRunAnswer, type CleanupRunDetail, type CleanupUploadedPlan,
 } from "./policyCleanupRunApi";
 import { UNOBSERVED_COMBINATIONS_WARNING } from "./policyInsightActions";
-import { reasonWords } from "./PolicyRuleTightening";
+import { logDaysWords, reasonWords } from "./PolicyRuleTightening";
 
 export const isLogFlow = (flow: CleanupFlow) => flow === "LOG_FINDINGS" || flow === "NARROWING";
 
@@ -206,8 +206,9 @@ function UploadedNarrowStage({ run, mayApprove, busy, act, candidates }: Props &
       {candidates.map((c) => (
         <Box key={c.ruleId} data-cleanup-candidate={c.number}>
           <Typography variant="body2">#{c.number} {c.ruleName || "(no name)"}</Typography>
+          <Typography variant="body2">{logDaysWords(c.observedDays)}</Typography>
           <Typography variant="caption" display="block">
-            Traffic on {c.observedDays ?? "UNKNOWN"} days · {c.coveredRelations ?? "UNKNOWN"} observed source, destination and port combinations covered
+            {c.coveredRelations ?? "UNKNOWN"} observed source, destination and port combinations covered
             {" "}· {c.leftOutRelations ?? "UNKNOWN"} left out
           </Typography>
           <PlanWarnings codes={c.warnings ?? []} />

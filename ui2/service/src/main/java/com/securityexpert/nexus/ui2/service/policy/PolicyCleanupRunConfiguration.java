@@ -36,8 +36,8 @@ public class PolicyCleanupRunConfiguration {
             PolicyScheduleSettingsService settings,
             // D8: no observed-narrower proposal before the usage ledger's real-environment validation (L10) is recorded.
             @Value("${ui2.policy-cleanup.usage-ledger-validated:false}") boolean ledgerValidated,
-            // Narrowing from an uploaded log is not the ledger evidence of the frozen design: off until the Product Owner decides.
-            @Value("${ui2.policy-cleanup.uploaded-log-narrowing:false}") boolean uploadedLog, OfflineAnalysisService analyses) {
+            // Narrowing from an uploaded log: on by default (Product Owner, 2026-12-25, Q31); false turns it off for an installation.
+            @Value("${ui2.policy-cleanup.uploaded-log-narrowing:true}") boolean uploadedLog, OfflineAnalysisService analyses) {
         PolicyCleanupRunService service = new PolicyCleanupRunService(runs, proposals, ledger,
                 evidence(policies, traffic, settings), settings::cleanup, Clock.systemUTC());
         service.allowNarrowing(ledgerValidated);

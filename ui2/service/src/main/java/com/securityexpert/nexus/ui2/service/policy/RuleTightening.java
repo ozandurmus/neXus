@@ -35,19 +35,23 @@ final class RuleTightening {
      *
      * @param maxFlows distinct relations held in memory
      * @param maxRules rules one broad rule may be replaced by
-     * @param maxEntries prefixes or port ranges in one cell of one proposed rule
+     * @param maxEntries address ranges or port ranges in one cell of one proposed rule
      * @param minDays distinct days with traffic below which the evidence is called insufficient
      */
     record Limits(int maxFlows, int maxRules, int maxEntries, int minDays) {
-        static final Limits DEFAULT = new Limits(200_000, 50, 200, LedgerEvidenceThresholds.DEFAULT_MIN_VALUE_SET_DAYS);
         static final int MOST_RULES = 500;
+        /** The default rule limit is the most a result holds: a large exact result is proposed, not refused (2026-12-26). */
+        static final Limits DEFAULT = new Limits(200_000, MOST_RULES, 200, LedgerEvidenceThresholds.DEFAULT_MIN_VALUE_SET_DAYS);
         Limits {
             if (maxFlows < 1 || maxRules < 1 || maxRules > MOST_RULES || maxEntries < 1 || minDays < 1) throw new IllegalArgumentException("invalid limits");
         }
         Limits withMaxRules(int rules) { return new Limits(maxFlows, rules, maxEntries, minDays); }
     }
 
-    /** One proposed rule: exact CIDR blocks for the addresses, {@code tcp/80-90} or {@code udp/53} for the services. */
+    /**
+     * One proposed rule. An address entry is one run of consecutive addresses, {@code 192.0.2.10-192.0.2.20}, or a single address
+     * without a suffix; a service entry is {@code tcp/80-90} or {@code udp/53}.
+     */
     record Proposed(List<String> source, List<String> destination, List<String> service) {
         Proposed { source = List.copyOf(source); destination = List.copyOf(destination); service = List.copyOf(service); }
         int entries() { return source.size() + destination.size() + service.size(); }
@@ -123,6 +127,15 @@ final class RuleTightening {
     private static List<String> entries(Block block, int cell) {
         List<PolicyInsightsObservedNarrower.Range> ranges = new ArrayList<>();
         for (long value : block.cells().get(cell)) ranges.add(new PolicyInsightsObservedNarrower.Range(value, value));
-        return PolicyInsightsObservedNarrower.entries(PolicyInsightsObservedNarrower.Dimension.values()[cell], PolicyInsightsObservedNarrower.merge(ranges));
+        var dimension = PolicyInsightsObservedNarrower.Dimension.values()[cell];
+        var merged = PolicyInsightsObservedNarrower.merge(ranges);
+        return dimension == PolicyInsightsObservedNarrower.Dimension.SERVICE
+            ? PolicyInsightsObservedNarrower.entries(dimension, merged) : addressRanges(merged);
+    }
+
+    /** Merged runs as they are written: no gap is bridged, and a run that happens to be a whole subnet is a range too. */
+    private static List<String> addressRanges(List<PolicyInsightsObservedNarrower.Range> merged) {
+        return merged.stream().map(r -> r.start() == r.end() ? RouObservedValueSets.dotted(r.start())
+            : RouObservedValueSets.dotted(r.start()) + "-" + RouObservedValueSets.dotted(r.end())).toList();
     }
 }

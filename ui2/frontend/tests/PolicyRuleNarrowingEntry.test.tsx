@@ -94,12 +94,13 @@ describe("Narrowing from the ordinary rule detail", () => {
 
   it("says where the run is when it cannot be opened from here", async () => {
     server(true, { ...result, status: "PROVISIONAL_RECOMMENDATION", canSendToCleanup: true, resultSha256: "a".repeat(64), distinctFlows: 1,
-      proposedRules: [{ position: 1, source: ["192.0.2.10/32"], destination: ["198.51.100.10/32"], service: ["tcp/443"], distinctFlows: 1, flowCount: 1, firstSeen: "", lastSeen: "" }] });
+      proposedRules: [{ position: 1, source: ["192.0.2.10"], destination: ["198.51.100.10"], service: ["tcp/443"], distinctFlows: 1, flowCount: 1, firstSeen: "", lastSeen: "" }] });
     render(panel());
     await analyse();
     await waitFor(() => expect(screen.getByRole("button", { name: "Send to approval" })).toBeEnabled());
     fireEvent.click(screen.getByRole("button", { name: "Send to approval" }));
     const dialog = await screen.findByRole("dialog", { name: "Send to approval" });
+    fireEvent.change(within(dialog).getByRole("textbox", { name: /Reason/ }), { target: { value: "Synthetic reason for the test" } });
     await waitFor(() => expect(within(dialog).getByRole("button", { name: "Send" })).toBeEnabled());
     fireEvent.click(within(dialog).getByRole("button", { name: "Send" }));
     expect(await screen.findByText(/You find the run under Policy, Insights tab, Cleanup runs\./)).toBeTruthy();
