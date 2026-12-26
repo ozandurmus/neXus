@@ -233,11 +233,25 @@ public final class JooqJobLeaseDao implements JobLeaseDao {
             .stream().anyMatch(r -> Boolean.TRUE.equals(r.get("paused", Boolean.class))));
     }
 
+    /**
+     * The half-done-write predicates of the expiry queries (alias {@code j}). A write is an attempt of a non-read action
+     * class whose mutation boundary was crossed; it is unanswered while its outcome is null. Failover jobs keep their own
+     * recovery: a job with a dispatch intent or of the failover module is never classified by these two predicates.
+     */
+    private static final String NOT_FAILOVER_MODULE = "ui2_job_module(j.capability_id) is distinct from 'failover'";
+
+    private static final String WRITE_ATTEMPT = "select 1 from job_step_attempt w where w.job_id = j.job_id "
+            + "and w.lease_epoch = j.lease_epoch and w.mutation_boundary_crossed = true and w.action_class <> 'read'";
+
+    private static final String UNANSWERED_WRITE =
+            "(" + NOT_FAILOVER_MODULE + " and exists (" + WRITE_ATTEMPT + " and w.outcome is null))";
+
     @Override
     public List<ClaimedJobRow> findExpiredCancellationRequests() {
         return transactionBoundary.inTransaction(db -> db.fetch(
-            "select job_id, lease_epoch from jobs where state = 'EXECUTING' and cancel_requested and lease_expires_at < now() "
-                + "and not exists(select 1 from failover_dispatch_intent i where i.job_id=jobs.job_id)")
+            "select j.job_id, j.lease_epoch from jobs j where j.state = 'EXECUTING' and j.cancel_requested and j.lease_expires_at < now() "
+                + "and not exists(select 1 from failover_dispatch_intent i where i.job_id=j.job_id) "
+                + "and not " + UNANSWERED_WRITE)
             .stream().map(JooqJobLeaseDao::toClaimedJobRow).toList());
     }
 
@@ -276,7 +290,8 @@ public final class JooqJobLeaseDao implements JobLeaseDao {
                         + "finished_at = case when {0} in ('COMPLETED', 'FAILED', 'REJECTED', 'CANCELLED', "
                         + "'OUTCOME_UNKNOWN', 'RECONCILED') then now() else finished_at end "
                         + "where job_id = {1} and lease_epoch = {2} and state = {3} "
-                        + "and (not cancel_requested or {0} = 'CANCELLED') "
+                        + "and (not cancel_requested or {0} = 'CANCELLED' "
+                        + "or ({0} = 'OUTCOME_UNKNOWN' and {5} = 'job_reconcile_outcome_unknown')) "
                         + "and ({5} like 'job_reconcile%' or ui2_job_owner_valid(job_id,lease_epoch)) "
                         + "and ({5} not like 'job_reconcile%' or not exists "
                         + "(select 1 from failover_dispatch_intent i where i.job_id=jobs.job_id))",
@@ -311,9 +326,23 @@ public final class JooqJobLeaseDao implements JobLeaseDao {
     @Override
     public List<ClaimedJobRow> findExpiredUnconfirmedYes() {
         return transactionBoundary.inTransaction(dsl -> dsl.fetch(
-                "select j.job_id, j.lease_epoch from jobs j where j.state = 'EXECUTING' and j.lease_expires_at < now() and not j.cancel_requested "
+                "select j.job_id, j.lease_epoch from jobs j where j.state = 'EXECUTING' and j.lease_expires_at < now() "
+                        + "and (not j.cancel_requested or " + UNANSWERED_WRITE + ") "
                         + "and not exists(select 1 from failover_dispatch_intent i where i.job_id=j.job_id) "
                         + "and exists (select 1 from job_step_attempt a "
+                        + "where a.job_id = j.job_id and a.lease_epoch = j.lease_epoch "
+                        + "and a.mutation_boundary_crossed = true and a.outcome is null)")
+                .stream().map(JooqJobLeaseDao::toClaimedJobRow).toList());
+    }
+
+    @Override
+    public List<ClaimedJobRow> findExpiredAnsweredWrites() {
+        return transactionBoundary.inTransaction(dsl -> dsl.fetch(
+                "select j.job_id, j.lease_epoch from jobs j where j.state = 'EXECUTING' and j.lease_expires_at < now() and not j.cancel_requested "
+                        + "and not exists(select 1 from failover_dispatch_intent i where i.job_id=j.job_id) "
+                        + "and " + NOT_FAILOVER_MODULE + " "
+                        + "and exists (" + WRITE_ATTEMPT + ") "
+                        + "and not exists (select 1 from job_step_attempt a "
                         + "where a.job_id = j.job_id and a.lease_epoch = j.lease_epoch "
                         + "and a.mutation_boundary_crossed = true and a.outcome is null)")
                 .stream().map(JooqJobLeaseDao::toClaimedJobRow).toList());

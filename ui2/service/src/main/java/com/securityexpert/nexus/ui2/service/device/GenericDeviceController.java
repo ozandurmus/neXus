@@ -3,6 +3,7 @@ package com.securityexpert.nexus.ui2.service.device;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -16,12 +17,14 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RestController;
 
+import com.securityexpert.nexus.ui2.jobs.JobState;
 import com.securityexpert.nexus.ui2.jobs.admission.ConfirmCapabilityIds;
 import com.securityexpert.nexus.ui2.jobs.diagnostic.ApicRead;
 import com.securityexpert.nexus.ui2.jobs.diagnostic.F5BigIpRead;
 import com.securityexpert.nexus.ui2.jobs.diagnostic.ClosedConnection;
 import com.securityexpert.nexus.ui2.jobs.diagnostic.F5LoginQuestion;
 import com.securityexpert.nexus.ui2.jobs.diagnostic.NetscalerRead;
+import com.securityexpert.nexus.ui2.jobs.routerread.CiscoRouterRead;
 import com.securityexpert.nexus.ui2.jobs.switchread.NxosSwitchConfigRead;
 import com.securityexpert.nexus.ui2.jobs.switchread.NxosSwitchRead;
 import com.securityexpert.nexus.ui2.persistence.TransactionBoundary;
@@ -34,6 +37,7 @@ import com.securityexpert.nexus.ui2.persistence.device.DeviceRepository;
 import com.securityexpert.nexus.ui2.persistence.device.DeviceSummaryRecord;
 import com.securityexpert.nexus.ui2.persistence.device.switchread.JooqSwitchConfigRepository;
 import com.securityexpert.nexus.ui2.persistence.device.switchread.JooqSwitchReadRepository;
+import com.securityexpert.nexus.ui2.persistence.device.switchread.RouterLoginHold;
 import com.securityexpert.nexus.ui2.persistence.device.switchread.SwitchConfigRepository;
 import com.securityexpert.nexus.ui2.persistence.device.switchread.SwitchReadRepository;
 import com.securityexpert.nexus.ui2.persistence.diagnostic.GenericDeviceConnectionRepository;
@@ -71,6 +75,8 @@ public final class GenericDeviceController {
     private SwitchConfigRepository configurations;
     private CredentialFailureAlertRepository alerts = CredentialFailureAlertRepository.NONE;
     private F5LoginHistory f5Logins = F5LoginHistory.NONE;
+    private RouterLoginHold routerHold = RouterLoginHold.NONE;
+    private F5LoginHistory routerLogins = F5LoginHistory.NONE;
     private final FamilySwitch switches;
     private final Clock clock;
     private static final Pattern CLOSED_CODE = Pattern.compile("[A-Z][A-Z0-9_]{0,59}");
@@ -84,6 +90,15 @@ public final class GenericDeviceController {
         this.configurations = new JooqSwitchConfigRepository(transactions);
         withF5Logins(new JooqCredentialFailureAlertRepository(transactions),
                 F5LoginHistory.of(transactions, F5BigIpRead.LOGIN_JOB_TYPES));
+        withRouterLogins(RouterLoginHold.of(transactions, CiscoRouterRead.LOGIN_JOB_TYPES,
+                Arrays.stream(JobState.values()).filter(state -> !state.isTerminal()).map(Enum::name).toList()),
+                F5LoginHistory.of(transactions, CiscoRouterRead.LOGIN_JOB_TYPES));
+    }
+
+    GenericDeviceController withRouterLogins(RouterLoginHold hold, F5LoginHistory history) {
+        this.routerHold = hold;
+        this.routerLogins = history;
+        return this;
     }
 
     GenericDeviceController withF5Logins(CredentialFailureAlertRepository alerts, F5LoginHistory history) {
@@ -121,7 +136,7 @@ public final class GenericDeviceController {
         var declared = declaredNames.findAll();
         List<Map<String, Object>> rows = new ArrayList<>();
         List<DeviceSummaryRecord> generic = devices.listGeneric();
-        var reads = switchReads.summaries(generic.stream().filter(d -> NxosSwitchRead.VENDOR.equals(d.vendorHint()))
+        var reads = switchReads.summaries(generic.stream().filter(d -> switchStored(d.vendorHint()))
                 .map(DeviceSummaryRecord::deviceId).toList());
         Instant now = clock.instant();
         boolean schedulingOn = switches.isOn(ScheduledJobFamily.NIGHTLY_INVENTORY);
@@ -130,6 +145,10 @@ public final class GenericDeviceController {
                 ? f5Logins.units() : Map.of();
         Map<String, Integer> accounts = new LinkedHashMap<>();
         Map<String, Boolean> heldAccounts = new LinkedHashMap<>();
+        // Router logins: what refused, and whether a kind is held after a refused login.
+        Map<String, F5LoginHistory.Unit> routerUnits = generic.stream()
+                .anyMatch(d -> CiscoRouterRead.VENDORS.contains(d.vendorHint())) ? routerLogins.units() : Map.of();
+        Map<String, Boolean> heldKinds = new LinkedHashMap<>();
         for (DeviceSummaryRecord device : generic) {
             String known = device.observedHostname().orElseGet(() -> declared.containsKey(device.deviceId())
                     ? declared.get(device.deviceId()).name() : null);
@@ -151,16 +170,22 @@ public final class GenericDeviceController {
                 row.put("login_refused", login.lastLoginRefused());
                 row.put("last_login_at", login.lastLoginAt().map(Instant::toString).orElse(null));
             }
+            if (CiscoRouterRead.VENDORS.contains(device.vendorHint())) {
+                F5LoginHistory.Unit login = routerUnits.getOrDefault(device.deviceId(), F5LoginHistory.Unit.NEVER);
+                row.put("login_held", heldKinds.computeIfAbsent(device.vendorHint(), routerHold::held));
+                row.put("login_refused", login.lastLoginRefused());
+                row.put("last_login_at", login.lastLoginAt().map(Instant::toString).orElse(null));
+            }
             // Never checked stays UNKNOWN; it is never shown as reachable.
             row.put("connection_state", state == null ? "UNKNOWN" : state.state().name());
             row.put("last_check_result", state == null ? null : state.lastResult().name());
             row.put("last_checked_at", state == null ? null : state.lastCheckedAt().toString());
             row.put("state_changed_at", state == null ? null : state.stateChangedAt().toString());
             row.put("check_requested", pending.contains(device.deviceId()));
-            // A Cisco NX-OS switch, a Cisco APIC, a NetScaler and an F5 have a regular read; the others stay "never read".
+            // Switches, routers, a Cisco APIC, a NetScaler and an F5 have a regular read; any other kind stays "never read".
             boolean source = ApicRead.VENDOR.equals(device.vendorHint()) || NetscalerRead.VENDOR.equals(device.vendorHint())
                     || F5BigIpRead.VENDOR.equals(device.vendorHint());
-            boolean readSupported = source || NxosSwitchRead.VENDOR.equals(device.vendorHint());
+            boolean readSupported = source || switchStored(device.vendorHint());
             var read = reads.getOrDefault(device.deviceId(), SwitchReadRepository.Summary.NEVER);
             row.put("enrollment_state", device.enrollmentState().name());
             row.put("read_supported", readSupported);
@@ -192,13 +217,18 @@ public final class GenericDeviceController {
         Optional<Instant> complete = source
                 ? lastSourceRead(device)
                         .map(TopologySourceRepository.Run::finishedAt)
-                : kind ? switchReads.latestCompleteReadAt(device.deviceId()) : Optional.empty();
+                : switchStored(device.vendorHint()) ? switchReads.latestCompleteReadAt(device.deviceId()) : Optional.empty();
         boolean scheduled = GenericDailyReadSchedule.scheduled(device.vendorHint(), device.enrollmentState(), disabled);
         row.put("last_complete_read_at", complete.map(Instant::toString).orElse(null));
         row.put("read_stale", kind ? GenericDailyReadSchedule.stale(complete, disabled, now).orElse(null) : null);
         row.put("next_scheduled_read_at", scheduled && schedulingOn
                 ? GenericDailyReadSchedule.nextPlanned(complete, now).toString() : null);
         row.put("scheduled_reads_off", scheduled && !schedulingOn);
+    }
+
+    /** The kinds whose read is stored in the switch read tables. */
+    private static boolean switchStored(String vendor) {
+        return NxosSwitchRead.VENDOR.equals(vendor) || CiscoRouterRead.VENDORS.contains(vendor);
     }
 
     /** The newest run that counts as a read; for an F5 the count-only classes do not stand against it. */
@@ -266,7 +296,8 @@ public final class GenericDeviceController {
     }
 
     /**
-     * The newest job of a switch, an APIC, a NetScaler or an F5 when it is its confirm or read: in progress, or why it failed.
+     * The newest job of a switch, a router, an APIC, a NetScaler or an F5 when it is its confirm or read: in progress, or why it
+     * failed.
      */
     private Map<String, Object> lastJob(String deviceId) {
         JobRow job = jobs.findMostRecentByTargetDeviceId(deviceId).orElse(null);
@@ -284,9 +315,10 @@ public final class GenericDeviceController {
             reason = before.reason().orElse(null);
         }
         boolean confirm = Set.of(ConfirmCapabilityIds.DEVICE_CONFIRM_CISCO_NXOS, ConfirmCapabilityIds.DEVICE_CONFIRM_CISCO_APIC,
-                ConfirmCapabilityIds.DEVICE_CONFIRM_CITRIX_ADC, ConfirmCapabilityIds.DEVICE_CONFIRM_F5_BIGIP).contains(type);
-        if (!confirm && !Set.of(NxosSwitchRead.CAPABILITY, ApicRead.CAPABILITY, NetscalerRead.CAPABILITY, F5BigIpRead.CAPABILITY)
-                .contains(type)) {
+                ConfirmCapabilityIds.DEVICE_CONFIRM_CITRIX_ADC, ConfirmCapabilityIds.DEVICE_CONFIRM_F5_BIGIP,
+                ConfirmCapabilityIds.DEVICE_CONFIRM_CISCO_ROUTER).contains(type);
+        if (!confirm && !Set.of(NxosSwitchRead.CAPABILITY, ApicRead.CAPABILITY, NetscalerRead.CAPABILITY, F5BigIpRead.CAPABILITY,
+                CiscoRouterRead.CAPABILITY).contains(type)) {
             return null;
         }
         Map<String, Object> out = new LinkedHashMap<>();

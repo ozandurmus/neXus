@@ -12,6 +12,15 @@ const ROW_NAMES: Readonly<Record<string, string>> = {
 };
 const COUNTED = ["N4", "N5", "N6", "N7", "A1", "A2", "A3", "A4", "A7", "A8"];
 
+/** A Cisco router stores its read under the switch's row numbers; N8 holds the routes outside the default table. */
+const ROUTER_ROW_NAMES: Readonly<Record<string, string>> = {
+  N1: "software version", N2: "chassis identity", N4: "routing tables", N5: "interfaces", N6: "default table route prefixes",
+  N7: "HSRP and VRRP groups", N8: "other table route prefixes",
+};
+const ROUTER_COUNTED = ["N4", "N5", "N6", "N8", "N7"];
+const ROUTER_KINDS: ReadonlySet<string> = new Set(["cisco_iosxr", "cisco_ios"]);
+const ROUTER_KEY_COUNTS = [["N4", "routing tables"], ["N6", "default table route prefixes"], ["N8", "other table route prefixes"]] as const;
+
 /** A NetScaler numbers its requests N too, so its names are its own (NETSCALER_REGULAR_READ_CONTRACT_2026_12_24 3.1). */
 const NETSCALER_ROW_NAMES: Readonly<Record<string, string>> = {
   N15: "forwarding modes", N5: "IP addresses", N6: "subnet to VLAN bindings", N7: "routes",
@@ -29,7 +38,15 @@ const F5_ROW_NAMES: Readonly<Record<string, string>> = {
 const F5_COUNTED = ["S4", "S5", "S6", "S7"];
 
 const REASON_WORDS: Readonly<Record<string, string>> = {
-  CHASSIS_SERIAL_NOT_READ: "the chassis serial could not be read, so the switch stays unconfirmed",
+  CHASSIS_SERIAL_NOT_READ: "the chassis serial could not be read, so the device stays unconfirmed",
+  ROUTER_LOGIN_HOLD: "a router login of this kind was refused; a security administrator starts one router to try it again",
+  ROUTER_LOGIN_REFUSED_LAST_TIME: "its last login was refused; start it alone to try it again",
+  COUNT_MISMATCH: "the route count does not match the router's summary",
+  TABLE_TOO_LARGE: "the table is too large to read",
+  SIZE_UNKNOWN: "the table size could not be read, so it was not asked",
+  TABLE_INCOMPLETE: "the answer was not complete",
+  ANSWER_NOT_READABLE: "the answer was not understood",
+  EMPTY_ANSWER: "empty answer",
   COMMAND_REFUSED: "command refused",
   HTTP_ERROR: "request refused",
   SESSION_LOST: "session lost",
@@ -64,6 +81,9 @@ const REASON_WORDS: Readonly<Record<string, string>> = {
 
 export function reasonWords(reason: string | null): string {
   if (!reason) return "reason not recorded";
+  // A router names the command of a reason (XR8_COUNT_MISMATCH); the class beside it already says what was not read.
+  const command = /^(?:XR|IO)\d+_(.+)$/.exec(reason);
+  if (command) return reasonWords(command[1]);
   return REASON_WORDS[reason] ?? loginQuestionWords(reason) ?? reason.replace(/_/g, " ").toLowerCase();
 }
 
@@ -78,7 +98,7 @@ export function completeReadWords(d: GenericDeviceRow): string {
 /** The next daily read, or why none is planned. */
 export function plannedReadWords(d: GenericDeviceRow): string {
   if (d.next_scheduled_read_at) return formatStamp(d.next_scheduled_read_at);
-  if (!d.read_supported || d.vendor === "f5_bigip") return "no scheduled read";
+  if (!d.read_supported || d.vendor === "f5_bigip" || ROUTER_KINDS.has(d.vendor)) return "no scheduled read";
   if (d.disabled) return "none: disabled";
   if (d.enrollment_state === "DRAFT") return "none: identity not confirmed";
   return d.scheduled_reads_off ? "none: scheduled reads are off" : "none";
@@ -106,8 +126,9 @@ export function jobWords(d: GenericDeviceRow): string | null {
  */
 export function readFacts(read: GenericReadView, vendor: string): string[] {
   const facts: string[] = [];
-  const names = vendor === "citrix_adc" ? NETSCALER_ROW_NAMES : vendor === "f5_bigip" ? F5_ROW_NAMES : ROW_NAMES;
-  const counted = vendor === "citrix_adc" ? NETSCALER_COUNTED : vendor === "f5_bigip" ? F5_COUNTED : COUNTED;
+  const router = ROUTER_KINDS.has(vendor);
+  const names = vendor === "citrix_adc" ? NETSCALER_ROW_NAMES : vendor === "f5_bigip" ? F5_ROW_NAMES : router ? ROUTER_ROW_NAMES : ROW_NAMES;
+  const counted = vendor === "citrix_adc" ? NETSCALER_COUNTED : vendor === "f5_bigip" ? F5_COUNTED : router ? ROUTER_COUNTED : COUNTED;
   for (const id of counted) {
     const name = names[id];
     const now = read.rows.find((r) => r.row === id);
@@ -148,7 +169,7 @@ export interface KeyCounts {
 /** The two or three counts of a row. A class not read is said as such, never as zero; one the reads say nothing of is left out. */
 export function keyCounts(read: GenericReadView, vendor: string): KeyCounts {
   const shown: string[] = [];
-  for (const [id, name] of KEY_COUNTS[vendor] ?? []) {
+  for (const [id, name] of ROUTER_KINDS.has(vendor) ? ROUTER_KEY_COUNTS : KEY_COUNTS[vendor] ?? []) {
     const notRead = read.rows.some((r) => r.row === id && r.outcome !== "OK" && r.outcome !== "NOT_APPLICABLE");
     const held = read.classes.find((c) => c.row === id);
     if (held && held.items !== null) {

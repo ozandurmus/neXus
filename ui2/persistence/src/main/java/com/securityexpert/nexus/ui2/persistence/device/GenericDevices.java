@@ -4,7 +4,8 @@ import java.util.Set;
 
 /**
  * The vendors whose devices are Generic Devices (PO_DECISION_RECORD_2026_12_24_NETWORK_AND_LOAD_BALANCER_REGULAR_READS.md
- * section 1): switches, ACI, NetScaler and F5, and Cisco IOS XR and IOS routers (PO 2026-12-25, no read for them). They are not part of Inventory and never of a firewall count; they are
+ * section 1): switches, ACI, NetScaler and F5, and Cisco IOS XR and IOS routers (PO 2026-12-25, read by hand since PO
+ * 2026-12-26). They are not part of Inventory and never of a firewall count; they are
  * listed under Generic Devices with their connection state.
  */
 public final class GenericDevices {

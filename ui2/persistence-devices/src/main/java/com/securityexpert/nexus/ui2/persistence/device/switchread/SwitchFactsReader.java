@@ -28,7 +28,10 @@ public interface SwitchFactsReader {
     record Route(String vrf, String destination, String nextHop, String nextHopKind, String outInterface, String source,
             Long preference, Long metric, String nextHopVrf, Boolean ecmp) {}
 
-    /** {@code classes} is keyed by the command row: {@code N4}, {@code N5}, {@code N6}, {@code N7}, {@code N10}. */
+    /**
+     * {@code classes} is keyed by the command row: {@code N4}, {@code N5}, {@code N6}, {@code N7}, {@code N10}; a router also
+     * has {@code N8}, the routes of its other tables.
+     */
     record Facts(Map<String, ClassRead> classes, List<SwitchReadRepository.Vrf> vrfs,
             List<SwitchReadRepository.Feature> features, List<SwitchReadRepository.HsrpGroup> hsrpGroups,
             List<Interface> interfaces, List<Route> routes) {

@@ -53,6 +53,7 @@ class JobReconcilerTest {
         List<ClaimedJob> noAttempt = List.of();
         List<ClaimedJob> allBoundaryNo = List.of();
         List<ClaimedJob> unconfirmedYes = List.of();
+        List<ClaimedJob> answeredWrites = List.of();
         final List<String> transitions = new ArrayList<>();
         final List<TerminalTransition> terminalTransitions = new ArrayList<>();
         boolean rejectAllTransitions = false;
@@ -104,6 +105,11 @@ class JobReconcilerTest {
         }
 
         @Override
+        public List<ClaimedJob> findExpiredAnsweredWrites() {
+            return answeredWrites;
+        }
+
+        @Override
         public List<ClaimedJob> findExpiredUnconfirmedYes() {
             return unconfirmedYes;
         }
@@ -131,6 +137,19 @@ class JobReconcilerTest {
 
         assertEquals(1, summary.requeuedAllBoundaryNo());
         assertTrue(repo.transitions.contains("job-b:EXECUTING->REQUESTED"));
+    }
+
+    @Test
+    void answeredWritesEndFailedWithTheStoppedPartwayReason() {
+        FakeLeaseRepository repo = new FakeLeaseRepository();
+        var job = new ClaimedJob("job-f", 2L);
+        repo.answeredWrites = List.of(job);
+
+        new JobReconciler(repo).reconcileOnce();
+
+        assertEquals(List.of(new TerminalTransition(job, JobState.EXECUTING, JobState.FAILED, "system:worker",
+                "job_reconcile_stopped_partway", JobReconciler.STOPPED_PARTWAY_REASON)), repo.terminalTransitions);
+        assertEquals(List.of("job-f:EXECUTING->FAILED"), repo.transitions);
     }
 
     @Test

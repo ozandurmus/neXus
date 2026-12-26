@@ -508,6 +508,17 @@ public final class Ui2WorkerMain {
                 leaseRepository, attemptRepository, deviceRepository, readOnlySsh, gateRegistry, deviceInventoryRepository,
                 new com.securityexpert.nexus.ui2.persistence.device.switchread.JooqSwitchReadRepository(transactionBoundary), false,
                 java.time.Clock.systemUTC());
+        // Cisco router confirm and read (PO 2026-12-26, V459): hand-started only; the login of the trial (one attempt, a changed
+        // host key refused before the password, one hidden password question answered). A refused login holds the router kind.
+        var ciscoRouterExecutor = new com.securityexpert.nexus.ui2.worker.inventory.routerread.CiscoRouterReadJobExecutor(
+                leaseRepository, attemptRepository, deviceRepository,
+                readOnlySsh.refusingChangedHostKey().withPasswordQuestionAnswer(), gateRegistry,
+                deviceInventoryRepository, new com.securityexpert.nexus.ui2.persistence.device.switchread.JooqSwitchReadRepository(transactionBoundary),
+                com.securityexpert.nexus.ui2.persistence.device.switchread.RouterLoginHold.of(transactionBoundary,
+                        com.securityexpert.nexus.ui2.jobs.routerread.CiscoRouterRead.LOGIN_JOB_TYPES,
+                        java.util.Arrays.stream(com.securityexpert.nexus.ui2.jobs.JobState.values())
+                                .filter(state -> !state.isTerminal()).map(Enum::name).toList()),
+                false, java.time.Clock.systemUTC());
         // The configuration text read of the one approved switch (PO 2026-12-24, V445): the text goes to the artefact store only.
         var nxosSwitchConfigExecutor = new com.securityexpert.nexus.ui2.worker.inventory.nxosread.NxosSwitchConfigJobExecutor(
                 leaseRepository, attemptRepository, deviceRepository, readOnlySsh, gateRegistry,
@@ -673,6 +684,7 @@ public final class Ui2WorkerMain {
                     .withNexusCommandMeasurement(nexusCommandMeasurementExecutor)
                     .withRouterCommandTrial(routerCommandTrialExecutor)
                     .withNxosSwitch(nxosSwitchExecutor)
+                    .withCiscoRouter(ciscoRouterExecutor)
                     .withNxosSwitchConfig(nxosSwitchConfigExecutor)
                     .withF5CommandMeasurement(f5CommandMeasurementExecutor)
                     .withF5SshMeasurement(f5SshMeasurementExecutor)

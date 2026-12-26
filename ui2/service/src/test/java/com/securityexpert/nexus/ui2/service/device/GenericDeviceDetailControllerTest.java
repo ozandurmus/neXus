@@ -541,15 +541,68 @@ class GenericDeviceDetailControllerTest {
         assertEquals("F5_CREDENTIAL_HOLD", hold.get("code"));
         assertTrue(((String) hold.get("how_cleared")).contains("security administrator"));
         var listed = (List<Map<String, Object>>) list.list(request(false)).getBody().body().get("devices");
-        assertEquals(java.util.Arrays.asList(null, null, null, true, null),
+        assertEquals(java.util.Arrays.asList(null, null, null, true, false),
                 listed.stream().map(r -> r.get("login_held")).toList());
     }
 
+    // ---- router --------------------------------------------------------------------------------------------------------
+
     @Test
-    void aRouterHasNoReadSoItShowsNoTableAndNeverAnF5One() {
+    void aRouterNeverReadSaysNotReadForEveryTableAndNeverAnF5One() {
+        when(switchFacts.facts("rt-1")).thenReturn(SwitchFactsReader.Facts.NEVER);
         var body = page("rt-1", false);
-        assertEquals(List.of(), keys(body));
+        assertEquals(List.of("vrfs", "interfaces", "routes", "hsrp"), keys(body));
+        assertTrue(((List<Map<String, Object>>) body.get("tables")).stream()
+                .allMatch(t -> "NOT_READ".equals(t.get("state")) && t.get("total") == null));
         assertNull(body.get("last_read"));
+        assertNull(body.get("hold"));
+    }
+
+    /** The default table and the gateway groups read; the other tables' routes not. */
+    private void seedRouter() {
+        var classes = new LinkedHashMap<String, SwitchFactsReader.ClassRead>();
+        for (String row : List.of("N5", "N6", "N7")) classes.put(row, new SwitchFactsReader.ClassRead(AT, 0));
+        when(switchFacts.facts("rt-1")).thenReturn(new SwitchFactsReader.Facts(classes, List.of(), List.of(),
+                List.of(new SwitchReadRepository.HsrpGroup("GigabitEthernet0/0/0", 1, false, Optional.empty(), null, "master",
+                        Optional.of("192.0.2.3"), "vrrp")),
+                List.of(new SwitchFactsReader.Interface("CUST-ROMEO-01", "GigabitEthernet0/0/0", "physical", "up",
+                        List.of("192.0.2.1/30"))),
+                List.of(new SwitchFactsReader.Route("default", "198.51.100.0/24", "192.0.2.2", "IP", "GigabitEthernet0/0/0",
+                        "static", 1L, 0L, null, false))));
+        var run = new SwitchReadRepository.LastRun(AT, "PARTIAL",
+                List.of(outcome("N6", "OK", null, 0), outcome("N8", "NOT_READ", "IO7_TABLE_INCOMPLETE", 0)));
+        when(switchReads.summaries(List.of("rt-1"))).thenReturn(Map.of("rt-1",
+                new SwitchReadRepository.Summary(Optional.of(run), Optional.of(AT), List.of())));
+    }
+
+    @Test
+    void aRouterShowsItsStoredReadAndSaysWhichRoutesAreMissing() {
+        seedRouter();
+        var body = page("rt-1", false);
+        var routes = table(body, "routes");
+        assertEquals("READ", routes.get("state"));
+        assertEquals(1, routes.get("total"));
+        assertEquals("The other tables' routes were not read (`show ip route vrf *`: table incomplete).", routes.get("note"));
+        var gateway = rows(table(body, "hsrp")).get(0);
+        assertEquals("VRRP", gateway.get("protocol"));
+        assertEquals("master", gateway.get("state"));
+        assertEquals("CUST-ROMEO-01", rows(table(body, "interfaces")).get(0).get("vrf"));
+        assertEquals("NOT_READ", table(body, "vrfs").get("state"));
+        var lastRead = (Map<String, Object>) body.get("last_read");
+        assertEquals(List.of(Map.of("part", "other table routes", "reason", "`show ip route vrf *`: table incomplete")),
+                lastRead.get("could_not_read"));
+    }
+
+    @Test
+    void theReplayViewerSeesNoStoredNameOrAddressOfARouter() {
+        seedRouter();
+        var body = page("rt-1", true);
+        String text = body.toString();
+        for (String stored : List.of("RT-TANGO-05", "CUST-ROMEO-01", "GigabitEthernet0/0/0", "192.0.2.1", "192.0.2.2",
+                "192.0.2.3", "198.51.100.0")) {
+            assertFalse(text.contains(stored), stored);
+        }
+        assertEquals(1, table(body, "routes").get("total"));
     }
 
     @Test

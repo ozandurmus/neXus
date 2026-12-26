@@ -11,7 +11,7 @@ import com.securityexpert.nexus.ui2.platform.WorkerActor;
  * C2 §4.4's lease-expiry reconciler. This class, not {@link StepExecutor},
  * is what makes the crash matrix (contract §8, C2 §8) well-defined: it
  * never contacts a device, it only reads durable {@code job_step_attempt}
- * state and applies exactly one of three transitions, fenced against the
+ * state and applies one transition per expired job, fenced against the
  * epoch the expired lease was issued under (C2 §4.4: "the reconciler's own
  * transition writes are themselves fencing-token-guarded"). Run
  * periodically by any worker, or once on demand -- it is idempotent: a job
@@ -25,6 +25,9 @@ public final class JobReconciler {
     private static final String RECONCILER_ACTOR = WorkerActor.RESERVED_ACTOR_FINGERPRINT;
     private static final String ACTION_RECONCILE_REQUEUE = "job_reconcile_requeue";
     private static final String ACTION_RECONCILE_OUTCOME_UNKNOWN = "job_reconcile_outcome_unknown";
+
+    static final String STOPPED_PARTWAY_REASON =
+            "stopped_partway: the worker was lost after its writes were answered; check the target before running it again";
 
     private final JobLeaseRepository leaseRepository;
 
@@ -67,6 +70,12 @@ public final class JobReconciler {
                     RECONCILER_ACTOR, ACTION_RECONCILE_REQUEUE)) {
                 requeuedAllBoundaryNo++;
             }
+        }
+
+        // Never requeued: a second run would send the answered writes again. A person looks at the target.
+        for (ClaimedJob job : leaseRepository.findExpiredAnsweredWrites()) {
+            leaseRepository.transitionState(job.jobId(), job.leaseEpoch(), JobState.EXECUTING, JobState.FAILED,
+                    RECONCILER_ACTOR, "job_reconcile_stopped_partway", STOPPED_PARTWAY_REASON);
         }
 
         int outcomeUnknown = 0;

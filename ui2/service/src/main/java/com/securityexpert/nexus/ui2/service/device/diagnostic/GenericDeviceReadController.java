@@ -1,5 +1,6 @@
 package com.securityexpert.nexus.ui2.service.device.diagnostic;
 
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -20,6 +21,7 @@ import com.securityexpert.nexus.ui2.jobs.admission.JobAdmissionService;
 import com.securityexpert.nexus.ui2.jobs.diagnostic.ApicRead;
 import com.securityexpert.nexus.ui2.jobs.diagnostic.F5BigIpRead;
 import com.securityexpert.nexus.ui2.jobs.diagnostic.NetscalerRead;
+import com.securityexpert.nexus.ui2.jobs.routerread.CiscoRouterRead;
 import com.securityexpert.nexus.ui2.jobs.switchread.NxosSwitchConfigRead;
 import com.securityexpert.nexus.ui2.jobs.switchread.NxosSwitchRead;
 import com.securityexpert.nexus.ui2.persistence.TransactionBoundary;
@@ -29,6 +31,7 @@ import com.securityexpert.nexus.ui2.persistence.device.DeviceRecord;
 import com.securityexpert.nexus.ui2.persistence.device.DeviceRepository;
 import com.securityexpert.nexus.ui2.persistence.device.GenericDevices;
 import com.securityexpert.nexus.ui2.persistence.device.switchread.JooqSwitchConfigRepository;
+import com.securityexpert.nexus.ui2.persistence.device.switchread.RouterLoginHold;
 import com.securityexpert.nexus.ui2.persistence.device.switchread.SwitchConfigRepository;
 import com.securityexpert.nexus.ui2.persistence.topology.F5LoginHistory;
 import com.securityexpert.nexus.ui2.platform.DeviceEnrollmentState;
@@ -54,7 +57,10 @@ import jakarta.servlet.http.HttpServletRequest;
  * alert is open (a login was refused) the masked persona starts no read, and a {@code security_admin} starts one unit alone:
  * the login that succeeds closes the alert (contract 4.3). While it is open a confirm starts alone too. The other kinds have
  * no read. A start that belongs to a bulk action says so ({@code run}): for an F5 it is refused while the account is held,
- * and for a unit whose own last login was refused; both can still be started one by one.
+ * and for a unit whose own last login was refused; both can still be started one by one. A Cisco IOS XR or IOS router (PO
+ * 2026-12-26) works like an F5 on refusals: a {@code DRAFT} one gets its confirm (the whole read, whose chassis serial becomes
+ * the identity), an enrolled one the read; the routers share the source limit; after a refused login of a kind only a
+ * {@code security_admin} starts, one router alone.
  */
 @RestController
 public final class GenericDeviceReadController {
@@ -66,6 +72,8 @@ public final class GenericDeviceReadController {
     private final String approvedSwitchId;
     private final CredentialFailureAlertRepository alerts;
     private final F5LoginHistory logins;
+    private RouterLoginHold routerHold = RouterLoginHold.NONE;
+    private F5LoginHistory routerLogins = F5LoginHistory.NONE;
 
     @Autowired
     public GenericDeviceReadController(DeviceRepository devices, JobAdmissionService admission, TransactionBoundary transactions) {
@@ -73,6 +81,15 @@ public final class GenericDeviceReadController {
                 OverwatchEnv.get(NxosSwitchConfigRead.APPROVED_DEVICE_SETTING),
                 new JooqCredentialFailureAlertRepository(transactions),
                 F5LoginHistory.of(transactions, F5BigIpRead.LOGIN_JOB_TYPES));
+        withRouterLogins(RouterLoginHold.of(transactions, CiscoRouterRead.LOGIN_JOB_TYPES,
+                Arrays.stream(JobState.values()).filter(state -> !state.isTerminal()).map(Enum::name).toList()),
+                F5LoginHistory.of(transactions, CiscoRouterRead.LOGIN_JOB_TYPES));
+    }
+
+    GenericDeviceReadController withRouterLogins(RouterLoginHold hold, F5LoginHistory history) {
+        this.routerHold = hold;
+        this.routerLogins = history;
+        return this;
     }
 
     GenericDeviceReadController(DeviceRepository devices, JobAdmissionService admission, ApicSourceJobs apicJobs) {
@@ -142,7 +159,8 @@ public final class GenericDeviceReadController {
         boolean source = apic || netscaler;
         boolean draft = device.enrollmentState() == DeviceEnrollmentState.DRAFT;
         boolean f5 = F5BigIpRead.VENDOR.equals(device.vendorHint());
-        if (!source && !f5 && !NxosSwitchRead.VENDOR.equals(device.vendorHint())) {
+        boolean router = CiscoRouterRead.VENDORS.contains(device.vendorHint());
+        if (!source && !f5 && !router && !NxosSwitchRead.VENDOR.equals(device.vendorHint())) {
             return refused("NO_REGULAR_READ_FOR_THIS_KIND");
         }
         if (device.disabled()) return refused("DEVICE_DISABLED");
@@ -171,12 +189,25 @@ public final class GenericDeviceReadController {
             if (apicJobs.running(deviceId)) return refused("RUN_ALREADY_ACTIVE");
             if (!draft && apicJobs.activeReads() >= ApicRead.MAX_CONCURRENT_RUNS) return refused("SOURCE_RUN_LIMIT_REACHED");
         }
-        String capability = f5 ? (draft ? ConfirmCapabilityIds.DEVICE_CONFIRM_F5_BIGIP : F5BigIpRead.CAPABILITY)
+        if (router) {
+            if (!draft && !device.enrollmentState().permitsReadCollection()) return refused("DEVICE_NOT_ENROLLED");
+            if (apicJobs.running(deviceId)) return refused("RUN_ALREADY_ACTIVE");
+            boolean held = routerHold.held(device.vendorHint());
+            // After a refused login only a person may try the account again, on one router (decision section 2).
+            if (run != null && routerLogins.unit(deviceId).lastLoginRefused()) return refused("ROUTER_LOGIN_REFUSED_LAST_TIME");
+            if (held && (run != null || PrivacyMaskingResponseBodyAdvice.isReplayViewer(request))) {
+                return refused("ROUTER_LOGIN_HOLD");
+            }
+            if (held && routerHold.active(device.vendorHint())) return refused("SOURCE_RUN_LIMIT_REACHED");
+            if (apicJobs.activeReads() >= ApicRead.MAX_CONCURRENT_RUNS) return refused("SOURCE_RUN_LIMIT_REACHED");
+        }
+        String capability = router ? (draft ? CiscoRouterRead.CONFIRM_CAPABILITY : CiscoRouterRead.CAPABILITY)
+                : f5 ? (draft ? ConfirmCapabilityIds.DEVICE_CONFIRM_F5_BIGIP : F5BigIpRead.CAPABILITY)
                 : apic ? (draft ? ConfirmCapabilityIds.DEVICE_CONFIRM_CISCO_APIC : ApicRead.CAPABILITY)
                 : netscaler ? (draft ? ConfirmCapabilityIds.DEVICE_CONFIRM_CITRIX_ADC : NetscalerRead.CAPABILITY)
                 : draft ? ConfirmCapabilityIds.DEVICE_CONFIRM_CISCO_NXOS : NxosSwitchRead.CAPABILITY;
         return submit(capability, deviceId, draft ? "CONFIRM_REQUESTED" : "READ_REQUESTED", request,
-                ActionRegistry.GENERIC_DEVICE_READ_RUN, f5 && run != null ? ":bulk:" + run : "");
+                ActionRegistry.GENERIC_DEVICE_READ_RUN, (f5 || router) && run != null ? ":bulk:" + run : "");
     }
 
     /** An enrolled F5 unit with the same credential reference: that account has already logged in. */

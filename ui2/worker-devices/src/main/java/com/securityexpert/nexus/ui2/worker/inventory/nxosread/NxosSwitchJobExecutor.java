@@ -369,7 +369,7 @@ public final class NxosSwitchJobExecutor {
     }
 
     /** One closed code; the transport's own text is never passed on, so no address or user reaches the job. */
-    static String connectReason(ConnectResult result) {
+    public static String connectReason(ConnectResult result) {
         return switch (result) {
             case ConnectResult.HostKeyRejected rejected -> switch (rejected.reason()) {
                 case "TRUST_ENTRY_MISSING" -> "TRUST_ENTRY_MISSING";

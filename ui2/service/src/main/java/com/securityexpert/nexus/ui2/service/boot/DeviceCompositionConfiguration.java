@@ -322,6 +322,16 @@ public class DeviceCompositionConfiguration {
                 confirmCapability(com.securityexpert.nexus.ui2.jobs.switchread.NxosSwitchRead.CAPABILITY,
                         com.securityexpert.nexus.ui2.jobs.switchread.NxosSwitchRead.VENDOR,
                         com.securityexpert.nexus.ui2.jobs.switchread.NxosSwitchRead.PLATFORM_ROLE_SCOPE, TransportKind.SSH_EXEC),
+                // Cisco router confirm and regular read (PO 2026-12-26, V459): placeholder steps; the worker's
+                // CiscoRouterReadJobExecutor resolves each signed-off gate row of the router's kind before it logs in.
+                confirmCapability(ConfirmCapabilityIds.DEVICE_CONFIRM_CISCO_ROUTER,
+                        com.securityexpert.nexus.ui2.jobs.diagnostic.RouterCommandTrial.VENDOR_IOSXR,
+                        com.securityexpert.nexus.ui2.jobs.routerread.CiscoRouterRead.platformRoleScope(
+                                com.securityexpert.nexus.ui2.jobs.diagnostic.RouterCommandTrial.VENDOR_IOSXR), TransportKind.SSH_EXEC),
+                confirmCapability(com.securityexpert.nexus.ui2.jobs.routerread.CiscoRouterRead.CAPABILITY,
+                        com.securityexpert.nexus.ui2.jobs.diagnostic.RouterCommandTrial.VENDOR_IOSXR,
+                        com.securityexpert.nexus.ui2.jobs.routerread.CiscoRouterRead.platformRoleScope(
+                                com.securityexpert.nexus.ui2.jobs.diagnostic.RouterCommandTrial.VENDOR_IOSXR), TransportKind.SSH_EXEC),
                 // Configuration text read of the one registered switch (PO 2026-12-24, V445): a placeholder step; the worker's
                 // NxosSwitchConfigJobExecutor resolves the one signed-off gate row before it sends anything.
                 confirmCapability(com.securityexpert.nexus.ui2.jobs.switchread.NxosSwitchConfigRead.CAPABILITY,

@@ -24,6 +24,7 @@ import com.securityexpert.nexus.ui2.persistence.artefact.CredentialFailureAlertR
 import com.securityexpert.nexus.ui2.persistence.device.DeviceRecord;
 import com.securityexpert.nexus.ui2.persistence.device.DeviceRepository;
 import com.securityexpert.nexus.ui2.persistence.device.DeviceSummaryRecord;
+import com.securityexpert.nexus.ui2.persistence.device.switchread.RouterLoginHold;
 import com.securityexpert.nexus.ui2.persistence.device.switchread.SwitchConfigRepository;
 import com.securityexpert.nexus.ui2.persistence.topology.F5LoginHistory;
 import com.securityexpert.nexus.ui2.platform.DeviceEnrollmentState;
@@ -32,7 +33,7 @@ import com.securityexpert.nexus.ui2.service.security.ActionRegistry;
 import com.securityexpert.nexus.ui2.service.security.GateChainInterceptor;
 
 /**
- * "Read now": a DRAFT switch, APIC, NetScaler or F5 is confirmed, an enrolled one is read, nothing else starts a job.
+ * "Read now": a DRAFT switch, router, APIC, NetScaler or F5 is confirmed, an enrolled one is read, nothing else starts a job.
  */
 class GenericDeviceReadControllerTest {
 
@@ -181,6 +182,62 @@ class GenericDeviceReadControllerTest {
                 eq("synthetic-actor"), eq(ActionRegistry.GENERIC_DEVICE_READ_RUN));
     }
 
+    @Test
+    void aDraftRouterIsConfirmedAndAnEnrolledOneIsReadUnderTheSourceLimit() {
+        device("rt-draft", "cisco_ios", DeviceEnrollmentState.DRAFT, false);
+        device("rt-ok", "cisco_iosxr", DeviceEnrollmentState.ENROLLED, false);
+        when(admission.submit(anyString(), anyString(), anyString(), anyString(), anyString()))
+                .thenReturn(new AdmissionResult.Admitted("job-1"));
+
+        when(apicJobs.running("rt-ok")).thenReturn(true);
+        assertEquals("RUN_ALREADY_ACTIVE", controller.read("rt-ok", request()).getBody().get("error"));
+        when(apicJobs.running("rt-ok")).thenReturn(false);
+        when(apicJobs.activeReads()).thenReturn(2);
+        assertEquals("SOURCE_RUN_LIMIT_REACHED", controller.read("rt-ok", request()).getBody().get("error"));
+        assertEquals("SOURCE_RUN_LIMIT_REACHED", controller.read("rt-draft", request()).getBody().get("error"));
+        verify(admission, never()).submit(anyString(), anyString(), anyString(), anyString(), anyString());
+
+        when(apicJobs.activeReads()).thenReturn(1);
+        var masked = request();
+        masked.setAttribute(GateChainInterceptor.IS_REPLAY_VIEWER_ATTRIBUTE, true);
+        assertEquals("CONFIRM_REQUESTED", controller.read("rt-draft", masked).getBody().get("outcome"));
+        assertEquals("READ_REQUESTED", controller.read("rt-ok", masked).getBody().get("outcome"));
+        verify(admission).submit(eq("device_confirm_cisco_router"), eq("rt-draft"),
+                startsWith("device_confirm_cisco_router:rt-draft:"), eq("synthetic-actor"),
+                eq(ActionRegistry.GENERIC_DEVICE_READ_RUN));
+        verify(admission).submit(eq("cisco_router_inventory_read"), eq("rt-ok"),
+                startsWith("cisco_router_inventory_read:rt-ok:"), eq("synthetic-actor"),
+                eq(ActionRegistry.GENERIC_DEVICE_READ_RUN));
+    }
+
+    @Test
+    void afterARefusedRouterLoginOnlyASecurityAdminStartsOneRouterAlone() {
+        device("rt-ok", "cisco_ios", DeviceEnrollmentState.ENROLLED, false);
+        RouterLoginHold hold = mock(RouterLoginHold.class);
+        F5LoginHistory logins = mock(F5LoginHistory.class);
+        when(logins.unit("rt-ok")).thenReturn(F5LoginHistory.Unit.NEVER);
+        var held = new GenericDeviceReadController(devices, admission, apicJobs).withRouterLogins(hold, logins);
+        when(admission.submit(anyString(), anyString(), anyString(), anyString(), anyString()))
+                .thenReturn(new AdmissionResult.Admitted("job-1"));
+        when(hold.held("cisco_ios")).thenReturn(true);
+        String run = UUID.randomUUID().toString();
+        var masked = request();
+        masked.setAttribute(GateChainInterceptor.IS_REPLAY_VIEWER_ATTRIBUTE, true);
+
+        assertEquals("ROUTER_LOGIN_HOLD", held.read("rt-ok", run, request()).getBody().get("error"));
+        assertEquals("ROUTER_LOGIN_HOLD", held.read("rt-ok", masked).getBody().get("error"));
+        when(hold.active("cisco_ios")).thenReturn(true);
+        assertEquals("SOURCE_RUN_LIMIT_REACHED", held.read("rt-ok", request()).getBody().get("error"));
+        when(hold.active("cisco_ios")).thenReturn(false);
+        verify(admission, never()).submit(anyString(), anyString(), anyString(), anyString(), anyString());
+        assertEquals("READ_REQUESTED", held.read("rt-ok", request()).getBody().get("outcome"));
+
+        // A router whose own last login was refused is left alone by a bulk start, held or not.
+        when(hold.held("cisco_ios")).thenReturn(false);
+        when(logins.unit("rt-ok")).thenReturn(new F5LoginHistory.Unit(true, Optional.empty()));
+        assertEquals("ROUTER_LOGIN_REFUSED_LAST_TIME", held.read("rt-ok", run, request()).getBody().get("error"));
+    }
+
     private static DeviceSummaryRecord summary(String id, DeviceEnrollmentState state) {
         return new DeviceSummaryRecord(id, "gateway", "f5_bigip", state, Optional.empty(), Optional.empty(), Optional.empty(),
                 Optional.empty(), Optional.empty());
@@ -224,7 +281,6 @@ class GenericDeviceReadControllerTest {
 
         for (String router : new String[] {"cisco_iosxr", "cisco_ios"}) {
             device(router, router, DeviceEnrollmentState.DRAFT, false);
-            assertEquals("NO_REGULAR_READ_FOR_THIS_KIND", controller.read(router, request()).getBody().get("error"));
             assertEquals("NO_CONFIGURATION_READ_FOR_THIS_KIND",
                     controller.readConfiguration(router, request()).getBody().get("error"));
         }

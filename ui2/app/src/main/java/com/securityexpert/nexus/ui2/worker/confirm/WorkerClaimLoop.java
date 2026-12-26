@@ -76,6 +76,7 @@ public final class WorkerClaimLoop {
             ConfirmCapabilityIds.DEVICE_CONFIRM_CISCO_ASA, InventoryCapabilityIds.ASA_INVENTORY_COLLECT, BackupCapabilityIds.ASA_CONFIG_BACKUP,
             ConfirmCapabilityIds.DEVICE_CONFIRM_FORTIGATE, InventoryCapabilityIds.FGT_INVENTORY_COLLECT, BackupCapabilityIds.FGT_CONFIG_BACKUP,
             ConfirmCapabilityIds.DEVICE_CONFIRM_CISCO_NXOS, com.securityexpert.nexus.ui2.jobs.switchread.NxosSwitchRead.CAPABILITY,
+            ConfirmCapabilityIds.DEVICE_CONFIRM_CISCO_ROUTER, com.securityexpert.nexus.ui2.jobs.routerread.CiscoRouterRead.CAPABILITY,
             ConfigurationCapabilityIds.FGT_CONFIGURATION_COLLECT,
             ConfigurationCapabilityIds.ASA_CONFIGURATION_COLLECT,
             ConfigurationCapabilityIds.PROXYSG_CONFIGURATION_COLLECT,
@@ -293,6 +294,11 @@ public final class WorkerClaimLoop {
     public WorkerClaimLoop withNxosSwitch(com.securityexpert.nexus.ui2.worker.inventory.nxosread.NxosSwitchJobExecutor executor) {
         this.nxosSwitchExecutor = executor; return this;
     }
+    private com.securityexpert.nexus.ui2.worker.inventory.routerread.CiscoRouterReadJobExecutor ciscoRouterExecutor;
+    public WorkerClaimLoop withCiscoRouter(com.securityexpert.nexus.ui2.worker.inventory.routerread.CiscoRouterReadJobExecutor executor) {
+        this.ciscoRouterExecutor = executor; return this;
+    }
+
     private com.securityexpert.nexus.ui2.worker.inventory.nxosread.NxosSwitchConfigJobExecutor nxosSwitchConfigExecutor;
     /** The configuration text read of the one approved switch (PO 2026-12-24, V445). */
     public WorkerClaimLoop withNxosSwitchConfig(
@@ -977,6 +983,22 @@ public final class WorkerClaimLoop {
                             hostOf(endpoint.addressRef()), portOf(endpoint.addressRef()), device.credentialReferenceId());
                 } else {
                     nxosSwitchExecutor.read(claimed.jobId(), claimed.leaseEpoch(), job.targetDeviceId(),
+                            hostOf(endpoint.addressRef()), portOf(endpoint.addressRef()), device.credentialReferenceId());
+                }
+                return true;
+            }
+            // Cisco IOS XR and IOS routers (V459): their own confirm and read over SSH.
+            boolean routerConfirm = ConfirmCapabilityIds.DEVICE_CONFIRM_CISCO_ROUTER.equals(job.capabilityId());
+            if (routerConfirm || com.securityexpert.nexus.ui2.jobs.routerread.CiscoRouterRead.CAPABILITY.equals(job.capabilityId())) {
+                if (ciscoRouterExecutor == null) {
+                    leaseRepository.transitionState(claimed.jobId(), claimed.leaseEpoch(), com.securityexpert.nexus.ui2.jobs.JobState.CLAIMED,
+                            com.securityexpert.nexus.ui2.jobs.JobState.REJECTED, "system:worker", "cisco_router_claim_check",
+                            "EXECUTOR_UNAVAILABLE");
+                } else if (routerConfirm) {
+                    ciscoRouterExecutor.confirm(claimed.jobId(), claimed.leaseEpoch(), job.targetDeviceId(),
+                            hostOf(endpoint.addressRef()), portOf(endpoint.addressRef()), device.credentialReferenceId());
+                } else {
+                    ciscoRouterExecutor.read(claimed.jobId(), claimed.leaseEpoch(), job.targetDeviceId(),
                             hostOf(endpoint.addressRef()), portOf(endpoint.addressRef()), device.credentialReferenceId());
                 }
                 return true;

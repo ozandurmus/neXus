@@ -83,6 +83,9 @@ type Outcome = { readonly status: "done" | "failed" | "not_sent"; readonly reaso
 /** Codes under which nothing was run: no error of the unit. */
 const HELD = "F5_CREDENTIAL_HOLD";
 const LEFT_ALONE = "F5_LOGIN_REFUSED_LAST_TIME";
+const NOT_SENT: ReadonlySet<string> = new Set([HELD, LEFT_ALONE, "ROUTER_LOGIN_HOLD", "ROUTER_LOGIN_REFUSED_LAST_TIME"]);
+/** A router's confirm is its whole read, so both count against the source limit. */
+const ROUTER_KINDS: ReadonlySet<string> = new Set(["cisco_iosxr", "cisco_ios"]);
 /** Another login with the account is running: the unit keeps its turn. */
 const IN_USE = "F5_CREDENTIAL_IN_USE";
 
@@ -105,7 +108,7 @@ function outcomeOf(action: BulkAction, row: GenericDeviceRow): Outcome | "no_job
   }
   if (job.reason === IN_USE) return "again";
   const words = reasonWords(job.reason);
-  if (job.reason === HELD || job.reason === LEFT_ALONE) return { status: "not_sent", reason: words, refusedLogin: false };
+  if (NOT_SENT.has(job.reason ?? "")) return { status: "not_sent", reason: words, refusedLogin: false };
   return { status: "failed", reason: job.state === "OUTCOME_UNKNOWN" ? `outcome UNKNOWN (${words})` : words,
     refusedLogin: job.reason === "AUTH_FAILED", loggedIn: LOGGED_IN_REASONS.has(job.reason ?? "") };
 }
@@ -187,7 +190,7 @@ export function startBulkRun({ action, devices, send, reload, wait, onChange }: 
         f5 += 1;
         if (item.loginAccount != null) accounts.add(item.loginAccount);
       }
-      if (action === "read" && SOURCE_KINDS.has(item.vendor)) {
+      if ((action === "read" && SOURCE_KINDS.has(item.vendor)) || (action !== "check" && ROUTER_KINDS.has(item.vendor))) {
         if (sources === SOURCE_READS_AT_ONCE) continue;
         sources += 1;
       }
@@ -223,7 +226,7 @@ export function startBulkRun({ action, devices, send, reload, wait, onChange }: 
       } else if (body?.error === HELD && item.loginAccount != null) {
         set(item.deviceId, { status: "not_sent", reason: reasonWords(HELD) });
         holdAccount(item.loginAccount);
-      } else if (body?.error === HELD || body?.error === LEFT_ALONE) {
+      } else if (typeof body?.error === "string" && NOT_SENT.has(body.error)) {
         set(item.deviceId, { status: "not_sent", reason: reasonWords(body.error) });
       } else {
         set(item.deviceId, { status: "failed", reason: refusalWords(err) });

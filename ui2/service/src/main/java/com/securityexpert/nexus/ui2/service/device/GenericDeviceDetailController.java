@@ -15,6 +15,7 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
+import com.securityexpert.nexus.ui2.jobs.diagnostic.RouterCommandTrial;
 import com.securityexpert.nexus.ui2.persistence.TransactionBoundary;
 import com.securityexpert.nexus.ui2.persistence.artefact.CredentialFailureAlertRepository;
 import com.securityexpert.nexus.ui2.persistence.artefact.JooqCredentialFailureAlertRepository;
@@ -125,6 +126,11 @@ public final class GenericDeviceDetailController {
             body.put("hold", F5DeviceTables.hold(devices.find(deviceId).map(DeviceRecord::credentialReferenceId)
                     .map(alerts::isHeld).orElse(false)));
         }
+        if (router(String.valueOf(listed.get("vendor"))) && Boolean.TRUE.equals(listed.get("login_held"))) {
+            body.put("hold", Map.of("code", "ROUTER_LOGIN_HOLD",
+                    "reason", "A login to a router of this kind was refused, so bulk runs do not start one.",
+                    "how_cleared", "A security administrator starts one router by itself; a login that succeeds clears the hold."));
+        }
         body.put("limit", size);
         body.put("tables", tables.stream().map(t -> t.page(needle, from, size)).toList());
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(new GenericDeviceResponse(masked, body));
@@ -169,34 +175,44 @@ public final class GenericDeviceDetailController {
 
     private Read read(String deviceId, String vendor, DeviceValues values) {
         return switch (vendor) {
-            case "cisco_nxos" -> switchRead(deviceId, values);
+            case "cisco_nxos" -> switchRead(deviceId, false, values);
+            case "cisco_iosxr", "cisco_ios" -> switchRead(deviceId, true, values);
             case "cisco_apic", "citrix_adc" -> sourceRead(deviceId, "cisco_apic".equals(vendor), values);
             case "f5_bigip" -> f5Read(deviceId, values);
-            // No read exists for the other kinds (IOS XR and IOS routers): no table at all, never an empty one.
+            // No read exists for any other kind: no table at all, never an empty one.
             default -> new Read(List.of(), null, null);
         };
     }
 
-    private Read switchRead(String deviceId, DeviceValues values) {
+    private static boolean router(String vendor) {
+        return RouterCommandTrial.VENDORS.contains(vendor);
+    }
+
+    /** A switch's or a router's stored read: a router keeps its own in the same tables. */
+    private Read switchRead(String deviceId, boolean router, DeviceValues values) {
         SwitchReadRepository.Summary summary = switchReads.summaries(List.of(deviceId))
                 .getOrDefault(deviceId, SwitchReadRepository.Summary.NEVER);
         List<SwitchReadRepository.RowOutcome> rows = summary.lastRun().map(SwitchReadRepository.LastRun::rows).orElse(List.of());
         Map<String, Object> lastRead = summary.lastRun().map(run -> {
             List<Map<String, Object>> missed = new ArrayList<>();
             for (SwitchReadRepository.RowOutcome row : run.rows()) {
-                String part = SwitchDeviceTables.PARTS.getOrDefault(row.rowId(), row.rowId());
+                String part = (router ? SwitchDeviceTables.ROUTER_PARTS : SwitchDeviceTables.PARTS)
+                        .getOrDefault(row.rowId(), row.rowId());
                 if (SwitchReadRepository.ROW_NOT_APPLICABLE.equals(row.outcome())) {
                     continue;
                 }
                 if (!SwitchReadRepository.ROW_OK.equals(row.outcome())) {
-                    missed.add(missed(part, DeviceValues.words(row.reason().orElse(null))));
+                    missed.add(missed(part, SwitchDeviceTables.why(row.reason().orElse(null))));
                 } else if (row.skippedCount() > 0) {
                     missed.add(missed(part, row.skippedCount() + " entries not readable"));
                 }
             }
             return lastRead(run.state(), run.finishedAt().toString(), missed);
         }).orElse(null);
-        return new Read(SwitchDeviceTables.tables(switchFacts.facts(deviceId), rows, values), lastRead,
+        SwitchFactsReader.Facts facts = switchFacts.facts(deviceId);
+        List<DeviceTable> tables = router ? SwitchDeviceTables.routerTables(facts, rows, values)
+                : SwitchDeviceTables.tables(facts, rows, values);
+        return new Read(tables, lastRead,
                 summary.lastReadAt().map(Object::toString).orElse(null));
     }
 

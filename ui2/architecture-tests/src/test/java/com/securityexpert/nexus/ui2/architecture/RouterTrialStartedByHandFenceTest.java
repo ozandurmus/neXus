@@ -38,7 +38,8 @@ class RouterTrialStartedByHandFenceTest {
 
     @Test
     void onlyTheHandStartedPathNamesTheJob() throws IOException {
-        assertEquals(List.of("DeviceCompositionConfiguration.java", "DeviceReadsCli.java", "DiagnosticController.java",
+        // CiscoRouterRead only counts the trial's login among the router logins a refusal holds.
+        assertEquals(List.of("CiscoRouterRead.java", "DeviceCompositionConfiguration.java", "DeviceReadsCli.java", "DiagnosticController.java",
                 "RouterCommandTrial.java", "RouterCommandTrialJobExecutor.java", "RouterTrialJobs.java",
                 "RouterTrialService.java", "TopologyMeasurementTargets.java", "WorkerClaimLoop.java"),
                 filesMatching(NAMES_THE_JOB));

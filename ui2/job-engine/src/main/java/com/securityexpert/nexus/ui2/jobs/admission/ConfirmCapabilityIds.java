@@ -48,9 +48,15 @@ public final class ConfirmCapabilityIds {
      */
     public static final String DEVICE_CONFIRM_F5_BIGIP = "device_confirm_f5_bigip";
 
+    /**
+     * Cisco IOS XR or IOS router over SSH (PO_DECISION_RECORD_2026_12_26_ROUTER_READ_COMMANDS.md): the approved read in one
+     * session, whose chassis serial becomes the identity. Started by hand only.
+     */
+    public static final String DEVICE_CONFIRM_CISCO_ROUTER = "device_confirm_cisco_router";
+
     public static final Set<String> ALL = Set.of(DEVICE_CONFIRM_CHECK_POINT, DEVICE_CONFIRM_PALO_ALTO, DEVICE_CONFIRM_HTTPS,
             DEVICE_CONFIRM_CISCO_ASA, DEVICE_CONFIRM_FORTIGATE, DEVICE_CONFIRM_CISCO_NXOS, DEVICE_CONFIRM_CISCO_APIC,
-            DEVICE_CONFIRM_CITRIX_ADC, DEVICE_CONFIRM_F5_BIGIP);
+            DEVICE_CONFIRM_CITRIX_ADC, DEVICE_CONFIRM_F5_BIGIP, DEVICE_CONFIRM_CISCO_ROUTER);
 
     private ConfirmCapabilityIds() {
     }
