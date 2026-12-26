@@ -9,6 +9,7 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.function.Function;
+import java.util.function.Supplier;
 
 import com.securityexpert.nexus.ui2.policy.PolicySnapshot;
 import com.securityexpert.nexus.ui2.service.pathanalysis.topology.TopologyGraph;
@@ -17,7 +18,8 @@ import com.securityexpert.nexus.ui2.service.pathanalysis.topology.TopologyInput;
 /**
  * The vendor rule UIDs (Palo Alto: rule names, see {@code TufinFirewallTie}) of the policy a topology unit is bound to, read only and by the same target relation a path query
  * binds hops with ({@link PathPolicyBinder}): the path check needs the UID behind the rule id a hop reports. A unit that no
- * stored policy, or more than one, names as a target has no rules here. NAT rules are left out.
+ * stored policy, or more than one, names as a target has no rules here; a Check Point virtual system is tied by its name
+ * ({@link VirtualSystemTie}). NAT rules are left out.
  */
 public final class PathFirewallRules {
 
@@ -31,7 +33,8 @@ public final class PathFirewallRules {
     public Function<TopologyGraph.Node, Map<String, String>> forRun() {
         List<PolicySnapshot.Metadata> metadata = new ArrayList<>(catalog.catalog());
         Map<String, Map<String, String>> byPolicy = new HashMap<>();
-        return node -> policyId(node, metadata)
+        Supplier<Optional<VirtualSystemTie.Estate>> virtualSystems = once();
+        return node -> policyId(node, metadata, virtualSystems)
                 .map(id -> byPolicy.computeIfAbsent(id, this::rules)).orElse(Map.of());
     }
 
@@ -44,7 +47,8 @@ public final class PathFirewallRules {
     public Function<TopologyGraph.Node, Identifiers> identifiersForRun() {
         List<PolicySnapshot.Metadata> metadata = new ArrayList<>(catalog.catalog());
         Map<String, Identifiers> byPolicy = new HashMap<>();
-        return node -> policyId(node, metadata)
+        Supplier<Optional<VirtualSystemTie.Estate>> virtualSystems = once();
+        return node -> policyId(node, metadata, virtualSystems)
                 .map(id -> byPolicy.computeIfAbsent(id, this::identifiers)).orElse(Identifiers.NONE);
     }
 
@@ -62,11 +66,28 @@ public final class PathFirewallRules {
         return new Identifiers(Set.copyOf(uids), Set.copyOf(names));
     }
 
-    private static Optional<String> policyId(TopologyGraph.Node node, List<PolicySnapshot.Metadata> metadata) {
+    /** The inventory for one run, read at most once and only when a virtual system is met. */
+    private Supplier<Optional<VirtualSystemTie.Estate>> once() {
+        List<Optional<VirtualSystemTie.Estate>> held = new ArrayList<>(1);
+        return () -> {
+            if (held.isEmpty()) {
+                held.add(catalog.virtualSystems());
+            }
+            return held.get(0);
+        };
+    }
+
+    private static Optional<String> policyId(TopologyGraph.Node node, List<PolicySnapshot.Metadata> metadata,
+            Supplier<Optional<VirtualSystemTie.Estate>> virtualSystems) {
         String vendor = TopologyInput.VENDOR_CHECK_POINT.equals(node.vendor()) ? "CP"
                 : TopologyInput.VENDOR_PALO_ALTO.equals(node.vendor()) ? "PAN"
                 : TopologyInput.VENDOR_CISCO_ASA.equals(node.vendor()) ? "ASA"
                 : TopologyInput.VENDOR_FORTINET.equals(node.vendor()) ? "FGT" : null;
+        if (VirtualSystemTie.isVirtualSystem(node)) {
+            return virtualSystems.get().map(estate -> VirtualSystemTie.tie(node, metadata, estate))
+                    .filter(VirtualSystemTie.Tied.class::isInstance)
+                    .map(tied -> ((VirtualSystemTie.Tied) tied).policyId());
+        }
         Optional<String> context = PathPolicyBinder.policyContext(node.vendor(), node.context());
         if (vendor == null || context.isEmpty()) {
             return Optional.empty();

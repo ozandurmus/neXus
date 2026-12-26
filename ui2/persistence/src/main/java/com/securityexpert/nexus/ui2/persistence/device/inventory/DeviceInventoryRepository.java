@@ -67,6 +67,15 @@ public interface DeviceInventoryRepository {
     /** The newest run per device, for every device id in {@code deviceIds} that has at least one recorded run. */
     List<InventoryRun> findLatestRuns(List<String> deviceIds);
 
+    /**
+     * The newest run per device as its header: collection time and reported virtual systems. Its contexts, HA facts and
+     * other child rows may be left out, so a caller must not read them. The default reassembles every run; the jOOQ
+     * implementation reads the run table only.
+     */
+    default List<InventoryRun> findLatestRunHeaders(List<String> deviceIds) {
+        return findLatestRuns(deviceIds);
+    }
+
     /** Identity of a device's newest run: enough to tell that inventory changed, without any child row. */
     record RunStamp(String deviceId, String runId, Instant collectedAt) {
     }

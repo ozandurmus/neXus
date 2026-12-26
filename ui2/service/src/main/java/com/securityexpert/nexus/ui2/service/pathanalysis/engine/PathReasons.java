@@ -113,6 +113,14 @@ public final class PathReasons {
      * policy target carries (AGENTS.md identity law: no invented equivalence), so the hop is UNKNOWN.
      */
     public static final String POLICY_CONTEXT_UNPROVEN = "POLICY_CONTEXT_UNPROVEN";
+    /** A Check Point virtual system unit whose members report no virtual system name for its VSID. */
+    public static final String VIRTUAL_SYSTEM_NAME_NOT_REPORTED = "VIRTUAL_SYSTEM_NAME_NOT_REPORTED";
+    /** The name is reported by unrelated gateways or with two VSIDs, or the unit's members report different names. */
+    public static final String VIRTUAL_SYSTEM_NAME_NOT_ONE = "VIRTUAL_SYSTEM_NAME_NOT_ONE";
+    /** No stored policy has a target of the virtual system's name. */
+    public static final String VIRTUAL_SYSTEM_NOT_A_POLICY_TARGET = "VIRTUAL_SYSTEM_NOT_A_POLICY_TARGET";
+    /** Note: the hop's policy was tied by the virtual system's reported name, not by device and context. */
+    public static final String POLICY_TIED_BY_VIRTUAL_SYSTEM_NAME = "POLICY_TIED_BY_VIRTUAL_SYSTEM_NAME";
     public static final String POLICY_SOURCE_FAILED = "POLICY_SOURCE_FAILED";
     public static final String POLICY_EVALUATION_FAILED = "POLICY_EVALUATION_FAILED";
     public static final String STALE_OR_OUT_OF_SYNC_POLICY = "STALE_OR_OUT_OF_SYNC_POLICY";

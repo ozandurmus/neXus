@@ -48,6 +48,16 @@ public final class InMemoryPathPolicyCatalog implements PathPolicyCatalog {
         return expiringHorizon;
     }
 
+    /** The stored inventory of the virtual system tie; a catalog holds none until a test sets it. Each read is counted. */
+    public VirtualSystemTie.Estate estate;
+
+    @Override
+    public Optional<VirtualSystemTie.Estate> virtualSystems() {
+        if (estate == null) return Optional.empty();
+        reads.add("virtualSystems");
+        return Optional.of(estate);
+    }
+
     @Override
     public Optional<String> panSerial(String deviceId) {
         reads.add("serial:" + deviceId);

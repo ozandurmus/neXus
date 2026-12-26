@@ -27,11 +27,19 @@ public interface HopPolicySource {
     /**
      * @param stale the snapshot is older than the freshness rule allows, or the manager reports it out of sync: the
      *              hop is {@code UNKNOWN (STALE_OR_OUT_OF_SYNC_POLICY)} and the last-known evaluation is context only
+     * @param tie   how the policy was tied when not by device and context: a note code the hop shows
      */
-    record Bound(HopPolicyEvaluator.Prepared prepared, Optional<Instant> collectedAt, boolean stale) implements HopPolicy {
+    record Bound(HopPolicyEvaluator.Prepared prepared, Optional<Instant> collectedAt, boolean stale, Optional<String> tie)
+            implements HopPolicy {
         public Bound {
             Objects.requireNonNull(prepared, "prepared");
             collectedAt = collectedAt == null ? Optional.empty() : collectedAt;
+            tie = tie == null ? Optional.empty() : tie;
+        }
+
+        /** Tied by device and context. */
+        public Bound(HopPolicyEvaluator.Prepared prepared, Optional<Instant> collectedAt, boolean stale) {
+            this(prepared, collectedAt, stale, Optional.empty());
         }
     }
 
