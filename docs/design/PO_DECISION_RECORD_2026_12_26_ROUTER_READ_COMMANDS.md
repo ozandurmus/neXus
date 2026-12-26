@@ -58,3 +58,9 @@ Read-only, one SSH session per router, in this order, each sent once, no retry.
 
 `security_admin` by hand, and the masked persona under `PO_DECISION_RECORD_2026_12_25_AIVIEW_STARTS_APPROVED_READS.md` ("the
 device reads you approved").
+
+## 4. Login method (Product Owner, 2026-12-26 11:18: "Evet, kullan")
+
+The first ASR trial ended after 0.08 s and the password was never sent: IOS XR asks for it as a `keyboard-interactive`
+question. The router login may answer that question under the rules of the F5 jobs: one credential submission per connection,
+exactly one hidden question, nothing sent to a password-change question or to a changed host key. No new command.

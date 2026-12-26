@@ -180,7 +180,7 @@ public final class SshExecTransport implements DeviceTransport {
      * {@link #withSingleLoginAttempt()}, and the login also answers a {@code keyboard-interactive} password question
      * under the rules of {@link PasswordQuestionLogin}: one credential submission per connect, by one of the two methods.
      * A refused login then reports a safe class (see {@link #isLoginRefusalClass}) instead of a bare
-     * {@code AUTH_FAILED}. For the F5 BIG-IP SSH jobs only (measurement, confirm).
+     * {@code AUTH_FAILED}. For the F5 BIG-IP SSH jobs and the Cisco router command trial.
      */
     public SshExecTransport withPasswordQuestionAnswer() {
         var answering = withSingleLoginAttempt();
