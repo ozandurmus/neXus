@@ -371,7 +371,7 @@ public final class OfflineAnalysis {
         out.put("topObserved", top.stream().limit(50).toList());
         out.put("zeroTraffic", traffic.flows == 0 ? "No traffic in this sample (period " + (first == null ? "UNKNOWN" : text(first)) + "–"
             + (last == null ? "UNKNOWN" : text(last)) + ", " + rows + " rows)." : ""); out.put("severity", "LOW");
-        var budget = new Budget(WORK); var resolver = new Resolver(snapshot.objects(), budget);
+        var budget = new Budget(WORK); var resolver = Resolver.plain(snapshot, budget);
         var unseen = new ArrayList<Map<String, Object>>();
         out.put("unseenMembers", unseen); out.put("narrowing", Map.of());
         try {
@@ -446,7 +446,7 @@ public final class OfflineAnalysis {
         final Map<String, Selector> memo = new HashMap<>();
         final List<Map<String, Object>> out = new ArrayList<>(); boolean full;
         String dimension, family, blanket, ruleProblem; boolean negated, service; Observed observed, otherObserved; long logGap, engineOwnRows; String engineOwnReason;
-        Usage(PolicySnapshot snapshot) { this.snapshot = snapshot; resolver = new Resolver(snapshot.objects(), budget); }
+        Usage(PolicySnapshot snapshot) { this.snapshot = snapshot; resolver = Resolver.plain(snapshot, budget); }
         static List<Map<String, Object>> list(PolicySnapshot snapshot, Traffic traffic, String ruleProblem, long logGap, long engineOwnRows) {
             var usage = new Usage(snapshot); Rule rule = traffic.rule; usage.logGap = logGap; usage.engineOwnRows = engineOwnRows;
             usage.engineOwnReason = ENGINE_OWN_PREFIX + engineOwnRows + ENGINE_OWN_SUFFIX;

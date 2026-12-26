@@ -1,5 +1,6 @@
 package com.securityexpert.nexus.ui2.service.policy;
 
+import com.securityexpert.nexus.ui2.policy.PortExpression;
 import com.securityexpert.nexus.ui2.policy.PolicySnapshot;
 import static com.securityexpert.nexus.ui2.policy.PolicySnapshot.*;
 import java.util.*;
@@ -844,7 +845,7 @@ final class PolicyNormalization {
         /** The snapshot id whose mapper references identify application-default and applications; null: not recognised. */
         private final String panSnapshot;
         /**
-         * Shadowing only: ICMP services, the Check Point comparison port forms, Palo Alto source ports and negated address
+         * Shadowing only: ICMP services, Palo Alto source ports and negated address
          * cells resolve (see {@link #service}, {@link #cell}). Lookup, NAT and path analysis keep the plain resolver,
          * whose queries read the "ipv4", "tcp" and "udp" families only, so for them these stay unresolved as before.
          */
@@ -854,9 +855,16 @@ final class PolicyNormalization {
          * differential tests compare the earlier engine. Production never changes it.
          */
         static final ThreadLocal<Boolean> EXTENDED = ThreadLocal.withInitial(() -> true);
-        Resolver(Map<String, PolicyObject> objects, Budget budget) { this(objects, budget, null, false); }
-        private Resolver(Map<String, PolicyObject> objects, Budget budget, String panSnapshot, boolean extended) {
-            this.objects = objects; this.budget = budget; this.panSnapshot = panSnapshot; this.extended = extended;
+        /** The snapshot is Check Point's, so its comparison port forms are read ({@link PortExpression}). */
+        private final boolean checkPoint;
+        Resolver(Map<String, PolicyObject> objects, Budget budget) { this(objects, budget, false); }
+        Resolver(Map<String, PolicyObject> objects, Budget budget, boolean checkPoint) { this(objects, budget, null, false, checkPoint); }
+        private Resolver(Map<String, PolicyObject> objects, Budget budget, String panSnapshot, boolean extended, boolean checkPoint) {
+            this.objects = objects; this.budget = budget; this.panSnapshot = panSnapshot; this.extended = extended; this.checkPoint = checkPoint;
+        }
+        /** The plain resolver of one stored snapshot: lookup, NAT and offline analysis. */
+        static Resolver plain(PolicySnapshot snapshot, Budget budget) {
+            return new Resolver(snapshot.objects(), budget, "CP".equals(snapshot.metadata().vendor()));
         }
         /**
          * The resolver of shadowing ({@code PolicyHygiene}): for a Palo Alto snapshot it also resolves application-default
@@ -866,7 +874,7 @@ final class PolicyNormalization {
         static Resolver shadowing(PolicySnapshot snapshot, Budget budget) {
             var metadata = snapshot.metadata();
             boolean pan = metadata.vendor().equals("PAN") && metadata.id() != null && !metadata.id().isBlank();
-            return new Resolver(snapshot.objects(), budget, pan ? metadata.id() : null, EXTENDED.get());
+            return new Resolver(snapshot.objects(), budget, pan ? metadata.id() : null, EXTENDED.get(), "CP".equals(metadata.vendor()));
         }
         Selector cell(Cell cell, String family) {
             if (cell.negated()) {
@@ -1076,7 +1084,7 @@ final class PolicyNormalization {
                     String spec = value.substring("default/port: ".length()).trim(); int slash = spec.indexOf('/');
                     String protocol = slash < 0 ? "" : spec.substring(0, slash);
                     if (!Set.of("tcp", "udp").contains(protocol)) { known = false; break; }
-                    try { for (String port : spec.substring(slash + 1).split(",", -1)) ranges.computeIfAbsent(protocol, k -> new ArrayList<>()).add(port(port)); }
+                    try { for (String port : spec.substring(slash + 1).split(",", -1)) ranges.computeIfAbsent(protocol, k -> new ArrayList<>()).add(port(port, false)); }
                     catch (Unknown invalid) { known = false; break; }
                 }
                 if (known && !ranges.isEmpty()) result = union(List.of(new Selector(false, ranges)));
@@ -1219,7 +1227,7 @@ final class PolicyNormalization {
                 if (panSourcePorts && SOURCE_PORT_FIELDS.contains(key)) continue;
                 String proto = key.equals("port") ? protocol : key.equals("protocol/tcp/port") ? "tcp" : key.equals("protocol/udp/port") ? "udp" : null;
                 if (proto == null || !Set.of("tcp", "udp").contains(proto)) throw new Unknown("unsupported service constraint");
-                for (String port : entry.getValue().split(",", -1)) { budget.spend(); ranges.computeIfAbsent(proto, p -> new ArrayList<>()).add(port(port)); }
+                for (String port : entry.getValue().split(",", -1)) { budget.spend(); ranges.computeIfAbsent(proto, p -> new ArrayList<>()).add(port(port, checkPoint)); }
             }
             // Palo Alto source port (extended PAN shadowing only): the service's destination ports under a source-port family.
             for (String proto : List.of("tcp", "udp")) {
@@ -1228,7 +1236,7 @@ final class PolicyNormalization {
                 var destinations = ranges.remove(proto);
                 if (destinations == null) throw new Unknown("unsupported service constraint");
                 List<Range> list = new ArrayList<>();
-                for (String port : sources.split(",", -1)) { budget.spend(); list.add(port(port)); }
+                for (String port : sources.split(",", -1)) { budget.spend(); list.add(port(port, false)); }
                 var merged = union(List.of(new Selector(false, Map.of(proto, list)))).ranges().get(proto);
                 boolean every = merged.size() == 1 && merged.get(0).start() <= 0 && merged.get(0).end() >= 65535;
                 ranges.put(every ? proto : sourceFamily(proto, merged), destinations);
@@ -1238,16 +1246,14 @@ final class PolicyNormalization {
         }
         /**
          * One port expression: N or N-M (Management API add-service-tcp "port": "To specify a port range, place a hyphen
-         * between the lowest and highest port numbers"). The Check Point comparison forms {@code >N} / {@code <N} are not
-         * described by any official page read (2026-11-13), so they stay unresolved.
+         * between the lowest and highest port numbers"), and for a Check Point destination port {@code >N} / {@code <N} as
+         * the Product Owner decided on 2026-12-26 ({@link PortExpression}).
          */
-        private Range port(String raw) {
-            String port = raw.trim();
+        private Range port(String raw, boolean comparisons) {
             try {
-                if (!port.matches("[0-9]+(?:-[0-9]+)?")) throw new Unknown("unsupported port expression");
-                String[] ends = port.split("-"); int a = Integer.parseInt(ends[0]), b = Integer.parseInt(ends[ends.length - 1]);
-                if (a < 0 || b > 65535 || a > b) throw new NumberFormatException();
-                return new Range(a, b);
+                var range = PortExpression.read(raw, comparisons);
+                if (range == null) throw new Unknown("unsupported port expression");
+                return new Range(range.first(), range.last());
             } catch (NumberFormatException invalid) { throw new Unknown("invalid port range"); }
         }
         /**

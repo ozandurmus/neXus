@@ -1,5 +1,6 @@
 package com.securityexpert.nexus.ui2.service.policy;
 
+import com.securityexpert.nexus.ui2.policy.PortExpression;
 import static com.securityexpert.nexus.ui2.policy.PolicySnapshot.*;
 import java.util.*;
 import java.util.function.Predicate;
@@ -158,29 +159,28 @@ final class PolicyRuleQuery {
         for (String value : o.values()) {
             if (value.equalsIgnoreCase(expected)) result = Truth.YES;
             String protocol = o.values().stream().filter(v -> v.startsWith("protocol: ")).map(v -> v.substring(10)).findFirst().orElse("");
-            if (value.startsWith("port: ")) result = result.or(service(protocol, value.substring(6), expected));
+            if (value.startsWith("port: ")) result = result.or(service(vendor, protocol, value.substring(6), expected));
             if (value.matches("protocol/(tcp|udp)/port: .*")) {
                 String service = value.replace("protocol/", "").replace("/port: ", "/");
                 String[] parts = service.split("/", 2);
-                result = result.or(service(parts[0], parts[1], expected));
+                result = result.or(service(vendor, parts[0], parts[1], expected));
             }
         }
         for (String child : o.members()) result = result.or(ref(child, expected, path));
         path.remove(id); return result;
     }
-    private static Truth service(String protocol, String ports, String expected) {
+    private static Truth service(String vendor, String protocol, String ports, String expected) {
         if ((protocol + "/" + ports).equalsIgnoreCase(expected)) return Truth.YES;
         String[] query = expected.split("/", 2);
         if (query.length != 2 || !protocol.equalsIgnoreCase(query[0]) || !query[1].matches("[0-9]{1,5}")) return Truth.NO;
         int port = Integer.parseInt(query[1]);
         if (port > 65535) return Truth.NO;
-        if (!ports.matches("[0-9, -]+")) return Truth.UNKNOWN;
-        for (String range : ports.split(",")) {
-            String[] parts = range.trim().split("-", 2);
+        boolean comparisons = PortExpression.readsComparisons(vendor, protocol.toLowerCase(Locale.ROOT));
+        for (String part : ports.split(",")) {
             try {
-                int from = Integer.parseInt(parts[0]), to = parts.length == 1 ? from : Integer.parseInt(parts[1]);
-                if (from > to || from < 0 || to > 65535) return Truth.UNKNOWN;
-                if (port >= from && port <= to) return Truth.YES;
+                var range = PortExpression.read(part, comparisons);
+                if (range == null) return Truth.UNKNOWN;
+                if (port >= range.first() && port <= range.last()) return Truth.YES;
             } catch (NumberFormatException invalid) { return Truth.UNKNOWN; }
         }
         return Truth.NO;

@@ -178,6 +178,19 @@ class SourceReachEvaluatorTest {
     }
 
     @Test
+    void aCheckPointGreaterThanPortDecidesTheRowAndNoOtherVendorReadsIt() {
+        Fixture other = cp("FW-BRAVO-02");
+        other.rule("high-ports", "Accept", "any", "any", other.tcp(">1023"));
+        Cell cell = only(entry("8014", "1023"), other);
+        assertEquals(List.of("tcp/8014"), ports(cell, PortVerdict.PASSES));
+        assertEquals(List.of("tcp/1023"), ports(cell, PortVerdict.DROPPED));
+
+        Fixture palo = new Fixture("PAN", "FW-CHARLIE-03");
+        palo.rule("high-ports", "allow", "any", "any", palo.tcp(">1023"));
+        assertEquals(List.of(), ports(only(entry("8014"), palo), PortVerdict.PASSES));
+    }
+
+    @Test
     void aRangeSplitsAcrossRules() {
         Fixture other = cp("FW-BRAVO-02");
         other.rule("low", "Accept", "any", "any", other.tcp("8000-8004"))

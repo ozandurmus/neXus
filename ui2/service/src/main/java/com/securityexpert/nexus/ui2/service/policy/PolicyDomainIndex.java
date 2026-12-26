@@ -1,5 +1,6 @@
 package com.securityexpert.nexus.ui2.service.policy;
 
+import com.securityexpert.nexus.ui2.policy.PortExpression;
 import com.securityexpert.nexus.ui2.policy.CpObjectInventory;
 import static com.securityexpert.nexus.ui2.policy.PolicySnapshot.*;
 import com.securityexpert.nexus.ui2.policy.PolicySnapshot;
@@ -267,7 +268,7 @@ final class PolicyDomainIndex {
             if (type.equals("service-tcp") || type.equals("service-udp") || type.equals("service-sctp")) {
                 String port = values.get("port");
                 if (port == null) return null;
-                var merged = mergedPorts(port);
+                var merged = mergedPorts(port, !type.equals("service-sctp"));
                 if (merged == null) return null;
                 return type + ":" + merged + ":" + values.getOrDefault("source-port", "");
             }
@@ -329,19 +330,27 @@ final class PolicyDomainIndex {
     }
 
     private static String portKey(String destination, String source) {
-        var dst = mergedPorts(destination);
-        var src = source == null ? List.<String>of() : mergedPorts(source);
+        var dst = mergedPorts(destination, false);
+        var src = source == null ? List.<String>of() : mergedPorts(source, false);
         if (dst == null || src == null) return null;
         return dst + ":" + (source == null ? "" : src);
     }
 
     /** Sorted, merged intervals normalize ordering and adjacent port ranges without guessing expressions; null when not a plain bounded list. */
-    private static List<String> mergedPorts(String port) {
-        if (!port.matches("[0-9, -]+")) return null;
+    private static List<String> mergedPorts(String port, boolean comparisons) {
         var ranges = new ArrayList<int[]>();
         try {
             for (String part : port.split(",", -1)) {
-                String[] endpoints = part.trim().split("-", -1);
+                String text = part.trim();
+                // Only a service-tcp or service-udp destination port, which is Check Point's own shape, passes true.
+                if (comparisons && (text.startsWith(">") || text.startsWith("<"))) {
+                    var read = PortExpression.read(text, true);
+                    if (read == null) return null;
+                    ranges.add(new int[]{read.first(), read.last()});
+                    continue;
+                }
+                if (!text.matches("[0-9 -]+")) return null;
+                String[] endpoints = text.split("-", -1);
                 if (endpoints.length > 2) return null;
                 int a = Integer.parseInt(endpoints[0].trim()), b = endpoints.length == 1 ? a : Integer.parseInt(endpoints[1].trim());
                 if (a < 0 || a > b || b > 65535) return null;

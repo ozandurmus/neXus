@@ -136,7 +136,7 @@ public final class HopNatEvaluator {
             }
         }
         if (!collected) return unknown(tuple, NAT_NOT_COLLECTED, List.of());
-        var resolver = new Resolver(snapshot.objects(), budget);
+        var resolver = Resolver.plain(snapshot, budget);
         List<Map<String, Object>> undecidable = new ArrayList<>();
         for (int i = 0; i < rules.size(); i++) {
             var first = rules.get(i);
@@ -282,7 +282,7 @@ public final class HopNatEvaluator {
                 if (!phase.equals(section.name())) continue;
                 for (Rule rule : section.rules()) { budget.spend(); rules.add(new Candidate(section, rule)); }
             }
-        var resolver = new Resolver(snapshot.objects(), budget);
+        var resolver = Resolver.plain(snapshot, budget);
         List<Map<String, Object>> undecidable = new ArrayList<>();
         for (var candidate : rules) {
             Outcome outcome = panMatch(candidate.rule(), device, tuple, ingressZone, egressZone, egressInterface, resolver);
@@ -395,7 +395,7 @@ public final class HopNatEvaluator {
     private static Nat asa(PolicySnapshot snapshot, Tuple tuple, Budget budget) {
         // NO_TRANSLATION says "no collected rule can touch the tuple": a rule the collection lost could, so a failure is UNKNOWN.
         if (!snapshot.failures().isEmpty()) return unknown(tuple, NAT_COLLECTION_INCOMPLETE, List.of());
-        var resolver = new Resolver(snapshot.objects(), budget);
+        var resolver = Resolver.plain(snapshot, budget);
         List<Map<String, Object>> touching = new ArrayList<>();
         boolean touched = false;
         for (Section section : snapshot.sections()) {
@@ -445,7 +445,7 @@ public final class HopNatEvaluator {
     private static Nat fortiGate(PolicySnapshot snapshot, Tuple tuple, String ingressZone, String egressZone, Budget budget) {
         // Same fail-closed rule as ASA: a lost VIP, central SNAT or policy could touch the tuple.
         if (!snapshot.failures().isEmpty()) return unknown(tuple, NAT_COLLECTION_INCOMPLETE, List.of());
-        var resolver = new Resolver(snapshot.objects(), budget);
+        var resolver = Resolver.plain(snapshot, budget);
         List<Map<String, Object>> touching = new ArrayList<>();
         boolean touched = false;
         // An earlier policy that might match and is not clean keeps the walk open for every later policy, in any section.

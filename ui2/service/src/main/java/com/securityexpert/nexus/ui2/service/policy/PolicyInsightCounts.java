@@ -30,8 +30,10 @@ public final class PolicyInsightCounts {
      * counts of version 2 mean something else.
      * Version 4 (PO 2026-12-25): a real change of a rule inside the unused window voids the vendor date that proved its age, so
      * the unused counts of version 3 mean something else.
+     * Version 5 (PO 2026-12-26): the Check Point port forms {@code >N} and {@code <N} are read as ranges, so rules that
+     * were unresolved for them are now judged.
      */
-    public static final int DEFINITION_VERSION = 4;
+    public static final int DEFINITION_VERSION = 5;
 
     /** Engine sentence or word -> closed reason code; one constant (contract U3), enumerated from source. */
     static final Map<String, String> REASON_CODES = reasonCodes();

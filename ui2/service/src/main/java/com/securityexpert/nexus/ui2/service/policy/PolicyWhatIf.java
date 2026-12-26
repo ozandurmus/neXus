@@ -1,5 +1,6 @@
 package com.securityexpert.nexus.ui2.service.policy;
 
+import com.securityexpert.nexus.ui2.policy.PortExpression;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.SerializationFeature;
 import com.securityexpert.nexus.ui2.policy.PolicySnapshot;
@@ -465,7 +466,7 @@ final class PolicyWhatIf {
         Map<String, Object> out = new LinkedHashMap<>();
         var assessment = a.hygiene().rules().get(cid);
         out.put("permissiveness", assessment == null ? null : assessment.permissiveness());
-        Risk risk = risk(h.serviceCell(), h.snapshot().objects());
+        Risk risk = risk(h.serviceCell(), h.snapshot().objects(), h.snapshot().metadata().vendor());
         List<Map<String, Object>> services = new ArrayList<>();
         for (int port : risk.ports) {
             String key = "tcp/" + port;
@@ -482,18 +483,18 @@ final class PolicyWhatIf {
 
     private static final class Risk { final SortedSet<Integer> ports = new TreeSet<>(); boolean any; int unreadable; int visited; }
 
-    static Risk risk(Cell service, Map<String, PolicyObject> objects) {
+    static Risk risk(Cell service, Map<String, PolicyObject> objects, String vendor) {
         Risk risk = new Risk();
-        for (String ref : service.refs()) walk(ref, objects, risk, 0, new HashSet<>());
+        for (String ref : service.refs()) walk(ref, objects, vendor, risk, 0, new HashSet<>());
         return risk;
     }
 
-    private static void walk(String id, Map<String, PolicyObject> objects, Risk risk, int depth, Set<String> seen) {
+    private static void walk(String id, Map<String, PolicyObject> objects, String vendor, Risk risk, int depth, Set<String> seen) {
         if (++risk.visited > 500 || depth > 6 || !seen.add(id)) { risk.unreadable++; return; }
         PolicyObject o = objects.get(id);
         if (o == null || !"RESOLVED".equals(o.status())) { risk.unreadable++; return; }
         if (o.type().equals("any")) { risk.any = true; return; }
-        if (!o.members().isEmpty()) { for (String m : o.members()) walk(m, objects, risk, depth + 1, seen); return; }
+        if (!o.members().isEmpty()) { for (String m : o.members()) walk(m, objects, vendor, risk, depth + 1, seen); return; }
         String protocol = null;
         List<String> tcpPorts = new ArrayList<>();
         for (String value : o.values()) {
@@ -508,12 +509,11 @@ final class PolicyWhatIf {
         // "protocol" may follow "port" in the stored order, so a port line read before it is read again here.
         if ("tcp".equals(protocol) && tcpPorts.isEmpty()) for (String value : o.values()) if (value.startsWith("port: ")) tcpPorts.add(value.substring(6));
         for (String expression : tcpPorts) for (String part : expression.split(",", -1)) {
-            String p = part.trim();
-            if (!p.matches("[0-9]{1,5}(?:-[0-9]{1,5})?")) { risk.unreadable++; continue; }
-            String[] ends = p.split("-");
-            int lo = Integer.parseInt(ends[0]), hi = Integer.parseInt(ends[ends.length - 1]);
-            if (lo > hi || hi > 65535) { risk.unreadable++; continue; }
-            for (int port : RISKY_PORTS) if (port >= lo && port <= hi) risk.ports.add(port);
+            PortExpression.Range range;
+            try { range = PortExpression.read(part, PortExpression.readsComparisons(vendor, "tcp")); }
+            catch (NumberFormatException invalid) { range = null; }
+            if (range == null) { risk.unreadable++; continue; }
+            for (int port : RISKY_PORTS) if (port >= range.first() && port <= range.last()) risk.ports.add(port);
         }
     }
 
