@@ -8,6 +8,8 @@
 #   10 CHECK_FAILED  -> one repair turn: the brief is re-queued under a standard lane name with the failing checks
 #                       appended (base = the lane's branch, repair_of=<lane>); a second failure (the meta carries
 #                       repair_of=) is held for the PO session (ship-queue/held, harness=FAIL)
+#                       A failed check beside a guarded path is exit 10 (lane_harness.overall_exit), never 20: it gets the
+#                       repair turn, and the repaired lane is still held by its own guarded path
 #   12 CONFLICT      -> queued as usual (harness=CONFLICT): the ship runner's port path handles it
 #   20 HELD_FOR_PO   -> ship-queue/held with the reason (two infrastructure deaths in a row: logged as ALERT, carrier named);
 #                       a lane held ONLY for guarded_paths whose diff passes the five rules of PO decision 2026-12-06
@@ -177,6 +179,17 @@ except Exception:
     pass" "$1" 2>/dev/null
 }
 
+# gate_guarded_note <report>: " | also held: <detail>" for a failed report that names a guarded path too, or nothing.
+gate_guarded_note() {
+  python3 -c "import json,sys
+try:
+    for c in json.load(open(sys.argv[1])).get('checks',[]):
+        if c.get('id')=='guarded_paths' and c.get('status')=='held':
+            print(' | also held: '+str(c.get('detail',''))[:200])
+except Exception:
+    pass" "$1" 2>/dev/null
+}
+
 # gate_tier_b <name>: production code outside the Estate UI gets a review before batching (PO 2026-11-23).
 # Disabled by default per PO 2026-12-03 directive (tier_b_review=0); set tier_b_review=1 to re-enable.
 gate_tier_b() {
@@ -205,7 +218,7 @@ gate_repair() {
 
 # gate_main <name>: run the harness on a finished lane and act on its typed exit code.
 gate_main() {
-  local n=$1 wt meta report t0 rc secs tag fails alert verdict
+  local n=$1 wt meta report t0 rc secs tag fails note alert verdict
   wt=$OPS_CODO/nexus-q-$n; meta=$Q/done/$n.meta; [ -e "$meta" ] || meta=$Q/started/$n.meta
   mkdir -p "$L" "$SQ"
   gate_lock "$wt"; trap gate_unlock EXIT
@@ -220,12 +233,12 @@ gate_main() {
       if gate_tier_b "$n"; then glog "HARNESS $tag $n in ${secs}s -> ship-queued (tier B review pending)"
       else glog "HARNESS $tag $n in ${secs}s -> ship-queued"; fi;;
     10)
-      fails=$(gate_failed_checks "$report")
+      fails=$(gate_failed_checks "$report"); note=$(gate_guarded_note "$report")
       if grep -q '^repair_of=' "$meta" 2>/dev/null; then
         gate_ship_entry "$n" "$meta" FAIL "$report" "$SQ/held"
-        glog "HARNESS FAIL $n (after repair turn) in ${secs}s -> held for PO session: $(echo "$fails" | head -2 | tr '\n' ' ' | cut -c1-200)"
+        glog "HARNESS FAIL $n (after repair turn) in ${secs}s -> held for PO session: $(echo "$fails" | head -2 | tr '\n' ' ' | cut -c1-200)$note"
       elif gate_repair "$n" "$meta" "$report" "$fails"; then
-        glog "HARNESS FAIL $n in ${secs}s -> repair turn queued ($GATE_REPAIR_NAME): $(echo "$fails" | head -2 | tr '\n' ' ' | cut -c1-200)"
+        glog "HARNESS FAIL $n in ${secs}s -> repair turn queued ($GATE_REPAIR_NAME): $(echo "$fails" | head -2 | tr '\n' ' ' | cut -c1-200)$note"
       else
         gate_ship_entry "$n" "$meta" FAIL "$report" "$SQ/held"
         glog "ALERT HARNESS FAIL $n: no brief for a repair turn -> held for PO session"

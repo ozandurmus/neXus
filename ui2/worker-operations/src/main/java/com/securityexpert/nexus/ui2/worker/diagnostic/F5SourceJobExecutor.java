@@ -546,7 +546,7 @@ public final class F5SourceJobExecutor {
      * The run's reason (contract section 7): a refused login is exactly {@code AUTH_FAILED}, the one code the hold on
      * refused logins counts; a failed key exchange is not a refused login, and neither is a login that sent no password.
      */
-    private static String terminalReason(ConnectResult result, String detail) {
+    static String terminalReason(ConnectResult result, String detail) {
         if (result instanceof ConnectResult.AuthenticationFailed && detail.startsWith(AUTH_FAILED)) return AUTH_FAILED;
         return "NEGOTIATION".equals(detail) ? "SSH_NEGOTIATION_FAILED" : F5LoginQuestion.jobReason(detail);
     }

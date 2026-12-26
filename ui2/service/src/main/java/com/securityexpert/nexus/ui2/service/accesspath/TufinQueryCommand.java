@@ -72,6 +72,8 @@ public final class TufinQueryCommand implements CliCommand {
               OPEN_TO_INTERNET    from own public networks or own subnets to any or an external address
               ANY_ANY             permit rules with source and destination both any
               BY_ADDRESS          permit rules matching given source and destination addresses
+              ALL_RULES           every rule of the policy in its order: denying, disabled (group DISABLED_RULE) and user
+                                  rules included; nothing is judged and no option applies
               DEVICES             only the Tufin device list; reads no standard input
             Options; a list is comma separated and the option may be repeated:
               --port 443,tcp:8443,udp:53     --public-networks 198.51.100.0/24

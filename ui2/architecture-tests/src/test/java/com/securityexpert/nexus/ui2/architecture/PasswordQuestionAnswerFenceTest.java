@@ -38,10 +38,9 @@ class PasswordQuestionAnswerFenceTest {
                 }
             }
         }
-        // First the router trial, then the F5 measurement. The confirm and the read share one executor, which also refuses a changed host key in either stored trust mode.
-        assertEquals(List.of("Ui2WorkerMain.java: readOnlySsh.refusingChangedHostKey().withPasswordQuestionAnswer(), gateRegistry,",
-                "Ui2WorkerMain.java: leaseRepository, attemptRepository, deviceRepository, "
-                + "readOnlySsh.withPasswordQuestionAnswer(), gateRegistry,",
-                "Ui2WorkerMain.java: readOnlySsh.refusingChangedHostKey().withPasswordQuestionAnswer(), gateRegistry,"), uses);
+        // In source order: the router trial, the F5 measurement, and the executor the confirm and the read share. All three
+        // refuse a changed host key in either stored trust mode (the measurement since it may run on an enrolled unit).
+        String refusing = "Ui2WorkerMain.java: readOnlySsh.refusingChangedHostKey().withPasswordQuestionAnswer(), gateRegistry,";
+        assertEquals(List.of(refusing, refusing, refusing), uses);
     }
 }

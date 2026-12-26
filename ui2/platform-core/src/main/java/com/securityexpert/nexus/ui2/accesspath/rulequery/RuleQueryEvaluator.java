@@ -26,7 +26,7 @@ import com.securityexpert.nexus.ui2.accesspath.rulequery.RuleQueryInput.Type;
  * <p>Only enabled permit rules are results. A rule that fails a condition is left out and counted; a rule whose condition
  * cannot be decided (an unread object, a negation over one, an action other than permit or deny) goes to the not-evaluated
  * list with its reasons. A drop rule above that certainly takes all of a result's traffic is named on the result, which stays.
- * </p>
+ * {@code ALL_RULES} judges nothing: it lists every rule as it was read.</p>
  */
 public final class RuleQueryEvaluator {
 
@@ -118,7 +118,25 @@ public final class RuleQueryEvaluator {
             run.boundListsExist = rules.stream().flatMap(r -> r.bindings().stream()).anyMatch(RuleQueryEvaluator::bound);
             if (internet && !run.boundListsExist) return RuleQueryResult.notRead("NO_ACCESS_LIST_BINDINGS");
         }
-        return judge(run, rules);
+        return type == Type.ALL_RULES ? every(run, rules) : judge(run, rules);
+    }
+
+    /** Every rule list by list in its order, whatever its action, users or state. */
+    private static RuleQueryResult every(Run run, List<Rule> rules) {
+        List<RuleQueryResult.Row> rows = new ArrayList<>();
+        Map<String, Integer> groups = new LinkedHashMap<>();
+        int permits = 0;
+        for (List<Rule> list : lists(rules).values()) {
+            for (Rule rule : list) {
+                String group = rule.disabled() ? RuleQueryResult.DISABLED_RULE : RuleQueryResult.RULE;
+                String action = rule.action() == null ? "" : rule.action().strip().toLowerCase(Locale.ROOT);
+                if (!rule.disabled() && PERMIT.contains(action)) permits++;
+                count(groups, group);
+                rows.add(row(run, rule, sides(run, rule), new Judgement(), group, List.of(), null));
+            }
+        }
+        return new RuleQueryResult(null, rows, List.of(), new RuleQueryResult.Summary(rules.size(), permits,
+                groups.getOrDefault(RuleQueryResult.DISABLED_RULE, 0), groups, 0, Map.of(), 0, 0, 0, 0, Map.of()), List.of());
     }
 
     private static boolean bound(Binding b) {
@@ -579,6 +597,6 @@ public final class RuleQueryEvaluator {
                 rule.destinationZones(), zoneType(run, rule.sourceZones()), zoneType(run, destinationZones(rule)), own, open,
                 nonWeb, names(rule.services()), rule.serviceNegated(), names(rule.applications()), names(rule.urlCategories()),
                 sources.result(), destinations.result(), services.result(), cover, rule.comment(), askedSources,
-                askedDestinations, sides.defaultPortsReadAt(), sides.unknownPortApplications());
+                askedDestinations, sides.defaultPortsReadAt(), sides.unknownPortApplications(), names(rule.users()));
     }
 }

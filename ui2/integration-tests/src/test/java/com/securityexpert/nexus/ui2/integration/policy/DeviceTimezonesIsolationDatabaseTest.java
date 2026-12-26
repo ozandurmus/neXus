@@ -13,10 +13,12 @@ import com.securityexpert.nexus.ui2.policy.PolicySnapshot.PolicyObject;
 import com.securityexpert.nexus.ui2.policy.PolicySnapshot.Target;
 import com.securityexpert.nexus.ui2.service.policy.PolicyQueryService;
 import com.securityexpert.nexus.ui2.service.privacy.TopologyNamePseudonymizer;
+import com.securityexpert.nexus.ui2.testsupport.TestTimeouts;
 import java.nio.charset.StandardCharsets;
 import java.sql.Connection;
 import java.sql.SQLException;
 import java.sql.Statement;
+import java.time.Duration;
 import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.List;
@@ -48,6 +50,11 @@ class DeviceTimezonesIsolationDatabaseTest {
     private static final AtomicInteger zoneStatements = new AtomicInteger();
     private static final AtomicLong zoneStatementNanos = new AtomicLong();
     private static final AtomicBoolean forceTimeout = new AtomicBoolean();
+    /**
+     * Lets the lookup statements run longer than the product's limit, for the test that counts passes and statements: on a slow
+     * shared runner 8 configurations of 5 MB can pass it, and the timed-out devices then wait 30 s before they are asked again.
+     */
+    private static final AtomicBoolean slowRunnerAllowance = new AtomicBoolean();
     private static final ThreadLocal<Long> startedAt = new ThreadLocal<>();
     private static TransactionBoundary tx;
     private static PolicyQueryService service;
@@ -59,6 +66,8 @@ class DeviceTimezonesIsolationDatabaseTest {
                 String sql = ctx.sql();
                 if (forceTimeout.get() && sql.contains("set_config('statement_timeout'"))
                     ctx.sql(sql.replace("'1000'", "'1'"));
+                else if (slowRunnerAllowance.get() && sql.contains("set_config('statement_timeout'"))
+                    ctx.sql(sql.replace("'1000'", "'" + TestTimeouts.scaled(Duration.ofSeconds(10)).toMillis() + "'"));
                 if (forceTimeout.get() && sql.contains("device_configuration_run") && sql.contains("substring"))
                     ctx.sql(sql.replace("select n.device_id,", "select pg_sleep(0.3), n.device_id,"));
             }
@@ -77,7 +86,7 @@ class DeviceTimezonesIsolationDatabaseTest {
         service = new PolicyQueryService(tx, MAPPER, new TopologyNamePseudonymizer(KEY));
     }
     @AfterAll static void close() { if (fixture != null) fixture.close(); }
-    @BeforeEach void reset() { forceTimeout.set(false); zoneStatements.set(0); zoneStatementNanos.set(0); }
+    @BeforeEach void reset() { forceTimeout.set(false); slowRunnerAllowance.set(false); zoneStatements.set(0); zoneStatementNanos.set(0); }
 
     private static void admin(String... statements) throws SQLException {
         try (Connection admin = fixture.adminDatabaseConnection(); Statement st = admin.createStatement()) {
@@ -162,10 +171,13 @@ class DeviceTimezonesIsolationDatabaseTest {
         assertEquals(0, zoneStatements.get(), "the request path issues no zone statement");
         int passes = 0;
         zoneStatements.set(0); zoneStatementNanos.set(0);
+        slowRunnerAllowance.set(true);
         long passStart = System.nanoTime();
         while (service.scheduleZone(snapshot) == null && passes < 10) { service.refreshScheduleZones(); passes++; }
         long passMillis = (System.nanoTime() - passStart) / 1_000_000;
-        assertEquals(ZoneId.of("Europe/Istanbul"), service.scheduleZone(snapshot));
+        String counters = "passes=" + passes + " zoneStatements=" + zoneStatements.get() + " allPassesMs=" + passMillis
+            + " statementMsTotal=" + zoneStatementNanos.get() / 1_000_000;
+        assertEquals(ZoneId.of("Europe/Istanbul"), service.scheduleZone(snapshot), counters);
         assertEquals(4, passes, "200 gateways at 64 per pass");
         assertEquals(25, zoneStatements.get(), "200 gateways in statements of 8");
         System.out.println("ZONE_LOOKUP_MEASURE gateways=200 configMB=5 coldReadOfSnapshot10xMs=" + coldReadMillis + " zoneStatements=" + zoneStatements.get()
