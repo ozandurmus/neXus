@@ -38,7 +38,7 @@ class RuleTighteningAnalysisTest {
         assertEquals("PROVISIONAL_RECOMMENDATION", result.get("status"), result.toString());
         var rules = (List<?>) result.get("proposedRules"); assertEquals(3, rules.size());
         var first = (Map<?, ?>) rules.get(0);
-        assertEquals(List.of("192.0.2.10/31"), first.get("source")); assertEquals(List.of("tcp/443"), first.get("service")); assertEquals(2L, first.get("distinctFlows"));
+        assertEquals(List.of("192.0.2.10-192.0.2.11"), first.get("source")); assertEquals(List.of("tcp/443"), first.get("service")); assertEquals(2L, first.get("distinctFlows"));
         assertEquals(EARLY, first.get("firstSeen")); assertEquals(LATE, first.get("lastSeen"));
         assertEquals("4", result.get("combinationsAfter")); assertEquals("2417851639229258349412352", result.get("combinationsBefore"));
         assertEquals(3L, result.get("flowsSeenOnOneDay"));
@@ -143,6 +143,24 @@ class RuleTighteningAnalysisTest {
         assertEquals("MANUAL_REVIEW_REQUIRED", flows.get("status")); assertEquals(List.of("FLOW_LIMIT_EXCEEDED"), flows.get("reasons")); assertFalse(flows.containsKey("proposedRules"));
     }
 
+    /** {@code count} relations no two of which agree in two cells, so each is a rule of its own. */
+    static String apart(int count) {
+        var rows = new StringBuilder();
+        for (int i = 0; i < count; i++) rows.append(row(i < 256 ? "192.0.2." + i : "203.0.113." + (i - 256), "198.51.100.10", 1000 + i, EARLY));
+        return rows.toString();
+    }
+
+    @Test void moreThanFiftyRulesAreProposedAndOnlyOverFiveHundredAreRefused() throws Exception {
+        var sixty = RuleTighteningAnalysis.analyze(broad(), csv(HEADER + apart(60)), mapping(), "r1", Limits.DEFAULT);
+        assertNotEquals("MANUAL_REVIEW_REQUIRED", sixty.get("status"), sixty.get("reasons").toString());
+        var rules = (List<?>) sixty.get("proposedRules");
+        assertEquals(60, rules.size());
+        for (Object rule : rules) assertEquals(1L, ((Map<?, ?>) rule).get("distinctFlows"));
+        var over = RuleTighteningAnalysis.analyze(broad(), csv(HEADER + apart(501)), mapping(), "r1", Limits.DEFAULT);
+        assertEquals("MANUAL_REVIEW_REQUIRED", over.get("status")); assertEquals(List.of("RULE_EXPANSION_LIMIT_EXCEEDED"), over.get("reasons"));
+        assertEquals(501, over.get("rulesNeeded")); assertFalse(over.containsKey("proposedRules"));
+    }
+
     static final Limits LARGE = new Limits(10_000, 50, 200, 2);
     static Map<?, ?> narrowing(Map<String, Object> result) { return (Map<?, ?>) result.get("narrowing"); }
     static Map<?, ?> cellView(Map<String, Object> result, int index) { return (Map<?, ?>) ((List<?>) narrowing(result).get("cells")).get(index); }
@@ -157,7 +175,7 @@ class RuleTighteningAnalysisTest {
 
     @Test void anInternetFacingRuleCanStillNarrowItsDestination() throws Exception {
         var rows = new StringBuilder();
-        // Every second address, so that no two sources share a block.
+        // Every second address, so that no two sources share a range.
         for (int i = 0; i < 1200; i++) rows.append(row("10.0." + (i * 2 / 256) + "." + (i * 2 % 256), "198.51.100." + (10 * (1 + i % 3)), 443, EARLY));
         var snapshot = pan(dated(rule("r1", "any", "port", "allow", true)));
         var result = RuleTighteningAnalysis.analyze(snapshot, csv(HEADER + rows), mapping(), "r1", LARGE);
@@ -173,7 +191,7 @@ class RuleTighteningAnalysisTest {
         assertEquals(true, best.get("available")); assertEquals(false, best.get("exact")); assertEquals("12884901888", best.get("combinationsAfter"));
         var rule = firstRule(best);
         assertTrue(rule.containsKey("source")); assertNull(rule.get("source")); assertTrue(rule.containsKey("service")); assertNull(rule.get("service"));
-        assertEquals(List.of("198.51.100.10/32", "198.51.100.20/32", "198.51.100.30/32"), rule.get("destination"));
+        assertEquals(List.of("198.51.100.10", "198.51.100.20", "198.51.100.30"), rule.get("destination"));
         assertEquals(1200L, rule.get("distinctFlows")); assertEquals(1200L, rule.get("flowCount"));
         var source = option(result, "SOURCE");
         assertEquals(false, source.get("available")); assertEquals("RULE_EXPANSION_LIMIT_EXCEEDED", source.get("reason"));
@@ -361,8 +379,8 @@ class RuleTighteningAnalysisTest {
         assertEquals(List.of("UNANSWERED_LEFT_OUT"), result.get("evidenceGaps"));
         assertEquals(9, kept.get("distinctFlows")); assertEquals(7, result.get("distinctFlows"));
         assertEquals(7L, evidence(result).get("ruleRows")); assertEquals(2L, evidence(result).get("leftOutRows"));
-        assertEquals(List.of("198.51.100.1/32", "198.51.100.2/31", "198.51.100.4/31", "198.51.100.6/32"), firstRule(option(kept, "DESTINATION")).get("destination"));
-        assertEquals(List.of("198.51.100.1/32", "198.51.100.2/32", "198.51.100.4/31", "198.51.100.6/32"), firstRule(option(result, "DESTINATION")).get("destination"));
+        assertEquals(List.of("198.51.100.1-198.51.100.6"), firstRule(option(kept, "DESTINATION")).get("destination"));
+        assertEquals(List.of("198.51.100.1-198.51.100.2", "198.51.100.4-198.51.100.6"), firstRule(option(result, "DESTINATION")).get("destination"));
         var shown = new LinkedHashMap<Object, Object>(replies(result)); shown.put("leftOut", false);
         assertEquals(replies(kept), shown);
     }
@@ -402,11 +420,11 @@ class RuleTighteningAnalysisTest {
         var snapshot = pan(dated(rule("r1", "any", "port", "allow", true)));
         var mapping = mapping(); mapping.put("replies", "back");
         var all = RuleTighteningAnalysis.analyze(snapshot, csv(ANSWERS + rows), mapping, "r1", LARGE);
-        assertEquals(List.of("198.51.100.10/32", "198.51.100.20/32"), firstRule(option(all, "DESTINATION")).get("destination"));
+        assertEquals(List.of("198.51.100.10", "198.51.100.20"), firstRule(option(all, "DESTINATION")).get("destination"));
         mapping.put("leaveOutUnanswered", "true");
         var left = RuleTighteningAnalysis.analyze(snapshot, csv(ANSWERS + rows), mapping, "r1", LARGE);
         assertEquals("DESTINATION", narrowing(left).get("recommended"));
-        assertEquals(List.of("198.51.100.10/32"), firstRule(option(left, "DESTINATION")).get("destination"));
+        assertEquals(List.of("198.51.100.10"), firstRule(option(left, "DESTINATION")).get("destination"));
     }
 
     @Test void theRepliesKeysAreAsStrictAsTheRestOfTheMapping() throws Exception {

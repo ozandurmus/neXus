@@ -181,7 +181,7 @@ class PolicyCleanupUploadedLogTest {
         assertEquals(REASON, row.get("operatorReason"));
         var planned = (List<?>) row.get("plannedRules");
         assertEquals(3, planned.size());
-        assertEquals(List.of("192.0.2.10/31"), ((Map<?, ?>) planned.get(0)).get("source"));
+        assertEquals(List.of("192.0.2.10-192.0.2.11"), ((Map<?, ?>) planned.get(0)).get("source"));
         assertEquals(List.of("tcp/443"), ((Map<?, ?>) planned.get(0)).get("service"));
         assertEquals(0, ((Number) row.get("leftOutRelations")).intValue());
     }
@@ -274,12 +274,21 @@ class PolicyCleanupUploadedLogTest {
     @Test
     void aPlanLongerThanTheReasonFieldIsRefusedAndNeverCut() throws Exception {
         var rows = new StringBuilder();
-        // 180 addresses no two of which make one block, so every one is written out.
+        // 180 addresses no two of which are consecutive, so every one is written out.
         for (int i = 0; i < 90; i++) {
             rows.append(row("192.0.2." + i * 2, "198.51.100.10", 443, EARLY));
             rows.append(row("198.51.100." + i * 2, "198.51.100.10", 443, LATE));
         }
         assertEquals("PLAN_TOO_LARGE", code(choose(rows.toString(), several("1", REASON))));
+    }
+
+    @Test
+    void aPlanWithRangesIsReadBackAsItWasWritten() {
+        var rules = List.of(Map.of("position", 2, "source", List.of("192.0.2.10-192.0.2.20", "192.0.2.30"),
+                        "destination", List.of("198.51.100.10"), "service", List.of("tcp/80-90", "udp/53")),
+                Map.of("position", 3, "source", List.of("203.0.113.1"), "destination", List.of("198.51.100.1-198.51.100.2"),
+                        "service", List.of("tcp/443")));
+        assertEquals(rules, PolicyCleanupUploadedLog.parsePlan(PolicyCleanupUploadedLog.planText(rules)));
     }
 
     @Test
@@ -412,7 +421,7 @@ class PolicyCleanupUploadedLogTest {
                     ? new PolicySnapshot.PolicyObject(object, "OBJ-TEST-" + object, "service", List.of(),
                             List.of("protocol: " + part[0], "port: " + part[1]), "RESOLVED")
                     : new PolicySnapshot.PolicyObject(object, "OBJ-TEST-" + object, "address", List.of(),
-                            List.of("ip-netmask: " + entry), "RESOLVED"));
+                            List.of((entry.contains("-") ? "ip-range: " : "ip-netmask: ") + entry), "RESOLVED"));
             ids.add(object);
         }
         return new Cell(ids, false);
@@ -490,7 +499,7 @@ class PolicyCleanupUploadedLogTest {
         assertTrue(((List<?>) plan.get("warnings")).contains("NOT_PROOF_OF_UNUSED"));
         var rows = (List<?>) reportBlock(run.runId()).get("narrowRules");
         assertEquals(3, rows.size());
-        assertEquals(List.of("192.0.2.10/31"), ((Map<?, ?>) rows.get(0)).get("source"));
+        assertEquals(List.of("192.0.2.10-192.0.2.11"), ((Map<?, ?>) rows.get(0)).get("source"));
         // The switch stops new approvals only.
         service.uploadedLogNarrowing(false, choices);
         throughAllStages(run);
@@ -517,6 +526,19 @@ class PolicyCleanupUploadedLogTest {
         assertEquals(Map.of("found", 2, "planned", 3), plan(id).get("observedRules"));
         assertEquals("NOT_OBSERVED_YET", plan(id).get("observation"));
         assertEquals("MERGED_RULE_NOT_OBSERVED", gate(id).get("reason"));
+    }
+
+    @Test
+    void aPlannedRangeIsRecognisedWhenTheNewRuleHoldsItsAddressesOneByOne() throws Exception {
+        var run = approved(start("1,2,3"));
+        Rule n1 = run.rules().get(0);
+        for (String host : List.of("192.0.2.10", "192.0.2.11")) {
+            objects.put(host, new PolicySnapshot.PolicyObject(host, "OBJ-TEST-" + host, "address", List.of(),
+                    List.of("ip-netmask: " + host + "/32"), "RESOLVED"));
+        }
+        Rule hosts = copy(n1, "n1", true, new Cell(List.of("192.0.2.10", "192.0.2.11"), false), n1.destination(), n1.service(), null);
+        collect(1, List.of(hosts, run.rules().get(1), run.rules().get(2)), broadRule(true, 5));
+        assertEquals("CREATED_OBSERVED", plan(run.runId()).get("observation"));
     }
 
     @Test

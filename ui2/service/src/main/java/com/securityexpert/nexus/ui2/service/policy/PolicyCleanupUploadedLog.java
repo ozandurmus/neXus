@@ -110,7 +110,7 @@ final class PolicyCleanupUploadedLog {
         }
         if (planText(rules).length() > MAX_PLAN_TEXT) {
             return refused(409, "PLAN_TOO_LARGE", "The chosen rules are longer than " + MAX_PLAN_TEXT
-                    + " characters as a plan. Choose fewer rules.");
+                    + " characters as a plan. Tick fewer rules to send them; the CSV export holds all rules while all are ticked.");
         }
         Optional<Target> target = target(snapshot, String.valueOf(result.get("ruleId")));
         if (target.isEmpty()) return refused(409, "BROAD_RULE_GONE", "The broad rule is not in the stored policy.");

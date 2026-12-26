@@ -32,7 +32,7 @@ const complete = (mapping: Mapping) => {
 const STATUS_WORDS: Readonly<Record<string, string>> = {
   NOT_ELIGIBLE: "This rule cannot be narrowed from the stored policy.",
   NO_TRAFFIC_OBSERVED: "The log holds no usable traffic of this rule. That does not prove the rule is unused.",
-  MANUAL_REVIEW_REQUIRED: "An exact result is too large to propose. It was not widened to fit; review the rule by hand.",
+  MANUAL_REVIEW_REQUIRED: "This log holds more than one result can hold: too many different flows, or more rules or longer lists than the limit. Nothing was widened to fit. Analyse a shorter period or fewer rows.",
   VALIDATION_FAILED: "The proposal did not pass its own check and is withheld.",
   INSUFFICIENT_EVIDENCE: "The evidence has gaps: the rules below match only the traffic that could be read and attributed to this rule.",
   PROVISIONAL_RECOMMENDATION: "The rules below match the observed traffic exactly. People still have to approve them.",
@@ -103,14 +103,14 @@ const SEND_WORDS: Readonly<Record<string, string>> = {
   RESULT_CHANGED: "The result is no longer the one you chose from. Run the analysis again.",
   REASON_REQUIRED: "Give a reason.",
   REASON_INVALID: "A reason has 10 to 2000 characters.",
-  PLAN_TOO_LARGE: "The chosen rules are too long for one plan. Choose fewer rules.",
+  PLAN_TOO_LARGE: "The chosen rules are too long for one plan. Tick fewer rules to send them; the CSV export holds all rules while all are ticked.",
   CHOICE_INVALID: "The choice was not accepted. Run the analysis again.",
   POSITIONS_INVALID: "The ticked rules were not accepted. Run the analysis again.",
   SINGLE_RULE_NOT_SELECTABLE: "One rule cannot be chosen: it would open traffic that was not observed, or is too long to write.",
   NO_PROPOSED_RULES: "This log gives no rules that can be sent.",
   NOT_ELIGIBLE: "This rule cannot be narrowed from the stored policy.",
   NO_TRAFFIC_OBSERVED: "The log holds no usable traffic of this rule.",
-  MANUAL_REVIEW_REQUIRED: "An exact result is too large; review the rule by hand.",
+  MANUAL_REVIEW_REQUIRED: "This log holds more than one result can hold, so there is nothing to send. Analyse a shorter period or fewer rows.",
   VALIDATION_FAILED: "The proposal did not pass its own check and is withheld.",
   RULE_CHANGED: "The broad rule or its objects changed in the stored policy. Run the analysis again.",
   BROAD_RULE_GONE: "The broad rule is no longer in the stored policy.",
@@ -275,7 +275,8 @@ function Result({ analysed, target, busy, onLeaveOut }: {
         <FormControlLabel value="single" control={<Radio size="small" />} disabled={!one?.selectable}
           label={`One rule: ${one?.selectable ? "opens only what was observed" : `not available, it would open ${wholeNumber(one?.unobservedCombinations)} combinations that were not observed`}`} />
       </RadioGroup>}
-      <Box sx={{ overflowX: "auto", mt: 1 }}><Table size="small" aria-label="Proposed rules">
+      <Typography variant="subtitle2" sx={{ mt: 1 }}>{rules.length === 1 ? "1 rule" : `${rules.length} rules`}</Typography>
+      <Box sx={{ overflow: "auto", maxHeight: 440, mt: 0.5 }}><Table size="small" stickyHeader aria-label="Proposed rules">
         <TableHead><TableRow>{ticking && <TableCell>Send</TableCell>}{["#", "Source", "Destination", "Service"].map(t => <TableCell key={t}>{t}</TableCell>)}</TableRow></TableHead>
         <TableBody>{rules.map((r, i) => <TableRow key={i}>
           {ticking && <TableCell padding="checkbox"><Checkbox size="small" checked={!unticked.has(i + 1)} inputProps={{ "aria-label": `Send rule ${i + 1}` }}

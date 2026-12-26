@@ -221,7 +221,11 @@ final class PolicyInsightsObservedNarrowerFacts {
         return switch (cell) { case SOURCE -> Dimension.SOURCE; case DESTINATION -> Dimension.DESTINATION; case SERVICE -> Dimension.SERVICE; case APPLICATION -> null; };
     }
 
-    /** One stored entry as a range: {@code a.b.c.d/n} or {@code tcp/80-90}, {@code udp/53}; anything else is an {@link IllegalArgumentException}. */
+    /**
+     * One entry as a range: an address as {@code a.b.c.d/n} (the stored value sets), {@code a.b.c.d-e.f.g.h} or {@code a.b.c.d} (the
+     * proposals of an uploaded log), a service as {@code tcp/80-90} or {@code udp/53}; anything else is an
+     * {@link IllegalArgumentException}.
+     */
     static Range parse(Dimension dimension, String entry) {
         if (dimension == Dimension.SERVICE) {
             String[] part = entry.split("/", -1);
@@ -232,9 +236,25 @@ final class PolicyInsightsObservedNarrowerFacts {
             long offset = part[0].equals("udp") ? PolicyInsightsObservedNarrower.UDP_OFFSET : 0;
             return new Range(offset + from, offset + to);
         }
+        if (entry.indexOf('/') < 0) {
+            String[] ends = entry.split("-", -1);
+            if (ends.length > 2) throw new IllegalArgumentException("address entry");
+            long first = address(ends[0]);
+            // An end before the start is refused by the range itself.
+            return new Range(first, ends.length == 1 ? first : address(ends[1]));
+        }
         String[] part = entry.split("/", -1);
         if (part.length != 2) throw new IllegalArgumentException("address entry");
-        String[] octets = part[0].split("\\.", -1);
+        long address = address(part[0]);
+        int prefix = Integer.parseInt(part[1]);
+        if (prefix < 0 || prefix > 32) throw new IllegalArgumentException("address entry");
+        long size = 1L << (32 - prefix);
+        if (address % size != 0) throw new IllegalArgumentException("address entry");
+        return new Range(address, address + size - 1);
+    }
+
+    private static long address(String text) {
+        String[] octets = text.split("\\.", -1);
         if (octets.length != 4) throw new IllegalArgumentException("address entry");
         long address = 0;
         for (String octet : octets) {
@@ -242,11 +262,7 @@ final class PolicyInsightsObservedNarrowerFacts {
             if (value < 0 || value > 255) throw new IllegalArgumentException("address entry");
             address = (address << 8) | value;
         }
-        int prefix = Integer.parseInt(part[1]);
-        if (prefix < 0 || prefix > 32) throw new IllegalArgumentException("address entry");
-        long size = 1L << (32 - prefix);
-        if (address % size != 0) throw new IllegalArgumentException("address entry");
-        return new Range(address, address + size - 1);
+        return address;
     }
 
     private static long port(String text) {

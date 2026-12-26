@@ -22,9 +22,14 @@ The relation is still complete while an uploaded log is read. This design uses i
 |---|---|---|
 | Eligibility | `RuleTighteningAnalysis` | Check Point or Palo Alto, rule-complete snapshot, enabled allow rule, every cell resolved. Anything else is `NOT_ELIGIBLE` with a reason |
 | Attribution | `RuleTighteningAnalysis` | Only the log's own rule identity (id, uuid, or a name one rule has; surrounding spaces ignored). The lookup engine does not guess. When the action column is mapped, only accept words count and known drop words are left out; `encrypt` and `decrypt` are not accepted |
-| Synthesis | `RuleTightening` | Two rules join only when equal in two of three cells. Six join orders, smallest result, fixed tie-break. Not a proven global minimum |
+| Synthesis | `RuleTightening` | Two rules join only when equal in two of three cells. Six join orders, smallest result, fixed tie-break. Not a proven global minimum. Entries are written as below |
 | Validation | `RuleTighteningValidator` | Reads the written entries again and looks for a counterexample: outside the original rule, a combination that was not observed, an observed relation that is lost |
 | Later rules | `RuleTighteningDownstream` | Which allow rules below would still pass the traffic once the broad rule is removed |
+
+**Entries** (wish of the person running the contributor seat, 2026-12-26). One run of consecutive observed addresses is one entry,
+`192.0.2.10-192.0.2.20`; a single address has no suffix, `192.0.2.10`; a run that happens to be a whole subnet is a range too. A
+gap is never bridged. Services are `tcp/80-90` and `udp/53`. This holds for `proposedRules`, `singleRule` and the `narrowing`
+options; the usage ledger's stored value sets and I14 keep CIDR blocks, and every reader of entries accepts CIDR as well.
 
 ## 3. Answers
 
@@ -96,8 +101,13 @@ remains the answer is `NO_TRAFFIC_OBSERVED` with `ONLY_UNANSWERED_FLOWS`. The fl
 
 ## 4. Limits
 
-Defaults: 200,000 distinct relations, 50 proposed rules (`maxRules` 1 to 500), 200 entries per cell, 30 days. Upload limits are those
-of the offline analysis. The rule and entry limits apply to each option of `narrowing` on its own.
+Defaults: 200,000 distinct relations, 500 proposed rules (`maxRules` 1 to 500), 200 entries (ranges) per cell, 30 days. Upload limits
+are those of the offline analysis. The rule and entry limits apply to each option of `narrowing` on its own.
+
+Wish of the person running the contributor seat, 2026-12-26: a result of more than 50 rules is computed, validated, shown, exported
+and tickable like any other (the default was 50), and no text tells the person to do a large result by hand; it says to choose a
+smaller part where one is available, or to analyse a shorter period or fewer rows. The screen shows the number of rules in a
+scrolling table. The plan text of a send to approval stays at 2000 characters: a longer choice is refused, and fewer rules are ticked.
 
 ## 5. Not covered
 

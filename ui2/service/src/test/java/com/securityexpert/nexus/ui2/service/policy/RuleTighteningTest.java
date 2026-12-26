@@ -42,9 +42,9 @@ class RuleTighteningTest {
         var result = RuleTightening.synthesize(fourRelations(), Limits.DEFAULT);
         assertTrue(result.withinLimits()); assertEquals(3, result.rulesNeeded());
         assertEquals(List.of(
-            new Proposed(List.of("192.0.2.10/31"), List.of("198.51.100.10/32"), List.of("tcp/443")),
-            new Proposed(List.of("192.0.2.20/32"), List.of("198.51.100.20/32"), List.of("tcp/1521")),
-            new Proposed(List.of("192.0.2.30/32"), List.of("198.51.100.30/32"), List.of("tcp/22"))), result.rules());
+            new Proposed(List.of("192.0.2.10-192.0.2.11"), List.of("198.51.100.10"), List.of("tcp/443")),
+            new Proposed(List.of("192.0.2.20"), List.of("198.51.100.20"), List.of("tcp/1521")),
+            new Proposed(List.of("192.0.2.30"), List.of("198.51.100.30"), List.of("tcp/22"))), result.rules());
         assertEquals(BigInteger.valueOf(4), size(result.rules()));
         assertEquals(List.of(PASS, PASS, PASS), results(validate(result.rules(), fourRelations(), ANY)));
     }
@@ -61,7 +61,7 @@ class RuleTighteningTest {
     @Test void aGapInAddressesOrPortsIsNeverFilled() {
         var result = RuleTightening.synthesize(Set.of(flow("192.0.2.10", "198.51.100.1", 80), flow("192.0.2.15", "198.51.100.1", 80),
             flow("192.0.2.10", "198.51.100.1", 82), flow("192.0.2.15", "198.51.100.1", 82)), Limits.DEFAULT);
-        assertEquals(List.of(new Proposed(List.of("192.0.2.10/32", "192.0.2.15/32"), List.of("198.51.100.1/32"), List.of("tcp/80", "tcp/82"))), result.rules());
+        assertEquals(List.of(new Proposed(List.of("192.0.2.10", "192.0.2.15"), List.of("198.51.100.1"), List.of("tcp/80", "tcp/82"))), result.rules());
     }
 
     @Test void tcpAndUdpOfOnePortStayApart() {
@@ -111,11 +111,46 @@ class RuleTighteningTest {
 
     @Test void unreadableProposalsAreIndeterminateNeverPassed() {
         var observed = Set.of(flow("192.0.2.1", "198.51.100.1", 443)); var one = List.of("198.51.100.1/32"); var port = List.of("tcp/443");
-        for (var bad : List.of(new Proposed(List.of("192.0.2.1/24"), one, port), new Proposed(List.of("192.0.2.1"), one, port), new Proposed(List.of(), one, port),
+        for (var bad : List.of(new Proposed(List.of("192.0.2.1/24"), one, port), new Proposed(List.of("192.0.2.1-"), one, port), new Proposed(List.of(), one, port),
                 new Proposed(List.of("any"), one, port), new Proposed(List.of("192.0.2.1/32", "192.0.2.0/24"), one, port), new Proposed(List.of("192.0.2.1/32"), one, List.of("icmp/8")),
                 new Proposed(List.of("192.0.2.1/32"), one, List.of("tcp/500-400")), new Proposed(List.of("192.0.2.1/32"), one, List.of("tcp/70000"))))
             assertEquals(List.of(INDETERMINATE, INDETERMINATE, INDETERMINATE), results(validate(List.of(bad), observed, ANY)), bad.toString());
         assertEquals(INDETERMINATE, validate(List.of(), observed, ANY).get(0).result());
+    }
+
+    @Test void consecutiveAddressesAreOneRangeAndAGapSeparatesThem() {
+        var observed = new HashSet<Flow>();
+        // .0 to .3 is a whole subnet and is still written as a range; .4 is missing; .5 stands alone.
+        for (int last : new int[] {0, 1, 2, 3, 5}) observed.add(flow("192.0.2." + last, "198.51.100.1", 443));
+        var result = RuleTightening.synthesize(observed, Limits.DEFAULT);
+        assertEquals(List.of(new Proposed(List.of("192.0.2.0-192.0.2.3", "192.0.2.5"), List.of("198.51.100.1"), List.of("tcp/443"))), result.rules());
+        assertEquals(List.of(PASS, PASS, PASS), results(validate(result.rules(), observed, ANY)));
+        var bridged = List.of(new Proposed(List.of("192.0.2.0-192.0.2.5"), List.of("198.51.100.1"), List.of("tcp/443")));
+        assertEquals(List.of(PASS, FAIL, PASS), results(validate(bridged, observed, ANY)));
+    }
+
+    @Test void rangesAtBothEndsOfTheAddressSpace() {
+        var observed = Set.of(flow("0.0.0.0", "198.51.100.1", 443), flow("0.0.0.1", "198.51.100.1", 443),
+            flow("255.255.255.254", "198.51.100.1", 443), flow("255.255.255.255", "198.51.100.1", 443));
+        var result = RuleTightening.synthesize(observed, Limits.DEFAULT);
+        assertEquals(List.of("0.0.0.0-0.0.0.1", "255.255.255.254-255.255.255.255"), result.rules().get(0).source());
+        assertEquals(List.of(PASS, PASS, PASS), results(validate(result.rules(), observed, ANY)));
+    }
+
+    @Test void bothParsersReadRangesSingleAddressesAndBlocksAndRefuseTheRest() {
+        var dimension = PolicyInsightsObservedNarrower.Dimension.SOURCE;
+        var observed = Set.of(flow("192.0.2.8", "198.51.100.1", 443), flow("192.0.2.9", "198.51.100.1", 443));
+        for (String good : new String[] {"192.0.2.8-192.0.2.9", "192.0.2.8/31"}) {
+            assertEquals(new PolicyInsightsObservedNarrower.Range(ip("192.0.2.8"), ip("192.0.2.9")), PolicyInsightsObservedNarrowerFacts.parse(dimension, good));
+            assertEquals(List.of(PASS, PASS, PASS), results(validate(List.of(new Proposed(List.of(good), List.of("198.51.100.1"), List.of("tcp/443"))), observed, ANY)));
+        }
+        assertEquals(new PolicyInsightsObservedNarrower.Range(ip("192.0.2.8"), ip("192.0.2.8")), PolicyInsightsObservedNarrowerFacts.parse(dimension, "192.0.2.8"));
+        for (String bad : new String[] {"", "192.0.2", "192.0.2.256", "192.0.2.9-192.0.2.8", "192.0.2.8-", "-192.0.2.8", "192.0.2.8-9",
+                "192.0.2.8-192.0.2.9-192.0.2.10", "192.0.2.8-192.0.2.9/31", "192.0.2.8/"}) {
+            assertThrows(IllegalArgumentException.class, () -> PolicyInsightsObservedNarrowerFacts.parse(dimension, bad), bad);
+            var rules = List.of(new Proposed(List.of(bad), List.of("198.51.100.1"), List.of("tcp/443")));
+            assertEquals(INDETERMINATE, validate(rules, observed, ANY).get(0).result(), bad);
+        }
     }
 
     @Test void passingALimitProposesNothingInsteadOfWidening() {
