@@ -7,6 +7,7 @@ import com.securityexpert.nexus.ui2.jobs.diagnostic.CitrixAdcCommandMeasurement;
 import com.securityexpert.nexus.ui2.jobs.diagnostic.F5BigIpCommandMeasurement;
 import com.securityexpert.nexus.ui2.jobs.diagnostic.F5BigIpSshMeasurement;
 import com.securityexpert.nexus.ui2.jobs.diagnostic.NexusCommandMeasurement;
+import com.securityexpert.nexus.ui2.jobs.diagnostic.RouterCommandTrial;
 import com.securityexpert.nexus.ui2.platform.DeviceEnrollmentState;
 
 /**
@@ -16,12 +17,15 @@ import com.securityexpert.nexus.ui2.platform.DeviceEnrollmentState;
  * topology source is registered {@code DRAFT} and has no enrollment confirm, so its own measurement, and nothing else, may run
  * while it is {@code DRAFT}: the capability must be one of these, the device's vendor token must be that capability's own and
  * the device must not be disabled. The SSH form of the F5 measurement (PO 2026-12-24,
- * PO_DECISION_RECORD_2026_12_24_F5_SSH_MEASUREMENT.md) is admitted the same way: the same unit, the same vendor token.
+ * PO_DECISION_RECORD_2026_12_24_F5_SSH_MEASUREMENT.md) is admitted the same way: the same unit, the same vendor token. The
+ * router command trial (PO 2026-12-26, PO_DECISION_RECORD_2026_12_26_ROUTER_READ_COMMANDS.md) is admitted the same way for a
+ * {@code DRAFT} router of either kind: a router has no enrollment confirm either.
  * {@link DeviceEnrollmentState#permitsReadCollection()} is not widened (EC-J2).
  *
  * <p>This class holds no role check: the measurement is started by a security_admin only, which the diagnostics route's
- * controller enforces before it reaches the four measurement services, the only callers of {@link
- * JobAdmissionService#submitTopologyMeasurement}.</p>
+ * controller enforces before it reaches the measurement services, the only callers of {@link
+ * JobAdmissionService#submitTopologyMeasurement}. The diagnostics route also admits the masked persona for the approved reads
+ * (PO_DECISION_RECORD_2026_12_25_AIVIEW_STARTS_APPROVED_READS).</p>
  */
 public final class TopologyMeasurementTargets {
     private TopologyMeasurementTargets() {}
@@ -36,6 +40,7 @@ public final class TopologyMeasurementTargets {
     /** True only for one of the measurement capabilities against a not disabled {@code DRAFT} device of its own vendor. */
     public static boolean isDraftTarget(String capabilityId, String vendorHint, DeviceEnrollmentState state, boolean disabled) {
         if (capabilityId == null || vendorHint == null || disabled || state != DeviceEnrollmentState.DRAFT) return false;
+        if (RouterCommandTrial.CAPABILITY.equals(capabilityId)) return RouterCommandTrial.VENDORS.contains(vendorHint);
         return vendorHint.equals(VENDOR_BY_CAPABILITY.get(capabilityId));
     }
 

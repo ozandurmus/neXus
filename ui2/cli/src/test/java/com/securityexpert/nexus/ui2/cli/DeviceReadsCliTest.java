@@ -84,6 +84,25 @@ class DeviceReadsCliTest {
         }
     }
 
+    /** The router command trial: the typed intent only, on the diagnostics route. */
+    @Test
+    void theRouterTrialSendsOnlyTheJobTypeAndTheDevice(@TempDir Path home) throws Exception {
+        try (RecordingServer server = new RecordingServer(202, "{\"job_id\":\"job-1\"}")) {
+            NexusSessionCli cli = server.cli(home);
+            int[] exit = new int[1];
+            run(cli, exit, "router-command-trial", "dev-1");
+            assertEquals(0, exit[0]);
+            assertEquals(List.of("POST /api/v2/diagnostics"), server.lines());
+            assertEquals("{\"job_type\":\"router_command_trial\",\"device_id\":\"dev-1\"}", server.seen.get(0).body());
+            for (String[] command : new String[][] {{"router-command-trial"}, {"router-command-trial", " "},
+                    {"router-command-trial", "dev-1", "show version"}}) {
+                run(cli, exit, command);
+                assertEquals(2, exit[0], String.join(" ", command));
+            }
+            assertEquals(1, server.seen.size());
+        }
+    }
+
     @Test
     void aRefusalIsPrintedWithTheServersWordsAndANonZeroExit(@TempDir Path home) throws Exception {
         for (int[] pair : new int[][] {{404, 1}, {403, 3}}) {
