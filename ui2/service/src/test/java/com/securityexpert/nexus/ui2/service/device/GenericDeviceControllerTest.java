@@ -261,6 +261,16 @@ class GenericDeviceControllerTest {
         String all = response.body().toString();
         assertFalse(all.contains(HOST), "no hostname");
         assertFalse(all.contains(ADDRESS), "no address");
+        assertNull(((Map<String, Object>) rows.get(0).get("last_job")).get("reason_words"));
+
+        // A login that sent no password is a failed job with its own words, for the screen and the CLI.
+        when(jobs.findMostRecentByTargetDeviceId("lb-1")).thenReturn(Optional.of(new JobRow("job-3", "device_confirm_f5_bigip",
+                "lb-1", "read", "FAILED", null, 1, null, "LOGIN_QUESTION_NOT_ANSWERED_ECHO", "device", "lb-1")));
+        var asked = (Map<String, Object>) rows(controller.list(request(true)).getBody()).get(0).get("last_job");
+        assertEquals("FAILED", asked.get("state"));
+        assertEquals("LOGIN_QUESTION_NOT_ANSWERED_ECHO", asked.get("reason"));
+        assertEquals("the unit asked a question that is not answered; no password was sent (visible answer)",
+                asked.get("reason_words"));
     }
 
     @Test

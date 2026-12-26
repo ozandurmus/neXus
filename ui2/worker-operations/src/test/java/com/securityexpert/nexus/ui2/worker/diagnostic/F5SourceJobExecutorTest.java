@@ -289,6 +289,67 @@ class F5SourceJobExecutorTest {
                 null, null, null);
     }
 
+    /** The unit asks {@code questions} instead of one hidden password question; returns what it received. */
+    private List<List<String>> unitAsks(String instruction, boolean echo, String... questions) {
+        List<List<String>> received = new java.util.concurrent.CopyOnWriteArrayList<>();
+        server.setUserAuthFactories(List.of(org.apache.sshd.server.auth.keyboard.UserAuthKeyboardInteractiveFactory.INSTANCE));
+        server.setKeyboardInteractiveAuthenticator(
+                new org.apache.sshd.server.auth.keyboard.KeyboardInteractiveAuthenticator() {
+                    @Override public org.apache.sshd.server.auth.keyboard.InteractiveChallenge generateChallenge(
+                            org.apache.sshd.server.session.ServerSession session, String user, String lang, String methods) {
+                        var challenge = new org.apache.sshd.server.auth.keyboard.InteractiveChallenge();
+                        challenge.setInteractionName("");
+                        challenge.setInteractionInstruction(instruction);
+                        challenge.setLanguageTag("");
+                        for (String question : questions) challenge.addPrompt(question, echo);
+                        return challenge;
+                    }
+
+                    @Override public boolean authenticate(org.apache.sshd.server.session.ServerSession session, String user,
+                            List<String> responses) {
+                        received.add(List.copyOf(responses));
+                        return false;
+                    }
+                });
+        return received;
+    }
+
+    private void assertLoginWord(String word) {
+        verify(attempts).writeOutcome("attempt-0", 1L, "EXPECTATION_UNMET", "LOGIN_QUESTION_NOT_ANSWERED " + word, false,
+                null, null, null);
+    }
+
+    @Test
+    void aConfirmThatMeetsTwoQuestionsSendsNoPasswordOpensNoAlertAndSaysWhy() {
+        var received = unitAsks("", false, "Password: ", "Token: ");
+
+        confirm();
+
+        assertEquals(List.of(), received);
+        assertEquals(0, device.passwordChecks.get());
+        assertFinished(JobState.FAILED, "confirm_failed", "LOGIN_QUESTION_NOT_ANSWERED_PROMPTS_2");
+        assertLoginWord("prompts=2");
+        assertNotConfirmed();
+        verify(alerts, never()).recordAuthenticationFailure(anyString(), anyString(), anyString(), anyString());
+        verify(alerts, never()).closeOnSuccess(anyString());
+    }
+
+    @Test
+    void aReadThatMeetsAPasswordChangeSendsNoPasswordAndOpensNoAlert() {
+        enrolledUnit();
+        var received = unitAsks("Your password has expired.", false, "Password: ");
+
+        read();
+
+        assertEquals(List.of(), received);
+        assertEquals(List.of(), device.commands);
+        assertEquals(RunState.FAILED, storage.state);
+        assertEquals("LOGIN_QUESTION_NOT_ANSWERED_CHANGE_TEXT", storage.failureCode);
+        assertReadFinished(JobState.FAILED, "LOGIN_QUESTION_NOT_ANSWERED_CHANGE_TEXT");
+        assertLoginWord("change_text");
+        verify(alerts, never()).recordAuthenticationFailure(anyString(), anyString(), anyString(), anyString());
+    }
+
     @Test
     void aJobClaimedAgainNeverLogsInASecondTime() {
         password = UUID.randomUUID().toString();

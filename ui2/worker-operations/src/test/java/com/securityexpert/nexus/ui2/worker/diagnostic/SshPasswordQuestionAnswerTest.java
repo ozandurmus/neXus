@@ -57,6 +57,35 @@ class SshPasswordQuestionAnswerTest {
 
     private record Prompt(String text, boolean echo) { }
 
+    /** keyboard-interactive that answers a refused response with the same question again, inside one request. */
+    private static final class AsksAgain implements UserAuthFactory {
+        @Override public String getName() {
+            return UserAuthKeyboardInteractiveFactory.NAME;
+        }
+
+        @Override public org.apache.sshd.server.auth.UserAuth createUserAuth(ServerSession session) {
+            return new org.apache.sshd.server.auth.keyboard.UserAuthKeyboardInteractive() {
+                private boolean askedAgain;
+
+                @Override protected Boolean doAuth(org.apache.sshd.common.util.buffer.Buffer buffer, boolean init)
+                        throws Exception {
+                    Boolean result = super.doAuth(buffer, init);
+                    if (init || Boolean.TRUE.equals(result) || askedAgain) return result;
+                    askedAgain = true;
+                    var question = session.createBuffer(org.apache.sshd.common.SshConstants.SSH_MSG_USERAUTH_INFO_REQUEST);
+                    question.putString("");
+                    question.putString("");
+                    question.putString("");
+                    question.putInt(1);
+                    question.putString("Password: ");
+                    question.putBoolean(false);
+                    session.writePacket(question);
+                    return null;
+                }
+            };
+        }
+    }
+
     private final String password = UUID.randomUUID().toString();
     private String given = password;
     private final List<Prompt> prompts = new ArrayList<>(List.of(new Prompt("Password: ", false)));
@@ -64,6 +93,7 @@ class SshPasswordQuestionAnswerTest {
     private final AtomicInteger passwordRequests = new AtomicInteger();
     private final AtomicInteger changeRequests = new AtomicInteger();
     private boolean changeRequired;
+    private String instruction = "";
 
     @TempDir Path temporary;
     private SshServer server;
@@ -80,7 +110,7 @@ class SshPasswordQuestionAnswerTest {
                     String subMethods) {
                 var challenge = new InteractiveChallenge();
                 challenge.setInteractionName("");
-                challenge.setInteractionInstruction("");
+                challenge.setInteractionInstruction(instruction);
                 challenge.setLanguageTag("");
                 prompts.forEach(prompt -> challenge.addPrompt(prompt.text(), prompt.echo()));
                 return challenge;
@@ -178,7 +208,7 @@ class SshPasswordQuestionAnswerTest {
     void twoPromptsAreNotAnswered() {
         offer(PASSWORD, QUESTION);
         prompts.add(new Prompt("Token: ", false));
-        assertEquals("AUTH_FAILED offered=password,keyboard-interactive", refusal(connect(ANSWERING)));
+        assertEquals("LOGIN_QUESTION_NOT_ANSWERED prompts=2", refusal(connect(ANSWERING)));
         assertEquals(List.of(), answers);
         assertEquals(0, passwordRequests.get());
     }
@@ -187,7 +217,7 @@ class SshPasswordQuestionAnswerTest {
     void aPromptWithEchoOnIsNotAnswered() {
         offer(QUESTION);
         prompts.set(0, new Prompt("Password: ", true));
-        assertEquals("AUTH_FAILED offered=keyboard-interactive", refusal(connect(ANSWERING)));
+        assertEquals("LOGIN_QUESTION_NOT_ANSWERED echo", refusal(connect(ANSWERING)));
         assertEquals(List.of(), answers);
     }
 
@@ -195,15 +225,33 @@ class SshPasswordQuestionAnswerTest {
     void aNewPasswordQuestionIsNotAnswered() {
         offer(QUESTION);
         prompts.set(0, new Prompt("New password: ", false));
-        assertEquals("AUTH_FAILED offered=keyboard-interactive", refusal(connect(ANSWERING)));
+        assertEquals("LOGIN_QUESTION_NOT_ANSWERED change_question", refusal(connect(ANSWERING)));
         assertEquals(List.of(), answers);
+    }
+
+    @Test
+    void aPasswordChangeSaidInTheInstructionIsNotAnswered() {
+        offer(PASSWORD, QUESTION);
+        instruction = "Your password has expired.";
+        assertEquals("LOGIN_QUESTION_NOT_ANSWERED change_text", refusal(connect(ANSWERING)));
+        assertEquals(List.of(), answers);
+        assertEquals(0, passwordRequests.get());
+    }
+
+    @Test
+    void aSecondQuestionAfterAWrongPasswordStaysARefusedLogin() {
+        offer(new AsksAgain());
+        given = UUID.randomUUID().toString();
+        assertEquals("AUTH_FAILED offered=keyboard-interactive second_question", refusal(connect(ANSWERING)));
+        assertEquals(1, answers.size(), "the second question is not answered");
     }
 
     @Test
     void aPasswordChangeRequestOfThePasswordMethodIsNotAnswered() {
         offer(PASSWORD);
         changeRequired = true;
-        assertEquals("AUTH_FAILED offered=password", refusal(connect(ANSWERING)));
+        // The library asks for the new password as a question, after the password was sent.
+        assertEquals("AUTH_FAILED offered=password second_question", refusal(connect(ANSWERING)));
         assertEquals(1, passwordRequests.get());
         assertEquals(0, changeRequests.get());
     }
@@ -230,6 +278,10 @@ class SshPasswordQuestionAnswerTest {
         offer(QUESTION);
         assertEquals("AUTH_FAILED", refusal(connect(UnaryOperator.identity())));
         assertEquals("AUTH_FAILED", refusal(connect(SshExecTransport::withSingleLoginAttempt)));
+        assertEquals(List.of(), answers);
+
+        prompts.add(new Prompt("Token: ", false));
+        assertEquals("AUTH_FAILED", refusal(connect(UnaryOperator.identity())), "no question word without the opt-in");
         assertEquals(List.of(), answers);
     }
 

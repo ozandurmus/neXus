@@ -301,6 +301,36 @@ class RouterCommandTrialJobExecutorTest {
                     org.mockito.ArgumentMatchers.eq(false), org.mockito.ArgumentMatchers.isNull(),
                     org.mockito.ArgumentMatchers.isNull(), org.mockito.ArgumentMatchers.isNull());
         }
+
+        @Test
+        void aLoginThatAsksTwoThingsSendsNoPasswordAndIsNotARefusedLogin() throws IOException {
+            server.setUserAuthFactories(
+                    List.of(org.apache.sshd.server.auth.keyboard.UserAuthKeyboardInteractiveFactory.INSTANCE));
+            server.setKeyboardInteractiveAuthenticator(
+                    new org.apache.sshd.server.auth.keyboard.KeyboardInteractiveAuthenticator() {
+                        @Override public org.apache.sshd.server.auth.keyboard.InteractiveChallenge generateChallenge(
+                                org.apache.sshd.server.session.ServerSession session, String username, String lang,
+                                String subMethods) {
+                            var challenge = new org.apache.sshd.server.auth.keyboard.InteractiveChallenge();
+                            challenge.setInteractionName("");
+                            challenge.setInteractionInstruction("");
+                            challenge.setLanguageTag("");
+                            challenge.addPrompt("Password: ", false);
+                            challenge.addPrompt("Code: ", false);
+                            return challenge;
+                        }
+
+                        @Override public boolean authenticate(org.apache.sshd.server.session.ServerSession session,
+                                String username, List<String> responses) {
+                            throw new AssertionError("an answer was sent");
+                        }
+                    });
+
+            run();
+
+            assertEquals(List.of(), device.commands);
+            assertFinished(JobState.FAILED, "LOGIN_QUESTION_NOT_ANSWERED_PROMPTS_2");
+        }
     }
 
     // ---- guard, outcomes and limits over a scripted transport ----

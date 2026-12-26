@@ -498,9 +498,22 @@ function windowExpiredQueuedLabel(minutes: number): string {
     + "The approval window ended first; request a new approval if the failover is still wanted.";
 }
 
+/**
+ * The words of an F5 login that ended on a question before the password was sent (job reason
+ * `LOGIN_QUESTION_NOT_ANSWERED_<word>`); null for every other code. The same words as the server's `reason_words`.
+ */
+export function loginQuestionWords(code: string): string | null {
+  const word = /^LOGIN_QUESTION_NOT_ANSWERED_(PROMPTS_[0-9]{1,3}|ECHO|CHANGE_QUESTION|CHANGE_TEXT|SECOND_QUESTION)$/.exec(code)?.[1];
+  if (!word) return null;
+  const why = word === "ECHO" ? "visible answer" : word.startsWith("CHANGE_") ? "password change" : "more than one question";
+  return `the unit asked a question that is not answered; no password was sent (${why})`;
+}
+
 export function readinessReasonLabel(code: string | null | undefined): string {
   const value = (code ?? "").trim();
   if (!value) return "UNKNOWN";
+  const question = loginQuestionWords(value);
+  if (question) return question;
   const unavailable = /^COMMAND_UNAVAILABLE:([A-Z0-9_]+):(.+)$/.exec(value);
   if (unavailable) return unavailableReadLabel(unavailable[1], unavailable[2]);
   const partial = /^partial:([A-Z0-9_]+)$/.exec(value);
