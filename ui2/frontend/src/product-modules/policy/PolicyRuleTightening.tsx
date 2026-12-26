@@ -123,6 +123,10 @@ const SEND_WORDS: Readonly<Record<string, string>> = {
   CLEANUP_VENDOR_UNSUPPORTED: "Cleanup runs are recorded for Check Point and Palo Alto only.",
   SNAPSHOT_NOT_COMPLETE: "The stored policy is not completely collected.",
 };
+/** A single rule has no rules to untick, so the usual advice does not fit it; {@code several} says whether the other option exists. */
+const oneRuleTooLong = (several: boolean) => several
+  ? "This one rule is too long for one plan. Choose the several rules option and tick fewer rules, or use the CSV export."
+  : "This rule is too long for one plan. Use the CSV export.";
 function sendFailure(failure: unknown): string {
   const { status, body } = failure as { status?: number; body?: { code?: string; error?: string } };
   if (isPolicyBusy(failure)) return POLICY_BUSY_MESSAGE;
@@ -179,7 +183,10 @@ function SendToApproval({ analysed, target, option, positions, gaps, portsMayCha
       if (!answer?.cleanupRun?.runId) setError("The answer could not be read. Check Cleanup runs before you send again.");
       else { onSent(answer.cleanupRun.runId); setOpen(false); }
     } catch (failure) {
-      setError(sendFailure(failure));
+      const { body } = failure as { body?: { code?: string; error?: string } };
+      // With one proposed rule there is no choice of options: it is sent as the several rules, with nothing to untick.
+      setError((option === "single" || several.length === 1) && (body?.code ?? body?.error) === "PLAN_TOO_LARGE"
+        ? oneRuleTooLong(several.length > 1) : sendFailure(failure));
     } finally { sending.current = false; setBusy(false); }
   };
 
@@ -275,9 +282,11 @@ function Result({ analysed, target, busy, onLeaveOut }: {
         <FormControlLabel value="single" control={<Radio size="small" />} disabled={!one?.selectable}
           label={`One rule: ${one?.selectable ? "opens only what was observed" : `not available, it would open ${wholeNumber(one?.unobservedCombinations)} combinations that were not observed`}`} />
       </RadioGroup>}
-      <Typography variant="subtitle2" sx={{ mt: 1 }}>{rules.length === 1 ? "1 rule" : `${rules.length} rules`}</Typography>
+      <Typography variant="subtitle2" sx={{ mt: 1 }}>{rules.length === 1 ? "1 rule" : `${rules.length} rules`}{ticking && positions.length < several.length ? `, ${positions.length} ticked` : ""}</Typography>
       <Box sx={{ overflow: "auto", maxHeight: 440, mt: 0.5 }}><Table size="small" stickyHeader aria-label="Proposed rules">
-        <TableHead><TableRow>{ticking && <TableCell>Send</TableCell>}{["#", "Source", "Destination", "Service"].map(t => <TableCell key={t}>{t}</TableCell>)}</TableRow></TableHead>
+        <TableHead><TableRow>{ticking && <TableCell padding="checkbox" sx={{ whiteSpace: "nowrap" }}>
+          <Checkbox size="small" checked={positions.length === several.length} indeterminate={positions.length > 0 && positions.length < several.length}
+            inputProps={{ "aria-label": "Send all rules" }} onChange={() => setUnticked(new Set(positions.length === several.length ? positions : []))} />Send</TableCell>}{["#", "Source", "Destination", "Service"].map(t => <TableCell key={t}>{t}</TableCell>)}</TableRow></TableHead>
         <TableBody>{rules.map((r, i) => <TableRow key={i}>
           {ticking && <TableCell padding="checkbox"><Checkbox size="small" checked={!unticked.has(i + 1)} inputProps={{ "aria-label": `Send rule ${i + 1}` }}
             onChange={e => tick(i + 1, e.target.checked)} /></TableCell>}<TableCell>{i + 1}</TableCell>

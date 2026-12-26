@@ -328,6 +328,57 @@ describe("Send to approval", () => {
     expect(await exportCsv("Export rules (CSV)")).toBe([HEADER, ROW_1].join("\r\n"));
   });
 
+  it("unticks all, then sends and exports only the two ticked rules", async () => {
+    const { sent } = mountSend(three());
+    await analyse();
+    await screen.findByRole("table", { name: "Proposed rules" });
+    const all = () => screen.getByRole("checkbox", { name: "Send all rules" }) as HTMLInputElement;
+    expect(all().checked).toBe(true);
+    expect(screen.getByText("3 rules")).toBeTruthy();
+    fireEvent.click(all());
+    expect(all().checked).toBe(false);
+    expect(screen.getByText("3 rules, 0 ticked")).toBeTruthy();
+    await waitFor(() => expect(screen.getByRole("button", { name: "Export 0 of 3 rules (CSV)" })).toBeDisabled());
+    expect(screen.getByRole("button", { name: "Send to approval" })).toBeDisabled();
+    fireEvent.click(screen.getByRole("checkbox", { name: "Send rule 1" }));
+    fireEvent.click(screen.getByRole("checkbox", { name: "Send rule 3" }));
+    expect(all().getAttribute("data-indeterminate")).toBe("true");
+    expect(screen.getByText("3 rules, 2 ticked")).toBeTruthy();
+    expect(await exportCsv("Export 2 of 3 rules (CSV)")).toBe([HEADER, ROW_1, ROW_3].join("\r\n"));
+    const dialog = await openDialog();
+    writeReason(dialog);
+    await waitFor(() => expect(within(dialog).getByRole("button", { name: "Send" })).toBeEnabled());
+    fireEvent.click(within(dialog).getByRole("button", { name: "Send" }));
+    await screen.findByText(/a cleanup run was created/);
+    expect(sent[0].mapping).toMatchObject({ choice: "SEVERAL", positions: "1,3" });
+  });
+
+  it("ticks all again from a partial choice", async () => {
+    mountSend(three());
+    await analyse();
+    fireEvent.click(await screen.findByRole("checkbox", { name: "Send rule 2" }));
+    fireEvent.click(screen.getByRole("checkbox", { name: "Send all rules" }));
+    expect((screen.getByRole("checkbox", { name: "Send rule 2" }) as HTMLInputElement).checked).toBe(true);
+    expect(screen.getByText("3 rules")).toBeTruthy();
+  });
+
+  it.each<[string, number, string]>([
+    ["with a several rules option", 2, "This one rule is too long for one plan. Choose the several rules option and tick fewer rules, or use the CSV export."],
+    ["without one", 1, "This rule is too long for one plan. Use the CSV export."],
+  ])("says what to do when the one rule is too long, %s", async (_name, count, words) => {
+    const one = { selectable: true, combinations: "2", unobservedCombinations: "0", source: ["192.0.2.10"], destination: ["198.51.100.10"], service: ["tcp/443"] };
+    mountSend(sendable({ singleRule: one, proposedRules: answer().proposedRules!.slice(0, count) }), { code: "PLAN_TOO_LARGE", error: "PLAN_TOO_LARGE" }, 409);
+    await analyse();
+    await screen.findByRole("table", { name: "Proposed rules" });
+    // With one proposed rule there is nothing to choose between: the single rule is sent as that one rule.
+    if (count > 1) fireEvent.click(screen.getByRole("radio", { name: /^One rule/ }));
+    const dialog = await openDialog();
+    writeReason(dialog);
+    await waitFor(() => expect(within(dialog).getByRole("button", { name: "Send" })).toBeEnabled());
+    fireEvent.click(within(dialog).getByRole("button", { name: "Send" }));
+    await waitFor(() => expect(dialog.textContent).toContain(words));
+  });
+
   it.each([
     ["RESULT_CHANGED", "Run the analysis again"],
     ["PLAN_TOO_LARGE", "Choose fewer rules"],
