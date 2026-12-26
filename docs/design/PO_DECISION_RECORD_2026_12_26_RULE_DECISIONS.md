@@ -72,3 +72,15 @@ These points are the implementation's reading where the method does not say; eac
 - A protected group is judged member by member: one member inside a protected network makes the rule protected.
 - "That earlier rule is itself decided" reads the earlier rule's answer of the first pass, so a chain of covered rules waits.
 - A `COVERED_BY_EARLIER_RULE` answer also names the covering rule in `relatedRules`.
+
+## Amendment 2026-12-27, the screen
+
+Product Owner, after seeing the live Rule decisions screen, an analysis with Fable and both screens side by side
+(translated): "OK, let us go ahead with Fable's." The design is `docs/design/RULE_DECISIONS_SCREEN_FABLE_2026_12_27.md`.
+The method and its answers do not change.
+
+What moved: the policy page's Insights tab is now two tabs, Plan and Findings. Plan shows these decisions as the work, in
+the order of work (turn on logging, disable, narrow, change the service, install and check, come back later), with Needs a
+person, Protected site and Keep folded below, one line per rule that opens in place, and ticked rules that can be copied or
+saved as CSV. Findings holds every card and queue of the former Insights tab except the Rule decisions card, unchanged. The
+old address `tab=insights&queue=decisions` opens Plan; every other `tab=insights` address opens Findings.

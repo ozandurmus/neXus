@@ -85,8 +85,8 @@ describe("unused is judged from the manager's own counter", () => {
 });
 
 describe("Hygiene is merged into Insights", () => {
-  it("lands the old Hygiene address on Insights, in the slug and in the legacy route", () => {
-    expect(policyTabFromSlug("hygiene")).toBe("Insights");
+  it("lands the old Hygiene address on Findings, in the slug and in the legacy route", () => {
+    expect(policyTabFromSlug("hygiene")).toBe("Findings");
     expect(rewriteLegacyRoute("?screen=policy&tab=hygiene&policy_id=p1")).toBe("screen=policy&tab=insights&policy_id=p1");
   });
   it("opens the queue that holds a finding class of the old vocabulary", () => {

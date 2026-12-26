@@ -314,20 +314,24 @@ export interface RuleDecisionRow {
   /** A decimal string: it can exceed the largest safe integer. Null with `openSpaceKnown:false` when not known. */
   openSpace: string | null; openSpaceKnown: boolean;
   hits: number | null; lastHit: string | null; logged: boolean | null;
+  /** The manager's own identifier of the rule, opaque; null when none is stored, absent from an older server. */
+  ruleUid?: string | null;
 }
 export interface RuleDecisionsPage {
   vendor: string; supported: boolean; collectedAt?: string; complete?: boolean; assessed?: number; notAssessed?: number;
   unusedDays?: number; recentDays?: number; protectedSites?: "SET" | "NOT_SET" | "UNREADABLE";
-  decisions?: { id: string; count: number }[];
+  /** `reasons` splits a decision's count by each rule's first reason; absent from an older server. */
+  decisions?: { id: string; count: number; reasons?: { id: string; count: number }[] }[];
   decision?: string; page?: number; pageSize?: number; total?: number;
   rows?: RuleDecisionRow[]; objects?: PolicyObject[];
 }
+/** `order=rule` asks for the policy's own order; an older server ignores it. */
 export const getPolicyRuleDecisions = (id: string, decision: string, page: number, q: string, days: number) =>
-  call<RuleDecisionsPage>(`/api/v2/policy/policies/${encodeURIComponent(id)}/rule-decisions?${new URLSearchParams({ decision, page: String(page), q, days: String(days) })}`, "GET");
+  call<RuleDecisionsPage>(`/api/v2/policy/policies/${encodeURIComponent(id)}/rule-decisions?${new URLSearchParams({ decision, page: String(page), q, days: String(days), order: "rule" })}`, "GET");
 
 /** One decision's list as CSV; an empty decision exports every assessed rule. */
 export async function downloadPolicyRuleDecisions(id: string, decision: string, q: string, days: number) {
-  const response = await fetch(`/api/v2/policy/policies/${encodeURIComponent(id)}/rule-decisions.csv?${new URLSearchParams({ decision, q, days: String(days) })}`, { credentials: "include" });
+  const response = await fetch(`/api/v2/policy/policies/${encodeURIComponent(id)}/rule-decisions.csv?${new URLSearchParams({ decision, q, days: String(days), order: "rule" })}`, { credentials: "include" });
   if (!response.ok) throw { status: response.status, body: await response.json().catch(() => ({ error: "Rule decisions export failed" })) } satisfies ApiError;
   return response.blob();
 }

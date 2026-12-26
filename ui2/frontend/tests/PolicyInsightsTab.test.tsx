@@ -118,10 +118,14 @@ it("computes the package sentence and the raise-to words from the service number
   expect(raiseText({ ...zero, evidenceGrade: "SUPPORTED", raiseTo: { evidenceGrade: "SUPPORTED", insightNeeds: "NONE" } })).toBe("Nothing raises this");
   expect(raiseText({ ...shadow, evidenceGrade: "INDICATED", raiseTo: { evidenceGrade: "PROVEN", insightNeeds: "VENDOR_REPORT" } })).toBe("PROVEN with the management's unused-object report");
 });
-it("is the only tab of the Judge group and has its own address slug; the old Hygiene slug lands on it", () => {
-  expect(POLICY_TAB_GROUPS.find(g => g.group === "Judge")?.tabs).toEqual(["Insights"]);
-  expect(policyTabFromSlug("insights")).toBe("Insights");
-  expect(policyTabFromSlug("hygiene")).toBe("Insights");
+it("is in the Judge group beside the Plan; the old Insights and Hygiene addresses still land", () => {
+  expect(POLICY_TAB_GROUPS.find(g => g.group === "Judge")?.tabs).toEqual(["Plan", "Findings"]);
+  expect(policyTabFromSlug("findings")).toBe("Findings");
+  expect(policyTabFromSlug("plan")).toBe("Plan");
+  expect(policyTabFromSlug("insights")).toBe("Findings");
+  expect(policyTabFromSlug("insights", "unused")).toBe("Findings");
+  expect(policyTabFromSlug("insights", "decisions")).toBe("Plan");
+  expect(policyTabFromSlug("hygiene")).toBe("Findings");
 });
 
 const union: PolicyInsight = { insightId: "33333333-3333-3333-3333-333333333333", insightType: "I3", evidenceGrade: "PROVEN", insightScope: "package",

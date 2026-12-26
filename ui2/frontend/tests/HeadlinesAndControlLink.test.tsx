@@ -64,9 +64,9 @@ describe("headline lines (review 4.3): number · noun · denominator · age, UNK
     expect(distinctRuleLines({ ...distinct, state: "NOT_COUNTED_YET", sources: [] }, now)[0].text).toBe("Distinct rules: distinct count being prepared");
   });
 
-  it("has four Policy tabs, grouped Browse · Judge; Changes moved to Changes and install (module step 8b)", () => {
+  it("has the Policy tabs, grouped Browse · Judge; Changes moved to Changes and install (module step 8b)", () => {
     expect(POLICY_TAB_GROUPS.map((g) => g.group)).toEqual(["Browse", "Judge"]);
-    expect(POLICY_TAB_GROUPS.flatMap((g) => g.tabs)).toEqual(["Rules & Containers", "Objects", "Insights"]);
+    expect(POLICY_TAB_GROUPS.flatMap((g) => g.tabs)).toEqual(["Rules & Containers", "Objects", "Plan", "Findings"]);
   });
 });
 

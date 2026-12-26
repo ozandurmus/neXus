@@ -37,7 +37,6 @@ import { PolicyRuleOrderingPanel } from "./PolicyRuleOrderingPanel";
 import { PolicyHygieneTab } from "./PolicyHygieneTab";
 import { PolicyInsightTrend } from "./PolicyInsightTrend";
 import { PolicyRiskyRules, UNKNOWN_RISKY_COUNTS, type RiskyCounts } from "./PolicyRiskyRules";
-import { PolicyRuleDecisions, UNKNOWN_DECISION_COUNTS, type DecisionCounts } from "./PolicyRuleDecisions";
 import {
   LegacyChangeListImportBanner,
   PolicySavedProposalsDrawer,
@@ -408,8 +407,6 @@ export function PolicyInsightsTab({
   const [page, setPage] = useState(0), [revision, setRevision] = useState(0);
   // Told by the one risky-rules list below, which stays mounted so that its card has counts and its own state survives a card change.
   const [riskyCounts, setRiskyCounts] = useState<RiskyCounts>(UNKNOWN_RISKY_COUNTS);
-  // The same for the rule decisions view and its card.
-  const [decisionCounts, setDecisionCounts] = useState<DecisionCounts>(UNKNOWN_DECISION_COUNTS);
   const freshnessThresholds = useFreshnessThresholds();
 
   // The highlighted row outlives the drawer: closing the detail leaves the row marked and focused.
@@ -2018,13 +2015,8 @@ export function PolicyInsightsTab({
     arrival.current.scrollIntoView?.({ block: "start" });
   });
 
-  // The next step of a rule to disable: its rows in the queue that holds its finding.
-  const openRuleInQueue = (queue: ActionQueueSlug, ruleId: string) => {
-    setRuleFilter(ruleId); setActiveView(queue); setAllScope(""); setQueuePage(0); setPage(0);
-    arrivalPending.current = true;
-  };
   /** Views that are not made of findings: the finding tools above the list do not belong to them. */
-  const ownView = activeView === "risky" || activeView === "decisions";
+  const ownView = activeView === "risky";
 
   // The age of the oldest object evidence, said above the cards; the block it belongs to is in the closed section below.
   const objectAge = data?.panObjects?.oldestCollectedAt ? snapshotFreshness(data.panObjects.oldestCollectedAt, new Date(), freshnessThresholds) : null;
@@ -2032,7 +2024,7 @@ export function PolicyInsightsTab({
   // The risky-rules list outlives a reload of the insight page: the report already read says the vendor is covered.
   const riskyListShown = baseData?.supported === true && data?.supported !== false;
 
-  return <Box role="tabpanel" aria-label="Insights">
+  return <Box role="tabpanel" aria-label="Findings">
     {data && !data.supported
       ? <Typography variant="body2" data-insights-intro="not-evaluated">Insights are not evaluated for {vendorWord(data.vendor)} policies in this phase. Nothing below is a result of nothing found.</Typography>
       : <Typography variant="body2" data-insights-intro="short">Findings read from the stored policy. Nothing is changed on a firewall.</Typography>}
@@ -2065,30 +2057,6 @@ export function PolicyInsightsTab({
       {/* Part R (§2.2): Six one-click Action Queue cards + All insights + Saved proposals */}
       <Box role="region" aria-label="Action queues" data-action-queues
         sx={{ my: 2, display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(168px, 1fr))", gap: 1 }}>
-        <Box component="button" type="button" data-queue-card="decisions" aria-pressed={activeView === "decisions"}
-          onClick={() => { setActiveView("decisions"); setAllScope(""); setQueuePage(0); }}
-          sx={{
-            textAlign: "left", p: 1.25, borderRadius: `${RADIUS.card}px`, cursor: "pointer", minHeight: 72,
-            border: `1px solid ${activeView === "decisions" ? m3.primary : m3.outlineVar}`,
-            bgcolor: activeView === "decisions" ? m3.primaryContainer : m3.scLowest,
-            color: m3.onSurface,
-            "&:focus-visible": { outline: `2px solid ${m3.primary}`, outlineOffset: 2 },
-          }}>
-          <Typography variant="caption" display="block" sx={{ fontWeight: 600, color: activeView === "decisions" ? m3.onPrimaryContainer : m3.onSurfaceVar }}>
-            Rule decisions
-          </Typography>
-          {decisionCounts.state === "UNAVAILABLE" ? <Typography variant="body2">Not available yet</Typography>
-            : decisionCounts.state === "UNSUPPORTED" ? <Typography variant="body2">Not evaluated for this vendor</Typography>
-              : <>
-                {decisionCounts.disable === null
-                  ? <StatusPill dense tone="unknown" word="UNKNOWN" />
-                  : <Typography sx={{ fontSize: 18, fontWeight: 700, fontVariantNumeric: "tabular-nums", lineHeight: "24px" }}>{formatCount(decisionCounts.disable)} disable</Typography>}
-                <Typography variant="caption" display="block" sx={{ color: m3.onSurfaceVar }}>
-                  {decisionCounts.narrow === null ? "UNKNOWN" : formatCount(decisionCounts.narrow)} narrow · {decisionCounts.wait === null ? "UNKNOWN" : formatCount(decisionCounts.wait)} wait
-                </Typography>
-              </>}
-        </Box>
-
         <Box component="button" type="button" data-queue-card="all" aria-pressed={activeView === "all"}
           onClick={() => { setActiveView("all"); setAllScope(""); setPage(0); setQueuePage(0); }}
           sx={{
@@ -2603,10 +2571,6 @@ export function PolicyInsightsTab({
       </>}
 
     </>}
-
-    {riskyListShown && <div ref={activeView === "decisions" ? arrival : undefined} data-decisions-view hidden={activeView !== "decisions"}>
-      <PolicyRuleDecisions key={policy} policy={policy} days={validDays ? days : setting.days} openRule={openRule} openQueue={openRuleInQueue} onCounts={setDecisionCounts} />
-    </div>}
 
     {riskyListShown && <div ref={activeView === "risky" ? arrival : undefined} data-risky-view hidden={activeView !== "risky"}>
       <PolicyRiskyRules policy={policy} policyIds={policyIds} days={validDays ? days : setting.days} openRule={openRule} onCounts={setRiskyCounts} />

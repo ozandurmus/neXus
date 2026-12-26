@@ -8,7 +8,7 @@ import type { ContainerSummary } from "../src/product-modules/policy/PolicyScree
 afterEach(cleanup);
 const row = (n: number, vendor: string): ContainerSummary => ({ key: `k${n}`, sourceId: "s", sourceName: "MGR-ALPHA-01", vendor, containerId: `c${n}`,
   containerName: `CONT-ALPHA-0${n}`, policyIds: ["p"], counts: { access: 12 * n, inlineLayer: 0, nat: n, other: 0, inheritedAccess: 0, inheritedNat: 0 }, gateways: ["FW-TANGO-04"], collectedAt: "2026-11-29T03:00:00Z" });
-const show = (tab: "Objects" | "Hygiene" | "Insights", rows: ContainerSummary[]) =>
+const show = (tab: "Objects" | "Hygiene" | "Insights" | "Plan", rows: ContainerSummary[]) =>
   render(<ThemeProvider theme={m3Theme}><PolicyContainerPrompt tab={tab} now={new Date("2026-11-30T04:00:00Z")} rows={rows} open={vi.fn()} /></ThemeProvider>);
 
 describe("the Insights container prompt names the vendors Insights covers", () => {
@@ -25,6 +25,12 @@ describe("the Insights container prompt names the vendors Insights covers", () =
     show("Insights", [row(1, "CP"), row(2, "ASA"), row(3, "FGT"), row(4, "PAN")]);
     expect(document.querySelectorAll("[data-insights-not-evaluated]")).toHaveLength(2);
     expect(screen.getAllByText("Insights not evaluated")).toHaveLength(2);
+  });
+
+  it("names the plan and marks the vendors it is not made for", () => {
+    show("Plan", [row(1, "CP"), row(2, "ASA")]);
+    expect(screen.getByText("Select a Check Point or Palo Alto policy container to see its plan")).toBeInTheDocument();
+    expect(screen.getAllByText("No plan for this vendor")).toHaveLength(1);
   });
 
   it("leaves the Hygiene and Objects prompts as they were, with no caption", () => {

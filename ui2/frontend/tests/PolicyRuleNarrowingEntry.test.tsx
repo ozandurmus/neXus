@@ -103,7 +103,7 @@ describe("Narrowing from the ordinary rule detail", () => {
     fireEvent.change(within(dialog).getByRole("textbox", { name: /Reason/ }), { target: { value: "Synthetic reason for the test" } });
     await waitFor(() => expect(within(dialog).getByRole("button", { name: "Send" })).toBeEnabled());
     fireEvent.click(within(dialog).getByRole("button", { name: "Send" }));
-    expect(await screen.findByText(/You find the run under Policy, Insights tab, Cleanup runs\./)).toBeTruthy();
+    expect(await screen.findByText(/You find the run under Policy, Findings tab, Cleanup runs\./)).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Open cleanup run" })).toBeNull();
   });
 
