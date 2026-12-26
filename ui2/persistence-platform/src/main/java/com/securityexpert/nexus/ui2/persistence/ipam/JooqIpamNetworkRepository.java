@@ -148,6 +148,13 @@ public final class JooqIpamNetworkRepository implements IpamNetworkRepository {
     }
 
     @Override
+    public String revision() {
+        // An import moves imported_at (and missing_since); setting or removing a person's value moves its *_set_at.
+        return transactions.inTransaction(db -> db.fetchOne("select concat_ws('|', count(*), count(missing_since), max(imported_at), "
+                + "max(missing_since), max(environment_set_at)) as revision from ipam_network").get("revision", String.class));
+    }
+
+    @Override
     public List<String> ids(Filter filter) {
         Where where = where(filter);
         return transactions.inTransaction(db -> db.fetch("select n.network_id from ipam_network n where " + where.sql()

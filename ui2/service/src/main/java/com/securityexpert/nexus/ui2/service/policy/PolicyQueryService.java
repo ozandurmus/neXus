@@ -1863,8 +1863,13 @@ public final class PolicyQueryService {
         var view = new PolicySnapshot(snapshot.metadata(), List.of(new PolicySnapshot.Section("", "", "", null, rules)), objects);
         return mapper.convertValue(PolicyPrivacy.mask(map(view), "", names, ips), PolicySnapshot.class);
     }
-    /** The protected sites of the rule decisions; none is chosen until a setting feeds it. */
+    /** The protected sites of the rule decisions; none is chosen until {@link ProtectedSitesService} feeds it. */
     private volatile java.util.function.Supplier<ProtectedSites> protectedSites = () -> ProtectedSites.NOT_SET;
+    /** Production wiring of the V465 setting; absent in unit tests, which then read NOT_SET. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setProtectedSitesService(ProtectedSitesService sites) {
+        if (sites != null) setProtectedSites(sites::current);
+    }
     /** The source of the protected sites (the setting's wiring, and tests). A failing read reads as UNREADABLE. */
     void setProtectedSites(java.util.function.Supplier<ProtectedSites> supplier) {
         this.protectedSites = Objects.requireNonNull(supplier);

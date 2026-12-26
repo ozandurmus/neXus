@@ -1,6 +1,7 @@
 package com.securityexpert.nexus.ui2.integration.schema;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -61,6 +62,25 @@ class IpamNetworkRepositoryTest {
 
     private static Network byBlock(IpamNetworkRepository repository, String block) {
         return repository.all().stream().filter(n -> n.row().block().equals(block)).findFirst().orElseThrow();
+    }
+
+    @Test
+    void theRevisionMovesWithAnImportAndWithAPersonsEnvironment() throws Exception {
+        try (var fixture = Ui2PostgresFixture.create("ipam_revision")) {
+            fixture.runFlyway();
+            var repository = new JooqIpamNetworkRepository(transactions(fixture));
+            String empty = repository.revision();
+            repository.apply(ACTOR, IpamNetworkRepository.SOURCE_CSV, FIRST, List.of(row("192.0.2.0/25", "Dmz", "Db", null)), Set.of());
+            String imported = repository.revision();
+            assertNotEquals(empty, imported);
+            assertEquals(imported, repository.revision(), "stable while nothing changes");
+            var id = byBlock(repository, "192.0.2.0/25").id();
+            repository.assign(ACTOR, Filter.ofIds(List.of(id)), Field.ENVIRONMENT, "Test", 1, FIRST.plusSeconds(30));
+            String assigned = repository.revision();
+            assertNotEquals(imported, assigned);
+            repository.assign(ACTOR, Filter.ofIds(List.of(id)), Field.ENVIRONMENT, null, 1, FIRST.plusSeconds(60));
+            assertNotEquals(assigned, repository.revision(), "removing the value moves it too");
+        }
     }
 
     @Test

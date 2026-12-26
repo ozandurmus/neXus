@@ -24,7 +24,8 @@ import com.securityexpert.nexus.ui2.persistence.policy.PolicyScheduleSettingsRep
  * as "old" (1 to 90, default 7). The fifth, {@code history_object_cap} (1 to 2000, default 200, V409), is how many object rows the policy
  * history trigger stores per change (contract 2026-12-16 section 10.3); the trigger reads it itself at capture time, so this service
  * only validates and stores it. The cleanup run settings (stage wait days, long-disabled switch and days; {@link #cleanup()}) are
- * stored here too. The evaluation side reads {@link #expiringHorizon()}, {@link #unusedDays()} and
+ * stored here too, as are (V465) the protected sites of the rule decisions ({@code protected_sites}, a list of IPAM location
+ * names, empty by default; {@link ProtectedSitesService} reads them). The evaluation side reads {@link #expiringHorizon()}, {@link #unusedDays()} and
  * {@link #snapshotFreshness()}: the stored values cached for 60 seconds against the injected clock, the defaults on any read
  * failure, so a policy read never fails because of these settings. The write side validates the whole body (any subset of the
  * eight keys, at least one, and the cross rule that "old" lies after "stale") before anything is stored; the same values are a
@@ -40,6 +41,10 @@ public class PolicyScheduleSettingsService {
     /** V413 cleanup workflow settings (Q5, Q27): the gate waiting days, the Flow 7 switch and its minimum disabled age. */
     public static final String WAIT_KEY = "cleanup_wait_days", DISABLED_ON_KEY = "disabled_cleanup_enabled",
             DISABLED_DAYS_KEY = "disabled_cleanup_days";
+    /** V465: the protected sites of the rule decisions (PO 2026-12-26). */
+    public static final String PROTECTED_KEY = "protected_sites";
+    static final String PROTECTED_WORDS = "a list of at most " + PolicyScheduleSettingsRepository.MAX_PROTECTED_SITES
+            + " location names of 1 to " + PolicyScheduleSettingsRepository.MAX_PROTECTED_SITE_LENGTH + " characters";
     static final String WAIT_RANGE_WORDS = "a whole number of days from "
             + PolicyScheduleSettingsRepository.MIN_CLEANUP_WAIT_DAYS + " to " + PolicyScheduleSettingsRepository.MAX_CLEANUP_WAIT_DAYS;
     static final String DISABLED_DAYS_RANGE_WORDS = "a whole number of days from "
@@ -88,6 +93,11 @@ public class PolicyScheduleSettingsService {
                 Integer historyObjectCap, PolicyScheduleSettingsRepository.CleanupValues cleanup) {
             return write(actorFingerprint, expiringHorizonDays, unusedDays, snapshotStaleHours, snapshotOldDays, historyObjectCap);
         }
+        /** With the V465 protected sites (null keeps them); a store that does not know them ignores them. */
+        default Settings write(String actorFingerprint, Integer expiringHorizonDays, Integer unusedDays, Integer snapshotStaleHours, Integer snapshotOldDays,
+                Integer historyObjectCap, PolicyScheduleSettingsRepository.CleanupValues cleanup, List<String> protectedSites) {
+            return write(actorFingerprint, expiringHorizonDays, unusedDays, snapshotStaleHours, snapshotOldDays, historyObjectCap, cleanup);
+        }
     }
 
     private final Store store;
@@ -114,6 +124,10 @@ public class PolicyScheduleSettingsService {
                     PolicyScheduleSettingsRepository.CleanupValues cleanup) {
                 return repository.write(actor, expiring, unused, stale, old, cap, cleanup);
             }
+            @Override public Settings write(String actor, Integer expiring, Integer unused, Integer stale, Integer old, Integer cap,
+                    PolicyScheduleSettingsRepository.CleanupValues cleanup, List<String> protectedSites) {
+                return repository.write(actor, expiring, unused, stale, old, cap, cleanup, protectedSites);
+            }
         }, clock);
     }
 
@@ -139,6 +153,11 @@ public class PolicyScheduleSettingsService {
      * (the same cache as the horizon), the defaults (24 h, 7 d) on any read failure or implausible pair; never throws.
      */
     public SnapshotFreshness snapshotFreshness() { return current().freshness(); }
+
+    /**
+     * The protected sites as stored now. A failing read throws: an unreadable choice is never "none chosen".
+     */
+    public List<String> protectedSites() { return store.read().protectedSites(); }
 
     /** The cleanup settings as stored now (not cached: a changed Flow 7 switch applies at once); the defaults on any read failure. */
     public Cleanup cleanup() {
@@ -193,6 +212,8 @@ public class PolicyScheduleSettingsService {
         // True when the value shown is the built-in default because nothing could be read, never a stored value.
         body.put("unused_days_is_default", unreadable);
         body.put("snapshot_freshness_is_default", unreadable);
+        // False: the empty list above is not the stored choice.
+        body.put("protected_sites_readable", !unreadable);
         return body;
     }
 
@@ -231,6 +252,8 @@ public class PolicyScheduleSettingsService {
         body.put("disabled_cleanup_default_days", PolicyScheduleSettingsRepository.DEFAULT_DISABLED_CLEANUP_DAYS);
         body.put("disabled_cleanup_min_days", PolicyScheduleSettingsRepository.MIN_DISABLED_CLEANUP_DAYS);
         body.put("disabled_cleanup_max_days", PolicyScheduleSettingsRepository.MAX_DISABLED_CLEANUP_DAYS);
+        body.put(PROTECTED_KEY, stored.protectedSites());
+        body.put("protected_sites_readable", true);
         body.put("updated_at", stored.updatedAt() == null ? null : stored.updatedAt().toString());
         body.put("can_write", canWrite);
         return body;
@@ -244,12 +267,13 @@ public class PolicyScheduleSettingsService {
             return refused(400, INVALID, "The body names no setting; send any of {\"" + KEY + "\": N} (" + RANGE_WORDS + "), {\"" + UNUSED_KEY + "\": N} ("
                     + UNUSED_RANGE_WORDS + "), {\"" + STALE_KEY + "\": N} (" + STALE_RANGE_WORDS + ") and {\"" + OLD_KEY + "\": N} ("
                     + OLD_RANGE_WORDS + "), {\"" + CAP_KEY + "\": N} (" + CAP_RANGE_WORDS + "), or one of " + WAIT_KEY + ", " + DISABLED_ON_KEY
-                    + " and " + DISABLED_DAYS_KEY + " for cleanup runs.",
+                    + " and " + DISABLED_DAYS_KEY + " for cleanup runs, or {\"" + PROTECTED_KEY + "\": [..]} (" + PROTECTED_WORDS + ").",
                     List.of(KEY + ", " + UNUSED_KEY + ", " + STALE_KEY + ", " + OLD_KEY + ", " + CAP_KEY + ", " + WAIT_KEY + ", " + DISABLED_ON_KEY
-                            + " or " + DISABLED_DAYS_KEY + ": at least one is required"));
+                            + ", " + DISABLED_DAYS_KEY + " or " + PROTECTED_KEY + ": at least one is required"));
         }
         for (String key : body.keySet()) {
-            if (!Set.of(KEY, UNUSED_KEY, STALE_KEY, OLD_KEY, CAP_KEY, WAIT_KEY, DISABLED_ON_KEY, DISABLED_DAYS_KEY).contains(key)) {
+            if (!Set.of(KEY, UNUSED_KEY, STALE_KEY, OLD_KEY, CAP_KEY, WAIT_KEY, DISABLED_ON_KEY, DISABLED_DAYS_KEY, PROTECTED_KEY)
+                    .contains(key)) {
                 return refused(400, INVALID, "Nothing was changed: " + key + " is not a policy schedule setting.", List.of(key + ": not a policy schedule setting"));
             }
         }
@@ -293,6 +317,11 @@ public class PolicyScheduleSettingsService {
                 disabledDays = null;
             }
         }
+        List<String> sites = null;
+        if (body.containsKey(PROTECTED_KEY)) {
+            sites = siteList(body.get(PROTECTED_KEY));
+            if (sites == null) problems.add(PROTECTED_KEY + ": must be " + PROTECTED_WORDS);
+        }
         if (!problems.isEmpty()) {
             return refused(400, INVALID, "Nothing was changed: " + String.join("; ", problems) + ".", problems);
         }
@@ -318,14 +347,30 @@ public class PolicyScheduleSettingsService {
                 && (cap == null || current.historyObjectCap() == cap)
                 && (wait == null || cleanupOf(current).waitDays() == wait)
                 && (disabledOn == null || cleanupOf(current).disabledEnabled() == disabledOn)
-                && (disabledDays == null || cleanupOf(current).disabledDays() == disabledDays)) {
+                && (disabledDays == null || cleanupOf(current).disabledDays() == disabledDays)
+                && (sites == null || sites.equals(current.protectedSites().stream().sorted().toList()))) {
             return new Result(view(current, true), null);
         }
         var cleanup = new PolicyScheduleSettingsRepository.CleanupValues(wait, disabledOn, disabledDays);
-        Settings stored = cleanup.isEmpty() ? store.write(actorFingerprint, horizon, unused, stale, old, cap)
+        Settings stored = sites != null ? store.write(actorFingerprint, horizon, unused, stale, old, cap, cleanup, sites)
+                : cleanup.isEmpty() ? store.write(actorFingerprint, horizon, unused, stale, old, cap)
                 : store.write(actorFingerprint, horizon, unused, stale, old, cap, cleanup);
         cached = null;
         return new Result(view(stored, true), null);
+    }
+
+    /** The names stripped, without repeats, in order; null when the value is not such a list. Whether IPAM holds a name is not checked. */
+    private static List<String> siteList(Object value) {
+        if (!(value instanceof List<?> list)) return null;
+        var names = new java.util.TreeSet<String>();
+        for (Object element : list) {
+            if (!(element instanceof String text)) return null;
+            String name = text.strip();
+            if (name.isEmpty() || name.length() > PolicyScheduleSettingsRepository.MAX_PROTECTED_SITE_LENGTH
+                    || name.chars().anyMatch(Character::isISOControl)) return null;
+            names.add(name);
+        }
+        return names.size() > PolicyScheduleSettingsRepository.MAX_PROTECTED_SITES ? null : List.copyOf(names);
     }
 
     /** A JSON integer (or an integral number); a fraction, a string, a boolean or null is not accepted. */

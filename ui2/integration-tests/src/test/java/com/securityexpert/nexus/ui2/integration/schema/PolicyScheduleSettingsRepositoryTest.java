@@ -12,6 +12,7 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
+import java.util.List;
 import java.util.Map;
 
 import org.jooq.SQLDialect;
@@ -368,6 +369,35 @@ class PolicyScheduleSettingsRepositoryTest {
             }
             assertEquals(300, repository.read().historyObjectCap(), "ADD COLUMN IF NOT EXISTS keeps the operator's value");
             assertEquals("actor-synthetic", repository.read().updatedBy());
+        }
+    }
+
+    @Test
+    void theProtectedSitesStartEmptyAreWrittenAuditedAsADigestAndSurviveTheMigrationRunningAgain() throws Exception {
+        try (var fixture = Ui2PostgresFixture.create("policy_protected_sites_setting")) {
+            fixture.runFlyway();
+            var repository = new PolicyScheduleSettingsRepository(new JooqTransactionBoundary(DSL.using(fixture.appDataSource(), SQLDialect.POSTGRES)));
+            assertEquals(List.of(), repository.read().protectedSites(), "no site is protected until one is chosen");
+            var service = new PolicyScheduleSettingsService(repository, Clock.fixed(Instant.parse("2026-12-01T12:00:00Z"), ZoneOffset.UTC));
+            var sites = List.of("SITE, TEST \"A\"", "SITE-TEST-B");
+            assertTrue(service.update("actor-synthetic", Map.of("protected_sites", sites)).isOk());
+            assertEquals(sites, repository.read().protectedSites());
+            assertTrue(service.update("actor-synthetic", Map.of("protected_sites", sites)).isOk(), "the same value is a no-op");
+            assertEquals(sites, repository.write("actor-synthetic", 30, null, null, null).protectedSites(), "another write keeps the list");
+            try (var db = fixture.migrateConnection(); var st = db.createStatement()) {
+                assertEquals(2, auditRows(db, "policy_schedule_settings_write"));
+                try (ResultSet rs = st.executeQuery("select after_state->>'protected_sites' from audit_log where table_name = "
+                        + "'policy_schedule_settings' and actor_fingerprint = 'actor-synthetic' order by audit_id limit 1")) {
+                    assertTrue(rs.next());
+                    assertTrue(rs.getString(1).startsWith("sha256:"), "the location names are not kept in the audit log");
+                }
+                st.execute(Files.readString(Ui2PostgresFixture.migrationDirectory().resolve("V465__policy_protected_sites.sql")));
+            }
+            assertEquals(sites, repository.read().protectedSites(), "the repeated migration keeps the choice");
+            assertThrows(IllegalArgumentException.class,
+                    () -> repository.write("actor-synthetic", null, null, null, null, null, repository.read().cleanup(), List.of(" ")));
+            assertEquals(List.of(), repository.write("actor-synthetic", null, null, null, null, null,
+                    new PolicyScheduleSettingsRepository.CleanupValues(null, null, null), List.of()).protectedSites(), "an empty list clears it");
         }
     }
 

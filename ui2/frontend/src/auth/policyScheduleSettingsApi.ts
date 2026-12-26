@@ -66,19 +66,46 @@ export interface PolicyScheduleSettingsView {
   disabled_cleanup_default_days?: number;
   disabled_cleanup_min_days?: number;
   disabled_cleanup_max_days?: number;
+  /** The protected sites of the rule decisions: chosen IPAM location names, empty by default and for AIView. Absent from an older server. */
+  protected_sites?: string[];
+  /** False when the stored choice could not be read: the empty list is then not "none chosen". */
+  protected_sites_readable?: boolean;
+  /** How many sites are chosen; null when unreadable. */
+  protected_sites_count?: number | null;
+  /** True for AIView: counts only, no location name. */
+  protected_sites_masked?: boolean;
+  /** Each location of the network list (and each chosen name it no longer holds); empty for AIView. */
+  protected_site_options?: ProtectedSiteOption[];
+  /** Networks of the chosen sites that can protect (active, not Test, smaller than /16); null when the list is unreadable. */
+  protected_site_networks?: number | null;
+  /** Chosen names the network list no longer holds; null when the list is unreadable. */
+  protected_sites_not_in_list?: number | null;
+  /** Distinct locations of the active networks; null when the list is unreadable. */
+  protected_site_location_count?: number | null;
+  ipam_locations_readable?: boolean;
   updated_at: string | null;
   /** The caller's own write permission, decided by the server. */
   can_write: boolean;
+}
+
+/** One location of the network list: its active networks and how many of them can protect. */
+export interface ProtectedSiteOption {
+  name: string;
+  networks: number;
+  protecting_networks: number;
+  in_list: boolean;
 }
 
 export const POLICY_SCHEDULE_SETTINGS_PATH = "/api/v2/policy/schedule-settings";
 
 export const getPolicyScheduleSettings = () => call<PolicyScheduleSettingsView>(POLICY_SCHEDULE_SETTINGS_PATH, "GET");
 
-/** Any subset of the eight keys; a key that is absent is left as it is. */
+/** Any subset of the nine keys; a key that is absent is left as it is. */
 export interface PolicyScheduleSettingsChange {
   expiring_horizon_days?: number; unused_days?: number; snapshot_stale_hours?: number; snapshot_old_days?: number; history_object_cap?: number;
   cleanup_wait_days?: number; disabled_cleanup_enabled?: boolean; disabled_cleanup_days?: number;
+  /** The whole list of chosen location names; [] clears it. */
+  protected_sites?: string[];
 }
 
 /** The cross rule of the two freshness thresholds: old (days x 24) is greater than stale (hours). */
