@@ -9,13 +9,17 @@ import java.net.http.HttpClient;
 import java.net.http.HttpConnectTimeoutException;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.time.Duration;
 import java.util.Arrays;
+import java.util.HexFormat;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Consumer;
 import java.util.function.Function;
 
 import javax.net.ssl.SSLHandshakeException;
@@ -69,6 +73,8 @@ public final class CpRuleChangeClient {
     private final Timeouts timeouts;
     private final Pause pause;
     private volatile boolean followingPublish;
+    private volatile Consumer<String> journal = digest -> {
+    };
 
     public CpRuleChangeClient(RuleChangeRequestGate gate, ManagerCertificateTrust trust,
             RuleChangeRequestGate.Scope scope, String host, int port) {
@@ -92,6 +98,14 @@ public final class CpRuleChangeClient {
     /** For a run that reads after a restart: the ledger holds a publish that was sent and not yet followed to its end. */
     public void followPublishSentEarlier() {
         followingPublish = true;
+    }
+
+    /**
+     * Called with the SHA-256 of the body just before a changing request leaves, so a ledger row can be written first. A
+     * body holds no secret. What it throws stops the request.
+     */
+    public void journal(Consumer<String> journal) {
+        this.journal = Objects.requireNonNull(journal, "journal");
     }
 
     // ---- C1 -----------------------------------------------------------------------------------------------------
@@ -272,7 +286,19 @@ public final class CpRuleChangeClient {
         if (refusal.isPresent()) {
             return refused(refusal.get());
         }
+        if (line.isWrite()) {
+            journal.accept(sha256(body));
+        }
         return result(exchange(command, body, session.sid(), timeout), parser);
+    }
+
+    private static String sha256(ObjectNode body) {
+        try {
+            return HexFormat.of()
+                    .formatHex(MessageDigest.getInstance("SHA-256").digest(CpParsers.JSON.writeValueAsBytes(body)));
+        } catch (NoSuchAlgorithmException | JsonProcessingException e) {
+            throw new IllegalStateException(e.getClass().getSimpleName());
+        }
     }
 
     private static <T> CpResult<T> result(Exchange exchange, Function<JsonNode, Optional<T>> parser) {

@@ -4,9 +4,13 @@ import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.nio.charset.StandardCharsets;
 import java.util.HexFormat;
+import java.util.List;
 import java.util.Objects;
+import java.util.Optional;
 
 import org.w3c.dom.Element;
+
+import com.securityexpert.nexus.ui2.policy.RuleComparison;
 
 /**
  * One rule as the manager gave it. It is made only by parsing: from an answer of the manager, or from the stored copy of
@@ -66,6 +70,45 @@ public final class PanRule {
 
     public String contentDigest() {
         return contentDigest;
+    }
+
+    /**
+     * The digest an approval binds ({@link RuleComparison}), from the manager's answer; empty when the rule's state cannot
+     * be told. {@link #contentDigest()} is for what a run compares with its own earlier read.
+     */
+    public Optional<String> comparisonDigest() {
+        Element entry = PanXml.parse(xml);
+        String disabled = text(entry, "disabled");
+        if (!disabled.isEmpty() && !"yes".equals(disabled) && !"no".equals(disabled)) {
+            return Optional.empty();
+        }
+        String action = text(entry, "action");
+        if (action.isEmpty()) {
+            return Optional.empty();
+        }
+        return Optional.of(RuleComparison.digest(new RuleComparison.Content(uuid, name, !"yes".equals(disabled),
+                action, cell(entry, "source"), cell(entry, "destination"),
+                cell(entry, "service"), cell(entry, "application"), members(entry, "from"), members(entry, "to"),
+                text(entry, "description"))));
+    }
+
+    private static RuleComparison.Cell cell(Element entry, String field) {
+        return new RuleComparison.Cell("yes".equals(text(entry, "negate-" + field)), members(entry, field));
+    }
+
+    private static List<String> members(Element entry, String field) {
+        return PanXml.child(entry, field).map(list -> {
+            List<Element> children = PanXml.children(list);
+            if (children.isEmpty()) {
+                String scalar = list.getTextContent().trim();
+                return scalar.isEmpty() ? List.<String>of() : List.of(scalar);
+            }
+            return children.stream().filter(c -> "member".equals(c.getTagName())).map(Element::getTextContent).toList();
+        }).orElse(List.of());
+    }
+
+    private static String text(Element entry, String field) {
+        return PanXml.child(entry, field).map(e -> e.getTextContent().trim()).orElse("");
     }
 
     public String xml() {

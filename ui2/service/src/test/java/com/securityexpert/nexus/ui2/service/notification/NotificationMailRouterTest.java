@@ -88,6 +88,9 @@ class NotificationMailRouterTest {
                         new String[] { "dev-3", "firewall_logs",
                                 "Backup contains 270.0 GiB of firewall logs (44.6% of the archive contents)",
                                 "2026-09-27 10:02:00", "FW-TANGO-06" });
+            } else if (sql.contains("from rule_change_job j")) {
+                result = rows(create, new String[] { "job_id", "state", "typed_count", "batches", "committed", "changed_at",
+                        "announced" }, new String[] { "job-9", "DONE", "3", "1", "1", "2026-09-27 10:01:00", null });
             } else if (sql.contains("compliance_evaluation e")) {
                 result = rows(create, new String[] { "device_id", "evaluated_at", "result", "device_name" },
                         new String[] { "device-a", AT,

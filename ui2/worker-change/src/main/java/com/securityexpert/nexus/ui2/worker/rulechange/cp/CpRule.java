@@ -3,6 +3,8 @@ package com.securityexpert.nexus.ui2.worker.rulechange.cp;
 import java.util.Objects;
 import java.util.Optional;
 
+import com.securityexpert.nexus.ui2.policy.RuleComparison;
+
 /**
  * One access rule as {@code show-access-rule} (or the answer of a change) shows it. {@code contentDigest} covers what the
  * rule matches and does, over resolved UIDs; {@code enabled} and {@code comments} are not in it and are compared by the
@@ -18,6 +20,15 @@ public record CpRule(String uid, String name, boolean enabled, String comments, 
         Objects.requireNonNull(lock, "lock");
         Objects.requireNonNull(contentDigest, "contentDigest");
         Objects.requireNonNull(stored, "stored");
+    }
+
+    /**
+     * The digest an approval binds ({@link RuleComparison}), from the manager's answer; empty when an object, the action or
+     * another part of it has no readable name. {@link #contentDigest()} is for what a run compares with its own earlier
+     * read.
+     */
+    public Optional<String> comparisonDigest() {
+        return CpComparison.of(this).map(RuleComparison::digest);
     }
 
     /** Present when the rule opens an inline layer; such a rule is never deleted. */

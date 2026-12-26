@@ -107,6 +107,9 @@ class NotificationIdentityTest {
                         "observed_hostname", "device_id" },
                         new String[] { "dev-1", "size_anomaly", "grew 26.0x on " + RAW_HOST + " " + RAW_IP, AT, RAW_HOST, RAW_HOST, RAW_ID },
                         new String[] { "dev-2", "fleet_large", "101.9x", AT, NOHOST_ID, null, NOHOST_ID });
+            } else if (sql.contains("from rule_change_job j")) {
+                result = rows(create, new String[] { "job_id", "state", "typed_count", "batches", "committed", "changed_at",
+                        "announced" }, new String[] { "job-9", "DONE", "3", "1", "1", "2026-09-27 10:01:00", null });
             } else if (sql.contains("compliance_evaluation e")) {
                 result = rows(create, new String[] { "device_id", "evaluated_at", "result", "device_name", "observed_hostname" },
                         new String[] { RAW_ID, AT,

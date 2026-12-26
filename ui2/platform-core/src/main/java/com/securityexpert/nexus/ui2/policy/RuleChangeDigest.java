@@ -8,47 +8,17 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * The digests of a rule change job (docs/design/RULE_CHANGE_JOBS_CONTRACT_2026_12_26.md section 5): the content digest of one
- * rule and the digest an approval binds. SHA-256 over length-prefixed parts, so no two different inputs read the same; no
+ * The digest an approval of a rule change job binds (docs/design/RULE_CHANGE_JOBS_CONTRACT_2026_12_26.md section 5); the content
+ * digest of one rule comes from {@link RuleComparison}. SHA-256 over length-prefixed parts, so no two different inputs read the same; no
  * value is case-folded, reordered or otherwise normalised. Every later step that compares a rule or a job uses this class.
  */
 public final class RuleChangeDigest {
-
-    /** Extras that say who touched a rule and when, or how it was read: not the content of the rule. */
-    private static final java.util.Set<String> NOT_CONTENT = java.util.Set.of("last-modified", "last-modifier",
-            "time-uncollected");
 
     /** One rule of the job, in job order. */
     public record Rule(String managerId, String target, String uid, String name, String layerOrOwner, String contentDigest) {
     }
 
     private RuleChangeDigest() {
-    }
-
-    /**
-     * What the stored rule says: identity, state, action, cells, log, comment and vendor extras. Its number (position) and hit
-     * counters are not content.
-     */
-    public static String content(PolicySnapshot.Rule rule) {
-        MessageDigest digest = sha256();
-        put(digest, "rule", rule.uuid(), rule.name(), rule.enabled() == null ? null : rule.enabled().toString(), rule.action());
-        for (PolicySnapshot.Cell cell : new PolicySnapshot.Cell[] {rule.source(), rule.destination(), rule.service(),
-                rule.application()}) {
-            if (cell == null) {
-                put(digest, (String) null);
-                continue;
-            }
-            put(digest, Boolean.toString(cell.negated()), Integer.toString(cell.refs().size()));
-            cell.refs().forEach(ref -> put(digest, ref));
-        }
-        put(digest, rule.log(), rule.comment());
-        // Rule keeps its extras in sorted key order.
-        rule.extras().forEach((key, values) -> {
-            if (NOT_CONTENT.contains(key)) return;
-            put(digest, key, Integer.toString(values.size()));
-            values.forEach(value -> put(digest, value));
-        });
-        return HexFormat.of().formatHex(digest.digest());
     }
 
     /**

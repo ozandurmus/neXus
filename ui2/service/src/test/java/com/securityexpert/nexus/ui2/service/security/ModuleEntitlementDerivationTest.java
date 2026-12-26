@@ -104,7 +104,10 @@ class ModuleEntitlementDerivationTest {
         assertEquals(Set.of("POST /api/v2/change/rule-lists/resolve", "GET /api/v2/change/rule-jobs",
                 "GET /api/v2/change/rule-jobs/*", "POST /api/v2/change/rule-jobs", "PUT /api/v2/change/rule-jobs/*",
                 "POST /api/v2/change/rule-jobs/*/ticks", "POST /api/v2/change/rule-jobs/*/cancel",
-                "GET /api/v2/change/rule-jobs/*/export.xlsx"), new TreeSet<>(changeRoutes));
+                "GET /api/v2/change/rule-jobs/*/export.xlsx", "GET /api/v2/change/rule-jobs/*/approval",
+                "GET /api/v2/change/rule-jobs/*/run", "POST /api/v2/change/rule-jobs/*/follow-ups",
+                "POST /api/v2/change/rule-jobs/*/approve", "POST /api/v2/change/rule-jobs/*/decisions",
+                "GET /api/v2/change/rule-jobs/*/copies", "GET /api/v2/change/rule-jobs/*/copy"), new TreeSet<>(changeRoutes));
         assertFalse(ModuleEntitlements.rolesByModuleId(registry).containsKey(ProductModuleId.CHANGE));
     }
 

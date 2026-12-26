@@ -49,7 +49,8 @@ export const resolveRuleList = (lines: readonly string[], candidateId?: string) 
 // The job records up to the check (docs/design/RULE_CHANGE_JOBS_CONTRACT_2026_12_26.md). The shapes are those of
 // service/change/RuleChangeJobApi.java; nothing here writes to a manager or a device.
 
-export type RuleJobAction = "DISABLE" | "DELETE";
+/** ENABLE and CREATE are only made by a follow-up of a finished job. */
+export type RuleJobAction = "DISABLE" | "DELETE" | "ENABLE" | "CREATE";
 export type RuleWarningClass =
   | "BLOCKING" | "SHARED" | "OPENS_INLINE_LAYER" | "TRAFFIC_SINCE_LIST" | "STILL_ENABLED" | "STATE_NOT_KNOWN";
 
@@ -132,3 +133,61 @@ export const tickRuleJob = (jobId: string, warningClass: RuleWarningClass, ticke
 export const cancelRuleJob = (jobId: string) => call<RuleJobView>(`${job(jobId)}/cancel`, "POST");
 /** The browser's own download of the selected rules (the masked persona is refused by the server). */
 export const ruleJobExportHref = (jobId: string) => `${job(jobId)}/export.xlsx`;
+
+// Approve, watch, decide and finish (RuleChangeJobApi.java). The service writes Overwatch's own tables only.
+
+export interface RuleApprovalPreview {
+  readonly jobId: string; readonly state: string; readonly digest: string; readonly ruleCount: number;
+  readonly managerId: string | null; readonly businessHoursConfirmRequired: boolean; readonly reasonRequired: boolean;
+  readonly reasonCode: string | null; readonly installState: string | null; readonly freeFrom: string | null;
+  readonly rulesWithoutDigest: number; readonly blockers: readonly string[];
+}
+
+export interface RuleApproveRequest {
+  readonly digest: string; readonly ruleCount: number; readonly credentialReferenceId: string;
+  readonly businessHoursConfirmed: boolean; readonly reason?: string;
+}
+
+export interface RuleRunBatch { readonly batch: number; readonly target: string; readonly state: string; readonly rules: number }
+export interface RuleRunRule {
+  readonly batch: number; readonly line: number; readonly uid: string | null; readonly name: string | null;
+  readonly state: string; readonly note: string | null;
+}
+export interface RuleRunView {
+  readonly jobId: string; readonly state: string; readonly reason: string | null; readonly engineJobId: string | null;
+  readonly approval: { readonly approvedAt: string; readonly expiresAt: string; readonly used: boolean; readonly revoked: boolean } | null;
+  readonly batches: readonly RuleRunBatch[]; readonly rules: readonly RuleRunRule[];
+  readonly ruleStates: Readonly<Record<string, number>>; readonly unansweredRequests: number;
+  readonly decisions: readonly RuleDecision[]; readonly runs: readonly RuleEngineRun[]; readonly deleteDay: RuleDeleteDay | null;
+}
+
+/** One engine job of the rule change job, oldest first; `kind` is RUN or the decision word. */
+export interface RuleEngineRun {
+  readonly engineJobId: string; readonly kind: string; readonly at: string; readonly status: "ACTIVE" | "COMPLETED" | "ENDED";
+}
+export interface RuleDeleteDay { readonly installState: "INSTALLED" | "NOT_PROVEN"; readonly freeFrom: string | null }
+
+export type RuleDecision = "CONTINUE" | "COMMIT_AGAIN" | "TAKE_BACK" | "COMPARE" | "SETTLE_UNCLEAR";
+export type RuleFollowUp = "DELETE" | "ENABLE" | "CREATE";
+
+export interface RuleCopy {
+  readonly batch: number; readonly ruleUid: string; readonly name: string; readonly rulebase: string;
+  readonly storedAt: string; readonly expiresAt: string;
+}
+export interface RuleCopyContent {
+  readonly batch: number; readonly ruleUid: string; readonly name: string; readonly rulebase: string;
+  readonly content: string; readonly oldText: string | null;
+}
+
+export const getRuleApproval = (jobId: string, credentialReferenceId?: string) => call<RuleApprovalPreview>(
+  `${job(jobId)}/approval${credentialReferenceId ? `?credentialReferenceId=${encodeURIComponent(credentialReferenceId)}` : ""}`, "GET");
+export const approveRuleJob = (jobId: string, request: RuleApproveRequest) =>
+  call<RuleRunView>(`${job(jobId)}/approve`, "POST", request);
+export const getRuleRun = (jobId: string) => call<RuleRunView>(`${job(jobId)}/run`, "GET");
+export const decideRuleJob = (jobId: string, decision: RuleDecision, businessHoursConfirmed: boolean, reason?: string) =>
+  call<RuleRunView>(`${job(jobId)}/decisions`, "POST", { decision, businessHoursConfirmed, reason });
+export const followUpRuleJob = (jobId: string, action: RuleFollowUp, name: string) =>
+  call<RuleJobView>(`${job(jobId)}/follow-ups`, "POST", { action, name });
+export const listRuleCopies = (jobId: string) => call<{ readonly copies: readonly RuleCopy[] }>(`${job(jobId)}/copies`, "GET");
+export const readRuleCopy = (jobId: string, batch: number, ruleUid: string) =>
+  call<RuleCopyContent>(`${job(jobId)}/copy?batch=${batch}&ruleUid=${encodeURIComponent(ruleUid)}`, "GET");

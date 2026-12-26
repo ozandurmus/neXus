@@ -35,8 +35,11 @@ export function RuleJobList({ canPrepare }: { readonly canPrepare: boolean }) {
     <ScreenRoot screenType="list">
       <ScreenHeader
         title="Rule changes"
-        subtitle="Paste a list of rules to disable or delete. Overwatch finds their policy and checks every rule. Nothing on a manager or a firewall is changed."
-        actions={canPrepare ? <M3Button emphasis="filled" onClick={() => navigateTo(`${RULE_JOBS_PATH}/new`)}>New job</M3Button> : undefined}
+        subtitle="Paste a list of rules to disable or delete. Overwatch finds their policy and checks every rule. Nothing changes until a security administrator approves a job; nothing is installed or pushed."
+        actions={canPrepare ? <>
+          <M3Button emphasis="outlined" onClick={() => navigateTo(`${RULE_JOBS_PATH}/settings`)}>Settings</M3Button>
+          <M3Button emphasis="filled" onClick={() => navigateTo(`${RULE_JOBS_PATH}/new`)}>New job</M3Button>
+        </> : undefined}
       />
       {failure ? (
         isRefused(failure)

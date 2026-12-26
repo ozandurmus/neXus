@@ -25,7 +25,7 @@ ROLES = {"worker": "general", "policy": "policy", "backup": "backup",
 POLICY_TYPES = ("cp_policy_collect", "pan_policy_collect")
 # V154: modules that own themselves with no general fallback. The general worker has no executor for their job
 # types, so no release path ever hands them to it; without their pod, their jobs wait in REQUESTED.
-# V462: the rule change module has no general fallback either (a CHECK holds it in the database).
+# V462: the rule change module has no general fallback either (held here and in release_snapshot.py; the database has no CHECK).
 NEVER_GENERAL = ("packet_analysis", "change")
 SELF_OWNED = ("packet_analysis", "script_runner", "change")
 # Tasks ModuleRuntimeRepository.taskModule routes to the backup module (keep in step with it; a test compares).

@@ -1,0 +1,48 @@
+package com.securityexpert.nexus.ui2.worker.rulechange.run;
+
+import java.util.List;
+
+import com.securityexpert.nexus.ui2.platform.rulechange.RuleChangeRequestLine;
+import com.securityexpert.nexus.ui2.platform.rulechange.RuleChangeVendor;
+
+/** What one vendor does inside the shared run frame. */
+public interface VendorDriver {
+
+    /** What the read-only comparison of an {@code UNCLEAR} job found for one rule. */
+    enum Compared {
+        WANTED_STATE, EARLIER_STATE, NEITHER, NOT_READ
+    }
+
+    RuleChangeVendor vendor();
+
+    /** The request lines a fresh run of this action needs; all of them are admitted before anything is sent. */
+    List<RuleChangeRequestLine> lines(ApprovedJobs.Action action);
+
+    /** One run of one job. Nothing is contacted before a method of the result is called. */
+    VendorRun open(RunFrame frame);
+
+    /** Each method throws {@link RunStop}; the frame has the batch's scope set when it calls. */
+    interface VendorRun {
+
+        /** Checks, lock, copies, writes, proofs, commit; returns with every written rule proven. */
+        void run(ApprovedJobs.ApprovedBatch batch);
+
+        /** After a failed commit, on a person's decision. */
+        void commitAgain(ApprovedJobs.ApprovedBatch batch);
+
+        /** Puts the written rules back and proves it; on a person's decision. */
+        void takeBack(ApprovedJobs.ApprovedBatch batch);
+
+        /** After a restart: reads only. True when every request of the batch is proven one way or the other. */
+        boolean inspect(ApprovedJobs.ApprovedBatch batch);
+
+        /**
+         * For an {@code UNCLEAR} job a person asked to compare: reads only, sends nothing that changes and marks each
+         * rule that has a stored copy through {@link RunFrame#compared}. No state changes.
+         */
+        void compare(ApprovedJobs.ApprovedBatch batch);
+
+        /** Before going on: removes a lock of this job that a finished batch left, if no removal is unanswered. */
+        void releaseLock(ApprovedJobs.ApprovedBatch batch);
+    }
+}

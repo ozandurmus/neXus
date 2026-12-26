@@ -21,7 +21,8 @@ import java.util.function.Supplier;
 import com.securityexpert.nexus.ui2.persistence.policy.PolicyRuleIndexRepository;
 import com.securityexpert.nexus.ui2.persistence.policy.PolicyRuleIndexRepository.Found;
 import com.securityexpert.nexus.ui2.policy.PolicySnapshot;
-import com.securityexpert.nexus.ui2.policy.RuleChangeDigest;
+import com.securityexpert.nexus.ui2.policy.RuleComparison;
+import com.securityexpert.nexus.ui2.policy.StoredRuleContent;
 
 /**
  * The check of a rule change job (design sections 3 to 5): each pasted line against the stored policies, with a result word
@@ -38,9 +39,10 @@ final class RuleChangeCheck {
 
     static final String WILL_CHANGE = "WILL_CHANGE", ALREADY_DISABLED = "ALREADY_DISABLED", NEEDS_A_LOOK = "NEEDS_A_LOOK",
             NOT_FOUND = "NOT_FOUND", FOUND_IN_SEVERAL = "FOUND_IN_SEVERAL", NUMBER_NEEDS_POLICY = "NUMBER_NEEDS_POLICY",
-            DUPLICATE_LINE = "DUPLICATE_LINE", OUT_OF_SCOPE = "OUT_OF_SCOPE";
+            DUPLICATE_LINE = "DUPLICATE_LINE", OUT_OF_SCOPE = "OUT_OF_SCOPE",
+            CANNOT_BE_COMPARED = "CANNOT_BE_COMPARED";
     static final List<String> RESULTS = List.of(WILL_CHANGE, ALREADY_DISABLED, NEEDS_A_LOOK, NOT_FOUND, FOUND_IN_SEVERAL,
-            NUMBER_NEEDS_POLICY, DUPLICATE_LINE, OUT_OF_SCOPE);
+            NUMBER_NEEDS_POLICY, DUPLICATE_LINE, OUT_OF_SCOPE, CANNOT_BE_COMPARED);
 
     static final int NAMES_PER_CELL = 20;
     private static final Set<String> ALLOWING = Set.of("accept", "allow");
@@ -155,7 +157,10 @@ final class RuleChangeCheck {
                 continue;
             }
             List<String> warnings = warnings(action, rule, inline, shared(match, found), listMade);
-            String result = "DISABLE".equals(action) && Boolean.FALSE.equals(rule.enabled()) ? ALREADY_DISABLED
+            // What the run compares with the manager's answer; without it the rule can never be approved.
+            String contentDigest = StoredRuleContent.of(snapshot, rule).map(RuleComparison::digest).orElse(null);
+            String result = contentDigest == null ? CANNOT_BE_COMPARED
+                    : "DISABLE".equals(action) && Boolean.FALSE.equals(rule.enabled()) ? ALREADY_DISABLED
                     : warnings.isEmpty() ? WILL_CHANGE : NEEDS_A_LOOK;
             Part part = parts.computeIfAbsent(place.policyId(), id -> new Part(parts.size() + 1, id, match.vendor(),
                     match.managerId(), match.manager(), match.container(), place.policy(), place.collectedAt(),
@@ -169,7 +174,7 @@ final class RuleChangeCheck {
             var hits = rule.hitCounts();
             items.add(new Item(line.line(), text, kind, result, null, null, part.partNo(), match.uid(), match.name(),
                     layerUid(snapshot, located.section()), layer, rulebase, rule.number() > 0 ? rule.number() : null,
-                    RuleChangeDigest.content(rule), warnings, new Detail(rule.enabled(), rule.action(),
+                    contentDigest, warnings, new Detail(rule.enabled(), rule.action(),
                             cell(snapshot, rule.source()), cell(snapshot, rule.destination()), cell(snapshot, rule.service()),
                             hits == null ? null : hits.hits(), hits == null ? null : hits.lastHit(),
                             hits == null ? null : hits.collectedAt(), alsoIn)));

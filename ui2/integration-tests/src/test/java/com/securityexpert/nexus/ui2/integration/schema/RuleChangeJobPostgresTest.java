@@ -122,7 +122,7 @@ class RuleChangeJobPostgresTest {
         return new RuleChangeJobApi.JobRequest(null, null, lines, null, null, settings);
     }
 
-    private static PolicySnapshot parse(String json) {
+    static PolicySnapshot parse(String json) {
         try {
             return JSON.readValue(json, PolicySnapshot.class);
         } catch (IOException e) {
@@ -139,7 +139,7 @@ class RuleChangeJobPostgresTest {
     }
 
     /** One Check Point package: two allow rules, a blocking rule with recent traffic, an inline-layer caller, a disabled rule. */
-    private static void storePolicy(Ui2PostgresFixture fixture) throws Exception {
+    static void storePolicy(Ui2PostgresFixture fixture) throws Exception {
         String metadata = "{\"id\":\"cp-1\",\"sourceId\":\"mgr\",\"sourceName\":\"manager-one\",\"vendor\":\"CP\","
                 + "\"containerId\":\"d1\",\"containerName\":\"domain-one\",\"name\":\"package-one\","
                 + "\"collectedAt\":\"2026-12-26T06:00:00Z\",\"targets\":[]}";

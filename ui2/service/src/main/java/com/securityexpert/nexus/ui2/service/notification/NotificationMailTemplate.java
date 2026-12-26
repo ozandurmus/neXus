@@ -142,6 +142,10 @@ public final class NotificationMailTemplate {
                 "Check the network path to the device. For a changed certificate, compare it and accept it on the device "
                         + "page before the device is used again.",
                 "/m/operations/health?tab=generic-devices", "Device health > Generic Devices"));
+        m.put("rule_change", new TypeTemplateSpec("rule_change", NotificationRoute.TITLES.get("rule_change"),
+                Band.NEUTRAL,
+                "Open the job. A job that waits, stopped or is unclear needs a person before it goes on.",
+                "/m/change/rule-jobs", "Operations > Rule changes"));
         return Map.copyOf(m);
     }
 
@@ -700,6 +704,11 @@ public final class NotificationMailTemplate {
                 for (List<String> r : rows) by.merge(cell(r, 2), 1, Integer::sum);
                 return plural(n, "connection change") + ": " + breakdown(by, false) + ".";
             }
+            case "rule_change" -> {
+                Map<String, Integer> by = new LinkedHashMap<>();
+                for (List<String> r : rows) by.merge(cell(r, 1), 1, Integer::sum);
+                return plural(n, "rule change event") + ": " + breakdown(by, false) + ".";
+            }
             default -> {
                 return plural(n, "event") + ".";
             }
@@ -796,6 +805,14 @@ public final class NotificationMailTemplate {
                 for (List<String> r : rows) {
                     out.add(List.of(Cell.of(localTime(cell(r, 0))), Cell.of(shorten(cell(r, 1))),
                             Cell.of(capitalize(cell(r, 2))), Cell.of(capitalize(cell(r, 3)))));
+                }
+            }
+            case "rule_change" -> {
+                headers = List.of("Time", "Event", "Rules", "Batches committed", "Job");
+                linkCol = 4;
+                for (List<String> r : rows) {
+                    out.add(List.of(Cell.of(localTime(cell(r, 0))), Cell.of(capitalize(cell(r, 1))), Cell.of(cell(r, 2)),
+                            Cell.of(cell(r, 3)), Cell.link("Open job", cell(r, 4))));
                 }
             }
             default -> throw new IllegalArgumentException("unknown notification type: " + type);
@@ -1387,6 +1404,12 @@ public final class NotificationMailTemplate {
                                     "/m/operations/health?tab=generic-devices"),
                             List.of(t2.toString(), "FW-BRAVO-02", "reachable again", "connection check passed",
                                     "/m/operations/health?tab=generic-devices")),
+                    0L, t2, Map.of());
+            case "rule_change" -> new NotificationMailRouter.Batch(
+                    List.of(t1 + "  started  rules: 3  batches committed: 0 of 2  /m/change/rule-jobs/sample",
+                            t2 + "  finished  rules: 3  batches committed: 2 of 2  /m/change/rule-jobs/sample"),
+                    List.of(List.of(t1.toString(), "started", "3", "0 of 2", "/m/change/rule-jobs/sample"),
+                            List.of(t2.toString(), "finished", "3", "2 of 2", "/m/change/rule-jobs/sample")),
                     0L, t2, Map.of());
             default -> throw new IllegalArgumentException("unknown notification type: " + type);
         };

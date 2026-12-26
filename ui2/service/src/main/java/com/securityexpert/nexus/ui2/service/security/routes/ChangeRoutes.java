@@ -25,7 +25,15 @@ public final class ChangeRoutes {
             Map.entry("PUT /api/v2/change/rule-jobs/*", ActionRegistry.CHANGE_RULE_JOB_WRITE),
             Map.entry("POST /api/v2/change/rule-jobs/*/ticks", ActionRegistry.CHANGE_RULE_JOB_WRITE),
             Map.entry("POST /api/v2/change/rule-jobs/*/cancel", ActionRegistry.CHANGE_RULE_JOB_WRITE),
-            Map.entry("GET /api/v2/change/rule-jobs/*/export.xlsx", ActionRegistry.CHANGE_RULE_JOB_EXPORT));
+            Map.entry("GET /api/v2/change/rule-jobs/*/export.xlsx", ActionRegistry.CHANGE_RULE_JOB_EXPORT),
+            // Approve, watch, decide and finish (contract sections 4 to 6): no route here contacts a manager.
+            Map.entry("GET /api/v2/change/rule-jobs/*/approval", ActionRegistry.CHANGE_RULE_JOB_READ),
+            Map.entry("GET /api/v2/change/rule-jobs/*/run", ActionRegistry.CHANGE_RULE_JOB_READ),
+            Map.entry("POST /api/v2/change/rule-jobs/*/follow-ups", ActionRegistry.CHANGE_RULE_JOB_WRITE),
+            Map.entry("POST /api/v2/change/rule-jobs/*/approve", ActionRegistry.CHANGE_RULE_JOB_APPROVE),
+            Map.entry("POST /api/v2/change/rule-jobs/*/decisions", ActionRegistry.CHANGE_RULE_JOB_APPROVE),
+            Map.entry("GET /api/v2/change/rule-jobs/*/copies", ActionRegistry.CHANGE_RULE_JOB_APPROVE),
+            Map.entry("GET /api/v2/change/rule-jobs/*/copy", ActionRegistry.CHANGE_RULE_JOB_APPROVE));
 
     private ChangeRoutes() {
     }

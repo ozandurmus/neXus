@@ -855,6 +855,7 @@ public final class Ui2WorkerMain {
             try {
                 // Live view lines leave after 30 days (V461); an idempotent delete, so it needs no task lease.
                 pruneJobLiveEvents(jobLiveEvents);
+                pruneRuleCopies(transactionBoundary);
                 moduleRuntime.runTask(role, instance, "RetentionPruningService.prune", () -> backupPolicyRepository.find().ifPresent(policy -> {
                     var summary = pruningService.prune(
                             new com.securityexpert.nexus.ui2.worker.backup.retention.RetentionPruningService.PruningPolicy(
@@ -1186,6 +1187,7 @@ public final class Ui2WorkerMain {
         maintenance.scheduleWithFixedDelay(() -> {
             try {
                 pruneJobLiveEvents(new com.securityexpert.nexus.ui2.persistence.jobrecords.JobLiveEventRepository(boundary));
+                pruneRuleCopies(boundary);
                 runtime.runTask("backup", instance, "RetentionPruningService.prune", () -> backupPolicyRepository.find().ifPresent(policy -> {
                     var summary = pruningService.prune(
                             new com.securityexpert.nexus.ui2.worker.backup.retention.RetentionPruningService.PruningPolicy(
@@ -1342,6 +1344,18 @@ public final class Ui2WorkerMain {
         } catch (RuntimeException failed) {
             System.getLogger(Ui2WorkerMain.class.getName())
                     .log(System.Logger.Level.WARNING, "Job live line pruning error: " + failed.getClass().getSimpleName());
+        }
+    }
+
+    /** Rule change copies leave after one year (V466); an idempotent delete, so it needs no task lease. */
+    private static void pruneRuleCopies(TransactionBoundary boundary) {
+        try {
+            long removed = com.securityexpert.nexus.ui2.persistence.rulechange.RuleChangeRunRepository.pruneCopies(boundary);
+            if (removed > 0) System.getLogger(Ui2WorkerMain.class.getName())
+                    .log(System.Logger.Level.INFO, "[RETENTION] pruned rule change copies=" + removed);
+        } catch (RuntimeException failed) {
+            System.getLogger(Ui2WorkerMain.class.getName())
+                    .log(System.Logger.Level.WARNING, "Rule change copy pruning error: " + failed.getClass().getSimpleName());
         }
     }
 }

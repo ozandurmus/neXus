@@ -140,6 +140,13 @@ rule_change_job	policy	OWNED	service	V463; granted by its own migration; written
 rule_change_part	policy	OWNED	service	V463; granted by its own migration; written and read by the rule change job routes
 rule_change_item	policy	OWNED	service	V463; granted by its own migration; written and read by the rule change job routes
 rule_change_export	policy	OWNED	service	V463; granted by its own migration; written and read by the rule change job routes
+rule_change_approval	policy	OWNED	service	V466; granted by its own migration; written by the approve route, used up by the run
+rule_change_decision	policy	OWNED	service	V466; granted by its own migration; written by the decision route, taken by the run
+rule_change_batch	policy	OWNED	service	V466; granted by its own migration; fixed by the approval, states written by ui2_change
+rule_change_rule	policy	OWNED	service	V466; granted by its own migration; fixed by the approval, states written by ui2_change
+rule_change_request	policy	OWNED	service	V466; granted by its own migration; the change ledger; written by ui2_change only, read by the service
+rule_change_copy	policy	OWNED	service	V466; granted by its own migration; encrypted rule copies; written by ui2_change only, read by the service
+rule_change_copy_read	policy	OWNED	service	V466; granted by its own migration; who read a rule copy
 job_live_event	platform-shared	SHARED	service,policy,worker_general	V461; granted by its own migration; written by the running job, read by the live view route; pruned through ui2_job_live_event_prune()
 rule_change_account_permission	platform-shared	OWNED	service	V462; granted by its own migration; ui2_change reads it through ui2_apply_change_role_grants
 rule_change_manager_certificate	platform-shared	OWNED	service	V462; granted by its own migration; ui2_change reads it through ui2_apply_change_role_grants

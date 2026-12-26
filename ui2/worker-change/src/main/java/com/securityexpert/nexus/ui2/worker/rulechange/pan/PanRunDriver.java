@@ -1,0 +1,884 @@
+package com.securityexpert.nexus.ui2.worker.rulechange.pan;
+
+import static com.securityexpert.nexus.ui2.platform.rulechange.RuleChangeRequestLine.P1;
+import static com.securityexpert.nexus.ui2.platform.rulechange.RuleChangeRequestLine.P2;
+import static com.securityexpert.nexus.ui2.platform.rulechange.RuleChangeRequestLine.P3;
+import static com.securityexpert.nexus.ui2.platform.rulechange.RuleChangeRequestLine.P4;
+import static com.securityexpert.nexus.ui2.platform.rulechange.RuleChangeRequestLine.P5;
+import static com.securityexpert.nexus.ui2.platform.rulechange.RuleChangeRequestLine.P6;
+import static com.securityexpert.nexus.ui2.platform.rulechange.RuleChangeRequestLine.P7;
+import static com.securityexpert.nexus.ui2.platform.rulechange.RuleChangeRequestLine.P8;
+import static com.securityexpert.nexus.ui2.platform.rulechange.RuleChangeRequestLine.P9;
+
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Optional;
+import java.util.Set;
+import java.util.function.Function;
+import java.util.function.Supplier;
+
+import com.securityexpert.nexus.ui2.platform.rulechange.RuleChangeRequestLine;
+import com.securityexpert.nexus.ui2.platform.rulechange.RuleChangeVendor;
+import com.securityexpert.nexus.ui2.worker.rulechange.run.ApprovedJobs;
+import com.securityexpert.nexus.ui2.worker.rulechange.run.ApprovedJobs.ApprovedBatch;
+import com.securityexpert.nexus.ui2.worker.rulechange.run.ApprovedJobs.ApprovedRule;
+import com.securityexpert.nexus.ui2.worker.rulechange.run.ChangeLedger;
+import com.securityexpert.nexus.ui2.worker.rulechange.run.ChangeLedger.Step;
+import com.securityexpert.nexus.ui2.worker.rulechange.run.Reply;
+import com.securityexpert.nexus.ui2.worker.rulechange.run.RuleCopies;
+import com.securityexpert.nexus.ui2.worker.rulechange.run.RunFrame;
+import com.securityexpert.nexus.ui2.worker.rulechange.run.RunStates.BatchStatus;
+import com.securityexpert.nexus.ui2.worker.rulechange.run.RunStates.RuleStatus;
+import com.securityexpert.nexus.ui2.worker.rulechange.run.RunStop;
+import com.securityexpert.nexus.ui2.worker.rulechange.run.VendorDriver;
+
+/**
+ * The Panorama batch of {@code RULE_CHANGE_JOBS_CONTRACT} 6.1, and its part of 6.3. A changing request is sent once; an
+ * unclear answer is settled by a read. Before the first write a stop removes our lock again; after it the lock stays.
+ */
+public final class PanRunDriver implements VendorDriver {
+
+    private final PanConnector connector;
+
+    public PanRunDriver(PanConnector connector) {
+        this.connector = Objects.requireNonNull(connector, "connector");
+    }
+
+    @Override
+    public RuleChangeVendor vendor() {
+        return RuleChangeVendor.PALO_ALTO;
+    }
+
+    @Override
+    public List<RuleChangeRequestLine> lines(ApprovedJobs.Action action) {
+        RuleChangeRequestLine write = switch (action) {
+            case DISABLE -> P5;
+            case ENABLE -> P6;
+            case DELETE -> P7;
+            case CREATE -> P8;
+        };
+        return List.of(P1, P2, P3, P4, write, P9);
+    }
+
+    @Override
+    public VendorRun open(RunFrame frame) {
+        return new Run(frame);
+    }
+
+    private enum Commit {
+        SUCCEEDED, FAILED, UNKNOWN
+    }
+
+    private final class Run implements VendorRun {
+
+        private final RunFrame frame;
+        private final ApprovedJobs.ApprovedJob job;
+        private final ApprovedJobs.Action action;
+        private final String jobId;
+        private final String lockText;
+        private PanRuleChangeClient client;
+        private PanSession session;
+
+        private Run(RunFrame frame) {
+            this.frame = frame;
+            this.job = frame.job();
+            this.action = job.action();
+            this.jobId = job.jobId();
+            this.lockText = "Overwatch rule change job " + jobId;
+        }
+
+        // ---- 6.1 ------------------------------------------------------------------------------------------------
+
+        @Override
+        public void run(ApprovedBatch batch) {
+            String group = batch.targetName();
+            signIn();
+            checkBeforeLock(group);
+            status(batch, BatchStatus.WRITING);
+            lock(batch);
+            Map<PanRulebase.Position, List<PanRule>> candidate = readAll(group, PanRuleChangeClient.View.CANDIDATE);
+            Map<PanRulebase.Position, List<PanRule>> running = readAll(group, PanRuleChangeClient.View.RUNNING);
+            for (PanRulebase.Position position : PanRulebase.Position.values()) {
+                if (!PanRuleState.seen(candidate.get(position)).equals(PanRuleState.seen(running.get(position)))) {
+                    throw abandonLock(batch, "DEVICE_GROUP_PENDING_CHANGES");
+                }
+            }
+            List<RuleCopies.RuleCopy> selected = select(batch, candidate);
+            if (selected.isEmpty()) {
+                frame.note("no rule of this batch is left to change");
+                releaseOwnLock(batch);
+                return;
+            }
+            store(batch, selected, candidate, running);
+            write(batch, selected, names(candidate));
+            List<RuleCopies.RuleCopy> written = inState(batch, selected, RuleStatus.WRITTEN);
+            if (written.isEmpty()) {
+                releaseOwnLock(batch);
+                return;
+            }
+            commitAndProve(batch, stored(batch), written);
+        }
+
+        @Override
+        public void commitAgain(ApprovedBatch batch) {
+            signIn();
+            Optional<RuleCopies.Stored> stored = frame.copies().read(jobId, batch.number());
+            List<RuleCopies.RuleCopy> written = stored
+                    .map(s -> inState(batch, s.copies(), RuleStatus.WRITTEN)).orElse(List.of());
+            if (written.isEmpty()) {
+                releaseOwnLock(batch);
+                skipUnwritten(batch);
+                return;
+            }
+            requireOwnLock(batch, stored.get());
+            if (locks(batch.targetName(), true).stream().anyMatch(lock -> covers(lock, batch.targetName())
+                    && !lock.holder().equals(session.account()))) {
+                throw RunStop.stopped("COMMIT_LOCKED");
+            }
+            commitAndProve(batch, stored.get(), written);
+        }
+
+        @Override
+        public void takeBack(ApprovedBatch batch) {
+            signIn();
+            Optional<RuleCopies.Stored> stored = frame.copies().read(jobId, batch.number());
+            List<RuleCopies.RuleCopy> written = stored
+                    .map(s -> inState(batch, s.copies(), RuleStatus.WRITTEN)).orElse(List.of());
+            if (!written.isEmpty()) {
+                requireOwnLock(batch, stored.get());
+                Set<String> present = names(readAll(batch.targetName(), PanRuleChangeClient.View.CANDIDATE));
+                Map<String, String> lastInGap = new HashMap<>();
+                for (RuleCopies.RuleCopy copy : ordered(written)) {
+                    if (!writeRule(batch, copy, true, present, lastInGap)) {
+                        throw RunStop.stopped("TAKE_BACK_REFUSED");
+                    }
+                    rule(batch, copy.ruleUid(), RuleStatus.TAKEN_BACK, "");
+                }
+            }
+            if (stored.isPresent()) {
+                List<RuleCopies.RuleCopy> back = inState(batch, stored.get().copies(), RuleStatus.TAKEN_BACK);
+                Map<PanRulebase.Position, List<PanRule>> candidate =
+                        readAll(batch.targetName(), PanRuleChangeClient.View.CANDIDATE);
+                if (!proves(stored.get(), candidate, back, true, false)) {
+                    throw RunStop.stopped("CANDIDATE_DIFFERS");
+                }
+                frame.note("the candidate is as it was before the batch");
+            }
+            releaseOwnLock(batch);
+        }
+
+        /** A state counts only when the candidate and the running rulebase both show it. */
+        @Override
+        public void compare(ApprovedBatch batch) {
+            RuleCopies.Stored stored = stored(batch);
+            signIn();
+            List<Map<PanRulebase.Position, List<PanRule>>> views = new ArrayList<>();
+            for (PanRuleChangeClient.View view : PanRuleChangeClient.View.values()) {
+                views.add(readAll(batch.targetName(), view));
+            }
+            for (RuleCopies.RuleCopy copy : ordered(stored.copies())) {
+                boolean wanted = views.stream().allMatch(view -> PanRuleState.done(action, false,
+                        PanRuleState.find(view.get(position(copy.rulebase())), copy.ruleName()), copy,
+                        wantedText(copy, false)));
+                boolean earlier = views.stream().allMatch(view -> PanRuleState.done(action, true,
+                        PanRuleState.find(view.get(position(copy.rulebase())), copy.ruleName()), copy,
+                        wantedText(copy, true)));
+                frame.compared(batch.number(), copy, wanted ? Compared.WANTED_STATE
+                        : earlier ? Compared.EARLIER_STATE : Compared.NEITHER);
+            }
+        }
+
+        @Override
+        public void releaseLock(ApprovedBatch batch) {
+            signIn();
+            releaseOwnLock(batch);
+        }
+
+        // ---- 6.3 ------------------------------------------------------------------------------------------------
+
+        @Override
+        public boolean inspect(ApprovedBatch batch) {
+            String group = batch.targetName();
+            List<ChangeLedger.Row> rows = frame.rows(batch.number());
+            signIn();
+            boolean listed = ownLockListed(group);
+            frame.lockHeld(listed);
+            frame.note(listed ? "our configuration lock is on the manager" : "our configuration lock is not on the manager");
+            boolean proven = !(unanswered(rows, Step.LOCK_ADD) && !listed || unanswered(rows, Step.LOCK_REMOVE) && listed);
+            if (frame.states().batch(jobId, batch.number()) == BatchStatus.DONE) {
+                return proven;
+            }
+            Optional<RuleCopies.Stored> stored = frame.copies().read(jobId, batch.number());
+            Map<PanRulebase.Position, List<PanRule>> candidate = readAll(group, PanRuleChangeClient.View.CANDIDATE);
+            for (ApprovedRule approved : batch.rules()) {
+                List<ChangeLedger.Row> own = rows.stream().filter(r -> r.key().ruleUid().equals(approved.uid())).toList();
+                if (!own.isEmpty()) {
+                    proven &= inspectRule(batch, approved, own, stored.orElse(null), candidate);
+                }
+            }
+            Optional<ChangeLedger.Row> commit = rows.stream().filter(r -> r.key().step() == Step.COMMIT)
+                    .reduce((first, last) -> last);
+            boolean committed = false;
+            if (commit.isPresent() && stored.isPresent()) {
+                List<RuleCopies.RuleCopy> written = inState(batch, stored.get().copies(), RuleStatus.WRITTEN);
+                ChangeLedger.Outcome outcome = commit.get().outcome().orElse(ChangeLedger.Outcome.UNCLEAR);
+                if (outcome == ChangeLedger.Outcome.ACCEPTED) {
+                    Commit end = follow(group, new PanJobId(commit.get().detail()));
+                    committed = end == Commit.SUCCEEDED && proveRunning(batch, stored.get(), written);
+                    proven &= end == Commit.FAILED || committed;
+                } else if (outcome == ChangeLedger.Outcome.UNCLEAR) {
+                    committed = proveRunning(batch, stored.get(), written);
+                    proven &= committed;
+                }
+            }
+            if (committed) {
+                skipUnwritten(batch);
+                status(batch, BatchStatus.DONE);
+            } else {
+                status(batch, proven ? BatchStatus.STOPPED : BatchStatus.UNCLEAR);
+            }
+            return proven;
+        }
+
+        private boolean inspectRule(ApprovedBatch batch, ApprovedRule approved, List<ChangeLedger.Row> rows,
+                RuleCopies.Stored stored, Map<PanRulebase.Position, List<PanRule>> candidate) {
+            Optional<RuleCopies.RuleCopy> copy = stored == null ? Optional.empty()
+                    : stored.copies().stream().filter(c -> c.ruleUid().equals(approved.uid())).findFirst();
+            if (copy.isEmpty()) {
+                rule(batch, approved.uid(), RuleStatus.UNCLEAR, "NO_STORED_COPY");
+                return false;
+            }
+            boolean takeBack = rows.stream().anyMatch(r -> r.key().takeBack());
+            List<ChangeLedger.Row> last = rows.stream().filter(r -> r.key().takeBack() == takeBack).toList();
+            boolean unanswered = last.stream().anyMatch(PanRunDriver::unanswered);
+            boolean accepted = last.stream()
+                    .anyMatch(r -> r.outcome().equals(Optional.of(ChangeLedger.Outcome.ACCEPTED)));
+            Optional<PanRule> now = PanRuleState.find(candidate.get(position(copy.get().rulebase())),
+                    copy.get().ruleName());
+            boolean wanted = PanRuleState.done(action, takeBack, now, copy.get(), wantedText(copy.get(), takeBack));
+            RuleStatus status;
+            if (wanted) {
+                status = takeBack ? RuleStatus.TAKEN_BACK : RuleStatus.WRITTEN;
+            } else if (unanswered) {
+                status = RuleStatus.UNCLEAR;
+            } else if (takeBack) {
+                status = RuleStatus.WRITTEN;
+            } else {
+                status = accepted ? RuleStatus.WRITTEN
+                        : last.stream().allMatch(r -> r.outcome().equals(Optional.of(ChangeLedger.Outcome.NOT_SENT)))
+                                ? RuleStatus.PLANNED : RuleStatus.REFUSED;
+            }
+            rule(batch, approved.uid(), status, "RESTART");
+            frame.tell("after the restart", approved.name(), status.name());
+            return status != RuleStatus.UNCLEAR;
+        }
+
+        // ---- steps ----------------------------------------------------------------------------------------------
+
+        private void signIn() {
+            if (session != null) {
+                return;
+            }
+            PanConnector.Connection connection = connector.connect(job, frame::switchedOn);
+            client = connection.client();
+            client.journal(frame::journal);
+            try {
+                session = need(frame.read("sign in to Panorama", connection.account(),
+                        () -> reply(client.signIn(connection.account(), connection.password()))));
+            } finally {
+                Arrays.fill(connection.password(), '\0');
+            }
+        }
+
+        /** Step 1. */
+        private void checkBeforeLock(String group) {
+            boolean pending = need(frame.read("ask for pending changes", "",
+                    () -> reply(client.pendingChanges(session))));
+            PanChangeSummary summary = need(frame.read("ask which device groups have pending changes", "",
+                    () -> reply(client.changeSummary(session))));
+            if (summary.deviceGroups().contains(group)) {
+                throw RunStop.stopped("DEVICE_GROUP_PENDING_CHANGES");
+            }
+            if (summary.administrators().map(names -> names.contains(session.account())).orElse(false)) {
+                throw RunStop.stopped("OWN_PENDING_CHANGES");
+            }
+            if (pending && summary.administrators().isEmpty()) {
+                throw RunStop.stopped("PENDING_CHANGES_OF_UNKNOWN_ADMINISTRATOR");
+            }
+            if (locks(group, true).stream().anyMatch(lock -> covers(lock, group))) {
+                throw RunStop.stopped("COMMIT_LOCKED");
+            }
+            if (locks(group, false).stream().anyMatch(lock -> covers(lock, group))) {
+                throw RunStop.stopped("CONFIG_LOCKED");
+            }
+        }
+
+        /** Step 2. */
+        private void lock(ApprovedBatch batch) {
+            String group = batch.targetName();
+            Reply<Void> reply = frame.change(key(batch, "", Step.LOCK_ADD, false), "add the configuration lock", group,
+                    () -> reply(client.addConfigLock(session, group, lockText)), ignored -> "");
+            switch (reply) {
+                case Reply.Accepted<Void> accepted -> frame.lockHeld(true);
+                case Reply.Refused<Void> refused -> throw RunStop.stopped("LOCK_REFUSED");
+                case Reply.NotSent<Void> notSent -> throw RunStop.stopped(notSent.reason());
+                case Reply.Unclear<Void> unclear -> frame.lockHeld(true);
+            }
+            if (!ownLockListed(group)) {
+                throw RunStop.unclear("OUR_LOCK_NOT_LISTED");
+            }
+            frame.settled();
+            boolean foreign = locks(group, false).stream().anyMatch(lock -> covers(lock, group) && !own(lock, group))
+                    || locks(group, true).stream()
+                            .anyMatch(lock -> covers(lock, group) && !lock.holder().equals(session.account()));
+            if (foreign) {
+                throw abandonLock(batch, "FOREIGN_LOCK");
+            }
+        }
+
+        /** Step 3, the comparison with the approval, and what step 4 stores of each rule that is left. */
+        private List<RuleCopies.RuleCopy> select(ApprovedBatch batch,
+                Map<PanRulebase.Position, List<PanRule>> candidate) {
+            Set<String> listed = new HashSet<>();
+            job.batches().stream().filter(b -> b.targetName().equals(batch.targetName()))
+                    .forEach(b -> b.rules().forEach(r -> listed.add(r.rulebase() + "\n" + r.name())));
+            List<RuleCopies.RuleCopy> selected = new ArrayList<>();
+            for (ApprovedRule approved : batch.rules()) {
+                if (!"pre".equals(approved.rulebase()) && !"post".equals(approved.rulebase())) {
+                    skip(batch, approved, "UNKNOWN_RULEBASE");
+                    continue;
+                }
+                List<PanRule> rules = candidate.get(position(approved.rulebase()));
+                Optional<PanRule> now = PanRuleState.find(rules, approved.name());
+                Optional<RuleCopies.RuleCopy> source = job.sourceJobId()
+                        .flatMap(id -> frame.copies().copyOf(id, approved.uid()));
+                if ((action == ApprovedJobs.Action.ENABLE || action == ApprovedJobs.Action.CREATE) && source.isEmpty()) {
+                    skip(batch, approved, "NO_STORED_COPY");
+                } else if (action == ApprovedJobs.Action.CREATE) {
+                    if (now.isPresent()) {
+                        skip(batch, approved, "NAME_IN_USE");
+                    } else if (!PanRule.fromStoredCopy(source.get().content(), 0).comparisonDigest()
+                            .equals(Optional.of(approved.contentDigest()))) {
+                        skip(batch, approved, "STORED_COPY_DIFFERS");
+                    } else {
+                        selected.add(source.get());
+                    }
+                } else if (now.isEmpty()) {
+                    skip(batch, approved, "NOT_FOUND");
+                } else if (!now.get().uuid().equals(approved.uid())) {
+                    skip(batch, approved, "NAME_HAS_ANOTHER_UUID");
+                } else if (!now.get().comparisonDigest().equals(Optional.of(approved.contentDigest()))) {
+                    skip(batch, approved, "CHANGED_SINCE_APPROVAL");
+                } else {
+                    selected.add(copy(approved, now.get(), rules, listed));
+                }
+            }
+            return selected;
+        }
+
+        private RuleCopies.RuleCopy copy(ApprovedRule approved, PanRule now, List<PanRule> rules, Set<String> listed) {
+            String above = null;
+            String below = null;
+            for (PanRule other : rules) {
+                if (listed.contains(approved.rulebase() + "\n" + other.name())) {
+                    continue;
+                }
+                if (other.order() < now.order()) {
+                    above = other.name();
+                } else if (below == null) {
+                    below = other.name();
+                }
+            }
+            return new RuleCopies.RuleCopy(approved.uid(), approved.name(), approved.rulebase(), now.order(), now.xml(),
+                    PanRuleState.text(now, "description").orElse(null), above, below);
+        }
+
+        /** Step 4: no copy, no change. */
+        private void store(ApprovedBatch batch, List<RuleCopies.RuleCopy> selected,
+                Map<PanRulebase.Position, List<PanRule>> candidate, Map<PanRulebase.Position, List<PanRule>> running) {
+            List<RuleCopies.Baseline> baselines = Arrays.stream(PanRulebase.Position.values())
+                    .map(p -> new RuleCopies.Baseline(word(p), PanRuleState.seen(candidate.get(p)),
+                            PanRuleState.seen(running.get(p))))
+                    .toList();
+            try {
+                frame.copies().store(jobId, batch.number(), new RuleCopies.Stored(selected, baselines));
+            } catch (RuntimeException unstored) {
+                throw abandonLock(batch, "RULE_COPY_NOT_STORED");
+            }
+            frame.note("copies of " + selected.size() + " rules stored");
+        }
+
+        /** Step 5, the writes. */
+        private void write(ApprovedBatch batch, List<RuleCopies.RuleCopy> selected, Set<String> present) {
+            Map<String, String> lastInGap = new HashMap<>();
+            int refusedInARow = 0;
+            for (RuleCopies.RuleCopy copy : ordered(selected)) {
+                if (writeRule(batch, copy, false, present, lastInGap)) {
+                    rule(batch, copy.ruleUid(), RuleStatus.WRITTEN, "");
+                    refusedInARow = 0;
+                } else {
+                    rule(batch, copy.ruleUid(), RuleStatus.REFUSED, "REFUSED_BY_MANAGER");
+                    if (++refusedInARow >= job.settings().failedInRowLimit()) {
+                        if (inState(batch, selected, RuleStatus.WRITTEN).isEmpty()) {
+                            throw abandonLock(batch, "TOO_MANY_REFUSED_IN_A_ROW");
+                        }
+                        throw RunStop.stopped("TOO_MANY_REFUSED_IN_A_ROW");
+                    }
+                }
+            }
+        }
+
+        /** The requests for one rule; false when the manager refused the first one, so nothing of it was changed. */
+        private boolean writeRule(ApprovedBatch batch, RuleCopies.RuleCopy copy, boolean takeBack, Set<String> present,
+                Map<String, String> lastInGap) {
+            PanRulebase rulebase = new PanRulebase(batch.targetName(), position(copy.rulebase()));
+            PanRuleRef ref = new PanRuleRef(rulebase, copy.ruleName());
+            if (PanRuleState.removes(action, takeBack)) {
+                return send(batch, copy, takeBack, Step.RULE_DELETE, "delete the rule",
+                        () -> client.deleteRule(session, ref), Optional::isEmpty);
+            }
+            if (PanRuleState.adds(action, takeBack)) {
+                PanRule stored = PanRule.fromStoredCopy(copy.content(), copy.order());
+                if (!send(batch, copy, takeBack, Step.RULE_CREATE, "create the rule from its copy",
+                        () -> client.createRule(session, rulebase, stored),
+                        now -> now.map(r -> r.contentDigest().equals(stored.contentDigest())).orElse(false))) {
+                    return false;
+                }
+                move(batch, copy, takeBack, ref, present, lastInGap);
+                return true;
+            }
+            boolean disable = (action == ApprovedJobs.Action.DISABLE) != takeBack;
+            String wanted = wantedText(copy, takeBack);
+            // What the rule has now, before this request.
+            String current = takeBack ? wantedText(copy, false) : copy.oldText();
+            // A description that does not fit is not sent; the rule keeps the one it has.
+            Optional<String> description = Objects.equals(wanted, current) && disable
+                    ? Optional.empty() : Optional.ofNullable(wanted);
+            boolean sent = disable
+                    ? send(batch, copy, takeBack, Step.RULE_DISABLE, "disable the rule",
+                            () -> client.disableRule(session, ref, description),
+                            now -> proves(now, copy, true, description))
+                    : send(batch, copy, takeBack, Step.RULE_ENABLE, "enable the rule",
+                            () -> client.enableRule(session, ref, description),
+                            now -> proves(now, copy, false, description));
+            if (sent && wanted == null && current != null
+                    && !send(batch, copy, takeBack, Step.RULE_REMOVE_DESCRIPTION, "remove the description of the rule",
+                            () -> client.removeDescription(session, ref),
+                            now -> now.map(r -> PanRuleState.text(r, "description").isEmpty()).orElse(false))) {
+                throw RunStop.stopped("DESCRIPTION_NOT_REMOVED");
+            }
+            return sent;
+        }
+
+        /** Whether one set of the state, and of the description when it was sent, is on the rule. */
+        private static boolean proves(Optional<PanRule> now, RuleCopies.RuleCopy copy, boolean disabled,
+                Optional<String> description) {
+            return now.map(r -> r.uuid().equals(copy.ruleUid()) && PanRuleState.disabled(r) == disabled
+                    && description.map(text -> PanRuleState.text(r, "description").equals(Optional.of(text)))
+                            .orElse(true)).orElse(false);
+        }
+
+        /** The description an enable or a disable of this job leaves on the rule, or with {@code takeBack} the old one. */
+        private String wantedText(RuleCopies.RuleCopy copy, boolean takeBack) {
+            if (takeBack || action == ApprovedJobs.Action.DELETE || action == ApprovedJobs.Action.CREATE) {
+                return copy.oldText();
+            }
+            if (action == ApprovedJobs.Action.DISABLE) {
+                return PanRuleState.newDescription(job.settings().text(), copy.oldText()).orElse(copy.oldText());
+            }
+            return job.sourceJobId().flatMap(id -> frame.copies().copyOf(id, copy.ruleUid()))
+                    .map(RuleCopies.RuleCopy::oldText).orElse(null);
+        }
+
+        /** One ledgered request about one rule; an unclear answer is settled by reading the rule. */
+        private boolean send(ApprovedBatch batch, RuleCopies.RuleCopy copy, boolean takeBack, Step step,
+                String operation, Supplier<PanResult<Void>> request, Function<Optional<PanRule>, Boolean> proof) {
+            Reply<Void> reply = frame.change(key(batch, copy.ruleUid(), step, takeBack), operation, copy.ruleName(),
+                    () -> reply(request.get()), ignored -> "");
+            if (reply instanceof Reply.Accepted<Void>) {
+                changed(batch, copy, takeBack);
+                return true;
+            }
+            if (reply instanceof Reply.Refused<Void>) {
+                return false;
+            }
+            if (reply instanceof Reply.NotSent<Void> notSent) {
+                if (frame.states().rule(jobId, batch.number(), copy.ruleUid()) == RuleStatus.INTENT) {
+                    rule(batch, copy.ruleUid(), RuleStatus.PLANNED, "NOT_SENT");
+                }
+                throw RunStop.stopped(notSent.reason());
+            }
+            PanRuleRef ref = new PanRuleRef(new PanRulebase(batch.targetName(), position(copy.rulebase())),
+                    copy.ruleName());
+            Reply<Optional<PanRule>> read = frame.read("read the rule to settle the answer", copy.ruleName(),
+                    () -> reply(client.readRule(session, ref, PanRuleChangeClient.View.CANDIDATE)));
+            if (read instanceof Reply.Accepted<Optional<PanRule>> now && proof.apply(now.value())) {
+                frame.tell("the read proves the change", copy.ruleName(), "written");
+                frame.settled();
+                changed(batch, copy, takeBack);
+                return true;
+            }
+            rule(batch, copy.ruleUid(), RuleStatus.UNCLEAR, "NO_CLEAR_ANSWER");
+            throw RunStop.unclear("RULE_WRITE_UNCLEAR");
+        }
+
+        /** From its first accepted request on the rule counts as written, whatever stops the run after that. */
+        private void changed(ApprovedBatch batch, RuleCopies.RuleCopy copy, boolean takeBack) {
+            if (!takeBack) {
+                rule(batch, copy.ruleUid(), RuleStatus.WRITTEN, "");
+            }
+        }
+
+        /**
+         * P8's second request. Rules are created from top to bottom: each goes before the rule that stays below it, or else
+         * after the one created before it, or after the rule that stays above; with neither it stays at the end.
+         */
+        private void move(ApprovedBatch batch, RuleCopies.RuleCopy copy, boolean takeBack, PanRuleRef ref,
+                Set<String> present, Map<String, String> lastInGap) {
+            String gap = copy.rulebase() + "\n" + copy.staysAbove() + "\n" + copy.staysBelow();
+            PanRuleChangeClient.Where where = PanRuleChangeClient.Where.AFTER;
+            String neighbour = lastInGap.getOrDefault(gap, copy.staysAbove());
+            if (copy.staysBelow() != null && present.contains(copy.rulebase() + "\n" + copy.staysBelow())) {
+                where = PanRuleChangeClient.Where.BEFORE;
+                neighbour = copy.staysBelow();
+            } else if (!lastInGap.containsKey(gap) && !present.contains(copy.rulebase() + "\n" + neighbour)) {
+                neighbour = null;
+            }
+            lastInGap.put(gap, copy.ruleName());
+            if (neighbour == null) {
+                return;
+            }
+            PanRuleChangeClient.Where to = where;
+            String other = neighbour;
+            Reply<Void> reply = frame.change(key(batch, copy.ruleUid(), Step.RULE_MOVE, takeBack),
+                    "move the rule to its place", copy.ruleName(),
+                    () -> reply(client.moveRule(session, ref, to, other)), ignored -> "");
+            if (reply instanceof Reply.Accepted<Void>) {
+                return;
+            }
+            // The rule exists now; only its place is open.
+            rule(batch, copy.ruleUid(), takeBack ? RuleStatus.TAKEN_BACK : RuleStatus.WRITTEN, "NOT_AT_ITS_PLACE");
+            if (reply instanceof Reply.Refused<Void>) {
+                throw RunStop.stopped("MOVE_REFUSED");
+            }
+            if (reply instanceof Reply.NotSent<Void> notSent) {
+                throw RunStop.stopped(notSent.reason());
+            }
+            List<String> order = readAll(batch.targetName(), PanRuleChangeClient.View.CANDIDATE)
+                    .get(position(copy.rulebase())).stream().map(PanRule::name).toList();
+            int at = order.indexOf(copy.ruleName());
+            int of = order.indexOf(other);
+            if (at < 0 || of < 0 || at != (to == PanRuleChangeClient.Where.BEFORE ? of - 1 : of + 1)) {
+                rule(batch, copy.ruleUid(), RuleStatus.UNCLEAR, "NO_CLEAR_ANSWER");
+                throw RunStop.unclear("RULE_MOVE_UNCLEAR");
+            }
+        }
+
+        /** Steps 5 (the proof), 6 and 7. */
+        private void commitAndProve(ApprovedBatch batch, RuleCopies.Stored stored, List<RuleCopies.RuleCopy> written) {
+            String group = batch.targetName();
+            status(batch, BatchStatus.PROVING_CANDIDATE);
+            if (!proves(stored, readAll(group, PanRuleChangeClient.View.CANDIDATE), written, false, false)) {
+                throw RunStop.stopped("CANDIDATE_DIFFERS");
+            }
+            frame.note("candidate proven: " + written.size() + " rules as wanted, nothing else differs");
+            status(batch, BatchStatus.COMMITTING);
+            Reply<PanJobId> reply = frame.change(key(batch, "", Step.COMMIT, false),
+                    "commit our changes of one device group", group,
+                    () -> reply(client.commitPartial(session, group)), PanJobId::value);
+            PanJobId commit = switch (reply) {
+                case Reply.Accepted<PanJobId> accepted -> accepted.value();
+                case Reply.Refused<PanJobId> refused -> throw RunStop.stopped("COMMIT_REFUSED");
+                case Reply.NotSent<PanJobId> notSent -> throw RunStop.stopped(notSent.reason());
+                case Reply.Unclear<PanJobId> unclear -> {
+                    unclear(batch, written);
+                    throw RunStop.unclear("COMMIT_UNCLEAR");
+                }
+            };
+            switch (follow(group, commit)) {
+                case FAILED -> throw RunStop.stopped("COMMIT_FAILED");
+                case UNKNOWN -> {
+                    unclear(batch, written);
+                    throw RunStop.unclear("COMMIT_END_NOT_SEEN");
+                }
+                case SUCCEEDED -> {
+                    if (!proveRunning(batch, stored, written)) {
+                        throw RunStop.unclear("RUNNING_DIFFERS");
+                    }
+                }
+            }
+            skipUnwritten(batch);
+            status(batch, BatchStatus.DONE);
+            releaseOwnLock(batch);
+        }
+
+        /** A commit that was sent is followed to its end, whatever the switches say meanwhile. */
+        private Commit follow(String group, PanJobId commit) {
+            long deadline = System.nanoTime() + job.settings().commitWait().toNanos();
+            try (RunFrame.Beat beat = frame.beat("commit job " + commit.value() + " is running")) {
+                while (true) {
+                    Reply<PanJob> reply = frame.followUp("ask for the commit job", group,
+                            () -> reply(client.jobStatus(session, commit)));
+                    if (reply instanceof Reply.Accepted<PanJob> answer && answer.value().finished()) {
+                        PanJob end = answer.value();
+                        frame.note("commit job " + commit.value() + " ended " + (end.succeeded() ? "OK" : "without OK")
+                                + " with " + end.details().size() + " detail and " + end.warnings().size()
+                                + " warning lines");
+                        return end.succeeded() ? Commit.SUCCEEDED : Commit.FAILED;
+                    }
+                    if (reply instanceof Reply.NotSent<PanJob> || System.nanoTime() - deadline >= 0) {
+                        return Commit.UNKNOWN;
+                    }
+                    try {
+                        Thread.sleep(frame.pace().poll().toMillis());
+                    } catch (InterruptedException interrupted) {
+                        Thread.currentThread().interrupt();
+                        return Commit.UNKNOWN;
+                    }
+                }
+            }
+        }
+
+        /** Step 7: each rule the running configuration proves is PROVEN, every other one UNCLEAR. */
+        private boolean proveRunning(ApprovedBatch batch, RuleCopies.Stored stored,
+                List<RuleCopies.RuleCopy> written) {
+            status(batch, BatchStatus.PROVING_RUNNING);
+            Map<PanRulebase.Position, List<PanRule>> running = new LinkedHashMap<>();
+            for (PanRulebase.Position position : PanRulebase.Position.values()) {
+                PanRulebase rulebase = new PanRulebase(batch.targetName(), position);
+                Reply<List<PanRule>> reply = frame.followUp("read the running " + word(position) + " rulebase",
+                        batch.targetName(), () -> reply(client.readRunningAfterCommit(session, rulebase)));
+                if (!(reply instanceof Reply.Accepted<List<PanRule>> answer)) {
+                    unclear(batch, written);
+                    return false;
+                }
+                running.put(position, answer.value());
+            }
+            boolean all = true;
+            for (RuleCopies.RuleCopy copy : written) {
+                var found = PanRuleState.find(running.get(position(copy.rulebase())), copy.ruleName());
+                boolean done = PanRuleState.done(action, false, found, copy, wantedText(copy, false));
+                rule(batch, copy.ruleUid(), done ? RuleStatus.PROVEN : RuleStatus.UNCLEAR,
+                        done ? "" : "NOT_IN_RUNNING");
+                if (done) {
+                    // What a follow-up job starts from: the running rule, or for a delete the rule that was stored.
+                    // The same digest the follow-up's approval is compared with.
+                    (action == ApprovedJobs.Action.DELETE
+                            ? Optional.of(PanRule.fromStoredCopy(copy.content(), copy.order())) : found)
+                            .flatMap(PanRule::comparisonDigest)
+                            .ifPresent(digest -> frame.states().provenContent(jobId, batch.number(), copy.ruleUid(),
+                                    digest));
+                }
+                all &= done;
+            }
+            boolean rest = proves(stored, running, written, false, true);
+            frame.note(all && rest ? "running configuration proven for " + written.size() + " rules"
+                    : "the running configuration is not as expected");
+            return all && rest;
+        }
+
+        /**
+         * The wanted state of the changed rules (not asked of the running view, which {@link #proveRunning} asks rule by
+         * rule) and an unchanged rest, in both rulebases.
+         */
+        private boolean proves(RuleCopies.Stored stored, Map<PanRulebase.Position, List<PanRule>> now,
+                List<RuleCopies.RuleCopy> changed, boolean takeBack, boolean running) {
+            for (RuleCopies.Baseline baseline : stored.baselines()) {
+                List<PanRule> rules = now.get(position(baseline.rulebase()));
+                List<RuleCopies.RuleCopy> here = changed.stream()
+                        .filter(c -> c.rulebase().equals(baseline.rulebase())).toList();
+                if (!running && !here.stream().allMatch(copy -> PanRuleState.done(action, takeBack,
+                        PanRuleState.find(rules, copy.ruleName()), copy, wantedText(copy, takeBack)))) {
+                    return false;
+                }
+                if (!PanRuleState.restUnchanged(action, takeBack, rules,
+                        running ? baseline.running() : baseline.candidate(), here)) {
+                    return false;
+                }
+            }
+            return true;
+        }
+
+        // ---- the lock -------------------------------------------------------------------------------------------
+
+        private List<PanLock> locks(String group, boolean commit) {
+            return need(commit
+                    ? frame.read("ask for commit locks", "", () -> reply(client.commitLocks(session)))
+                    : frame.read("ask for configuration locks", "", () -> reply(client.configLocks(session))));
+        }
+
+        private static boolean covers(PanLock lock, String group) {
+            return lock.location().map(at -> at.equals(group) || "shared".equalsIgnoreCase(at)).orElse(true);
+        }
+
+        private boolean own(PanLock lock, String group) {
+            return lock.holder().equals(session.account()) && lock.location().equals(Optional.of(group))
+                    && lock.comment().equals(Optional.of(lockText));
+        }
+
+        private boolean ownLockListed(String group) {
+            return locks(group, false).stream().anyMatch(lock -> own(lock, group));
+        }
+
+        /**
+         * Without our lock nothing more is sent. A person could not end a wait any other way, so the rulebases are compared
+         * with what was stored, read only, and the job becomes {@code UNCLEAR} for a {@code security_admin} to settle.
+         */
+        private void requireOwnLock(ApprovedBatch batch, RuleCopies.Stored stored) {
+            String group = batch.targetName();
+            if (ownLockListed(group)) {
+                return;
+            }
+            frame.lockHeld(false);
+            for (PanRuleChangeClient.View view : PanRuleChangeClient.View.values()) {
+                Map<PanRulebase.Position, List<PanRule>> now = readAll(group, view);
+                boolean same = stored.baselines().stream().allMatch(baseline -> PanRuleState
+                        .seen(now.get(position(baseline.rulebase())))
+                        .equals(view == PanRuleChangeClient.View.CANDIDATE ? baseline.candidate() : baseline.running()));
+                frame.tell("compare the " + (view == PanRuleChangeClient.View.CANDIDATE ? "candidate" : "running")
+                        + " rulebases with those before the batch", group, same ? "the same" : "different");
+            }
+            throw RunStop.unclear("OUR_LOCK_NOT_LISTED");
+        }
+
+        /** Removes our lock and nobody else's; a removal without a clear answer is never sent again. */
+        private void releaseOwnLock(ApprovedBatch batch) {
+            String group = batch.targetName();
+            if (!ownLockListed(group)) {
+                frame.lockHeld(false);
+                return;
+            }
+            if (unanswered(frame.rows(batch.number()), Step.LOCK_REMOVE)) {
+                frame.lockHeld(true);
+                throw RunStop.unclear("UNLOCK_UNCLEAR");
+            }
+            Reply<Void> reply = frame.change(key(batch, "", Step.LOCK_REMOVE, false), "remove our configuration lock",
+                    group, () -> reply(client.removeConfigLock(session, group)), ignored -> "");
+            switch (reply) {
+                case Reply.Accepted<Void> accepted -> frame.lockHeld(false);
+                case Reply.Refused<Void> refused -> throw RunStop.stopped("UNLOCK_REFUSED");
+                case Reply.NotSent<Void> notSent -> throw RunStop.stopped(notSent.reason());
+                case Reply.Unclear<Void> unclear -> {
+                    if (ownLockListed(group)) {
+                        throw RunStop.unclear("UNLOCK_UNCLEAR");
+                    }
+                    frame.lockHeld(false);
+                    frame.settled();
+                }
+            }
+        }
+
+        /** A stop before the first write: nothing to keep, so our lock goes, and the run stops. */
+        private RunStop abandonLock(ApprovedBatch batch, String reason) {
+            releaseOwnLock(batch);
+            return RunStop.stopped(reason);
+        }
+
+        // ---- small things ---------------------------------------------------------------------------------------
+
+        private Map<PanRulebase.Position, List<PanRule>> readAll(String group, PanRuleChangeClient.View view) {
+            Map<PanRulebase.Position, List<PanRule>> all = new LinkedHashMap<>();
+            for (PanRulebase.Position position : PanRulebase.Position.values()) {
+                PanRulebase rulebase = new PanRulebase(group, position);
+                all.put(position, need(frame.read("read the " + (view == PanRuleChangeClient.View.CANDIDATE
+                        ? "candidate " : "running ") + word(position) + " rulebase", group,
+                        () -> reply(client.readRulebase(session, rulebase, view)))));
+            }
+            return all;
+        }
+
+        private RuleCopies.Stored stored(ApprovedBatch batch) {
+            return frame.copies().read(jobId, batch.number())
+                    .orElseThrow(() -> new IllegalStateException("the stored copies are gone"));
+        }
+
+        private ChangeLedger.Key key(ApprovedBatch batch, String ruleUid, Step step, boolean takeBack) {
+            return frame.key(batch.number(), ruleUid, step, takeBack);
+        }
+
+        private void status(ApprovedBatch batch, BatchStatus status) {
+            frame.states().setBatch(jobId, batch.number(), status);
+        }
+
+        private void rule(ApprovedBatch batch, String uid, RuleStatus status, String note) {
+            frame.states().setRule(jobId, batch.number(), uid, status, note);
+        }
+
+        private void skip(ApprovedBatch batch, ApprovedRule approved, String reason) {
+            rule(batch, approved.uid(), RuleStatus.SKIPPED, reason);
+            frame.tell("check the rule against the approval", approved.name(), "skipped: " + reason);
+        }
+
+        private void skipUnwritten(ApprovedBatch batch) {
+            for (ApprovedRule approved : batch.rules()) {
+                if (frame.states().rule(jobId, batch.number(), approved.uid()) == RuleStatus.PLANNED) {
+                    rule(batch, approved.uid(), RuleStatus.SKIPPED, "NOT_WRITTEN");
+                }
+            }
+        }
+
+        private void unclear(ApprovedBatch batch, List<RuleCopies.RuleCopy> written) {
+            written.forEach(copy -> rule(batch, copy.ruleUid(), RuleStatus.UNCLEAR, "COMMIT_NOT_PROVEN"));
+        }
+
+        private List<RuleCopies.RuleCopy> inState(ApprovedBatch batch, List<RuleCopies.RuleCopy> copies,
+                RuleStatus status) {
+            return copies.stream()
+                    .filter(c -> frame.states().rule(jobId, batch.number(), c.ruleUid()) == status).toList();
+        }
+    }
+
+    // ---- shared ---------------------------------------------------------------------------------------------------
+
+    private static List<RuleCopies.RuleCopy> ordered(List<RuleCopies.RuleCopy> copies) {
+        return copies.stream().sorted(Comparator.comparing(RuleCopies.RuleCopy::rulebase)
+                .thenComparingInt(RuleCopies.RuleCopy::order)).toList();
+    }
+
+    private static Set<String> names(Map<PanRulebase.Position, List<PanRule>> rulebases) {
+        Set<String> names = new HashSet<>();
+        rulebases.forEach((position, rules) -> rules.forEach(r -> names.add(word(position) + "\n" + r.name())));
+        return names;
+    }
+
+    private static String word(PanRulebase.Position position) {
+        return position == PanRulebase.Position.PRE ? "pre" : "post";
+    }
+
+    private static PanRulebase.Position position(String rulebase) {
+        return "post".equals(rulebase) ? PanRulebase.Position.POST : PanRulebase.Position.PRE;
+    }
+
+    private static boolean unanswered(ChangeLedger.Row row) {
+        return row.outcome().map(outcome -> outcome == ChangeLedger.Outcome.UNCLEAR).orElse(true);
+    }
+
+    private static boolean unanswered(List<ChangeLedger.Row> rows, Step step) {
+        return rows.stream().anyMatch(r -> r.key().step() == step && unanswered(r));
+    }
+
+    private static <T> T need(Reply<T> reply) {
+        return switch (reply) {
+            case Reply.Accepted<T> accepted -> accepted.value();
+            case Reply.Refused<T> refused -> throw RunStop.stopped("REQUEST_REFUSED_" + refused.code());
+            case Reply.Unclear<T> unclear -> throw RunStop.stopped("NO_CLEAR_ANSWER_TO_A_READ");
+            case Reply.NotSent<T> notSent -> throw RunStop.stopped(notSent.reason());
+        };
+    }
+
+    private static <T> Reply<T> reply(PanResult<T> result) {
+        return switch (result) {
+            case PanResult.Accepted<T> accepted -> new Reply.Accepted<>(accepted.value());
+            case PanResult.Refused<T> refused -> new Reply.Refused<>(refused.code());
+            case PanResult.Unclear<T> unclear -> new Reply.Unclear<>(unclear.reason().name());
+            case PanResult.NotSent<T> notSent -> new Reply.NotSent<>(notSent.reason().name());
+        };
+    }
+}

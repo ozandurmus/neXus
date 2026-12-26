@@ -38,6 +38,7 @@ const TYPES: { type: NotificationRouteView["type"]; title: string; description: 
   { type: "backup_size_anomaly", title: "Backup size deviation", description: "A backup far above its device's own history or its vendor's fleet, or carrying firewall log files: sizes and ratio only" },
   { type: "log_finding_critical", title: "Critical log findings", description: "A CRITICAL memory, disk or unexpected-reboot card on a device: counts and times only. Nothing is sent until log detection's \"Notify on CRITICAL cards\" switch is on" },
   { type: "generic_device_connection", title: "Generic device connection", description: "A switch, router, ACI, NetScaler or F5 unit not reachable after two failed checks in a row, and reachable again" },
+  { type: "rule_change", title: "Rule changes", description: "A rule change job started, a batch committed, waiting for a person, stopped or unclear, finished: counts and a link only" },
 ];
 
 /** Kinds with a user name and a password: the only ones the relay login (AUTH PLAIN / LOGIN) can use. */

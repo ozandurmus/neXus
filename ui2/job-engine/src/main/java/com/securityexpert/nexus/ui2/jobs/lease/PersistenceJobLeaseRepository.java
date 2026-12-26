@@ -48,6 +48,15 @@ public final class PersistenceJobLeaseRepository implements JobLeaseRepository {
     }
 
     @Override
+    public boolean cancelledByRequest(String jobId, long leaseEpoch) { return dao.cancelledByRequest(jobId, leaseEpoch); }
+
+    @Override
+    public List<ClaimedJob> findCancelledAfterClaim(List<String> capabilities) {
+        return dao.findCancelledAfterClaim(capabilities).stream()
+                .map(r -> new ClaimedJob(r.jobId(), r.leaseEpoch())).toList();
+    }
+
+    @Override
     public long retryBudgetUsed(String jobId, long epoch) { return dao.retryBudgetUsed(jobId, epoch); }
 
     @Override
