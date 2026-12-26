@@ -39,6 +39,7 @@ class PolicyRuleDecisionsTest {
     /** Synthetic operator text, built at runtime: none of it may reach a masked caller. */
     private static final String RULE_NAME = String.join("-", "zeta", "payroll", "rule");
     private static final String OBJECT_NAME = String.join("-", "ZETA", "PAYROLL", "HOST");
+    private static final String ROLE_NAME = String.join("-", "ZETA", "PAYROLL", "STAFF");
 
     private static final HitCounts USED = hits(5L, "2026-11-30T08:00:00Z");
     private static final HitCounts NEVER = hits(0L, null);
@@ -88,6 +89,8 @@ class PolicyRuleDecisionsTest {
         tcp(out, "lower", "1000-65535");
         put(out, "esp", "service", "protocol: other");
         group(out, "webgroup", "service-group", "https", "near443");
+        out.put("role", new PolicyObject("role", ROLE_NAME, "access-role", List.of(), List.of("networks: any"), "DYNAMIC"));
+        out.put("zone", new PolicyObject("zone", "OBJ-TEST-zone", "security-zone", List.of(), List.of(), "DYNAMIC"));
         return out;
     }
 
@@ -175,6 +178,57 @@ class PolicyRuleDecisionsTest {
         var row = decide(cp(rule(1, "fqdn", "host", "https", NEVER))).get("r1");
         assertTrue(row.path("openSpace").isNull());
         assertFalse(row.path("openSpaceKnown").asBoolean());
+    }
+
+    private static Rule from(int number, Cell source, String destination, HitCounts hits) {
+        return rule(number, source, cell(destination), cell("https"), hits, "Log", Map.of());
+    }
+
+    @Test void aUserGroupInTheSourceIsDecidedFromUseDestinationAndService() {
+        for (Cell source : List.of(cell("role"), cell("role", "host"))) {
+            assertEquals("KEEP [NOTHING_TO_DO] [SOURCE_IS_USER_GROUP] []", one(from(1, source, "host2", USED)));
+            assertEquals("DISABLE [NO_HIT_RECORDED] [CONFIRM_IN_LOGS, SOURCE_IS_USER_GROUP] []", one(from(1, source, "host2", NEVER)));
+            assertEquals("NARROW [WIDE_DESTINATION] [SOURCE_IS_USER_GROUP] []", one(from(1, source, "any", USED)));
+            var row = decide(cp(from(1, source, "any", USED))).get("r1");
+            assertEquals(List.of("destination"), texts(row.path("wideFields")));
+            assertTrue(row.path("openSpace").isNull());
+            assertFalse(row.path("openSpaceKnown").asBoolean());
+        }
+        assertEquals("WAIT [CHANGED_RECENTLY] [SOURCE_IS_USER_GROUP] []",
+            one(changed(1, "role", "host2", "https", NEVER, "2026-11-20T09:00:00Z")));
+        // Any beside a role is still wide.
+        assertEquals("NARROW [WIDE_SOURCE] [SOURCE_IS_USER_GROUP] []", one(from(1, cell("role", "any"), "host2", USED)));
+        // The role is not a firewall object, so this is not the firewall's own rule.
+        assertEquals("DISABLE [NO_HIT_RECORDED] [CONFIRM_IN_LOGS, SOURCE_IS_USER_GROUP] []",
+            one(from(1, cell("role", "fw"), "mgmt", NEVER)));
+        protect();
+        assertEquals("KEEP_PROTECTED [PROTECTED_SITE] [SOURCE_IS_USER_GROUP] []", one(from(1, cell("role"), "prot", USED)));
+        assertEquals("KEEP_PROTECTED [PROTECTED_SITE] [NOT_USED, SOURCE_IS_USER_GROUP] []", one(from(1, cell("role"), "prot", NEVER)));
+    }
+
+    @Test void aUserGroupDoesNotMakeTheOtherUnreadableCellsReadable() {
+        String cannot = "CANNOT_TELL [CELL_UNREADABLE] [] []";
+        for (String beside : List.of("fqdn", "zone", "missing"))
+            assertEquals(cannot, one(from(1, cell("role", beside), "host2", USED)), beside);
+        assertEquals(cannot, one(rule(1, "host", "role", "https", USED)));
+        // The same role read first as a source still cannot be a destination.
+        var rows = decide(cp(rule(1, "role", "host2", "https", USED), rule(2, "host3", "role", "https", USED)));
+        assertEquals("CANNOT_TELL", rows.get("r2").path("ruleDecision").asText());
+        assertEquals(cannot, one(from(1, new Cell(List.of("role"), true), "host2", USED)));
+    }
+
+    @Test void theCsvSaysInWordsThatTheSourceIsAUserGroupAndAiviewHidesTheRole() throws Exception {
+        var snapshot = cp(from(1, cell("role"), "host2", NEVER));
+        String csv = new String(query.ruleDecisionsCsv(snapshot, "", "", 90, false), StandardCharsets.UTF_8);
+        assertTrue(csv.contains(PolicyRuleDecisions.SOURCE_IS_USER_GROUP_WORDS));
+        assertTrue(csv.contains(ROLE_NAME));
+        String safe = new String(query.ruleDecisionsCsv(snapshot, "", "", 90, true), StandardCharsets.UTF_8);
+        assertTrue(safe.contains(PolicyRuleDecisions.SOURCE_IS_USER_GROUP_WORDS));
+        assertFalse(safe.contains(ROLE_NAME));
+        var body = query.ruleDecisions(snapshot, "", 0, "", 90, false).body();
+        var masked = mapper.readTree(mapper.writeValueAsString(PolicyPrivacy.mask(mapper.convertValue(body, Map.class), "", names, ips)));
+        assertEquals(List.of("CONFIRM_IN_LOGS", "SOURCE_IS_USER_GROUP"), texts(masked.path("rows").get(0).path("decisionCautions")));
+        assertFalse(masked.toString().contains(ROLE_NAME));
     }
 
     @Test void aGroupCycleOrATooDeepGroupCannotBeToldAndDoesNotSpoilTheNextRule() {

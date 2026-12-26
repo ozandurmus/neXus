@@ -25,6 +25,9 @@ import java.util.Set;
  * the cautions, the rules it depends on and how much it opens. A decision is a proposal for a person: nothing here reads a
  * device, changes anything or proves that a rule is unused. The class does no I/O.
  *
+ * <p>An access role in the source cell (amendment 2026-12-27) holds an unknown number of addresses: the rule is still
+ * decided, from the rest, its open space is unknown and each of its answers carries {@link #SOURCE_IS_USER_GROUP}.</p>
+ *
  * <p>The open space is a size (source addresses x destination addresses x protocol and port pairs), never a risk score.</p>
  */
 final class PolicyRuleDecisions {
@@ -46,8 +49,13 @@ final class PolicyRuleDecisions {
         PROTECTED_SITE, FIREWALL_OWN_RULE, NOTHING_TO_DO, HITS_UNKNOWN, CELL_UNREADABLE);
 
     static final String PROTECTED_SIDE_STAYS = "PROTECTED_SIDE_STAYS", HIDES_LOWER_RULES = "HIDES_LOWER_RULES",
-        USED_NEAR_THRESHOLD = "USED_NEAR_THRESHOLD", NOT_USED = "NOT_USED", CONFIRM_IN_LOGS = "CONFIRM_IN_LOGS";
-    static final List<String> CAUTIONS = List.of(PROTECTED_SIDE_STAYS, HIDES_LOWER_RULES, USED_NEAR_THRESHOLD, NOT_USED, CONFIRM_IN_LOGS);
+        USED_NEAR_THRESHOLD = "USED_NEAR_THRESHOLD", NOT_USED = "NOT_USED", CONFIRM_IN_LOGS = "CONFIRM_IN_LOGS",
+        SOURCE_IS_USER_GROUP = "SOURCE_IS_USER_GROUP";
+    static final List<String> CAUTIONS = List.of(PROTECTED_SIDE_STAYS, HIDES_LOWER_RULES, USED_NEAR_THRESHOLD, NOT_USED, CONFIRM_IN_LOGS,
+        SOURCE_IS_USER_GROUP);
+    /** The CSV says this caution as the screen does, not as its code. */
+    static final String SOURCE_IS_USER_GROUP_WORDS =
+        "Source is a user group: its addresses are not known here, so the decision rests on use, destination and service.";
 
     static final String SOURCE = "source", DESTINATION = "destination", SERVICE = "service";
     static final List<String> FIELDS = List.of(SOURCE, DESTINATION, SERVICE);
@@ -158,7 +166,8 @@ final class PolicyRuleDecisions {
                 entries.add(entry);
                 continue;
             }
-            entries.add(entry.with(WAIT, List.of(COVERING_RULE_WILL_CHANGE), List.of(),
+            entries.add(entry.with(WAIT, List.of(COVERING_RULE_WILL_CHANGE),
+                entry.cautions().contains(SOURCE_IS_USER_GROUP) ? List.of(SOURCE_IS_USER_GROUP) : List.of(),
                 List.of(new Related(cover, numbers.getOrDefault(cover, 0)))));
             if (NARROWING.contains(earlier.decision()))
                 hides.computeIfAbsent(cover, k -> new ArrayList<>()).add(new Related(entry.rule().id(), entry.rule().number()));
@@ -184,8 +193,20 @@ final class PolicyRuleDecisions {
         Addresses source = reader.addresses(rule.source()), destination = reader.addresses(rule.destination());
         Ports service = reader.ports(rule.service());
         Boolean logged = logged(snapshot.metadata().vendor(), rule);
-        if (source.unreadable || destination.unreadable || service.unreadable)
+        // A user group can be read as a source only; as a destination it is one more object that cannot be resolved.
+        if (source.unreadable || destination.unreadable || destination.userGroup || service.unreadable)
             return new Entry(rule, section.name(), CANNOT_TELL, List.of(CELL_UNREADABLE), List.of(), List.of(), List.of(), null, logged);
+        Entry entry = decideRead(snapshot, numbers, section, rule, assessment, cover, dates, unusedDays, source, destination, service, logged);
+        if (!source.userGroup) return entry;
+        List<String> cautions = new ArrayList<>(entry.cautions());
+        cautions.add(SOURCE_IS_USER_GROUP);
+        return entry.with(entry.decision(), entry.reasons(), List.copyOf(cautions), entry.related());
+    }
+
+    /** Lines 1 to 7, for a rule whose cells could be read. */
+    private static Entry decideRead(PolicySnapshot snapshot, Map<String, Integer> numbers, Section section, Rule rule,
+            PolicyHygiene.Assessment assessment, String cover, RuleReferenceDates.Dates dates, int unusedDays, Addresses source,
+            Addresses destination, Ports service, Boolean logged) {
 
         List<String> wide = new ArrayList<>();
         if (source.wide()) wide.add(SOURCE);
@@ -272,7 +293,7 @@ final class PolicyRuleDecisions {
 
     /** What one address reference or cell holds. {@code ranges} are merged. */
     private static final class Addresses {
-        boolean unreadable, sizeUnknown, isProtected, gatewaysOnly = true;
+        boolean unreadable, sizeUnknown, isProtected, userGroup, gatewaysOnly = true;
         List<long[]> ranges = List.of();
         boolean wide() { return longRange(ranges, WIDE_ADDRESSES); }
     }
@@ -330,6 +351,7 @@ final class PolicyRuleDecisions {
                 out.sizeUnknown |= part.sizeUnknown;
                 out.isProtected |= part.isProtected;
                 out.gatewaysOnly &= part.gatewaysOnly;
+                out.userGroup |= part.userGroup;
                 ranges.addAll(part.ranges);
             }
             out.ranges = merge(ranges);
@@ -363,6 +385,13 @@ final class PolicyRuleDecisions {
             var out = new Addresses();
             out.gatewaysOnly = false;
             if (o == null) { out.unreadable = true; return out; }
+            // An access role: who it is is decided when the rule is enforced. It adds no range, so it is never wide,
+            // protected or a firewall object.
+            if ("access-role".equals(o.type()) && "DYNAMIC".equals(o.status())) {
+                out.userGroup = true;
+                out.sizeUnknown = true;
+                return out;
+            }
             List<long[]> ranges = new ArrayList<>();
             try {
                 if (GATEWAY_TYPES.contains(o.type())) {
@@ -534,7 +563,7 @@ final class PolicyRuleDecisions {
                 .map(ref -> ref instanceof Map<?, ?> r ? String.valueOf(r.get("number")) : "UNKNOWN").toList() : List.of();
             var fields = java.util.Arrays.asList(row.get("number"), row.get("sectionName"), row.get("name"),
                 row.get("ruleDecision"), PolicyRiskyRules.joined(row.get("decisionReasons")),
-                PolicyRiskyRules.joined(row.get("decisionCautions")), PolicyRiskyRules.joined(related),
+                cautionText(row.get("decisionCautions")), PolicyRiskyRules.joined(related),
                 PolicyRiskyRules.joined(row.get("wideFields")),
                 row.get("openSpace") == null ? "UNKNOWN" : row.get("openSpace"),
                 PolicyRiskyRules.cellText(row.get(SOURCE), names), PolicyRiskyRules.cellText(row.get(DESTINATION), names),
@@ -547,5 +576,10 @@ final class PolicyRuleDecisions {
             csv.append(fields.stream().map(PolicyQueryService::csvCell).collect(java.util.stream.Collectors.joining(","))).append("\r\n");
         }
         return csv.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8);
+    }
+
+    private static Object cautionText(Object cautions) {
+        return PolicyRiskyRules.joined(cautions instanceof List<?> list
+            ? list.stream().map(code -> SOURCE_IS_USER_GROUP.equals(code) ? SOURCE_IS_USER_GROUP_WORDS : code).toList() : cautions);
     }
 }

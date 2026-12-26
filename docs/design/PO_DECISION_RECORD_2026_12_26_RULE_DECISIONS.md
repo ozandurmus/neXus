@@ -21,7 +21,7 @@ Each enabled accept rule of a security rulebase gets exactly ONE decision: the f
 and Palo Alto (the others carry no hit data: `supported:false`).
 
 0. A source, destination or service cell that cannot be resolved, or is negated: `CANNOT_TELL` / `CELL_UNREADABLE`. Never
-   counted as fine.
+   counted as fine. An access role in the source cell is the one exception (amendment 2026-12-27).
 1. Source and destination both hold only firewall or management objects: `KEEP` / `FIREWALL_OWN_RULE`.
 2. The rule was created or changed in the last 60 days (`last-modified`, read as `RuleTighteningAnalysis` and
    `RuleReferenceDates` read it): `WAIT` / `CHANGED_RECENTLY`. No date stored: this line does not apply.
@@ -65,7 +65,8 @@ These points are the implementation's reading where the method does not say; eac
   lists no address makes the open space unknown.
 - A Check Point application in the service cell has no stored ports, like `application-default`: not wide, open space
   unknown.
-- An address object that only has IPv6, or is dynamic (access role, zone, name, feed), cannot be resolved (line 0).
+- An address object that only has IPv6, or is dynamic (access role, zone, name, feed), cannot be resolved (line 0). An
+  access role in the source cell is read as amendment 2026-12-27 says.
 - "Not logged" means a stored setting that says so (Check Point track `None`; Palo Alto log start and end both `no`). An
   unknown setting is not "not logged".
 - The unused window is never below 90 days, as in the Unused queue.
@@ -84,3 +85,20 @@ the order of work (turn on logging, disable, narrow, change the service, install
 person, Protected site and Keep folded below, one line per rule that opens in place, and ticked rules that can be copied or
 saved as CSV. Findings holds every card and queue of the former Insights tab except the Rule decisions card, unchanged. The
 old address `tab=insights&queue=decisions` opens Plan; every other `tab=insights` address opens Findings.
+
+## Amendment 2026-12-27: a user group as the source
+
+Question: may rules whose source holds an access role, nearly all of the undecided ones, be decided from their use,
+destination and service, marked "source is a user group"?
+
+Product Owner (translated): "Yes, decide them."
+
+- An access role in the SOURCE cell no longer makes the cell unreadable. It holds an unknown number of addresses: the open
+  space of the rule is unknown, the source is never called wide because of the role, and the role is never protected and
+  never a firewall object. Other members of the same cell are judged as before. The other lines of the method, their order
+  and their thresholds do not change.
+- Each decision of such a rule, `KEEP` included, carries the caution `SOURCE_IS_USER_GROUP`: "Source is a user group: its
+  addresses are not known here, so the decision rests on use, destination and service."
+- Still `CANNOT_TELL`: a negated cell; an access role in the destination; any other object that cannot be resolved (zone,
+  domain name, feed, unsupported type), also when it stands beside an access role in the source.
+- The covering-rule finding is read as before; what counts as proven cover is not widened.
