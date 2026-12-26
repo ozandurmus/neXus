@@ -99,7 +99,8 @@ class AiviewMaskingLeakAuditTest {
             "GET /api/v2/policy/changes.csv", "GET /api/v2/reports/runs/*/download",
             "GET /api/v2/policy/policies/*/hygiene.csv", "GET /api/v2/policy/policies/*/insights.csv",
             "GET /api/v2/policy/policies/*/risky-rules.csv",
-            "GET /api/v2/policy/policies/*/rules.csv", "GET /api/v2/policy/domains/*/objects.csv");
+            "GET /api/v2/policy/policies/*/rules.csv", "GET /api/v2/policy/domains/*/objects.csv",
+            "GET /api/v2/policy/export.zip");
 
     static String simpleType(java.lang.reflect.Type t) {
         if (t instanceof ParameterizedType p) {

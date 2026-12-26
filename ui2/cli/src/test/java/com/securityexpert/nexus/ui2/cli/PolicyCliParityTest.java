@@ -59,6 +59,8 @@ class PolicyCliParityTest {
         table.put("GET /policies/{id}/rules", new String[] {"policy-rule", POLICY, "RULE-1"});
         table.put("GET /policies/{id}/hygiene.csv", new String[] {"policy-hygiene-csv", POLICY});
         table.put("GET /policies/{id}/rules.csv", new String[] {"policy-rules-csv", POLICY});
+        table.put("GET /export.zip", new String[] {"policy-export-zip",
+                Path.of(System.getProperty("java.io.tmpdir"), "policy-export-parity-test.zip").toString()});
         table.put("GET /tree", new String[] {"policy-tree"});
         table.put("GET /devices", new String[] {"policy-devices"});
         table.put("GET /devices/{id}", new String[] {"policy-device", DEVICE});
@@ -160,7 +162,7 @@ class PolicyCliParityTest {
     void everyScreenRouteHasACliCommand(@TempDir Path home) throws Exception {
         Map<String, String[]> table = commands();
         List<String> routes = controllerRoutes();
-        assertEquals(29, routes.size(), "the controller's mapping count changed; extend PolicyCli and this table: " + routes);
+        assertEquals(30, routes.size(), "the controller's mapping count changed; extend PolicyCli and this table: " + routes);
         assertEquals(routes.size(), new TreeSet<>(routes).size(), "a route is mapped twice: " + routes);
         for (String route : routes) {
             assertTrue(table.containsKey(route), "the controller route " + route + " has no PolicyCli command in this test's mapping table");
@@ -261,6 +263,9 @@ class PolicyCliParityTest {
             assertEquals("logState=NOT_SEEN_IN_COVERED_PERIOD", one(cli, seen, "policy-rules-csv", POLICY, "-", "-", "-", "-", "-", "NOT_SEEN_IN_COVERED_PERIOD").query());
             assertEquals("q=x&hitFilter=never&days=60&sort=name&order=desc&logState=SEEN",
                 one(cli, seen, "policy-rules-csv", POLICY, "x", "never", "60", "name", "desc", "SEEN").query());
+            assertEquals("contents=true", one(cli, seen, "policy-rules-csv", POLICY, "-", "-", "-", "-", "-", "-", "true").query());
+            assertNull(one(cli, seen, "policy-export-zip", home.resolve("a.zip").toString()).query());
+            assertEquals("contents=true", one(cli, seen, "policy-export-zip", home.resolve("a.zip").toString(), "true").query());
             assertNull(one(cli, seen, "policy-tree").query());
             assertEquals("source=S1&container=C1&device=" + DEVICE, one(cli, seen, "policy-tree", "S1", "C1", DEVICE).query());
             assertEquals("container=C1", one(cli, seen, "policy-tree", "-", "C1").query());

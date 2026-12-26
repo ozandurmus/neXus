@@ -126,6 +126,7 @@ class ReplayViewerResponseMaskingArchTest {
             "GET /api/v2/jobs/export.csv", "rows go through the JSON record masking, then the rendered CSV text is masked once more",
             "GET /api/v2/packet-analysis/cases/*/export/expert-report", "ReportMasker projection; the raw workbook needs canRaw && !masked",
             "GET /api/v2/policy/changes.csv", "PolicyChangesService.csv(filters, masked, out) projects each row when masked",
+            "GET /api/v2/policy/export.zip", "PolicyExportZip writes the masked rules.csv projection, masked file names and masked index rows",
             "GET /api/v2/reports/runs/*/download", "ReportService.download(actor, masked, id) serves the masked run file only");
 
     // ------------------------------------------------------------------------------------------------------ discovery

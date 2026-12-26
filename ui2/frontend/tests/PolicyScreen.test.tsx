@@ -155,6 +155,32 @@ it("disables the rules export when no rule matches", async () => {
   mockFetch({ ...page, sections: [{ ...page.sections[0], rules: [] }], total: 0 }); mount(); await navigate();
   expect(await screen.findByRole("button", { name: "Export CSV (0 rules)" })).toBeDisabled();
 });
+it("asks for the object contents only when 'names and contents' is chosen", async () => {
+  const fetch = mockFetchWithRulesCsv(() => new Response("Policy,Rule number\r\n", { status: 200, headers: { "Content-Type": "text/csv", "X-Cells-Cut": "true" } }));
+  const download = stubDownload(); mount(); await navigate();
+  fireEvent.change(await screen.findByLabelText("CSV content"), { target: { value: "contents" } });
+  fireEvent.click(await screen.findByRole("button", { name: "Export CSV (1 rules)" }));
+  await waitFor(() => expect(download.click).toHaveBeenCalledTimes(1));
+  expect(String(fetch.mock.calls.find(([url]) => String(url).includes("/rules.csv"))![0])).toContain("&contents=true");
+  expect(await screen.findByText(/Some contents cells were too long/)).toBeInTheDocument();
+  vi.unstubAllGlobals();
+});
+it("downloads all policies as one ZIP with the chosen content", async () => {
+  const fetch = vi.fn(async (input: string, _init?: RequestInit) => {
+    if (input.includes("/export.zip")) return new Response("zip-bytes", { status: 200, headers: { "Content-Type": "application/zip" } });
+    const body = treeBody(input) ?? (input === "/api/v2/policy/sources" ? { sources: [{ sourceId: metadata.sourceId, sourceName: metadata.sourceName, vendor: metadata.vendor }], canCollect: false } : page);
+    return new Response(JSON.stringify(body), { status: 200, headers: { "X-Nexus-Masked": "true" } });
+  });
+  vi.stubGlobal("fetch", fetch);
+  const download = stubDownload(); mount(); await openPicker();
+  const button = await screen.findByRole("button", { name: "Download all policies" });
+  await waitFor(() => expect(button).toBeEnabled());
+  fireEvent.change(screen.getByLabelText("Content of all policies download"), { target: { value: "contents" } });
+  fireEvent.click(button);
+  await waitFor(() => expect(download.click).toHaveBeenCalledTimes(1));
+  expect(fetch.mock.calls.map(([url]) => String(url))).toContain("/api/v2/policy/export.zip?contents=true");
+  vi.unstubAllGlobals();
+});
 it("sends only the name/comment search and resets pagination", async () => {
   const fetch = mockFetch(); mount(); await navigate();
   fireEvent.change(await screen.findByLabelText("Rule query"), { target: { value: "OBJ-RULE" } });
