@@ -771,7 +771,7 @@ public final class PolicyInsights {
     }
 
     /**
-     * I6: the rule's stored permissiveness level is High (score at least 4, PO decision 2026-10-20). PROVEN that the rule is
+     * I6: the rule's stored permissiveness level is High (score at least 4, PO decisions 2026-10-20 and 2026-12-26). PROVEN that the rule is
      * broad, a statement about the stored management policy; nothing here shows that it can be narrowed or removed, which
      * traffic logs would support (design 4 row I6). The evidence is the stored verdict's own closed reasons. The insight
      * never enters a reorder proposal and the package numbers of section 3.2 do not count it.

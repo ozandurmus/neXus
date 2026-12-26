@@ -140,6 +140,38 @@ class PolicyPermissivenessCausesTest {
         assertEquals(3, PolicyRuleMetrics.permissiveness(destination, objects).get("score"));
     }
 
+    /** The same record, section 6 (PO 2026-12-26): a large network on both sides of an allow rule is High. */
+    @Test void largeNetworksOnBothSidesOfAnAllowRuleAreHigh() {
+        var objects = base();
+        objects.put("big", object("big", "OBJ-ADDRESS-03", "address", "RESOLVED", List.of(), "subnet4: 198.51.0.0", "mask-length4: 16"));
+        objects.put("small", object("small", "OBJ-ADDRESS-04", "address", "RESOLVED", List.of(), "subnet4: 198.51.100.0", "mask-length4: 17"));
+        objects.put("group", object("group", "OBJ-ADDRESS-05", "group", "RESOLVED", List.of("small", "big")));
+        objects.put("cprange", object("cprange", "OBJ-ADDRESS-06", "address", "RESOLVED", List.of(),
+            "ipv4-address-first: 198.51.0.0", "ipv4-address-last: 198.51.255.255"));
+        objects.put("panrange", object("panrange", "OBJ-ADDRESS-07", "address", "RESOLVED", List.of(), "ip-range: 198.51.0.0-198.52.0.0"));
+        objects.put("shortrange", object("shortrange", "OBJ-ADDRESS-08", "address", "RESOLVED", List.of(),
+            "ipv4-address-first: 198.51.0.0", "ipv4-address-last: 198.51.255.254"));
+        for (String action : List.of("Accept", "allow", "permit"))
+            for (String wide : List.of("big", "group", "cprange", "panrange")) {
+                var verdict = PolicyRuleMetrics.permissiveness(sides("big", wide, action), objects);
+                assertEquals("High", verdict.get("level"), wide + reasons(verdict));
+                assertEquals(4, verdict.get("score"));
+                assertTrue(reasons(verdict).containsAll(List.of("Large CIDR in source", "Large CIDR in destination")));
+            }
+        // One large side only, a /17, or a range one address short of a /16: as before.
+        for (String narrow : List.of("host", "small", "shortrange")) {
+            assertEquals(1, PolicyRuleMetrics.permissiveness(sides("big", narrow, "Accept"), objects).get("score"), narrow);
+            assertEquals("Medium", PolicyRuleMetrics.permissiveness(sides(narrow, "big", "Accept"), objects).get("level"), narrow);
+        }
+        // The decision names allow rules: a drop rule keeps the two points of the table.
+        assertEquals(2, PolicyRuleMetrics.permissiveness(sides("big", "big", "Drop"), objects).get("score"));
+    }
+
+    private static Rule sides(String source, String destination, String action) {
+        return new Rule("r1", "uuid-r1", 1, "OBJ-RULE-01", true, new Cell(List.of(source), false), new Cell(List.of(destination), false),
+            new Cell(List.of("https"), false), EMPTY, action, "Log", "", Map.of());
+    }
+
     /** Decision 2: a Palo Alto predefined App-ID or service is a specific selection with its own reason. */
     @Test void paloAltoPredefinedApplicationsAndServicesAreSpecific() {
         var objects = base();
