@@ -224,11 +224,18 @@ public final class HopPolicyEvaluator {
         Objects.requireNonNull(asOf, "asOf");
         return prepare(snapshot, device, binding, workLimit, ExpirySkip.at(asOf, horizon), scheduleObjects);
     }
+    /** As above with the cluster members' address bounds ({@link ClusterMemberBounds#of}), read as the Policy lookup reads them. */
+    public static Prepared prepare(PolicySnapshot snapshot, Device device, Binding binding, int workLimit, Instant asOf,
+            Map<String, PolicyObject> scheduleObjects, java.time.Duration horizon, Map<String, ClusterMemberBounds.Bound> memberBounds) {
+        Objects.requireNonNull(asOf, "asOf");
+        return new Prepared(snapshot.withPageSplitsMerged(), device, binding == null ? Binding.NONE : binding, workLimit,
+                ExpirySkip.at(asOf, horizon), scheduleObjects, memberBounds);
+    }
     /** As above with the skip mode named: {@link ExpirySkip#NONE} evaluates every enabled rule (no hidden clock). */
     public static Prepared prepare(PolicySnapshot snapshot, Device device, Binding binding, int workLimit, ExpirySkip expiry,
             Map<String, PolicyObject> scheduleObjects) {
         Objects.requireNonNull(expiry, "expiry");
-        return new Prepared(snapshot.withPageSplitsMerged(), device, binding == null ? Binding.NONE : binding, workLimit, expiry, scheduleObjects);
+        return new Prepared(snapshot.withPageSplitsMerged(), device, binding == null ? Binding.NONE : binding, workLimit, expiry, scheduleObjects, Map.of());
     }
 
     /** The one-shot helpers below evaluate every enabled rule ({@link ExpirySkip#NONE}); a caller that skips expired rules prepares with its own instant. */
@@ -269,13 +276,14 @@ public final class HopPolicyEvaluator {
         private final View view;
         private final PolicyLookup.Prepared lookup;
         private final ExpirySkip expiry;
-        private Prepared(PolicySnapshot snapshot, Device device, Binding binding, int workLimit, ExpirySkip expiry, Map<String, PolicyObject> scheduleObjects) {
+        private Prepared(PolicySnapshot snapshot, Device device, Binding binding, int workLimit, ExpirySkip expiry, Map<String, PolicyObject> scheduleObjects,
+                Map<String, ClusterMemberBounds.Bound> memberBounds) {
             this.snapshot = snapshot; this.device = device; this.binding = binding; this.workLimit = workLimit; this.expiry = expiry;
             this.vendor = snapshot.metadata().vendor();
             this.view = Set.of("CP", "PAN").contains(vendor) ? view(snapshot, device, binding)
                 // The ASA and FortiGate snapshots are the device's (or VDOM's) own configuration: nothing to select per device.
                 : Set.of("ASA", "FGT").contains(vendor) ? new View(snapshot, Map.of(), Set.of(), true) : null;
-            this.lookup = view == null ? null : PolicyLookup.prepare(view.snapshot(), workLimit, expiry, scheduleObjects);
+            this.lookup = view == null ? null : PolicyLookup.prepare(view.snapshot(), workLimit, expiry, scheduleObjects, memberBounds);
         }
         public PolicySnapshot snapshot() { return snapshot; }
         /** Whether, and at which instant, this view leaves out rules whose schedules are proven expired. */

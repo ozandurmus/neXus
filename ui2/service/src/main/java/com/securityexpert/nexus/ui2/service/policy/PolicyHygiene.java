@@ -115,7 +115,11 @@ public final class PolicyHygiene {
      * {@code objects} is the object map the analysis read for schedules and permissiveness (the snapshot objects, joined with
      * the stored Check Point inventory when one was supplied); null when the producer did not record it.
      */
-    public record Result(Map<String, Assessment> rules, boolean budgetReached, Map<String, PolicyObject> objects, Duration expiringHorizon) {
+    public record Result(Map<String, Assessment> rules, boolean budgetReached, Map<String, PolicyObject> objects, Duration expiringHorizon,
+            Map<String, ClusterMemberBounds.Bound> memberBounds) {
+        public Result(Map<String, Assessment> rules, boolean budgetReached, Map<String, PolicyObject> objects, Duration expiringHorizon) {
+            this(rules, budgetReached, objects, expiringHorizon, Map.of());
+        }
         public Result(Map<String, Assessment> rules, boolean budgetReached, Map<String, PolicyObject> objects) {
             this(rules, budgetReached, objects, PolicySchedule.DEFAULT_EXPIRING_HORIZON);
         }
@@ -184,7 +188,15 @@ public final class PolicyHygiene {
     }
     /** The production analysis: {@code zones} as above and {@code horizon} how far ahead a schedule end counts as expiring. */
     static Result analyze(PolicySnapshot snapshot, int days, Instant now, int workLimit, Map<String, PolicyObject> breadthObjects, ZoneUniverse zones, Duration horizon) {
-        return analyze(snapshot, days, now, workLimit, RULE_WORK, breadthObjects, true, false, zones, horizon);
+        return analyze(snapshot, days, now, workLimit, breadthObjects, zones, horizon, Map.of());
+    }
+    /**
+     * The production analysis with the cluster members' address bounds ({@link ClusterMemberBounds#of}). They reach only the
+     * partial priors, so they can show that an earlier rule does not meet a later one and never that it covers it.
+     */
+    static Result analyze(PolicySnapshot snapshot, int days, Instant now, int workLimit, Map<String, PolicyObject> breadthObjects, ZoneUniverse zones, Duration horizon,
+            Map<String, ClusterMemberBounds.Bound> memberBounds) {
+        return analyzeScoped(snapshot, days, now, workLimit, RULE_WORK, breadthObjects, true, false, zones, horizon, memberBounds);
     }
     static Result analyze(PolicySnapshot snapshot, int days, Instant now, int workLimit, int ruleLimit, Map<String, PolicyObject> breadthObjects, boolean nonContainment, boolean upperBound, ZoneUniverse zones, Duration horizon) {
         // Legacy only: Palo Alto application-default pairs are decided on the applications' standard ports where known
@@ -194,10 +206,11 @@ public final class PolicyHygiene {
             var portsResolver = Resolver.shadowing(snapshot, new Budget(workLimit));
             PolicyNormalization.DEFAULT_PORTS.set(portsResolver::defaultPorts);
         }
-        try { return analyzeScoped(snapshot, days, now, workLimit, ruleLimit, breadthObjects, nonContainment, upperBound, zones, horizon); }
+        try { return analyzeScoped(snapshot, days, now, workLimit, ruleLimit, breadthObjects, nonContainment, upperBound, zones, horizon, Map.of()); }
         finally { if (ports) PolicyNormalization.DEFAULT_PORTS.remove(); }
     }
-    private static Result analyzeScoped(PolicySnapshot snapshot, int days, Instant now, int workLimit, int ruleLimit, Map<String, PolicyObject> breadthObjects, boolean nonContainment, boolean upperBound, ZoneUniverse zones, Duration horizon) {
+    private static Result analyzeScoped(PolicySnapshot snapshot, int days, Instant now, int workLimit, int ruleLimit, Map<String, PolicyObject> breadthObjects, boolean nonContainment, boolean upperBound, ZoneUniverse zones, Duration horizon,
+            Map<String, ClusterMemberBounds.Bound> memberBounds) {
         if (days < 1 || days > 36500 || workLimit < 0 || ruleLimit < 0) throw new IllegalArgumentException("Invalid hygiene limits");
         Budget budget = new Budget(workLimit), side = budget.side();
         // Covering Palo Alto intrazone/interzone rules is work of its own pool (same total, same per-rule window): it only
@@ -210,7 +223,7 @@ public final class PolicyHygiene {
         Budget passBudget = new Budget(workLimit);
         // Shadowing resolvers: Palo Alto application-default is an opaque service token (PolicyNormalization.APPLICATION_DEFAULT).
         var resolver = Resolver.shadowing(snapshot, budget);
-        var sideResolver = Resolver.shadowing(snapshot, side);
+        var sideResolver = Resolver.shadowing(snapshot, side).bounded(memberBounds);
         var typedResolver = Resolver.shadowing(snapshot, typedBudget);
         boolean pan = snapshot.metadata().vendor().equals("PAN");
         boolean placementSupersets = pan || snapshot.metadata().vendor().equals("FGT");
@@ -324,7 +337,7 @@ public final class PolicyHygiene {
                     blocked ? blocker.id() : null, blocked ? blocker.number() : null));
             }
         }
-        return new Result(Collections.unmodifiableMap(results), budgetReached, breadthObjects, horizon);
+        return new Result(Collections.unmodifiableMap(results), budgetReached, breadthObjects, horizon, memberBounds);
     }
     /**
      * The enabled, fully resolved earlier rules of one evaluation scope, indexed so a rule does real work only against

@@ -1,6 +1,7 @@
 package com.securityexpert.nexus.ui2.service.policy;
 
 import com.securityexpert.nexus.ui2.policy.PolicySchedule;
+import com.securityexpert.nexus.ui2.accesspath.rulequery.Intervals;
 import com.securityexpert.nexus.ui2.policy.PolicySnapshot;
 import static com.securityexpert.nexus.ui2.policy.PolicySnapshot.*;
 import static com.securityexpert.nexus.ui2.service.policy.PolicyNormalization.*;
@@ -229,6 +230,14 @@ public final class ZoneMatrixPolicyBridge {
 
     /** Prepares a stored snapshot for deterministic zone-matrix evaluation. */
     public static PreparedPolicy prepare(PolicySnapshot rawSnapshot, Instant now) {
+        return prepare(rawSnapshot, now, Map.of());
+    }
+
+    /**
+     * As above with the cluster members' address bounds ({@link ClusterMemberBounds#of}). A cell naming such a cluster object
+     * reads as at most those addresses: it can leave zone pairs untouched and never proves a violation or a compliance.
+     */
+    public static PreparedPolicy prepare(PolicySnapshot rawSnapshot, Instant now, Map<String, ClusterMemberBounds.Bound> memberBounds) {
         Objects.requireNonNull(rawSnapshot, "snapshot");
         Objects.requireNonNull(now, "now");
         PolicySnapshot snapshot = rawSnapshot.withPageSplitsMerged();
@@ -271,7 +280,7 @@ public final class ZoneMatrixPolicyBridge {
             if (sr.panDefaultOverrideSection()) {
                 ruleBounds.put(sr.rule().id(), evaluatePanDefaultRule(snapshot, sr.rule()));
             } else {
-                ruleBounds.put(sr.rule().id(), computeUpperBound(snapshot, sr.rule(), now));
+                ruleBounds.put(sr.rule().id(), computeUpperBound(snapshot, sr.rule(), now, memberBounds));
             }
         }
 
@@ -334,7 +343,7 @@ public final class ZoneMatrixPolicyBridge {
         long hygieneMillis = (System.nanoTime() - hStart) / 1_000_000L;
 
         ZoneMatrixOrderedLayerLookup lookup = "CP".equals(vendor) && orderedLayers.size() > 1
-                ? ZoneMatrixOrderedLayerLookup.build(snapshot, orderedLayers)
+                ? ZoneMatrixOrderedLayerLookup.build(snapshot, orderedLayers, memberBounds)
                 : null;
 
         return new PreparedPolicy(
@@ -634,7 +643,8 @@ public final class ZoneMatrixPolicyBridge {
                 null, null, null, Set.of("DEFAULT_RULE"), targets, Set.of());
     }
 
-    private static RuleUpperBound computeUpperBound(PolicySnapshot snapshot, Rule rule, Instant now) {
+    private static RuleUpperBound computeUpperBound(PolicySnapshot snapshot, Rule rule, Instant now,
+            Map<String, ClusterMemberBounds.Bound> memberBounds) {
         Budget budget = new Budget(RULE_WORK_BUDGET);
         String vendor = snapshot.metadata().vendor();
         boolean cp = "CP".equals(vendor);
@@ -708,8 +718,8 @@ public final class ZoneMatrixPolicyBridge {
             // service evaluated is wider than the match, a dropped condition (A.4 5.3; Q11 keeps the VIP match UNKNOWN).
             if (fgt && referencesPortForwardVip(snapshot.objects(), rule.destination().refs(), 0)) flags.add("CONDITION_IGNORED");
 
-            AddressBound source = resolveAddressCell(snapshot, rule.source(), cp, budget);
-            AddressBound destination = resolveAddressCell(snapshot, rule.destination(), false, budget);
+            AddressBound source = resolveAddressCell(snapshot, rule.source(), cp, budget, memberBounds);
+            AddressBound destination = resolveAddressCell(snapshot, rule.destination(), false, budget, memberBounds);
             ServiceBound service = resolveServiceAndApplication(snapshot, rule.service(), rule.application(), vendor, budget);
 
             return new RuleUpperBound(kind, null, null, null, null,
@@ -897,6 +907,12 @@ public final class ZoneMatrixPolicyBridge {
 
     static AddressBound resolveAddressCell(
             PolicySnapshot snapshot, Cell cell, boolean allowAccessRole, Budget budget) {
+        return resolveAddressCell(snapshot, cell, allowAccessRole, budget, Map.of());
+    }
+
+    /** As above; a negated cell takes no member bound. */
+    static AddressBound resolveAddressCell(PolicySnapshot snapshot, Cell cell, boolean allowAccessRole, Budget budget,
+            Map<String, ClusterMemberBounds.Bound> memberBounds) {
         if (cell.negated()) {
             return resolveNegatedAddressCell(snapshot, cell, budget);
         }
@@ -913,6 +929,7 @@ public final class ZoneMatrixPolicyBridge {
         boolean hasIpv6 = false;
         boolean accessRole = false;
         boolean dynamicAddr = false;
+        boolean membersOnly = false;
         String hardProblem = null;
 
         boolean asaPolicy = snapshot.metadata() != null && ASA.equals(snapshot.metadata().vendor());
@@ -922,7 +939,7 @@ public final class ZoneMatrixPolicyBridge {
             AddressPart part = asaPolicy && isAsaAny6(snapshot, id)
                     // A.4 5.7 step 2: any6 is IPv6 only, so it adds no IPv4 range and only raises the IPv6 flag.
                     ? new AddressPart(List.of(), List.of(), List.of(), true, false, false, null)
-                    : resolveAddressObject(snapshot.objects(), id, allowAccessRole, new HashSet<>(), budget, fgt);
+                    : resolveAddressObject(snapshot.objects(), id, allowAccessRole, new HashSet<>(), budget, fgt, memberBounds);
             if (part.problem != null) {
                 if (hardProblem == null) hardProblem = part.problem;
                 continue;
@@ -933,6 +950,7 @@ public final class ZoneMatrixPolicyBridge {
             hasIpv6 |= part.hasIpv6;
             accessRole |= part.accessRole;
             dynamicAddr |= part.dynamicAddress;
+            membersOnly |= part.membersOnly;
         }
 
         if (hardProblem != null) {
@@ -942,6 +960,7 @@ public final class ZoneMatrixPolicyBridge {
 
         String candidateReason = accessRole ? "depends on user identity"
                 : dynamicAddr ? "dynamic or unsupported object type"
+                : membersOnly ? PolicyHygiene.GATEWAY_ADDRESSES_NOT_COMPLETE
                 : null;
         return new AddressBound(
                 mergeIpRanges(upper, budget),
@@ -950,7 +969,7 @@ public final class ZoneMatrixPolicyBridge {
                 List.copyOf(ulaRanges),
                 hasIpv6,
                 accessRole,
-                dynamicAddr,
+                dynamicAddr || membersOnly,
                 candidateReason);
     }
 
@@ -1003,7 +1022,12 @@ public final class ZoneMatrixPolicyBridge {
             boolean hasIpv6,
             boolean accessRole,
             boolean dynamicAddress,
-            String problem) {
+            String problem,
+            boolean membersOnly) {
+        AddressPart(List<IpRange> upper, List<IpRange> lower, List<IpRange> explicit, boolean hasIpv6, boolean accessRole,
+                boolean dynamicAddress, String problem) {
+            this(upper, lower, explicit, hasIpv6, accessRole, dynamicAddress, problem, false);
+        }
         static AddressPart fail(String problem) {
             return new AddressPart(List.of(), List.of(), List.of(), false, false, false, problem);
         }
@@ -1015,7 +1039,7 @@ public final class ZoneMatrixPolicyBridge {
             boolean allowAccessRole,
             Set<String> path,
             Budget budget) {
-        return resolveAddressObject(objects, id, allowAccessRole, path, budget, null);
+        return resolveAddressObject(objects, id, allowAccessRole, path, budget, null, Map.of());
     }
 
     /**
@@ -1069,7 +1093,8 @@ public final class ZoneMatrixPolicyBridge {
             boolean allowAccessRole,
             Set<String> path,
             Budget budget,
-            FgtContext fgt) {
+            FgtContext fgt,
+            Map<String, ClusterMemberBounds.Bound> memberBounds) {
         budget.spend();
         PolicyObject o = objects.get(id);
         if (o == null) return AddressPart.fail("unresolved object");
@@ -1084,7 +1109,7 @@ public final class ZoneMatrixPolicyBridge {
                 // A.4 5.7 step 2: FortiGate IPv4 and IPv6 are separate cells. An IPv6 name adds no IPv4 range and only
                 // raises the IPv6 flag, so the IPv4 part keeps its verdict while the rule is never COMPLIANT (AF-14).
                 for (String member : o.members()) {
-                    AddressPart child = resolveAddressObject(objects, member, allowAccessRole, path, budget, fgt);
+                    AddressPart child = resolveAddressObject(objects, member, allowAccessRole, path, budget, fgt, memberBounds);
                     if (child.problem != null) return child;
                 }
                 return new AddressPart(List.of(), List.of(), List.of(), true, false, false, null);
@@ -1112,6 +1137,17 @@ public final class ZoneMatrixPolicyBridge {
             }
             if (!"RESOLVED".equals(o.status())) {
                 return AddressPart.fail("dynamic or unsupported object type");
+            }
+            var read = memberBounds.get(id);
+            if (read != null && PolicyNormalization.Resolver.gatewayAddressListNotComplete(o)) {
+                // Amendment G1 second source: an upper bound only (no lower range, so nothing is proven by it), any IPv6.
+                List<IpRange> upper = new ArrayList<>();
+                for (String address : read.addresses()) {
+                    var parsed = Intervals.address(address);
+                    if (parsed.isEmpty()) return AddressPart.fail(PolicyHygiene.GATEWAY_ADDRESSES_NOT_COMPLETE);
+                    upper.add(new IpRange(parsed.get(), parsed.get()));
+                }
+                return new AddressPart(upper, List.of(), List.of(), true, false, false, null, true);
             }
             if (PolicyNormalization.Resolver.gatewayAddressListNotComplete(o)) {
                 // Amendment 2026-12-09 (gateway object reason): the address list is not proven complete; the object is
@@ -1145,10 +1181,10 @@ public final class ZoneMatrixPolicyBridge {
                     return AddressPart.fail("empty or dynamic group");
                 }
                 List<IpRange> upper = new ArrayList<>(), lower = new ArrayList<>(), explicit = new ArrayList<>();
-                boolean ipv6 = false, role = false, dyn = false;
+                boolean ipv6 = false, role = false, dyn = false, members = false;
                 String groupProblem = null;
                 for (String member : o.members()) {
-                    AddressPart child = resolveAddressObject(objects, member, allowAccessRole, path, budget, fgt);
+                    AddressPart child = resolveAddressObject(objects, member, allowAccessRole, path, budget, fgt, memberBounds);
                     if (child.problem != null) {
                         if (groupProblem == null) groupProblem = child.problem;
                     } else {
@@ -1158,10 +1194,11 @@ public final class ZoneMatrixPolicyBridge {
                         ipv6 |= child.hasIpv6;
                         role |= child.accessRole;
                         dyn |= child.dynamicAddress;
+                        members |= child.membersOnly;
                     }
                 }
                 if (groupProblem != null) return AddressPart.fail(groupProblem);
-                return new AddressPart(upper, lower, explicit, ipv6, role, dyn, null);
+                return new AddressPart(upper, lower, explicit, ipv6, role, dyn, null, members);
             }
             if (Set.of("address", "host", "network", "address-range").contains(o.type())) {
                 if (hasFqdnValue(o)) {
