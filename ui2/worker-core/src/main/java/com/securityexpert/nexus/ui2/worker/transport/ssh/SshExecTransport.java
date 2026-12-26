@@ -21,6 +21,7 @@ import com.jcraft.jsch.HostKeyRepository;
 import com.jcraft.jsch.JSch;
 import com.jcraft.jsch.JSchAlgoNegoFailException;
 import com.jcraft.jsch.JSchException;
+import com.jcraft.jsch.JSchSessionDisconnectException;
 import com.jcraft.jsch.Session;
 import com.jcraft.jsch.SftpException;
 import com.jcraft.jsch.UserInfo;
@@ -61,6 +62,8 @@ import com.securityexpert.nexus.ui2.worker.transcript.JobTranscriptScope;
 public final class SshExecTransport implements DeviceTransport {
 
     private static final System.Logger LOG = System.getLogger(SshExecTransport.class.getName());
+    private static final java.util.regex.Pattern TOO_MANY_FAILURES =
+            java.util.regex.Pattern.compile("(?i)too many [a-z ]{0,30}fail");
 
     /**
      * Explicit SSH host-key signature algorithms (`server_host_key` / `HostKeyAlgorithms`).
@@ -351,7 +354,8 @@ public final class SshExecTransport implements DeviceTransport {
             LOG.log(System.Logger.Level.WARNING,
                     "[SSH_CONNECT] FAILED for {0}:{1} after {2}ms: {3}",
                     derivedOnly ? "<redacted>" : target.host(), target.port(), totalConnectElapsed,
-                    derivedOnly ? e.getClass().getSimpleName() : e.getMessage());
+                    // A disconnect message's text is the device's own: only the class is logged.
+                    derivedOnly || e instanceof JSchSessionDisconnectException ? e.getClass().getSimpleName() : e.getMessage());
             if (session != null) {
                 session.disconnect();
             }
@@ -365,6 +369,9 @@ public final class SshExecTransport implements DeviceTransport {
             // The other side ended the connection before any credential left: the login was never made, so it is not a
             // refused one. Decided from the socket, not the message: the library says "Auth fail" for this case too.
             boolean credentialSent = login != null ? login.submitted() : line.credentialSent();
+            if (e instanceof JSchSessionDisconnectException disconnect) {
+                return disconnected(disconnect, line, login, credentialSent, target);
+            }
             if (!(e instanceof JSchAlgoNegoFailException) && line.endedByPeer() && !credentialSent) {
                 return new ConnectResult.ConnectionClosed(line.isHostKeyAccepted()
                         ? ClosedConnection.BEFORE_PASSWORD : ClosedConnection.BEFORE_LOGIN);
@@ -401,6 +408,27 @@ public final class SshExecTransport implements DeviceTransport {
                 session.disconnect();
             }
         }
+    }
+
+    /**
+     * The device sent SSH DISCONNECT (RFC 4253 section 11.1): it ended the connection, whether or not the socket already
+     * says so. With the credential sent it is a refused login only when the message says so: reason 14, or reason 2 with
+     * the text of too many failures. The text is compared here and goes nowhere.
+     */
+    private ConnectResult disconnected(JSchSessionDisconnectException disconnect, LoginSocket line,
+            PasswordQuestionLogin login, boolean credentialSent, ConnectionTarget target) {
+        int reason = disconnect.getReasonCode();
+        String note = ClosedConnection.disconnectNote(reason, credentialSent);
+        LOG.log(System.Logger.Level.WARNING, "[SSH_CONNECT] DISCONNECT by {0}:{1}: {2}",
+                derivedOnly ? "<redacted>" : target.host(), target.port(), note);
+        if (!credentialSent) {
+            return new ConnectResult.ConnectionClosed(line.isHostKeyAccepted()
+                    ? ClosedConnection.BEFORE_PASSWORD : ClosedConnection.BEFORE_LOGIN, note);
+        }
+        boolean refused = reason == 14 || reason == 2
+                && TOO_MANY_FAILURES.matcher(String.valueOf(disconnect.getDescription())).find();
+        if (!refused) return new ConnectResult.ConnectionClosed(ClosedConnection.AFTER_PASSWORD, note);
+        return new ConnectResult.AuthenticationFailed(login != null ? login.refusalClass() : "AUTH_FAILED", note);
     }
 
     static void configureSessionAlgorithms(Session session, java.util.Optional<java.util.List<String>> authorizedHostKeyAlgorithms) {

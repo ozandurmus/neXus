@@ -15,7 +15,7 @@ public interface RouterTrialJobs {
 
     /**
      * The terminal reason of the newest trial of one router kind that was not turned away before it ran and whose
-     * connection was not closed before a password was sent; empty when there is none or it has no reason.
+     * connection was not closed by the router ({@code ClosedConnection}); empty when there is none or it has no reason.
      */
     Optional<String> newestReason(String vendor);
 
@@ -24,8 +24,9 @@ public interface RouterTrialJobs {
                 .collect(java.util.stream.Collectors.joining(","));
         // A rejected or cancelled job contacted no router: it neither lifts nor sets the hold.
         String notRun = JobState.REJECTED.name() + "," + JobState.CANCELLED.name();
-        // Nor did a trial whose connection was closed before the password was sent: only a real login decides.
-        String noLogin = ClosedConnection.BEFORE_LOGIN + "," + ClosedConnection.BEFORE_PASSWORD;
+        // Nor did a trial whose connection the router closed without refusing the login: only a real login decides.
+        String noLogin = ClosedConnection.BEFORE_LOGIN + "," + ClosedConnection.BEFORE_PASSWORD
+                + "," + ClosedConnection.AFTER_PASSWORD;
         return new RouterTrialJobs() {
             @Override public boolean running() {
                 return transactions.inTransaction(dsl -> dsl.fetchOne(

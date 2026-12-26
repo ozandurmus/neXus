@@ -237,9 +237,14 @@ export const BACKUP_CLAIM_REFUSAL_WORDS: Readonly<Record<string, string>> = {
 /** The device ended the SSH connection before any credential was submitted: not a refused login. */
 export const CONNECTION_CLOSED_WORDS = "The device closed the connection before the login. The password was not sent.";
 
+/** The device's disconnect message came after the password and refused nothing. The same words as the server's. */
+export const CONNECTION_CLOSED_AFTER_PASSWORD_WORDS =
+  "The device closed the connection after the password was sent. Whether the login was accepted is not known.";
+
 const REASON_LABELS: Readonly<Record<string, string>> = {
   CONNECTION_CLOSED_BEFORE_LOGIN: CONNECTION_CLOSED_WORDS,
   CONNECTION_CLOSED_BEFORE_PASSWORD: CONNECTION_CLOSED_WORDS,
+  CONNECTION_CLOSED_AFTER_PASSWORD: CONNECTION_CLOSED_AFTER_PASSWORD_WORDS,
   ...Object.fromEntries(Object.entries(BACKUP_CLAIM_REFUSAL_WORDS).map(([code, words]) => [code, `Not started: ${words}`])),
   CHECK_NOT_READY: "Pre-check failed",
   INSUFFICIENT_EVIDENCE: "Insufficient evidence",
@@ -520,7 +525,9 @@ export function readinessReasonLabel(code: string | null | undefined): string {
   const question = loginQuestionWords(value);
   if (question) return question;
   // A job reason may carry the code behind its own prefix (`connect_failed: <code>`).
-  if (/: CONNECTION_CLOSED_BEFORE_(LOGIN|PASSWORD)$/.test(value)) return CONNECTION_CLOSED_WORDS;
+  // The confirm job also appends its duration: ` (after <n>ms)`.
+  const closed = /: (CONNECTION_CLOSED_(?:BEFORE_LOGIN|BEFORE_PASSWORD|AFTER_PASSWORD))(?: \(after [0-9]+ms\))?$/.exec(value);
+  if (closed) return REASON_LABELS[closed[1]];
   const unavailable = /^COMMAND_UNAVAILABLE:([A-Z0-9_]+):(.+)$/.exec(value);
   if (unavailable) return unavailableReadLabel(unavailable[1], unavailable[2]);
   const partial = /^partial:([A-Z0-9_]+)$/.exec(value);

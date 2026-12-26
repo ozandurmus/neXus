@@ -155,7 +155,7 @@ public final class F5BigIpSshMeasurementJobExecutor {
                 String detail = loginDetail(connected);
                 String reason = F5SourceJobExecutor.terminalReason(connected, detail);
                 if (F5SourceJobExecutor.AUTH_FAILED.equals(reason)) alert(() -> refusedLogin(jobId, deviceId, credentialRef));
-                outcome(login, epoch, false, detail, null, null);
+                outcome(login, epoch, false, connected.withLedgerNote(detail), null, null);
                 throw new Abort(JobState.FAILED, reason);
             }
             session = authenticated.session();

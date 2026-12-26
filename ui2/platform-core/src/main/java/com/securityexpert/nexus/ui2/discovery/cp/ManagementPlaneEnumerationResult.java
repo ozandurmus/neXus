@@ -12,8 +12,8 @@ public sealed interface ManagementPlaneEnumerationResult {
 
     enum FailureClass {
         TRUST_ENTRY_MISSING, TRUST_MISMATCH, AUTH_FAILED, CONNECT_TIMEOUT,
-        /** The manager ended the connection before any credential was submitted. */
-        CONNECTION_CLOSED_BEFORE_LOGIN, CONNECTION_CLOSED_BEFORE_PASSWORD
+        /** The manager ended the connection and that is not a refused login ({@code ClosedConnection}). */
+        CONNECTION_CLOSED_BEFORE_LOGIN, CONNECTION_CLOSED_BEFORE_PASSWORD, CONNECTION_CLOSED_AFTER_PASSWORD
     }
 
     /** T-5/SB-16: credential resolution failed before {@code connect()} was ever called (AC-5). */

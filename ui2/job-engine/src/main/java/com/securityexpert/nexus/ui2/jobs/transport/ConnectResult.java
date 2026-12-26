@@ -13,7 +13,11 @@ public sealed interface ConnectResult {
     record Authenticated(TransportSession session) implements ConnectResult {
     }
 
-    record AuthenticationFailed(String reason) implements ConnectResult {
+    /** {@code ledgerNote} is empty unless a DISCONNECT message ended the login; see {@link #ledgerNote()}. */
+    record AuthenticationFailed(String reason, String ledgerNote) implements ConnectResult {
+        public AuthenticationFailed(String reason) {
+            this(reason, "");
+        }
     }
 
     record HostKeyRejected(String reason) implements ConnectResult {
@@ -26,11 +30,25 @@ public sealed interface ConnectResult {
     }
 
     /**
-     * The other side ended the connection before any credential was submitted: the login was never made. Not an
-     * {@link AuthenticationFailed} and not a {@link TimedOut}, so nothing counts it against the account or retries it.
+     * The other side ended the connection and that is not a refused login: before any credential was submitted, or with
+     * a DISCONNECT message after it that refuses nothing. Not an {@link AuthenticationFailed} and not a
+     * {@link TimedOut}, so nothing counts it against the account or retries it.
      * {@code reason} is one code of {@link com.securityexpert.nexus.ui2.jobs.diagnostic.ClosedConnection}.
      */
-    record ConnectionClosed(String reason) implements ConnectResult {
+    record ConnectionClosed(String reason, String ledgerNote) implements ConnectResult {
+        public ConnectionClosed(String reason) {
+            this(reason, "");
+        }
+    }
+
+    /** The closed words a DISCONNECT message left ({@code ClosedConnection.disconnectNote}); empty without one. */
+    default String ledgerNote() {
+        return "";
+    }
+
+    /** A step-ledger detail with the note behind it. */
+    default String withLedgerNote(String detail) {
+        return ledgerNote().isEmpty() ? detail : detail + " " + ledgerNote();
     }
 
     default boolean isSuccess() {

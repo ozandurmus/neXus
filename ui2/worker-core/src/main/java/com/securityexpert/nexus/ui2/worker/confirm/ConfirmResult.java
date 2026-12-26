@@ -30,7 +30,10 @@ public sealed interface ConfirmResult {
     }
 
     /** Connect itself failed (host-key rejection, timeout, authentication) -- never a mismatch, never a fact. */
-    record ConnectFailed(String reason) implements ConfirmResult {
+    record ConnectFailed(String reason, String ledgerNote) implements ConfirmResult {
+        public ConnectFailed(String reason) {
+            this(reason, "");
+        }
     }
 
     /**

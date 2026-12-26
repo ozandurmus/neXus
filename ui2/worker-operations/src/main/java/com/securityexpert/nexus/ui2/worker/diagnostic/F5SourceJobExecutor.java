@@ -489,7 +489,7 @@ public final class F5SourceJobExecutor {
             if (AUTH_FAILED.equals(reason)) {
                 alert(() -> refusedLogin(jobId, deviceId, credentialRef));
             }
-            outcome(login, epoch, false, detail, null, null);
+            outcome(login, epoch, false, connected.withLedgerNote(detail), null, null);
             throw new Abort(JobState.FAILED, reason);
         }
         boolean recorded = false;

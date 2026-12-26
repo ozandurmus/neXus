@@ -1,5 +1,5 @@
 import type { GenericDeviceRow, GenericReadView } from "../../auth/adminApi";
-import { CONNECTION_CLOSED_WORDS, loginQuestionWords } from "../../ui-kit/presenters";
+import { CONNECTION_CLOSED_AFTER_PASSWORD_WORDS, CONNECTION_CLOSED_WORDS, loginQuestionWords } from "../../ui-kit/presenters";
 import { formatStamp, relativeAge } from "../../ui-kit/time";
 
 /** What each command row of a switch read (N) or request of an APIC read (A) holds; only the classes with a count are listed beside a device. */
@@ -50,6 +50,7 @@ const REASON_WORDS: Readonly<Record<string, string>> = {
   SSH_CONNECT_TIMEOUT: "connection timed out",
   CONNECTION_CLOSED_BEFORE_LOGIN: CONNECTION_CLOSED_WORDS,
   CONNECTION_CLOSED_BEFORE_PASSWORD: CONNECTION_CLOSED_WORDS,
+  CONNECTION_CLOSED_AFTER_PASSWORD: CONNECTION_CLOSED_AFTER_PASSWORD_WORDS,
   BUSINESS_HOURS_ACK_REQUIRED: "business hours were not acknowledged",
   NO_OBJECTS_RETURNED: "no objects returned, not confirmed empty",
   BUSINESS_HOURS_CONFIRM_REQUIRED: "business hours were not confirmed",
