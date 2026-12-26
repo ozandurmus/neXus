@@ -165,9 +165,51 @@ it("asks for the object contents only when 'names and contents' is chosen", asyn
   expect(await screen.findByText(/Some contents cells were too long/)).toBeInTheDocument();
   vi.unstubAllGlobals();
 });
+/** The smallest whole ZIP: an end record alone. */
+const zipBytes = () => new Uint8Array([0x50, 0x4b, 0x05, 0x06, ...new Array(18).fill(0)]);
+/** The download of all policies with a response body the test drives. */
+async function startAllDownload(body: (signal: AbortSignal) => ReadableStream<Uint8Array>) {
+  const fetch = vi.fn(async (input: string, init?: RequestInit) => {
+    if (input.includes("/export.zip")) return new Response(body(init!.signal!), { status: 200 });
+    const tree = treeBody(input) ?? (input === "/api/v2/policy/sources" ? { sources: [{ sourceId: metadata.sourceId, sourceName: metadata.sourceName, vendor: metadata.vendor }], canCollect: false } : page);
+    return new Response(JSON.stringify(tree), { status: 200, headers: { "X-Nexus-Masked": "true" } });
+  });
+  vi.stubGlobal("fetch", fetch);
+  const download = stubDownload(); mount(); await openPicker();
+  const button = await screen.findByRole("button", { name: "Download all policies" });
+  await waitFor(() => expect(button).toBeEnabled());
+  fireEvent.click(button);
+  return { fetch, download, button };
+}
+it("says how many bytes arrived, cannot be pressed twice and can be cancelled", async () => {
+  const { fetch, download, button } = await startAllDownload(signal => new ReadableStream({
+    start(controller) {
+      controller.enqueue(new Uint8Array(2048));
+      signal.addEventListener("abort", () => controller.error(new DOMException("aborted", "AbortError")));
+    },
+  }));
+  expect(await screen.findByText(/Preparing the file… 2\.0 KB received\./)).toBeInTheDocument();
+  expect(button).toBeDisabled();
+  fireEvent.click(button);
+  expect(fetch.mock.calls.filter(([url]) => String(url).includes("/export.zip"))).toHaveLength(1);
+  fireEvent.click(screen.getByRole("button", { name: "Cancel download" }));
+  expect(await screen.findByText("Download cancelled. Nothing was saved.")).toBeInTheDocument();
+  expect(download.click).not.toHaveBeenCalled();
+  expect(button).toBeEnabled();
+  vi.unstubAllGlobals();
+});
+it.each([
+  ["a broken stream", () => new ReadableStream<Uint8Array>({ start(controller) { controller.error(new TypeError("network error")); } })],
+  ["a stream without the end of the ZIP", () => new ReadableStream<Uint8Array>({ start(controller) { controller.enqueue(new Uint8Array(100)); controller.close(); } })],
+])("saves no file after %s", async (_name, body) => {
+  const { download } = await startAllDownload(body);
+  expect(await screen.findByText("The download stopped before the file was complete. Nothing was saved; try again.")).toBeInTheDocument();
+  expect(download.click).not.toHaveBeenCalled();
+  vi.unstubAllGlobals();
+});
 it("downloads all policies as one ZIP with the chosen content", async () => {
   const fetch = vi.fn(async (input: string, _init?: RequestInit) => {
-    if (input.includes("/export.zip")) return new Response("zip-bytes", { status: 200, headers: { "Content-Type": "application/zip" } });
+    if (input.includes("/export.zip")) return new Response(zipBytes(), { status: 200, headers: { "Content-Type": "application/zip" } });
     const body = treeBody(input) ?? (input === "/api/v2/policy/sources" ? { sources: [{ sourceId: metadata.sourceId, sourceName: metadata.sourceName, vendor: metadata.vendor }], canCollect: false } : page);
     return new Response(JSON.stringify(body), { status: 200, headers: { "X-Nexus-Masked": "true" } });
   });

@@ -11,6 +11,7 @@ import { formatStamp, relativeAge } from "../../ui-kit/time";
 import { useServerTableSort } from "../../ui-kit/tableSort";
 import { JobTranscriptDrawer } from "../../shared-domain/JobTranscriptDrawer";
 import { m3 } from "../../theme/m3Theme";
+import { formatBytes } from "../../ui-kit/bytes";
 import { cancelJob, listPolicies, getPolicyCollectionStatus, type PolicyCollectionMode, type PolicyCollectionStatus, listPolicySources, collectPolicies, type PolicyCollectionSource, getPolicy, downloadPolicyRules, downloadAllPolicies, getPolicyObject, type PolicyTarget, type PolicyMetadata, type PolicyDistinctRules, type PolicyObject, type PolicyRule, type PolicyPage, getPolicyRule, type PolicyRuleDetail } from "../../auth/adminApi";
 
 import { useRuleLedger } from "./useRuleLedger";
@@ -392,6 +393,9 @@ export function PolicyScreen({ preview = false }: { preview?: boolean }) {
   /** One choice for both downloads: object names only, or names and what the objects contain. */
   const [exportContents, setExportContents] = useState(false);
   const [allExport, setAllExport] = useState<{ busy: boolean; note: string }>({ busy: false, note: "" });
+  /** The running download of all policies: cancels it, and refuses a second press before the button is redrawn. */
+  const allExportAbort = useRef<AbortController | null>(null);
+  useEffect(() => () => allExportAbort.current?.abort(), []);
   const [bulkQueue, setBulkQueue] = useState<{ source: string; domain: string }[]>([]);
   const [canCollect, setCanCollect] = useState(false);
   const [canCancel, setCanCancel] = useState(false);
@@ -734,13 +738,19 @@ export function PolicyScreen({ preview = false }: { preview?: boolean }) {
   useEffect(() => { setRuleExport({ busy: false, note: "" }); }, [selected, query, usage, schedule, hitDays, unusedDays, logState]);
   /** Every stored policy in one ZIP file, made by the server. */
   const exportAll = async () => {
-    if (allExport.busy) return;
-    setAllExport({ busy: true, note: "Preparing the file…" });
+    if (allExportAbort.current) return;
+    const abort = allExportAbort.current = new AbortController();
+    setAllExport({ busy: true, note: "Preparing the file… 0 bytes received." });
     try {
-      const url = URL.createObjectURL(await downloadAllPolicies(exportContents)), anchor = document.createElement("a");
+      const url = URL.createObjectURL(await downloadAllPolicies(exportContents, abort.signal,
+        received => setAllExport({ busy: true, note: `Preparing the file… ${formatBytes(received)} received.` }))), anchor = document.createElement("a");
       anchor.href = url; anchor.download = "policies.zip"; anchor.click(); URL.revokeObjectURL(url);
       setAllExport({ busy: false, note: "Downloaded. index.csv in the file lists every policy, including any that could not be read." });
-    } catch (failure) { setAllExport({ busy: false, note: policyFailureText(failure, "The policies could not be downloaded.") }); }
+    } catch (failure) {
+      setAllExport({ busy: false, note: abort.signal.aborted ? "Download cancelled. Nothing was saved."
+        : failure instanceof TypeError ? "The download stopped before the file was complete. Nothing was saved; try again."
+        : policyFailureText(failure, "The policies could not be downloaded.") });
+    } finally { allExportAbort.current = null; }
   };
   const contentChoice = (label: string) => <Select native size="small" value={exportContents ? "contents" : "names"}
     onChange={event => setExportContents(event.target.value === "contents")} inputProps={{ "aria-label": label }} sx={{ fontSize: 13 }}>
@@ -914,6 +924,7 @@ export function PolicyScreen({ preview = false }: { preview?: boolean }) {
         <Stack direction="row" flexWrap="wrap" alignItems="center" gap={1} sx={{ mb: 1 }}>
           <Button size="small" variant="outlined" disabled={!catalog.length || allExport.busy} onClick={() => void exportAll()}
             title="One CSV file per stored policy and an index, in one ZIP file">Download all policies</Button>
+          {allExport.busy && <Button size="small" onClick={() => allExportAbort.current?.abort()}>Cancel download</Button>}
           {contentChoice("Content of all policies download")}
         </Stack>
         {allExport.note && <Typography role="status" variant="caption" display="block" sx={{ mb: 1 }}>{allExport.note}</Typography>}

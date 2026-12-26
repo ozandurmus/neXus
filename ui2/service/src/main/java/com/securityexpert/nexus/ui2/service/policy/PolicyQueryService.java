@@ -1078,11 +1078,16 @@ public final class PolicyQueryService {
     private record Tree(List<com.securityexpert.nexus.ui2.persistence.policy.PanPolicyInventoryRepository.ScopeNode> scopes,
             Map<String, PolicySnapshotRepository.SourceSnapshot> stored, String version) {}
     private Tree tree(Metadata metadata) {
-        var read = panInventory.sourceScopes(metadata.sourceId());
+        return tree(metadata, panInventory::sourceScopes, repository::panSnapshots);
+    }
+    private Tree tree(Metadata metadata,
+            java.util.function.Function<String, List<com.securityexpert.nexus.ui2.persistence.policy.PanPolicyInventoryRepository.ScopeNode>> scopesOf,
+            java.util.function.Function<String, List<PolicySnapshotRepository.SourceSnapshot>> snapshotsOf) {
+        var read = scopesOf.apply(metadata.sourceId());
         var scopes = read == null ? List.<com.securityexpert.nexus.ui2.persistence.policy.PanPolicyInventoryRepository.ScopeNode>of() : read;
         var members = PanDescendantHits.trees(scopes).getOrDefault(metadata.containerId(), Set.of());
         Map<String, PolicySnapshotRepository.SourceSnapshot> stored = new TreeMap<>();
-        if (members.size() > 1) for (var one : repository.panSnapshots(metadata.sourceId()))
+        if (members.size() > 1) for (var one : snapshotsOf.apply(metadata.sourceId()))
             if (members.contains(one.containerId())) stored.put(one.containerId(), one);
         var version = new StringBuilder();
         for (var scope : scopes) if (members.contains(scope.scopeRef())) version.append(scope.scopeRef()).append('<').append(scope.parentRef()).append(';');
@@ -1127,6 +1132,133 @@ public final class PolicyQueryService {
             return parsed;
         });
     }
+    /** The stored snapshot, parsed and kept nowhere: the download of all policies must not fill the shared cache. */
+    Optional<PolicySnapshot> parsedForExport(String id) {
+        return repository.findVersioned(id).map(row -> parseSnapshot(row.snapshotJson()));
+    }
+
+    /** The reads of one download of all policies ({@link ExportReads}). */
+    ExportReads exportReads() { return new ExportReads(); }
+
+    /**
+     * One download of all policies: the same view {@link #find} and {@link #rulesCsv} give, without keeping any policy in a
+     * shared cache, and with everything that is equal for several policies read once: the local firewall policies, each
+     * Palo Alto source's device-group tree, each Check Point domain's object inventory and the expiring horizon. Not
+     * thread safe; dropped with the download.
+     */
+    final class ExportReads {
+        private Map<String, PolicySnapshot> localById;
+        private java.time.Duration horizon;
+        private final Map<String, List<com.securityexpert.nexus.ui2.persistence.policy.PanPolicyInventoryRepository.ScopeNode>> scopes = new HashMap<>();
+        private final Map<String, List<PolicySnapshotRepository.SourceSnapshot>> panRows = new HashMap<>();
+        /** Object rows only (no rules, no snapshots), the least recently used domain dropped; an unreadable inventory is null. */
+        private final Map<String, ExportInventory> inventories = new LinkedHashMap<>(16, 0.75f, true) {
+            @Override protected boolean removeEldestEntry(Map.Entry<String, ExportInventory> eldest) { return size() > 16; }
+        };
+
+        Optional<PolicySnapshot> find(String id) {
+            var found = parsedForExport(id).map(parsed -> zonedOnce(judgedOnce(parsed)));
+            if (found.isEmpty() && local != null) {
+                if (localById == null) {
+                    localById = new HashMap<>();
+                    for (var one : local.snapshots()) localById.putIfAbsent(one.metadata().id(), one);
+                }
+                found = Optional.ofNullable(localById.get(id));
+            }
+            var hostnames = found.isPresent() ? sourceHostnames() : null;
+            return hostnames == null ? found : found.map(s -> {
+                var metadata = canonical(s.metadata(), hostnames);
+                return metadata == s.metadata() ? s : new PolicySnapshot(metadata, s.sections(), s.objects(), s.failures());
+            });
+        }
+
+        private PolicySnapshot judgedOnce(PolicySnapshot base) {
+            var metadata = base.metadata();
+            if (panInventory == null || metadata == null || !"PAN".equals(metadata.vendor())) return base;
+            var tree = tree(metadata, source -> scopes.computeIfAbsent(source, panInventory::sourceScopes),
+                source -> panRows.computeIfAbsent(source, repository::panSnapshots));
+            // A group below is read for its counters only; its objects are not held while the others are read.
+            return PanDescendantHits.judge(base, tree.scopes(),
+                container -> Optional.ofNullable(tree.stored().get(container)).flatMap(one -> parsedForExport(one.policyId()))
+                    .map(s -> new PolicySnapshot(s.metadata(), s.sections(), Map.of(), s.failures())),
+                (deviceId, name) -> firewalls == null ? name : firewalls.targetName(deviceId, name));
+        }
+
+        private PolicySnapshot zonedOnce(PolicySnapshot base) {
+            try {
+                var zone = scheduleZone(base);
+                return zone == null ? base : base.withScheduleZone(zone);
+            } catch (RuntimeException unavailable) { return base; }
+        }
+
+        private Reading reading(PolicySnapshot snapshot) {
+            if (horizon == null) horizon = horizon();
+            // The joined objects only feed the schedule columns: a policy that can hold no schedule needs no inventory.
+            var inventory = snapshot.objects().values().stream().anyMatch(PolicyQueryService::mayCarrySchedule) ? lookup(snapshot) : null;
+            return new Reading(breadthObjects(snapshot, inventory, scheduleZone(snapshot)), horizon);
+        }
+
+        /** {@link #evidenceIndex} as a lookup: Check Point only; the domain's inventory rows, read once per domain. */
+        private java.util.function.Function<String, Map<String, Object>> lookup(PolicySnapshot snapshot) {
+            var metadata = snapshot.metadata();
+            var seam = inventoryIndexSource;
+            if (!"CP".equals(metadata.vendor())) return null;
+            if (seam != null) {
+                var index = seam.apply(snapshot);
+                return index == null ? null : index::inventoryObject;
+            }
+            String key = ref(metadata.sourceId(), metadata.containerId());
+            if (!inventories.containsKey(key)) {
+                ExportInventory read = null;
+                try { read = new ExportInventory(consume -> inventoryChunks(metadata.sourceId(), metadata.containerId(), consume)); }
+                catch (RuntimeException unavailable) {
+                    System.getLogger(PolicyQueryService.class.getName()).log(System.Logger.Level.WARNING,
+                        "POLICY_OBJECT_INVENTORY_UNAVAILABLE " + unavailable.getClass().getSimpleName());
+                }
+                inventories.put(key, read);
+            }
+            var inventory = inventories.get(key);
+            return inventory == null ? null : inventory.forPolicy(metadata.id());
+        }
+
+        RulesCsv rulesCsv(PolicySnapshot snapshot, boolean masked, int days,
+                java.util.function.Function<List<String>, List<RouRuleLedgerView.RuleLedger>> ledger, boolean contents) {
+            return PolicyQueryService.this.rulesCsv(snapshot, "", masked, "", days, "", "", ledger, "", contents, reading(snapshot));
+        }
+    }
+
+    /**
+     * The rows of one domain's inventory that {@link PolicyDomainIndex#inventoryObject} answers from, without its rules,
+     * where-used counts and duplicates: the same references resolve (the object's id, its uid and the policy's own
+     * object reference for that uid).
+     */
+    static final class ExportInventory {
+        private final Map<String, com.securityexpert.nexus.ui2.policy.CpObjectInventory.Item> byUid = new LinkedHashMap<>();
+        private final Map<String, String> aliases = new HashMap<>();
+
+        ExportInventory(java.util.function.Consumer<java.util.function.Consumer<com.securityexpert.nexus.ui2.policy.CpObjectInventory>> stream) {
+            stream.accept(inventory -> {
+                if (!inventory.type().equals("unused-objects") && !inventory.type().equals("gateways-and-servers"))
+                    inventory.objects().forEach(o -> byUid.put(o.uid(), o));
+            });
+            byUid.values().forEach(o -> { aliases.put(o.id(), o.uid()); aliases.put(o.uid(), o.uid()); });
+        }
+
+        java.util.function.Function<String, Map<String, Object>> forPolicy(String policyId) {
+            var own = new HashMap<String, String>();
+            return reference -> {
+                if (own.isEmpty()) byUid.keySet().forEach(uid -> own.put(ref(policyId, "object", uid), uid));
+                String uid = own.containsKey(reference) ? own.get(reference) : aliases.get(reference);
+                var object = uid == null ? null : byUid.get(uid);
+                if (object == null) return null;
+                Map<String, Object> row = new HashMap<>();
+                row.put("type", object.type()); row.put("name", object.name()); row.put("values", object.values());
+                row.put("members", object.members()); row.put("schedule", object.schedule());
+                return row;
+            };
+        }
+    }
+
     /** The parsed snapshot as stored: schedules carry no device zone yet (the cache keeps this form; {@link #zoned} reads it in the zone). */
     private PolicySnapshot parseSnapshot(String json) {
         snapshotParses.incrementAndGet();
@@ -2454,29 +2586,44 @@ public final class PolicyQueryService {
      */
     public RulesCsv rulesCsv(PolicySnapshot snapshot, String query, boolean masked, String hitFilter, int days, String sort, String order,
             java.util.function.Function<List<String>, List<RouRuleLedgerView.RuleLedger>> ledger, String logState, boolean contents) {
+        return rulesCsv(snapshot, query, masked, hitFilter, days, sort, order, ledger, logState, contents, null);
+    }
+    /** What the unsorted file needs of an analysis: the joined objects the schedules are read from and the expiring horizon. */
+    record Reading(Map<String, PolicyObject> objects, java.time.Duration horizon) {
+        int horizonDays() { return (int) horizon.toDays(); }
+    }
+    /**
+     * The hygiene analysis (shadowing and the rest) runs only for a sorted file; an unsorted one reads the joined objects
+     * and the horizon directly, the same values the analysis would carry. {@code given} supplies them for the download of
+     * all policies, which reads each domain's inventory once.
+     */
+    private RulesCsv rulesCsv(PolicySnapshot snapshot, String query, boolean masked, String hitFilter, int days, String sort, String order,
+            java.util.function.Function<List<String>, List<RouRuleLedgerView.RuleLedger>> ledger, String logState, boolean contents, Reading given) {
         if (!validRuleSort(sort, order)) throw new IllegalArgumentException("Invalid rule sort");
         if (!validLogState(logState)) throw new IllegalArgumentException("Invalid log state");
         int cap = rulesCsvCap;
         var now = requestInstant();
-        var hygiene = analysis(snapshot, days, now);
+        String sortKey = sort == null ? "" : sort.strip();
+        var hygiene = sortKey.isEmpty() ? null : analysis(snapshot, days, now);
+        var reading = hygiene != null ? new Reading(joinedObjects(snapshot, hygiene), hygiene.expiringHorizon()) : given != null ? given
+            : new Reading(breadthObjects(snapshot, evidenceIndex(snapshot), scheduleZone(snapshot)), horizon());
         PolicySnapshot searchable = snapshot;
         if (masked) searchable = mapper.convertValue(PolicyPrivacy.mask(map(snapshot), "", names, ips), PolicySnapshot.class);
         // The names searched are the (masked) snapshot's; the schedule terms read the joined objects the Time column reads, at the one request instant.
-        var predicate = PolicyRuleQuery.compile(query, searchable.objects(), joinedObjects(snapshot, hygiene), now, snapshot.metadata().vendor(), hygiene.expiringHorizon());
+        var predicate = PolicyRuleQuery.compile(query, searchable.objects(), reading.objects(), now, snapshot.metadata().vendor(), reading.horizon());
         Set<String> matches = searchable.sections().stream().flatMap(s -> s.rules().stream()).filter(predicate)
                 .map(Rule::id).collect(java.util.stream.Collectors.toSet());
         List<Rule> matching = snapshot.sections().stream().flatMap(s -> s.rules().stream()).filter(r -> matches.contains(r.id()))
             .filter(r -> hitMatches(r, hitFilter, days)).toList();
         var narrowed = narrowByLog(matching, logState, ledger);
         matching = narrowed.rules();
-        String sortKey = sort == null ? "" : sort.strip();
         Map<String, Section> ruleSections = new HashMap<>();
         for (Section s : snapshot.sections()) for (Rule r : s.rules()) ruleSections.put(r.id(), s);
         if (!sortKey.isEmpty()) {
             Map<String, Rule> searchableRules = new HashMap<>();
             for (Section s : searchable.sections()) for (Rule r : s.rules()) searchableRules.put(r.id(), r);
             matching = matching.stream().sorted(ruleComparator(searchableRules, searchable.objects(), hygiene, sortKey, order,
-                    now, joinedObjects(snapshot, hygiene), snapshot.metadata().vendor())).toList();
+                    now, reading.objects(), snapshot.metadata().vendor())).toList();
         }
         List<Rule> written = matching.size() > cap ? matching.subList(0, cap) : matching;
         // Consecutive rules of one section share a section entry, as the sorted list does.
@@ -2494,12 +2641,12 @@ public final class PolicyQueryService {
                 sections.add(view); current = section;
             }
             var view = map(rule);
-            var time = PolicyRuleMetrics.time(rule, joinedObjects(snapshot, hygiene), now, snapshot.metadata().vendor(), hygiene.expiringHorizon());
+            var time = PolicyRuleMetrics.time(rule, reading.objects(), now, snapshot.metadata().vendor(), reading.horizon());
             view.put("timeStatus", time.status()); view.put("expiring", time.expiring());
-            view.put("expiringHorizonDays", hygiene.expiringHorizonDays());
+            view.put("expiringHorizonDays", reading.horizonDays());
             if ("unknown".equals(time.status()) && time.zoneUnknown()) view.put("timeStatusReason", TIME_STATUS_REASON_ZONE);
             view.put("schedules", time.schedules().stream().map(this::map).toList());
-            view.put("scheduleStates", time.schedules().stream().map(schedule -> PolicyScheduleState.of(schedule, now, hygiene.expiringHorizon())).toList());
+            view.put("scheduleStates", time.schedules().stream().map(schedule -> PolicyScheduleState.of(schedule, now, reading.horizon())).toList());
             var selectors = firewalls == null ? List.<Map<String, Object>>of() : firewalls.ruleSelectors(rule.extras());
             if (!selectors.isEmpty()) view.put("targetDevices", selectors);
             currentRules.add(view);
@@ -2890,7 +3037,11 @@ public final class PolicyQueryService {
     }
     /** As above; a schedule joined from the inventory is read in {@code zone} (the policy's stored gateway timezone), UNKNOWN when null. */
     static Map<String, PolicyObject> breadthObjects(PolicySnapshot snapshot, PolicyDomainIndex index, java.time.ZoneId zone) {
-        if (index == null) return snapshot.objects();
+        return breadthObjects(snapshot, index == null ? null : index::inventoryObject, zone);
+    }
+    private static Map<String, PolicyObject> breadthObjects(PolicySnapshot snapshot,
+            java.util.function.Function<String, Map<String, Object>> inventory, java.time.ZoneId zone) {
+        if (inventory == null) return snapshot.objects();
         Map<String, PolicyObject> out = new HashMap<>(snapshot.objects());
         var pending = new ArrayDeque<String>();
         snapshot.objects().forEach((id, object) -> { if ("UNRESOLVED".equals(object.status()) || valueless(object) || scheduleless(object)) pending.add(id); });
@@ -2901,8 +3052,8 @@ public final class PolicyQueryService {
             PolicyObject current = out.get(id);
             boolean fill = current != null && (valueless(current) || scheduleless(current));
             if (current != null && !"UNRESOLVED".equals(current.status()) && !fill) continue;
-            var row = current == null || fill ? null : index.inventoryObject(current.name());
-            if (row == null) row = index.inventoryObject(id);
+            var row = current == null || fill ? null : inventory.apply(current.name());
+            if (row == null) row = inventory.apply(id);
             if (row == null) continue;
             String nativeType = String.valueOf(row.get("type"));
             @SuppressWarnings("unchecked") List<String> uids = (List<String>) row.getOrDefault("members", List.of());

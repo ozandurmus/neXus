@@ -88,7 +88,7 @@ public class RouRuleLedgerView {
 
     /** One entry per distinct requested rule id, in request order. One usage read, then the coverage rows of each requested rule. */
     public List<RuleLedger> rules(String policyId, List<String> ruleIds) {
-        return build(policyId, ruleIds, false);
+        return build(policyId, stored(policyId), ruleIds, false);
     }
 
     /**
@@ -97,18 +97,25 @@ public class RouRuleLedgerView {
      * for. Each entry equals the one {@link #rules} gives for that rule; an unreadable coverage read makes every rule UNKNOWN.
      */
     public List<RuleLedger> rulesForPolicy(String policyId, List<String> ruleIds) {
-        return build(policyId, ruleIds, true);
+        return build(policyId, stored(policyId), ruleIds, true);
     }
 
-    private List<RuleLedger> build(String policyId, List<String> ruleIds, boolean bulk) {
+    /** {@link #rulesForPolicy} for a caller that holds the policy's snapshot already, so it is not read a second time. */
+    public List<RuleLedger> rulesForPolicy(PolicySnapshot snapshot, List<String> ruleIds) {
+        return build(snapshot.metadata().id(), snapshot, ruleIds, true);
+    }
+
+    private PolicySnapshot stored(String policyId) {
         Objects.requireNonNull(policyId, "policyId");
-        List<String> ids = new ArrayList<>(new LinkedHashSet<>(ruleIds));
-        PolicySnapshot snapshot;
         try {
-            snapshot = snapshots.find(policyId).orElse(null);
+            return snapshots.find(policyId).orElse(null);
         } catch (RuntimeException unreadable) {
-            snapshot = null;
+            return null;
         }
+    }
+
+    private List<RuleLedger> build(String policyId, PolicySnapshot snapshot, List<String> ruleIds, boolean bulk) {
+        List<String> ids = new ArrayList<>(new LinkedHashSet<>(ruleIds));
         if (snapshot == null) return all(ids, Reason.SNAPSHOT_UNREADABLE);
 
         Map<String, Rule> byId = new HashMap<>();
