@@ -158,6 +158,9 @@ public final class ManagementPlaneEnumerationAdapter implements ManagementPlaneE
                     ? ManagementPlaneEnumerationResult.FailureClass.TRUST_ENTRY_MISSING
                     : ManagementPlaneEnumerationResult.FailureClass.TRUST_MISMATCH;
         }
+        if (result instanceof ConnectResult.ConnectionClosed closed) {
+            return ManagementPlaneEnumerationResult.FailureClass.valueOf(closed.reason());
+        }
         return result instanceof ConnectResult.AuthenticationFailed
                 ? ManagementPlaneEnumerationResult.FailureClass.AUTH_FAILED
                 : ManagementPlaneEnumerationResult.FailureClass.CONNECT_TIMEOUT;

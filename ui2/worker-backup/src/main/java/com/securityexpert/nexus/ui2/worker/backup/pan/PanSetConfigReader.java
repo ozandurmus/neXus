@@ -81,6 +81,7 @@ public final class PanSetConfigReader {
      */
     private static String connectCause(ConnectResult result) {
         if (result instanceof ConnectResult.TimedOut) return "TIMEOUT";
+        if (result instanceof ConnectResult.ConnectionClosed closed) return closed.reason();
         if (result instanceof ConnectResult.AuthenticationFailed failed) {
             String reason = String.valueOf(failed.reason());
             if (AUTH_FAILED.equals(reason) || reason.startsWith("Auth fail")) return AUTH_FAILED;

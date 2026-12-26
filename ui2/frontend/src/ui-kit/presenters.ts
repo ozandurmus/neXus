@@ -234,7 +234,12 @@ export const BACKUP_CLAIM_REFUSAL_WORDS: Readonly<Record<string, string>> = {
   BACKUP_AUTHORIZATION_UNREADABLE: "the authorization could not be checked",
 };
 
+/** The device ended the SSH connection before any credential was submitted: not a refused login. */
+export const CONNECTION_CLOSED_WORDS = "The device closed the connection before the login. The password was not sent.";
+
 const REASON_LABELS: Readonly<Record<string, string>> = {
+  CONNECTION_CLOSED_BEFORE_LOGIN: CONNECTION_CLOSED_WORDS,
+  CONNECTION_CLOSED_BEFORE_PASSWORD: CONNECTION_CLOSED_WORDS,
   ...Object.fromEntries(Object.entries(BACKUP_CLAIM_REFUSAL_WORDS).map(([code, words]) => [code, `Not started: ${words}`])),
   CHECK_NOT_READY: "Pre-check failed",
   INSUFFICIENT_EVIDENCE: "Insufficient evidence",
@@ -514,6 +519,8 @@ export function readinessReasonLabel(code: string | null | undefined): string {
   if (!value) return "UNKNOWN";
   const question = loginQuestionWords(value);
   if (question) return question;
+  // A job reason may carry the code behind its own prefix (`connect_failed: <code>`).
+  if (/: CONNECTION_CLOSED_BEFORE_(LOGIN|PASSWORD)$/.test(value)) return CONNECTION_CLOSED_WORDS;
   const unavailable = /^COMMAND_UNAVAILABLE:([A-Z0-9_]+):(.+)$/.exec(value);
   if (unavailable) return unavailableReadLabel(unavailable[1], unavailable[2]);
   const partial = /^partial:([A-Z0-9_]+)$/.exec(value);

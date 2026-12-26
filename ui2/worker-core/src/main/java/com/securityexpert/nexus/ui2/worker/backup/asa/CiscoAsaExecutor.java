@@ -138,6 +138,7 @@ public final class CiscoAsaExecutor {
             case ConnectResult.AuthenticationFailed f -> new Shell(null, Optional.of("authentication_failed"), true);
             case ConnectResult.HostKeyRejected h -> new Shell(null, Optional.of("host_key: " + h.reason()), false);
             case ConnectResult.TimedOut t -> new Shell(null, Optional.of("unreachable: " + t.reason()), false);
+            case ConnectResult.ConnectionClosed c -> new Shell(null, Optional.of(c.reason()), false);
         };
     }
 

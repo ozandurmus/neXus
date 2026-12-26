@@ -77,6 +77,11 @@ final class PasswordQuestionLogin implements UserInfo, UIKeyboardInteractive {
         this.password = password;
     }
 
+    /** Whether the credential has left this object, by either method. */
+    boolean submitted() {
+        return submitted;
+    }
+
     /** The server's method list, as it answered the {@code none} request. */
     void offered(String serverMethods) {
         this.offered = serverMethods;
