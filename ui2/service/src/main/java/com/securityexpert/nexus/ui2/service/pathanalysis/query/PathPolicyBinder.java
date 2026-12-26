@@ -175,7 +175,8 @@ public final class PathPolicyBinder {
                 .anyMatch(t -> deviceId.equals(t.deviceId()) && context.equals(t.context())
                         && "OUT_OF_SYNC".equals(t.syncStatus()));
         boolean stale = outOfSync || collectedAt.isEmpty() || collectedAt.get().plus(MAX_POLICY_AGE).isBefore(now);
-        return new HopPolicySource.Bound(prepare(policyId, snapshot, device, binding, now, horizon, cluster.of(snapshot)), collectedAt, stale, tie);
+        return new HopPolicySource.Bound(prepare(policyId, snapshot, device, binding, now, horizon, cluster.of(snapshot)), collectedAt, stale, tie,
+                catalog.notDelivered(policyId));
     }
 
     private static boolean targets(PolicySnapshot.Metadata m, String deviceId, String context) {

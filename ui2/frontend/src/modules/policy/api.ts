@@ -16,6 +16,8 @@ export interface PolicyMetadata {
   containerName: string; name: string; collectedAt: string; artefactRef: string; targets: PolicyTarget[];
   /** Every rule of every rulebase together: for code only, never shown (rule counts are by rulebase, PO 2026-12-09). */
   ruleCount?: number;
+  /** Whether the manager still delivers the stored policy; absent for a firewall's own configuration. The note is set only for NOT_DELIVERED. */
+  delivery?: "DELIVERED" | "NOT_DELIVERED" | "NOT_KNOWN"; notDeliveredSince?: string; deliveryNote?: string;
   /** The oldest first hit over every rule of this policy's stored snapshot (ISO): its counters hold nothing older. Absent when no rule carries one. */
   oldestFirstHit?: string;
   /** The rules by rulebase, as stored: access/security (inline layers included), of which in inline layers, NAT, other (default, implicit, not evaluated), and the parts of access and NAT (apart) a Palo Alto device group inherits from Shared or an ancestor. Absent when not counted. */
@@ -1123,6 +1125,8 @@ export interface PolicyLookupDecision {
 /** A rule the lookup left out because every schedule it names is proven expired (skippedExpiredTotal counts all of them; the rows are capped). */
 export interface PolicyLookupSkippedRule { ruleId: string; number: number; name: string }
 export interface PolicyLookupResult extends PolicyLookupDecision {
+  /** As on the policy: the answer is from stored rules; NOT_DELIVERED says the manager no longer delivers them. */
+  delivery?: PolicyMetadata["delivery"]; deliveryNote?: string;
   policyId: string; collectedAt: string; limitations: string;
   /** The instant rule schedules were judged at (absent from a result stored before it existed). */
   schedulesAsOf?: string; skippedExpiredRules?: PolicyLookupSkippedRule[]; skippedExpiredTotal?: number;

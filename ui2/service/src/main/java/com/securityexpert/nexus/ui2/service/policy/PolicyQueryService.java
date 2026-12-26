@@ -927,14 +927,17 @@ public final class PolicyQueryService {
     }
     public List<Map<String, Object>> catalogViews() {
         var hostnames = sourceHostnames();
-        var views = new ArrayList<>(repository.catalogEntries().stream().map(entry -> {
-            var view = metadata(canonical(read(entry.metadataJson(), Metadata.class), hostnames));
+        var entries = repository.catalogEntries();
+        var deliveries = repository.delivery();
+        var views = new ArrayList<>(entries.stream().map(entry -> {
+            var listed = canonical(read(entry.metadataJson(), Metadata.class), hostnames);
+            var view = metadata(listed, Optional.ofNullable(deliveries.get(listed.id())));
             view.put("ruleCount", entry.ruleCount());
             if (entry.counts() != null) putRuleCounts(view, entry.counts());
             return view;
         }).toList());
         if (local != null) local.snapshots().forEach(snapshot -> {
-            var view = metadata(canonical(snapshot.metadata(), hostnames));
+            var view = metadata(canonical(snapshot.metadata(), hostnames), Optional.empty());
             view.put("ruleCount", snapshot.sections().stream().mapToInt(s -> s.rules().size()).sum());
             putRuleCounts(view, snapshot.ruleCounts());
             views.add(view);
@@ -962,7 +965,11 @@ public final class PolicyQueryService {
     public PolicyResponse tree(String source, String container, String device) {
         var selected = catalog().stream().filter(p -> device.isEmpty() || p.targets().stream().anyMatch(t -> t.deviceId().equals(device)))
             .filter(p -> source.isEmpty() || p.sourceId().equals(source)).toList();
-        if (!container.isEmpty()) return new PolicyResponse(Map.of("policies", selected.stream().filter(p -> p.containerId().equals(container)).map(this::metadata).toList()));
+        if (!container.isEmpty()) {
+            var deliveries = repository.delivery();
+            return new PolicyResponse(Map.of("policies", selected.stream().filter(p -> p.containerId().equals(container))
+                    .map(p -> metadata(p, Optional.ofNullable(deliveries.get(p.id())))).toList()));
+        }
         Map<String, Map<String, Object>> nodes = new LinkedHashMap<>();
         for (var p : selected) {
             String id = source.isEmpty() ? p.sourceId() : p.containerId();
@@ -1172,12 +1179,49 @@ public final class PolicyQueryService {
         catch (Exception e) { throw new IllegalStateException("Stored policy is invalid"); }
     }
     public Map<String, Object> metadata(Metadata metadata) {
+        return metadata(metadata, repository.delivery(metadata.id()));
+    }
+    private Map<String, Object> metadata(Metadata metadata, Optional<PolicySnapshotRepository.Delivery> delivery) {
         var view = map(metadata);
+        delivery.ifPresent(d -> view.putAll(deliveryFields(d, metadata.collectedAt(), scheduleClock.instant())));
         // Stored evaluation detail; the rule viewer states each layer's end on its sections instead.
         view.remove("layerEnds");
         // The recorded serial is the operators' secondary field beside the hostname.
         if (firewalls != null && "PAN".equals(metadata.vendor())) view.put("targets", firewalls.targets(metadata.vendor(), view.get("targets")));
         return view;
+    }
+    /**
+     * {@code delivery} (DELIVERED, NOT_DELIVERED, NOT_KNOWN) and, only for NOT_DELIVERED, {@code notDeliveredSince} and the one
+     * sentence every screen and file shows. Empty for a policy no manager delivers. Nothing is hidden or removed by it.
+     */
+    public Map<String, Object> deliveryFields(Metadata metadata) {
+        return repository.delivery(metadata.id()).map(d -> deliveryFields(d, metadata.collectedAt(), scheduleClock.instant())).orElse(Map.of());
+    }
+    static Map<String, Object> deliveryFields(PolicySnapshotRepository.Delivery delivery, String collectedAt, java.time.Instant now) {
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("delivery", delivery.status());
+        if (delivery.notDelivered()) {
+            out.put("notDeliveredSince", delivery.since());
+            out.put("deliveryNote", notDeliveredSentence(collectedAt, now));
+        }
+        return out;
+    }
+    private static String notDeliveredSentence(String collectedAt, java.time.Instant now) {
+        String read = "UNKNOWN";
+        try {
+            var zone = java.time.ZoneId.of(com.securityexpert.nexus.ui2.platform.JobWindowPolicy.ZONE);
+            var day = java.time.Instant.parse(collectedAt).atZone(zone);
+            read = java.time.format.DateTimeFormatter.ofPattern(day.getYear() == now.atZone(zone).getYear() ? "d MMM" : "d MMM yyyy",
+                    java.util.Locale.ENGLISH).format(day);
+        } catch (java.time.DateTimeException unreadable) { /* the time stays UNKNOWN */ }
+        return "The manager no longer delivers this policy (last read " + read + ")";
+    }
+    public boolean notDelivered(String policyId) {
+        return repository.delivery(policyId).map(PolicySnapshotRepository.Delivery::notDelivered).orElse(false);
+    }
+    /** How many stored policies their manager no longer delivers. */
+    public long notDeliveredCount() {
+        return repository.delivery().values().stream().filter(PolicySnapshotRepository.Delivery::notDelivered).count();
     }
     @SuppressWarnings("unchecked")
     private Map<String, Object> map(Object value) { return mapper.convertValue(value, Map.class); }

@@ -3,6 +3,7 @@ import { Box, Button, Chip, MenuItem, Stack, TextField, Typography } from "@mui/
 import { DISABLED_STYLE } from "../../ui-kit/disabledStyle";
 import { statusWord } from "../../ui-kit/presenters";
 import { formatStamp } from "../../ui-kit/time";
+import { m3 } from "../../theme/m3Theme";
 import { lookupPolicy, type PolicyMetadata, type PolicyLookupQuery, type PolicyLookupResult, type PolicyLookupDecision, type PolicyLookupRule } from "../../auth/adminApi";
 import { lookupReasonParts, lookupReasonWords } from "./policyLookupReasonWords";
 import { lookupRuleTimeLine } from "./policyRuleTime";
@@ -169,6 +170,7 @@ export function PolicyLookupTab({ policies, policy, selectPolicy, openRule }: {
           {vendorContext && <Typography variant="caption">{vendorContext}</Typography>}
           <SnapshotFreshnessChip at={result.collectedAt} now={new Date()} />
         </Stack>
+        {result.deliveryNote && <Typography role="status" variant="body2" sx={{ color: m3.warningInk, fontWeight: 600 }}>{result.deliveryNote}</Typography>}
         <Decision decision={result} asOf={result.schedulesAsOf} vendor={resultPolicy?.vendor} openRule={rule => openRule(result.policyId, rule)} />
         <ExpiredScheduleNotes result={result} openRule={rule => openRule(result.policyId, rule)} />
         {result.parts.map((part, n) => <Box key={n} sx={{ mt: 1, pl: 2 }}>

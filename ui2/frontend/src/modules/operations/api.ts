@@ -1209,6 +1209,8 @@ export interface SystemHealthDevice {
 }
 
 export interface SystemHealth {
+  /** Stored policies their manager no longer delivers; null when unreadable, absent from an older service. */
+  readonly policies_not_delivered?: number | null;
   readonly computation: {
     readonly state: "COMPUTING" | "REFRESHING" | "READY" | "FAILED";
     readonly computed_at: string | null;
