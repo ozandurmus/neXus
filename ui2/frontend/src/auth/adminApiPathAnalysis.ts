@@ -66,6 +66,23 @@ export interface PathSkippedRule {
   readonly rule_name?: string | null;
   readonly rule_identity?: string;
 }
+/** One candidate group pair of a fabric hop; the groups are stored pseudonym labels. */
+export interface PathFabricPair {
+  readonly source_group: string;
+  readonly destination_group: string;
+  readonly answer: string;
+  readonly reason: string | null;
+}
+/** What the fabric's contracts let through at one entry into a fabric VRF (PERMITTED / BLOCKED / PARTLY / UNKNOWN). */
+export interface PathFabricContracts {
+  readonly answer: string;
+  readonly reason: string | null;
+  /** The kinds of construct that are not proven absent (closed words). */
+  readonly not_read: readonly string[];
+  /** The first pairs only; `pair_count` is every pair asked. */
+  readonly pairs: readonly PathFabricPair[];
+  readonly pair_count: number;
+}
 export interface PathHop {
   readonly hop_index: number;
   readonly node_id: string;
@@ -100,6 +117,8 @@ export interface PathHop {
   /** Switch (`node_kind` ROUTER) and fabric (FABRIC_VRF) hops only: the name the device list shows and when its routes were read. */
   readonly hostname?: string | null;
   readonly evidence_collected_at?: string | null;
+  /** Only a fabric hop whose contracts were asked (contract evaluation on); it takes no part in any verdict. */
+  readonly fabric_contracts?: PathFabricContracts;
 }
 export interface PathReturnHop {
   readonly hop_index: number;

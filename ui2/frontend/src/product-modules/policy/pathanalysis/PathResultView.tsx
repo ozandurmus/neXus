@@ -21,6 +21,7 @@ import {
   buildPathDiagramModel,
   segmentPrefix,
 } from "./PathDiagram";
+import { FabricContracts } from "./FabricContracts";
 import { UnitBadge, unitName } from "./HopUnit";
 import { HopDeviceBadge, HopDeviceCheck, PathValidationPanel } from "./PathValidationPanel";
 import { hopValidation, verifiedBranchId, type ValidationHopView } from "./pathValidationWords";
@@ -332,6 +333,7 @@ export function HopCard({
           {explain("STALE_OR_OUT_OF_SYNC_POLICY")}
         </Typography>
       )}
+      <FabricContracts hop={hop} />
       <SkippedExpired hop={hop} />
       <Typography variant="body1" data-testid={`hop-${hop.hop_index}-reason`} sx={{ color: m3.onSurface }}>
         {explain(hop.verdict_reason)}
