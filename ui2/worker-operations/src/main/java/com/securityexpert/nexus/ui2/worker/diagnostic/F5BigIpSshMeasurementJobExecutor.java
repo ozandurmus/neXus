@@ -14,6 +14,7 @@ import com.securityexpert.nexus.ui2.capability.GateRegistryPort;
 import com.securityexpert.nexus.ui2.capability.GateResolution;
 import com.securityexpert.nexus.ui2.jobs.JobState;
 import com.securityexpert.nexus.ui2.jobs.admission.TopologyMeasurementTargets;
+import com.securityexpert.nexus.ui2.jobs.diagnostic.F5LoginQuestion;
 import com.securityexpert.nexus.ui2.jobs.diagnostic.F5BigIpSshMeasurement;
 import com.securityexpert.nexus.ui2.jobs.diagnostic.F5BigIpSshMeasurement.Row;
 import com.securityexpert.nexus.ui2.jobs.lease.JobLeaseRepository;
@@ -132,9 +133,9 @@ public final class F5BigIpSshMeasurementJobExecutor {
                     new ConnectSpec(credentialRef, PersistedManagementEndpointTrustResolver.scopeRef(host, port), Optional.empty()),
                     Duration.ofSeconds(30));
             if (!(connected instanceof ConnectResult.Authenticated authenticated)) {
-                String reason = loginReason(connected);
-                outcome(login, epoch, false, reason, null, null);
-                throw new Abort(JobState.FAILED, reason);
+                String detail = loginDetail(connected);
+                outcome(login, epoch, false, detail, null, null);
+                throw new Abort(JobState.FAILED, F5LoginQuestion.jobReason(detail));
             }
             session = authenticated.session();
             outcome(login, epoch, true, null, null, null);
@@ -198,8 +199,8 @@ public final class F5BigIpSshMeasurementJobExecutor {
         return false;
     }
 
-    /** The terminal reason of a failed login: the transport's safe refusal class, else the shared connect reason. */
-    private static String loginReason(ConnectResult result) {
+    /** What the step ledger keeps of a failed login: the transport's safe class, else the shared connect reason. */
+    private static String loginDetail(ConnectResult result) {
         if (result instanceof ConnectResult.AuthenticationFailed failed && SshExecTransport.isLoginRefusalClass(failed.reason())) {
             return failed.reason();
         }

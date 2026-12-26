@@ -21,6 +21,11 @@ import com.jcraft.jsch.UserInfo;
  *       {@link Refused}: nothing is sent back.</li>
  * </ul>
  *
+ * <p>Why it ended is kept as one word of a closed set ({@code prompts=<count>}, {@code echo}, {@code change_question},
+ * {@code change_text}, {@code second_question}) with whether the credential had been submitted by then. Ended before the
+ * submission, {@link #refusalClass()} says {@value #NOT_ANSWERED} and the word: no password was sent, so it is not a
+ * refused login. After it, the login stays {@code AUTH_FAILED} and gets {@code second_question}.
+ *
  * <p>The transport must not hand the password to the session ({@code setPassword}): the library would then answer any
  * one-prompt question containing "password:" itself, a new-password question included. No name, instruction or prompt
  * text of the device is kept, logged or stored.
@@ -32,8 +37,14 @@ final class PasswordQuestionLogin implements UserInfo, UIKeyboardInteractive {
             "publickey", "password", "keyboard-interactive", "gssapi-with-mic", "hostbased");
     private static final String METHOD = "(?:" + String.join("|", METHODS) + ")";
     static final String NEGOTIATION = "NEGOTIATION";
+    static final String NOT_ANSWERED = "LOGIN_QUESTION_NOT_ANSWERED";
+    private static final String SECOND_QUESTION = "second_question";
+    /** The largest question count a class states; a device asking more is reported with this one. */
+    private static final int MAX_STATED_PROMPTS = 999;
     private static final Pattern REFUSAL_CLASS = Pattern.compile(
-            "AUTH_FAILED(?: offered=" + METHOD + "(?:," + METHOD + ")*)?(?: other=[0-9]{1,6})?");
+            "AUTH_FAILED(?: offered=" + METHOD + "(?:," + METHOD + ")*)?(?: other=[0-9]{1,6})?(?: " + SECOND_QUESTION + ")?"
+                    + "|" + NOT_ANSWERED + " (?:prompts=(?:[2-9]|[1-9][0-9]{1,2})|echo|change_question|change_text|"
+                    + SECOND_QUESTION + ")");
 
     private static final Pattern CHANGE_PROMPT = Pattern.compile(
             "\\b(?:new|old|current|retype|re-type|re-?enter|confirm|change|expired)\\b");
@@ -58,6 +69,9 @@ final class PasswordQuestionLogin implements UserInfo, UIKeyboardInteractive {
     private final char[] password;
     private boolean submitted;
     private String offered;
+    /** The closed word of the question that ended the login; null while none has. Never device text. */
+    private String endedBy;
+    private boolean endedAfterSubmission;
 
     PasswordQuestionLogin(char[] password) {
         this.password = password;
@@ -68,8 +82,16 @@ final class PasswordQuestionLogin implements UserInfo, UIKeyboardInteractive {
         this.offered = serverMethods;
     }
 
-    /** {@code AUTH_FAILED} plus the offered method names of the closed list; never the server's own text. */
+    /**
+     * {@value #NOT_ANSWERED} and the word when a question ended the login before the credential was submitted; otherwise
+     * {@code AUTH_FAILED} plus the offered method names of the closed list. Never the server's own text.
+     */
     String refusalClass() {
+        if (endedBy == null) return refused();
+        return endedAfterSubmission ? refused() + " " + SECOND_QUESTION : NOT_ANSWERED + " " + endedBy;
+    }
+
+    private String refused() {
         if (offered == null) return "AUTH_FAILED";
         List<String> seen = Arrays.stream(offered.toLowerCase(Locale.ROOT).split(","))
                 .map(String::strip).filter(name -> !name.isEmpty()).distinct().toList();
@@ -86,15 +108,21 @@ final class PasswordQuestionLogin implements UserInfo, UIKeyboardInteractive {
     public String[] promptKeyboardInteractive(String destination, String name, String instruction, String[] prompt,
             boolean[] echo) {
         if (prompt.length == 0) return new String[0];
-        if (prompt.length != 1 || echo[0] || asksForChange(name, instruction, prompt[0])) throw new Refused();
+        if (prompt.length != 1) throw end("prompts=" + Math.min(prompt.length, MAX_STATED_PROMPTS));
+        if (echo[0]) throw end("echo");
+        if (CHANGE_PROMPT.matcher(prompt[0].toLowerCase(Locale.ROOT)).find()) throw end("change_question");
+        if (CHANGE_TEXT.matcher((name + "\n" + instruction).toLowerCase(Locale.ROOT)).find()) throw end("change_text");
+        if (submitted) throw end(SECOND_QUESTION);
         String answer = getPassword();
+        // There is no credential to send: not one of the question words.
         if (answer == null) throw new Refused();
         return new String[] {answer};
     }
 
-    private static boolean asksForChange(String name, String instruction, String prompt) {
-        return CHANGE_PROMPT.matcher(prompt.toLowerCase(Locale.ROOT)).find()
-                || CHANGE_TEXT.matcher((name + "\n" + instruction).toLowerCase(Locale.ROOT)).find();
+    private Refused end(String word) {
+        endedBy = word;
+        endedAfterSubmission = submitted;
+        return new Refused();
     }
 
     /** The credential, the first time only. */

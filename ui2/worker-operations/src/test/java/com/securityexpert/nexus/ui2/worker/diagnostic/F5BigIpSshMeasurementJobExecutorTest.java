@@ -485,6 +485,37 @@ class F5BigIpSshMeasurementJobExecutorTest {
     }
 
     @Test
+    void anEchoedQuestionSendsNoPasswordAndIsItsOwnReason() throws IOException {
+        server.setUserAuthFactories(List.of(
+                org.apache.sshd.server.auth.keyboard.UserAuthKeyboardInteractiveFactory.INSTANCE));
+        server.setKeyboardInteractiveAuthenticator(
+                new org.apache.sshd.server.auth.keyboard.KeyboardInteractiveAuthenticator() {
+                    @Override public org.apache.sshd.server.auth.keyboard.InteractiveChallenge generateChallenge(
+                            org.apache.sshd.server.session.ServerSession session, String user, String lang, String methods) {
+                        var challenge = new org.apache.sshd.server.auth.keyboard.InteractiveChallenge();
+                        challenge.setInteractionName("");
+                        challenge.setInteractionInstruction("");
+                        challenge.setLanguageTag("");
+                        challenge.addPrompt("Password: ", true);
+                        return challenge;
+                    }
+
+                    @Override public boolean authenticate(org.apache.sshd.server.session.ServerSession session, String user,
+                            List<String> responses) {
+                        throw new AssertionError("nothing is answered");
+                    }
+                });
+        run(all());
+
+        assertEquals(0, device.passwordChecks.get());
+        assertEquals(List.of(), device.commands);
+        assertFinished(JobState.FAILED, "LOGIN_QUESTION_NOT_ANSWERED_ECHO");
+        assertEquals("LOGIN_QUESTION_NOT_ANSWERED_ECHO", stored(Row.S1).get("reason").asText());
+        verify(attempts).writeOutcome("attempt", 1L, "EXPECTATION_UNMET", "LOGIN_QUESTION_NOT_ANSWERED echo", false,
+                null, null, null);
+    }
+
+    @Test
     void aWrongHostKeySendsNothing() throws IOException {
         when(trust.findActiveFingerprint(anyString(), anyInt(), anyString())).thenReturn(Optional.of("0".repeat(64)));
         run(all());

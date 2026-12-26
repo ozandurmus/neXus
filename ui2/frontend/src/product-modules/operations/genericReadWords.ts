@@ -1,4 +1,5 @@
 import type { GenericDeviceRow, GenericReadView } from "../../auth/adminApi";
+import { loginQuestionWords } from "../../ui-kit/presenters";
 import { formatStamp, relativeAge } from "../../ui-kit/time";
 
 /** What each command row of a switch read (N) or request of an APIC read (A) holds; only the classes with a count are listed beside a device. */
@@ -58,7 +59,7 @@ const REASON_WORDS: Readonly<Record<string, string>> = {
 
 export function reasonWords(reason: string | null): string {
   if (!reason) return "reason not recorded";
-  return REASON_WORDS[reason] ?? reason.replace(/_/g, " ").toLowerCase();
+  return REASON_WORDS[reason] ?? loginQuestionWords(reason) ?? reason.replace(/_/g, " ").toLowerCase();
 }
 
 const TERMINAL = new Set(["COMPLETED", "FAILED", "REJECTED", "CANCELLED", "OUTCOME_UNKNOWN", "RECONCILED"]);

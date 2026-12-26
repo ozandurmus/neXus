@@ -179,8 +179,9 @@ public final class SshExecTransport implements DeviceTransport {
     /**
      * {@link #withSingleLoginAttempt()}, and the login also answers a {@code keyboard-interactive} password question
      * under the rules of {@link PasswordQuestionLogin}: one credential submission per connect, by one of the two methods.
-     * A refused login then reports a safe class (see {@link #isLoginRefusalClass}) instead of a bare
-     * {@code AUTH_FAILED}. For the F5 BIG-IP SSH jobs and the Cisco router command trial.
+     * A failed login then reports a safe class (see {@link #isLoginRefusalClass}) instead of a bare
+     * {@code AUTH_FAILED}, and one that ended on a question before the credential was sent says so. For the F5 BIG-IP SSH
+     * jobs and the Cisco router command trial.
      */
     public SshExecTransport withPasswordQuestionAnswer() {
         var answering = withSingleLoginAttempt();
@@ -189,8 +190,9 @@ public final class SshExecTransport implements DeviceTransport {
     }
 
     /**
-     * Whether {@code reason} is a refused-login class of {@link #withPasswordQuestionAnswer()}: {@code NEGOTIATION}, or
-     * {@code AUTH_FAILED} with method names from the closed list and a count of others. No device text can match.
+     * Whether {@code reason} is a failed-login class of {@link #withPasswordQuestionAnswer()}: {@code NEGOTIATION},
+     * {@code AUTH_FAILED} with method names from the closed list, a count of others and {@code second_question}, or
+     * {@code LOGIN_QUESTION_NOT_ANSWERED} with one closed word (no password was sent). No device text can match.
      */
     public static boolean isLoginRefusalClass(String reason) {
         return PasswordQuestionLogin.isRefusalClass(reason);

@@ -16,6 +16,7 @@ import java.util.regex.Pattern;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.securityexpert.nexus.ui2.capability.GateRegistryPort;
 import com.securityexpert.nexus.ui2.capability.GateResolution;
+import com.securityexpert.nexus.ui2.jobs.diagnostic.F5LoginQuestion;
 import com.securityexpert.nexus.ui2.jobs.JobState;
 import com.securityexpert.nexus.ui2.jobs.admission.TopologyMeasurementTargets;
 import com.securityexpert.nexus.ui2.jobs.diagnostic.RouterCommandTrial;
@@ -185,7 +186,9 @@ public final class RouterCommandTrialJobExecutor {
             String reason = refused ? ((ConnectResult.AuthenticationFailed) connected).reason()
                     : NexusCommandMeasurementJobExecutor.connectReason(connected);
             outcome(attempt, epoch, false, reason, null, null);
-            throw new Abort(JobState.FAILED, refused && reason.startsWith(AUTH_FAILED) ? AUTH_FAILED : reason);
+            // A login that ended on a question before the password was sent is not a refused login: it holds nothing.
+            throw new Abort(JobState.FAILED,
+                    refused && reason.startsWith(AUTH_FAILED) ? AUTH_FAILED : F5LoginQuestion.jobReason(reason));
         }
         try {
             outcome(attempt, epoch, true, null, null, null);

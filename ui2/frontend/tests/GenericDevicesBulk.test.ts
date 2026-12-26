@@ -3,7 +3,8 @@ import { describe, expect, it } from "vitest";
 import type { GenericDeviceRow, GenericReadView } from "../src/auth/adminApi";
 import { countOf, startBulkRun, type BulkState } from "../src/product-modules/operations/generic/bulkRun";
 import { eligibility, lastReadPartialOrFailed, readState, refusalFor, type BulkAction } from "../src/product-modules/operations/generic/model";
-import { keyCounts, readFacts } from "../src/product-modules/operations/genericReadWords";
+import { jobWords, keyCounts, readFacts } from "../src/product-modules/operations/genericReadWords";
+import { readinessReasonLabel } from "../src/ui-kit/presenters";
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
 
@@ -157,6 +158,21 @@ describe("F5 read words", () => {
       "configured routes: not read (reason not recorded)", "virtual servers: 2",
       "pools: not read (objects returned, their parser is not validated yet)",
     ]);
+  });
+});
+
+describe("an F5 login that sent no password", () => {
+  const failed = (reason: string) =>
+    jobWords({ last_job: { kind: "confirm", state: "FAILED", reason } } as unknown as GenericDeviceRow);
+  const sentence = "the unit asked a question that is not answered; no password was sent";
+
+  it("is a failed confirmation with the reason in plain words", () => {
+    for (const [code, why] of [["PROMPTS_2", "more than one question"], ["ECHO", "visible answer"],
+      ["CHANGE_QUESTION", "password change"], ["CHANGE_TEXT", "password change"]]) {
+      const reason = `LOGIN_QUESTION_NOT_ANSWERED_${code}`;
+      expect(failed(reason)).toBe(`last identity confirmation failed: ${sentence} (${why})`);
+      expect(readinessReasonLabel(reason)).toBe(`${sentence} (${why})`);
+    }
   });
 });
 

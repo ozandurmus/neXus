@@ -19,6 +19,7 @@ import org.springframework.web.bind.annotation.RestController;
 import com.securityexpert.nexus.ui2.jobs.admission.ConfirmCapabilityIds;
 import com.securityexpert.nexus.ui2.jobs.diagnostic.ApicRead;
 import com.securityexpert.nexus.ui2.jobs.diagnostic.F5BigIpRead;
+import com.securityexpert.nexus.ui2.jobs.diagnostic.F5LoginQuestion;
 import com.securityexpert.nexus.ui2.jobs.diagnostic.NetscalerRead;
 import com.securityexpert.nexus.ui2.jobs.switchread.NxosSwitchConfigRead;
 import com.securityexpert.nexus.ui2.jobs.switchread.NxosSwitchRead;
@@ -291,6 +292,8 @@ public final class GenericDeviceController {
         out.put("kind", confirm ? "confirm" : "read");
         out.put("state", state);
         out.put("reason", reason != null && CLOSED_CODE.matcher(reason).matches() ? reason : null);
+        // The CLI prints this answer unchanged, so the words travel with the code.
+        F5LoginQuestion.words(reason).ifPresent(words -> out.put("reason_words", words));
         return out;
     }
 

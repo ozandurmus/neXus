@@ -18,6 +18,7 @@ import com.securityexpert.nexus.ui2.capability.GateRegistryPort;
 import com.securityexpert.nexus.ui2.capability.GateResolution;
 import com.securityexpert.nexus.ui2.jobs.JobState;
 import com.securityexpert.nexus.ui2.jobs.diagnostic.F5BigIpRead;
+import com.securityexpert.nexus.ui2.jobs.diagnostic.F5LoginQuestion;
 import com.securityexpert.nexus.ui2.jobs.diagnostic.F5BigIpSshMeasurement;
 import com.securityexpert.nexus.ui2.jobs.diagnostic.F5BigIpSshMeasurement.Row;
 import com.securityexpert.nexus.ui2.jobs.lease.JobLeaseRepository;
@@ -71,6 +72,8 @@ import com.securityexpert.nexus.ui2.worker.transport.ssh.SshExecTransport;
  *       second unit is refused; a unit whose own last login was refused sets none. While it is set a job of a run is not
  *       run ({@code F5_CREDENTIAL_HOLD}), nor is one of a unit whose own last login was refused; a job a person started by
  *       itself is never refused for either. A read whose reference has another F5 login running is deferred, not ended.</li>
+ *   <li>A login that ended on a question before the password was sent is not a refused login: the job's reason is
+ *       {@code LOGIN_QUESTION_NOT_ANSWERED_<word>} ({@link F5LoginQuestion}) and no alert is opened.</li>
  *   <li>A login that cannot run tmsh is {@code TMSH_NOT_AVAILABLE}; no shell mode is switched.</li>
  *   <li>An answer is held in memory only and dropped; the job transcript gets the command and counts.</li>
  *   <li>The logout is the end of the session, after success and failure alike: no logout command exists.</li>
@@ -541,11 +544,11 @@ public final class F5SourceJobExecutor {
 
     /**
      * The run's reason (contract section 7): a refused login is exactly {@code AUTH_FAILED}, the one code the hold on
-     * refused logins counts; a failed key exchange is not a refused login.
+     * refused logins counts; a failed key exchange is not a refused login, and neither is a login that sent no password.
      */
     private static String terminalReason(ConnectResult result, String detail) {
         if (result instanceof ConnectResult.AuthenticationFailed && detail.startsWith(AUTH_FAILED)) return AUTH_FAILED;
-        return "NEGOTIATION".equals(detail) ? "SSH_NEGOTIATION_FAILED" : detail;
+        return "NEGOTIATION".equals(detail) ? "SSH_NEGOTIATION_FAILED" : F5LoginQuestion.jobReason(detail);
     }
 
     private String preContact(String jobId, long epoch, int step, GateResolution.Known gate) {
