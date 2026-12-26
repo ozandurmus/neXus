@@ -1,4 +1,5 @@
 """ship-runner.sh, b-review.sh, status.sh, watch-check.sh, counters (tools/delivery/ops)."""
+import json
 import os
 import re
 import subprocess
@@ -1449,6 +1450,53 @@ def test_shipq3_rebase_with_rendered_ours_rebases_across_rendered_and_json_colli
     assert "tests/test_batch.py" in inv and "tests/test_other.py" in inv
 
 
+# ---- an approval never covers a failed check (2026-12-26) ------------------------------------------------------------
+
+def refusal(ops, checks, extra):
+    report = ops.tmp / "harness-report.json"
+    if checks is not None:
+        report.write_text(json.dumps({"checks": [{"id": i, "status": s} for i, s in checks]}))
+    entry = ops.sq / f"{LANE}.ship"
+    entry.write_text(f"branch=lane/q-guard\nname={LANE}\nharness_report={report}\n{extra}")
+    r = ops.source("ship-runner.sh", f'release_refusal "{entry}"; echo "RC=$?"')
+    assert r.returncode == 0, r.stderr
+    return r.stdout
+
+
+@pytest.mark.parametrize("status", ["fail", "error", "conflict", "agent_infra"])
+def test_a_released_item_with_a_bad_check_is_refused(ops, status):
+    out = refusal(ops, [("guarded_paths", "held"), ("java_scoped", status)], "harness=HELD\nallow_paths=1\n")
+    assert f"harness report has java_scoped={status}" in out and "RC=0" in out
+
+
+@pytest.mark.parametrize("checks,extra", [
+    ([("guarded_paths", "held"), ("java_scoped", "pass")], "harness=HELD\nallow_paths=1\n"),
+    ([("harness", "error")], "harness=ERROR\n"),            # the pretest gates it, as before
+    ([("main_conflict", "conflict")], "harness=CONFLICT\n"),  # the port path handles it, as before
+])
+def test_items_without_a_failed_check_keep_their_way(ops, checks, extra):
+    assert refusal(ops, checks, extra).strip() == "RC=1"
+
+
+def test_a_failed_check_or_an_unreadable_report_is_refused(ops):
+    assert "RC=0" in refusal(ops, [("java_scoped", "fail")], "harness=ERROR\n")
+    (ops.tmp / "harness-report.json").unlink()
+    assert "cannot be judged" in refusal(ops, None, "harness=HELD\nallow_paths=1\n")
+    assert "cannot be judged" in refusal(ops, None, "harness=FAIL\n")
+
+
+def test_the_ship_loop_holds_a_released_item_with_a_failed_check_and_says_why(ops):
+    guarded_branch(ops, {"scripts/tool.py": "x = 1\n"})
+    report = ops.tmp / "harness-report.json"
+    report.write_text(json.dumps({"checks": [{"id": "java_scoped", "status": "fail"}]}))
+    entry = ops.sq / f"{LANE}.ship"
+    entry.write_text(f"branch=lane/q-guard\nname={LANE}\nharness=HELD\nharness_report={report}\nallow_paths=1\n")
+    r = ops.source("ship-runner.sh", f'body=$(mktemp); merge_selected_lanes "{entry}"; echo "OK=${{#ok[@]}}"', cwd=ops.repo)
+    assert r.returncode == 0, r.stderr
+    assert "OK=0" in r.stdout and f"HELD {LANE}: not released, harness report has java_scoped=fail" in r.stdout
+    assert (ops.sq / "held" / f"{LANE}.ship").exists() and not entry.exists()
+
+
 # ---- a preview whose output was cut (2026-12-26, batch D20261226-15) ----------------------------------------------
 
 CUT = "PREVIEW E2E: INFRA output ended after preview_database, exit 255"
@@ -1508,4 +1556,3 @@ def test_a_failed_test_or_a_fail_verdict_is_still_blamed(ops, log_lines):
     failed_batch(ops, "C4", LANE, log_lines)
     run_finish(ops, "C4")
     assert (ops.sq / "failed" / f"{LANE}.ship").exists() and len(list(ops.lq.glob("*-fix-*.brief"))) == 1
-

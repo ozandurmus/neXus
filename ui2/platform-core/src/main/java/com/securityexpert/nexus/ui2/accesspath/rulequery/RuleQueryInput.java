@@ -22,6 +22,8 @@ public record RuleQueryInput(Type type, List<String> targets, List<String> ports
 
     public enum Type {
         OPEN_FROM_INTERNET, OPEN_TO_INTERNET, ANY_ANY, BY_ADDRESS,
+        /** No judgement: every rule of the policy in its order, denying and disabled ones included (PO 2026-12-26). */
+        ALL_RULES,
         /** No query: read the Tufin device list, for choosing targets. */
         DEVICES
     }
@@ -55,8 +57,8 @@ public record RuleQueryInput(Type type, List<String> targets, List<String> ports
         try {
             kind = Type.valueOf(type == null ? "" : type.strip().toUpperCase(Locale.ROOT).replace('-', '_'));
         } catch (IllegalArgumentException unknown) {
-            throw new Invalid("TYPE_INVALID", "The query type is OPEN_FROM_INTERNET, OPEN_TO_INTERNET, ANY_ANY, BY_ADDRESS "
-                    + "or DEVICES.");
+            throw new Invalid("TYPE_INVALID", "The query type is OPEN_FROM_INTERNET, OPEN_TO_INTERNET, ANY_ANY, BY_ADDRESS, "
+                    + "ALL_RULES or DEVICES.");
         }
         List<String> names = entries(targets, MAX_TARGETS, "TARGETS_INVALID", "firewalls or policies");
         if (names.stream().anyMatch(n -> n.length() > MAX_NAME)) {

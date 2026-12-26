@@ -275,7 +275,8 @@ public final class DiagnosticController {
         String actor = (String) servletRequest.getAttribute(GateChainInterceptor.ACTOR_FINGERPRINT_ATTRIBUTE);
         String requestId = (String) request.get("request_id");
         return admitted(com.securityexpert.nexus.ui2.jobs.diagnostic.F5BigIpSshMeasurement.CAPABILITY.equals(request.get("job_type"))
-                ? f5Measurement.submitSsh(deviceId, requestId, actor) : f5Measurement.submit(deviceId, requestId, actor));
+                ? f5Measurement.submitSsh(deviceId, requestId, actor, isMasked(servletRequest))
+                : f5Measurement.submit(deviceId, requestId, actor));
     }
 
     /**

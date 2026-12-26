@@ -27,7 +27,9 @@ import com.securityexpert.nexus.ui2.jobs.diagnostic.F5BigIpSshMeasurement.Row;
  *       member's property) is taken from a {@code name value} or a block opening line, never from a line standing alone;</li>
  *   <li>yes or no: a {@code %} anywhere, an address with a {@code %} route domain suffix, a partition prefix on a name; how
  *       many partitions occur (a count), and the REST form's secret shape booleans over property names ({@code true} marks the row {@code WITHDRAWN});</li>
- *   <li>for {@code show sys version} the major.minor number.</li>
+ *   <li>for {@code show sys version} the major.minor number;</li>
+ *   <li>for the pool, source address pool and translation rows (S8, S9, S10) {@code propertyNames} is instead the
+ *       {@link F5TmshShape}: the path of property words at every level, its counts and value classes (PO 2026-12-25 D-5).</li>
  * </ul>
  *
  * No name, address, value, version text or excerpt is ever put into the projection.
@@ -87,13 +89,19 @@ public final class F5TmshMeasurementProjection {
         boolean parsed = outcome == Outcome.OK || outcome == Outcome.NOT_COMPLETE;
         if (parsed && row.braced()) {
             projection.put("objectCount", walk.objects);
-            Map<String, Object> names = new LinkedHashMap<>();
-            names.put("level1", List.copyOf(walk.level1));
-            names.put("level2", List.copyOf(walk.level2));
-            names.put("level3", List.copyOf(walk.level3));
-            names.put("notListed", walk.notListed.size());
-            projection.put("propertyNames", names);
-            projection.put("level2BlockCount", walk.level2Blocks);
+            if (row == Row.S8 || row == Row.S9 || row == Row.S10) {
+                F5TmshShape shape = F5TmshShape.read(text);
+                shape.words().forEach(walk::mark);
+                projection.put("propertyNames", shape.projection());
+            } else {
+                Map<String, Object> names = new LinkedHashMap<>();
+                names.put("level1", List.copyOf(walk.level1));
+                names.put("level2", List.copyOf(walk.level2));
+                names.put("level3", List.copyOf(walk.level3));
+                names.put("notListed", walk.notListed.size());
+                projection.put("propertyNames", names);
+                projection.put("level2BlockCount", walk.level2Blocks);
+            }
             projection.put("percentPresent", walk.percent);
             projection.put("routeDomainSuffixPresent", walk.routeDomain);
             projection.put("partitionPrefixPresent", walk.partitionPrefix);

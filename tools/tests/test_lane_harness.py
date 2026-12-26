@@ -1482,7 +1482,21 @@ def test_exit_code_is_the_first_stopping_step_in_manifest_order_not_the_first_to
     code, report = run_harness(repo, tmp_path, PRE + [slow_fail, quick_held], "--jobs", "2", "--keep-going")
     assert code == 10 and statuses(report)["b1"] == "held"
     code, report = run_harness(repo, tmp_path, PRE + [quick_held, slow_fail], "--jobs", "2", "--keep-going")
-    assert code == 20 and statuses(report)["a1"] == "fail"
+    assert code == 10 and statuses(report)["a1"] == "fail"
+
+
+@pytest.mark.parametrize("other,code,result", [("fake_fail", 10, "CHECK_FAILED"), ("fake_conflict", 12, "CONFLICT_WITH_MAIN"),
+                                               ("fake_error", 50, "HARNESS_ERROR"), (None, 20, "HELD_FOR_PO")])
+def test_a_failed_check_wins_over_a_held_guarded_path(repo, tmp_path, monkeypatch, other, code, result):
+    monkeypatch.setitem(lh.BUILTINS, "fake_held", fake_held)
+    for status in ("fail", "conflict", "error"):
+        monkeypatch.setitem(lh.BUILTINS, "fake_" + status, lambda ctx, step, s=status: lh.Out(s, s + " by the fake"))
+    write(repo, "app/a.txt", "two\n")
+    commit(repo)
+    steps = PRE + [{"id": "h", "builtin": "fake_held"}] + ([{"id": "o", "builtin": other}] if other else [])
+    exit_code, report = run_harness(repo, tmp_path, steps, "--keep-going")
+    assert (exit_code, report["result"]) == (code, result)
+    assert statuses(report)["h"] == "held"      # the held path stays named in the report
 
 
 def test_a_failure_cancels_the_other_group_unless_keep_going(repo, tmp_path):

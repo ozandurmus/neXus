@@ -219,6 +219,20 @@ by the lane. Gate rows and fixtures are guarded paths (held for release).
 Order: D-1 to D-5; R1-R4; R5-R9; V1 any time after D-5; R10 after V1; R11 last. Value formats (ports, `%`, partition
 prefixes) are confirmed on the first real reads, comparing locally with what the network team sees.
 
+**2026-12-26 -- V1 is done this way.** The SSH measurement (the ten rows of section 4.1, no new command, no parser, no
+schedule) records for S8-S10 the path of property words at every level below an object (at most six, for example
+`members > <item> > address`), with counts, the blocks per path and a closed value class per property (`address`,
+`address%number`, `port word`, `number`, `yes/no word`, `enabled/disabled word`, `none`, `other`). An object, pool, member or
+node name is `<item>`, a word that is not a plain tmsh property word is `<other>`, and no value is recorded; past 400 paths a
+row says `OVER_LIMIT`. S1-S7 are projected as before. The measurement may run on an enrolled unit: still the one unit the
+server setting names, one login, started by hand, with the hold and one-login rules of section 4.3, and a changed host key
+refused (D-2). No migration.
+
+**Measured, 2026-12-26** (first regular read of all 143 enrolled units, counts only): S1-S7 read on every unit. Objects in S8
+(pools) on 129 units (9,861 pools in all, at most 857 on one unit), in S9 on 93 units, in S10 on 78 units, all
+`PARSER_NOT_VALIDATED`. Every unit has exactly one partition and one route domain, so the forms for a second partition or a
+non-zero route domain are not needed to validate on this estate; they stay `UNKNOWN`.
+
 ## 10. Decisions for the Product Owner (answered 2026-12-25: yes to all five)
 
 | # | Question in plain words | Recommendation |

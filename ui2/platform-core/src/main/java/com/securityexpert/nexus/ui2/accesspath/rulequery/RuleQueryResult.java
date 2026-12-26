@@ -19,8 +19,11 @@ public record RuleQueryResult(String notReadReason, List<Row> hits, List<Row> no
     public static final String ANY_ANY = "ANY_ANY";
     public static final String MATCH = "MATCH";
     public static final String NOT_EVALUATED = "NOT_EVALUATED";
+    /** The groups of the list of every rule. */
+    public static final String RULE = "RULE";
+    public static final String DISABLED_RULE = "DISABLED_RULE";
 
-    /** Rows kept per firewall and list; the counts stay whole. */
+    /** Rows kept per firewall and list; the counts stay whole. The list of every rule is never cut. */
     public static final int MAX_ROWS = 5000;
     /** Matching rules kept per asked address and firewall. */
     public static final int MAX_ADDRESS_RULES = 100;
@@ -43,6 +46,7 @@ public record RuleQueryResult(String notReadReason, List<Row> hits, List<Row> no
      * @param defaultPortsReadAt  set when the ports of an application-default rule include application default ports taken
      *                            from Overwatch's stored Panorama snapshots: the date of that read
      * @param unknownPortApplications applications of an application-default rule whose default ports are not known
+     * @param users               the names in the rule's user column; empty when the source gave none
      */
     public record Row(String group, List<String> notEvaluatedReasons, String firewall, String vendor, String policy,
             String ruleNumber, String ruleName, String ruleUid, String tufinRuleId, String action, String ruleType,
@@ -52,7 +56,7 @@ public record RuleQueryResult(String notReadReason, List<Row> hits, List<Row> no
             boolean serviceNegated, List<String> applications, List<String> urlCategories, RuleDetails.Members sourceMembers,
             RuleDetails.Members destinationMembers, RuleDetails.Members serviceMembers, Cover coveringDrop, String comment,
             List<String> askedSources, List<String> askedDestinations, String defaultPortsReadAt,
-            List<String> unknownPortApplications) {
+            List<String> unknownPortApplications, List<String> users) {
     }
 
     /**

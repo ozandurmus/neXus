@@ -276,6 +276,28 @@ class TufinRuleQueryRunnerTest {
                 false, null));
     }
 
+    @Test
+    void theListOfEveryRuleReadsAVendorThatIsNotEvaluated() {
+        server = path -> {
+            if (path.equals(API)) {
+                return ok("{\"devices\":{\"device\":{\"id\":7,\"name\":\"FW-JULIET-06\",\"vendor\":\"Fortinet\","
+                        + "\"model\":\"synthetic-model\"}}}");
+            }
+            if (path.startsWith(API + "/7/rules?")) return ok(rules(1, 2, 2));
+            if (path.startsWith(API + "/7/network_objects?")) return ok(NETWORK_OBJECTS);
+            if (path.startsWith(API + "/7/services?")) return ok(SERVICES);
+            return status(404);
+        };
+        run("ANY_ANY", "FW-JULIET-06");
+        assertEquals("VENDOR_NOT_SUPPORTED", store.firewalls.get(1).notReadReason());
+
+        store.reset();
+        run("ALL_RULES", "FW-JULIET-06");
+
+        assertEquals("DONE", store.firewalls.get(1).state());
+        assertEquals(List.of("RULE", "RULE"), store.rows.get(1).stream().map(TufinRuleQueryStore.ResultRow::group).toList());
+    }
+
     private static String applicationRules() {
         return "{\"rules\":{\"rule\":[" + applicationRule(1, "app-web") + "," + applicationRule(2, "app-web") + "]}}";
     }

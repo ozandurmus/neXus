@@ -526,11 +526,15 @@ public final class Ui2WorkerMain {
                 new com.securityexpert.nexus.ui2.persistence.diagnostic.JooqSystemLogMeasurementRepository(transactionBoundary),
                 com.securityexpert.nexus.ui2.jobs.diagnostic.F5BigIpCommandMeasurement.Settings.fromEnvironment());
         // F5 BIG-IP measurement over SSH (PO 2026-12-24, V437): the ten tmsh rows on one trusted session with one login
-        // attempt, each only while UI2_F5_SSH_MEASURE_ALLOWED names it (empty by default: nothing runs).
+        // attempt, each only while UI2_F5_SSH_MEASURE_ALLOWED names it (empty by default: nothing runs). It follows the
+        // regular read's login rules: a changed host key is refused before the password, a refused login holds the reference.
         var f5SshMeasurementExecutor = new com.securityexpert.nexus.ui2.worker.diagnostic.F5BigIpSshMeasurementJobExecutor(
-                leaseRepository, attemptRepository, deviceRepository, readOnlySsh.withPasswordQuestionAnswer(), gateRegistry,
+                leaseRepository, attemptRepository, deviceRepository,
+                readOnlySsh.refusingChangedHostKey().withPasswordQuestionAnswer(), gateRegistry,
                 new com.securityexpert.nexus.ui2.persistence.diagnostic.JooqSystemLogMeasurementRepository(transactionBoundary),
-                com.securityexpert.nexus.ui2.jobs.diagnostic.F5BigIpSshMeasurement.Settings.fromEnvironment());
+                com.securityexpert.nexus.ui2.jobs.diagnostic.F5BigIpSshMeasurement.Settings.fromEnvironment(),
+                credentialFailureAlerts,
+                com.securityexpert.nexus.ui2.persistence.topology.F5LoginRuns.of(transactionBoundary));
         // F5 BIG-IP enrolment confirm and regular read (contract 2026-12-25 lanes R5 and R6, V453 and V455), started by hand
         // only: one login per job, S1 or S1 to S10, logout. A changed host key is refused in either stored trust mode, before
         // the password is sent. Refused logins hold the credential reference; names are sealed under the topology key.

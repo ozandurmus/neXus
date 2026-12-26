@@ -572,4 +572,44 @@ class RuleQueryEvaluatorTest {
                 () -> RuleQueryInput.of("ANY_ANY", List.of(" "), null, null, null, null, false, false, false, null)).code());
         assertEquals(List.of("NO_ADDRESS_GIVEN_EVERY_PERMIT_MATCHES"), query("BY_ADDRESS").warnings());
     }
+
+    // ------------------------------------------------------------------ every rule
+
+    @Test
+    void everyRuleIsListedInItsOrderWhateverItsActionStateOrUsers() {
+        R deny = new R(2);
+        deny.action = "Drop";
+        R off = new R(3);
+        off.disabled = true;
+        R staff = new R(1).from("staff-role");
+        staff.users = refs("synthetic-group");
+        R unread = new R(4).to("not-in-the-object-list");
+        unread.action = "Client Auth";
+
+        RuleQueryResult result = evaluate(query("ALL_RULES"), checkPoint(), deny, off, staff, unread);
+
+        assertEquals(List.of("1", "2", "3", "4"), numbers(result.hits()));
+        assertEquals(List.of("RULE", "RULE", "DISABLED_RULE", "RULE"),
+                result.hits().stream().map(RuleQueryResult.Row::group).toList());
+        assertEquals(List.of("synthetic-group"), result.hits().get(0).users());
+        assertEquals("Drop", result.hits().get(1).action());
+        assertEquals(List.of(), result.notEvaluated());
+        assertEquals(Map.of("RULE", 3, "DISABLED_RULE", 1), result.summary().hits());
+        assertEquals(4, result.summary().rulesRead());
+        assertEquals(1, result.summary().disabled());
+        assertEquals(1, result.summary().permitsRead());
+    }
+
+    @Test
+    void everyRuleOfAnInstalledPolicyOnlyAndNeverCutAtTheRowLimit() {
+        R other = new R(1);
+        other.bindings = List.of(new Binding("other-policy", null, null, false, List.of(), null, null));
+        R[] rules = java.util.stream.Stream.concat(java.util.stream.Stream.of(other),
+                java.util.stream.IntStream.rangeClosed(1, RuleQueryResult.MAX_ROWS + 1).mapToObj(R::new)).toArray(R[]::new);
+
+        RuleQueryResult result = evaluate(query("ALL_RULES"), checkPoint(), rules);
+
+        assertEquals(RuleQueryResult.MAX_ROWS + 1, result.hits().size());
+        assertEquals(0, result.summary().hitsNotKept());
+    }
 }

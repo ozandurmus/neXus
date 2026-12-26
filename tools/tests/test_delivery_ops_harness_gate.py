@@ -835,3 +835,14 @@ def test_shipq3_auto_renumbers_stale_migrations_above_main(ops, tmp_path):
     text = test_file.read_text()
     assert '"V300"' in text and '"V300__sample.sql"' in text
     assert ops.git(wt, "status", "--porcelain") == ""
+
+
+def test_a_failed_check_beside_a_guarded_path_gets_the_repair_turn_and_names_both(ops):
+    done_lane(ops)
+    (ops.stub_dir / "report_extra.json").write_text(json.dumps({"checks": [
+        {"id": "guarded_paths", "status": "held", "detail": "tier C: 1 guarded path(s) need a person: scripts/tool.py"},
+        {"id": "java_scoped", "status": "fail", "detail": "2 failed tests"}]}))
+    set_codes(ops, 10)
+    log = gate(ops)
+    assert len(repair_briefs(ops)) == 1 and not (ops.sq / "held" / f"{LANE}.ship").exists()
+    assert "java_scoped" in log and "also held: tier C" in log
