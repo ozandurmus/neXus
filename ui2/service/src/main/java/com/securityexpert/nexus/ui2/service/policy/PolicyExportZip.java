@@ -28,6 +28,7 @@ final class PolicyExportZip {
         StringBuilder index = new StringBuilder(INDEX_HEADER);
         var zip = new ZipOutputStream(out, StandardCharsets.UTF_8);
         int number = 0;
+        var reads = policies.exportReads();
         for (var metadata : catalog) {
             number++;
             String manager = "UNKNOWN", domain = "UNKNOWN", policy = "UNKNOWN", file = "", note = "";
@@ -39,14 +40,13 @@ final class PolicyExportZip {
                 manager = String.valueOf(view.get("sourceName"));
                 domain = String.valueOf(view.get("containerName"));
                 policy = String.valueOf(view.get("name"));
-                var snapshot = policies.find(metadata.id()).orElse(null);
+                var snapshot = reads.find(metadata.id()).orElse(null);
                 if (snapshot == null) note = "Not rendered: the stored policy was not found";
                 else {
                     int[] counts = counts(snapshot);
                     rules = counts[0]; disabled = counts[1]; blocking = counts[2];
-                    String id = metadata.id();
-                    var csv = policies.rulesCsv(snapshot, "", masked, "", days, "", "",
-                        ledger == null ? null : ids -> ledger.rulesForPolicy(id, ids), "", contents);
+                    var csv = reads.rulesCsv(snapshot, masked, days,
+                        ledger == null ? null : ids -> ledger.rulesForPolicy(snapshot, ids), contents);
                     body = csv.body();
                     note = Stream.of(String.valueOf(view.getOrDefault("deliveryNote", "")),
                         csv.capped() ? "The file holds only the first rules" : "",

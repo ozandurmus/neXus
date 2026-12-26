@@ -126,10 +126,10 @@ class PolicyExportContentsTest {
         var catalog = new ArrayList<Metadata>();
         for (var snapshot : snapshots) {
             catalog.add(snapshot.metadata());
-            doReturn(Optional.of(snapshot)).when(spied).find(snapshot.metadata().id());
+            doReturn(Optional.of(snapshot)).when(spied).parsedForExport(snapshot.metadata().id());
         }
         catalog.add(new Metadata("broken", "s1", "MGR-PLANT-01", "CP", "c1", "DOM-PLANT-01", "POLICY-PLANT-BROKEN", NOW, "a1", List.of()));
-        doThrow(new IllegalStateException("Stored policy is invalid")).when(spied).find("broken");
+        doThrow(new IllegalStateException("Stored policy is invalid")).when(spied).parsedForExport("broken");
         doReturn(catalog).when(spied).catalog();
         return new PolicyController(spied);
     }
