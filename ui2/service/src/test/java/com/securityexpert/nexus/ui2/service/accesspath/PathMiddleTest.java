@@ -12,6 +12,7 @@ import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -1099,7 +1100,7 @@ class PathMiddleTest {
 
         assertEquals(List.of("switch", "load_balancer"), found.devices().stream().map(PathMiddle.Device::kind).toList());
         assertEquals(List.of(new PathMiddle.NextHopOf("md-2", "192.0.2.2", "md-1", true)), found.nextHops());
-        assertEquals(List.of(new PathMiddle.Link("md-1", "md-2", 0)), found.links());
+        assertEquals(List.of(new PathMiddle.Link("md-1", "md-2", 0, 1)), found.links());
     }
 
     @Test
@@ -1180,7 +1181,7 @@ class PathMiddleTest {
         assertTrue(found.built());
         assertEquals(List.of("aci null", "load_balancer DEFAULT_GATEWAY"), attached(found),
                 "the fabric is drawn for the balancer it holds; the one that holds none is not");
-        assertEquals(List.of(new PathMiddle.Link("md-1", "md-2", 0)), found.links());
+        assertEquals(List.of(new PathMiddle.Link("md-1", "md-2", 0, 1)), found.links());
         assertEquals(List.of(new PathMiddle.NextHopOf("md-2", BEHIND, "md-1", true)), found.nextHops());
         assertEquals(List.of(), found.networksOf());
         assertEquals(List.of(new PathMiddle.Coverage("aci", 2, 1, Map.of("NO_NETWORK_IN_MAP", 1)),
@@ -1229,8 +1230,8 @@ class PathMiddleTest {
         reads.add(fabric("dev-apic2", "APIC-TANGO-02", held(BEHIND + "/24")));
         var found = middle(List.of());
 
-        assertEquals(List.of("aci NETWORK", "load_balancer NETWORK", "load_balancer NETWORK"), attached(found),
-                "the second fabric is not drawn: nobody is attached to it by default gateway");
+        assertEquals(List.of("aci NETWORK", "aci null", "load_balancer NETWORK", "load_balancer NETWORK"),
+                attached(found), "the second fabric is drawn for the network it shares, not for a default gateway");
         assertEquals(List.of("ts-in"),
                 found.networksOf().stream().map(PathMiddle.NetworkOf::networkId).distinct().toList());
     }
@@ -1282,4 +1283,137 @@ class PathMiddleTest {
     private static Map<?, ?> first(Map<?, ?> body, String list) {
         return (Map<?, ?>) ((List<?>) ((Map<?, ?>) body.get("middle")).get(list)).get(0);
     }
+    // ------------------------------------------------------------------ links by the networks two devices share
+
+    private static MiddleReadSource.Held management(String address) {
+        return new MiddleReadSource.Held(Ipv4Prefix.parseHost(address).orElseThrow(), null, false, false, true, false);
+    }
+
+    private static MiddleReadSource.Held keepalive(String address) {
+        return new MiddleReadSource.Held(Ipv4Prefix.parseHost(address).orElseThrow(), null, false, false, false, true);
+    }
+
+    /** Every link as "first member - first member x shared networks". */
+    private static List<String> linkNames(PathMiddle.Result result) {
+        Map<String, String> names = result.devices().stream()
+                .collect(Collectors.toMap(PathMiddle.Device::id, d -> d.members().get(0)));
+        return result.links().stream()
+                .map(l -> names.get(l.a()) + " - " + names.get(l.b()) + " x" + l.sharedNetworks()).sorted().toList();
+    }
+
+    @Test
+    void twoSwitchesThatShareANetworkAreLinkedThoughNoFirewallIsThere() {
+        reads.add(readSwitch("dev-1", "SW-TANGO-01", held("198.18.0.1/30"), held("198.18.0.5/30")));
+        reads.add(readSwitch("dev-2", "SW-TANGO-02", held("198.18.0.2/30"), held("198.18.0.6/30")));
+        var found = middle(List.of());
+
+        assertEquals(List.of("SW-TANGO-01 - SW-TANGO-02 x2"), linkNames(found));
+        assertEquals(List.of(PathMiddle.DEVICE_READ, PathMiddle.DEVICE_READ),
+                found.devices().stream().map(PathMiddle.Device::evidence).toList());
+        assertEquals(Map.of("switch", 2), found.linked());
+        assertEquals(List.of(), found.otherSwitches());
+        assertEquals(List.of(), found.unreadLinks(), "both ends are read");
+    }
+
+    @Test
+    void aPairWithTwoNeighboursHasOneLineToEach() {
+        reads.add(readSwitch("dev-1", "SW-CORE-01", held("198.18.10.1/24"), virtual(10, "198.18.10.254/24"),
+                held("198.18.0.1/30")));
+        reads.add(readSwitch("dev-2", "SW-CORE-02", held("198.18.10.2/24"), virtual(10, "198.18.10.254/24"),
+                held("198.18.0.5/30")));
+        reads.add(readSwitch("dev-3", "SW-TANGO-07", held("198.18.0.2/30")));
+        reads.add(readSwitch("dev-4", "SW-TANGO-08", held("198.18.0.6/30")));
+        var found = middle(List.of());
+
+        assertEquals(List.of("SW-CORE-01 - SW-TANGO-07 x1", "SW-CORE-01 - SW-TANGO-08 x1"), linkNames(found));
+    }
+
+    @Test
+    void aManagementNetworkAKeepaliveContextAndAnAddressInTwoPlacesLinkNothing() {
+        reads.add(readSwitch("dev-1", "SW-TANGO-01", management("198.18.1.1/24")));
+        reads.add(readSwitch("dev-2", "SW-TANGO-02", management("198.18.1.2/24")));
+        reads.add(readSwitch("dev-3", "SW-TANGO-03", keepalive("198.18.2.1/30")));
+        reads.add(readSwitch("dev-4", "SW-TANGO-04", keepalive("198.18.2.2/30")));
+        // One address of the network held twice: it is used in several places.
+        reads.add(readSwitch("dev-5", "SW-TANGO-05", held("198.18.3.1/30")));
+        reads.add(readSwitch("dev-6", "SW-TANGO-06", held("198.18.3.2/30")));
+        reads.add(readSwitch("dev-7", "SW-TANGO-07", held("198.18.3.1/30")));
+        var found = middle(List.of());
+
+        assertEquals(List.of(), found.links());
+        assertEquals(List.of(), found.devices());
+        assertEquals(7, found.otherSwitches().size(), "not drawn, still listed");
+        assertEquals(Map.of(), found.linked());
+        assertEquals(List.of(), found.unreadLinks(), "none of these ends is a link nobody reads");
+    }
+
+    @Test
+    void theManagementNetworkPlacesOnlyADeviceThatHasNoOtherNetwork() {
+        firewall("a", "cl-a", 11, usual());
+        reads.add(readSwitch("dev-1", "SW-TANGO-01", management("192.0.2.40/24"), held("198.18.0.1/30")));
+        reads.add(readSwitch("dev-2", "SW-TANGO-02", management("192.0.2.41/24")));
+        var found = middle(List.of());
+
+        assertEquals(List.of(List.of("SW-TANGO-02")), found.devices().stream().map(PathMiddle.Device::members).toList());
+        assertEquals(List.of(new PathMiddle.NetworkOf("md-1", "ts-in", "192.0.2.41", "DEVICE_READ", false, true)),
+                found.networksOf());
+        assertEquals(List.of(List.of("SW-TANGO-01")),
+                found.otherSwitches().stream().map(PathMiddle.Device::members).toList());
+    }
+
+    @Test
+    void aPointToPointEndNobodyReadAnswersIsCountedOnItsDevice() {
+        reads.add(readSwitch("dev-1", "SW-TANGO-01", held("198.18.0.9/30"), held("198.18.0.13/30"),
+                held("198.18.0.14/30"), held("198.18.5.1/24"), held("198.18.0.16/31")));
+        var found = middle(List.of());
+
+        assertEquals(List.of(2), found.otherSwitches().stream().map(PathMiddle.Device::unreadLinks).toList());
+        assertEquals(List.of(
+                new PathMiddle.UnreadLink("md-1", "198.18.0.16", "198.18.0.16/31", List.of("198.18.0.17")),
+                new PathMiddle.UnreadLink("md-1", "198.18.0.9", "198.18.0.8/30", List.of("198.18.0.10"))),
+                found.unreadLinks().stream().sorted(Comparator.comparing(PathMiddle.UnreadLink::address)).toList(),
+                "not the link whose two ends it holds itself, nor a network larger than /29");
+        assertEquals(List.of(), found.devices(), "no device is invented for the far side");
+    }
+
+    @Test
+    void theSharedLinksAreMaskedForAiview() {
+        reads.add(readSwitch("dev-1", "SW-TANGO-01", held("198.18.0.1/30"), held("198.18.0.9/30")));
+        reads.add(readSwitch("dev-2", "SW-TANGO-02", held("198.18.0.2/30")));
+        reads.add(readSwitch("dev-3", "SW-TANGO-03", held("198.18.7.1/30")));
+        var store = mock(AccessPathStore.class);
+        when(store.pathRecordStamp()).thenReturn(new AccessPathStore.PathRecordStamp(0, null));
+        byte[] key = new byte[32];
+        var names = new TopologyNamePseudonymizer(key);
+        var ips = new SubnetPreservingIpMasker(key);
+        var service = new PathMiddleService(store, () -> n -> PathFirewallRules.Identifiers.NONE, null, names, ips,
+                source(reads));
+
+        Object masked = new PrivacyMaskingResponseBodyAdvice(ips, names)
+                .maskObject(TopologyView.map(Optional.of(graph()), service, true), null);
+        String text = masked.toString();
+        assertFalse(text.contains("SW-TANGO-"), text);
+        assertFalse(text.contains("198.18."), text);
+        Map<?, ?> body = (Map<?, ?>) masked;
+        assertEquals(1, first(body, "links").get("shared_networks"));
+        assertEquals("DEVICE_READ", String.valueOf(first(body, "links").get("evidence")));
+        assertEquals("md-1", String.valueOf(first(body, "unread_links").get("device_id")));
+        assertEquals(1, ((List<?>) ((Map<?, ?>) body.get("middle")).get("other_switches")).size());
+    }
+
+    @Test
+    void linksAndUnreadEndsStopAtTheLimitAndSayHowManyMore() {
+        reads.add(readSwitch("dev-1", "SW-TANGO-01", held("198.18.0.1/30"), held("198.18.0.5/30"),
+                held("198.18.0.9/30"), held("198.18.0.13/30")));
+        reads.add(readSwitch("dev-2", "SW-TANGO-02", held("198.18.0.2/30")));
+        reads.add(readSwitch("dev-3", "SW-TANGO-03", held("198.18.0.6/30")));
+        var found = PathMiddle.of(graph(), List.of(), n -> PathFirewallRules.Identifiers.NONE, List.of(), reads,
+                new PathMiddle.Limits(500, 1_000, 10_000, 1));
+
+        assertEquals(1, found.links().size());
+        assertEquals(1, found.cut().links());
+        assertEquals(1, found.unreadLinks().size());
+        assertEquals(1, found.unreadLinksCut());
+    }
+
 }

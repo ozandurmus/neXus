@@ -1012,3 +1012,80 @@ describe("load balancers behind one firewall are a line in its card", () => {
     expect(screen.getByTestId("switch-card")).toHaveTextContent("LB-FABRIC");
   });
 });
+
+// ---- links between switches by the networks they share ---------------------------------------------------------------
+
+/** A core pair that joins two switches; one more switch has no link and one is read but not drawn. */
+function corePair(): TopologyMapResponse {
+  const data = estate();
+  const nodes = [1, 2, 3].map((i) => node(`n-p${i}`, VENDORS[i % 4], `FW-TANGO-${nn(i)}`));
+  const shared = (a: string, b: string, shared_networks: number) => ({ a, b, records: 0, shared_networks, evidence: "DEVICE_READ" });
+  const sw = (id: string, name: string, over: Partial<TopologyMiddleDevice> = {}) =>
+    device(id, "switch", name, { site: null, evidence: "DEVICE_READ", records: 0, ...over });
+  return {
+    ...data, nodes,
+    middle: {
+      ...data.middle!,
+      devices: [
+        sw("md-core", "SW-CORE", { site: "North" }), sw("md-a", "SW-ALPHA", { unread_links: 2 }), sw("md-b", "SW-BRAVO"), sw("md-c", "SW-CHARLIE"),
+      ],
+      other_switches: [sw("md-z", "SW-ZULU", { members: ["SW-ZULU-1"] })],
+      unread_links: [1, 2].map((i) => ({ device_id: "md-a", address: `192.0.2.${i * 4 + 1}`, network: `192.0.2.${i * 4}/30`, other_addresses: [`192.0.2.${i * 4 + 2}`] })),
+      gateways: [gateway("g-a", "md-a", "192.0.2.1")],
+      attachments: nodes.map((n, i) => attach("g-a", n.node_id, `192.0.2.${10 + i}`)),
+      links: [shared("md-a", "md-core", 1), shared("md-b", "md-core", 3)],
+      standby_copies: [], networks_of: [], next_hops: [],
+      unit_sites: nodes.map((n) => ({ node_id: n.node_id, site: "North" })),
+      coverage: [{ kind: "switch", read: 5, drawn: 4, not_drawn: { NO_NETWORK_IN_MAP: 1 }, linked: 3 }],
+      cut: { devices: 0, gateways: 0, attachments: 0, links: 0 },
+    },
+  };
+}
+
+describe("switches linked by the networks they share", () => {
+  beforeEach(() => { getTopologyMap.mockResolvedValue(corePair()); });
+
+  it("draws one line per neighbour pair of the core, a number for several networks, and lists those without a link", () => {
+    const model = modelOf(corePair());
+    expect([...model.lonely]).toEqual(["md-c", "md-z"]);
+    const layout = layoutSwitches(model, { width: 1520 });
+    const links = layout.lines.filter((l) => l.id.startsWith("link:"));
+    expect(links.map((l) => [...l.ends].sort().join(" ")).sort()).toEqual(["dev:md-a dev:md-core", "dev:md-b dev:md-core"]);
+    expect(links.map((l) => l.count).filter(Boolean)).toEqual([3]);
+    expect(layout.devices.map((d) => d.id).sort()).toEqual(["md-a", "md-b", "md-core"]);
+    expect(layout.lonely).toEqual(["md-c", "md-z"]);
+    // Placed by its neighbour, so in the same site.
+    expect(siteGroups(model).map((s) => s.site)).toEqual(["North"]);
+    expect(crossings(layout)).toEqual([]);
+    expect(overlaps(layout)).toEqual([]);
+  });
+
+  it("counts the links to devices that are not read, lights a device's own lines, and finds a switch that is not drawn", async () => {
+    themed();
+    await canvas();
+    const coverage = screen.getByTestId("map-coverage");
+    expect(coverage).toHaveTextContent("3 of 5 switches with a known link");
+    expect(coverage).toHaveTextContent("2 links to devices that are not read");
+    const access = screen.getByTestId("switch-device-md-a");
+    expect(access).toHaveTextContent("2 links to devices that are not read");
+    expect(screen.queryByText("192.0.2.6")).not.toBeInTheDocument();
+    const lines = () => [...document.querySelectorAll('[data-line^="link:"]')];
+    fireEvent.mouseEnter(within(access).getAllByRole("button")[0]);
+    expect(lines().filter((l) => l.getAttribute("data-faded") === "false")).toHaveLength(1);
+    fireEvent.mouseLeave(within(access).getAllByRole("button")[0]);
+    fireEvent.click(within(access).getAllByRole("button")[0]);
+    const table = within(screen.getByTestId("switch-panel")).getByRole("table", { name: "Links to devices that are not read" });
+    expect(table).toHaveTextContent("192.0.2.6");
+    fireEvent.keyDown(window, { key: "Escape" });
+
+    const head = screen.getByRole("button", { name: "2 more switches without a known link" });
+    search("SW-ZULU");
+    const elsewhere = screen.getByRole("list", { name: "Matches not drawn here" });
+    fireEvent.click(within(elsewhere).getByRole("button", { name: "Open that list" }));
+    expect(head).toHaveAttribute("aria-expanded", "true");
+    expect(within(screen.getByRole("list", { name: "Switches without a known link" })).getByRole("button", { name: /SW-ZULU/ })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "List" }));
+    expect(within(screen.getByRole("table", { name: "Devices between the firewalls" })).getByText("SW-ZULU")).toBeInTheDocument();
+  });
+});
+

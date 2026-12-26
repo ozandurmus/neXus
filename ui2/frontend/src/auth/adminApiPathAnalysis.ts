@@ -448,6 +448,15 @@ export interface TopologyMiddleDevice {
   readonly read_at: string | null;
   /** What attaches it to the drawing; absent from an older server. */
   readonly attached_by?: "NETWORK" | "DEFAULT_GATEWAY" | null;
+  /** Point-to-point ends whose other side no read device holds; absent from an older server. */
+  readonly unread_links?: number;
+}
+/** One such end. `other_addresses`: the far side's address where the network or a next hop says it. */
+export interface TopologyUnreadLink {
+  readonly device_id: string;
+  readonly address: string;
+  readonly network: string;
+  readonly other_addresses: readonly string[];
 }
 export interface TopologyMiddleGateway {
   readonly id: string;
@@ -480,7 +489,17 @@ export interface TopologyMiddle {
   readonly gateways: readonly TopologyMiddleGateway[];
   readonly attachments: readonly TopologyMiddleAttachment[];
   /** `a` is a middle id, `b` a middle id or a map node id. */
-  readonly links: readonly { readonly a: string; readonly b: string; readonly records: number }[];
+  readonly links: readonly {
+    readonly a: string;
+    readonly b: string;
+    readonly records: number;
+    /** Connected networks both hold an address in, and where the link comes from; absent from an older server. */
+    readonly shared_networks?: number;
+    readonly evidence?: "PATH_RECORDS" | "DEVICE_READ" | string;
+  }[];
+  /** Read switches that are not drawn, in the shape of `devices`; absent from an older server, as `unread_links`. */
+  readonly other_switches?: readonly TopologyMiddleDevice[];
+  readonly unread_links?: readonly TopologyUnreadLink[];
   readonly unit_sites: readonly { readonly node_id: string; readonly site: string }[];
   readonly standby_copies: readonly {
     readonly node_ids: readonly string[];
@@ -495,6 +514,7 @@ export interface TopologyMiddle {
     readonly address: string;
     readonly evidence: string;
     readonly floating: boolean;
+    readonly management?: boolean;
   }[];
   /** Next hops of the read devices' own routes; `holder_id` is a middle id, a map node id, or null: not known. */
   readonly next_hops?: readonly {
@@ -509,10 +529,12 @@ export interface TopologyMiddle {
     readonly read: number;
     readonly drawn: number;
     readonly not_drawn: Readonly<Record<string, number>>;
+    /** Of those read, how many have a known link to a firewall or a device. */
+    readonly linked?: number;
   }[];
   readonly cut: {
     readonly devices: number; readonly gateways: number; readonly attachments: number; readonly links: number;
-    readonly networks_of?: number; readonly next_hops?: number;
+    readonly networks_of?: number; readonly next_hops?: number; readonly other_switches?: number; readonly unread_links?: number;
   };
 }
 export interface TopologyMapResponse {

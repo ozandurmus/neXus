@@ -35,6 +35,7 @@ export function MiddlePanel({ model, middle, deviceId, onSelect }: {
     const box = model.boxByKey.get(key)!;
     return box.connections.filter((c) => c.deviceId === deviceId).map((c) => ({ box, c }));
   });
+  const unread = model.unread.get(deviceId) ?? [];
   const neighbours = model.links.filter((l) => l.a === deviceId || l.b === deviceId)
     .map((l) => model.devices.get(l.a === deviceId ? l.b : l.a)!);
   return (
@@ -82,6 +83,17 @@ export function MiddlePanel({ model, middle, deviceId, onSelect }: {
         ) : <Typography variant="body2" sx={muted}>No link to another device is known.</Typography>}
         <More n={neighbours.length - PANEL_ROWS} what="neighbours" />
       </Box>
+      {device.unread_links ? (
+        <Box>
+          <Typography component="h4" variant="subtitle2">Links to devices that are not read ({device.unread_links})</Typography>
+          <Table label="Links to devices that are not read" head={["Its address", "Network", "Far address"]}
+            rows={unread.slice(0, PANEL_ROWS).map((u) => [
+              <Mono key="a">{u.address}</Mono>, <Mono key="n">{u.network}</Mono>,
+              <Mono key="f">{u.other_addresses.join(", ") || "not known"}</Mono>,
+            ])} />
+          <More n={device.unread_links - Math.min(unread.length, PANEL_ROWS)} what="links" />
+        </Box>
+      ) : null}
       <Box>
         <Typography component="h4" variant="subtitle2">Evidence</Typography>
         <Typography variant="body2" sx={muted}>{holderWords(device, device.records)}.</Typography>

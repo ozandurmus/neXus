@@ -154,6 +154,7 @@ function DeviceBody({ model, device }: { readonly model: SwitchModel; readonly d
       {standLines(model, device.id).map((line) => <Line key={line}>{line}</Line>)}
       {linked.length ? <Line>Linked to {linked.slice(0, CARD_ROWS).join(", ")}</Line> : null}
       <More n={linked.length - CARD_ROWS} what="linked devices" />
+      {device.unread_links ? <Line>{device.unread_links} {device.unread_links === 1 ? "link to a device that is" : "links to devices that are"} not read</Line> : null}
     </>
   );
 }

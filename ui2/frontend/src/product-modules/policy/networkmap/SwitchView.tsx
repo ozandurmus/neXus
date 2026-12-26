@@ -134,6 +134,9 @@ interface DrawingProps {
   readonly onSite: (site: string | null) => void;
 }
 
+/** What is counted on a device for its ends that no read device answers. */
+export const unreadWords = (n: number) => `${plural(n, "link")} to ${n === 1 ? "a device that is" : "devices that are"} not read`;
+
 /** At most this many firewalls are named in a device box that has none under it. */
 const BOX_NAMES = 3;
 
@@ -183,6 +186,7 @@ function DeviceBox({ model, placed, opacity, match, pointing }: {
   const sub = [
     unknown ? `${plural(count, "firewall")} ${count === 1 ? "sends" : "send"} to it` : `${kindWord(device)} · ${hangsOn(model, device)}`,
     stands.length ? `on ${stands[0].network ?? "network UNKNOWN"}${stands.length > 1 ? ` +${stands.length - 1} more` : ""}` : null,
+    device.unread_links ? unreadWords(device.unread_links) : null,
     placed.linkedTo.length ? `linked to ${placed.linkedTo.join(", ")}` : null,
   ].filter(Boolean).join(" · ");
   // A searched gateway comes first, so that those shown include it.
@@ -281,11 +285,27 @@ export function SwitchDrawing({ model, layout, target, focus, pointing, onSite }
   return (
     <>
       <svg aria-hidden="true" width={layout.width} height={layout.height} style={{ position: "absolute", inset: 0, pointerEvents: "none" }}>
-        {layout.lines.map((line) => (
-          <polyline key={line.id} data-line={line.id} data-faded={!lineLit(line.needs, line.any)} fill="none" stroke={TONE_COLOR[line.tone]}
-            strokeWidth={lit && lineLit(line.needs, line.any) ? 3.2 : 2.2} opacity={lineLit(line.needs, line.any) ? 1 : FADED}
-            points={line.points.map((p) => p.join(",")).join(" ")} />
-        ))}
+        {layout.lines.map((line) => {
+          // Lines between middle devices are quiet; pointing at a device lights its own and no other.
+          const between = line.id.startsWith("link:");
+          const pointedDevices = target?.kind === "device" ? [target.id] : target?.kind === "side" ? target.deviceIds : null;
+          const shown = lineLit(line.needs, line.any)
+            && (!between || !pointedDevices || pointedDevices.some((id) => line.ends.includes(`dev:${id}`)));
+          const strong = !!lit && shown;
+          const width = between ? 1.4 + Math.min((line.count ?? 1) - 1, 3) * 0.6 : 2.2;
+          const [x, y] = line.points[line.points.length - 1];
+          return (
+            <Fragment key={line.id}>
+              <polyline data-line={line.id} data-faded={!shown} fill="none" stroke={TONE_COLOR[line.tone]}
+                strokeWidth={strong ? Math.max(3.2, width) : width} opacity={!shown ? FADED : between && !strong ? 0.55 : 1}
+                points={line.points.map((p) => p.join(",")).join(" ")} />
+              {line.count ? (
+                <text data-testid={`switch-count-${line.id}`} x={x + 4} y={y - 3} fontSize={11} fontWeight={700} fill={m3.onSurface}
+                  opacity={shown ? 1 : FADED}>×{line.count}</text>
+              ) : null}
+            </Fragment>
+          );
+        })}
         {hopLines.map(([id, line]) => <line key={id} data-line={id} {...line} stroke={m3.success} strokeWidth={2.2} strokeDasharray="6 4" />)}
         {unknown.map((u) => <line key={u.id} data-line={u.id} x1={u.x1} y1={u.y1} x2={u.x2} y2={u.y2} stroke={m3.onSurface} strokeWidth={2.2} />)}
       </svg>
@@ -469,6 +489,7 @@ export function SwitchView({ data, middle, mapModel, labels, model, focus }: {
 }) {
   const [unknownOpen, setUnknownOpen] = useState(false);
   const [balancersOpen, setBalancersOpen] = useState(false);
+  const [lonelyOpen, setLonelyOpen] = useState(false);
   const frame = useRef<HTMLDivElement | null>(null);
   const [width, setWidth] = useState(DEFAULT_WIDTH);
   useLayoutEffect(() => {
@@ -519,6 +540,7 @@ export function SwitchView({ data, middle, mapModel, labels, model, focus }: {
   const cut = cutLine(middle);
   // Those searched for come first, so that the cap never hides them.
   const unplaced = [...layout.unplaced].sort((a, b) => Number(focus.match.has(`dev:${b}`)) - Number(focus.match.has(`dev:${a}`)));
+  const lonely = [...layout.lonely].sort((a, b) => Number(focus.match.has(`dev:${b}`)) - Number(focus.match.has(`dev:${a}`)));
   const unranked = model.boxes.filter((b) => b.connections.length === 0);
   const found = (b: FwBox) => Number(focus.match.has(`fw:${b.key}`) || !!focus.path?.hops.has(b.key));
   const unknownBoxes = [...unranked].sort((a, b) => found(b) - found(a)).map((b) => b.key);
@@ -545,6 +567,9 @@ export function SwitchView({ data, middle, mapModel, labels, model, focus }: {
     if (hit.kind !== "firewall" && layout.unplaced.includes(deviceId)) {
       return hit.kind === "gateway" ? [{ ...details, where: "is on a load balancer without a known place" }]
         : balancersOpen ? [] : [{ hit, where: "among the load balancers without a known place", word: "Open that list", open: () => setBalancersOpen(true) }];
+    }
+    if (hit.kind !== "firewall" && layout.lonely.includes(deviceId)) {
+      return lonelyOpen ? [] : [{ hit, where: "among the switches without a known link", word: "Open that list", open: () => setLonelyOpen(true) }];
     }
     const place = placeOf(model, layout.sites, hit);
     if (place !== "unknown" && place.site === layout.site) {
@@ -604,6 +629,21 @@ export function SwitchView({ data, middle, mapModel, labels, model, focus }: {
                 <ProductIcon shape="load_balancer" vendor={device.vendor} size={24} />
                 {device.name}
                 <VendorMark vendor={device.vendor} />
+              </button>
+            );
+          }} />
+      ) : null}
+      {lonely.length ? (
+        <ListBox small title={`${plural(lonely.length, "more switch", "more switches")} without a known link`}
+          label="Switches without a known link" ids={lonely} open={lonelyOpen} onToggle={setLonelyOpen}
+          row={(id) => {
+            const device = model.devices.get(id)!;
+            const shown = passes(model, focus, `dev:${id}`);
+            return (
+              <button type="button" {...pointing({ kind: "device", id })} data-match={focus.match.has(`dev:${id}`)} data-faded={!shown}
+                style={listed(focus.match.has(`dev:${id}`), shown)}>
+                <ProductIcon shape="switch" vendor={device.vendor} size={24} />
+                {device.name}{device.unread_links ? ` · ${unreadWords(device.unread_links)}` : ""}
               </button>
             );
           }} />
