@@ -163,6 +163,24 @@ class CiscoRouterReadPostgresTest {
         }
     }
 
+    @Test
+    void onlyADraftRouterCanHaveItsKindCorrected() throws Exception {
+        try (var fixture = Ui2PostgresFixture.createAndMigrate("cisco_router_kind");
+                Connection db = fixture.appConnection()) {
+            String device = router(db, Ui2Rows.insertCredentialReference(db));
+            var devices = new JooqDeviceRepository(new JooqTransactionBoundary(
+                    DSL.using(fixture.appDataSource(), SQLDialect.POSTGRES)));
+
+            assertTrue(devices.correctDraftRouterKind(device, "cisco_iosxr", "cisco_ios", "system:worker",
+                    "cisco_router_kind_corrected"));
+            write(db, "update devices set enrollment_state = 'ENROLLED' where device_id = '" + device + "'");
+            assertFalse(devices.correctDraftRouterKind(device, "cisco_ios", "cisco_iosxr", "system:worker",
+                    "cisco_router_kind_corrected"));
+            assertEquals(1, Ui2Rows.count(db, "select count(*) from devices where device_id = '" + device
+                    + "' and vendor_hint = 'cisco_ios'"));
+        }
+    }
+
     /** A login job of a router; {@code loggedIn} null: it made no login attempt. */
     private static String job(Connection db, String device, String state, String reason, Boolean loggedIn, Integer minute)
             throws SQLException {

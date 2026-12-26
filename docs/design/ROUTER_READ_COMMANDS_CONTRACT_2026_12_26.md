@@ -20,6 +20,8 @@ hourly connection check on SSH on 2026-12-26. Both kinds answer in plain text; n
 - Class `CLASS_0_READ`: show commands only. No `configure`, `enable`, `admin`, `copy`, `clear`, `debug`, `run`, and no
   terminal setting: the pager is answered with a space, as on the switch.
 - One SSH session per router and run, one command at a time, no retry. The registered credential reference is used.
+  Amendment 2026-12-26 (PO APPROVED): a connection closed before the password was sent is opened once more after 10 seconds
+  (decision record, addendum); no command is retried.
 - A refused login stops the run for every router of the kind. A changed host key is refused before the password.
 - A refused or unknown command ends that row as `UNSUPPORTED`; no substitute literal is issued.
 - Answers are held in memory, parsed and discarded. Descriptions, MAC addresses, uptime and user names are not stored. A

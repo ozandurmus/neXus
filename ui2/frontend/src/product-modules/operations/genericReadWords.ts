@@ -39,6 +39,8 @@ const F5_COUNTED = ["S4", "S5", "S6", "S7"];
 
 const REASON_WORDS: Readonly<Record<string, string>> = {
   CHASSIS_SERIAL_NOT_READ: "the chassis serial could not be read, so the device stays unconfirmed",
+  ROUTER_KIND_CORRECTED: "the router answered as the other Cisco kind and its kind was corrected; start the read again",
+  ROUTER_KIND_DIFFERS: "the router answered as the other Cisco kind, so nothing more was sent; its kind was not changed",
   ROUTER_LOGIN_HOLD: "a router login of this kind was refused; a security administrator starts one router to try it again",
   ROUTER_LOGIN_REFUSED_LAST_TIME: "its last login was refused; start it alone to try it again",
   COUNT_MISMATCH: "the route count does not match the router's summary",
@@ -97,8 +99,12 @@ export function completeReadWords(d: GenericDeviceRow): string {
 
 /** The next daily read, or why none is planned. */
 export function plannedReadWords(d: GenericDeviceRow): string {
+  // The daily read leaves a held router kind, and a router whose own login was refused, alone.
+  if (ROUTER_KINDS.has(d.vendor) && d.next_scheduled_read_at && (d.login_held || d.login_refused)) {
+    return "none: a router login was refused";
+  }
   if (d.next_scheduled_read_at) return formatStamp(d.next_scheduled_read_at);
-  if (!d.read_supported || d.vendor === "f5_bigip" || ROUTER_KINDS.has(d.vendor)) return "no scheduled read";
+  if (!d.read_supported || d.vendor === "f5_bigip") return "no scheduled read";
   if (d.disabled) return "none: disabled";
   if (d.enrollment_state === "DRAFT") return "none: identity not confirmed";
   return d.scheduled_reads_off ? "none: scheduled reads are off" : "none";

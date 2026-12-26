@@ -24,9 +24,11 @@ import com.securityexpert.nexus.ui2.jobs.admission.JobAdmissionService;
 import com.securityexpert.nexus.ui2.persistence.device.DeviceRecord;
 import com.securityexpert.nexus.ui2.persistence.device.DeviceRepository;
 import com.securityexpert.nexus.ui2.persistence.device.DeviceSummaryRecord;
+import com.securityexpert.nexus.ui2.persistence.device.switchread.RouterLoginHold;
 import com.securityexpert.nexus.ui2.persistence.device.switchread.SwitchReadRepository;
 import com.securityexpert.nexus.ui2.persistence.jobrecords.JobRecordDao;
 import com.securityexpert.nexus.ui2.persistence.jobrecords.JobRow;
+import com.securityexpert.nexus.ui2.persistence.topology.F5LoginHistory;
 import com.securityexpert.nexus.ui2.persistence.topology.TopologySourceRepository;
 import com.securityexpert.nexus.ui2.platform.DeviceEnrollmentState;
 import com.securityexpert.nexus.ui2.platform.JobWindowPolicy;
@@ -43,6 +45,8 @@ class GenericDailyReadServiceTest {
     private final TopologySourceRepository sources = mock(TopologySourceRepository.class);
     private final JobRecordDao jobs = mock(JobRecordDao.class);
     private final JobAdmissionService admission = mock(JobAdmissionService.class);
+    private final RouterLoginHold routerHold = mock(RouterLoginHold.class);
+    private final F5LoginHistory routerLogins = mock(F5LoginHistory.class);
     private int activeSourceReads;
 
     private final ApicSourceJobs sourceJobs = new ApicSourceJobs() {
@@ -54,10 +58,12 @@ class GenericDailyReadServiceTest {
 
     private GenericDailyReadService service(Instant now) {
         return new GenericDailyReadService(devices, switchReads, sources, sourceJobs, jobs, admission,
-                new JobWindowPolicy(Clock.fixed(now, ZoneOffset.UTC), 60), Clock.fixed(now, ZoneOffset.UTC));
+                new JobWindowPolicy(Clock.fixed(now, ZoneOffset.UTC), 60), Clock.fixed(now, ZoneOffset.UTC),
+                routerHold, routerLogins);
     }
 
     private void unit(String id, String vendor, DeviceEnrollmentState state, boolean disabled) {
+        when(routerLogins.unit(id)).thenReturn(F5LoginHistory.Unit.NEVER);
         var summary = new DeviceSummaryRecord(id, "gateway", vendor, state, Optional.empty(), Optional.empty(),
                 Optional.empty(), Optional.empty(), Optional.empty(), Optional.empty(), Optional.empty(), Optional.empty(),
                 Optional.empty(), Optional.empty(), Optional.empty());
@@ -69,7 +75,7 @@ class GenericDailyReadServiceTest {
     @Test
     void onlyAnEnrolledEnabledScheduledKindNotReadTodayIsDue() {
         Optional<Instant> never = Optional.empty();
-        for (String vendor : new String[] {"cisco_nxos", "cisco_apic", "citrix_adc"}) {
+        for (String vendor : new String[] {"cisco_nxos", "cisco_apic", "citrix_adc", "cisco_iosxr", "cisco_ios"}) {
             assertTrue(GenericDailyReadSchedule.due(vendor, ENROLLED, false, never, SIX), vendor);
             assertFalse(GenericDailyReadSchedule.due(vendor, DeviceEnrollmentState.DRAFT, false, never, SIX), vendor);
             assertFalse(GenericDailyReadSchedule.due(vendor, ENROLLED, true, never, SIX), vendor);
@@ -121,5 +127,37 @@ class GenericDailyReadServiceTest {
         activeSourceReads = 0;
         assertEquals(0, service(SIX.plusSeconds(3600)).submitDue("system:test"), "07:00, window closed");
         verifyNoInteractions(admission);
+    }
+
+    @Test
+    void enrolledRoutersOfBothKindsAreReadTwoAtATimeAndADraftOrHeldOneIsNot() {
+        when(admission.submit(anyString(), anyString(), anyString(), anyString(), anyString())).thenAnswer(call -> {
+            activeSourceReads++;
+            return new AdmissionResult.Admitted("job-" + activeSourceReads);
+        });
+        fleet(List.of("cisco_iosxr", "cisco_ios", "cisco_iosxr"), ENROLLED);
+        assertEquals(2, service(SIX).submitDue("system:test"), "two at a time");
+        verify(admission).submit("cisco_router_inventory_read", "rt-0", "daily-read:rt-0:2026-12-25", "system:test",
+                ActionRegistry.GENERIC_DEVICE_READ_RUN);
+        verify(admission).submit("cisco_router_inventory_read", "rt-1", "daily-read:rt-1:2026-12-25", "system:test",
+                ActionRegistry.GENERIC_DEVICE_READ_RUN);
+
+        activeSourceReads = 0;
+        fleet(List.of("cisco_iosxr", "cisco_ios"), DeviceEnrollmentState.DRAFT);
+        assertEquals(0, service(SIX).submitDue("system:test"), "a DRAFT router is never read by the schedule");
+
+        fleet(List.of("cisco_iosxr", "cisco_ios"), ENROLLED);
+        when(routerHold.held("cisco_iosxr")).thenReturn(true);
+        when(routerLogins.unit("rt-1")).thenReturn(new F5LoginHistory.Unit(true, Optional.empty()));
+        assertEquals(0, service(SIX).submitDue("system:test"), "a held kind and a refused router are left alone");
+    }
+
+    private void fleet(List<String> vendors, DeviceEnrollmentState state) {
+        java.util.List<DeviceSummaryRecord> all = new java.util.ArrayList<>();
+        for (int i = 0; i < vendors.size(); i++) {
+            unit("rt-" + i, vendors.get(i), state, false);
+            all.add(devices.listGeneric().get(0));
+        }
+        when(devices.listGeneric()).thenReturn(all);
     }
 }

@@ -186,11 +186,14 @@ class CiscoRouterReadJobExecutorTest {
         Function<String, Kind> kind = command -> Kind.COMPLETED;
         Function<String, String> answer = IOS_ROUTER::get;
         ConnectResult refusal;
+        /** Answered in order before anything else: one entry per connect. */
+        final List<ConnectResult> firstConnects = new ArrayList<>();
         int connects;
         int disconnects;
 
         @Override public ConnectResult connect(ConnectionTarget target, ConnectSpec spec, Duration timeout) {
             connects++;
+            if (!firstConnects.isEmpty()) return firstConnects.remove(0);
             return refusal != null ? refusal : new ConnectResult.Authenticated(() -> "s1");
         }
 
@@ -228,6 +231,7 @@ class CiscoRouterReadJobExecutorTest {
     private final SwitchReadRepository reads = mock(SwitchReadRepository.class);
     private final RouterLoginHold hold = mock(RouterLoginHold.class);
     private final Shell shell = new Shell();
+    private final List<Duration> pauses = new ArrayList<>();
     private String finalState;
     private String finalReason;
 
@@ -268,7 +272,7 @@ class CiscoRouterReadJobExecutorTest {
     private CiscoRouterReadJobExecutor executor() {
         GateRegistryPort gates = key -> FIXTURE.stream().filter(r -> r.key().equals(key)).toList();
         return new CiscoRouterReadJobExecutor(leases, attempts, devices, shell, gates, inventory, reads, hold, false,
-                Clock.fixed(Instant.parse("2026-12-26T10:00:00Z"), ZoneOffset.UTC));
+                Clock.fixed(Instant.parse("2026-12-26T10:00:00Z"), ZoneOffset.UTC), pauses::add);
     }
 
     private void read() {
@@ -486,5 +490,117 @@ class CiscoRouterReadJobExecutorTest {
         confirm();
         assertEquals("REJECTED", finalState);
         assertEquals(0, shell.connects);
+    }
+
+    @Test
+    void aDraftRouterThatAnswersAsTheOtherKindIsCorrectedAndNothingMoreIsSent() {
+        device("cisco_iosxr", DeviceEnrollmentState.DRAFT, null);
+        when(devices.correctDraftRouterKind(anyString(), anyString(), anyString(), anyString(), anyString())).thenReturn(true);
+        confirm();
+
+        assertEquals(List.of("show version"), shell.commands);
+        verify(devices).correctDraftRouterKind("rt-1", "cisco_iosxr", "cisco_ios", "system:worker",
+                "cisco_router_kind_corrected");
+        verify(devices, never()).recordConfirmSuccess(anyString(), any(), anyString(), anyString());
+        verify(reads, never()).save(any(), anyString(), anyString());
+        assertEquals("FAILED", finalState);
+        assertEquals("ROUTER_KIND_CORRECTED", finalReason);
+    }
+
+    @Test
+    void theCorrectionWorksFromIosToIosXrToo() {
+        ios(DeviceEnrollmentState.DRAFT);
+        shell.answer = XR_ROUTER::get;
+        when(devices.correctDraftRouterKind(anyString(), anyString(), anyString(), anyString(), anyString())).thenReturn(true);
+        confirm();
+
+        assertEquals(List.of("show version"), shell.commands);
+        verify(devices).correctDraftRouterKind("rt-1", "cisco_ios", "cisco_iosxr", "system:worker",
+                "cisco_router_kind_corrected");
+        assertEquals("ROUTER_KIND_CORRECTED", finalReason);
+    }
+
+    @Test
+    void anEnrolledRouterNeverChangesKind() {
+        device("cisco_iosxr", DeviceEnrollmentState.ENROLLED, "SYNTHSER0009");
+        read();
+
+        assertEquals(List.of("show version"), shell.commands);
+        verify(devices, never()).correctDraftRouterKind(anyString(), anyString(), anyString(), anyString(), anyString());
+        assertEquals("FAILED", finalState);
+        assertEquals("ROUTER_KIND_DIFFERS", finalReason);
+    }
+
+    @Test
+    void anAnswerThatNamesNeitherKindOrBothChangesNothing() {
+        for (String version : List.of("Cisco Synthetic Software\n",
+                "Cisco IOS XE Software, Version 17.03.04a\nCisco IOS XR Software, Version 7.3.2\n")) {
+            ios(DeviceEnrollmentState.DRAFT);
+            shell.commands.clear();
+            shell.answer = command -> command.equals("show version") ? version : IOS_ROUTER.get(command);
+            confirm();
+
+            assertEquals(IOS, shell.commands, "the read goes on");
+            verify(devices, never()).correctDraftRouterKind(anyString(), anyString(), anyString(), anyString(), anyString());
+        }
+    }
+
+    @Test
+    void aConnectionClosedBeforeThePasswordIsOpenedOnceMoreAsItsOwnAttempt() {
+        for (String code : List.of("CONNECTION_CLOSED_BEFORE_LOGIN", "CONNECTION_CLOSED_BEFORE_PASSWORD")) {
+            ios(DeviceEnrollmentState.ENROLLED);
+            shell.commands.clear();
+            shell.connects = 0;
+            pauses.clear();
+            shell.firstConnects.add(new ConnectResult.ConnectionClosed(code));
+            read();
+
+            assertEquals(2, shell.connects, code);
+            assertEquals(List.of(Duration.ofSeconds(10)), pauses, code);
+            assertEquals(IOS, shell.commands, code);
+            assertEquals("CISCO_ROUTER_READ_COMPLETE", finalReason, code);
+        }
+        verify(attempts, org.mockito.Mockito.times(2)).insertPreContact(anyString(), anyLong(),
+                org.mockito.ArgumentMatchers.eq(0), anyString(), anyString(), org.mockito.ArgumentMatchers.eq(2));
+    }
+
+    @Test
+    void thereIsNeverAThirdConnection() {
+        ios(DeviceEnrollmentState.ENROLLED);
+        shell.refusal = new ConnectResult.ConnectionClosed("CONNECTION_CLOSED_BEFORE_PASSWORD");
+        read();
+
+        assertEquals(2, shell.connects);
+        assertEquals("CONNECTION_CLOSED_BEFORE_PASSWORD", finalReason);
+    }
+
+    @Test
+    void noOtherLoginFailureConnectsAgain() {
+        for (ConnectResult failure : List.of(new ConnectResult.AuthenticationFailed("AUTH_FAILED"),
+                new ConnectResult.ConnectionClosed("CONNECTION_CLOSED_AFTER_PASSWORD"),
+                new ConnectResult.HostKeyRejected("HOST_KEY_MISMATCH"),
+                new ConnectResult.AuthenticationFailed("NEGOTIATION_NO_COMMON_ALGORITHM"),
+                new ConnectResult.TimedOut("TCP_CONNECT_FAILED"))) {
+            ios(DeviceEnrollmentState.ENROLLED);
+            shell.connects = 0;
+            shell.firstConnects.add(failure);
+            read();
+
+            assertEquals(1, shell.connects, failure.toString());
+            assertEquals("FAILED", finalState, failure.toString());
+        }
+        assertTrue(pauses.isEmpty());
+    }
+
+    @Test
+    void aReclaimedJobDoesNotLogInAgain() {
+        ios(DeviceEnrollmentState.ENROLLED);
+        when(attempts.findByJobAndStep("job-1", 0)).thenReturn(List.of(
+                mock(com.securityexpert.nexus.ui2.jobs.stepattempt.StepAttempt.class)));
+        read();
+
+        assertEquals(0, shell.connects);
+        assertEquals("OUTCOME_UNKNOWN", finalState);
+        assertEquals("PRIOR_ATTEMPT_NOT_REPLAYED", finalReason);
     }
 }

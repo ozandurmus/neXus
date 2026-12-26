@@ -16,10 +16,10 @@ import com.securityexpert.nexus.ui2.jobs.diagnostic.RouterCommandTrial.Row;
 import com.securityexpert.nexus.ui2.platform.ActionClass;
 
 /**
- * The regular read of one Cisco IOS XR or IOS router, started by hand (PO_DECISION_RECORD_2026_12_26_ROUTER_READ_COMMANDS.md
+ * The regular read of one Cisco IOS XR or IOS router, started by hand or daily at 06:00 (PO_DECISION_RECORD_2026_12_26_ROUTER_READ_COMMANDS.md
  * sections 1 to 4; ROUTER_READ_COMMANDS_CONTRACT_2026_12_26.md, FROZEN, sections 1 to 7). The literals, their order, timeouts
  * and size rows are the approved ones of {@link Row}, shared with the trial; each is a signed-off class 0 gate row of its own
- * under the read's scope, so the trial's {@code MEASUREMENT_ONLY} rows stay what they are. No schedule exists.
+ * under the read's scope, so the trial's {@code MEASUREMENT_ONLY} rows stay what they are.
  */
 public final class CiscoRouterRead {
     private CiscoRouterRead() {}

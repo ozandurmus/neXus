@@ -32,6 +32,21 @@ public final class RouterIdentityParsers {
     private static final Pattern XR_CHASSIS = Pattern.compile("Rack [0-9]{1,3}");
     private static final Pattern IOS_CHASSIS = Pattern.compile("Chassis");
 
+    /**
+     * The router kind a {@code show version} answer names by its software line. Empty when it names neither or both: that
+     * says nothing about the kind.
+     */
+    public static Optional<RouterKind> namedKind(String text) {
+        boolean xr = false;
+        boolean ios = false;
+        for (String raw : text.split("\n")) {
+            String line = raw.strip();
+            xr |= line.startsWith("Cisco IOS XR Software");
+            ios |= line.startsWith("Cisco IOS XE Software") || line.startsWith("Cisco IOS Software");
+        }
+        return xr == ios ? Optional.empty() : Optional.of(xr ? RouterKind.IOS_XR : RouterKind.IOS);
+    }
+
     public static RouterAnswer<Version> version(RouterKind kind, String text) {
         return RouterText.read(text, null, lines -> {
             Set<String> versions = new LinkedHashSet<>();

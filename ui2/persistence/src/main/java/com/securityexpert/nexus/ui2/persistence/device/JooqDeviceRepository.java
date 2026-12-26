@@ -160,6 +160,15 @@ public final class JooqDeviceRepository
     }
 
     @Override
+    public boolean correctDraftRouterKind(String deviceId, String fromVendor, String toVendor, String actorFingerprint,
+            String actionId) {
+        return auditedTransactionBoundary.inTransaction(actorFingerprint, actionId, (DSLContext dsl) -> dsl.execute(
+                "update devices set vendor_hint = {1} where device_id = {0} and vendor_hint = {2} "
+                        + "and enrollment_state = 'DRAFT'",
+                deviceId, toVendor, fromVendor)) == 1;
+    }
+
+    @Override
     public boolean recordIdentityMismatch(String deviceId, Optional<String> presentedPrimary,
             Optional<String> presentedSecondary, String actorFingerprint, String actionId) {
         Timestamp now = Timestamp.from(Instant.now());
