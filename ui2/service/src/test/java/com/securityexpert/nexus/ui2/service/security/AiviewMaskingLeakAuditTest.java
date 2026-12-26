@@ -191,6 +191,7 @@ class AiviewMaskingLeakAuditTest {
             Map.entry("actors", "PolicyChangeInvestigationPrivacy: the exact selected administrator values, shown to aiview by PO decision PCI-Q2"),
             Map.entry("selectedActors", "PolicyChangeInvestigationPrivacy: a count of the selected administrator values"),
             Map.entry("actor_fingerprint", "audit log and notification text only (security_admin)"),
+            Map.entry("attached_by", "PathMiddleService: the closed words NETWORK and DEFAULT_GATEWAY or null, not an actor"),
             Map.entry("asa_show_failover_this_host", "diagnostic catalogue title, not data"),
             Map.entry("changedBy", "security_admin screens only"),
             // Cleanup runs (cleanup step 7): the run header is a policy body projected by PolicyCleanupRunPrivacy

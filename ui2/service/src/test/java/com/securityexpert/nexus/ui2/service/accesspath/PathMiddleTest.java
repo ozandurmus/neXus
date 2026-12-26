@@ -1152,6 +1152,133 @@ class PathMiddleTest {
                 String.valueOf(first(body, "devices").get("id")));
     }
 
+    // ------------------------------------------------------------------ a load balancer behind its default gateway
+
+    /** A network that no firewall of the estate holds an address on. */
+    private static final String BEHIND = "198.18.5.1";
+
+    private static MiddleReadSource.Read fabric(String id, String name, MiddleReadSource.Held... addresses) {
+        return readDevice(id, "aci", "cisco_apic", name, addresses);
+    }
+
+    private static MiddleReadSource.Read behindFabric(String id, String name, String address, String gateway) {
+        return balancer(id, name, List.of(to(gateway, true)), 0, self(address + "/24", false));
+    }
+
+    private static List<String> attached(PathMiddle.Result result) {
+        return result.devices().stream().map(d -> d.kind() + " " + d.attachedBy()).toList();
+    }
+
+    @Test
+    void aLoadBalancerBehindAFabricGatewayIsAttachedToTheFabric() {
+        firewall("a", "cl-a", 11, usual());
+        reads.add(behindFabric("dev-f5", "LB-TANGO-01", "198.18.5.10", BEHIND));
+        reads.add(fabric("dev-apic", "APIC-TANGO-01", held(BEHIND + "/24")));
+        reads.add(fabric("dev-apic2", "APIC-TANGO-02", held("198.18.9.1/24")));
+        var found = middle(List.of());
+
+        assertTrue(found.built());
+        assertEquals(List.of("aci null", "load_balancer DEFAULT_GATEWAY"), attached(found),
+                "the fabric is drawn for the balancer it holds; the one that holds none is not");
+        assertEquals(List.of(new PathMiddle.Link("md-1", "md-2", 0)), found.links());
+        assertEquals(List.of(new PathMiddle.NextHopOf("md-2", BEHIND, "md-1", true)), found.nextHops());
+        assertEquals(List.of(), found.networksOf());
+        assertEquals(List.of(new PathMiddle.Coverage("aci", 2, 1, Map.of("NO_NETWORK_IN_MAP", 1)),
+                new PathMiddle.Coverage("load_balancer", 1, 1, Map.of())), found.coverage());
+        addsUp(found);
+    }
+
+    @Test
+    void theSameDefaultGatewayInTwoFabricsDecidesNothing() {
+        firewall("a", "cl-a", 11, usual());
+        reads.add(behindFabric("dev-f5", "LB-TANGO-01", "198.18.5.10", BEHIND));
+        reads.add(fabric("dev-apic", "APIC-TANGO-01", held(BEHIND + "/24")));
+        reads.add(fabric("dev-apic2", "APIC-TANGO-02", held(BEHIND + "/24")));
+        var found = middle(List.of());
+
+        assertEquals(List.of(), found.devices());
+        assertEquals(List.of(new PathMiddle.Coverage("aci", 2, 0, Map.of("NO_NETWORK_IN_MAP", 2)),
+                new PathMiddle.Coverage("load_balancer", 1, 0, Map.of("AMBIGUOUS_NETWORK", 1))), found.coverage());
+    }
+
+    @Test
+    void aFirewallThatHoldsTheDefaultGatewaySaysWhichOfTwoEqualNetworksItIs() {
+        segments.add(segment("p-a", "198.18.0.0/24"));
+        segments.add(segment("p-b", "198.18.0.0/24"));
+        unit("a", "check_point", "cl-a", List.of());
+        attach("a", "p-a", "eth1", "198.18.0.11", "cluster_virtual");
+        unit("b", "check_point", "cl-b", List.of());
+        attach("b", "p-b", "eth1", "198.18.0.12", "cluster_virtual");
+        reads.add(behindFabric("dev-f5", "LB-TANGO-01", "198.18.0.100", "198.18.0.11"));
+        var found = middle(List.of());
+
+        assertEquals(List.of("load_balancer DEFAULT_GATEWAY"), attached(found));
+        assertEquals(List.of(new PathMiddle.Link("md-1", "a", 0)), found.links());
+        assertEquals(List.of(new PathMiddle.NextHopOf("md-1", "198.18.0.11", "a", true)), found.nextHops());
+        assertEquals(List.of(new PathMiddle.Coverage("load_balancer", 1, 1, Map.of())), found.coverage());
+    }
+
+    @Test
+    void aLoadBalancerWithANetworkAndAGatewayStaysAttachedByTheNetwork() {
+        firewall("a", "cl-a", 11, usual());
+        reads.add(behindFabric("dev-f5", "LB-TANGO-01", "192.0.2.50", IN));
+        reads.add(fabric("dev-apic", "APIC-TANGO-01", held(IN + "/24")));
+        // A gateway the firewalls send to, with no network of its own: its default gateway is elsewhere.
+        reads.add(balancer("dev-ns", "NS-TANGO-02", List.of(to(BEHIND, true)), 0, held(OUT),
+                self("198.18.5.20/24", false)));
+        reads.add(fabric("dev-apic2", "APIC-TANGO-02", held(BEHIND + "/24")));
+        var found = middle(List.of());
+
+        assertEquals(List.of("aci NETWORK", "load_balancer NETWORK", "load_balancer NETWORK"), attached(found),
+                "the second fabric is not drawn: nobody is attached to it by default gateway");
+        assertEquals(List.of("ts-in"),
+                found.networksOf().stream().map(PathMiddle.NetworkOf::networkId).distinct().toList());
+    }
+
+    @Test
+    void aDefaultGatewayThatNobodyReadHoldsIsCountedWithItsReason() {
+        firewall("a", "cl-a", 11, usual());
+        reads.add(behindFabric("dev-1", "LB-TANGO-01", "198.18.5.10", BEHIND));
+        reads.add(behindFabric("dev-2", "LB-TANGO-02", "198.18.6.10", "198.18.6.1"));
+        reads.add(balancer("dev-3", "LB-TANGO-03", List.of(to("198.18.7.1", false)), 0, self("198.18.7.10/24", false)));
+        // The same address on a smaller network is not this gateway.
+        reads.add(fabric("dev-apic", "APIC-TANGO-01", held("198.18.6.1/30")));
+        var found = middle(List.of());
+
+        assertEquals(List.of(), found.devices());
+        assertEquals(List.of(new PathMiddle.Coverage("aci", 1, 0, Map.of("NO_NETWORK_IN_MAP", 1)),
+                new PathMiddle.Coverage("load_balancer", 3, 0,
+                        Map.of("DEFAULT_GATEWAY_NOT_READ", 2, "NO_NETWORK_IN_MAP", 1))), found.coverage());
+        addsUp(found);
+    }
+
+    @Test
+    void attachingByDefaultGatewayChangesNothingInThePathEnginesAnswerAndIsMaskedForAiview() {
+        firewall("a", "cl-a", 11, usual());
+        reads.add(behindFabric("dev-f5", "LB-TANGO-01", "198.18.5.10", BEHIND));
+        reads.add(fabric("dev-apic", "APIC-TANGO-01", held(BEHIND + "/24")));
+        TopologyGraph graph = graph();
+        PathQuery query = PathQuery.of(SOURCE, DESTINATION, "tcp", 443).withIngress("a", null);
+        String before = PathEngine.analyze(graph, HopPolicySource.NONE, query, READ).toString();
+        var store = mock(AccessPathStore.class);
+        when(store.pathRecordStamp()).thenReturn(new AccessPathStore.PathRecordStamp(0, null));
+        byte[] key = new byte[32];
+        var names = new TopologyNamePseudonymizer(key);
+        var ips = new SubnetPreservingIpMasker(key);
+        var service = new PathMiddleService(store, () -> n -> PathFirewallRules.Identifiers.NONE, null, names, ips,
+                source(reads));
+
+        Object masked = new PrivacyMaskingResponseBodyAdvice(ips, names)
+                .maskObject(TopologyView.map(Optional.of(graph), service, true), null);
+        assertEquals(before, PathEngine.analyze(graph, HopPolicySource.NONE, query, READ).toString());
+
+        String text = masked.toString();
+        assertFalse(text.contains("LB-TANGO-01") || text.contains("APIC-TANGO-01"), text);
+        assertFalse(text.contains("198.18.5."), text);
+        List<?> devices = (List<?>) ((Map<?, ?>) ((Map<?, ?>) masked).get("middle")).get("devices");
+        assertEquals("DEFAULT_GATEWAY", String.valueOf(((Map<?, ?>) devices.get(1)).get("attached_by")));
+    }
+
     private static Map<?, ?> first(Map<?, ?> body, String list) {
         return (Map<?, ?>) ((List<?>) ((Map<?, ?>) body.get("middle")).get(list)).get(0);
     }

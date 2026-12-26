@@ -207,12 +207,19 @@ public final class StoredMiddleReadSource implements MiddleReadSource {
             boolean unrouted = domain != null && objects.containsKey(domain)
                     && "no".equals(objects.get(domain).get("unicast_routing"));
             if (("BD".equals(row.get("owner_kind")) || "EPG".equals(row.get("owner_kind"))) && !unrouted) {
-                Ipv4Prefix.parseHost(row.get("gateway")).ifPresent(host -> held.add(new Held(host, null)));
+                Ipv4Prefix.parseHost(row.get("gateway"))
+                        .ifPresent(host -> held.add(new Held(inSubnet(host, row.get("network")), null)));
             }
         }
         snapshot.rows("ts_address").stream().filter(r -> "ACI_L3OUT_IF".equals(r.get("role")))
                 .forEach(r -> Ipv4Prefix.parseHost(r.get("address")).ifPresent(host -> held.add(new Held(host, null))));
         return read(device, name, snapshot, FABRIC, held, 0, PathMiddle.ACI);
+    }
+
+    /** The collector keeps a subnet's gateway without its length: that of the subnet it is in. */
+    private static Ipv4Prefix.HostAddress inSubnet(Ipv4Prefix.HostAddress gateway, String network) {
+        return gateway.length().isPresent() ? gateway : new Ipv4Prefix.HostAddress(gateway.host(),
+                Ipv4Prefix.parse(network).filter(n -> n.contains(gateway.host())).map(Ipv4Prefix::length));
     }
 
     // ------------------------------------------------------------------ NetScaler: its own addresses

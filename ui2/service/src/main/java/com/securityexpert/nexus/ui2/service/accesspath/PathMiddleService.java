@@ -128,6 +128,7 @@ public final class PathMiddleService implements MapMiddleSource {
             row.put("evidence", d.evidence());
             row.put("records", d.records());
             row.put("read_at", time(d.readAt()));
+            row.put("attached_by", d.attachedBy());
             return row;
         }).toList());
         out.put("gateways", r.gateways().stream().map(g -> {
