@@ -313,11 +313,35 @@ function hostsOfBalancers(
         continue;
       }
     }
-    const holders = new Set([...routed, ...(stands.get(device.id) ?? []).flatMap((s) => s.nodeIds)
-      .map((id) => boxOfNode.get(id)).filter((key): key is string => !!key)]);
-    if (holders.size === 1 && (stands.has(device.id) || routed.length)) out.set(device.id, `fw:${[...holders][0]}`);
+    const holders = holderBoxes(device, boxByKey, boxOfNode, connected, stands);
+    if (holders.length === 1) out.set(device.id, `fw:${holders[0]}`);
   }
   return out;
+}
+
+/**
+ * The firewall boxes that hold a load balancer: those that connect to it or are on a network it stands in, each box once
+ * however many of its units are there. When exactly one of them is in the balancer's site, a box without a site or in
+ * another site does not count.
+ */
+function holderBoxes(
+  device: TopologyMiddleDevice, boxByKey: SwitchModel["boxByKey"], boxOfNode: SwitchModel["boxOfNode"],
+  connected: SwitchModel["connected"], stands: SwitchModel["stands"],
+): readonly string[] {
+  const all = [...new Set([...connected.get(device.id) ?? [], ...(stands.get(device.id) ?? []).flatMap((s) => s.nodeIds)
+    .map((id) => boxOfNode.get(id)).filter((key): key is string => !!key)])].sort(byText);
+  const here = device.site ? all.filter((key) => boxByKey.get(key)!.site === device.site) : [];
+  return here.length === 1 ? here : all;
+}
+
+export const firewallHolders = (model: SwitchModel, id: string): readonly string[] =>
+  holderBoxes(model.devices.get(id)!, model.boxByKey, model.boxOfNode, model.connected, model.stands);
+
+/** Why a listed load balancer stands in no card and no box, in words. */
+export function unplacedReason(model: SwitchModel, id: string): string {
+  if (model.links.some((l) => l.a === id || l.b === id)) return "nothing it is linked to can be drawn beside it";
+  if ((model.nextHops.get(id) ?? []).some((h) => h.isDefault)) return "its default gateway is held by nothing on the map";
+  return "no network of it is on the map and no default gateway of it was read";
 }
 
 /** The load balancers held by one card (`fw:<box key>` or `dev:<device id>`), in the devices' order. */

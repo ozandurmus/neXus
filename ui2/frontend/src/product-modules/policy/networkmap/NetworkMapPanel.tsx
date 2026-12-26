@@ -25,7 +25,7 @@ import {
   TYPE_CHIPS, filterSwitches, pathOnSwitches, searchLight, searchSwitches, type ProductType,
 } from "./switchFocus";
 import { SwitchView, unreadWords, type SwitchFocus } from "./SwitchView";
-import { buildSwitchModel, usableMiddle } from "./switchModel";
+import { buildSwitchModel, unplacedBalancers, usableMiddle } from "./switchModel";
 import { canvasShape, layoutDrawing, placeOpened } from "./mapLayout";
 import {
   DEVICE_TYPE_WORD, buildDrawing, buildModel, openDrawing, pathOverlay, search, visibleIds, type DeviceType, type MapUnit,
@@ -98,11 +98,16 @@ const NOT_DRAWN_WORDS: Readonly<Record<string, string>> = {
   AMBIGUOUS_NETWORK: "its network is used in several places, so where it stands is not known",
   OTHER_ROUTE_DOMAIN: "its addresses are in another route domain",
   OVER_LIMIT: "the map is at its size limit",
+  DEFAULT_GATEWAY_NOT_READ: "no firewall, switch or fabric that was read holds its default gateway",
 };
 
-/** How many of the read devices of each kind are drawn, and why the others are not; null when the answer does not say. */
-export function coverageLines(middle: TopologyMiddle | null): { readonly line: string; readonly why: readonly string[] } | null {
-  const rows = (middle?.coverage ?? []).filter((c) => c.read > 0);
+/**
+ * How many of the read devices of each kind are on the map, and why the others are not; null when the answer does not say.
+ * `listed`: load balancers the answer holds that stand in no card or box, only in a list under the map.
+ */
+export function coverageLines(middle: TopologyMiddle | null, listed = 0): { readonly line: string; readonly why: readonly string[] } | null {
+  const rows = (middle?.coverage ?? []).filter((c) => c.read > 0)
+    .map((c) => (c.kind === "load_balancer" ? { ...c, drawn: Math.max(0, c.drawn - listed) } : c));
   if (!rows.length) return null;
   const word = (kind: string, n: number) => (KIND_WORDS[kind] ?? ["device", "devices"])[n === 1 ? 0 : 1];
   const switches = rows.find((c) => c.kind === "switch" && c.linked !== undefined);
@@ -113,8 +118,12 @@ export function coverageLines(middle: TopologyMiddle | null): { readonly line: s
       switches ? `${switches.linked} of ${switches.read} ${word("switch", switches.read)} with a known link` : null,
       middle?.unread_links ? unreadWords(unread) : null,
     ].filter(Boolean).join(" · "),
-    why: rows.flatMap((c) => Object.entries(c.not_drawn).filter(([, n]) => n > 0)
-      .map(([reason, n]) => `${n} ${word(c.kind, n)} not drawn: ${NOT_DRAWN_WORDS[reason] ?? reason}`)),
+    why: [
+      ...rows.flatMap((c) => Object.entries(c.not_drawn).filter(([, n]) => n > 0)
+        .map(([reason, n]) => `${n} ${word(c.kind, n)} not drawn: ${NOT_DRAWN_WORDS[reason] ?? reason}`)),
+      ...(listed > 0 && rows.some((c) => c.kind === "load_balancer")
+        ? [`${listed} ${word("load_balancer", listed)} only listed under the map: nothing shown holds ${listed === 1 ? "it" : "them"}`] : []),
+    ],
   };
 }
 
@@ -230,7 +239,6 @@ function BuiltMap({ data, reload }: { readonly data: TopologyMapResponse; readon
   const [traced, setTraced] = useState<Traced | null>(null);
   const labels = useApprovedLabels();
   const middle = usableMiddle(data);
-  const coverage = coverageLines(middle);
   const [detail, setDetail] = useState<"simple" | "detailed">("simple");
   const simple = !!middle && detail === "simple";
   const [labelValues, setLabelValues] = useLabelFilter();
@@ -238,6 +246,9 @@ function BuiltMap({ data, reload }: { readonly data: TopologyMapResponse; readon
   const [traceOpen, setTraceOpen] = useState(false);
   const [types, setTypes] = useState<readonly ProductType[]>([]);
   const between = useMemo(() => (middle ? buildSwitchModel(data, middle) : null), [data, middle]);
+  // Counted as the server counts: each member of a listed load balancer.
+  const coverage = coverageLines(middle, between
+    ? [...unplacedBalancers(between)].reduce((n, id) => n + Math.max(1, between.devices.get(id)!.members.length), 0) : 0);
 
   const stale = !!traced && traced.result.snapshot_id !== data.snapshot_id;
   const overlay = useMemo(() => (traced && !stale ? pathOverlay(model, traced.result, traced.branchId) : null), [model, traced, stale]);
