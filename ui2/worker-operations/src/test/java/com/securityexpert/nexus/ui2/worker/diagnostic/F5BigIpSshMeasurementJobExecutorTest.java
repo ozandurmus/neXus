@@ -376,6 +376,22 @@ class F5BigIpSshMeasurementJobExecutorTest {
     }
 
     @Test
+    void aConnectionClosedBeforeThePasswordOpensNoAlertAndHoldsNothing() {
+        server.addSessionListener(new org.apache.sshd.common.session.SessionListener() {
+            @Override public void sessionEvent(org.apache.sshd.common.session.Session session, Event event) {
+                if (event == Event.KeyEstablished) session.close(true);
+            }
+        });
+
+        run(all());
+
+        assertFinished(JobState.FAILED, "CONNECTION_CLOSED_BEFORE_PASSWORD");
+        assertEquals(0, device.passwordChecks.get());
+        assertEquals(List.of(), device.commands);
+        org.mockito.Mockito.verifyNoInteractions(alerts);
+    }
+
+    @Test
     void theTenCommandsRunInOrderOnOneLoginAndOnlyTheProjectionIsStored() throws IOException {
         device.paged = "list ltm virtual recursive";
         device.asked = "list ltm pool recursive";

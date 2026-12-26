@@ -25,6 +25,14 @@ public sealed interface ConnectResult {
         }
     }
 
+    /**
+     * The other side ended the connection before any credential was submitted: the login was never made. Not an
+     * {@link AuthenticationFailed} and not a {@link TimedOut}, so nothing counts it against the account or retries it.
+     * {@code reason} is one code of {@link com.securityexpert.nexus.ui2.jobs.diagnostic.ClosedConnection}.
+     */
+    record ConnectionClosed(String reason) implements ConnectResult {
+    }
+
     default boolean isSuccess() {
         return this instanceof Authenticated;
     }

@@ -25,6 +25,7 @@ import com.jcraft.jsch.Session;
 import com.jcraft.jsch.SftpException;
 import com.jcraft.jsch.UserInfo;
 
+import com.securityexpert.nexus.ui2.jobs.diagnostic.ClosedConnection;
 import com.securityexpert.nexus.ui2.jobs.transport.ApiTarget;
 import com.securityexpert.nexus.ui2.jobs.transport.ConnectResult;
 import com.securityexpert.nexus.ui2.jobs.transport.ConnectSpec;
@@ -265,11 +266,30 @@ public final class SshExecTransport implements DeviceTransport {
                 derivedOnly ? "<redacted>" : target.host(), target.port(),
                 derivedOnly ? "<redacted>" : credential.username(), timeout.toMillis());
 
-        // Fast-fail socket pre-check: verify port reachability within 10000ms before blocking in JSch handshake
-        try (java.net.Socket preSocket = new java.net.Socket()) {
+        // One TCP connection per login: the socket the pre-connect opens is the one the library logs in over. A device
+        // may close a connection that comes directly after another one without sending its banner (measured 2026-12-26).
+        LoginSocket line = new LoginSocket();
+        boolean handedOn = false;
+        try {
+            ConnectResult result = connectOver(line, target, spec, timeout, admission, credential, algorithms, trustFailure,
+                    trusted, connectStartMs);
+            handedOn = result instanceof ConnectResult.Authenticated;
+            return result;
+        } finally {
+            // Authenticated: the session owns the socket and its disconnect closes it. Every other path closes it here.
+            if (!handedOn) line.close();
+        }
+    }
+
+    private ConnectResult connectOver(LoginSocket line, ConnectionTarget target, ConnectSpec spec, Duration timeout,
+            com.securityexpert.nexus.ui2.worker.transport.EndpointRuntime.Lease admission, SshCredentialMaterial credential,
+            java.util.Optional<java.util.List<String>> algorithms, String[] trustFailure, boolean[] trusted,
+            long connectStartMs) {
+        // Fast-fail pre-connect: verify port reachability within 10000ms before blocking in the SSH handshake
+        try {
             int socketTimeout = (int) Math.min(timeout.toMillis(), 10000L);
             long preStart = System.currentTimeMillis();
-            preSocket.connect(new java.net.InetSocketAddress(target.host(), target.port()), socketTimeout);
+            line.connect(new java.net.InetSocketAddress(target.host(), target.port()), socketTimeout);
             long preElapsed = System.currentTimeMillis() - preStart;
             LOG.log(System.Logger.Level.INFO,
                     "[SSH_CONNECT] TCP pre-connect SUCCESS in {0}ms for {1}:{2}",
@@ -304,10 +324,12 @@ public final class SshExecTransport implements DeviceTransport {
                 }
             }
             // The ratified WARN exception is checked and audited in the key hook before authentication.
-            session.setHostKeyRepository(trustedOnlyRepository(spec.trustRuleRef(), target, trustFailure, trusted));
+            session.setHostKeyRepository(trustedOnlyRepository(spec.trustRuleRef(), target, trustFailure, trusted,
+                    line::hostKeyAccepted));
             configureSessionAlgorithms(session, algorithms);
             if (singleLoginAttempt) session.setConfig("MaxAuthTries", "1");
-            session.setLogger(new NegotiatedAlgorithms());
+            session.setSocketFactory(line);
+            session.setLogger(new NegotiatedAlgorithms(line::authenticationMethod));
             long jschStart = System.currentTimeMillis();
             session.connect((int) timeout.toMillis());
             long totalConnectElapsed = System.currentTimeMillis() - connectStartMs;
@@ -340,6 +362,13 @@ public final class SshExecTransport implements DeviceTransport {
                         derivedOnly ? "<redacted>" : target.host(), target.port(), safeTrustFailure);
                 return new ConnectResult.HostKeyRejected(safeTrustFailure);
             }
+            // The other side ended the connection before any credential left: the login was never made, so it is not a
+            // refused one. Decided from the socket, not the message: the library says "Auth fail" for this case too.
+            boolean credentialSent = login != null ? login.submitted() : line.credentialSent();
+            if (!(e instanceof JSchAlgoNegoFailException) && line.endedByPeer() && !credentialSent) {
+                return new ConnectResult.ConnectionClosed(line.isHostKeyAccepted()
+                        ? ClosedConnection.BEFORE_PASSWORD : ClosedConnection.BEFORE_LOGIN);
+            }
             if (login != null) {
                 if (e instanceof JSchAlgoNegoFailException) {
                     return new ConnectResult.AuthenticationFailed(PasswordQuestionLogin.NEGOTIATION);
@@ -364,7 +393,9 @@ public final class SshExecTransport implements DeviceTransport {
                 }
                 return new ConnectResult.TimedOut(derivedOnly ? "SSH_CONNECT_TIMEOUT" : "ssh_connect_timeout: " + message);
             }
-            return new ConnectResult.AuthenticationFailed(derivedOnly ? "AUTH_FAILED" : message);
+            // AUTH_FAILED only for a login the server refused; an unknown failure with no credential sent is not one.
+            boolean refused = credentialSent || message.startsWith("Auth fail");
+            return new ConnectResult.AuthenticationFailed(!derivedOnly ? message : refused ? "AUTH_FAILED" : "NOT_EVALUABLE");
         } finally {
             if (session != null && !authenticated) {
                 session.disconnect();
@@ -1343,6 +1374,12 @@ public final class SshExecTransport implements DeviceTransport {
 
     HostKeyRepository trustedOnlyRepository(String trustRuleRef, ConnectionTarget target,
             String[] trustFailure, boolean[] trusted) {
+        return trustedOnlyRepository(trustRuleRef, target, trustFailure, trusted, () -> { });
+    }
+
+    /** {@code accepted} runs when the presented key is accepted, by its pin or by the ratified warn exception. */
+    private HostKeyRepository trustedOnlyRepository(String trustRuleRef, ConnectionTarget target,
+            String[] trustFailure, boolean[] trusted, Runnable accepted) {
         HostKeyVerifier verifier = new HostKeyVerifier(trustRuleResolver);
         return new HostKeyRepository() {
             @Override
@@ -1369,8 +1406,10 @@ public final class SshExecTransport implements DeviceTransport {
                     if (decision == HostKeyVerifier.Decision.MISMATCH && mismatchAllowed(target, trustRuleRef, algorithm, presented)) {
                         trustFailure[0] = null;
                         JobTranscriptScope.add("ssh", "note", "host_key_mismatch_warned: collected under an unverified identity");
+                        accepted.run();
                         return OK;
                     }
+                    if (trusted[0]) accepted.run();
                     return trusted[0] ? OK : NOT_INCLUDED;
                 } catch (JSchException e) {
                     trustFailure[0] = "TRUST_ENTRY_MISSING";

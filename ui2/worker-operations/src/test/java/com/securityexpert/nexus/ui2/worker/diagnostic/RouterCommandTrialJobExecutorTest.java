@@ -261,6 +261,21 @@ class RouterCommandTrialJobExecutorTest {
         }
 
         @Test
+        void aConnectionClosedBeforeThePasswordIsNotARefusedLogin() throws IOException {
+            server.addSessionListener(new org.apache.sshd.common.session.SessionListener() {
+                @Override public void sessionEvent(org.apache.sshd.common.session.Session session, Event event) {
+                    if (event == Event.KeyEstablished) session.close(true);
+                }
+            });
+
+            run();
+
+            assertEquals(0, device.passwordChecks.get());
+            assertEquals(List.of(), device.commands);
+            assertFinished(JobState.FAILED, "CONNECTION_CLOSED_BEFORE_PASSWORD");
+        }
+
+        @Test
         void aRefusedLoginIsTriedOnceAndEndsTheJobAsAuthFailed() throws IOException {
             password = UUID.randomUUID().toString();
 

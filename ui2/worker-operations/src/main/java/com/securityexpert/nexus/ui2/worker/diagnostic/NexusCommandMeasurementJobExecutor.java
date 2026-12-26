@@ -190,6 +190,7 @@ public final class NexusCommandMeasurementJobExecutor {
                     "AUTH_FAILED".equals(failed.reason()) ? "AUTH_FAILED" : "CONNECTION_FAILED";
             case ConnectResult.TimedOut timedOut ->
                     "TCP_CONNECT_FAILED".equals(timedOut.reason()) ? "TCP_CONNECT_FAILED" : "SSH_CONNECT_TIMEOUT";
+            case ConnectResult.ConnectionClosed closed -> closed.reason();
             case ConnectResult.Authenticated ignored -> "CONNECTION_FAILED";
         };
     }
