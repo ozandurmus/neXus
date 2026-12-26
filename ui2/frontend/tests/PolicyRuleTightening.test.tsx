@@ -381,7 +381,7 @@ describe("Send to approval", () => {
 
   it.each([
     ["RESULT_CHANGED", "Run the analysis again"],
-    ["PLAN_TOO_LARGE", "Choose fewer rules"],
+    ["PLAN_TOO_LARGE", "Tick fewer rules"],
     ["SOMETHING_NEW", "Upload rejected. SOMETHING_NEW"],
   ])("says what the refusal %s means", async (code, words) => {
     mountSend(sendable(), { code, error: code }, 409);
