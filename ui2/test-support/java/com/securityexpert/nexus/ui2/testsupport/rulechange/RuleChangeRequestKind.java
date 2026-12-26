@@ -1,0 +1,55 @@
+package com.securityexpert.nexus.ui2.testsupport.rulechange;
+
+/**
+ * The requests of section 7 of {@code docs/design/RULE_CHANGE_JOBS_CONTRACT_2026_12_26.md}; the simulators answer these and
+ * nothing else. {@link #line()} is the contract's line. {@link #changes()} is true for the lines the contract puts in
+ * {@code CLASS_3_CONFIGURATION_WRITE} apart from sign-in and sign-out: locks, rule writes, commit, publish and discard.
+ */
+public enum RuleChangeRequestKind {
+    PAN_KEYGEN("P1", false),
+    PAN_SYSTEM_INFO("P2", false),
+    PAN_PENDING_CHANGES("P2", false),
+    PAN_CHANGE_SUMMARY("P2", false),
+    PAN_CONFIG_LOCKS("P2", false),
+    PAN_COMMIT_LOCKS("P2", false),
+    PAN_JOB("P2", false),
+    PAN_RULES_CANDIDATE("P3", false),
+    PAN_RULES_RUNNING("P3", false),
+    PAN_LOCK_ADD("P4", true),
+    PAN_LOCK_REMOVE("P4", true),
+    PAN_DISABLE("P5", true),
+    PAN_ENABLE("P6", true),
+    PAN_REMOVE_DESCRIPTION("P6", true),
+    PAN_DELETE("P7", true),
+    PAN_CREATE("P8", true),
+    PAN_MOVE("P8", true),
+    PAN_COMMIT("P9", true),
+    CP_LOGIN("C1", false),
+    CP_LOGOUT("C1", false),
+    CP_SHOW_RULE("C2", false),
+    CP_SHOW_RULEBASE("C2", false),
+    CP_SHOW_PACKAGE("C2", false),
+    CP_SHOW_TASK("C2", false),
+    CP_DISABLE("C3", true),
+    CP_ENABLE("C4", true),
+    CP_DELETE("C5", true),
+    CP_ADD("C6", true),
+    CP_PUBLISH("C7", true),
+    CP_DISCARD("C7", true);
+
+    private final String line;
+    private final boolean changes;
+
+    RuleChangeRequestKind(String line, boolean changes) {
+        this.line = line;
+        this.changes = changes;
+    }
+
+    public String line() {
+        return line;
+    }
+
+    public boolean changes() {
+        return changes;
+    }
+}
