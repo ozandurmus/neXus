@@ -21,6 +21,7 @@ import com.securityexpert.nexus.ui2.persistence.device.inventory.DeviceInventory
 import com.securityexpert.nexus.ui2.persistence.device.inventory.InventoryAddress;
 import com.securityexpert.nexus.ui2.persistence.device.inventory.InventoryContext;
 import com.securityexpert.nexus.ui2.persistence.device.inventory.InventoryInterface;
+import com.securityexpert.nexus.ui2.persistence.device.inventory.InventoryRoute;
 import com.securityexpert.nexus.ui2.persistence.device.inventory.InventoryRun;
 import com.securityexpert.nexus.ui2.persistence.device.switchread.SwitchReadRepository;
 import com.securityexpert.nexus.ui2.persistence.device.switchread.SwitchReadRepository.ClassRead;
@@ -124,7 +125,70 @@ class StoredMiddleReadSourceTest {
                         List.of(held("192.0.2.1/24", null), held("192.0.2.129/25", null),
                                 held("198.51.100.5/29", null))),
                 new MiddleReadSource.Read("dev-ns", "load_balancer", "citrix_adc", Optional.empty(), NEWER,
-                        List.of(held("198.51.100.10/24", null), held("203.0.113.10", null)))), reads);
+                        List.of(held("198.51.100.10/24", null), service("203.0.113.10")))), reads);
+    }
+
+    private static MiddleReadSource.Held service(String address) {
+        return new MiddleReadSource.Held(Ipv4Prefix.parseHost(address).orElseThrow(), null, false, true);
+    }
+
+    private static Map<String, String> row(String... pairs) {
+        Map<String, String> out = new HashMap<>();
+        for (int i = 0; i < pairs.length; i += 2) {
+            out.put(pairs[i], pairs[i + 1]);
+        }
+        return out;
+    }
+
+    @Test
+    void anF5HoldsItsSelfAndVirtualServerAddressesOfTheDefaultRouteDomainAndItsNextHops() {
+        listed(generic("dev-f5", "f5_bigip", DeviceEnrollmentState.ENROLLED));
+        when(sources.read("dev-f5")).thenReturn(new Snapshot(
+                Map.of(Request.S4, new TopologySourceRepository.ClassRead("run-1", NEWER, 4),
+                        Request.S6, new TopologySourceRepository.ClassRead("run-0", OLDER, 3)),
+                Map.of("ts_address", List.of(
+                        row("role", "LB_SELF", "address", "192.0.2.5/24", "td", "0", "floating", "no"),
+                        row("role", "LB_SELF", "address", "192.0.2.4/24", "floating", "yes"),
+                        row("role", "LB_SELF", "address", "198.51.100.5/24", "td", "2", "floating", "no"),
+                        row("role", "LB_SELF", "address", null, "floating", "no")),
+                        "ts_virtual_server", List.of(row("address", "203.0.113.10", "td", "0"),
+                                row("address", "0.0.0.0"), row("address", "203.0.113.11", "td", "2")),
+                        "ts_route", List.of(
+                                row("destination", "0.0.0.0/0", "next_hop_kind", "IP", "next_hop", "192.0.2.1"),
+                                row("destination", "203.0.113.0/24", "next_hop_kind", "IP", "next_hop", "192.0.2.1"),
+                                row("destination", "198.51.100.0/24", "next_hop_kind", "IP", "next_hop", "192.0.2.2"),
+                                row("destination", "0.0.0.0/0", "next_hop_kind", "IP", "next_hop", "192.0.2.9", "td",
+                                        "2"),
+                                row("destination", null, "next_hop_kind", "UNKNOWN", "next_hop", null)))));
+
+        assertEquals(List.of(new MiddleReadSource.Read("dev-f5", "load_balancer", "f5_bigip", Optional.empty(), OLDER,
+                List.of(held("192.0.2.5/24", null),
+                        new MiddleReadSource.Held(Ipv4Prefix.parseHost("192.0.2.4/24").orElseThrow(), null, true,
+                                false),
+                        service("203.0.113.10")),
+                List.of(new MiddleReadSource.NextHop("192.0.2.1", true),
+                        new MiddleReadSource.NextHop("192.0.2.2", false)), 3)), source.load());
+
+        when(sources.classCounts("dev-f5")).thenReturn(List.of(new ClassCount(Request.S4, 4, OLDER)));
+        String first = source.stamp();
+        when(sources.classCounts("dev-f5")).thenReturn(List.of(new ClassCount(Request.S4, 4, NEWER)));
+        assertNotEquals(first, source.stamp());
+    }
+
+    @Test
+    void aSwitchForwardsOnlyByItsDefaultRoutes() {
+        listed(generic("dev-sw", "cisco_nxos", DeviceEnrollmentState.ENROLLED));
+        when(switches.latestClassReads(anyList(), anyList())).thenReturn(Map.of("dev-sw", Map.of(
+                "N6", new ClassRead("read-1", Optional.of("inv-1"), OLDER, 0))));
+        when(inventory.findRun("inv-1")).thenReturn(Optional.of(new InventoryRun("inv-1", "dev-sw", "job-1", OLDER, 1,
+                List.of(new InventoryContext("default", List.of(), List.of(
+                        new InventoryRoute("r1", "0.0.0.0/0", Optional.of("192.0.2.1"), Optional.empty(), "static",
+                                Optional.empty()),
+                        new InventoryRoute("r2", "198.51.100.0/24", Optional.of("192.0.2.2"), Optional.empty(), "static",
+                                Optional.empty())))))));
+
+        assertEquals(List.of(new MiddleReadSource.Read("dev-sw", "switch", "cisco_nxos", Optional.empty(), OLDER,
+                List.of(), List.of(new MiddleReadSource.NextHop("192.0.2.1", true)), 0)), source.load());
     }
 
     @Test

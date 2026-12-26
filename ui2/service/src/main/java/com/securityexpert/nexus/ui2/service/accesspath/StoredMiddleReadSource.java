@@ -10,6 +10,9 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
+import java.util.TreeMap;
+import java.util.TreeSet;
+import java.util.function.Function;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
@@ -17,7 +20,10 @@ import com.securityexpert.nexus.ui2.persistence.device.DeviceDeclaredNameReposit
 import com.securityexpert.nexus.ui2.persistence.device.DeviceRepository;
 import com.securityexpert.nexus.ui2.persistence.device.DeviceSummaryRecord;
 import com.securityexpert.nexus.ui2.persistence.device.inventory.DeviceInventoryRepository;
+import com.securityexpert.nexus.ui2.persistence.device.inventory.InventoryContext;
 import com.securityexpert.nexus.ui2.persistence.device.inventory.InventoryInterface;
+import com.securityexpert.nexus.ui2.persistence.device.inventory.InventoryRoute;
+import com.securityexpert.nexus.ui2.persistence.device.inventory.InventoryRun;
 import com.securityexpert.nexus.ui2.persistence.device.switchread.SwitchReadRepository;
 import com.securityexpert.nexus.ui2.persistence.device.switchread.SwitchReadRepository.ClassRead;
 import com.securityexpert.nexus.ui2.persistence.topology.TopologySourceRepository;
@@ -29,20 +35,27 @@ import com.securityexpert.nexus.ui2.service.pathanalysis.topology.Ipv4Prefix;
 import com.securityexpert.nexus.ui2.service.pathanalysis.topology.TopologyInput;
 
 /**
- * The stored facts of the regular switch, APIC and NetScaler reads as {@link MiddleReadSource}. Reads the store only. A
- * class never read gives no address, which is not the same as holding none.
+ * The stored facts of the regular switch, APIC, NetScaler and F5 reads as {@link MiddleReadSource}. Reads the store only.
+ * A class never read gives no address, which is not the same as holding none. A run that read only some classes counts
+ * for those: the store keeps the latest complete answer of each class.
  */
 public final class StoredMiddleReadSource implements MiddleReadSource {
 
     // Row ids of the regular switch read (V442).
     private static final String INTERFACES = "N5";
+    private static final String ROUTES = "N6";
     private static final String HSRP = "N7";
+    private static final List<String> SWITCH_ROWS = List.of(INTERFACES, ROUTES, HSRP);
 
     private static final String APIC = "cisco_apic";
     private static final String NETSCALER = "citrix_adc";
-    /** Bridge domains, endpoint groups and L3Out interfaces: the requests that say which addresses a fabric holds. */
-    private static final Set<Request> FABRIC = Set.of(Request.A2, Request.A3, Request.A6);
-    private static final Set<Request> BALANCER = Set.of(Request.N5);
+    private static final String F5 = "f5_bigip";
+    /** Bridge domains, endpoint groups, L3Out interfaces and static routes of a fabric. */
+    private static final Set<Request> FABRIC = Set.of(Request.A2, Request.A3, Request.A6, Request.A7);
+    /** A NetScaler's own addresses and routes. */
+    private static final Set<Request> BALANCER = Set.of(Request.N5, Request.N7);
+    /** An F5's self addresses, configured and device-table routes and virtual servers. */
+    private static final Set<Request> BIG_IP = Set.of(Request.S4, Request.S5, Request.S6, Request.S7);
     private static final int MAX_DEVICES = 5_000;
 
     private final DeviceRepository devices;
@@ -73,11 +86,12 @@ public final class StoredMiddleReadSource implements MiddleReadSource {
                     .append(':');
             if (TopologyInput.VENDOR_CISCO_NXOS.equals(device.vendorHint())) {
                 Map<String, ClassRead> classes = switchReads.getOrDefault(device.deviceId(), Map.of());
-                for (String row : List.of(INTERFACES, HSRP)) {
+                for (String row : SWITCH_ROWS) {
                     out.append(Optional.ofNullable(classes.get(row)).map(ClassRead::runId).orElse("")).append(',');
                 }
             } else {
-                Set<Request> wanted = APIC.equals(device.vendorHint()) ? FABRIC : BALANCER;
+                Set<Request> wanted = APIC.equals(device.vendorHint()) ? FABRIC
+                        : F5.equals(device.vendorHint()) ? BIG_IP : BALANCER;
                 sources.classCounts(device.deviceId()).stream().filter(c -> wanted.contains(c.request()))
                         .sorted(Comparator.comparing(ClassCount::request))
                         .forEach(c -> out.append(c.request()).append('@').append(c.readAt()).append(','));
@@ -100,6 +114,7 @@ public final class StoredMiddleReadSource implements MiddleReadSource {
             switch (device.vendorHint()) {
                 case APIC -> fabric(device, name).ifPresent(out::add);
                 case NETSCALER -> balancer(device, name).ifPresent(out::add);
+                case F5 -> bigIp(device, name).ifPresent(out::add);
                 default -> switchRead(device, name, switchReads.getOrDefault(device.deviceId(), Map.of()))
                         .ifPresent(out::add);
             }
@@ -108,7 +123,7 @@ public final class StoredMiddleReadSource implements MiddleReadSource {
     }
 
     private List<DeviceSummaryRecord> listed() {
-        Set<String> vendors = Set.of(TopologyInput.VENDOR_CISCO_NXOS, APIC, NETSCALER);
+        Set<String> vendors = Set.of(TopologyInput.VENDOR_CISCO_NXOS, APIC, NETSCALER, F5);
         return devices.listGeneric().stream()
                 .filter(d -> d.vendorHint() != null && vendors.contains(d.vendorHint()))
                 .filter(d -> d.enrollmentState() != DeviceEnrollmentState.DRAFT)
@@ -120,16 +135,21 @@ public final class StoredMiddleReadSource implements MiddleReadSource {
     private Map<String, Map<String, ClassRead>> switchReads(List<DeviceSummaryRecord> listed) {
         List<String> ids = listed.stream().filter(d -> TopologyInput.VENDOR_CISCO_NXOS.equals(d.vendorHint()))
                 .map(DeviceSummaryRecord::deviceId).toList();
-        return ids.isEmpty() ? Map.of() : switches.latestClassReads(ids, List.of(INTERFACES, HSRP));
+        return ids.isEmpty() ? Map.of() : switches.latestClassReads(ids, SWITCH_ROWS);
     }
 
     // ------------------------------------------------------------------ switch: interface and HSRP virtual addresses
 
     private Optional<Read> switchRead(DeviceSummaryRecord device, Optional<String> name, Map<String, ClassRead> classes) {
         Optional<ClassRead> interfaceRead = Optional.ofNullable(classes.get(INTERFACES));
+        Optional<ClassRead> routeRead = Optional.ofNullable(classes.get(ROUTES));
         Optional<ClassRead> hsrpRead = Optional.ofNullable(classes.get(HSRP));
-        List<InventoryInterface> interfaces = interfaceRead.flatMap(ClassRead::inventoryRunId).flatMap(inventory::findRun)
-                .map(run -> run.contexts().stream().flatMap(c -> c.interfaces().stream()).toList()).orElse(List.of());
+        Map<String, Optional<InventoryRun>> runs = new HashMap<>();
+        Function<ClassRead, List<InventoryContext>> contexts = read -> read.inventoryRunId()
+                .flatMap(id -> runs.computeIfAbsent(id, inventory::findRun))
+                .map(InventoryRun::contexts).orElse(List.of());
+        List<InventoryInterface> interfaces = interfaceRead.map(contexts).orElse(List.of()).stream()
+                .flatMap(c -> c.interfaces().stream()).toList();
 
         Set<Held> held = new LinkedHashSet<>();
         Set<String> down = new LinkedHashSet<>();
@@ -154,10 +174,20 @@ public final class StoredMiddleReadSource implements MiddleReadSource {
                             .or(virtual::length);
                     held.add(new Held(new Ipv4Prefix.HostAddress(virtual.host(), length), g.group()));
                 })));
-        Optional<Instant> readAt = Stream.concat(interfaceRead.stream(), hsrpRead.stream()).map(ClassRead::readAt)
-                .min(Comparator.naturalOrder());
-        return held.isEmpty() || readAt.isEmpty() ? Optional.empty() : Optional.of(new Read(device.deviceId(),
-                PathMiddle.SWITCH, device.vendorHint(), name, readAt.get(), List.copyOf(held)));
+        // A switch forwards to many next hops; only that of its default route says where it leads.
+        Set<String> gateways = new TreeSet<>();
+        routeRead.map(contexts).orElse(List.of()).stream().flatMap(c -> c.routes().stream())
+                .filter(r -> !r.active().filter(a -> !a).isPresent() && defaultDestination(r.destination()))
+                .forEach(r -> PathMiddle.nextHop(r).ifPresent(gateways::add));
+        Optional<Instant> readAt = Stream.of(interfaceRead, routeRead, hsrpRead).flatMap(Optional::stream)
+                .map(ClassRead::readAt).min(Comparator.naturalOrder());
+        return readAt.map(at -> new Read(device.deviceId(), PathMiddle.SWITCH, device.vendorHint(), name, at,
+                List.copyOf(held), gateways.stream().map(g -> new NextHop(g, true)).toList(), 0));
+    }
+
+    private static boolean defaultDestination(String destination) {
+        return "default".equalsIgnoreCase(destination.strip())
+                || Ipv4Prefix.parse(destination).filter(p -> p.length() == 0).isPresent();
     }
 
     // ------------------------------------------------------------------ ACI: bridge domain subnets, L3Out interfaces
@@ -182,7 +212,7 @@ public final class StoredMiddleReadSource implements MiddleReadSource {
         }
         snapshot.rows("ts_address").stream().filter(r -> "ACI_L3OUT_IF".equals(r.get("role")))
                 .forEach(r -> Ipv4Prefix.parseHost(r.get("address")).ifPresent(host -> held.add(new Held(host, null))));
-        return read(device, name, snapshot, FABRIC, held, PathMiddle.ACI);
+        return read(device, name, snapshot, FABRIC, held, 0, PathMiddle.ACI);
     }
 
     // ------------------------------------------------------------------ NetScaler: its own addresses
@@ -190,17 +220,83 @@ public final class StoredMiddleReadSource implements MiddleReadSource {
     private Optional<Read> balancer(DeviceSummaryRecord device, Optional<String> name) {
         Snapshot snapshot = sources.read(device.deviceId());
         Set<Held> held = new LinkedHashSet<>();
-        snapshot.rows("ts_address").stream()
-                .filter(r -> "LB_SNIP".equals(r.get("role")) || "LB_VIP".equals(r.get("role")))
-                .forEach(r -> Ipv4Prefix.parseHost(r.get("address")).ifPresent(host -> held.add(new Held(host, null))));
-        return read(device, name, snapshot, BALANCER, held, PathMiddle.LOAD_BALANCER);
+        int otherDomain = 0;
+        for (Map<String, String> row : snapshot.rows("ts_address")) {
+            boolean service = "LB_VIP".equals(row.get("role"));
+            if (!service && !"LB_SNIP".equals(row.get("role"))) {
+                continue;
+            }
+            if (otherDomain(row)) {
+                otherDomain++;
+                continue;
+            }
+            Ipv4Prefix.parseHost(row.get("address"))
+                    .ifPresent(host -> held.add(new Held(host, null, false, service)));
+        }
+        return read(device, name, snapshot, BALANCER, held, otherDomain, PathMiddle.LOAD_BALANCER);
+    }
+
+    // ------------------------------------------------------------------ F5: self and virtual server addresses
+
+    /**
+     * A self address without a value is one that carried a route domain suffix (the parser does not measure it): it is
+     * counted with the addresses of other route domains.
+     */
+    private Optional<Read> bigIp(DeviceSummaryRecord device, Optional<String> name) {
+        Snapshot snapshot = sources.read(device.deviceId());
+        Set<Held> held = new LinkedHashSet<>();
+        int otherDomain = 0;
+        for (Map<String, String> row : snapshot.rows("ts_address")) {
+            if (!"LB_SELF".equals(row.get("role"))) {
+                continue;
+            }
+            if (row.get("address") == null || otherDomain(row)) {
+                otherDomain++;
+                continue;
+            }
+            boolean floating = "yes".equals(row.get("floating"));
+            Ipv4Prefix.parseHost(row.get("address"))
+                    .ifPresent(host -> held.add(new Held(host, null, floating, false)));
+        }
+        for (Map<String, String> row : snapshot.rows("ts_virtual_server")) {
+            if (otherDomain(row)) {
+                otherDomain++;
+                continue;
+            }
+            // 0.0.0.0 is a wildcard service, not an address the device holds.
+            Ipv4Prefix.parseHost(row.get("address")).filter(host -> host.host() != 0)
+                    .ifPresent(host -> held.add(new Held(host, null, false, true)));
+        }
+        return read(device, name, snapshot, BIG_IP, held, otherDomain, PathMiddle.LOAD_BALANCER);
+    }
+
+    // ------------------------------------------------------------------ what the source rows share
+
+    /** A route domain (NetScaler: traffic domain) other than the default one; unknown is taken as written. */
+    private static boolean otherDomain(Map<String, String> row) {
+        String domain = row.get("td");
+        return domain != null && !"0".equals(domain);
+    }
+
+    private static List<NextHop> nextHops(Snapshot snapshot) {
+        Map<String, Boolean> out = new TreeMap<>();
+        for (Map<String, String> row : snapshot.rows("ts_route")) {
+            if (otherDomain(row) || !InventoryRoute.NEXT_HOP_IP.equalsIgnoreCase(row.get("next_hop_kind"))) {
+                continue;
+            }
+            Ipv4Prefix.parseHost(row.get("next_hop")).filter(hop -> hop.host() != 0 && !hop.hostText().startsWith("127."))
+                    .ifPresent(hop -> out.merge(hop.hostText(),
+                            row.get("destination") != null && defaultDestination(row.get("destination")),
+                            Boolean::logicalOr));
+        }
+        return out.entrySet().stream().map(e -> new NextHop(e.getKey(), e.getValue())).toList();
     }
 
     private static Optional<Read> read(DeviceSummaryRecord device, Optional<String> name, Snapshot snapshot,
-            Set<Request> used, Set<Held> held, String kind) {
+            Set<Request> used, Set<Held> held, int otherDomain, String kind) {
         Optional<Instant> readAt = used.stream().map(snapshot.classes()::get).filter(Objects::nonNull)
                 .map(TopologySourceRepository.ClassRead::readAt).min(Comparator.naturalOrder());
-        return held.isEmpty() || readAt.isEmpty() ? Optional.empty() : Optional.of(new Read(device.deviceId(), kind,
-                device.vendorHint(), name, readAt.get(), List.copyOf(held)));
+        return readAt.map(at -> new Read(device.deviceId(), kind, device.vendorHint(), name, at, List.copyOf(held),
+                nextHops(snapshot), otherDomain));
     }
 }
