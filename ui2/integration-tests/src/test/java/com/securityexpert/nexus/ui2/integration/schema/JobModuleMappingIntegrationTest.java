@@ -94,7 +94,8 @@ class JobModuleMappingIntegrationTest {
                     ConfigurationCapabilityIds.PROXYSG_CONFIGURATION_COLLECT,
                     com.securityexpert.nexus.ui2.jobs.switchread.NxosSwitchConfigRead.CAPABILITY),
             "packet_analysis", List.of(PacketAnalysisJob.CAPABILITY),
-            "script_runner", List.of(ScriptExecutionJob.CAPABILITY));
+            "script_runner", List.of(ScriptExecutionJob.CAPABILITY),
+            "change", com.securityexpert.nexus.ui2.platform.rulechange.RuleChangeJob.CAPABILITIES);
 
     private static Ui2PostgresFixture fixture;
 
@@ -128,7 +129,7 @@ class JobModuleMappingIntegrationTest {
             }
         }
         assertEquals(List.of(), wrong);
-        assertEquals(Set.of("policy", "backup", "inventory", "failover", "diagnostics", "configuration", "packet_analysis", "script_runner"),
+        assertEquals(Set.of("policy", "backup", "inventory", "failover", "diagnostics", "configuration", "packet_analysis", "script_runner", "change"),
                 REGISTRY.keySet(), "every module of the contract has its types in the registry");
         assertTrue(registered.containsAll(List.of(CpSupportBundle.CAPABILITY, PanSupportBundle.CAPABILITY, AsaSupportBundle.CAPABILITY,
                 FgtSupportBundle.CAPABILITY, PacketAnalysisJob.CAPABILITY, ScriptExecutionJob.CAPABILITY)), "the types that had no module are registered");

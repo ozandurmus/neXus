@@ -27,7 +27,7 @@ SLICES = {
     "persistence-platform": {"eventtrigger", "schedule", "advisory", "label", "ipam"},
 }
 # What the core keeps: the shared packages (shared rules) and the tiny tools packages (mapped to module tools).
-CORE_SHARED = {"artefact", "device", "identity", "credential", "evidence", "gates", "https", "jobrecords", "runtime"}
+CORE_SHARED = {"artefact", "device", "identity", "credential", "evidence", "gates", "https", "rulechange", "jobrecords", "runtime"}
 CORE_TOOLS = {"packetanalysis", "sanitizer", "report"}
 # Contract classes kept in the core inside a package whose rest sits in a slice (same package name, two modules).
 CORE_KEEPS_FROM_SLICE_PACKAGES = {

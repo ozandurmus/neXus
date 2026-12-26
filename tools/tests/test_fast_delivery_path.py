@@ -72,7 +72,7 @@ def test_repository_setting_files_add_no_target():
 def test_an_unknown_runtime_path_or_a_shared_one_still_deploys_everything():
     for paths in (["tools/delivery/x.py", "deploy/ui2/52-worker-deployment.yaml"], ["tools/delivery/x.py", MIGRATION]):
         plan = sa.deploy_plan(paths)
-        assert plan["all"] is True and len(plan["targets"]) == 8
+        assert plan["all"] is True and len(plan["targets"]) == 9
 
 
 def test_image_baked_project_files_still_reach_the_service():
@@ -91,7 +91,7 @@ def test_a_no_runtime_ship_skips_the_deploy_logs_why_and_still_runs_the_producti
     assert refreshed == ["a" * 40]
     out = capsys.readouterr().out
     assert "DEPLOY: none (no runtime path); host tree refreshed to " + "a" * 12 in out.splitlines()
-    assert "DEPLOY_TARGETS 0/8  | no runtime path" in out.splitlines()
+    assert "DEPLOY_TARGETS 0/9  | no runtime path" in out.splitlines()
     assert any("tools/e2e/hosta_e2e.sh" in e for e in events if isinstance(e, tuple) and e and isinstance(e[0], str))
     assert '"e2e": "pass"' in out
 

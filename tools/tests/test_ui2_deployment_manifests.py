@@ -239,6 +239,7 @@ def test_the_rule_checks_below_have_something_to_check():
         "Deployment/ui2-backup",
         "Deployment/ui2-packet-analysis",
         "Deployment/ui2-script-runner",
+        "Deployment/ui2-change",
         "Job/ui2-e2e", "CronJob/ui2-e2e",
         "CronJob/ui2-advisory-fetch",
     }
@@ -1509,13 +1510,13 @@ def test_database_ingress_policy_admits_exactly_the_workloads_with_a_jdbc_url():
     wants = {name for name, _, pod_spec in templates if has_jdbc(pod_spec)}
     admitted = {name for name, labels, _ in templates if _selector_matches(source["podSelector"], labels)}
     assert wants == {"ui2-service", "ui2-worker", "ui2-backup", "ui2-policy", "ui2-packet-analysis",
-                     "ui2-script-runner", "ui2-flyway-bootstrap"}
+                     "ui2-script-runner", "ui2-change", "ui2-flyway-bootstrap"}
     assert admitted == wants, "every database-using workload is admitted and no other pod is"
 
 
 def test_the_new_network_policy_files_are_the_only_policy_change():
     existing = {"ui2-policy", "ui2-packet-analysis", "ui2-backup", "ui2-service-machine-port", "ui2-advisory-fetch",
-                "ui2-script-runner", "ui2-script-run-default-deny"}
+                "ui2-script-runner", "ui2-script-run-default-deny", "ui2-change"}
     names = {doc["metadata"]["name"] for doc in _all_docs() if doc.get("kind") == "NetworkPolicy"}
     assert names == existing | {"ui2-db-ingress"}
     # The optional external-database allow is a template: never globbed, never applied by the tooling, allow-only.
@@ -1527,7 +1528,7 @@ def test_the_new_network_policy_files_are_the_only_policy_change():
     assert rule["to"][0]["ipBlock"]["cidr"] == "EXTERNAL_DB_CIDR_SET_AT_DEPLOY", "address is never committed"
     admitted = {name for name, labels, _ in _pod_templates_with_labels() if _selector_matches(external["spec"]["podSelector"], labels)}
     assert admitted == {"ui2-service", "ui2-worker", "ui2-backup", "ui2-policy", "ui2-packet-analysis",
-                        "ui2-script-runner", "ui2-flyway-bootstrap"}
+                        "ui2-script-runner", "ui2-change", "ui2-flyway-bootstrap"}
 
 
 def _script_runner_documents():
@@ -1756,7 +1757,7 @@ def test_the_deploy_applies_the_database_ingress_policy_and_its_readme_says_how_
     invocation = build[build.index('module_deploy.py" --targets'):]
     assert "--database-policy" in invocation.split("\n", 1)[0]
     admitted = module_deploy.database_policy_components((MANIFEST_DIR / "46-database-networkpolicy.yaml").read_text(encoding="utf-8"))
-    assert admitted == {"service", "worker", "backup", "policy", "packet-analysis", "script-runner", "migration"}
+    assert admitted == {"service", "worker", "backup", "policy", "packet-analysis", "script-runner", "change", "migration"}
     readme = (MANIFEST_DIR / "README-packet-analysis-db-login.md").read_text(encoding="utf-8")
     for needle in ("packet_analysis_db_login.py db-login", "ui2-db-packet-analysis", "ui2_packet_analysis",
                    "46-database-networkpolicy.yaml", "kubectl -n ui2 delete networkpolicy ui2-db-ingress"):
@@ -1802,10 +1803,12 @@ EXPECTED_PRIORITY = {
     "53-backup-deployment.yaml": "ui2-worker",
     "57-policy-deployment.yaml": "ui2-worker",
     "61-script-runner-deployment.yaml": "ui2-worker",
+    "62-change-deployment.yaml": "ui2-worker",
     "58-packet-analysis-deployment.yaml": "ui2-low",
 }
 PROBED_WORKERS = ("52-worker-deployment.yaml", "53-backup-deployment.yaml", "57-policy-deployment.yaml",
-                  "58-packet-analysis-deployment.yaml", "61-script-runner-deployment.yaml")
+                  "58-packet-analysis-deployment.yaml", "61-script-runner-deployment.yaml",
+                  "62-change-deployment.yaml")
 
 
 def _priority_classes() -> dict[str, dict]:

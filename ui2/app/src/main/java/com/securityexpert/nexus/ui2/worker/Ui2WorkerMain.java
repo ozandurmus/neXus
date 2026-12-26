@@ -139,6 +139,11 @@ public final class Ui2WorkerMain {
             com.securityexpert.nexus.ui2.worker.scriptrunner.Ui2ScriptRunnerMain.run(health);
             return;
         }
+        if (com.securityexpert.nexus.ui2.platform.rulechange.RuleChangeJob.MODULE.equals(role)) {
+            // Its own database login and nothing else here (RULE_CHANGE_JOBS_CONTRACT section 2).
+            com.securityexpert.nexus.ui2.worker.rulechange.Ui2ChangeMain.run(health);
+            return;
+        }
 
         String jdbcUrl = requireEnv("UI2_DB_URL");
         String dbUser = SecretFile.readRequired(Path.of(requireEnv("UI2_DB_APP_USER_FILE")), "worker.db_user");
@@ -946,7 +951,8 @@ public final class Ui2WorkerMain {
         String role = argument != null ? argument : env != null ? env : "general";
         if (!java.util.Set.of("general", "policy", "backup", "configuration", "compliance",
                 com.securityexpert.nexus.ui2.platform.PacketAnalysisJob.MODULE,
-                com.securityexpert.nexus.ui2.platform.ScriptExecutionJob.MODULE).contains(role))
+                com.securityexpert.nexus.ui2.platform.ScriptExecutionJob.MODULE,
+                com.securityexpert.nexus.ui2.platform.rulechange.RuleChangeJob.MODULE).contains(role))
             throw new IllegalArgumentException("UNKNOWN_WORKER_ROLE");
         return role;
     }

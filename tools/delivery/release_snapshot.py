@@ -320,7 +320,9 @@ def restore_items(directory, manifest, namespace):
 # Self-owned modules (V154) keep their own ownership and pod across every rollback: the analysis worker is
 # independent of the rolled-back binaries, and its retention pruner keeps the 7-day raw-evidence law
 # (PO decision record 2026-10-15 §5) running. The general worker never receives packet_analysis_run.
-KEEP_ON_ROLLBACK = {"ui2-packet-analysis": "packet_analysis", "ui2-script-runner": "script_runner"}
+# The rule change module (V462) keeps its ownership too: the general worker never receives a rule change job.
+KEEP_ON_ROLLBACK = {"ui2-packet-analysis": "packet_analysis", "ui2-script-runner": "script_runner",
+                    "ui2-change": "change"}
 
 
 def stop_split_runtime(snapshot):
@@ -374,7 +376,7 @@ def split_rollback(manifest, snapshot, apply):
                                        "ready heartbeat before policy handover" if target == "policy" else
                                        "general/fallback=true; backup stopped" if target == "backup" and backup_fallback else
                                        "ready heartbeat before backup handover" if target == "backup" else
-                                       "self-owned; never general" if target == "packet-analysis" else "preserved"}))
+                                       "self-owned; never general" if target in ("packet-analysis", "change") else "preserved"}))
     if fallback and "policy" not in targets:
         print("Policy: drain and stop added owner; return ownership to general/fallback=true.")
     if backup_fallback and "backup" not in targets:

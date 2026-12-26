@@ -1,0 +1,227 @@
+# Rule changes: ui2-change, the only program that may send a configuration write to a Panorama or a Check Point management
+# domain (docs/design/RULE_CHANGE_JOBS_CONTRACT_2026_12_26.md section 2). Service image, one replica, args [worker, change].
+# It claims rule_change_pan and rule_change_cp only and runs one job at a time.
+# NEXUS_RULE_CHANGE_ENABLED is "false" here and in ui2-service: the pod starts, claims nothing and reports healthy.
+# Network: no ingress; egress DNS, the database and HTTPS (443) to the managers only.
+#
+# Hand-made on the host, never committed (tools/delivery/change_db_login.py):
+#   Secret ui2-db-change   keys user, password   the module's database login (role ui2_change, V462)
+# Without it, module_deploy.py applies the ServiceAccount and NetworkPolicy only.
+# The credential store and artefact store keys are the existing Secrets (sign-in and encrypted rule copies).
+# A copy of deploy/ui2/01-priority-classes.yaml's ui2-worker (identical; tests assert it), so this file applies on its own.
+apiVersion: scheduling.k8s.io/v1
+kind: PriorityClass
+metadata:
+  name: ui2-worker
+  labels:
+    app.kubernetes.io/part-of: nexus-ui2
+value: 800000
+globalDefault: false
+preemptionPolicy: PreemptLowerPriority
+description: "neXus device-job workers: below the service, above packet analysis and previews."
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: ui2-change
+  namespace: ui2
+automountServiceAccountToken: false
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: ui2-change
+  namespace: ui2
+  labels:
+    app.kubernetes.io/part-of: nexus-ui2
+    app.kubernetes.io/component: change
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/part-of: nexus-ui2
+      app.kubernetes.io/component: change
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress: []
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/component: database
+      ports:
+        - protocol: TCP
+          port: 5432
+    # The managers' HTTPS API. Their addresses are estate data and are not named here.
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+        - ipBlock:
+            cidr: ::/0
+      ports:
+        - protocol: TCP
+          port: 443
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ui2-change
+  namespace: ui2
+  labels:
+    app.kubernetes.io/part-of: nexus-ui2
+    app.kubernetes.io/component: change
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/part-of: nexus-ui2
+      app.kubernetes.io/component: change
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/part-of: nexus-ui2
+        app.kubernetes.io/component: change
+    spec:
+      serviceAccountName: ui2-change
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 900
+      priorityClassName: ui2-worker
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: change
+          image: registry.kube-system.svc.cluster.local/nexus-ui2-service@sha256:966cf85b73bc107cc4331f9967f98dfad864e0035d96ea97aa4848fd7deeb136
+          imagePullPolicy: IfNotPresent
+          args:
+            - worker
+            - change
+          ports:
+            # Kubelet probes only (WorkerHealthServer): no Service, Ingress or NetworkPolicy entry.
+            - name: health
+              containerPort: 9405
+              protocol: TCP
+          env:
+            - name: UI2_HEALTH_PORT
+              value: "9405"
+            - name: NEXUS_LOG_RAW_ADDRESSES
+              value: "1"
+            # RULE_CHANGE_JOBS_CONTRACT section 3 switch 1. Off until the Product Owner says otherwise.
+            - name: NEXUS_RULE_CHANGE_ENABLED
+              value: "false"
+            - name: UI2_DB_HOST
+              valueFrom:
+                configMapKeyRef:
+                  name: ui2-config
+                  key: db_host
+            - name: UI2_DB_PORT
+              valueFrom:
+                configMapKeyRef:
+                  name: ui2-config
+                  key: db_port
+            - name: UI2_DB_NAME
+              valueFrom:
+                configMapKeyRef:
+                  name: ui2-config
+                  key: db_name
+            - name: UI2_DB_URL
+              value: jdbc:postgresql://$(UI2_DB_HOST):$(UI2_DB_PORT)/$(UI2_DB_NAME)
+            - name: UI2_DB_APP_USER_FILE
+              value: /run/secrets/ui2-db/app-user
+            - name: UI2_DB_APP_PASSWORD_FILE
+              value: /run/secrets/ui2-db/app-password
+            - name: UI2_CREDENTIAL_STORE_KEY_FILE
+              value: /run/secrets/ui2-credential-store/key
+            - name: UI2_ARTEFACT_STORE_KEY_FILE
+              value: /run/secrets/ui2-artefact-store/key
+            - name: UI2_WORKER_DRAIN_SECONDS
+              value: "840"
+          securityContext:
+            runAsNonRoot: true
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+            seccompProfile:
+              type: RuntimeDefault
+          startupProbe:
+            httpGet:
+              path: /livez
+              port: health
+            periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 60
+          livenessProbe:
+            httpGet:
+              path: /livez
+              port: health
+            periodSeconds: 20
+            timeoutSeconds: 5
+            failureThreshold: 3
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: health
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 3
+          resources:
+            requests:
+              cpu: 50m
+              memory: 256Mi
+            limits:
+              cpu: 500m
+              memory: 512Mi
+          volumeMounts:
+            - name: tmp
+              mountPath: /app/tmp
+            - name: home
+              mountPath: /app/home
+            - name: db-credentials
+              mountPath: /run/secrets/ui2-db
+              readOnly: true
+            - name: credential-store-key
+              mountPath: /run/secrets/ui2-credential-store
+              readOnly: true
+            - name: artefact-store-key
+              mountPath: /run/secrets/ui2-artefact-store
+              readOnly: true
+      volumes:
+        - name: tmp
+          emptyDir: {}
+        - name: home
+          emptyDir:
+            sizeLimit: 64Mi
+        - name: db-credentials
+          secret:
+            secretName: ui2-db-change
+            defaultMode: 0440
+            items:
+              - key: user
+                path: app-user
+              - key: password
+                path: app-password
+        - name: credential-store-key
+          secret:
+            secretName: ui2-credential-store-key
+            defaultMode: 0440
+        - name: artefact-store-key
+          secret:
+            secretName: ui2-artefact-store-key
+            defaultMode: 0440

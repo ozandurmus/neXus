@@ -21,7 +21,7 @@ import com.securityexpert.nexus.ui2.worker.confirm.WorkerClaimLoop;
 import com.securityexpert.nexus.ui2.worker.packetanalysis.PacketAnalysisClaimLoop;
 
 /**
- * Every job type a worker claims has a module in the {@code ui2_job_module} of V459 (V456's mapping plus the router confirm and read) (module independence phase 2 step 5, C-3). A type that maps
+ * Every job type a worker claims has a module in the {@code ui2_job_module} of V462 (V459's mapping plus the two rule change types) (module independence phase 2 step 5, C-3). A type that maps
  * to NULL is refused by the claim fence trigger (V128) and can never be claimed; the four support bundle types were that until V363. No database
  * here: the definition is read from V363 (named explicitly), so a type added to a claim list and not to the mapping fails before a ship.
  * {@code JobModuleMappingIntegrationTest} proves the same against a real server.
@@ -38,6 +38,7 @@ class JobTypeModuleMappingTest {
         List<String> registry = new ArrayList<>(WorkerClaimLoop.allCapabilityIds());
         registry.addAll(PacketAnalysisClaimLoop.CLAIMS);
         registry.add(ScriptExecutionJob.CAPABILITY);
+        registry.addAll(com.securityexpert.nexus.ui2.platform.rulechange.RuleChangeJob.CAPABILITIES);
         List<String> unmapped = new ArrayList<>();
         for (String type : new TreeSet<>(registry)) {
             if (!mapped.contains(type)) {
@@ -67,12 +68,12 @@ class JobTypeModuleMappingTest {
             types.add(quoted.group(1));
         }
         // The module names the branches return are quoted too; they are not job types and never appear in a claim list.
-        types.removeAll(Set.of("policy", "backup", "inventory", "failover", "diagnostics", "configuration", "packet_analysis", "script_runner"));
+        types.removeAll(Set.of("policy", "backup", "inventory", "failover", "diagnostics", "configuration", "packet_analysis", "script_runner", "change"));
         return types;
     }
 
     /** The refresh migration that last replaced {@code ui2_job_module}; a later replacement must move this name on purpose (and its tests with it). */
-    private static final String DEFINING_MIGRATION = "V459__cisco_router_regular_read.sql";
+    private static final String DEFINING_MIGRATION = "V462__rule_change_program_and_switches.sql";
 
     private static String definingMigrationText() throws IOException {
         Path dir = Paths.get(System.getProperty("user.dir")).getParent().resolve("service/src/main/resources/db/migration");

@@ -1,0 +1,12 @@
+package com.securityexpert.nexus.ui2.worker.rulechange;
+
+import java.util.function.BooleanSupplier;
+
+import com.securityexpert.nexus.ui2.jobs.lease.ClaimedJob;
+
+/** Runs one claimed rule change job; the two vendor runs replace {@link RunNotBuiltExecutor}. */
+public interface RuleChangeRunExecutor {
+
+    /** {@code leaseLost} turns true when the job lease can no longer be renewed: send nothing more. */
+    void execute(ClaimedJob job, BooleanSupplier leaseLost);
+}

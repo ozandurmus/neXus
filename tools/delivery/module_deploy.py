@@ -18,19 +18,21 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 TARGETS = {"service": "service", "worker": "worker", "policy": "policy", "backup": "backup",
            "configuration": "configuration", "compliance": "compliance",
            "script-runner": "script-runner",
-           "packet-analysis": "packet-analysis"}
+           "packet-analysis": "packet-analysis",
+           "change": "change"}
 ROLES = {"worker": "general", "policy": "policy", "backup": "backup",
-         "script-runner": "script_runner", "packet-analysis": "packet_analysis"}
+         "script-runner": "script_runner", "packet-analysis": "packet_analysis", "change": "change"}
 POLICY_TYPES = ("cp_policy_collect", "pan_policy_collect")
 # V154: modules that own themselves with no general fallback. The general worker has no executor for their job
 # types, so no release path ever hands them to it; without their pod, their jobs wait in REQUESTED.
-NEVER_GENERAL = ("packet_analysis",)
-SELF_OWNED = ("packet_analysis", "script_runner")
+# V462: the rule change module has no general fallback either (a CHECK holds it in the database).
+NEVER_GENERAL = ("packet_analysis", "change")
+SELF_OWNED = ("packet_analysis", "script_runner", "change")
 # Tasks ModuleRuntimeRepository.taskModule routes to the backup module (keep in step with it; a test compares).
 BACKUP_MODULE_TASKS = ("OrphanArtefactPurger.runOnce", "RetentionPruningService.prune")
 # Dedicated modules whose drain barrier covers exactly their own job types.
 DEDICATED = {"policy": "policy", "backup": "backup",
-             "script-runner": "script_runner", "packet-analysis": "packet_analysis"}
+             "script-runner": "script_runner", "packet-analysis": "packet_analysis", "change": "change"}
 # Targets with NO drain barrier in this tool (not in ROLES): HTTP owners whose requests drain on SIGTERM within the pod
 # grace period. Consecutive ones are rolled out at the same time and share one module e2e afterwards
 # (MODULE_POD_RUNTIME_CONTRACT.md section 3: "Deploy waits ONLY for its module ... unrelated modules retain their digest
@@ -502,9 +504,44 @@ def ensure_script_runner(image):
     return None
 
 
+CHANGE_AWAITING_SECRET = "awaiting-change-db-login"
+CHANGE_DB_LOGIN_OBJECT = "ui2-db-change"
+
+
+def render_change(image, deployment=True):
+    """The rule change module's manifest set with the service image; with deployment=False only the other documents
+    (service account, network policy, priority class)."""
+    manifest = (REPO / CHANGE_MANIFEST).read_text()
+    manifest, count = re.subn(r"(?m)^(\s*image: )\S+$", lambda match: match[1] + image, manifest)
+    if count != 1:
+        raise Blocked("change template must contain exactly one workload image")
+    if deployment:
+        return manifest
+    documents = [d for d in re.split(r"(?m)^---\s*$", manifest) if d.strip()]
+    kept = [d for d in documents if not re.search(r"(?m)^kind: Deployment\s*$", d)]
+    return "\n---\n".join(kept)
+
+
+def ensure_change(image):
+    """Like ensure_script_runner: the non-Deployment objects are re-applied by every release; the Deployment is first
+    applied once the hand-made database login Secret exists (tools/delivery/change_db_login.py). Returns the live image,
+    None (first release applied) or CHANGE_AWAITING_SECRET."""
+    existing = run("kubectl", "-n", "ui2", "get", "deployment", "ui2-change", "--ignore-not-found", "-o", "json")
+    if existing:
+        run("kubectl", "-n", "ui2", "apply", "-f", "-", input=render_change(image, deployment=False))
+        return json.loads(existing)["spec"]["template"]["spec"]["containers"][0]["image"]
+    if not run("kubectl", "-n", "ui2", "get", "secret", CHANGE_DB_LOGIN_OBJECT, "--ignore-not-found",
+               "-o", "jsonpath={.metadata.name}"):
+        run("kubectl", "-n", "ui2", "apply", "-f", "-", input=render_change(image, deployment=False))
+        return CHANGE_AWAITING_SECRET
+    run("kubectl", "-n", "ui2", "apply", "-f", "-", input=render_change(image))
+    return None
+
+
 IMMUTABLE_IMAGE = r".+@sha256:[a-f0-9]{64}"
 PACKET_ANALYSIS_MANIFEST = "deploy/ui2/58-packet-analysis-deployment.yaml"
 SCRIPT_RUNNER_MANIFEST = "deploy/ui2/61-script-runner-deployment.yaml"
+CHANGE_MANIFEST = "deploy/ui2/62-change-deployment.yaml"
 DATABASE_POLICY_MANIFEST = "deploy/ui2/46-database-networkpolicy.yaml"
 # The pod's own database login (PO 2026-12-15, Mythos M-02), created by hand on the host with
 # tools/delivery/packet_analysis_db_login.py (deploy/ui2/README-packet-analysis-db-login.md). Never in the repository.
@@ -820,6 +857,9 @@ def replace_image(target, image, sync_manifest=False):
         # drain; a plain image swap would leave UI2_SCRIPT_EXEC_IMAGE and the committed env behind.
         run("kubectl", "-n", "ui2", "apply", "-f", "-", input=render_script_runner(image, script_exec_image(image)))
         return
+    if target == "change" and sync_manifest:
+        run("kubectl", "-n", "ui2", "apply", "-f", "-", input=render_change(image))
+        return
     if target == "packet-analysis" and sync_manifest:
         # One pod-template update installs the engine image together with the committed env and resources
         # (memory plan, JAVA_TOOL_OPTIONS), so manifest changes ship with the code. Called only after the drain.
@@ -887,12 +927,24 @@ def replace(target, image, snapshot, limit=14400, commit=None, authorization=Non
     old = (ensure_policy(image) if target == "policy" else ensure_backup(image) if target == "backup"
            else ensure_script_runner(image) if target == "script-runner"
            else ensure_packet_analysis(image, not rollback) if target == "packet-analysis"
+           else ensure_change(image) if target == "change"
            else run("kubectl", "-n", "ui2", "get", "deployment/ui2-" + target,
                     "-o", "jsonpath={.spec.template.spec.containers[0].image}"))
     if target == "script-runner" and old == SCRIPT_RUNNER_AWAITING_SECRETS:
         print("script-runner: broker secrets (ui2-db-script-runner, ui2-script-runner-token) not present yet; "
               "ServiceAccounts, Role and NetworkPolicies applied; Deployment deferred until script_runner_db_login.py runs",
               flush=True)
+        if not defer_e2e:
+            with phase(target, "e2e"):
+                module_e2e(commit)
+        result = {"module": target, "e2e": "PASS", "old_digest": None,
+                  "new_digest": image.rsplit("@", 1)[1], "ready": False, "drain_generation": None}
+        if not defer_e2e:
+            print(json.dumps(result), flush=True)
+        return result
+    if target == "change" and old == CHANGE_AWAITING_SECRET:
+        print("change: Secret " + CHANGE_DB_LOGIN_OBJECT + " not present yet; ServiceAccount and NetworkPolicy applied; "
+              "Deployment deferred until change_db_login.py runs", flush=True)
         if not defer_e2e:
             with phase(target, "e2e"):
                 module_e2e(commit)
@@ -927,7 +979,7 @@ def replace(target, image, snapshot, limit=14400, commit=None, authorization=Non
     prior_drain = False
     # A first release (ensure_packet_analysis created the deployment with the candidate image: old is None) has no
     # old owner to drain; draining it would wait for the new pod itself to stop (2026-10-16: drain retained).
-    if target in ROLES and not (target in ("packet-analysis", "script-runner") and old is None):
+    if target in ROLES and not (target in ("packet-analysis", "script-runner", "change") and old is None):
         # Review D1: a module already fenced before this release (a failed routine release, an operator drain) stays
         # fenced whatever happens here.
         prior_drain = prior_drain_requested(target)
@@ -965,7 +1017,7 @@ def replace(target, image, snapshot, limit=14400, commit=None, authorization=Non
     try:
         with phase(target, "replace"):
             # A rollback restores the recorded digest only; the committed manifest belongs to the forward release.
-            replace_image(target, image, sync_manifest=(target in ("packet-analysis", "script-runner")
+            replace_image(target, image, sync_manifest=(target in ("packet-analysis", "script-runner", "change")
                                                         or target in SYNCED_MANIFESTS)
                           and old is not None and not rollback)
             if generation is not None:

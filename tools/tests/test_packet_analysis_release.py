@@ -31,7 +31,7 @@ def test_the_module_is_a_closed_release_target_with_its_own_role():
     assert deploy.validate_targets('packet-analysis') == ['packet-analysis']
     assert deploy.TARGETS['packet-analysis'] == 'packet-analysis'
     assert deploy.ROLES['packet-analysis'] == 'packet_analysis'
-    assert deploy.NEVER_GENERAL == ('packet_analysis',)
+    assert deploy.NEVER_GENERAL == ('packet_analysis', 'change')
     manifest = next(d for d in yaml.safe_load_all((ROOT / 'deploy/ui2/58-packet-analysis-deployment.yaml').read_text())
                     if d['kind'] == 'Deployment')
     container, = manifest['spec']['template']['spec']['containers']
@@ -290,8 +290,8 @@ def test_full_rollback_keeps_packet_analysis_self_owned(monkeypatch):
     snapshot.stop_split_runtime('synthetic-snapshot')
     ownership = next(sql for sql in calls if 'full_rollback_ownership' in sql)
     # Script Execution slice 2 adds script_runner as the second self-owned module (KEEP_ON_ROLLBACK).
-    assert "effective_owner=case when module in ('packet_analysis','script_runner') then module else 'general' end" in ownership
-    assert "fallback_enabled=case when module='general' or module in ('packet_analysis','script_runner') then fallback_enabled else true end" in ownership
+    assert "effective_owner=case when module in ('change','packet_analysis','script_runner') then module else 'general' end" in ownership
+    assert "fallback_enabled=case when module='general' or module in ('change','packet_analysis','script_runner') then fallback_enabled else true end" in ownership
 
 
 def test_full_rollback_keeps_and_restarts_an_added_packet_analysis_workload(tmp_path, monkeypatch, capfd):
@@ -355,8 +355,8 @@ def test_preview_keeps_the_module_self_owned_and_exercises_its_claim(monkeypatch
     reset = []
     monkeypatch.setattr(preview, 'k', lambda *a, **kw: reset.append(kw.get('input')) or '')
     preview.reset_preview_runtime()
-    assert "effective_owner=CASE WHEN module IN ('packet_analysis','script_runner') THEN module ELSE 'general' END" in reset[0]
-    assert "fallback_enabled=(module NOT IN ('packet_analysis','script_runner'))" in reset[0]
+    assert "effective_owner=CASE WHEN module IN ('packet_analysis','script_runner','change') THEN module ELSE 'general' END" in reset[0]
+    assert "fallback_enabled=(module NOT IN ('packet_analysis','script_runner','change'))" in reset[0]
     assert "WHEN capability = 'packet_analysis_run' THEN 'packet_analysis'" in preview.job_module_mapping(ROOT)
     statements = []
     monkeypatch.setattr(preview, 'load', lambda repo, path: yaml_load(repo, path))
@@ -364,13 +364,13 @@ def test_preview_keeps_the_module_self_owned_and_exercises_its_claim(monkeypatch
                         ('CLAIM_PASS' if 'DO $$' in (kw.get('input') or '') else 't'))
     workers = preview.worker_templates(ROOT)
     preview.assert_module_claims(ROOT, workers)
-    assert "module IN ('backup','general','packet_analysis','policy')" in statements[0]
+    assert "module IN ('backup','change','general','packet_analysis','policy')" in statements[0]
     claim = next(sql for sql in statements if "capability TEXT := 'packet_analysis_run'" in sql)
     assert "'packet_analysis_case'" in claim
     statements.clear()
     preview.assert_module_claims(ROOT, [w for w in workers if w['component'] != 'packet-analysis'])
     assert not any("capability TEXT := 'packet_analysis_run'" in sql for sql in statements)
-    assert "module IN ('backup','general','policy')" in statements[0]
+    assert "module IN ('backup','change','general','policy')" in statements[0]
 
 
 def test_default_ship_targets_include_the_analysis_worker_last():
@@ -447,7 +447,7 @@ def pod(name, component, url=True, phase='Running', part_of='nexus-ui2'):
 
 def test_the_policy_lists_every_database_client_the_manifests_declare():
     admitted = deploy.database_policy_components(DATABASE_POLICY)
-    assert admitted == {'service', 'worker', 'backup', 'policy', 'packet-analysis', 'script-runner', 'migration'}
+    assert admitted == {'service', 'worker', 'backup', 'policy', 'packet-analysis', 'script-runner', 'change', 'migration'}
     live = [pod('a', c) for c in sorted(admitted)] + [pod('db', 'database', url=False), pod('cfg', 'configuration', url=False),
             pod('job', 'e2e', url=False), pod('done', 'unknown', phase='Succeeded')]
     assert deploy.database_clients_not_admitted(DATABASE_POLICY, json.dumps({'items': live})) == []

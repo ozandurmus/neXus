@@ -41,7 +41,7 @@
 
 version: 1
 
-all_deploy_targets: [service, worker, configuration, compliance, policy, backup, script-runner, packet-analysis]
+all_deploy_targets: [service, worker, configuration, compliance, policy, backup, script-runner, change, packet-analysis]
 ui_deploy_targets: [service]
 always_gradle_tests: [":architecture-tests:test"]
 general_fallback_targets: [policy, backup]
@@ -204,7 +204,7 @@ modules:
     # Cross-module contracts and the composition roots. Its rules are shared unless a rule says shared: false
     # (platform code that runs only in the service pod: controllers, security, the shell UI, the CLI, LDAP).
     gradle_tests: [":persistence-platform:test", ":ldap-adapter:test", ":service:test", ":app:test", ":cli:test", ":architecture-tests:test"]
-    deploy_targets: [service, worker, configuration, compliance, policy, backup, script-runner, packet-analysis]
+    deploy_targets: [service, worker, configuration, compliance, policy, backup, script-runner, change, packet-analysis]
     ui_bundle: true
     shared: true
     title: "Shared platform: sessions, roles, identities, sign-in settings, notifications, jobs, system, search, audit, project plan, target summary, administration (device registry, credentials, SSH trust, discovery, collection and intake settings)"
@@ -304,6 +304,7 @@ paths:
   - {gradle: persistence, package: persistence/https/, module: platform-shared}
   - {gradle: persistence, package: persistence/jobrecords/, module: platform-shared}
   - {gradle: persistence, package: persistence/runtime/, module: platform-shared}
+  - {gradle: persistence, package: persistence/rulechange/, module: platform-shared}
   - {prefix: ui2/service/src/main/resources/db/migration/, module: platform-shared}
   # The service boot jar is the jar EVERY role runs (application.yml: "shared by service and workers"); its resources
   # (config, logback, logdetect/systemlog catalogs) reach every workload, so a change there rolls all targets.
@@ -443,6 +444,8 @@ paths:
   - {gradle: worker-operations, package: worker/pathvalidation/, module: operations}
   - {gradle: worker-operations, package: worker/systemlog/, module: operations}
   - {gradle: worker-operations, package: worker/scriptrunner/, module: operations, deploy_targets: [script-runner]}
+  # Rule change jobs (RULE_CHANGE_JOBS_CONTRACT section 2): their own Gradle module and pod.
+  - {gradle: worker-change, package: worker/rulechange/, module: operations, deploy_targets: [change]}
   # Failover is its own unit (D2): the CP/FGT/PAN failover repositories and the actor authority (moved from the root package).
   - {gradle: persistence-failover, package: persistence/failover/, module: operations}
   - {gradle: persistence-diagnostics, package: persistence/diagnostic/, module: operations}

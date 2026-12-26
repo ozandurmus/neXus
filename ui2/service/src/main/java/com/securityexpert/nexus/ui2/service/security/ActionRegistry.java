@@ -504,6 +504,13 @@ public final class ActionRegistry {
      */
     public static final String SCRIPT_OUTPUT_READ = "script_output_read";
 
+    /** V462 rule change settings (contract sections 3 and 8); the masked persona has none of these. */
+    public static final String RULE_CHANGE_SETTINGS_READ = "rule_change_settings_read";
+    public static final String RULE_CHANGE_SWITCH_ON = "rule_change_switch_on";
+    public static final String RULE_CHANGE_SWITCH_OFF = "rule_change_switch_off";
+    public static final String RULE_CHANGE_PERMISSION_WRITE = "rule_change_permission_write";
+    public static final String RULE_CHANGE_CERTIFICATE_ACCEPT = "rule_change_certificate_accept";
+
     public static final String HTTPS_CERTIFICATE_ACCEPT = "https_certificate_accept";
     public static final String HTTPS_CERTIFICATE_STRICT = "https_certificate_strict";
 
@@ -634,6 +641,13 @@ public final class ActionRegistry {
         register(new ActionDescriptor(DATA_SANITIZE_INFO, true, Optional.of(RoleToken.SECURITY_ADMIN),
                 java.util.Set.of(RoleToken.VIEWER, RoleToken.OPERATOR, RoleToken.ONBOARDING_ADMIN, RoleToken.BACKUP_ADMIN,
                         RoleToken.COMPLIANCE_ADMIN, RoleToken.OPERATION_ADMIN, RoleToken.REPLAY_VIEWER)));
+        register(new ActionDescriptor(RULE_CHANGE_SETTINGS_READ, true, Optional.of(RoleToken.SECURITY_ADMIN),
+                java.util.Set.of(RoleToken.OPERATION_ADMIN)));
+        register(new ActionDescriptor(RULE_CHANGE_SWITCH_ON, true, Optional.of(RoleToken.SECURITY_ADMIN)));
+        register(new ActionDescriptor(RULE_CHANGE_SWITCH_OFF, true, Optional.of(RoleToken.SECURITY_ADMIN),
+                java.util.Set.of(RoleToken.OPERATION_ADMIN)));
+        register(new ActionDescriptor(RULE_CHANGE_PERMISSION_WRITE, true, Optional.of(RoleToken.SECURITY_ADMIN)));
+        register(new ActionDescriptor(RULE_CHANGE_CERTIFICATE_ACCEPT, true, Optional.of(RoleToken.SECURITY_ADMIN)));
         register(new ActionDescriptor(HTTPS_CERTIFICATE_ACCEPT, true, Optional.of(RoleToken.SECURITY_ADMIN)));
         register(new ActionDescriptor(HTTPS_CERTIFICATE_STRICT, true, Optional.of(RoleToken.SECURITY_ADMIN)));
         register(new ActionDescriptor(ROLE_BINDING_CREATE, true, Optional.of(RoleToken.SECURITY_ADMIN)));

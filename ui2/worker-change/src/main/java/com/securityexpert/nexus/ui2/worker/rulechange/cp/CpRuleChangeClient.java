@@ -1,0 +1,376 @@
+package com.securityexpert.nexus.ui2.worker.rulechange.cp;
+
+import java.io.IOException;
+import java.io.InputStream;
+import java.net.ConnectException;
+import java.net.URI;
+import java.net.URISyntaxException;
+import java.net.http.HttpClient;
+import java.net.http.HttpConnectTimeoutException;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.time.Duration;
+import java.util.Arrays;
+import java.util.List;
+import java.util.Objects;
+import java.util.Optional;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
+import java.util.function.Function;
+
+import javax.net.ssl.SSLHandshakeException;
+
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.securityexpert.nexus.ui2.platform.rulechange.RuleChangeRefusal;
+import com.securityexpert.nexus.ui2.platform.rulechange.RuleChangeRequestLine;
+import com.securityexpert.nexus.ui2.platform.rulechange.RuleChangeVendor;
+import com.securityexpert.nexus.ui2.worker.rulechange.ManagerCertificateTrust;
+import com.securityexpert.nexus.ui2.worker.rulechange.RuleChangeRequestGate;
+
+/**
+ * The closed Check Point client of rule changes: one method per request C1-C7 of {@code RULE_CHANGE_JOBS_CONTRACT} section 7
+ * and nothing else. One instance serves one domain of one manager.
+ *
+ * <p>Every request passes {@link RuleChangeRequestGate} and goes out on a new connection that completes only against the
+ * accepted certificate (section 8). No redirect is followed. Nothing is sent twice; the one exception is the sign-in answered
+ * "too many logins", repeated after 15, 30 and 60 seconds. Nothing is logged.</p>
+ *
+ * <p>After a publish was sent, the reads that follow it to its end (task, new read-only sign-in, rules, sign-out) no longer
+ * ask the switches; every change still does.</p>
+ */
+public final class CpRuleChangeClient {
+
+    static final List<Duration> SIGN_IN_WAITS =
+            List.of(Duration.ofSeconds(15), Duration.ofSeconds(30), Duration.ofSeconds(60));
+    static final int PAGE_SIZE = 500;
+    private static final int MAX_ANSWER_BYTES = 32 * 1024 * 1024;
+
+    /** Section 7: sign-in 60 s, read 120 s, change 60 s. */
+    record Timeouts(Duration signIn, Duration read, Duration change) {
+        static final Timeouts CONTRACT =
+                new Timeouts(Duration.ofSeconds(60), Duration.ofSeconds(120), Duration.ofSeconds(60));
+    }
+
+    interface Pause {
+        void pause(Duration time) throws InterruptedException;
+    }
+
+    /** The answer of a request that returns nothing to keep. */
+    public record Done() {
+    }
+
+    private final RuleChangeRequestGate gate;
+    private final ManagerCertificateTrust trust;
+    private final RuleChangeRequestGate.Scope scope;
+    private final String host;
+    private final int port;
+    private final Timeouts timeouts;
+    private final Pause pause;
+    private volatile boolean followingPublish;
+
+    public CpRuleChangeClient(RuleChangeRequestGate gate, ManagerCertificateTrust trust,
+            RuleChangeRequestGate.Scope scope, String host, int port) {
+        this(gate, trust, scope, host, port, Timeouts.CONTRACT, Thread::sleep);
+    }
+
+    CpRuleChangeClient(RuleChangeRequestGate gate, ManagerCertificateTrust trust, RuleChangeRequestGate.Scope scope,
+            String host, int port, Timeouts timeouts, Pause pause) {
+        this.gate = Objects.requireNonNull(gate, "gate");
+        this.trust = Objects.requireNonNull(trust, "trust");
+        this.scope = Objects.requireNonNull(scope, "scope");
+        this.host = Objects.requireNonNull(host, "host");
+        this.port = port;
+        this.timeouts = Objects.requireNonNull(timeouts, "timeouts");
+        this.pause = Objects.requireNonNull(pause, "pause");
+        if (scope.vendor() != RuleChangeVendor.CHECK_POINT) {
+            throw new IllegalArgumentException("not a Check Point scope");
+        }
+    }
+
+    /** For a run that reads after a restart: the ledger holds a publish that was sent and not yet followed to its end. */
+    public void followPublishSentEarlier() {
+        followingPublish = true;
+    }
+
+    // ---- C1 -----------------------------------------------------------------------------------------------------
+
+    /** Signs in to the domain of the scope with a new session; no earlier session is continued. */
+    public CpResult<CpSession> login(String user, char[] password, String sessionName, String sessionDescription,
+            boolean readOnly) {
+        if ("global".equalsIgnoreCase(scope.targetName().strip())) {
+            return new CpResult.Refused<>("GLOBAL_DOMAIN_REFUSED", "the global domain is never signed in to", false);
+        }
+        if (!readOnly) {
+            followingPublish = false;
+        }
+        ObjectNode body = body().put("user", user).put("password", new String(password))
+                .put("domain", scope.targetName()).put("read-only", readOnly).put("continue-last-session", false)
+                .put("session-name", sessionName).put("session-description", sessionDescription);
+        for (int attempt = 0;; attempt++) {
+            Optional<RuleChangeRefusal> refusal = admit(RuleChangeRequestLine.C1, !readOnly);
+            if (refusal.isPresent()) {
+                return refused(refusal.get());
+            }
+            Exchange exchange = exchange("login", body, null, timeouts.signIn());
+            if (!tooManyLogins(exchange)) {
+                return result(exchange, answer -> {
+                    JsonNode sid = answer.path("sid");
+                    return sid.isTextual() && !sid.asText().isEmpty()
+                            ? Optional.of(new CpSession(sid.asText(), readOnly)) : Optional.empty();
+                });
+            }
+            if (attempt == SIGN_IN_WAITS.size()) {
+                return new CpResult.Refused<>("TOO_MANY_LOGINS", "the manager refused four sign-ins", true);
+            }
+            try {
+                pause.pause(SIGN_IN_WAITS.get(attempt));
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return new CpResult.Refused<>("INTERRUPTED", "stopped while waiting to sign in again", false);
+            }
+        }
+    }
+
+    public CpResult<Done> logout(CpSession session) {
+        return send(RuleChangeRequestLine.C1, "logout", body(), session, timeouts.signIn(), CpRuleChangeClient::ok);
+    }
+
+    // ---- C2 -----------------------------------------------------------------------------------------------------
+
+    public CpResult<CpRule> showAccessRule(CpSession session, String layerUid, String ruleUid) {
+        ObjectNode body = body().put("layer", layerUid).put("uid", ruleUid).put("details-level", "full");
+        return send(RuleChangeRequestLine.C2, "show-access-rule", body, session, timeouts.read(),
+                answer -> CpParsers.rule(answer).filter(rule -> isThe(rule, layerUid, ruleUid)));
+    }
+
+    /** One page of 500; the next starts at {@link CpRulebasePage#to()} until {@link CpRulebasePage#last()}. */
+    public CpResult<CpRulebasePage> showAccessRulebase(CpSession session, String layerUid, int offset) {
+        ObjectNode body = body().put("uid", layerUid).put("limit", PAGE_SIZE).put("offset", offset)
+                .put("details-level", "standard");
+        return send(RuleChangeRequestLine.C2, "show-access-rulebase", body, session, timeouts.read(),
+                answer -> CpParsers.page(answer, layerUid, offset));
+    }
+
+    public CpResult<CpPackage> showPackage(CpSession session, String name) {
+        return send(RuleChangeRequestLine.C2, "show-package", body().put("name", name), session, timeouts.read(),
+                answer -> CpParsers.policyPackage(answer, name));
+    }
+
+    public CpResult<CpTask> showTask(CpSession session, String taskId) {
+        ObjectNode body = body().put("task-id", taskId).put("details-level", "full");
+        return send(RuleChangeRequestLine.C2, "show-task", body, session, timeouts.read(),
+                answer -> CpParsers.task(answer, taskId));
+    }
+
+    // ---- C3, C4, C5, C6 -----------------------------------------------------------------------------------------
+
+    /** The answer carries the rule as it now stands: the caller compares the comment, which a manager may have cut. */
+    public CpResult<CpRule> disableRule(CpSession session, String layerUid, String ruleUid, String comments) {
+        return setRule(RuleChangeRequestLine.C3, session, layerUid, ruleUid, false, comments);
+    }
+
+    public CpResult<CpRule> enableRule(CpSession session, String layerUid, String ruleUid, String oldComments) {
+        return setRule(RuleChangeRequestLine.C4, session, layerUid, ruleUid, true, oldComments);
+    }
+
+    private CpResult<CpRule> setRule(RuleChangeRequestLine line, CpSession session, String layerUid, String ruleUid,
+            boolean enabled, String comments) {
+        ObjectNode body = body().put("layer", layerUid).put("uid", ruleUid).put("enabled", enabled)
+                .put("comments", Objects.requireNonNull(comments, "comments"));
+        return send(line, "set-access-rule", body, session, timeouts.change(), answer -> CpParsers.rule(answer)
+                .filter(rule -> isThe(rule, layerUid, ruleUid) && rule.enabled() == enabled));
+    }
+
+    public CpResult<Done> deleteRule(CpSession session, String layerUid, String ruleUid) {
+        ObjectNode body = body().put("layer", layerUid).put("uid", ruleUid);
+        return send(RuleChangeRequestLine.C5, "delete-access-rule", body, session, timeouts.change(),
+                CpRuleChangeClient::ok);
+    }
+
+    /**
+     * Creates the stored rule again; the manager gives it a new UID. A copy with a field this program does not know, or
+     * without one it needs, or of another layer, is refused here and nothing is sent.
+     */
+    public CpResult<CpRule> addRule(CpSession session, String layerUid, CpPosition position, CpStoredRule stored) {
+        if (!layerUid.equals(stored.layerUid())) {
+            return new CpResult.Refused<>("STORED_OTHER_LAYER", "the copy is of another layer", false);
+        }
+        if (!stored.unknownFields().isEmpty()) {
+            return new CpResult.Refused<>("STORED_FIELD_UNKNOWN", String.join(",", stored.unknownFields()), false);
+        }
+        if (!stored.missingFields().isEmpty()) {
+            return new CpResult.Refused<>("STORED_FIELD_MISSING", String.join(",", stored.missingFields()), false);
+        }
+        Optional<ObjectNode> fields = stored.addFields();
+        if (fields.isEmpty()) {
+            return new CpResult.Refused<>("STORED_REFERENCE_UNREADABLE", "a reference of the copy has no UID", false);
+        }
+        ObjectNode body = body().put("layer", layerUid);
+        body.putObject("position").put(position.side() == CpPosition.Side.ABOVE ? "above" : "below",
+                position.neighbourUid());
+        body.setAll(fields.get());
+        return send(RuleChangeRequestLine.C6, "add-access-rule", body, session, timeouts.change(),
+                answer -> CpParsers.rule(answer).filter(rule -> rule.layerUid().equals(layerUid)));
+    }
+
+    // ---- C7 -----------------------------------------------------------------------------------------------------
+
+    /** Returns the task id; the publish is done only when {@link #showTask} says {@code SUCCEEDED}. */
+    public CpResult<String> publish(CpSession session) {
+        CpResult<String> result = send(RuleChangeRequestLine.C7, "publish", body(), session, timeouts.change(),
+                answer -> answer.path("task-id").isTextual() && !answer.path("task-id").asText().isEmpty()
+                        ? Optional.of(answer.path("task-id").asText()) : Optional.empty());
+        if (!(result instanceof CpResult.Refused<String>)) {
+            followingPublish = true;
+        }
+        return result;
+    }
+
+    /** Discards the changes of this session only (no session is named); returns how many the manager counted. */
+    public CpResult<Integer> discard(CpSession session) {
+        return send(RuleChangeRequestLine.C7, "discard", body(), session, timeouts.change(), answer -> {
+            JsonNode number = answer.path("number-of-discarded-changes");
+            return number.isIntegralNumber() ? Optional.of(number.asInt()) : Optional.empty();
+        });
+    }
+
+    // ---- sending ------------------------------------------------------------------------------------------------
+
+    /** Either an answer ({@code status} above 0) or why there is none; {@code sent} false: no request byte left. */
+    private record Exchange(int status, JsonNode body, String failure, boolean sent) {
+        static Exchange none(String failure, boolean sent) {
+            return new Exchange(0, null, failure, sent);
+        }
+    }
+
+    private static ObjectNode body() {
+        return CpParsers.JSON.createObjectNode();
+    }
+
+    private static boolean isThe(CpRule rule, String layerUid, String ruleUid) {
+        return rule.uid().equals(ruleUid) && rule.layerUid().equals(layerUid);
+    }
+
+    private static Optional<Done> ok(JsonNode answer) {
+        return "OK".equals(answer.path("message").asText(null)) ? Optional.of(new Done()) : Optional.empty();
+    }
+
+    private static <T> CpResult<T> refused(RuleChangeRefusal refusal) {
+        return new CpResult.Refused<>(refusal.name(), "", false);
+    }
+
+    private Optional<RuleChangeRefusal> admit(RuleChangeRequestLine line, boolean change) {
+        return !change && followingPublish ? gate.admitFollowUp(scope, line) : gate.admit(scope, line);
+    }
+
+    private <T> CpResult<T> send(RuleChangeRequestLine line, String command, ObjectNode body, CpSession session,
+            Duration timeout, Function<JsonNode, Optional<T>> parser) {
+        Objects.requireNonNull(session, "session");
+        Optional<RuleChangeRefusal> refusal = admit(line, line.isWrite());
+        if (refusal.isPresent()) {
+            return refused(refusal.get());
+        }
+        return result(exchange(command, body, session.sid(), timeout), parser);
+    }
+
+    private static <T> CpResult<T> result(Exchange exchange, Function<JsonNode, Optional<T>> parser) {
+        if (exchange.status() == 0) {
+            return exchange.sent() ? new CpResult.Unclear<>(exchange.failure())
+                    : new CpResult.Refused<>(exchange.failure(), "", false);
+        }
+        JsonNode body = exchange.body();
+        if (exchange.status() == 200) {
+            Optional<T> value = body == null ? Optional.empty() : parser.apply(body);
+            return value.<CpResult<T>>map(CpResult.Accepted::new)
+                    .orElseGet(() -> new CpResult.Unclear<>("ANSWER_NOT_UNDERSTOOD"));
+        }
+        // Only the manager's own error answer of a refused request says that nothing was done.
+        if (exchange.status() >= 400 && exchange.status() < 500 && body != null && body.path("code").isTextual()) {
+            String message = body.path("message").asText("");
+            return new CpResult.Refused<>(body.path("code").asText(),
+                    message.length() > 500 ? message.substring(0, 500) : message, true);
+        }
+        return new CpResult.Unclear<>("HTTP_" + exchange.status());
+    }
+
+    private static boolean tooManyLogins(Exchange exchange) {
+        return exchange.status() == 429
+                || exchange.body() != null && "err_too_many_requests".equals(exchange.body().path("code").asText(null));
+    }
+
+    private Exchange exchange(String command, ObjectNode body, String sid, Duration timeout) {
+        ManagerCertificateTrust.Connection connection = trust.forManager(scope.managerDeviceId());
+        byte[] request = null;
+        // A client of its own: no connection is reused, so the certificate is checked for every request.
+        try (HttpClient client = HttpClient.newBuilder().sslContext(connection.context())
+                .version(HttpClient.Version.HTTP_1_1).followRedirects(HttpClient.Redirect.NEVER)
+                .connectTimeout(min(timeout, Duration.ofSeconds(15))).build()) {
+            request = CpParsers.JSON.writeValueAsBytes(body);
+            URI uri = new URI("https", null, host, port, "/web_api/" + command, null, null);
+            HttpRequest.Builder builder = HttpRequest.newBuilder(uri).timeout(timeout)
+                    .header("Content-Type", "application/json")
+                    .POST(HttpRequest.BodyPublishers.ofByteArray(request));
+            if (sid != null) {
+                builder.header("X-chkp-sid", sid);
+            }
+            // The request timeout ends at the answer's headers; a body that stalls is cut off by closing the client.
+            CompletableFuture<Void> deadline = new CompletableFuture<>();
+            deadline.orTimeout(timeout.toMillis(), TimeUnit.MILLISECONDS).whenComplete((done, expired) -> {
+                if (expired != null) {
+                    client.shutdownNow();
+                }
+            });
+            try {
+                HttpResponse<InputStream> response =
+                        client.send(builder.build(), HttpResponse.BodyHandlers.ofInputStream());
+                try (InputStream in = response.body()) {
+                    byte[] read = in.readNBytes(MAX_ANSWER_BYTES + 1);
+                    if (read.length > MAX_ANSWER_BYTES) {
+                        client.shutdownNow();
+                        return Exchange.none("ANSWER_TOO_LARGE", true);
+                    }
+                    return new Exchange(response.statusCode(), tree(read), null, true);
+                }
+            } finally {
+                deadline.complete(null);
+            }
+        } catch (ConnectException | HttpConnectTimeoutException notConnected) {
+            return Exchange.none("NOT_CONNECTED", false);
+        } catch (SSLHandshakeException handshake) {
+            RuleChangeRefusal pin = connection.refusal().get();
+            return Exchange.none(pin == null ? "TLS_REFUSED" : pin.name(), false);
+        } catch (IOException failed) {
+            RuleChangeRefusal pin = connection.refusal().get();
+            return pin == null ? Exchange.none("ANSWER_LOST", true) : Exchange.none(pin.name(), false);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return Exchange.none("INTERRUPTED", true);
+        } catch (URISyntaxException e) {
+            return Exchange.none("MANAGER_ADDRESS_UNUSABLE", false);
+        } catch (IllegalArgumentException e) {
+            // Its text would quote the header value.
+            return Exchange.none("REQUEST_NOT_BUILT", false);
+        } finally {
+            if (request != null) {
+                Arrays.fill(request, (byte) 0);
+            }
+        }
+    }
+
+    /** {@code null} when the answer is not one JSON object; the text of a parse error would quote the answer. */
+    private static JsonNode tree(byte[] read) {
+        try {
+            JsonNode tree = CpParsers.JSON.reader()
+                    .with(com.fasterxml.jackson.databind.DeserializationFeature.FAIL_ON_TRAILING_TOKENS).readTree(read);
+            return tree != null && tree.isObject() ? tree : null;
+        } catch (IOException notJson) {
+            return null;
+        }
+    }
+
+    private static Duration min(Duration a, Duration b) {
+        return a.compareTo(b) <= 0 ? a : b;
+    }
+}
