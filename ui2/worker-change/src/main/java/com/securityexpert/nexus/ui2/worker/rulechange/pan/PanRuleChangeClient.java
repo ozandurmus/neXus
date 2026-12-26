@@ -1,0 +1,504 @@
+package com.securityexpert.nexus.ui2.worker.rulechange.pan;
+
+import java.io.IOException;
+import java.io.InputStream;
+import java.net.URI;
+import java.net.URLEncoder;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.net.http.HttpTimeoutException;
+import java.nio.charset.StandardCharsets;
+import java.security.GeneralSecurityException;
+import java.security.SecureRandom;
+import java.security.cert.CertificateException;
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
+import java.util.Locale;
+import java.util.Objects;
+import java.util.Optional;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.BooleanSupplier;
+import java.util.function.Function;
+
+import javax.net.ssl.SSLContext;
+import javax.net.ssl.SSLParameters;
+import javax.net.ssl.TrustManager;
+
+import org.w3c.dom.Element;
+
+import com.securityexpert.nexus.ui2.capability.GateRegistryPort;
+import com.securityexpert.nexus.ui2.capability.GateRow;
+import com.securityexpert.nexus.ui2.capability.SignOffState;
+import com.securityexpert.nexus.ui2.persistence.https.HttpsCertificateTrustRepository.Acceptance;
+import com.securityexpert.nexus.ui2.worker.rulechange.pan.PanResult.NotSentReason;
+import com.securityexpert.nexus.ui2.worker.rulechange.pan.PanResult.UnclearReason;
+import com.securityexpert.nexus.ui2.worker.transport.https.CertificatePinningTrustManager;
+import com.securityexpert.nexus.ui2.worker.transport.https.HttpsDeviceClient;
+
+/**
+ * The closed Panorama client of the rule change jobs ({@code RULE_CHANGE_JOBS_CONTRACT} section 7, lines P1-P9). One method
+ * per request and no other way to send anything: no method takes a command, a path or XML.
+ *
+ * <p>Before every request the switches are asked and the line's gate row is looked up (the read of a commit job asks only
+ * for the gate row: a sent commit is followed to its end). The API key goes in the header {@code X-PAN-KEY}; no redirect is
+ * followed; nothing is repeated, except a sign-in answered "too many logins". Nothing is logged.</p>
+ */
+public final class PanRuleChangeClient {
+
+    /** Candidate ({@code action=get}) or running ({@code action=show}) configuration. */
+    public enum View {
+        CANDIDATE("get"),
+        RUNNING("show");
+
+        private final String action;
+
+        View(String action) {
+            this.action = action;
+        }
+    }
+
+    /** Where {@link #moveRule} puts a rule, relative to its neighbour. */
+    public enum Where {
+        BEFORE,
+        AFTER
+    }
+
+    /** The times of contract section 7. */
+    record Times(Duration signIn, Duration read, Duration change, List<Duration> tooManyLogins) {
+        static final Times CONTRACT = new Times(Duration.ofSeconds(60), Duration.ofSeconds(120), Duration.ofSeconds(60),
+                List.of(Duration.ofSeconds(15), Duration.ofSeconds(30), Duration.ofSeconds(60)));
+    }
+
+    @FunctionalInterface
+    interface Pause {
+        void sleep(Duration time) throws InterruptedException;
+    }
+
+    private static final int MAX_ANSWER_BYTES = 64 * 1024 * 1024;
+    private static final String DEVICE_GROUPS =
+            "/config/devices/entry[@name='localhost.localdomain']/device-group/entry[@name=";
+
+    private final URI api;
+    private final GateRegistryPort gates;
+    private final BooleanSupplier switchedOn;
+    private final PanManagerPin pin;
+    private final Times times;
+    private final Pause pause;
+
+    /**
+     * @param switchedOn every switch of contract section 3 for this run, read afresh at each call
+     * @param gates      the command gate registry
+     * @param pin        the accepted certificate of this manager
+     */
+    public PanRuleChangeClient(String host, int port, GateRegistryPort gates, BooleanSupplier switchedOn, PanManagerPin pin) {
+        this(host, port, gates, switchedOn, pin, Times.CONTRACT, time -> Thread.sleep(time.toMillis()));
+    }
+
+    PanRuleChangeClient(String host, int port, GateRegistryPort gates, BooleanSupplier switchedOn, PanManagerPin pin,
+            Times times, Pause pause) {
+        this.api = new HttpsDeviceClient.Target(Objects.requireNonNull(host, "host"), port).uri("/api/");
+        this.gates = Objects.requireNonNull(gates, "gates");
+        this.switchedOn = Objects.requireNonNull(switchedOn, "switchedOn");
+        this.pin = Objects.requireNonNull(pin, "pin");
+        this.times = Objects.requireNonNull(times, "times");
+        this.pause = Objects.requireNonNull(pause, "pause");
+    }
+
+    // ---- P1 -----------------------------------------------------------------------------------------------------
+
+    public PanResult<PanSession> signIn(String account, char[] password) {
+        Objects.requireNonNull(account, "account");
+        Objects.requireNonNull(password, "password");
+        Function<Element, PanSession> parser = response -> new PanSession(this, account, PanAnswers.key(response));
+        for (int attempt = 0;; attempt++) {
+            Form form = new Form().add("type", "keygen").add("user", account).add("password", new String(password));
+            AtomicReference<String> message = new AtomicReference<>("");
+            PanResult<PanSession> result = send(PanRequestLine.P1, null, form, times.signIn(), parser, message);
+            if (!(result instanceof PanResult.Refused<PanSession>) || attempt >= times.tooManyLogins().size()
+                    || !message.get().toLowerCase(Locale.ROOT).contains("too many logins")) {
+                return result;
+            }
+            try {
+                pause.sleep(times.tooManyLogins().get(attempt));
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+                return result;
+            }
+        }
+    }
+
+    // ---- P2 -----------------------------------------------------------------------------------------------------
+
+    public PanResult<PanSystemInfo> systemInfo(PanSession session) {
+        return op(session, "<show><system><info/></system></show>", PanAnswers::systemInfo);
+    }
+
+    public PanResult<Boolean> pendingChanges(PanSession session) {
+        return op(session, "<check><pending-changes/></check>", PanAnswers::pendingChanges);
+    }
+
+    public PanResult<PanChangeSummary> changeSummary(PanSession session) {
+        return op(session, "<show><config><list><change-summary/></list></config></show>", PanAnswers::changeSummary);
+    }
+
+    public PanResult<List<PanLock>> configLocks(PanSession session) {
+        return op(session, "<show><config-locks/></show>", response -> PanAnswers.locks(response, "config-locks"));
+    }
+
+    public PanResult<List<PanLock>> commitLocks(PanSession session) {
+        return op(session, "<show><commit-locks/></show>", response -> PanAnswers.locks(response, "commit-locks"));
+    }
+
+    /** Follows a commit that was sent: a switch turned off meanwhile does not stop it, a missing gate row does. */
+    public PanResult<PanJob> jobStatus(PanSession session, PanJobId job) {
+        Form form = new Form().add("type", "op").add("cmd", "<show><jobs><id>" + job.value() + "</id></jobs></show>");
+        return send(PanRequestLine.P2, session, form, times.read(), PanAnswers.job(job), null, false);
+    }
+
+    // ---- P3 -----------------------------------------------------------------------------------------------------
+
+    /** The whole rulebase in its order. */
+    public PanResult<List<PanRule>> readRulebase(PanSession session, PanRulebase rulebase, View view) {
+        Optional<String> path = rules(rulebase);
+        if (path.isEmpty()) {
+            return unsendable();
+        }
+        Form form = config(view.action, path.get());
+        return send(PanRequestLine.P3, session, form, times.read(), PanAnswers::rulebase, null);
+    }
+
+    /** One rule; empty when the candidate has no rule of that name (the running view answers that with an error). */
+    public PanResult<Optional<PanRule>> readRule(PanSession session, PanRuleRef rule, View view) {
+        Optional<String> path = entry(rule);
+        if (path.isEmpty()) {
+            return unsendable();
+        }
+        Form form = config(view.action, path.get());
+        return send(PanRequestLine.P3, session, form, times.read(), PanAnswers.rule(rule.name()), null);
+    }
+
+    // ---- P4 -----------------------------------------------------------------------------------------------------
+
+    public PanResult<Void> addConfigLock(PanSession session, String deviceGroup, String jobText) {
+        Objects.requireNonNull(jobText, "jobText");
+        if (!PanXml.sendable(jobText) || !plain(deviceGroup)) {
+            return unsendable();
+        }
+        Form form = new Form().add("type", "op").add("vsys", deviceGroup).add("cmd",
+                "<request><config-lock><add><comment>" + PanXml.escape(jobText)
+                        + "</comment></add></config-lock></request>");
+        return change(PanRequestLine.P4, session, form);
+    }
+
+    /** Removes the lock of the signed-in account. */
+    public PanResult<Void> removeConfigLock(PanSession session, String deviceGroup) {
+        if (!plain(deviceGroup)) {
+            return unsendable();
+        }
+        Form form = new Form().add("type", "op").add("vsys", deviceGroup)
+                .add("cmd", "<request><config-lock><remove/></config-lock></request>");
+        return change(PanRequestLine.P4, session, form);
+    }
+
+    // ---- P5, P6, P7 ---------------------------------------------------------------------------------------------
+
+    /** @param description the job's text, left out when it does not fit the field */
+    public PanResult<Void> disableRule(PanSession session, PanRuleRef rule, Optional<String> description) {
+        return setState(PanRequestLine.P5, session, rule, "yes", description);
+    }
+
+    /** @param oldDescription what the rule had before; a rule that had none gets {@link #removeDescription} */
+    public PanResult<Void> enableRule(PanSession session, PanRuleRef rule, Optional<String> oldDescription) {
+        return setState(PanRequestLine.P6, session, rule, "no", oldDescription);
+    }
+
+    public PanResult<Void> removeDescription(PanSession session, PanRuleRef rule) {
+        Optional<String> path = entry(rule);
+        if (path.isEmpty()) {
+            return unsendable();
+        }
+        return change(PanRequestLine.P6, session, config("delete", path.get() + "/description"));
+    }
+
+    public PanResult<Void> deleteRule(PanSession session, PanRuleRef rule) {
+        Optional<String> path = entry(rule);
+        if (path.isEmpty()) {
+            return unsendable();
+        }
+        return change(PanRequestLine.P7, session, config("delete", path.get()));
+    }
+
+    // ---- P8 -----------------------------------------------------------------------------------------------------
+
+    /** Creates the stored rule again under its own name; {@link #moveRule} puts it back to its place. */
+    public PanResult<Void> createRule(PanSession session, PanRulebase rulebase, PanRule stored) {
+        Optional<String> path = entry(new PanRuleRef(rulebase, stored.name()));
+        if (path.isEmpty() || stored.content().isEmpty()) {
+            return unsendable();
+        }
+        return change(PanRequestLine.P8, session, config("set", path.get()).add("element", stored.content()));
+    }
+
+    public PanResult<Void> moveRule(PanSession session, PanRuleRef rule, Where where, String neighbour) {
+        Optional<String> path = entry(rule);
+        if (path.isEmpty() || !plain(neighbour)) {
+            return unsendable();
+        }
+        return change(PanRequestLine.P8, session, config("move", path.get())
+                .add("where", where.name().toLowerCase(Locale.ROOT)).add("dst", neighbour));
+    }
+
+    // ---- P9 -----------------------------------------------------------------------------------------------------
+
+    /** The partial commit of the signed-in account's changes in one device group. */
+    public PanResult<PanJobId> commitPartial(PanSession session, String deviceGroup) {
+        if (!plain(deviceGroup) || !PanXml.sendable(session.account())) {
+            return unsendable();
+        }
+        Form form = new Form().add("type", "commit").add("action", "partial").add("cmd",
+                "<commit><partial><admin><member>" + PanXml.escape(session.account())
+                        + "</member></admin><device-group><member>" + PanXml.escape(deviceGroup)
+                        + "</member></device-group></partial></commit>");
+        PanResult<Optional<PanJobId>> sent = send(PanRequestLine.P9, session, form, times.change(),
+                response -> {
+                    accepted(response);
+                    boolean named = PanXml.child(response, "result").flatMap(r -> PanXml.child(r, "job")).isPresent();
+                    return named ? Optional.of(PanAnswers.commitJob(response)) : Optional.empty();
+                }, null);
+        return switch (sent) {
+            case PanResult.Accepted<Optional<PanJobId>> answer -> answer.value()
+                    .<PanResult<PanJobId>>map(PanResult.Accepted::new)
+                    .orElseGet(() -> new PanResult.Unclear<>(UnclearReason.NO_JOB_NUMBER));
+            case PanResult.Refused<Optional<PanJobId>> refused -> new PanResult.Refused<>(refused.code());
+            case PanResult.Unclear<Optional<PanJobId>> unclear -> new PanResult.Unclear<>(unclear.reason());
+            case PanResult.NotSent<Optional<PanJobId>> notSent -> new PanResult.NotSent<>(notSent.reason());
+        };
+    }
+
+    // ---- request text -------------------------------------------------------------------------------------------
+
+    private static final class Form {
+        private final List<String> fields = new ArrayList<>();
+
+        Form add(String name, String value) {
+            fields.add(name + "=" + URLEncoder.encode(value, StandardCharsets.UTF_8));
+            return this;
+        }
+
+        byte[] bytes() {
+            return String.join("&", fields).getBytes(StandardCharsets.US_ASCII);
+        }
+    }
+
+    private static boolean plain(String value) {
+        return value != null && !value.isEmpty() && PanXml.sendable(value);
+    }
+
+    private static Optional<String> rules(PanRulebase rulebase) {
+        if (!PanXml.sendable(rulebase.deviceGroup())) {
+            return Optional.empty();
+        }
+        return PanXml.xpathLiteral(rulebase.deviceGroup())
+                .map(group -> DEVICE_GROUPS + group + "]/" + rulebase.position().node() + "/security/rules");
+    }
+
+    private static Optional<String> entry(PanRuleRef rule) {
+        if (!PanXml.sendable(rule.name())) {
+            return Optional.empty();
+        }
+        return rules(rule.rulebase()).flatMap(path -> PanXml.xpathLiteral(rule.name())
+                .map(name -> path + "/entry[@name=" + name + "]"));
+    }
+
+    private static Form config(String action, String xpath) {
+        return new Form().add("type", "config").add("action", action).add("xpath", xpath);
+    }
+
+    private PanResult<Void> setState(PanRequestLine line, PanSession session, PanRuleRef rule, String disabled,
+            Optional<String> description) {
+        Optional<String> path = entry(rule);
+        if (path.isEmpty() || !description.map(PanXml::sendable).orElse(true)) {
+            return unsendable();
+        }
+        String element = "<disabled>" + disabled + "</disabled>"
+                + description.map(text -> "<description>" + PanXml.escape(text) + "</description>").orElse("");
+        return change(line, session, config("set", path.get()).add("element", element));
+    }
+
+    private static <T> PanResult<T> unsendable() {
+        return new PanResult.NotSent<>(NotSentReason.TEXT_NOT_SENDABLE);
+    }
+
+    // ---- sending ------------------------------------------------------------------------------------------------
+
+    private <T> PanResult<T> op(PanSession session, String cmd, Function<Element, T> parser) {
+        return send(PanRequestLine.P2, session, new Form().add("type", "op").add("cmd", cmd), times.read(), parser, null);
+    }
+
+    /** A changing request: success has no code or one of Panorama's two success codes; anything else is not proof. */
+    private PanResult<Void> change(PanRequestLine line, PanSession session, Form form) {
+        return send(line, session, form, times.change(), response -> {
+            accepted(response);
+            return null;
+        }, null);
+    }
+
+    private static void accepted(Element response) {
+        String code = response.getAttribute("code");
+        if (!code.isEmpty() && !"19".equals(code) && !"20".equals(code)) {
+            // "success" with another code, such as "object does not exist", proves nothing either way.
+            throw new PanXml.Unreadable();
+        }
+    }
+
+    private <T> PanResult<T> send(PanRequestLine line, PanSession session, Form form, Duration timeout,
+            Function<Element, T> parser, AtomicReference<String> errorMessage) {
+        return send(line, session, form, timeout, parser, errorMessage, true);
+    }
+
+    private <T> PanResult<T> send(PanRequestLine line, PanSession session, Form form, Duration timeout,
+            Function<Element, T> parser, AtomicReference<String> errorMessage, boolean askSwitches) {
+        // A missing session is a programming error everywhere but the sign-in.
+        String key = line == PanRequestLine.P1 ? null : session.keyFor(this);
+        if (askSwitches && !switchedOn()) {
+            return new PanResult.NotSent<>(NotSentReason.SWITCHED_OFF);
+        }
+        if (!gateOpen(line)) {
+            return new PanResult.NotSent<>(NotSentReason.COMMAND_GATE_UNAVAILABLE);
+        }
+        byte[] body = form.bytes();
+        try {
+            return exchange(key, body, timeout, parser, errorMessage);
+        } finally {
+            Arrays.fill(body, (byte) 0);
+        }
+    }
+
+    private boolean switchedOn() {
+        try {
+            return switchedOn.getAsBoolean();
+        } catch (RuntimeException unreadable) {
+            return false;
+        }
+    }
+
+    private boolean gateOpen(PanRequestLine line) {
+        try {
+            List<GateRow> rows = gates.findByCanonicalKey(line.gateKey());
+            return rows.size() == 1 && rows.get(0).signOffState() == SignOffState.SIGNED_OFF
+                    && rows.get(0).gateId().equals(line.gateId()) && rows.get(0).actionClass() == line.actionClass();
+        } catch (RuntimeException unreadable) {
+            return false;
+        }
+    }
+
+    private <T> PanResult<T> exchange(String key, byte[] body, Duration timeout, Function<Element, T> parser,
+            AtomicReference<String> errorMessage) {
+        AtomicReference<NotSentReason> certificateRefusal = new AtomicReference<>();
+        long started = System.nanoTime();
+        byte[] answer = null;
+        try {
+            // TLS 1.3 and 1.2; the accepted leaf certificate is the trust, so the address may be an IP.
+            SSLContext ssl = SSLContext.getInstance("TLSv1.3");
+            ssl.init(null, new TrustManager[] {pinned(certificateRefusal)}, new SecureRandom());
+            SSLParameters parameters = new SSLParameters();
+            parameters.setProtocols(new String[] {"TLSv1.3", "TLSv1.2"});
+            parameters.setEndpointIdentificationAlgorithm("");
+            try (HttpClient client = HttpClient.newBuilder().sslContext(ssl).sslParameters(parameters)
+                    .version(HttpClient.Version.HTTP_1_1).followRedirects(HttpClient.Redirect.NEVER)
+                    .connectTimeout(Duration.ofSeconds(15)).build()) {
+                HttpRequest.Builder request = HttpRequest.newBuilder(api).timeout(timeout)
+                        .header("Content-Type", "application/x-www-form-urlencoded; charset=UTF-8")
+                        .POST(HttpRequest.BodyPublishers.ofByteArray(body));
+                if (key != null) {
+                    request.header("X-PAN-KEY", key);
+                }
+                // The request timeout ends at the answer's headers; a body that stalls is cut off by closing the client.
+                CompletableFuture<Void> deadline = new CompletableFuture<>();
+                deadline.orTimeout(timeout.toMillis(), TimeUnit.MILLISECONDS).whenComplete((done, expired) -> {
+                    if (expired != null) {
+                        client.shutdownNow();
+                    }
+                });
+                try {
+                    HttpResponse<InputStream> response =
+                            client.send(request.build(), HttpResponse.BodyHandlers.ofInputStream());
+                    try (InputStream in = response.body()) {
+                        answer = in.readNBytes(MAX_ANSWER_BYTES + 1);
+                    }
+                    if (answer.length > MAX_ANSWER_BYTES) {
+                        client.shutdownNow();
+                        return new PanResult.Unclear<>(UnclearReason.ANSWER_TOO_LARGE);
+                    }
+                    return read(response.statusCode(), answer, parser, errorMessage);
+                } finally {
+                    deadline.complete(null);
+                }
+            }
+        } catch (IOException failed) {
+            if (certificateRefusal.get() != null) {
+                return new PanResult.NotSent<>(certificateRefusal.get());
+            }
+            boolean late = failed instanceof HttpTimeoutException || System.nanoTime() - started >= timeout.toNanos();
+            return new PanResult.Unclear<>(late ? UnclearReason.TIMEOUT : UnclearReason.CONNECTION);
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+            return new PanResult.Unclear<>(UnclearReason.INTERRUPTED);
+        } catch (GeneralSecurityException | RuntimeException failed) {
+            // No text of the cause leaves: it may quote a header.
+            return certificateRefusal.get() != null ? new PanResult.NotSent<>(certificateRefusal.get())
+                    : new PanResult.Unclear<>(UnclearReason.CONNECTION);
+        } finally {
+            if (answer != null) {
+                Arrays.fill(answer, (byte) 0);
+            }
+        }
+    }
+
+    private CertificatePinningTrustManager pinned(AtomicReference<NotSentReason> refusal) {
+        return new CertificatePinningTrustManager(certificate -> {
+            Acceptance acceptance;
+            try {
+                acceptance = pin.observe(certificate);
+            } catch (RuntimeException unavailable) {
+                refusal.set(NotSentReason.MANAGER_CERTIFICATE_UNAVAILABLE);
+                throw new CertificateException("certificate trust unavailable");
+            }
+            if (acceptance != Acceptance.ACCEPTED) {
+                refusal.set(acceptance == Acceptance.CHANGED ? NotSentReason.MANAGER_CERTIFICATE_CHANGED
+                        : NotSentReason.MANAGER_CERTIFICATE_NOT_ACCEPTED);
+                throw new CertificateException("certificate not accepted");
+            }
+        });
+    }
+
+    /** Only the manager's own error envelope is a refusal; a server failure or any other shape is unclear. */
+    private static <T> PanResult<T> read(int status, byte[] answer, Function<Element, T> parser,
+            AtomicReference<String> errorMessage) {
+        UnclearReason unreadable = status == 200 ? UnclearReason.UNREADABLE_ANSWER : UnclearReason.HTTP_STATUS;
+        try {
+            Element response = PanXml.parse(answer);
+            if (!"response".equals(response.getTagName())) {
+                return new PanResult.Unclear<>(unreadable);
+            }
+            if ("error".equals(response.getAttribute("status")) && status < 500) {
+                if (errorMessage != null) {
+                    errorMessage.set(response.getTextContent());
+                }
+                String code = response.getAttribute("code");
+                return new PanResult.Refused<>(code.matches("[0-9]{1,6}") ? code : "UNSPECIFIED");
+            }
+            if (!"success".equals(response.getAttribute("status")) || status != 200) {
+                return new PanResult.Unclear<>(unreadable);
+            }
+            return new PanResult.Accepted<>(parser.apply(response));
+        } catch (PanXml.Unreadable notUnderstood) {
+            return new PanResult.Unclear<>(unreadable);
+        }
+    }
+}
