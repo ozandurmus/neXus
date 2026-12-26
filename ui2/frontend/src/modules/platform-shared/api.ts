@@ -836,7 +836,7 @@ export type EvidenceState = "OK" | "UNKNOWN" | "READ_FAILED";
 
 export interface EvidenceChip { readonly at: string | null; readonly state: EvidenceState }
 
-export interface CountTile { readonly count: number; readonly of?: number; readonly unknown?: number; readonly terminal_24h?: number; readonly other_terminal_24h?: number; readonly last_at?: string | null; readonly previous?: number | null; readonly state: EvidenceState }
+export interface CountTile { readonly count: number; readonly of?: number; readonly unknown?: number; readonly terminal_24h?: number; readonly other_terminal_24h?: number; readonly last_at?: string | null; readonly previous?: number | null; /** stale_inventory only (V458): managers old because their reads are paused, not counted. */ readonly reads_paused?: number; readonly state: EvidenceState }
 
 export interface FailureReason { readonly reason: string; readonly count: number; readonly devices: number; readonly job_types: readonly string[]; readonly last_at: string | null }
 
@@ -888,7 +888,7 @@ export interface OverviewView {
 export type EstateCondition = "critical" | "ageing" | "partly_assessed" | "not_assessed" | "clear";
 
 /** Why a cell is not assessed (OverviewService.estateConditionReason); absent from older payloads. */
-export type EstateConditionReason = "not_evaluated" | "no_evidence" | "no_critical_control";
+export type EstateConditionReason = "not_evaluated" | "no_evidence" | "no_critical_control" | "reads_paused";
 
 export interface EstateView {
   /** Absent, with `counts`, `no_archive`, `compliance_state` and `facts`, when the section failed (state READ_FAILED). */
@@ -897,7 +897,9 @@ export interface EstateView {
     condition: EstateCondition; condition_reason?: EstateConditionReason | null; no_archive: boolean; critical_fail: number | null;
     last_read_at: string | null;
     /** The newest live backup archive and whether the device is a backup target (absent on an older backend). */
-    backup_target?: boolean; last_backup_at?: string | null }>;
+    backup_target?: boolean; last_backup_at?: string | null;
+    /** A management server whose reads are paused (V458): since when; null or absent otherwise. */
+    reads_paused_at?: string | null }>;
   readonly counts?: Readonly<Record<EstateCondition, number>>;
   readonly no_archive?: number;
   readonly compliance_state?: EvidenceState;

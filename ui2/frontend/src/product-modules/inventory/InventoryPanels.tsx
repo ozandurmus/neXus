@@ -50,6 +50,7 @@ import { HeaderStateRow, READINESS_VENDORS, clusterReadinessRow, backupFact, bac
 import { ClusterInterfacesPanel, ClusterInterfacesTable, ClusterMembersMarker, ClusterRoutesPanel, ClusterRoutesTable, PHYSICAL_GROUP_LABEL } from "./InventoryClusterPanels";
 export { ClusterInterfacesPanel, ClusterRoutesPanel, ClusterMembersMarker, ROUTES_PAGE_SIZE } from "./InventoryClusterPanels";
 import { CollectNowButton, describeApiError } from "./InventoryCollectMenu";
+import { ManagerReadsDeviceControl } from "../../shared-domain/ManagerReads";
 export { buildDeviceCollectMenuItems, CollectNowButton } from "./InventoryCollectMenu";
 
 /** The services worth a chip on a grid member row, in display order; everything else is counted only. */
@@ -1357,6 +1358,7 @@ export function DeviceInventoryPanels({
           <DeviceSoftwareHistory deviceId={device.device_id} />
         </PlatformIdentityPanel>
       </InventoryEntityHeader>
+      {isManager && <ManagerReadsDeviceControl deviceId={device.device_id} />}
 
       <DetailTabs
         ariaLabel="Device detail"

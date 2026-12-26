@@ -171,5 +171,5 @@ and only an override with a reason passes it.
 
 **Decision (Product Owner, 2026-12-25, Q31 answer (a), by poll; `seat/ozan` commit `03bf3d6bc`):** an uploaded traffic log may
 start a narrowing run, also when it covers less than 90 days, on two conditions: the gaps of the log are shown on the screen, and
-the user writes a reason before the run starts. The switch may be on by default. The frozen cleanup design (12.3, Flow 9b, Q31)
-still names only the validated usage ledger with at least 90 covered days.
+the user writes a reason before the run starts. The switch may be on by default. The frozen cleanup design (12.3, Flow 9b)
+and its decision record (Q31) carry this as an amendment dated 2026-12-26.

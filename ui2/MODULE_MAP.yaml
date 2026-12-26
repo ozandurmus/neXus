@@ -94,6 +94,7 @@ modules:
       - "/devices"
       - "/api/v2/devices"
       - "/api/v2/generic-devices"
+      - "/api/v2/manager-reads"
       - "/clusters/*/inventory"
       - "/api/v2/lifecycle"
       - "/api/v2/software-history"

@@ -663,3 +663,35 @@ export function acceptHttpsCertificate(deviceId: string, trustEntryId: string): 
 export function setHttpsCertificateStrict(deviceId: string, strict: boolean): Promise<unknown> {
   return invalidateDevicesAfter(call(`/devices/${encodeURIComponent(deviceId)}/https-certificate/strict`, "PUT", { strict }));
 }
+
+/** One management server whose reads are paused (V458). `reminder` turns true after 24 hours. */
+export interface PausedManager {
+  readonly device_id: string;
+  readonly vendor_hint: string;
+  readonly hostname: string | null;
+  readonly paused_at: string;
+  readonly paused_by: string | null;
+  readonly reason: string | null;
+  readonly reminder: boolean;
+}
+
+export interface ManagerReadsState {
+  readonly managers_total: number;
+  readonly paused: readonly PausedManager[];
+}
+
+/** One manager by its device id, or every manager. */
+export type ManagerReadsTarget = { readonly device_id: string } | { readonly all: true };
+
+export function getManagerReads(): Promise<ManagerReadsState> {
+  return call("/api/v2/manager-reads", "GET");
+}
+
+export function pauseManagerReads(target: ManagerReadsTarget, reason: string, cancelRunning: boolean):
+Promise<{ paused: number; already_paused: number; cancelled_jobs: number }> {
+  return invalidateDevicesAfter(call("/api/v2/manager-reads/pause", "POST", { ...target, reason, cancel_running: cancelRunning }));
+}
+
+export function resumeManagerReads(target: ManagerReadsTarget): Promise<{ resumed: number; not_paused: number }> {
+  return invalidateDevicesAfter(call("/api/v2/manager-reads/resume", "POST", { ...target }));
+}

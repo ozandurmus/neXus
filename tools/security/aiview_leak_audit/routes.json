@@ -100,6 +100,7 @@
   "/api/v2/log-templates",
   "/api/v2/log-templates/fleet-findings",
   "/api/v2/log-templates/synthetic-ref",
+  "/api/v2/manager-reads",
   "/api/v2/operations/policy-install/status",
   "/api/v2/operations/static-route/preview",
   "/api/v2/operations/static-route/preview/synthetic-ref",

@@ -3,6 +3,7 @@ import { LogRareEventsPanel } from "../../shared-domain/LogRareEventsPanel";
 import { VIEW_PARAMS } from "./generic/model";
 import { GenericDevicesTab } from "./GenericDevicesTab";
 import { ModuleTabsPage } from "./ModuleTabsPage";
+import { ManagerReadsNotice } from "../../shared-domain/ManagerReads";
 import { SystemHealthPanel } from "./SystemHealthPanel";
 
 /**
@@ -24,6 +25,7 @@ export function DeviceHealthScreen() {
       title="Device health"
       subtitle="Stored health facts per gateway, the fleet's new and rare log templates, and the reachability of generic devices."
       ariaLabel="Device health sections"
+      notice={<ManagerReadsNotice />}
       clearOnSwitch={["generic_device", ...VIEW_PARAMS]}
       tabs={[
         { slug: "metrics", label: "Health metrics", aliases: ["health"], panel: <SystemHealthPanel /> },

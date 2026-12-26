@@ -28,8 +28,31 @@ class DiscoveryRefreshSchedulerTest {
             assertTrue(ctx.sql().contains("latest.outcome_summary"));
             assertTrue(ctx.sql().contains("manager command timed out; stopped"));
             Result<Record> rows = create.fetchFromStringData(
-                    new String[] { "vendor", "management_address", "credential_reference_id", "skip_timeout" },
-                    new String[] { "check_point", "192.0.2.1", "fixture-ref", "true" });
+                    new String[] { "vendor", "management_address", "credential_reference_id", "skip_timeout", "reads_paused" },
+                    new String[] { "check_point", "192.0.2.1", "fixture-ref", "true", "false" });
+            return new MockResult[] { new MockResult(1, rows) };
+        }), SQLDialect.POSTGRES);
+        TransactionBoundary tx = new TransactionBoundary() {
+            @Override
+            public <T> T inTransaction(Function<DSLContext, T> work) {
+                return work.apply(dsl);
+            }
+        };
+
+        assertEquals(0, new DiscoveryRefreshScheduler(tx, null, new JobWindowPolicy(
+                Clock.fixed(Instant.parse("2026-10-08T09:10:00Z"), JobWindowPolicy.ZONE_ID), 60)).refreshAll());
+    }
+
+    /** V458: a paused manager is skipped without a start (the null discovery service would fail the test) and no warning. */
+    @Test
+    void skipsAManagerWhoseReadsArePaused() {
+        DSLContext create = DSL.using(SQLDialect.POSTGRES);
+        DSLContext dsl = DSL.using(new MockConnection(ctx -> {
+            if (ctx.sql().startsWith("update discovery_run")) return new MockResult[] { new MockResult(0) };
+            assertTrue(ctx.sql().contains("ui2_manager_reads_paused(d.device_id, null)"));
+            Result<Record> rows = create.fetchFromStringData(
+                    new String[] { "vendor", "management_address", "credential_reference_id", "skip_timeout", "reads_paused" },
+                    new String[] { "check_point", "192.0.2.1", "fixture-ref", "false", "true" });
             return new MockResult[] { new MockResult(1, rows) };
         }), SQLDialect.POSTGRES);
         TransactionBoundary tx = new TransactionBoundary() {
@@ -51,7 +74,7 @@ class DiscoveryRefreshSchedulerTest {
             statements.add(ctx.sql());
             if (ctx.sql().startsWith("update discovery_run")) return new MockResult[] { new MockResult(5) };
             Result<Record> none = create.fetchFromStringData(
-                    new String[] { "vendor", "management_address", "credential_reference_id", "skip_timeout" });
+                    new String[] { "vendor", "management_address", "credential_reference_id", "skip_timeout", "reads_paused" });
             return new MockResult[] { new MockResult(0, none) };
         }), SQLDialect.POSTGRES);
         TransactionBoundary tx = new TransactionBoundary() {

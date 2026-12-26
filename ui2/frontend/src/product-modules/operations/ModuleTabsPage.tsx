@@ -31,13 +31,15 @@ export function tabIndexFromSearch(tabs: readonly Pick<ModuleTab, "slug" | "alia
  * never pushed); the first tab is the address without a `tab`. `clearOnSwitch` names the params that belong to one
  * tab's content (an opened case, a sub-mode) and must not leak into the next tab.
  */
-export function ModuleTabsPage({ title, subtitle, ariaLabel, tabs: allTabs, screenType = "list", clearOnSwitch = [] }: {
+export function ModuleTabsPage({ title, subtitle, ariaLabel, tabs: allTabs, screenType = "list", clearOnSwitch = [], notice }: {
   readonly title: string;
   readonly subtitle: string;
   readonly ariaLabel: string;
   readonly tabs: readonly ModuleTab[];
   readonly screenType?: ScreenType;
   readonly clearOnSwitch?: readonly string[];
+  /** A quiet line under the header, the same on every tab. */
+  readonly notice?: ReactNode;
 }) {
   const search = useLocationSearch();
   const tabs = allTabs.filter((t) => !t.hidden);
@@ -50,6 +52,7 @@ export function ModuleTabsPage({ title, subtitle, ariaLabel, tabs: allTabs, scre
   return (
     <ScreenRoot screenType={screenType}>
       <ScreenHeader title={title} subtitle={subtitle} />
+      {notice}
       <M3Tabs
         ariaLabel={ariaLabel}
         value={active}

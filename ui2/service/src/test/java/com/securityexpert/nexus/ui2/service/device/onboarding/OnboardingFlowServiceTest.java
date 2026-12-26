@@ -179,6 +179,22 @@ class OnboardingFlowServiceTest {
     }
 
     @Test
+    void aPausedManagerIsAWaitNotAStopAndTheFlowGoesOnAfterTheResume() {
+        onboarding.start("d1", "manual_registration", "confirm-1", "a", "x");
+        jobs.put("confirm-1", "COMPLETED", null);
+        admissionByStep.put(DeviceOnboarding.INVENTORY, new Admission.Refused("MANAGER_READS_PAUSED", "paused"));
+        OnboardingFlowService flows = service();
+
+        assertEquals(0, flows.advanceAll());
+        assertEquals(DeviceOnboarding.RUNNING, onboarding.rows.get("d1").state());
+        assertEquals(DeviceOnboarding.IDENTITY, onboarding.rows.get("d1").step());
+
+        admissionByStep.remove(DeviceOnboarding.INVENTORY);
+        flows.advanceAll();
+        assertEquals(DeviceOnboarding.INVENTORY, onboarding.rows.get("d1").step());
+    }
+
+    @Test
     void anOtherAdmissionRefusalStopsAtThatStep() {
         onboarding.start("d1", "manual_registration", "confirm-1", "a", "x");
         jobs.put("confirm-1", "COMPLETED", null);

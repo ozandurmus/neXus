@@ -217,6 +217,7 @@ final class NexusSessionCli {
         AdvisoryCli.printUsage();
         SshTrustCli.printUsage();
         JobCancelCli.printUsage();
+        ManagerReadsCli.printUsage();
         DiscoveryCli.printUsage();
         SessionAdminCli.printUsage();
         LocalIdentitiesCli.printUsage();
@@ -597,6 +598,8 @@ final class NexusSessionCli {
                     if (sshTrust != -1) yield sshTrust;
                     int jobCancel = new JobCancelCli(this).run(args);
                     if (jobCancel != -1) yield jobCancel;
+                    int managerReads = new ManagerReadsCli(this).run(args);
+                    if (managerReads != -1) yield managerReads;
                     int discovery = new DiscoveryCli(this).run(args);
                     if (discovery != -1) yield discovery;
                     int sessionAdmin = new SessionAdminCli(this).run(args);

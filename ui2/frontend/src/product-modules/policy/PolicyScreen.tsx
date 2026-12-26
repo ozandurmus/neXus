@@ -1,4 +1,5 @@
 import { JobButton, jobWindowUsable, useJobWindow } from "../../app-shell/JobWindow";
+import { ManagerReadsNotice } from "../../shared-domain/ManagerReads";
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { SelectField } from "../../ui-kit/SelectField";
 import { Box, Button, Tabs, Tab, Checkbox, Chip, Drawer, IconButton, InputAdornment, Menu, MenuItem, type MenuItemProps, Popover, Popper, ClickAwayListener, Paper, Table, TableBody, TableCell, TableHead, TableRow, Tooltip, FormControl, InputLabel, Select, Stack, TextField, Typography } from "@mui/material";
@@ -875,6 +876,7 @@ export function PolicyScreen({ preview = false }: { preview?: boolean }) {
       </>}
       actions={!preview &&
         <Tooltip title="Refresh snapshots"><IconButton aria-label="Refresh snapshots" onClick={() => setRevision(n => n + 1)}><Box component="span" aria-hidden="true" sx={{ fontSize: 26, lineHeight: 1 }}>↻</Box></IconButton></Tooltip>} />
+    {!preview && <ManagerReadsNotice />}
     {/* Said once for the whole screen, next to the other default-threshold notes: the chips and counts below use 24 h / 7 d because the stored setting could not be read. */}
     {freshnessSetting.loaded && freshnessSetting.isDefault && <Typography role="status" variant="caption" data-testid="freshness-default-note" sx={{ color: m3.onSurfaceVar, px: 1, pt: 0.5 }}>{DEFAULT_FRESHNESS_NOTE}</Typography>}
     {headerMetadata && headerMetadata.targets.length > GATEWAYS_INLINE && <Popover open={gatewaysOpen} anchorEl={gatewayAnchor.current} onClose={() => setGatewaysOpen(false)} anchorOrigin={{ vertical: "bottom", horizontal: "left" }}>

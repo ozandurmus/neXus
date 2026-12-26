@@ -573,7 +573,7 @@ export function OverviewScreen() {
         context={`since the previous collection · latest ${relativeAge(data.evidence?.configuration?.at)}`} href={q({ screen: "inventory", change_state: "changed" })} />
       <PostureTile big={wall} icon="devices" severity="warning" title="Devices without evidence, 24 h" count={a.stale_inventory?.count ?? 0} of={a.stale_inventory?.of}
         unknown={tileUnknown(a.stale_inventory)} previous={a.stale_inventory?.previous}
-        context={age ? `${age.h24_72} aging · ${age.gt72h} stale · ${neverRead} never read` : "read ages UNKNOWN"} href={q({ screen: "inventory", inventory_age: "stale" })} />
+        context={`${age ? `${age.h24_72} aging · ${age.gt72h} stale · ${neverRead} never read` : "read ages UNKNOWN"}${a.stale_inventory?.reads_paused ? ` · ${a.stale_inventory.reads_paused} more old because reads are paused` : ""}`} href={q({ screen: "inventory", inventory_age: "stale" })} />
       <PostureTile big={wall} icon="compliance" severity="critical" title="Compliance deficiencies" count={c.state === "OK" ? (c.critical_deficiencies ?? 0) : 0}
         unknown={c.state !== "OK"} previous={null}
         context={c.state === "OK" ? `critical failing checks (control × firewall) · ${figure(c.coverage_pct)}% coverage · ${figure(c.data_gaps)} data gaps` : c.state === "READ_FAILED" ? "could not be read" : "not evaluated"}

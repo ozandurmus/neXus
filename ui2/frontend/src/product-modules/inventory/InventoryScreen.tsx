@@ -4,6 +4,7 @@ import { useState, useEffect, useMemo, useRef, useCallback, useSyncExternalStore
 import { inventoryEntryOf } from "./inventoryEntry";
 import { URL_CHANGE_EVENT, navigateTo, urlParam, useLocationPathname, useLocationSearch, useUrlParamSync, writeUrlParams } from "../../app-shell/urlParams";
 import { LabelsPage } from "../../shared-domain/LabelsPage";
+import { ManagerReadsFleetControl } from "../../shared-domain/ManagerReads";
 import { DeviceLabelLine } from "../../shared-domain/LabelChips";
 import { LabelFilter, passesLabelFilter, useApprovedLabels, useLabelFilter } from "../../shared-domain/LabelFilter";
 import { freshnessOf, inFreshnessBucket } from "../../ui-kit/freshness";
@@ -1559,6 +1560,8 @@ function DevicesScreen() {
             </Tooltip>
           )}
       </Box>
+            <ManagerReadsFleetControl present={(devices ?? []).some((d) => d.role === "management_server")}
+              actions={scopeFilter === "manager" || listView === "manager"} />
             {(ageFilter || hotfixFilter || versionFilter || modelFilter || changedOnly || diffOnly) && (
               <Box sx={{ display: "flex", alignItems: "center", gap: 1, mb: 1, flexWrap: "wrap" }}>
                 <Typography variant="caption" sx={{ color: m3.onSurfaceVar }}>From Overview:</Typography>

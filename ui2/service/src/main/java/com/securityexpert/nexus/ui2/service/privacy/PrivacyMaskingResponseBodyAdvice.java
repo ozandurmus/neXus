@@ -804,7 +804,9 @@ public class PrivacyMaskingResponseBodyAdvice implements ResponseBodyAdvice<Obje
                 case "override_note" -> result.put(key, null);
                 case "created_by_actor_fingerprint", "updated_by", "decided_by", "initiatedBy", "approvedBy",
                         // Policy Insights proposals (lane R-4): the principals of the lifecycle steps
-                        "createdBy", "submittedBy", "rejectedBy", "withdrawnBy" ->
+                        "createdBy", "submittedBy", "rejectedBy", "withdrawnBy",
+                        // V458: who paused the reads of a manager
+                        "paused_by" ->
                     // A system actor such as V236's "local-auth-mode-migration" is not a person and stays readable.
                     result.put(key, maskKind(value, clusterRef, s -> !s.isBlank() && !s.startsWith("system:")
                             && !s.startsWith("migration:") && !s.endsWith("-migration") && !s.startsWith("USR-")

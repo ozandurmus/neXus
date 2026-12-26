@@ -75,6 +75,24 @@ class PrivacyMaskingResponseBodyAdviceTest {
         when(serverRequest.getServletRequest()).thenReturn(httpRequest);
     }
 
+    /** V458: the masked persona sees that a manager is paused, since when, and never who, which name or an address. */
+    @Test
+    @SuppressWarnings("unchecked")
+    void managerReadsStateIsVisibleToAiviewWithNameActorAndReasonMasked() {
+        when(httpRequest.getAttribute(GateChainInterceptor.IS_REPLAY_VIEWER_ATTRIBUTE)).thenReturn(true);
+        var row = Map.of("device_id", "opaque-manager-1", "hostname", "mgr-lab-01", "paused_at", "2026-12-25T23:01:00Z",
+                "paused_by", "synthetic-person", "reason", "cloning on 192.0.2.10", "reminder", false);
+        var result = (Map<String, Object>) advice.beforeBodyWrite(Map.of("managers_total", 1, "paused", List.of(row)),
+                null, null, null, serverRequest, null);
+        var masked = ((List<Map<String, Object>>) result.get("paused")).get(0);
+
+        assertThat(masked.get("device_id")).isEqualTo("opaque-manager-1");
+        assertThat(masked.get("paused_at")).isEqualTo("2026-12-25T23:01:00Z");
+        assertThat(masked.get("hostname")).isNotEqualTo("mgr-lab-01");
+        assertThat(masked.get("paused_by")).isNotEqualTo("synthetic-person");
+        assertThat(masked.get("reason").toString()).doesNotContain("192.0.2.10");
+    }
+
     @Test
     void masksCertificateCommonNamesInNestedEvidence() {
         when(httpRequest.getAttribute(GateChainInterceptor.IS_REPLAY_VIEWER_ATTRIBUTE)).thenReturn(true);

@@ -23,8 +23,11 @@ import com.securityexpert.nexus.ui2.capability.StepKind;
 import com.securityexpert.nexus.ui2.capability.TransportKind;
 import com.securityexpert.nexus.ui2.jobs.device.DeviceEnrollmentReadPort;
 import com.securityexpert.nexus.ui2.jobs.device.DeviceEnrollmentSnapshot;
+import com.securityexpert.nexus.ui2.jobs.discovery.DiscoveryRunSnapshot;
+import com.securityexpert.nexus.ui2.persistence.jobrecords.BackupJobAuthorization;
 import com.securityexpert.nexus.ui2.platform.ActionClass;
 import com.securityexpert.nexus.ui2.platform.DeviceEnrollmentState;
+import com.securityexpert.nexus.ui2.platform.ManagerReadsPaused;
 
 /**
  * Adjudication F4 (admission runs before REQUESTED) and F6 (a DRAFT target
@@ -147,5 +150,48 @@ class JobAdmissionServiceTest {
         assertEquals(((AdmissionResult.Admitted) first).jobId(), ((AdmissionResult.Deduplicated) second).jobId());
         assertEquals(2, repository.createCalls, "the repository is asked to create twice, but the second "
                 + "insert is a no-op de-duplication (C2 §2.3), never a second row");
+    }
+
+    /** V458: the database guard refuses the row; every admission path answers the one closed reason. */
+    @Test
+    void aPausedManagerRefusesADeviceJobABackupJobAndARunJobWithOneReason() {
+        CapabilityRegistry registry = CapabilityRegistry.of(List.of(eligibleReadCapability()));
+        JobAdmissionRepository guarded = new JobAdmissionRepository() {
+            @Override
+            public Optional<String> createRequestedIfAbsent(String jobId, String idempotencyKey, String capabilityId,
+                    String targetDeviceId, String actionClassId, String actorFingerprint, String actionId) {
+                throw new ManagerReadsPaused();
+            }
+
+            @Override
+            public Optional<String> createBackupRequestedIfAbsent(String jobId, String idempotencyKey,
+                    String capabilityId, String targetDeviceId, String actionClassId, String actorFingerprint,
+                    String actionId, BackupJobAuthorization authorization) {
+                throw new ManagerReadsPaused();
+            }
+
+            @Override
+            public Optional<String> createRequestedIfAbsentForRun(String jobId, String idempotencyKey,
+                    String capabilityId, String targetRunId, String actionClassId, String actorFingerprint,
+                    String actionId) {
+                throw new ManagerReadsPaused();
+            }
+
+            @Override
+            public Optional<String> findByIdempotencyKey(String idempotencyKey) {
+                throw new AssertionError("a refused row is not a de-duplication");
+            }
+        };
+        JobAdmissionService admission = new JobAdmissionService(registry,
+                deviceId -> Optional.of(new DeviceEnrollmentSnapshot(deviceId, DeviceEnrollmentState.ENROLLED, false)),
+                runId -> Optional.of(new DiscoveryRunSnapshot(runId, "REQUESTED")), guarded);
+
+        for (AdmissionResult result : List.of(
+                admission.submit("cap_ok", "manager-1", null, "actor", "action"),
+                admission.submitBackup("cap_ok", "manager-1", null, "actor", "action",
+                        BackupJobAuthorization.schedule("nightly")),
+                admission.submitForRun("cap_ok", "run-1", null, "actor", "action"))) {
+            assertEquals(ManagerReadsPaused.CODE, ((AdmissionResult.Refused) result).code(), result.toString());
+        }
     }
 }

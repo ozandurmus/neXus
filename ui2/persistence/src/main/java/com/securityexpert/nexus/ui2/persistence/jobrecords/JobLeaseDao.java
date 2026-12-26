@@ -21,6 +21,9 @@ public interface JobLeaseDao {
 
     default boolean cancellationRequested(String jobId, long leaseEpoch) { return false; }
 
+    /** V458 {@code ui2_job_manager_reads_paused}: one definition for the claim check and the pause's cancel selection. */
+    default boolean managerReadsPaused(String jobId) { return false; }
+
     default List<ClaimedJobRow> findExpiredCancellationRequests() { return List.of(); }
 
     default long retryBudgetUsed(String jobId, long epoch) { return epoch; }

@@ -409,6 +409,12 @@ public final class JooqScriptRepository implements ScriptRepository {
     }
 
     @Override
+    public boolean managerReadsPaused(String jobId) {
+        return transactionBoundary.inTransaction(dsl -> dsl.fetch("select ui2_job_manager_reads_paused({0}) as paused", jobId)
+                .stream().anyMatch(r -> Boolean.TRUE.equals(r.get("paused", Boolean.class))));
+    }
+
+    @Override
     public Optional<RunLease> findRunLease(String jobId) {
         if (jobId == null || jobId.isBlank()) {
             return Optional.empty();

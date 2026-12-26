@@ -131,7 +131,10 @@ class ModuleStructureStep2RbacMatrixTest {
                 for (var route : ModuleRoutes.BY_MODULE.get(code).entrySet()) {
                     boolean read = route.getKey().startsWith("GET ");
                     boolean admitted = registry.find(route.getValue()).orElseThrow().requiredRoleTokens().contains(role);
-                    if (!read) assertFalse(admitted, role + " must not write " + route.getKey());
+                    // V458 (PO 2026-12-26): operation_admin, not operator, pauses and resumes the reads of a manager.
+                    if (!read && !(OA.equals(role) && ActionRegistry.MANAGER_READS_WRITE.equals(route.getValue()))) {
+                        assertFalse(admitted, role + " must not write " + route.getKey());
+                    }
                 }
             }
             assertTrue(registry.find(ActionRegistry.DEVICE_READ).orElseThrow().requiredRoleTokens().contains(role));

@@ -1,5 +1,6 @@
 package com.securityexpert.nexus.ui2.service.management;
 
+import com.securityexpert.nexus.ui2.platform.ManagerReadsPaused;
 import com.securityexpert.nexus.ui2.platform.JobWindowPolicy;
 import java.util.List;
 import java.util.logging.Logger;
@@ -87,7 +88,8 @@ public class DiscoveryRefreshScheduler {
                         + "(latest.state = 'FAILED' and latest.outcome_summary @> "
                         + "'{\"failure_reason_class:manager command timed out; stopped\":1}'::jsonb "
                         + "and (latest.finished_at at time zone 'Europe/Istanbul')::date >= "
-                        + "((now() at time zone 'Europe/Istanbul')::date - 1)) as skip_timeout "
+                        + "((now() at time zone 'Europe/Istanbul')::date - 1)) as skip_timeout, "
+                        + "ui2_manager_reads_paused(d.device_id, null) as reads_paused "
                         + "from discovery_run r join endpoints e on e.address_ref = r.management_address "
                         + "join devices d on d.device_id = e.device_id "
                         + "join lateral (select x.state, x.outcome_summary, x.finished_at from discovery_run x "
@@ -105,6 +107,10 @@ public class DiscoveryRefreshScheduler {
             if (!windows.isOpen()) break;
             // Switched off mid-window: stop before the next manager.
             if (!switches.isOn(ScheduledJobFamily.DISCOVERY_REFRESH)) break;
+            if (Boolean.TRUE.equals(t.get("reads_paused", Boolean.class))) {
+                LOG.info("[DISCOVERY_REFRESH] skipped: " + ManagerReadsPaused.CODE);
+                continue;
+            }
             if (Boolean.TRUE.equals(t.get("skip_timeout", Boolean.class))) {
                 LOG.info("[DISCOVERY_REFRESH] skipped: previous run timed out");
                 continue;

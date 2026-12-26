@@ -46,6 +46,7 @@ export const NOT_ASSESSED_REASON: Record<EstateConditionReason, string> = {
   not_evaluated: "No compliance evaluation for this device",
   no_evidence: "No check has evidence yet (evidence not collected)",
   no_critical_control: "No critical control applies to this device, so no critical check was demonstrated",
+  reads_paused: "Reads of this manager are paused, so its last read is not current",
 };
 
 /**

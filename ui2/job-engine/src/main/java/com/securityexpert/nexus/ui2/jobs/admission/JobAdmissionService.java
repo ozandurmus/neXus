@@ -12,6 +12,7 @@ import com.securityexpert.nexus.ui2.jobs.diagnostic.F5BigIpRead;
 import com.securityexpert.nexus.ui2.jobs.discovery.DiscoveryRunReadPort;
 import com.securityexpert.nexus.ui2.jobs.discovery.DiscoveryRunSnapshot;
 import com.securityexpert.nexus.ui2.persistence.jobrecords.BackupJobAuthorization;
+import com.securityexpert.nexus.ui2.platform.ManagerReadsPaused;
 
 /**
  * Job admission (adjudication F4, F6): "a submission against a capability
@@ -37,6 +38,9 @@ import com.securityexpert.nexus.ui2.persistence.jobrecords.BackupJobAuthorizatio
  *       (EC-J1) and, through {@link #submitTopologyMeasurement} only, the four topology measurements. Re-checked again
  *       at claim time (F6's second enforcement point) because a device can
  *       be disabled, or degrade, between admission and claim.</li>
+ *   <li><b>The manager's reads are not paused</b> (V458) -- the database guard on {@code jobs} refuses the row when the
+ *       target device, or the manager a discovery run reads, is paused; answered {@code MANAGER_READS_PAUSED}. It covers
+ *       every job type, this service's and any direct insert alike.</li>
  *   <li><b>Idempotency</b> (C2 §2.3) -- a client-supplied key that already
  *       names a job returns {@link AdmissionResult.Deduplicated} rather
  *       than creating a second row; no key is server-generated
@@ -169,11 +173,16 @@ public final class JobAdmissionService {
         String jobId = UUID.randomUUID().toString();
 
         String actionClass = Capability.moreSevere(capability.get().resolvedActionClassOrDeclaredClass(), classFloor).id();
-        Optional<String> created = authorization == null
-                ? repository.createRequestedIfAbsent(jobId, idempotencyKey, capabilityId, targetDeviceId, actionClass,
-                        actorFingerprint, actionId)
-                : repository.createBackupRequestedIfAbsent(jobId, idempotencyKey, capabilityId, targetDeviceId, actionClass,
-                        actorFingerprint, actionId, authorization);
+        Optional<String> created;
+        try {
+            created = authorization == null
+                    ? repository.createRequestedIfAbsent(jobId, idempotencyKey, capabilityId, targetDeviceId, actionClass,
+                            actorFingerprint, actionId)
+                    : repository.createBackupRequestedIfAbsent(jobId, idempotencyKey, capabilityId, targetDeviceId, actionClass,
+                            actorFingerprint, actionId, authorization);
+        } catch (ManagerReadsPaused paused) {
+            return managerReadsPaused();
+        }
         if (created.isPresent()) {
             com.securityexpert.nexus.ui2.platform.metrics.NexusMetrics.recordJobState(capabilityId, "REQUESTED");
             return new AdmissionResult.Admitted(created.get());
@@ -200,8 +209,12 @@ public final class JobAdmissionService {
                 || F5BigIpRead.VENDOR.equals(device.get().vendorHint())) {
             return new AdmissionResult.Refused("DEVICE_NOT_ELIGIBLE", "diagnostic target is not enrolled and enabled");
         }
-        return repository.createDiagnosticIfAllowed(UUID.randomUUID().toString(), idempotencyKey, targetDeviceId,
-                port, actorFingerprint, actionId);
+        try {
+            return repository.createDiagnosticIfAllowed(UUID.randomUUID().toString(), idempotencyKey, targetDeviceId,
+                    port, actorFingerprint, actionId);
+        } catch (ManagerReadsPaused paused) {
+            return managerReadsPaused();
+        }
     }
 
     /**
@@ -249,8 +262,13 @@ public final class JobAdmissionService {
                 : UUID.randomUUID().toString();
         String jobId = UUID.randomUUID().toString();
 
-        Optional<String> created = repository.createRequestedIfAbsentForRun(jobId, idempotencyKey, capabilityId,
-                targetRunId, capability.get().resolvedActionClassOrDeclaredClass().id(), actorFingerprint, actionId);
+        Optional<String> created;
+        try {
+            created = repository.createRequestedIfAbsentForRun(jobId, idempotencyKey, capabilityId,
+                    targetRunId, capability.get().resolvedActionClassOrDeclaredClass().id(), actorFingerprint, actionId);
+        } catch (ManagerReadsPaused paused) {
+            return managerReadsPaused();
+        }
         if (created.isPresent()) {
             com.securityexpert.nexus.ui2.platform.metrics.NexusMetrics.recordJobState(capabilityId, "REQUESTED");
             return new AdmissionResult.Admitted(created.get());
@@ -260,5 +278,10 @@ public final class JobAdmissionService {
                 .orElse(new AdmissionResult.Refused("IDEMPOTENCY_KEY_CONFLICT",
                         "a job already exists for idempotency_key=" + idempotencyKey
                                 + " but it could not be re-read"));
+    }
+
+    /** V458: the reads of the target's (or the run's) manager are paused; the database guard refused the job row. */
+    private static AdmissionResult managerReadsPaused() {
+        return new AdmissionResult.Refused(ManagerReadsPaused.CODE, ManagerReadsPaused.MESSAGE);
     }
 }

@@ -38,6 +38,11 @@ public final class PersistenceJobLeaseRepository implements JobLeaseRepository {
     }
 
     @Override
+    public boolean managerReadsPaused(String jobId) {
+        return dao.managerReadsPaused(jobId);
+    }
+
+    @Override
     public List<ClaimedJob> findExpiredCancellationRequests() {
         return dao.findExpiredCancellationRequests().stream().map(r -> new ClaimedJob(r.jobId(), r.leaseEpoch())).toList();
     }

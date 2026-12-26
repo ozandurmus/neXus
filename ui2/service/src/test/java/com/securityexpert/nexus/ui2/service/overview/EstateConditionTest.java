@@ -50,4 +50,14 @@ class EstateConditionTest {
         assertThat(OverviewService.estateCondition(null, false)).isEqualTo("ageing");
         assertThat(OverviewService.estateCondition(new DeviceCriticals(0, 1, 3, 20), true)).isEqualTo("partly_assessed");
     }
+
+    /** V458: old only because reads are paused means it was still within 24 h when they were paused. */
+    @Test
+    void anOldReadIsBlamedOnThePauseOnlyWhenItWasFreshAtThePause() {
+        java.time.Instant paused = java.time.Instant.parse("2026-12-26T02:00:00Z");
+        assertThat(OverviewService.agedByPause(paused.minusSeconds(3_600), paused)).isTrue();
+        assertThat(OverviewService.agedByPause(paused.minusSeconds(86_401), paused)).isFalse();
+        assertThat(OverviewService.agedByPause(null, paused)).isFalse();
+        assertThat(OverviewService.agedByPause(paused.minusSeconds(3_600), null)).isFalse();
+    }
 }

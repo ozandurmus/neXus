@@ -187,6 +187,10 @@ public final class ScriptRunDispatchService {
             return new StartOutcome.Refused(404, "SCRIPT_RUN_NOT_FOUND");
         }
         ScriptRunRecord run = runOpt.get();
+        // V458: a run queued before a manager it targets was paused gets no session and no credential.
+        if (repository.managerReadsPaused(jobId)) {
+            return new StartOutcome.Refused(409, com.securityexpert.nexus.ui2.platform.ManagerReadsPaused.CODE);
+        }
         if (!ScriptExecutionJob.isAllowedRunAs(run.runAs())) {
             return new StartOutcome.Refused(409, "SCRIPT_RUN_AS_NOT_ALLOWED");
         }
