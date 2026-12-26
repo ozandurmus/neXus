@@ -57,7 +57,9 @@ public final class PolicyLookupController {
             if (snapshot.isEmpty()) return error(HttpStatus.NOT_FOUND);
             boolean masked = PrivacyMaskingResponseBodyAdvice.isReplayViewer(request);
             // Schedules are judged on the unmasked joined objects (only the decision to skip uses them); the result carries rule rows only.
-            result = PolicyLookup.evaluate(masked ? searchable(snapshot.get()) : snapshot.get(), query, 250000, Instant.now(), policies.scheduleObjects(snapshot.get()), policies.horizon());
+            var bounds = policies.memberBounds(snapshot.get());
+            result = PolicyLookup.evaluate(masked ? searchable(snapshot.get()) : snapshot.get(), query, 250000, Instant.now(), policies.scheduleObjects(snapshot.get()), policies.horizon(),
+                masked ? masked(bounds) : bounds);
         } finally { permit.close(); }
         try {
             // Append-only authorization audit includes the completed read's masked context; database supplies time.
@@ -69,6 +71,13 @@ public final class PolicyLookupController {
                 Optional.of("policy_lookup"), Optional.of(evidence), Optional.empty());
         } catch (JsonProcessingException | RuntimeException failure) { return error(HttpStatus.SERVICE_UNAVAILABLE); }
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(result);
+    }
+    /** The bounds in the addresses a masked query is written in: the same masking the object values go through. */
+    private Map<String, ClusterMemberBounds.Bound> masked(Map<String, ClusterMemberBounds.Bound> bounds) {
+        Map<String, ClusterMemberBounds.Bound> out = new HashMap<>();
+        bounds.forEach((id, bound) -> out.put(id, new ClusterMemberBounds.Bound(
+            bound.addresses().stream().map(ips::maskText).toList(), bound.readOn())));
+        return out;
     }
     private PolicySnapshot searchable(PolicySnapshot snapshot) {
         // Match the rule viewer's visible addresses/zones while retaining opaque evaluation-scope identity.

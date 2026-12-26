@@ -8,6 +8,7 @@ import com.securityexpert.nexus.ui2.persistence.zonematrix.ZoneMatrixRepository;
 import com.securityexpert.nexus.ui2.persistence.zonematrix.ZoneMatrixRepository.Version;
 import com.securityexpert.nexus.ui2.persistence.zonematrix.ZoneMatrixRunRepository;
 import com.securityexpert.nexus.ui2.policy.PolicySnapshot;
+import com.securityexpert.nexus.ui2.service.policy.ClusterMemberBounds;
 import com.securityexpert.nexus.ui2.service.policy.PolicyPrivacy;
 import com.securityexpert.nexus.ui2.service.policy.PolicyQueryService;
 import com.securityexpert.nexus.ui2.service.policy.ZoneMatrixPolicyBridge;
@@ -43,6 +44,18 @@ public final class ZoneMatrixService {
     public interface PolicyCatalog {
         List<Map<String, Object>> catalogViews();
         Optional<PolicySnapshot> find(String policyId);
+    }
+    /**
+     * A catalog that also gives the cluster members' address bounds. They come from the device inventory, not from the
+     * policy store, so they are not part of {@link PolicyCatalog} (ZM-8: two reads of the policy store).
+     */
+    public interface InventoryPolicyCatalog extends PolicyCatalog {
+        /** The bounds for one evaluation of this snapshot. */
+        Map<String, ClusterMemberBounds.Bound> memberBounds(PolicySnapshot snapshot);
+    }
+    /** The catalog's cluster bounds; none when it has no inventory. */
+    static Map<String, ClusterMemberBounds.Bound> memberBounds(PolicyCatalog catalog, PolicySnapshot snapshot) {
+        return catalog instanceof InventoryPolicyCatalog inventory ? inventory.memberBounds(snapshot) : Map.of();
     }
     /** How much of a version the caller may see (section 3.4 and 8.2). */
     public enum View {
@@ -154,10 +167,13 @@ public final class ZoneMatrixService {
 
     private static PolicyCatalog wrapCatalog(PolicyQueryService policies) {
         if (policies == null) return null;
-        return new PolicyCatalog() {
+        return new InventoryPolicyCatalog() {
             @Override public List<Map<String, Object>> catalogViews() { return policies.catalogViews(); }
             @Override public Optional<PolicySnapshot> find(String policyId) {
                 return policies.find(policyId).map(s -> ZoneMatrixPolicyBridge.withDomainObjects(policies, s));
+            }
+            @Override public Map<String, ClusterMemberBounds.Bound> memberBounds(PolicySnapshot snapshot) {
+                return policies.memberBounds(snapshot);
             }
         };
     }
@@ -1198,7 +1214,7 @@ public final class ZoneMatrixService {
         ZoneMatrixEvaluator.CompiledVersion compiled = ZoneMatrixEvaluator.compile(
                 version.versionId(), version.number(), parsedContent);
         ZoneMatrixEvaluator.EvaluationResult result = ZoneMatrixEvaluator.evaluate(
-                snapshot, compiled, clock.instant());
+                snapshot, compiled, clock.instant(), memberBounds(policyCatalog, snapshot));
 
         LOG.info("zone_matrix_evaluated policy_id={} vendor={} version_id={} version_number={} content_sha256={} coverage={} evaluated={} violation={} compliant={} not_evaluable={} unknown={} not_applicable={} gaps={} duration_ms={}",
                 result.policyId(),
@@ -1239,7 +1255,8 @@ public final class ZoneMatrixService {
         try {
             ZoneMatrixContent parsed = content(version);
             ZoneMatrixEvaluator.CompiledVersion compiled = ZoneMatrixEvaluator.compile(version.versionId(), version.number(), parsed);
-            ZoneMatrixEvaluator.EvaluationResult result = ZoneMatrixEvaluator.evaluate(hypothetical, compiled, clock.instant());
+            ZoneMatrixEvaluator.EvaluationResult result = ZoneMatrixEvaluator.evaluate(hypothetical, compiled, clock.instant(),
+                    memberBounds(policyCatalog, hypothetical));
             out.put("versionNumber", version.number());
             out.put("contentSha256", compiled.citation().contentSha256());
             if (!result.evaluated()) {

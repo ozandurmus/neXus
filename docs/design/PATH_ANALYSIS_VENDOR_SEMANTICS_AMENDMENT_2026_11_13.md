@@ -61,15 +61,22 @@ new device command. Like D-1, this is a PO risk decision, not a vendor citation.
 
 | Id | Claim | Basis | Grade | Used as |
 |---|---|---|---|---|
-| A0-G2 | A `gateway` object without the completeness marker and without members matches at most its main `ipv4-address` and every IPv4 address (member and cluster virtual) in its members' latest inventory runs | PO approval (2026-12-26) | PO DECISION (no vendor statement) | an upper bound in Source reach only: passes a rule over; never a match, never a cover, never the rule's own verdict |
+| A0-G2 | A `gateway` object without the completeness marker and without members matches at most its main `ipv4-address` and every IPv4 address (member and cluster virtual) in its members' latest inventory runs | PO approval (2026-12-26) | PO DECISION (no vendor statement) | an upper bound in the readers listed below: passes a rule over; never a match, never a cover, never the rule's own verdict |
 
 Fail-closed: the bound exists only when at least two enrolled Check Point devices report the object's main address as a
 cluster virtual address in their latest run; every such run is at most 48 h old and has no not-collected marker; each
 holds the address in one context only (a run with several contexts counts through that context alone); and they list the
 same virtual addresses. An object with `gateway-addresses: complete` is unchanged. A negated cell takes no bound from this
-source. The stored snapshot is not changed. A decided result of a rule passed over this way says "the cluster's own
-addresses, read from its members on <date>" (the oldest of the runs). Data: the stored device inventory; no new command.
-Not used by the policy shadowing analysis (`PolicyNormalization`) or the zone matrix.
+source. The stored snapshot is not changed. Where Source reach shows a rule passed over this way it says "the cluster's
+own addresses, read from its members on <date>" (the oldest of the runs). Data: the stored device inventory; no new
+command.
+
+Readers (extended 2026-12-26 by the lane brief G2866-D141, under the same approval; no new source, condition, command or
+collection): Source reach; the policy shadowing analysis (`PolicyNormalization` partial priors only); Trace and the
+policy lookup for Check Point rules; the zone matrix (rule address cells and the check of the other ordered layers). The
+bound never proves a match, a cover, a shadow, a duplicate or an unused object; a port form `>N` stays unresolved; a zone
+matrix cell it bounds is never compliant and keeps "gateway object address list not marked complete". Not read by NAT
+evaluation, cutover assessment, offline log analysis, rule tightening or the cleanup proposal engine's own runs.
 
 ## Section D6 (2026-11-14) — application default ports in the legacy analysis
 

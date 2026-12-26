@@ -5,6 +5,7 @@ import java.util.Optional;
 
 import com.securityexpert.nexus.ui2.persistence.policy.PolicyCollectionRepository;
 import com.securityexpert.nexus.ui2.policy.PolicySnapshot;
+import com.securityexpert.nexus.ui2.service.policy.ClusterMemberBounds;
 import com.securityexpert.nexus.ui2.policy.PolicySnapshot.PolicyObject;
 import java.util.Map;
 
@@ -30,6 +31,14 @@ public interface PathPolicyCatalog {
      */
     default Map<String, PolicyObject> scheduleObjects(PolicySnapshot snapshot) {
         return null;
+    }
+
+    /**
+     * The cluster members' address bounds for one query at {@code now}, so the inventory is read once per query; none when a
+     * catalog has no inventory.
+     */
+    default ClusterMemberBounds clusterBounds(java.time.Instant now) {
+        return ClusterMemberBounds.none();
     }
 
     /** How far ahead a schedule end counts as "expiring" for one query (the stored setting); the default 14 days when a catalog does not know it. */

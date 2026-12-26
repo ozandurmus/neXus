@@ -7,6 +7,7 @@ import java.util.Optional;
 
 import com.securityexpert.nexus.ui2.persistence.policy.PolicyCollectionRepository;
 import com.securityexpert.nexus.ui2.policy.PolicySnapshot;
+import com.securityexpert.nexus.ui2.service.policy.ClusterMemberBounds;
 import com.securityexpert.nexus.ui2.service.policy.PolicyFirewallNames;
 import com.securityexpert.nexus.ui2.service.policy.PolicyQueryService;
 
@@ -42,6 +43,11 @@ public final class StoredPathPolicyCatalog implements PathPolicyCatalog {
     @Override
     public List<PolicyCollectionRepository.TargetBinding> bindings(String policyId) {
         return collections.targetBindings(policyId);
+    }
+
+    @Override
+    public ClusterMemberBounds clusterBounds(java.time.Instant now) {
+        return policies.clusterBounds(now);
     }
 
     @Override
