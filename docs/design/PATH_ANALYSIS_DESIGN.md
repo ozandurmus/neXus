@@ -132,6 +132,19 @@ with the ingress and egress interface names (`FGT_IMPLICIT_DENY`, `FGT_INTRAZONE
 central SNAT (A0-FG-21) and policy-mode SNAT (A0-FG-22) are not evaluated, so any VIP, central SNAT or reachable policy
 SNAT rule that may touch the tuple makes the hop UNKNOWN (`NAT_UNKNOWN`, NAT reason `FGT_NAT_NOT_EVALUATED`).
 
+Amendment 2026-12-26 (PO, `PO_DECISION_RECORD_2026_12_26_PATH_START_FABRIC_WITHOUT_ROUTE.md`; it authorizes this one
+rule and no other). Inferred ingress on a source segment: a `FABRIC_VRF` candidate is set aside for the query when at
+least one other candidate is a firewall unit and the fabric's own first hop for the destination ends `NO_ROUTE`
+(contracts and service graphs included). Engineer reading of "`NO_ROUTE` is the only word that counts": the fabric's
+route table must be able to say so -- not flagged `FABRIC_EVIDENCE_INCOMPLETE`, not older than the inventory freshness
+limit, no unparseable row, not empty. Every other stop keeps the candidate. The existing rules then run on the remaining
+candidates; the ambiguity of unjoined segments is judged on their segments only. When nothing but fabrics holds the
+network nothing is set aside, and a switch candidate is never set aside. The answer carries ingress status
+`RESOLVED_FABRIC_WITHOUT_ROUTE_SET_ASIDE` (or keeps `AMBIGUOUS_INGRESS` when several candidates remain), names the
+set-aside fabric and adds the caveat `INGRESS_FABRIC_WITHOUT_ROUTE_SET_ASIDE`, so no such verdict is plain. The return
+walk starts by the same rule against the reply's destination (`RETURN_FABRIC_WITHOUT_ROUTE_SET_ASIDE`); a fabric that
+redirected the forward packet is kept.
+
 ## 5. Path engine
 
 Query, ingress, output contract: F§4.1, F§4.2, F§4.7, plus A's `executive_summary` block. IPv4 only. Source port not

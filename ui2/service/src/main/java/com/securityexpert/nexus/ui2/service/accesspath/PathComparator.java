@@ -16,6 +16,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.function.Function;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.securityexpert.nexus.ui2.accesspath.AccessPathEvaluator;
@@ -321,7 +322,25 @@ final class PathComparator {
         return new PairOutcome(pair.pairNo(), outcome, reason, path.outcome(), path.reason(), rule.outcome(), rule.reason(),
                 verdict.outcome(), result.verdict(), pair.verdict(), ours, theirs, stop.deviceId(), stop.context(),
                 stop.nextUnread(), old, pair.excludedUserRules() > 0, stop.kind(),
-                ambiguous ? json(candidates(result, graph, byNode)) : null);
+                startJson(ambiguous ? candidates(result, graph, byNode) : List.of(), setAside(result, graph)));
+    }
+
+    private static String startJson(List<StartCandidate> ambiguous, List<StartCandidate> setAside) {
+        List<StartCandidate> all = new ArrayList<>(ambiguous);
+        all.addAll(setAside);
+        return all.isEmpty() ? null : json(all);
+    }
+
+    /** The fabrics the answer set aside, at the start or for the reply: the assumption this pair's answer rests on. */
+    private static List<StartCandidate> setAside(PathResult result, TopologyGraph graph) {
+        List<PathResult.SetAside> found = new ArrayList<>(result.ingress().setAside());
+        result.branches().forEach(b -> found.addAll(b.returnPath().setAside()));
+        Map<String, StartCandidate> out = new LinkedHashMap<>();
+        for (PathResult.SetAside fabric : found) {
+            out.put(fabric.nodeId(), new StartCandidate(fabric.nodeId(), new UnitRef(FABRIC, fabric.unit().deviceId(),
+                    graph.node(fabric.nodeId()).map(TopologyGraph.Node::context).orElse(null)), List.of(), true));
+        }
+        return List.copyOf(out.values());
     }
 
     // ---- L1 -----------------------------------------------------------------------------------------------------
@@ -497,7 +516,12 @@ final class PathComparator {
     record BranchEnd(String verdict, String reason, UnitRef at, String nextHopIsUnreadDevice) {
     }
 
-    record StartCandidate(String nodeId, UnitRef unit, List<BranchEnd> ends) {
+    /**
+     * {@code setAside}: a fabric without a route that was not taken as a start (PO 2026-12-26); it has no ends. Stored only
+     * when true, so a comparison without the assumption is stored as before.
+     */
+    record StartCandidate(String nodeId, UnitRef unit, List<BranchEnd> ends,
+            @JsonInclude(JsonInclude.Include.NON_DEFAULT) boolean setAside) {
     }
 
     private static Stop stop(PathResult result, Map<String, Firewall> byNode) {
@@ -562,7 +586,7 @@ final class PathComparator {
                     : own.isEmpty() ? graph.node(candidate.nodeId()).map(n -> new UnitRef(kind(n.kind().name()),
                             n.activeMemberDeviceId().orElse(null), n.context())).orElse(null)
                     : unit(own.get(0).hops().get(0));
-            out.add(new StartCandidate(candidate.nodeId(), unit, List.copyOf(ends)));
+            out.add(new StartCandidate(candidate.nodeId(), unit, List.copyOf(ends), false));
         }
         return out;
     }
@@ -575,8 +599,17 @@ final class PathComparator {
         }
     }
 
-    /** The stored start candidates of a pair; empty when the start was not ambiguous. */
+    /** The start candidates of a pair; empty when the start was not ambiguous. */
     static List<StartCandidate> startCandidates(PairOutcome pair) {
+        return stored(pair).stream().filter(c -> !c.setAside()).toList();
+    }
+
+    /** The fabrics a pair's answer set aside; empty when it rests on no such assumption. */
+    static List<StartCandidate> setAsideFabrics(PairOutcome pair) {
+        return stored(pair).stream().filter(StartCandidate::setAside).toList();
+    }
+
+    private static List<StartCandidate> stored(PairOutcome pair) {
         if (pair.startCandidates() == null) return List.of();
         try {
             return List.of(MAPPER.readValue(pair.startCandidates(), StartCandidate[].class));

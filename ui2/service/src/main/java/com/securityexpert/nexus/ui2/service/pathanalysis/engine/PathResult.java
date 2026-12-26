@@ -35,11 +35,25 @@ public record PathResult(PathQuery query, String topologySnapshotId, Instant com
         branches = List.copyOf(branches);
     }
 
-    /** How the first hop was found: {@code GIVEN} (hint) or {@code INFERRED}; {@code status} RESOLVED or a reason. */
-    public record Ingress(String mode, String status, List<IngressCandidate> candidates) {
+    /**
+     * How the first hop was found: {@code GIVEN} (hint) or {@code INFERRED}; {@code status} RESOLVED,
+     * {@code RESOLVED_FABRIC_WITHOUT_ROUTE_SET_ASIDE} or a reason. {@code setAside}: fabrics that hold the source network
+     * and were not taken as a start; they are not among the {@code candidates}.
+     */
+    public record Ingress(String mode, String status, List<IngressCandidate> candidates, List<SetAside> setAside) {
         public Ingress {
             candidates = List.copyOf(candidates);
+            setAside = List.copyOf(setAside);
         }
+
+        public Ingress(String mode, String status, List<IngressCandidate> candidates) {
+            this(mode, status, candidates, List.of());
+        }
+    }
+
+    /** A fabric VRF set aside as a start because it has no route to the other end; named like a fabric hop. */
+    public record SetAside(String nodeId, Optional<String> attachmentId, Optional<String> segmentId,
+            Optional<String> routingTable, RoutingUnit unit) {
     }
 
     public record IngressCandidate(String nodeId, Optional<String> attachmentId, Optional<String> segmentId) {
@@ -171,9 +185,14 @@ public record PathResult(PathQuery query, String topologySnapshotId, Instant com
      * crosses a stateful unit the forward path did not, or skips one it did), INCOMPLETE (the walk ended without
      * proving either) or NOT_COMPUTED.
      */
-    public record ReturnPath(String status, String reason, List<ReturnBranch> branches) {
+    public record ReturnPath(String status, String reason, List<ReturnBranch> branches, List<SetAside> setAside) {
         public ReturnPath {
             branches = List.copyOf(branches);
+            setAside = List.copyOf(setAside);
+        }
+
+        public ReturnPath(String status, String reason, List<ReturnBranch> branches) {
+            this(status, reason, branches, List.of());
         }
 
         public static ReturnPath notComputed(String reason) {

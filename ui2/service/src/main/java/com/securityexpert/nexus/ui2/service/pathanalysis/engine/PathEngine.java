@@ -31,6 +31,7 @@ import com.securityexpert.nexus.ui2.service.pathanalysis.engine.PathResult.Retur
 import com.securityexpert.nexus.ui2.service.pathanalysis.engine.PathResult.ReturnPath;
 import com.securityexpert.nexus.ui2.service.pathanalysis.engine.PathResult.RouteUsed;
 import com.securityexpert.nexus.ui2.service.pathanalysis.engine.PathResult.Security;
+import com.securityexpert.nexus.ui2.service.pathanalysis.engine.PathResult.SetAside;
 import com.securityexpert.nexus.ui2.service.pathanalysis.topology.FabricModel;
 import com.securityexpert.nexus.ui2.service.pathanalysis.topology.Ipv4Prefix;
 import com.securityexpert.nexus.ui2.service.pathanalysis.topology.TopologyGraph;
@@ -85,6 +86,11 @@ import com.securityexpert.nexus.ui2.service.report.Freshness;
  * per VRF, and the return walk takes the same detour. With contract evaluation on, every routed entry into a fabric VRF
  * also carries what its contracts let through ({@link FabricContractStep}) on that hop only: it changes no route, no
  * hop verdict and no path verdict.</p>
+ *
+ * <p><b>A fabric without a route is not a start next to a firewall</b> (PO 2026-12-26, design §4 amendment). When the
+ * source network is on a firewall and in an ACI fabric, and the fabric's own first hop ends {@code NO_ROUTE} for the
+ * destination on evidence that is complete and fresh, the fabric is set aside and the answer carries the assumption. Any
+ * other stop of the fabric keeps it: unknown is not absence. The return walk starts by the same rule.</p>
  *
  * <p><b>Bounds.</b> Hop limit, loop detection on (unit, packet), a work budget counting unit visits forward and back.
  * Bad data never throws: an unexpected failure is {@code UNKNOWN (ENGINE_DATA_ERROR)} with no detail, so no value can
@@ -274,17 +280,24 @@ public final class PathEngine {
                     found = new ArrayList<>(gateways);
                 }
                 found.sort(Comparator.comparing((Start st) -> st.node().nodeId()));
+                List<Start> aside = fabricsWithoutRoute(found);
+                found.removeAll(aside);
+                List<SetAside> setAside = aside.stream().map(st -> setAside(st.node(), st.ingress())).toList();
                 List<IngressCandidate> candidates = found.stream().map(st -> candidate(st.node(), st.ingress())).toList();
-                if (longest.size() > 1) {
+                // With a fabric set aside, only the segments of what remains can still be in doubt.
+                boolean unjoined = aside.isEmpty() ? longest.size() > 1
+                        : found.stream().map(st -> st.ingress().orElseThrow().segmentId()).distinct().count() > 1;
+                if (unjoined) {
                     // Equally specific segments that were never joined (duplicate private prefix, design §4): which one
                     // the source sits on is not known. Nothing is joined and nothing is guessed -- every candidate is
                     // traced, and result() keeps the verdict only when every candidate gives the same decided one.
                     starts.addAll(found);
                     candidatesMustAgree = true;
-                    return new Ingress(INFERRED, AMBIGUOUS_INGRESS, candidates);
+                    return new Ingress(INFERRED, AMBIGUOUS_INGRESS, candidates, setAside);
                 }
                 starts.addAll(found);
-                return new Ingress(INFERRED, "RESOLVED", candidates);
+                return new Ingress(INFERRED, aside.isEmpty() ? "RESOLVED" : RESOLVED_FABRIC_WITHOUT_ROUTE_SET_ASIDE,
+                        candidates, setAside);
             }
             // Behind a cloud: the units holding the most specific non-default route toward the source into a cloud.
             int best = 0;
@@ -330,6 +343,43 @@ public final class PathEngine {
 
         private static IngressCandidate candidate(Node node, Optional<Attachment> on) {
             return new IngressCandidate(node.nodeId(), on.map(Attachment::attachmentId), on.map(Attachment::segmentId));
+        }
+
+        private static SetAside setAside(Node node, Optional<Attachment> on) {
+            return new SetAside(node.nodeId(), on.map(Attachment::attachmentId), on.map(Attachment::segmentId),
+                    node.routingTable(), routingUnit(node).orElseThrow());
+        }
+
+        private static boolean firewall(Node node) {
+            return node.kind() == NodeKind.ROUTING_CONTEXT || node.kind() == NodeKind.CLUSTER_UNIT;
+        }
+
+        /**
+         * The fabric starts to leave out: only beside a firewall, and only when the fabric's own first hop (contracts and
+         * service graphs included) ends {@code NO_ROUTE} for the destination.
+         */
+        private List<Start> fabricsWithoutRoute(List<Start> found) {
+            if (found.stream().noneMatch(st -> firewall(st.node()))) {
+                return List.of();
+            }
+            Tuple tuple = new Tuple(query.source(), query.destination(), query.protocol(), query.destinationPort());
+            return found.stream().filter(st -> provenNoRoute(st.node(), host(tuple.destination()))
+                    && evaluate(st.node(), st.ingress(), tuple, 1, false, false).stream()
+                            .allMatch(c -> c.step() instanceof Stop stop && NO_ROUTE.equals(stop.reason()))).toList();
+        }
+
+        /**
+         * A fabric VRF whose routes hold nothing for the address, on a route table that can be trusted to say so: routes
+         * collected, every routing class read and placed, not stale, no unparseable row. Anything less is UNKNOWN.
+         */
+        private boolean provenNoRoute(Node node, long address) {
+            if (node.kind() != NodeKind.FABRIC_VRF || node.routes().isEmpty()
+                    || node.flags().contains(NodeFlag.FABRIC_EVIDENCE_INCOMPLETE)
+                    || routingUnit(node).orElseThrow().evidenceAt().plus(Freshness.STALE_AFTER).isBefore(computedAt)) {
+                return false;
+            }
+            RouteLookup.Result lookup = RouteLookup.lookup(node, address);
+            return lookup.routes().isEmpty() && lookup.taints().isEmpty();
         }
 
         // ---- forward walk ------------------------------------------------------------------------------------------
@@ -1135,6 +1185,9 @@ public final class PathEngine {
                     verdict = anyUnknown || routingOnly ? UNKNOWN : ALLOWED;
                     reason = anyUnknown ? UNKNOWN_HOP : routingOnly ? NO_FIREWALL_ON_PATH : ALL_HOPS_ALLOWED;
                     returnPath = returnPath(f);
+                    if (!returnPath.setAside().isEmpty()) {
+                        caveats.add(RETURN_FABRIC_WITHOUT_ROUTE_SET_ASIDE);
+                    }
                     if (ASYMMETRIC.equals(returnPath.status())) {
                         warnings.add(OUT_OF_STATE_DROP_LIKELY);
                         if (ALLOWED.equals(verdict)) {
@@ -1194,8 +1247,16 @@ public final class PathEngine {
             List<ReturnBranch> branches = new ArrayList<>();
             int[] started = {0};
             Set<String> seen = new HashSet<>();
-            for (Attachment a : attachmentsOn(delivered.segmentId())) {
-                if (cloud(a.nodeId()) || standby(a.segmentId(), a.nodeId()) || !seen.add(a.nodeId())) {
+            List<Attachment> from = attachmentsOn(delivered.segmentId()).stream()
+                    .filter(a -> !cloud(a.nodeId()) && !standby(a.segmentId(), a.nodeId()) && seen.add(a.nodeId())).toList();
+            // The same rule as for the start: a fabric with no route back is not where the reply starts beside a firewall.
+            // One that redirected on the way there sends the reply to its service device, so it has somewhere to send it.
+            boolean besideFirewall = from.stream().anyMatch(a -> firewall(nodes.get(a.nodeId())));
+            List<SetAside> setAside = new ArrayList<>();
+            for (Attachment a : from) {
+                Node node = nodes.get(a.nodeId());
+                if (besideFirewall && !back.containsKey(a.nodeId()) && provenNoRoute(node, host(last.source()))) {
+                    setAside.add(setAside(node, Optional.of(a)));
                     continue;
                 }
                 if (started[0]++ >= limits.maxBranches()) {
@@ -1205,13 +1266,13 @@ public final class PathEngine {
                         back, Set.of(), forwardUnits, branches, started);
             }
             if (branches.isEmpty()) {
-                return new ReturnPath(INCOMPLETE, INGRESS_NOT_FOUND, List.of());
+                return new ReturnPath(INCOMPLETE, INGRESS_NOT_FOUND, List.of(), setAside);
             }
             String status = branches.stream().anyMatch(b -> ASYMMETRIC.equals(b.status())) ? ASYMMETRIC
                     : branches.stream().allMatch(b -> SYMMETRIC.equals(b.status())) ? SYMMETRIC : INCOMPLETE;
             String reason = branches.stream().filter(b -> b.status().equals(status)).map(ReturnBranch::termination)
                     .findFirst().orElse(status);
-            return new ReturnPath(status, reason, branches);
+            return new ReturnPath(status, reason, branches, setAside);
         }
 
         private void walkBack(Node node, String source, String destination, List<ReturnHop> hops, Set<String> visited,
@@ -1345,7 +1406,9 @@ public final class PathEngine {
             boolean candidatesAgree = false;
             if (branches.isEmpty()) {
                 verdict = UNKNOWN;
-                reason = "RESOLVED".equals(ingress.status()) ? (truncated ? ECMP_TRUNCATED : ANALYSIS_BUDGET) : ingress.status();
+                boolean resolved = "RESOLVED".equals(ingress.status())
+                        || RESOLVED_FABRIC_WITHOUT_ROUTE_SET_ASIDE.equals(ingress.status());
+                reason = resolved ? (truncated ? ECMP_TRUNCATED : ANALYSIS_BUDGET) : ingress.status();
             } else if (candidatesMustAgree) {
                 // Each candidate first hop answers on its own; the verdict stands only when every candidate was traced in
                 // full and all of them give the same decided verdict. Anything else stays UNKNOWN (AMBIGUOUS_INGRESS).
@@ -1377,6 +1440,9 @@ public final class PathEngine {
             if (candidatesAgree) {
                 caveats.add(INGRESS_CANDIDATES_AGREE);
             }
+            if (!ingress.setAside().isEmpty()) {
+                caveats.add(INGRESS_FABRIC_WITHOUT_ROUTE_SET_ASIDE);
+            }
             if (unitAddress(query.source())) {
                 caveats.add(SOURCE_IS_UNIT_ADDRESS);
             }
@@ -1399,7 +1465,7 @@ public final class PathEngine {
             Optional<Hop> blockingHop = firstBlock.flatMap(ref -> branches.stream()
                     .filter(b -> b.branchId().equals(ref.branchId())).findFirst()
                     .map(b -> b.hops().get(ref.hopIndex() - 1)));
-            String headline = headline(verdict, reason, branches, blockingHop, plain);
+            String headline = assumption(verdict, caveats) + headline(verdict, reason, branches, blockingHop, plain);
             var summary = new ExecutiveSummary(headline, blocking, unknown, asymmetric, branches.size(), truncated,
                     stale ? "STALE" : "CURRENT");
             return new PathResult(query, graph.snapshotId(), computedAt, verdict, reason, plain, dedupe(caveats),
@@ -1422,6 +1488,18 @@ public final class PathEngine {
                     || ALLOWED_TO_EDGE.equals(b.verdict())).count() + " of " + count + " branches allowed";
             default -> "Verdict is UNKNOWN (" + reason + ")";
         };
+    }
+
+    /** The words before a decided headline that rests on a set-aside fabric; template text, no name or address. */
+    private static String assumption(String verdict, List<String> caveats) {
+        if (UNKNOWN.equals(verdict)) {
+            return "";
+        }
+        if (caveats.contains(INGRESS_FABRIC_WITHOUT_ROUTE_SET_ASIDE)) {
+            return "Assuming the path starts at the firewall, not at an ACI fabric without a route: ";
+        }
+        return caveats.contains(RETURN_FABRIC_WITHOUT_ROUTE_SET_ASIDE)
+                ? "Assuming the reply starts at the firewall, not at an ACI fabric without a route: " : "";
     }
 
     private static String blockedBy(Hop hop) {

@@ -1,4 +1,4 @@
-import type { ApiError, PathBranch, PathHop, PathRule } from "../../../auth/adminApi";
+import type { ApiError, PathBranch, PathHop, PathResult, PathRule, PathSetAside } from "../../../auth/adminApi";
 import type { Tone } from "../../../ui-kit/tone";
 import { lookupRuleTimeLine } from "../policyRuleTime";
 
@@ -65,6 +65,9 @@ const WORDS: Readonly<Record<string, string>> = {
   INGRESS_CANDIDATES_AGREE: "Several ingress candidates were traced and all gave the same decided verdict, so the verdict does not depend on which one the source sits behind; the ingress itself stays ambiguous.",
   SOURCE_IS_UNIT_ADDRESS: "The source is an address an enrolled unit holds itself: the result traces a packet entering on that segment; the rules for traffic from the box itself are not modelled.",
   DESTINATION_IS_UNIT_ADDRESS: "The destination is an address an enrolled unit holds itself: traffic to the box is not modelled as such.",
+  RESOLVED_FABRIC_WITHOUT_ROUTE_SET_ASIDE: "The start is chosen: an ACI fabric holding the source network has no route to the destination and was set aside.",
+  INGRESS_FABRIC_WITHOUT_ROUTE_SET_ASIDE: "Assumption: an ACI fabric also holds the source network and has no route to the destination, so it was set aside and the path starts at the firewall.",
+  RETURN_FABRIC_WITHOUT_ROUTE_SET_ASIDE: "Assumption: an ACI fabric also holds the destination network and has no route back to the source, so it was set aside and the reply starts at the firewall.",
   // ---- terminations
   DELIVERED: "The packet reaches the destination segment.",
   EXITS_KNOWN_TOPOLOGY: "The path leaves the known topology (a cloud or an unmanaged next hop); nothing beyond is evaluated.",
@@ -235,6 +238,22 @@ export function explain(code: string): string {
  * route table was withheld). The termination alone ("no route") would read as a proven absence of a route, so the
  * specific reason is the one that is written.
  */
+/** The pill of a decided verdict that rests on a set-aside fabric. */
+export const ASSUMPTION_PILL = "Decided with an assumption";
+
+/**
+ * The assumption an answer rests on, one sentence per set-aside fabric with the fabric named as the device list names it
+ * (masked for a masked session by the server). Empty when nothing was set aside.
+ */
+export function assumptionLines(result: Pick<PathResult, "ingress" | "branches">): string[] {
+  const named = (a: PathSetAside) => `ACI fabric ${a.hostname ?? a.node_id}${a.routing_context ? ` (VRF ${a.routing_context})` : ""}`;
+  const start = (result.ingress.set_aside ?? []).map((a) =>
+    `Assumption: ${named(a)} also holds the source network and has no route to the destination; it was set aside and the path starts at the firewall.`);
+  const reply = result.branches.flatMap((b) => b.return_path?.set_aside ?? []).map((a) =>
+    `Assumption: ${named(a)} also holds the destination network and has no route back to the source; it was set aside and the reply starts at the firewall.`);
+  return [...new Set([...start, ...reply])];
+}
+
 export function branchEndCode(branch: Pick<PathBranch, "termination" | "verdict" | "verdict_reason">): string {
   const refined = branch.verdict === "UNKNOWN" && branch.termination === "NO_ROUTE"
     && (branch.verdict_reason === "ROUTE_TABLE_EMPTY" || branch.verdict_reason === "ACTIVE_MEMBER_UNPROVEN");
