@@ -144,25 +144,26 @@ public final class PolicyController {
     @GetMapping("/api/v2/policy/policies/{id}/rule-decisions")
     public ResponseEntity<?> ruleDecisions(@PathVariable String id, @RequestParam(defaultValue = "") String decision,
             @RequestParam(defaultValue = "0") int page, @RequestParam(defaultValue = "") String q,
-            @RequestParam(name = "days", required = false) Integer requestedDays, HttpServletRequest request) {
+            @RequestParam(name = "days", required = false) Integer requestedDays,
+            @RequestParam(defaultValue = "open-space") String order, HttpServletRequest request) {
         int days = unusedDays(requestedDays);
-        if (page < 0 || !validDecision(decision, q, days)) return error(HttpStatus.BAD_REQUEST);
+        if (page < 0 || !validDecision(decision, q, days) || !PolicyRuleDecisions.ORDERS.contains(order)) return error(HttpStatus.BAD_REQUEST);
         boolean masked = PrivacyMaskingResponseBodyAdvice.isReplayViewer(request);
-        return heavy.run(() -> policies.find(id).<ResponseEntity<?>>map(s -> ok(policies.ruleDecisions(s, decision, page, q, days, masked)))
+        return heavy.run(() -> policies.find(id).<ResponseEntity<?>>map(s -> ok(policies.ruleDecisions(s, decision, page, q, days, order, masked)))
             .orElseGet(() -> error(HttpStatus.NOT_FOUND)));
     }
     /** One decision list, or every assessed rule, as CSV; the body is masked in the service for AIView. */
     @GetMapping("/api/v2/policy/policies/{id}/rule-decisions.csv")
     public ResponseEntity<?> ruleDecisionsCsv(@PathVariable String id, @RequestParam(defaultValue = "") String decision,
             @RequestParam(defaultValue = "") String q, @RequestParam(name = "days", required = false) Integer requestedDays,
-            HttpServletRequest request) {
+            @RequestParam(defaultValue = "open-space") String order, HttpServletRequest request) {
         int days = unusedDays(requestedDays);
-        if (!validDecision(decision, q, days)) return error(HttpStatus.BAD_REQUEST);
+        if (!validDecision(decision, q, days) || !PolicyRuleDecisions.ORDERS.contains(order)) return error(HttpStatus.BAD_REQUEST);
         boolean masked = PrivacyMaskingResponseBodyAdvice.isReplayViewer(request);
         return heavy.run(() -> policies.find(id).<ResponseEntity<?>>map(s -> ResponseEntity.ok().cacheControl(CacheControl.noStore())
             .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=policy-rule-decisions.csv")
             .contentType(MediaType.parseMediaType("text/csv;charset=UTF-8"))
-            .body(policies.ruleDecisionsCsv(s, decision, q, days, masked))).orElseGet(() -> error(HttpStatus.NOT_FOUND)));
+            .body(policies.ruleDecisionsCsv(s, decision, q, days, order, masked))).orElseGet(() -> error(HttpStatus.NOT_FOUND)));
     }
     private static boolean validDecision(String decision, String q, int days) {
         return (decision.isEmpty() || PolicyRuleDecisions.CODES.contains(decision)) && q.length() <= 1000 && days >= 1 && days <= 36500;

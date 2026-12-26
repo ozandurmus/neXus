@@ -1880,12 +1880,17 @@ public final class PolicyQueryService {
      * {@code query} is matched against, as for the risky rules; the response itself is projected like every other one.
      */
     public PolicyResponse ruleDecisions(PolicySnapshot snapshot, String decision, int page, String query, int days, boolean masked) {
+        return ruleDecisions(snapshot, decision, page, query, days, PolicyRuleDecisions.ORDER_OPEN_SPACE, masked);
+    }
+    /** {@code order} is one of {@link PolicyRuleDecisions#ORDERS}. */
+    public PolicyResponse ruleDecisions(PolicySnapshot snapshot, String decision, int page, String query, int days, String order,
+            boolean masked) {
         Map<String, Object> body = new LinkedHashMap<>();
         String vendor = snapshot.metadata().vendor();
         body.put("vendor", vendor);
         if (!PolicyRuleDecisions.VENDORS.contains(vendor)) { body.put("supported", false); return new PolicyResponse(body); }
         var decided = decide(snapshot, days);
-        var rows = decisionRows(decided, decision, query, masked);
+        var rows = decisionRows(decided, decision, order, query, masked);
         var shownRows = rows.stream().skip((long) page * PolicyRuleDecisions.PAGE_SIZE).limit(PolicyRuleDecisions.PAGE_SIZE).toList();
         body.put("supported", true);
         body.put("collectedAt", snapshot.metadata().collectedAt());
@@ -1906,9 +1911,12 @@ public final class PolicyQueryService {
     }
     /** One decision list (every page, the same text filter), or every assessed rule, as CSV; masked like the JSON rows. */
     public byte[] ruleDecisionsCsv(PolicySnapshot snapshot, String decision, String query, int days, boolean masked) {
+        return ruleDecisionsCsv(snapshot, decision, query, days, PolicyRuleDecisions.ORDER_OPEN_SPACE, masked);
+    }
+    public byte[] ruleDecisionsCsv(PolicySnapshot snapshot, String decision, String query, int days, String order, boolean masked) {
         if (!PolicyRuleDecisions.VENDORS.contains(snapshot.metadata().vendor())) return PolicyRuleDecisions.csv(List.of(), List.of(), null);
         var decided = decide(snapshot, days);
-        var rows = decisionRows(decided, decision, query, masked);
+        var rows = decisionRows(decided, decision, order, query, masked);
         Map<String, Object> wrapper = new LinkedHashMap<>();
         wrapper.put("rows", rows.stream().map(PolicyRuleDecisions::row).toList());
         wrapper.put("objects", referencedObjects(decided.snapshot(), rows.stream().map(PolicyRuleDecisions.Entry::rule).toList()));
@@ -1928,8 +1936,8 @@ public final class PolicyQueryService {
         var dates = RuleReferenceDates.of(snapshot, () -> ruleHistory(snapshot));
         return new Decided(joined, PolicyRuleDecisions.evaluate(joined, hygiene.rules(), dates, sites, days), days, sites.state());
     }
-    private List<PolicyRuleDecisions.Entry> decisionRows(Decided decided, String decision, String query, boolean masked) {
-        var entries = decided.result().list(decision);
+    private List<PolicyRuleDecisions.Entry> decisionRows(Decided decided, String decision, String order, String query, boolean masked) {
+        var entries = decided.result().list(decision, order);
         if (query.isBlank()) return entries;
         return PolicyRiskyRules.filter(entries, PolicyRuleDecisions.Entry::rule, query, masked
             ? maskedFilterView(decided.snapshot(), entries.stream().map(PolicyRuleDecisions.Entry::rule).toList()) : decided.snapshot());

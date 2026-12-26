@@ -280,6 +280,9 @@ class PolicyCliParityTest {
             assertEquals("sort=time&order=desc", one(cli, seen, "policy-rules-csv", POLICY, "-", "-", "-", "time", "desc").query());
             assertEquals("logState=NOT_SEEN_IN_COVERED_PERIOD", one(cli, seen, "policy-show", POLICY, "-", "-", "-", "-", "-", "-", "NOT_SEEN_IN_COVERED_PERIOD").query());
             assertEquals("page=1&hitFilter=never&logState=UNKNOWN", one(cli, seen, "policy-show", POLICY, "1", "-", "never", "-", "-", "-", "UNKNOWN").query());
+            assertEquals("decision=DISABLE&order=rule", one(cli, seen, "policy-rule-decisions", POLICY, "DISABLE", "--order", "rule").query());
+            assertEquals("order=open-space", one(cli, seen, "policy-rule-decisions-csv", "--order", "open-space", POLICY).query());
+            assertNull(one(cli, seen, "policy-rule-decisions", POLICY).query());
             assertEquals("rule=R1&page=2", one(cli, seen, "policy-history", POLICY, "R1", "2").query());
             assertEquals("device=" + DEVICE, one(cli, seen, "policy-object", OBJECT, DEVICE).query());
             assertEquals("policy=" + POLICY, one(cli, seen, "policy-object", OBJECT, "-", POLICY).query());
@@ -407,7 +410,10 @@ class PolicyCliParityTest {
                 new String[] {"policy-domain-objects-csv", DOMAIN, "SRC-1", "-", "-", "-", "-", "-", "expired", "extra"},
                 new String[] {"policy-domain-object-usage", DOMAIN, "SRC-1"},
                 new String[] {"policy-domain-hits", "not-an-id", "SRC-1"},
-                new String[] {"policy-domain-hits", DOMAIN, "SRC-1", "1", "extra"});
+                new String[] {"policy-domain-hits", DOMAIN, "SRC-1", "1", "extra"},
+                new String[] {"policy-rule-decisions", POLICY, "--order"},
+                new String[] {"policy-rule-decisions", POLICY, "--order", "size"},
+                new String[] {"policy-rule-decisions-csv", POLICY, "--order", "rule", "--order", "rule"});
         PrintStream err = System.err;
         try {
             withServer(home, "{}", (cli, seen) -> {

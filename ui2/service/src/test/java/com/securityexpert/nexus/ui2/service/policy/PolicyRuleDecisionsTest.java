@@ -340,6 +340,80 @@ class PolicyRuleDecisionsTest {
         assertFalse(other.has("decisions"));
     }
 
+    @Test void theReasonCountsAddUpByTheFirstReason() {
+        var all = body(cp(rule(1, "any", "net8", "https", USED), rule(2, "host", "in8", "https", NEVER),
+            rule(3, "host", "host2", "https", NEVER), rule(4, "host3", "host2", "https", hits(5L, "2026-05-01T10:00:00Z")),
+            rule(5, "host2", "host3", "https", null)), "DISABLE", "payroll-none", false);
+        Map<String, List<String>> split = new LinkedHashMap<>();
+        for (JsonNode decision : all.path("decisions")) {
+            List<String> reasons = new ArrayList<>();
+            int sum = 0;
+            for (JsonNode reason : decision.path("reasons")) {
+                reasons.add(reason.path("id").asText() + "=" + reason.path("count").asInt());
+                sum += reason.path("count").asInt();
+            }
+            assertEquals(decision.path("count").asInt(), sum, decision.path("id").asText());
+            split.put(decision.path("id").asText(), reasons);
+        }
+        // The text filter matches nothing and the counts stay; a rule with two reasons counts once, under the first.
+        assertEquals(0, all.path("total").asInt());
+        assertEquals(List.of("NO_HIT_RECORDED=1", "LAST_HIT_OLD=1"), split.get("DISABLE"));
+        assertEquals(List.of("WIDE_SOURCE=1"), split.get("NARROW"));
+        assertEquals(List.of("COVERING_RULE_WILL_CHANGE=1"), split.get("WAIT"));
+        assertEquals(List.of("NOTHING_TO_DO=1"), split.get("KEEP"));
+        assertEquals(List.of(), split.get("CANNOT_TELL"));
+    }
+
+    @Test void orderRuleIsThePolicysOwnOrderAcrossSections() {
+        // The second section starts its numbers again: the order is the policy's, not the numbers'.
+        var snapshot = new PolicySnapshot(cp().metadata(), List.of(
+            new Section("s1", "Pre rules", "CP access layer", null,
+                List.of(asCollected(rule(5, "host", "host2", "https", USED)), asCollected(rule(6, "host3", "host2", "https", NEVER)))),
+            new Section("s2", "Post rules", "CP access layer", null,
+                List.of(asCollected(rule(1, "any", "host", "https", USED))))), objects());
+        java.util.function.BiFunction<String, String, List<String>> ids = (decision, order) -> {
+            List<String> out = new ArrayList<>();
+            mapper.valueToTree(query.ruleDecisions(snapshot, decision, 0, "", 90, order, false).body())
+                .path("rows").forEach(r -> out.add(r.path("ruleId").asText()));
+            return out;
+        };
+        assertEquals(List.of("r1", "r5", "r6"), ids.apply("", "open-space"));
+        assertEquals(List.of("r5", "r6", "r1"), ids.apply("", "rule"));
+        assertEquals(List.of("r6"), ids.apply("DISABLE", "rule"));
+        String csv = new String(query.ruleDecisionsCsv(snapshot, "", "", 90, "rule", false), StandardCharsets.UTF_8);
+        assertTrue(csv.split("\r\n")[1].startsWith("\"5\""), "the CSV takes the order too");
+    }
+
+    @Test void theRuleUidIsTheStoredOneNullWhenNoneAndMaskedLikeThePolicyRows() throws Exception {
+        String uid = String.join("-", "uid", "zeta", "0001");
+        var stored = rule(1, "host", "host2", "https", USED);
+        var with = new Rule(stored.id(), uid, stored.number(), stored.name(), true, stored.source(), stored.destination(),
+            stored.service(), stored.application(), stored.action(), stored.log(), stored.comment(), stored.extras(), stored.hitCounts());
+        var bare = rule(3, "host3", "host2", "https", USED);
+        var without = new Rule(bare.id(), "", bare.number(), bare.name(), true, bare.source(), bare.destination(), bare.service(),
+            bare.application(), bare.action(), bare.log(), bare.comment(), bare.extras(), bare.hitCounts());
+        var snapshot = cp(with, without);
+        var rows = decide(snapshot);
+        assertEquals(uid, rows.get("r1").path("ruleUid").asText());
+        assertTrue(rows.get("r3").has("ruleUid") && rows.get("r3").path("ruleUid").isNull());
+
+        // What the policy's own rule rows show AIView for the same stored value.
+        var policyRow = (Map<?, ?>) PolicyPrivacy.mask(Map.of("uuid", uid), "", names, ips);
+        var shown = mapper.valueToTree(PolicyPrivacy.mask(mapper.convertValue(
+            query.ruleDecisions(snapshot, "", 0, "", 90, false).body(), Map.class), "", names, ips));
+        Map<String, JsonNode> masked = new LinkedHashMap<>();
+        ((JsonNode) shown).path("rows").forEach(r -> masked.put(r.path("ruleId").asText(), r));
+        assertEquals(policyRow.get("uuid"), masked.get("r1").path("ruleUid").asText());
+        assertNotEquals(uid, masked.get("r1").path("ruleUid").asText());
+        assertTrue(masked.get("r3").path("ruleUid").isNull());
+
+        String csv = new String(query.ruleDecisionsCsv(snapshot, "", "", 90, false), StandardCharsets.UTF_8);
+        assertTrue(csv.contains("\"" + uid + "\""));
+        String safe = new String(query.ruleDecisionsCsv(snapshot, "", "", 90, true), StandardCharsets.UTF_8);
+        assertFalse(safe.contains(uid), "masked CSV keeps the manager's identifier");
+        assertTrue(safe.contains("\"" + policyRow.get("uuid") + "\""));
+    }
+
     @Test void theAiviewProjectionMasksNamesKeepsTheFixedWordsAndCannotBeProbed() throws Exception {
         var sites = ProtectedSites.of(List.of(network("198.51.100.0/24", SITE, null)), List.of(SITE));
         query.setProtectedSites(() -> sites);
@@ -378,11 +452,13 @@ class PolicyRuleDecisionsTest {
     @Test void theRoutesRefuseUnknownCodesAndPages() {
         var controller = new PolicyController(mock(PolicyQueryService.class));
         var request = mock(HttpServletRequest.class);
-        assertEquals(400, controller.ruleDecisions("p1", "BOGUS", 0, "", 90, request).getStatusCode().value());
-        assertEquals(400, controller.ruleDecisions("p1", "", -1, "", 90, request).getStatusCode().value());
-        assertEquals(400, controller.ruleDecisions("p1", "KEEP", 0, "", 0, request).getStatusCode().value());
-        assertEquals(400, controller.ruleDecisionsCsv("p1", "BOGUS", "", 90, request).getStatusCode().value());
-        assertEquals(404, controller.ruleDecisions("p1", "", 0, "", 90, request).getStatusCode().value());
+        assertEquals(400, controller.ruleDecisions("p1", "BOGUS", 0, "", 90, "rule", request).getStatusCode().value());
+        assertEquals(400, controller.ruleDecisions("p1", "", -1, "", 90, "open-space", request).getStatusCode().value());
+        assertEquals(400, controller.ruleDecisions("p1", "KEEP", 0, "", 0, "open-space", request).getStatusCode().value());
+        assertEquals(400, controller.ruleDecisionsCsv("p1", "BOGUS", "", 90, "rule", request).getStatusCode().value());
+        assertEquals(404, controller.ruleDecisions("p1", "", 0, "", 90, "rule", request).getStatusCode().value());
+        assertEquals(400, controller.ruleDecisions("p1", "", 0, "", 90, "size", request).getStatusCode().value());
+        assertEquals(400, controller.ruleDecisionsCsv("p1", "", "", 90, "", request).getStatusCode().value());
     }
 
     @Test void threeThousandRulesAreDecidedWithin2Seconds() {

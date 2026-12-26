@@ -66,11 +66,17 @@ final class PolicyCli {
             if (subLabel != null) out.append(" <").append(subLabel).append('>');
             for (int i = 0; i < query.length; i++) out.append(i < required ? " <" : " [").append(query[i]).append(i < required ? ">" : "]");
             if (name.equals(PROPOSAL) || name.equals(PROPOSAL_PREVIEW)) out.append(" [").append(ACROSS_SECTIONS_FLAG).append(']');
+            if (ORDERED.contains(name)) out.append(" [").append(ORDER_FLAG).append(' ').append(String.join("|", ORDERS)).append(']');
             return out.toString();
         }
     }
 
     private static final String[] NONE = {};
+
+    /** The commands that take {@link #ORDER_FLAG}, and its closed words (the server's {@code PolicyRuleDecisions.ORDERS}). */
+    private static final List<String> ORDERED = List.of("policy-rule-decisions", "policy-rule-decisions-csv");
+    private static final String ORDER_FLAG = "--order";
+    private static final List<String> ORDERS = List.of("open-space", "rule");
 
     /** Query name of the time-object state filter of {@code policy-domain-objects}. */
     private static final String SCHEDULE_STATE = "scheduleState";
@@ -157,6 +163,18 @@ final class PolicyCli {
             }
             args = kept.toArray(new String[0]);
         }
+        String order = null;
+        if (ORDERED.contains(command.name())) {
+            List<String> kept = new ArrayList<>(List.of(all));
+            int at = kept.indexOf(ORDER_FLAG);
+            if (at >= 0) {
+                if (at + 1 >= kept.size() || !ORDERS.contains(kept.get(at + 1))) throw new IllegalArgumentException("usage: " + command.usage());
+                order = kept.get(at + 1);
+                kept.subList(at, at + 2).clear();
+                if (kept.contains(ORDER_FLAG)) throw new IllegalArgumentException("usage: " + command.usage());
+                args = kept.toArray(new String[0]);
+            }
+        }
         if (args.length < command.minArgs() || args.length > command.maxArgs()) throw new IllegalArgumentException("usage: " + command.usage());
         if (command.name().equals(WHAT_IF)) {
             String policyId = SanitizerCli.id(args[1]);
@@ -205,6 +223,7 @@ final class PolicyCli {
             if (given) query.add(command.query()[i] + "=" + URLEncoder.encode(args[next], StandardCharsets.UTF_8));
         }
         if (acrossSections) query.add("acrossSections=true");
+        if (order != null) query.add("order=" + order);
         return NexusSessionCli.print(cli.call("GET", BASE + route + (query.isEmpty() ? "" : "?" + String.join("&", query)), null));
     }
 

@@ -288,6 +288,8 @@ public final class PolicyPrivacy {
         if (key.equals("decision") || key.equals("ruleDecision")) return PolicyRuleDecisions.CODES.contains(text) ? text : "UNKNOWN";
         if (key.equals("decisionReasons")) return PolicyRuleDecisions.REASONS.contains(text) ? text : "UNKNOWN";
         if (key.equals("decisionCautions")) return PolicyRuleDecisions.CAUTIONS.contains(text) ? text : "UNKNOWN";
+        // The rule decisions' copy of a rule's "uuid": the same pseudonym the policy's own rule rows show.
+        if (key.equals("ruleUid")) return names.maskPolicyName("uuid", text);
         if (key.equals("wideFields")) return PolicyRuleDecisions.FIELDS.contains(text) ? text : "UNKNOWN";
         if (key.equals("protectedSites")) return java.util.Arrays.stream(ProtectedSites.State.values()).anyMatch(s -> s.name().equals(text)) ? text : "UNREADABLE";
         if (key.equals("openSpace")) return text.matches("[0-9]{1,30}") ? text : null;

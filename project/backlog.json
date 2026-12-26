@@ -1106,6 +1106,15 @@
       "priority": "P1",
       "target": "docs/design/PO_DECISION_RECORD_2026_12_26_RULE_DECISIONS.md",
       "note": ""
+    },
+    {
+      "id": "TDB-P5",
+      "category": "technical_debt",
+      "title": "TDB-P5: rule object usage screen test fails now and then: it waits for a heading that is already there while loading",
+      "status": "planned",
+      "priority": "P4",
+      "target": "docs/design/ROOT_CAUSE_RECURRING_LEDGER_OBJECT_USAGE_TEST_2026_12_27.md",
+      "note": ""
     }
   ]
 }
