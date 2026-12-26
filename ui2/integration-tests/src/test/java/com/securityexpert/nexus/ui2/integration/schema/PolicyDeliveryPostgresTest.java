@@ -2,6 +2,8 @@ package com.securityexpert.nexus.ui2.integration.schema;
 
 import static org.junit.jupiter.api.Assertions.*;
 
+import java.time.Duration;
+import java.util.List;
 import java.util.Map;
 
 import org.jooq.SQLDialect;
@@ -14,7 +16,9 @@ import com.securityexpert.nexus.ui2.integration.support.Ui2Rows;
 import com.securityexpert.nexus.ui2.persistence.AuditedTransactionBoundary;
 import com.securityexpert.nexus.ui2.persistence.JooqTransactionBoundary;
 import com.securityexpert.nexus.ui2.persistence.TransactionBoundary;
+import com.securityexpert.nexus.ui2.persistence.jobrecords.JooqJobLeaseDao;
 import com.securityexpert.nexus.ui2.persistence.jobrecords.JooqJobRecordDao;
+import com.securityexpert.nexus.ui2.persistence.policy.PolicyCollectionRepository;
 import com.securityexpert.nexus.ui2.persistence.policy.PolicySnapshotRepository;
 import com.securityexpert.nexus.ui2.persistence.policy.PolicySnapshotRepository.Delivery;
 
@@ -54,6 +58,8 @@ class PolicyDeliveryPostgresTest {
 
             job(tx, "pan-full", "pan-1", "", "COMPLETED", null);
             revision(tx, "pan-full", "pan-1", "palo_alto", "dg-a");
+            assertEquals("COMPLETED", tx.inTransaction(db -> db.fetchOne(
+                    "select terminal_reason from jobs where job_id = 'pan-full'").get(0, String.class)));
             var gone = policies.delivery("pan-gone").orElseThrow();
             assertEquals(Delivery.NOT_DELIVERED, gone.status());
             assertEquals(submitted(tx, "pan-full"), gone.since());
@@ -95,16 +101,24 @@ class PolicyDeliveryPostgresTest {
                 "{\"sections\":[],\"objects\":{},\"failures\":[]}"), "synthetic-actor", "policy_collect_publish"));
     }
 
+    /** Claims the job and ends it the way the collection does; a null reason is its publication of a clean read. */
     private static void job(TransactionBoundary tx, String id, String source, String domain, String state, String reason) {
         String capability = source.startsWith("pan") ? "pan_policy_collect" : "cp_policy_collect";
         assertTrue(new JooqJobRecordDao(tx, JobWindowTestPolicy.PERMISSIVE).insertRequestedIfAbsentForRun(id, id, capability,
                 "run-" + id, "read", capability, "synthetic-actor", "policy_collect").isPresent());
-        new AuditedTransactionBoundary(tx).inTransaction("synthetic-actor", "policy_collect", db -> {
-            db.execute("insert into policy_collection_request(job_id, source_id, domain_ref, automatic) values ({0},{1},{2},false)",
-                    id, source, domain);
-            db.execute("update jobs set state = {1}, terminal_reason = {2} where job_id = {0}", id, state, reason);
-            return null;
-        });
+        new AuditedTransactionBoundary(tx).inTransaction("synthetic-actor", "policy_collect", db -> db.execute(
+                "insert into policy_collection_request(job_id, source_id, domain_ref, automatic) values ({0},{1},{2},false)",
+                id, source, domain));
+        var leases = new JooqJobLeaseDao(tx, JobWindowTestPolicy.PERMISSIVE);
+        var claim = leases.claimNext("general-delivery", List.of(capability), Duration.ofMinutes(10)).orElseThrow();
+        assertEquals(id, claim.jobId());
+        assertTrue(leases.transitionState(id, claim.leaseEpoch(), "CLAIMED", "EXECUTING", "synthetic-actor", "policy_collect"));
+        var collection = new PolicyCollectionRepository(tx, JobWindowTestPolicy.PERMISSIVE);
+        if (reason == null) assertTrue(collection.publish(id, claim.leaseEpoch(), List.of(), "synthetic-actor"));
+        else if (state.equals("FAILED")) assertTrue(collection.publish(id, claim.leaseEpoch(), List.of(), "synthetic-actor", reason));
+        // A warned completion needs a snapshot to publish; its state transition alone leaves the stored policies as they are.
+        else assertTrue(leases.transitionState(id, claim.leaseEpoch(), "EXECUTING", state, "synthetic-actor",
+                "policy_collect_publish", reason));
     }
 
     private static void revision(TransactionBoundary tx, String job, String source, String vendor, String container) {

@@ -370,9 +370,10 @@ public final class PolicySnapshotRepository {
     private java.util.Map<String, Delivery> deliveryRows(String policyId) {
         java.util.Map<String, Delivery> read = transactions.inTransaction(db -> {
             var out = new java.util.HashMap<String, Delivery>();
+            // A clean read ends without a reason, so the job transition records the state's own name (COMPLETED) as one.
             db.fetch("""
                 with reads as materialized (
-                    select r.source_id, r.domain_ref, j.job_id, j.submitted_at, coalesce(j.terminal_reason, '') = '' as clean
+                    select r.source_id, r.domain_ref, j.job_id, j.submitted_at, coalesce(j.terminal_reason, '') in ('', j.state) as clean
                     from policy_collection_request r join jobs j on j.job_id = r.job_id
                     where j.state = 'COMPLETED' and r.mode <> 'CONFIG_LOG_BACKFILL'
                 ), stored as (
