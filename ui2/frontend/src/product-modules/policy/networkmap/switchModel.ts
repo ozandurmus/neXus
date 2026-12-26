@@ -5,7 +5,7 @@
  * member's device id, never by a hostname.
  */
 import type {
-  TopologyMapNode, TopologyMapResponse, TopologyMiddle, TopologyMiddleDevice, TopologyMiddleGateway,
+  TopologyMapNode, TopologyMapResponse, TopologyMiddle, TopologyMiddleDevice, TopologyMiddleGateway, TopologyUnreadLink,
 } from "../../../auth/adminApi";
 
 export const byText = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
@@ -60,7 +60,8 @@ export interface FwBox {
   readonly connections: readonly FwConnection[];
 }
 
-export interface DeviceLink { readonly a: string; readonly b: string; readonly records: number }
+/** `networks`: connected networks both devices hold an address in; absent when none was read. */
+export interface DeviceLink { readonly a: string; readonly b: string; readonly records: number; readonly networks?: number }
 
 /** A network of the map a read device stands on with an address of its own (`networks_of`). */
 export interface Stand {
@@ -69,6 +70,8 @@ export interface Stand {
   readonly network: string | null;
   readonly address: string;
   readonly floating: boolean;
+  /** A management address: it draws no line of its own. */
+  readonly management: boolean;
   /** The firewall units on the network. */
   readonly nodeIds: readonly string[];
 }
@@ -97,6 +100,10 @@ export interface SwitchModel {
   readonly nextHops: ReadonlyMap<string, readonly NextHop[]>;
   /** load balancer id -> the `fw:` or `dev:` id of the card that holds it instead of a box of its own. */
   readonly hosted: ReadonlyMap<string, string>;
+  /** middle device id -> its point-to-point ends whose other side no read device holds. */
+  readonly unread: ReadonlyMap<string, readonly TopologyUnreadLink[]>;
+  /** Switches with no firewall and no known link: not drawn, listed in one box, found by search and in the list. */
+  readonly lonely: ReadonlySet<string>;
 }
 
 /** The port a connection ends on: its gateway, or the device's "gateway unknown" port. */
@@ -111,7 +118,7 @@ function nameOf(node: TopologyMapNode): string | null {
 
 export function buildSwitchModel(data: TopologyMapResponse, middle: TopologyMiddle): SwitchModel {
   // A device nothing names is called by the gateway it stands for.
-  const named = middle.devices.map((d) => (d.kind === UNKNOWN_KIND
+  const named = [...middle.devices, ...(middle.other_switches ?? [])].map((d) => (d.kind === UNKNOWN_KIND
     ? { ...d, name: `Device not known: gateway ${middle.gateways.find((g) => g.device_id === d.id)?.address ?? "UNKNOWN"}` } : d));
   const devices = new Map(named.sort((a, b) => byText(`${a.name}|${a.id}`, `${b.name}|${b.id}`)).map((d) => [d.id, d]));
   const gateways = new Map([...middle.gateways].filter((g) => devices.has(g.device_id))
@@ -168,12 +175,14 @@ export function buildSwitchModel(data: TopologyMapResponse, middle: TopologyMidd
     ? [`${h.device_id}|${h.holder_id}`, `${h.holder_id}|${h.device_id}`] : [])));
   const pairs = new Map<string, DeviceLink>();
   for (const link of middle.links) {
-    if (!devices.has(link.a) || (link.records === 0 && hopPairs.has(`${link.a}|${link.b}`))) continue;
+    const networks = link.shared_networks ?? 0;
+    if (!devices.has(link.a) || (link.records === 0 && !networks && hopPairs.has(`${link.a}|${link.b}`))) continue;
     if (devices.has(link.b)) {
       if (link.a === link.b) continue;
       const [a, b] = [link.a, link.b].sort(byText);
       const before = pairs.get(`${a}|${b}`);
-      pairs.set(`${a}|${b}`, { a, b, records: (before?.records ?? 0) + link.records });
+      const shared = Math.max(before?.networks ?? 0, networks);
+      pairs.set(`${a}|${b}`, { a, b, records: (before?.records ?? 0) + link.records, ...(shared ? { networks: shared } : {}) });
     } else {
       const key = keyOfNode.get(link.b);
       // A link that only repeats an attachment adds no connection.
@@ -202,7 +211,10 @@ export function buildSwitchModel(data: TopologyMapResponse, middle: TopologyMidd
     if (!devices.has(s.device_id)) continue;
     const segment = segments.get(s.network_id);
     const list = stands.get(s.device_id) ?? [];
-    list.push({ segmentId: s.network_id, network: segment?.network ?? null, address: s.address, floating: s.floating, nodeIds: segment?.node_ids ?? [] });
+    list.push({
+      segmentId: s.network_id, network: segment?.network ?? null, address: s.address, floating: s.floating, management: !!s.management,
+      nodeIds: segment?.node_ids ?? [],
+    });
     stands.set(s.device_id, list);
   }
   for (const [id, list] of stands) {
@@ -216,6 +228,8 @@ export function buildSwitchModel(data: TopologyMapResponse, middle: TopologyMidd
     if ((kind !== "switch" && kind !== "aci") || [...pairs.values()].some((l) => l.a === id || l.b === id)
       || [...connections.values()].some((cs) => cs.some((c) => c.deviceId === id))) continue;
     for (const stand of list) {
+      // The management network is not a way between two devices.
+      if (stand.management) continue;
       const holder = [...gateways.values()].find((g) => g.network === stand.network && g.device_id !== id)?.device_id;
       if (!holder) continue;
       const [a, b] = [id, holder].sort(byText);
@@ -254,7 +268,22 @@ export function buildSwitchModel(data: TopologyMapResponse, middle: TopologyMidd
   const links = [...pairs.values()].sort((x, y) => byText(`${x.a}|${x.b}`, `${y.a}|${y.b}`));
   const boxByKey = new Map(boxes.map((b) => [b.key, b]));
   const hosted = hostsOfBalancers(devices, boxByKey, boxOfNode, connected, stands, nextHops);
-  return { boxes, boxByKey, boxOfNode, devices, gateways, links, connected, stands, nextHops, hosted };
+  const unread = new Map<string, TopologyUnreadLink[]>();
+  for (const end of middle.unread_links ?? []) {
+    const list = unread.get(end.device_id);
+    if (list) list.push(end); else unread.set(end.device_id, [end]);
+  }
+  // Any link of the answer counts, also a default next hop that is drawn only when pointed at.
+  const withLink = new Set([...middle.links, ...links].flatMap((l) => [l.a, l.b]));
+  for (const [id, hops] of nextHops) {
+    for (const h of hops) {
+      if (h.holder) withLink.add(id).add(h.holder.id);
+    }
+  }
+  for (const host of hosted.values()) withLink.add(host.slice(host.indexOf(":") + 1));
+  const lonely = new Set([...devices.values()]
+    .filter((d) => d.kind === "switch" && !connected.get(d.id)?.length && !withLink.has(d.id)).map((d) => d.id));
+  return { boxes, boxByKey, boxOfNode, devices, gateways, links, connected, stands, nextHops, hosted, unread, lonely };
 }
 
 /**
@@ -385,6 +414,14 @@ export function siteGroups(model: SwitchModel): readonly SiteGroup[] {
     }
     siteOfDevice.set(device.id, site);
   }
+  // A device that nothing else places is where its linked neighbours are, when those that have a site all agree.
+  const placedBy = new Map(siteOfDevice);
+  for (const [id, site] of placedBy) {
+    if (site) continue;
+    const around = new Set(model.links.flatMap((l) => (l.a === id ? [placedBy.get(l.b)] : l.b === id ? [placedBy.get(l.a)] : []))
+      .filter((s): s is string => !!s));
+    if (around.size === 1) siteOfDevice.set(id, [...around][0]);
+  }
   const groups = new Map<string | null, { boxKeys: Set<string>; deviceIds: Set<string> }>();
   const group = (site: string | null) => {
     let g = groups.get(site);
@@ -392,7 +429,9 @@ export function siteGroups(model: SwitchModel): readonly SiteGroup[] {
     return g;
   };
   const unplaced = unplacedBalancers(model);
-  for (const [id, site] of siteOfDevice) if (!unplaced.has(id) && !model.hosted.has(id)) group(site).deviceIds.add(id);
+  for (const [id, site] of siteOfDevice) {
+    if (!unplaced.has(id) && !model.hosted.has(id) && !model.lonely.has(id)) group(site).deviceIds.add(id);
+  }
   for (const box of model.boxes) {
     const drawn = box.connections.filter((c) => !model.hosted.has(c.deviceId));
     if (drawn.length === 0) continue;

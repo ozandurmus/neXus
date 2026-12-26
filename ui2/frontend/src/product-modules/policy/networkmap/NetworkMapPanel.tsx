@@ -24,7 +24,7 @@ import { MiddlePanel } from "./MiddlePanel";
 import {
   TYPE_CHIPS, filterSwitches, pathOnSwitches, searchLight, searchSwitches, type ProductType,
 } from "./switchFocus";
-import { SwitchView, type SwitchFocus } from "./SwitchView";
+import { SwitchView, unreadWords, type SwitchFocus } from "./SwitchView";
 import { buildSwitchModel, usableMiddle } from "./switchModel";
 import { canvasShape, layoutDrawing, placeOpened } from "./mapLayout";
 import {
@@ -105,8 +105,14 @@ export function coverageLines(middle: TopologyMiddle | null): { readonly line: s
   const rows = (middle?.coverage ?? []).filter((c) => c.read > 0);
   if (!rows.length) return null;
   const word = (kind: string, n: number) => (KIND_WORDS[kind] ?? ["device", "devices"])[n === 1 ? 0 : 1];
+  const switches = rows.find((c) => c.kind === "switch" && c.linked !== undefined);
+  const unread = (middle?.unread_links?.length ?? 0) + (middle?.cut?.unread_links ?? 0);
   return {
-    line: `Read devices drawn: ${rows.map((c) => `${c.drawn} of ${c.read} ${word(c.kind, c.read)}`).join(" · ")}`,
+    line: [
+      `Read devices drawn: ${rows.map((c) => `${c.drawn} of ${c.read} ${word(c.kind, c.read)}`).join(" · ")}`,
+      switches ? `${switches.linked} of ${switches.read} ${word("switch", switches.read)} with a known link` : null,
+      middle?.unread_links ? unreadWords(unread) : null,
+    ].filter(Boolean).join(" · "),
     why: rows.flatMap((c) => Object.entries(c.not_drawn).filter(([, n]) => n > 0)
       .map(([reason, n]) => `${n} ${word(c.kind, n)} not drawn: ${NOT_DRAWN_WORDS[reason] ?? reason}`)),
   };

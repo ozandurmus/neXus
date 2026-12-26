@@ -6,6 +6,7 @@ import java.util.Comparator;
 import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
@@ -148,22 +149,26 @@ public final class StoredMiddleReadSource implements MiddleReadSource {
         Function<ClassRead, List<InventoryContext>> contexts = read -> read.inventoryRunId()
                 .flatMap(id -> runs.computeIfAbsent(id, inventory::findRun))
                 .map(InventoryRun::contexts).orElse(List.of());
-        List<InventoryInterface> interfaces = interfaceRead.map(contexts).orElse(List.of()).stream()
-                .flatMap(c -> c.interfaces().stream()).toList();
-
         Set<Held> held = new LinkedHashSet<>();
         Set<String> down = new LinkedHashSet<>();
         Map<String, List<Ipv4Prefix>> connected = new HashMap<>();
-        for (InventoryInterface one : interfaces) {
-            if (InventoryInterface.STATE_DOWN.equals(one.state())) {
-                // A down interface holds nothing now.
-                down.add(one.name());
-                continue;
+        Map<String, LinkUse> uses = new HashMap<>();
+        for (InventoryContext context : interfaceRead.map(contexts).orElse(List.of())) {
+            for (InventoryInterface one : context.interfaces()) {
+                if (InventoryInterface.STATE_DOWN.equals(one.state())) {
+                    // A down interface holds nothing now.
+                    down.add(one.name());
+                    continue;
+                }
+                String vrf = one.routingContext().orElse(context.context());
+                LinkUse use = new LinkUse(managementInterface(one.name()) || managementContext(vrf),
+                        keepaliveContext(vrf) || !InventoryInterface.STATE_UP.equals(one.state()));
+                uses.put(one.name(), use);
+                one.addresses().forEach(a -> Ipv4Prefix.parseHost(a.address()).ifPresent(host -> {
+                    held.add(new Held(host, null, false, false, use.management(), use.noLink()));
+                    host.prefix().ifPresent(p -> connected.computeIfAbsent(one.name(), k -> new ArrayList<>()).add(p));
+                }));
             }
-            one.addresses().forEach(a -> Ipv4Prefix.parseHost(a.address()).ifPresent(host -> {
-                held.add(new Held(host, null));
-                host.prefix().ifPresent(p -> connected.computeIfAbsent(one.name(), k -> new ArrayList<>()).add(p));
-            }));
         }
         hsrpRead.ifPresent(read -> switches.hsrpGroups(read.runId()).stream()
                 .filter(g -> !g.ipv6() && !down.contains(g.interfaceName()))
@@ -172,17 +177,48 @@ public final class StoredMiddleReadSource implements MiddleReadSource {
                     Optional<Integer> length = connected.getOrDefault(g.interfaceName(), List.of()).stream()
                             .filter(p -> p.contains(virtual.host())).map(Ipv4Prefix::length).findFirst()
                             .or(virtual::length);
-                    held.add(new Held(new Ipv4Prefix.HostAddress(virtual.host(), length), g.group()));
+                    // An interface that was not read says nothing against it: only the name can.
+                    LinkUse use = uses.getOrDefault(g.interfaceName(),
+                            new LinkUse(managementInterface(g.interfaceName()), true));
+                    held.add(new Held(new Ipv4Prefix.HostAddress(virtual.host(), length), g.group(), false, false,
+                            use.management(), use.noLink()));
                 })));
-        // A switch forwards to many next hops; only that of its default route says where it leads.
+        // A switch forwards to many next hops; only that of its default route says where it leads. The keepalive context
+        // leads nowhere, and the management network leads nowhere for a switch that has another network.
+        boolean elsewhere = held.stream().anyMatch(h -> !h.management()
+                && h.address().length().filter(length -> length < 32).isPresent());
         Set<String> gateways = new TreeSet<>();
-        routeRead.map(contexts).orElse(List.of()).stream().flatMap(c -> c.routes().stream())
-                .filter(r -> !r.active().filter(a -> !a).isPresent() && defaultDestination(r.destination()))
-                .forEach(r -> PathMiddle.nextHop(r).ifPresent(gateways::add));
+        for (InventoryContext context : routeRead.map(contexts).orElse(List.of())) {
+            if (keepaliveContext(context.context())) {
+                continue;
+            }
+            context.routes().stream()
+                    .filter(r -> !r.active().filter(a -> !a).isPresent() && defaultDestination(r.destination()))
+                    .filter(r -> !elsewhere || !(managementContext(context.context())
+                            || r.interfaceName().filter(StoredMiddleReadSource::managementInterface).isPresent()))
+                    .forEach(r -> PathMiddle.nextHop(r).ifPresent(gateways::add));
+        }
         Optional<Instant> readAt = Stream.of(interfaceRead, routeRead, hsrpRead).flatMap(Optional::stream)
                 .map(ClassRead::readAt).min(Comparator.naturalOrder());
         return readAt.map(at -> new Read(device.deviceId(), PathMiddle.SWITCH, device.vendorHint(), name, at,
                 List.copyOf(held), gateways.stream().map(g -> new NextHop(g, true)).toList(), 0));
+    }
+
+    /** How the interface an address is on may be used by the drawing. */
+    private record LinkUse(boolean management, boolean noLink) {
+    }
+
+    private static boolean managementInterface(String name) {
+        return name.toLowerCase(Locale.ROOT).startsWith("mgmt");
+    }
+
+    private static boolean managementContext(String context) {
+        return "management".equalsIgnoreCase(context);
+    }
+
+    /** A context for the keepalive of a switch pair, however its name separates the words. */
+    private static boolean keepaliveContext(String context) {
+        return context.toLowerCase(Locale.ROOT).replaceAll("[^a-z]", "").contains("keepalive");
     }
 
     private static boolean defaultDestination(String destination) {

@@ -204,6 +204,53 @@ class StoredMiddleReadSourceTest {
     }
 
     @Test
+    void aSwitchMarksManagementAndKeepaliveAddressesAndInterfacesNotUp() {
+        listed(generic("dev-sw", "cisco_nxos", DeviceEnrollmentState.ENROLLED));
+        when(switches.latestClassReads(anyList(), anyList())).thenReturn(Map.of("dev-sw", Map.of(
+                "N5", new ClassRead("read-1", Optional.of("inv-1"), OLDER, 0),
+                "N6", new ClassRead("read-2", Optional.of("inv-1"), OLDER, 0))));
+        when(inventory.findRun("inv-1")).thenReturn(Optional.of(new InventoryRun("inv-1", "dev-sw", "job-1", OLDER, 1,
+                List.of(new InventoryContext("default", List.of(
+                        port("Vlan10", InventoryInterface.STATE_UP, "192.0.2.2/24"),
+                        port("Vlan20", InventoryInterface.STATE_UNKNOWN, "192.0.2.66/30"),
+                        port("Vlan30", InventoryInterface.STATE_DOWN, "192.0.2.70/30")), List.of()),
+                        new InventoryContext("management", List.of(
+                                port("mgmt0", InventoryInterface.STATE_UP, "198.51.100.2/24")),
+                                List.of(gatewayRoute("r1", "198.51.100.1"))),
+                        new InventoryContext("vPC-Keep_Alive", List.of(
+                                port("Ethernet1/1", InventoryInterface.STATE_UP, "203.0.113.1/30")),
+                                List.of(gatewayRoute("r2", "203.0.113.2")))))));
+
+        MiddleReadSource.Read read = source.load().get(0);
+        assertEquals(List.of(held("192.0.2.2/24", null), marked("192.0.2.66/30", false, true),
+                marked("198.51.100.2/24", true, false), marked("203.0.113.1/30", false, true)), read.addresses());
+        assertEquals(List.of(), read.nextHops(), "neither leads anywhere for a switch with another network");
+    }
+
+    @Test
+    void aSwitchWithOnlyItsManagementNetworkKeepsThatDefaultRoute() {
+        listed(generic("dev-sw", "cisco_nxos", DeviceEnrollmentState.ENROLLED));
+        when(switches.latestClassReads(anyList(), anyList())).thenReturn(Map.of("dev-sw", Map.of(
+                "N5", new ClassRead("read-1", Optional.of("inv-1"), OLDER, 0),
+                "N6", new ClassRead("read-2", Optional.of("inv-1"), OLDER, 0))));
+        when(inventory.findRun("inv-1")).thenReturn(Optional.of(new InventoryRun("inv-1", "dev-sw", "job-1", OLDER, 1,
+                List.of(new InventoryContext("management", List.of(
+                        port("mgmt0", InventoryInterface.STATE_UP, "198.51.100.2/24")),
+                        List.of(gatewayRoute("r1", "198.51.100.1")))))));
+
+        assertEquals(List.of(new MiddleReadSource.NextHop("198.51.100.1", true)), source.load().get(0).nextHops());
+    }
+
+    private static InventoryRoute gatewayRoute(String id, String nextHop) {
+        return new InventoryRoute(id, "0.0.0.0/0", Optional.of(nextHop), Optional.empty(), "static", Optional.empty());
+    }
+
+    private static MiddleReadSource.Held marked(String address, boolean management, boolean noLink) {
+        return new MiddleReadSource.Held(Ipv4Prefix.parseHost(address).orElseThrow(), null, false, false, management,
+                noLink);
+    }
+
+    @Test
     void theFabricSubnetsAreReadOncePerStamp() {
         listed(generic("dev-apic", "cisco_apic", DeviceEnrollmentState.ENROLLED));
         when(sources.read("dev-apic")).thenReturn(new Snapshot(

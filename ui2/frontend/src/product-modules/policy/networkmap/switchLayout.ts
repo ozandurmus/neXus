@@ -89,6 +89,8 @@ export interface PlacedLine {
   /** Lit when all of these are, and one of `any` when that is not empty. Ids are `dev:`, `fw:` and `gw:`. */
   readonly needs: readonly string[];
   readonly any: readonly string[];
+  /** A link between two middle devices that share this many networks, when more than one. */
+  readonly count?: number;
 }
 export interface PlacedPill {
   readonly id: string;
@@ -110,6 +112,8 @@ export interface SwitchLayout {
   readonly sides: readonly PlacedSide[];
   /** Load balancers with nothing drawn here to stand beside: listed under the drawing, not drawn. */
   readonly unplaced: readonly string[];
+  /** Switches without a firewall or a known link, of every site: listed under the drawing, not drawn. */
+  readonly lonely: readonly string[];
   readonly closedSites: readonly PlacedSite[];
   readonly lines: readonly PlacedLine[];
   readonly pills: readonly PlacedPill[];
@@ -290,13 +294,19 @@ export function layoutSwitches(model: SwitchModel, options: { readonly width: nu
     && !(model.devices.get(id)!.kind === "router" && outside(id) && fwCount.get(id)! > 0);
   const byFirewalls = (a: string, b: string) => fwCount.get(b)! - fwCount.get(a)! || byText(`${name(a)}|${a}`, `${name(b)}|${b}`);
   const unnamed = (id: string) => model.devices.get(id)!.kind === UNKNOWN_KIND;
+  const neighbours = (id: string) => model.links.filter((l) => l.a === id || l.b === id)
+    .map((l) => ({ id: l.a === id ? l.b : l.a, records: l.records }))
+    .sort((a, b) => b.records - a.records || byText(a.id, b.id));
+  const switching = (id: string) => ["switch", "aci"].includes(model.devices.get(id)!.kind);
+  /** How many switches and fabrics drawn here a switch or fabric joins; two or more make it one that stands between. */
+  const joins = (id: string) => {
+    const n = switching(id) ? neighbours(id).filter((other) => here.has(other.id) && switching(other.id)).length : 0;
+    return n >= 2 ? n : 0;
+  };
   let tops = devices.map((d) => d.id).filter((id) => !side(id) && (outside(id) || unnamed(id)) && fwCount.get(id)! > 0
     && model.devices.get(id)!.kind !== "load_balancer").sort(byFirewalls);
 
   // ---- columns and widths ----
-  const neighbours = (id: string) => model.links.filter((l) => l.a === id || l.b === id)
-    .map((l) => ({ id: l.a === id ? l.b : l.a, records: l.records }))
-    .sort((a, b) => b.records - a.records || byText(a.id, b.id));
   const otherSites = sites.filter((s) => s !== open);
   const balancers = devices.filter((d) => d.kind === "load_balancer" && side(d.id));
   const routers = devices.filter((d) => d.kind === "router" && side(d.id));
@@ -308,8 +318,9 @@ export function layoutSwitches(model: SwitchModel, options: { readonly width: nu
   const columns = Math.max(1, Math.floor((mainWidth - 2 * GUTTER + CARD_GAP) / PITCH));
   tops = tops.slice(0, Math.max(1, Math.floor((mainWidth + GROUP_GAP) / (PITCH + 2 * GUTTER - CARD_GAP + GROUP_GAP))));
   const rest = devices.map((d) => d.id).filter((id) => !tops.includes(id) && !side(id));
-  const core = [...rest].filter((id) => fwCount.get(id)! > 0)
-    .sort((a, b) => Number(unnamed(a)) - Number(unnamed(b)) || Number(balancerOrRouter(a)) - Number(balancerOrRouter(b)) || byFirewalls(a, b))[0] ?? null;
+  const core = [...rest].filter((id) => fwCount.get(id)! > 0 || joins(id) > 0)
+    .sort((a, b) => Number(unnamed(a)) - Number(unnamed(b)) || Number(balancerOrRouter(a)) - Number(balancerOrRouter(b))
+      || joins(b) - joins(a) || byFirewalls(a, b))[0] ?? null;
   const bottoms = rest.filter((id) => id !== core).sort(byFirewalls);
 
   // ---- which firewall hangs where ----
@@ -412,7 +423,7 @@ export function layoutSwitches(model: SwitchModel, options: { readonly width: nu
     + ([...model.gateways.values()].filter((g) => g.device_id === id).length > 1 ? 110 : 0));
   /** A device with no firewall under it names them in its box, which needs the room. */
   const blockWidth = (id: string) => Math.min(mainWidth, Math.max(BLOCK_MIN, blockColumns(id) * PITCH - CARD_GAP + 2 * GUTTER, titleWidth(id),
-    bottomHung.get(id)!.length === 0 ? NAMING_WIDTH : 0));
+    bottomHung.get(id)!.length === 0 && model.connected.get(id)?.length ? NAMING_WIDTH : 0));
   const rows: { id: string; x: number; width: number }[][] = [[]];
   const parented = bottoms.filter((id) => parents.has(id))
     .sort((a, b) => centreOf(parents.get(a)![0]) - centreOf(parents.get(b)![0]) || byText(a, b));
@@ -477,16 +488,31 @@ export function layoutSwitches(model: SwitchModel, options: { readonly width: nu
     }
   }
 
-  // ---- links between middle devices ----
-  const linkedTo = new Map<string, string[]>();
-  const note = (at: string, other: string) => {
-    const list = linkedTo.get(at);
-    if (list) list.push(other); else linkedTo.set(at, [other]);
-  };
+  // ---- links between middle devices: one line for each linked pair that is drawn here ----
   const mainRight = mainX + mainWidth;
-  const link = (a: string, b: string, points: [number, number][], tone: Tone) => draft.lines.push({
-    id: `link:${a}:${b}`, tone, ends: [`dev:${a}`, `dev:${b}`], needs: [`dev:${a}`, `dev:${b}`], any: [], points,
-  });
+  const lane = mainRight + 16;
+  /** An x at which a straight line from the lower edge of one box to the upper edge of another crosses no box. */
+  const straight = (one: Rect, two: Rect): number | null => {
+    const from = one.y + one.height;
+    const left = Math.max(one.x, two.x) + 16;
+    const right = Math.min(one.x + one.width, two.x + two.width) - 16;
+    if (left > right || two.y <= from) return null;
+    const boxed = [...draft.firewalls, ...draft.ports, ...placedDevices.values()].filter((r) => r !== one && r !== two);
+    const free = (x: number) => !boxed.some((r) => r.x - 2 < x && x < r.x + r.width + 2 && r.y < two.y && r.y + r.height > from);
+    const centre = (left + right) / 2;
+    for (let step = 0; centre - step >= left; step += 8) {
+      if (free(centre - step)) return centre - step;
+      if (free(centre + step)) return centre + step;
+    }
+    return null;
+  };
+  /** From a box to the free lane right of the main column: the full-width ones by their side, the others over their top. */
+  const toLane = (id: string): [number, number][] => {
+    const box = placedDevices.get(id)!;
+    if (id === core || id === tops[tops.length - 1]) return [[mainRight, box.y + 46], [lane, box.y + 46]];
+    const x = box.x + box.width - 24;
+    return [[x, box.y], [x, box.y - 14], [lane, box.y - 14]];
+  };
   for (const l of model.links) {
     const a = placedDevices.get(l.a);
     const b = placedDevices.get(l.b);
@@ -494,23 +520,26 @@ export function layoutSwitches(model: SwitchModel, options: { readonly width: nu
     const [first, second] = a.y < b.y || (a.y === b.y && a.x <= b.x) ? [l.a, l.b] : [l.b, l.a];
     const one = placedDevices.get(first)!;
     const two = placedDevices.get(second)!;
-    const tone = toneOf(model, second, null);
-    if (first === core && rowOf.has(second)) {
-      const lane = mainRight + 16;
-      const channel = two.y - 14;
-      const into = two.x + two.width - 24;
-      link(first, second, [[mainRight, one.y + 46], [lane, one.y + 46], [lane, channel], [into, channel], [into, two.y]], tone);
-    } else if (second === core && first === tops[tops.length - 1]) {
-      const lane = mainRight + 28;
-      link(first, second, [[mainRight, one.y + 46], [lane, one.y + 46], [lane, two.y + 26], [mainRight, two.y + 26]], tone);
-    } else if (one.y === two.y && (tops.includes(first) || rowOf.has(first))) {
+    let points: [number, number][];
+    if (one.y === two.y) {
       const over = one.y - 8;
-      link(first, second, [[one.x + one.width - 12, one.y], [one.x + one.width - 12, over], [two.x + 12, over], [two.x + 12, two.y]], tone);
+      points = [[one.x + one.width - 12, one.y], [one.x + one.width - 12, over], [two.x + 12, over], [two.x + 12, two.y]];
     } else {
-      note(first, name(second));
-      note(second, name(first));
+      const x = straight(one, two);
+      points = x === null ? [...toLane(first), ...toLane(second).reverse()] : [[x, one.y + one.height], [x, two.y]];
     }
+    draft.lines.push({
+      id: `link:${first}:${second}`, tone: toneOf(model, second, null), ends: [`dev:${first}`, `dev:${second}`],
+      needs: [`dev:${first}`, `dev:${second}`], any: [], points, ...((l.networks ?? 0) > 1 ? { count: l.networks } : {}),
+    });
   }
+
+  /** Devices a box names as linked, where no line could be drawn to them. */
+  const linkedTo = new Map<string, string[]>();
+  const note = (at: string, other: string) => {
+    const list = linkedTo.get(at);
+    if (list) list.push(other); else linkedTo.set(at, [other]);
+  };
 
   // ---- load balancers left, each beside what it serves ----
   const sides: PlacedSide[] = [];
@@ -699,6 +728,7 @@ export function layoutSwitches(model: SwitchModel, options: { readonly width: nu
     firewalls: draft.firewalls.map((f) => ({ ...f, alsoOn: f.alsoOn.map(nameFrom) })),
     sides,
     unplaced: unplaced.sort((a, b) => byText(`${name(a)}|${a}`, `${name(b)}|${b}`)),
+    lonely: [...model.devices.keys()].filter((id) => model.lonely.has(id)),
     closedSites,
     lines: draft.lines,
     pills: draft.pills,
