@@ -153,6 +153,24 @@ class PolicyScheduleSettingsCliTest {
     }
 
     @Test
+    @DisplayName("protected_sites is repeated once per location, none sends the empty list, and both at once is usage")
+    void theProtectedSitesAreSentAsOneList(@TempDir Path home) throws Exception {
+        withServer(home, (cli, seen) -> {
+            assertEquals(0, cli.run(new String[] {"policy-schedule-settings-set", "protected_sites=SITE-TEST-A", "unused_days=180",
+                    "protected_sites=Site Test, B"}));
+            assertEquals(new Seen("PUT " + ROUTE, "{\"protected_sites\":[\"SITE-TEST-A\",\"Site Test, B\"],\"unused_days\":180}"), seen.get(0));
+            seen.clear();
+            assertEquals(0, cli.run(new String[] {"policy-schedule-settings-set", "protected_sites=none"}));
+            assertEquals("{\"protected_sites\":[]}", seen.get(0).body());
+            seen.clear();
+            assertEquals(2, cli.run(new String[] {"policy-schedule-settings-set", "protected_sites="}));
+            assertEquals(2, cli.run(new String[] {"policy-schedule-settings-set", "protected_sites=SITE-TEST-A", "protected_sites=none"}));
+            assertEquals(2, cli.run(new String[] {"policy-schedule-settings-set", "protected_sites=none", "protected_sites=SITE-TEST-A"}));
+            assertTrue(seen.isEmpty(), seen.toString());
+        });
+    }
+
+    @Test
     @DisplayName("the usage lines name the history object cap, its default and its range")
     void theUsageLinesNameTheHistoryObjectCap() throws Exception {
         String source = Files.readString(Path.of("src", "main", "java", "com", "securityexpert", "nexus", "ui2", "cli", "NexusSessionCli.java"), StandardCharsets.UTF_8);

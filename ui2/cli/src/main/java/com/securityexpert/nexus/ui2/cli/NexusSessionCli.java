@@ -171,7 +171,7 @@ final class NexusSessionCli {
         System.out.println("  change-feed-settings-set <key>=N|default ...   security_admin (audited), any subset: stale_after_hours 6-720 (default 48), default_range_hours 1-168 (24),");
         System.out.println("                                                 max_range_days 1-31 (31), failure_lookback_days 1-31 (7); the default range may not exceed the longest range");
         System.out.println("  policy-schedule-settings                       Administration > Policy schedules: how many days ahead a schedule end counts as expiring (1 to 90, default 14), after how many days without a hit a rule counts as unused (1 to 3650, default 180), after how many hours a stored policy snapshot counts as stale (1 to 168, default 24) and after how many days as old (1 to 90, default 7), how many object definitions the policy history keeps per change (1 to 2000, default 200), the waiting days between cleanup run stages (1 to 90, default 7), whether long-disabled rule cleanup is on (default on) and after how many disabled days a rule is offered (1 to 3650, default 90)");
-        System.out.println("  policy-schedule-settings-set expiring_horizon_days=N|default unused_days=N|default snapshot_stale_hours=N|default snapshot_old_days=N|default history_object_cap=N|default cleanup_wait_days=N|default disabled_cleanup_enabled=true|false|default disabled_cleanup_days=N|default   security_admin (audited); any subset of the eight keys; default sets 14 days, 180 days, 24 hours, 7 days, 200 objects, a 7 day cleanup waiting period, long-disabled cleanup on and 90 disabled days; old (days x 24) must exceed stale (hours)");
+        System.out.println("  policy-schedule-settings-set expiring_horizon_days=N|default unused_days=N|default snapshot_stale_hours=N|default snapshot_old_days=N|default history_object_cap=N|default cleanup_wait_days=N|default disabled_cleanup_enabled=true|false|default disabled_cleanup_days=N|default protected_sites=<location>|none   security_admin (audited); any subset of the nine keys; protected_sites is repeated once per IPAM location (rules for those sites are not proposed for disabling only because unused), none clears the list; default sets 14 days, 180 days, 24 hours, 7 days, 200 objects, a 7 day cleanup waiting period, long-disabled cleanup on and 90 disabled days; old (days x 24) must exceed stale (hours)");
         OverviewAttentionSettingsCli.printUsage();
         System.out.println("  snmp-polling                                   Administration > SNMP polling: switch, interval, credentials, scope, last outcomes");
         System.out.println("  snmp-polling-set <key>=<value> ...             security_admin (audited); enabled=true interval_s=300 scope_mode=VENDORS|DEVICES");
@@ -491,7 +491,7 @@ final class NexusSessionCli {
                 case "overview-attention-settings", "overview-attention-settings-set" -> new OverviewAttentionSettingsCli(this).run(args);
                 case "policy-schedule-settings" -> print(call("GET", POLICY_SCHEDULE_SETTINGS, null));
                 case "policy-schedule-settings-set" -> {
-                    require(args, 2, "policy-schedule-settings-set expiring_horizon_days=N|default unused_days=N|default snapshot_stale_hours=N|default snapshot_old_days=N|default history_object_cap=N|default cleanup_wait_days=N|default disabled_cleanup_enabled=true|false|default disabled_cleanup_days=N|default");
+                    require(args, 2, "policy-schedule-settings-set expiring_horizon_days=N|default unused_days=N|default snapshot_stale_hours=N|default snapshot_old_days=N|default history_object_cap=N|default cleanup_wait_days=N|default disabled_cleanup_enabled=true|false|default disabled_cleanup_days=N|default protected_sites=<location>|none");
                     yield print(call("PUT", POLICY_SCHEDULE_SETTINGS, policyScheduleSettingsBody(args)));
                 }
                 case "snmp-polling" -> print(call("GET", SNMP_POLLING, null));
@@ -1312,7 +1312,8 @@ final class NexusSessionCli {
     /**
      * {@code policy-schedule-settings-set expiring_horizon_days=N|default unused_days=N|default snapshot_stale_hours=N|default
      * snapshot_old_days=N|default history_object_cap=N|default cleanup_wait_days=N|default disabled_cleanup_enabled=true|false|default
-     * disabled_cleanup_days=N|default}: any subset of the eight keys, each once; a run of digits is a JSON number, {@code default}
+     * disabled_cleanup_days=N|default protected_sites=<location>|none}: any subset of the nine keys, each once except
+     * {@code protected_sites}, given once per location ({@code none} or {@code default} sends the empty list); a run of digits is a JSON number, {@code default}
      * sends the default (14 days, 180 days, 24 hours, 7 days, 200 objects, 7 days, true, 90 days), any other value is sent as a string and refused by the service
      * with the allowed range in its words (1 to 90, 1 to 3650, 1 to 168, 1 to 90 and 1 to 2000). Any other key, a repeated key or no key is
      * usage, never a call.
@@ -1320,12 +1321,24 @@ final class NexusSessionCli {
     private static final java.util.Set<String> POLICY_SCHEDULE_KEYS = java.util.Set.of("expiring_horizon_days", "unused_days", "snapshot_stale_hours", "snapshot_old_days", "history_object_cap", "cleanup_wait_days", "disabled_cleanup_enabled", "disabled_cleanup_days");
 
     static String policyScheduleSettingsBody(String[] args) {
-        String usage = "policy-schedule-settings-set expiring_horizon_days=N|default and/or unused_days=N|default and/or snapshot_stale_hours=N|default and/or snapshot_old_days=N|default and/or history_object_cap=N|default and/or cleanup_wait_days=N|default and/or disabled_cleanup_enabled=true|false|default and/or disabled_cleanup_days=N|default";
-        if (args.length < 2 || args.length > 1 + POLICY_SCHEDULE_KEYS.size()) throw new UsageException(usage);
+        String usage = "policy-schedule-settings-set expiring_horizon_days=N|default and/or unused_days=N|default and/or snapshot_stale_hours=N|default and/or snapshot_old_days=N|default and/or history_object_cap=N|default and/or cleanup_wait_days=N|default and/or disabled_cleanup_enabled=true|false|default and/or disabled_cleanup_days=N|default and/or protected_sites=<location> (once per location)|none";
+        if (args.length < 2) throw new UsageException(usage);
         java.util.LinkedHashMap<String, String> typed = new java.util.LinkedHashMap<>();
+        java.util.List<String> sites = new java.util.ArrayList<>();
+        boolean noSites = false;
         for (int i = 1; i < args.length; i++) {
             int eq = args[i].indexOf('=');
             String key = eq > 0 ? args[i].substring(0, eq) : "";
+            if (key.equals("protected_sites")) {
+                String name = args[i].substring(eq + 1).strip();
+                boolean none = name.equals("none") || name.equals("default");
+                if (name.isEmpty() || noSites || (none && !sites.isEmpty())) throw new UsageException(usage + ", got: " + args[i]);
+                if (none) noSites = true;
+                else sites.add("\"" + escape(name) + "\"");
+                // The one place in the order typed; the list is filled in after the loop.
+                typed.putIfAbsent(key, "");
+                continue;
+            }
             if (!POLICY_SCHEDULE_KEYS.contains(key)) throw new UsageException(usage + ", got: " + args[i]);
             if (typed.containsKey(key)) throw new UsageException(usage + ", " + key + " given twice");
             String value = args[i].substring(eq + 1).strip();
@@ -1344,6 +1357,7 @@ final class NexusSessionCli {
             };
             typed.put(key, value.equals("default") ? String.valueOf(fallback) : value.matches("[0-9]{1,9}") ? value : "\"" + escape(value) + "\"");
         }
+        if (typed.containsKey("protected_sites")) typed.put("protected_sites", "[" + String.join(",", sites) + "]");
         StringBuilder body = new StringBuilder("{");
         typed.forEach((key, value) -> body.append(body.length() > 1 ? "," : "").append('"').append(key).append("\":").append(value));
         return body.append('}').toString();

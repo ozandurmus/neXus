@@ -236,7 +236,7 @@ class PolicyRiskyRulesScalePostgresTest {
             fullMask.sections().stream().flatMap(s -> s.rules().stream()).filter(r -> r.id().equals(entry.rule().id()))
                 .forEach(r -> needles.addAll(r.extras().getOrDefault("source-user", List.of())));
         for (String needle : needles) for (boolean masked : List.of(false, true)) {
-            var found = PolicyRiskyRules.filter(entries, needle, masked ? fullMask : snapshot);
+            var found = PolicyRiskyRules.filter(entries, PolicyRiskyRules.Entry::rule, needle, masked ? fullMask : snapshot);
             var body = body(current, served, list, "MEMBERS", 0, needle, masked);
             assertEquals(found.size(), body.path("total").asInt(), id + " masked=" + masked);
             assertPage(found, 0, body);

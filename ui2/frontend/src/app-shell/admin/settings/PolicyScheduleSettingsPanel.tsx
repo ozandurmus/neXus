@@ -27,6 +27,7 @@ import {
   type PolicyScheduleSettingsChange,
   type PolicyScheduleSettingsView,
 } from "../../../auth/policyScheduleSettingsApi";
+import { ProtectedSitesSelect, ProtectedSitesSummary, sameSites } from "./ProtectedSitesSetting";
 
 export const POLICY_SCHEDULE_EXPLANATION =
   "A rule or time object whose schedule ends within this many days is shown as expiring. Rules whose schedule has already ended are expired regardless.";
@@ -108,9 +109,9 @@ function parsed(text: string, min: number, max: number): number | null {
 }
 
 /**
- * Administration › Product › Policy schedules: the two settings of the policy screens, how many days ahead a schedule end
+ * Administration › Product › Policy schedules: the settings of the policy screens, how many days ahead a schedule end
  * counts as "expiring", after how many days without a hit a rule counts as "unused", and after how many hours / days a stored policy
- * snapshot counts as "stale" / "old" (`GET/PUT
+ * snapshot counts as "stale" / "old", and (beside the unused threshold) which IPAM locations are protected sites (`GET/PUT
  * /api/v2/policy/schedule-settings`; CLI `policy-schedule-settings` / `policy-schedule-settings-set`). The edit controls
  * appear only when the server says this session may write (`can_write`); everyone else reads the values as text.
  */
@@ -120,6 +121,7 @@ export function PolicyScheduleSettingsPanel() {
   const [staleText, setStaleText] = useState(""), [oldText, setOldText] = useState(""), [capText, setCapText] = useState("");
   const [waitText, setWaitText] = useState(""), [disabledDaysText, setDisabledDaysText] = useState("");
   const [disabledOn, setDisabledOn] = useState(true);
+  const [sites, setSites] = useState<string[]>([]);
   const [restricted, setRestricted] = useState(false);
   const [loadError, setLoadError] = useState<{ message: string; code: string | null } | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -131,6 +133,7 @@ export function PolicyScheduleSettingsPanel() {
     getPolicyScheduleSettings().then((s) => { setView(s); setText(String(s.expiring_horizon_days)); setUnusedText(String(s.unused_days));
       const f = freshnessOf(s); setStaleText(String(f.staleHours)); setOldText(String(f.oldDays)); setCapText(String(capOf(s).value));
       const c = cleanupOf(s); setWaitText(String(c.wait)); setDisabledDaysText(String(c.days)); setDisabledOn(c.enabled);
+      setSites(s.protected_sites ?? []);
     }).catch((e) => {
       if (isRestricted(e)) { setRestricted(true); return; }
       setLoadError(problemsOf(e));
@@ -170,9 +173,10 @@ export function PolicyScheduleSettingsPanel() {
   const waitChanged = waitDays !== null && waitDays !== cleanup.wait;
   const disabledDaysChanged = disabledDays !== null && disabledDays !== cleanup.days;
   const disabledOnChanged = disabledOn !== cleanup.enabled;
+  const sitesChanged = view.protected_sites !== undefined && !sameSites(sites, view.protected_sites);
   const canSave = days !== null && unusedDays !== null && staleHours !== null && oldDays !== null && capValue !== null && !orderBroken
     && waitDays !== null && disabledDays !== null
-    && (horizonChanged || unusedChanged || staleChanged || oldChanged || capChanged || waitChanged || disabledDaysChanged || disabledOnChanged);
+    && (horizonChanged || unusedChanged || staleChanged || oldChanged || capChanged || waitChanged || disabledDaysChanged || disabledOnChanged || sitesChanged);
   const persist = async (change: PolicyScheduleSettingsChange) => {
     setBusy(true);
     setNotice(null);
@@ -190,6 +194,7 @@ export function PolicyScheduleSettingsPanel() {
       setWaitText(String(nextCleanup.wait));
       setDisabledDaysText(String(nextCleanup.days));
       setDisabledOn(nextCleanup.enabled);
+      setSites(next.protected_sites ?? []);
       const saved = [
         ...(change.expiring_horizon_days !== undefined ? [`Schedules ending within ${horizonDaysWords(next.expiring_horizon_days)} are shown as expiring.`] : []),
         ...(change.unused_days !== undefined ? [`Rules with no hit for ${horizonDaysWords(next.unused_days)} are shown as unused.`] : []),
@@ -200,6 +205,8 @@ export function PolicyScheduleSettingsPanel() {
         ...(change.cleanup_wait_days !== undefined ? [`Cleanup runs wait ${horizonDaysWords(nextCleanup.wait)} between stages.`] : []),
         ...(change.disabled_cleanup_enabled !== undefined || change.disabled_cleanup_days !== undefined
           ? [nextCleanup.enabled ? `Rules disabled for ${horizonDaysWords(nextCleanup.days)} are offered for cleanup.` : "Cleanup of long-disabled rules is off."] : []),
+        ...(change.protected_sites !== undefined
+          ? [change.protected_sites.length === 0 ? "No site is protected." : `Protected sites chosen: ${change.protected_sites.length}.`] : []),
       ];
       setNotice(`Saved. ${saved.join(" ")} Screens pick the new value up within a minute.`);
     } catch (e) {
@@ -230,6 +237,7 @@ export function PolicyScheduleSettingsPanel() {
           Unused threshold: <strong>{horizonDaysWords(view.unused_days)}</strong>
           {view.unused_days === view.unused_default_days ? " (the default)" : ` (the default is ${horizonDaysWords(view.unused_default_days)})`}
         </Typography>
+        {view.protected_sites !== undefined && <ProtectedSitesSummary view={view} />}
         <Box>
           <Typography variant="body2" color="text.secondary" data-testid="policy-freshness-explanation">{POLICY_FRESHNESS_EXPLANATION}</Typography>
           <Typography variant="body2" color="text.secondary" data-testid="policy-freshness-schedule">
@@ -285,6 +293,10 @@ export function PolicyScheduleSettingsPanel() {
               Use the default {horizonDaysWords(view.unused_default_days)}
             </M3Button>
           </Stack>
+          {view.protected_sites !== undefined && (
+            <ProtectedSitesSelect view={view} value={sites}
+              onChange={(next) => { setSites(next); setNotice(null); setSaveError(null); }} />
+          )}
           <Stack direction={{ xs: "column", sm: "row" }} spacing={1.5} alignItems={{ sm: "flex-start" }}>
             <TextField label="Snapshot is stale after (hours)" type="number" size="small" value={staleText}
               onChange={(e) => { setStaleText(e.target.value); setNotice(null); setSaveError(null); }}
@@ -347,6 +359,7 @@ export function PolicyScheduleSettingsPanel() {
                   ...(capChanged ? { history_object_cap: capValue } : {}),
                   ...(waitChanged ? { cleanup_wait_days: waitDays } : {}), ...(disabledDaysChanged ? { disabled_cleanup_days: disabledDays } : {}),
                   ...(disabledOnChanged ? { disabled_cleanup_enabled: disabledOn } : {}),
+                  ...(sitesChanged ? { protected_sites: sites } : {}),
                 });
               }}>
               {busy ? "Saving…" : "Save"}

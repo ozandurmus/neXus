@@ -134,6 +134,14 @@ public interface IpamNetworkRepository {
 
     Facets facets();
 
+    /**
+     * A short word that changes whenever an import or a person's assignment changes the list, so a reader that keeps a
+     * derived view knows when to build it again. Null: this store cannot say, and the view is built on every read.
+     */
+    default String revision() {
+        return null;
+    }
+
     List<String> ids(Filter filter);
 
     /**

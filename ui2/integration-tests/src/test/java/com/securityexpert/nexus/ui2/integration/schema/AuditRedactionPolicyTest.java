@@ -1110,6 +1110,8 @@ class AuditRedactionPolicyTest {
             "estate_label_assignment.matched_part", 2, "estate_label_assignment.updated_by", 2,
             // V425: a mapped IPAM value and the actor (network rows are audited as counts, never row by row).
             "ipam_label_mapping.value", 2, "ipam_label_mapping.updated_by", 2,
+            // V465 protected sites of the rule decisions: IPAM location names.
+            "policy_schedule_settings.protected_sites", 2,
             // V439 topology sources: the run's actor, and the address columns of the (unaudited) collected rows.
             "topology_source_read_run.requested_by", 2, "ts_aci_subnet.network", 2, "ts_aci_subnet.gateway", 2,
             "ts_address.address", 2, "ts_address_set.address", 2, "ts_route.destination", 2, "ts_route.next_hop", 2,
