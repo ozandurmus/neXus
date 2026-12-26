@@ -1839,17 +1839,17 @@ public final class PolicyQueryService {
     private List<PolicyRiskyRules.Entry> riskyRows(Risky risky, String list, String state, String query, boolean masked) {
         var entries = risky.result().list(list, state);
         if (query.isBlank()) return entries;
-        return PolicyRiskyRules.filter(entries, query, masked ? maskedFilterView(risky.snapshot(), entries) : risky.snapshot());
+        return PolicyRiskyRules.filter(entries, PolicyRiskyRules.Entry::rule, query, masked
+            ? maskedFilterView(risky.snapshot(), entries.stream().map(PolicyRiskyRules.Entry::rule).toList()) : risky.snapshot());
     }
     /**
      * The AIView projection of only what the text filter reads: the listed rules (number, name, four cells, user criteria) and the
      * objects their cells name. Masking the whole package for this took seconds on a policy of thousands of rules.
      */
-    private PolicySnapshot maskedFilterView(PolicySnapshot snapshot, List<PolicyRiskyRules.Entry> entries) {
+    private PolicySnapshot maskedFilterView(PolicySnapshot snapshot, List<Rule> listed) {
         Map<String, PolicyObject> objects = new LinkedHashMap<>();
-        List<Rule> rules = new ArrayList<>(entries.size());
-        for (var entry : entries) {
-            Rule rule = entry.rule();
+        List<Rule> rules = new ArrayList<>(listed.size());
+        for (var rule : listed) {
             for (var cell : List.of(rule.source(), rule.destination(), rule.service(), rule.application()))
                 for (String ref : cell.refs()) {
                     var o = snapshot.objects().get(ref);
@@ -1862,6 +1862,72 @@ public final class PolicyQueryService {
         }
         var view = new PolicySnapshot(snapshot.metadata(), List.of(new PolicySnapshot.Section("", "", "", null, rules)), objects);
         return mapper.convertValue(PolicyPrivacy.mask(map(view), "", names, ips), PolicySnapshot.class);
+    }
+    /** The protected sites of the rule decisions; none is chosen until a setting feeds it. */
+    private volatile java.util.function.Supplier<ProtectedSites> protectedSites = () -> ProtectedSites.NOT_SET;
+    /** The source of the protected sites (the setting's wiring, and tests). A failing read reads as UNREADABLE. */
+    void setProtectedSites(java.util.function.Supplier<ProtectedSites> supplier) {
+        this.protectedSites = Objects.requireNonNull(supplier);
+    }
+    /**
+     * One decision per rule of one stored package (PO 2026-12-26; {@link PolicyRuleDecisions}): the count of each decision and
+     * one page of one list, or of every assessed rule for an empty {@code decision}. {@code masked} only decides which names
+     * {@code query} is matched against, as for the risky rules; the response itself is projected like every other one.
+     */
+    public PolicyResponse ruleDecisions(PolicySnapshot snapshot, String decision, int page, String query, int days, boolean masked) {
+        Map<String, Object> body = new LinkedHashMap<>();
+        String vendor = snapshot.metadata().vendor();
+        body.put("vendor", vendor);
+        if (!PolicyRuleDecisions.VENDORS.contains(vendor)) { body.put("supported", false); return new PolicyResponse(body); }
+        var decided = decide(snapshot, days);
+        var rows = decisionRows(decided, decision, query, masked);
+        var shownRows = rows.stream().skip((long) page * PolicyRuleDecisions.PAGE_SIZE).limit(PolicyRuleDecisions.PAGE_SIZE).toList();
+        body.put("supported", true);
+        body.put("collectedAt", snapshot.metadata().collectedAt());
+        body.put("complete", snapshot.ruleComplete());
+        body.put("assessed", decided.result().assessed());
+        body.put("notAssessed", decided.result().notAssessed());
+        body.put("unusedDays", decided.unusedDays());
+        body.put("recentDays", PolicyRuleDecisions.RECENT_DAYS);
+        body.put("protectedSites", decided.sites().name());
+        body.put("decisions", decided.result().counts());
+        body.put("decision", decision);
+        body.put("page", page);
+        body.put("pageSize", PolicyRuleDecisions.PAGE_SIZE);
+        body.put("total", rows.size());
+        body.put("rows", shownRows.stream().map(PolicyRuleDecisions::row).toList());
+        body.put("objects", referencedObjects(decided.snapshot(), shownRows.stream().map(PolicyRuleDecisions.Entry::rule).toList()));
+        return new PolicyResponse(body);
+    }
+    /** One decision list (every page, the same text filter), or every assessed rule, as CSV; masked like the JSON rows. */
+    public byte[] ruleDecisionsCsv(PolicySnapshot snapshot, String decision, String query, int days, boolean masked) {
+        if (!PolicyRuleDecisions.VENDORS.contains(snapshot.metadata().vendor())) return PolicyRuleDecisions.csv(List.of(), List.of(), null);
+        var decided = decide(snapshot, days);
+        var rows = decisionRows(decided, decision, query, masked);
+        Map<String, Object> wrapper = new LinkedHashMap<>();
+        wrapper.put("rows", rows.stream().map(PolicyRuleDecisions::row).toList());
+        wrapper.put("objects", referencedObjects(decided.snapshot(), rows.stream().map(PolicyRuleDecisions.Entry::rule).toList()));
+        Map<?, ?> safe = masked ? (Map<?, ?>) PolicyPrivacy.mask(wrapper, "", names, ips) : wrapper;
+        return PolicyRuleDecisions.csv((List<?>) safe.get("rows"), (List<?>) safe.get("objects"), PolicyZeroHits.oldestFirstHit(snapshot));
+    }
+    private record Decided(PolicySnapshot snapshot, PolicyRuleDecisions.Result result, int unusedDays, ProtectedSites.State sites) {}
+    /** The decisions rest on the same cached analysis as the insight report of this snapshot, with the same unused window. */
+    private Decided decide(PolicySnapshot snapshot, int requestedDays) {
+        int days = Math.max(PolicyInsights.UNUSED_MINIMUM_DAYS, requestedDays);
+        var hygiene = analysis(snapshot, days);
+        var joined = hygiene.objects() == null ? snapshot
+            : new PolicySnapshot(snapshot.metadata(), snapshot.sections(), hygiene.objects(), snapshot.failures());
+        ProtectedSites sites;
+        try { sites = protectedSites.get(); }
+        catch (RuntimeException unreadable) { sites = ProtectedSites.UNREADABLE; }
+        var dates = RuleReferenceDates.of(snapshot, () -> ruleHistory(snapshot));
+        return new Decided(joined, PolicyRuleDecisions.evaluate(joined, hygiene.rules(), dates, sites, days), days, sites.state());
+    }
+    private List<PolicyRuleDecisions.Entry> decisionRows(Decided decided, String decision, String query, boolean masked) {
+        var entries = decided.result().list(decision);
+        if (query.isBlank()) return entries;
+        return PolicyRiskyRules.filter(entries, PolicyRuleDecisions.Entry::rule, query, masked
+            ? maskedFilterView(decided.snapshot(), entries.stream().map(PolicyRuleDecisions.Entry::rule).toList()) : decided.snapshot());
     }
     /** Cleanup runs (step 7) offer candidates from the same analysis the Insights screen reads. */
     PolicyInsights.Report cleanupInsights(PolicySnapshot snapshot, int days) { return insightReport(snapshot, days); }

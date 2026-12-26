@@ -801,6 +801,13 @@ public final class PolicyInsights {
         return reason;
     }
 
+    /** The earlier rule of this rule's PROVEN I1 finding (one earlier rule of the same action covers it), or null. */
+    static String provenRedundantCover(PolicySnapshot snapshot, PolicyHygiene.Assessment a) {
+        if (a == null || !"REDUNDANT".equals(a.shadowStatus())) return null;
+        // As in the report below: a Palo Alto snapshot with collection failures proves no I1.
+        return "PAN".equals(snapshot.metadata().vendor()) && !snapshot.failures().isEmpty() ? null : a.coveringRuleId();
+    }
+
     /**
      * I1 (same action) and I2 (different action): the engine's own REDUNDANT / CONFLICT verdict, one earlier rule covering
      * all four selectors. {@code incomplete} (a Palo Alto snapshot with collection failures) makes it NOT_EVALUABLE with

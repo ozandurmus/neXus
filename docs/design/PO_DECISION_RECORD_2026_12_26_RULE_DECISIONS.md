@@ -1,0 +1,74 @@
+# PO decision record -- 2026-12-26: policy insights give one decision per rule
+
+## Status
+
+**RATIFIED -- PO APPROVED 2026-12-26** (chat). It adds a list beside Policy > Insights; the six risky-rules lists, the
+insight types, their counts and the insight definition version stay as they are. It adds no device command and no write.
+
+## Question and answers
+
+The Broad list needs 4 points, so it showed 8 rules of a policy where 201 are wide. An operator needs one answer per rule:
+what to do, why, and how much the rule opens.
+
+Product Owner (translated): "Let us find a different method, not broad or risky, that builds a similar way of thinking and
+gives this kind of improvement proposal."
+
+After seeing it tried on two policies: "Yes, start."
+
+## The method
+
+Each enabled accept rule of a security rulebase gets exactly ONE decision: the first line that applies. Vendors: Check Point
+and Palo Alto (the others carry no hit data: `supported:false`).
+
+0. A source, destination or service cell that cannot be resolved, or is negated: `CANNOT_TELL` / `CELL_UNREADABLE`. Never
+   counted as fine.
+1. Source and destination both hold only firewall or management objects: `KEEP` / `FIREWALL_OWN_RULE`.
+2. The rule was created or changed in the last 60 days (`last-modified`, read as `RuleTighteningAnalysis` and
+   `RuleReferenceDates` read it): `WAIT` / `CHANGED_RECENTLY`. No date stored: this line does not apply.
+3. PROTECTED = a referenced object (group members resolved) lies wholly inside an active IPAM network of a protected site,
+   that network being smaller than /16. An Any or /8 cell that merely contains such a network does NOT make the rule
+   protected.
+   Protected and (not wide, or not used): `KEEP_PROTECTED` / `PROTECTED_SITE`, caution `NOT_USED` when it is not used.
+   Protected, wide and used: go on; the answer of line 6 carries the caution `PROTECTED_SIDE_STAYS` (only the wide side is
+   narrowed).
+4. Not used = the counter is known and is 0, or the last hit is older than the unused-days setting (`unusedDays`, as in the
+   Unused queue). An unknown counter is never "not used": continue, and add reason `HITS_UNKNOWN` when the rule ends in
+   `KEEP`.
+   Not used: `DISABLE` / `NO_HIT_RECORDED` or `LAST_HIT_OLD`, always with caution `CONFIRM_IN_LOGS`;
+   `USED_NEAR_THRESHOLD` when the last hit is at most 30 days older than the limit (a quarterly job looks like this).
+   BUT when an earlier enabled accept rule fully covers it and that earlier rule is itself decided `NARROW`,
+   `CHANGE_SERVICE`, `TURN_ON_LOG` or `DISABLE`: `WAIT` / `COVERING_RULE_WILL_CHANGE` with that rule in `relatedRules`: its
+   counter is zero because the earlier rule takes the traffic, and the traffic may reach it once the earlier rule is
+   narrowed.
+5. Used, but an earlier enabled accept rule fully covers it (the stored PROVEN I1 finding, same action): `DISABLE` /
+   `COVERED_BY_EARLIER_RULE`, unless that earlier rule is itself going to change: then `WAIT` as in line 4.
+6. WIDE = Any; or, in source or destination, one contiguous IPv4 range of at least 65,536 addresses after merging; or, in
+   service, one contiguous range of at least 100 ports. (`application-default` is not wide.)
+   Wide and used: not logged: `TURN_ON_LOG` / `NOT_LOGGED`. Otherwise, when only the service is wide and every wide range is
+   a dynamic range (starts at 1024 or above, holds at least 10,000 ports, ends at 65,000 or above): `CHANGE_SERVICE` /
+   `DYNAMIC_PORT_RANGE`. Otherwise `NARROW` with one reason per wide field.
+   Caution `HIDES_LOWER_RULES` with those rules in `relatedRules` (at most 20) when rules below it are in `WAIT` because of
+   it.
+7. Otherwise `KEEP` / `NOTHING_TO_DO`.
+
+OPEN SPACE = source addresses x destination addresses x (protocol, port) pairs, each cell merged first so nothing counts
+twice; Any address = 2^32, Any service = 131,072 (tcp and udp). Unknown (null) with an application-default service or a
+service without ports. It orders the rows (largest first, unknown last, then rule number); it is a size, never a risk score.
+
+A decision is a proposal for a person. It changes nothing, reads no device, and is no proof that a rule is unused.
+
+## How the server reads the method
+
+These points are the implementation's reading where the method does not say; each takes the more careful side.
+
+- A firewall or management object is a gateway or management class of object; its addresses are the ones it lists. One that
+  lists no address makes the open space unknown.
+- A Check Point application in the service cell has no stored ports, like `application-default`: not wide, open space
+  unknown.
+- An address object that only has IPv6, or is dynamic (access role, zone, name, feed), cannot be resolved (line 0).
+- "Not logged" means a stored setting that says so (Check Point track `None`; Palo Alto log start and end both `no`). An
+  unknown setting is not "not logged".
+- The unused window is never below 90 days, as in the Unused queue.
+- A protected group is judged member by member: one member inside a protected network makes the rule protected.
+- "That earlier rule is itself decided" reads the earlier rule's answer of the first pass, so a chain of covered rules waits.
+- A `COVERED_BY_EARLIER_RULE` answer also names the covering rule in `relatedRules`.
