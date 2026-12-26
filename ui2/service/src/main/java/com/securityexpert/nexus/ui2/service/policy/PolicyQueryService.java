@@ -2372,7 +2372,7 @@ public final class PolicyQueryService {
     /** Test hook: the largest number of rule rows {@link #rulesCsv} writes (the cap line and flag follow it). */
     public PolicyQueryService rulesCsvCap(int cap) { this.rulesCsvCap = cap; return this; }
     /** The rules export: the file bytes and whether more rules matched than the file holds ({@code X-Rows-Capped}). */
-    public record RulesCsv(byte[] body, boolean capped) {}
+    public record RulesCsv(byte[] body, boolean capped, boolean cellsCut) {}
     /**
      * The rules the list route would return for the same query, usage filter, hit days and sort, as one CSV file (one row per
      * rule, no paging, at most {@link PolicyRulesCsv#MAX_ROWS}). The matching is the one {@link #page} runs (the query is compiled
@@ -2402,6 +2402,14 @@ public final class PolicyQueryService {
      */
     public RulesCsv rulesCsv(PolicySnapshot snapshot, String query, boolean masked, String hitFilter, int days, String sort, String order,
             java.util.function.Function<List<String>, List<RouRuleLedgerView.RuleLedger>> ledger, String logState) {
+        return rulesCsv(snapshot, query, masked, hitFilter, days, sort, order, ledger, logState, false);
+    }
+    /**
+     * The same file; {@code contents} appends what the Sources, Destinations and Services objects contain ({@link PolicyRuleContents}),
+     * read from the stored objects and, for a masked caller, from the masked copy of them.
+     */
+    public RulesCsv rulesCsv(PolicySnapshot snapshot, String query, boolean masked, String hitFilter, int days, String sort, String order,
+            java.util.function.Function<List<String>, List<RouRuleLedgerView.RuleLedger>> ledger, String logState, boolean contents) {
         if (!validRuleSort(sort, order)) throw new IllegalArgumentException("Invalid rule sort");
         if (!validLogState(logState)) throw new IllegalArgumentException("Invalid log state");
         int cap = rulesCsvCap;
@@ -2473,8 +2481,9 @@ public final class PolicyQueryService {
                 entries.clear(); // the file still downloads; every row reads UNKNOWN / LEDGER_UNREADABLE
             }
         }
-        var csv = PolicyRulesCsv.render(projected, matching.size(), cap, entries);
-        return new RulesCsv(csv.body(), csv.capped());
+        var resolver = contents ? new PolicyRuleContents(snapshot.objects(), searchable.objects(), masked) : null;
+        var csv = PolicyRulesCsv.render(projected, matching.size(), cap, entries, resolver);
+        return new RulesCsv(csv.body(), csv.capped(), csv.cellsCut());
     }
     static String csvCell(Object value) {
         String text = value == null ? "" : String.valueOf(value);

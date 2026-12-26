@@ -23,6 +23,10 @@ import java.util.stream.Collectors;
  * a second kind of evidence beside the firewall's counters and never merged with them. This class takes the ledger entries as a
  * plain map and reads no repository; a rule without an entry is UNKNOWN / LEDGER_UNREADABLE, and numbers are empty (never 0) for
  * NO_LEDGER_DAYS and UNKNOWN.</p>
+ *
+ * <p>With {@code contents=true} three more columns ({@link PolicyRuleContents#HEADER}: what the Sources, Destinations and Services
+ * objects contain) are appended at the very end, after the schedule columns, so no existing column moves; without it the file is
+ * byte for byte what it was.</p>
  */
 final class PolicyRulesCsv {
     private PolicyRulesCsv() {}
@@ -57,8 +61,8 @@ final class PolicyRulesCsv {
     private static final String[] DAYS = {"", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"};
     private static final Pattern DATE = Pattern.compile("^(\\d{4})-(\\d{2})-(\\d{2})T(\\d{2}:\\d{2}).*$", Pattern.DOTALL);
 
-    /** The file and whether more rules matched than it holds. */
-    record Result(byte[] body, boolean capped) {}
+    /** The file, whether more rules matched than it holds and whether a contents cell left members out. */
+    record Result(byte[] body, boolean capped, boolean cellsCut) {}
 
     static String cappedLine(int cap) { return "capped at " + cap + " rules; narrow the query"; }
 
@@ -76,28 +80,35 @@ final class PolicyRulesCsv {
      *               no entry here reads UNKNOWN / LEDGER_UNREADABLE (a missing answer is never "no traffic").
      */
     static Result render(Map<String, Object> body, int matched, int cap, Map<String, RouRuleLedgerView.RuleLedger> ledger) {
+        return render(body, matched, cap, ledger, null);
+    }
+
+    /** @param contents {@code null} for the names-only file; else the resolver of the three contents columns. */
+    static Result render(Map<String, Object> body, int matched, int cap, Map<String, RouRuleLedgerView.RuleLedger> ledger,
+            PolicyRuleContents contents) {
         Map<?, ?> metadata = body.get("metadata") instanceof Map<?, ?> m ? m : Map.of();
         String policy = text(metadata.get("name")), collectedAt = text(metadata.get("collectedAt"));
         String zeroHits = PolicyZeroHits.sentence(metadata.get(PolicyZeroHits.FIELD));
         Map<String, Map<?, ?>> objects = new HashMap<>();
         if (body.get("objects") instanceof List<?> list) for (Object o : list) if (o instanceof Map<?, ?> m && m.get("id") != null) objects.put(String.valueOf(m.get("id")), m);
-        StringBuilder csv = new StringBuilder(ledger == null ? COUNTER_HEADER : HEADER + LEDGER_HEADER + RULEBASE_HEADER + SCHEDULE_HEADER + "\r\n");
+        StringBuilder csv = new StringBuilder(HEADER + (ledger == null ? "" : LEDGER_HEADER) + RULEBASE_HEADER + SCHEDULE_HEADER
+            + (contents == null ? "" : PolicyRuleContents.HEADER) + "\r\n");
         if (body.get("sections") instanceof List<?> sections) for (Object s : sections) {
             if (!(s instanceof Map<?, ?> section) || !(section.get("rules") instanceof List<?> rules)) continue;
             String sectionName = text(section.get("name"));
             String rulebase = text(section.get("rulebase")).isEmpty() ? "UNKNOWN" : text(section.get("rulebase"));
             for (Object r : rules) {
                 if (!(r instanceof Map<?, ?> rule)) continue;
-                row(csv, policy, sectionName, rule, objects, collectedAt, zeroHits, ledger, rulebase);
+                row(csv, policy, sectionName, rule, objects, collectedAt, zeroHits, ledger, rulebase, contents);
             }
         }
         boolean capped = matched > cap;
         if (capped) csv.append(PolicyQueryService.csvCell(cappedLine(cap))).append("\r\n");
-        return new Result(csv.toString().getBytes(StandardCharsets.UTF_8), capped);
+        return new Result(csv.toString().getBytes(StandardCharsets.UTF_8), capped, contents != null && contents.cut());
     }
 
     private static void row(StringBuilder csv, String policy, String section, Map<?, ?> rule, Map<String, Map<?, ?>> objects, String collectedAt,
-            String zeroHits, Map<String, RouRuleLedgerView.RuleLedger> ledger, String rulebase) {
+            String zeroHits, Map<String, RouRuleLedgerView.RuleLedger> ledger, String rulebase, PolicyRuleContents contents) {
         Map<?, ?> extras = rule.get("extras") instanceof Map<?, ?> m ? m : Map.of();
         var hits = hits(rule.get("hitCounts"), zeroHits);
         List<Object> fields = Arrays.asList(policy, rule.get("number"), section, RuleLabel.text(text(rule.get("name")), text(rule.get("comment"))), enabled(rule.get("enabled")), actionWord(text(rule.get("action"))),
@@ -111,6 +122,7 @@ final class PolicyRulesCsv {
         if (ledger != null) fields.addAll(Arrays.asList(ledgerCells(ledger.get(text(rule.get("id"))))));
         fields.add(rulebase);
         fields.addAll(Arrays.asList(scheduleCells(rule)));
+        if (contents != null) for (String column : List.of("source", "destination", "service")) fields.add(contents.cell(rule.get(column)));
         csv.append(fields.stream().map(PolicyQueryService::csvCell).collect(Collectors.joining(","))).append("\r\n");
     }
 

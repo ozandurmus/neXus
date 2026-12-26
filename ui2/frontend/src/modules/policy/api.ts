@@ -996,12 +996,19 @@ export const getPolicy = (id: string, page: number, q: string, hitFilter = "", d
 /**
  * The rules the list shows for the same query, usage filter, hit days and sort, as one CSV file (no paging; the server holds at most
  * 20000 rows). `capped` is true when the file holds fewer rules than matched (`X-Rows-Capped`). Read-only, from the stored snapshot.
+ * `contents` adds what each rule's source, destination and service objects contain; `cut` is true when a cell left members out (`X-Cells-Cut`).
  */
-export async function downloadPolicyRules(id: string, q: string, hitFilter = "", days = 90, sort = "", order = "", logState = ""): Promise<{ blob: Blob; capped: boolean }> {
-  const response = await fetch(`/api/v2/policy/policies/${encodeURIComponent(id)}/rules.csv?q=${encodeURIComponent(q)}${hitFilter ? `&hitFilter=${hitFilter}&days=${days}` : ""}${policySortParam(sort, order)}${policyLogStateParam(logState)}`, { credentials: "include" });
+export async function downloadPolicyRules(id: string, q: string, hitFilter = "", days = 90, sort = "", order = "", logState = "", contents = false): Promise<{ blob: Blob; capped: boolean; cut: boolean }> {
+  const response = await fetch(`/api/v2/policy/policies/${encodeURIComponent(id)}/rules.csv?q=${encodeURIComponent(q)}${hitFilter ? `&hitFilter=${hitFilter}&days=${days}` : ""}${policySortParam(sort, order)}${policyLogStateParam(logState)}${contents ? "&contents=true" : ""}`, { credentials: "include" });
   // The same error shape as `call`, so the bulkhead's 503 POLICY_BUSY reads as a wait on the export too.
   if (!response.ok) throw { status: response.status, body: await response.json().catch(() => ({ error: "Rules export failed" })) } satisfies ApiError;
-  return { blob: await response.blob(), capped: response.headers.get("X-Rows-Capped") === "true" };
+  return { blob: await response.blob(), capped: response.headers.get("X-Rows-Capped") === "true", cut: response.headers.get("X-Cells-Cut") === "true" };
+}
+/** Every stored policy as one CSV each plus `index.csv`, in one ZIP file. One such download runs at a time (503 `POLICY_BUSY` otherwise). */
+export async function downloadAllPolicies(contents: boolean): Promise<Blob> {
+  const response = await fetch(`/api/v2/policy/export.zip${contents ? "?contents=true" : ""}`, { credentials: "include" });
+  if (!response.ok) throw { status: response.status, body: await response.json().catch(() => ({ error: "Policy download failed" })) } satisfies ApiError;
+  return response.blob();
 }
 export const getPolicyObject = (id: string, policy: string) => call<{ object: PolicyObject }>(`/api/v2/policy/objects/${encodeURIComponent(id)}?policy=${encodeURIComponent(policy)}`, "GET");
 
