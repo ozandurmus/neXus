@@ -268,7 +268,7 @@ function shareColumns(counts: readonly number[], columns: number): number[] {
 export function layoutSwitches(model: SwitchModel, options: { readonly width: number; readonly site?: string | null }): SwitchLayout {
   const sites = siteGroups(model);
   const open = sites.find((s) => s.site === options.site) ?? sites[0] ?? { site: null, boxKeys: new Set<string>(), deviceIds: new Set<string>() };
-  const devices = [...model.devices.values()].filter((d) => open.deviceIds.has(d.id));
+  const devices = [...model.devices.values()].filter((d) => open.deviceIds.has(d.id) && !model.hosted.has(d.id));
   const here = new Set(devices.map((d) => d.id));
   const boxes = model.boxes.filter((b) => open.boxKeys.has(b.key));
   const name = (id: string) => linkName(model.devices.get(id)!);
@@ -279,6 +279,7 @@ export function layoutSwitches(model: SwitchModel, options: { readonly width: nu
   };
 
   // ---- what each device is here ----
+  // A load balancer held by a card has no line, no port and no mark of its own.
   const towards = (box: FwBox) => [...new Set(box.connections.map((c) => c.deviceId))].filter((id) => here.has(id));
   const fwCount = new Map(devices.map((d) => [d.id, boxes.filter((b) => towards(b).includes(d.id)).length]));
   const balancerOrRouter = (id: string) => ["load_balancer", "router"].includes(model.devices.get(id)!.kind);
@@ -318,7 +319,7 @@ export function layoutSwitches(model: SwitchModel, options: { readonly width: nu
   const bottomHung = new Map(bottoms.map((id) => [id, [] as Hung[]]));
   for (const box of boxes) {
     const mine = towards(box);
-    const foreign = [...new Set(box.connections.map((c) => c.deviceId))].filter((id) => !here.has(id));
+    const foreign = [...new Set(box.connections.map((c) => c.deviceId))].filter((id) => !here.has(id) && !model.hosted.has(id));
     const also = (drawn: readonly (string | null)[]) => [...mine.filter((id) => !drawn.includes(id) && !side(id)), ...foreign,
       ...mine.filter((id) => side(id))];
     const top = mine.find((id) => topGroups.has(id));

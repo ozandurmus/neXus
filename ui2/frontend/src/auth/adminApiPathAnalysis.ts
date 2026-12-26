@@ -446,6 +446,8 @@ export interface TopologyMiddleDevice {
   readonly evidence: "PATH_RECORDS" | "DEVICE_READ" | string;
   readonly records: number;
   readonly read_at: string | null;
+  /** What attaches it to the drawing; absent from an older server. */
+  readonly attached_by?: "NETWORK" | "DEFAULT_GATEWAY" | null;
 }
 export interface TopologyMiddleGateway {
   readonly id: string;

@@ -270,7 +270,7 @@ export function HoverCard({ model, target, note, place }: {
       style={place}
       sx={{
         position: "fixed", zIndex: 1250, p: 1.5, bgcolor: m3.scLowest, color: m3.onSurface, border: `1px solid ${m3.outline}`,
-        borderRadius: `${RADIUS.card}px`, boxShadow: m3.e2, pointerEvents: "none", overflowWrap: "anywhere",
+        borderRadius: `${RADIUS.card}px`, boxShadow: m3.e2, pointerEvents: "none", overflowWrap: "break-word",
       }}>
       <Typography component="p" variant="subtitle2">{cardTitle(model, target)}</Typography>
       {shortLines(model, target).map((line, i) => <Line key={i}>{line}</Line>)}
