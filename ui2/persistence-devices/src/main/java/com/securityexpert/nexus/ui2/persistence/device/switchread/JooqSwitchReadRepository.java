@@ -55,9 +55,10 @@ public final class JooqSwitchReadRepository implements SwitchReadRepository {
             ordinal = 0;
             for (HsrpGroup group : run.hsrpGroups()) {
                 dsl.execute("insert into switch_hsrp_group(run_id, ordinal, interface_name, group_no, ipv6, priority, preempt, "
-                        + "state, virtual_address) values ({0}, {1}, {2}, {3}, {4}, {5}, {6}, {7}, {8})",
+                        + "state, virtual_address, protocol) values ({0}, {1}, {2}, {3}, {4}, {5}, {6}, {7}, {8}, {9})",
                         run.runId(), ordinal++, group.interfaceName(), group.group(), group.ipv6(),
-                        group.priority().orElse(null), group.preempt(), group.state(), group.virtualAddress().orElse(null));
+                        group.priority().orElse(null), group.preempt(), group.state(), group.virtualAddress().orElse(null),
+                        group.protocol());
             }
             for (RouteDetail detail : run.routeDetails()) {
                 dsl.execute("insert into switch_route_detail(route_id, source, preference, next_hop_vrf, attached) "
@@ -97,11 +98,11 @@ public final class JooqSwitchReadRepository implements SwitchReadRepository {
     @Override
     public List<HsrpGroup> hsrpGroups(String runId) {
         return transactions.inTransaction(dsl -> dsl.fetch("select interface_name, group_no, ipv6, priority, preempt, state, "
-                + "virtual_address from switch_hsrp_group where run_id = {0} order by ordinal", runId)
+                + "virtual_address, protocol from switch_hsrp_group where run_id = {0} order by ordinal", runId)
                 .stream().map(r -> new HsrpGroup(r.get("interface_name", String.class), r.get("group_no", Integer.class),
                         r.get("ipv6", Boolean.class), Optional.ofNullable(r.get("priority", Integer.class)),
                         r.get("preempt", Boolean.class), r.get("state", String.class),
-                        Optional.ofNullable(r.get("virtual_address", String.class))))
+                        Optional.ofNullable(r.get("virtual_address", String.class)), r.get("protocol", String.class)))
                 .toList());
     }
 

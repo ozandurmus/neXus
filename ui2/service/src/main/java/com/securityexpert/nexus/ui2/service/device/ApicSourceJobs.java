@@ -9,11 +9,13 @@ import com.securityexpert.nexus.ui2.jobs.diagnostic.ApicRead;
 import com.securityexpert.nexus.ui2.jobs.diagnostic.F5BigIpRead;
 import com.securityexpert.nexus.ui2.jobs.diagnostic.F5BigIpSshMeasurement;
 import com.securityexpert.nexus.ui2.jobs.diagnostic.NetscalerRead;
+import com.securityexpert.nexus.ui2.jobs.routerread.CiscoRouterRead;
 import com.securityexpert.nexus.ui2.persistence.TransactionBoundary;
 import com.securityexpert.nexus.ui2.persistence.topology.F5LoginRuns;
 
 /**
- * The confirm and read jobs of the topology sources (APIC, NetScaler and F5) that have not ended yet. Stored state only.
+ * The confirm and read jobs of the topology sources (APIC, NetScaler, F5 and the Cisco routers) that have not ended yet.
+ * Stored state only.
  */
 public interface ApicSourceJobs {
 
@@ -39,7 +41,10 @@ public interface ApicSourceJobs {
     /** The device ids with a confirm or read job (for F5 also its SSH measurement) that has not ended. */
     Set<String> runningDevices();
 
-    /** APIC and NetScaler read jobs that have not ended, over all units of both kinds: their limit is shared. */
+    /**
+     * APIC and NetScaler read jobs and Cisco router confirm and read jobs that have not ended, over all units of those kinds:
+     * their limit is shared.
+     */
     int activeReads();
 
     /**
@@ -61,20 +66,21 @@ public interface ApicSourceJobs {
         return new ApicSourceJobs() {
             @Override public Set<String> runningDevices() {
                 return new HashSet<>(transactions.inTransaction(dsl -> dsl.fetch(
-                        "select target_device_id::text as id from jobs where job_type in ({0}, {1}, {2}, {3}, {4}, {5}, {6}) "
-                                + "and target_device_id is not null and state <> all (string_to_array({7}, ','))",
+                        "select target_device_id::text as id from jobs where job_type in ({0}, {1}, {2}, {3}, {4}, {5}, {6}, "
+                                + "{7}, {8}) and target_device_id is not null and state <> all (string_to_array({9}, ','))",
                         ApicRead.CAPABILITY, ConfirmCapabilityIds.DEVICE_CONFIRM_CISCO_APIC,
                         NetscalerRead.CAPABILITY, ConfirmCapabilityIds.DEVICE_CONFIRM_CITRIX_ADC,
                         ConfirmCapabilityIds.DEVICE_CONFIRM_F5_BIGIP, F5BigIpRead.CAPABILITY,
-                        F5BigIpSshMeasurement.CAPABILITY, ended)
+                        F5BigIpSshMeasurement.CAPABILITY, CiscoRouterRead.CONFIRM_CAPABILITY, CiscoRouterRead.CAPABILITY, ended)
                         .map(row -> row.get("id", String.class))));
             }
 
             @Override public int activeReads() {
                 return transactions.inTransaction(dsl -> dsl.fetchOne(
-                        "select count(*)::int as n from jobs where job_type in ({0}, {1}) "
-                                + "and state <> all (string_to_array({2}, ','))",
-                        ApicRead.CAPABILITY, NetscalerRead.CAPABILITY, ended).get("n", Integer.class));
+                        "select count(*)::int as n from jobs where job_type in ({0}, {1}, {2}, {3}) "
+                                + "and state <> all (string_to_array({4}, ','))",
+                        ApicRead.CAPABILITY, NetscalerRead.CAPABILITY, CiscoRouterRead.CONFIRM_CAPABILITY,
+                        CiscoRouterRead.CAPABILITY, ended).get("n", Integer.class));
             }
 
             @Override public int activeF5Logins() {

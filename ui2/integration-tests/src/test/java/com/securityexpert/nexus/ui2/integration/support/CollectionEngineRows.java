@@ -66,13 +66,21 @@ public final class CollectionEngineRows {
      */
     public static String insertJobStepAttempt(Connection connection, String jobId, long leaseEpoch,
             boolean mutationBoundaryCrossed, boolean outcomeRecorded) throws SQLException {
+        return insertJobStepAttempt(connection, jobId, leaseEpoch, "read", mutationBoundaryCrossed, outcomeRecorded);
+    }
+
+    /** As above, with the attempt's action class; each call takes the job's next step index. */
+    public static String insertJobStepAttempt(Connection connection, String jobId, long leaseEpoch,
+            String actionClass, boolean mutationBoundaryCrossed, boolean outcomeRecorded) throws SQLException {
+        long step = attemptCount(connection, jobId);
         String id = Ui2Rows.opaqueId("attempt");
         String outcomeClause = outcomeRecorded ? "'MATCHED'" : "NULL";
         audited(connection, statement -> statement.execute(
                 "INSERT INTO job_step_attempt(attempt_id, job_id, lease_epoch, step_index, step_kind, "
                         + "attempt_number, action_class, mutation_boundary_crossed, sent_at, outcome, "
                         + "captured_variables) VALUES ("
-                        + literal(id) + ", " + literal(jobId) + ", " + leaseEpoch + ", 0, 'exec', 1, 'read', "
+                        + literal(id) + ", " + literal(jobId) + ", " + leaseEpoch + ", " + step + ", 'exec', 1, "
+                        + literal(actionClass) + ", "
                         + mutationBoundaryCrossed + ", now(), " + outcomeClause + ", '{}'::jsonb)"));
         return id;
     }

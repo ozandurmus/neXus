@@ -12,6 +12,10 @@ import java.util.Optional;
  * each command row and what the inventory tables cannot hold: VRFs, features, VDCs, HSRP groups and the route source facts. A class
  * that was not read in a run keeps its earlier data: the latest value of a class is that of the newest run whose row is {@code OK}.
  * No raw answer, host name or peer address is stored.
+ *
+ * <p>The regular read of a Cisco IOS XR or IOS router (PO 2026-12-26) is stored the same way, by class: {@code N1} version,
+ * {@code N2} identity, {@code N4} routing tables, {@code N5} interfaces, {@code N6} the default table's routes, {@code N7}
+ * HSRP and VRRP groups and {@code N8} the routes of the other tables.</p>
  */
 public interface SwitchReadRepository {
 
@@ -49,8 +53,21 @@ public interface SwitchReadRepository {
 
     record Vdc(Optional<String> vdcId, String state) {}
 
-    record HsrpGroup(String interfaceName, int group, boolean ipv6, Optional<Integer> priority, boolean preempt, String state,
-            Optional<String> virtualAddress) {}
+    /**
+     * One gateway redundancy group, own state only. {@code protocol} is {@code hsrp} or {@code vrrp}; {@code preempt} is null
+     * where the read does not show it (the router briefs), which is not "no".
+     */
+    record HsrpGroup(String interfaceName, int group, boolean ipv6, Optional<Integer> priority, Boolean preempt, String state,
+            Optional<String> virtualAddress, String protocol) {
+        public static final String HSRP = "hsrp";
+        public static final String VRRP = "vrrp";
+
+        /** A switch HSRP group. */
+        public HsrpGroup(String interfaceName, int group, boolean ipv6, Optional<Integer> priority, Boolean preempt,
+                String state, Optional<String> virtualAddress) {
+            this(interfaceName, group, ipv6, priority, preempt, state, virtualAddress, HSRP);
+        }
+    }
 
     /** Beside one {@code device_route} row: the vendor's source word as a closed class, preference and the next hop's VRF. */
     record RouteDetail(String routeId, Optional<String> source, Optional<Long> preference, Optional<String> nextHopVrf,

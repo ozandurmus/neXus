@@ -43,5 +43,8 @@ public interface JobLeaseDao {
 
     List<ClaimedJobRow> findExpiredAllBoundaryNo();
 
+    /** Every write of the job is answered and none of its sends is open: it stopped partway between two steps. */
+    default List<ClaimedJobRow> findExpiredAnsweredWrites() { return List.of(); }
+
     List<ClaimedJobRow> findExpiredUnconfirmedYes();
 }

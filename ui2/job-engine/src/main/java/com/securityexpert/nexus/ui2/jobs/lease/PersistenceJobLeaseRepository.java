@@ -79,6 +79,11 @@ public final class PersistenceJobLeaseRepository implements JobLeaseRepository {
     }
 
     @Override
+    public List<ClaimedJob> findExpiredAnsweredWrites() {
+        return dao.findExpiredAnsweredWrites().stream().map(r -> new ClaimedJob(r.jobId(), r.leaseEpoch())).toList();
+    }
+
+    @Override
     public List<ClaimedJob> findExpiredUnconfirmedYes() {
         return dao.findExpiredUnconfirmedYes().stream().map(r -> new ClaimedJob(r.jobId(), r.leaseEpoch())).toList();
     }

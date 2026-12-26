@@ -74,6 +74,9 @@ public interface JobLeaseRepository {
     /** C2 §4.4-2: a lease-expired {@code EXECUTING} job whose every attempt boundary is {@code NO} requeues. */
     List<ClaimedJob> findExpiredAllBoundaryNo();
 
+    /** A lease-expired {@code EXECUTING} job that wrote, has no unconfirmed boundary, and died before its next step. */
+    default List<ClaimedJob> findExpiredAnsweredWrites() { return List.of(); }
+
     /** C2 §4.4-3: a lease-expired {@code EXECUTING} job with one unconfirmed {@code YES} boundary reaches {@code OUTCOME_UNKNOWN}. */
     List<ClaimedJob> findExpiredUnconfirmedYes();
 }
