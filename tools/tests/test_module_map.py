@@ -391,7 +391,7 @@ def test_a_policy_only_ship_rolls_policy_only_and_logs_the_targets(monkeypatch, 
     assert sa._ship(ship_args()) == 0
     assert deploys == [((None,), {"targets": ("policy",), "packet_analysis_image": False, "script_exec_image": False})]
     out = capsys.readouterr().out
-    assert "DEPLOY_TARGETS 1/8 policy | modules policy reach policy" in out.splitlines()
+    assert "DEPLOY_TARGETS 1/9 policy | modules policy reach policy" in out.splitlines()
     assert '"deploy_plan": ["policy"]' in out
 
 
@@ -419,7 +419,7 @@ def test_a_shared_ship_rolls_every_target_with_the_unchanged_deploy_call(monkeyp
     monkeypatch.setattr(sa, "_module_state", lambda: pytest.fail("no probe for a shared change"))
     assert sa._ship(ship_args()) == 0
     assert deploys == [((None,), {})]
-    assert any(l.startswith("DEPLOY_TARGETS 8/8 service,worker,") for l in capsys.readouterr().out.splitlines())
+    assert any(l.startswith("DEPLOY_TARGETS 9/9 service,worker,") for l in capsys.readouterr().out.splitlines())
 
 
 def test_a_full_ship_rolls_every_target(monkeypatch, capsys):
@@ -428,7 +428,7 @@ def test_a_full_ship_rolls_every_target(monkeypatch, capsys):
     monkeypatch.setattr(sa, "_module_state", lambda: pytest.fail("no probe for --full"))
     assert sa._ship(ship_args(full=True)) == 0
     assert deploys == [((None,), {})]
-    assert "DEPLOY_TARGETS 8/8" in capsys.readouterr().out
+    assert "DEPLOY_TARGETS 9/9" in capsys.readouterr().out
 
 
 def test_the_frontend_fast_path_is_the_ui_case_of_the_rule(monkeypatch, capsys):
@@ -436,7 +436,7 @@ def test_the_frontend_fast_path_is_the_ui_case_of_the_rule(monkeypatch, capsys):
     ship_doubles(monkeypatch, text(POLICY_UI), events, deploys=deploys)
     assert sa._ship(ship_args()) == 0
     assert deploys == [((None,), {"targets": ("service",), "packet_analysis_image": False})]
-    assert "DEPLOY_TARGETS 1/8 service | frontend fast path: modules policy reach service" in capsys.readouterr().out
+    assert "DEPLOY_TARGETS 1/9 service | frontend fast path: modules policy reach service" in capsys.readouterr().out
 
 
 def test_a_frontend_change_with_a_stale_fleet_takes_the_general_rule(monkeypatch):
@@ -539,7 +539,7 @@ def test_a_change_under_the_worker_aggregate_never_selects_its_own_test_task():
 # ------------------------------------------------------------------------- module step 3: the worker star
 
 WORKER_UNITS = ("worker-backup", "worker-compliance", "worker-configuration", "worker-devices", "worker-policy",
-                "worker-operations")
+                "worker-operations", "worker-change")
 WORKER_COMPLIANCE = "ui2/worker-compliance/src/main/java/" + J + "worker/compliance/engine/ComplianceAssertionEngine.java"
 WORKER_COMPLIANCE_TEST = "ui2/worker-compliance/src/test/java/" + J + "worker/compliance/ComplianceGuidanceTest.java"
 

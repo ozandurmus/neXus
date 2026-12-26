@@ -59,6 +59,20 @@ class AuditRedactionPolicyTest {
             // generic_device_check_request (V438): ids, the actor fingerprint and the time
             "generic_device_check_request.request_id", "generic_device_check_request.device_id",
             "generic_device_check_request.requested_by", "generic_device_check_request.requested_at",
+            // rule_change_* (V462): ids, switch words, the actor fingerprint, times and the certificate fingerprint; the
+            // reasons, the target name and the certificate names are tier-2 redacted
+            "rule_change_vendor_switch.changed_at", "rule_change_vendor_switch.changed_by",
+            "rule_change_vendor_switch.enabled", "rule_change_vendor_switch.vendor",
+            "rule_change_target_permission.allowed", "rule_change_target_permission.changed_at",
+            "rule_change_target_permission.changed_by", "rule_change_target_permission.manager_device_id",
+            "rule_change_target_permission.permission_id", "rule_change_account_permission.allowed",
+            "rule_change_account_permission.changed_at", "rule_change_account_permission.changed_by",
+            "rule_change_account_permission.credential_reference_id",
+            "rule_change_account_permission.manager_device_id", "rule_change_manager_certificate.authorized_at",
+            "rule_change_manager_certificate.authorized_by", "rule_change_manager_certificate.entry_id",
+            "rule_change_manager_certificate.fingerprint_sha256", "rule_change_manager_certificate.first_seen_at",
+            "rule_change_manager_certificate.manager_device_id", "rule_change_manager_certificate.not_after",
+            "rule_change_manager_certificate.status",
             // artefact_retention_ledger
             "artefact_retention_ledger.artefact_id", "artefact_retention_ledger.event",
             "artefact_retention_ledger.ledger_id", "artefact_retention_ledger.occurred_at",
@@ -803,6 +817,7 @@ class AuditRedactionPolicyTest {
             "devices.credential_reference_id",
             "snmp_polling_settings.default_credential_reference_id",
             "snmp_polling_override.credential_reference_id",
+            "rule_change_account_permission.credential_reference_id",
             // A digest, already non-reversible.
             "credential_failure_alert.credential_ref_digest",
             "job_step_attempt.fingerprint_sha256",
@@ -1135,6 +1150,10 @@ class AuditRedactionPolicyTest {
             "static_route_preview.command_plan_json", 2, "static_route_preview.inverse_plan_json", 2,
             // V188 (decea8d5): the transient matcher plan of an (unaudited) validation hop.
             "path_validation_hop.plan", 2,
+            // V462 rule change switches: free-text reasons, the target's name and the manager certificate's names.
+            "rule_change_vendor_switch.reason", 2, "rule_change_target_permission.reason", 2,
+            "rule_change_account_permission.reason", 2, "rule_change_target_permission.target_name", 2,
+            "rule_change_manager_certificate.subject_cn", 2, "rule_change_manager_certificate.issuer_cn", 2,
             // V203 (4805eb19): operator free text, as failover_approval.reason.
             "scheduled_job_family.reason", 2,
             // V251 / V258: operator-declared egress targets and credential reference ids, secret-scan locations, wrapped keys, inline output tail.

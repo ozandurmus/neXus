@@ -1,0 +1,64 @@
+package com.securityexpert.nexus.ui2.platform.rulechange;
+
+import java.util.Locale;
+
+import com.securityexpert.nexus.ui2.platform.ActionClass;
+
+/**
+ * The request lines of {@code RULE_CHANGE_JOBS_CONTRACT} 7, as identifiers only. The request text lives in the two vendor
+ * clients. A line runs only when the gate registry holds one signed-off row under {@link #gateId()} for it; no such row is
+ * shipped until the Product Owner approves the line.
+ */
+public enum RuleChangeRequestLine {
+    P1(RuleChangeVendor.PALO_ALTO, false),
+    P2(RuleChangeVendor.PALO_ALTO, false),
+    P3(RuleChangeVendor.PALO_ALTO, false),
+    P4(RuleChangeVendor.PALO_ALTO, true),
+    P5(RuleChangeVendor.PALO_ALTO, true),
+    P6(RuleChangeVendor.PALO_ALTO, true),
+    P7(RuleChangeVendor.PALO_ALTO, true),
+    P8(RuleChangeVendor.PALO_ALTO, true),
+    P9(RuleChangeVendor.PALO_ALTO, true),
+    C1(RuleChangeVendor.CHECK_POINT, false),
+    C2(RuleChangeVendor.CHECK_POINT, false),
+    C3(RuleChangeVendor.CHECK_POINT, true),
+    C4(RuleChangeVendor.CHECK_POINT, true),
+    C5(RuleChangeVendor.CHECK_POINT, true),
+    C6(RuleChangeVendor.CHECK_POINT, true),
+    C7(RuleChangeVendor.CHECK_POINT, true);
+
+    private final RuleChangeVendor vendor;
+    private final boolean write;
+
+    RuleChangeRequestLine(RuleChangeVendor vendor, boolean write) {
+        this.vendor = vendor;
+        this.write = write;
+    }
+
+    public RuleChangeVendor vendor() {
+        return vendor;
+    }
+
+    public ActionClass actionClass() {
+        return write ? ActionClass.CLASS_3_CONFIGURATION_WRITE : ActionClass.CLASS_0_READ;
+    }
+
+    public boolean isWrite() {
+        return write;
+    }
+
+    /** Gate registry id and canonical command key of this line, e.g. {@code rule_change_p5}. */
+    public String gateId() {
+        return "rule_change_" + name().toLowerCase(Locale.ROOT);
+    }
+
+    public String platformRoleScope() {
+        return vendor == RuleChangeVendor.PALO_ALTO ? "panorama" : "cp_management";
+    }
+
+    public String transportKind() {
+        return vendor == RuleChangeVendor.PALO_ALTO ? "PAN_XML_API" : "CP_WEB_API";
+    }
+
+    public static final String SHELL_CONTEXT = "not_applicable";
+}

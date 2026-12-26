@@ -282,12 +282,23 @@ class PathValidationFenceTest {
                 .replace("'nxos_inventory_read',",
                         "'nxos_inventory_read','device_confirm_cisco_router','cisco_router_inventory_read',"),
                 caseBody(Files.readString(migrations.resolve(routerRead))));
+        // V462 (rule change program, D183) is V459's mapping plus the two rule change job types in their own module, and
+        // nothing else.
+        String ruleChange;
+        try (var found = Files.list(migrations)) {
+            ruleChange = found.map(p -> p.getFileName().toString())
+                    .filter(n -> n.endsWith("__rule_change_program_and_switches.sql")).findFirst().orElseThrow();
+        }
+        String routerMapping = caseBody(Files.readString(migrations.resolve(routerRead)));
+        String ruleChangeMapping = caseBody(Files.readString(migrations.resolve(ruleChange)));
+        assertEquals(routerMapping, ruleChangeMapping.replace(" WHEN capability IN ('rule_change_pan','rule_change_cp') THEN 'change'", ""));
+        assertTrue(ruleChangeMapping.contains("WHEN capability IN ('rule_change_pan','rule_change_cp') THEN 'change'"));
         try (var files = Files.list(migrations)) {
             assertEquals(List.of("V178__pan_config_sync_remediation.sql", "V188__path_analysis_validation.sql",
                     "V207__credential_failure_alert.sql", "V212__asa_failover_readiness.sql",
                     "V247__fgt_failover_readiness.sql", "V252__static_route_r0_preview.sql",
                     "V258__script_execution_slice2.sql", "V297__fgt_failover_execution.sql", refresh, nexus, retention, f5, apic, citrix, f5Ssh, nxosSwitch,
-                    apicRead, nxosConfig, netscalerRead, f5Confirm, f5Read, routerTrial, routerRead),
+                    apicRead, nxosConfig, netscalerRead, f5Confirm, f5Read, routerTrial, routerRead, ruleChange),
                     files.map(p -> p.getFileName().toString()).filter(n -> {
                         try {
                             return Files.readString(migrations.resolve(n)).contains("CREATE OR REPLACE FUNCTION ui2_job_module")

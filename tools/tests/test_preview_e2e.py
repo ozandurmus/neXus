@@ -1212,7 +1212,7 @@ def test_generic_worker_discovery_and_rendering_uses_production_args_ports_and_l
     path.write_text(yaml.safe_dump(deployment))
     path.with_name("58-synthetic-service.yaml").write_text(yaml.safe_dump(service))
     workers = preview.worker_templates(ROOT) + preview.worker_templates(tmp_path)
-    assert len(workers) == 7  # general, backup, configuration, compliance, policy, packet_analysis + synthetic
+    assert len(workers) == 8  # general, backup, configuration, compliance, policy, packet_analysis, change + synthetic
     before = copy.deepcopy(workers)
     for namespace in ("ui2-preview-first", "ui2-preview-second"):
         monkeypatch.setattr(preview, "NS", namespace)
@@ -1267,7 +1267,7 @@ def test_complete_preview_uses_unique_scopes_all_workers_and_cleanup(monkeypatch
         preview.run(ROOT, COMMIT)
     assert preview.NS == "ui2-preview"
     assert cleanup_scopes == [("ui2-preview-synthetic-owner", "synthetic-owner")]
-    assert len([o for o in objects if o["kind"] == "Deployment"]) == 7
+    assert len([o for o in objects if o["kind"] == "Deployment"]) == 8
     for obj in objects:
         if obj["kind"] != "Namespace":
             assert obj["metadata"]["namespace"] == "ui2-preview-synthetic-owner"
@@ -1664,8 +1664,8 @@ def test_preview_reset_keeps_self_owned_modules(monkeypatch):
     monkeypatch.setattr(preview, 'k', lambda namespace, *args, input=None, **kwargs: statements.append(input) or '')
     preview.reset_preview_runtime()
     sql = statements[0]
-    assert "CASE WHEN module IN ('packet_analysis','script_runner') THEN module ELSE 'general' END" in sql
-    assert "fallback_enabled=(module NOT IN ('packet_analysis','script_runner'))" in sql
+    assert "CASE WHEN module IN ('packet_analysis','script_runner','change') THEN module ELSE 'general' END" in sql
+    assert "fallback_enabled=(module NOT IN ('packet_analysis','script_runner','change'))" in sql
 
 
 def test_preview_reset_clears_quarantined_rows_without_forging_a_release_actor(monkeypatch):

@@ -162,6 +162,17 @@ public final class PlatformRoutes {
             Map.entry("POST /devices/*/delete", ActionRegistry.DEVICE_DELETE),
             // PO, 2026-09-24: a device's login credential can be changed after it is added.
             Map.entry("PUT /devices/*/credential", ActionRegistry.DEVICE_REGISTER),
+            // V462: rule change switches, write permissions and accepted manager certificates.
+            Map.entry("GET /api/v2/rule-change-settings", ActionRegistry.RULE_CHANGE_SETTINGS_READ),
+            Map.entry("GET /api/v2/rule-change-settings/managers/*/accounts", ActionRegistry.RULE_CHANGE_SETTINGS_READ),
+            Map.entry("PUT /api/v2/rule-change-settings/vendors/*/on", ActionRegistry.RULE_CHANGE_SWITCH_ON),
+            Map.entry("PUT /api/v2/rule-change-settings/vendors/*/off", ActionRegistry.RULE_CHANGE_SWITCH_OFF),
+            Map.entry("PUT /api/v2/rule-change-settings/managers/*/target-permission",
+                    ActionRegistry.RULE_CHANGE_PERMISSION_WRITE),
+            Map.entry("PUT /api/v2/rule-change-settings/managers/*/account-permission",
+                    ActionRegistry.RULE_CHANGE_PERMISSION_WRITE),
+            Map.entry("POST /api/v2/rule-change-settings/managers/*/certificate/accept",
+                    ActionRegistry.RULE_CHANGE_CERTIFICATE_ACCEPT),
             Map.entry("GET /api/v2/ssh-trust", ActionRegistry.SSH_TRUST_READ),
             Map.entry("PUT /api/v2/ssh-trust/mode", ActionRegistry.SSH_TRUST_MANAGE),
             Map.entry("POST /api/v2/ssh-trust/observations/*/accept", ActionRegistry.SSH_TRUST_MANAGE),

@@ -82,6 +82,7 @@ spec:
           # (it passed on the Mac only because an earlier run had left the role in the persistent server).
           cat > /run/test-db-init/10-cluster-roles.sql <<'SQL'
           CREATE ROLE ui2_script_runner NOLOGIN;
+          CREATE ROLE ui2_change NOLOGIN;
           SQL
         resources:
           requests:

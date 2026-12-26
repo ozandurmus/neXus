@@ -790,7 +790,7 @@ FRONTEND_FORBIDDEN_SEGMENTS = ("node_modules", "dist", ".git")
 FRONTEND_DEPLOY_TARGETS = ("service",)
 # Every rollout target, in hosta_deploy.sh's default order (= ui2/MODULE_MAP.yaml all_deploy_targets; a test pins both).
 ALL_DEPLOY_TARGETS = ("service", "worker", "configuration", "compliance", "policy", "backup", "script-runner",
-                      "packet-analysis")
+                      "change", "packet-analysis")
 # The modules that keep their current image on a frontend ship; each must already run a commit whose difference to
 # this branch is frontend/documentation only (see evaluate_deployed_modules).
 OTHER_MODULES = ("worker", "configuration", "compliance", "policy", "packet-analysis")
@@ -1037,7 +1037,7 @@ def _deployed_state_check(branch: str) -> tuple[bool, str]:
 # the general-fallback flags of module_runtime_control (module name and a boolean only). Read-only: get and exec of cat
 # and of one SELECT; nothing is applied, scaled or set.
 MODULE_STATE_PROBE = r"""export KUBECONFIG=$HOME/.kube/config
-for d in service worker configuration compliance policy backup script-runner packet-analysis; do
+for d in service worker configuration compliance policy backup script-runner change packet-analysis; do
   img=$(kubectl -n ui2 get deploy ui2-$d -o jsonpath='{.spec.template.spec.containers[0].image}' 2>/dev/null)
   [ -z "$img" ] && have=$(kubectl -n ui2 get deploy ui2-$d --ignore-not-found -o name 2>/dev/null) && [ -z "$have" ] && echo "absent $d"
   pod=$(kubectl -n ui2 get pods -l app.kubernetes.io/component=$d --field-selector=status.phase=Running -o name 2>/dev/null | head -1)

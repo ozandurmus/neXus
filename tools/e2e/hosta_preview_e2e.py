@@ -460,7 +460,7 @@ def preview_references(value, rename=None):
 # Production Secrets that hold one module's own database login (keys user, password; DATABASE_ROLES design section 3.1).
 # The preview database is a copy of the cluster with the shared ui2_app login, so a preview workload reads the preview's
 # own ui2-db Secret instead; the production login Secret is never copied into a preview namespace.
-MODULE_DB_SECRETS = frozenset({"ui2-db-packet-analysis"})
+MODULE_DB_SECRETS = frozenset({"ui2-db-packet-analysis", "ui2-db-change"})
 PREVIEW_DB_ITEMS = [dict(key="app-user", path="app-user"), dict(key="app-password", path="app-password")]
 
 
@@ -1584,8 +1584,8 @@ UPDATE jobs SET state='CANCELLED',outcome='CANCELLED' WHERE state='REQUESTED';
 DO $$ BEGIN
  IF to_regclass('module_runtime_control') IS NOT NULL THEN
   -- Self-owned modules (V154 packet_analysis) are never handed to the general worker.
-  UPDATE module_runtime_control SET effective_owner=CASE WHEN module IN ('packet_analysis','script_runner') THEN module ELSE 'general' END,
-   fallback_enabled=(module NOT IN ('packet_analysis','script_runner')),
+  UPDATE module_runtime_control SET effective_owner=CASE WHEN module IN ('packet_analysis','script_runner','change') THEN module ELSE 'general' END,
+   fallback_enabled=(module NOT IN ('packet_analysis','script_runner','change')),
    generation=generation+1,owner_instance=NULL,owner_heartbeat_at=NULL,
    drain_requested=FALSE,drain_generation=drain_generation+1,drain_ack_at=NULL,drain_ack_generation=NULL;
   -- A copied production QUARANTINED lease/admission (a failover that ended OUTCOME_UNKNOWN) makes the
@@ -1621,7 +1621,8 @@ def preview_claim_insert():
         "diagnostic_port,diagnostic_gate_revision) "
         "VALUES('preview-claim-assertion',capability,capability,"
         "CASE WHEN capability='packet_analysis_run' THEN 'packet_analysis_case' "
-        "WHEN capability='script_run' THEN 'script' ELSE 'discovery_run' END,"
+        "WHEN capability='script_run' THEN 'script' "
+        "WHEN capability IN ('rule_change_pan','rule_change_cp') THEN 'rule_change' ELSE 'discovery_run' END,"
         "'preview-synthetic-target',"
         "'REQUESTED','read','system:preview','1970-01-01','preview-claim-assertion','[]'::jsonb,"
         "CASE WHEN capability='fmg_interface_detail' THEN 'port1' ELSE NULL END,"
@@ -1677,7 +1678,7 @@ def assert_module_claims(repo, workers):
              if c.get("args", [])[:1] == ["worker"]}
     if not {"general", "policy"}.issubset(roles):
         raise RuntimeError("Preview lacks a required claim owner pod")
-    owners = sorted({"general", "policy"} | ({"backup", "packet_analysis", "script_runner"} & roles))
+    owners = sorted({"general", "policy"} | ({"backup", "packet_analysis", "script_runner", "change"} & roles))
     def db(sql):
         return k(NS, "exec", "-i", preview_name("ui2-preview-db"), "--", "sh", "-c",
                  PG_ENV + "exec psql -XqAt --set=ON_ERROR_STOP=1 -d ui2", input=sql)
@@ -1699,7 +1700,9 @@ def assert_module_claims(repo, workers):
     claim = source.split('"""', 2)[1].strip()
     capabilities = sorted(set(re.findall(r"'([a-z]+_[a-z_]+)'", job_module_mapping(repo))) -
                           {"policy", "backup", "inventory", "failover", "diagnostics", "configuration",
-                           "packet_analysis", "script_runner"})
+                           "packet_analysis", "script_runner", "change"})
+    if "change" not in roles:
+        capabilities = [c for c in capabilities if c not in ("rule_change_pan", "rule_change_cp")]
     if "packet_analysis" not in roles:
         capabilities = [c for c in capabilities if c != "packet_analysis_run"]
     if "script_runner" not in roles:

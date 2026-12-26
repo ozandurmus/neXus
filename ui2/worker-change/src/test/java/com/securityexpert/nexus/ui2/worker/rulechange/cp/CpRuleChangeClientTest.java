@@ -1,0 +1,521 @@
+package com.securityexpert.nexus.ui2.worker.rulechange.cp;
+
+import static com.securityexpert.nexus.ui2.testsupport.rulechange.RuleChangeRequestKind.*;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
+import java.util.function.Function;
+
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+
+import com.securityexpert.nexus.ui2.capability.CanonicalCommandKey;
+import com.securityexpert.nexus.ui2.capability.GateRegistryFixtureLoader;
+import com.securityexpert.nexus.ui2.capability.GateRegistryPort;
+import com.securityexpert.nexus.ui2.capability.GateRow;
+import com.securityexpert.nexus.ui2.capability.SignOffState;
+import com.securityexpert.nexus.ui2.persistence.rulechange.RuleChangeSettingsRepository.Acceptance;
+import com.securityexpert.nexus.ui2.platform.rulechange.RuleChangeLock;
+import com.securityexpert.nexus.ui2.platform.rulechange.RuleChangeRequestLine;
+import com.securityexpert.nexus.ui2.platform.rulechange.RuleChangeVendor;
+import com.securityexpert.nexus.ui2.testsupport.TestTimeouts;
+import com.securityexpert.nexus.ui2.testsupport.rulechange.CheckPointSimulator;
+import com.securityexpert.nexus.ui2.testsupport.rulechange.CpBehaviour;
+import com.securityexpert.nexus.ui2.testsupport.rulechange.RuleChangeRequestKind;
+import com.securityexpert.nexus.ui2.testsupport.rulechange.SimFault;
+import com.securityexpert.nexus.ui2.testsupport.rulechange.SimulatedManager;
+import com.securityexpert.nexus.ui2.worker.rulechange.ManagerCertificateTrust;
+import com.securityexpert.nexus.ui2.worker.rulechange.RuleChangeRequestGate;
+
+/** The product's Check Point client against the simulator. The gate rows exist only inside this test. */
+class CpRuleChangeClientTest {
+
+    private static final String DOMAIN = "DOM-TANGO";
+    /** Built at run time; nothing secret-shaped is in the source. */
+    private static final String PASSWORD = "p-" + UUID.randomUUID();
+
+    private static final class Stored implements RuleChangeRequestGate.Switches {
+        volatile boolean vendor = true;
+
+        @Override
+        public boolean vendorEnabled(RuleChangeVendor v) {
+            return vendor;
+        }
+
+        @Override
+        public boolean managerReadsPaused(String managerDeviceId) {
+            return false;
+        }
+
+        @Override
+        public boolean targetAllowed(String managerDeviceId, String targetName) {
+            return true;
+        }
+
+        @Override
+        public boolean accountAllowed(String credentialReferenceId, String managerDeviceId) {
+            return true;
+        }
+    }
+
+    private static GateRegistryPort rowsOfThisTest() {
+        Map<String, GateRow> rows = new HashMap<>();
+        for (RuleChangeRequestLine line : RuleChangeRequestLine.values()) {
+            rows.put(line.gateId(), new GateRow(line.gateId(), line.vendor().value(), line.platformRoleScope(),
+                    RuleChangeRequestLine.SHELL_CONTEXT, line.transportKind(), line.gateId(), line.actionClass(),
+                    SignOffState.SIGNED_OFF, 60, "none", "test", "test", "test", "test", List.of(), "test"));
+        }
+        return (CanonicalCommandKey key) -> rows.containsKey(key.commandKey())
+                ? List.of(rows.get(key.commandKey())) : List.of();
+    }
+
+    private final Stored switches = new Stored();
+    private final List<Duration> pauses = new ArrayList<>();
+    private CheckPointSimulator manager;
+    private String layer;
+    private String first;
+    private String second;
+    private String third;
+    private volatile String acceptedFingerprint;
+
+    @BeforeEach
+    void start() {
+        start(new CpBehaviour(CpBehaviour.Comment.ANY_LENGTH, 40, CpBehaviour.LogoutWithChanges.SESSION_AND_LOCKS_STAY));
+    }
+
+    private void start(CpBehaviour behaviour) {
+        manager = new CheckPointSimulator(behaviour);
+        manager.account("svc-change", PASSWORD, true);
+        manager.account("svc-read", PASSWORD, false);
+        layer = manager.layer(DOMAIN, "Network");
+        manager.policyPackage(DOMAIN, "Standard", layer);
+        manager.policyPackage(DOMAIN, "Branch", layer);
+        first = manager.rule(layer, "Servers", "rule-a");
+        second = manager.rule(layer, "Servers", null);
+        third = manager.rule(layer, null, "rule-c");
+        acceptedFingerprint = manager.certificate().fingerprintSha256();
+    }
+
+    @AfterEach
+    void noRequestOutsideTheContract() {
+        manager.close();
+    }
+
+    private ManagerCertificateTrust trust() {
+        return new ManagerCertificateTrust((id, shown, actor) -> acceptedFingerprint == null ? Acceptance.NOT_ACCEPTED
+                : acceptedFingerprint.equals(shown.fingerprintSha256()) ? Acceptance.ACCEPTED : Acceptance.CHANGED);
+    }
+
+    private CpRuleChangeClient client(GateRegistryPort gates, String domain, CpRuleChangeClient.Timeouts timeouts) {
+        var gate = new RuleChangeRequestGate(new RuleChangeLock(true), switches, gates);
+        var scope = new RuleChangeRequestGate.Scope(RuleChangeVendor.CHECK_POINT, "manager-1", domain, "cred-1");
+        return new CpRuleChangeClient(gate, trust(), scope, manager.host(), manager.port(), timeouts, pauses::add);
+    }
+
+    private CpRuleChangeClient client() {
+        Duration bound = TestTimeouts.scaled(Duration.ofSeconds(10));
+        return client(rowsOfThisTest(), DOMAIN, new CpRuleChangeClient.Timeouts(bound, bound, bound));
+    }
+
+    private static <T> T accepted(CpResult<T> result) {
+        return result.accepted().orElseThrow(() -> new AssertionError("not accepted: " + result));
+    }
+
+    private static CpResult.Refused<?> refused(CpResult<?> result) {
+        return assertInstanceOf(CpResult.Refused.class, result);
+    }
+
+    private static CpResult<CpSession> signIn(CpRuleChangeClient client, String account, boolean readOnly) {
+        return client.login(account, PASSWORD.toCharArray(), "job-1", "rule change job 1", readOnly);
+    }
+
+    private static CpSession signedIn(CpRuleChangeClient client) {
+        return accepted(signIn(client, "svc-change", false));
+    }
+
+    private long count(RuleChangeRequestKind kind) {
+        return manager.kinds().stream().filter(kind::equals).count();
+    }
+
+    private static CpTask untilEnded(CpRuleChangeClient client, CpSession session, String taskId) {
+        CpTask task = accepted(client.showTask(session, taskId));
+        for (int i = 0; i < 5 && !task.ended(); i++) {
+            task = accepted(client.showTask(session, taskId));
+        }
+        return task;
+    }
+
+    private CheckPointSimulator.Rule published(String uid) {
+        return manager.running(layer).stream().filter(rule -> rule.uid().equals(uid)).findFirst().orElseThrow();
+    }
+
+    // ---- the gate and the certificate ---------------------------------------------------------------------------
+
+    @Test
+    void withTheCommittedRegistryEveryRequestIsRefusedAndNothingLeaves() {
+        List<GateRow> committed = GateRegistryFixtureLoader.loadFromStream(
+                CpRuleChangeClientTest.class.getResourceAsStream("/capabilities/gate_registry_fixture.yaml"));
+        GateRegistryPort repository = key -> committed.stream().filter(row -> row.key().equals(key)).toList();
+        Duration bound = TestTimeouts.scaled(Duration.ofSeconds(10));
+        CpRuleChangeClient client = client(repository, DOMAIN, new CpRuleChangeClient.Timeouts(bound, bound, bound));
+        CpSession session = new CpSession("not-a-session", false);
+        CpStoredRule copy = CpStoredRule.parse("{\"uid\":\"u\",\"layer\":\"" + layer
+                + "\",\"source\":[],\"destination\":[],\"service\":[],\"action\":\"a\",\"enabled\":true}").orElseThrow();
+        List<CpResult<?>> all = List.of(
+                signIn(client, "svc-change", false),
+                signIn(client, "svc-change", true),
+                client.logout(session),
+                client.showAccessRule(session, layer, first),
+                client.showAccessRulebase(session, layer, 0),
+                client.showPackage(session, "Standard"),
+                client.showTask(session, "task"),
+                client.disableRule(session, layer, first, "note"),
+                client.enableRule(session, layer, first, "note"),
+                client.deleteRule(session, layer, first),
+                client.addRule(session, layer, CpPosition.below(second), copy),
+                client.publish(session),
+                client.discard(session));
+        for (CpResult<?> result : all) {
+            assertEquals("COMMAND_GATE_UNAVAILABLE", refused(result).code());
+            assertFalse(refused(result).sent());
+        }
+        assertEquals(List.of(), manager.requests());
+    }
+
+    @Test
+    void aCertificateThatIsNotAcceptedOrChangedEndsTheHandshakeBeforeAnythingIsSent() {
+        CpRuleChangeClient client = client();
+        String accepted = acceptedFingerprint;
+        acceptedFingerprint = null;
+        CpResult.Refused<?> none = refused(signIn(client, "svc-change", false));
+        assertEquals("MANAGER_CERTIFICATE_NOT_ACCEPTED", none.code());
+        assertFalse(none.sent());
+        assertEquals(List.of(), manager.requests());
+
+        acceptedFingerprint = accepted;
+        CpSession session = signedIn(client);
+        manager.presentOtherCertificate();
+        CpResult.Refused<?> changed = refused(client.disableRule(session, layer, first, "note"));
+        assertEquals("MANAGER_CERTIFICATE_CHANGED", changed.code());
+        assertFalse(changed.sent());
+        assertEquals(List.of(CP_LOGIN), manager.kinds());
+    }
+
+    @Test
+    void theGlobalDomainIsNeverSignedInTo() {
+        Duration bound = TestTimeouts.scaled(Duration.ofSeconds(10));
+        CpRuleChangeClient client =
+                client(rowsOfThisTest(), "Global", new CpRuleChangeClient.Timeouts(bound, bound, bound));
+        assertEquals("GLOBAL_DOMAIN_REFUSED", refused(signIn(client, "svc-change", false)).code());
+        assertEquals(List.of(), manager.requests());
+    }
+
+    // ---- the flow -----------------------------------------------------------------------------------------------
+
+    @Test
+    void disablePublishAndProofByANewReadOnlySession() {
+        CpRuleChangeClient client = client();
+        CpSession session = signedIn(client);
+        CpRule before = accepted(client.showAccessRule(session, layer, first));
+        assertTrue(before.enabled());
+        assertEquals("rule-a", before.name());
+        assertEquals(CpLockState.UNLOCKED, before.lock());
+
+        String comment = "old words\nDisabled by Overwatch job 1\r\nthird \"line\" \\ end";
+        CpRule written = accepted(client.disableRule(session, layer, first, comment));
+        assertFalse(written.enabled());
+        assertEquals(comment, written.comments());
+        assertEquals(CpLockState.LOCKED_BY_CURRENT_SESSION, written.lock());
+        assertEquals(before.contentDigest(), written.contentDigest());
+
+        CpTask task = untilEnded(client, session, accepted(client.publish(session)));
+        assertEquals(CpTask.State.SUCCEEDED, task.state());
+        accepted(client.logout(session));
+
+        CpSession proof = accepted(signIn(client, "svc-change", true));
+        CpRule after = accepted(client.showAccessRule(proof, layer, first));
+        assertFalse(after.enabled());
+        assertEquals(comment, after.comments());
+        assertEquals(before.contentDigest(), after.contentDigest());
+        assertEquals(comment, published(first).comments());
+        accepted(client.logout(proof));
+
+        for (SimulatedManager.Request request : manager.requests()) {
+            assertEquals(request.kind() != CP_LOGIN, request.headers().containsKey("x-chkp-sid"), request.path());
+            assertFalse(request.body().contains(session.sid()), request.path());
+        }
+        assertEquals(1, count(CP_DISABLE));
+        assertEquals(1, count(CP_PUBLISH));
+    }
+
+    @Test
+    void enableAgainWritesTheOldComment() {
+        manager.comment(layer, first, "before the job");
+        CpRuleChangeClient client = client();
+        CpSession session = signedIn(client);
+        accepted(client.disableRule(session, layer, first, "job"));
+        CpRule enabled = accepted(client.enableRule(session, layer, first, "before the job"));
+        assertTrue(enabled.enabled());
+        assertEquals("before the job", enabled.comments());
+    }
+
+    @Test
+    void aDeletedRuleIsCreatedAgainFromItsStoredCopyAtItsPlace() {
+        CpRuleChangeClient client = client();
+        CpSession session = signedIn(client);
+        CpRule rule = accepted(client.showAccessRule(session, layer, second));
+        CpRulebase rulebase = CpRulebase.of(List.of(accepted(client.showAccessRulebase(session, layer, 0)))).orElseThrow();
+        CpRulebase.Place place = rulebase.place(second, Set.of(second)).orElseThrow();
+        assertEquals(first, place.aboveUid());
+        assertEquals(third, place.belowUid());
+        assertEquals("Servers", place.sectionName());
+        assertEquals(CpPosition.below(first), place.restore().orElseThrow());
+        assertTrue(place.keepsSection());
+        CpStoredRule copy = CpStoredRule.parse(rule.stored().json()).orElseThrow();
+        assertEquals(List.of(), copy.unknownFields());
+
+        accepted(client.deleteRule(session, layer, second));
+        assertEquals(CpTask.State.SUCCEEDED, untilEnded(client, session, accepted(client.publish(session))).state());
+        assertEquals(2, manager.running(layer).size());
+
+        CpRule created = accepted(client.addRule(session, layer, place.restore().orElseThrow(), copy));
+        assertNotEquals(second, created.uid());
+        assertEquals(rule.contentDigest(), created.contentDigest());
+        assertEquals(rule.enabled(), created.enabled());
+        assertEquals(CpTask.State.SUCCEEDED, untilEnded(client, session, accepted(client.publish(session))).state());
+        assertEquals(List.of(first, created.uid(), third),
+                manager.running(layer).stream().map(CheckPointSimulator.Rule::uid).toList());
+    }
+
+    @Test
+    void aCopyWithAFieldThatIsNotInTheClosedListIsReportedAndNothingIsSent() {
+        CpRuleChangeClient client = client();
+        CpSession session = signedIn(client);
+        String copy = accepted(client.showAccessRule(session, layer, first)).stored().json();
+        int sent = manager.requests().size();
+
+        CpStoredRule extended = CpStoredRule.parse(copy.replace("\"enabled\":", "\"tags\":[],\"enabled\":")
+                .replace("\"track\":{", "\"track\":{\"new-thing\":true,")).orElseThrow();
+        assertEquals(List.of("tags", "track.new-thing"), extended.unknownFields());
+        CpResult.Refused<?> unknown = refused(client.addRule(session, layer, CpPosition.above(second), extended));
+        assertEquals("STORED_FIELD_UNKNOWN", unknown.code());
+        assertEquals("tags,track.new-thing", unknown.message());
+
+        CpStoredRule narrow = CpStoredRule.parse("{\"uid\":\"u\",\"layer\":\"" + layer + "\",\"enabled\":true}")
+                .orElseThrow();
+        CpResult.Refused<?> missing = refused(client.addRule(session, layer, CpPosition.above(second), narrow));
+        assertEquals("STORED_FIELD_MISSING", missing.code());
+        assertEquals("action,destination,service,source", missing.message());
+
+        assertEquals("STORED_OTHER_LAYER",
+                refused(client.addRule(session, "another", CpPosition.above(second), extended)).code());
+        assertEquals(sent, manager.requests().size());
+    }
+
+    @Test
+    void aRuleInAnInlineLayerIsChangedThroughThatLayerAndItsCallerIsMarked() {
+        String inner = manager.layer(DOMAIN, "Inner");
+        String inside = manager.rule(inner, null, "inside");
+        manager.inlineLayer(layer, third, inner);
+        CpRuleChangeClient client = client();
+        CpSession session = signedIn(client);
+        CpRule caller = accepted(client.showAccessRule(session, layer, third));
+        assertEquals(inner, caller.inlineLayer().orElseThrow());
+        assertEquals(List.of("inline-layer"), caller.stored().unknownFields());
+        CpRule written = accepted(client.disableRule(session, inner, inside, "job"));
+        assertEquals(inner, written.layerUid());
+        assertFalse(written.enabled());
+        assertTrue(written.inlineLayer().isEmpty());
+        assertEquals(inner, accepted(client.showAccessRulebase(session, layer, 0)).rules().get(2).inlineLayerUid());
+    }
+
+    @Test
+    void aLayerThatStandsInTwoPackagesIsInBoth() {
+        CpRuleChangeClient client = client();
+        CpSession session = signedIn(client);
+        assertTrue(accepted(client.showPackage(session, "Standard")).holdsLayer(layer));
+        assertTrue(accepted(client.showPackage(session, "Branch")).holdsLayer(layer));
+        assertEquals("generic_err_object_not_found", refused(client.showPackage(session, "Missing")).code());
+    }
+
+    @Test
+    void thePagesOfALayerGiveSectionsAndNeighbours() {
+        String last = null;
+        for (int i = 0; i < 500; i++) {
+            last = manager.rule(layer, "Bulk", "bulk-" + i);
+        }
+        CpRuleChangeClient client = client();
+        CpSession session = signedIn(client);
+        CpRulebasePage one = accepted(client.showAccessRulebase(session, layer, 0));
+        assertEquals(503, one.total());
+        assertEquals(500, one.to());
+        assertFalse(one.last());
+        CpRulebasePage two = accepted(client.showAccessRulebase(session, layer, one.to()));
+        assertTrue(two.last());
+        assertTrue(CpRulebase.of(List.of(one)).isEmpty());
+        assertTrue(CpRulebase.of(List.of(two, one)).isEmpty());
+        CpRulebase rulebase = CpRulebase.of(List.of(one, two)).orElseThrow();
+        assertEquals(503, rulebase.rules().size());
+        assertEquals("Bulk", rulebase.place(last, Set.of()).orElseThrow().sectionName());
+
+        // the only rule outside a section: its neighbours are in other sections
+        CpRulebase.Place alone = rulebase.place(third, Set.of()).orElseThrow();
+        assertFalse(alone.keepsSection());
+        assertEquals(CpPosition.below(second), alone.restore().orElseThrow());
+        // both rules of the first section leave: nothing stands above, the section is not kept
+        CpRulebase.Place top = rulebase.place(first, Set.of(first, second)).orElseThrow();
+        assertEquals(CpPosition.above(third), top.restore().orElseThrow());
+        assertFalse(top.keepsSection());
+    }
+
+    // ---- refusals and answers that are not understood ------------------------------------------------------------
+
+    @Test
+    void theSignInIsRepeatedAfter15And30And60SecondsOnTooManyLogins() {
+        for (int i = 1; i <= 3; i++) {
+            manager.fault(CP_LOGIN, i, SimFault.httpError(429));
+        }
+        signedIn(client());
+        assertEquals(List.of(Duration.ofSeconds(15), Duration.ofSeconds(30), Duration.ofSeconds(60)), pauses);
+        assertEquals(4, count(CP_LOGIN));
+    }
+
+    @Test
+    void theFourthTooManyLoginsRefusesAndASwitchOffStopsTheRepeat() {
+        for (int i = 1; i <= 5; i++) {
+            manager.fault(CP_LOGIN, i, SimFault.httpError(429));
+        }
+        CpResult.Refused<?> result = refused(signIn(client(), "svc-change", false));
+        assertEquals("TOO_MANY_LOGINS", result.code());
+        assertTrue(result.sent());
+        assertEquals(4, count(CP_LOGIN));
+        assertEquals(3, pauses.size());
+
+        manager.beforeRequest(5, () -> switches.vendor = false);
+        assertEquals("VENDOR_SWITCH_OFF", refused(signIn(client(), "svc-change", false)).code());
+        assertEquals(5, count(CP_LOGIN));
+    }
+
+    @Test
+    void tooManyRequestsOnAChangeIsNotRepeated() {
+        CpRuleChangeClient client = client();
+        CpSession session = signedIn(client);
+        manager.fault(CP_DISABLE, 1, SimFault.httpError(429));
+        assertTrue(refused(client.disableRule(session, layer, first, "job")).sent());
+        assertEquals(1, count(CP_DISABLE));
+        assertEquals(List.of(), pauses);
+    }
+
+    @Test
+    void aLostLateOrBrokenAnswerIsUnclearAndTheRequestIsSentOnce() {
+        for (SimFault fault : List.of(SimFault.lostBefore(), SimFault.lostAfter(), SimFault.brokenBodyBefore(),
+                SimFault.brokenBodyAfter(), SimFault.httpErrorAfter(500),
+                SimFault.slow(TestTimeouts.scaled(Duration.ofSeconds(20))))) {
+            manager.close();
+            start();
+            Duration bound = TestTimeouts.scaled(Duration.ofSeconds(10));
+            Duration change = TestTimeouts.scaled(Duration.ofSeconds(2));
+            CpRuleChangeClient client =
+                    client(rowsOfThisTest(), DOMAIN, new CpRuleChangeClient.Timeouts(bound, bound, change));
+            CpSession session = signedIn(client);
+            manager.fault(CP_DISABLE, 1, fault);
+            CpResult<CpRule> result = client.disableRule(session, layer, first, "job");
+            assertInstanceOf(CpResult.Unclear.class, result, fault.type().name());
+            assertEquals(1, count(CP_DISABLE), fault.type().name());
+        }
+    }
+
+    @Test
+    void aRuleLockedByAnotherAdministratorSaysSoAndIsRefused() {
+        manager.administrator("other-admin", DOMAIN).lock(first);
+        CpRuleChangeClient client = client();
+        CpSession session = signedIn(client);
+        assertEquals(CpLockState.LOCKED_BY_OTHER_SESSION,
+                accepted(client.showAccessRule(session, layer, first)).lock());
+        CpResult.Refused<?> result = refused(client.disableRule(session, layer, first, "job"));
+        assertEquals("generic_err_object_locked", result.code());
+        assertTrue(result.sent());
+    }
+
+    @Test
+    void anAccountWithoutWriteRightIsRefused() {
+        CpRuleChangeClient client = client();
+        CpSession session = accepted(signIn(client, "svc-read", false));
+        assertEquals("err_forbidden", refused(client.disableRule(session, layer, first, "job")).code());
+    }
+
+    @Test
+    void aCommentTheManagerCutsOrRefusesIsSeen() {
+        String comment = "c".repeat(60);
+        for (CpBehaviour.Comment behaviour : List.of(CpBehaviour.Comment.LONGER_CUT,
+                CpBehaviour.Comment.LONGER_REFUSED)) {
+            manager.close();
+            start(new CpBehaviour(behaviour, 40, CpBehaviour.LogoutWithChanges.SESSION_AND_LOCKS_STAY));
+            CpRuleChangeClient client = client();
+            CpResult<CpRule> result = client.disableRule(signedIn(client), layer, first, comment);
+            if (behaviour == CpBehaviour.Comment.LONGER_CUT) {
+                assertEquals(comment.substring(0, 40), accepted(result).comments());
+            } else {
+                assertTrue(refused(result).sent());
+            }
+        }
+    }
+
+    @Test
+    void onlySucceededIsSuccess() {
+        Map<SimFault, CpTask.State> wanted = Map.of(SimFault.jobPartly(), CpTask.State.PARTIALLY_SUCCEEDED,
+                SimFault.jobFails(), CpTask.State.FAILED, SimFault.jobNeverEnds(), CpTask.State.IN_PROGRESS);
+        wanted.forEach((fault, state) -> {
+            manager.close();
+            start();
+            CpRuleChangeClient client = client();
+            CpSession session = signedIn(client);
+            accepted(client.disableRule(session, layer, first, "job"));
+            accepted(client.disableRule(session, layer, second, "job"));
+            manager.fault(CP_PUBLISH, 1, fault);
+            assertEquals(state, untilEnded(client, session, accepted(client.publish(session))).state());
+            assertTrue(published(second).enabled());
+        });
+    }
+
+    @Test
+    void discardCountsOnlyTheChangesOfItsOwnSession() {
+        CheckPointSimulator.Administrator other = manager.administrator("other-admin", DOMAIN);
+        other.set(layer, third, false, "theirs");
+        CpRuleChangeClient client = client();
+        CpSession session = signedIn(client);
+        accepted(client.disableRule(session, layer, first, "job"));
+        assertEquals(1, accepted(client.discard(session)));
+        assertFalse(manager.locked(first));
+        assertTrue(manager.locked(third));
+    }
+
+    @Test
+    void afterAPublishWasSentTheReadsFollowItAndEveryChangeStillAsksTheSwitches() {
+        CpRuleChangeClient client = client();
+        CpSession session = signedIn(client);
+        accepted(client.disableRule(session, layer, first, "job"));
+        String task = accepted(client.publish(session));
+        switches.vendor = false;
+        assertEquals(CpTask.State.SUCCEEDED, untilEnded(client, session, task).state());
+        accepted(client.logout(session));
+        CpSession proof = accepted(signIn(client, "svc-change", true));
+        assertFalse(accepted(client.showAccessRule(proof, layer, first)).enabled());
+        assertEquals("VENDOR_SWITCH_OFF", refused(client.disableRule(proof, layer, second, "job")).code());
+        assertEquals("VENDOR_SWITCH_OFF", refused(client.discard(proof)).code());
+        assertEquals("VENDOR_SWITCH_OFF", refused(signIn(client, "svc-change", false)).code());
+        // A new writing sign-in was tried: the publish is followed no longer.
+        assertEquals("VENDOR_SWITCH_OFF", refused(client.showAccessRule(proof, layer, first)).code());
+    }
+}

@@ -30,6 +30,7 @@ public final class JobFamilies {
             + " when 'diagnostics' then 'operations'"
             + " when 'packet_analysis' then 'operations'"
             + " when 'script_runner' then 'operations'"
+            + " when 'change' then 'operations'"
             + " else case"
             + " when j.job_type like 'data\\_sanitize%' or j.job_type like '%support\\_bundle%' then 'operations'"
             + " when j.job_type like '%discovery%' or j.target_kind = 'discovery_run' then 'inventory'"

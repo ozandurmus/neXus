@@ -34,6 +34,15 @@ public final class AuditPresentationAllowlist {
      * identity, locations, device-derived content and free text are redacted.
      */
     private static final Map<String, Set<String>> AUDITED_IN_FULL = Map.ofEntries(
+            Map.entry("rule_change_vendor_switch", Set.of(
+                    "changed_at", "changed_by", "enabled", "vendor")),
+            Map.entry("rule_change_target_permission", Set.of(
+                    "allowed", "changed_at", "changed_by", "manager_device_id", "permission_id")),
+            Map.entry("rule_change_account_permission", Set.of(
+                    "allowed", "changed_at", "changed_by", "credential_reference_id", "manager_device_id")),
+            Map.entry("rule_change_manager_certificate", Set.of(
+                    "authorized_at", "authorized_by", "entry_id", "fingerprint_sha256", "first_seen_at",
+                    "manager_device_id", "not_after", "status")),
             Map.entry("artefact_retention_ledger", Set.of(
                     "artefact_id", "event", "ledger_id", "occurred_at", "retention_tier")),
             Map.entry("backup_artefact", Set.of(

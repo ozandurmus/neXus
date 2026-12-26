@@ -27,7 +27,7 @@ spec:
   ingress:
     - from:
         # Same namespace only (no namespaceSelector). service, worker (scheduler runs inside them), backup, policy,
-        # packet-analysis, script-runner and the Flyway bootstrap Job are the only workloads with a JDBC URL. kubectl exec / psql run
+        # packet-analysis, script-runner, change and the Flyway bootstrap Job are the only workloads with a JDBC URL. kubectl exec / psql run
         # inside the pod and the readiness probes are exec on 127.0.0.1, so neither crosses this policy.
         - podSelector:
             matchLabels:
@@ -35,7 +35,7 @@ spec:
             matchExpressions:
               - key: app.kubernetes.io/component
                 operator: In
-                values: [service, worker, backup, policy, packet-analysis, script-runner, migration]
+                values: [service, worker, backup, policy, packet-analysis, script-runner, change, migration]
       ports:
         - protocol: TCP
           port: 5432
