@@ -24,6 +24,8 @@ export function litIds(model: SwitchModel, target: SwitchTarget): ReadonlySet<st
   const device = (id: string) => {
     lit.add(`dev:${id}`);
     linked(id);
+    const host = model.hosted.get(id);
+    if (host) lit.add(host);
     for (const h of model.nextHops.get(id) ?? []) if (h.isDefault && h.holder) lit.add(`${h.holder.kind === "box" ? "fw" : "dev"}:${h.holder.id}`);
     for (const g of model.gateways.values()) if (g.device_id === id) lit.add(`gw:${g.id}`);
     for (const key of model.connected.get(id) ?? []) {
@@ -123,7 +125,14 @@ export function searchSwitches(model: SwitchModel, mapModel: MapModel, query: st
 export function searchLight(model: SwitchModel, hits: readonly Hit[]): { readonly lit: ReadonlySet<string>; readonly match: ReadonlySet<string> } {
   const lit = new Set<string>();
   const match = new Set<string>();
+  /** A load balancer held by a card rings that card. */
+  const holder = (id: string) => {
+    const host = model.hosted.get(id);
+    if (host) { match.add(host); lit.add(host); }
+  };
   for (const hit of hits) {
+    if (hit.kind === "device") holder(hit.id);
+    if (hit.kind === "gateway") holder(model.gateways.get(hit.id)!.device_id);
     if (hit.kind === "firewall") {
       match.add(`fw:${hit.id}`);
       litIds(model, { kind: "firewall", key: hit.id }).forEach((id) => lit.add(id));

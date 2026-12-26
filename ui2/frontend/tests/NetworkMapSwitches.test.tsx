@@ -625,12 +625,13 @@ function crowding(layout: SwitchLayout): string[] {
 const CANVAS_WIDTHS = [1000, 1160, 1640];
 
 describe("the simple map matches the drawing", () => {
-  it("fits a name in two lines, breaking after a separator and shortening in the middle", () => {
+  it("fits a name in two lines, breaking only after a separator and ending with an ellipsis", () => {
     expect(fitName("FW-TANGO-04", 16)).toEqual(["FW-TANGO-04"]);
     expect(fitName("FW-TANGO-04", 10)).toEqual(["FW-TANGO-", "04"]);
-    expect(fitName("ABCDEFGHIJKLMN", 10)).toEqual(["ABCDEFGHIJ", "KLMN"]);
+    expect(fitName("ABCDEFGHIJKLMN", 10)).toEqual(["ABCDEFGHI\u2026"]);
+    expect(fitName("LB-PERIMETER-APPLICATION +1", 10)).toEqual(["LB-", "PERIME\u2026 +1"]);
     const long = fitName(LONG_FW, 10);
-    expect(long).toEqual(["FW-TANGO-E", "\u2026NAME-0042"]);
+    expect(long).toEqual(["FW-TANGO-", "EXTRAORDI\u2026"]);
     expect(long.every((line) => line.length <= 10)).toBe(true);
   });
 
@@ -873,16 +874,15 @@ describe("read devices drawn by the network they stand in", () => {
   beforeEach(() => { getTopologyMap.mockResolvedValue(standing()); });
   const layoutOf = () => layoutSwitches(modelOf(standing()), { width: 1520 });
 
-  it("draws one load balancer box per network with its count, and no line beyond one for it", () => {
+  it("draws one box for a network two firewalls share, and no box for one a single firewall holds", () => {
     const layout = layoutOf();
     const nets = layout.sides.filter((s) => s.network);
-    expect(nets.map((s) => [s.id, [...s.deviceIds].sort()])).toEqual([
-      ["side:lb:net:ts-a", ["md-lb1", "md-lb2"]], ["side:lb:net:ts-b", ["md-lb3", "md-lb4"]],
-    ]);
+    expect(nets.map((s) => [s.id, [...s.deviceIds].sort()])).toEqual([["side:lb:net:ts-a", ["md-lb1", "md-lb2"]]]);
     for (const box of nets) expect(layout.lines.filter((l) => l.ends.includes(box.id))).toHaveLength(1);
+    expect([...modelOf(standing()).hosted]).toEqual([["md-lb3", "fw:cl-b1"], ["md-lb4", "fw:cl-b1"]]);
     expect(layout.unplaced).not.toContain("md-lb3");
     expect(layout.ports.map((p) => p.port)).not.toContain("none:md-lb3");
-    expect(layout.lines.map((l) => l.id).filter((id) => id.startsWith("link:") && /md-lb|n-b1/.test(id))).toEqual([]);
+    expect(layout.lines.map((l) => l.id).filter((id) => /md-lb3|md-lb4/.test(id))).toEqual([]);
     expect(crossings(layout)).toEqual([]);
     expect(overlaps(layout)).toEqual([]);
     // A switch that only stands in a network is linked once to the device that holds that network's gateway.
@@ -924,13 +924,91 @@ describe("read devices drawn by the network they stand in", () => {
   it("finds a standing device by name and by its own address, and lists that address", async () => {
     themed();
     await canvas();
-    search("LB-NOVEMBER");
-    expect(screen.getByTestId("switch-side:lb:net:ts-b")).toHaveAttribute("data-match", "true");
-    search("192.0.2.36");
-    expect(screen.getByTestId("switch-side:lb:net:ts-b")).toHaveAttribute("data-match", "true");
+    for (const query of ["LB-NOVEMBER", "192.0.2.36"]) {
+      search(query);
+      expect(fw("b1")).toHaveAttribute("data-match", "true");
+      expect(faded(fw("b1"))).toBe(false);
+      expect(screen.getByTestId("switch-lbs-fw:cl-b1")).toHaveAttribute("data-match", "true");
+      expect(screen.getByTestId("switch-card")).toHaveTextContent("LB-NOVEMBER");
+      expect(screen.queryByRole("list", { name: "Matches not drawn here" })).not.toBeInTheDocument();
+    }
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(screen.queryByTestId("switch-card")).not.toBeInTheDocument();
     search("");
     fireEvent.click(screen.getByRole("button", { name: "List" }));
     const table = screen.getByRole("table", { name: "Devices between the firewalls" });
     expect(within(table).getByText("LB-NOVEMBER").closest("tr")).toHaveTextContent("192.0.2.36");
+  });
+});
+
+// ---- load balancers held by a card ----------------------------------------------------------------------------------
+
+/** Five load balancers on a network one firewall is on, one on a network two share, and one behind a fabric's gateway. */
+function behindOne(): TopologyMapResponse {
+  const base = estate();
+  const middle = base.middle!;
+  const five = [1, 2, 3, 4, 5].map((i) => device(`md-h${i}`, "load_balancer", `LB-HOTEL-${nn(i)}`, i > 3 ? { vendor: "citrix_adc" } : {}));
+  const stand = (device_id: string, network_id: string, address: string) =>
+    ({ device_id, network_id, address, evidence: "DEVICE_READ", floating: false });
+  return {
+    ...base,
+    networks: [
+      { segment_id: "ts-h", segment_kind: "SHARED", network: "203.0.113.0/27", node_ids: ["n-a3"] },
+      { segment_id: "ts-two", segment_kind: "SHARED", network: "203.0.113.32/27", node_ids: ["n-a4", "n-a5"] },
+    ],
+    middle: {
+      ...middle,
+      devices: [
+        ...middle.devices, ...five, device("md-two", "load_balancer", "LB-TWO"),
+        device("md-gw", "load_balancer", "LB-FABRIC", { attached_by: "DEFAULT_GATEWAY" }),
+      ],
+      networks_of: [...five.map((d, i) => stand(d.id, "ts-h", `203.0.113.${i + 2}`)), stand("md-two", "ts-two", "203.0.113.34")],
+      next_hops: [{ device_id: "md-gw", address: "192.0.2.65", holder_id: "md-aci1", default: true }],
+    },
+  };
+}
+
+describe("load balancers behind one firewall are a line in its card", () => {
+  beforeEach(() => { getTopologyMap.mockResolvedValue(behindOne()); });
+
+  it("draws no box and no line for them, and one box for a balancer two firewalls share", () => {
+    const layout = layoutSwitches(modelOf(behindOne()), { width: 1520 });
+    expect(layout.sides.filter((s) => s.network).map((s) => s.deviceIds)).toEqual([["md-two"]]);
+    const hidden = /md-h\d|md-gw/;
+    expect([...layout.sides.flatMap((s) => s.deviceIds), ...layout.devices.map((d) => d.id), ...layout.unplaced].filter((id) => hidden.test(id))).toEqual([]);
+    expect(layout.lines.filter((l) => hidden.test([l.id, ...l.ends, ...l.needs, ...l.any].join(" ")))).toEqual([]);
+    expect(layout.firewalls.find((f) => f.key === "cl-a3")!.alsoOn).toEqual([]);
+    expect(crossings(layout)).toEqual([]);
+    expect(overlaps(layout)).toEqual([]);
+  });
+
+  it("counts them by vendor in the firewall's card and in the fabric's box, and lists them when pointed at or clicked", async () => {
+    themed();
+    await canvas();
+    const line = screen.getByTestId("switch-lbs-fw:cl-a3");
+    expect(line).toHaveAttribute("aria-label", `2 ${makeWord("citrix_adc")} load balancers, 3 ${makeWord("f5")} load balancers`);
+    expect(screen.getAllByTestId(/^switch-lbs-/)).toHaveLength(2);
+    expect(within(screen.getByTestId("switch-device-md-aci1")).getByTestId("switch-lbs-dev:md-aci1")).toHaveTextContent("1");
+    fireEvent.mouseEnter(line);
+    const card = screen.getByTestId("switch-card");
+    expect(card).toHaveTextContent("5 load balancers");
+    expect(card).toHaveTextContent("on 203.0.113.0/27 as 203.0.113.2");
+    expect(card).toHaveTextContent("+2 more devices");
+    fireEvent.mouseLeave(line);
+    fireEvent.click(line);
+    const panel = screen.getByTestId("switch-panel");
+    for (let i = 1; i <= 5; i++) expect(within(panel).getByRole("button", { name: `Panel: LB-HOTEL-${nn(i)}` })).toBeInTheDocument();
+  });
+
+  it("finds a hidden one, highlights the card that holds it and opens its list", async () => {
+    themed();
+    await canvas();
+    search("LB-HOTEL-05");
+    expect(fw("a3")).toHaveAttribute("data-match", "true");
+    expect(faded(fw("a3"))).toBe(false);
+    expect(screen.getByTestId("switch-card")).toHaveTextContent("LB-HOTEL-05");
+    search("LB-FABRIC");
+    expect(screen.getByTestId("switch-device-md-aci1")).toHaveAttribute("data-match", "true");
+    expect(screen.getByTestId("switch-card")).toHaveTextContent("LB-FABRIC");
   });
 });
