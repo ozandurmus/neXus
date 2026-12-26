@@ -5,11 +5,11 @@ import { m3Theme } from "../src/theme/m3Theme";
 import * as api from "../src/auth/adminApi";
 import type { PathResult, TopologyMapNode, TopologyMapResponse, TopologyMiddle, TopologyMiddleDevice } from "../src/auth/adminApi";
 import * as labelsApi from "../src/modules/platform-shared/labelsApi";
-import { NetworkMapPanel, shortCountsLine } from "../src/product-modules/policy/networkmap/NetworkMapPanel";
+import { NetworkMapPanel, coverageLines, shortCountsLine } from "../src/product-modules/policy/networkmap/NetworkMapPanel";
 import { cardPlace } from "../src/product-modules/policy/networkmap/SwitchCard";
 import { makeWord } from "../src/shared-domain/ProductIcons";
 import { evidenceLine, reasonLines } from "../src/product-modules/policy/networkmap/SwitchView";
-import { CARD_WIDTH, MARGIN, layoutSwitches, type Rect, type SwitchLayout } from "../src/product-modules/policy/networkmap/switchLayout";
+import { CARD_WIDTH, MARGIN, PITCH, layoutSwitches, type Rect, type SwitchLayout } from "../src/product-modules/policy/networkmap/switchLayout";
 import { buildSwitchModel, fitName, shortAddress, siteGroups, unplacedBalancers } from "../src/product-modules/policy/networkmap/switchModel";
 
 vi.mock("../src/auth/adminApi", async (importOriginal) => ({
@@ -654,7 +654,7 @@ describe("the simple map matches the drawing", () => {
     expect(layout.sides).toEqual([]);
   });
 
-  it("puts load balancers without a link to anything drawn into one closed box, not beside the switches", async () => {
+  it("lists load balancers nothing holds in closed boxes, those without a site apart from those with one", async () => {
     const model = modelOf(crowded());
     expect(unplacedBalancers(model).size).toBe(40);
     const layout = layoutSwitches(model, { width: 1160 });
@@ -666,15 +666,19 @@ describe("the simple map matches the drawing", () => {
     getTopologyMap.mockResolvedValue(crowded());
     themed();
     await canvas();
-    const head = screen.getByRole("button", { name: "Load balancers without a known place (40)" });
+    const head = screen.getByRole("button", { name: "Load balancers without a known place (20)" });
     expect(head).toHaveAttribute("aria-expanded", "false");
-    expect(screen.queryByText("LB-LONELY-07")).not.toBeInTheDocument();
-    expect(head).toBeEnabled();
+    expect(screen.queryByText("LB-LONELY-08")).not.toBeInTheDocument();
     fireEvent.click(head);
     const list = screen.getByRole("list", { name: "Load balancers without a known place" });
-    expect(within(list).getAllByRole("button")).toHaveLength(40);
-    fireEvent.click(within(list).getByRole("button", { name: /LB-LONELY-07/ }));
-    expect(within(screen.getByTestId("map-panel")).getByRole("heading", { name: "LB-LONELY-07" })).toBeInTheDocument();
+    expect(within(list).getAllByRole("button")).toHaveLength(20);
+    expect(within(list).getByRole("button", { name: /LB-LONELY-08/ }))
+      .toHaveTextContent("no record names its site; no network of it is on the map and no default gateway of it was read");
+    fireEvent.click(screen.getByRole("button", { name: "Load balancers with a site but no known holder (20)" }));
+    const sited = screen.getByRole("list", { name: "Load balancers with a site but no known holder" });
+    expect(within(sited).getByRole("button", { name: /LB-LONELY-07/ })).toHaveTextContent("North: no network of it is on the map");
+    fireEvent.click(within(list).getByRole("button", { name: /LB-LONELY-08/ }));
+    expect(within(screen.getByTestId("map-panel")).getByRole("heading", { name: "LB-LONELY-08" })).toBeInTheDocument();
   });
 
   it("keeps long names inside their boxes and gives them in full on hover and to a screen reader", async () => {
@@ -836,6 +840,15 @@ describe("one box per device, the internet side, no empty box", () => {
 
 // ---- read devices attached by network -------------------------------------------------------------------------------
 
+/** A box of load balancers stands in the two firewalls' row, between their cards, with a short line to each. */
+function expectBetween(layout: SwitchLayout, box: SwitchLayout["sides"][number], a: string, b: string) {
+  const cards = [a, b].map((key) => layout.firewalls.find((f) => f.key === key)!);
+  expect(cards.map((c) => c.y)).toEqual([box.y, box.y]);
+  expect(cards.map((c) => Math.abs(c.x - box.x))).toEqual([PITCH, PITCH]);
+  expect(layout.lines.filter((l) => l.ends.includes(box.id)).map((l) => l.ends[1]).sort()).toEqual([`fw:${a}`, `fw:${b}`]);
+  expect(box.alsoOn).toEqual([]);
+}
+
 /** The estate with what a newer server adds: load balancers and a switch that stand in networks of the map. */
 function standing(): TopologyMapResponse {
   const base = estate();
@@ -878,7 +891,7 @@ describe("read devices drawn by the network they stand in", () => {
     const layout = layoutOf();
     const nets = layout.sides.filter((s) => s.network);
     expect(nets.map((s) => [s.id, [...s.deviceIds].sort()])).toEqual([["side:lb:net:ts-a", ["md-lb1", "md-lb2"]]]);
-    for (const box of nets) expect(layout.lines.filter((l) => l.ends.includes(box.id))).toHaveLength(1);
+    expectBetween(layout, nets[0], "cl-a1", "cl-a2");
     expect([...modelOf(standing()).hosted]).toEqual([["md-lb3", "fw:cl-b1"], ["md-lb4", "fw:cl-b1"]]);
     expect(layout.unplaced).not.toContain("md-lb3");
     expect(layout.ports.map((p) => p.port)).not.toContain("none:md-lb3");
@@ -1089,3 +1102,92 @@ describe("switches linked by the networks they share", () => {
   });
 });
 
+// ---- the opening view without lone boxes ----------------------------------------------------------------------------
+
+describe("balancers stand by what holds them", () => {
+  /** `behindOne` with a balancer on a network of two firewalls of which only one is in its site, and one without a site. */
+  function placed(): TopologyMapResponse {
+    const base = behindOne();
+    const middle = base.middle!;
+    const stand = (device_id: string, network_id: string, address: string) =>
+      ({ device_id, network_id, address, evidence: "DEVICE_READ", floating: false });
+    return {
+      ...base,
+      networks: [...base.networks, { segment_id: "ts-site", segment_kind: "SHARED", network: "203.0.113.64/27", node_ids: ["n-a6", "n-s1"] }],
+      middle: {
+        ...middle,
+        devices: [...middle.devices, device("md-one", "load_balancer", "LB-ONE"), device("md-nowhere", "load_balancer", "LB-NOWHERE", { site: null })],
+        networks_of: [...middle.networks_of!, stand("md-one", "ts-site", "203.0.113.66")],
+        coverage: [{ kind: "load_balancer", read: 30, drawn: 18, not_drawn: { DEFAULT_GATEWAY_NOT_READ: 12 } }],
+      },
+    };
+  }
+
+  it("counts a holder once by its box and drops one of another site when one box of the site holds it", () => {
+    const model = modelOf(placed());
+    expect(model.hosted.get("md-one")).toBe("fw:cl-a6");
+    expect(model.hosted.get("md-gw")).toBe("dev:md-aci1");
+    const layout = layoutSwitches(model, { width: 1520 });
+    expect(layout.unplaced).toEqual(["md-nowhere"]);
+    const two = layout.sides.find((s) => s.deviceIds.includes("md-two"))!;
+    expectBetween(layout, two, "cl-a4", "cl-a5");
+    for (const width of CANVAS_WIDTHS) {
+      const at = layoutSwitches(model, { width });
+      expect([...crowding(at), ...overlaps(at), ...crossings(at)]).toEqual([]);
+    }
+  });
+
+  it("lists only the one without a site, and counts on the map what a reader finds there", async () => {
+    getTopologyMap.mockResolvedValue(placed());
+    themed();
+    await canvas();
+    expect(screen.getByRole("button", { name: "Load balancers without a known place (1)" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /with a site but no known holder/ })).not.toBeInTheDocument();
+    // Both members of the listed pair are off the map.
+    const line = screen.getByTestId("map-coverage");
+    expect(line).toHaveTextContent("16 of 30 load balancers");
+    expect(line.getAttribute("title")).toContain("2 load balancers only listed under the map");
+    expect(line.getAttribute("title")).not.toContain("DEFAULT_GATEWAY_NOT_READ");
+  });
+
+  it("says every closed reason in plain words", () => {
+    const reasons = ["NO_ADDRESS", "NO_NETWORK_IN_MAP", "AMBIGUOUS_NETWORK", "OTHER_ROUTE_DOMAIN", "OVER_LIMIT", "DEFAULT_GATEWAY_NOT_READ"];
+    const middle = { ...estate().middle!, coverage: [{ kind: "load_balancer", read: 9, drawn: 3, not_drawn: Object.fromEntries(reasons.map((r) => [r, 1])) }] };
+    const why = coverageLines(middle)!.why;
+    expect(why).toHaveLength(reasons.length);
+    for (const line of why) expect(line).not.toMatch(/[A-Z]+_[A-Z]+/);
+    expect(why.at(-1)).toBe("1 load balancer not drawn: no firewall, switch or fabric that was read holds its default gateway");
+  });
+
+  it("keeps the load balancer count of a card in a row of its own", async () => {
+    getTopologyMap.mockResolvedValue(placed());
+    themed();
+    await canvas();
+    const card = fw("a3");
+    const count = screen.getByTestId("switch-lbs-fw:cl-a3");
+    // Each of the card's text lines is one line, and the last ends above the count's row.
+    const lines = [...card.children].slice(1) as HTMLElement[];
+    for (const line of lines) expect(line.style.whiteSpace).toBe("nowrap");
+    expect(parseFloat(count.style.top) - parseFloat(card.style.top)).toBeGreaterThanOrEqual(5 + 31 + lines.length * 15);
+  });
+
+  it("gives a box that only names firewalls its lines while it is pointed at or kept", async () => {
+    const data = estate();
+    const m = data.middle!;
+    getTopologyMap.mockResolvedValue({ ...data, middle: { ...m,
+      devices: [...m.devices, device("md-e", "switch", "SW-EMPTY")], gateways: [...m.gateways, gateway("g-e", "md-e", "192.0.2.193")],
+      attachments: [...m.attachments, ...A.map((i) => attach("g-e", `n-a${i}`, `192.0.2.${200 + i}`, 1))] } });
+    themed();
+    await canvas();
+    const box = screen.getByTestId("switch-device-md-e");
+    const lines = () => document.querySelectorAll('[data-line^="named:md-e:"]');
+    expect(lines()).toHaveLength(0);
+    expect(within(box).getByTestId("map-box-firewalls")).toBeInTheDocument();
+    fireEvent.mouseEnter(within(box).getAllByRole("button")[0]);
+    expect(lines()).toHaveLength(7);
+    fireEvent.mouseLeave(within(box).getAllByRole("button")[0]);
+    expect(lines()).toHaveLength(0);
+    fireEvent.click(within(box).getAllByRole("button")[0]);
+    expect(lines()).toHaveLength(7);
+  });
+});

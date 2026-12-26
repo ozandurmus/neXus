@@ -25,12 +25,14 @@ import {
 } from "./switchLayout";
 import { hopWords, litIds, pathNote, placeOf, type Hit, type SwitchPass, type SwitchPath } from "./switchFocus";
 import {
-  UNKNOWN_KIND, addressesTowards, balancersOn, byText, fitName, hangsOn, kindWord, linkName, plural, portKey, shortAddress, shortName, siteWord, type FwBox, type SwitchModel,
+  UNKNOWN_KIND, addressesTowards, balancersOn, byText, fitName, hangsOn, kindWord, linkName, plural, portKey, shortAddress, shortName, siteWord, unplacedReason, type FwBox, type SwitchModel,
 } from "./switchModel";
 
 /** The width drawn for when the screen cannot be measured. */
 const DEFAULT_WIDTH = 1520;
 const LIST_ROWS = 200;
+/** The row of a firewall card that is the load balancer count's own, from the card's lower edge. */
+const HOSTED_ROW = 22;
 const FADED = 0.18;
 
 const TONE_COLOR: Readonly<Record<Tone, string>> = { outside: m3.attention, inside: m3.rdw, aci: m3.vsx, lb: m3.success, plain: m3.outline };
@@ -282,6 +284,16 @@ export function SwitchDrawing({ model, layout, target, focus, pointing, onSite }
     return [...out];
   }, [model, layout, target]);
 
+  /** A box that only names its firewalls gets a line to each card drawn here while it is pointed at or kept. */
+  const namedLines = useMemo(() => {
+    const from = target?.kind === "device" ? layout.devices.find((d) => d.id === target.id && d.elsewhere.length > 0) : undefined;
+    if (!from) return [];
+    return (model.connected.get(from.id) ?? []).flatMap((key) => {
+      const to = layout.firewalls.find((f) => f.key === key);
+      return to ? [{ id: `named:${from.id}:${key}`, x1: from.x + from.width / 2, y1: from.y + from.height / 2, x2: to.x + to.width / 2, y2: to.y + to.height / 2 }] : [];
+    });
+  }, [model, layout, target]);
+
   return (
     <>
       <svg aria-hidden="true" width={layout.width} height={layout.height} style={{ position: "absolute", inset: 0, pointerEvents: "none" }}>
@@ -306,6 +318,7 @@ export function SwitchDrawing({ model, layout, target, focus, pointing, onSite }
             </Fragment>
           );
         })}
+        {namedLines.map(({ id, ...line }) => <line key={id} data-line={id} {...line} stroke={m3.rdw} strokeWidth={2.2} />)}
         {hopLines.map(([id, line]) => <line key={id} data-line={id} {...line} stroke={m3.success} strokeWidth={2.2} strokeDasharray="6 4" />)}
         {unknown.map((u) => <line key={u.id} data-line={u.id} x1={u.x1} y1={u.y1} x2={u.x2} y2={u.y2} stroke={m3.onSurface} strokeWidth={2.2} />)}
       </svg>
@@ -336,15 +349,16 @@ export function SwitchDrawing({ model, layout, target, focus, pointing, onSite }
             aria-label={[box.name, makeWord(box.vendor), sub, note, placed.alsoOn.length ? `also on ${placed.alsoOn.join(", ")}` : null].filter(Boolean).join(" · ")}
             {...pointing({ kind: "firewall", key: box.key })}
             style={{ ...button, ...at(placed.x, placed.y, placed.width, placed.height), opacity: shown, background: m3.scLowest, border: `1.500px solid ${m3.outline}`, borderRadius: 10, padding: "5px 6px", display: "flex", flexDirection: "column", gap: 2, overflow: "hidden", ...ring(focus.match.has(`fw:${box.key}`)) }}>
-            <span style={{ display: "flex", gap: 6, alignItems: "center", width: "100%", minHeight: 30 }}>
+            <span style={{ display: "flex", gap: 6, alignItems: "center", width: "100%", minHeight: 30, flex: "none" }}>
               <ProductIcon shape="firewall" vendor={box.vendor} size={26} />
               <Name name={box.name} width={CARD_WIDTH - 47} size={12.5} />
             </span>
-            <span style={{ fontSize: 11, lineHeight: "13px", color: note ? m3.onSurface : m3.onSurfaceVar, fontWeight: note ? 800 : 400 }}>{note ?? sub}</span>
-            {also ? <span style={{ fontSize: 11, lineHeight: "13px", fontWeight: 700, width: "100%", ...ellipsis }}>{also}</span> : null}
+            {/* One line each, so that the row kept free at the bottom for the load balancer count is never written over. */}
+            <span title={note ?? sub} style={{ flex: "none", fontSize: 11, lineHeight: "13px", width: "100%", color: note ? m3.onSurface : m3.onSurfaceVar, fontWeight: note ? 800 : 400, ...ellipsis }}>{note ?? sub}</span>
+            {also ? <span style={{ flex: "none", fontSize: 11, lineHeight: "13px", fontWeight: 700, width: "100%", ...ellipsis }}>{also}</span> : null}
           </button>
           <HostedBalancers model={model} host={`fw:${box.key}`} match={focus.match} pointing={pointing}
-            style={{ position: "absolute", left: placed.x + 8, top: placed.y + CARD_HEIGHT - 22, maxWidth: CARD_WIDTH - 16, opacity: shown }} />
+            style={{ position: "absolute", left: placed.x + 8, top: placed.y + CARD_HEIGHT - HOSTED_ROW, maxWidth: CARD_WIDTH - 16, opacity: shown }} />
           </Fragment>
         );
       })}
@@ -353,15 +367,20 @@ export function SwitchDrawing({ model, layout, target, focus, pointing, onSite }
         const words = sideWords(model, placed, layout.lines.some((l) => l.ends.includes(placed.id)));
         const shown = placed.deviceIds.some((id) => on(`dev:${id}`)) ? 1 : FADED;
         const matched = placed.deviceIds.some((id) => focus.match.has(`dev:${id}`));
+        // In a row of cards the box is as narrow as a card: its words stand one under the other.
+        const inRow = !!placed.alsoOn;
+        const others = placed.alsoOn?.length ? `with ${placed.alsoOn[0]}${placed.alsoOn.length > 1 ? ` +${placed.alsoOn.length - 1} more` : ""}` : null;
+        const full = [words.full, placed.alsoOn?.length ? `also held by ${placed.alsoOn.join(", ")}` : null].filter(Boolean).join(" · ");
         return (
-          <button key={placed.id} type="button" data-testid={`switch-${placed.id}`} data-faded={shown < 1} data-match={matched} aria-label={`${words.title}: ${words.full}`} title={words.full}
+          <button key={placed.id} type="button" data-testid={`switch-${placed.id}`} data-faded={shown < 1} data-match={matched} aria-label={`${words.title}: ${full}`} title={full}
             {...pointing({ kind: "side", id: placed.id, deviceIds: placed.deviceIds })}
-            style={{ ...button, ...at(placed.x, placed.y, placed.width, placed.height), opacity: shown, background: SHAPE_FILL[shape], border: `1.500px solid ${SHAPE_COLOR[shape]}`, borderRadius: 10, padding: "3px 6px", display: "flex", gap: 6, alignItems: "center", overflow: "hidden", ...ring(matched) }}>
-            <ProductIcon shape={shape} vendor={model.devices.get(placed.deviceIds[0])!.vendor} size={30} />
-            <span style={{ minWidth: 0 }}>
+            style={{ ...button, ...at(placed.x, placed.y, placed.width, placed.height), opacity: shown, background: SHAPE_FILL[shape], border: `1.500px solid ${SHAPE_COLOR[shape]}`, borderRadius: 10, padding: "3px 6px", display: "flex", flexDirection: inRow ? "column" : "row", gap: inRow ? 2 : 6, alignItems: "center", justifyContent: inRow ? "center" : undefined, overflow: "hidden", ...ring(matched) }}>
+            <ProductIcon shape={shape} vendor={model.devices.get(placed.deviceIds[0])!.vendor} size={inRow ? 22 : 30} />
+            <span style={{ minWidth: 0, maxWidth: "100%" }}>
               {/* A counted title is lower case words, narrower than the estimate made for names in capitals. */}
-              <Name name={words.title} width={placed.width - (placed.network || placed.deviceIds.length > 1 ? 31 : 51)} size={12.5} color={SHAPE_INK[shape]} />
-              <span style={{ display: "block", fontSize: 11, color: m3.onSurfaceVar, ...ellipsis }}>{words.sub}</span>
+              <Name name={words.title} width={placed.width - (inRow ? 0 : placed.network || placed.deviceIds.length > 1 ? 31 : 51)} size={12.5} color={SHAPE_INK[shape]} />
+              <span style={{ display: "block", fontSize: 11, color: m3.onSurfaceVar, ...ellipsis }}>{inRow ? placed.network : words.sub}</span>
+              {others ? <span style={{ display: "block", fontSize: 11, fontWeight: 700, ...ellipsis }}>{others}</span> : null}
             </span>
           </button>
         );
@@ -489,6 +508,7 @@ export function SwitchView({ data, middle, mapModel, labels, model, focus }: {
 }) {
   const [unknownOpen, setUnknownOpen] = useState(false);
   const [balancersOpen, setBalancersOpen] = useState(false);
+  const [sitedOpen, setSitedOpen] = useState(false);
   const [lonelyOpen, setLonelyOpen] = useState(false);
   const frame = useRef<HTMLDivElement | null>(null);
   const [width, setWidth] = useState(DEFAULT_WIDTH);
@@ -540,6 +560,13 @@ export function SwitchView({ data, middle, mapModel, labels, model, focus }: {
   const cut = cutLine(middle);
   // Those searched for come first, so that the cap never hides them.
   const unplaced = [...layout.unplaced].sort((a, b) => Number(focus.match.has(`dev:${b}`)) - Number(focus.match.has(`dev:${a}`)));
+  // Only those without a site are without a known place; a site with nothing to hold them is said apart.
+  const balancerLists = [
+    { title: "Load balancers without a known place", where: "among the load balancers without a known place", on: "is on a load balancer without a known place",
+      ids: unplaced.filter((id) => !model.devices.get(id)!.site), open: balancersOpen, setOpen: setBalancersOpen },
+    { title: "Load balancers with a site but no known holder", where: "among the load balancers with a site but no known holder", on: "is on a load balancer with no known holder",
+      ids: unplaced.filter((id) => !!model.devices.get(id)!.site), open: sitedOpen, setOpen: setSitedOpen },
+  ];
   const lonely = [...layout.lonely].sort((a, b) => Number(focus.match.has(`dev:${b}`)) - Number(focus.match.has(`dev:${a}`)));
   const unranked = model.boxes.filter((b) => b.connections.length === 0);
   const found = (b: FwBox) => Number(focus.match.has(`fw:${b.key}`) || !!focus.path?.hops.has(b.key));
@@ -564,9 +591,10 @@ export function SwitchView({ data, middle, mapModel, labels, model, focus }: {
   const elsewhere = focus.hits.flatMap((hit) => {
     const deviceId = hit.kind === "gateway" ? model.gateways.get(hit.id)!.device_id : hit.id;
     const details = { hit, word: "Show its details", open: () => { clear(); setPanel(deviceId); } };
-    if (hit.kind !== "firewall" && layout.unplaced.includes(deviceId)) {
-      return hit.kind === "gateway" ? [{ ...details, where: "is on a load balancer without a known place" }]
-        : balancersOpen ? [] : [{ hit, where: "among the load balancers without a known place", word: "Open that list", open: () => setBalancersOpen(true) }];
+    const list = hit.kind === "firewall" ? undefined : balancerLists.find((l) => l.ids.includes(deviceId));
+    if (list) {
+      return hit.kind === "gateway" ? [{ ...details, where: list.on }]
+        : list.open ? [] : [{ hit, where: list.where, word: "Open that list", open: () => list.setOpen(true) }];
     }
     if (hit.kind !== "firewall" && layout.lonely.includes(deviceId)) {
       return lonelyOpen ? [] : [{ hit, where: "among the switches without a known link", word: "Open that list", open: () => setLonelyOpen(true) }];
@@ -617,9 +645,9 @@ export function SwitchView({ data, middle, mapModel, labels, model, focus }: {
           ) : null}
         </div>
       </Box>
-      {unplaced.length ? (
-        <ListBox title={`Load balancers without a known place (${unplaced.length})`} label="Load balancers without a known place"
-          ids={unplaced} open={balancersOpen} onToggle={setBalancersOpen}
+      {balancerLists.filter((l) => l.ids.length).map((list) => (
+        <ListBox key={list.title} title={`${list.title} (${list.ids.length})`} label={list.title}
+          ids={list.ids} open={list.open} onToggle={list.setOpen}
           row={(id) => {
             const device = model.devices.get(id)!;
             const shown = passes(model, focus, `dev:${id}`);
@@ -629,10 +657,11 @@ export function SwitchView({ data, middle, mapModel, labels, model, focus }: {
                 <ProductIcon shape="load_balancer" vendor={device.vendor} size={24} />
                 {device.name}
                 <VendorMark vendor={device.vendor} />
+                <span style={{ color: m3.onSurfaceVar }}>{device.site ? `${device.site}: ` : "no record names its site; "}{unplacedReason(model, id)}</span>
               </button>
             );
           }} />
-      ) : null}
+      ))}
       {lonely.length ? (
         <ListBox small title={`${plural(lonely.length, "more switch", "more switches")} without a known link`}
           label="Switches without a known link" ids={lonely} open={lonelyOpen} onToggle={setLonelyOpen}
