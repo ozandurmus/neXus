@@ -76,6 +76,9 @@ class AiviewDiagnosticReadOnlyTest {
                 ActionRegistry.GENERIC_DEVICE_READ_RUN, ActionRegistry.ACCESS_PATH_COMPARISON_RUN,
                 // zone matrix read, masked: zone names pseudonymised, no blocks (docs/design/ZONE_MATRIX_CONTRACT.md 3.4, FROZEN 2026-11-13)
                 ActionRegistry.ZONE_MATRIX_READ,
+                // the rule list resolver, a read of stored policies with pseudonymised names; no write path exists
+                // (PO task 2026-12-26, docs/design/RULE_CHANGE_JOBS_DESIGN_2026_12_26.md section 3)
+                ActionRegistry.CHANGE_RULE_LIST_RESOLVE,
                 // pre-cutover impact analysis read, masked (PO_DECISION_RECORD_2026_11_14_ACI_SEGMENTATION_SUPPORT.md,
                 // step 1 under ACI-6); never cutover_assessment_write
                 ActionRegistry.CUTOVER_ASSESSMENT_READ,

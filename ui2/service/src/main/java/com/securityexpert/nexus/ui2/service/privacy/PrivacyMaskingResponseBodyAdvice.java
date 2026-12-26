@@ -252,6 +252,15 @@ public class PrivacyMaskingResponseBodyAdvice implements ResponseBodyAdvice<Obje
             }
             return investigation.body();
         }
+        if (body instanceof com.securityexpert.nexus.ui2.service.change.RuleListResponse ruleList) {
+            // The rule list resolver projects itself (RuleListView: the policy screens' pseudonyms, unmatched pasted text
+            // withheld); an unmasked body never reaches aiview.
+            if (Boolean.TRUE.equals(isReplayViewer)) {
+                if (!ruleList.masked()) throw new IllegalStateException("rule list projection required");
+                if (response != null) response.getHeaders().set(MASKED_HEADER, "true");
+            }
+            return ruleList.body();
+        }
         if (body instanceof com.securityexpert.nexus.ui2.service.policy.PolicyResponse policy) {
             if (!Boolean.TRUE.equals(isReplayViewer)) return policy.body();
             if (response != null) response.getHeaders().set(MASKED_HEADER, "true");

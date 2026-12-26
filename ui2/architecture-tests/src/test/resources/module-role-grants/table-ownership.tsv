@@ -134,3 +134,5 @@ switch_hsrp_group	devices	OWNED	service,inventory,worker_general	V442; granted b
 switch_route_detail	devices	OWNED	service,inventory,worker_general	V442; granted by its own migration; written by the switch read job, read by the Generic Devices route
 switch_config_version	devices	OWNED	service,inventory,worker_general	V445; granted by its own migration; written by the switch configuration read job, read by the device page routes
 manager_read_pause	devices	OWNED	service	V458; granted by its own migration; written and listed by the service; other roles ask the SECURITY DEFINER functions
+policy_rule_index_policy	policy	OWNED	service	V460; granted by its own migration; written by the snapshot trigger only, read by the rule list
+policy_rule_index	policy	OWNED	service	V460; granted by its own migration; written by the snapshot trigger only, read by the rule list

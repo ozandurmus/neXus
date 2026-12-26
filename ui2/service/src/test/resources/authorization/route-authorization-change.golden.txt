@@ -1,0 +1,21 @@
+# route authorization decision table, module change
+# columns: kind | METHOD path | PERMIT attributes | REFUSE status content-type body ; then authz rows and machine audits
+anonymous | POST /api/v2/change/rule-lists/resolve | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"no session cookie presented"}
+unknown-cookie | POST /api/v2/change/rule-lists/resolve | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"no matching session row"}
+expired | POST /api/v2/change/rule-lists/resolve | REFUSE 401 application/json {"error":"SESSION_EXPIRED","reason":"idle_deadline_at elapsed"}
+revoked | POST /api/v2/change/rule-lists/resolve | REFUSE 401 application/json {"error":"SESSION_REVOKED","reason":"session is not ACTIVE: REVOKED"}
+no-role | POST /api/v2/change/rule-lists/resolve | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"change_rule_list_resolve","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[change_rule_list_resolve:DENIED]
+role-viewer | POST /api/v2/change/rule-lists/resolve | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"change_rule_list_resolve","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[change_rule_list_resolve:DENIED]
+role-operator | POST /api/v2/change/rule-lists/resolve | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"change_rule_list_resolve","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[change_rule_list_resolve:DENIED]
+role-onboarding_admin | POST /api/v2/change/rule-lists/resolve | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"change_rule_list_resolve","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[change_rule_list_resolve:DENIED]
+role-backup_admin | POST /api/v2/change/rule-lists/resolve | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"change_rule_list_resolve","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[change_rule_list_resolve:DENIED]
+role-compliance_admin | POST /api/v2/change/rule-lists/resolve | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"change_rule_list_resolve","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[change_rule_list_resolve:DENIED]
+role-security_admin | POST /api/v2/change/rule-lists/resolve | PERMIT actor=match session=match replay-viewer=- | authz=[change_rule_list_resolve:PERMITTED]
+role-operation_admin | POST /api/v2/change/rule-lists/resolve | PERMIT actor=match session=match replay-viewer=- | authz=[change_rule_list_resolve:PERMITTED]
+role-replay_viewer | POST /api/v2/change/rule-lists/resolve | PERMIT actor=match session=match replay-viewer=true | authz=[change_rule_list_resolve:PERMITTED]
+role-policy_engineer | POST /api/v2/change/rule-lists/resolve | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"change_rule_list_resolve","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[change_rule_list_resolve:DENIED]
+root | POST /api/v2/change/rule-lists/resolve | PERMIT actor=match session=match replay-viewer=- | authz=[change_rule_list_resolve:PERMITTED]
+machine-replay-viewer | POST /api/v2/change/rule-lists/resolve | PERMIT actor=match session=match replay-viewer=true | authz=[change_rule_list_resolve:PERMITTED]
+viewer-no-csrf | POST /api/v2/change/rule-lists/resolve | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"CSRF token missing or mismatched"}
+viewer-no-origin | POST /api/v2/change/rule-lists/resolve | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"request origin missing on a state-changing method"}
+must-change | POST /api/v2/change/rule-lists/resolve | REFUSE 403 application/json {"error":"PASSWORD_CHANGE_REQUIRED"}

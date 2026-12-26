@@ -90,6 +90,10 @@ class AiviewMaskingLeakAuditTest {
             // serial or user field, vendor and check results are closed vocabularies (GenericDeviceController); the advice
             // refuses an unmasked body
             "GenericDeviceResponse",
+            // Rule list resolver (2026-12-26): manager, domain or device group, policy, section and rule names are the
+            // pseudonyms of the policy screens, an unmatched pasted line is withheld (RuleListView); the advice refuses an
+            // unmasked body
+            "RuleListResponse",
             // counts and closed vocabularies only (no names, addresses, serials or users)
             "Stats", "Facets", "TranscriptHealth");
 

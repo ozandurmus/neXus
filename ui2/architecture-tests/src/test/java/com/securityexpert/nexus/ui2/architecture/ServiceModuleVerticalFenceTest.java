@@ -159,7 +159,7 @@ class ServiceModuleVerticalFenceTest {
         Set<String> modules = new TreeSet<>(packageToModule.values());
         // Module structure step 2: sanitizer and reporting left tools (OVERWATCH_MODULE_STRUCTURE_CONTRACT.md section 9 row 2).
         assertEquals(Set.of("policy", "backup", "devices", "configuration", "compliance", "operations", "tools", "sanitizer",
-                "reporting"),
+                "reporting", "change"),
                 modules, "every module of the map owns at least one service package");
         for (String pkg : packageToModule.keySet()) {
             assertTrue(classes.stream().anyMatch(c -> c.getPackageName().equals(pkg)

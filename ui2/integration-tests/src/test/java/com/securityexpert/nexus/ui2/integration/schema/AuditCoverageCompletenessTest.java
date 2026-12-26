@@ -222,6 +222,10 @@ class AuditCoverageCompletenessTest {
             Map.entry("policy_snapshot", "V115: latest parsed collected policy; the jobs row is audited"),
             Map.entry("policy_collection_request", "V116: opaque request references; jobs is the audited admission path"),
             Map.entry("policy_collection_domain", "V116: collection attempt timestamps"),
+            Map.entry("policy_rule_index_policy", "V460: search rows derived from policy_snapshot by its trigger, never operator-written; "
+                    + "the jobs row is audited"),
+            Map.entry("policy_rule_index", "V460: search rows derived from policy_snapshot by its trigger, never operator-written; "
+                    + "the jobs row is audited"),
             Map.entry("policy_rule_history", "V120: parsed rule revisions recorded by snapshot publishers"),
             Map.entry("policy_rule_history_baseline", "V120: parsed rule revisions recorded by snapshot publishers"),
             Map.entry("policy_capture_ledger", "V403: one row per history capture written by the snapshot trigger (outcome, times, counts); the jobs row is audited"),

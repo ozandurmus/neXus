@@ -85,6 +85,12 @@ public final class ActionRegistry {
     /** Home attention thresholds: writes backup too old / license soon / change look-back ({@code PUT /api/v2/overview/attention-settings}); security_admin, never aiview. The read is {@link #SYSTEM_STATUS_READ}. */
     public static final String OVERVIEW_ATTENTION_SETTINGS_WRITE = "overview_attention_settings_write";
     public static final String POLICY_COLLECT = "policy_collect";
+    /**
+     * Rule changes, part S0 (RULE_CHANGE_JOBS_DESIGN_2026_12_26.md section 3): find the policy of a pasted list of rule UIDs
+     * or names in the stored policies. Read-only; security_admin and operation_admin, and aiview with a masked answer. It
+     * grants no write: the change itself has no action yet.
+     */
+    public static final String CHANGE_RULE_LIST_RESOLVE = "change_rule_list_resolve";
     public static final String POLICY_READ = "policy_read";
     /**
      * Policy Change Investigation (POLICY_CHANGE_INVESTIGATION_CONTRACT_2026_12_16.md section 4, FROZEN 2026-12-16; PO PCI-1,
@@ -586,6 +592,8 @@ public final class ActionRegistry {
         register(new ActionDescriptor(ACCESS_PATH_REPORT_RUN, true, Optional.of(RoleToken.SECURITY_ADMIN),
                 java.util.Set.of(RoleToken.OPERATION_ADMIN)));
         register(new ActionDescriptor(ACCESS_PATH_COMPARISON_RUN, true, Optional.of(RoleToken.SECURITY_ADMIN),
+                java.util.Set.of(RoleToken.OPERATION_ADMIN, RoleToken.REPLAY_VIEWER)));
+        register(new ActionDescriptor(CHANGE_RULE_LIST_RESOLVE, true, Optional.of(RoleToken.SECURITY_ADMIN),
                 java.util.Set.of(RoleToken.OPERATION_ADMIN, RoleToken.REPLAY_VIEWER)));
         register(new ActionDescriptor(ACCESS_PATH_SETTINGS, true, Optional.of(RoleToken.SECURITY_ADMIN)));
         register(new ActionDescriptor(ACCESS_PATH_SETTINGS_TEST, true, Optional.of(RoleToken.SECURITY_ADMIN)));
