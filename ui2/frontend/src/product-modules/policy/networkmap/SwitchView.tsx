@@ -21,11 +21,12 @@ import type { MapModel } from "./mapModel";
 import { FirewallBody, HoverCard, TargetBody, cardPlace, cardTitle, type SwitchTarget } from "./SwitchCard";
 import { ProductIcon, SHAPE_COLOR, SHAPE_FILL, SHAPE_INK, VendorMark, makeWord, shapeOf, vendorMark } from "../../../shared-domain/ProductIcons";
 import {
-  CARD_HEIGHT, CARD_WIDTH, layoutSwitches, type PlacedDevice, type PlacedSide, type SwitchLayout, type Tone,
+  CARD_HEIGHT, CARD_WIDTH, layoutSwitches, type PlacedDevice, type PlacedLine, type PlacedSide, type SwitchLayout, type Tone,
 } from "./switchLayout";
 import { hopWords, litIds, pathNote, placeOf, type Hit, type SwitchPass, type SwitchPath } from "./switchFocus";
 import {
-  UNKNOWN_KIND, addressesTowards, balancersOn, byText, fitName, hangsOn, kindWord, linkName, plural, portKey, shortAddress, shortName, siteWord, unplacedReason, type FwBox, type SwitchModel,
+  UNKNOWN_KIND, addressesTowards, balancersOn, byText, fitName, hangsOn, kindWord, linkName, plural, portKey, shortAddress, shortName, siteWord,
+  unplacedReason, unreadNetworks, type FwBox, type SwitchModel,
 } from "./switchModel";
 
 /** The width drawn for when the screen cannot be measured. */
@@ -139,11 +140,15 @@ interface DrawingProps {
 /** What is counted on a device for its ends that no read device answers. */
 export const unreadWords = (n: number) => `${plural(n, "link")} to ${n === 1 ? "a device that is" : "devices that are"} not read`;
 
+const UNREAD_ROWS = 20;
+
 /** At most this many firewalls are named in a device box that has none under it. */
 const BOX_NAMES = 3;
 
 /** Under this width a device box has no room for gateway buttons beside its title. */
 const WIDE_DEVICE = 480;
+/** Under this width, as in the row under a core pair, the box's name takes the vendor mark's room and a smaller icon. */
+const NARROW_DEVICE = 240;
 
 /** The load balancers a card holds, as a quiet line: one icon and count per vendor. No line is drawn for them. */
 function HostedBalancers({ model, host, match, pointing, style }: {
@@ -188,28 +193,38 @@ function DeviceBox({ model, placed, opacity, match, pointing }: {
   const sub = [
     unknown ? `${plural(count, "firewall")} ${count === 1 ? "sends" : "send"} to it` : `${kindWord(device)} · ${hangsOn(model, device)}`,
     stands.length ? `on ${stands[0].network ?? "network UNKNOWN"}${stands.length > 1 ? ` +${stands.length - 1} more` : ""}` : null,
-    device.unread_links ? unreadWords(device.unread_links) : null,
     placed.linkedTo.length ? `linked to ${placed.linkedTo.join(", ")}` : null,
   ].filter(Boolean).join(" · ");
   // A searched gateway comes first, so that those shown include it.
   const sorted = [...placed.extraPorts].sort((a, b) => Number(match.has(`gw:${b}`)) - Number(match.has(`gw:${a}`)));
   const extra = placed.width >= WIDE_DEVICE ? sorted.slice(0, 2) : sorted.filter((id) => match.has(`gw:${id}`)).slice(0, 1);
   const rest = sorted.length - extra.length;
-  const marked = vendorMark(device.vendor) !== "?";
+  const narrow = placed.width < NARROW_DEVICE;
+  const marked = !narrow && vendorMark(device.vendor) !== "?";
   const holds = balancersOn(model, `dev:${device.id}`).length > 0;
-  const room = placed.width - (unknown ? 30 : 74) - (marked ? 36 : 0) - extra.length * 140 - (rest ? 110 : 0) - (holds ? 80 : 0);
+  const room = placed.width - (unknown ? 30 : narrow ? 48 : 74) - (marked ? 36 : 0) - extra.length * 140 - (rest ? 110 : 0) - (holds ? 80 : 0);
+  const unread = device.unread_links ?? 0;
   return (
     <div data-testid={`switch-device-${placed.id}`} data-kind={device.kind} data-faded={opacity(`dev:${placed.id}`) < 1} data-match={match.has(`dev:${placed.id}`)}
       style={{ ...at(placed.x, placed.y, placed.width, placed.height), opacity: opacity(`dev:${placed.id}`), background: unknown ? m3.scLowest : SHAPE_FILL[shape], border: `2px ${unknown ? "dashed" : "solid"} ${color}`, borderRadius: 14, display: "flex", alignItems: "center", gap: 6, paddingRight: 8, overflow: "hidden", ...ring(match.has(`dev:${placed.id}`)) }}>
-      <button type="button" {...pointing({ kind: "device", id: placed.id })} aria-label={[`${device.name}: ${sub}`, unknown ? null : makeWord(device.vendor), names].filter(Boolean).join(" · ")}
-        style={{ ...button, border: 0, background: "transparent", display: "flex", alignItems: "center", gap: 12, padding: names ? "0 4px 0 12px" : "0 4px 4px 12px", flex: 1, minWidth: 0, height: "100%" }}>
-        {unknown ? null : <ProductIcon shape={shape} vendor={device.vendor} />}
+      <button type="button" {...pointing({ kind: "device", id: placed.id })}
+        aria-label={[`${device.name}: ${sub}`, unread ? unreadWords(unread) : null, unknown ? null : makeWord(device.vendor), names].filter(Boolean).join(" · ")}
+        style={{ ...button, border: 0, background: "transparent", display: "flex", alignItems: "center", gap: narrow ? 6 : 12, padding: `0 4px ${names ? 0 : 4}px ${narrow ? 6 : 12}px`, flex: 1, minWidth: 0, height: "100%" }}>
+        {unknown ? null : <ProductIcon shape={shape} vendor={device.vendor} size={narrow ? 24 : undefined} />}
         <span style={{ minWidth: 0, display: "block" }}>
           <span style={{ display: "flex", alignItems: "center", gap: 6 }}>
             <Name name={device.name} width={room} size={names ? 13.5 : 16} color={open ? TONE_INK.outside : SHAPE_INK[shape]} />
-            {unknown ? null : <VendorMark vendor={device.vendor} />}
+            {unknown || narrow ? null : <VendorMark vendor={device.vendor} />}
           </span>
-          <span style={{ display: "block", fontSize: 12, color: m3.onSurfaceVar, ...ellipsis }}>{sub}</span>
+          <span style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 12, color: m3.onSurfaceVar }}>
+            {unread ? (
+              <span data-testid={`switch-unread-${device.id}`} title={`${unreadWords(unread)}: ${unreadNetworks(model, device.id, UNREAD_ROWS)}`}
+                style={{ flex: "none", fontSize: 11, lineHeight: "14px", fontWeight: 700, padding: "0 5px", borderRadius: 8, border: `1px solid ${m3.outline}`, background: m3.scLowest, color: m3.onSurface }}>
+                {unread} not read
+              </span>
+            ) : null}
+            <span style={{ minWidth: 0, ...ellipsis }}>{sub}</span>
+          </span>
           {names ? <span data-testid="map-box-firewalls" style={{ display: "block", fontSize: 11, lineHeight: "13px", fontWeight: 700, ...ellipsis }}>{names}</span> : null}
         </span>
       </button>
@@ -253,6 +268,11 @@ export function SwitchDrawing({ model, layout, target, focus, pointing, onSite }
   const opacity = (...ids: string[]) => (ids.every(on) ? 1 : FADED);
   const lineLit = (needs: readonly string[], any: readonly string[]) => needs.every(on) && (any.length === 0 || any.some(on));
   const cards = new Map(layout.firewalls.map((f) => [f.key, f]));
+  /** The middle devices of what is pointed at or kept. */
+  const pointedDevices: readonly string[] | null = target?.kind === "device" ? [target.id] : target?.kind === "side" ? target.deviceIds : null;
+  const drawn = layout.lines.filter((l) => !l.whilePointed || !!pointedDevices?.some((id) => l.whilePointed!.includes(id)));
+  const lineShown = (line: PlacedLine) => lineLit(line.needs, line.any)
+    && (!line.link || !pointedDevices || pointedDevices.some((id) => line.ends.includes(`dev:${id}`)));
   /** Path steps with no known middle device, between two cards drawn here: a plain line under the boxes. */
   const unknown = (focus.path?.steps ?? []).flatMap((step, i) => {
     const from = cards.get(step.from);
@@ -284,6 +304,16 @@ export function SwitchDrawing({ model, layout, target, focus, pointing, onSite }
     return [...out];
   }, [model, layout, target]);
 
+  /** Routers at the side that no line of the layout ties to anything: to each box they are linked to, while pointed at. */
+  const routerLines = useMemo(() => {
+    if (target?.kind !== "side" || layout.lines.some((l) => l.ends.includes(target.id))) return [];
+    const from = layout.sides.find((s) => s.id === target.id && s.kind === "router");
+    if (!from) return [];
+    return layout.devices.filter((to) => model.links.some((l) => (l.a === to.id && from.deviceIds.includes(l.b))
+      || (l.b === to.id && from.deviceIds.includes(l.a))))
+      .map((to) => ({ id: `routed:${from.id}:${to.id}`, x1: from.x + from.width / 2, y1: from.y + from.height / 2, x2: to.x + to.width / 2, y2: to.y + to.height / 2 }));
+  }, [model, layout, target]);
+
   /** A box that only names its firewalls gets a line to each card drawn here while it is pointed at or kept. */
   const namedLines = useMemo(() => {
     const from = target?.kind === "device" ? layout.devices.find((d) => d.id === target.id && d.elsewhere.length > 0) : undefined;
@@ -297,12 +327,10 @@ export function SwitchDrawing({ model, layout, target, focus, pointing, onSite }
   return (
     <>
       <svg aria-hidden="true" width={layout.width} height={layout.height} style={{ position: "absolute", inset: 0, pointerEvents: "none" }}>
-        {layout.lines.map((line) => {
+        {drawn.map((line) => {
           // Lines between middle devices are quiet; pointing at a device lights its own and no other.
-          const between = line.id.startsWith("link:");
-          const pointedDevices = target?.kind === "device" ? [target.id] : target?.kind === "side" ? target.deviceIds : null;
-          const shown = lineLit(line.needs, line.any)
-            && (!between || !pointedDevices || pointedDevices.some((id) => line.ends.includes(`dev:${id}`)));
+          const between = !!line.link;
+          const shown = lineShown(line);
           const strong = !!lit && shown;
           const width = between ? 1.4 + Math.min((line.count ?? 1) - 1, 3) * 0.6 : 2.2;
           const [x, y] = line.points[line.points.length - 1];
@@ -319,8 +347,33 @@ export function SwitchDrawing({ model, layout, target, focus, pointing, onSite }
           );
         })}
         {namedLines.map(({ id, ...line }) => <line key={id} data-line={id} {...line} stroke={m3.rdw} strokeWidth={2.2} />)}
+        {routerLines.map(({ id, ...line }) => <line key={id} data-line={id} {...line} stroke={m3.outline} strokeWidth={2.2} />)}
         {hopLines.map(([id, line]) => <line key={id} data-line={id} {...line} stroke={m3.success} strokeWidth={2.2} strokeDasharray="6 4" />)}
         {unknown.map((u) => <line key={u.id} data-line={u.id} x1={u.x1} y1={u.y1} x2={u.x2} y2={u.y2} stroke={m3.onSurface} strokeWidth={2.2} />)}
+      </svg>
+      {/* What a link line is pointed at or focused by: a wider stroke nobody sees, and for a routed one a dot at each end. */}
+      <svg width={layout.width} height={layout.height} style={{ position: "absolute", inset: 0, pointerEvents: "none" }}>
+        {layout.lines.filter((line) => line.link).map((line) => {
+          const { a, b } = line.link!;
+          const name = (id: string) => model.devices.get(id)!.name;
+          const pointed = pointing({ kind: "link", a, b });
+          return (
+            <Fragment key={line.id}>
+              <polyline data-testid={`switch-${line.id}`} role="button" tabIndex={0} aria-label={`link from ${name(a)} to ${name(b)}`} {...pointed}
+                fill="none" stroke="transparent" strokeWidth={10} style={{ pointerEvents: "stroke", cursor: "pointer" }}
+                points={line.points.map((p) => p.join(",")).join(" ")} />
+              {line.routed ? [[line.points[0], b], [line.points[line.points.length - 1], a]].map((end, i) => {
+                const [[x, y], other] = end as [readonly [number, number], string];
+                return (
+                  <circle key={i} data-testid={`switch-end-${line.id}-${i}`} role="button" tabIndex={0} aria-label={`link to ${name(other)}`} {...pointed}
+                    cx={x} cy={y} r={5} fill={TONE_COLOR[line.tone]} opacity={lineShown(line) ? 1 : FADED} style={{ pointerEvents: "all", cursor: "pointer" }}>
+                    <title>to {name(other)}</title>
+                  </circle>
+                );
+              }) : null}
+            </Fragment>
+          );
+        })}
       </svg>
       {layout.devices.map((placed) => <DeviceBox key={placed.id} model={model} placed={placed} opacity={opacity} match={focus.match} pointing={pointing} />)}
       {layout.ports.map((port) => {
@@ -364,7 +417,7 @@ export function SwitchDrawing({ model, layout, target, focus, pointing, onSite }
       })}
       {layout.sides.map((placed) => {
         const shape = placed.kind === "router" ? "router" : "load_balancer";
-        const words = sideWords(model, placed, layout.lines.some((l) => l.ends.includes(placed.id)));
+        const words = sideWords(model, placed, layout.lines.some((l) => !l.whilePointed && l.ends.includes(placed.id)));
         const shown = placed.deviceIds.some((id) => on(`dev:${id}`)) ? 1 : FADED;
         const matched = placed.deviceIds.some((id) => focus.match.has(`dev:${id}`));
         // In a row of cards the box is as narrow as a card: its words stand one under the other.
@@ -634,7 +687,7 @@ export function SwitchView({ data, middle, mapModel, labels, model, focus }: {
       {empty ? <StatePanel variant="empty" title="No unit in the snapshot" body="The topology was built from no firewall inventory, so there is nothing to draw." /> : null}
       <Box ref={frame} sx={{ display: empty ? "none" : "block", overflowX: "auto", border: `1px solid ${m3.outlineVar}`, borderRadius: 3, bgcolor: m3.scLow, minWidth: 0 }}>
         <div role="group" aria-label="Simple network map" data-testid="switch-canvas" style={{ position: "relative", width: layout.width, height: layout.height, color: m3.onSurface }}
-          onClick={(e) => { if (!(e.target as Element).closest("button")) clear(); }}>
+          onClick={(e) => { if (!(e.target as Element).closest('button, [role="button"]')) clear(); }}>
           <SwitchDrawing model={model} layout={layout} target={target} focus={focus} pointing={pointing}
             onSite={(next) => { clear(); setSite(next); }} />
           {opened ? (

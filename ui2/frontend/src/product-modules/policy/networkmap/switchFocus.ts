@@ -43,6 +43,7 @@ export function litIds(model: SwitchModel, target: SwitchTarget): ReadonlySet<st
       if (box.connections.some((c) => portKey(c.deviceId, c.gatewayId) === target.port)) whole(box);
     }
   } else if (target.kind === "device") device(target.id);
+  else if (target.kind === "link") lit.add(`dev:${target.a}`).add(`dev:${target.b}`);
   else target.deviceIds.forEach(device);
   return lit;
 }
