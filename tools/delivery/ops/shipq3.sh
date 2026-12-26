@@ -431,5 +431,5 @@ elif grep -q '"merged": "' $S/$LOG.log && ! grep -q '"e2e": "pass"' $S/$LOG.log 
     [ $env_failure = 1 ] && echo "ENV_FAILURE $BR: BLAME none: environment (old image fails the same tests)" >> $OUT
   fi
 fi
-{ grep -q '"e2e": "pass"' $S/$LOG.log || { grep -q '"fast_path": "docs_only", "deployed": false' $S/$LOG.log && grep -q '"merged": "' $S/$LOG.log; }; } && echo "SHIPPED $BR $(TZ=Europe/Istanbul date +%H:%M)" >> $OUT || echo "FAILED $BR: $(grep -vE '^TIMING' $S/$LOG.log | tail -2 | cut -c1-240)" >> $OUT
+{ grep -q '"e2e": "pass"' $S/$LOG.log || { grep -q '"fast_path": "docs_only", "deployed": false' $S/$LOG.log && grep -q '"merged": "' $S/$LOG.log; }; } && echo "SHIPPED $BR $(TZ=Europe/Istanbul date +%H:%M)" >> $OUT || echo "FAILED $BR: $(ship_failure_reason "$S/$LOG.log")" >> $OUT
 echo DONE >> $OUT

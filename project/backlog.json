@@ -1061,6 +1061,15 @@
       "priority": "P2",
       "target": "",
       "note": ""
+    },
+    {
+      "id": "tdb_recurring_6eae5236ed6e",
+      "category": "technical_debt",
+      "title": "TDB-P2: F5 BIG-IP enrolment confirm ends AUTH_FAILED on a few units; the deployed login cannot tell a refused password from one never sent",
+      "status": "planned",
+      "priority": "P2",
+      "target": "",
+      "note": ""
     }
   ]
 }

@@ -25,8 +25,8 @@ import com.securityexpert.nexus.ui2.service.pathanalysis.query.RouteFollower;
 import com.securityexpert.nexus.ui2.service.pathanalysis.query.RouteFollower.End;
 import com.securityexpert.nexus.ui2.service.pathanalysis.query.RouteFollower.Walk;
 import com.securityexpert.nexus.ui2.service.pathanalysis.query.RouteFollower.Way;
+import com.securityexpert.nexus.ui2.service.pathanalysis.query.VirtualSystemTie;
 import com.securityexpert.nexus.ui2.service.pathanalysis.topology.TopologyGraph;
-import com.securityexpert.nexus.ui2.service.pathanalysis.topology.TopologyInput;
 
 /**
  * SRC-01's path answer (PO 2026-12-24): each destination of the source reach result, followed by the routes from the entry
@@ -316,7 +316,7 @@ final class SourceReachPaths {
 
     /**
      * The stored policies installed on a unit: a target names one of its members in the unit's context. A Check Point target
-     * that may be a virtual system ({@link SourceReachReportBuilder#mayBeVirtualSystem}) belongs to the unit whose members
+     * that may be a virtual system ({@link VirtualSystemTie#mayBeVirtualSystem}) belongs to the unit whose members
      * are the gateways that report its name and whose context is their VSID ({@link VirtualSystemLookup}). One unit with
      * none or several is not decided here.
      *
@@ -334,18 +334,19 @@ final class SourceReachPaths {
         for (var policy : firewalls) {
             for (var target : policy.targets()) {
                 var run = target.deviceId() == null ? null : runs.apply(target.deviceId());
-                if (virtualSystems != null && SourceReachReportBuilder.mayBeVirtualSystem(policy.vendor(), run, target)) {
+                if (virtualSystems != null && VirtualSystemTie.mayBeVirtualSystem(policy.vendor(), run, target)) {
                     var located = virtualSystems.locate(target.name());
                     if (located.isPresent()) {
                         List<TopologyGraph.Node> carrying = units.stream().filter(n -> located.get().deviceIds().stream()
-                                .anyMatch(id -> carries(n, id, located.get().vsid()))).toList();
+                                .anyMatch(id -> VirtualSystemTie.carries(n, id, located.get().vsid()))).toList();
                         if (carrying.isEmpty()) policyWhy.put(policy.id(), NO_UNIT);
                         carrying.forEach(n -> found.get(n.nodeId()).add(policy.id()));
                         continue;
                     }
                     var reports = virtualSystems.reports(target.name());
                     policyWhy.put(policy.id(), reports.isEmpty() ? NAME_NOT_REPORTED : NAME_NOT_ONE);
-                    units.stream().filter(n -> reports.stream().anyMatch(r -> carries(n, r.deviceId(), r.vsid())))
+                    units.stream()
+                            .filter(n -> reports.stream().anyMatch(r -> VirtualSystemTie.carries(n, r.deviceId(), r.vsid())))
                             .forEach(n -> unitWhy.put(n.nodeId(), NAME_NOT_ONE));
                 }
                 // An own inventory run places the target as before.
@@ -361,11 +362,6 @@ final class SourceReachPaths {
         Map<String, List<String>> byUnit = new LinkedHashMap<>();
         found.forEach((node, policies) -> byUnit.put(node, List.copyOf(policies)));
         return new UnitPolicies(byUnit, unitWhy, policyWhy);
-    }
-
-    private static boolean carries(TopologyGraph.Node node, String deviceId, String vsid) {
-        return TopologyInput.VENDOR_CHECK_POINT.equals(node.vendor()) && node.context().equals(vsid)
-                && node.members().stream().anyMatch(m -> m.deviceId().equals(deviceId));
     }
 
     /** The oldest route evidence among the units, by the run of each unit's routing member; {@code null}: not known. */

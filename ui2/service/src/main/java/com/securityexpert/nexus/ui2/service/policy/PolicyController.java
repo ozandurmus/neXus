@@ -326,11 +326,18 @@ public final class PolicyController {
         return rulesCsv(id, q, hitFilter, days, sort, order, "", request);
     }
     /** The optional {@code logState} narrows the file to the rules the usage ledger gives that state (400 for any other word). */
-    @GetMapping("/api/v2/policy/policies/{id}/rules.csv")
     public ResponseEntity<?> rulesCsv(@PathVariable String id, @RequestParam(defaultValue = "") String q,
             @RequestParam(defaultValue = "") String hitFilter, @RequestParam(name = "days", required = false) Integer requestedDays,
             @RequestParam(defaultValue = "") String sort, @RequestParam(defaultValue = "") String order,
             @RequestParam(defaultValue = "") String logState, HttpServletRequest request) {
+        return rulesCsv(id, q, hitFilter, requestedDays, sort, order, logState, false, request);
+    }
+    /** {@code contents=true} appends what each rule's source, destination and service objects contain. */
+    @GetMapping("/api/v2/policy/policies/{id}/rules.csv")
+    public ResponseEntity<?> rulesCsv(@PathVariable String id, @RequestParam(defaultValue = "") String q,
+            @RequestParam(defaultValue = "") String hitFilter, @RequestParam(name = "days", required = false) Integer requestedDays,
+            @RequestParam(defaultValue = "") String sort, @RequestParam(defaultValue = "") String order,
+            @RequestParam(defaultValue = "") String logState, @RequestParam(defaultValue = "false") boolean contents, HttpServletRequest request) {
         int days = unusedDays(requestedDays);
         if (!Set.of("", "never", "inactive").contains(hitFilter) || days < 1 || days > 36500 || q.length() > 1000
                 || !PolicyQueryService.validRuleSort(sort, order) || !PolicyQueryService.validLogState(logState)) return error(HttpStatus.BAD_REQUEST);
@@ -338,17 +345,45 @@ public final class PolicyController {
         return heavy.run(() -> {
             try {
                 return policies.find(id).<ResponseEntity<?>>map(s -> {
-                    var csv = ledger == null ? policies.rulesCsv(s, q, masked, hitFilter, days, sort, order, null, logState)
-                        : policies.rulesCsv(s, q, masked, hitFilter, days, sort, order, ids -> ledger.rulesForPolicy(id, ids), logState);
+                    var csv = ledger == null ? policies.rulesCsv(s, q, masked, hitFilter, days, sort, order, null, logState, contents)
+                        : policies.rulesCsv(s, q, masked, hitFilter, days, sort, order, ids -> ledger.rulesForPolicy(id, ids), logState, contents);
                     var response = ResponseEntity.ok().cacheControl(CacheControl.noStore())
                         .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=policy-rules.csv")
                         .contentType(MediaType.parseMediaType("text/csv;charset=UTF-8"));
                     if (csv.capped()) response.header("X-Rows-Capped", "true");
+                    if (csv.cellsCut()) response.header("X-Cells-Cut", "true");
                     return response.body(csv.body());
                 }).orElseGet(() -> error(HttpStatus.NOT_FOUND));
             } catch (IllegalArgumentException invalid) { return error(HttpStatus.BAD_REQUEST); }
         });
     }
+    /** One download of all policies at a time: it holds a heavy permit for as long as the client reads. */
+    private final java.util.concurrent.Semaphore exportingAll = new java.util.concurrent.Semaphore(1);
+
+    /**
+     * Every stored policy as one rules CSV each, plus {@code index.csv}, streamed on the request thread one policy at a time
+     * ({@link PolicyExportZip}). Masked callers get the masked files and masked file names.
+     */
+    @GetMapping("/api/v2/policy/export.zip")
+    public ResponseEntity<?> exportZip(@RequestParam(defaultValue = "false") boolean contents, HttpServletRequest request,
+            jakarta.servlet.http.HttpServletResponse response) throws java.io.IOException {
+        boolean masked = PrivacyMaskingResponseBodyAdvice.isReplayViewer(request);
+        if (!exportingAll.tryAcquire()) return PolicyBulkhead.busy();
+        try {
+            var permit = heavy.tryEnter();
+            if (permit == null) return PolicyBulkhead.busy();
+            try (permit) {
+                var catalog = policies.catalog();
+                response.setStatus(HttpStatus.OK.value());
+                response.setContentType("application/zip");
+                response.setHeader(HttpHeaders.CACHE_CONTROL, "no-store");
+                response.setHeader(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=policies.zip");
+                new PolicyExportZip(policies, ledger).write(response.getOutputStream(), catalog, masked, contents, unusedDays(null));
+                return null; // the response is written
+            }
+        } finally { exportingAll.release(); }
+    }
+
     private static boolean validHygiene(String cls, String severity, int days) {
         return (cls.isEmpty() || PolicyHygiene.CLASSES.contains(cls)) && (severity.isEmpty() || PolicyHygiene.SEVERITIES.contains(severity)) && days >= 1 && days <= 36500;
     }

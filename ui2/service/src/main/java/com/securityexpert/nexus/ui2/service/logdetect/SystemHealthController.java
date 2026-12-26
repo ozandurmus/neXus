@@ -19,13 +19,37 @@ import com.securityexpert.nexus.ui2.service.systemlog.SystemHealthService;
 @RestController
 public final class SystemHealthController {
     private final SystemHealthService service;
+    private final java.util.function.LongSupplier policiesNotDelivered;
 
     public SystemHealthController(SystemHealthService service) {
+        this(service, (java.util.function.LongSupplier) null);
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired
+    public SystemHealthController(SystemHealthService service, org.springframework.beans.factory.ObjectProvider<
+            com.securityexpert.nexus.ui2.service.policy.PolicyQueryService> policies) {
+        this(service, () -> policies.getObject().notDeliveredCount());
+    }
+
+    SystemHealthController(SystemHealthService service, java.util.function.LongSupplier policiesNotDelivered) {
         this.service = service;
+        this.policiesNotDelivered = policiesNotDelivered;
     }
 
     @GetMapping("/api/v2/system-logs/health")
     public ResponseEntity<Map<String, Object>> health() {
-        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(service.health(Instant.now()));
+        Map<String, Object> body = new java.util.LinkedHashMap<>(service.health(Instant.now()));
+        // Stored policies their manager no longer delivers: a count only; null (never 0) when it cannot be read.
+        Long withdrawn = null;
+        if (policiesNotDelivered != null) {
+            try {
+                withdrawn = policiesNotDelivered.getAsLong();
+            } catch (RuntimeException unreadable) {
+                System.getLogger(getClass().getName()).log(System.Logger.Level.WARNING,
+                        "policy delivery count unreadable cause={0}", unreadable.getClass().getSimpleName());
+            }
+        }
+        body.put("policies_not_delivered", withdrawn);
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(body);
     }
 }

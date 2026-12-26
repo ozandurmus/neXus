@@ -257,7 +257,7 @@ describe("Generic Devices list", () => {
   it("asks once with the action and number, runs it, and stops by itself after two refused logins", async () => {
     const devices: Record<string, unknown>[] = [1, 2, 3, 4, 5, 6, 7].map((n) => enrolled(n));
     const posted = serve(devices, (url) => {
-      const index = devices.findIndex((d) => url.endsWith(`/${String(d.device_id)}`));
+      const index = devices.findIndex((d) => url.split("?")[0].endsWith(`/${String(d.device_id)}`));
       const reason = index < 2 ? "AUTH_FAILED" : null;
       devices[index] = { ...devices[index], last_job: { kind: "read", state: reason ? "FAILED" : "COMPLETED", reason } };
     });
@@ -274,6 +274,9 @@ describe("Generic Devices list", () => {
     await waitFor(() => expect(screen.getByTestId("generic-bulk-counts"))
       .toHaveTextContent("waiting 0 · running 0 · done 3 · failed 2 · not sent 2"));
     expect(posted).toHaveLength(5);
+    // Every start of a bulk action says so, with the one id of this run.
+    expect(new Set(posted.map((url) => url.split("?run=")[1])).size).toBe(1);
+    expect(posted[0]).toContain("/api/v2/generic-device-reads/dev-1?run=");
     expect(within(screen.getByRole("list", { name: "Failures" })).getByText("SW-TANGO-01: login failed")).toBeInTheDocument();
   });
 

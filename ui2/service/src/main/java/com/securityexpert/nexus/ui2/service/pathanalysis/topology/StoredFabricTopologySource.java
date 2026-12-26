@@ -20,6 +20,7 @@ import com.securityexpert.nexus.ui2.persistence.topology.TopologySourceRepositor
 import com.securityexpert.nexus.ui2.persistence.topology.TopologySourceRepository.ClassCount;
 import com.securityexpert.nexus.ui2.persistence.topology.TopologySourceRepository.Request;
 import com.securityexpert.nexus.ui2.persistence.topology.TopologySourceRepository.Snapshot;
+import com.securityexpert.nexus.ui2.persistence.topology.TopologyRow;
 import com.securityexpert.nexus.ui2.platform.DeviceEnrollmentState;
 
 /**
@@ -299,7 +300,8 @@ public final class StoredFabricTopologySource implements FabricTopologySource {
                         r.get("redirect_policy_key")))
                 .toList();
         Map<String, List<String>> destinations = new LinkedHashMap<>();
-        s.rows("ts_address_set").stream().filter(r -> "PBR_DESTINATION".equals(r.get("set_kind")))
+        s.rows("ts_address_set").stream().filter(r -> "PBR_DESTINATION".equals(r.get("set_kind"))
+                        && !TopologyRow.RedirectDestination.unspecified(r.get("address")))
                 .forEach(r -> destinations.computeIfAbsent(r.get("set_key"), k -> new ArrayList<>()).add(r.get("address")));
         Map<String, FabricModel.Redirect> redirects = new LinkedHashMap<>();
         s.rows("ts_redirect_policy").forEach(r -> redirects.put(r.get("policy_key"),

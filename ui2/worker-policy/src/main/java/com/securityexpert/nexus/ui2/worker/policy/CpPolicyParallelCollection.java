@@ -346,14 +346,18 @@ final class CpPolicyParallelCollection {
                 JsonNode scoped = CheckPointPolicyCollector.scopedLayer(layer);
                 roots.put(layerKey(scoped), scoped);
             }
-            roots.values().forEach(layer -> addLayer(policy, layer));
+            roots.values().forEach(layer -> addLayer(policy, layer, false));
             policy.nat = new Layer(policy, uid, "NAT", ref("cp-nat", container, uid), 2,
                 offset -> MgmtCliCommands.showNatRulebase(domain, name, offset));
             enqueue(policy.nat, 0, 0);
         }
     }
 
-    private void addLayer(Policy policy, JsonNode reference) {
+    /**
+     * {@code next}: an inline layer found while its package is being read is read before the packages still waiting, so
+     * each package completes (and is checkpointed, which a restarted job takes over) as early as possible.
+     */
+    private void addLayer(Policy policy, JsonNode reference, boolean next) {
         String uid = layerUid(reference), name = required(reference, "name"), key = layerKey(reference);
         if (policy.layers.containsKey(key)) return;
         if (policy.layers.size() >= MAX_PAGES) throw pageRejected("LAYER_CAP");
@@ -361,7 +365,8 @@ final class CpPolicyParallelCollection {
         Layer layer = new Layer(policy, uid, name, ref("cp-layer", policy.domain, uid == null ? key : uid), hits ? 3 : 1,
             offset -> MgmtCliCommands.showAccessRulebase(policy.domain, uid, name, offset) + (hits ? " show-hits true" : ""));
         layer.domainType = layerDomainType(reference);
-        policy.layers.put(key, layer); enqueue(layer, 0, 0);
+        policy.layers.put(key, layer);
+        if (next) enqueueFront(layer, 0, 0); else enqueue(layer, 0, 0);
     }
 
     private Work workFor(Layer layer, int offset, int end) {
@@ -413,7 +418,7 @@ final class CpPolicyParallelCollection {
             Map<String, JsonNode> children = new LinkedHashMap<>();
             for (JsonNode p : layer.pages.values()) inline(p.path("rulebase"), children, 0);
             for (String child : children.keySet()) if (!policy.layers.containsKey("uid:" + child)) {
-                addLayer(policy, inlineReference(children.get(child), dictionary));
+                addLayer(policy, inlineReference(children.get(child), dictionary), true);
             }
         }
         layer.done = true;

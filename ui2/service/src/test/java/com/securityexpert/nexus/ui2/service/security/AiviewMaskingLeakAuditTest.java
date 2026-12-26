@@ -99,7 +99,8 @@ class AiviewMaskingLeakAuditTest {
             "GET /api/v2/policy/changes.csv", "GET /api/v2/reports/runs/*/download",
             "GET /api/v2/policy/policies/*/hygiene.csv", "GET /api/v2/policy/policies/*/insights.csv",
             "GET /api/v2/policy/policies/*/risky-rules.csv",
-            "GET /api/v2/policy/policies/*/rules.csv", "GET /api/v2/policy/domains/*/objects.csv");
+            "GET /api/v2/policy/policies/*/rules.csv", "GET /api/v2/policy/domains/*/objects.csv",
+            "GET /api/v2/policy/export.zip");
 
     static String simpleType(java.lang.reflect.Type t) {
         if (t instanceof ParameterizedType p) {
@@ -190,6 +191,7 @@ class AiviewMaskingLeakAuditTest {
             Map.entry("actors", "PolicyChangeInvestigationPrivacy: the exact selected administrator values, shown to aiview by PO decision PCI-Q2"),
             Map.entry("selectedActors", "PolicyChangeInvestigationPrivacy: a count of the selected administrator values"),
             Map.entry("actor_fingerprint", "audit log and notification text only (security_admin)"),
+            Map.entry("attached_by", "PathMiddleService: the closed words NETWORK and DEFAULT_GATEWAY or null, not an actor"),
             Map.entry("asa_show_failover_this_host", "diagnostic catalogue title, not data"),
             Map.entry("changedBy", "security_admin screens only"),
             // Cleanup runs (cleanup step 7): the run header is a policy body projected by PolicyCleanupRunPrivacy
@@ -246,7 +248,12 @@ class AiviewMaskingLeakAuditTest {
             Map.entry("userMoreRows", "SourceReachView: a count"),
             Map.entry("userEntryRules", "SourceReachView: a count"),
             Map.entry("userDestinationAnyRules", "SourceReachView: a count"),
-            Map.entry("userDestinationsNotComputed", "SourceReachView: a count"));
+            Map.entry("userDestinationsNotComputed", "SourceReachView: a count"),
+            // F5 logins on the Generic Devices list: an ordinal, flags and a time, never the account or its reference
+            Map.entry("login_account", "GenericDeviceController: an ordinal of this answer for units that share an account"),
+            Map.entry("login_held", "GenericDeviceController: boolean"),
+            Map.entry("login_refused", "GenericDeviceController: boolean"),
+            Map.entry("last_login_at", "GenericDeviceController: a timestamp"));
 
     @Test
     void identityNamedKeysThatPassThroughAreReviewed() throws Exception {

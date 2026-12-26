@@ -113,6 +113,16 @@ public final class PathReasons {
      * policy target carries (AGENTS.md identity law: no invented equivalence), so the hop is UNKNOWN.
      */
     public static final String POLICY_CONTEXT_UNPROVEN = "POLICY_CONTEXT_UNPROVEN";
+    /** A Check Point virtual system unit whose members report no virtual system name for its VSID. */
+    public static final String VIRTUAL_SYSTEM_NAME_NOT_REPORTED = "VIRTUAL_SYSTEM_NAME_NOT_REPORTED";
+    /** The name is reported by unrelated gateways or with two VSIDs, or the unit's members report different names. */
+    public static final String VIRTUAL_SYSTEM_NAME_NOT_ONE = "VIRTUAL_SYSTEM_NAME_NOT_ONE";
+    /** No stored policy has a target of the virtual system's name. */
+    public static final String VIRTUAL_SYSTEM_NOT_A_POLICY_TARGET = "VIRTUAL_SYSTEM_NOT_A_POLICY_TARGET";
+    /** Note: the hop's policy was tied by the virtual system's reported name, not by device and context. */
+    public static final String POLICY_TIED_BY_VIRTUAL_SYSTEM_NAME = "POLICY_TIED_BY_VIRTUAL_SYSTEM_NAME";
+    /** Caveat: the hop's stored policy is bound to the unit but its manager no longer delivers it. Never changes a verdict. */
+    public static final String POLICY_NOT_DELIVERED_BY_MANAGER = "POLICY_NOT_DELIVERED_BY_MANAGER";
     public static final String POLICY_SOURCE_FAILED = "POLICY_SOURCE_FAILED";
     public static final String POLICY_EVALUATION_FAILED = "POLICY_EVALUATION_FAILED";
     public static final String STALE_OR_OUT_OF_SYNC_POLICY = "STALE_OR_OUT_OF_SYNC_POLICY";
@@ -145,6 +155,13 @@ public final class PathReasons {
      * the source sits behind. The ingress itself stays {@code AMBIGUOUS_INGRESS}.
      */
     public static final String INGRESS_CANDIDATES_AGREE = "INGRESS_CANDIDATES_AGREE";
+    /**
+     * The source network is on a firewall and in an ACI fabric, and the fabric has no route at all to the destination: the
+     * fabric was set aside and the path is assumed to start at the firewall (PO 2026-12-26). An assumption, never a proof.
+     */
+    public static final String INGRESS_FABRIC_WITHOUT_ROUTE_SET_ASIDE = "INGRESS_FABRIC_WITHOUT_ROUTE_SET_ASIDE";
+    /** The same assumption for the reply: a fabric on the destination network with no route back was set aside. */
+    public static final String RETURN_FABRIC_WITHOUT_ROUTE_SET_ASIDE = "RETURN_FABRIC_WITHOUT_ROUTE_SET_ASIDE";
     /**
      * The query source is an address an enrolled unit holds itself: traffic the unit originates is not transit traffic,
      * and the rules that govern it (implied rules, management-plane handling) are not modelled. The result traces a
@@ -195,6 +212,8 @@ public final class PathReasons {
     // ---- ingress modes and return statuses -----------------------------------------------------------------------
     public static final String GIVEN = "GIVEN";
     public static final String INFERRED = "INFERRED";
+    /** Ingress status: the start is chosen, a fabric without a route to the destination was set aside. */
+    public static final String RESOLVED_FABRIC_WITHOUT_ROUTE_SET_ASIDE = "RESOLVED_FABRIC_WITHOUT_ROUTE_SET_ASIDE";
     public static final String SYMMETRIC = "SYMMETRIC";
     public static final String ASYMMETRIC = "ASYMMETRIC";
     public static final String INCOMPLETE = "INCOMPLETE";

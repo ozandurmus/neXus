@@ -74,6 +74,31 @@ public final class PolicyQueryService {
         this.mapper = mapper;
         this.names = names;
     }
+    /** The members' latest inventory runs of every cluster; none until the inventory is wired. */
+    private volatile java.util.function.Supplier<List<com.securityexpert.nexus.ui2.persistence.device.inventory.ClusterMemberRun>> clusterMemberRuns = List::of;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setDeviceInventory(com.securityexpert.nexus.ui2.persistence.device.inventory.DeviceInventoryRepository inventory) {
+        if (inventory != null) this.clusterMemberRuns = inventory::findClusterMemberRuns;
+    }
+    /**
+     * The cluster members' address bounds for one analysis at {@code now}: its runs are read at most once, and only when an
+     * object needs them. A read that fails gives no bound, so the object stays unknown.
+     */
+    public ClusterMemberBounds clusterBounds(java.time.Instant now) {
+        var read = clusterMemberRuns;
+        return new ClusterMemberBounds(() -> {
+            try { return read.get(); }
+            catch (RuntimeException unavailable) {
+                System.getLogger(PolicyQueryService.class.getName()).log(System.Logger.Level.WARNING,
+                        "cluster member runs not read: " + unavailable.getClass().getSimpleName());
+                return List.of();
+            }
+        }, now);
+    }
+    /** The bounds of one snapshot, for an analysis of that snapshot alone. */
+    public Map<String, ClusterMemberBounds.Bound> memberBounds(PolicySnapshot snapshot) {
+        return clusterBounds(scheduleClock.instant()).of(snapshot);
+    }
     /** The stored expiring-horizon setting (production wiring); absent in unit tests, which keep the 14-day default. */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     public void setScheduleSettings(PolicyScheduleSettingsService settings) {
@@ -902,14 +927,17 @@ public final class PolicyQueryService {
     }
     public List<Map<String, Object>> catalogViews() {
         var hostnames = sourceHostnames();
-        var views = new ArrayList<>(repository.catalogEntries().stream().map(entry -> {
-            var view = metadata(canonical(read(entry.metadataJson(), Metadata.class), hostnames));
+        var entries = repository.catalogEntries();
+        var deliveries = repository.delivery();
+        var views = new ArrayList<>(entries.stream().map(entry -> {
+            var listed = canonical(read(entry.metadataJson(), Metadata.class), hostnames);
+            var view = metadata(listed, Optional.ofNullable(deliveries.get(listed.id())));
             view.put("ruleCount", entry.ruleCount());
             if (entry.counts() != null) putRuleCounts(view, entry.counts());
             return view;
         }).toList());
         if (local != null) local.snapshots().forEach(snapshot -> {
-            var view = metadata(canonical(snapshot.metadata(), hostnames));
+            var view = metadata(canonical(snapshot.metadata(), hostnames), Optional.empty());
             view.put("ruleCount", snapshot.sections().stream().mapToInt(s -> s.rules().size()).sum());
             putRuleCounts(view, snapshot.ruleCounts());
             views.add(view);
@@ -937,7 +965,11 @@ public final class PolicyQueryService {
     public PolicyResponse tree(String source, String container, String device) {
         var selected = catalog().stream().filter(p -> device.isEmpty() || p.targets().stream().anyMatch(t -> t.deviceId().equals(device)))
             .filter(p -> source.isEmpty() || p.sourceId().equals(source)).toList();
-        if (!container.isEmpty()) return new PolicyResponse(Map.of("policies", selected.stream().filter(p -> p.containerId().equals(container)).map(this::metadata).toList()));
+        if (!container.isEmpty()) {
+            var deliveries = repository.delivery();
+            return new PolicyResponse(Map.of("policies", selected.stream().filter(p -> p.containerId().equals(container))
+                    .map(p -> metadata(p, Optional.ofNullable(deliveries.get(p.id())))).toList()));
+        }
         Map<String, Map<String, Object>> nodes = new LinkedHashMap<>();
         for (var p : selected) {
             String id = source.isEmpty() ? p.sourceId() : p.containerId();
@@ -1147,12 +1179,49 @@ public final class PolicyQueryService {
         catch (Exception e) { throw new IllegalStateException("Stored policy is invalid"); }
     }
     public Map<String, Object> metadata(Metadata metadata) {
+        return metadata(metadata, repository.delivery(metadata.id()));
+    }
+    private Map<String, Object> metadata(Metadata metadata, Optional<PolicySnapshotRepository.Delivery> delivery) {
         var view = map(metadata);
+        delivery.ifPresent(d -> view.putAll(deliveryFields(d, metadata.collectedAt(), scheduleClock.instant())));
         // Stored evaluation detail; the rule viewer states each layer's end on its sections instead.
         view.remove("layerEnds");
         // The recorded serial is the operators' secondary field beside the hostname.
         if (firewalls != null && "PAN".equals(metadata.vendor())) view.put("targets", firewalls.targets(metadata.vendor(), view.get("targets")));
         return view;
+    }
+    /**
+     * {@code delivery} (DELIVERED, NOT_DELIVERED, NOT_KNOWN) and, only for NOT_DELIVERED, {@code notDeliveredSince} and the one
+     * sentence every screen and file shows. Empty for a policy no manager delivers. Nothing is hidden or removed by it.
+     */
+    public Map<String, Object> deliveryFields(Metadata metadata) {
+        return repository.delivery(metadata.id()).map(d -> deliveryFields(d, metadata.collectedAt(), scheduleClock.instant())).orElse(Map.of());
+    }
+    static Map<String, Object> deliveryFields(PolicySnapshotRepository.Delivery delivery, String collectedAt, java.time.Instant now) {
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("delivery", delivery.status());
+        if (delivery.notDelivered()) {
+            out.put("notDeliveredSince", delivery.since());
+            out.put("deliveryNote", notDeliveredSentence(collectedAt, now));
+        }
+        return out;
+    }
+    private static String notDeliveredSentence(String collectedAt, java.time.Instant now) {
+        String read = "UNKNOWN";
+        try {
+            var zone = java.time.ZoneId.of(com.securityexpert.nexus.ui2.platform.JobWindowPolicy.ZONE);
+            var day = java.time.Instant.parse(collectedAt).atZone(zone);
+            read = java.time.format.DateTimeFormatter.ofPattern(day.getYear() == now.atZone(zone).getYear() ? "d MMM" : "d MMM yyyy",
+                    java.util.Locale.ENGLISH).format(day);
+        } catch (java.time.DateTimeException unreadable) { /* the time stays UNKNOWN */ }
+        return "The manager no longer delivers this policy (last read " + read + ")";
+    }
+    public boolean notDelivered(String policyId) {
+        return repository.delivery(policyId).map(PolicySnapshotRepository.Delivery::notDelivered).orElse(false);
+    }
+    /** How many stored policies their manager no longer delivers. */
+    public long notDeliveredCount() {
+        return repository.delivery().values().stream().filter(PolicySnapshotRepository.Delivery::notDelivered).count();
     }
     @SuppressWarnings("unchecked")
     private Map<String, Object> map(Object value) { return mapper.convertValue(value, Map.class); }
@@ -1234,7 +1303,8 @@ public final class PolicyQueryService {
         return compute(snapshot, days, now, PolicySchedule.DEFAULT_EXPIRING_HORIZON);
     }
     PolicyHygiene.Result compute(PolicySnapshot snapshot, int days, java.time.Instant now, java.time.Duration horizon) {
-        return PolicyHygiene.analyze(snapshot, days, now, PolicyHygiene.TOTAL_WORK, breadthObjects(snapshot, evidenceIndex(snapshot), scheduleZone(snapshot)), zoneUniverse(snapshot, now), horizon);
+        return PolicyHygiene.analyze(snapshot, days, now, PolicyHygiene.TOTAL_WORK, breadthObjects(snapshot, evidenceIndex(snapshot), scheduleZone(snapshot)), zoneUniverse(snapshot, now), horizon,
+            memberBounds(snapshot));
     }
     /**
      * The per-class rule counts of one snapshot for the fleet summary: the same analysis the hygiene page runs, but computed
@@ -1429,7 +1499,7 @@ public final class PolicyQueryService {
         body.put("expiringHorizonDays", analysis.expiringHorizonDays());
         body.put("schedulesAsOf", now.toString());
         body.put("coverage", coverage); body.put("unknownReasons", unknownReasons);
-        body.put("blockers", blockersWithSplit(snapshot, blocked, blockerNumbers));
+        body.put("blockers", blockersWithSplit(snapshot, blocked, blockerNumbers, analysis.memberBounds()));
         return new PolicyResponse(body);
     }
     /**
@@ -2102,9 +2172,10 @@ public final class PolicyQueryService {
         return Map.of("distinct", blocked.size(), "top", top);
     }
     /** {@link #blockers} plus the counters-only split by blocking class (X0); a failure of the diagnostic never fails the page. */
-    private static Map<String, Object> blockersWithSplit(PolicySnapshot snapshot, Map<String, int[]> blocked, Map<String, Integer> numbers) {
+    private static Map<String, Object> blockersWithSplit(PolicySnapshot snapshot, Map<String, int[]> blocked, Map<String, Integer> numbers,
+            Map<String, ClusterMemberBounds.Bound> memberBounds) {
         Map<String, Object> out = new LinkedHashMap<>(blockers(blocked, numbers));
-        try { out.put("split", PolicyBlockerSplit.split(snapshot, blocked)); } catch (RuntimeException diagnosticFailed) { /* split is optional */ }
+        try { out.put("split", PolicyBlockerSplit.split(snapshot, blocked, memberBounds)); } catch (RuntimeException diagnosticFailed) { /* split is optional */ }
         return out;
     }
     private static String shown(String stored, Object projected) {
@@ -2345,7 +2416,7 @@ public final class PolicyQueryService {
     /** Test hook: the largest number of rule rows {@link #rulesCsv} writes (the cap line and flag follow it). */
     public PolicyQueryService rulesCsvCap(int cap) { this.rulesCsvCap = cap; return this; }
     /** The rules export: the file bytes and whether more rules matched than the file holds ({@code X-Rows-Capped}). */
-    public record RulesCsv(byte[] body, boolean capped) {}
+    public record RulesCsv(byte[] body, boolean capped, boolean cellsCut) {}
     /**
      * The rules the list route would return for the same query, usage filter, hit days and sort, as one CSV file (one row per
      * rule, no paging, at most {@link PolicyRulesCsv#MAX_ROWS}). The matching is the one {@link #page} runs (the query is compiled
@@ -2375,6 +2446,14 @@ public final class PolicyQueryService {
      */
     public RulesCsv rulesCsv(PolicySnapshot snapshot, String query, boolean masked, String hitFilter, int days, String sort, String order,
             java.util.function.Function<List<String>, List<RouRuleLedgerView.RuleLedger>> ledger, String logState) {
+        return rulesCsv(snapshot, query, masked, hitFilter, days, sort, order, ledger, logState, false);
+    }
+    /**
+     * The same file; {@code contents} appends what the Sources, Destinations and Services objects contain ({@link PolicyRuleContents}),
+     * read from the stored objects and, for a masked caller, from the masked copy of them.
+     */
+    public RulesCsv rulesCsv(PolicySnapshot snapshot, String query, boolean masked, String hitFilter, int days, String sort, String order,
+            java.util.function.Function<List<String>, List<RouRuleLedgerView.RuleLedger>> ledger, String logState, boolean contents) {
         if (!validRuleSort(sort, order)) throw new IllegalArgumentException("Invalid rule sort");
         if (!validLogState(logState)) throw new IllegalArgumentException("Invalid log state");
         int cap = rulesCsvCap;
@@ -2446,8 +2525,9 @@ public final class PolicyQueryService {
                 entries.clear(); // the file still downloads; every row reads UNKNOWN / LEDGER_UNREADABLE
             }
         }
-        var csv = PolicyRulesCsv.render(projected, matching.size(), cap, entries);
-        return new RulesCsv(csv.body(), csv.capped());
+        var resolver = contents ? new PolicyRuleContents(snapshot.objects(), searchable.objects(), masked) : null;
+        var csv = PolicyRulesCsv.render(projected, matching.size(), cap, entries, resolver);
+        return new RulesCsv(csv.body(), csv.capped(), csv.cellsCut());
     }
     static String csvCell(Object value) {
         String text = value == null ? "" : String.valueOf(value);

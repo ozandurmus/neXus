@@ -59,6 +59,7 @@ import com.securityexpert.nexus.ui2.service.accesspath.AccessPathService;
 import com.securityexpert.nexus.ui2.service.accesspath.TufinFirewallTie;
 import com.securityexpert.nexus.ui2.service.ipam.DcNetworkLookup;
 import com.securityexpert.nexus.ui2.service.pathanalysis.query.RouteFollower;
+import com.securityexpert.nexus.ui2.service.pathanalysis.query.VirtualSystemTie;
 import com.securityexpert.nexus.ui2.service.pathanalysis.topology.TopologyGraph;
 import com.securityexpert.nexus.ui2.service.pathanalysis.topology.TopologyService;
 import com.securityexpert.nexus.ui2.service.policy.PolicyQueryService;
@@ -411,16 +412,7 @@ public final class SourceReachReportBuilder implements ReportBuilder {
     }
 
     /**
-     * A Check Point target that may stand for a virtual system: it has no inventory run of its own, or it is bound to a
-     * virtual system.
-     */
-    static boolean mayBeVirtualSystem(String vendor, InventoryRun run, PolicySnapshot.Target target) {
-        return "CP".equals(vendor) && target.name() != null && !target.name().isEmpty()
-                && (run == null || target.context() != null && !target.context().isEmpty());
-    }
-
-    /**
-     * The interface networks of every policy's targets. A target that {@link #mayBeVirtualSystem} takes the networks its gateways hold for the virtual system of exactly its name
+     * The interface networks of every policy's targets. A target that {@link VirtualSystemTie#mayBeVirtualSystem} takes the networks its gateways hold for the virtual system of exactly its name
      * ({@link VirtualSystemLookup}); a name not found there adds nothing.
      */
     private static Networks networks(Source source, List<PolicySnapshot.Metadata> policies,
@@ -431,7 +423,7 @@ public final class SourceReachReportBuilder implements ReportBuilder {
         for (PolicySnapshot.Metadata policy : policies) {
             for (PolicySnapshot.Target target : policy.targets()) {
                 InventoryRun run = target.deviceId() == null ? null : runs.get(target.deviceId());
-                if (mayBeVirtualSystem(policy.vendor(), run, target)) {
+                if (VirtualSystemTie.mayBeVirtualSystem(policy.vendor(), run, target)) {
                     if (virtualSystems == null) virtualSystems = virtualSystems(source, listed, runs);
                     List<VirtualSystemLookup.Held> held = virtualSystems.find(target.name());
                     if (!held.isEmpty()) {

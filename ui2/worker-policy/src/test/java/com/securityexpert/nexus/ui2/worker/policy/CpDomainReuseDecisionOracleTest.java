@@ -314,6 +314,8 @@ class CpDomainReuseDecisionOracleTest {
         MSig current;
         final LinkedHashMap<String, MSnap> snaps = new LinkedHashMap<>();
         Set<String> allowed = Set.of("READ");
+        /** Packages a resumed, not reused domain took over from this job's earlier attempt: recorded as reused. */
+        final Set<String> takenOver = new LinkedHashSet<>();
         Dm(Spec spec) { this.spec = spec; }
         boolean allCompleteWithUnknown() { return snaps.values().stream().allMatch(MSnap::completeWithUnknown); }
         /** The text's completeness: no gap, reused or every planned package arrived, nothing but advisory/unknown failures. */
@@ -537,7 +539,7 @@ class CpDomainReuseDecisionOracleTest {
                 PolicySnapshot stored = run.reuse.resumedPackage(c, id);
                 assertEquals(expectedStored == null ? null : expectedStored.id(), stored == null ? null : stored.metadata().id(),
                     at(run, d, "resumedPackage " + id));
-                if (expectedStored != null) { d.snaps.put(id, expectedStored); continue; }
+                if (expectedStored != null) { d.snaps.put(id, expectedStored); d.takenOver.add(id); continue; }
                 int failure = rng.weighted(70, 8, 5, 4, 3, 4, 3, 1, 2);
                 PolicySnapshot fresh = snapshot(id, SOURCE, c, Instant.ofEpochMilli(run.now - 1_000L).toString(), failure);
                 MSnap m = parseSnap(JSON.valueToTree(fresh));
@@ -727,8 +729,9 @@ class CpDomainReuseDecisionOracleTest {
                 assertNotNull(decision, where);
                 assertTrue(VOCABULARY.contains(decision.decision()), where + " outside the vocabulary: " + decision.decision());
                 assertTrue(d.allowed.contains(decision.decision()), where + " decision " + decision.decision() + " not in " + d.allowed);
-                assertEquals(d.reused ? d.snaps.size() : 0, decision.packagesReused(), where + " packages reused");
-                assertEquals(d.reused ? 0 : Math.max(d.expected, 0), decision.packagesRead(), where + " packages read");
+                int reusedPackages = d.reused ? d.snaps.size() : d.takenOver.size();
+                assertEquals(reusedPackages, decision.packagesReused(), where + " packages reused");
+                assertEquals(d.reused ? 0 : Math.max(d.expected - reusedPackages, 0), decision.packagesRead(), where + " packages read");
                 stats.decisions.merge(decision.decision(), 1, Integer::sum);
             }
         }

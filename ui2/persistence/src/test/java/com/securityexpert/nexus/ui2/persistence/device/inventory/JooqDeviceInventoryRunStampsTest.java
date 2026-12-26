@@ -48,4 +48,37 @@ class JooqDeviceInventoryRunStampsTest {
         assertTrue(sql.contains("from device_inventory_run where device_id in (?, ?)"), sql);
         assertTrue(!sql.contains("device_interface") && !sql.contains("device_route"));
     }
+
+    @Test
+    void runHeadersComeFromTheRunTableOnlyInOneStatement() {
+        List<String> statements = new ArrayList<>();
+        var create = DSL.using(SQLDialect.POSTGRES);
+        var run = DSL.field("run_id", String.class);
+        var device = DSL.field("device_id", String.class);
+        var job = DSL.field("job_id", String.class);
+        var at = DSL.field("collected_at", Timestamp.class);
+        var count = DSL.field("context_count", Integer.class);
+        var virtual = DSL.field("virtual_systems", String.class);
+        Instant collected = Instant.parse("2026-11-04T06:00:00Z");
+        DSLContext dsl = DSL.using(new MockConnection(query -> {
+            statements.add(query.sql().replaceAll("\\s+", " "));
+            var result = create.newResult(run, device, job, at, count, virtual);
+            result.add(create.newRecord(run, device, job, at, count, virtual)
+                    .values("run-1", "dev-a", "job-1", Timestamp.from(collected), 3, "FW-TANGO-04 (VSID 2)"));
+            return new MockResult[] {new MockResult(result.size(), result)};
+        }), SQLDialect.POSTGRES);
+        var repository = new JooqDeviceInventoryRepository(new TransactionBoundary() {
+            @Override public <T> T inTransaction(Function<DSLContext, T> work) { return work.apply(dsl); }
+        });
+
+        assertEquals(List.of(), repository.findLatestRunHeaders(List.of()));
+        assertTrue(statements.isEmpty());
+        var headers = repository.findLatestRunHeaders(List.of("dev-a", "dev-b"));
+        assertEquals("FW-TANGO-04 (VSID 2)", headers.get(0).virtualSystems().orElseThrow());
+        assertEquals(collected, headers.get(0).collectedAt());
+        assertEquals(1, statements.size());
+        String sql = statements.get(0);
+        assertTrue(sql.contains("from device_inventory_run where device_id in (?, ?)"), sql);
+        assertTrue(!sql.contains("device_interface") && !sql.contains("device_route"));
+    }
 }

@@ -41,6 +41,20 @@ public interface CredentialFailureAlertRepository {
     boolean hasOpenAlert(String credentialRef);
 
     /**
+     * The hold of an F5 account (F5_REGULAR_READ_CONTRACT_2026_12_25.md 4.3): recorded on the open alert, it ends with the
+     * alert, at the next login that succeeds. Returns true when this call set it, so it is notified once. An F5 alert keeps
+     * no scheduled-run set of its own, so the holding unit stands in that column ({@code run_device_ids}).
+     */
+    default boolean hold(String credentialRef, String deviceId) {
+        return false;
+    }
+
+    /** Whether the open alert of this reference holds it. */
+    default boolean isHeld(String credentialRef) {
+        return false;
+    }
+
+    /**
      * Cancels every still-REQUESTED scheduled backup job of {@code day} whose job uses {@code credentialRef}
      * ({@value #HOLD_REASON}). Check Point: every Check Point device (one environment-wide reference); otherwise the
      * devices whose own credential reference equals it. Returns the number cancelled.

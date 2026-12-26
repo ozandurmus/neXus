@@ -9,8 +9,12 @@ import com.securityexpert.nexus.ui2.jobs.admission.AdmissionResult;
 import com.securityexpert.nexus.ui2.jobs.admission.JobAdmissionService;
 import com.securityexpert.nexus.ui2.jobs.diagnostic.F5BigIpCommandMeasurement;
 import com.securityexpert.nexus.ui2.jobs.diagnostic.F5BigIpSshMeasurement;
+import com.securityexpert.nexus.ui2.persistence.TransactionBoundary;
+import com.securityexpert.nexus.ui2.persistence.artefact.CredentialFailureAlertRepository;
+import com.securityexpert.nexus.ui2.persistence.artefact.JooqCredentialFailureAlertRepository;
 import com.securityexpert.nexus.ui2.persistence.device.DeviceRecord;
 import com.securityexpert.nexus.ui2.persistence.device.DeviceRepository;
+import com.securityexpert.nexus.ui2.service.device.ApicSourceJobs;
 import com.securityexpert.nexus.ui2.service.security.ActionRegistry;
 
 /**
@@ -25,7 +29,9 @@ import com.securityexpert.nexus.ui2.service.security.ActionRegistry;
  * <p>{@link #submitSsh} admits the SSH form, {@code f5_bigip_ssh_measurement} (PO 2026-12-24,
  * PO_DECISION_RECORD_2026_12_24_F5_SSH_MEASUREMENT.md) under its own server setting
  * {@value F5BigIpSshMeasurement#ALLOWED_SETTING}, and only for the unit that {@value F5BigIpSshMeasurement#DEVICE_SETTING}
- * names (PO_DECISION_RECORD_2026_12_25_F5_REGULAR_READ.md D-5).</p>
+ * names (PO_DECISION_RECORD_2026_12_25_F5_REGULAR_READ.md D-5). The unit may be enrolled. It follows the regular read's
+ * hold and one-login rules: one run per unit and one F5 login per credential reference at a time; while the reference is held
+ * after a refused login, the masked persona is refused and a security_admin starts one unit alone.</p>
  */
 @Service
 public final class F5MeasurementService {
@@ -34,10 +40,14 @@ public final class F5MeasurementService {
     private final F5BigIpCommandMeasurement.Settings settings;
     private final F5BigIpSshMeasurement.Settings sshSettings;
 
+    private final ApicSourceJobs sourceJobs;
+    private final CredentialFailureAlertRepository alerts;
+
     @org.springframework.beans.factory.annotation.Autowired
-    public F5MeasurementService(DeviceRepository devices, JobAdmissionService admission) {
+    public F5MeasurementService(DeviceRepository devices, JobAdmissionService admission, TransactionBoundary transactions) {
         this(devices, admission, F5BigIpCommandMeasurement.Settings.fromEnvironment(),
-                F5BigIpSshMeasurement.Settings.fromEnvironment());
+                F5BigIpSshMeasurement.Settings.fromEnvironment(), ApicSourceJobs.of(transactions),
+                new JooqCredentialFailureAlertRepository(transactions));
     }
 
     F5MeasurementService(DeviceRepository devices, JobAdmissionService admission, F5BigIpCommandMeasurement.Settings settings) {
@@ -46,7 +56,13 @@ public final class F5MeasurementService {
 
     F5MeasurementService(DeviceRepository devices, JobAdmissionService admission, F5BigIpCommandMeasurement.Settings settings,
             F5BigIpSshMeasurement.Settings sshSettings) {
+        this(devices, admission, settings, sshSettings, ApicSourceJobs.NONE, CredentialFailureAlertRepository.NONE);
+    }
+
+    F5MeasurementService(DeviceRepository devices, JobAdmissionService admission, F5BigIpCommandMeasurement.Settings settings,
+            F5BigIpSshMeasurement.Settings sshSettings, ApicSourceJobs sourceJobs, CredentialFailureAlertRepository alerts) {
         this.devices = devices; this.admission = admission; this.settings = settings; this.sshSettings = sshSettings;
+        this.sourceJobs = sourceJobs; this.alerts = alerts;
     }
 
     public AdmissionResult submit(String deviceId, String requestId, String actor) {
@@ -72,7 +88,7 @@ public final class F5MeasurementService {
     }
 
     /** The SSH form: the one registered unit the server setting names (its HTTPS endpoint gives the address), tmsh over port 22. */
-    public AdmissionResult submitSsh(String deviceId, String requestId, String actor) {
+    public AdmissionResult submitSsh(String deviceId, String requestId, String actor, boolean masked) {
         if (deviceId == null || deviceId.isBlank()) return new AdmissionResult.Refused("DEVICE_ID_INVALID", "device id required");
         String request = requestId == null ? UUID.randomUUID().toString() : requestId;
         try {
@@ -92,6 +108,22 @@ public final class F5MeasurementService {
         }
         if (!sshSettings.permitsDevice(deviceId)) {
             return new AdmissionResult.Refused("F5_SSH_MEASUREMENT_DEVICE_NOT_NAMED", "the server setting does not name this unit");
+        }
+        if (sourceJobs.running(deviceId)) {
+            return new AdmissionResult.Refused("RUN_ALREADY_ACTIVE", "a run on this unit has not ended");
+        }
+        String reference = device.get().credentialReferenceId();
+        if (reference != null) {
+            if (sourceJobs.f5LoginRunning(reference)) {
+                return new AdmissionResult.Refused("F5_CREDENTIAL_IN_USE", "another F5 login with this account is running");
+            }
+            // As for the regular read: after a refused login only a person may try the account again, on one unit.
+            if (alerts.hasOpenAlert(reference)) {
+                if (masked) return new AdmissionResult.Refused("F5_CREDENTIAL_HOLD", "a login with this account was refused");
+                if (sourceJobs.activeF5Logins() > 0) {
+                    return new AdmissionResult.Refused("SOURCE_RUN_LIMIT_REACHED", "one unit at a time while the account is held");
+                }
+            }
         }
         return admission.submitTopologyMeasurement(F5BigIpSshMeasurement.CAPABILITY, deviceId,
                 "f5-ssh-measure:" + deviceId + ":" + request, actor, ActionRegistry.FMG_DIAGNOSTIC_RUN);

@@ -85,6 +85,11 @@ public final class CutoverPathTargets {
             default -> "NOT_DECIDED";
         };
         String reason = result.reason() == null || result.reason().isBlank() ? result.verdict() : result.reason();
+        // A decided flow that rests on a set-aside fabric says so instead of its plain reason.
+        if (!"NOT_DECIDED".equals(decision)) {
+            reason = result.caveats().stream().filter(c -> PathReasons.INGRESS_FABRIC_WITHOUT_ROUTE_SET_ASIDE.equals(c)
+                    || PathReasons.RETURN_FABRIC_WITHOUT_ROUTE_SET_ASIDE.equals(c)).findFirst().orElse(reason);
+        }
         return new CutoverAssessment.Decision(decision, reason, "WOULD_DROP".equals(decision) ? blockingRule : null, null, List.of(), firewalls(result));
     }
 

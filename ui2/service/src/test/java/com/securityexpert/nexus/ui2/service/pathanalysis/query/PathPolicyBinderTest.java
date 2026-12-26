@@ -8,11 +8,13 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.time.Instant;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 
 import org.junit.jupiter.api.Test;
 
+import com.securityexpert.nexus.ui2.persistence.device.inventory.ClusterMemberRun;
 import com.securityexpert.nexus.ui2.persistence.policy.PolicyCollectionRepository;
 import com.securityexpert.nexus.ui2.policy.PolicySnapshot;
 import com.securityexpert.nexus.ui2.service.pathanalysis.engine.HopPolicySource;
@@ -20,6 +22,8 @@ import com.securityexpert.nexus.ui2.service.pathanalysis.engine.PathGoldenAccess
 import com.securityexpert.nexus.ui2.service.pathanalysis.engine.PathReasons;
 import com.securityexpert.nexus.ui2.service.pathanalysis.topology.TopologyGraph;
 import com.securityexpert.nexus.ui2.service.pathanalysis.topology.TopologyInput;
+import com.securityexpert.nexus.ui2.service.policy.ClusterMemberBounds;
+import com.securityexpert.nexus.ui2.service.policy.HopPolicyEvaluator;
 
 /**
  * Stage A5a policy binding over stored snapshots (synthetic catalog): context mapping, one snapshot per unit, the
@@ -243,4 +247,52 @@ class PathPolicyBinderTest {
         assertEquals(new HopPolicySource.Unbound(PathReasons.POLICY_BINDING_UNPROVEN),
                 bind(catalog, node(TopologyInput.VENDOR_FORTINET, "VD-MISSING", "dev-fgt-1"), NOW));
     }
+
+    @Test
+    void theClusterMembersAreReadOncePerQueryAndReachTheHopVerdict() {
+        var chain = PathGoldenAccess.cpChain("dev-t04");
+        var any = new PolicySnapshot.Cell(List.of("any"), false);
+        var extras = Map.of("time", List.of("any"), "install-on", List.of("any"), "layer-name", List.of("LAYER-ALPHA"));
+        var stealth = new PolicySnapshot.Rule("r1", "u1", 1, "RULE-1", true, any, new PolicySnapshot.Cell(List.of("cluster"), false),
+                any, new PolicySnapshot.Cell(List.of(), false), "Drop", "Log", "", extras);
+        var accept = new PolicySnapshot.Rule("r2", "u2", 2, "RULE-2", true, any, any, any,
+                new PolicySnapshot.Cell(List.of(), false), "Accept", "Log", "", extras);
+        var m = chain.metadata();
+        var policy = new PolicySnapshot(m, List.of(new PolicySnapshot.Section("s1", "Network", "CP access layer", null,
+                List.of(stealth, accept))), Map.of(
+                "any", new PolicySnapshot.PolicyObject("any", "Any", "any", List.of(), List.of(), "RESOLVED"),
+                "cluster", new PolicySnapshot.PolicyObject("cluster", "CLS-ROMEO-01", "gateway", List.of(),
+                        List.of("ipv4-address: 192.0.2.1"), "RESOLVED")));
+        var stored = new InMemoryPathPolicyCatalog().add(policy);
+        var reads = new java.util.concurrent.atomic.AtomicInteger();
+        var context = new ClusterMemberRun.Context("physical", List.of("192.0.2.1"), List.of("192.0.2.1"));
+        var runs = List.of(new ClusterMemberRun("dev-1", NOW, false, List.of(context)),
+                new ClusterMemberRun("dev-2", NOW, false, List.of(context)));
+        PathPolicyCatalog catalog = new PathPolicyCatalog() {
+            @Override public List<PolicySnapshot.Metadata> catalog() { return stored.catalog(); }
+            @Override public Optional<PolicySnapshot> find(String id) { return stored.find(id); }
+            @Override public List<PolicyCollectionRepository.TargetBinding> bindings(String id) { return stored.bindings(id); }
+            @Override public Optional<String> panSerial(String id) { return Optional.empty(); }
+            @Override public ClusterMemberBounds clusterBounds(Instant now) {
+                return new ClusterMemberBounds(() -> {
+                    reads.incrementAndGet();
+                    return runs;
+                }, now);
+            }
+        };
+        var binder = new PathPolicyBinder(catalog);
+        var node = node(TopologyInput.VENDOR_CHECK_POINT, "physical", "dev-t04");
+        var source = binder.forQuery(NOW);
+        var first = assertInstanceOf(HopPolicySource.Bound.class, source.policyFor(node));
+        var again = assertInstanceOf(HopPolicySource.Bound.class, source.policyFor(node));
+        assertEquals(1, reads.get());
+        assertSame(first.prepared(), again.prepared());
+        var other = first.prepared().security(new HopPolicyEvaluator.Tuple("198.51.100.8", "203.0.113.7", "tcp", 443), null, null);
+        assertEquals("ALLOWED", other.verdict(), other.toString());
+        var cluster = first.prepared().security(new HopPolicyEvaluator.Tuple("198.51.100.8", "192.0.2.1", "tcp", 443), null, null);
+        assertEquals("UNKNOWN", cluster.verdict(), cluster.toString());
+        assertSame(first.prepared(), assertInstanceOf(HopPolicySource.Bound.class, binder.forQuery(NOW).policyFor(node)).prepared());
+        assertEquals(2, reads.get());
+    }
+
 }

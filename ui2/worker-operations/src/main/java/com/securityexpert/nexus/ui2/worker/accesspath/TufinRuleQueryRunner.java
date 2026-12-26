@@ -428,13 +428,15 @@ public final class TufinRuleQueryRunner implements AutoCloseable {
     private Outcome evaluate(RuleQueryInput input, TufinDevice device, Map<String, TufinDevice> byId, Set<String> parents,
             EstateFacts estate, Lists lists, ApplicationDefaultPorts panorama) throws Failure, InterruptedException {
         FirewallContext.Family family = family(device);
-        if (family == null) return Outcome.notRead("VENDOR_NOT_SUPPORTED");
+        // Listing judges nothing, so it needs no vendor semantics.
+        if (family == null && input.type() != RuleQueryInput.Type.ALL_RULES) return Outcome.notRead("VENDOR_NOT_SUPPORTED");
         boolean internet = input.type() == RuleQueryInput.Type.OPEN_FROM_INTERNET
                 || input.type() == RuleQueryInput.Type.OPEN_TO_INTERNET;
         boolean holder = holder(device, family, parents);
         // A management domain or device group: the own networks are those of the firewalls its policy is bound to.
         EstateFacts.Holder group = holder && internet ? estate.holder(holderNames(device, byId, parents), family) : null;
-        EstateFacts.Facts known = !holder ? estate.find(device.name(), family)
+        EstateFacts.Facts known = family == null ? EstateFacts.Facts.missing(null)
+                : !holder ? estate.find(device.name(), family)
                 : group == null ? EstateFacts.Facts.missing(null) : group.facts();
         Map<String, Object> bound = new LinkedHashMap<>();
         if (group != null) {

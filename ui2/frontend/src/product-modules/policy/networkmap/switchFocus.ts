@@ -24,6 +24,9 @@ export function litIds(model: SwitchModel, target: SwitchTarget): ReadonlySet<st
   const device = (id: string) => {
     lit.add(`dev:${id}`);
     linked(id);
+    const host = model.hosted.get(id);
+    if (host) lit.add(host);
+    for (const h of model.nextHops.get(id) ?? []) if (h.isDefault && h.holder) lit.add(`${h.holder.kind === "box" ? "fw" : "dev"}:${h.holder.id}`);
     for (const g of model.gateways.values()) if (g.device_id === id) lit.add(`gw:${g.id}`);
     for (const key of model.connected.get(id) ?? []) {
       lit.add(`fw:${key}`);
@@ -79,10 +82,16 @@ export function searchSwitches(model: SwitchModel, mapModel: MapModel, query: st
     for (const box of model.boxes) if (has([box.name, ...box.memberNames, ...(box.standby?.names ?? [])])) boxes.add(box.key);
     for (const d of model.devices.values()) if (has([d.name, ...d.members])) devices.push({ kind: "device", id: d.id, name: d.name });
   } else {
+    for (const [id, stands] of model.stands) {
+      if (stands.some((s) => s.network === q)) devices.push({ kind: "device", id, name: model.devices.get(id)!.name });
+    }
     for (const g of model.gateways.values()) if (IPV4.test(q) ? hostOf(g.address) === q : g.network === q) gatewayHit(g.id);
     if (IPV4.test(q)) {
       for (const box of model.boxes) {
         if (box.connections.some((c) => [c.address, ...c.otherAddresses].some((a) => !!a && hostOf(a) === q))) boxes.add(box.key);
+      }
+      for (const [id, stands] of model.stands) {
+        if (stands.some((s) => hostOf(s.address) === q)) devices.push({ kind: "device", id, name: model.devices.get(id)!.name });
       }
       for (const unit of mapModel.units) {
         const key = model.boxOfNode.get(unit.id);
@@ -91,7 +100,7 @@ export function searchSwitches(model: SwitchModel, mapModel: MapModel, query: st
     }
   }
   let what = "";
-  if (!byName && boxes.size === 0 && gateways.length === 0) {
+  if (!byName && boxes.size === 0 && gateways.length === 0 && devices.length === 0) {
     const found = search(mapModel, q);
     for (const id of found.matches) {
       const key = model.boxOfNode.get(id);
@@ -116,7 +125,14 @@ export function searchSwitches(model: SwitchModel, mapModel: MapModel, query: st
 export function searchLight(model: SwitchModel, hits: readonly Hit[]): { readonly lit: ReadonlySet<string>; readonly match: ReadonlySet<string> } {
   const lit = new Set<string>();
   const match = new Set<string>();
+  /** A load balancer held by a card rings that card. */
+  const holder = (id: string) => {
+    const host = model.hosted.get(id);
+    if (host) { match.add(host); lit.add(host); }
+  };
   for (const hit of hits) {
+    if (hit.kind === "device") holder(hit.id);
+    if (hit.kind === "gateway") holder(model.gateways.get(hit.id)!.device_id);
     if (hit.kind === "firewall") {
       match.add(`fw:${hit.id}`);
       litIds(model, { kind: "firewall", key: hit.id }).forEach((id) => lit.add(id));

@@ -1209,6 +1209,8 @@ export interface SystemHealthDevice {
 }
 
 export interface SystemHealth {
+  /** Stored policies their manager no longer delivers; null when unreadable, absent from an older service. */
+  readonly policies_not_delivered?: number | null;
   readonly computation: {
     readonly state: "COMPUTING" | "REFRESHING" | "READY" | "FAILED";
     readonly computed_at: string | null;
@@ -1833,12 +1835,14 @@ export const previewScriptSchedule = (schedule: string) =>
   call<ScriptSchedulePreview>(`/api/v2/scripts/schedule-preview?schedule=${encodeURIComponent(schedule)}`, "GET");
 
 /**
- * Generic Devices: starts the confirm (DRAFT switch) or the regular read (enrolled switch) by hand. {@code scope}: only a bulk
- * run passes one, so its devices share one business-hours confirmation.
+ * Generic Devices: starts the confirm (DRAFT switch) or the regular read (enrolled switch) by hand. {@code scope} and
+ * {@code run}: only a bulk run passes them, so its devices share one business-hours confirmation and the service knows that
+ * this start is one of many (an F5 account on hold stops the rest of a run, never a unit started by itself).
  */
 export function requestGenericDeviceRead(deviceId: string,
-    scope?: BusinessHoursAckScope): Promise<{ outcome: "CONFIRM_REQUESTED" | "READ_REQUESTED"; job_id: string }> {
-  return call(`/api/v2/generic-device-reads/${encodeURIComponent(deviceId)}`, "POST", {}, scope);
+    scope?: BusinessHoursAckScope, run?: string): Promise<{ outcome: "CONFIRM_REQUESTED" | "READ_REQUESTED"; job_id: string }> {
+  const suffix = run ? `?run=${encodeURIComponent(run)}` : "";
+  return call(`/api/v2/generic-device-reads/${encodeURIComponent(deviceId)}${suffix}`, "POST", {}, scope);
 }
 
 /** Reads the switch's configuration text now (one literal, on the one registered switch, by hand only). */

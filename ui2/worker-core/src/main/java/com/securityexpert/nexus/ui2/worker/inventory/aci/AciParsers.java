@@ -1,6 +1,7 @@
 package com.securityexpert.nexus.ui2.worker.inventory.aci;
 
 import static com.securityexpert.nexus.ui2.worker.inventory.aci.AciFields.address;
+import static com.securityexpert.nexus.ui2.worker.inventory.aci.AciFields.destinationAddress;
 import static com.securityexpert.nexus.ui2.worker.inventory.aci.AciFields.bits;
 import static com.securityexpert.nexus.ui2.worker.inventory.aci.AciFields.flag;
 import static com.securityexpert.nexus.ui2.worker.inventory.aci.AciFields.map;
@@ -173,7 +174,8 @@ public final class AciParsers {
                     word(n, "thresholdDownAction", words(DownAction.class)), number(n, "minThresholdPercent", 0, 100),
                     number(n, "maxThresholdPercent", 0, 100), word(n, "destType", DESTINATION_TYPE), flag(n, "AnycastEnabled"),
                     flag(n, "programLocalPodOnly"), flag(n, "isL3OutPbr"),
-                    n.children("vnsRedirectDest").stream().map(d -> new Destination(address(d, "ip"), address(d, "ip2"),
+                    n.children("vnsRedirectDest").stream().map(d -> new Destination(destinationAddress(d, "ip"),
+                            destinationAddress(d, "ip2"),
                             number(d, "podId", 1, 255), number(d, "weight", 1, 10))).toList()));
 
     public static final Parser<GraphInstance> GRAPH_INSTANCES = new Parser<>(Row.A14,

@@ -114,6 +114,13 @@ class RouterCommandTrialPostgresTest {
             audited(db, "update jobs set state='REJECTED', terminal_reason='ROUTER_TRIAL_GATE_NOT_KNOWN' where job_id='"
                     + rejected + "'");
             assertEquals(Optional.of("AUTH_FAILED"), jobs.newestReason("cisco_iosxr"));
+
+            // Nor did a connection closed before the password was sent: it is not a login, so the hold stays.
+            String closed = CollectionEngineRows.insertJobWithCapability(db, xr, "router_command_trial");
+            execute(db, closed);
+            audited(db, "update jobs set state='FAILED', terminal_reason='CONNECTION_CLOSED_BEFORE_LOGIN' where job_id='"
+                    + closed + "'");
+            assertEquals(Optional.of("AUTH_FAILED"), jobs.newestReason("cisco_iosxr"));
         }
     }
 }

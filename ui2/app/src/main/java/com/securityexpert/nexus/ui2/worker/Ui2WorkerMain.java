@@ -497,10 +497,11 @@ public final class Ui2WorkerMain {
                 new com.securityexpert.nexus.ui2.persistence.diagnostic.JooqSystemLogMeasurementRepository(transactionBoundary),
                 com.securityexpert.nexus.ui2.jobs.diagnostic.NexusCommandMeasurement.Settings.fromEnvironment());
         // Cisco router command trial (PO 2026-12-26, V456): hand-started only; one login, the approved show commands once.
-        // A changed host key is refused in either stored trust mode, before the password is sent.
+        // A changed host key is refused in either stored trust mode, before the password is sent. The login also answers a
+        // single hidden password question: IOS XR asks for the password that way.
         var routerCommandTrialExecutor = new com.securityexpert.nexus.ui2.worker.diagnostic.RouterCommandTrialJobExecutor(
                 leaseRepository, attemptRepository, deviceRepository,
-                readOnlySsh.refusingChangedHostKey().withSingleLoginAttempt(), gateRegistry,
+                readOnlySsh.refusingChangedHostKey().withPasswordQuestionAnswer(), gateRegistry,
                 new com.securityexpert.nexus.ui2.persistence.diagnostic.JooqSystemLogMeasurementRepository(transactionBoundary));
         // Cisco NX-OS switch confirm and read (PO 2026-12-24, V442): hand-started only; a changed serial warns (not strict).
         var nxosSwitchExecutor = new com.securityexpert.nexus.ui2.worker.inventory.nxosread.NxosSwitchJobExecutor(
@@ -525,21 +526,27 @@ public final class Ui2WorkerMain {
                 new com.securityexpert.nexus.ui2.persistence.diagnostic.JooqSystemLogMeasurementRepository(transactionBoundary),
                 com.securityexpert.nexus.ui2.jobs.diagnostic.F5BigIpCommandMeasurement.Settings.fromEnvironment());
         // F5 BIG-IP measurement over SSH (PO 2026-12-24, V437): the ten tmsh rows on one trusted session with one login
-        // attempt, each only while UI2_F5_SSH_MEASURE_ALLOWED names it (empty by default: nothing runs).
+        // attempt, each only while UI2_F5_SSH_MEASURE_ALLOWED names it (empty by default: nothing runs). It follows the
+        // regular read's login rules: a changed host key is refused before the password, a refused login holds the reference.
         var f5SshMeasurementExecutor = new com.securityexpert.nexus.ui2.worker.diagnostic.F5BigIpSshMeasurementJobExecutor(
-                leaseRepository, attemptRepository, deviceRepository, readOnlySsh.withPasswordQuestionAnswer(), gateRegistry,
+                leaseRepository, attemptRepository, deviceRepository,
+                readOnlySsh.refusingChangedHostKey().withPasswordQuestionAnswer(), gateRegistry,
                 new com.securityexpert.nexus.ui2.persistence.diagnostic.JooqSystemLogMeasurementRepository(transactionBoundary),
-                com.securityexpert.nexus.ui2.jobs.diagnostic.F5BigIpSshMeasurement.Settings.fromEnvironment());
+                com.securityexpert.nexus.ui2.jobs.diagnostic.F5BigIpSshMeasurement.Settings.fromEnvironment(),
+                credentialFailureAlerts,
+                com.securityexpert.nexus.ui2.persistence.topology.F5LoginRuns.of(transactionBoundary));
         // F5 BIG-IP enrolment confirm and regular read (contract 2026-12-25 lanes R5 and R6, V453 and V455), started by hand
         // only: one login per job, S1 or S1 to S10, logout. A changed host key is refused in either stored trust mode, before
-        // the password is sent. A refused login holds the credential reference; names are sealed under the topology key.
+        // the password is sent. Refused logins hold the credential reference; names are sealed under the topology key.
         var f5SourceExecutor = new com.securityexpert.nexus.ui2.worker.diagnostic.F5SourceJobExecutor(
                 leaseRepository, attemptRepository, deviceRepository,
                 readOnlySsh.refusingChangedHostKey().withPasswordQuestionAnswer(), gateRegistry,
                 new com.securityexpert.nexus.ui2.persistence.topology.JooqTopologySourceRepository(transactionBoundary),
                 java.util.HexFormat.of().parseHex(hostnameFingerprint.ofContent("topology-source-seal-v1", new byte[0], 0, 0)),
                 credentialFailureAlerts,
-                com.securityexpert.nexus.ui2.persistence.topology.F5LoginRuns.of(transactionBoundary));
+                com.securityexpert.nexus.ui2.persistence.topology.F5LoginRuns.of(transactionBoundary),
+                com.securityexpert.nexus.ui2.persistence.topology.F5LoginHistory.of(transactionBoundary,
+                        com.securityexpert.nexus.ui2.jobs.diagnostic.F5BigIpRead.LOGIN_JOB_TYPES));
         // Citrix ADC read-only request measurement (PO 2026-12-23, V421): the MEASUREMENT_ONLY rows, each only while
         // UI2_CITRIX_ADC_MEASURE_ALLOWED names it (empty by default: nothing runs); pinned certificate as for F5 and APIC.
         var citrixAdcCommandMeasurementExecutor = new com.securityexpert.nexus.ui2.worker.diagnostic.CitrixAdcCommandMeasurementJobExecutor(

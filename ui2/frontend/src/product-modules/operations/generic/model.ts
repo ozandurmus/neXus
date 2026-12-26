@@ -88,6 +88,9 @@ export function readState(d: GenericDeviceRow): ReadState {
     return { tone: "bad", word: "read failed", at: d.read?.state === "FAILED" ? d.read.finished_at : null, detail: hover, rank: 0 };
   }
   if (d.read?.state === "PARTIAL") return { tone: "warn", word: "partial", at: d.read.finished_at, detail: hover, rank: 1 };
+  if (d.read?.state === "COMPLETE_EXCEPT_COUNTS") {
+    return { tone: "ok", word: "read; pools not evaluated yet", at: d.read.finished_at, detail: hover, rank: 5 };
+  }
   const at = d.last_successful_read_at ?? (d.read?.state === "COMPLETE" ? d.read.finished_at : null);
   if (at) return { tone: "ok", word: "read", at, detail: hover, rank: 5 };
   return { tone: "unknown", word: "never read", at: null, detail: hover, rank: 4 };
@@ -189,6 +192,16 @@ export function refusalFor(action: BulkAction, d: GenericDeviceRow): string | nu
   return jobRunning(d) ? "a job is running" : null;
 }
 
+/**
+ * What only a bulk confirm or read leaves out (F5_REGULAR_READ_CONTRACT_2026_12_25 4.3): a unit whose own last login was
+ * refused, and the units of a held account. Each can still be started by itself from its row or its page.
+ */
+function bulkRefusalFor(action: BulkAction, d: GenericDeviceRow): string | null {
+  if (action === "check") return null;
+  if (d.login_refused) return "its last login was refused, start it alone";
+  return d.login_held ? "its account is on hold after a refused login, start one unit alone" : null;
+}
+
 export interface Eligibility {
   readonly can: readonly GenericDeviceRow[];
   /** Reason to number of devices it keeps out. */
@@ -199,7 +212,7 @@ export function eligibility(action: BulkAction, devices: readonly GenericDeviceR
   const can: GenericDeviceRow[] = [];
   const cannot = new Map<string, number>();
   for (const d of devices) {
-    const refusal = refusalFor(action, d);
+    const refusal = refusalFor(action, d) ?? bulkRefusalFor(action, d);
     if (refusal === null) can.push(d);
     else cannot.set(refusal, (cannot.get(refusal) ?? 0) + 1);
   }

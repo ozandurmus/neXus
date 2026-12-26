@@ -211,7 +211,7 @@ public final class PanoramaPolicyCollector {
             }
             Map<String, Map<String, FirewallHits>> hitCache = new HashMap<>();
             Target[] natTrial = {null};
-            int published = 0, rulesFetched = 0;
+            int published = 0, rulesFetched = 0, takenOver = 0;
             for (int i = 0; i < order.size(); i++) {
                 String name = order.get(i);
                 String container = ref(scope.sourceId(), "device-group", name);
@@ -247,12 +247,16 @@ public final class PanoramaPolicyCollector {
                     var resumed = repository.resumedUnitLinked(scope, container, version);
                     // G-4: a checkpoint publishes its own links only while every linked generation still exists and the
                     // publisher can carry them; otherwise the unit is mapped again from this run.
+                    PolicySnapshot previous = null;
                     if (resumed.isPresent() && (resumed.get().links().isEmpty()
                             || (linked && inventory.generationsPresent(resumed.get().links().stream().map(PanScopeLink::generation).toList())))) {
-                        var previous = checkpoint(resumed.get().snapshot());
+                        previous = checkpoint(resumed.get().snapshot());
                         if (!previous.metadata().sourceId().equals(scope.sourceId()) || !previous.metadata().containerId().equals(container))
                             throw PolicyCollectionTrace.failure("CHECKPOINT_IDENTITY_MISMATCH");
-                        publishSnapshot(publish, previous, resumed.get().links()); published++; unitFinished = true;
+                        if (PolicyCollectionJobExecutor.heldByDropGuard(repository, previous)) previous = null;
+                    }
+                    if (previous != null) {
+                        publishSnapshot(publish, previous, resumed.get().links()); published++; unitFinished = true; takenOver++;
                         observations.add(new PolicyObservations.Pan(container, observedVersion, previous.failures().isEmpty(), null,
                             (int) previous.sections().stream().mapToLong(section -> section.rules().size()).sum()));
                         continue;
@@ -315,6 +319,9 @@ public final class PanoramaPolicyCollector {
                         if (!needed.contains(retained.getAttribute("name"))) deviceGroups.removeChild(retained);
                 }
             }
+            // A restarted job says that it continued: device groups this job had already stored, not read for hits again.
+            if (takenOver > 0) com.securityexpert.nexus.ui2.worker.transcript.JobTranscriptScope.add("job", "note",
+                    "[PAN_POLICY_RESUMED] deviceGroupsTakenOver=" + takenOver);
             com.securityexpert.nexus.ui2.worker.JobCancellationScope.check();
             if (!lease.getAsBoolean()) throw PolicyCollectionTrace.failure("LEASE_LOST");
             if (clock.getAsLong() >= deadline) throw PolicyCollectionTrace.failure("JOB_DEADLINE");

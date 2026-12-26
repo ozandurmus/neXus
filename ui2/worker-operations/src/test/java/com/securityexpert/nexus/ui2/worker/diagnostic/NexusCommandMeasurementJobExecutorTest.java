@@ -358,6 +358,9 @@ class NexusCommandMeasurementJobExecutorTest {
         expected.put(new ConnectResult.AuthenticationFailed("AUTH_FAILED"), "AUTH_FAILED");
         expected.put(new ConnectResult.AuthenticationFailed("NOT_EVALUABLE"), "CONNECTION_FAILED");
         expected.put(new ConnectResult.TimedOut("TCP_CONNECT_FAILED"), "TCP_CONNECT_FAILED");
+        expected.put(new ConnectResult.ConnectionClosed("CONNECTION_CLOSED_BEFORE_LOGIN"), "CONNECTION_CLOSED_BEFORE_LOGIN");
+        expected.put(new ConnectResult.ConnectionClosed("CONNECTION_CLOSED_BEFORE_PASSWORD"),
+                "CONNECTION_CLOSED_BEFORE_PASSWORD");
         expected.put(new ConnectResult.TimedOut("SSH_CONNECT_TIMEOUT"), "SSH_CONNECT_TIMEOUT");
         expected.put(new ConnectResult.TimedOut(), "SSH_CONNECT_TIMEOUT");
         for (var entry : expected.entrySet()) {

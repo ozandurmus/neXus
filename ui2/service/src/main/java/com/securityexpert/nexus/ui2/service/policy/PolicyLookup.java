@@ -59,7 +59,10 @@ public final class PolicyLookup {
                 "sourceZone", sourceZone, "destinationZone", destinationZone, "target", target, "context", context);
         }
     }
-    /** {@code prior}: for an ASA rule without a full match, what of it did resolve (null when nothing may be relied on). */
+    /**
+     * {@code prior}: for an ASA rule without a full match, what of it did resolve; for a Check Point rule without one, the
+     * bound of a cluster object it names ({@link PolicyNormalization#clusterPrior}). Null when nothing may be relied on.
+     */
     private record Entry(Section section, Rule rule, Match match, int layer, Partial prior) {
         Entry(Section section, Rule rule, Match match, int layer) { this(section, rule, match, layer, null); }
     }
@@ -132,6 +135,11 @@ public final class PolicyLookup {
             java.time.Duration horizon) {
         return evaluate(snapshot, query, workLimit, ExpirySkip.at(asOf, horizon), scheduleObjects);
     }
+    /** As above with the cluster members' address bounds, see {@link #prepare(PolicySnapshot, int, ExpirySkip, Map, Map)}. */
+    public static PolicyResponse evaluate(PolicySnapshot snapshot, Query query, int workLimit, Instant asOf, Map<String, PolicyObject> scheduleObjects,
+            java.time.Duration horizon, Map<String, ClusterMemberBounds.Bound> memberBounds) {
+        return prepare(snapshot, workLimit, ExpirySkip.at(asOf, horizon), scheduleObjects, memberBounds).evaluate(query);
+    }
     public static PolicyResponse evaluate(PolicySnapshot snapshot, Query query, int workLimit, ExpirySkip skip, Map<String, PolicyObject> scheduleObjects) {
         return prepare(snapshot, workLimit, skip, scheduleObjects).evaluate(query);
     }
@@ -139,7 +147,16 @@ public final class PolicyLookup {
     public static Prepared prepare(PolicySnapshot snapshot, int workLimit, Instant asOf) { return prepare(snapshot, workLimit, ExpirySkip.at(asOf), null); }
     public static Prepared prepare(PolicySnapshot snapshot, int workLimit, ExpirySkip skip) { return prepare(snapshot, workLimit, skip, null); }
     public static Prepared prepare(PolicySnapshot snapshot, int workLimit, ExpirySkip skip, Map<String, PolicyObject> scheduleObjects) {
-        return new Prepared(snapshot, workLimit, skip, scheduleObjects == null ? snapshot.objects() : scheduleObjects);
+        return prepare(snapshot, workLimit, skip, scheduleObjects, Map.of());
+    }
+    /**
+     * {@code memberBounds}: what a cluster's members read of the Check Point cluster objects without a complete address set
+     * ({@link ClusterMemberBounds#of}). A rule naming one is passed over for traffic outside that bound and stays undecided
+     * for traffic inside it; the bound never matches a rule.
+     */
+    public static Prepared prepare(PolicySnapshot snapshot, int workLimit, ExpirySkip skip, Map<String, PolicyObject> scheduleObjects,
+            Map<String, ClusterMemberBounds.Bound> memberBounds) {
+        return new Prepared(snapshot, workLimit, skip, scheduleObjects == null ? snapshot.objects() : scheduleObjects, memberBounds);
     }
     public static final class Prepared {
         private final PolicySnapshot snapshot;
@@ -148,12 +165,13 @@ public final class PolicyLookup {
         private final String problem;
         private final ExpirySkip skip;
         private final Map<String, PolicyObject> scheduleObjects;
-        private Prepared(PolicySnapshot snapshot, int workLimit, ExpirySkip skip, Map<String, PolicyObject> scheduleObjects) {
+        private Prepared(PolicySnapshot snapshot, int workLimit, ExpirySkip skip, Map<String, PolicyObject> scheduleObjects,
+                Map<String, ClusterMemberBounds.Bound> memberBounds) {
             if (workLimit < 0 || skip == null) throw invalid();
             this.snapshot = snapshot; this.skip = skip; this.scheduleObjects = scheduleObjects;
             var budget = new Budget(workLimit);
             Evaluation parsed = null; String failure = null;
-            try { parsed = entries(snapshot, budget, skip, scheduleObjects); }
+            try { parsed = entries(snapshot, budget, skip, scheduleObjects, memberBounds); }
             catch (Unknown unknown) { failure = unknown.getMessage(); }
             evaluation = parsed; problem = failure; this.workLimit = Math.max(0, budget.left[0]);
         }
@@ -231,8 +249,11 @@ public final class PolicyLookup {
         }
         return new PolicyResponse(result);
     }
-    private static Evaluation entries(PolicySnapshot snapshot, Budget budget, ExpirySkip skip, Map<String, PolicyObject> scheduleObjects) {
+    private static Evaluation entries(PolicySnapshot snapshot, Budget budget, ExpirySkip skip, Map<String, PolicyObject> scheduleObjects,
+            Map<String, ClusterMemberBounds.Bound> memberBounds) {
         var resolver = new Resolver(snapshot.objects(), budget); List<Entry> entries = new ArrayList<>();
+        // A separate pool: passing a rule over never takes work another rule's answer needs.
+        var priorResolver = new Resolver(snapshot.objects(), budget.side()).bounded(memberBounds);
         var scope = new EvaluationScope<Object>(snapshot.metadata(), () -> null); Set<String> sectionIds = new HashSet<>();
         Set<String> ruleIds = new HashSet<>(); var cpLayers = new CpLayers();
         List<Map<String, Object>> expiredRows = new ArrayList<>(); int expiredTotal = 0;
@@ -291,7 +312,11 @@ public final class PolicyLookup {
                     Match[] readings = vipReadings.match(snapshot, section, rule);
                     mappedMatches.put(entries.size(), readings[1]);
                     entries.add(new Entry(section, rule, readings[0], layer));
-                } else entries.add(new Entry(section, rule, normalize(snapshot, section, rule, resolver, true), layer));
+                } else {
+                    Match match = normalize(snapshot, section, rule, resolver, true);
+                    entries.add(new Entry(section, rule, match, layer,
+                        match.problem() == null ? null : clusterPrior(snapshot, section, rule, priorResolver)));
+                }
             }
         }
         if (snapshot.metadata().vendor().equals("ASA")) return new Evaluation(entries, List.of(), asaInterfaces(snapshot, asaLists, asaSections), new Expired(List.copyOf(expiredRows), expiredTotal));

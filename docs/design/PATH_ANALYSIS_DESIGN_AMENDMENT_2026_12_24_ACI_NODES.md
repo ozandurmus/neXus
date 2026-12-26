@@ -64,6 +64,9 @@ It resolves only when all of this holds, each from the read:
 | A device selection naming this contract and graph gives both connectors a redirect policy of destination type `L3` | APIC-MIM `vnsLDevCtx`, `vnsLIfCtx`, `vnsRsLIfCtxToSvcRedirectPol` (A-R2), `vnsSvcRedirectPol`, `vnsRedirectDest` (A-D1) |
 | Every destination address of both connectors is held by one and the same enrolled firewall, on one interface for the consumer side | TS 5.0 |
 
+A redirect destination address is a configured `ip` or `ip2` of `vnsRedirectDest`; the unspecified address (`0.0.0.0`, `::`),
+which the APIC answers for an address that is not configured, is none.
+
 One match: that firewall is the next hop, entered on the interface holding the consumer address, with the caveat
 `FABRIC_REDIRECT_FROM_APIC_INTENT`. Otherwise the walk ends `UNKNOWN`:
 

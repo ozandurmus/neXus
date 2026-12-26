@@ -196,11 +196,19 @@ export interface GenericDeviceRow {
   readonly read_stale?: boolean | null;
   readonly next_scheduled_read_at?: string | null;
   readonly scheduled_reads_off?: boolean;
+  /** F5 only. Which of this answer's F5 units share an account: an ordinal, never the credential reference. */
+  readonly login_account?: number | null;
+  /** F5 only: its account is held after refused logins; only a unit started by itself logs in. */
+  readonly login_held?: boolean;
+  /** F5 only: this unit's own last login was refused; a bulk action leaves it out. */
+  readonly login_refused?: boolean;
+  readonly last_login_at?: string | null;
 }
 
 /** The regular read of a switch, an APIC or a NetScaler: counts and closed codes only. A class keeps the age of the read it came from. */
 export interface GenericReadView {
-  readonly state: "COMPLETE" | "PARTIAL" | "FAILED";
+  /** COMPLETE_EXCEPT_COUNTS: read; only F5 pools, counted and not evaluated yet, are missing. */
+  readonly state: "COMPLETE" | "COMPLETE_EXCEPT_COUNTS" | "PARTIAL" | "FAILED";
   readonly finished_at: string;
   readonly rows: { readonly row: string; readonly outcome: "OK" | "NOT_READ" | "NOT_SENT" | "NOT_APPLICABLE"; readonly reason: string | null }[];
   readonly classes: { readonly row: string; readonly outcome?: "OK" | "NOT_APPLICABLE"; readonly items: number | null; readonly skipped: number; readonly read_at: string }[];
@@ -250,10 +258,14 @@ export interface GenericDeviceTable {
 export interface GenericDeviceDetail {
   readonly device: GenericDeviceRow & { readonly model: string | null; readonly software_version: string | null };
   readonly last_read: {
-    readonly state: "RUNNING" | "COMPLETE" | "PARTIAL" | "FAILED";
+    readonly state: "RUNNING" | "COMPLETE" | "COMPLETE_EXCEPT_COUNTS" | "PARTIAL" | "FAILED";
     readonly finished_at: string | null;
     readonly could_not_read: ReadonlyArray<{ readonly part: string; readonly reason: string }>;
+    /** F5 only: why the run failed or stopped, as a closed code. */
+    readonly failure_code?: string | null;
   } | null;
+  /** F5 only: the hold on refused logins of the unit's account, and how it is cleared. */
+  readonly hold?: { readonly code: string; readonly reason: string; readonly how_cleared: string } | null;
   readonly limit: number;
   readonly tables: readonly GenericDeviceTable[];
 }

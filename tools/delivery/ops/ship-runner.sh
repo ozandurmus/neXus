@@ -856,11 +856,37 @@ ship_main() {
     ship_housekeeping
   done
 }
+# release_refusal <entry>: prints why the item may not ship and returns 0; returns 1 when nothing speaks against it. An
+# approval (allow_paths=1) covers guarded paths only, never a failed check (2026-12-26). A `fail` check in the item's harness
+# report refuses any item; the other bad statuses (guarded_auto_release.BAD_STATUS) refuse a released one -- an unreleased
+# CONFLICT or ERROR item keeps its port path and pretest gate. Without a readable report, harness=FAIL still refuses, and so
+# does a released item whose named report cannot be read.
+release_refusal() {
+  local released=0 why
+  grep -q '^allow_paths=1' "$1" && released=1
+  why=$(python3 -B -c 'import json,sys
+ops,report,tag,released=sys.argv[1:]
+try:
+    sys.path.insert(0,ops+"/..")
+    from guarded_auto_release import BAD_STATUS
+    bad=BAD_STATUS if released=="1" else {"fail"}
+    checks=json.load(open(report))["checks"] if report else []
+    hits=["%s=%s"%(c.get("id"),c.get("status")) for c in checks if c.get("status") in bad]
+    if hits:
+        print("harness report has "+", ".join(hits[:8]))
+    elif not report and tag=="FAIL":
+        print("harness=FAIL and no report")
+except Exception as e:
+    if tag=="FAIL" or (released=="1" and report):
+        print("harness report cannot be judged (%s)"%type(e).__name__)' "$OPS_DIR" "$(field harness_report "$1")" "$(field harness "$1")" "$released" 2>/dev/null) \
+    || why="harness report check did not run"
+  [ -n "$why" ] && echo "$why"
+}
 # merge_selected_lanes <ship-entry...>: run inside $WT (detached at origin/main). Drops each lane's own edits to RENDERED
 # before git apply ("ours = re-render"), structural-merges PROJECT_JSON by id, and re-renders RENDERED on the merged tree.
 # Populates ok[], names[], subjects[] and body (caller owns body's mktemp).
 merge_selected_lanes() {
-    local f br n mb files ren rc uu jm x lane_g lane_golden single_br rr
+    local f br n mb files ren rc uu jm x lane_g lane_golden single_br rr why
     ok=(); names=(); subjects=(); G=0; G_GOLDEN=0
     for f in "$@"; do
       br=$(field branch "$f"); n=$(field name "$f")
@@ -871,6 +897,10 @@ merge_selected_lanes() {
         log "ALERT $n is on main but failed the deploy gate; to failed/, not done/"; mv "$f" "$SQ/failed/"; continue
       fi
       [ -z "$files" ] && { log "nothing to ship for $n (already on main)"; mv "$f" "$SQ/done/"; rm_lane_wt "$n"; continue; }
+      if why=$(release_refusal "$f"); then
+        log "HELD $n: not released, $why; an approval does not cover a failed check: repair the branch and run the lane harness again"
+        mv "$f" "$SQ/held/"; continue
+      fi
       if ! grep -q '^allow_paths=1' "$f" && echo "$files" | grep -qE "$GUARD" && agy_only; then
         agy_only_guard_review "$n" "$f" "$br" "$mb" "$files"
       fi

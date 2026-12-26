@@ -70,6 +70,11 @@ public sealed interface TopologyRow {
 
     /** One member address of a redirect destination set. The SNIP sets are written by the repository from the addresses. */
     record RedirectDestination(Key policy, String address) implements TopologyRow {
+        /** {@code 0.0.0.0} or {@code ::}: no address is configured. Rows stored before D145 may hold it; readers skip them. */
+        public static boolean unspecified(String address) {
+            return address != null && address.matches("[0.:]+");
+        }
+
         public String table() {
             return "ts_address_set";
         }

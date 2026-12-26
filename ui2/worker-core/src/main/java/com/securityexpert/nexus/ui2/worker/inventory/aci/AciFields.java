@@ -76,6 +76,15 @@ final class AciFields {
         return map(n.text(name), text -> bits(text) > 0 ? new AciOpaque(text) : null, Unknown.MALFORMED);
     }
 
+    /**
+     * A redirect destination address. The APIC answers the unspecified address for one that is not configured, so it is
+     * {@code UNSPECIFIED} and never an address.
+     */
+    static AciValue<AciOpaque> destinationAddress(Node n, String name) {
+        AciValue<AciOpaque> address = address(n, name);
+        return address.known() && address.value().raw().matches("[0.:]+") ? AciValue.unknown(Unknown.UNSPECIFIED) : address;
+    }
+
     /** {@code address/length}, the form of subnets, routes and interface addresses. */
     static AciValue<AciOpaque> prefix(Node n, String name) {
         return map(n.text(name), text -> {

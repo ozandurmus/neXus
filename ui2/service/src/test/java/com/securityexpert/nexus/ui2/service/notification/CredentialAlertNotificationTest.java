@@ -35,7 +35,8 @@ class CredentialAlertNotificationTest {
         return DSL.using(SQLDialect.POSTGRES).fetchFromStringData(data);
     }
 
-    private static final String[] ALERT_COLUMNS = {"credential_ref_digest", "failed_device_count", "first_failure_at", "changed_at", "closed_at"};
+    private static final String[] ALERT_COLUMNS = {"credential_ref_digest", "failed_device_count", "first_failure_at", "changed_at", "closed_at",
+            "vendor", "holding"};
 
     /** An in-memory notification_state plus a scripted credential_failure_alert table. */
     private static final class Fixture {
@@ -78,7 +79,7 @@ class CredentialAlertNotificationTest {
     @Test
     void oneErrorLinePerNewAlertAndTheWatermarkAdvances() {
         var fixture = new Fixture();
-        fixture.alertRows.add(new String[] {"a1b2c3d4e5f6", "1", OPENED, OPENED, null});
+        fixture.alertRows.add(new String[] {"a1b2c3d4e5f6", "1", OPENED, OPENED, null, "check_point", "0"});
         var sent = new ArrayList<String>();
         var forwarder = forwarder(fixture, sent, false);
 
@@ -101,8 +102,8 @@ class CredentialAlertNotificationTest {
     @Test
     void anUpdateThatChangedTheDeviceCountSendsAgainAndAClosedAlertSendsNothing() {
         var fixture = new Fixture();
-        fixture.alertRows.add(new String[] {"a1b2c3d4e5f6", "2", OPENED, UPDATED, null});
-        fixture.alertRows.add(new String[] {"0123456789ab", "5", OPENED, "2026-11-12 00:47:00", "2026-11-12 00:47:30"});
+        fixture.alertRows.add(new String[] {"a1b2c3d4e5f6", "2", OPENED, UPDATED, null, "check_point", "0"});
+        fixture.alertRows.add(new String[] {"0123456789ab", "5", OPENED, "2026-11-12 00:47:00", "2026-11-12 00:47:30", "check_point", "0"});
         var sent = new ArrayList<String>();
         forwarder(fixture, sent, false).forwardCredentialAlerts(settings());
         assertEquals(1, sent.size());
@@ -116,7 +117,7 @@ class CredentialAlertNotificationTest {
     @Test
     void aFailedSendLeavesTheWatermarkWhereItWas() {
         var fixture = new Fixture();
-        fixture.alertRows.add(new String[] {"a1b2c3d4e5f6", "1", OPENED, OPENED, null});
+        fixture.alertRows.add(new String[] {"a1b2c3d4e5f6", "1", OPENED, OPENED, null, "check_point", "0"});
         var sent = new ArrayList<String>();
         forwarder(fixture, sent, true).forwardCredentialAlerts(settings());
         assertTrue(sent.isEmpty());
@@ -126,7 +127,7 @@ class CredentialAlertNotificationTest {
     @Test
     void theBackupFailureMailDigestIncludesTheOpenAlert() throws Exception {
         var fixture = new Fixture();
-        fixture.alertRows.add(new String[] {"a1b2c3d4e5f6", "3", OPENED, UPDATED, null});
+        fixture.alertRows.add(new String[] {"a1b2c3d4e5f6", "3", OPENED, UPDATED, null, "check_point", "0"});
         var batch = NotificationMailRouter.collect(fixture.dsl, "backup_failure", 0, Instant.parse("2026-11-11T00:00:00Z"),
                 NotificationIdentity.raw());
         assertEquals(1, batch.lines().size());
@@ -134,5 +135,16 @@ class CredentialAlertNotificationTest {
         assertTrue(line.contains("backup credential a1b2c3d4e5f6 failed authentication on 3 device(s) since"), line);
         assertTrue(line.contains("scheduled backups for it are held"), line);
         assertEquals(java.sql.Timestamp.valueOf(UPDATED).toInstant(), batch.time());
+    }
+
+    @Test
+    void anF5AlertSaysWhetherItsReadsAreOnHold() {
+        var fixture = new Fixture();
+        fixture.alertRows.add(new String[] {"a1b2c3d4e5f6", "1", OPENED, OPENED, null, "f5_bigip", "0"});
+        fixture.alertRows.add(new String[] {"0123456789ab", "2", OPENED, UPDATED, null, "f5_bigip", "1"});
+        var sent = new ArrayList<String>();
+        forwarder(fixture, sent, false).forwardCredentialAlerts(settings());
+        assertTrue(sent.get(0).endsWith("; F5 reads with it are not on hold"), sent.get(0));
+        assertTrue(sent.get(1).endsWith("; F5 reads with it are on hold until one unit, started by itself, logs in"), sent.get(1));
     }
 }

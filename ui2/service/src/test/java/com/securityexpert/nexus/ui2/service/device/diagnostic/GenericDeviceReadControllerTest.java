@@ -25,6 +25,7 @@ import com.securityexpert.nexus.ui2.persistence.device.DeviceRecord;
 import com.securityexpert.nexus.ui2.persistence.device.DeviceRepository;
 import com.securityexpert.nexus.ui2.persistence.device.DeviceSummaryRecord;
 import com.securityexpert.nexus.ui2.persistence.device.switchread.SwitchConfigRepository;
+import com.securityexpert.nexus.ui2.persistence.topology.F5LoginHistory;
 import com.securityexpert.nexus.ui2.platform.DeviceEnrollmentState;
 import com.securityexpert.nexus.ui2.service.device.ApicSourceJobs;
 import com.securityexpert.nexus.ui2.service.security.ActionRegistry;
@@ -183,6 +184,36 @@ class GenericDeviceReadControllerTest {
     private static DeviceSummaryRecord summary(String id, DeviceEnrollmentState state) {
         return new DeviceSummaryRecord(id, "gateway", "f5_bigip", state, Optional.empty(), Optional.empty(), Optional.empty(),
                 Optional.empty(), Optional.empty());
+    }
+
+    @Test
+    void aBulkStartStopsAtTheHoldAndLeavesARefusedUnitAloneWhileASingleStartDoesNot() {
+        device("lb-in", "f5_bigip", DeviceEnrollmentState.ENROLLED, false);
+        CredentialFailureAlertRepository alerts = mock(CredentialFailureAlertRepository.class);
+        F5LoginHistory logins = mock(F5LoginHistory.class);
+        when(logins.unit("lb-in")).thenReturn(F5LoginHistory.Unit.NEVER);
+        var bulk = new GenericDeviceReadController(devices, admission, apicJobs, null, null, alerts, logins);
+        when(admission.submit(anyString(), anyString(), anyString(), anyString(), anyString()))
+                .thenReturn(new AdmissionResult.Admitted("job-1"));
+        String run = UUID.randomUUID().toString();
+
+        assertEquals("INVALID_RUN", bulk.read("lb-in", "a b", request()).getBody().get("error"));
+        when(alerts.isHeld("cred-1")).thenReturn(true);
+        assertEquals("F5_CREDENTIAL_HOLD", bulk.read("lb-in", run, request()).getBody().get("error"));
+        when(alerts.isHeld("cred-1")).thenReturn(false);
+        when(logins.unit("lb-in")).thenReturn(new F5LoginHistory.Unit(true, Optional.empty()));
+        assertEquals("F5_LOGIN_REFUSED_LAST_TIME", bulk.read("lb-in", run, request()).getBody().get("error"));
+        verify(admission, never()).submit(anyString(), anyString(), anyString(), anyString(), anyString());
+
+        // The same unit started by itself by a person.
+        assertEquals("READ_REQUESTED", bulk.read("lb-in", request()).getBody().get("outcome"));
+        // An open alert that holds nothing lets the run go on, and the job is marked as one of the run.
+        when(logins.unit("lb-in")).thenReturn(F5LoginHistory.Unit.NEVER);
+        when(alerts.hasOpenAlert("cred-1")).thenReturn(true);
+        assertEquals("READ_REQUESTED", bulk.read("lb-in", run, request()).getBody().get("outcome"));
+        verify(admission).submit(eq("f5_bigip_topology_read"), eq("lb-in"),
+                org.mockito.ArgumentMatchers.endsWith(":bulk:" + run), eq("synthetic-actor"),
+                eq(ActionRegistry.GENERIC_DEVICE_READ_RUN));
     }
 
     @Test

@@ -1,4 +1,4 @@
-import type { ApiError, PathBranch, PathHop, PathRule } from "../../../auth/adminApi";
+import type { ApiError, PathBranch, PathHop, PathResult, PathRule, PathSetAside } from "../../../auth/adminApi";
 import type { Tone } from "../../../ui-kit/tone";
 import { lookupRuleTimeLine } from "../policyRuleTime";
 
@@ -65,6 +65,9 @@ const WORDS: Readonly<Record<string, string>> = {
   INGRESS_CANDIDATES_AGREE: "Several ingress candidates were traced and all gave the same decided verdict, so the verdict does not depend on which one the source sits behind; the ingress itself stays ambiguous.",
   SOURCE_IS_UNIT_ADDRESS: "The source is an address an enrolled unit holds itself: the result traces a packet entering on that segment; the rules for traffic from the box itself are not modelled.",
   DESTINATION_IS_UNIT_ADDRESS: "The destination is an address an enrolled unit holds itself: traffic to the box is not modelled as such.",
+  RESOLVED_FABRIC_WITHOUT_ROUTE_SET_ASIDE: "The start is chosen: an ACI fabric holding the source network has no route to the destination and was set aside.",
+  INGRESS_FABRIC_WITHOUT_ROUTE_SET_ASIDE: "Assumption: an ACI fabric also holds the source network and has no route to the destination, so it was set aside and the path starts at the firewall.",
+  RETURN_FABRIC_WITHOUT_ROUTE_SET_ASIDE: "Assumption: an ACI fabric also holds the destination network and has no route back to the source, so it was set aside and the reply starts at the firewall.",
   // ---- terminations
   DELIVERED: "The packet reaches the destination segment.",
   EXITS_KNOWN_TOPOLOGY: "The path leaves the known topology (a cloud or an unmanaged next hop); nothing beyond is evaluated.",
@@ -103,6 +106,17 @@ const WORDS: Readonly<Record<string, string>> = {
   FABRIC_REDIRECT_NOT_EVALUABLE: "Whether the fabric redirects this traffic cannot be decided: part of the contract data is missing or unclear.",
   FABRIC_REDIRECT_SELECTOR_AMBIGUOUS: "The addresses may belong to several groups that answer differently about a redirect.",
   FABRIC_CONTRACT_PRIORITY_UNPROVEN: "Another contract also matches this traffic; which one wins is not derived.",
+  FABRIC_CONTRACT_NO_PERMIT: "No contract permits this traffic between the groups, so the fabric drops it (implicit deny).",
+  FABRIC_CONTRACT_DENY: "A deny filter of a contract drops this traffic.",
+  FABRIC_CONTRACT_RETURN_BLOCKED: "The first packet is permitted, but the reply to it is dropped.",
+  FABRIC_CONTRACT_SOURCE_PORT_ONLY: "The first packet passes only if it is sent from a particular source port.",
+  FABRIC_CONTRACT_NOT_READ: "Something that could change the answer was not read from the fabric and is not proven absent.",
+  FABRIC_CONTRACT_NOT_EVALUABLE: "A contract filter, scope, term or flag cannot be decided from what is stored.",
+  FABRIC_CONTRACT_EVIDENCE_STALE: "The contract data is too old, or comes from different reads of the fabric.",
+  FABRIC_GROUP_AMBIGUOUS: "The addresses may belong to several groups, and the contracts answer differently between them.",
+  FABRIC_GROUP_NOT_FOUND: "No fabric group could be found for one of the addresses.",
+  FABRIC_CONTRACTS_FROM_APIC_INTENT: "The contract answer comes from what is configured on the APIC, not from the rules programmed on the switches.",
+  FABRIC_GROUP_BY_ADDRESS: "The groups were found by address: which group a server really is in was not read.",
   FABRIC_REDIRECT_DIRECTION_UNPROVEN: "The redirect is not proven for this direction of the traffic.",
   FABRIC_REDIRECT_BINDING_MISSING: "The redirect does not resolve to an enrolled firewall: its device selection, policy or address is missing.",
   FABRIC_REDIRECT_BINDING_AMBIGUOUS: "The redirect addresses fit more than one firewall or interface; none is chosen.",
@@ -125,6 +139,10 @@ const WORDS: Readonly<Record<string, string>> = {
   POLICY_BINDING_UNPROVEN: "No stored policy is proven to be this unit's own.",
   POLICY_BINDING_AMBIGUOUS: "More than one stored policy names this unit and context; none is provably its own.",
   POLICY_CONTEXT_UNPROVEN: "This unit's context (a Check Point VSID) has no proven policy context.",
+  VIRTUAL_SYSTEM_NAME_NOT_REPORTED: "No gateway of this unit reports a virtual system name for its VSID, so no policy can be tied to it by name.",
+  VIRTUAL_SYSTEM_NAME_NOT_ONE: "The virtual system name is reported by unrelated gateways or with two VSIDs, or this unit's members report different names.",
+  VIRTUAL_SYSTEM_NOT_A_POLICY_TARGET: "No stored policy has a target of this virtual system's name.",
+  POLICY_TIED_BY_VIRTUAL_SYSTEM_NAME: "Policy tied by the virtual system's name.",
   POLICY_SOURCE_FAILED: "The stored policy for this unit could not be read.",
   POLICY_EVALUATION_FAILED: "The rule evaluation failed on this unit.",
   STALE_OR_OUT_OF_SYNC_POLICY: "The stored policy is stale or out of sync with the gateway; the last-known rule is context only, not a verdict.",
@@ -193,6 +211,7 @@ const WORDS: Readonly<Record<string, string>> = {
   // ---- topology caveats, notes and warnings
   CLUSTER_UNCORROBORATED: "The cluster relationship rests on one member's claim; the peer has not corroborated it.",
   CLUSTER_MEMBERS_DISAGREE: "The cluster members disagree about their relationship.",
+  POLICY_NOT_DELIVERED_BY_MANAGER: "The manager no longer delivers this unit's policy; the stored rules were still evaluated.",
   CONFIG_DERIVED_INTERFACES: "This unit's interfaces come from configuration, not from a runtime read.",
   MANAGEMENT_DERIVED_PREFIX: "A virtual address on this unit takes its prefix length from management configuration, not from a runtime read.",
   PBR_PRESENT: "Policy-based routing is present on this unit and is not evaluated; the route shown may not be the one used.",
@@ -220,6 +239,22 @@ export function explain(code: string): string {
  * route table was withheld). The termination alone ("no route") would read as a proven absence of a route, so the
  * specific reason is the one that is written.
  */
+/** The pill of a decided verdict that rests on a set-aside fabric. */
+export const ASSUMPTION_PILL = "Decided with an assumption";
+
+/**
+ * The assumption an answer rests on, one sentence per set-aside fabric with the fabric named as the device list names it
+ * (masked for a masked session by the server). Empty when nothing was set aside.
+ */
+export function assumptionLines(result: Pick<PathResult, "ingress" | "branches">): string[] {
+  const named = (a: PathSetAside) => `ACI fabric ${a.hostname ?? a.node_id}${a.routing_context ? ` (VRF ${a.routing_context})` : ""}`;
+  const start = (result.ingress.set_aside ?? []).map((a) =>
+    `Assumption: ${named(a)} also holds the source network and has no route to the destination; it was set aside and the path starts at the firewall.`);
+  const reply = result.branches.flatMap((b) => b.return_path?.set_aside ?? []).map((a) =>
+    `Assumption: ${named(a)} also holds the destination network and has no route back to the source; it was set aside and the reply starts at the firewall.`);
+  return [...new Set([...start, ...reply])];
+}
+
 export function branchEndCode(branch: Pick<PathBranch, "termination" | "verdict" | "verdict_reason">): string {
   const refined = branch.verdict === "UNKNOWN" && branch.termination === "NO_ROUTE"
     && (branch.verdict_reason === "ROUTE_TABLE_EMPTY" || branch.verdict_reason === "ACTIVE_MEMBER_UNPROVEN");

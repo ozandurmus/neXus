@@ -74,6 +74,26 @@ class PolicyLookupControllerTest {
         String masked = PolicyPrivacy.mask(((PolicyResponse) response.getBody()).body(), "", names, ips).toString();
         assertFalse(masked.contains("RULE-SYNTHETIC")); assertFalse(masked.contains("192.0.2.8"));
     }
+    @Test void aiviewAppliesTheClusterMemberBoundInTheAddressesItQueries() {
+        var any = new Cell(List.of("any"), false);
+        var extras = Map.of("time", List.of("any"), "install-on", List.of("any"), "layer-name", List.of("LAYER-ALPHA"));
+        var stealth = new Rule("r1", "synthetic-1", 1, "RULE-SYNTHETIC-1", true, any, new Cell(List.of("cluster"), false), any,
+            new Cell(List.of(), false), "Drop", "Log", "", extras);
+        var accept = new Rule("r2", "synthetic-2", 2, "RULE-SYNTHETIC-2", true, any, any, any, new Cell(List.of(), false), "Accept", "Log", "", extras);
+        var meta = new Metadata("p1", "s1", "MGR-ALPHA", "CP", "c1", "DOM-ALPHA", "POL-ALPHA", "2026-10-09T12:00:00Z", "a1", List.of());
+        when(policies.find("p1")).thenReturn(Optional.of(new PolicySnapshot(meta,
+            List.of(new Section("s1", "SECTION-SYNTHETIC", "CP access layer", null, List.of(stealth, accept))),
+            Map.of("cluster", new PolicyObject("cluster", "CLS-ROMEO-01", "gateway", List.of(), List.of("ipv4-address: 192.0.2.1"), "RESOLVED"),
+                "any", new PolicyObject("any", "Any", "any", List.of(), List.of(), "RESOLVED")))));
+        when(policies.memberBounds(any())).thenReturn(Map.of("cluster",
+            new ClusterMemberBounds.Bound(List.of("192.0.2.1", "192.0.2.2"), java.time.LocalDate.parse("2026-10-09"))));
+        for (var expected : Map.of("192.0.2.2", "UNKNOWN", "203.0.113.9", "ALLOWED").entrySet()) {
+            var request = request("actor-a"); request.setAttribute(GateChainInterceptor.IS_REPLAY_VIEWER_ATTRIBUTE, true);
+            var response = controller.lookup("p1", Map.of("source", ips.mask("198.51.100.8"), "destination", ips.mask(expected.getKey()),
+                "service", "tcp/443"), request);
+            assertEquals(expected.getValue(), ((PolicyResponse) response.getBody()).body().get("verdict"));
+        }
+    }
     @Test void lookupReasonsAndPerLayerResultsSurviveAiviewProjection() {
         for (String reason : PolicyLookup.REASONS) {
             var layer = Map.<String, Object>of("number", 1, "verdict", "UNKNOWN", "lookupReason", reason);

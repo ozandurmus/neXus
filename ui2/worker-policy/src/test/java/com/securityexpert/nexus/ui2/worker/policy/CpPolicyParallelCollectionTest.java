@@ -520,6 +520,32 @@ class CpPolicyParallelCollectionTest {
         assertTrue(parallel.failures().isEmpty()); cleanup();
     }
 
+    /** A restarted job takes over complete packages only, so a package's inline layer does not wait behind the other packages. */
+    @Test void anInlineLayerIsReadBeforeTheWaitingPackagesSoItsPackageCompletesEarly() {
+        var inlineRead = new CountDownLatch(1);
+        var collector = setup(4, command -> {
+            if (command.contains("show-packages")) return ok("{\"from\":1,\"to\":6,\"total\":6,\"packages\":["
+                + java.util.stream.IntStream.rangeClosed(1, 6).mapToObj(i -> "{\"uid\":\"pkg-" + i + "\",\"name\":\"Package-" + i
+                    + "\",\"access-layers\":[" + domain("layer-" + i, "Layer " + i) + "],\"installation-targets\":[]}")
+                    .collect(java.util.stream.Collectors.joining(",")) + "]}");
+            if (command.contains("uid 'child'")) { inlineRead.countDown(); return page("child", 0, 1, 1, rule("nested"), ""); }
+            if (command.contains("uid 'layer-1'")) return page("layer-1", 0, 1, 1,
+                "{\"uid\":\"parent\",\"type\":\"access-rule\",\"inline-layer\":\"child\"}", "{\"uid\":\"child\",\"name\":\"Inline\"}");
+            if (command.contains("show-access-rulebase")) {
+                await(inlineRead); // Were the inline layer queued last, these reads would hold every slot and time out.
+                var layer = java.util.regex.Pattern.compile("uid '(layer-[0-9])'").matcher(command);
+                assertTrue(layer.find());
+                return page(layer.group(1), 0, 1, 1, rule(layer.group(1)), "");
+            }
+            return answer(command);
+        });
+        var snapshots = collector.collect(run, request, () -> true);
+        assertEquals(6, snapshots.size());
+        assertTrue(snapshots.stream().allMatch(s -> s.failures().isEmpty()));
+        assertEquals(List.of("parent", "nested"), rules(snapshots.get(0)));
+        cleanup();
+    }
+
     @Test void changingTotalsAndWrongLayerIdentityStayIncomplete() {
         for (int sessions : List.of(1, 4)) for (boolean wrongUid : List.of(false, true)) {
             reset(transport); opened.clear(); closed.clear();

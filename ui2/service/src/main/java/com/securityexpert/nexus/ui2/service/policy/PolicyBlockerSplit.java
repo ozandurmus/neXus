@@ -32,10 +32,16 @@ final class PolicyBlockerSplit {
 
     /** {@code blocked}: blocking rule id to the number of later rules it blocks. Rows sorted by blockedRules desc, then keys. */
     static List<Map<String, Object>> split(PolicySnapshot snapshot, Map<String, int[]> blocked) {
+        return split(snapshot, blocked, Map.of());
+    }
+
+    /** {@code memberBounds}: the ones the analysis that named the blockers used. */
+    static List<Map<String, Object>> split(PolicySnapshot snapshot, Map<String, int[]> blocked,
+            Map<String, ClusterMemberBounds.Bound> memberBounds) {
         Map<String, Object[]> located = new HashMap<>();
         for (var section : snapshot.sections()) for (var rule : section.rules()) if (blocked.containsKey(rule.id())) located.put(rule.id(), new Object[]{section, rule});
         var budget = new Budget(PolicyHygiene.TOTAL_WORK);
-        var resolver = Resolver.shadowing(snapshot, budget);
+        var resolver = Resolver.shadowing(snapshot, budget).bounded(memberBounds);
         Map<Key, long[]> rows = new HashMap<>();
         for (String id : new TreeSet<>(blocked.keySet())) {
             Object[] at = located.get(id);

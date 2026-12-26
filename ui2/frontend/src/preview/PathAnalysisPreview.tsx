@@ -5,7 +5,7 @@ import { PathResultView } from "../product-modules/policy/pathanalysis/PathResul
 import type { PathVerification } from "../product-modules/policy/pathanalysis/usePathValidation";
 import { ScreenHeader, ScreenRoot } from "../ui-kit/ScreenLayout";
 import { TYPE } from "../theme/tokens";
-import { PATH_ALLOWED, PATH_DENIED, PATH_PARTIAL, PATH_TOPOLOGY_PREVIEW, PATH_VALIDATION_COMPLETE } from "./pathPreviewData";
+import { PATH_ALLOWED, PATH_DENIED, PATH_FABRIC, PATH_PARTIAL, PATH_TOPOLOGY_PREVIEW, PATH_VALIDATION_COMPLETE } from "./pathPreviewData";
 
 /** A finished verification for the preview: no request leaves the page. */
 const VERIFIED: PathVerification = {
@@ -30,6 +30,10 @@ export function PathAnalysisPreview() {
       <Stack spacing={1}>
         <Typography component="h3" sx={{ ...TYPE.section, m: 0 }}>Denied at a named rule</Typography>
         <PathResultView result={PATH_DENIED} topology={PATH_TOPOLOGY_PREVIEW} now={now} />
+      </Stack>
+      <Stack spacing={1}>
+        <Typography component="h3" sx={{ ...TYPE.section, m: 0 }}>A fabric step with its contract answer and group pairs</Typography>
+        <PathResultView result={PATH_FABRIC} now={now} />
       </Stack>
     </ScreenRoot>
   );

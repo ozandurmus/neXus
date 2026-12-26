@@ -46,7 +46,7 @@ public final class TufinRuleQueryService {
     static final int MAX_QUERY_NAME = 80;
     private static final Set<String> GROUPS = Set.of(RuleQueryResult.ANY_SOURCE, RuleQueryResult.SPECIFIC_EXTERNAL_SOURCE,
             RuleQueryResult.ANY_DESTINATION, RuleQueryResult.SPECIFIC_EXTERNAL_DESTINATION, RuleQueryResult.ANY_ANY,
-            RuleQueryResult.MATCH, RuleQueryResult.NOT_EVALUATED);
+            RuleQueryResult.MATCH, RuleQueryResult.NOT_EVALUATED, RuleQueryResult.RULE, RuleQueryResult.DISABLED_RULE);
 
     private final TufinRuleQueryStore store;
     private final AccessPathStore connection;

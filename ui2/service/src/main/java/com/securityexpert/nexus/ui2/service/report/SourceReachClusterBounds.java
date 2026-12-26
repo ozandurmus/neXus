@@ -1,45 +1,23 @@
 package com.securityexpert.nexus.ui2.service.report;
 
-import java.time.Duration;
 import java.time.Instant;
-import java.time.LocalDate;
-import java.time.ZoneOffset;
-import java.util.ArrayList;
 import java.util.LinkedHashMap;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
-import java.util.Set;
-import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Supplier;
 
-import com.securityexpert.nexus.ui2.accesspath.rulequery.Intervals;
 import com.securityexpert.nexus.ui2.accesspath.sourcereach.SourceReachInput;
 import com.securityexpert.nexus.ui2.persistence.device.inventory.ClusterMemberRun;
 import com.securityexpert.nexus.ui2.policy.PolicySnapshot;
+import com.securityexpert.nexus.ui2.service.policy.ClusterMemberBounds;
 
-/**
- * The second source of a Check Point cluster object's address bound (A0 amendment section G1): where the management lists
- * no complete address set, the object's main address and what its members' latest inventory runs hold. Only when at least
- * two members report the main address as a cluster virtual address, all of their runs are fresh and complete, and they list
- * the same virtual addresses; anything else gives no bound. The stored snapshot is not changed. The runs are read once,
- * when the first object needs them; one instance serves one answer, from any of its threads.
- */
+/** Source reach's form of {@link ClusterMemberBounds}: the conditions and the one read of the runs are there. */
 final class SourceReachClusterBounds {
 
-    /** The age bound the policy inventory uses for its gateway addresses ({@code CheckPointPolicyMapper}). */
-    static final Duration MAX_AGE = Duration.ofHours(48);
-
-    private final Supplier<List<ClusterMemberRun>> read;
-    private final Instant notBefore;
-    private List<ClusterMemberRun> runs;
-    /** Per main address, computed once: the same cluster object stands in many policies. */
-    private final Map<String, Optional<SourceReachInput.MemberBound>> known = new ConcurrentHashMap<>();
+    private final ClusterMemberBounds bounds;
 
     SourceReachClusterBounds(Supplier<List<ClusterMemberRun>> read, Instant now) {
-        this.read = read;
-        this.notBefore = now.minus(MAX_AGE);
+        this.bounds = new ClusterMemberBounds(read, now);
     }
 
     SourceReachInput.Policy input(PolicySnapshot snapshot) {
@@ -48,70 +26,8 @@ final class SourceReachClusterBounds {
 
     /** Per object id of the snapshot the bound its members give; objects without one are absent. */
     Map<String, SourceReachInput.MemberBound> of(PolicySnapshot snapshot) {
-        if (!"CP".equals(snapshot.metadata().vendor())) return Map.of();
         Map<String, SourceReachInput.MemberBound> out = new LinkedHashMap<>();
-        snapshot.objects().forEach((id, object) -> mainAddress(object)
-                .flatMap(main -> known.computeIfAbsent(main, this::bound)).ifPresent(bound -> out.put(id, bound)));
+        bounds.of(snapshot).forEach((id, bound) -> out.put(id, new SourceReachInput.MemberBound(bound.addresses(), bound.readOn())));
         return out;
-    }
-
-    /** The main address of a gateway object without members and without a word on whether its address list is complete. */
-    private static Optional<String> mainAddress(PolicySnapshot.PolicyObject object) {
-        if (!"gateway".equals(object.type()) || !"RESOLVED".equals(object.status()) || !object.members().isEmpty()
-                || object.values().stream().anyMatch(v -> v.startsWith("gateway-addresses: "))) {
-            return Optional.empty();
-        }
-        List<String> main = object.values().stream().filter(v -> v.startsWith("ipv4-address: ")).toList();
-        return main.size() == 1 ? Optional.of(main.get(0).substring("ipv4-address: ".length())) : Optional.empty();
-    }
-
-    private synchronized List<ClusterMemberRun> runs() {
-        if (runs == null) runs = read.get();
-        return runs;
-    }
-
-    private Optional<SourceReachInput.MemberBound> bound(String main) {
-        Optional<Long> asked = Intervals.address(main);
-        if (asked.isEmpty()) return Optional.empty();
-        Set<Long> virtual = null;
-        Set<String> addresses = new LinkedHashSet<>();
-        addresses.add(main);
-        Set<String> members = new LinkedHashSet<>();
-        LocalDate oldest = null;
-        for (ClusterMemberRun run : runs()) {
-            List<ClusterMemberRun.Context> holding = run.contexts().stream()
-                    .filter(c -> c.clusterVirtual().stream().anyMatch(a -> asked.equals(host(a)))).toList();
-            if (holding.isEmpty()) continue;
-            // Two contexts hold the address: which of them is the object cannot be told.
-            if (holding.size() > 1 || run.readsNotCollected() || run.collectedAt().isBefore(notBefore)) {
-                return Optional.empty();
-            }
-            Set<Long> own = new LinkedHashSet<>();
-            for (String address : holding.get(0).clusterVirtual()) {
-                Optional<Long> read = host(address);
-                if (read.isEmpty()) return Optional.empty();
-                own.add(read.get());
-            }
-            if (virtual != null && !virtual.equals(own)) return Optional.empty();
-            virtual = own;
-            for (String address : holding.get(0).all()) {
-                if (host(address).isEmpty()) return Optional.empty();
-                addresses.add(withoutLength(address));
-            }
-            members.add(run.deviceId());
-            LocalDate day = LocalDate.ofInstant(run.collectedAt(), ZoneOffset.UTC);
-            if (oldest == null || day.isBefore(oldest)) oldest = day;
-        }
-        return members.size() < 2 ? Optional.empty()
-                : Optional.of(new SourceReachInput.MemberBound(new ArrayList<>(addresses), oldest));
-    }
-
-    private static String withoutLength(String address) {
-        int slash = address.indexOf('/');
-        return (slash < 0 ? address : address.substring(0, slash)).strip();
-    }
-
-    private static Optional<Long> host(String address) {
-        return Intervals.address(withoutLength(address));
     }
 }

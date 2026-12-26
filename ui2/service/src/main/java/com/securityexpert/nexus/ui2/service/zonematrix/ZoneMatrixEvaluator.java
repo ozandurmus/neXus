@@ -1,6 +1,7 @@
 package com.securityexpert.nexus.ui2.service.zonematrix;
 
 import com.securityexpert.nexus.ui2.policy.PolicySnapshot;
+import com.securityexpert.nexus.ui2.service.policy.ClusterMemberBounds;
 import com.securityexpert.nexus.ui2.service.policy.PolicyHygiene;
 import com.securityexpert.nexus.ui2.service.policy.ZoneMatrixPolicyBridge;
 import com.securityexpert.nexus.ui2.service.policy.ZoneMatrixPolicyBridge.*;
@@ -19,7 +20,7 @@ import java.util.*;
 public final class ZoneMatrixEvaluator {
     private ZoneMatrixEvaluator() {}
 
-    public static final String ENGINE_VERSION = "step3-v2";
+    public static final String ENGINE_VERSION = "step3-v3";
 
     /** Coverage code and reason of a policy source whose vendor has no policy collection at all (section 5.8). */
     public static final String COVERAGE_POLICY_NOT_COLLECTED = "POLICY_NOT_COLLECTED";
@@ -397,6 +398,12 @@ public final class ZoneMatrixEvaluator {
 
     /** Evaluates one stored policy snapshot against a pre-compiled zone-matrix version. */
     public static EvaluationResult evaluate(PolicySnapshot snapshot, CompiledVersion compiled, Instant now) {
+        return evaluate(snapshot, compiled, now, Map.of());
+    }
+
+    /** As above with the cluster members' address bounds, see {@link ZoneMatrixPolicyBridge#prepare}. */
+    public static EvaluationResult evaluate(PolicySnapshot snapshot, CompiledVersion compiled, Instant now,
+            Map<String, ClusterMemberBounds.Bound> memberBounds) {
         Objects.requireNonNull(snapshot, "snapshot");
         Objects.requireNonNull(compiled, "compiled");
         Objects.requireNonNull(now, "now");
@@ -436,7 +443,7 @@ public final class ZoneMatrixEvaluator {
 
         // Q3: an ASA finding is identified by ACL name + digest of the ACE's resolved content + occurrence index.
         if (ZoneMatrixPolicyBridge.ASA.equals(vendor)) snapshot = ZoneMatrixAsaRuleKey.withKeys(snapshot);
-        PreparedPolicy prepared = ZoneMatrixPolicyBridge.prepare(snapshot, now);
+        PreparedPolicy prepared = ZoneMatrixPolicyBridge.prepare(snapshot, now, memberBounds);
         List<IpRange> portSplitVipRanges = computePortSplitVipRanges(compiled, prepared.natRules());
 
         int naDisabled = 0;
@@ -662,9 +669,20 @@ public final class ZoneMatrixEvaluator {
         boolean accessRole = a.accessRole() || b.accessRole();
         boolean dynamic = a.dynamicAddress() || b.dynamicAddress();
         String reason = accessRole ? "depends on user identity"
-                : dynamic ? "dynamic or unsupported object type"
+                : dynamic ? upperOnlyReason(a, b)
                 : null;
         return new AddressBound(upper, lower, explicit, a.ulaRanges(), hasIpv6, accessRole, dynamic, reason);
+    }
+
+    /** Why an address bound is upper-only: a cluster bound alone keeps its own reason, anything else is a dynamic object. */
+    private static String upperOnlyReason(AddressBound a, AddressBound b) {
+        boolean members = false;
+        for (AddressBound bound : List.of(a, b)) {
+            if (!bound.dynamicAddress()) continue;
+            if (!PolicyHygiene.GATEWAY_ADDRESSES_NOT_COMPLETE.equals(bound.notEvaluableReason())) return "dynamic or unsupported object type";
+            members = true;
+        }
+        return members ? PolicyHygiene.GATEWAY_ADDRESSES_NOT_COMPLETE : "dynamic or unsupported object type";
     }
 
     private static ServiceBound intersectService(ServiceBound a, ServiceBound b) {
@@ -760,7 +778,7 @@ public final class ZoneMatrixEvaluator {
                     false,
                     false,
                     dst.dynamicAddress(),
-                    dst.dynamicAddress() ? "dynamic or unsupported object type" : null);
+                    dst.dynamicAddress() ? upperOnlyReason(dst, dst) : null);
             translatedViews.add(evaluateOneView(compiled, src, transDst, slice, upperBoundOnly, "NAT:" + nat.ruleId()));
         }
 
@@ -830,7 +848,7 @@ public final class ZoneMatrixEvaluator {
             boolean hasIpv6) {
         if (upperBoundOnly) return "action semantics not modelled";
         if (src.accessRole()) return "depends on user identity";
-        if (src.dynamicAddress() || dst.dynamicAddress()) return "dynamic or unsupported object type";
+        if (src.dynamicAddress() || dst.dynamicAddress()) return upperOnlyReason(src, dst);
         if (original.undecidedReason != null) return original.undecidedReason;
         for (SingleViewResult tv : translatedViews) {
             if (tv.undecidedReason != null) return tv.undecidedReason;

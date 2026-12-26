@@ -8,7 +8,9 @@ import java.util.*;
 
 /** Bounded per-layer tuple evaluator aligned with {@link PolicyLookup} and {@link HopPolicyEvaluator#policyTargets}. */
 public final class ZoneMatrixOrderedLayerLookup {
-    private record LayerEntry(Section section, Rule rule, Match match, int layer, boolean universalInstallOn, Set<String> installRefs) {}
+    /** {@code prior}: the cluster bound of a rule without a full match, else null ({@link PolicyNormalization#clusterPrior}). */
+    private record LayerEntry(Section section, Rule rule, Match match, int layer, boolean universalInstallOn, Set<String> installRefs,
+            Partial prior) {}
     private final PolicySnapshot snapshot;
     private final List<Integer> layers;
     private final List<LayerEntry> entries;
@@ -22,9 +24,15 @@ public final class ZoneMatrixOrderedLayerLookup {
     }
 
     static ZoneMatrixOrderedLayerLookup build(PolicySnapshot snapshot, Set<Integer> orderedLayers) {
+        return build(snapshot, orderedLayers, Map.of());
+    }
+
+    static ZoneMatrixOrderedLayerLookup build(PolicySnapshot snapshot, Set<Integer> orderedLayers,
+            Map<String, ClusterMemberBounds.Bound> memberBounds) {
         Budget budget = new Budget(PolicyHygiene.RULE_WORK * 4);
         try {
             Resolver resolver = new Resolver(snapshot.objects(), budget);
+            Resolver priorResolver = new Resolver(snapshot.objects(), budget.side()).bounded(memberBounds);
             CpLayers cpLayers = new CpLayers();
             List<LayerEntry> entries = new ArrayList<>();
             Set<String> inlineParents = new HashSet<>();
@@ -48,7 +56,8 @@ public final class ZoneMatrixOrderedLayerLookup {
                                 || HopPolicyEvaluator.policyTargets(o));
                     });
                     entries.add(new LayerEntry(section, r, m, section.parentRuleId() == null ? layer : -1,
-                            universal, Set.copyOf(install)));
+                            universal, Set.copyOf(install),
+                            m.problem() == null ? null : PolicyNormalization.clusterPrior(snapshot, section, r, priorResolver)));
                 }
             }
             return new ZoneMatrixOrderedLayerLookup(snapshot, List.copyOf(orderedLayers), List.copyOf(entries), false);
@@ -143,6 +152,9 @@ public final class ZoneMatrixOrderedLayerLookup {
             budget.spend();
             if (!Objects.equals(entry.section.parentRuleId(), parentRuleId)) continue;
             if (parentRuleId == null && entry.layer != layer) continue;
+            // A rule whose cluster bound does not hold this source or destination cannot match it: pass over it.
+            if (entry.prior != null && (entry.prior.selectors().get(0) != null && !coversPoint(entry.prior.selectors().get(0), "ipv4", srcIp, budget)
+                    || entry.prior.selectors().get(1) != null && !coversPoint(entry.prior.selectors().get(1), "ipv4", dstIp, budget))) continue;
 
             String problem = entry.match.problem();
             // PolicyNormalization.normalize(..., true) marks non-"RESOLVED" install-on (such as "Policy Targets",

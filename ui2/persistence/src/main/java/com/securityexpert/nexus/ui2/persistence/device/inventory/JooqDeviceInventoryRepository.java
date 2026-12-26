@@ -249,6 +249,22 @@ public final class JooqDeviceInventoryRepository implements DeviceInventoryRepos
                 .toList());
     }
 
+    @Override
+    public List<InventoryRun> findLatestRunHeaders(List<String> deviceIds) {
+        if (deviceIds.isEmpty()) {
+            return List.of();
+        }
+        return transactionBoundary.inTransaction(dsl -> dsl.fetch(
+                "select distinct on (device_id) run_id, device_id, job_id, collected_at, context_count, virtual_systems "
+                        + "from device_inventory_run where device_id in ({0}) order by device_id, collected_at desc",
+                org.jooq.impl.DSL.list(deviceIds.stream().map(org.jooq.impl.DSL::val).toList())).stream()
+                .map(row -> new InventoryRun(row.get("run_id", String.class), row.get("device_id", String.class),
+                        row.get("job_id", String.class), row.get("collected_at", Timestamp.class).toInstant(),
+                        row.get("context_count", Integer.class), List.of(), List.of(),
+                        Optional.ofNullable(row.get("virtual_systems", String.class))))
+                .toList());
+    }
+
     private static InventoryRun assemble(DSLContext dsl, Record runRow) {
         String runId = runRow.get("run_id", String.class);
 

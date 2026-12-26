@@ -121,7 +121,7 @@ class TufinRuleQueryServiceTest {
                 "destinationNegated", "destinationZones", "sourceZoneType", "destinationZoneType", "ownNetworks", "openPorts",
                 "opensNonWeb", "services", "serviceNegated", "applications", "urlCategories", "sourceMembers",
                 "destinationMembers", "serviceMembers", "coveringDrop", "comment", "askedSources", "askedDestinations",
-                "defaultPortsReadAt", "unknownPortApplications"),
+                "defaultPortsReadAt", "unknownPortApplications", "users"),
                 List.copyOf(row.keySet()));
         assertEquals("synthetic-rule-name", row.get("ruleName"));
         assertEquals(List.of("tcp/443"), row.get("openPorts"));

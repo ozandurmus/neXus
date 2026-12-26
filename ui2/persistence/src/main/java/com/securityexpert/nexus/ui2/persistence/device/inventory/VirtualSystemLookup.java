@@ -2,11 +2,14 @@ package com.securityexpert.nexus.ui2.persistence.device.inventory;
 
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.HashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.function.Function;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -15,7 +18,8 @@ import com.securityexpert.nexus.ui2.persistence.device.DeviceSummaryRecord;
 
 /**
  * A Check Point virtual system found by the exact name its gateways report for it ({@code Name (VSID n)} in the latest
- * inventory run). The one rule for the rule queries and Source reach (its networks and its topology unit): the name must be
+ * inventory run). The one rule for the rule queries, Source reach (its networks and its topology unit) and the path
+ * analysis policy binding: the name must be
  * reported by the members of exactly one cluster or standalone gateway, each with the same VSID. No pattern match and no
  * guessed VSID. Lives for one run.
  */
@@ -67,6 +71,15 @@ public final class VirtualSystemLookup {
     public List<Reporting> reports(String name) {
         return reported.getOrDefault(name, List.of()).stream().map(r -> new Reporting(r.deviceId(), r.vsid()))
                 .toList();
+    }
+
+    /** The names these gateways report for this VSID; more than one means they do not agree on it. */
+    public Set<String> namesReportedBy(Collection<String> deviceIds, String vsid) {
+        Set<String> names = new LinkedHashSet<>();
+        reported.forEach((name, found) -> {
+            if (found.stream().anyMatch(r -> r.vsid().equals(vsid) && deviceIds.contains(r.deviceId()))) names.add(name);
+        });
+        return names;
     }
 
     /** Empty: no such name, or two unrelated owners or two VSIDs report it. */

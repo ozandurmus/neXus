@@ -5,6 +5,7 @@ import java.util.Optional;
 
 import com.securityexpert.nexus.ui2.persistence.policy.PolicyCollectionRepository;
 import com.securityexpert.nexus.ui2.policy.PolicySnapshot;
+import com.securityexpert.nexus.ui2.service.policy.ClusterMemberBounds;
 import com.securityexpert.nexus.ui2.policy.PolicySnapshot.PolicyObject;
 import java.util.Map;
 
@@ -32,11 +33,32 @@ public interface PathPolicyCatalog {
         return null;
     }
 
+    /**
+     * The cluster members' address bounds for one query at {@code now}, so the inventory is read once per query; none when a
+     * catalog has no inventory.
+     */
+    default ClusterMemberBounds clusterBounds(java.time.Instant now) {
+        return ClusterMemberBounds.none();
+    }
+
     /** How far ahead a schedule end counts as "expiring" for one query (the stored setting); the default 14 days when a catalog does not know it. */
     default java.time.Duration expiringHorizon() {
         return com.securityexpert.nexus.ui2.policy.PolicySchedule.DEFAULT_EXPIRING_HORIZON;
     }
 
+    /**
+     * The Check Point virtual systems of the stored inventory, read when a query meets one (run headers only). Empty: this
+     * catalog holds no inventory, so no policy is tied by name.
+     */
+    default Optional<VirtualSystemTie.Estate> virtualSystems() {
+        return Optional.empty();
+    }
+
     /** The recorded serial of an enrolled Palo Alto firewall, only when it is unique both ways; empty = UNKNOWN. */
     Optional<String> panSerial(String deviceId);
+
+    /** Whether the policy's manager no longer delivers it (a caveat on the hop, never a verdict). */
+    default boolean notDelivered(String policyId) {
+        return false;
+    }
 }

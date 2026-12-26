@@ -12,6 +12,7 @@ import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -362,14 +363,15 @@ class PathMiddleTest {
     }
 
     @Test
-    void aReadDeviceHoldsItsAddressWithoutAnyRecordAndOnlyUsedAddressesAreDrawn() {
+    void aReadDeviceHoldsItsAddressWithoutAnyRecordAndOnlyUsedAddressesAreGateways() {
         firewall("a", "cl-a", 11, usual());
         reads.add(readSwitch("dev-s", "SW-TANGO-07", held(OUT + "/24")));
         reads.add(readSwitch("dev-u", "SW-UNUSED-01", held("198.51.100.250/24")));
 
         var found = middle(List.of());
         assertTrue(found.built(), "a device read alone says what stands there");
-        assertEquals(1, found.devices().size());
+        assertEquals(2, found.devices().size(), "the one nobody sends to stands in the network too");
+        assertEquals(List.of(OUT), found.gateways().stream().map(PathMiddle.Gateway::address).toList());
         assertEquals("DEVICE_READ", holder(found, OUT).evidence());
         assertEquals("switch", holder(found, OUT).kind());
         assertEquals(List.of("SW-TANGO-07"), holder(found, OUT).members());
@@ -422,7 +424,10 @@ class PathMiddleTest {
     void anAddressHeldOnAnotherNetworkIsNotThisGateway() {
         firewall("a", "cl-a", 11, usual());
         reads.add(readSwitch("dev-s", "SW-TANGO-07", held(OUT + "/30")));
-        assertFalse(middle(List.of()).built());
+        var found = middle(List.of());
+        assertEquals(List.of(), found.gateways());
+        assertEquals(List.of("ts-out"), found.networksOf().stream().map(PathMiddle.NetworkOf::networkId).toList(),
+                "its smaller network lies in that one");
     }
 
     @Test
@@ -593,7 +598,10 @@ class PathMiddleTest {
         var found = middle(records(2, fw("a"), sw("SW-BRAVO-01")));
 
         assertEquals(List.of(), found.gateways());
-        assertEquals(List.of(), found.devices(), "the records decide nothing either");
+        assertEquals(List.of("SW-TANGO-01", "SW-TANGO-02"),
+                found.devices().stream().flatMap(d -> d.members().stream()).toList(), "both stand there, neither holds it");
+        assertEquals(0, found.devices().stream().mapToInt(PathMiddle.Device::records).sum(),
+                "the records decide nothing either");
         assertEquals(List.of(new PathMiddle.Unheld(OUT, "198.51.100.0/24", List.of("SW-TANGO-01", "SW-TANGO-02"), 2)),
                 found.unheld());
         assertEquals(Map.of("two_read_devices", 1, "no_record", 1), found.leftOut(), "the inside next hop has neither");
@@ -650,9 +658,12 @@ class PathMiddleTest {
             assertFalse(text.contains(secret), text);
         }
         Map<?, ?> body = (Map<?, ?>) masked;
-        assertEquals("citrix_adc", first(body, "devices").get("vendor"));
-        assertEquals("DEVICE_READ", first(body, "devices").get("evidence"));
-        assertTrue(first(body, "devices").get("name").toString().startsWith("UNKNOWN-HOST-"));
+        Map<?, ?> balancer = ((List<?>) ((Map<?, ?>) body.get("middle")).get("devices")).stream()
+                .map(d -> (Map<?, ?>) d).filter(d -> "load_balancer".equals(String.valueOf(d.get("kind")))).findFirst()
+                .orElseThrow();
+        assertEquals("citrix_adc", balancer.get("vendor"));
+        assertEquals("DEVICE_READ", balancer.get("evidence"));
+        assertTrue(balancer.get("name").toString().startsWith("UNKNOWN-HOST-"));
         assertEquals(2, ((List<?>) first(body, "unheld").get("against")).size());
     }
 
@@ -993,7 +1004,416 @@ class PathMiddleTest {
         verify(store, times(1)).newestPathRecords(PathMiddleService.MAX_RECORDS);
     }
 
+    // ------------------------------------------------------------------ a read device stands in a network
+
+    private static MiddleReadSource.Held self(String address, boolean floating) {
+        return new MiddleReadSource.Held(Ipv4Prefix.parseHost(address).orElseThrow(), null, floating, false);
+    }
+
+    private static MiddleReadSource.Held service(String address) {
+        return new MiddleReadSource.Held(Ipv4Prefix.parseHost(address).orElseThrow(), null, false, true);
+    }
+
+    private static MiddleReadSource.NextHop to(String address, boolean defaultRoute) {
+        return new MiddleReadSource.NextHop(address, defaultRoute);
+    }
+
+    private static MiddleReadSource.Read balancer(String id, String name, List<MiddleReadSource.NextHop> nextHops,
+            int otherDomain, MiddleReadSource.Held... addresses) {
+        return new MiddleReadSource.Read(id, "load_balancer", "f5_bigip", Optional.of(name), READ, List.of(addresses),
+                nextHops, otherDomain);
+    }
+
+    private static void addsUp(PathMiddle.Result result) {
+        result.coverage().forEach(c -> assertEquals(c.read(),
+                c.drawn() + c.notDrawn().values().stream().mapToInt(Integer::intValue).sum(), c.kind()));
+    }
+
+    @Test
+    void aLoadBalancerInsideAFirewallsNetworkIsAttachedThoughNobodyRoutesToIt() {
+        firewall("a", "cl-a", 11, usual());
+        reads.add(balancer("dev-f5", "LB-TANGO-01", List.of(to("192.0.2.11", true), to("192.0.2.200", false)), 0,
+                self("192.0.2.50/24", false), service("198.51.100.77")));
+        var found = middle(List.of());
+
+        assertEquals(1, found.devices().size());
+        assertEquals(PathMiddle.DEVICE_READ, found.devices().get(0).evidence());
+        assertEquals(List.of(), found.gateways());
+        assertEquals(List.of(new PathMiddle.NetworkOf("md-1", "ts-in", "192.0.2.50", "DEVICE_READ", false)),
+                found.networksOf(), "the virtual server address alone puts it in no network");
+        assertEquals(List.of(new PathMiddle.NextHopOf("md-1", "192.0.2.11", "a", true),
+                new PathMiddle.NextHopOf("md-1", "192.0.2.200", null, false)), found.nextHops());
+        assertEquals(List.of(new PathMiddle.Link("md-1", "a", 0)), found.links());
+        assertEquals(List.of(new PathMiddle.Coverage("load_balancer", 1, 1, Map.of())), found.coverage());
+    }
+
+    @Test
+    void twoUnitsWithOneFloatingAddressOnOneNetworkAreOneObject() {
+        firewall("a", "cl-a", 11, usual());
+        reads.add(balancer("dev-f5b", "LB-TANGO-02", List.of(), 0, self("192.0.2.22/24", false),
+                self("192.0.2.20/24", true)));
+        reads.add(balancer("dev-f5a", "LB-TANGO-01", List.of(), 0, self("192.0.2.21/24", false),
+                self("192.0.2.20/24", true)));
+        var found = middle(List.of());
+
+        assertEquals(1, found.devices().size());
+        assertEquals(List.of("LB-TANGO-01", "LB-TANGO-02"), found.devices().get(0).members());
+        assertFalse(found.devices().get(0).shownTogether(), "proven, not a drawing choice");
+        assertEquals(List.of("192.0.2.20 true", "192.0.2.21 false", "192.0.2.22 false"),
+                found.networksOf().stream().map(n -> n.address() + " " + n.floating()).toList());
+        assertEquals(List.of(new PathMiddle.Coverage("load_balancer", 2, 2, Map.of())), found.coverage());
+    }
+
+    @Test
+    void anEqualPrivateNetworkInTwoSitesIsAmbiguousUntilAnotherNetworkSaysTheSite() {
+        segments.add(segment("p-a", "198.18.0.0/24"));
+        segments.add(segment("p-b", "198.18.0.0/24"));
+        unit("a", "check_point", "cl-a", List.of());
+        attach("a", "p-a", "eth1", "198.18.0.11", "cluster_virtual");
+        attach("a", "ts-in", "eth2", "192.0.2.11", "cluster_virtual");
+        unit("b", "check_point", "cl-b", List.of());
+        attach("b", "p-b", "eth1", "198.18.0.12", "cluster_virtual");
+        attach("b", "ts-out", "eth2", "198.51.100.12", "cluster_virtual");
+        var sites = List.of(new PathMiddle.Site(Ipv4Prefix.parse("192.0.2.0/24").orElseThrow(), "Alpha"),
+                new PathMiddle.Site(Ipv4Prefix.parse("198.51.100.0/24").orElseThrow(), "Bravo"));
+        reads.add(balancer("dev-f5", "LB-TANGO-01", List.of(), 0, self("198.18.0.100/24", false)));
+
+        var unknown = middle(List.of(), sites);
+        assertEquals(List.of(), unknown.devices());
+        assertEquals(List.of(), unknown.networksOf());
+        assertEquals(List.of(new PathMiddle.Coverage("load_balancer", 1, 0, Map.of("AMBIGUOUS_NETWORK", 1))),
+                unknown.coverage());
+
+        reads.set(0, balancer("dev-f5", "LB-TANGO-01", List.of(), 0, self("198.18.0.100/24", false),
+                self("192.0.2.100/24", false)));
+        assertEquals(List.of("p-a", "ts-in"),
+                middle(List.of(), sites).networksOf().stream().map(PathMiddle.NetworkOf::networkId).toList());
+    }
+
+    @Test
+    void aNextHopASwitchHoldsIsFoundAndLinksTheTwo() {
+        firewall("a", "cl-a", 11, usual());
+        reads.add(readSwitch("dev-sw", "SW-TANGO-01", held("192.0.2.2/24")));
+        reads.add(new MiddleReadSource.Read("dev-ns", "load_balancer", "citrix_adc", Optional.of("NS-TANGO-01"), READ,
+                List.of(self("192.0.2.60/24", false)), List.of(to("192.0.2.2", true)), 0));
+        var found = middle(List.of());
+
+        assertEquals(List.of("switch", "load_balancer"), found.devices().stream().map(PathMiddle.Device::kind).toList());
+        assertEquals(List.of(new PathMiddle.NextHopOf("md-2", "192.0.2.2", "md-1", true)), found.nextHops());
+        assertEquals(List.of(new PathMiddle.Link("md-1", "md-2", 0, 1)), found.links());
+    }
+
+    @Test
+    void everyReadDeviceIsCountedAsDrawnOrWithOneReason() {
+        firewall("a", "cl-a", 11, usual());
+        reads.add(balancer("dev-1", "LB-TANGO-01", List.of(), 0, self("192.0.2.50/28", false)));
+        reads.add(balancer("dev-2", "LB-TANGO-02", List.of(), 0, self("203.0.113.130/25", false)));
+        reads.add(balancer("dev-3", "LB-TANGO-03", List.of(), 0, service("192.0.2.51")));
+        reads.add(balancer("dev-4", "LB-TANGO-04", List.of(), 2));
+        reads.add(readSwitch("dev-5", "SW-TANGO-01"));
+        var found = middle(List.of());
+
+        assertEquals(1, found.devices().size());
+        assertEquals(List.of(new PathMiddle.Coverage("switch", 1, 0, Map.of("NO_ADDRESS", 1)),
+                new PathMiddle.Coverage("load_balancer", 4, 1,
+                        Map.of("NO_NETWORK_IN_MAP", 1, "NO_ADDRESS", 1, "OTHER_ROUTE_DOMAIN", 1))), found.coverage());
+        addsUp(found);
+    }
+
+    @Test
+    void theStandingDevicesChangeNothingInThePathEnginesAnswerAndAreMaskedForAiview() {
+        firewall("a", "cl-a", 11, usual());
+        reads.add(balancer("dev-f5", "LB-TANGO-01", List.of(to("192.0.2.11", true)), 1, self("192.0.2.50/24", false)));
+        TopologyGraph graph = graph();
+        PathQuery query = PathQuery.of(SOURCE, DESTINATION, "tcp", 443).withIngress("a", null);
+        String before = PathEngine.analyze(graph, HopPolicySource.NONE, query, READ).toString();
+        var store = mock(AccessPathStore.class);
+        when(store.pathRecordStamp()).thenReturn(new AccessPathStore.PathRecordStamp(0, null));
+        byte[] key = new byte[32];
+        var names = new TopologyNamePseudonymizer(key);
+        var ips = new SubnetPreservingIpMasker(key);
+        var service = new PathMiddleService(store, () -> n -> PathFirewallRules.Identifiers.NONE, null, names, ips,
+                source(reads));
+
+        Object masked = new PrivacyMaskingResponseBodyAdvice(ips, names)
+                .maskObject(TopologyView.map(Optional.of(graph), service, true), null);
+        assertEquals(before, PathEngine.analyze(graph, HopPolicySource.NONE, query, READ).toString());
+
+        String text = masked.toString();
+        assertFalse(text.contains("LB-TANGO-01"), text);
+        assertFalse(text.contains("192.0.2."), text);
+        Map<?, ?> body = (Map<?, ?>) masked;
+        assertEquals("ts-in", String.valueOf(first(body, "networks_of").get("network_id")));
+        assertEquals("a", String.valueOf(first(body, "next_hops").get("holder_id")));
+        assertEquals(true, first(body, "next_hops").get("default"));
+        assertEquals("load_balancer", String.valueOf(first(body, "coverage").get("kind")));
+        assertEquals(1, first(body, "coverage").get("drawn"));
+        assertEquals("f5_bigip", String.valueOf(first(body, "devices").get("vendor")));
+        assertEquals(String.valueOf(first(body, "next_hops").get("device_id")),
+                String.valueOf(first(body, "devices").get("id")));
+    }
+
+    // ------------------------------------------------------------------ a load balancer behind its default gateway
+
+    /** A network that no firewall of the estate holds an address on. */
+    private static final String BEHIND = "198.18.5.1";
+
+    private static MiddleReadSource.Read fabric(String id, String name, MiddleReadSource.Held... addresses) {
+        return readDevice(id, "aci", "cisco_apic", name, addresses);
+    }
+
+    private static MiddleReadSource.Read behindFabric(String id, String name, String address, String gateway) {
+        return balancer(id, name, List.of(to(gateway, true)), 0, self(address + "/24", false));
+    }
+
+    private static List<String> attached(PathMiddle.Result result) {
+        return result.devices().stream().map(d -> d.kind() + " " + d.attachedBy()).toList();
+    }
+
+    @Test
+    void aLoadBalancerBehindAFabricGatewayIsAttachedToTheFabric() {
+        firewall("a", "cl-a", 11, usual());
+        reads.add(behindFabric("dev-f5", "LB-TANGO-01", "198.18.5.10", BEHIND));
+        reads.add(fabric("dev-apic", "APIC-TANGO-01", held(BEHIND + "/24")));
+        reads.add(fabric("dev-apic2", "APIC-TANGO-02", held("198.18.9.1/24")));
+        var found = middle(List.of());
+
+        assertTrue(found.built());
+        assertEquals(List.of("aci null", "load_balancer DEFAULT_GATEWAY"), attached(found),
+                "the fabric is drawn for the balancer it holds; the one that holds none is not");
+        assertEquals(List.of(new PathMiddle.Link("md-1", "md-2", 0, 1)), found.links());
+        assertEquals(List.of(new PathMiddle.NextHopOf("md-2", BEHIND, "md-1", true)), found.nextHops());
+        assertEquals(List.of(), found.networksOf());
+        assertEquals(List.of(new PathMiddle.Coverage("aci", 2, 1, Map.of("NO_NETWORK_IN_MAP", 1)),
+                new PathMiddle.Coverage("load_balancer", 1, 1, Map.of())), found.coverage());
+        addsUp(found);
+    }
+
+    @Test
+    void theSameDefaultGatewayInTwoFabricsDecidesNothing() {
+        firewall("a", "cl-a", 11, usual());
+        reads.add(behindFabric("dev-f5", "LB-TANGO-01", "198.18.5.10", BEHIND));
+        reads.add(fabric("dev-apic", "APIC-TANGO-01", held(BEHIND + "/24")));
+        reads.add(fabric("dev-apic2", "APIC-TANGO-02", held(BEHIND + "/24")));
+        var found = middle(List.of());
+
+        assertEquals(List.of(), found.devices());
+        assertEquals(List.of(new PathMiddle.Coverage("aci", 2, 0, Map.of("NO_NETWORK_IN_MAP", 2)),
+                new PathMiddle.Coverage("load_balancer", 1, 0, Map.of("AMBIGUOUS_NETWORK", 1))), found.coverage());
+    }
+
+    @Test
+    void aFirewallThatHoldsTheDefaultGatewaySaysWhichOfTwoEqualNetworksItIs() {
+        segments.add(segment("p-a", "198.18.0.0/24"));
+        segments.add(segment("p-b", "198.18.0.0/24"));
+        unit("a", "check_point", "cl-a", List.of());
+        attach("a", "p-a", "eth1", "198.18.0.11", "cluster_virtual");
+        unit("b", "check_point", "cl-b", List.of());
+        attach("b", "p-b", "eth1", "198.18.0.12", "cluster_virtual");
+        reads.add(behindFabric("dev-f5", "LB-TANGO-01", "198.18.0.100", "198.18.0.11"));
+        var found = middle(List.of());
+
+        assertEquals(List.of("load_balancer DEFAULT_GATEWAY"), attached(found));
+        assertEquals(List.of(new PathMiddle.Link("md-1", "a", 0)), found.links());
+        assertEquals(List.of(new PathMiddle.NextHopOf("md-1", "198.18.0.11", "a", true)), found.nextHops());
+        assertEquals(List.of(new PathMiddle.Coverage("load_balancer", 1, 1, Map.of())), found.coverage());
+    }
+
+    @Test
+    void aLoadBalancerWithANetworkAndAGatewayStaysAttachedByTheNetwork() {
+        firewall("a", "cl-a", 11, usual());
+        reads.add(behindFabric("dev-f5", "LB-TANGO-01", "192.0.2.50", IN));
+        reads.add(fabric("dev-apic", "APIC-TANGO-01", held(IN + "/24")));
+        // A gateway the firewalls send to, with no network of its own: its default gateway is elsewhere.
+        reads.add(balancer("dev-ns", "NS-TANGO-02", List.of(to(BEHIND, true)), 0, held(OUT),
+                self("198.18.5.20/24", false)));
+        reads.add(fabric("dev-apic2", "APIC-TANGO-02", held(BEHIND + "/24")));
+        var found = middle(List.of());
+
+        assertEquals(List.of("aci NETWORK", "aci null", "load_balancer NETWORK", "load_balancer NETWORK"),
+                attached(found), "the second fabric is drawn for the network it shares, not for a default gateway");
+        assertEquals(List.of("ts-in"),
+                found.networksOf().stream().map(PathMiddle.NetworkOf::networkId).distinct().toList());
+    }
+
+    @Test
+    void aDefaultGatewayThatNobodyReadHoldsIsCountedWithItsReason() {
+        firewall("a", "cl-a", 11, usual());
+        reads.add(behindFabric("dev-1", "LB-TANGO-01", "198.18.5.10", BEHIND));
+        reads.add(behindFabric("dev-2", "LB-TANGO-02", "198.18.6.10", "198.18.6.1"));
+        reads.add(balancer("dev-3", "LB-TANGO-03", List.of(to("198.18.7.1", false)), 0, self("198.18.7.10/24", false)));
+        // The same address on a smaller network is not this gateway.
+        reads.add(fabric("dev-apic", "APIC-TANGO-01", held("198.18.6.1/30")));
+        var found = middle(List.of());
+
+        assertEquals(List.of(), found.devices());
+        assertEquals(List.of(new PathMiddle.Coverage("aci", 1, 0, Map.of("NO_NETWORK_IN_MAP", 1)),
+                new PathMiddle.Coverage("load_balancer", 3, 0,
+                        Map.of("DEFAULT_GATEWAY_NOT_READ", 2, "NO_NETWORK_IN_MAP", 1))), found.coverage());
+        addsUp(found);
+    }
+
+    @Test
+    void attachingByDefaultGatewayChangesNothingInThePathEnginesAnswerAndIsMaskedForAiview() {
+        firewall("a", "cl-a", 11, usual());
+        reads.add(behindFabric("dev-f5", "LB-TANGO-01", "198.18.5.10", BEHIND));
+        reads.add(fabric("dev-apic", "APIC-TANGO-01", held(BEHIND + "/24")));
+        TopologyGraph graph = graph();
+        PathQuery query = PathQuery.of(SOURCE, DESTINATION, "tcp", 443).withIngress("a", null);
+        String before = PathEngine.analyze(graph, HopPolicySource.NONE, query, READ).toString();
+        var store = mock(AccessPathStore.class);
+        when(store.pathRecordStamp()).thenReturn(new AccessPathStore.PathRecordStamp(0, null));
+        byte[] key = new byte[32];
+        var names = new TopologyNamePseudonymizer(key);
+        var ips = new SubnetPreservingIpMasker(key);
+        var service = new PathMiddleService(store, () -> n -> PathFirewallRules.Identifiers.NONE, null, names, ips,
+                source(reads));
+
+        Object masked = new PrivacyMaskingResponseBodyAdvice(ips, names)
+                .maskObject(TopologyView.map(Optional.of(graph), service, true), null);
+        assertEquals(before, PathEngine.analyze(graph, HopPolicySource.NONE, query, READ).toString());
+
+        String text = masked.toString();
+        assertFalse(text.contains("LB-TANGO-01") || text.contains("APIC-TANGO-01"), text);
+        assertFalse(text.contains("198.18.5."), text);
+        List<?> devices = (List<?>) ((Map<?, ?>) ((Map<?, ?>) masked).get("middle")).get("devices");
+        assertEquals("DEFAULT_GATEWAY", String.valueOf(((Map<?, ?>) devices.get(1)).get("attached_by")));
+    }
+
     private static Map<?, ?> first(Map<?, ?> body, String list) {
         return (Map<?, ?>) ((List<?>) ((Map<?, ?>) body.get("middle")).get(list)).get(0);
     }
+    // ------------------------------------------------------------------ links by the networks two devices share
+
+    private static MiddleReadSource.Held management(String address) {
+        return new MiddleReadSource.Held(Ipv4Prefix.parseHost(address).orElseThrow(), null, false, false, true, false);
+    }
+
+    private static MiddleReadSource.Held keepalive(String address) {
+        return new MiddleReadSource.Held(Ipv4Prefix.parseHost(address).orElseThrow(), null, false, false, false, true);
+    }
+
+    /** Every link as "first member - first member x shared networks". */
+    private static List<String> linkNames(PathMiddle.Result result) {
+        Map<String, String> names = result.devices().stream()
+                .collect(Collectors.toMap(PathMiddle.Device::id, d -> d.members().get(0)));
+        return result.links().stream()
+                .map(l -> names.get(l.a()) + " - " + names.get(l.b()) + " x" + l.sharedNetworks()).sorted().toList();
+    }
+
+    @Test
+    void twoSwitchesThatShareANetworkAreLinkedThoughNoFirewallIsThere() {
+        reads.add(readSwitch("dev-1", "SW-TANGO-01", held("198.18.0.1/30"), held("198.18.0.5/30")));
+        reads.add(readSwitch("dev-2", "SW-TANGO-02", held("198.18.0.2/30"), held("198.18.0.6/30")));
+        var found = middle(List.of());
+
+        assertEquals(List.of("SW-TANGO-01 - SW-TANGO-02 x2"), linkNames(found));
+        assertEquals(List.of(PathMiddle.DEVICE_READ, PathMiddle.DEVICE_READ),
+                found.devices().stream().map(PathMiddle.Device::evidence).toList());
+        assertEquals(Map.of("switch", 2), found.linked());
+        assertEquals(List.of(), found.otherSwitches());
+        assertEquals(List.of(), found.unreadLinks(), "both ends are read");
+    }
+
+    @Test
+    void aPairWithTwoNeighboursHasOneLineToEach() {
+        reads.add(readSwitch("dev-1", "SW-CORE-01", held("198.18.10.1/24"), virtual(10, "198.18.10.254/24"),
+                held("198.18.0.1/30")));
+        reads.add(readSwitch("dev-2", "SW-CORE-02", held("198.18.10.2/24"), virtual(10, "198.18.10.254/24"),
+                held("198.18.0.5/30")));
+        reads.add(readSwitch("dev-3", "SW-TANGO-07", held("198.18.0.2/30")));
+        reads.add(readSwitch("dev-4", "SW-TANGO-08", held("198.18.0.6/30")));
+        var found = middle(List.of());
+
+        assertEquals(List.of("SW-CORE-01 - SW-TANGO-07 x1", "SW-CORE-01 - SW-TANGO-08 x1"), linkNames(found));
+    }
+
+    @Test
+    void aManagementNetworkAKeepaliveContextAndAnAddressInTwoPlacesLinkNothing() {
+        reads.add(readSwitch("dev-1", "SW-TANGO-01", management("198.18.1.1/24")));
+        reads.add(readSwitch("dev-2", "SW-TANGO-02", management("198.18.1.2/24")));
+        reads.add(readSwitch("dev-3", "SW-TANGO-03", keepalive("198.18.2.1/30")));
+        reads.add(readSwitch("dev-4", "SW-TANGO-04", keepalive("198.18.2.2/30")));
+        // One address of the network held twice: it is used in several places.
+        reads.add(readSwitch("dev-5", "SW-TANGO-05", held("198.18.3.1/30")));
+        reads.add(readSwitch("dev-6", "SW-TANGO-06", held("198.18.3.2/30")));
+        reads.add(readSwitch("dev-7", "SW-TANGO-07", held("198.18.3.1/30")));
+        var found = middle(List.of());
+
+        assertEquals(List.of(), found.links());
+        assertEquals(List.of(), found.devices());
+        assertEquals(7, found.otherSwitches().size(), "not drawn, still listed");
+        assertEquals(Map.of(), found.linked());
+        assertEquals(List.of(), found.unreadLinks(), "none of these ends is a link nobody reads");
+    }
+
+    @Test
+    void theManagementNetworkPlacesOnlyADeviceThatHasNoOtherNetwork() {
+        firewall("a", "cl-a", 11, usual());
+        reads.add(readSwitch("dev-1", "SW-TANGO-01", management("192.0.2.40/24"), held("198.18.0.1/30")));
+        reads.add(readSwitch("dev-2", "SW-TANGO-02", management("192.0.2.41/24")));
+        var found = middle(List.of());
+
+        assertEquals(List.of(List.of("SW-TANGO-02")), found.devices().stream().map(PathMiddle.Device::members).toList());
+        assertEquals(List.of(new PathMiddle.NetworkOf("md-1", "ts-in", "192.0.2.41", "DEVICE_READ", false, true)),
+                found.networksOf());
+        assertEquals(List.of(List.of("SW-TANGO-01")),
+                found.otherSwitches().stream().map(PathMiddle.Device::members).toList());
+    }
+
+    @Test
+    void aPointToPointEndNobodyReadAnswersIsCountedOnItsDevice() {
+        reads.add(readSwitch("dev-1", "SW-TANGO-01", held("198.18.0.9/30"), held("198.18.0.13/30"),
+                held("198.18.0.14/30"), held("198.18.5.1/24"), held("198.18.0.16/31")));
+        var found = middle(List.of());
+
+        assertEquals(List.of(2), found.otherSwitches().stream().map(PathMiddle.Device::unreadLinks).toList());
+        assertEquals(List.of(
+                new PathMiddle.UnreadLink("md-1", "198.18.0.16", "198.18.0.16/31", List.of("198.18.0.17")),
+                new PathMiddle.UnreadLink("md-1", "198.18.0.9", "198.18.0.8/30", List.of("198.18.0.10"))),
+                found.unreadLinks().stream().sorted(Comparator.comparing(PathMiddle.UnreadLink::address)).toList(),
+                "not the link whose two ends it holds itself, nor a network larger than /29");
+        assertEquals(List.of(), found.devices(), "no device is invented for the far side");
+    }
+
+    @Test
+    void theSharedLinksAreMaskedForAiview() {
+        reads.add(readSwitch("dev-1", "SW-TANGO-01", held("198.18.0.1/30"), held("198.18.0.9/30")));
+        reads.add(readSwitch("dev-2", "SW-TANGO-02", held("198.18.0.2/30")));
+        reads.add(readSwitch("dev-3", "SW-TANGO-03", held("198.18.7.1/30")));
+        var store = mock(AccessPathStore.class);
+        when(store.pathRecordStamp()).thenReturn(new AccessPathStore.PathRecordStamp(0, null));
+        byte[] key = new byte[32];
+        var names = new TopologyNamePseudonymizer(key);
+        var ips = new SubnetPreservingIpMasker(key);
+        var service = new PathMiddleService(store, () -> n -> PathFirewallRules.Identifiers.NONE, null, names, ips,
+                source(reads));
+
+        Object masked = new PrivacyMaskingResponseBodyAdvice(ips, names)
+                .maskObject(TopologyView.map(Optional.of(graph()), service, true), null);
+        String text = masked.toString();
+        assertFalse(text.contains("SW-TANGO-"), text);
+        assertFalse(text.contains("198.18."), text);
+        Map<?, ?> body = (Map<?, ?>) masked;
+        assertEquals(1, first(body, "links").get("shared_networks"));
+        assertEquals("DEVICE_READ", String.valueOf(first(body, "links").get("evidence")));
+        assertEquals("md-1", String.valueOf(first(body, "unread_links").get("device_id")));
+        assertEquals(1, ((List<?>) ((Map<?, ?>) body.get("middle")).get("other_switches")).size());
+    }
+
+    @Test
+    void linksAndUnreadEndsStopAtTheLimitAndSayHowManyMore() {
+        reads.add(readSwitch("dev-1", "SW-TANGO-01", held("198.18.0.1/30"), held("198.18.0.5/30"),
+                held("198.18.0.9/30"), held("198.18.0.13/30")));
+        reads.add(readSwitch("dev-2", "SW-TANGO-02", held("198.18.0.2/30")));
+        reads.add(readSwitch("dev-3", "SW-TANGO-03", held("198.18.0.6/30")));
+        var found = PathMiddle.of(graph(), List.of(), n -> PathFirewallRules.Identifiers.NONE, List.of(), reads,
+                new PathMiddle.Limits(500, 1_000, 10_000, 1));
+
+        assertEquals(1, found.links().size());
+        assertEquals(1, found.cut().links());
+        assertEquals(1, found.unreadLinks().size());
+        assertEquals(1, found.unreadLinksCut());
+    }
+
 }

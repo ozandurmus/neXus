@@ -66,6 +66,23 @@ export interface PathSkippedRule {
   readonly rule_name?: string | null;
   readonly rule_identity?: string;
 }
+/** One candidate group pair of a fabric hop; the groups are stored pseudonym labels. */
+export interface PathFabricPair {
+  readonly source_group: string;
+  readonly destination_group: string;
+  readonly answer: string;
+  readonly reason: string | null;
+}
+/** What the fabric's contracts let through at one entry into a fabric VRF (PERMITTED / BLOCKED / PARTLY / UNKNOWN). */
+export interface PathFabricContracts {
+  readonly answer: string;
+  readonly reason: string | null;
+  /** The kinds of construct that are not proven absent (closed words). */
+  readonly not_read: readonly string[];
+  /** The first pairs only; `pair_count` is every pair asked. */
+  readonly pairs: readonly PathFabricPair[];
+  readonly pair_count: number;
+}
 export interface PathHop {
   readonly hop_index: number;
   readonly node_id: string;
@@ -100,6 +117,8 @@ export interface PathHop {
   /** Switch (`node_kind` ROUTER) and fabric (FABRIC_VRF) hops only: the name the device list shows and when its routes were read. */
   readonly hostname?: string | null;
   readonly evidence_collected_at?: string | null;
+  /** Only a fabric hop whose contracts were asked (contract evaluation on); it takes no part in any verdict. */
+  readonly fabric_contracts?: PathFabricContracts;
 }
 export interface PathReturnHop {
   readonly hop_index: number;
@@ -115,7 +134,14 @@ export interface PathReturnHop {
   readonly evidence_collected_at?: string | null;
 }
 export interface PathReturnBranch { readonly termination: string; readonly return_status: string; readonly hops: readonly PathReturnHop[] }
-export interface PathReturnPath { readonly return_status: string; readonly return_reason: string; readonly branches: readonly PathReturnBranch[] }
+/** A fabric without a route to the other end, not taken as a start next to a firewall: the answer's assumption. */
+export interface PathSetAside extends PathIngressCandidate {
+  readonly routing_context: string | null;
+  readonly device_id?: string | null;
+  readonly hostname?: string | null;
+  readonly evidence_collected_at?: string | null;
+}
+export interface PathReturnPath { readonly return_status: string; readonly return_reason: string; readonly branches: readonly PathReturnBranch[]; readonly set_aside?: readonly PathSetAside[] }
 export interface PathBranch {
   readonly branch_id: string;
   readonly verdict: string;
@@ -145,7 +171,7 @@ export interface PathResult {
   readonly ecmp_truncated: boolean;
   readonly asymmetric: boolean;
   readonly blocking_hop: PathHopRef | null;
-  readonly ingress: { readonly ingress_mode: string; readonly ingress_status: string; readonly candidates: readonly PathIngressCandidate[] };
+  readonly ingress: { readonly ingress_mode: string; readonly ingress_status: string; readonly candidates: readonly PathIngressCandidate[]; readonly set_aside?: readonly PathSetAside[] };
   readonly executive_summary: {
     readonly headline: string;
     readonly blocking_hops: readonly PathHopRef[];
@@ -420,6 +446,17 @@ export interface TopologyMiddleDevice {
   readonly evidence: "PATH_RECORDS" | "DEVICE_READ" | string;
   readonly records: number;
   readonly read_at: string | null;
+  /** What attaches it to the drawing; absent from an older server. */
+  readonly attached_by?: "NETWORK" | "DEFAULT_GATEWAY" | null;
+  /** Point-to-point ends whose other side no read device holds; absent from an older server. */
+  readonly unread_links?: number;
+}
+/** One such end. `other_addresses`: the far side's address where the network or a next hop says it. */
+export interface TopologyUnreadLink {
+  readonly device_id: string;
+  readonly address: string;
+  readonly network: string;
+  readonly other_addresses: readonly string[];
 }
 export interface TopologyMiddleGateway {
   readonly id: string;
@@ -452,7 +489,17 @@ export interface TopologyMiddle {
   readonly gateways: readonly TopologyMiddleGateway[];
   readonly attachments: readonly TopologyMiddleAttachment[];
   /** `a` is a middle id, `b` a middle id or a map node id. */
-  readonly links: readonly { readonly a: string; readonly b: string; readonly records: number }[];
+  readonly links: readonly {
+    readonly a: string;
+    readonly b: string;
+    readonly records: number;
+    /** Connected networks both hold an address in, and where the link comes from; absent from an older server. */
+    readonly shared_networks?: number;
+    readonly evidence?: "PATH_RECORDS" | "DEVICE_READ" | string;
+  }[];
+  /** Read switches that are not drawn, in the shape of `devices`; absent from an older server, as `unread_links`. */
+  readonly other_switches?: readonly TopologyMiddleDevice[];
+  readonly unread_links?: readonly TopologyUnreadLink[];
   readonly unit_sites: readonly { readonly node_id: string; readonly site: string }[];
   readonly standby_copies: readonly {
     readonly node_ids: readonly string[];
@@ -460,7 +507,35 @@ export interface TopologyMiddle {
     readonly same_addresses: number;
     readonly addresses: number;
   }[];
-  readonly cut: { readonly devices: number; readonly gateways: number; readonly attachments: number; readonly links: number };
+  /** A read device stands on a map network with this address of its own; absent on an older server, as the next two. */
+  readonly networks_of?: readonly {
+    readonly device_id: string;
+    readonly network_id: string;
+    readonly address: string;
+    readonly evidence: string;
+    readonly floating: boolean;
+    readonly management?: boolean;
+  }[];
+  /** Next hops of the read devices' own routes; `holder_id` is a middle id, a map node id, or null: not known. */
+  readonly next_hops?: readonly {
+    readonly device_id: string;
+    readonly address: string;
+    readonly holder_id: string | null;
+    readonly default: boolean;
+  }[];
+  /** Read devices by kind: `read` is `drawn` plus the counts of `not_drawn`, keyed by a closed reason. */
+  readonly coverage?: readonly {
+    readonly kind: string;
+    readonly read: number;
+    readonly drawn: number;
+    readonly not_drawn: Readonly<Record<string, number>>;
+    /** Of those read, how many have a known link to a firewall or a device. */
+    readonly linked?: number;
+  }[];
+  readonly cut: {
+    readonly devices: number; readonly gateways: number; readonly attachments: number; readonly links: number;
+    readonly networks_of?: number; readonly next_hops?: number; readonly other_switches?: number; readonly unread_links?: number;
+  };
 }
 export interface TopologyMapResponse {
   readonly status: "BUILT" | "NOT_BUILT" | string;

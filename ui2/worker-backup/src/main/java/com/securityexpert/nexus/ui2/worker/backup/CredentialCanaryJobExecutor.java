@@ -111,6 +111,10 @@ public final class CredentialCanaryJobExecutor {
             case ConnectResult.HostKeyRejected rejected -> {
                 return finish(jobId, leaseEpoch, attemptId, false, "credential_canary_host_key_rejected: " + rejected.reason());
             }
+            case ConnectResult.ConnectionClosed closed -> {
+                // No password was sent: no alert, and the backup is not held for this credential.
+                return finish(jobId, leaseEpoch, attemptId, false, "credential_canary_connection_closed: " + closed.reason());
+            }
             case ConnectResult.TimedOut timedOut -> {
                 return finish(jobId, leaseEpoch, attemptId, false, "credential_canary_timed_out: " + timedOut.reason());
             }

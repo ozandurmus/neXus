@@ -13,6 +13,8 @@ judged, so a ship pretest can reuse a PASS for that exact tree instead of runnin
 
 Exit codes (typed, so the runner never has to grep text):
    0 pass            10 a check failed          12 conflict with fresh main     20 held for the Product Owner
+A failed check, a conflict or an error wins over `held` (20): the held guarded path stays named in the report.
+
   30 no change       40 agent permission denied 41 agent infrastructure error   50 harness error (retry; never the lane's fault)
 
 Nothing here pushes, opens a PR or deploys, and it reaches a host only through the repository's own HOST-A test runner
@@ -2655,12 +2657,23 @@ def run_steps(ctx: Context) -> tuple:
                             "busy_s": round(sum(records[s["id"]]["duration_s"] for s in group_steps), 1)}
         groups["_block_wall_s"] = round(time.time() - begun, 1)
     results = [records[s["id"]] for s in steps]
-    exit_code = next((STATUS_EXIT[r["status"]] for r in results if r["status"] in STATUS_EXIT), EXIT_PASS)
+    exit_code = overall_exit(results)
     if ctx.terminated:
         exit_code = EXIT_HARNESS_ERROR
     ctx.extras["parallel"] = {"jobs": ctx.args.jobs, "pytest_workers": ctx.pytest_workers(), "cpu_count": os.cpu_count(),
                               "concurrent": ctx.concurrent, "groups": groups, "wall_s": round(time.time() - started, 1)}
     return results, exit_code
+
+
+def overall_exit(results: list) -> int:
+    """The run's exit code: the first stopping step in manifest order, except that a `fail`, `conflict` or `error` anywhere
+    wins over `held` -- a tree with a failed check is never only waiting for a person's approval (2026-12-26)."""
+    stopping = [r["status"] for r in results if r["status"] in STATUS_EXIT]
+    if not stopping:
+        return EXIT_PASS
+    if stopping[0] == "held":
+        return STATUS_EXIT[next((s for s in stopping if s in ("fail", "conflict", "error")), "held")]
+    return STATUS_EXIT[stopping[0]]
 
 
 def dry_run_plan(ctx: Context) -> dict:

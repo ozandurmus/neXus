@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.*;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.securityexpert.nexus.ui2.policy.PolicySnapshot;
 import com.securityexpert.nexus.ui2.policy.PolicySnapshot.*;
+import com.securityexpert.nexus.ui2.service.policy.ClusterMemberBounds;
 import com.securityexpert.nexus.ui2.service.policy.PolicyHygiene;
 import com.securityexpert.nexus.ui2.service.zonematrix.ZoneMatrixEvaluator.*;
 import com.securityexpert.nexus.ui2.service.zonematrix.ZoneMatrixService.*;
@@ -60,6 +61,10 @@ class ZoneMatrixCpGatewayObjectReasonTest {
 
     /** One rule gateway-object -> db on https, Accept, on a Check Point access layer. */
     private RuleEvaluation evaluate(PolicyObject sourceObject) {
+        return evaluate(sourceObject, Map.of());
+    }
+
+    private RuleEvaluation evaluate(PolicyObject sourceObject, Map<String, ClusterMemberBounds.Bound> memberBounds) {
         ZoneMatrixContent content = publish();
         Map<String, PolicyObject> objects = new LinkedHashMap<>();
         objects.put("obj-any", OBJ_ANY);
@@ -76,7 +81,8 @@ class ZoneMatrixCpGatewayObjectReasonTest {
                 "2026-12-09T08:00:00Z", "art-1", List.of(new Target(GW, "FW-TANGO-04", "", "IN_SYNC")));
         PolicySnapshot snap = new PolicySnapshot(meta,
                 List.of(new Section("s1", "Network", "CP access layer", null, List.of(rule))), objects);
-        EvaluationResult result = ZoneMatrixEvaluator.evaluate(snap, "v-1", 1, content, NOW);
+        EvaluationResult result = ZoneMatrixEvaluator.evaluate(snap, ZoneMatrixEvaluator.compile("v-1", 1, content), NOW,
+                memberBounds);
         return result.rules().stream().filter(r -> "r-1".equals(r.ruleId())).findFirst().orElseThrow();
     }
 
@@ -91,6 +97,28 @@ class ZoneMatrixCpGatewayObjectReasonTest {
             assertEquals(PolicyHygiene.GATEWAY_ADDRESSES_NOT_COMPLETE, ev.reason());
             assertTrue(ev.violatedCells().isEmpty(), "no violation is reported for the rule");
         }
+    }
+
+    @Test
+    @DisplayName("a cluster object bounded by its members is never compliant and keeps the named reason")
+    void clusterMemberBoundStaysNotEvaluableWithTheSameReason() {
+        var bound = Map.of("gwobj", new ClusterMemberBounds.Bound(List.of("192.0.2.10", "192.0.2.11"),
+                java.time.LocalDate.parse("2026-12-09")));
+        RuleEvaluation ev = evaluate(gateway("gateway", List.of(), "ipv4-address: 192.0.2.10"), bound);
+        assertEquals(OUTCOME_NOT_EVALUABLE, ev.outcome());
+        assertEquals(NEW_REASON, ev.reason());
+        assertTrue(ev.violatedCells().isEmpty(), "the bound proves no violation");
+        assertEquals(1, ev.touchedPairs().size(), "only the pair the cluster's addresses lie in");
+    }
+
+    @Test
+    @DisplayName("the production run catalog gives the inventory's cluster bounds; no catalog gives none")
+    void theProductionCatalogGivesTheClusterMemberBounds() {
+        var policies = org.mockito.Mockito.mock(com.securityexpert.nexus.ui2.service.policy.PolicyQueryService.class);
+        var bound = Map.of("gwobj", new ClusterMemberBounds.Bound(List.of("192.0.2.10"), java.time.LocalDate.parse("2026-12-09")));
+        org.mockito.Mockito.when(policies.memberBounds(org.mockito.ArgumentMatchers.any())).thenReturn(bound);
+        assertEquals(bound, ZoneMatrixService.memberBounds(ZoneMatrixRunService.catalogOf(policies), null));
+        assertTrue(ZoneMatrixService.memberBounds(null, null).isEmpty());
     }
 
     @Test

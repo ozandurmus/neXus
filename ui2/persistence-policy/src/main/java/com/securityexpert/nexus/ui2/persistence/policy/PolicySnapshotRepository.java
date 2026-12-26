@@ -348,6 +348,68 @@ public final class PolicySnapshotRepository {
                 return wrote;
             }));
     }
+    /**
+     * Whether the manager still delivers a stored Check Point or Palo Alto policy, derived from the collection's own rows.
+     * {@code status}: {@code NOT_DELIVERED} (a completed read after the stored time covered its container and did not bring it;
+     * {@code since} is the first such read), {@code DELIVERED} (no such read, and a completed read covered the container), or
+     * {@code NOT_KNOWN}. Palo Alto: only a whole-source read that completed without any warning proves absence (it lists every
+     * device group, each with a {@code policy_revision} row). Check Point: a domain read completely ({@code cp_policy_domain_run}
+     * COLLECTED) proves its own packages; a warning-free whole-source read without any row of the domain proves the domain gone.
+     * A failed, partial or domain-scoped read says nothing about other containers.
+     */
+    public record Delivery(String status, String since) {
+        public static final String DELIVERED = "DELIVERED", NOT_DELIVERED = "NOT_DELIVERED", NOT_KNOWN = "NOT_KNOWN";
+        public boolean notDelivered() { return NOT_DELIVERED.equals(status); }
+    }
+    /** By policy id, for every stored Check Point and Palo Alto policy. */
+    public java.util.Map<String, Delivery> delivery() { return deliveryRows(""); }
+    /** Empty for a policy that no manager delivers (not stored, or a firewall's own configuration). */
+    public Optional<Delivery> delivery(String policyId) {
+        return policyId.isEmpty() ? Optional.empty() : Optional.ofNullable(deliveryRows(policyId).get(policyId));
+    }
+    private java.util.Map<String, Delivery> deliveryRows(String policyId) {
+        java.util.Map<String, Delivery> read = transactions.inTransaction(db -> {
+            var out = new java.util.HashMap<String, Delivery>();
+            db.fetch("""
+                with reads as materialized (
+                    select r.source_id, r.domain_ref, j.job_id, j.submitted_at, coalesce(j.terminal_reason, '') = '' as clean
+                    from policy_collection_request r join jobs j on j.job_id = r.job_id
+                    where j.state = 'COMPLETED' and r.mode <> 'CONFIG_LOG_BACKFILL'
+                ), stored as (
+                    select policy_id, collected_at, metadata->>'sourceId' as source_id, metadata->>'containerId' as container,
+                        metadata->>'vendor' as vendor
+                    from policy_snapshot where metadata->>'vendor' in ('CP', 'PAN') and ({0} = '' or policy_id = {0})
+                )
+                select s.policy_id,
+                    (select to_char(min(j.submitted_at) at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') from reads j
+                     where j.source_id = s.source_id and j.submitted_at > s.collected_at and (
+                        (s.vendor = 'PAN' and j.domain_ref = '' and j.clean
+                            and exists (select 1 from policy_revision v where v.job_id = j.job_id)
+                            and not exists (select 1 from policy_revision v where v.job_id = j.job_id and v.container_ref = s.container))
+                        or (s.vendor = 'CP' and (
+                            exists (select 1 from cp_policy_domain_run d where d.job_id = j.job_id and d.domain_ref = s.container
+                                and d.status = 'COLLECTED' and d.complete)
+                            or (j.domain_ref = '' and j.clean
+                                and exists (select 1 from cp_policy_domain_run d where d.job_id = j.job_id)
+                                and not exists (select 1 from cp_policy_domain_run d where d.job_id = j.job_id and d.domain_ref = s.container)))))
+                    ) as since,
+                    exists (select 1 from reads j where j.source_id = s.source_id and (
+                        (s.vendor = 'PAN' and j.clean and exists (select 1 from policy_revision v where v.job_id = j.job_id
+                            and v.container_ref = s.container and v.complete))
+                        or (s.vendor = 'CP' and exists (select 1 from cp_policy_domain_run d where d.job_id = j.job_id
+                            and d.domain_ref = s.container and d.complete)))) as covered
+                from stored s
+                """, policyId).forEach(row -> {
+                    // A row without the answer's columns proves nothing about delivery.
+                    if (row.field("since") == null || row.field("covered") == null) return;
+                    String since = row.get("since", String.class);
+                    out.put(row.get("policy_id", String.class), since != null ? new Delivery(Delivery.NOT_DELIVERED, since)
+                        : new Delivery(Boolean.TRUE.equals(row.get("covered", Boolean.class)) ? Delivery.DELIVERED : Delivery.NOT_KNOWN, null));
+                });
+            return out;
+        });
+        return read == null ? java.util.Map.of() : read;
+    }
     /** Rule count of the stored snapshot and whether it has every rule; empty when none is stored. */
     public record RuleFacts(int rules, boolean ruleComplete) {}
     public Optional<RuleFacts> ruleFacts(String policyId) {

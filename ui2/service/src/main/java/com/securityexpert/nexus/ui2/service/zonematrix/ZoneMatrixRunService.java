@@ -12,6 +12,7 @@ import com.securityexpert.nexus.ui2.persistence.zonematrix.ZoneMatrixRunReposito
 import com.securityexpert.nexus.ui2.persistence.zonematrix.ZoneMatrixRunRepository.ResolvedByVersionFinding;
 import com.securityexpert.nexus.ui2.persistence.zonematrix.ZoneMatrixRunRepository.ResolvedFinding;
 import com.securityexpert.nexus.ui2.policy.PolicySnapshot;
+import com.securityexpert.nexus.ui2.service.policy.ClusterMemberBounds;
 import com.securityexpert.nexus.ui2.service.policy.HaPolicyPairing;
 import com.securityexpert.nexus.ui2.service.policy.PolicyQueryService;
 import com.securityexpert.nexus.ui2.service.policy.ZoneMatrixPolicyBridge;
@@ -610,10 +611,13 @@ public final class ZoneMatrixRunService implements AutoCloseable {
     /** The production policy catalog, read exactly as {@link ZoneMatrixService#evaluate} reads it. */
     public static PolicyCatalog catalogOf(PolicyQueryService policies) {
         if (policies == null) return null;
-        return new PolicyCatalog() {
+        return new ZoneMatrixService.InventoryPolicyCatalog() {
             @Override public List<Map<String, Object>> catalogViews() { return policies.catalogViews(); }
             @Override public Optional<PolicySnapshot> find(String policyId) {
                 return policies.find(policyId).map(s -> ZoneMatrixPolicyBridge.withDomainObjects(policies, s));
+            }
+            @Override public Map<String, ClusterMemberBounds.Bound> memberBounds(PolicySnapshot snapshot) {
+                return policies.memberBounds(snapshot);
             }
         };
     }
@@ -1421,7 +1425,7 @@ public final class ZoneMatrixRunService implements AutoCloseable {
                 ZoneMatrixEvaluator.CompiledVersion compiled = ZoneMatrixEvaluator.compile(
                         version.versionId(), version.number(), content(version));
                 if (failIfLimitExceeded(t0)) return;
-                result = ZoneMatrixEvaluator.evaluate(snapshot, compiled, clock.instant());
+                result = ZoneMatrixEvaluator.evaluate(snapshot, compiled, clock.instant(), ZoneMatrixService.memberBounds(catalog, snapshot));
             } catch (OutOfMemoryError oom) {
                 limitTripped.compareAndSet(null, FailureReason.HEAP_LIMIT);
                 failAndLog(runId, policy, version, FailureReason.HEAP_LIMIT, millisSince(t0),

@@ -11,7 +11,7 @@ import { formatStamp, relativeAge } from "../../ui-kit/time";
 import { useServerTableSort } from "../../ui-kit/tableSort";
 import { JobTranscriptDrawer } from "../../shared-domain/JobTranscriptDrawer";
 import { m3 } from "../../theme/m3Theme";
-import { cancelJob, listPolicies, getPolicyCollectionStatus, type PolicyCollectionMode, type PolicyCollectionStatus, listPolicySources, collectPolicies, type PolicyCollectionSource, getPolicy, downloadPolicyRules, getPolicyObject, type PolicyTarget, type PolicyMetadata, type PolicyDistinctRules, type PolicyObject, type PolicyRule, type PolicyPage, getPolicyRule, type PolicyRuleDetail } from "../../auth/adminApi";
+import { cancelJob, listPolicies, getPolicyCollectionStatus, type PolicyCollectionMode, type PolicyCollectionStatus, listPolicySources, collectPolicies, type PolicyCollectionSource, getPolicy, downloadPolicyRules, downloadAllPolicies, getPolicyObject, type PolicyTarget, type PolicyMetadata, type PolicyDistinctRules, type PolicyObject, type PolicyRule, type PolicyPage, getPolicyRule, type PolicyRuleDetail } from "../../auth/adminApi";
 
 import { useRuleLedger } from "./useRuleLedger";
 import { LOG_FILTER_UNAVAILABLE_SENTENCE, LOG_STATE_CHOICES, LOG_STATE_LABEL, hasRuleLedger, logFilterSentence, logStateRequest, type LogStateChoice } from "./ruleLedgerWords";
@@ -228,6 +228,8 @@ export interface ContainerSummary {
   policyIds: string[]; counts?: RuleCountTotals; gateways: string[]; collectedAt: string;
   /** The management server's reported sync state of every (package, target) pair, raw (UNKNOWN when it made no claim). */
   syncStates?: string[];
+  /** How many of the container's policies the manager no longer delivers. */
+  notDelivered?: number;
 }
 export function summarizeContainers(policies: readonly PolicyMetadata[]): ContainerSummary[] {
   const groups = new Map<string, PolicyMetadata[]>();
@@ -242,6 +244,7 @@ export function summarizeContainers(policies: readonly PolicyMetadata[]): Contai
       containerName: items[0].containerName, policyIds: items.map(p => p.id), gateways,
       syncStates: items.flatMap(p => p.targets.map(t => t.syncStatus)),
       counts: sumRuleCounts(items),
+      notDelivered: items.filter(p => p.delivery === "NOT_DELIVERED").length,
       collectedAt: stamps.length ? new Date(Math.max(...stamps)).toISOString() : "" };
   });
 }
@@ -334,7 +337,8 @@ function ContainerSummaryTable({ rows, sourceCount, now, open }: { rows: Contain
             return <TableRow key={row.key} hover>
               <TableCell scope="row">{name}</TableCell>
               <TableCell>{displayName(row.sourceName, "Management server")}<Typography variant="caption" display="block" sx={{ color: m3.onSurfaceVar }}>{vendorLabel(row.vendor)}</Typography></TableCell>
-              <TableCell>{row.policyIds.length}</TableCell>
+              <TableCell>{row.policyIds.length}
+                {!!row.notDelivered && <Typography variant="caption" display="block" sx={{ color: m3.warningInk }}>{row.notDelivered} no longer delivered by the manager</Typography>}</TableCell>
               <TableCell>{row.counts ? row.counts.access.toLocaleString("en-US") : "UNKNOWN"}
                 {row.counts && row.counts.inheritedAccess > 0 && <Typography variant="caption" display="block" sx={{ color: m3.onSurfaceVar }}>{row.counts.inheritedAccess.toLocaleString("en-US")} inherited</Typography>}</TableCell>
               <TableCell>{row.counts ? row.counts.nat.toLocaleString("en-US") : "UNKNOWN"}
@@ -385,6 +389,9 @@ export function PolicyScreen({ preview = false }: { preview?: boolean }) {
   const [selectingRules, setSelectingRules] = useState(false);
   const [exporting, setExporting] = useState(false);
   const [ruleExport, setRuleExport] = useState<{ busy: boolean; note: string }>({ busy: false, note: "" });
+  /** One choice for both downloads: object names only, or names and what the objects contain. */
+  const [exportContents, setExportContents] = useState(false);
+  const [allExport, setAllExport] = useState<{ busy: boolean; note: string }>({ busy: false, note: "" });
   const [bulkQueue, setBulkQueue] = useState<{ source: string; domain: string }[]>([]);
   const [canCollect, setCanCollect] = useState(false);
   const [canCancel, setCanCancel] = useState(false);
@@ -717,15 +724,29 @@ export function PolicyScreen({ preview = false }: { preview?: boolean }) {
     setRuleExport({ busy: true, note: "" });
     try {
       const request = rulesRequest(usage, hitDays, query, schedule, unusedDays);
-      const { blob, capped } = logState
-        ? await downloadPolicyRules(selected, request.q, request.hitFilter, request.days, ruleSortKey, ruleSortOrder, logState)
-        : await downloadPolicyRules(selected, request.q, request.hitFilter, request.days, ruleSortKey, ruleSortOrder);
+      const { blob, capped, cut } = await downloadPolicyRules(selected, request.q, request.hitFilter, request.days, ruleSortKey, ruleSortOrder, logState, exportContents);
       const url = URL.createObjectURL(blob), anchor = document.createElement("a");
       anchor.href = url; anchor.download = "policy-rules.csv"; anchor.click(); URL.revokeObjectURL(url);
-      setRuleExport({ busy: false, note: capped ? "The file holds the first 20000 rules; narrow the query" : "" });
+      setRuleExport({ busy: false, note: [capped ? "The file holds the first 20000 rules; narrow the query" : "",
+        cut ? "Some contents cells were too long; each says how many members it left out" : ""].filter(Boolean).join(". ") });
     } catch (failure) { setRuleExport({ busy: false, note: policyFailureText(failure, "Rules CSV could not be exported.") }); }
   };
   useEffect(() => { setRuleExport({ busy: false, note: "" }); }, [selected, query, usage, schedule, hitDays, unusedDays, logState]);
+  /** Every stored policy in one ZIP file, made by the server. */
+  const exportAll = async () => {
+    if (allExport.busy) return;
+    setAllExport({ busy: true, note: "Preparing the file…" });
+    try {
+      const url = URL.createObjectURL(await downloadAllPolicies(exportContents)), anchor = document.createElement("a");
+      anchor.href = url; anchor.download = "policies.zip"; anchor.click(); URL.revokeObjectURL(url);
+      setAllExport({ busy: false, note: "Downloaded. index.csv in the file lists every policy, including any that could not be read." });
+    } catch (failure) { setAllExport({ busy: false, note: policyFailureText(failure, "The policies could not be downloaded.") }); }
+  };
+  const contentChoice = (label: string) => <Select native size="small" value={exportContents ? "contents" : "names"}
+    onChange={event => setExportContents(event.target.value === "contents")} inputProps={{ "aria-label": label }} sx={{ fontSize: 13 }}>
+    <option value="names">names</option>
+    <option value="contents">names and contents</option>
+  </Select>;
   const activeJobs = jobs.filter(isRunning);
   const activeJobIds = activeJobs.map(job => job.jobId).join(",");
   useEffect(() => {
@@ -833,6 +854,7 @@ export function PolicyScreen({ preview = false }: { preview?: boolean }) {
         {headerMetadata && <Box component="section" aria-label="Snapshot" sx={{ display: "contents" }}>
           {data?.policyKind === "LOCAL_FIREWALL" && <Chip size="small" label="local firewall policy" />}
           <SnapshotFreshnessChip at={headerMetadata.collectedAt} now={now} sentence={false} />
+          {headerMetadata.deliveryNote && <Typography role="status" variant="caption" sx={{ color: m3.warningInk, fontWeight: 600 }}>{headerMetadata.deliveryNote}</Typography>}
           {headerFreshness && (headerFreshness.state === "stale" || headerFreshness.state === "old")
             && <Typography role="status" variant="caption" sx={{ color: freshnessColor(headerFreshness.state), fontWeight: 500 }}>{headerFreshness.reason}</Typography>}
           {headerMetadata.targets.length === 0 ? <Chip size="small" label="Unassigned" />
@@ -889,6 +911,12 @@ export function PolicyScreen({ preview = false }: { preview?: boolean }) {
             collectDisabled={collecting || !!activeJobIds || !!bulkQueue.length || !selectedPolicies.some(p => eligibleSources.has(p.sourceId))}
             onCollect={collectSelected} onExport={() => void exportSelected()} />
         </Stack>
+        <Stack direction="row" flexWrap="wrap" alignItems="center" gap={1} sx={{ mb: 1 }}>
+          <Button size="small" variant="outlined" disabled={!catalog.length || allExport.busy} onClick={() => void exportAll()}
+            title="One CSV file per stored policy and an index, in one ZIP file">Download all policies</Button>
+          {contentChoice("Content of all policies download")}
+        </Stack>
+        {allExport.note && <Typography role="status" variant="caption" display="block" sx={{ mb: 1 }}>{allExport.note}</Typography>}
         {!!bulkQueue.length && <Typography role="status" variant="caption" display="block" sx={{ mb: 1 }}>{bulkQueue.length} collection scopes waiting</Typography>}
         <Box sx={{ overflowY: "auto", maxHeight: "calc(100vh - 360px)" }}>
         {sources.map(source => {
@@ -960,6 +988,7 @@ export function PolicyScreen({ preview = false }: { preview?: boolean }) {
                       onClick={() => { setSelected(policy.id); setPage(0); setCollapsed(new Set()); setPickerOpen(false); }}>
                       <Box component="span" aria-label={dot.label} title={dot.title} data-freshness={dot.state} sx={{ width: 6, height: 6, borderRadius: "50%", bgcolor: dot.color, mr: 1, flexShrink: 0 }} />{displayName(policy.name, "Policy")}</Button>
                   </Stack><Typography variant="caption" sx={{ pl: 4 }}>{ruleCountsBrief(ruleCountsOf(policy))}</Typography>
+                    {policy.deliveryNote && <Typography variant="caption" display="block" sx={{ pl: 4, color: m3.warningInk }}>{policy.deliveryNote}</Typography>}
                     <Box sx={{ pl: 4 }}><LabelChips read={labelRead} kind="POLICY" id={policy.id} /></Box></Box>); })}
               </Box>;
             })}
@@ -1069,6 +1098,7 @@ export function PolicyScreen({ preview = false }: { preview?: boolean }) {
                 <Button size="small" onClick={() => { drawerRequest.current++; setDrawer({ history: true }); }}>Policy history</Button>
                 <Button size="small" disabled={!selected || data.total <= 0 || ruleExport.busy} onClick={() => void exportRules()}
                   title="Downloads every rule that matches the current query and filters (at most 20000) as a CSV file; read from the stored snapshot">Export CSV ({data.total} rules)</Button>
+                {contentChoice("CSV content")}
                 {ruleExport.note && <Typography role="status" variant="caption" sx={{ color: m3.onSurfaceVar }}>{ruleExport.note}</Typography>}
                 {/* The one pagination footer (post-release review 2026-10-20, N15): `1–200 of 870 rules`, the same buttons every table has. */}
                 <TableFooterBar page={{ offset: page * RULE_PAGE_SIZE, size: RULE_PAGE_SIZE, total: data.total, noun: "rules", onPage: offset => setPage(Math.floor(offset / RULE_PAGE_SIZE)) }} />

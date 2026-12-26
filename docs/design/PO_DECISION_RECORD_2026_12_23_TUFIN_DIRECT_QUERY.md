@@ -126,3 +126,14 @@ an access list without any interface, so the two internet queries answered `NOT 
    reason. An interface list that cannot be read, is empty or names no access list leaves the firewall as before.
 4. The firewall's line says that the binding came from the interface list, on the screen, in the export and in the command
    output (`accessListBindingsFrom`). Which interface faces the internet is decided as before from the Overwatch inventory.
+
+## Amendment 2026-12-26 -- every rule of a policy
+
+PO words given in chat on 2026-12-26 and recorded by the engineering session: "Tufin üzerinden tüm firewall politika paketlerinin
+csvsini çekip hazırla" and "Api üzerinden tüm politika paketlerini Export et" (take every policy package from Tufin over its API).
+
+- `overwatch-cli tufin-query --type ALL_RULES` lists every rule of the named firewalls and policy holders in order: permitting,
+  denying, disabled and user rules. It judges nothing, so a vendor without rule semantics here is listed too.
+- **No request is added.** It uses the rule, network object and service lists the rule queries already read, with the same
+  limits, pin and parallelism.
+- It is a command for a named actor, not a choice on the screen. The run is kept and masked for AIView like the other queries.

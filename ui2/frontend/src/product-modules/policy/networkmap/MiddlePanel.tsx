@@ -6,7 +6,7 @@ import { vendorLabel } from "../../../ui-kit/presenters";
 import { relativeAge } from "../../../ui-kit/time";
 import { MONO, m3 } from "../../../theme/m3Theme";
 import { Frame, PANEL_ROWS, Table } from "./MapSidePanel";
-import { holderWords } from "./SwitchCard";
+import { defaultHopWords, holderWords, standWords } from "./SwitchCard";
 import { UNKNOWN_KIND, hangsOn, kindWord, siteWord, type SwitchModel } from "./switchModel";
 
 const muted = { color: m3.onSurfaceVar };
@@ -35,6 +35,7 @@ export function MiddlePanel({ model, middle, deviceId, onSelect }: {
     const box = model.boxByKey.get(key)!;
     return box.connections.filter((c) => c.deviceId === deviceId).map((c) => ({ box, c }));
   });
+  const unread = model.unread.get(deviceId) ?? [];
   const neighbours = model.links.filter((l) => l.a === deviceId || l.b === deviceId)
     .map((l) => model.devices.get(l.a === deviceId ? l.b : l.a)!);
   return (
@@ -54,6 +55,14 @@ export function MiddlePanel({ model, middle, deviceId, onSelect }: {
         ) : <Typography variant="body2" sx={muted}>No gateway address is known for it.</Typography>}
         <More n={gateways.length - PANEL_ROWS} what="gateways" />
       </Box>
+      {model.stands.has(deviceId) ? (
+        <Box>
+          <Typography component="h4" variant="subtitle2">Networks it stands on ({standWords(model, deviceId).length})</Typography>
+          <Box component="ul" sx={{ m: 0, pl: 2 }}>{standWords(model, deviceId).slice(0, PANEL_ROWS).map((w) => <li key={w}>{w}</li>)}</Box>
+          <More n={standWords(model, deviceId).length - PANEL_ROWS} what="networks" />
+          {defaultHopWords(model, deviceId).slice(0, PANEL_ROWS).map((w) => <Typography key={w} variant="body2">Default next hop {w}</Typography>)}
+        </Box>
+      ) : null}
       <Box>
         <Typography component="h4" variant="subtitle2">Attached firewalls ({model.connected.get(deviceId)?.length ?? 0})</Typography>
         <Table label="Attached firewalls" head={["Firewall", "Its address", "Gateway", "Interface"]}
@@ -74,6 +83,17 @@ export function MiddlePanel({ model, middle, deviceId, onSelect }: {
         ) : <Typography variant="body2" sx={muted}>No link to another device is known.</Typography>}
         <More n={neighbours.length - PANEL_ROWS} what="neighbours" />
       </Box>
+      {device.unread_links ? (
+        <Box>
+          <Typography component="h4" variant="subtitle2">Links to devices that are not read ({device.unread_links})</Typography>
+          <Table label="Links to devices that are not read" head={["Its address", "Network", "Far address"]}
+            rows={unread.slice(0, PANEL_ROWS).map((u) => [
+              <Mono key="a">{u.address}</Mono>, <Mono key="n">{u.network}</Mono>,
+              <Mono key="f">{u.other_addresses.join(", ") || "not known"}</Mono>,
+            ])} />
+          <More n={device.unread_links - Math.min(unread.length, PANEL_ROWS)} what="links" />
+        </Box>
+      ) : null}
       <Box>
         <Typography component="h4" variant="subtitle2">Evidence</Typography>
         <Typography variant="body2" sx={muted}>{holderWords(device, device.records)}.</Typography>

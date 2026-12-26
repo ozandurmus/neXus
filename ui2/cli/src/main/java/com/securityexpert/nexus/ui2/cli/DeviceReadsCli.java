@@ -59,9 +59,9 @@ final class DeviceReadsCli {
         System.out.println("  " + USAGE_TARGETS + "                                    Target summary (GET /api/v2/targets/summary; the narrow device list, printed unchanged)");
         System.out.println("  " + USAGE_PROJECT_PLAN + "                               Administration > Project plan (GET /project-plan; the server's body, printed unchanged)");
         System.out.println("  " + USAGE_GENERIC_DEVICES + "                            Device health > Generic Devices (GET /api/v2/generic-devices; printed unchanged)");
-        System.out.println("  " + USAGE_GENERIC_DEVICE + "   One Generic Device and what was read (GET /api/v2/generic-devices/{deviceId}; printed unchanged)");
+        System.out.println("  " + USAGE_GENERIC_DEVICE + "   One Generic Device and what was read; an F5 also its hold and missing parts (GET /api/v2/generic-devices/{deviceId}; printed unchanged)");
         System.out.println("  " + USAGE_GENERIC_DEVICE_CHECK + "   Ask for a connection check now (POST /api/v2/generic-device-checks/{deviceId}; no login, no command)");
-        System.out.println("  " + USAGE_GENERIC_DEVICE_READ + "    Confirm a DRAFT switch, APIC, NetScaler or F5, or read an enrolled one; no F5 read yet (POST /api/v2/generic-device-reads/{deviceId}; security_admin or aiview)");
+        System.out.println("  " + USAGE_GENERIC_DEVICE_READ + "    Confirm a DRAFT switch, APIC, NetScaler or F5, or read an enrolled one (POST /api/v2/generic-device-reads/{deviceId}; security_admin or aiview)");
         System.out.println("  " + USAGE_GENERIC_DEVICE_CONFIG + "   A switch's stored configuration: versions and section line counts (GET /api/v2/generic-devices/{deviceId}/configuration)");
         System.out.println("  " + USAGE_GENERIC_DEVICE_CONFIG_TEXT + "   Its text with secret values withheld (GET .../configuration/text; as a stored firewall configuration's text)");
         System.out.println("  " + USAGE_GENERIC_DEVICE_CONFIG_COMPARE + "   Line comparison of two versions, secret values withheld (GET .../configuration/compare)");

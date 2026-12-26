@@ -52,6 +52,8 @@ final class CpDomainReuse {
         final Map<String, PolicySnapshot> snapshots = new LinkedHashMap<>();
         final Map<String, PolicySnapshot> priorByPolicy = new LinkedHashMap<>();
         final Map<String, PriorHits> priorHits = new HashMap<>();
+        /** Packages an earlier attempt of this same job stored completely, taken over and not read again. */
+        final Set<String> takenOver = new HashSet<>();
     }
     private final CpChangedOnlyDomains changedOnly;
     private final java.util.function.LongSupplier clock;
@@ -132,6 +134,7 @@ final class CpDomainReuse {
                 if (identity && domain.signal.equals(previous)
                         && (domain.sameRequest || snapshots.stream().noneMatch(s -> lacksLayers(container, s)))) {
                     snapshots.stream().filter(CpDomainReuse::ruleComplete)
+                        .filter(snapshot -> !domain.sameRequest || !PolicyCollectionJobExecutor.heldByDropGuard(repository, snapshot))
                         .forEach(snapshot -> domain.snapshots.put(snapshot.metadata().id(), snapshot));
                     domain.reused = domain.previous.complete() && domain.snapshots.size() == snapshots.size();
                     if (!domain.reused && !domain.sameRequest) domain.decision = "READ_PREVIOUS_NOT_REUSABLE";
@@ -173,7 +176,8 @@ final class CpDomainReuse {
         Domain domain = domains.get(container);
         if (domain == null || !domain.sameRequest || domain.databaseFailed) return null;
         PolicySnapshot stored = domain.snapshots.get(policy);
-        if (stored != null || domain.signal == null) return stored;
+        if (stored != null) { domain.takenOver.add(policy); return stored; }
+        if (domain.signal == null) return null;
         try {
             var checkpoint = repository.resumedUnit(request, policy, JSON.writeValueAsString(domain.signal));
             if (checkpoint.isEmpty()) return null;
@@ -181,8 +185,10 @@ final class CpDomainReuse {
             if (!stored.metadata().sourceId().equals(request.sourceId()) || !stored.metadata().containerId().equals(container)
                     || !stored.metadata().id().equals(policy) || !ruleComplete(stored))
                 throw PolicyCollectionTrace.failure("CHECKPOINT_IDENTITY_MISMATCH");
+            if (PolicyCollectionJobExecutor.heldByDropGuard(repository, stored)) return null;
             stored = withCurrentLayerEnds(stored);
             domain.snapshots.put(policy, stored);
+            domain.takenOver.add(policy);
             return stored;
         } catch (java.io.IOException invalid) { throw PolicyCollectionTrace.failure("CHECKPOINT_SOURCE_VERSION_NOT_EVALUABLE"); }
     }
@@ -367,10 +373,16 @@ final class CpDomainReuse {
                 && domain.snapshots.values().stream().allMatch(CpDomainReuse::completeWithUnknownParts));
         });
     }
-    /** Per-domain decision for the run record; the collectors call this on every exit, including a stopped run. */
+    /**
+     * Per-domain decision for the run record; the collectors call this on every exit, including a stopped run. A resumed
+     * domain counts the packages it took over as reused, so the record shows that the job continued.
+     */
     void record() {
-        domains.forEach((container, domain) -> PolicyCollectionTrace.domainDecision(container, domain.decision,
-            domain.reused ? domain.snapshots.size() : 0, domain.reused ? 0 : Math.max(domain.expected, 0)));
+        domains.forEach((container, domain) -> {
+            int reused = domain.reused ? domain.snapshots.size() : domain.takenOver.size();
+            PolicyCollectionTrace.domainDecision(container, domain.decision, reused,
+                domain.reused ? 0 : Math.max(domain.expected - reused, 0));
+        });
     }
     /**
      * Hands one observation per domain to the completeness coordinator: the published-session marker, the collector's own

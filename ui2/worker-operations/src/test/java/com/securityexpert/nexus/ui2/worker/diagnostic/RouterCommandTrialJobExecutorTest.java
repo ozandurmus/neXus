@@ -196,7 +196,7 @@ class RouterCommandTrialJobExecutorTest {
             // As Ui2WorkerMain wires it.
             var transport = new SshExecTransport(ref -> new SshCredentialMaterial("synthetic", password.toCharArray(), null),
                     new PersistedManagementEndpointTrustResolver(trust, ref -> Optional.empty(), true), true, policy)
-                    .refusingChangedHostKey().withSingleLoginAttempt();
+                    .refusingChangedHostKey().withPasswordQuestionAnswer();
             new RouterCommandTrialJobExecutor(leases, attempts, devices, transport, gates(), measurements)
                     .execute("job-1", 1L, "device-1", "127.0.0.1", server.getPort(), "credential-ref");
         }
@@ -261,6 +261,21 @@ class RouterCommandTrialJobExecutorTest {
         }
 
         @Test
+        void aConnectionClosedBeforeThePasswordIsNotARefusedLogin() throws IOException {
+            server.addSessionListener(new org.apache.sshd.common.session.SessionListener() {
+                @Override public void sessionEvent(org.apache.sshd.common.session.Session session, Event event) {
+                    if (event == Event.KeyEstablished) session.close(true);
+                }
+            });
+
+            run();
+
+            assertEquals(0, device.passwordChecks.get());
+            assertEquals(List.of(), device.commands);
+            assertFinished(JobState.FAILED, "CONNECTION_CLOSED_BEFORE_PASSWORD");
+        }
+
+        @Test
         void aRefusedLoginIsTriedOnceAndEndsTheJobAsAuthFailed() throws IOException {
             password = UUID.randomUUID().toString();
 
@@ -271,6 +286,65 @@ class RouterCommandTrialJobExecutorTest {
             assertFinished(JobState.FAILED, "AUTH_FAILED");
             assertEquals(11, measurements.rows.size());
             for (Row row : RouterCommandTrial.rows("cisco_iosxr")) assertEquals("NOT_SENT", outcome(row));
+        }
+
+        @Test
+        void aRouterThatOnlyAsksForThePasswordAsAQuestionIsAnswered() throws IOException {
+            server.setUserAuthFactories(
+                    List.of(org.apache.sshd.server.auth.keyboard.UserAuthKeyboardInteractiveFactory.INSTANCE));
+
+            run();
+
+            assertFinished(JobState.COMPLETED, "ROUTER_TRIAL_RECORDED");
+            assertEquals(1, device.passwordChecks.get());
+            assertEquals(literals("cisco_iosxr"), device.commands);
+        }
+
+        @Test
+        void aRefusedPasswordQuestionIsTriedOnceAndKeepsTheOfferedMethodsInTheLedger() throws IOException {
+            server.setUserAuthFactories(
+                    List.of(org.apache.sshd.server.auth.keyboard.UserAuthKeyboardInteractiveFactory.INSTANCE));
+            password = UUID.randomUUID().toString();
+
+            run();
+
+            assertEquals(1, device.passwordChecks.get(), "one login attempt and no second one");
+            assertFinished(JobState.FAILED, "AUTH_FAILED");
+            org.mockito.Mockito.verify(attempts).writeOutcome(anyString(), org.mockito.ArgumentMatchers.eq(1L),
+                    org.mockito.ArgumentMatchers.eq("EXPECTATION_UNMET"),
+                    org.mockito.ArgumentMatchers.eq("AUTH_FAILED offered=keyboard-interactive"),
+                    org.mockito.ArgumentMatchers.eq(false), org.mockito.ArgumentMatchers.isNull(),
+                    org.mockito.ArgumentMatchers.isNull(), org.mockito.ArgumentMatchers.isNull());
+        }
+
+        @Test
+        void aLoginThatAsksTwoThingsSendsNoPasswordAndIsNotARefusedLogin() throws IOException {
+            server.setUserAuthFactories(
+                    List.of(org.apache.sshd.server.auth.keyboard.UserAuthKeyboardInteractiveFactory.INSTANCE));
+            server.setKeyboardInteractiveAuthenticator(
+                    new org.apache.sshd.server.auth.keyboard.KeyboardInteractiveAuthenticator() {
+                        @Override public org.apache.sshd.server.auth.keyboard.InteractiveChallenge generateChallenge(
+                                org.apache.sshd.server.session.ServerSession session, String username, String lang,
+                                String subMethods) {
+                            var challenge = new org.apache.sshd.server.auth.keyboard.InteractiveChallenge();
+                            challenge.setInteractionName("");
+                            challenge.setInteractionInstruction("");
+                            challenge.setLanguageTag("");
+                            challenge.addPrompt("Password: ", false);
+                            challenge.addPrompt("Code: ", false);
+                            return challenge;
+                        }
+
+                        @Override public boolean authenticate(org.apache.sshd.server.session.ServerSession session,
+                                String username, List<String> responses) {
+                            throw new AssertionError("an answer was sent");
+                        }
+                    });
+
+            run();
+
+            assertEquals(List.of(), device.commands);
+            assertFinished(JobState.FAILED, "LOGIN_QUESTION_NOT_ANSWERED_PROMPTS_2");
         }
     }
 

@@ -16,6 +16,7 @@ import java.util.regex.Pattern;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.securityexpert.nexus.ui2.capability.GateRegistryPort;
 import com.securityexpert.nexus.ui2.capability.GateResolution;
+import com.securityexpert.nexus.ui2.jobs.diagnostic.F5LoginQuestion;
 import com.securityexpert.nexus.ui2.jobs.JobState;
 import com.securityexpert.nexus.ui2.jobs.admission.TopologyMeasurementTargets;
 import com.securityexpert.nexus.ui2.jobs.diagnostic.RouterCommandTrial;
@@ -35,6 +36,7 @@ import com.securityexpert.nexus.ui2.persistence.device.DeviceRepository;
 import com.securityexpert.nexus.ui2.persistence.diagnostic.SystemLogMeasurementRepository;
 import com.securityexpert.nexus.ui2.worker.transport.EndpointRuntime;
 import com.securityexpert.nexus.ui2.worker.transport.ssh.PersistedManagementEndpointTrustResolver;
+import com.securityexpert.nexus.ui2.worker.transport.ssh.SshExecTransport;
 
 /**
  * The {@code router_command_trial} job (PO 2026-12-26, PO_DECISION_RECORD_2026_12_26_ROUTER_READ_COMMANDS.md): one
@@ -57,6 +59,7 @@ import com.securityexpert.nexus.ui2.worker.transport.ssh.PersistedManagementEndp
 public final class RouterCommandTrialJobExecutor {
     static final String ACTOR = "system:worker";
     static final String RECORDED = "ROUTER_TRIAL_RECORDED";
+    private static final String AUTH_FAILED = "AUTH_FAILED";
 
     /** The closed set of row outcomes. */
     enum Outcome { OK, REFUSED, NOT_AUTHORIZED, EMPTY, TIMEOUT, OVER_LIMIT, SIZE_UNKNOWN, TABLE_TOO_LARGE, NOT_SENT }
@@ -177,9 +180,15 @@ public final class RouterCommandTrialJobExecutor {
                 new ConnectSpec(credentialRef, PersistedManagementEndpointTrustResolver.scopeRef(host, port), Optional.empty()),
                 Duration.ofSeconds(30));
         if (!(connected instanceof ConnectResult.Authenticated authenticated)) {
-            String reason = NexusCommandMeasurementJobExecutor.connectReason(connected);
+            // The step ledger keeps the safe refusal class (the offered login methods); the job ends with the bare code.
+            boolean refused = connected instanceof ConnectResult.AuthenticationFailed failed
+                    && SshExecTransport.isLoginRefusalClass(failed.reason());
+            String reason = refused ? ((ConnectResult.AuthenticationFailed) connected).reason()
+                    : NexusCommandMeasurementJobExecutor.connectReason(connected);
             outcome(attempt, epoch, false, reason, null, null);
-            throw new Abort(JobState.FAILED, reason);
+            // A login that ended on a question before the password was sent is not a refused login: it holds nothing.
+            throw new Abort(JobState.FAILED,
+                    refused && reason.startsWith(AUTH_FAILED) ? AUTH_FAILED : F5LoginQuestion.jobReason(reason));
         }
         try {
             outcome(attempt, epoch, true, null, null, null);

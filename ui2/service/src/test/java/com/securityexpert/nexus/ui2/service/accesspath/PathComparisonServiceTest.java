@@ -272,6 +272,44 @@ class PathComparisonServiceTest {
         assertEquals("SWITCH", at(rows.get(0), "stoppedAt", "lastNode", "kind"));
         assertEquals(HOST_SWITCH, at(rows.get(0), "stoppedAt", "lastNode", "name"));
         assertEquals((Object) 0, at(body, "summary", "ambiguousStart", "pairs"));
+        assertFalse(json(body).contains("ssumption"), "without a set-aside fabric nothing new is said");
+        assertTrue(store.saved.values().stream().flatMap(List::stream)
+                .allMatch(p -> p.startCandidates() == null || !p.startCandidates().contains("setAside")));
+    }
+
+    /** The engine's answer with a fabric set aside: decided, and resting on that assumption (PO 2026-12-26). */
+    private PathResult assumed(String source, String destination) {
+        PathResult real = PathCheckFixtures.path(graph, source, destination);
+        var fabric = new PathResult.SetAside("tn-fabric", Optional.empty(), Optional.empty(), Optional.empty(),
+                new PathResult.RoutingUnit("dev-apic", Optional.of(HOST_FABRIC), Instant.EPOCH));
+        var ingress = new PathResult.Ingress("INFERRED", "RESOLVED_FABRIC_WITHOUT_ROUTE_SET_ASIDE",
+                real.ingress().candidates(), List.of(fabric));
+        return new PathResult(real.query(), real.topologySnapshotId(), real.computedAt(), real.verdict(), real.reason(),
+                false, List.of("INGRESS_FABRIC_WITHOUT_ROUTE_SET_ASIDE"), real.warnings(), ingress, real.branches(),
+                real.ecmpTruncated(), real.asymmetric(), real.blockingHop(), real.executiveSummary(), real.limitations());
+    }
+
+    @Test
+    void aPairDecidedAfterSettingAFabricAsideIsSaidToRestOnThatAssumption() {
+        stored("DONE", List.of(pair(1, CLIENT, SERVER, "OPEN_ROUTE", route(T04, B02), bothPermit())));
+        PathComparisonService service = service(request -> new PathQueryService.Computed(
+                assumed(request.source(), request.destination()), Map.of()), Optional.of(graph));
+        Map<String, Object> body = service.compare("operator", RUN, false);
+
+        assertEquals(Map.of("count", 1, "of", 1), at(body, "summary", "decidedWithAnAssumption"));
+        assertEquals((Object) 0, at(body, "summary", "ambiguousStart", "pairs"));
+        List<Map<String, Object>> rows = at(body, "pairs");
+        assertEquals((Object) true, rows.get(0).get("decidedWithAnAssumption"));
+        assertNull(rows.get(0).get("startCandidates"), "a set-aside fabric is not a start candidate");
+        assertEquals("INGRESS_FABRIC_WITHOUT_ROUTE_SET_ASIDE", at(rows.get(0), "assumption", "code"));
+        List<Map<String, Object>> aside = at(rows.get(0), "assumption", "setAside");
+        assertEquals("FABRIC", aside.get(0).get("kind"));
+        assertEquals("dev-apic", aside.get(0).get("deviceId"));
+        assertEquals(HOST_FABRIC, aside.get(0).get("name"));
+
+        String masked = json(service.comparison(store.comparisons(1).get(0).comparisonId(), true));
+        assertFalse(masked.contains(HOST_FABRIC), masked);
+        assertTrue(masked.contains("dev-apic"), masked);
     }
 
     @Test

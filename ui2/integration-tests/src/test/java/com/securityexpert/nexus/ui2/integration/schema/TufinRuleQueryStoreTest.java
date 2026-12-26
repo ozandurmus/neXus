@@ -120,6 +120,9 @@ class TufinRuleQueryStoreTest {
             assertTrue(store.cancel(ACTOR, released));
             assertEquals("CANCELLED", store.run(released).orElseThrow().state());
 
+            // V457: the list of every rule is a kind of its own.
+            assertTrue(store.cancel(ACTOR, store.queue(ACTOR, "ALL_RULES", "{}")));
+
             for (int i = 0; i < TufinRuleQueryStore.KEPT_RUNS + 3; i++) {
                 assertTrue(store.cancel(ACTOR, store.queue(ACTOR, "ANY_ANY", "{}")));
             }

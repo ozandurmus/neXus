@@ -1391,6 +1391,7 @@ public final class InventoryCapabilityExecutor {
                     ? rejected.reason()
                     : "host_key_rejected: " + rejected.reason();
             case ConnectResult.TimedOut timedOut -> timedOut.reason();
+            case ConnectResult.ConnectionClosed closed -> closed.reason();
             case ConnectResult.Authenticated ignored -> "authenticated";
         };
     }

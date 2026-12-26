@@ -1,4 +1,4 @@
-import type { PathBranch, PathHop, PathResult, PathValidation, TopologySnapshotView } from "../auth/adminApi";
+import type { PathBranch, PathFabricContracts, PathHop, PathResult, PathValidation, TopologySnapshotView } from "../auth/adminApi";
 
 /**
  * Synthetic path results for the design preview and the tests. Shaped exactly like the A5a golden
@@ -158,6 +158,31 @@ export const PATH_PARTIAL: PathResult = (() => {
     ],
   };
 })();
+
+/** A fabric step that asked its contracts: two candidate source groups that answer differently, so the step is UNKNOWN. */
+export function romeoFabricHop(contracts: PathFabricContracts = {
+  answer: "UNKNOWN", reason: "FABRIC_GROUP_AMBIGUOUS", not_read: [], pair_count: 2,
+  pairs: [
+    { source_group: "EPG-ROMEO-01", destination_group: "EPG-ROMEO-07", answer: "PERMITTED", reason: null },
+    { source_group: "EPG-ROMEO-02", destination_group: "EPG-ROMEO-07", answer: "BLOCKED", reason: "FABRIC_CONTRACT_NO_PERMIT" },
+  ],
+}): PathHop {
+  return {
+    ...tangoHop(), node_id: "fabric-node-r01", node_kind: "FABRIC_VRF", vendor: "cisco_aci", context: "fabric", routing_context: "vrf-r01", device_id: "dev-r01",
+    hostname: "DEV-ROMEO-01", evidence_collected_at: "2026-11-04T03:00:00Z",
+    nat: null, security: null, post_nat_security: null, policy_collected_at: null,
+    packet_out: { src: "198.51.100.20", dst: "203.0.113.200", protocol: "tcp", port: 443 },
+    own_verdict: "ROUTING_ONLY", verdict: "ROUTING_ONLY", verdict_reason: "ROUTING_ONLY", reasons: ["ROUTING_ONLY"],
+    caveats: ["FABRIC_CONFIG_DERIVED_ROUTING"], notes: [], flags: [], fabric_contracts: contracts,
+  };
+}
+
+/** A fabric step in front of one firewall: the firewall decides the verdict, the fabric answer does not change it. */
+export const PATH_FABRIC: PathResult = {
+  ...PATH_ALLOWED,
+  executive_summary: { ...PATH_ALLOWED.executive_summary, headline: "Traffic is ALLOWED across 2 hop(s)" },
+  branches: [{ ...PATH_ALLOWED.branches[0], hops: [romeoFabricHop(), { ...bravoHop(), hop_index: 2 }] }],
+};
 
 /**
  * Stage A6: a completed verification of PATH_ALLOWED's branch b1 (hop states and reason codes only, as the API returns

@@ -500,6 +500,29 @@ final class PolicyNormalization {
         return resolved ? new Partial(rule, Collections.unmodifiableList(Arrays.asList(selectors)), Map.copyOf(placements)) : null;
     }
     /**
+     * Trace and the zone matrix, for a Check Point rule without a full match: the source and destination upper bounds a
+     * cluster object's member bound gives ({@link Resolver#memberCell}), under the same conditions on the rule as
+     * {@link #partial}. It may only show that the rule does not meet a piece of traffic. Null where no member bound takes
+     * part, where nothing may be relied on, or where the work of {@code resolver} (its own pool) runs out: the rule then
+     * stays as it was.
+     */
+    static Partial clusterPrior(PolicySnapshot snapshot, Section section, Rule rule, Resolver resolver) {
+        if (!snapshot.metadata().vendor().equals("CP") || resolver.memberBounds.isEmpty()) return null;
+        Selector source = memberCell(rule.source(), resolver), destination = memberCell(rule.destination(), resolver);
+        if (source == null && destination == null) return null;
+        try {
+            if (partial(snapshot, section, rule, resolver) == null) return null;
+        } catch (Unknown limit) { return null; }
+        return new Partial(rule, Arrays.asList(source, destination, null, null),
+                Map.of("from", Set.of(), "to", Set.of(), "install-on", Set.of()));
+    }
+    private static Selector memberCell(Cell cell, Resolver resolver) {
+        try {
+            var bound = resolver.memberCell(cell);
+            return bound == null || bound.any() ? null : bound;
+        } catch (Unknown unresolved) { return null; }
+    }
+    /**
      * One resolved selector of the prior is disjoint from the same selector of the match. Together with disjoint
      * placements ({@link #disjoint(Map, Map, Map)}, tested and remembered separately by the caller) this is the whole
      * test that no packet can match both: a match is a product of its dimensions, so one empty intersection empties the
@@ -851,6 +874,12 @@ final class PolicyNormalization {
          */
         final boolean extended;
         /**
+         * What a cluster's members read of the gateway objects the management lists no complete address set for
+         * ({@link ClusterMemberBounds}). Read only by the upper bounds ({@link #gatewayBound}); {@link #object} never sees it.
+         */
+        private Map<String, ClusterMemberBounds.Bound> memberBounds = Map.of();
+        Resolver bounded(Map<String, ClusterMemberBounds.Bound> bounds) { memberBounds = bounds; return this; }
+        /**
          * Reference switch for tests only: false gives the former resolution (no extended construct), against which the
          * differential tests compare the earlier engine. Production never changes it.
          */
@@ -1004,20 +1033,31 @@ final class PolicyNormalization {
             for (String id : cell.refs()) {
                 budget.spend(); var o = objects.get(id);
                 if (roles && o != null && o.type().equals("access-role") && o.status().equals("DYNAMIC")) { limited[0] = true; parts.add(accessRole(id, o)); }
-                else parts.add(boundObject(id, new HashSet<>(), limited));
+                else parts.add(boundObject(id, new HashSet<>(), limited, false));
             }
             if (!limited[0]) throw new Unknown("dynamic or unsupported object type");
             return union(parts);
         }
-        private Selector boundObject(String id, Set<String> path, boolean[] limited) {
+        /**
+         * The upper bound of a source or destination cell that names a cluster object with a member bound, directly or
+         * inside address groups; every other member resolves exactly, else there is no bound. Null when the cell names none.
+         */
+        Selector memberCell(Cell cell) {
+            if (memberBounds.isEmpty() || cell.negated() || cell.refs().isEmpty()) return null;
+            List<Selector> parts = new ArrayList<>(); boolean[] limited = {false};
+            for (String id : cell.refs()) { budget.spend(); parts.add(boundObject(id, new HashSet<>(), limited, true)); }
+            return limited[0] ? union(parts) : null;
+        }
+        private Selector boundObject(String id, Set<String> path, boolean[] limited, boolean membersOnly) {
             budget.spend();
             var o = objects.get(id);
-            if (o != null && GATEWAY_OBJECT_TYPES.contains(o.type()) && o.status().equals("RESOLVED")) { limited[0] = true; return gatewayBound(id, o); }
+            if (o != null && GATEWAY_OBJECT_TYPES.contains(o.type()) && o.status().equals("RESOLVED")
+                    && (!membersOnly || memberBounds.containsKey(id))) { limited[0] = true; return gatewayBound(id, o); }
             if (o == null || !o.status().equals("RESOLVED") || !Set.of("group", "address-group").contains(o.type())) return object(id, "address", new HashSet<>());
             if (o.members().isEmpty() || !o.values().isEmpty()) throw new Unknown("empty or dynamic group");
             if (!path.add(id) || path.size() > 32) throw new Unknown("group cycle or depth limit");
             List<Selector> children = new ArrayList<>();
-            for (String member : o.members()) children.add(boundObject(member, path, limited));
+            for (String member : o.members()) children.add(boundObject(member, path, limited, membersOnly));
             path.remove(id);
             return union(children);
         }
@@ -1027,7 +1067,8 @@ final class PolicyNormalization {
          * addresses as the management object lists them (the mapper's {@code gateway-ipv4} values) -- and, since the engine
          * resolves no IPv6 object, any IPv6 address. Used only to pass an earlier rule over, never to cover: it is read only
          * by {@link PolicyNormalization#partial}, and a partial prior never covers. Fail-closed: without the mapper's
-         * completeness marker, with an unparseable address, or with members, it is no bound.
+         * completeness marker and without a member bound (amendment G1 second source, {@link ClusterMemberBounds}), with
+         * an unparseable address, or with members, it is no bound.
          */
         /** The mapper's completeness marker is present and no other {@code gateway-addresses: ...} value contradicts it. */
         private static boolean gatewayAddressesComplete(PolicyObject o) {
@@ -1042,9 +1083,12 @@ final class PolicyNormalization {
             budget.spend(); String key = "gateway-addresses:" + id;
             if (memo.containsKey(key)) return memo.get(key);
             if (!o.members().isEmpty()) throw new Unknown("dynamic or unsupported object type");
-            if (!gatewayAddressesComplete(o)) throw new Unknown(PolicyHygiene.GATEWAY_ADDRESSES_NOT_COMPLETE);
+            var read = gatewayAddressesComplete(o) ? null : memberBounds.get(id);
+            if (!gatewayAddressesComplete(o) && read == null) throw new Unknown(PolicyHygiene.GATEWAY_ADDRESSES_NOT_COMPLETE);
+            List<String> listed = new ArrayList<>(o.values());
+            if (read != null) for (String address : read.addresses()) listed.add("gateway-ipv4: " + address);
             List<Range> ranges = new ArrayList<>();
-            for (String value : o.values()) {
+            for (String value : listed) {
                 budget.spend();
                 if (!value.startsWith("gateway-ipv4: ") && !value.startsWith("ipv4-address: ")) continue;
                 if (value.equals("ipv4-address: ")) continue;

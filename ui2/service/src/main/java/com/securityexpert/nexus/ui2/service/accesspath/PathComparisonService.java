@@ -22,6 +22,7 @@ import com.securityexpert.nexus.ui2.persistence.accesspath.AccessPathStore;
 import com.securityexpert.nexus.ui2.persistence.accesspath.PathComparisonStore;
 import com.securityexpert.nexus.ui2.persistence.accesspath.PathComparisonStore.PairOutcome;
 import com.securityexpert.nexus.ui2.persistence.accesspath.PathComparisonStore.StoredPair;
+import com.securityexpert.nexus.ui2.service.pathanalysis.engine.PathReasons;
 import com.securityexpert.nexus.ui2.service.pathanalysis.query.PathFirewallRules;
 import com.securityexpert.nexus.ui2.service.pathanalysis.query.PathQueryService;
 import com.securityexpert.nexus.ui2.service.pathanalysis.topology.TopologyGraph;
@@ -197,6 +198,12 @@ public final class PathComparisonService {
         out.put("sameVerdictWhereBothDecide",
                 share(count(pairs, p -> PathComparator.MATCH.equals(p.verdictLevel())), both));
         out.put("overwatchDecided", share(count(pairs, PairOutcome::overwatchDecided), pairs.size()));
+        // Never counted as plain: these decisions rest on a fabric without a route having been set aside. Only a
+        // comparison where that happened carries the key.
+        if (pairs.stream().anyMatch(PathComparisonService::assumed)) {
+            out.put("decidedWithAnAssumption", share(count(pairs, p -> p.overwatchDecided() && assumed(p)),
+                    count(pairs, PairOutcome::overwatchDecided)));
+        }
         out.put("tufinDecided", share(count(pairs, PairOutcome::tufinDecided), pairs.size()));
         Map<String, Object> levels = new LinkedHashMap<>();
         levels.put("L1_HOP_SEQUENCE", level(pairs, PairOutcome::pathLevel, PairOutcome::pathReason));
@@ -215,12 +222,16 @@ public final class PathComparisonService {
         Map<String, Integer> byReason = new TreeMap<>();
         ends.forEach(e -> byReason.merge(e.reason(), 1, Integer::sum));
         Map<String, Object> out = new LinkedHashMap<>();
-        out.put("pairs", count(pairs, p -> p.startCandidates() != null));
+        out.put("pairs", count(pairs, p -> !PathComparator.startCandidates(p).isEmpty()));
         out.put("branchEnds", ends.size());
         out.put("branchEndReasons", byReason);
         out.put("branchEndsBeforeAnUnreadDevice",
                 (int) ends.stream().filter(e -> "YES".equals(e.nextHopIsUnreadDevice())).count());
         return out;
+    }
+
+    private static boolean assumed(PairOutcome pair) {
+        return !PathComparator.setAsideFabrics(pair).isEmpty();
     }
 
     private static Map<String, Object> level(List<PairOutcome> pairs, Function<PairOutcome, String> outcome,
@@ -311,8 +322,14 @@ public final class PathComparisonService {
             stopped.put("nextHopIsUnreadDevice", o.stopNextUnread());
         }
         row.put("stoppedAt", stopped);
-        row.put("startCandidates", o.startCandidates() == null ? null
-                : PathComparator.startCandidates(o).stream().map(c -> candidate(c, masked)).toList());
+        List<PathComparator.StartCandidate> candidates = PathComparator.startCandidates(o);
+        row.put("startCandidates", candidates.isEmpty() ? null
+                : candidates.stream().map(c -> candidate(c, masked)).toList());
+        if (assumed(o)) {
+            row.put("decidedWithAnAssumption", o.overwatchDecided());
+            row.put("assumption", Map.of("code", PathReasons.INGRESS_FABRIC_WITHOUT_ROUTE_SET_ASIDE,
+                    "setAside", PathComparator.setAsideFabrics(o).stream().map(c -> unit(c.unit(), masked)).toList()));
+        }
         row.put("tufinAnswerOld", o.answerOld());
         row.put("tufinLeftOutIdentityRules", o.userRulesLeftOut());
         return row;

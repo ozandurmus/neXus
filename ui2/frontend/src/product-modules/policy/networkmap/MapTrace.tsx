@@ -12,7 +12,7 @@ import { m3 } from "../../../theme/m3Theme";
 import { RADIUS } from "../../../theme/tokens";
 import { FailureState, INPUT_HINT, MASKED_INPUT_HINT, toRequest } from "../PathAnalysisScreen";
 import {
-  classifyPathFailure, explain, pathFormMissing, verdictTone, verdictWord, type PathFailure, type PathFormValues,
+  ASSUMPTION_PILL, assumptionLines, classifyPathFailure, explain, pathFormMissing, verdictTone, verdictWord, type PathFailure, type PathFormValues,
 } from "../pathanalysis/pathWords";
 import type { MapModel, PathOverlay } from "./mapModel";
 
@@ -96,8 +96,12 @@ export function MapTrace({ model, traced, overlay, onTraced, onSelect, open }: {
           sx={{ border: `1px solid ${m3.outlineVar}`, borderRadius: `${RADIUS.card}px`, p: 2, bgcolor: m3.scLowest }}>
           <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap>
             <StatusPill tone={verdictTone(result.verdict)} word={verdictWord(result.verdict)} />
+            {result.verdict !== "UNKNOWN" && assumptionLines(result).length ? <StatusPill tone="attn" word={ASSUMPTION_PILL} /> : null}
             <Typography variant="body2" sx={{ fontWeight: 600 }}>{overlay.end}</Typography>
           </Stack>
+          {assumptionLines(result).map((line) => (
+            <Typography key={line} variant="body2" data-testid="map-path-assumption" sx={{ mt: 0.75 }}>{line}</Typography>
+          ))}
           {result.branches.length > 1 ? (
             <TextField size="small" select label="Route branch" value={traced!.branchId ?? ""} sx={{ mt: 1, minWidth: 220 }}
               onChange={(e) => onTraced({ result, branchId: e.target.value })}>

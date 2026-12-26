@@ -1,4 +1,5 @@
 import type { GenericDeviceRow, GenericReadView } from "../../auth/adminApi";
+import { CONNECTION_CLOSED_WORDS, loginQuestionWords } from "../../ui-kit/presenters";
 import { formatStamp, relativeAge } from "../../ui-kit/time";
 
 /** What each command row of a switch read (N) or request of an APIC read (A) holds; only the classes with a count are listed beside a device. */
@@ -37,13 +38,18 @@ const REASON_WORDS: Readonly<Record<string, string>> = {
   AUTH_FAILED: "login failed",
   TMSH_NOT_AVAILABLE: "the login has no tmsh shell",
   PARSER_NOT_VALIDATED: "objects returned, their parser is not validated yet",
+  CLASS_NOT_READ: "some parts were not read",
+  RUN_CEILING_REACHED: "the run took too long",
   F5_CREDENTIAL_HOLD: "a login with this account was refused; a security administrator starts one unit to try it again",
+  F5_LOGIN_REFUSED_LAST_TIME: "its last login was refused; start it alone to try it again",
   F5_CREDENTIAL_IN_USE: "another F5 login with this account is running",
   F5_VERSION_NOT_ANSWERED: "the version command was not answered",
   SSH_NEGOTIATION_FAILED: "no SSH algorithm in common",
   HOST_KEY_MISMATCH: "host key changed",
   TCP_CONNECT_FAILED: "no connection",
   SSH_CONNECT_TIMEOUT: "connection timed out",
+  CONNECTION_CLOSED_BEFORE_LOGIN: CONNECTION_CLOSED_WORDS,
+  CONNECTION_CLOSED_BEFORE_PASSWORD: CONNECTION_CLOSED_WORDS,
   BUSINESS_HOURS_ACK_REQUIRED: "business hours were not acknowledged",
   NO_OBJECTS_RETURNED: "no objects returned, not confirmed empty",
   BUSINESS_HOURS_CONFIRM_REQUIRED: "business hours were not confirmed",
@@ -57,7 +63,7 @@ const REASON_WORDS: Readonly<Record<string, string>> = {
 
 export function reasonWords(reason: string | null): string {
   if (!reason) return "reason not recorded";
-  return REASON_WORDS[reason] ?? reason.replace(/_/g, " ").toLowerCase();
+  return REASON_WORDS[reason] ?? loginQuestionWords(reason) ?? reason.replace(/_/g, " ").toLowerCase();
 }
 
 const TERMINAL = new Set(["COMPLETED", "FAILED", "REJECTED", "CANCELLED", "OUTCOME_UNKNOWN", "RECONCILED"]);
@@ -88,6 +94,7 @@ export function jobWords(d: GenericDeviceRow): string | null {
   const what = job.kind === "confirm" ? "identity confirmation" : "read";
   if (jobRunning(d)) return `${what} in progress`;
   if (job.state === "COMPLETED") return null;
+  if (job.state === "CANCELLED") return `last ${what} not run: ${reasonWords(job.reason)}`;
   if (job.state === "OUTCOME_UNKNOWN") return `last ${what}: outcome UNKNOWN (${reasonWords(job.reason)})`;
   return `last ${what} failed: ${reasonWords(job.reason)}`;
 }
