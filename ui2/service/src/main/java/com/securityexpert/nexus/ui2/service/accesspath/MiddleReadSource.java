@@ -27,7 +27,7 @@ public interface MiddleReadSource {
     };
 
     /**
-     * {@code hsrpGroup} is set for an HSRP virtual address and null for every other address. {@code floating}: a self
+     * {@code hsrpGroup} is set for an HSRP (router: also VRRP) virtual address and null for every other address. {@code floating}: a self
      * address the read marks as moving between the units of a pair. {@code virtualServer}: an address a service is offered
      * on; it is held, but it does not say in which network the device stands. {@code management}: on a management
      * interface or in the management routing context; it never links two devices, and it places only a device that has no

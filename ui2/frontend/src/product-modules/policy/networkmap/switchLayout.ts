@@ -14,7 +14,7 @@
  * a box.
  */
 import {
-  UNKNOWN_KIND, byText, firewallHolders, linkName, portKey, siteGroups, siteWord, unplacedBalancers, type FwBox, type SiteGroup, type SwitchModel,
+  UNKNOWN_KIND, byText, firewallHolders, linkName, portKey, siteGroups, siteWord, standsAsSwitch, unplacedBalancers, type FwBox, type SiteGroup, type SwitchModel,
 } from "./switchModel";
 
 export const CARD_WIDTH = 136;
@@ -475,7 +475,8 @@ function drawSwitches(model: SwitchModel, options: LayoutOptions, auto: Readonly
   // A load balancer held by a card has no line, no port and no mark of its own.
   const towards = (box: FwBox) => [...new Set(box.connections.map((c) => c.deviceId))].filter((id) => here.has(id));
   const fwCount = new Map(devices.map((d) => [d.id, boxes.filter((b) => towards(b).includes(d.id)).length]));
-  const balancerOrRouter = (id: string) => ["load_balancer", "router"].includes(model.devices.get(id)!.kind);
+  const balancerOrRouter = (id: string) => model.devices.get(id)!.kind === "load_balancer"
+    || (model.devices.get(id)!.kind === "router" && !standsAsSwitch(model.devices.get(id)!));
   const outside = (id: string) => [...model.gateways.values()].some((g) => g.device_id === id && g.outside);
   // A load balancer or router that is the only way of some firewall is drawn with its firewalls, not at the side.
   const promoted = new Set(boxes.map(towards).filter((ids) => ids.length && ids.every(balancerOrRouter)).map((ids) => ids[0]));
@@ -486,7 +487,7 @@ function drawSwitches(model: SwitchModel, options: LayoutOptions, auto: Readonly
   const neighbours = (id: string) => model.links.filter((l) => l.a === id || l.b === id)
     .map((l) => ({ id: l.a === id ? l.b : l.a, records: l.records }))
     .sort((a, b) => b.records - a.records || byText(a.id, b.id));
-  const switching = (id: string) => ["switch", "aci"].includes(model.devices.get(id)!.kind);
+  const switching = (id: string) => standsAsSwitch(model.devices.get(id)!);
   /** How many switches and fabrics drawn here a switch or fabric joins; two or more make it one that stands between. */
   const joins = (id: string) => {
     const n = switching(id) ? neighbours(id).filter((other) => here.has(other.id) && switching(other.id)).length : 0;

@@ -8,15 +8,15 @@ import type {
 } from "../../../auth/adminApi";
 import { branchEndCode, explain } from "../pathanalysis/pathWords";
 
-export type DeviceType = "firewall" | "switch" | "aci" | "load_balancer" | "other";
+export type DeviceType = "firewall" | "switch" | "router" | "aci" | "load_balancer" | "other";
 
 export const DEVICE_TYPE_WORD: Readonly<Record<DeviceType, string>> = {
-  firewall: "Firewall", switch: "Switch", aci: "ACI fabric", load_balancer: "Load balancer", other: "Other device",
+  firewall: "Firewall", switch: "Switch", router: "Router", aci: "ACI fabric", load_balancer: "Load balancer", other: "Other device",
 };
 
 const TYPE_BY_VENDOR: Readonly<Record<string, DeviceType>> = {
   check_point: "firewall", palo_alto: "firewall", cisco_asa: "firewall", fortinet: "firewall", fortigate: "firewall",
-  cisco_nxos: "switch", cisco_apic: "aci", f5: "load_balancer", f5_bigip: "load_balancer", citrix_adc: "load_balancer",
+  cisco_nxos: "switch", cisco_iosxr: "router", cisco_ios: "router", cisco_apic: "aci", f5: "load_balancer", f5_bigip: "load_balancer", citrix_adc: "load_balancer",
 };
 
 /** A vendor this list does not name is "Other device", never guessed to be a firewall. */

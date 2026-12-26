@@ -69,8 +69,9 @@ import com.securityexpert.nexus.ui2.service.pathanalysis.topology.TopologyGraph.
  *       {@code wrp*} links stay their own cloud segment.</li>
  *   <li><b>Overrides</b> apply last; one that no longer matches is reported, never dropped.</li>
  *   <li><b>Next hops.</b> A route whose next hop no enrolled unit holds exits into a cloud on that segment.</li>
- *   <li><b>Switches</b> (only when {@link TopologyInput#switches} is filled): one routing-only {@code ROUTER} node per
- *       VRF; a virtual address belongs to the HSRP member that reports itself active (two, or none: ambiguous).</li>
+ *   <li><b>Switches and routers</b> (only when {@link TopologyInput#switches} is filled): one routing-only
+ *       {@code ROUTER} node per VRF; a virtual address belongs to the HSRP member that reports itself active (two, or
+ *       none: ambiguous).</li>
  *   <li><b>ACI fabrics</b> (only when {@link TopologyInput#fabrics} is filled): one routing-only {@code FABRIC_VRF} node
  *       per VRF. Two VRFs are never joined by a shared or equal network.</li>
  * </ol>
@@ -88,6 +89,8 @@ public final class TopologyBuilder {
     private static final String WARP_PREFIX = "wrp";
     /** NX-OS built-in VRF of the {@code mgmt0} interface; exact name. */
     static final String SWITCH_MANAGEMENT_VRF = "management";
+    /** IOS XE built-in management VRFs of a router's out-of-band port; exact names. */
+    private static final Set<String> ROUTER_MANAGEMENT_VRFS = Set.of("Mgmt-vrf", "Mgmt-intf");
     /** The context the switch read stores when a VRF name could not be read. */
     static final String SWITCH_UNKNOWN_VRF = "(unknown)";
     private static final String SWITCH_MANAGEMENT_INTERFACE = "mgmt";
@@ -235,17 +238,18 @@ public final class TopologyBuilder {
             LOG.log(System.Logger.Level.INFO, line.toString());
         }
 
-        // ---- switches: routing-only units, one node per VRF (switch-nodes amendment 2026-12-24) --------------------
+        // ---- switches and routers: routing-only units, one node per VRF (switch-nodes amendment 2026-12-24) --------
 
         /**
-         * A switch enters only when its routes were read. The management VRF, a VRF whose name was not read and every
+         * A switch or router enters only when its routes were read. The management VRF, a VRF whose name was not read and every
          * management interface are left out, so none of them ever joins a data segment. An interface that is down
          * holds no address. A {@code direct} route is a connected one; a {@code local} or {@code hsrp} host route names
          * the switch's own address and carries no transit traffic.
          */
         private void buildSwitch(TopologyInput.SwitchFacts facts) {
             List<InventoryContext> vrfs = facts.contexts().stream()
-                    .filter(c -> !SWITCH_MANAGEMENT_VRF.equals(c.context()) && !SWITCH_UNKNOWN_VRF.equals(c.context()))
+                    .filter(c -> !SWITCH_MANAGEMENT_VRF.equals(c.context()) && !SWITCH_UNKNOWN_VRF.equals(c.context())
+                            && !(TopologyInput.routerVendor(facts.vendor()) && ROUTER_MANAGEMENT_VRFS.contains(c.context())))
                     .sorted(Comparator.comparing(InventoryContext::context)).toList();
             if (vrfs.stream().allMatch(c -> c.routes().isEmpty())) {
                 return;
@@ -292,7 +296,7 @@ public final class TopologyBuilder {
                 }
                 candidates.addAll(nodeCandidates.values());
                 interfacesByNode.put(nodeId, interfaceNames);
-                Node node = new Node(nodeId, NodeKind.ROUTER, TopologyInput.VENDOR_CISCO_NXOS, Optional.empty(),
+                Node node = new Node(nodeId, NodeKind.ROUTER, facts.vendor(), Optional.empty(),
                         InventoryContext.PHYSICAL, Optional.of(vrf.context()),
                         List.of(new Member(facts.deviceId(), facts.name(), Optional.empty(), Optional.of(facts.stamp()),
                                 Optional.of(facts.evidenceAt()))),

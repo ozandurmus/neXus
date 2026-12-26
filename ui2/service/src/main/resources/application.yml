@@ -38,7 +38,7 @@ ui2:
   scheduling:
     enabled: ${UI2_SCHEDULING_ENABLED:true}
   topology:
-    # Cisco switches as routing nodes in the path engine (PATH_ANALYSIS_DESIGN_AMENDMENT_2026_12_24_SWITCH_NODES.md, DRAFT).
+    # Cisco switches and routers as routing nodes in the path engine (PATH_ANALYSIS_DESIGN_AMENDMENT_2026_12_24_SWITCH_NODES.md, DRAFT).
     # OFF until the Product Owner accepts it on a measured result; off leaves topology and paths unchanged.
     switch-nodes:
       enabled: ${UI2_TOPOLOGY_SWITCH_NODES_ENABLED:false}

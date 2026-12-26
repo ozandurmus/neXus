@@ -85,12 +85,12 @@ const WORDS: Readonly<Record<string, string>> = {
   CONNECTED_SEGMENT_UNKNOWN: "The egress interface's connected segment is not known.",
   ENGINE_DATA_ERROR: "The engine met inconsistent stored data at this hop and stopped claiming anything.",
   NEXT_HOP_OTHER_VRF: "This unit resolves the next hop in another VRF; the path is not followed across VRFs.",
-  NO_FIREWALL_ON_PATH: "Only switches or fabric VRFs are on this branch: nothing on it decides whether the traffic is allowed.",
+  NO_FIREWALL_ON_PATH: "Only switches, routers or fabric VRFs are on this branch: nothing on it decides whether the traffic is allowed.",
   // ---- switch hops
-  ROUTING_ONLY: "This switch or fabric is read for routing only: it neither allows nor denies.",
-  SWITCH_ACL_NOT_READ: "Access lists on this switch are not read.",
-  SWITCH_EVIDENCE_STALE: "This switch's routes were read more than 24 hours ago.",
-  SWITCH_EVIDENCE_INCOMPLETE: "Some interfaces, routes or HSRP groups of this switch could not be read.",
+  ROUTING_ONLY: "This switch, router or fabric is read for routing only: it neither allows nor denies.",
+  SWITCH_ACL_NOT_READ: "Access lists on this switch or router are not read.",
+  SWITCH_EVIDENCE_STALE: "This switch's or router's routes were read more than 24 hours ago.",
+  SWITCH_EVIDENCE_INCOMPLETE: "Some interfaces, routes or HSRP or VRRP groups of this switch or router could not be read.",
   SWITCH_HSRP_NOT_READ: "This switch's HSRP groups are not read, so its virtual addresses are not known.",
   SWITCH_NAT_PRESENT: "NAT is enabled on this switch and is not evaluated.",
   // ---- ACI fabric hops

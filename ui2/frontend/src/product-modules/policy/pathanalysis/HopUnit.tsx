@@ -8,9 +8,13 @@ export function unitName(hop: { readonly node_id: string; readonly hostname?: st
   return hop.hostname ?? hop.node_id;
 }
 
-/** A switch or fabric hop routes only, so it carries the word "Switch" or "Fabric" instead of a firewall vendor badge. */
+/** The vendor words of the Cisco routers; every other ROUTER unit is a switch. */
+const ROUTER_VENDORS: ReadonlySet<string> = new Set(["cisco_iosxr", "cisco_ios"]);
+
+/** A switch, router or fabric hop routes only, so it carries the word for what it is instead of a firewall vendor badge. */
 export function UnitBadge({ hop }: { readonly hop: { readonly node_kind: string; readonly vendor: string } }) {
-  const routingOnly = hop.node_kind === "ROUTER" ? "Switch" : hop.node_kind === "FABRIC_VRF" ? "Fabric" : null;
+  const routingOnly = hop.node_kind === "ROUTER" ? (ROUTER_VENDORS.has(hop.vendor) ? "Router" : "Switch")
+    : hop.node_kind === "FABRIC_VRF" ? "Fabric" : null;
   if (routingOnly === null) return <VendorBadge vendor={hop.vendor} />;
   return (
     <Box component="span" data-vendor={routingOnly.toLowerCase()}
