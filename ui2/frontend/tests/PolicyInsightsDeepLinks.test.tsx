@@ -15,8 +15,9 @@ beforeEach(() => { vi.useFakeTimers({ toFake: ["Date"] }); vi.setSystemTime(new 
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); vi.restoreAllMocks(); window.localStorage.clear(); });
 
 it("parses the queue: valid values pass, unknown, empty and repeated-garbage values fall back to all", () => {
-  for (const slug of ["expired", "disabled", "shadowed", "unused", "broad", "reorder", "proposals", "risky", "decisions"]) expect(parseInsightsQueue(slug)).toBe(slug);
-  for (const bad of ["EXPIRED", "expired,unused", "expired expired", "", "  ", "../x", "all", null, undefined]) expect(parseInsightsQueue(bad)).toBe("all");
+  for (const slug of ["expired", "disabled", "shadowed", "unused", "broad", "reorder", "proposals", "risky"]) expect(parseInsightsQueue(slug)).toBe(slug);
+  // "decisions" opens the Plan tab, not a Findings view.
+  for (const bad of ["decisions", "EXPIRED", "expired,unused", "expired expired", "", "  ", "../x", "all", null, undefined]) expect(parseInsightsQueue(bad)).toBe("all");
   expect(new URLSearchParams("queue=unused&queue=bogus").get("queue")).toBe("unused");
   expect(parseInsightRuleKey("  r2 ")).toBe("r2");
   expect(parseInsightRuleKey("")).toBe("");

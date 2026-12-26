@@ -47,6 +47,8 @@ const rulesRequest = (usage: UsagePreset, days: number, query: string, schedule:
 import { expiringHorizonDays } from "../../auth/policyScheduleSettingsApi";
 import { SCHEDULE_PRESETS, schedulePresetLabels, schedulePresetSentences, SCHEDULE_UNKNOWN_SENTENCE, scheduleNotReadSentence, scheduleNotReadVendorName, withScheduleClause, type SchedulePreset } from "./policyScheduleFilter";
 import { PolicyInsightsTab } from "./PolicyInsightsTab";
+import { PolicyRulePlan } from "./PolicyRulePlan";
+import { NO_PICKS, type DisableQueue, type PlanPicks } from "./policyRulePlanModel";
 import { insightsQueueForFinding, parseInsightRuleKey, parseBroadAction, parseInsightsQueue, parseInsightsShow, type BroadActionFilter } from "./policyInsightsDeepLink";
 import { PolicyDomainTab } from "./PolicyDomainTabs";
 import { PolicyContainerPrompt } from "./PolicyContainerPrompt";
@@ -256,7 +258,7 @@ const GATEWAYS_SHOWN = 3;
 const GATEWAYS_INLINE = 3;
 const vendorLabel = (vendor: string) => vendor === "PAN" ? "Panorama" : vendor === "CP" ? "MDS" : vendor === "ASA" ? "Cisco ASA" : vendor === "FGT" ? "FortiGate" : "Management server";
 
-type PolicyTab = "Rules & Containers" | "Objects" | "Insights";
+type PolicyTab = "Rules & Containers" | "Objects" | "Plan" | "Findings";
 /** The part of the address that says which package and which Insights view are open. */
 const readInsightsAddress = () => ({ policy_id: urlParam("policy_id") ?? "", queue: urlParam("queue") ?? "", insightRule: urlParam("insightRule") ?? "", insightShow: urlParam("insightShow") ?? "", broadAction: urlParam("broadAction") ?? "" });
 /**
@@ -271,12 +273,13 @@ const readInsightsAddress = () => ({ policy_id: urlParam("policy_id") ?? "", que
  */
 export const POLICY_TAB_GROUPS: ReadonlyArray<{ readonly group: string; readonly tabs: readonly PolicyTab[] }> = [
   { group: "Browse", tabs: ["Rules & Containers", "Objects"] },
-  { group: "Judge", tabs: ["Insights"] },
+  { group: "Judge", tabs: ["Plan", "Findings"] },
 ];
-const POLICY_TAB_SLUG: Readonly<Record<PolicyTab, string>> = { "Rules & Containers": "rules", Objects: "objects", Insights: "insights" };
-export function policyTabFromSlug(slug: string | null): PolicyTab {
-  // The old Hygiene address: redirected to the merged Insights screen.
-  if (slug === "hygiene") return "Insights";
+const POLICY_TAB_SLUG: Readonly<Record<PolicyTab, string>> = { "Rules & Containers": "rules", Objects: "objects", Plan: "plan", Findings: "findings" };
+export function policyTabFromSlug(slug: string | null, queue: string | null = null): PolicyTab {
+  // The old addresses: the Rule decisions view of Insights is the Plan, everything else of Insights (and of Hygiene) is Findings.
+  if (slug === "insights") return queue === "decisions" ? "Plan" : "Findings";
+  if (slug === "hygiene") return "Findings";
   return (Object.entries(POLICY_TAB_SLUG).find(([, value]) => value === slug)?.[0] as PolicyTab | undefined) ?? "Rules & Containers";
 }
 
@@ -408,8 +411,8 @@ export function PolicyScreen({ preview = false }: { preview?: boolean }) {
   const [collectionStatus, setCollectionStatus] = useState("");
   const [selected, setSelected] = useState(() => new URLSearchParams(window.location.search).get("policy_id") ?? "");
   const [device, setDevice] = useState(() => new URLSearchParams(window.location.search).get("device_id") ?? "");
-  const [tab, setTabState] = useState<PolicyTab>(() => policyTabFromSlug(new URLSearchParams(window.location.search).get("tab")));
-  useUrlParamSync("tab", useCallback((next: string | null) => setTabState(policyTabFromSlug(next)), []));
+  const [tab, setTabState] = useState<PolicyTab>(() => policyTabFromSlug(urlParam("tab"), urlParam("queue")));
+  useUrlParamSync("tab", useCallback((next: string | null) => setTabState(policyTabFromSlug(next, urlParam("queue"))), []));
   // The last package and Insights view this screen knows of. Its own writes go through writeAddress, so a later difference between this
   // and the address is a navigation from outside (a count link, Back, Forward) that the screen has to follow.
   const address = useRef(readInsightsAddress());
@@ -427,8 +430,9 @@ export function PolicyScreen({ preview = false }: { preview?: boolean }) {
   // The tab is part of the address (a shared link opens on it); replaced, never pushed.
   const setTab = useCallback((next: PolicyTab) => {
     setTabState(next);
-    if (next !== "Insights") { setInsightsStart("all"); setRuleKeyStart(""); setShowStart(""); setBroadActionStart("all"); }
-    writeAddress({ tab: next === "Rules & Containers" ? null : POLICY_TAB_SLUG[next], ...(next === "Insights" ? {} : { queue: null, insightRule: null, insightShow: null, broadAction: null }) });
+    if (next !== "Findings") { setInsightsStart("all"); setRuleKeyStart(""); setShowStart(""); setBroadActionStart("all"); }
+    writeAddress({ tab: next === "Rules & Containers" ? null : POLICY_TAB_SLUG[next],
+      ...(next !== "Findings" ? { queue: null, insightRule: null, insightShow: null, broadAction: null } : urlParam("queue") === "decisions" ? { queue: null } : {}) });
   }, [writeAddress]);
   const setInsightsQueue = useCallback((next: string) => {
     setInsightsStart(parseInsightsQueue(next)); setShowStart("");
@@ -454,8 +458,17 @@ export function PolicyScreen({ preview = false }: { preview?: boolean }) {
     const queue = insightsQueueForFinding(findingClass);
     setInsightsStart(queue); setRuleKeyStart(""); setShowStart(""); setBroadActionStart("all"); setInsightsOpens(n => n + 1);
     writeAddress({ queue: queue === "all" ? null : queue, insightRule: null, insightShow: null, broadAction: null });
-    setTab("Insights"); setDrawer(null); drawerRequest.current++;
+    setTab("Findings"); setDrawer(null); drawerRequest.current++;
   }, [setTab]);
+  /** The next step of a rule to disable in the Plan: Findings opens on the queue that holds its finding, narrowed to the rule. */
+  const openRuleInQueue = useCallback((queue: DisableQueue, ruleId: string) => {
+    setInsightsStart(queue); setRuleKeyStart(ruleId); setShowStart(""); setBroadActionStart("all"); setInsightsOpens(n => n + 1);
+    writeAddress({ queue, insightRule: ruleId, insightShow: null, broadAction: null });
+    setTab("Findings");
+  }, [setTab, writeAddress]);
+  // The rules ticked in the Plan; held here so that a look at another tab keeps them, dropped with the policy.
+  const [planPicks, setPlanPicks] = useState<PlanPicks>(NO_PICKS);
+  useEffect(() => { setPlanPicks(previous => previous.policy && previous.policy !== selected ? NO_PICKS : previous); }, [selected]);
   const [page, setPage] = useState(0);
   const resetPage = useCallback(() => setPage(0), []);
   const ruleSort = useServerTableSort({ onChange: resetPage });
@@ -1036,7 +1049,15 @@ export function PolicyScreen({ preview = false }: { preview?: boolean }) {
             tab="Objects" metadata={objectMetadata} policies={catalog} />}
           {!objectMetadata && !loadingTree && !error && <PolicyContainerPrompt tab="Objects" now={now} open={openContainer} rows={policyRows} />}
         </>}
-        {tab === "Insights" && (selected || loadingTree || error
+        {tab === "Plan" && (selected
+          ? unusedSetting.loaded ? <PolicyRulePlan key={`${selected}:${revision}`} policy={selected} days={unusedDays} picks={planPicks} onPicks={setPlanPicks}
+              openRule={(id, days) => void openRuleId(id, days)} openQueue={openRuleInQueue} />
+            : <Typography role="status">Loading the plan…</Typography>
+          : error ? <Box data-error-code={errorCode}><EmptyPanel title="Policy unavailable" body={error}><Button onClick={() => setRevision(n => n + 1)}>Retry</Button></EmptyPanel></Box>
+          : loadingTree ? <Typography role="status">Loading policies…</Typography>
+          : <PolicyContainerPrompt tab="Plan" now={now} open={openContainer}
+              rows={labelValues.length ? rowsOfPolicies(new Set(pickable.map(p => p.id))) : policyRows} />)}
+        {tab === "Findings" && (selected || loadingTree || error
           ? <PolicyInsightsTab key={`${selected}:${revision}:${insightsOpens}`} policy={selected} initialQueue={insightsQueue} initialRuleKey={insightsRuleKey} initialShow={insightsShow} initialBroadAction={insightsBroadAction} onBroadActionChange={setInsightsBroadAction} onQueueChange={setInsightsQueue} onRuleKeyChange={setInsightsRuleKey} policyName={selectedMetadata?.name} policyIds={catalog.map(p => p.id)} openRule={(id, days) => void openRuleId(id, days)} openObject={openObject} />
           : <>
             {/* No container open: the fleet first (it was the Hygiene tab's opening view), then the containers to open. */}

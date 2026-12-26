@@ -14,13 +14,15 @@ import { useFreshnessThresholds } from "./snapshotFreshnessSetting";
  * also served, is a column and a section of Rules & Containers since UI review 2026-11-05, C2.)
  */
 export function PolicyContainerPrompt({ tab, rows, now, open }: {
-  readonly tab: "Objects" | "Hygiene" | "Insights";
+  readonly tab: "Objects" | "Hygiene" | "Insights" | "Plan";
   /** Rows with their display names already resolved by the caller. */
   readonly rows: readonly ContainerSummary[];
   readonly now: Date;
   readonly open: (row: ContainerSummary) => void;
 }) {
-  const title = tab === "Hygiene" ? "Select a policy container to see its hygiene findings" : tab === "Insights" ? "Select a Check Point or Palo Alto policy container to see its insights" : "Select a policy container to see its objects";
+  const judged = tab === "Insights" || tab === "Plan";
+  const notEvaluated = tab === "Plan" ? "No plan for this vendor" : "Insights not evaluated";
+  const title = tab === "Hygiene" ? "Select a policy container to see its hygiene findings" : tab === "Plan" ? "Select a Check Point or Palo Alto policy container to see its plan" : tab === "Insights" ? "Select a Check Point or Palo Alto policy container to see its insights" : "Select a policy container to see its objects";
   const thresholds = useFreshnessThresholds();
   if (rows.length === 0) {
     return <StatePanel variant="empty" title={title}
@@ -31,6 +33,7 @@ export function PolicyContainerPrompt({ tab, rows, now, open }: {
       <StatePanel variant="empty" title={title}
         body={tab === "Hygiene"
           ? "Open a container to check its rules for shadowed, conflicting, disabled, unused, expired or expiring, and broad rules. Where the stored evidence is insufficient the finding is UNKNOWN."
+          : tab === "Plan" ? "Open a Check Point or Palo Alto container to see which of its rules can be disabled or made smaller, in the order of work. Cisco ASA and FortiGate containers are listed but rule decisions are not evaluated for them."
           : tab === "Insights" ? "Open a Check Point or Palo Alto container to see what the stored policy proves about its rules and objects, each with an evidence grade. Cisco ASA and FortiGate containers are listed but Insights are not evaluated for them in this phase."
           : "Open a container to search its objects and see where each is used."} />
       <Typography variant="body2" sx={{ color: m3.onSurfaceVar, my: 1 }}>{plural(rows.length, "stored container")}.</Typography>
@@ -43,7 +46,7 @@ export function PolicyContainerPrompt({ tab, rows, now, open }: {
             {rows.map(row => { const freshness = snapshotFreshness(row.collectedAt, now, thresholds); const ink = freshnessColor(freshness.state); return (
               <TableRow key={row.key} hover>
                 <TableCell scope="row">{row.containerName}
-                  {tab === "Insights" && (row.vendor === "ASA" || row.vendor === "FGT") && <Typography variant="caption" display="block" data-insights-not-evaluated sx={{ color: m3.onSurfaceVar }}>Insights not evaluated</Typography>}</TableCell>
+                  {judged && (row.vendor === "ASA" || row.vendor === "FGT") && <Typography variant="caption" display="block" data-insights-not-evaluated sx={{ color: m3.onSurfaceVar }}>{notEvaluated}</Typography>}</TableCell>
                 <TableCell>{row.sourceName}</TableCell>
                 <TableCell>{row.policyIds.length}</TableCell>
                 <TableCell>{row.counts ? row.counts.access.toLocaleString("en-US") : "UNKNOWN"}</TableCell>

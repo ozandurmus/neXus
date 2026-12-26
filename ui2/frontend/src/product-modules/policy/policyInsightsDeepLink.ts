@@ -12,7 +12,7 @@ export const NO_INSIGHTS_FOR_RULE = "No insights for this rule in this snapshot"
 export function parseInsightsQueue(value: string | null | undefined): InsightsViewSlug {
   if (typeof value !== "string") return "all";
   const slug = value.trim();
-  if (slug === "proposals" || slug === "risky" || slug === "decisions") return slug;
+  if (slug === "proposals" || slug === "risky") return slug;
   return (ACTION_QUEUE_ORDER as readonly string[]).includes(slug) ? (slug as ActionQueueSlug) : "all";
 }
 
@@ -59,7 +59,7 @@ export function parseInsightRuleKey(value: string | null | undefined): string {
   return typeof value === "string" && value.trim() !== "" ? value.trim() : "";
 }
 
-/** The address of the Insights tab of one policy: a queue of the package, or one rule of it. A chosen label filter stays in it. */
+/** The address of the Findings tab of one policy (the `tab=insights` form, which the screen reads as Findings): a queue of the package, or one rule of it. A chosen label filter stays in it. */
 export function insightsLink(policyId: string, target: { readonly queue?: ActionQueueSlug; readonly ruleKey?: string; readonly show?: InsightsShow }): string {
   const parts = ["screen=policy", "tab=insights", `policy_id=${encodeURIComponent(policyId)}`];
   if (target.queue) { parts.push(`queue=${encodeURIComponent(target.queue)}`); if (target.show) parts.push(`insightShow=${target.show}`); }
