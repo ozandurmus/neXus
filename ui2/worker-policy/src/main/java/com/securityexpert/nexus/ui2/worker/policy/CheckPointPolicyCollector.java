@@ -145,10 +145,13 @@ public final class CheckPointPolicyCollector {
     private TransportSession connect(DiscoveryRun run, long deadline, BooleanSupplier lease) {
         checkActive(deadline, lease);
         PolicyCollectionTrace.step("connect", "cp-policy-source");
+        PolicyCollectionTrace.sent();
+        long connectStarted = System.nanoTime();
         var result = com.securityexpert.nexus.ui2.worker.transcript.JobTranscriptScope.withoutRecording(() -> transport.connect(
             new ConnectionTarget(run.managementAddress(), com.securityexpert.nexus.ui2.persistence.runtime.EndpointAddress.host(run.managementAddress()), com.securityexpert.nexus.ui2.persistence.runtime.EndpointAddress.port(run.managementAddress(), 22)),
             new ConnectSpec(run.credentialReferenceId(), PersistedManagementEndpointTrustResolver.scopeRef(com.securityexpert.nexus.ui2.persistence.runtime.EndpointAddress.host(run.managementAddress()), com.securityexpert.nexus.ui2.persistence.runtime.EndpointAddress.port(run.managementAddress(), 22)), Optional.empty()),
             Duration.ofNanos(Math.min(Duration.ofSeconds(30).toNanos(), deadline - nanoTime.getAsLong()))));
+        PolicyCollectionTrace.connected(connectStarted, result.getClass().getSimpleName());
         if (!(result instanceof ConnectResult.Authenticated connected)) throw PolicyCollectionTrace.failure(result.getClass().getSimpleName());
         return connected.session();
     }
@@ -1054,6 +1057,7 @@ public final class CheckPointPolicyCollector {
         long started = System.nanoTime();
         long timeoutNanos = Math.min(readTimeout.toNanos(), remaining);
         long extensionMs = Math.min(120_000, Duration.ofNanos(remaining - timeoutNanos).toMillis());
+        PolicyCollectionTrace.sent();
         var result = com.securityexpert.nexus.ui2.worker.transcript.JobTranscriptScope.withoutRecording(() -> transport.execInteractive(session,
                 new ExecSpec(command, false, extensionMs), Duration.ofNanos(timeoutNanos)));
         PolicyCollectionTrace.result(started, result instanceof ExecResult.Completed c ? c.output().getBytes(java.nio.charset.StandardCharsets.UTF_8).length : -1,

@@ -110,6 +110,8 @@ class ModuleAccessDeniedGateTest {
             for (Route route : routes) {
                 var placement = resolved(route);
                 if (placement == null || placement.kind() != RouteKind.DOMAIN) continue;
+                // The reserved change module has no entitlement to hold: its own action decides (tested below).
+                if (placement.module() == ProductModuleId.CHANGE) continue;
                 var verdict = decide(kind, route);
                 if (entitled.contains(placement.module())) {
                     if (isModuleDenial(verdict)) wrong.add(role + " " + route.label() + " refused as module denied but is entitled");
@@ -127,6 +129,18 @@ class ModuleAccessDeniedGateTest {
         }
         assertEquals(List.of(), wrong);
         assertTrue(denials > 1000, "the sweep must exercise the refusals, got " + denials);
+    }
+
+    @Test
+    void theRuleListReadIsHeldByItsActionAloneAndNeverRefusedOnAModuleGround() {
+        var route = concrete("POST /api/v2/change/rule-lists/resolve");
+        var admitted = Set.of(RoleToken.SECURITY_ADMIN, RoleToken.OPERATION_ADMIN, RoleToken.REPLAY_VIEWER);
+        for (String role : RoleToken.values()) {
+            var verdict = decide(kind(role.replace("role:", "role-")), route);
+            assertEquals(admitted.contains(role), verdict.permitted(), role);
+            assertFalse(isModuleDenial(verdict), role);
+        }
+        assertTrue(decide(kind("machine-replay-viewer"), route).permitted(), "the aiview machine session may resolve");
     }
 
     @Test

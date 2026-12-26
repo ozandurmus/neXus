@@ -441,6 +441,8 @@ public final class Ui2WorkerMain {
         JobRecordDao jobRecordDao = new JooqJobRecordDao(transactionBoundary);
         backupJobExecutor.withTranscript(artefactStore, jobRecordDao);
         policyCollectionExecutor.withTranscript(artefactStore, jobRecordDao);
+        var jobLiveEvents = new com.securityexpert.nexus.ui2.persistence.jobrecords.JobLiveEventRepository(transactionBoundary);
+        policyCollectionExecutor.withLiveEvents(jobId -> com.securityexpert.nexus.ui2.worker.transcript.JobLiveRecorder.sink(jobLiveEvents, jobId));
         var diagnosticJobExecutor = new com.securityexpert.nexus.ui2.worker.backup.fortinet.FortiManagerDiagnosticJobExecutor(
                 leaseRepository, attemptRepository, deviceEnrollmentReadPort, deviceInventoryRepository,
                 jobRecordDao, fortiManagerExecutor, gateRegistry);
@@ -846,6 +848,8 @@ public final class Ui2WorkerMain {
                                 artefactStoreRoot, reportStoreRootOrNull()));
         reconcilerExecutor.scheduleWithFixedDelay(() -> {
             try {
+                // Live view lines leave after 30 days (V461); an idempotent delete, so it needs no task lease.
+                pruneJobLiveEvents(jobLiveEvents);
                 moduleRuntime.runTask(role, instance, "RetentionPruningService.prune", () -> backupPolicyRepository.find().ifPresent(policy -> {
                     var summary = pruningService.prune(
                             new com.securityexpert.nexus.ui2.worker.backup.retention.RetentionPruningService.PruningPolicy(
@@ -1022,6 +1026,8 @@ public final class Ui2WorkerMain {
                 new com.securityexpert.nexus.ui2.persistence.policy.PolicyChangeActorRepository(boundary), boundary))
             .withCompleteness(policyCompleteness(boundary, completenessSettings, cpCollector, gates, completenessEvidence, policies, fingerprint))
             .withTranscript(store, jobs);
+        var liveEvents = new com.securityexpert.nexus.ui2.persistence.jobrecords.JobLiveEventRepository(boundary);
+        policy.withLiveEvents(jobId -> com.securityexpert.nexus.ui2.worker.transcript.JobLiveRecorder.sink(liveEvents, jobId));
         // Policy composition has no enrollment, backup, inventory, configuration or failover executors.
         var loop = WorkerClaimLoop.policy(leases, jobs, devices, policy, instance, cpTrust, panTrust, fallback)
             .withRuntimeAdmission(admission, runtime)
@@ -1173,6 +1179,7 @@ public final class Ui2WorkerMain {
                         root, reportStoreRootOrNull()));
         maintenance.scheduleWithFixedDelay(() -> {
             try {
+                pruneJobLiveEvents(new com.securityexpert.nexus.ui2.persistence.jobrecords.JobLiveEventRepository(boundary));
                 runtime.runTask("backup", instance, "RetentionPruningService.prune", () -> backupPolicyRepository.find().ifPresent(policy -> {
                     var summary = pruningService.prune(
                             new com.securityexpert.nexus.ui2.worker.backup.retention.RetentionPruningService.PruningPolicy(
@@ -1318,5 +1325,17 @@ public final class Ui2WorkerMain {
     static Path reportStoreRootOrNull() {
         String root = OverwatchEnv.getOrDefault("UI2_REPORT_STORE_ROOT", "");
         return root.isBlank() ? null : Path.of(root);
+    }
+
+    /** Live view lines older than 30 days; a failure here never stops the backup retention that runs after it. */
+    private static void pruneJobLiveEvents(com.securityexpert.nexus.ui2.persistence.jobrecords.JobLiveEventRepository events) {
+        try {
+            long removed = events.prune();
+            if (removed > 0) System.getLogger(Ui2WorkerMain.class.getName())
+                    .log(System.Logger.Level.INFO, "[RETENTION] pruned job live lines=" + removed);
+        } catch (RuntimeException failed) {
+            System.getLogger(Ui2WorkerMain.class.getName())
+                    .log(System.Logger.Level.WARNING, "Job live line pruning error: " + failed.getClass().getSimpleName());
+        }
     }
 }

@@ -713,6 +713,7 @@ public final class PanoramaPolicyCollector {
         long started = System.nanoTime(), before = bytes[0];
         long readDeadline = System.nanoTime() + timeout.toNanos();
         String[] code = {"OK"};
+        PolicyCollectionTrace.sent();
         var outcome = com.securityexpert.nexus.ui2.worker.transcript.JobTranscriptScope.withoutRecording(() -> transport.xmlApiCallStreaming(target, spec, timeout, input -> {
             var expiry = timer.schedule(() -> { try { input.close(); } catch (IOException ignored) {} },
                     Math.max(0, readDeadline - System.nanoTime()), TimeUnit.NANOSECONDS);
@@ -774,6 +775,7 @@ public final class PanoramaPolicyCollector {
         if (remaining <= 0) throw PolicyCollectionTrace.failure("JOB_DEADLINE");
         Duration requestTimeout = Duration.ofNanos(Math.min(remaining, TIMEOUT.toNanos()));
         long readDeadline = System.nanoTime() + requestTimeout.toNanos();
+        PolicyCollectionTrace.sent();
         var outcome = com.securityexpert.nexus.ui2.worker.transcript.JobTranscriptScope.withoutRecording(() -> transport.xmlApiCallStreaming(target, spec, requestTimeout, input -> {
             var expiry = timer.schedule(() -> { try { input.close(); } catch (IOException ignored) {} },
                     Math.max(0, readDeadline - System.nanoTime()), TimeUnit.NANOSECONDS);

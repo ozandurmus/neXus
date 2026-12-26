@@ -250,6 +250,7 @@ final class NexusSessionCli {
         ManagementTreeCli.printUsage();
         ScreenReadsCli.printUsage();
         DeviceReadsCli.printUsage();
+        ChangeCli.printUsage();
     }
 
     /** @return exit code, or -1 when {@code args[0]} is not one of this class's commands */
@@ -656,6 +657,8 @@ final class NexusSessionCli {
                     if (compliance != -1) yield compliance;
                     int managementTree = new ManagementTreeCli(this).run(args);
                     if (managementTree != -1) yield managementTree;
+                    int change = new ChangeCli(this).run(args);
+                    if (change != -1) yield change;
                     int screenReads = new ScreenReadsCli(this).run(args);
                     if (screenReads != -1) yield screenReads;
                     int deviceReads = new DeviceReadsCli(this).run(args);
@@ -1587,7 +1590,7 @@ final class NexusSessionCli {
         return sb.append('}').toString();
     }
 
-    private static String escape(String s) {
+    static String escape(String s) {
         StringBuilder sb = new StringBuilder();
         for (char c : s.toCharArray()) {
             switch (c) {

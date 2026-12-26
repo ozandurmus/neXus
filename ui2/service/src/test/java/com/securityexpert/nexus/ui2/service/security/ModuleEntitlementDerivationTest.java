@@ -89,15 +89,19 @@ class ModuleEntitlementDerivationTest {
     }
 
     @Test
-    void shellRoutesAreExactlyTheReportingAndPlatformCodeAndNoRouteIsChange() {
+    void shellRoutesAreExactlyTheReportingAndPlatformCodeAndTheOnlyChangeRouteIsTheRuleListRead() {
+        List<String> changeRoutes = new ArrayList<>();
         for (var route : ProductModuleMapping.PLACEMENT_BY_ROUTE.entrySet()) {
             String codeModule = ModuleRoutes.moduleOf(route.getKey());
             boolean shellCode = codeModule.equals("reporting") || codeModule.equals("platform-shared");
             var placement = route.getValue();
             assertEquals(shellCode, placement.module() == ProductModuleId.SHELL, route.getKey());
             assertEquals(shellCode, placement.kind() == RouteKind.SHELL, route.getKey());
-            assertFalse(placement.module() == ProductModuleId.CHANGE, "the reserved change module owns no route: " + route.getKey());
+            if (placement.module() == ProductModuleId.CHANGE) changeRoutes.add(route.getKey());
         }
+        // The change module is still reserved: it has this one read, it entitles nobody and no write route.
+        assertEquals(List.of("POST /api/v2/change/rule-lists/resolve"), changeRoutes);
+        assertFalse(ModuleEntitlements.rolesByModuleId(registry).containsKey(ProductModuleId.CHANGE));
     }
 
     @Test
@@ -174,6 +178,8 @@ class ModuleEntitlementDerivationTest {
             if (route.getValue().kind() != RouteKind.DOMAIN) continue;
             var admitted = registry.find(ModuleRoutes.ACTION_ID_BY_ROUTE.get(route.getKey())).orElseThrow().requiredRoleTokens();
             for (String role : RoleToken.values()) {
+                // The reserved change module entitles nobody; its route is held by its action alone.
+                if (route.getValue().module() == ProductModuleId.CHANGE) continue;
                 boolean entitled = derived.get(route.getValue().module()).contains(role);
                 if (admitted.contains(role) && !entitled) admittedWrongly.add(route.getKey() + " " + role);
             }

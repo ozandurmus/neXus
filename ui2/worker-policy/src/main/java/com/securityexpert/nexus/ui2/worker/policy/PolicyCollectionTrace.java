@@ -1,6 +1,7 @@
 package com.securityexpert.nexus.ui2.worker.policy;
 
 import java.util.function.BiConsumer;
+import com.securityexpert.nexus.ui2.worker.transcript.JobLiveScope;
 import com.securityexpert.nexus.ui2.worker.transcript.JobTranscriptScope;
 
 /** Only controlled steps, opaque references and measurements enter job diagnostics. */
@@ -77,10 +78,12 @@ final class PolicyCollectionTrace implements AutoCloseable {
         var endpointScope = com.securityexpert.nexus.ui2.worker.transport.EndpointRuntime.current();
         var transcript = JobTranscriptScope.current();
         var cancelled = com.securityexpert.nexus.ui2.worker.JobCancellationScope.requested();
+        var live = JobLiveScope.current();
         return () -> {
             try (var endpoint = com.securityexpert.nexus.ui2.worker.transport.EndpointRuntime.attach(endpointScope);
                  var cancellation = new com.securityexpert.nexus.ui2.worker.JobCancellationScope(cancelled);
                  var scope = transcript == null ? null : JobTranscriptScope.open(transcript);
+                 var liveScope = live == null ? null : JobLiveScope.open(live);
                  var trace = parent == null ? null : new PolicyCollectionTrace(parent)) {
                 return operation.call();
             }
@@ -93,6 +96,7 @@ final class PolicyCollectionTrace implements AutoCloseable {
         String counters = "policy objects type=" + type + " pages=" + pages + " objects=" + objects
             + " seconds=" + nanos / 1_000_000_000.0;
         JobTranscriptScope.add("job", "note", counters);
+        JobLiveScope.record(live -> live.note(counters));
         System.getLogger(PolicyCollectionTrace.class.getName()).log(System.Logger.Level.INFO, counters);
     }
     /** Key names and counts of the gateway listing (CpGatewayFieldPresence); log only, never a value. */
@@ -103,9 +107,24 @@ final class PolicyCollectionTrace implements AutoCloseable {
     static void concurrency(int previous, int current) {
         String counts = "policy concurrency=" + current + " previous=" + previous;
         JobTranscriptScope.add("job", "note", counts);
+        JobLiveScope.record(live -> live.note(counts));
         System.getLogger(PolicyCollectionTrace.class.getName()).log(System.Logger.Level.INFO, counts);
     }
+    /** Called at the moment the current step's request leaves for the manager. */
+    static void sent() {
+        var trace = ACTIVE.get();
+        if (trace != null) JobLiveScope.record(live -> live.sent(trace.step, trace.target));
+    }
+    /** The answer to a connect request: no bytes, and nothing is ledgered. */
+    static void connected(long started, String outcome) {
+        var trace = ACTIVE.get();
+        long durationMs = (System.nanoTime() - started) / 1_000_000;
+        if (trace != null) JobLiveScope.record(live -> live.answer(trace.step, trace.target, outcome, -1, durationMs));
+    }
     private void emit() {
+        JobLiveScope.record(live -> live.progress("packages " + counters.completed.size() + "/" + counters.packagesTotal
+            + " · domains " + counters.domainsDone + "/" + counters.domainsTotal
+            + " · rules " + counters.rules.values().stream().mapToInt(Integer::intValue).sum()));
         layerProgress.accept(new LayerProgress(count.incrementAndGet(), counters.layer, counters.layers,
             counters.rules.values().stream().mapToInt(Integer::intValue).sum(), counters.completed.size(),
             counters.packagesTotal, counters.timeout, counters.lastActivity, counters.domainsDone, counters.domainsTotal));
@@ -162,8 +181,10 @@ final class PolicyCollectionTrace implements AutoCloseable {
         if (trace != null) synchronized (trace.counters) {
             trace.counters.decisions.put(container, new DomainDecision(decision, packagesReused, packagesRead));
         }
-        JobTranscriptScope.add("job", "note", "[CP_DOMAIN_DECISION] decision=" + decision + " packagesReused=" + packagesReused
-            + " packagesRead=" + packagesRead);
+        String note = "[CP_DOMAIN_DECISION] decision=" + decision + " packagesReused=" + packagesReused
+            + " packagesRead=" + packagesRead;
+        JobTranscriptScope.add("job", "note", note);
+        JobLiveScope.record(live -> live.note(note));
     }
     /** Decisions recorded so far, in domain order. */
     java.util.Map<String, DomainDecision> decisions() {
@@ -191,7 +212,9 @@ final class PolicyCollectionTrace implements AutoCloseable {
     long responseBytes() { return counters.bytes.get(); }
     static void result(long started, long bytes, String outcome) {
         var trace = ACTIVE.get();
+        long durationMs = (System.nanoTime() - started) / 1_000_000;
         if (trace != null) {
+            JobLiveScope.record(live -> live.answer(trace.step, trace.target, outcome, bytes, durationMs));
             trace.lastCompletedBytes = outcome.equals("Completed") && bytes >= 0 ? (int) Math.min(Integer.MAX_VALUE, bytes) : -1;
             if (bytes > 0) trace.counters.bytes.addAndGet(bytes);
             trace.measured.accept(new Measurement(bytes, outcome));
@@ -211,6 +234,7 @@ final class PolicyCollectionTrace implements AutoCloseable {
     static Failure failure(String reason) {
         String message = formatFailure(null, null, null, reason);
         JobTranscriptScope.add("job", "note", message);
+        JobLiveScope.record(live -> live.warning(message));
         return new Failure(message);
     }
     static String reason(Exception error) {

@@ -68,6 +68,9 @@ class AiviewMaskingLeakAuditTest {
             // advice special cases that project themselves and refuse an unmasked body for aiview
             "IpSearchResponse", "ChangeFeedResponse", "PacketDeviceEventsResponse", "ReportResponse", "PolicyResponse",
             "JobPage",
+            // Live view of a running job (reviewed 2026-12-26): each line's text is masked (addresses, then names) in
+            // JobLiveController; job id opaque, state and kind closed words; the advice refuses an unmasked body
+            "JobLiveResponse",
             // Estate Rewind as-of (reviewed 2026-11-21): hostnames and cluster refs projected to FW-/CLS- pseudonyms in
             // EstateAsOfService, cluster_id opaque, reasons are closed stop codes; the advice refuses an unmasked body
             "EstateAsOfResponse",
@@ -90,6 +93,10 @@ class AiviewMaskingLeakAuditTest {
             // serial or user field, vendor and check results are closed vocabularies (GenericDeviceController); the advice
             // refuses an unmasked body
             "GenericDeviceResponse",
+            // Rule list resolver (2026-12-26): manager, domain or device group, policy, section and rule names are the
+            // pseudonyms of the policy screens, an unmatched pasted line is withheld (RuleListView); the advice refuses an
+            // unmasked body
+            "RuleListResponse",
             // counts and closed vocabularies only (no names, addresses, serials or users)
             "Stats", "Facets", "TranscriptHealth");
 

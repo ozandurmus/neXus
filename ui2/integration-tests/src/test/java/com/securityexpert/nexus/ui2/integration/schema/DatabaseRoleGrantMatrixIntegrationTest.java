@@ -49,6 +49,7 @@ class DatabaseRoleGrantMatrixIntegrationTest {
             jobs                           SIUD SU   SU   SU   SIU  SU   SU   SU   -    SIU  SIU
             job_steps                      SIUD SIU  SIU  SIU  SIU  SIU  SIU  SIU  -    SU   SIU
             job_reconciliation             S    -    -    -    -    -    -    -    -    SI   SI
+            job_live_event                 S    SI   -    -    -    -    -    -    -    -    SI
             module_runtime_control         S    S    S    S    S    S    S    S    S    S    S
             endpoint_admission             SIUD SIUD -    SIUD SIUD SIUD SIUD SIUD -    -    SIUD
             runtime_task_lease             SIUD SIUD SIUD SIUD SIUD SIUD SIUD SIUD SIUD SIUD SIUD

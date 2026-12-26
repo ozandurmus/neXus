@@ -31,6 +31,7 @@ import com.securityexpert.nexus.ui2.platform.JobWindowPolicy;
 import com.securityexpert.nexus.ui2.policy.PolicySnapshot;
 import com.securityexpert.nexus.ui2.worker.discovery.pan.PanoramaApiRoutes;
 import com.securityexpert.nexus.ui2.worker.policy.PolicyCompletenessSettings;
+import com.securityexpert.nexus.ui2.worker.transcript.JobLiveScope;
 import com.securityexpert.nexus.ui2.worker.transcript.JobTranscriptScope;
 
 /**
@@ -344,9 +345,14 @@ public final class PanoramaConfigLogReader {
         com.securityexpert.nexus.ui2.worker.JobCancellationScope.check();
         if (!lease.getAsBoolean()) throw new Unknown("LEASE_LOST");
         if (!PolicyCompletenessGates.enabled(gates, command)) throw new Unknown("POLICY_GATE_UNAVAILABLE");
+        JobLiveScope.record(live -> live.sent("Panorama configuration log read", "panorama"));
+        long started = System.nanoTime();
         XmlApiResult result = JobTranscriptScope.withoutRecording(() -> transport.xmlApiCall(target,
                 new XmlApiSpec("POST", "log", "", "no_target", params, Map.of(PanoramaApiRoutes.KEY_HEADER_NAME, key)),
                 Duration.ofSeconds(command.timeoutS())));
+        long durationMs = (System.nanoTime() - started) / 1_000_000;
+        JobLiveScope.record(live -> live.answer("Panorama configuration log read", "panorama",
+                result.getClass().getSimpleName(), -1, durationMs));
         if (!(result instanceof XmlApiResult.Completed completed)) throw new Unknown("TRANSPORT_FAILED");
         if (completed.httpStatus() != 200 || completed.body() == null) throw new Unknown("API_ERROR");
         if (completed.body().length() > PolicyCompletenessGates.PAN_LOG_MAX_RESULT_CHARS) throw new Unknown("RESULT_TOO_LARGE");

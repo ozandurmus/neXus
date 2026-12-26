@@ -72,7 +72,7 @@ describe("ui2/MODULE_MAP.yaml and the frontend module API files", () => {
   it("lists the modules, each with its own api.ts", () => {
     expect(modules.map((module) => module.name)).toEqual(
       ["policy", "backup", "devices", "configuration", "compliance", "operations", "tools", "sanitizer", "reporting",
-        "platform-shared"]);
+        "change", "platform-shared"]);
     for (const module of modules) {
       expect(module.frontendApi).toBe(`ui2/frontend/src/modules/${module.name}/api.ts`);
       expect(existsSync(module.frontendApi.replace("ui2/frontend/", ""))).toBe(true);
@@ -119,6 +119,7 @@ describe("ui2/MODULE_MAP.yaml and the frontend module API files", () => {
   it("gives the sanitizer and the reports their own modules and the administration routes to platform-shared", () => {
     expect(ownerOf("/api/v2/sanitize/jobs", modules)).toBe("sanitizer");
     expect(ownerOf("/api/v2/reports/catalogue", modules)).toBe("reporting");
+    expect(ownerOf("/api/v2/change/rule-lists/resolve", modules)).toBe("change");
     expect(ownerOf("/api/v2/packet-analysis/cases", modules)).toBe("tools");
     expect(ownerOf("/api/v2/event-trigger/status", modules)).toBe("platform-shared");
     expect(ownerOf("/credentials", modules)).toBe("platform-shared");

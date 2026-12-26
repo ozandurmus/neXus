@@ -85,6 +85,12 @@ public final class ActionRegistry {
     /** Home attention thresholds: writes backup too old / license soon / change look-back ({@code PUT /api/v2/overview/attention-settings}); security_admin, never aiview. The read is {@link #SYSTEM_STATUS_READ}. */
     public static final String OVERVIEW_ATTENTION_SETTINGS_WRITE = "overview_attention_settings_write";
     public static final String POLICY_COLLECT = "policy_collect";
+    /**
+     * Rule changes, part S0 (RULE_CHANGE_JOBS_DESIGN_2026_12_26.md section 3): find the policy of a pasted list of rule UIDs
+     * or names in the stored policies. Read-only; security_admin and operation_admin, and aiview with a masked answer. It
+     * grants no write: the change itself has no action yet.
+     */
+    public static final String CHANGE_RULE_LIST_RESOLVE = "change_rule_list_resolve";
     public static final String POLICY_READ = "policy_read";
     /**
      * Policy Change Investigation (POLICY_CHANGE_INVESTIGATION_CONTRACT_2026_12_16.md section 4, FROZEN 2026-12-16; PO PCI-1,
@@ -339,6 +345,8 @@ public final class ActionRegistry {
     public static final String JOB_RECONCILE = "job_reconcile_record";
     public static final String JOB_LOG_READ = "job_log_read";
     public static final String JOB_TRANSCRIPT_READ = "job_transcript_read";
+    /** The live view of a job: the transcript's roles, plus aiview, which gets every line masked. */
+    public static final String JOB_LIVE_READ = "job_live_read";
     /** Search includes setting values, so it has the same gate as the configuration text read. */
     public static final String GLOBAL_SEARCH_READ = "global_search_read";
     public static final String CP_FAILOVER_APPROVE = "cp_failover_approve";
@@ -587,6 +595,8 @@ public final class ActionRegistry {
                 java.util.Set.of(RoleToken.OPERATION_ADMIN)));
         register(new ActionDescriptor(ACCESS_PATH_COMPARISON_RUN, true, Optional.of(RoleToken.SECURITY_ADMIN),
                 java.util.Set.of(RoleToken.OPERATION_ADMIN, RoleToken.REPLAY_VIEWER)));
+        register(new ActionDescriptor(CHANGE_RULE_LIST_RESOLVE, true, Optional.of(RoleToken.SECURITY_ADMIN),
+                java.util.Set.of(RoleToken.OPERATION_ADMIN, RoleToken.REPLAY_VIEWER)));
         register(new ActionDescriptor(ACCESS_PATH_SETTINGS, true, Optional.of(RoleToken.SECURITY_ADMIN)));
         register(new ActionDescriptor(ACCESS_PATH_SETTINGS_TEST, true, Optional.of(RoleToken.SECURITY_ADMIN)));
         register(new ActionDescriptor(OVERVIEW_ATTENTION_SETTINGS_WRITE, true, Optional.of(RoleToken.SECURITY_ADMIN)));
@@ -797,6 +807,8 @@ public final class ActionRegistry {
         register(explicit(JOB_LOG_READ, ALL_ROLES));
         register(new ActionDescriptor(JOB_TRANSCRIPT_READ, true, Optional.of(RoleToken.SECURITY_ADMIN),
                 java.util.Set.of(RoleToken.BACKUP_ADMIN)));
+        register(new ActionDescriptor(JOB_LIVE_READ, true, Optional.of(RoleToken.SECURITY_ADMIN),
+                java.util.Set.of(RoleToken.BACKUP_ADMIN, RoleToken.REPLAY_VIEWER)));
         // Section 4.4: every role; GlobalSearchController drops the slices of modules the caller is not entitled to.
         register(explicit(GLOBAL_SEARCH_READ, ALL_ROLES));
         register(new ActionDescriptor(CP_FAILOVER_APPROVE, true, Optional.of(RoleToken.SECURITY_ADMIN),

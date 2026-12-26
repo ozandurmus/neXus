@@ -11,6 +11,7 @@ import { LazyTooltip } from "../../ui-kit/LazyTooltip";
 import { formatStamp, relativeAge } from "../../ui-kit/time";
 import { useServerTableSort } from "../../ui-kit/tableSort";
 import { JobTranscriptDrawer } from "../../shared-domain/JobTranscriptDrawer";
+import { LiveJobWindow } from "../../shared-domain/LiveJobWindow";
 import { m3 } from "../../theme/m3Theme";
 import { formatBytes } from "../../ui-kit/bytes";
 import { cancelJob, listPolicies, getPolicyCollectionStatus, type PolicyCollectionMode, type PolicyCollectionStatus, listPolicySources, collectPolicies, type PolicyCollectionSource, getPolicy, downloadPolicyRules, downloadAllPolicies, getPolicyObject, type PolicyTarget, type PolicyMetadata, type PolicyDistinctRules, type PolicyObject, type PolicyRule, type PolicyPage, getPolicyRule, type PolicyRuleDetail } from "../../auth/adminApi";
@@ -401,6 +402,7 @@ export function PolicyScreen({ preview = false }: { preview?: boolean }) {
   const [canCollect, setCanCollect] = useState(false);
   const [canCancel, setCanCancel] = useState(false);
   const [cancelling, setCancelling] = useState<string[]>([]);
+  const [liveJobId, setLiveJobId] = useState<string | null>(null);
   const [eligibleSources, setEligibleSources] = useState<Set<string>>(new Set());
   const [collecting, setCollecting] = useState(false);
   const [collectionStatus, setCollectionStatus] = useState("");
@@ -970,6 +972,7 @@ export function PolicyScreen({ preview = false }: { preview?: boolean }) {
                 domainName={id => displayName(catalog.find(p => p.containerId === id)?.containerName, "Policy domain")} />}
               {outcome === "FAILED" && job.reason && <FailureDetails reason={job.reason} allowed={canCollect} job={job} />}
             </Box>}
+            {running && job && <Button size="small" onClick={() => setLiveJobId(job.jobId)}>Live view</Button>}
             {running && job && canCancel && <Button size="small"
               disabled={job.cancelRequested || cancelling.includes(job.jobId)} onClick={() => void cancel(job.jobId)}>
               {job.cancelRequested || cancelling.includes(job.jobId) ? "Cancel requested" : "Cancel"}
@@ -1152,6 +1155,7 @@ export function PolicyScreen({ preview = false }: { preview?: boolean }) {
           ledger={(drawer.detail?.metadata.id ?? data?.metadata.id) === data?.metadata.id ? ruleLedger : undefined} />}
       </Box>
     </Drawer>
+    <LiveJobWindow jobId={liveJobId} title="Policy collection, live" onClose={() => setLiveJobId(null)} />
   </ScreenRoot></SnapshotFreshnessContext.Provider></UnusedDaysContext.Provider>;
 }
 

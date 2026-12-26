@@ -2022,3 +2022,29 @@ export function targetSummaryAsDevice(t: TargetSummary): DeviceSummary {
     backup_target: t.backup_target,
   };
 }
+
+/** One line of a running job's live view; the server builds (and masks) the text. */
+export interface JobLiveLine {
+  readonly seq: number;
+  readonly at: string;
+  readonly kind: "sent" | "answer" | "note" | "progress" | "warning" | "error";
+  readonly text: string;
+}
+
+export interface JobLiveView {
+  readonly jobId: string;
+  readonly state: string;
+  readonly ended: boolean;
+  readonly serverTime: string;
+  readonly lines: readonly JobLiveLine[];
+  readonly more: boolean;
+}
+
+export async function getJobLive(jobId: string, after: number): Promise<JobLiveView> {
+  const value = await call<JobLiveView>(`/api/v2/jobs/${encodeURIComponent(jobId)}/live?after=${after}`, "GET");
+  // A malformed 200 answer must never read as "no new lines".
+  if (!value || !Array.isArray(value.lines) || typeof value.state !== "string" || typeof value.ended !== "boolean") {
+    throw { status: 200, body: { error: "LIVE_VIEW_PARSE_FAILED" } } satisfies ApiError;
+  }
+  return value;
+}
