@@ -1088,6 +1088,15 @@
       "priority": "P1",
       "target": "docs/design/RULE_CHANGE_JOBS_DESIGN_2026_12_26.md",
       "note": ""
+    },
+    {
+      "id": "TDB-P4",
+      "category": "technical_debt",
+      "title": "TDB-P4: build script signal test fails now and then: the signal is not synchronised with the script's wait",
+      "status": "planned",
+      "priority": "P4",
+      "target": "",
+      "note": ""
     }
   ]
 }
