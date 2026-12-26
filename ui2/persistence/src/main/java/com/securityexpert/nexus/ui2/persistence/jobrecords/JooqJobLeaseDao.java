@@ -228,6 +228,12 @@ public final class JooqJobLeaseDao implements JobLeaseDao {
     }
 
     @Override
+    public boolean managerReadsPaused(String jobId) {
+        return transactionBoundary.inTransaction(db -> db.fetch("select ui2_job_manager_reads_paused({0}) as paused", jobId)
+            .stream().anyMatch(r -> Boolean.TRUE.equals(r.get("paused", Boolean.class))));
+    }
+
+    @Override
     public List<ClaimedJobRow> findExpiredCancellationRequests() {
         return transactionBoundary.inTransaction(db -> db.fetch(
             "select job_id, lease_epoch from jobs where state = 'EXECUTING' and cancel_requested and lease_expires_at < now() "

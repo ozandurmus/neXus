@@ -60,8 +60,14 @@ public final class PolicyCollectionJobExecutor {
         try {
             if ("palo_alto".equals(run.vendor())) PanPolicyGates.requireAll(gates);
             else CpPolicyGates.requireAll(gates);
-            for (var source : repository.sources()) if (source.runId().equals(run.runId()))
-                repository.enqueue(source.sourceId(), "", true, ACTOR, automaticMode(run, java.time.Instant.now()));
+            for (var source : repository.sources()) if (source.runId().equals(run.runId())) {
+                try {
+                    repository.enqueue(source.sourceId(), "", true, ACTOR, automaticMode(run, java.time.Instant.now()));
+                } catch (com.securityexpert.nexus.ui2.platform.ManagerReadsPaused paused) {
+                    System.getLogger(getClass().getName()).log(System.Logger.Level.INFO,
+                            "POLICY_AUTOMATIC_SKIPPED " + com.securityexpert.nexus.ui2.platform.ManagerReadsPaused.CODE);
+                }
+            }
         } catch (RuntimeException unavailable) {
             com.securityexpert.nexus.ui2.worker.transport.EndpointRuntime.rethrow(unavailable);
             System.getLogger(getClass().getName()).log(System.Logger.Level.WARNING, "POLICY_AUTOMATIC_ADMISSION_FAILED");

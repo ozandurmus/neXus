@@ -1094,6 +1094,15 @@ Report.n` chain and `W0/W1` write boundary, with its ratified PO disposition (`P
     - **Gate 2 -> 3 & Action.3 / Report.3 (Stage 3 -- Delete broad catch-all):** Waiting period + still disabled + zero
       new hits -> `DELETE_RULE` on the broad rule; `Final report` records before/after breadth and covered-day window.
 
+**Amendment 2026-12-26 (Product Owner; decision 2026-12-25, Q31 answer (a), by poll) -- Flow 9b from an uploaded log:** an
+uploaded traffic log may also start a Flow 9b narrowing run, also when it covers fewer than 90 days, on two conditions:
+
+1. the gaps of the log are shown on the screen;
+2. the user writes a reason before the run starts.
+
+The text above is unchanged and still holds for a run from `I14` and the usage ledger. The recorded draft of the uploaded-log
+run is `RULE_TIGHTENING_FROM_LOG_DRAFT_2026_12_24.md` section 7.
+
 ### 12.4 Flow 10: pre-change what-if check for a planned rule -- Status: INCLUDED (read-only, `Q32`)
 
 - **Why:** Closes pre-change policy what-if parity (row 12, and `POLICY_INSIGHTS_NEXT_PHASE_DESIGN_2026_12_09.md` §4

@@ -119,6 +119,8 @@ class AuditCoverageCompletenessTest {
             Map.entry("tufin_rule_query_run", Set.of("tr_audit_tufin_rule_query_run", "tr_audit_tufin_rule_query_run_state")),
             // V432: a saved rule query on every change
             Map.entry("tufin_rule_saved_query", Set.of("tr_audit_tufin_rule_saved_query")),
+            // V458: who paused and resumed the reads of a manager
+            Map.entry("manager_read_pause", Set.of("tr_audit_manager_read_pause")),
             // V425 IPAM network list: one count-only row per import or change statement; the label mapping row by row
             Map.entry("ipam_network", Set.of("tr_audit_ipam_network_insert", "tr_audit_ipam_network_update")),
             Map.entry("ipam_label_mapping", Set.of("tr_audit_ipam_label_mapping")),

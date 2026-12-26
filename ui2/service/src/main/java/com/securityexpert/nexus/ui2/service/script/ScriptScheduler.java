@@ -120,6 +120,9 @@ public final class ScriptScheduler {
                         fired++;
                     }
                 }
+            } catch (com.securityexpert.nexus.ui2.platform.ManagerReadsPaused paused) {
+                LOG.log(Level.INFO, "script_scheduler_skipped: " + com.securityexpert.nexus.ui2.platform.ManagerReadsPaused.CODE
+                        + " script_id=" + script.scriptId());
             } catch (RuntimeException e) {
                 LOG.log(Level.WARNING, "script_scheduler_tick_error: script_id=" + script.scriptId(), e);
             }

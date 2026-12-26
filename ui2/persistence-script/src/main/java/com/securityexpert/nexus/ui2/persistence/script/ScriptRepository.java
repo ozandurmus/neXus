@@ -64,6 +64,11 @@ public interface ScriptRepository {
         return List.of();
     }
 
+    /** V458: the run targets a manager whose reads are paused (one definition: {@code ui2_job_manager_reads_paused}). */
+    default boolean managerReadsPaused(String jobId) {
+        return false;
+    }
+
     default Optional<Instant> findLastScheduledSlot(String scriptId) {
         return Optional.empty();
     }

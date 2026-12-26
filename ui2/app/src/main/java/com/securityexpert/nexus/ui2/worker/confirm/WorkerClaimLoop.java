@@ -605,6 +605,7 @@ public final class WorkerClaimLoop {
              var cancellation = new com.securityexpert.nexus.ui2.worker.JobCancellationScope(
                 () -> leaseRepository.cancellationRequested(claimed.jobId(), claimed.leaseEpoch()))) {
             com.securityexpert.nexus.ui2.worker.JobCancellationScope.check();
+            if (rejectedForPausedManager(claimed)) return true;
             if (admission != null) {
                 admission.acquireFleet();
                 var job = jobRecordDao.find(claimed.jobId()).orElseThrow();
@@ -636,6 +637,20 @@ public final class WorkerClaimLoop {
                     "system:worker", "job_cancel_finish", "CANCELLED");
             }
         }
+    }
+
+    /**
+     * V458, the last check before contact: a job queued before the reads of its manager were paused is rejected with the
+     * closed reason, whatever its type, and nothing is sent to any device.
+     */
+    private boolean rejectedForPausedManager(ClaimedJob claimed) {
+        if (!leaseRepository.managerReadsPaused(claimed.jobId())) return false;
+        leaseRepository.transitionState(claimed.jobId(), claimed.leaseEpoch(),
+            com.securityexpert.nexus.ui2.jobs.JobState.CLAIMED, com.securityexpert.nexus.ui2.jobs.JobState.REJECTED,
+            "system:worker", "job_claim_check_manager_reads", com.securityexpert.nexus.ui2.platform.ManagerReadsPaused.CODE);
+        LOGGER.log(System.Logger.Level.INFO, "[WORKER_CLAIM] job " + claimed.jobId() + " rejected: "
+            + com.securityexpert.nexus.ui2.platform.ManagerReadsPaused.CODE);
+        return true;
     }
 
     private static final java.util.concurrent.ScheduledExecutorService HEARTBEATS =

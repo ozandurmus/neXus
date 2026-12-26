@@ -271,16 +271,25 @@ public class OverviewService {
 
         // 2. devices without inventory in 24 h
         Map<String, Timestamp> latestInv = latestInventory(ids);
-        long stale = activeIds.stream().filter(id -> {
+        Map<String, Instant> paused = pausedManagers();
+        List<String> aged = activeIds.stream().filter(id -> {
             Timestamp t = latestInv.get(id);
             return t == null || t.toInstant().isBefore(now.minusSeconds(DAY_S));
+        }).toList();
+        // V458: a manager that was read recently enough when its reads were paused is old because of the pause, not stale.
+        long agedByPause = aged.stream().filter(id -> {
+            Timestamp t = latestInv.get(id);
+            return agedByPause(t == null ? null : t.toInstant(), paused.get(id));
         }).count();
+        long stale = aged.size() - agedByPause;
         Map<String, Timestamp> invDayAgo = new HashMap<>();
         for (Record r : q(dsl -> dsl.fetch("select device_id, max(collected_at) as at from device_inventory_run "
                 + "where device_id = any({0}) and collected_at < now() - interval '24 hours' group by device_id", (Object) ids))) {
             invDayAgo.put(r.get("device_id", String.class), r.get("at", Timestamp.class));
         }
         long staleDayAgo = activeIds.stream().filter(id -> {
+            Timestamp latest = latestInv.get(id);
+            if (agedByPause(latest == null ? null : latest.toInstant(), paused.get(id))) return false;
             Timestamp t = invDayAgo.get(id);
             return t == null || t.toInstant().isBefore(now.minusSeconds(2 * DAY_S));
         }).count();
@@ -289,6 +298,7 @@ public class OverviewService {
         staleTile.put("of", activeIds.size());
         staleTile.put("previous", staleDayAgo);
         staleTile.put("state", "OK");
+        staleTile.put("reads_paused", agedByPause);
         tiles.put("stale_inventory", staleTile);
 
         // 3. clusters with member DIFF
@@ -470,6 +480,23 @@ public class OverviewService {
         return "no_critical_control";
     }
 
+    /** Managers whose reads are paused (V458), with the time each was paused. */
+    private Map<String, Instant> pausedManagers() {
+        Map<String, Instant> out = new HashMap<>();
+        for (Record r : q(dsl -> dsl.fetch("select device_id, paused_at from manager_read_pause"))) {
+            out.put(r.get("device_id", String.class), r.get("paused_at", Timestamp.class).toInstant());
+        }
+        return out;
+    }
+
+    /**
+     * True when a device's old age comes from the pause of its reads: they are paused, and the last read was still inside
+     * the 24 h window at the moment of the pause. A device never read, or already old when paused, stays reported as old.
+     */
+    static boolean agedByPause(Instant lastRead, Instant pausedAt) {
+        return lastRead != null && pausedAt != null && !lastRead.isBefore(pausedAt.minusSeconds(DAY_S));
+    }
+
     /**
      * The executive estate map (EXEC_OVERVIEW_DESIGN_2026_09_25_FABLE.md §2): every active device with the worst
      * condition neXus can evidence ({@link #estateCondition}) and, apart, whether a backup target lacks a stored
@@ -497,6 +524,7 @@ public class OverviewService {
         int readRecent = 0;
         int neverRead = 0;
         int criticalDevices = 0;
+        Map<String, Instant> paused = pausedManagers();
         for (DeviceSummaryRecord d : fleet.active()) {
             Instant read = lastRead.get(d.deviceId());
             boolean recent = read != null && read.isAfter(now.minus(java.time.Duration.ofHours(24)));
@@ -504,6 +532,9 @@ public class OverviewService {
             if (read == null) neverRead++;
             ComplianceService.DeviceCriticals cr = criticals.get(d.deviceId());
             String condition = estateCondition(cr, recent);
+            // Old only because reads are paused (V458): not shown as ageing, and never as clear.
+            boolean pauseAged = "ageing".equals(condition) && agedByPause(read, paused.get(d.deviceId()));
+            if (pauseAged) condition = "not_assessed";
             if ("critical".equals(condition)) {
                 criticalDevices++;
             }
@@ -518,10 +549,12 @@ public class OverviewService {
             row.put("vendor", d.vendorHint());
             row.put("model", d.observedModel().orElse(null));
             row.put("condition", condition);
-            row.put("condition_reason", estateConditionReason(cr, condition));
+            row.put("condition_reason", pauseAged ? "reads_paused" : estateConditionReason(cr, condition));
             row.putAll(backupFacts(d.backupTarget(), newestBackup));
             row.put("critical_fail", cr == null ? null : cr.criticalFail());
             row.put("last_read_at", read == null ? null : read.toString());
+            Instant pausedAt = paused.get(d.deviceId());
+            row.put("reads_paused_at", pausedAt == null ? null : pausedAt.toString());
             devices.add(row);
         }
         Map<String, Object> facts = new LinkedHashMap<>();

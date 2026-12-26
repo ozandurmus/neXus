@@ -8,6 +8,7 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.function.Function;
 
+import com.securityexpert.nexus.ui2.platform.ManagerReadsPaused;
 import com.securityexpert.nexus.ui2.persistence.device.DeviceOnboarding;
 import com.securityexpert.nexus.ui2.persistence.device.DeviceOnboardingRepository;
 import com.securityexpert.nexus.ui2.persistence.device.DeviceRecord;
@@ -176,6 +177,8 @@ public final class OnboardingFlowService {
                     DeviceOnboarding.RUNNING, step, Optional.of(a.jobId()), Optional.empty(), String.join(",", skipped),
                     ACTOR, ACTION);
             case Admission.Gone g -> false;
+            // V458: a paused manager is a wait, not a failure -- the flow stays where it is and moves on after the resume.
+            case Admission.Refused r when ManagerReadsPaused.CODE.equals(r.code()) -> false;
             case Admission.Refused r when NOT_APPLICABLE.contains(r.code()) -> {
                 skipped.add(step + ":" + r.code());
                 yield nextFrom(flow, step, skipped);

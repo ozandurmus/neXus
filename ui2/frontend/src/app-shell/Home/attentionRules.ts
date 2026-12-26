@@ -342,6 +342,30 @@ type EstateDevice = NonNullable<NonNullable<OverviewView["estate"]>["devices"]>[
 /** The estate's device list, or null when the section failed (`{state: "READ_FAILED"}` carries none) or an older backend sent none. */
 const estateDevices = (o: OverviewView): readonly EstateDevice[] | null => (Array.isArray(o.estate?.devices) ? o.estate!.devices! : null);
 
+/**
+ * True when an old age comes from a paused manager (V458): the evidence was still within `windowMs` when the reads were
+ * paused. Evidence that was already old, or never there, stays listed.
+ */
+const agedByPause = (d: EstateDevice, evidenceAt: string | null | undefined, windowMs: number): boolean => {
+  const paused = time(d.reads_paused_at);
+  const at = time(evidenceAt);
+  return paused !== null && at !== null && paused - at <= windowMs;
+};
+
+/** What the list says instead of raising an age row for a device that is old only because its reads are paused. */
+function pausedAgeNote(o: OverviewView, now: number, t: AttentionThresholds): string | null {
+  const count = (estateDevices(o) ?? []).filter((d) => {
+    // A malformed entry is the rules' own "could not be evaluated", never a crash of the whole list.
+    if (!d) return false;
+    const read = time(d.last_read_at);
+    const backup = time(d.last_backup_at);
+    return (read !== null && now - read > FRESH_UNDER_MS && agedByPause(d, d.last_read_at, FRESH_UNDER_MS))
+      || (backup !== null && now - backup > t.backupStaleDays * DAY_MS && agedByPause(d, d.last_backup_at, t.backupStaleDays * DAY_MS));
+  }).length;
+  return count === 0 ? null
+    : `${plural(count, "manager has", "managers have")} old evidence because reads are paused; not listed as stale`;
+}
+
 /** The parts of the overview body this list reads that the server could not build, by name; empty when all were read. */
 export function unreadableOverviewParts(o: OverviewView): string[] {
   const parts: string[] = [];
@@ -366,7 +390,8 @@ function overviewRows(o: OverviewView, controls: readonly ComplianceControlItem[
     }));
     out.push(...guarded(["backup-stale"], () => {
       const stale = devices.filter((d) => !d.no_archive && d.backup_target !== false && d.last_backup_at
-        && now - time(d.last_backup_at)! > t.backupStaleDays * DAY_MS)
+        && now - time(d.last_backup_at)! > t.backupStaleDays * DAY_MS
+        && !agedByPause(d, d.last_backup_at, t.backupStaleDays * DAY_MS))
         .sort((a, b) => time(a.last_backup_at)! - time(b.last_backup_at)!);
       return stale.length === 0 ? null : row("backup-stale", stale.map((d) => byName(d, d.last_backup_at)),
         `${plural(stale.length, "backup target's newest backup is", "backup targets' newest backups are")} older than ${plural(t.backupStaleDays, "day", "days")}`,
@@ -406,7 +431,7 @@ function overviewRows(o: OverviewView, controls: readonly ComplianceControlItem[
     // Reads: never read or over 72 h (Review), 24-72 h (Watch) -- the product's one freshness scale.
     const age = (d: EstateDevice) => (time(d.last_read_at) === null ? null : now - time(d.last_read_at)!);
     out.push(...guarded(["not-read"], () => {
-      const notRead = devices.filter((d) => { const a = age(d); return a === null || a > AGEING_UNTIL_MS; })
+      const notRead = devices.filter((d) => { const a = age(d); return a === null || (a > AGEING_UNTIL_MS && !agedByPause(d, d.last_read_at, FRESH_UNDER_MS)); })
         .sort((a, b) => (time(a.last_read_at) ?? -Infinity) - (time(b.last_read_at) ?? -Infinity));
       if (notRead.length === 0) return null;
       const never = notRead.filter((d) => !d.last_read_at).length;
@@ -416,7 +441,7 @@ function overviewRows(o: OverviewView, controls: readonly ComplianceControlItem[
         { detail: never > 0 && never < notRead.length ? `${never} never read` : null });
     }));
     out.push(...guarded(["read-ageing"], () => {
-      const ageing = devices.filter((d) => { const a = age(d); return a !== null && a > FRESH_UNDER_MS && a <= AGEING_UNTIL_MS; })
+      const ageing = devices.filter((d) => { const a = age(d); return a !== null && a > FRESH_UNDER_MS && a <= AGEING_UNTIL_MS && !agedByPause(d, d.last_read_at, FRESH_UNDER_MS); })
         .sort((a, b) => time(a.last_read_at)! - time(b.last_read_at)!);
       return ageing.length === 0 ? null : row("read-ageing", ageing.map((d) => byName(d, d.last_read_at)), `${plural(ageing.length, "device", "devices")} last read 24–72 h ago`,
         oldest(ageing.map((d) => d.last_read_at)), "oldest read");
@@ -991,7 +1016,8 @@ export function buildAttention(
   // A part of the overview the server could not build is UNKNOWN, not an empty result (the rules above skipped it).
   const unreadable = unreadableOverviewParts(x.overview);
   if (unreadable.length > 0) rows.push(unknownRow("overview", `The overview's ${unreadable.join(" and ")} could not be read`));
-  const sources: SourceStatus[] = [{ key: "overview", label: "Overview", state: unreadable.length > 0 ? "failed" : "ok" }];
+  const pausedNote = pausedAgeNote(x.overview, now, t);
+  const sources: SourceStatus[] = [{ key: "overview", label: "Overview", state: unreadable.length > 0 ? "failed" : "ok", ...(pausedNote ? { note: pausedNote } : {}) }];
 
   const wantCompliance = sourceWanted("compliance", permissions, entitledModules);
   const compliance: SourceRead<unknown>["state"] = !wantCompliance

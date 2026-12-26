@@ -3,6 +3,7 @@ package com.securityexpert.nexus.ui2.service.api;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import com.securityexpert.nexus.ui2.platform.JobWindowPolicy;
+import com.securityexpert.nexus.ui2.platform.ManagerReadsPaused;
 import com.securityexpert.nexus.ui2.platform.ManualAdmission;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.ExceptionHandler;
@@ -14,6 +15,12 @@ public class JobWindowAdvice {
     public ResponseEntity<Map<String, String>> refused(JobWindowPolicy.OutsideWindow refusal) {
         return ResponseEntity.status(409).body(Map.of("code", JobWindowPolicy.CODE,
                 "message", refusal.getMessage(), "next_window_start", refusal.nextWindowStart().toString()));
+    }
+
+    /** V458: the guard on {@code jobs} refused the row because the manager's reads are paused; nothing was admitted. */
+    @ExceptionHandler(ManagerReadsPaused.class)
+    public ResponseEntity<Map<String, String>> paused(ManagerReadsPaused refusal) {
+        return ResponseEntity.status(409).body(Map.of("code", ManagerReadsPaused.CODE, "message", ManagerReadsPaused.MESSAGE));
     }
 
     /**

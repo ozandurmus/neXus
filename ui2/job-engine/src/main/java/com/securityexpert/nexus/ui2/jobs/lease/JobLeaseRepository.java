@@ -42,6 +42,9 @@ public interface JobLeaseRepository {
      */
     default boolean cancellationRequested(String jobId, long leaseEpoch) { return false; }
 
+    /** V458: the job's target or source is a manager whose reads are paused; asked before any contact. */
+    default boolean managerReadsPaused(String jobId) { return false; }
+
     default List<ClaimedJob> findExpiredCancellationRequests() { return List.of(); }
 
     default long retryBudgetUsed(String jobId, long epoch) { return epoch; }

@@ -47,6 +47,10 @@ public final class DevicesRoutes {
             Map.entry("GET /api/v2/generic-devices/*/configuration", ActionRegistry.DEVICE_READ),
             Map.entry("GET /api/v2/generic-devices/*/configuration/text", ActionRegistry.DEVICE_CONFIGURATION_TEXT_READ),
             Map.entry("GET /api/v2/generic-devices/*/configuration/compare", ActionRegistry.DEVICE_CONFIGURATION_TEXT_READ),
+            // V458: manager reads paused or running; the change is one manager or all of them.
+            Map.entry("GET /api/v2/manager-reads", ActionRegistry.DEVICE_READ),
+            Map.entry("POST /api/v2/manager-reads/pause", ActionRegistry.MANAGER_READS_WRITE),
+            Map.entry("POST /api/v2/manager-reads/resume", ActionRegistry.MANAGER_READS_WRITE),
             Map.entry("GET /devices", ActionRegistry.DEVICE_READ),
             Map.entry("GET /devices/*", ActionRegistry.DEVICE_READ),
             // NXS-LOCAL-0160 "Routes": the id segment is not the route's

@@ -333,6 +333,8 @@ public final class ActionRegistry {
     public static final String SECURITY_SCAN_SUMMARY_READ = "security_scan_summary_read";
     public static final String AUDIT_LOG_READ = "audit_log_read";
     public static final String JOB_CANCEL = "job_cancel";
+    /** V458: pause and resume the reads of a manager; security_admin or operation_admin, never aiview. */
+    public static final String MANAGER_READS_WRITE = "manager_reads_write";
     /** C2 section 3.5: record the human reconciliation of an OUTCOME_UNKNOWN job; backup_admin or stronger (security_admin). */
     public static final String JOB_RECONCILE = "job_reconcile_record";
     public static final String JOB_LOG_READ = "job_log_read";
@@ -638,6 +640,8 @@ public final class ActionRegistry {
         // Module structure step 2 (contract section 4.4 row 1, Option N2): the open device_read is split into explicit
         // role-mapped actions; operation_admin and operator read inventory and compliance without any write.
         register(explicit(DEVICE_READ, INVENTORY_READ_ROLES));
+        register(new ActionDescriptor(MANAGER_READS_WRITE, true, Optional.of(RoleToken.SECURITY_ADMIN),
+                java.util.Set.of(RoleToken.OPERATION_ADMIN)));
         register(new ActionDescriptor(GENERIC_DEVICE_CHECK, true, Optional.of(RoleToken.OPERATOR),
                 java.util.Set.of(RoleToken.OPERATION_ADMIN, RoleToken.SECURITY_ADMIN)));
         register(new ActionDescriptor(GENERIC_DEVICE_READ_RUN, true, Optional.of(RoleToken.SECURITY_ADMIN),

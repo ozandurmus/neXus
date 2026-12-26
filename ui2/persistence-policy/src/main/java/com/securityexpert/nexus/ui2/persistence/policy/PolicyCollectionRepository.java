@@ -156,6 +156,12 @@ public class PolicyCollectionRepository {
         });
     }
 
+    /** V458: the reads of this source are paused. A scheduled run is skipped or its hold kept; a manual one is refused by the guard. */
+    public boolean readsPaused(String sourceId) {
+        return tx.inTransaction(db -> db.fetch("select ui2_manager_reads_paused({0}, null) as paused", sourceId).stream()
+            .anyMatch(r -> Boolean.TRUE.equals(r.get("paused", Boolean.class))));
+    }
+
     private boolean hasActiveJob(org.jooq.DSLContext db, String sourceId) {
         return !db.fetch("select j.job_id from jobs j join policy_collection_request p on p.job_id = j.job_id "
             + "where p.source_id = {0} and j.state in ('REQUESTED','CLAIMED','EXECUTING','RECONCILING') limit 1", sourceId).isEmpty();
@@ -276,6 +282,8 @@ public class PolicyCollectionRepository {
             if (source.isEmpty() || !self.eligible(sourceId, source.get().runId())) { self.deleteHold(db, sourceId); return DrainCounts.DROPPED; }
             if (!startableVendors.contains(source.get().vendor())) return DrainCounts.NONE; // gates not proved: the hold stays
             if (self.hasActiveJob(db, sourceId)) return DrainCounts.BUSY;
+            // V458: paused reads keep the hold as a busy source does; it expires with its window like any other.
+            if (self.readsPaused(sourceId)) return DrainCounts.BUSY;
             Mode mode = Mode.valueOf(row.get().get("mode", String.class));
             try {
                 if (self.insertJob(db, source.get(), "", true, actor, mode).isEmpty()) { self.deleteHold(db, sourceId); return DrainCounts.DROPPED; }
