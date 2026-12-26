@@ -65,6 +65,7 @@ export function genericColumns(selection: RowSelection, open: (deviceId: string)
             {d.name ?? "UNKNOWN name"}
           </Link>
           {d.identity_warning && <StatusChip tone="warn" dense label="identity changed" />}
+          {d.login_held && <StatusChip tone="warn" dense label="login held" />}
         </Box>
       ),
     },

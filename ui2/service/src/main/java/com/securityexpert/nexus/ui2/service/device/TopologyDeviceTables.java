@@ -41,9 +41,8 @@ import com.securityexpert.nexus.ui2.persistence.topology.TopologySourceRepositor
 import com.securityexpert.nexus.ui2.persistence.topology.TopologyRow;
 
 /**
- * The tables of a Cisco ACI APIC, a NetScaler and an F5, from the topology source storage (V439). Names are the stored
- * pseudonym labels (contract section 6.2: raw names are not stored), for every viewer. Nothing is stored for an F5 yet, so
- * all its tables are not read.
+ * The tables of a Cisco ACI APIC and a NetScaler, from the topology source storage (V439). Names are the stored pseudonym
+ * labels (contract section 6.2: raw names are not stored), for every viewer. An F5 has its own ({@link F5DeviceTables}).
  */
 final class TopologyDeviceTables {
 
@@ -68,8 +67,6 @@ final class TopologyDeviceTables {
 
     private static final String NOT_READ = "not read";
     private static final String UNKNOWN = "UNKNOWN";
-    private static final String F5_NEVER = "Not read: this unit has not been read yet.";
-    private static final String F5_STORED = "Stored by the last read; this table is not built for an F5 yet.";
 
     private final Snapshot snapshot;
     private final Map<Request, Outcome> lastOutcomes;
@@ -90,16 +87,6 @@ final class TopologyDeviceTables {
 
     static List<DeviceTable> loadBalancer(Snapshot snapshot, Map<Request, Outcome> lastOutcomes, DeviceValues values) {
         return new TopologyDeviceTables(snapshot, lastOutcomes, values).loadBalancerTables();
-    }
-
-    /** The F5 status view is a later lane: no table shows rows, and the note says whether a read stored any. */
-    static List<DeviceTable> f5(boolean stored) {
-        String note = stored ? F5_STORED : F5_NEVER;
-        return List.of(
-                DeviceTable.notRead("virtual_servers", "Virtual servers", virtualServerColumns(), note),
-                DeviceTable.notRead("own_addresses", "Own addresses", ownAddressColumns(), note),
-                DeviceTable.notRead("routes", "Routes", routeColumns(), note),
-                DeviceTable.notRead("translation_pools", "Address translation pools", poolColumns(), note));
     }
 
     // ---- ACI -----------------------------------------------------------------------------------------------------------

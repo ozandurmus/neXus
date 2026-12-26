@@ -15,8 +15,11 @@ public final class GenericDevices {
     /** The same set as a SQL value list, for the queries that exclude or select these devices. */
     public static final String SQL_VENDORS = "('cisco_apic', 'cisco_ios', 'cisco_iosxr', 'cisco_nxos', 'citrix_adc', 'f5_bigip')";
 
-    /** The Generic Devices whose connection check reads the SSH identification line (port 22); the others are HTTPS. */
-    public static final Set<String> SSH_CHECKED_VENDORS = Set.of("cisco_nxos", "cisco_iosxr", "cisco_ios");
+    /**
+     * The Generic Devices whose connection check reads the SSH identification line (port 22), as they are read; the others are
+     * HTTPS. An F5 is registered by its HTTPS endpoint and read over SSH (F5 contract section 3).
+     */
+    public static final Set<String> SSH_CHECKED_VENDORS = Set.of("cisco_nxos", "cisco_iosxr", "cisco_ios", "f5_bigip");
 
     private GenericDevices() {
     }

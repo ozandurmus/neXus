@@ -195,4 +195,18 @@ describe("Generic Device page", () => {
     expect(screen.getAllByText("not read")).toHaveLength(2);
     expect(screen.queryByRole("table")).toBeNull();
   });
+
+  it("says an F5 login is held, how it is cleared and why the last read failed", async () => {
+    serve({
+      device: device("f5_bigip", { read_supported: true, login_held: true }),
+      last_read: { state: "FAILED", finished_at: AT, could_not_read: [], failure_code: "AUTH_FAILED" },
+      hold: { code: "F5_CREDENTIAL_HOLD", reason: "A login was refused.", how_cleared: "A security administrator reads one unit." },
+      limit: 50, tables: [],
+    });
+    open();
+
+    expect(await screen.findByTestId("generic-hold"))
+      .toHaveTextContent("F5_CREDENTIAL_HOLD: A login was refused. A security administrator reads one unit.");
+    expect(screen.getByTestId("generic-last-read")).toHaveTextContent("Reason: AUTH_FAILED (login failed).");
+  });
 });

@@ -33,6 +33,7 @@ class DeviceReadsCliTest {
                     {"device-configuration", "dev/FW-TANGO-04 a"}, {"targets"}, {"project-plan"}, {"generic-devices"},
                     {"generic-device-check", "dev/SW-TANGO-04 a"}, {"generic-device-read", "dev/SW-TANGO-04 a"},
                     {"generic-device", "dev/SW-TANGO-04 a"},
+                    {"generic-device-read", "dev-f5"}, {"generic-device", "dev-f5", "table=read_rows"},
                     {"generic-device", "dev-1", "table=routes", "filter=192.0.2.0/24 a&b", "offset=50", "limit=50"}};
             for (String[] command : commands) {
                 int[] exit = new int[1];
@@ -49,9 +50,12 @@ class DeviceReadsCliTest {
                     "POST /api/v2/generic-device-checks/dev%2FSW-TANGO-04%20a",
                     "POST /api/v2/generic-device-reads/dev%2FSW-TANGO-04%20a",
                     "GET /api/v2/generic-devices/dev%2FSW-TANGO-04%20a",
+                    "POST /api/v2/generic-device-reads/dev-f5",
+                    "GET /api/v2/generic-devices/dev-f5",
                     "GET /api/v2/generic-devices/dev-1"),
                     server.lines());
-            assertEquals(List.of("table=routes&filter=192.0.2.0%2F24%20a%26b&offset=50&limit=50"), server.queries);
+            assertEquals(List.of("table=read_rows", "table=routes&filter=192.0.2.0%2F24%20a%26b&offset=50&limit=50"),
+                    server.queries);
             assertTrue(server.seen.stream().noneMatch(s -> s.path().contains("/text")));
         }
     }

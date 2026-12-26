@@ -187,6 +187,11 @@ public interface TopologySourceRepository {
     /** One entry per request that was ever read completely; a missing one was never read, which is not zero. */
     List<ClassCount> classCounts(String deviceId);
 
+    /** The object count one run recorded per request, also for a request that stored no rows (F5 S8-S10). */
+    default Map<Request, Integer> requestCounts(String runId) {
+        return Map.of();
+    }
+
     /** The outcomes of one run, by request. */
     Map<Request, Outcome> outcomes(String runId);
 

@@ -207,6 +207,18 @@ public final class JooqTopologySourceRepository implements TopologySourceReposit
     }
 
     @Override
+    public Map<Request, Integer> requestCounts(String runId) {
+        return transactions.inTransaction(db -> {
+            Map<Request, Integer> counts = new EnumMap<>(Request.class);
+            db.fetch("select request_id, object_count from topology_source_read_request "
+                            + "where run_id = ? and object_count is not null", runId)
+                    .forEach(r -> counts.put(Request.valueOf(r.get("request_id", String.class)),
+                            r.get("object_count", Integer.class)));
+            return counts;
+        });
+    }
+
+    @Override
     public Map<Request, Outcome> outcomes(String runId) {
         return transactions.inTransaction(db -> {
             Map<Request, Outcome> outcomes = new EnumMap<>(Request.class);

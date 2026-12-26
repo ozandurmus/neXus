@@ -38,6 +38,8 @@ const REASON_WORDS: Readonly<Record<string, string>> = {
   AUTH_FAILED: "login failed",
   TMSH_NOT_AVAILABLE: "the login has no tmsh shell",
   PARSER_NOT_VALIDATED: "objects returned, their parser is not validated yet",
+  CLASS_NOT_READ: "some parts were not read",
+  RUN_CEILING_REACHED: "the run took too long",
   F5_CREDENTIAL_HOLD: "a login with this account was refused; a security administrator starts one unit to try it again",
   F5_LOGIN_REFUSED_LAST_TIME: "its last login was refused; start it alone to try it again",
   F5_CREDENTIAL_IN_USE: "another F5 login with this account is running",
