@@ -74,6 +74,31 @@ public final class PolicyQueryService {
         this.mapper = mapper;
         this.names = names;
     }
+    /** The members' latest inventory runs of every cluster; none until the inventory is wired. */
+    private volatile java.util.function.Supplier<List<com.securityexpert.nexus.ui2.persistence.device.inventory.ClusterMemberRun>> clusterMemberRuns = List::of;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setDeviceInventory(com.securityexpert.nexus.ui2.persistence.device.inventory.DeviceInventoryRepository inventory) {
+        if (inventory != null) this.clusterMemberRuns = inventory::findClusterMemberRuns;
+    }
+    /**
+     * The cluster members' address bounds for one analysis at {@code now}: its runs are read at most once, and only when an
+     * object needs them. A read that fails gives no bound, so the object stays unknown.
+     */
+    public ClusterMemberBounds clusterBounds(java.time.Instant now) {
+        var read = clusterMemberRuns;
+        return new ClusterMemberBounds(() -> {
+            try { return read.get(); }
+            catch (RuntimeException unavailable) {
+                System.getLogger(PolicyQueryService.class.getName()).log(System.Logger.Level.WARNING,
+                        "cluster member runs not read: " + unavailable.getClass().getSimpleName());
+                return List.of();
+            }
+        }, now);
+    }
+    /** The bounds of one snapshot, for an analysis of that snapshot alone. */
+    public Map<String, ClusterMemberBounds.Bound> memberBounds(PolicySnapshot snapshot) {
+        return clusterBounds(scheduleClock.instant()).of(snapshot);
+    }
     /** The stored expiring-horizon setting (production wiring); absent in unit tests, which keep the 14-day default. */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     public void setScheduleSettings(PolicyScheduleSettingsService settings) {
@@ -1234,7 +1259,8 @@ public final class PolicyQueryService {
         return compute(snapshot, days, now, PolicySchedule.DEFAULT_EXPIRING_HORIZON);
     }
     PolicyHygiene.Result compute(PolicySnapshot snapshot, int days, java.time.Instant now, java.time.Duration horizon) {
-        return PolicyHygiene.analyze(snapshot, days, now, PolicyHygiene.TOTAL_WORK, breadthObjects(snapshot, evidenceIndex(snapshot), scheduleZone(snapshot)), zoneUniverse(snapshot, now), horizon);
+        return PolicyHygiene.analyze(snapshot, days, now, PolicyHygiene.TOTAL_WORK, breadthObjects(snapshot, evidenceIndex(snapshot), scheduleZone(snapshot)), zoneUniverse(snapshot, now), horizon,
+            memberBounds(snapshot));
     }
     /**
      * The per-class rule counts of one snapshot for the fleet summary: the same analysis the hygiene page runs, but computed
@@ -1429,7 +1455,7 @@ public final class PolicyQueryService {
         body.put("expiringHorizonDays", analysis.expiringHorizonDays());
         body.put("schedulesAsOf", now.toString());
         body.put("coverage", coverage); body.put("unknownReasons", unknownReasons);
-        body.put("blockers", blockersWithSplit(snapshot, blocked, blockerNumbers));
+        body.put("blockers", blockersWithSplit(snapshot, blocked, blockerNumbers, analysis.memberBounds()));
         return new PolicyResponse(body);
     }
     /**
@@ -2102,9 +2128,10 @@ public final class PolicyQueryService {
         return Map.of("distinct", blocked.size(), "top", top);
     }
     /** {@link #blockers} plus the counters-only split by blocking class (X0); a failure of the diagnostic never fails the page. */
-    private static Map<String, Object> blockersWithSplit(PolicySnapshot snapshot, Map<String, int[]> blocked, Map<String, Integer> numbers) {
+    private static Map<String, Object> blockersWithSplit(PolicySnapshot snapshot, Map<String, int[]> blocked, Map<String, Integer> numbers,
+            Map<String, ClusterMemberBounds.Bound> memberBounds) {
         Map<String, Object> out = new LinkedHashMap<>(blockers(blocked, numbers));
-        try { out.put("split", PolicyBlockerSplit.split(snapshot, blocked)); } catch (RuntimeException diagnosticFailed) { /* split is optional */ }
+        try { out.put("split", PolicyBlockerSplit.split(snapshot, blocked, memberBounds)); } catch (RuntimeException diagnosticFailed) { /* split is optional */ }
         return out;
     }
     private static String shown(String stored, Object projected) {
