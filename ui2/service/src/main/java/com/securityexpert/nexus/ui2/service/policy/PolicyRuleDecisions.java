@@ -52,6 +52,10 @@ final class PolicyRuleDecisions {
     static final String SOURCE = "source", DESTINATION = "destination", SERVICE = "service";
     static final List<String> FIELDS = List.of(SOURCE, DESTINATION, SERVICE);
 
+    /** The row orders: the largest open space first (the default), or the policy's own order. */
+    static final String ORDER_OPEN_SPACE = "open-space", ORDER_RULE = "rule";
+    static final List<String> ORDERS = List.of(ORDER_OPEN_SPACE, ORDER_RULE);
+
     /** The other vendors carry no hit data. */
     static final Set<String> VENDORS = Set.of("CP", "PAN");
     static final int PAGE_SIZE = 100, RECENT_DAYS = 60, NEAR_DAYS = 30, MAX_RELATED = 20;
@@ -79,17 +83,35 @@ final class PolicyRuleDecisions {
         }
     }
 
-    /** {@code entries} are in the default order: largest open space first, unknown last, then rule number. */
-    record Result(List<Entry> entries, int assessed, int notAssessed) {
+    /**
+     * {@code entries} are in the default order: largest open space first, unknown last, then rule number. {@code inRuleOrder} are
+     * the same entries in the policy's own order, across sections.
+     */
+    record Result(List<Entry> entries, List<Entry> inRuleOrder, int assessed, int notAssessed) {
         /** The rules of one decision; every assessed rule for an empty code. */
         List<Entry> list(String decision) {
-            return decision.isEmpty() ? entries : entries.stream().filter(e -> e.decision().equals(decision)).toList();
+            return list(decision, ORDER_OPEN_SPACE);
+        }
+        /** The same rules in the asked order, one of {@link #ORDERS}. */
+        List<Entry> list(String decision, String order) {
+            var all = ORDER_RULE.equals(order) ? inRuleOrder : entries;
+            return decision.isEmpty() ? all : all.stream().filter(e -> e.decision().equals(decision)).toList();
         }
         List<Map<String, Object>> counts() {
             return CODES.stream().map(code -> {
                 Map<String, Object> m = new LinkedHashMap<>();
                 m.put("id", code);
-                m.put("count", list(code).size());
+                var rules = list(code);
+                m.put("count", rules.size());
+                // By the first reason only, so that these add up to the decision's count.
+                m.put("reasons", REASONS.stream().<Map<String, Object>>mapMulti((reason, out) -> {
+                    long count = rules.stream().filter(e -> e.reasons().get(0).equals(reason)).count();
+                    if (count == 0) return;
+                    Map<String, Object> split = new LinkedHashMap<>();
+                    split.put("id", reason);
+                    split.put("count", count);
+                    out.accept(split);
+                }).toList());
                 return m;
             }).toList();
         }
@@ -149,10 +171,11 @@ final class PolicyRuleDecisions {
             return entry.with(entry.decision(), entry.reasons(), List.copyOf(cautions),
                 List.copyOf(lower.subList(0, Math.min(MAX_RELATED, lower.size()))));
         });
+        List<Entry> inRuleOrder = List.copyOf(entries);
         // A stable sort: rules that tie keep the policy's own order.
         entries.sort(Comparator.<Entry, BigInteger>comparing(Entry::openSpace, Comparator.nullsLast(Comparator.reverseOrder()))
             .thenComparingInt(e -> e.rule().number()));
-        return new Result(List.copyOf(entries), entries.size(), notAssessed);
+        return new Result(List.copyOf(entries), inRuleOrder, entries.size(), notAssessed);
     }
 
     /** The first line of the method that applies to one rule, without the "covering rule will change" test. */
@@ -464,6 +487,8 @@ final class PolicyRuleDecisions {
         Rule rule = entry.rule();
         Map<String, Object> m = new LinkedHashMap<>();
         m.put("ruleId", rule.id());
+        // The manager's own identifier of the rule, opaque; never derived when the manager stored none.
+        m.put("ruleUid", rule.uuid() == null || rule.uuid().isEmpty() ? null : rule.uuid());
         m.put("number", rule.number());
         m.put("name", rule.name());
         m.put("sectionName", entry.sectionName());
@@ -493,7 +518,7 @@ final class PolicyRuleDecisions {
     }
 
     static final String CSV_HEADER = "Rule number,Section,Rule name,Decision,Reasons,Cautions,Related rules,Wide fields,"
-        + "Open space,Source,Destination,Service,Application,Users,Logged,Hits,Last hit,Rule id\r\n";
+        + "Open space,Source,Destination,Service,Application,Users,Logged,Hits,Last hit,Rule id,Rule UID\r\n";
 
     /**
      * The CSV of rows already projected for the caller ({@link #row} maps and object views, masked for AIView).
@@ -518,7 +543,7 @@ final class PolicyRuleDecisions {
                 Boolean.TRUE.equals(row.get("logged")) ? "yes" : Boolean.FALSE.equals(row.get("logged")) ? "no" : "UNKNOWN",
                 row.get("hits"),
                 PolicyZeroHits.applies(row.get("hits"), row.get("lastHit")) ? PolicyZeroHits.sentence(oldestFirstHit) : row.get("lastHit"),
-                row.get("ruleId"));
+                row.get("ruleId"), row.get("ruleUid") == null ? "UNKNOWN" : row.get("ruleUid"));
             csv.append(fields.stream().map(PolicyQueryService::csvCell).collect(java.util.stream.Collectors.joining(","))).append("\r\n");
         }
         return csv.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8);
