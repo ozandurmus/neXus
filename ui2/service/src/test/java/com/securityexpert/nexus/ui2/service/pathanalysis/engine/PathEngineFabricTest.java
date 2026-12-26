@@ -32,6 +32,10 @@ import com.securityexpert.nexus.ui2.persistence.TransactionBoundary;
 import com.securityexpert.nexus.ui2.persistence.device.DeviceDeclaredNameRepository;
 import com.securityexpert.nexus.ui2.persistence.device.DeviceRepository;
 import com.securityexpert.nexus.ui2.persistence.device.DeviceSummaryRecord;
+import com.securityexpert.nexus.ui2.persistence.device.inventory.InventoryAddress;
+import com.securityexpert.nexus.ui2.persistence.device.inventory.InventoryContext;
+import com.securityexpert.nexus.ui2.persistence.device.inventory.InventoryInterface;
+import com.securityexpert.nexus.ui2.persistence.device.inventory.InventoryRoute;
 import com.securityexpert.nexus.ui2.persistence.topology.TopologyNameSealer;
 import com.securityexpert.nexus.ui2.persistence.topology.TopologyNameSealer.Namespace;
 import com.securityexpert.nexus.ui2.persistence.topology.TopologyNameSealer.Sealed;
@@ -41,6 +45,7 @@ import com.securityexpert.nexus.ui2.persistence.topology.TopologySourceRepositor
 import com.securityexpert.nexus.ui2.persistence.topology.TopologySourceRepository.Request;
 import com.securityexpert.nexus.ui2.persistence.topology.TopologySourceRepository.Snapshot;
 import com.securityexpert.nexus.ui2.platform.DeviceEnrollmentState;
+import com.securityexpert.nexus.ui2.service.pathanalysis.query.CutoverPathTargets;
 import com.securityexpert.nexus.ui2.service.pathanalysis.query.PathResultView;
 import com.securityexpert.nexus.ui2.service.pathanalysis.topology.FabricModel;
 import com.securityexpert.nexus.ui2.service.pathanalysis.topology.FabricTopologySource;
@@ -685,6 +690,184 @@ class PathEngineFabricTest {
         return new FabricModel.Facts(f.deviceId(), f.name(), f.evidenceAt(), f.vrfs(), proven, f.flags(), f.stamp());
     }
 
+    // ---- a fabric without a route is not a start next to a firewall (PO 2026-12-26) --------------------------------
+
+    /** Source 192.0.2.64/27 on FW-TANGO-04 and in the fabric; the servers 203.0.113.0/24 on the firewall only. */
+    private static final PathQuery SHARED_TO_SERVER = PathQuery.of("192.0.2.70", "203.0.113.10", "tcp", 443);
+
+    @Test
+    void aFabricWithoutARouteIsSetAsideAndTheAnswerSaysSo() {
+        for (boolean joined : new boolean[] {false, true}) {
+            TopologyGraph g = graph(List.of(holder("dev-t04", "FW-TANGO-04", 66, joined)), sharedNetwork());
+            PathResult r = run(g, SHARED_TO_SERVER);
+            assertEquals(RESOLVED_FABRIC_WITHOUT_ROUTE_SET_ASIDE, r.ingress().status(), "joined=" + joined);
+            assertEquals(1, r.ingress().candidates().size());
+            assertEquals(1, r.ingress().setAside().size());
+            assertEquals("dev-apic", r.ingress().setAside().get(0).unit().deviceId());
+            assertEquals(1, r.branches().size());
+            assertEquals(List.of("dev-t04"), devices(g, r.branches().get(0)));
+            assertEquals(ALLOWED, r.verdict());
+            assertFalse(r.plain(), "an assumption is never plain");
+            assertTrue(r.caveats().contains(INGRESS_FABRIC_WITHOUT_ROUTE_SET_ASIDE), r.caveats().toString());
+            assertTrue(r.executiveSummary().headline().startsWith("Assuming the path starts at the firewall"),
+                    r.executiveSummary().headline());
+            var decision = CutoverPathTargets.decision(r);
+            assertEquals("WOULD_ALLOW", decision.decision());
+            assertEquals(INGRESS_FABRIC_WITHOUT_ROUTE_SET_ASIDE, decision.reason());
+        }
+    }
+
+    @Test
+    void withFabricNodesOffNothingChanges() {
+        PathResult r = run(graph(List.of(holder("dev-t04", "FW-TANGO-04", 66, false))), SHARED_TO_SERVER);
+        assertEquals("RESOLVED", r.ingress().status());
+        assertTrue(r.ingress().setAside().isEmpty());
+        assertTrue(r.plain(), r.caveats().toString());
+        assertFalse(PathResultView.body(r).toString().contains("set_aside"));
+        assertEquals("Traffic is ALLOWED across 1 hop(s)", r.executiveSummary().headline());
+    }
+
+    @Test
+    void aFabricThatHasSomethingToSayKeepsTheStartAmbiguous() {
+        Map<String, Fabric> kept = new LinkedHashMap<>();
+        kept.put("a route", sharedNetwork().l3Out("red", "out").l3OutAddress("out", "192.0.2.9/29")
+                .staticRoute("out", "203.0.113.0/24", "192.0.2.10"));
+        kept.put("a connected destination", sharedNetwork().bridgeDomain("red", "app", "203.0.113.0/24", "203.0.113.2"));
+        kept.put("routes not read", sharedNetwork().without(Request.A7));
+        kept.put("a learned route only", sharedNetwork().l3Out("red", "out")
+                .external("out", "203.0.113.0/24", "import-security"));
+        kept.put("a stale read", sharedNetwork().readAt(COMPUTED_AT.minus(Duration.ofHours(25))));
+        kept.forEach((name, fabric) -> {
+            TopologyGraph g = graph(List.of(holder("dev-t04", "FW-TANGO-04", 66, false)), fabric);
+            PathResult r = run(g, SHARED_TO_SERVER);
+            assertEquals(AMBIGUOUS_INGRESS, r.ingress().status(), name);
+            assertEquals(2, r.ingress().candidates().size(), name);
+            assertTrue(r.ingress().setAside().isEmpty(), name);
+            assertFalse(r.caveats().contains(INGRESS_FABRIC_WITHOUT_ROUTE_SET_ASIDE), name);
+        });
+        PathResult unread = run(graph(List.of(holder("dev-t04", "FW-TANGO-04", 66, false)),
+                sharedNetwork().without(Request.A7)), SHARED_TO_SERVER);
+        assertEquals(UNKNOWN, unread.verdict());
+        assertEquals(AMBIGUOUS_INGRESS, unread.reason());
+    }
+
+    @Test
+    void twoFirewallsStayTwoCandidates() {
+        TopologyGraph g = graph(List.of(holder("dev-t04", "FW-TANGO-04", 66, false),
+                holder("dev-b02", "FW-BRAVO-02", 67, false)), sharedNetwork());
+        PathResult r = run(g, SHARED_TO_SERVER);
+        assertEquals(2, r.ingress().candidates().size());
+        assertEquals(1, r.ingress().setAside().size());
+        assertTrue(r.caveats().contains(INGRESS_FABRIC_WITHOUT_ROUTE_SET_ASIDE), r.caveats().toString());
+        assertTrue(r.branches().stream().noneMatch(b -> devices(g, b).contains("dev-apic")));
+    }
+
+    @Test
+    void whenOnlyFabricsHoldTheNetworkNothingIsSetAside() {
+        Fabric fabric = sharedNetwork().vrf("blue", "enforced").bridgeDomain("blue", "blue-web", "192.0.2.64/27",
+                "192.0.2.65");
+        PathResult r = run(graph(firewalls(), fabric), PathQuery.of("192.0.2.70", "198.51.100.20", "tcp", 443));
+        assertEquals(AMBIGUOUS_INGRESS, r.ingress().status());
+        assertEquals(2, r.ingress().candidates().size());
+        assertTrue(r.ingress().setAside().isEmpty());
+    }
+
+    @Test
+    void aSwitchOnTheNetworkIsNotTouched() {
+        var address = new InventoryAddress("sw-a", "192.0.2.68/27", InventoryAddress.FAMILY_IPV4,
+                InventoryAddress.ROLE_MEMBER);
+        var svi = new InventoryInterface("sw-if", "Vlan30", Optional.empty(), InventoryInterface.KIND_VLAN,
+                InventoryInterface.STATE_UP, List.of(address), Optional.empty(), Optional.empty(), Optional.empty(),
+                Optional.of("default"), Optional.of(InventoryInterface.GRADE_RUNTIME));
+        // As stored: a direct route names the switch's own address as next hop.
+        var direct = new InventoryRoute("sw-r", "192.0.2.64/27", Optional.of("192.0.2.68"), Optional.of("Vlan30"),
+                InventoryRoute.PROTOCOL_CONNECTED, Optional.empty(), Optional.of(true), Optional.of(false),
+                Optional.empty(), Optional.of(InventoryRoute.NEXT_HOP_IP));
+        var facts = new TopologyInput.SwitchFacts("dev-sw1", Optional.of("SW-ALPHA"), READ_AT,
+                List.of(new InventoryContext("default", List.of(svi), List.of(direct))), Map.of("sw-r", "direct"), List.of(),
+                Set.of(), "read-sw1");
+        PathResult alone = run(graph(firewalls(), List.of(facts), sharedNetwork()),
+                PathQuery.of("192.0.2.70", "203.0.113.10", "tcp", 443));
+        assertEquals(2, alone.ingress().candidates().size());
+        assertTrue(alone.ingress().setAside().isEmpty(), "no firewall holds the network");
+        PathResult r = run(graph(List.of(holder("dev-t04", "FW-TANGO-04", 66, false)), List.of(facts), sharedNetwork()),
+                SHARED_TO_SERVER);
+        assertEquals(2, r.ingress().candidates().size(), "the switch and the firewall");
+        assertEquals(1, r.ingress().setAside().size());
+        assertEquals(AMBIGUOUS_INGRESS, r.ingress().status());
+    }
+
+    @Test
+    void theReplyStartsByTheSameRule() {
+        PathQuery toShared = PathQuery.of("203.0.113.10", "192.0.2.70", "tcp", 443);
+        TopologyGraph g = graph(List.of(holder("dev-t04", "FW-TANGO-04", 66, true)), sharedNetwork());
+        PathResult r = run(g, toShared);
+        PathResult.ReturnPath reply = r.branches().get(0).returnPath();
+        assertEquals(1, reply.setAside().size(), reply.toString());
+        assertEquals(PathReasons.SYMMETRIC, reply.status());
+        assertEquals(ALLOWED, r.verdict());
+        assertFalse(r.plain());
+        assertTrue(r.caveats().contains(RETURN_FABRIC_WITHOUT_ROUTE_SET_ASIDE), r.caveats().toString());
+        assertTrue(r.executiveSummary().headline().startsWith("Assuming the reply starts at the firewall"));
+        // With a route back the fabric stays a start of the reply.
+        Fabric routed = sharedNetwork().l3Out("red", "out").l3OutAddress("out", "192.0.2.9/29")
+                .staticRoute("out", "203.0.113.0/24", "192.0.2.10");
+        PathResult kept = run(graph(List.of(holder("dev-t04", "FW-TANGO-04", 66, true)), routed), toShared);
+        assertTrue(kept.branches().get(0).returnPath().setAside().isEmpty());
+        assertEquals(2, kept.branches().get(0).returnPath().branches().size());
+        assertFalse(kept.caveats().contains(RETURN_FABRIC_WITHOUT_ROUTE_SET_ASIDE));
+    }
+
+    @Test
+    void theBodyNamesTheSetAsideFabricAndAiviewSeesItsPseudonym() throws Exception {
+        byte[] key = String.join("-", "synthetic", "fabric", "mask", "key", "0002").getBytes(StandardCharsets.UTF_8);
+        TopologyNamePseudonymizer names = new TopologyNamePseudonymizer(key);
+        PrivacyMaskingResponseBodyAdvice advice = new PrivacyMaskingResponseBodyAdvice(new SubnetPreservingIpMasker(key), names);
+        HttpServletRequest http = mock(HttpServletRequest.class);
+        when(http.getAttribute(GateChainInterceptor.IS_REPLAY_VIEWER_ATTRIBUTE)).thenReturn(true);
+        ServletServerHttpRequest aiview = mock(ServletServerHttpRequest.class);
+        when(aiview.getServletRequest()).thenReturn(http);
+
+        TopologyGraph g = graph(List.of(holder("dev-t04", "FW-TANGO-04", 66, false)), sharedNetwork());
+        ObjectMapper json = new ObjectMapper();
+        String raw = json.writeValueAsString(PathResultView.body(run(g, SHARED_TO_SERVER)));
+        for (String kept : List.of("set_aside", APIC_NAME, RESOLVED_FABRIC_WITHOUT_ROUTE_SET_ASIDE,
+                INGRESS_FABRIC_WITHOUT_ROUTE_SET_ASIDE)) {
+            assertTrue(raw.contains(kept), kept + " " + raw);
+        }
+        String masked = json.writeValueAsString(advice.beforeBodyWrite(PathResultView.body(run(g, SHARED_TO_SERVER)), null,
+                null, null, aiview, null));
+        assertFalse(masked.contains(APIC_NAME), masked);
+        assertFalse(masked.contains("192.0.2.70"), masked);
+        assertTrue(masked.contains("set_aside"), masked);
+        assertTrue(masked.contains(names.maskDeviceName(APIC_NAME, null, "dev-apic")), masked);
+    }
+
+    /** A fabric with the source network on a bridge domain and no route of any kind. */
+    private static Fabric sharedNetwork() {
+        return new Fabric().vrf("red", "enforced").bridgeDomain("red", "web", "192.0.2.64/27", "192.0.2.65");
+    }
+
+    /**
+     * A firewall with the source network on eth1 and the servers on eth2. {@code joined}: a route through the fabric's
+     * gateway corroborates the two, so they share one segment.
+     */
+    private static String holder(String id, String name, int host, boolean joined) {
+        String through = joined ? """
+                , {"destination": "198.18.0.0/15", "next_hop": "192.0.2.65", "interface": "eth1", "protocol": "static", "kind": "IP", "active": true}"""
+                : "";
+        return """
+                {"device_id": "%s", "vendor": "check_point", "hostname": "%s",
+                 "run": {"run_id": "run-%s", "collected_at": "2026-11-04T06:00:00Z", "contexts": [{"context": "physical",
+                   "interfaces": [
+                     {"name": "eth1", "addresses": [{"address": "192.0.2.%d/27", "role": "member"}]},
+                     {"name": "eth2", "addresses": [{"address": "203.0.113.%d/24", "role": "member"}]}],
+                   "routes": [
+                     {"destination": "192.0.2.64/27", "interface": "eth1", "protocol": "kernel", "kind": "CONNECTED", "active": true},
+                     {"destination": "203.0.113.0/24", "interface": "eth2", "protocol": "kernel", "kind": "CONNECTED", "active": true}%s]}]}}
+                """.formatted(id, name, id, host, host - 65, through);
+    }
+
     // ---- estate ----------------------------------------------------------------------------------------------------
 
     private static String ending(Fabric fabric, PathQuery query) {
@@ -777,6 +960,11 @@ class PathEngineFabricTest {
     }
 
     private static TopologyGraph graph(List<String> firewalls, Fabric... fabrics) {
+        return graph(firewalls, List.of(), fabrics);
+    }
+
+    private static TopologyGraph graph(List<String> firewalls, List<TopologyInput.SwitchFacts> switches,
+            Fabric... fabrics) {
         try {
             var estate = new ObjectMapper().readTree("{\"devices\": [" + String.join(",", firewalls) + "]}");
             List<FabricModel.Facts> facts = new ArrayList<>();
@@ -784,7 +972,7 @@ class PathEngineFabricTest {
                 fabric.source().load().forEach(f -> facts.add(fabric.proven ? allAbsent(f) : f));
             }
             return TopologyBuilder.build(new TopologyInput("tps-fabric", BUILT_AT, TopologyFixtures.devices(estate), List.of(),
-                    SALT, List.of(), Map.of(), List.of(), facts));
+                    SALT, List.of(), Map.of(), switches, facts));
         } catch (java.io.IOException e) {
             throw new java.io.UncheckedIOException(e);
         }

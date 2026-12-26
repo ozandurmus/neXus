@@ -134,7 +134,14 @@ export interface PathReturnHop {
   readonly evidence_collected_at?: string | null;
 }
 export interface PathReturnBranch { readonly termination: string; readonly return_status: string; readonly hops: readonly PathReturnHop[] }
-export interface PathReturnPath { readonly return_status: string; readonly return_reason: string; readonly branches: readonly PathReturnBranch[] }
+/** A fabric without a route to the other end, not taken as a start next to a firewall: the answer's assumption. */
+export interface PathSetAside extends PathIngressCandidate {
+  readonly routing_context: string | null;
+  readonly device_id?: string | null;
+  readonly hostname?: string | null;
+  readonly evidence_collected_at?: string | null;
+}
+export interface PathReturnPath { readonly return_status: string; readonly return_reason: string; readonly branches: readonly PathReturnBranch[]; readonly set_aside?: readonly PathSetAside[] }
 export interface PathBranch {
   readonly branch_id: string;
   readonly verdict: string;
@@ -164,7 +171,7 @@ export interface PathResult {
   readonly ecmp_truncated: boolean;
   readonly asymmetric: boolean;
   readonly blocking_hop: PathHopRef | null;
-  readonly ingress: { readonly ingress_mode: string; readonly ingress_status: string; readonly candidates: readonly PathIngressCandidate[] };
+  readonly ingress: { readonly ingress_mode: string; readonly ingress_status: string; readonly candidates: readonly PathIngressCandidate[]; readonly set_aside?: readonly PathSetAside[] };
   readonly executive_summary: {
     readonly headline: string;
     readonly blocking_hops: readonly PathHopRef[];

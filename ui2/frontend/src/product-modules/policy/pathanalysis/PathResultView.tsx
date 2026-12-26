@@ -25,7 +25,7 @@ import { FabricContracts } from "./FabricContracts";
 import { UnitBadge, unitName } from "./HopUnit";
 import { HopDeviceBadge, HopDeviceCheck, PathValidationPanel } from "./PathValidationPanel";
 import { hopValidation, verifiedBranchId, type ValidationHopView } from "./pathValidationWords";
-import { TIME_LIMITED_VERDICT_SENTENCE, VERDICT_SENTENCE, branchEndCode, decidingRuleScheduleConditional, dependsOn, explain, pathRuleTimeLine, ruleLabel, ruleWithheld, skippedExpiredNote, verdictTone, verdictWord } from "./pathWords";
+import { ASSUMPTION_PILL, TIME_LIMITED_VERDICT_SENTENCE, VERDICT_SENTENCE, assumptionLines, branchEndCode, decidingRuleScheduleConditional, dependsOn, explain, pathRuleTimeLine, ruleLabel, ruleWithheld, skippedExpiredNote, verdictTone, verdictWord } from "./pathWords";
 import type { PathVerification } from "./usePathValidation";
 
 export {
@@ -152,6 +152,8 @@ function VerdictCard({ result, now }: { readonly result: PathResult; readonly no
   const summary = result.executive_summary;
   const asymmetric = result.asymmetric || summary.asymmetry_detected;
   const notices = [...new Set([...result.warnings, ...result.caveats])];
+  const assumptions = assumptionLines(result);
+  const assumed = assumptions.length > 0 && result.verdict !== "UNKNOWN";
   const headlineReason = result.verdict_reason && result.verdict_reason !== "ALL_HOPS_ALLOWED" ? explain(result.verdict_reason) : null;
   return (
     <Card data-testid="path-verdict" data-verdict={result.verdict} role="status"
@@ -169,6 +171,7 @@ function VerdictCard({ result, now }: { readonly result: PathResult; readonly no
         </Typography>
         <PillRow ariaLabel="Verdict qualifiers">
           {asymmetric && <StatusPill tone="warn" word="Asymmetric return" title={explain("ASYMMETRIC_RETURN")} fact="path-asymmetric" />}
+          {assumed && <StatusPill tone="attn" word={ASSUMPTION_PILL} title={assumptions.join(" ")} fact="path-assumption" />}
           {!result.plain && result.verdict !== "UNKNOWN" && <StatusPill tone="attn" word="With caveats" title="The verdict carries caveats: read the hops before acting on it." fact="path-not-plain" />}
           {summary.ecmp_branch_count > 1 && <StatusPill tone="neutral" word="Equal-cost branches" count={summary.ecmp_branch_count} fact="path-ecmp" />}
           {(result.ecmp_truncated || summary.ecmp_truncated) && <StatusPill tone="warn" word="Branches truncated" title={explain("ECMP_TRUNCATED")} fact="path-ecmp-truncated" />}
@@ -177,6 +180,9 @@ function VerdictCard({ result, now }: { readonly result: PathResult; readonly no
           <StatusPill tone="neutral" word={`Ingress ${result.ingress.ingress_mode.toLowerCase()}`}
             title={result.ingress.candidates.map((c) => c.node_id).join(", ") || result.ingress.ingress_status} fact="path-ingress" />
         </PillRow>
+        {assumptions.map((line) => (
+          <Typography key={line} variant="body1" data-testid="path-assumption" sx={{ color: m3.onSurface, maxWidth: 880 }}>{line}</Typography>
+        ))}
         {(summary.blocking_hops.length > 0 || summary.unknown_hops.length > 0) && (
           <Stack spacing={0.5} data-testid="path-summary-hops">
             {summary.blocking_hops.map((ref) => <HopPointer key={`b-${ref.branch_id}-${ref.hop_index}`} label="Blocked at" result={result} branchId={ref.branch_id} hopIndex={ref.hop_index} />)}

@@ -95,6 +95,8 @@ export const REASON_SENTENCE: Readonly<Record<string, string>> = {
   FGT_VIP_PRIORITY_UNPROVEN: "VIP priority unproven: a later VIP policy may take precedence over an earlier ordinary rule",
   FGT_MATCH_VIP_UNPROVEN: "VIP destination match unproven: a deny rule with match-vip could match the mapped destination",
   FGT_VIP_EXTIP_MAPPED_AGREE: "VIP external and mapped address agree: the policy list gave the same verdict when a VIP destination was read as its external address and as its mapped address",
+  INGRESS_FABRIC_WITHOUT_ROUTE_SET_ASIDE: "Decided with an assumption: an ACI fabric holding the source network has no route to the destination, so the path starts at the firewall",
+  RETURN_FABRIC_WITHOUT_ROUTE_SET_ASIDE: "Decided with an assumption: an ACI fabric holding the destination network has no route back to the source, so the reply starts at the firewall",
   FGT_VIP_EXTIP_MAPPED_UNPROVEN: "VIP external and mapped address differ: the policy list gave different verdicts when a VIP destination was read as its external address and as its mapped address, so none is proven",
 };
 

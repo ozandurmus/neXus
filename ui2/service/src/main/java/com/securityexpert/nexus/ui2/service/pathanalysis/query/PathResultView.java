@@ -62,6 +62,8 @@ public final class PathResultView {
             m.put("segment_id", c.segmentId().orElse(null));
             return m;
         }).toList());
+        // Only an answer that set a fabric aside carries the key, so every other body is unchanged.
+        putSetAside(ingress, r.ingress().setAside());
         body.put("ingress", ingress);
         var s = r.executiveSummary();
         Map<String, Object> summary = new LinkedHashMap<>();
@@ -136,6 +138,7 @@ public final class PathResultView {
             }).toList());
             return x;
         }).toList());
+        putSetAside(rp, ret.setAside());
         m.put("return_path", rp);
         return m;
     }
@@ -210,6 +213,22 @@ public final class PathResultView {
      * Switch and fabric hops only, so a body without one is unchanged. {@code hostname} beside {@code device_id} is masked
      * by the response advice exactly as the device list masks that device.
      */
+    /** A set-aside fabric is named with the keys of a fabric hop, so the masked view treats it the same way. */
+    private static void putSetAside(Map<String, Object> m, List<PathResult.SetAside> setAside) {
+        if (setAside.isEmpty()) {
+            return;
+        }
+        m.put("set_aside", setAside.stream().map(a -> {
+            Map<String, Object> x = new LinkedHashMap<>();
+            x.put("node_id", a.nodeId());
+            x.put("attachment_id", a.attachmentId().orElse(null));
+            x.put("segment_id", a.segmentId().orElse(null));
+            x.put("routing_context", a.routingTable().orElse(null));
+            putRoutingUnit(x, Optional.of(a.unit()));
+            return x;
+        }).toList());
+    }
+
     private static void putRoutingUnit(Map<String, Object> m, Optional<PathResult.RoutingUnit> unit) {
         unit.ifPresent(u -> {
             m.put("device_id", u.deviceId());

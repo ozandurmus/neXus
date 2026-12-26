@@ -10,6 +10,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -180,9 +181,19 @@ final class PathTopologyCli {
                 if (exit == 0 && command.name().equals("topology-map")) {
                     middleLines(new String(response.body(), StandardCharsets.UTF_8)).forEach(System.err::println);
                 }
+                if (exit == 0 && command.name().equals("path-comparison")) {
+                    assumptionLines(new String(response.body(), StandardCharsets.UTF_8)).forEach(System.err::println);
+                }
                 yield exit;
             }
-            case JSON -> NexusSessionCli.print(cli.call(command.method(), route, jsonBody(args[next], command.usage())));
+            case JSON -> {
+                HttpResponse<byte[]> response = cli.call(command.method(), route, jsonBody(args[next], command.usage()));
+                int exit = NexusSessionCli.print(response);
+                if (exit == 0 && command.name().equals("path-query")) {
+                    assumptionLines(new String(response.body(), StandardCharsets.UTF_8)).forEach(System.err::println);
+                }
+                yield exit;
+            }
             case MULTIPART_OFFLINE_CSV -> uploadOfflineAnalysis(route, args[next], args[next + 1], command.usage());
         };
     }
@@ -223,6 +234,49 @@ final class PathTopologyCli {
                     + (gateways.isEmpty() ? "none" : String.join(", ", gateways)) + "; attached units " + units.size());
         }
         return lines;
+    }
+
+    /**
+     * The assumption an answer rests on, in words, beside the server's answer: a fabric without a route that was not taken
+     * as a start next to a firewall (path query), and how many compared pairs were decided that way (path comparison). The
+     * names are the server's own (masked for aiview). An answer without such an assumption gives no line.
+     */
+    static List<String> assumptionLines(String body) {
+        Object answer;
+        try {
+            answer = MiniJson.parse(body.strip());
+        } catch (IllegalArgumentException notJson) {
+            return List.of();
+        }
+        if (!(answer instanceof Map<?, ?> map)) {
+            return List.of();
+        }
+        Set<String> lines = new LinkedHashSet<>();
+        if (map.get("ingress") instanceof Map<?, ?> ingress) {
+            rows(ingress.get("set_aside")).forEach(a -> lines.add("Assumption: ACI fabric " + fabricName(a)
+                    + " also holds the source network and has no route to the destination; it was set aside and the path "
+                    + "starts at the firewall."));
+        }
+        for (Map<?, ?> branch : rows(map.get("branches"))) {
+            if (branch.get("return_path") instanceof Map<?, ?> reply) {
+                rows(reply.get("set_aside")).forEach(a -> lines.add("Assumption: ACI fabric " + fabricName(a)
+                        + " also holds the destination network and has no route back to the source; it was set aside and "
+                        + "the reply starts at the firewall."));
+            }
+        }
+        if (map.get("summary") instanceof Map<?, ?> summary
+                && summary.get("decidedWithAnAssumption") instanceof Map<?, ?> assumed
+                && assumed.get("count") instanceof Number count && count.longValue() > 0) {
+            lines.add("Assumption: " + count.longValue() + " of the " + assumed.get("of") + " pairs Overwatch decided were "
+                    + "decided after setting aside an ACI fabric without a route (see each pair's assumption).");
+        }
+        return List.copyOf(lines);
+    }
+
+    private static String fabricName(Map<?, ?> fabric) {
+        Object name = fabric.get("hostname") == null ? fabric.get("node_id") : fabric.get("hostname");
+        return fabric.get("routing_context") == null ? String.valueOf(name)
+                : name + " (VRF " + fabric.get("routing_context") + ")";
     }
 
     private static List<Map<?, ?>> rows(Object value) {
