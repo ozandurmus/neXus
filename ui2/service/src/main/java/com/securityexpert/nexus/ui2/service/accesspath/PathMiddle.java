@@ -44,9 +44,9 @@ import com.securityexpert.nexus.ui2.service.pathanalysis.topology.TopologyInput;
  *       {@link TufinFirewallTie}.</li>
  *   <li>The address a middle device holds is the next hop of the firewall's longest-prefix route, to the pair's
  *       destination ("onward") or back to its source ("return"). Several candidate units must agree on it.</li>
- *   <li>A device read that holds the address wins over records. Switches that hold one HSRP group and virtual address
- *       are one device. An address that two unrelated read devices hold has no holder. A device of the records and a read
- *       device are one when the records give the former an address the latter holds, or when both have the same kind and
+ *   <li>A device read that holds the address wins over records. Switches or routers that hold one gateway group and
+ *       virtual address are one device. An address that two unrelated read devices hold has no holder. A device of the
+ *       records and a read device are one when the records give the former an address the latter holds, or when both have the same kind and
  *       the same set of member names, their sites do not contradict, and only one read device has that set. Two read
  *       devices are never joined by name, nor is a part of a name set.</li>
  *   <li>A gateway without a device that is the default route or a public address for enough firewalls of one site is a
@@ -71,7 +71,7 @@ import com.securityexpert.nexus.ui2.service.pathanalysis.topology.TopologyInput;
  *       address is on a management or keepalive context or an interface not up, or the network is used in several places.
  *       The management network never places or joins a device that has another network. A network of /29 or smaller
  *       whose other side no read device holds is counted on the device ({@code unreadLinks}); no device is invented for
- *       it. A read switch that is not drawn is still listed ({@code otherSwitches}).</li>
+ *       it. A read switch or router that is not drawn is still listed ({@code otherSwitches}).</li>
  * </ul>
  */
 final class PathMiddle {
@@ -115,7 +115,7 @@ final class PathMiddle {
     static final String NETWORK = "NETWORK";
     static final String DEFAULT_GATEWAY = "DEFAULT_GATEWAY";
 
-    /** A router that this many firewalls on one network send to is drawn as a switch. */
+    /** A router of the records that this many firewalls on one network send to is drawn as a switch. */
     private static final int SWITCHING_USERS = 3;
     private static final List<String> SWITCHING = List.of(SWITCH, ROUTER, ACI);
 
@@ -494,8 +494,8 @@ final class PathMiddle {
     }
 
     /**
-     * The read devices as objects: switches holding one HSRP group and virtual address are joined, and load balancers
-     * holding one floating self address on one network.
+     * The read devices as objects: switches or routers holding one gateway group and virtual address are joined, and
+     * load balancers holding one floating self address on one network.
      */
     private static List<ReadObject> readObjects(List<MiddleReadSource.Read> reads,
             Map<Integer, Map<Long, Set<String>>> blocks) {
@@ -503,8 +503,8 @@ final class PathMiddle {
                 .sorted(Comparator.comparing(MiddleReadSource.Read::deviceId)).toList();
         Map<String, String> parent = new HashMap<>();
         Map<String, List<Map.Entry<String, MiddleReadSource.Held>>> groups = new TreeMap<>();
-        ordered.stream().filter(r -> SWITCH.equals(r.kind())).forEach(r -> r.addresses().stream()
-                .filter(h -> h.hsrpGroup() != null).forEach(h -> groups
+        ordered.stream().filter(r -> SWITCH.equals(r.kind()) || ROUTER.equals(r.kind()))
+                .forEach(r -> r.addresses().stream().filter(h -> h.hsrpGroup() != null).forEach(h -> groups
                         .computeIfAbsent(h.hsrpGroup() + "/" + h.address().host(), k -> new ArrayList<>())
                         .add(Map.entry(r.deviceId(), h))));
         ordered.stream().filter(r -> LOAD_BALANCER.equals(r.kind())).forEach(r -> r.addresses().stream()
@@ -885,7 +885,7 @@ final class PathMiddle {
             }
             addresses.add(address);
             met.add(network.get());
-            objects.stream().filter(o -> SWITCH.equals(o.kind) || ACI.equals(o.kind))
+            objects.stream().filter(o -> SWITCHING.contains(o.kind))
                     .filter(o -> o.holds(host, network) && compatible(balancer.sites, o.sites))
                     .forEach(devices::add);
             networks.segments.values().stream()
@@ -1297,7 +1297,9 @@ final class PathMiddle {
                 }
                 against.removeAll(forIt);
                 group.device.gateways.add(group);
-                if (ROUTER.equals(group.device.kind) && firewalls(group.pieces) >= SWITCHING_USERS) {
+                // A router that was read is drawn as what it is.
+                if (ROUTER.equals(group.device.kind) && group.device.read == null
+                        && firewalls(group.pieces) >= SWITCHING_USERS) {
                     group.device.kind = SWITCH;
                 }
                 held.add(new Held(group, group.device, forIt.size(), against.size()));
@@ -1528,7 +1530,8 @@ final class PathMiddle {
         objects.forEach(object -> Optional.ofNullable(readDrafts.get(object)).map(deviceIds::get)
                 .ifPresent(id -> listedIds.put(object, id)));
         List<ReadObject> undrawn = objects.stream()
-                .filter(o -> SWITCH.equals(o.kind) && (readDrafts.get(o) == null || !drawn.contains(readDrafts.get(o))))
+                .filter(o -> (SWITCH.equals(o.kind) || ROUTER.equals(o.kind))
+                        && (readDrafts.get(o) == null || !drawn.contains(readDrafts.get(o))))
                 .sorted(Comparator.comparing((ReadObject o) -> o.names.isEmpty() ? "" : o.names.iterator().next())
                         .thenComparing(o -> o.key))
                 .toList();

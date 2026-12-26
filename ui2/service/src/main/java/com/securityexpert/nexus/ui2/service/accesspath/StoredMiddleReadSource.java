@@ -33,10 +33,12 @@ import com.securityexpert.nexus.ui2.persistence.topology.TopologySourceRepositor
 import com.securityexpert.nexus.ui2.persistence.topology.TopologySourceRepository.Snapshot;
 import com.securityexpert.nexus.ui2.platform.DeviceEnrollmentState;
 import com.securityexpert.nexus.ui2.service.pathanalysis.topology.Ipv4Prefix;
+import com.securityexpert.nexus.ui2.service.pathanalysis.topology.RouterReadClasses;
 import com.securityexpert.nexus.ui2.service.pathanalysis.topology.TopologyInput;
 
 /**
- * The stored facts of the regular switch, APIC, NetScaler and F5 reads as {@link MiddleReadSource}. Reads the store only.
+ * The stored facts of the regular switch, router, APIC, NetScaler and F5 reads as {@link MiddleReadSource}. Reads the
+ * store only.
  * A class never read gives no address, which is not the same as holding none. A run that read only some classes counts
  * for those: the store keeps the latest complete answer of each class.
  */
@@ -85,9 +87,9 @@ public final class StoredMiddleReadSource implements MiddleReadSource {
                     .append(device.observedHostname().or(() -> Optional.ofNullable(declared.get(device.deviceId()))
                             .map(d -> d.name())).orElse(""))
                     .append(':');
-            if (TopologyInput.VENDOR_CISCO_NXOS.equals(device.vendorHint())) {
+            if (switchRead(device.vendorHint())) {
                 Map<String, ClassRead> classes = switchReads.getOrDefault(device.deviceId(), Map.of());
-                for (String row : SWITCH_ROWS) {
+                for (String row : rows(device.vendorHint())) {
                     out.append(Optional.ofNullable(classes.get(row)).map(ClassRead::runId).orElse("")).append(',');
                 }
             } else {
@@ -124,7 +126,8 @@ public final class StoredMiddleReadSource implements MiddleReadSource {
     }
 
     private List<DeviceSummaryRecord> listed() {
-        Set<String> vendors = Set.of(TopologyInput.VENDOR_CISCO_NXOS, APIC, NETSCALER, F5);
+        Set<String> vendors = Set.of(TopologyInput.VENDOR_CISCO_NXOS, TopologyInput.VENDOR_CISCO_IOSXR,
+                TopologyInput.VENDOR_CISCO_IOS, APIC, NETSCALER, F5);
         return devices.listGeneric().stream()
                 .filter(d -> d.vendorHint() != null && vendors.contains(d.vendorHint()))
                 .filter(d -> d.enrollmentState() != DeviceEnrollmentState.DRAFT)
@@ -133,17 +136,34 @@ public final class StoredMiddleReadSource implements MiddleReadSource {
                 .toList();
     }
 
-    private Map<String, Map<String, ClassRead>> switchReads(List<DeviceSummaryRecord> listed) {
-        List<String> ids = listed.stream().filter(d -> TopologyInput.VENDOR_CISCO_NXOS.equals(d.vendorHint()))
-                .map(DeviceSummaryRecord::deviceId).toList();
-        return ids.isEmpty() ? Map.of() : switches.latestClassReads(ids, SWITCH_ROWS);
+    /** Switches and routers: their facts are in the switch read tables. */
+    private static boolean switchRead(String vendor) {
+        return TopologyInput.VENDOR_CISCO_NXOS.equals(vendor) || TopologyInput.routerVendor(vendor);
     }
 
-    // ------------------------------------------------------------------ switch: interface and HSRP virtual addresses
+    private static List<String> rows(String vendor) {
+        return TopologyInput.routerVendor(vendor) ? RouterReadClasses.ALL : SWITCH_ROWS;
+    }
+
+    private Map<String, Map<String, ClassRead>> switchReads(List<DeviceSummaryRecord> listed) {
+        Map<String, Map<String, ClassRead>> out = new HashMap<>();
+        for (List<String> rows : List.of(SWITCH_ROWS, RouterReadClasses.ALL)) {
+            List<String> ids = listed.stream().filter(d -> switchRead(d.vendorHint()) && rows(d.vendorHint()).equals(rows))
+                    .map(DeviceSummaryRecord::deviceId).toList();
+            if (!ids.isEmpty()) {
+                out.putAll(switches.latestClassReads(ids, rows));
+            }
+        }
+        return out;
+    }
+
+    // ------------------------------------------------------ switch, router: interface and HSRP or VRRP virtual addresses
 
     private Optional<Read> switchRead(DeviceSummaryRecord device, Optional<String> name, Map<String, ClassRead> classes) {
         Optional<ClassRead> interfaceRead = Optional.ofNullable(classes.get(INTERFACES));
+        boolean router = TopologyInput.routerVendor(device.vendorHint());
         Optional<ClassRead> routeRead = Optional.ofNullable(classes.get(ROUTES));
+        Optional<ClassRead> otherRouteRead = Optional.ofNullable(classes.get(RouterReadClasses.OTHER_ROUTES));
         Optional<ClassRead> hsrpRead = Optional.ofNullable(classes.get(HSRP));
         Map<String, Optional<InventoryRun>> runs = new HashMap<>();
         Function<ClassRead, List<InventoryContext>> contexts = read -> read.inventoryRunId()
@@ -161,7 +181,8 @@ public final class StoredMiddleReadSource implements MiddleReadSource {
                     continue;
                 }
                 String vrf = one.routingContext().orElse(context.context());
-                LinkUse use = new LinkUse(managementInterface(one.name()) || managementContext(vrf),
+                LinkUse use = new LinkUse(managementInterface(one.name()) || managementContext(vrf)
+                        || router && routerManagementContext(vrf),
                         keepaliveContext(vrf) || !InventoryInterface.STATE_UP.equals(one.state()));
                 uses.put(one.name(), use);
                 one.addresses().forEach(a -> Ipv4Prefix.parseHost(a.address()).ifPresent(host -> {
@@ -188,19 +209,25 @@ public final class StoredMiddleReadSource implements MiddleReadSource {
         boolean elsewhere = held.stream().anyMatch(h -> !h.management()
                 && h.address().length().filter(length -> length < 32).isPresent());
         Set<String> gateways = new TreeSet<>();
-        for (InventoryContext context : routeRead.map(contexts).orElse(List.of())) {
+        // A router's default table and its other tables are two classes.
+        List<InventoryContext> routed = router
+                ? RouterReadClasses.routes(classes, id -> runs.computeIfAbsent(id, inventory::findRun))
+                : routeRead.map(contexts).orElse(List.of());
+        for (InventoryContext context : routed) {
             if (keepaliveContext(context.context())) {
                 continue;
             }
             context.routes().stream()
                     .filter(r -> !r.active().filter(a -> !a).isPresent() && defaultDestination(r.destination()))
                     .filter(r -> !elsewhere || !(managementContext(context.context())
+                            || router && routerManagementContext(context.context())
                             || r.interfaceName().filter(StoredMiddleReadSource::managementInterface).isPresent()))
                     .forEach(r -> PathMiddle.nextHop(r).ifPresent(gateways::add));
         }
-        Optional<Instant> readAt = Stream.of(interfaceRead, routeRead, hsrpRead).flatMap(Optional::stream)
+        Optional<Instant> readAt = Stream.of(interfaceRead, routeRead, otherRouteRead, hsrpRead).flatMap(Optional::stream)
                 .map(ClassRead::readAt).min(Comparator.naturalOrder());
-        return readAt.map(at -> new Read(device.deviceId(), PathMiddle.SWITCH, device.vendorHint(), name, at,
+        return readAt.map(at -> new Read(device.deviceId(), router ? PathMiddle.ROUTER : PathMiddle.SWITCH,
+                device.vendorHint(), name, at,
                 List.copyOf(held), gateways.stream().map(g -> new NextHop(g, true)).toList(), 0));
     }
 
@@ -214,6 +241,11 @@ public final class StoredMiddleReadSource implements MiddleReadSource {
 
     private static boolean managementContext(String context) {
         return "management".equalsIgnoreCase(context);
+    }
+
+    /** IOS XE built-in management VRFs of a router's out-of-band port. */
+    private static boolean routerManagementContext(String context) {
+        return "Mgmt-vrf".equals(context) || "Mgmt-intf".equals(context);
     }
 
     /** A context for the keepalive of a switch pair, however its name separates the words. */

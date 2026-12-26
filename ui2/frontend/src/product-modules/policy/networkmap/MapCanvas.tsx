@@ -36,6 +36,7 @@ export function ShapeOutline({ shape, stroke, strokeWidth, fill }: {
       style={{ position: "absolute", inset: 0, overflow: "visible" }}>
       {shape === "firewall" && <rect x="0" y="0" width="100" height="100" {...common} />}
       {shape === "switch" && <polygon points="9,0 91,0 100,50 91,100 9,100 0,50" {...common} />}
+      {shape === "router" && <ellipse cx="50" cy="50" rx="50" ry="50" {...common} />}
       {shape === "aci" && <rect x="0" y="0" width="100" height="100" rx="24" ry="50" {...common} />}
       {shape === "load_balancer" && <polygon points="14,0 86,0 100,100 0,100" {...common} />}
       {shape === "other" && <rect x="0" y="0" width="100" height="100" strokeDasharray="6 4" {...common} />}

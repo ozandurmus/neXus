@@ -71,6 +71,21 @@ class PathEngineSwitchTest {
     }
 
     @Test
+    void aRouterIsTheSameRoutingOnlyMiddleHop() {
+        for (String vendor : List.of(TopologyInput.VENDOR_CISCO_IOSXR, TopologyInput.VENDOR_CISCO_IOS)) {
+            TopologyGraph g = graph(firewalls(), sw1("active").router(vendor));
+            PathResult r = run(g, TO_SERVER);
+            assertEquals(List.of("dev-t04", "dev-sw1", "dev-b02"), devices(g, r.branches().get(0)));
+            PathResult.Hop hop = r.branches().get(0).hops().get(1);
+            assertEquals("ROUTER", hop.nodeKind());
+            assertEquals(vendor, hop.vendor());
+            assertEquals(ROUTING_ONLY, hop.ownVerdict());
+            assertEquals(List.of(SWITCH_ACL_NOT_READ), hop.caveats(), "ACLs were not read");
+            assertEquals(ALLOWED, r.verdict(), "the firewalls decide as before");
+        }
+    }
+
+    @Test
     void theSwitchRunningStandbyIsNeitherTheNextHopNorAGateway() {
         Switch standby = switchOn("dev-sw2", "SW-BRAVO", 4, 12).hsrp("Vlan10", 10, "standby", "192.0.2.3")
                 .svi("default", "Vlan30", "192.0.2.35/29").hsrp("Vlan30", 30, "standby", "192.0.2.33");
@@ -325,6 +340,7 @@ class PathEngineSwitchTest {
         private final String deviceId;
         private String name;
         private Instant readAt = READ_AT;
+        private String vendor = TopologyInput.VENDOR_CISCO_NXOS;
         private final Map<String, List<InventoryInterface>> interfaces = new java.util.LinkedHashMap<>();
         private final Map<String, List<InventoryRoute>> routes = new java.util.LinkedHashMap<>();
         private final Map<String, String> sources = new java.util.HashMap<>();
@@ -334,6 +350,12 @@ class PathEngineSwitchTest {
         private Switch(String deviceId, String name) {
             this.deviceId = deviceId;
             this.name = name;
+        }
+
+        /** The same facts as a router read gives them. */
+        Switch router(String value) {
+            vendor = value;
+            return this;
         }
 
         Switch named(String value) {
@@ -392,7 +414,7 @@ class PathEngineSwitchTest {
             vrfs.addAll(routes.keySet());
             return new TopologyInput.SwitchFacts(deviceId, Optional.of(name), readAt, vrfs.stream()
                     .map(v -> new InventoryContext(v, interfaces.getOrDefault(v, List.of()), routes.getOrDefault(v, List.of())))
-                    .toList(), sources, hsrp, Set.of(), "read-" + deviceId);
+                    .toList(), sources, hsrp, Set.of(), "read-" + deviceId, vendor);
         }
     }
 }

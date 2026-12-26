@@ -98,7 +98,7 @@ const NOT_DRAWN_WORDS: Readonly<Record<string, string>> = {
   AMBIGUOUS_NETWORK: "its network is used in several places, so where it stands is not known",
   OTHER_ROUTE_DOMAIN: "its addresses are in another route domain",
   OVER_LIMIT: "the map is at its size limit",
-  DEFAULT_GATEWAY_NOT_READ: "no firewall, switch or fabric that was read holds its default gateway",
+  DEFAULT_GATEWAY_NOT_READ: "no firewall, switch, router or fabric that was read holds its default gateway",
 };
 
 /**
@@ -164,7 +164,8 @@ function Switch<T extends string>({ label, options, value, onChange }: {
 }
 
 const LEGEND: readonly (readonly [DeviceType | "network" | "exit", string])[] = [
-  ["firewall", DEVICE_TYPE_WORD.firewall], ["switch", DEVICE_TYPE_WORD.switch], ["aci", DEVICE_TYPE_WORD.aci],
+  ["firewall", DEVICE_TYPE_WORD.firewall], ["switch", DEVICE_TYPE_WORD.switch], ["router", DEVICE_TYPE_WORD.router],
+  ["aci", DEVICE_TYPE_WORD.aci],
   ["load_balancer", DEVICE_TYPE_WORD.load_balancer], ["network", "Network of 3+ units"], ["exit", "Unread device (paths leave)"],
 ];
 

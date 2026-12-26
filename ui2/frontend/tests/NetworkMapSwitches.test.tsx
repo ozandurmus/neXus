@@ -8,6 +8,8 @@ import * as labelsApi from "../src/modules/platform-shared/labelsApi";
 import { NetworkMapPanel, coverageLines, shortCountsLine } from "../src/product-modules/policy/networkmap/NetworkMapPanel";
 import { cardPlace } from "../src/product-modules/policy/networkmap/SwitchCard";
 import { makeWord } from "../src/shared-domain/ProductIcons";
+import { deviceType } from "../src/product-modules/policy/networkmap/mapModel";
+import { UnitBadge } from "../src/product-modules/policy/pathanalysis/HopUnit";
 import { evidenceLine, reasonLines } from "../src/product-modules/policy/networkmap/SwitchView";
 import { CARD_WIDTH, MARGIN, PITCH, TALL_WIDTH, layoutSwitches, type Rect, type SwitchLayout } from "../src/product-modules/policy/networkmap/switchLayout";
 import { corePairs } from "../src/product-modules/policy/networkmap/corePair";
@@ -1163,7 +1165,7 @@ describe("balancers stand by what holds them", () => {
     const why = coverageLines(middle)!.why;
     expect(why).toHaveLength(reasons.length);
     for (const line of why) expect(line).not.toMatch(/[A-Z]+_[A-Z]+/);
-    expect(why.at(-1)).toBe("1 load balancer not drawn: no firewall, switch or fabric that was read holds its default gateway");
+    expect(why.at(-1)).toBe("1 load balancer not drawn: no firewall, switch, router or fabric that was read holds its default gateway");
   });
 
   it("keeps the load balancer count of a card in a row of its own", async () => {
@@ -1510,5 +1512,44 @@ describe("the core's neighbours stand beside each other with their own lines", (
     expect(screen.queryByRole("list", { name: "Matches not drawn here" })).not.toBeInTheDocument();
     search("");
     expect(screen.queryByTestId("switch-fw-cl-p1k0")).not.toBeInTheDocument();
+  });
+});
+
+describe("routers on the network map", () => {
+  /** The estate with the middle device two firewalls reach by a third connection turned into a router. */
+  const withRouter = (evidence: "DEVICE_READ" | "PATH_RECORDS"): TopologyMapResponse => {
+    const data = estate();
+    return { ...data, middle: { ...data.middle!, devices: data.middle!.devices.map((d) => (d.id === "md-atm"
+      ? { ...d, kind: "router", vendor: "cisco_iosxr", evidence } : d)) } };
+  };
+
+  it("draws a router that was read among the middle devices, with the router icon", async () => {
+    const data = withRouter("DEVICE_READ");
+    const layout = layoutSwitches(modelOf(data), { width: 1520 });
+    expect(layout.devices.map((d) => d.id)).toContain("md-atm");
+    expect(layout.sides.flatMap((s) => s.deviceIds)).not.toContain("md-atm");
+
+    getTopologyMap.mockResolvedValue(data);
+    themed();
+    await canvas();
+    const router = screen.getByTestId("switch-device-md-atm");
+    expect(router).toHaveAttribute("data-kind", "router");
+    expect(router.querySelector("[data-icon]")).toHaveAttribute("data-icon", "router");
+  });
+
+  it("lists a read router with no known link and never draws a routing unit as a firewall", () => {
+    const data = estate();
+    const unit = node("n-rt9", "cisco_ios", "RT-ALONE", { node_kind: "ROUTER" });
+    const model = modelOf({ ...data, nodes: [...data.nodes, unit], middle: { ...data.middle!,
+      other_switches: [device("md-x", "router", "RT-ALONE", { vendor: "cisco_ios", evidence: "DEVICE_READ" })] } });
+    expect([...model.lonely]).toContain("md-x");
+    expect(model.boxes.map((b) => b.name)).not.toContain("RT-ALONE");
+  });
+
+  it("calls a Cisco router a router on the map and on a path hop", () => {
+    expect(deviceType("cisco_iosxr")).toBe("router");
+    expect(deviceType("cisco_ios")).toBe("router");
+    render(<UnitBadge hop={{ node_kind: "ROUTER", vendor: "cisco_iosxr" }} />);
+    expect(screen.getByText("Router")).toBeInTheDocument();
   });
 });

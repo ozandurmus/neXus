@@ -107,6 +107,13 @@ export interface SwitchModel {
   readonly lonely: ReadonlySet<string>;
 }
 
+/**
+ * Stands between firewalls as a switch does: a switch, a fabric, or a router that was read from the device. A router only
+ * path records name stays beside the middle column.
+ */
+export const standsAsSwitch = (d: Pick<TopologyMiddleDevice, "kind" | "evidence">) =>
+  d.kind === "switch" || d.kind === "aci" || (d.kind === "router" && d.evidence === "DEVICE_READ");
+
 /** The port a connection ends on: its gateway, or the device's "gateway unknown" port. */
 export const portKey = (deviceId: string, gatewayId: string | null) => gatewayId ?? `none:${deviceId}`;
 
@@ -134,7 +141,8 @@ export function buildSwitchModel(data: TopologyMapResponse, answered: TopologyMi
   const hidden = new Set(copies.flatMap((c) => c.node_ids));
   const grouped = new Map<string, TopologyMapNode[]>();
   for (const node of nodes) {
-    if (hidden.has(node.node_id)) continue;
+    // A switch or router unit that is not drawn as a middle device is never a firewall box.
+    if (hidden.has(node.node_id) || node.node_kind === "ROUTER") continue;
     const key = boxKeyOf(node);
     const list = grouped.get(key);
     if (list) list.push(node); else grouped.set(key, [node]);
@@ -223,10 +231,9 @@ export function buildSwitchModel(data: TopologyMapResponse, answered: TopologyMi
     const leads = (s: Stand) => gateways.some((a) => inNetwork(a, s.network));
     list.sort((a, b) => Number(leads(b)) - Number(leads(a)) || byText(`${a.network ?? "~"}|${a.segmentId}`, `${b.network ?? "~"}|${b.segmentId}`));
   }
-  // A switch or fabric that only stands in a network gets one line per network, to the device that holds its gateway.
+  // A switch, router or fabric that only stands in a network gets one line per network, to the device that holds its gateway.
   for (const [id, list] of stands) {
-    const kind = devices.get(id)!.kind;
-    if ((kind !== "switch" && kind !== "aci") || [...pairs.values()].some((l) => l.a === id || l.b === id)
+    if (!standsAsSwitch(devices.get(id)!) || [...pairs.values()].some((l) => l.a === id || l.b === id)
       || [...connections.values()].some((cs) => cs.some((c) => c.deviceId === id))) continue;
     for (const stand of list) {
       // The management network is not a way between two devices.
@@ -283,7 +290,7 @@ export function buildSwitchModel(data: TopologyMapResponse, answered: TopologyMi
   }
   for (const host of hosted.values()) withLink.add(host.slice(host.indexOf(":") + 1));
   const lonely = new Set([...devices.values()]
-    .filter((d) => d.kind === "switch" && !connected.get(d.id)?.length && !withLink.has(d.id)).map((d) => d.id));
+    .filter((d) => d.kind !== "aci" && standsAsSwitch(d) && !connected.get(d.id)?.length && !withLink.has(d.id)).map((d) => d.id));
   return { boxes, boxByKey, boxOfNode, devices, gateways, links, connected, stands, nextHops, hosted, unread, lonely };
 }
 
@@ -296,8 +303,8 @@ function hostsOfBalancers(
   devices: SwitchModel["devices"], boxByKey: SwitchModel["boxByKey"], boxOfNode: SwitchModel["boxOfNode"],
   connected: SwitchModel["connected"], stands: SwitchModel["stands"], nextHops: SwitchModel["nextHops"],
 ): ReadonlyMap<string, string> {
-  const onlyWay = (key: string) => boxByKey.get(key)!.connections
-    .every((c) => ["load_balancer", "router"].includes(devices.get(c.deviceId)!.kind));
+  const onlyWay = (key: string) => boxByKey.get(key)!.connections.map((c) => devices.get(c.deviceId)!)
+    .every((d) => d.kind === "load_balancer" || (d.kind === "router" && !standsAsSwitch(d)));
   const out = new Map<string, string>();
   for (const device of devices.values()) {
     if (device.kind !== "load_balancer") continue;
@@ -305,7 +312,7 @@ function hostsOfBalancers(
     if (routed.some(onlyWay)) continue;
     if (device.attached_by === "DEFAULT_GATEWAY") {
       const holder = (nextHops.get(device.id) ?? []).find((h) => h.isDefault && h.holder)?.holder;
-      if (holder?.kind === "device" && ["switch", "aci"].includes(devices.get(holder.id)!.kind)) {
+      if (holder?.kind === "device" && standsAsSwitch(devices.get(holder.id)!)) {
         out.set(device.id, `dev:${holder.id}`);
         continue;
       }

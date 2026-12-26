@@ -898,6 +898,35 @@ class PathMiddleTest {
     }
 
     @Test
+    void aRouterThatWasReadStaysARouterHoweverManyFirewallsSendToIt() {
+        behind("a", 11);
+        behind("b", 12);
+        behind("c", 13);
+        reads.add(readDevice("dev-rt", "router", "cisco_iosxr", "RT-BRAVO-01", held(SHARED_GW + "/23")));
+        var found = middle(records(1, fw("a"), new Hop("RT-BRAVO-01", "router", "Cisco", false, null)));
+
+        assertEquals("router", holder(found, SHARED_GW).kind());
+        assertEquals("DEVICE_READ", holder(found, SHARED_GW).evidence());
+        assertEquals(List.of("RT-BRAVO-01"), holder(found, SHARED_GW).members());
+    }
+
+    @Test
+    void routersAreJoinedLinkedAndListedByTheSameEvidenceAsSwitches() {
+        reads.add(readDevice("dev-r1", "router", "cisco_iosxr", "RT-CORE-01", held("198.18.10.1/24"),
+                virtual(10, "198.18.10.254/24"), held("198.18.0.1/30")));
+        reads.add(readDevice("dev-r2", "router", "cisco_iosxr", "RT-CORE-02", held("198.18.10.2/24"),
+                virtual(10, "198.18.10.254/24")));
+        reads.add(readSwitch("dev-s", "SW-TANGO-07", held("198.18.0.2/30")));
+        reads.add(readDevice("dev-r3", "router", "cisco_ios", "RT-ALONE-01", held("198.18.20.1/24")));
+        var found = middle(List.of());
+
+        assertEquals(List.of("SW-TANGO-07 - RT-CORE-01 x1"), linkNames(found));
+        assertEquals(List.of(List.of("RT-ALONE-01")),
+                found.otherSwitches().stream().map(PathMiddle.Device::members).toList());
+        assertEquals("router", found.otherSwitches().get(0).kind());
+    }
+
+    @Test
     void aCiscoRouterThatThreeFirewallsSendToIsDrawnAsASwitch() {
         Hop router = new Hop("RT-BRAVO-01", "router", "Cisco", false, null);
         behind("a", 11);

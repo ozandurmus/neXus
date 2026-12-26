@@ -67,6 +67,29 @@ routers between the firewalls.
   without a read of the groups marks `SWITCH_HSRP_NOT_READ`. NAT or PBR enabled marks `SWITCH_NAT_PRESENT` or
   `PBR_PRESENT`.
 
+### 6. Routers (added 2026-12-26, lane G2915)
+
+A Cisco IOS XR or IOS router read by the regular router read (`ROUTER_READ_COMMANDS_CONTRACT_2026_12_26.md`, stored in
+the switch read tables) is a routing-only middle hop under rules 1 to 5 and under the same setting. No new setting, no
+device command and no migration. Differences, all from what the router read stores:
+
+- It enters only with a complete stored read: interfaces (N5), the default table's routes (N6), the gateway groups (N7)
+  and the other tables' routes (N8) each read at least once. With one missing it does not enter at all.
+- The default table's routes come from the run that read N6, the other tables' from the run that read N8.
+- Gateway groups are HSRP and VRRP. A VRRP `master` holds the virtual address as an HSRP `active` does; `backup` is as
+  `standby`.
+- The IOS XE built-in management VRFs `Mgmt-vrf` and `Mgmt-intf` never join, beside the rules of section 4.
+- The router read reads no features, so no NAT or policy-based routing flag is raised for a router. The hop says that its
+  access lists were not read; that says nothing about NAT or policy-based routing, which are not read either.
+- The hop's vendor is the router's (`cisco_iosxr`, `cisco_ios`); the node kind stays `ROUTER`.
+- On the Network map (drawing only) a read router stands among the middle devices with the router icon, joined, linked and
+  listed by the same evidence as a switch. It is never redrawn as a switch. A router only path records name is drawn as
+  before.
+
+Still `UNKNOWN` for routers: the group rows of the router briefs were not printed on the measured routers. Cisco's brief
+outputs usually abbreviate interface names; names are compared exactly (section "What stays UNKNOWN"), so such a virtual
+address stays unheld by the path engine until it is measured.
+
 ## Vendor documents behind the rules
 
 Listed in `NEXUS_READONLY_ONBOARDING_DRAFT_2026_12_16.md` (its S-numbers); they were read there, not again for this
@@ -98,7 +121,7 @@ no document in this repository is cited for them.
 - Secondary addresses and the meaning of the `attached` route attribute.
 - Layer 2 between the devices: VLAN membership, trunks and spanning tree are not read, so a shared network is inferred
   from addresses and routes, as for firewalls.
-- Routers and switches that are not enrolled Nexus switches.
+- Routers and switches that are not enrolled Nexus switches or Cisco IOS XR / IOS routers (section 6).
 
 ## Acceptance
 

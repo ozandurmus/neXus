@@ -100,6 +100,33 @@ class StoredMiddleReadSourceTest {
     }
 
     @Test
+    void aRouterHoldsItsAddressesAndGatewayGroupsAndSendsByBothRouteClasses() {
+        listed(generic("dev-rt", "cisco_iosxr", DeviceEnrollmentState.ENROLLED));
+        when(switches.latestClassReads(anyList(), anyList())).thenReturn(Map.of("dev-rt", Map.of(
+                "N5", new ClassRead("read-1", Optional.of("inv-1"), NEWER, 0),
+                "N6", new ClassRead("read-1", Optional.of("inv-1"), NEWER, 0),
+                "N7", new ClassRead("read-1", Optional.of("inv-1"), NEWER, 0),
+                "N8", new ClassRead("read-2", Optional.of("inv-2"), OLDER, 0))));
+        when(inventory.findRun("inv-1")).thenReturn(Optional.of(new InventoryRun("inv-1", "dev-rt", "job-1", NEWER, 1,
+                List.of(new InventoryContext("default", List.of(
+                        port("BVI10", InventoryInterface.STATE_UP, "192.0.2.2/24")),
+                        List.of(defaultVia("r-1", "192.0.2.9")))))));
+        when(inventory.findRun("inv-2")).thenReturn(Optional.of(new InventoryRun("inv-2", "dev-rt", "job-2", OLDER, 1,
+                List.of(new InventoryContext("BLUE", List.of(), List.of(defaultVia("r-2", "198.51.100.9")))))));
+        when(switches.hsrpGroups("read-1")).thenReturn(List.of(new SwitchReadRepository.HsrpGroup("BVI10", 7, false,
+                Optional.empty(), null, "master", Optional.of("192.0.2.1"), SwitchReadRepository.HsrpGroup.VRRP)));
+
+        assertEquals(List.of(new MiddleReadSource.Read("dev-rt", "router", "cisco_iosxr", Optional.empty(), OLDER,
+                List.of(held("192.0.2.2/24", null), held("192.0.2.1/24", 7)),
+                List.of(new MiddleReadSource.NextHop("192.0.2.9", true),
+                        new MiddleReadSource.NextHop("198.51.100.9", true)), 0)), source.load());
+    }
+
+    private static InventoryRoute defaultVia(String id, String nextHop) {
+        return new InventoryRoute(id, "0.0.0.0/0", Optional.of(nextHop), Optional.empty(), "static", Optional.empty());
+    }
+
+    @Test
     void aFabricHoldsItsRoutedSubnetGatewaysAndL3OutAddressesAndABalancerItsOwnAddresses() {
         listed(generic("dev-apic", "cisco_apic", DeviceEnrollmentState.ENROLLED),
                 generic("dev-ns", "citrix_adc", DeviceEnrollmentState.ENROLLED),

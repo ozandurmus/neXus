@@ -55,7 +55,7 @@ public final class TopologyGraph {
 
     /**
      * Node kinds; B/C kinds ({@code lb_virtual_server}, {@code aci_vrf}) are reserved (F§1.4). {@code ROUTER} is the
-     * reserved {@code router} kind: a switch VRF that routes and neither allows nor denies (switch-nodes amendment
+     * reserved {@code router} kind: a switch or router VRF that routes and neither allows nor denies (switch-nodes amendment
      * 2026-12-24). {@code FABRIC_VRF} is one VRF of an ACI fabric, routing only in the same way (ACI-nodes amendment
      * 2026-12-24).
      */

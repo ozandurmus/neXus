@@ -663,6 +663,9 @@ export function SwitchView({ data, middle, mapModel, labels, model, focus }: {
       ids: unplaced.filter((id) => !!model.devices.get(id)!.site), open: sitedOpen, setOpen: setSitedOpen },
   ];
   const lonely = [...layout.lonely].sort((a, b) => Number(focus.match.has(`dev:${b}`)) - Number(focus.match.has(`dev:${a}`)));
+  const lonelyRouters = lonely.filter((id) => model.devices.get(id)!.kind === "router").length;
+  const [lonelyOne, lonelyMany] = !lonelyRouters ? ["switch", "switches"]
+    : lonelyRouters === lonely.length ? ["router", "routers"] : ["switch or router", "switches and routers"];
   const unranked = model.boxes.filter((b) => b.connections.length === 0);
   const found = (b: FwBox) => Number(focus.match.has(`fw:${b.key}`) || !!focus.path?.hops.has(b.key));
   const unknownBoxes = [...unranked].sort((a, b) => found(b) - found(a)).map((b) => b.key);
@@ -692,7 +695,7 @@ export function SwitchView({ data, middle, mapModel, labels, model, focus }: {
         : list.open ? [] : [{ hit, where: list.where, word: "Open that list", open: () => list.setOpen(true) }];
     }
     if (hit.kind !== "firewall" && layout.lonely.includes(deviceId)) {
-      return lonelyOpen ? [] : [{ hit, where: "among the switches without a known link", word: "Open that list", open: () => setLonelyOpen(true) }];
+      return lonelyOpen ? [] : [{ hit, where: `among the ${lonelyMany} without a known link`, word: "Open that list", open: () => setLonelyOpen(true) }];
     }
     const place = placeOf(model, layout.sites, hit);
     if (place !== "unknown" && place.site === layout.site) {
@@ -760,15 +763,15 @@ export function SwitchView({ data, middle, mapModel, labels, model, focus }: {
           }} />
       ))}
       {lonely.length ? (
-        <ListBox small title={`${plural(lonely.length, "more switch", "more switches")} without a known link`}
-          label="Switches without a known link" ids={lonely} open={lonelyOpen} onToggle={setLonelyOpen}
+        <ListBox small title={`${plural(lonely.length, `more ${lonelyOne}`, `more ${lonelyMany}`)} without a known link`}
+          label={`${lonelyMany[0].toUpperCase()}${lonelyMany.slice(1)} without a known link`} ids={lonely} open={lonelyOpen} onToggle={setLonelyOpen}
           row={(id) => {
             const device = model.devices.get(id)!;
             const shown = passes(model, focus, `dev:${id}`);
             return (
               <button type="button" {...pointing({ kind: "device", id })} data-match={focus.match.has(`dev:${id}`)} data-faded={!shown}
                 style={listed(focus.match.has(`dev:${id}`), shown)}>
-                <ProductIcon shape="switch" vendor={device.vendor} size={24} />
+                <ProductIcon shape={shapeOf(device.kind)} vendor={device.vendor} size={24} />
                 {device.name}{device.unread_links ? ` · ${unreadWords(device.unread_links)}` : ""}
               </button>
             );
