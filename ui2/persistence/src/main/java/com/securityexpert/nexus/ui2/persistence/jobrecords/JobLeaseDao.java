@@ -26,6 +26,10 @@ public interface JobLeaseDao {
 
     default List<ClaimedJobRow> findExpiredCancellationRequests() { return List.of(); }
 
+    default boolean cancelledByRequest(String jobId, long leaseEpoch) { return false; }
+
+    default List<ClaimedJobRow> findCancelledAfterClaim(List<String> capabilityIds) { return List.of(); }
+
     default long retryBudgetUsed(String jobId, long epoch) { return epoch; }
 
     boolean heartbeat(String jobId, long leaseEpoch, Duration leaseDuration);

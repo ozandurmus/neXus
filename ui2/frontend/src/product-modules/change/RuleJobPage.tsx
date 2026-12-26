@@ -5,15 +5,64 @@ import CircularProgress from "@mui/material/CircularProgress";
 import Typography from "@mui/material/Typography";
 
 import { navigateTo } from "../../app-shell/urlParams";
-import { cancelRuleJob, changeRuleJob, getRuleJob, ruleJobExportHref, tickRuleJob, type RuleJobView } from "../../modules/change/api";
+import {
+  cancelRuleJob, changeRuleJob, getRuleJob, getRuleRun, ruleJobExportHref, tickRuleJob, type RuleJobView, type RuleRunView,
+} from "../../modules/change/api";
 import { TYPE } from "../../theme/tokens";
 import { M3Button } from "../../ui-kit/M3Widgets";
 import { ScreenHeader, ScreenRoot } from "../../ui-kit/ScreenLayout";
 import { StatePanel } from "../../ui-kit/States";
+import { ApprovePanel } from "./ApprovePanel";
+import { RunDecisions } from "./RunDecisions";
+import { RunDone } from "./RunDone";
+import { RunWatch } from "./RunWatch";
+import { MOVING_STATES, RUN_STATES, explain } from "./runWords";
 import { CheckFigures, CheckTable, EstimateCard, PolicyChoice, StepBar, WarningTicks, cardSx } from "./RuleJobParts";
 import { ACTION_WORDS, RULE_JOBS_PATH, errorText, isRefused, stateWord } from "./ruleChangeModel";
 
-/** One job: the check and the saved list. Approval, watching and the finish join this page as parts of their own. */
+const RUN_POLL_MS = 2000;
+/** A state that moves by itself, or an engine job still at work (the comparison of an unclear job). */
+const mayMove = (run: RuleRunView) => MOVING_STATES.includes(run.state) || (run.runs ?? []).some((r) => r.status === "ACTIVE");
+
+/**
+ * The run of a job that was approved, asked again every two seconds while it can still move. A reload of the page asks the
+ * same job again, so nothing is lost with the browser.
+ */
+function useRun(jobId: string, wanted: boolean) {
+  const [run, setRun] = useState<RuleRunView | null>(null);
+  const [lost, setLost] = useState<string | null>(null);
+  const [round, setRound] = useState(0);
+  const moving = run === null || mayMove(run);
+  useEffect(() => {
+    if (!wanted) return;
+    let closed = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const ask = async () => {
+      let again = true;
+      try {
+        const next = await getRuleRun(jobId);
+        if (closed) return;
+        if (Array.isArray(next?.rules)) {
+          setRun(next);
+          again = mayMove(next);
+        }
+        setLost(null);
+      } catch (error) {
+        if (closed) return;
+        setLost(errorText(error));
+      }
+      if (again) timer = setTimeout(() => void ask(), RUN_POLL_MS);
+    };
+    void ask();
+    return () => { closed = true; if (timer) clearTimeout(timer); };
+    // `moving` starts the polling again after a decision brought a stopped job back to life.
+  }, [jobId, wanted, round, moving]);
+  return { run, setRun, lost, retry: () => setRound((n) => n + 1) };
+}
+
+const STEP_OF: Readonly<Record<string, number>> = { DRAFT: 1, CHECKED: 2, DONE: 5, CANCELLED: 1 };
+
+/** One job: the check, the approval, the live run, what a person decides and the finish. */
 export function RuleJobPage({ jobId, canPrepare }: { readonly jobId: string; readonly canPrepare: boolean }) {
   const [view, setView] = useState<RuleJobView | null>(null);
   const [failure, setFailure] = useState<unknown>(null);
@@ -25,6 +74,14 @@ export function RuleJobPage({ jobId, canPrepare }: { readonly jobId: string; rea
     getRuleJob(jobId).then(setView, setFailure);
   }, [jobId]);
   useEffect(load, [load]);
+  const { run, setRun, lost, retry } = useRun(jobId, view !== null && view.state !== "DRAFT");
+  const [listShown, setListShown] = useState(false);
+  const [stopAsked, setStopAsked] = useState(false);
+  // The record follows the run: a new state of the job is read again.
+  const runState = run?.state;
+  useEffect(() => {
+    if (runState && view && runState !== view.state) getRuleJob(jobId).then(setView, () => undefined);
+  }, [runState]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const act = async (work: () => Promise<RuleJobView>) => {
     setBusy(true);
@@ -52,26 +109,52 @@ export function RuleJobPage({ jobId, canPrepare }: { readonly jobId: string; rea
     );
   }
 
-  const cancelled = view.state === "CANCELLED";
-  const editable = canPrepare && !cancelled && (view.state === "DRAFT" || view.state === "CHECKED");
+  // The run speaks for an approved job; before an approval, and after one that ended unused, the record does.
+  const approved = !!run?.approval && (RUN_STATES.includes(run.state) || run.state === "CANCELLED");
+  const state = approved && run ? run.state : view.state;
+  const started = approved && !!run && (state !== "CANCELLED" || run.rules.length > 0);
+  const cancelled = state === "CANCELLED";
+  const editable = canPrepare && (state === "DRAFT" || state === "CHECKED");
+  // Before the start, between batches, or as a request to stop before the next request of a running job.
+  const cancellable = canPrepare && (editable || state === "APPROVED" || state === "RUNNING"
+    || (state === "WAITING_FOR_PERSON" && !!run?.decisions.includes("CONTINUE")));
+  const [cancelWord, confirmWord] = state === "RUNNING" ? ["Stop the job", "Yes, stop before the next request"] : ["Cancel job", "Yes, cancel this job"];
+  // A job made from an earlier one carries its rules with their warnings already accepted: ticking would choose anew.
+  const carried = view.items.some((i) => i.selected && i.warnings.some((w) => !view.tickedClasses.includes(w)));
+  const list = !started || listShown;
   return (
     <ScreenRoot screenType="list">
       <ScreenHeader title={view.name}
-        subtitle={`${ACTION_WORDS[view.action] ?? view.action} · ${stateWord(view.state)} · ${view.settings.rulesPerCommit} rules per commit or publish`}
+        subtitle={`${ACTION_WORDS[view.action] ?? view.action} · ${stateWord(state)} · ${view.settings.rulesPerCommit} rules per commit or publish`}
         actions={<>
           {back}
-          {editable ? (
+          {cancellable ? (
             confirmCancel
-              ? <M3Button emphasis="outlined" disabled={busy} onClick={() => void act(() => cancelRuleJob(jobId))}>Yes, cancel this job</M3Button>
-              : <M3Button emphasis="outlined" onClick={() => setConfirmCancel(true)}>Cancel job</M3Button>
+              ? <M3Button emphasis="outlined" disabled={busy} onClick={() => { setStopAsked(state === "RUNNING"); void act(() => cancelRuleJob(jobId)).then(retry); }}>{confirmWord}</M3Button>
+              : <M3Button emphasis="outlined" onClick={() => setConfirmCancel(true)}>{cancelWord}</M3Button>
           ) : null}
         </>} />
-      <StepBar active={1} />
+      <StepBar active={STEP_OF[state] ?? 3} />
+      {stopAsked && state === "RUNNING" && !actionFailure ? <Typography role="status" sx={{ ...TYPE.body }}>Stop requested. The job stops before its next request.</Typography> : null}
       {!canPrepare ? <Typography sx={{ ...TYPE.body }}>Read only: this account cannot change the job.</Typography> : null}
-      {cancelled ? <StatePanel variant="empty" title="This job is cancelled" body="It stays here as it was checked. Start a new job to work with these rules again." /> : null}
+      {cancelled && !started ? <StatePanel variant="empty" title="This job is cancelled" body="It stays here as it was checked. Start a new job to work with these rules again." /> : null}
       {actionFailure ? <StatePanel variant="error" title="The change was not saved" body={actionFailure} action={<M3Button emphasis="outlined" onClick={load}>Reload</M3Button>} /> : null}
+      {lost ? <StatePanel variant="error" title="The run could not be read" body={`${lost} The job goes on without this page.`} action={<M3Button emphasis="outlined" onClick={retry}>Retry</M3Button>} /> : null}
+      {state !== "DRAFT" && state !== "CHECKED" && !run && !lost ? <CircularProgress aria-label="Loading the run" /> : null}
+      {state === "CHECKED" && run?.reason === "APPROVAL_ENDED" ? <Typography role="status" sx={{ ...TYPE.body }}>{explain(run.reason).happened} {explain(run.reason).next}</Typography> : null}
 
-      {view.state === "DRAFT" ? (
+      {started && run ? (
+        <>
+          {state === "WAITING_FOR_PERSON" || state === "UNCLEAR" ? <RunDecisions jobId={jobId} run={run} onRun={setRun} /> : null}
+          {state === "DONE" || state === "STOPPED" || state === "CANCELLED" ? <RunDone view={view} run={run} canPrepare={canPrepare} /> : null}
+          <RunWatch view={view} run={run} canExport={canPrepare} />
+          <Box>
+            <M3Button emphasis="text" onClick={() => setListShown((v) => !v)}>{listShown ? "Hide the checked list" : "Show the checked list"}</M3Button>
+          </Box>
+        </>
+      ) : null}
+
+      {state === "DRAFT" ? (
         <Card sx={cardSx}>
           <Typography component="h3" sx={{ ...TYPE.section }}>{view.candidates.length ? "Choose the policy" : "No rule of this list was found"}</Typography>
           {view.candidates.length ? (
@@ -81,21 +164,25 @@ export function RuleJobPage({ jobId, canPrepare }: { readonly jobId: string; rea
         </Card>
       ) : null}
 
-      <CheckFigures view={view} />
-      <WarningTicks view={view} disabled={!editable || busy} onTick={(warning, ticked) => void act(() => tickRuleJob(jobId, warning, ticked))} />
-      <CheckTable view={view} />
-      <EstimateCard view={view} />
-
-      <Card sx={cardSx}>
-        <Typography component="h3" sx={{ ...TYPE.section }}>The list</Typography>
-        {canPrepare ? (
-          <Box>
-            <M3Button emphasis="filled" href={view.selectedRules > 0 ? ruleJobExportHref(jobId) : undefined} disabled={view.selectedRules === 0}>Download the list</M3Button>
-          </Box>
-        ) : <Typography sx={{ ...TYPE.body }}>The list holds real names, so this account cannot download it.</Typography>}
-        {view.selectedRules === 0 ? <Typography sx={{ ...TYPE.body }}>No rule is selected, so there is nothing to download.</Typography> : null}
-        <Typography sx={{ ...TYPE.body }}>Running a job from here is not available yet. The downloaded list works with the present script.</Typography>
-      </Card>
+      {list ? <>
+        <CheckFigures view={view} />
+        {carried ? <Typography sx={{ ...TYPE.body }}>This job holds exactly the rules the earlier job proved, with the warnings accepted there.</Typography>
+          : <WarningTicks view={view} disabled={!editable || busy} onTick={(warning, ticked) => void act(() => tickRuleJob(jobId, warning, ticked))} />}
+      </> : null}
+      {state === "CHECKED" && canPrepare ? <ApprovePanel view={view} onApproved={(next) => { setRun(next); load(); }} /> : null}
+      {list ? <>
+        <CheckTable view={view} />
+        <EstimateCard view={view} />
+        <Card sx={cardSx}>
+          <Typography component="h3" sx={{ ...TYPE.section }}>The list</Typography>
+          {canPrepare ? (
+            <Box>
+              <M3Button emphasis="outlined" href={view.selectedRules > 0 ? ruleJobExportHref(jobId) : undefined} disabled={view.selectedRules === 0}>Download the list</M3Button>
+            </Box>
+          ) : <Typography sx={{ ...TYPE.body }}>The list holds real names, so this account cannot download it.</Typography>}
+          {view.selectedRules === 0 ? <Typography sx={{ ...TYPE.body }}>No rule is selected, so there is nothing to download.</Typography> : null}
+        </Card>
+      </> : null}
     </ScreenRoot>
   );
 }

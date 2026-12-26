@@ -47,6 +47,15 @@ public interface JobLeaseRepository {
 
     default List<ClaimedJob> findExpiredCancellationRequests() { return List.of(); }
 
+    /**
+     * Whether a person's cancellation already ended this claim: the job is {@code CANCELLED} at this lease epoch, so no
+     * other process can claim it and its holder may still record what it had done.
+     */
+    default boolean cancelledByRequest(String jobId, long leaseEpoch) { return false; }
+
+    /** Cancelled jobs of these capabilities that were claimed and whose lease has run out. */
+    default List<ClaimedJob> findCancelledAfterClaim(List<String> capabilities) { return List.of(); }
+
     default long retryBudgetUsed(String jobId, long epoch) { return epoch; }
 
     boolean heartbeat(String jobId, long leaseEpoch, Duration leaseDuration);

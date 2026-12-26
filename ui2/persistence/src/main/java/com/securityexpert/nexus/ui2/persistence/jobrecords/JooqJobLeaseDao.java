@@ -256,6 +256,22 @@ public final class JooqJobLeaseDao implements JobLeaseDao {
     }
 
     @Override
+    public boolean cancelledByRequest(String jobId, long leaseEpoch) {
+        return transactionBoundary.inTransaction(db -> !db.fetch(
+            "select job_id from jobs where job_id = {0} and lease_epoch = {1} and cancel_requested and state = 'CANCELLED'",
+            jobId, leaseEpoch).isEmpty());
+    }
+
+    @Override
+    public List<ClaimedJobRow> findCancelledAfterClaim(List<String> capabilityIds) {
+        return transactionBoundary.inTransaction(db -> db.fetch(
+            "select j.job_id, j.lease_epoch from jobs j where j.state = 'CANCELLED' and j.cancel_requested "
+                + "and j.lease_epoch > 0 and j.lease_expires_at < now() and j.capability_id = any(string_to_array({0}, ','))",
+            String.join(",", capabilityIds))
+            .stream().map(JooqJobLeaseDao::toClaimedJobRow).toList());
+    }
+
+    @Override
     public long retryBudgetUsed(String jobId, long epoch) {
         return transactionBoundary.inTransaction(db -> {
             var row = db.fetchOne("select greatest(0,lease_epoch-admission_deferrals) from jobs where job_id={0} and lease_epoch={1}", jobId, epoch);

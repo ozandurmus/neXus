@@ -98,6 +98,8 @@ public final class ActionRegistry {
     public static final String CHANGE_RULE_JOB_READ = "change_rule_job_read";
     public static final String CHANGE_RULE_JOB_WRITE = "change_rule_job_write";
     public static final String CHANGE_RULE_JOB_EXPORT = "change_rule_job_export";
+    /** Approve, decide at a stop and read rule copies (contract sections 2, 5 and 6): security_admin only. */
+    public static final String CHANGE_RULE_JOB_APPROVE = "change_rule_job_approve";
     public static final String POLICY_READ = "policy_read";
     /**
      * Policy Change Investigation (POLICY_CHANGE_INVESTIGATION_CONTRACT_2026_12_16.md section 4, FROZEN 2026-12-16; PO PCI-1,
@@ -615,6 +617,7 @@ public final class ActionRegistry {
                 java.util.Set.of(RoleToken.OPERATION_ADMIN, RoleToken.REPLAY_VIEWER)));
         register(new ActionDescriptor(CHANGE_RULE_JOB_WRITE, true, Optional.of(RoleToken.SECURITY_ADMIN),
                 java.util.Set.of(RoleToken.OPERATION_ADMIN)));
+        register(new ActionDescriptor(CHANGE_RULE_JOB_APPROVE, true, Optional.of(RoleToken.SECURITY_ADMIN)));
         register(new ActionDescriptor(CHANGE_RULE_JOB_EXPORT, true, Optional.of(RoleToken.SECURITY_ADMIN),
                 java.util.Set.of(RoleToken.OPERATION_ADMIN)));
         register(new ActionDescriptor(ACCESS_PATH_SETTINGS, true, Optional.of(RoleToken.SECURITY_ADMIN)));

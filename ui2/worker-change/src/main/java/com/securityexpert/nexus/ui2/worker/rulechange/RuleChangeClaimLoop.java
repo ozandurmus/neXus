@@ -63,6 +63,7 @@ public final class RuleChangeClaimLoop {
         }
         Optional<ClaimedJob> claimedOpt = leases.claimNext(workerId, RuleChangeJob.CAPABILITIES, leaseDuration);
         if (claimedOpt.isEmpty()) {
+            executor.settleCancelled();
             return false;
         }
         ClaimedJob claimed = claimedOpt.get();

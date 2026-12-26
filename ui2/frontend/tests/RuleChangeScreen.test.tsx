@@ -207,7 +207,6 @@ describe("the check of a job", () => {
     expect(within(table).getAllByText("UNKNOWN").length).toBeGreaterThan(0);
     expect(screen.getByText(/Palo Alto: 1 rule in 1 commit, about 86 seconds to 6 minutes\./)).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Download the list" })).toHaveAttribute("href", "/api/v2/change/rule-jobs/job-1/export.xlsx");
-    expect(screen.getByText("Running a job from here is not available yet. The downloaded list works with the present script.")).toBeInTheDocument();
 
     const box = screen.getByRole("checkbox", { name: "Include: Blocking rule (1 rule)" });
     await waitFor(() => expect(box).toBeEnabled());
@@ -241,6 +240,14 @@ describe("the check of a job", () => {
     api({ "GET /api/v2/change/rule-jobs/gone": () => ({ status: 404, body: { error: "JOB_NOT_FOUND" } }) });
     at("/m/change/rule-jobs/gone");
     expect(await screen.findByText("This job does not exist.")).toBeInTheDocument();
+  });
+
+  it("names a rule that cannot be compared, with its reason, outside the selected ones", async () => {
+    const items = [item({ result: "CANNOT_BE_COMPARED", selected: false, contentDigest: null })];
+    api({ "GET /api/v2/change/rule-jobs/job-1": () => ({ body: view({ items, selectedRules: 0, results: { CANNOT_BE_COMPARED: 1 } }) }) });
+    at("/m/change/rule-jobs/job-1", PERSONA);
+    expect(await screen.findByTestId("other-lines")).toHaveTextContent("Cannot be compared: 1");
+    expect(within(screen.getByRole("table", { name: "Checked rules" })).getByText(/Cannot be compared: what the stored policy holds/)).toBeInTheDocument();
   });
 
   it("draws 2000 lines a page at a time", async () => {

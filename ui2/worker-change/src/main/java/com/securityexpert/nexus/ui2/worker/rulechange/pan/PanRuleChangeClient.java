@@ -10,11 +10,14 @@ import java.net.http.HttpResponse;
 import java.net.http.HttpTimeoutException;
 import java.nio.charset.StandardCharsets;
 import java.security.GeneralSecurityException;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.security.SecureRandom;
 import java.security.cert.CertificateException;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.HexFormat;
 import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
@@ -23,6 +26,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BooleanSupplier;
+import java.util.function.Consumer;
 import java.util.function.Function;
 
 import javax.net.ssl.SSLContext;
@@ -34,6 +38,7 @@ import org.w3c.dom.Element;
 import com.securityexpert.nexus.ui2.capability.GateRegistryPort;
 import com.securityexpert.nexus.ui2.capability.GateRow;
 import com.securityexpert.nexus.ui2.capability.SignOffState;
+import com.securityexpert.nexus.ui2.platform.ActionClass;
 import com.securityexpert.nexus.ui2.persistence.https.HttpsCertificateTrustRepository.Acceptance;
 import com.securityexpert.nexus.ui2.worker.rulechange.pan.PanResult.NotSentReason;
 import com.securityexpert.nexus.ui2.worker.rulechange.pan.PanResult.UnclearReason;
@@ -89,6 +94,8 @@ public final class PanRuleChangeClient {
     private final PanManagerPin pin;
     private final Times times;
     private final Pause pause;
+    private volatile Consumer<String> journal = sha256 -> {
+    };
 
     /**
      * @param switchedOn every switch of contract section 3 for this run, read afresh at each call
@@ -107,6 +114,14 @@ public final class PanRuleChangeClient {
         this.pin = Objects.requireNonNull(pin, "pin");
         this.times = Objects.requireNonNull(times, "times");
         this.pause = Objects.requireNonNull(pause, "pause");
+    }
+
+    /**
+     * Called with the SHA-256 of the body just before a changing request leaves (the body holds no secret). If it throws,
+     * the request is not sent.
+     */
+    public void journal(Consumer<String> beforeChange) {
+        this.journal = Objects.requireNonNull(beforeChange, "beforeChange");
     }
 
     // ---- P1 -----------------------------------------------------------------------------------------------------
@@ -170,6 +185,16 @@ public final class PanRuleChangeClient {
         }
         Form form = config(view.action, path.get());
         return send(PanRequestLine.P3, session, form, times.read(), PanAnswers::rulebase, null);
+    }
+
+    /** The running rulebase after a commit that was sent: like {@link #jobStatus}, a switch turned off does not stop it. */
+    public PanResult<List<PanRule>> readRunningAfterCommit(PanSession session, PanRulebase rulebase) {
+        Optional<String> path = rules(rulebase);
+        if (path.isEmpty()) {
+            return unsendable();
+        }
+        return send(PanRequestLine.P3, session, config(View.RUNNING.action, path.get()), times.read(),
+                PanAnswers::rulebase, null, false);
     }
 
     /** One rule; empty when the candidate has no rule of that name (the running view answers that with an error). */
@@ -373,9 +398,20 @@ public final class PanRuleChangeClient {
         }
         byte[] body = form.bytes();
         try {
+            if (line.actionClass() == ActionClass.CLASS_3_CONFIGURATION_WRITE) {
+                journal.accept(sha256(body));
+            }
             return exchange(key, body, timeout, parser, errorMessage);
         } finally {
             Arrays.fill(body, (byte) 0);
+        }
+    }
+
+    private static String sha256(byte[] body) {
+        try {
+            return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(body));
+        } catch (NoSuchAlgorithmException e) {
+            throw new IllegalStateException(e);
         }
     }
 

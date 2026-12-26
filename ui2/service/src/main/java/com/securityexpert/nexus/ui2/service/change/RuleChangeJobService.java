@@ -185,7 +185,7 @@ public final class RuleChangeJobService {
     }
 
     /** The job with these ticks, its selected rule count and the digest over what is selected. */
-    private static RuleChangeJobRepository.Job with(RuleChangeJobRepository.Job job, List<String> ticked,
+    static RuleChangeJobRepository.Job with(RuleChangeJobRepository.Job job, List<String> ticked,
             List<RuleChangeJobRepository.Part> parts, List<RuleChangeJobRepository.Item> items) {
         Map<Integer, RuleChangeJobRepository.Part> byNo = parts.stream()
                 .collect(Collectors.toMap(RuleChangeJobRepository.Part::partNo, p -> p));

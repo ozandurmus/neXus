@@ -64,7 +64,7 @@ final class NotificationMailRouter {
 
     /** Section order of a combined mail, most severe first; a type not listed follows in route order. */
     static final List<String> COMBINED_ORDER = List.of("backup_failure", "job_failure", "device_health",
-            "generic_device_connection",
+            "generic_device_connection", "rule_change",
             "device_crash_file", "compliance_regression", "security_scan", "backup_size_anomaly", "log_finding_critical",
             "login_security",
             "config_change", "admin_event");
@@ -488,9 +488,66 @@ final class NotificationMailRouter {
                     newestTime = max(newestTime, changedAt);
                 }
             }
+            case "rule_change" -> {
+                // Contract section 9: counts and a link only; no rule, object, manager or address is read. The service
+                // sends from the recorded state (the change program has no route to the relay), so a failed mail cannot
+                // touch a job: the only write is what was announced, after the relay accepted the mail.
+                rows = dsl.fetch("select j.job_id, j.state, a.typed_count, "
+                        + "(select count(*) from rule_change_batch b where b.job_id = j.job_id) as batches, "
+                        + "(select count(*) from rule_change_batch b where b.job_id = j.job_id "
+                        + "and b.state in ('PROVING_RUNNING', 'DONE')) as committed, "
+                        + "greatest(j.updated_at, coalesce((select max(b.updated_at) from rule_change_batch b "
+                        + "where b.job_id = j.job_id), j.updated_at)) as changed_at, s.value as announced "
+                        + "from rule_change_job j join rule_change_approval a on a.job_id = j.job_id and a.used_at is not null "
+                        + "left join notification_state s on s.key = {0} || j.job_id "
+                        + "order by changed_at, j.job_id", RULE_CHANGE_STATE_PREFIX);
+                for (Record r : rows) {
+                    String jobId = r.get("job_id", String.class);
+                    String current = r.get("state", String.class);
+                    String announced = r.get("announced", String.class);
+                    String before = announced == null ? "RUNNING" : announced.substring(0, announced.indexOf('|'));
+                    int committedBefore = announced == null ? 0
+                            : Integer.parseInt(announced.substring(announced.indexOf('|') + 1));
+                    int committed = r.get("committed", Integer.class);
+                    List<String> events = new ArrayList<>();
+                    if (announced == null) events.add("started");
+                    if (committed > committedBefore) events.add("batch committed");
+                    if (!current.equals(before)) {
+                        String event = ruleChangeEvent(current);
+                        if (event != null) events.add(event);
+                    }
+                    String mark = current + "|" + Math.max(committed, committedBefore);
+                    if (!mark.equals(announced)) state.put(RULE_CHANGE_STATE_PREFIX + jobId, mark);
+                    if (events.isEmpty()) continue;
+                    Instant changedAt = at(r, "changed_at");
+                    String count = String.valueOf(r.get("typed_count", Integer.class));
+                    String progress = committed + " of " + r.get("batches", Integer.class);
+                    String ref = "/m/change/rule-jobs/" + jobId;
+                    for (String event : events) {
+                        lines.add(changedAt + "  " + event + "  rules: " + count + "  batches committed: " + progress
+                                + "  " + ref);
+                        structuredRows.add(List.of(changedAt.toString(), event, count, progress, ref));
+                    }
+                    newestTime = max(newestTime, changedAt);
+                }
+            }
             default -> throw new UnhandledTypeException();
         }
         return new Batch(lines, structuredRows, newestAudit, newestTime, state);
+    }
+
+    /** {@code notification_state} key prefix of the {@code STATE|committed batches} last announced for a rule change job. */
+    static final String RULE_CHANGE_STATE_PREFIX = "rcj:";
+
+    private static String ruleChangeEvent(String state) {
+        return switch (state) {
+            case "WAITING_FOR_PERSON" -> "waiting for a person";
+            case "STOPPED" -> "stopped";
+            case "UNCLEAR" -> "unclear";
+            case "CANCELLED" -> "stopped by cancel";
+            case "DONE" -> "finished";
+            default -> null;
+        };
     }
 
     /** {@code notification_state} key prefix of the connection state last announced for a Generic Device. */

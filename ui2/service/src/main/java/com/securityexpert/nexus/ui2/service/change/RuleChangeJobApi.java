@@ -15,7 +15,23 @@ import java.util.Map;
  * POST /api/v2/change/rule-jobs/{jobId}/ticks         TickRequest -> JobView
  * POST /api/v2/change/rule-jobs/{jobId}/cancel        (no body)   -> JobView
  * GET  /api/v2/change/rule-jobs/{jobId}/export.xlsx   the selected rules in the columns of the present scripts
+ * GET  /api/v2/change/rule-jobs/{jobId}/approval?credentialReferenceId=  ApprovalPreview: what an approval would need
+ * POST /api/v2/change/rule-jobs/{jobId}/approve       ApproveRequest  -> RunView            security_admin
+ * GET  /api/v2/change/rule-jobs/{jobId}/run           RunView: the watch screen; job live lines: the engine job id
+ * POST /api/v2/change/rule-jobs/{jobId}/decisions     DecisionRequest -> RunView            security_admin
+ * POST /api/v2/change/rule-jobs/{jobId}/follow-ups    FollowUpRequest -> JobView (201)      from the PROVEN rules only
+ * GET  /api/v2/change/rule-jobs/{jobId}/copies        CopyList                              security_admin
+ * GET  /api/v2/change/rule-jobs/{jobId}/copy?batch=&ruleUid=      CopyContent, audited     security_admin
  * </pre>
+ *
+ * Approval (contract section 5) refuses with 409 and one code: NOT_CHECKED, CHANGED_MEANWHILE (digest), NO_RULE_SELECTED,
+ * COUNT_DOES_NOT_MATCH, ONE_MANAGER_PER_JOB, CREDENTIAL_NOT_FOUND, CANNOT_BE_COMPARED, REASON_REQUIRED,
+ * BUSINESS_HOURS_CONFIRM_REQUIRED, START_AFTER_APPROVAL_ENDS, MANAGER_BUSY. A switch or permission that is off does not
+ * refuse the approval; it is listed in {@code blockers} and refuses the run.
+ *
+ * <p>Blockers: RULE_CHANGE_LOCKED, VENDOR_SWITCH_OFF, TARGET_NOT_PERMITTED, NOT_A_MANAGEMENT_SERVER,
+ * MANAGER_READS_PAUSED, MANAGER_CERTIFICATE_NOT_ACCEPTED and MANAGER_CERTIFICATE_CHANGED (one waits for acceptance),
+ * NO_PERMITTED_ACCOUNT (no account named and none permitted) or CREDENTIAL_NOT_PERMITTED (the named one).
  *
  * Errors are {@code {"error": code}}: 400 for a list, name, action or setting that cannot be taken, 404 JOB_NOT_FOUND,
  * 409 JOB_CANCELLED or CHANGED_MEANWHILE. security_admin and operation_admin prepare; aiview reads masked answers only.
@@ -70,7 +86,8 @@ public final class RuleChangeJobApi {
 
     /**
      * One input line. {@code result}: WILL_CHANGE, ALREADY_DISABLED, NEEDS_A_LOOK, NOT_FOUND, FOUND_IN_SEVERAL,
-     * NUMBER_NEEDS_POLICY, DUPLICATE_LINE or OUT_OF_SCOPE (then {@code reason}). {@code selected}: the rule is part of the
+     * NUMBER_NEEDS_POLICY, DUPLICATE_LINE, OUT_OF_SCOPE (then {@code reason}) or CANNOT_BE_COMPARED (never selected:
+     * what the policy holds of the rule cannot be compared with the manager's answer). {@code selected}: the rule is part of the
      * job and of its digest. A null {@code lastHit} with a null {@code hits} means traffic is not known.
      */
     public record ItemView(int line, String text, String kind, String result, String reason, Integer duplicateOf,
@@ -102,5 +119,74 @@ public final class RuleChangeJobApi {
             Settings settings, List<String> tickedClasses, int lineCount, int selectedRules, Map<String, Integer> results,
             Map<String, Integer> warnings, boolean trafficSinceListEvaluated, int trafficNotKnown, List<PartView> parts,
             List<ItemView> items, List<CandidateView> candidates, Estimate estimate) {
+    }
+
+    /** {@code digest} and {@code ruleCount}: what the person saw and typed. {@code reason}: 5 to 500 characters. */
+    public record ApproveRequest(String digest, Integer ruleCount, String credentialReferenceId,
+            Boolean businessHoursConfirmed, String reason) {
+    }
+
+    /**
+     * {@code reasonCode}: why a reason is needed, else null: NO_DISABLE_JOB, WITHIN_7_DAYS or NOT_PROVEN_ON_FIREWALL.
+     * {@code installState}: of the source disable job, else null: INSTALLED or NOT_PROVEN. {@code freeFrom}: from when
+     * no reason is needed (null while not proven). {@code blockers}: the words that would refuse the run now.
+     */
+    public record ApprovalPreview(String jobId, String state, String digest, int ruleCount, String managerId,
+            boolean businessHoursConfirmRequired, boolean reasonRequired, String reasonCode, String installState,
+            String freeFrom, int rulesWithoutDigest, List<String> blockers) {
+    }
+
+    public record ApprovalView(String approvedAt, String expiresAt, boolean used, boolean revoked) {
+    }
+
+    /** {@code decision}: CONTINUE, COMMIT_AGAIN, TAKE_BACK, COMPARE (read only, unclear job) or SETTLE_UNCLEAR (needs
+     * {@code reason}). */
+    public record DecisionRequest(String decision, String reason, Boolean businessHoursConfirmed) {
+    }
+
+    /** {@code action}: DELETE or ENABLE after a finished disable job, CREATE after a finished delete job. */
+    public record FollowUpRequest(String action, String name) {
+    }
+
+    public record BatchView(int batch, String target, String state, int rules) {
+    }
+
+    public record RuleStateView(int batch, int line, String uid, String name, String state, String note) {
+    }
+
+    /**
+     * {@code reason}: the code word of the last state change. {@code ruleStates}: rules per state word.
+     * {@code unansweredRequests}: ledger rows without an answer. {@code decisions}: what may be decided now;
+     * SETTLE_UNCLEAR once a comparison has ended. {@code engineJobId}: the newest engine job, {@code runs}: all of them,
+     * oldest first. {@code deleteDay}: only for a finished disable job with proven rules.
+     */
+    public record RunView(String jobId, String state, String reason, String engineJobId, ApprovalView approval,
+            List<BatchView> batches, List<RuleStateView> rules, Map<String, Integer> ruleStates, int unansweredRequests,
+            List<String> decisions, List<EngineRunView> runs, DeleteDayView deleteDay) {
+    }
+
+    /** {@code kind}: RUN or the decision word. {@code status}: ACTIVE, COMPLETED or ENDED (without completing). */
+    public record EngineRunView(String engineJobId, String kind, String at, String status) {
+    }
+
+    /**
+     * From when the proven rules may be deleted without a reason. {@code installState}: INSTALLED or NOT_PROVEN;
+     * {@code freeFrom} is null while not proven.
+     */
+    public record DeleteDayView(String installState, String freeFrom) {
+    }
+
+    public record CopyView(int batch, String ruleUid, String name, String rulebase, String storedAt, String expiresAt) {
+    }
+
+    public record CopyList(List<CopyView> copies) {
+    }
+
+    /** The stored rule as the manager gave it. Real names: security_admin only, never the replay viewer. */
+    public record CopyContent(int batch, String ruleUid, String name, String rulebase, String content, String oldText) {
+        @Override
+        public String toString() {
+            return "CopyContent[batch=" + batch + "]";
+        }
     }
 }

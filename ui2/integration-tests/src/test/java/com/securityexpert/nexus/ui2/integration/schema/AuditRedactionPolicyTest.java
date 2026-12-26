@@ -71,6 +71,11 @@ class AuditRedactionPolicyTest {
             "rule_change_job.cancelled_at", "rule_change_job.cancelled_by", "rule_change_export.export_id",
             "rule_change_export.job_id", "rule_change_export.digest", "rule_change_export.rule_count",
             "rule_change_export.exported_at", "rule_change_export.exported_by",
+            // V466 rule change approval, decision and copy read: ids, closed words, digests, counts, actors and times.
+            "rule_change_job.manager_device_id", "rule_change_job.source_job_id", "rule_change_job.state_reason", "rule_change_job.cancel_requested", "rule_change_job.settled_by",
+            "rule_change_approval.approval_id", "rule_change_approval.job_id", "rule_change_approval.job_revision", "rule_change_approval.digest", "rule_change_approval.record_digest", "rule_change_approval.typed_count", "rule_change_approval.credential_reference_id", "rule_change_approval.business_hours_confirmed", "rule_change_approval.approved_by", "rule_change_approval.approved_at", "rule_change_approval.expires_at", "rule_change_approval.engine_job_id", "rule_change_approval.used_at", "rule_change_approval.revoked_at",
+            "rule_change_decision.decision_id", "rule_change_decision.job_id", "rule_change_decision.engine_job_id", "rule_change_decision.decision", "rule_change_decision.decided_by", "rule_change_decision.decided_at", "rule_change_decision.taken_at",
+            "rule_change_copy_read.read_id", "rule_change_copy_read.job_id", "rule_change_copy_read.batch_no", "rule_change_copy_read.rule_uid", "rule_change_copy_read.read_by", "rule_change_copy_read.read_at",
             // rule_change_* (V462): ids, switch words, the actor fingerprint, times and the certificate fingerprint; the
             // reasons, the target name and the certificate names are tier-2 redacted
             "rule_change_vendor_switch.changed_at", "rule_change_vendor_switch.changed_by",
@@ -830,6 +835,7 @@ class AuditRedactionPolicyTest {
             "snmp_polling_settings.default_credential_reference_id",
             "snmp_polling_override.credential_reference_id",
             "rule_change_account_permission.credential_reference_id",
+            "rule_change_approval.credential_reference_id",
             // A digest, already non-reversible.
             "credential_failure_alert.credential_ref_digest",
             "job_step_attempt.fingerprint_sha256",
@@ -1166,6 +1172,8 @@ class AuditRedactionPolicyTest {
             "path_validation_hop.plan", 2,
             // V463 rule change jobs: the job name and description text are free text, candidates carry estate names.
             "rule_change_job.name", 2, "rule_change_job.description_text", 2, "rule_change_job.candidates", 2,
+            // V466: operator free text of the run.
+            "rule_change_job.settled_reason", 2, "rule_change_approval.reason", 2, "rule_change_decision.reason", 2,
             // V462 rule change switches: free-text reasons, the target's name and the manager certificate's names.
             "rule_change_vendor_switch.reason", 2, "rule_change_target_permission.reason", 2,
             "rule_change_account_permission.reason", 2, "rule_change_target_permission.target_name", 2,

@@ -73,7 +73,7 @@ public final class RuleChangeJobRepository {
     }
 
     /**
-     * Writes a new check or new ticks over the job, only while it still has {@code job.revision()} and is not cancelled.
+     * Writes a new check or new ticks over the job, only while it still has {@code job.revision()} and no run has started (an unused approval ends).
      *
      * @param actionId the audit action: {@code rule_change_job_update} or {@code rule_change_job_tick}
      * @return false when the job changed meanwhile or is cancelled; nothing was written
@@ -87,7 +87,7 @@ public final class RuleChangeJobRepository {
                     + "after_batch = {9}, commit_wait_minutes = {10}, stop_after_failures = {11}, start_at = {12}::timestamptz, "
                     + "digest = {13}, line_count = {14}, selected_rules = {15}, part_count = {16}, candidates = {17}::jsonb, "
                     + "updated_at = now(), updated_by = {18}, checked_at = {19}::timestamptz "
-                    + "where job_id = {20} and revision = {21} and state <> 'CANCELLED'",
+                    + "where job_id = {20} and revision = {21} and state in ('DRAFT', 'CHECKED', 'APPROVED')",
                     job.name(), job.action(), job.state(), job.chosenCandidateId(), job.listMadeAt(),
                     String.join(",", job.tickedClasses()), job.firstBatch(), job.rulesPerCommit(), job.description(),
                     job.afterBatch(), job.commitWaitMinutes(), job.stopAfterFailures(), job.startAt(), job.digest(),
@@ -101,11 +101,12 @@ public final class RuleChangeJobRepository {
         });
     }
 
-    /** @return false when there is no such job or it is cancelled already */
+    /** @return false when there is no such job or it is not a draft, checked or approved one */
     public boolean cancel(String jobId, String actor) {
         return audited.inTransaction(actor, "rule_change_job_cancel", db -> db.execute(
                 "update rule_change_job set state = 'CANCELLED', revision = revision + 1, cancelled_at = now(), "
-                        + "cancelled_by = {0}, updated_at = now(), updated_by = {0} where job_id = {1} and state <> 'CANCELLED'",
+                        + "cancelled_by = {0}, updated_at = now(), updated_by = {0} where job_id = {1} "
+                        + "and state in ('DRAFT', 'CHECKED', 'APPROVED')",
                 actor, jobId) == 1);
     }
 

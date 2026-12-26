@@ -6,7 +6,7 @@ export const MAX_LINES = 2000;
 export const RULE_JOBS_PATH = "/m/change/rule-jobs";
 export const ruleJobPath = (jobId: string) => `${RULE_JOBS_PATH}/${encodeURIComponent(jobId)}`;
 
-export const ACTION_WORDS: Readonly<Record<string, string>> = { DISABLE: "Disable", DELETE: "Delete" };
+export const ACTION_WORDS: Readonly<Record<string, string>> = { DISABLE: "Disable", DELETE: "Delete", ENABLE: "Enable again", CREATE: "Create again" };
 
 const STATE_WORDS: Readonly<Record<string, string>> = {
   DRAFT: "Draft: not ready", CHECKED: "Checked", APPROVED: "Approved", RUNNING: "Running",
@@ -19,6 +19,7 @@ export const RESULT_WORDS: Readonly<Record<string, string>> = {
   WILL_CHANGE: "Will be changed", ALREADY_DISABLED: "Already disabled", NEEDS_A_LOOK: "Needs a look",
   NOT_FOUND: "Not found", FOUND_IN_SEVERAL: "Found more than once", NUMBER_NEEDS_POLICY: "Choose a policy for the number",
   DUPLICATE_LINE: "Same as an earlier line", OUT_OF_SCOPE: "Cannot be changed here",
+  CANNOT_BE_COMPARED: "Cannot be compared",
 };
 
 const REASON_WORDS: Readonly<Record<string, string>> = {
@@ -32,7 +33,8 @@ export function resultText(item: RuleJobItem): string {
   if (item.result === "DUPLICATE_LINE" && item.duplicateOf !== null) return `Same as line ${item.duplicateOf}`;
   const why = item.reason ? REASON_WORDS[item.reason] ?? item.reason : "";
   const warnings = item.warnings.map((w) => WARNING_WORDS[w]?.title ?? w).join(", ");
-  const detail = why || (item.result === "NEEDS_A_LOOK" ? warnings : "");
+  const detail = why || (item.result === "NEEDS_A_LOOK" ? warnings
+    : item.result === "CANNOT_BE_COMPARED" ? "what the stored policy holds cannot be compared with the manager, so it is never changed" : "");
   const tick = item.result === "NEEDS_A_LOOK" && item.selected ? " (included)" : "";
   return `${word}${detail ? `: ${detail}` : ""}${tick}`;
 }
@@ -81,6 +83,25 @@ const ERRORS: Readonly<Record<string, string>> = {
   ACTION_NOT_SUPPORTED: "Choose Disable or Delete.", TIME_NOT_READABLE: "That date or time cannot be read.",
   JOB_NOT_FOUND: "This job does not exist.", JOB_CANCELLED: "This job is cancelled.",
   CHANGED_MEANWHILE: "Someone else changed this job. Reload the page.",
+  NOT_CHECKED: "This job is not waiting for an approval. Reload the page.",
+  NO_RULE_SELECTED: "No rule is selected. Tick a kind of rule or prepare a new job.",
+  COUNT_DOES_NOT_MATCH: "The typed number is not the number of rules of this job. Reload and type it again.",
+  ONE_MANAGER_PER_JOB: "This job holds rules of several managers. Prepare one job per manager.",
+  CREDENTIAL_NOT_FOUND: "The chosen account is no longer in the credential store. Choose another.",
+  CANNOT_BE_COMPARED: "Some rules cannot be compared with the manager, so they cannot be changed. Collect the policy again and prepare a new job.",
+  REASON_REQUIRED: "Write a reason of 5 to 500 characters.", REASON_LENGTH: "A reason holds 5 to 500 characters.",
+  BUSINESS_HOURS_CONFIRM_REQUIRED: "It is business hours. Tick the confirmation and press again.",
+  START_AFTER_APPROVAL_ENDS: "The start time is more than 24 hours away. An approval lives 24 hours: approve closer to the start.",
+  MANAGER_BUSY: "Another rule change job holds this manager. Finish or settle that job first.",
+  DECISION_NOT_POSSIBLE: "That is no longer possible for this job. Reload the page.",
+  DECISION_PENDING: "A decision is already on its way. Wait for the job to move.",
+  DECIDE_FIRST: "This job has an unfinished batch. Choose Commit again or Take back first.",
+  SOURCE_NOT_FINISHED: "The earlier job is not finished, so no job can be made from it yet.",
+  NO_PROVEN_RULE: "No rule of this job is proven, so there is nothing to continue with.",
+  COPIES_UNAVAILABLE: "Rule copies cannot be read on this server.", COPY_NOT_FOUND: "That rule copy is no longer stored.",
+  CREDENTIAL_AND_ALLOWED_REQUIRED: "Choose an account.", VALIDATION_FAILED: "The server did not take that value.",
+  PENDING_CERTIFICATE_CHANGED: "The waiting certificate changed. Reload and compare it again.",
+  NOT_A_MANAGEMENT_SERVER: "That manager is no longer registered.",
 };
 const SETTING_WORDS: Readonly<Record<string, string>> = {
   firstBatch: "First batch: 0 to 50.", rulesPerCommit: "Rules per commit: 1 to 500.", commitWaitMinutes: "Longest wait for a commit: 15 to 60 minutes.",
@@ -93,6 +114,7 @@ export function errorText(error: unknown): string {
   if (body?.error === "SETTING_OUT_OF_RANGE") return SETTING_WORDS[body.field ?? ""] ?? "A setting is out of range.";
   if (body?.error && ERRORS[body.error]) return ERRORS[body.error];
   if (status === 403) return "Your role does not allow this.";
+  if (body?.error && (status ?? 0) < 500) return `The server refused: ${body.error}. Reload the page and try again.`;
   return "The server did not answer. Try again.";
 }
 export const isRefused = (error: unknown) => (error as Partial<ApiError> | null)?.status === 403;

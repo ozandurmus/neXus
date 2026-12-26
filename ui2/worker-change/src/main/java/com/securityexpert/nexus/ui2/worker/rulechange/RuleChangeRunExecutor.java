@@ -9,4 +9,8 @@ public interface RuleChangeRunExecutor {
 
     /** {@code leaseLost} turns true when the job lease can no longer be renewed: send nothing more. */
     void execute(ClaimedJob job, BooleanSupplier leaseLost);
+
+    /** Called while nothing is queued: settles, by reads only, runs whose engine job was cancelled under them. */
+    default void settleCancelled() {
+    }
 }

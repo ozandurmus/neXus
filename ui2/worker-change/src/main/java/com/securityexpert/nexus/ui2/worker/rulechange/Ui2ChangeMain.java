@@ -6,6 +6,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Clock;
 import java.time.Duration;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.Executors;
@@ -14,6 +15,21 @@ import java.util.logging.Logger;
 
 import javax.sql.DataSource;
 
+import com.securityexpert.nexus.ui2.capability.GateRegistryPort;
+import com.securityexpert.nexus.ui2.jobs.capability.PersistenceGateRegistryPort;
+import com.securityexpert.nexus.ui2.persistence.credential.CredentialStoreComposition;
+import com.securityexpert.nexus.ui2.persistence.device.JooqDeviceRepository;
+import com.securityexpert.nexus.ui2.persistence.gates.JooqGateRegistryDao;
+import com.securityexpert.nexus.ui2.persistence.jobrecords.JobLiveEventRepository;
+import com.securityexpert.nexus.ui2.persistence.rulechange.RuleChangeCopyStore;
+import com.securityexpert.nexus.ui2.persistence.rulechange.RuleChangeRunRepository;
+import com.securityexpert.nexus.ui2.persistence.rulechange.RuleChangeSettingsRepository;
+import com.securityexpert.nexus.ui2.platform.ArtefactStoreCipher;
+import com.securityexpert.nexus.ui2.worker.rulechange.cp.CpRunDriver;
+import com.securityexpert.nexus.ui2.worker.rulechange.pan.PanRunDriver;
+import com.securityexpert.nexus.ui2.worker.rulechange.run.RuleChangeRun;
+import com.securityexpert.nexus.ui2.worker.rulechange.run.RunFrame;
+import com.securityexpert.nexus.ui2.worker.transcript.JobLiveRecorder;
 import com.securityexpert.nexus.ui2.jobs.lease.JobLeaseRepository;
 import com.securityexpert.nexus.ui2.jobs.lease.PersistenceJobLeaseRepository;
 import com.securityexpert.nexus.ui2.persistence.TransactionBoundary;
@@ -70,8 +86,11 @@ public final class Ui2ChangeMain {
         // A rule change is started by a person, at the hour the person chooses: no collection window applies.
         JobLeaseRepository leases = new PersistenceJobLeaseRepository(
                 new JooqJobLeaseDao(boundary, new JobWindowPolicy(Clock.systemUTC(), 360)));
+        // Every run needs the database records, both switches' answers and the gate rows; with any of them missing the
+        // request is refused before it is built.
+        RuleChangeRunExecutor executor = run(env, boundary, leases);
         final boolean[] draining = {false};
-        RuleChangeClaimLoop loop = new RuleChangeClaimLoop(workerId, lock, leases, new RunNotBuiltExecutor(leases),
+        RuleChangeClaimLoop loop = new RuleChangeClaimLoop(workerId, lock, leases, executor,
                 LEASE_DURATION, IDLE_POLL, () -> draining[0])
                 .withLiveness(health.register(role));
 
@@ -110,6 +129,27 @@ public final class Ui2ChangeMain {
         }, "rule-change-drain"));
 
         LOG.info(() -> "ui2_change_started: worker_id=" + workerId + " lock_enabled=" + lock.enabled());
+    }
+
+    static RuleChangeRunExecutor run(Map<String, String> env, TransactionBoundary boundary, JobLeaseRepository leases) {
+        String credentialStoreKey = fromFile(env, "UI2_CREDENTIAL_STORE_KEY_FILE");
+        ArtefactStoreCipher artefactCipher =
+                ArtefactStoreCipher.fromBase64Key(fromFile(env, "UI2_ARTEFACT_STORE_KEY_FILE"));
+        RuleChangeLock lock = RuleChangeLock.fromValue(
+                OverwatchEnv.get(env::get, RuleChangeLock.ENVIRONMENT_VARIABLE));
+        RuleChangeSettingsRepository settings = new RuleChangeSettingsRepository(boundary);
+        RuleChangeRunRepository runs = new RuleChangeRunRepository(boundary);
+        DatabaseRunRecords records = new DatabaseRunRecords(runs, new RuleChangeCopyStore(boundary, artefactCipher));
+        GateRegistryPort gates = new PersistenceGateRegistryPort(new JooqGateRegistryDao(boundary));
+        var credentials = CredentialStoreComposition.resolverComponents(boundary, credentialStoreKey);
+        RuleChangeRequestGate gate = new RuleChangeRequestGate(lock, new SettingsSwitches(settings), gates);
+        ManagerConnector connector = new ManagerConnector(new JooqDeviceRepository(boundary),
+                credentials.credentialReferenceRepository(), credentials.credentialRepository(), credentials.cipher(),
+                settings, gates, gate, runs::packagesOfLayers);
+        JobLiveEventRepository live = new JobLiveEventRepository(boundary);
+        return new RuleChangeRun(leases, gate, records, records, records, records,
+                List.of(new PanRunDriver(connector), new CpRunDriver(connector)),
+                jobId -> JobLiveRecorder.sink(live, jobId), RunFrame.Pace.CONTRACT);
     }
 
     private static String fromFile(Map<String, String> env, String name) {

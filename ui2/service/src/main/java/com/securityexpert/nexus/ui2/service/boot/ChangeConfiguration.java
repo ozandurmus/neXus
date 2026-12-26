@@ -1,5 +1,7 @@
 package com.securityexpert.nexus.ui2.service.boot;
 
+import java.nio.file.Path;
+import java.time.Clock;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.Optional;
@@ -13,10 +15,20 @@ import com.securityexpert.nexus.ui2.persistence.TransactionBoundary;
 import com.securityexpert.nexus.ui2.persistence.policy.PolicyRuleIndexRepository;
 import com.securityexpert.nexus.ui2.persistence.policy.PolicySnapshotRepository;
 import com.securityexpert.nexus.ui2.persistence.policy.RuleChangeJobRepository;
+import com.securityexpert.nexus.ui2.persistence.rulechange.RuleChangeCopyStore;
+import com.securityexpert.nexus.ui2.persistence.rulechange.RuleChangeRunRepository;
+import com.securityexpert.nexus.ui2.persistence.rulechange.RuleChangeSettingsRepository;
+import com.securityexpert.nexus.ui2.platform.ArtefactStoreCipher;
+import com.securityexpert.nexus.ui2.platform.JobWindowPolicy;
+import com.securityexpert.nexus.ui2.platform.OverwatchEnv;
+import com.securityexpert.nexus.ui2.platform.SecretFile;
 import com.securityexpert.nexus.ui2.service.change.RuleChangeJobService;
+import com.securityexpert.nexus.ui2.service.change.RuleChangeRunService;
+import com.securityexpert.nexus.ui2.service.policy.PolicyInstallMonitoringService;
 import com.securityexpert.nexus.ui2.service.change.RuleListService;
 import com.securityexpert.nexus.ui2.service.policy.PolicyQueryService;
 import com.securityexpert.nexus.ui2.service.privacy.TopologyNamePseudonymizer;
+import com.securityexpert.nexus.ui2.platform.rulechange.RuleChangeLock;
 
 /** Wiring of the change module's rule list resolver and job records; it holds no transport and no credential. */
 @Configuration
@@ -38,6 +50,20 @@ public class ChangeConfiguration {
                     var query = policies.getIfAvailable();
                     return query == null ? Optional.empty() : query.find(id);
                 }, names.getIfAvailable());
+    }
+
+    /** Without the artefact store key the rule copies cannot be read; everything else works. */
+    @Bean
+    public RuleChangeRunService ruleChangeRunService(TransactionBoundary transactionBoundary,
+            RuleChangeJobService jobs, PolicyInstallMonitoringService installs,
+            ObjectProvider<TopologyNamePseudonymizer> names) {
+        String keyFile = OverwatchEnv.getOrDefault("UI2_ARTEFACT_STORE_KEY_FILE", "");
+        RuleChangeCopyStore copies = keyFile.isBlank() ? null : new RuleChangeCopyStore(transactionBoundary,
+                ArtefactStoreCipher.fromBase64Key(SecretFile.readRequired(Path.of(keyFile), "artefact_store_key")));
+        return new RuleChangeRunService(jobs, new RuleChangeJobRepository(transactionBoundary),
+                new RuleChangeRunRepository(transactionBoundary), new RuleChangeSettingsRepository(transactionBoundary),
+                copies, installs::rowsForPackages, names.getIfAvailable(),
+                new JobWindowPolicy(Clock.systemUTC(), 360), RuleChangeLock.fromEnvironment());
     }
 
     private static Supplier<Map<String, String>> delivery(TransactionBoundary transactionBoundary) {

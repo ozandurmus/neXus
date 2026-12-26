@@ -1,0 +1,186 @@
+package com.securityexpert.nexus.ui2.worker.rulechange;
+
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Optional;
+import java.util.logging.Logger;
+
+import com.securityexpert.nexus.ui2.persistence.rulechange.RuleChangeCopyStore;
+import com.securityexpert.nexus.ui2.persistence.rulechange.RuleChangeRunRepository;
+import com.securityexpert.nexus.ui2.platform.rulechange.RuleChangeVendor;
+import com.securityexpert.nexus.ui2.worker.rulechange.run.ApprovedJobs;
+import com.securityexpert.nexus.ui2.worker.rulechange.run.ChangeLedger;
+import com.securityexpert.nexus.ui2.worker.rulechange.run.RuleCopies;
+import com.securityexpert.nexus.ui2.worker.rulechange.run.RunStates;
+
+/** The run's four interfaces on the database (V466); every write is committed before the method returns. */
+public final class DatabaseRunRecords implements ApprovedJobs, ChangeLedger, RuleCopies, RunStates {
+
+    private static final String ACTOR = "system:rule_change";
+    private static final Logger LOG = Logger.getLogger(DatabaseRunRecords.class.getName());
+
+    private final RuleChangeRunRepository runs;
+    private final RuleChangeCopyStore copies;
+
+    public DatabaseRunRecords(RuleChangeRunRepository runs, RuleChangeCopyStore copies) {
+        this.runs = Objects.requireNonNull(runs, "runs");
+        this.copies = Objects.requireNonNull(copies, "copies");
+    }
+
+    /**
+     * Answers only while the single-use approval is open, or was used by the run that is still going, and only when the
+     * digest of what would be sent now equals the approved one.
+     */
+    @Override
+    public Optional<ApprovedJob> approved(String engineJobId) {
+        var approval = runs.approvalOfEngineJob(engineJobId)
+                .or(() -> runs.jobOfDecision(engineJobId).flatMap(runs::latestApproval));
+        if (approval.isEmpty()) return Optional.empty();
+        RuleChangeRunRepository.Approval approved = approval.get();
+        var job = runs.job(approved.jobId()).orElse(null);
+        if (job == null || approved.revision() != job.revision() || !approved.recordDigest().equals(job.recordDigest())) {
+            return Optional.empty();
+        }
+        boolean started = approved.used()
+                && (job.state().equals("RUNNING") || job.state().equals("WAITING_FOR_PERSON"));
+        // A comparison a person asked for reads with the approval the run used.
+        boolean comparing = approved.used() && job.state().equals("UNCLEAR")
+                && runs.decisionOfEngineJob(engineJobId).filter("COMPARE"::equals).isPresent();
+        if (!(started || comparing || approved.open() && job.state().equals("APPROVED"))) return Optional.empty();
+        List<RuleChangeRunRepository.RunRule> rules = runs.rules(job.jobId());
+        if (rules.isEmpty() || rules.stream().anyMatch(rule -> rule.contentDigest() == null)
+                || !RuleChangeRunRepository.approvalDigest(job, approved.credentialReferenceId(), rules)
+                        .equals(approved.digest())) {
+            return Optional.empty();
+        }
+        Map<Integer, List<RuleChangeRunRepository.RunRule>> batches = new LinkedHashMap<>();
+        rules.forEach(rule -> batches.computeIfAbsent(rule.batch(), n -> new ArrayList<>()).add(rule));
+        List<ApprovedBatch> approvedBatches = batches.entrySet().stream()
+                .map(entry -> new ApprovedBatch(entry.getKey(), entry.getValue().get(0).target(), entry.getValue().stream()
+                        .map(rule -> new ApprovedRule(rule.uid(), rule.name(),
+                                // Panorama: pre or post; Check Point: the access layer.
+                                "PAN".equals(rule.vendor()) ? rule.rulebase().toLowerCase(Locale.ROOT)
+                                        : rule.layerOrOwner(), rule.contentDigest()))
+                        .toList()))
+                .toList();
+        Settings settings = new Settings(Optional.of(job.description()).filter(text -> !text.isBlank()),
+                job.afterBatch().equals("WAIT"), Duration.ofMinutes(job.commitWaitMinutes()), job.stopAfterFailures());
+        return Optional.of(new ApprovedJob(job.jobId(), Action.valueOf(job.action()),
+                "PAN".equals(rules.get(0).vendor()) ? RuleChangeVendor.PALO_ALTO : RuleChangeVendor.CHECK_POINT,
+                job.managerDeviceId(), approved.credentialReferenceId(), settings,
+                Optional.ofNullable(job.sourceJobId()), approvedBatches));
+    }
+
+    @Override
+    public Optional<Decision> takeDecision(String jobId) {
+        return runs.takeDecision(jobId, ACTOR).map(Decision::valueOf);
+    }
+
+    @Override
+    public long intent(Key key, String requestSha256) {
+        return runs.intent(key.jobId(), key.batch(), key.ruleUid(), key.step().name(), key.takeBack(), key.round(),
+                requestSha256);
+    }
+
+    @Override
+    public void complete(long rowId, Outcome outcome, String detail) {
+        runs.complete(rowId, outcome.name(), detail);
+    }
+
+    @Override
+    public List<Row> rows(String jobId) {
+        return runs.requests(jobId).stream()
+                .map(row -> new Row(row.id(), new Key(row.jobId(), row.batch(), row.ruleUid(), Step.valueOf(row.step()),
+                        row.takeBack(), row.round()), row.requestSha256(),
+                        Optional.ofNullable(row.outcome()).map(Outcome::valueOf), row.detail()))
+                .toList();
+    }
+
+    @Override
+    public void store(String jobId, int batch, RuleCopies.Stored stored) {
+        copies.store(jobId, batch, new RuleChangeCopyStore.Stored(
+                stored.copies().stream().map(c -> new RuleChangeCopyStore.Copy(c.ruleUid(), c.ruleName(), c.rulebase(),
+                        c.order(), c.content(), c.oldText(), c.staysAbove(), c.staysBelow())).toList(),
+                stored.baselines().stream().map(b -> new RuleChangeCopyStore.Baseline(b.rulebase(),
+                        sealed(b.candidate()), sealed(b.running()))).toList()));
+    }
+
+    @Override
+    public Optional<RuleCopies.Stored> read(String jobId, int batch) {
+        return copies.read(jobId, batch).map(stored -> new RuleCopies.Stored(
+                stored.copies().stream().map(DatabaseRunRecords::copy).toList(),
+                stored.baselines().stream().map(b -> new Baseline(b.rulebase(), seen(b.candidate()), seen(b.running())))
+                        .toList()));
+    }
+
+    @Override
+    public Optional<RuleCopy> copyOf(String sourceJobId, String ruleUid) {
+        return copies.batches(sourceJobId).stream().flatMap(set -> set.stored().copies().stream())
+                .filter(c -> c.ruleUid().equals(ruleUid)).findFirst().map(DatabaseRunRecords::copy);
+    }
+
+    @Override
+    public JobStatus job(String jobId) {
+        return JobStatus.valueOf(runs.job(jobId).orElseThrow().state());
+    }
+
+    @Override
+    public boolean moveJob(String jobId, JobStatus from, JobStatus to, String reason) {
+        return runs.moveJob(jobId, from.name(), to.name(), reason, ACTOR);
+    }
+
+    @Override
+    public BatchStatus batch(String jobId, int batch) {
+        return runs.batches(jobId).stream().filter(b -> b.number() == batch).findFirst()
+                .map(b -> BatchStatus.valueOf(b.state())).orElse(BatchStatus.PLANNED);
+    }
+
+    @Override
+    public void setBatch(String jobId, int batch, BatchStatus status) {
+        runs.setBatch(jobId, batch, status.name());
+    }
+
+    @Override
+    public RuleStatus rule(String jobId, int batch, String ruleUid) {
+        return runs.ruleState(jobId, batch, ruleUid).map(RuleStatus::valueOf).orElse(RuleStatus.PLANNED);
+    }
+
+    @Override
+    public void setRule(String jobId, int batch, String ruleUid, RuleStatus status, String note) {
+        runs.setRule(jobId, batch, ruleUid, status.name(), note);
+    }
+
+    /** Logged without a name; the mails are sent by the service from the recorded state (route {@code rule_change}). */
+    @Override
+    public void notice(String jobId, Notice notice, int rules) {
+        LOG.info(() -> "rule_change_notice: job=" + jobId + " notice=" + notice + " rules=" + rules);
+    }
+
+    @Override
+    public boolean cancelRequested(String jobId) {
+        return runs.job(jobId).map(RuleChangeRunRepository.RunJob::cancelRequested).orElse(false);
+    }
+
+    @Override
+    public void provenContent(String jobId, int batch, String ruleUid, String contentDigest) {
+        runs.provenDigest(jobId, batch, ruleUid, contentDigest);
+    }
+
+    private static RuleCopy copy(RuleChangeCopyStore.Copy c) {
+        return new RuleCopy(c.ruleUid(), c.ruleName(), c.rulebase(), c.order(), c.content(), c.oldText(),
+                c.staysAbove(), c.staysBelow());
+    }
+
+    private static List<RuleChangeCopyStore.Seen> sealed(List<RuleCopies.Seen> seen) {
+        return seen.stream().map(s -> new RuleChangeCopyStore.Seen(s.uid(), s.name(), s.digest())).toList();
+    }
+
+    private static List<RuleCopies.Seen> seen(List<RuleChangeCopyStore.Seen> sealed) {
+        return sealed.stream().map(s -> new RuleCopies.Seen(s.uid(), s.name(), s.digest())).toList();
+    }
+}

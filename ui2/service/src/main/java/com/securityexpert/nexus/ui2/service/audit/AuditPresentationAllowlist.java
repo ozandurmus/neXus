@@ -38,7 +38,14 @@ public final class AuditPresentationAllowlist {
                     "job_id", "action", "state", "revision", "chosen_candidate_id", "list_made_at", "ticked_classes",
                     "first_batch", "rules_per_commit", "after_batch", "commit_wait_minutes", "stop_after_failures", "start_at",
                     "digest", "line_count", "selected_rules", "part_count", "created_at", "created_by", "updated_at",
-                    "updated_by", "checked_at", "cancelled_at", "cancelled_by")),
+                    "updated_by", "checked_at", "cancelled_at", "cancelled_by", "manager_device_id", "source_job_id",
+                    "state_reason", "cancel_requested", "settled_by")),
+            Map.entry("rule_change_approval", Set.of(
+                    "approval_id", "job_id", "job_revision", "digest", "record_digest", "typed_count", "credential_reference_id", "business_hours_confirmed", "approved_by", "approved_at", "expires_at", "engine_job_id", "used_at", "revoked_at")),
+            Map.entry("rule_change_decision", Set.of(
+                    "decision_id", "job_id", "engine_job_id", "decision", "decided_by", "decided_at", "taken_at")),
+            Map.entry("rule_change_copy_read", Set.of(
+                    "read_id", "job_id", "batch_no", "rule_uid", "read_by", "read_at")),
             Map.entry("rule_change_export", Set.of(
                     "export_id", "job_id", "digest", "rule_count", "exported_at", "exported_by")),
             Map.entry("rule_change_vendor_switch", Set.of(

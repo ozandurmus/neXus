@@ -1,0 +1,478 @@
+package com.securityexpert.nexus.ui2.persistence.rulechange;
+
+import java.time.Instant;
+import java.time.OffsetDateTime;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Optional;
+import java.util.UUID;
+
+import org.jooq.DSLContext;
+import org.jooq.Record;
+
+import com.securityexpert.nexus.ui2.persistence.AuditedTransactionBoundary;
+import com.securityexpert.nexus.ui2.persistence.TransactionBoundary;
+import com.securityexpert.nexus.ui2.platform.rulechange.RuleChangeRequestLines;
+import com.securityexpert.nexus.ui2.platform.rulechange.RuleChangeVendor;
+import com.securityexpert.nexus.ui2.policy.RuleChangeDigest;
+
+/**
+ * Approval, decisions, states and ledger of rule change jobs (V466; contract sections 4 to 6). The service writes what a
+ * person decides; the change module writes states and the ledger. The database itself holds the permitted transitions,
+ * the single use of an approval, the once-only ledger row and the one job per manager; every method returns only after
+ * its own transaction is committed.
+ */
+public final class RuleChangeRunRepository {
+
+    /** The job record's own fields that approval and run need. */
+    public record RunJob(String jobId, String action, String state, int revision, String recordDigest, int firstBatch,
+            int rulesPerCommit, String description, String afterBatch, int commitWaitMinutes, int stopAfterFailures,
+            Instant startAt, int selectedRules, String managerDeviceId, String sourceJobId, boolean cancelRequested,
+            String stateReason) {
+        @Override
+        public String toString() {
+            return "RunJob[" + action + " " + state + "]";
+        }
+    }
+
+    /** One rule of the run, in run order. {@code state} and {@code note} are null before approval. */
+    public record RunRule(int batch, int seq, int lineNo, String uid, String name, String rulebase, String layerOrOwner,
+            String managerId, String target, String vendor, String contentDigest, String state, String note,
+            String provenDigest) {
+        @Override
+        public String toString() {
+            return "RunRule[" + batch + "/" + seq + "]";
+        }
+    }
+
+    public record Approval(String approvalId, String jobId, int revision, String digest, String recordDigest,
+            String credentialReferenceId, String engineJobId, Instant approvedAt, Instant expiresAt, boolean used,
+            boolean revoked, boolean expired) {
+        public boolean open() {
+            return !used && !revoked && !expired;
+        }
+    }
+
+    public record NewApproval(String approvalId, String digest, int typedCount, String credentialReferenceId,
+            String reason, boolean businessHoursConfirmed, String engineJobId) {
+    }
+
+    public record Batch(int number, String target, String state) {
+    }
+
+    /**
+     * One engine job of a rule change job. {@code kind}: {@code RUN} for an approval, else the decision word.
+     * {@code engineState}: the engine job's state, null when it is gone.
+     */
+    public record EngineRun(String engineJobId, String kind, Instant at, String engineState) {
+        public boolean active() {
+            return "REQUESTED".equals(engineState) || "CLAIMED".equals(engineState) || "EXECUTING".equals(engineState);
+        }
+    }
+
+    public record Request(long id, String jobId, int batch, String ruleUid, String step, boolean takeBack, int round,
+            String requestSha256, String outcome, String detail, Instant completedAt) {
+    }
+
+    public enum Approved { DONE, CHANGED_MEANWHILE, MANAGER_BUSY }
+
+    private final TransactionBoundary transactions;
+    private final AuditedTransactionBoundary audited;
+
+    public RuleChangeRunRepository(TransactionBoundary transactions) {
+        this.transactions = Objects.requireNonNull(transactions, "transactions");
+        this.audited = new AuditedTransactionBoundary(transactions);
+    }
+
+    // ---- reads ---------------------------------------------------------------------------------------------------
+
+    public Optional<RunJob> job(String jobId) {
+        return transactions.inTransaction(db -> db.fetch("select job_id, action, state, revision, digest, first_batch, "
+                + "rules_per_commit, description_text, after_batch, commit_wait_minutes, stop_after_failures, start_at, "
+                + "selected_rules, manager_device_id, source_job_id, cancel_requested, state_reason "
+                + "from rule_change_job where job_id = {0}", jobId).stream().findFirst()
+                .map(row -> new RunJob(row.get("job_id", String.class), row.get("action", String.class),
+                        row.get("state", String.class), row.get("revision", Integer.class),
+                        row.get("digest", String.class), row.get("first_batch", Integer.class),
+                        row.get("rules_per_commit", Integer.class), row.get("description_text", String.class),
+                        row.get("after_batch", String.class), row.get("commit_wait_minutes", Integer.class),
+                        row.get("stop_after_failures", Integer.class), instant(row, "start_at"),
+                        row.get("selected_rules", Integer.class), row.get("manager_device_id", String.class),
+                        row.get("source_job_id", String.class),
+                        Boolean.TRUE.equals(row.get("cancel_requested", Boolean.class)),
+                        row.get("state_reason", String.class))));
+    }
+
+    private static final String ITEM_COLUMNS = "i.line_no, i.uid, i.name, lower(i.rulebase) as rulebase, "
+            + "coalesce(i.layer_uid, i.layer) as layer_or_owner, i.content_digest, p.manager_id, p.target, p.vendor";
+
+    /** The ticked rules of a job cut into batches: what an approval would fix. */
+    public List<RunRule> plan(RunJob job) {
+        return transactions.inTransaction(db -> {
+            List<RunRule> planned = new ArrayList<>();
+            int batch = 0;
+            int inBatch = 0;
+            int size = 0;
+            String group = null;
+            for (Record row : db.fetch("select " + ITEM_COLUMNS + " from rule_change_item i join rule_change_part p "
+                    + "on p.job_id = i.job_id and p.part_no = i.part_no where i.job_id = {0} and i.ticked "
+                    + "order by i.part_no, i.line_no", job.jobId())) {
+                String next = row.get("manager_id", String.class) + "\u0000" + row.get("target", String.class);
+                if (batch == 0 || !next.equals(group) || inBatch == size) {
+                    batch++;
+                    inBatch = 0;
+                    group = next;
+                    size = batch == 1 && job.firstBatch() > 0 ? job.firstBatch() : job.rulesPerCommit();
+                }
+                inBatch++;
+                planned.add(rule(row, batch, inBatch, null, null, null));
+            }
+            return planned;
+        });
+    }
+
+    /** The rules an approval fixed, in run order, with the list's current values and their states. */
+    public List<RunRule> rules(String jobId) {
+        return transactions.inTransaction(db -> db.fetch("select " + ITEM_COLUMNS + ", r.batch_no, r.seq, r.state, r.note, "
+                + "r.proven_digest from rule_change_rule r join rule_change_item i on i.job_id = r.job_id "
+                + "and i.line_no = r.line_no join rule_change_part p on p.job_id = i.job_id and p.part_no = i.part_no "
+                + "where r.job_id = {0} order by r.batch_no, r.seq", jobId)
+                .map(row -> rule(row, row.get("batch_no", Integer.class), row.get("seq", Integer.class),
+                        row.get("state", String.class), row.get("note", String.class),
+                        row.get("proven_digest", String.class))));
+    }
+
+    /**
+     * The approval digest (contract section 5): action, credential reference, settings, request lines and per rule
+     * manager, target, UID, name, layer or owner and the content digest of the check ({@code RuleComparison}).
+     */
+    public static String approvalDigest(RunJob job, String credentialReferenceId, List<RunRule> rules) {
+        RuleChangeVendor vendor = "PAN".equals(rules.get(0).vendor()) ? RuleChangeVendor.PALO_ALTO
+                : RuleChangeVendor.CHECK_POINT;
+        Map<String, String> settings = new LinkedHashMap<>();
+        settings.put("firstBatch", Integer.toString(job.firstBatch()));
+        settings.put("rulesPerCommit", Integer.toString(job.rulesPerCommit()));
+        settings.put("description", job.description());
+        settings.put("afterBatch", job.afterBatch());
+        settings.put("commitWaitMinutes", Integer.toString(job.commitWaitMinutes()));
+        settings.put("stopAfterFailures", Integer.toString(job.stopAfterFailures()));
+        settings.put("startAt", job.startAt() == null ? "" : job.startAt().toString());
+        settings.put("sourceJob", job.sourceJobId() == null ? "" : job.sourceJobId());
+        return RuleChangeDigest.job(job.action(), credentialReferenceId, settings,
+                RuleChangeRequestLines.gateIds(vendor, job.action()), rules.stream()
+                        .map(rule -> new RuleChangeDigest.Rule(rule.managerId(), rule.target(), rule.uid(), rule.name(),
+                                rule.layerOrOwner(), rule.contentDigest() == null ? "" : rule.contentDigest()))
+                        .toList());
+    }
+
+    /** The newest approval of the job, used, revoked and expired ones included. */
+    public Optional<Approval> latestApproval(String jobId) {
+        return approval("job_id = {0}", jobId);
+    }
+
+    public Optional<Approval> approvalOfEngineJob(String engineJobId) {
+        return approval("engine_job_id = {0}", engineJobId);
+    }
+
+    private Optional<Approval> approval(String where, String value) {
+        return transactions.inTransaction(db -> db.fetch("select approval_id, job_id, job_revision, digest, record_digest, "
+                + "credential_reference_id, engine_job_id, approved_at, expires_at, used_at is not null as used, "
+                + "revoked_at is not null as revoked, expires_at <= now() as expired from rule_change_approval where "
+                + where + " order by approved_at desc limit 1", value).stream().findFirst()
+                .map(row -> new Approval(row.get("approval_id", String.class), row.get("job_id", String.class),
+                        row.get("job_revision", Integer.class), row.get("digest", String.class),
+                        row.get("record_digest", String.class), row.get("credential_reference_id", String.class),
+                        row.get("engine_job_id", String.class), instant(row, "approved_at"), instant(row, "expires_at"),
+                        Boolean.TRUE.equals(row.get("used", Boolean.class)),
+                        Boolean.TRUE.equals(row.get("revoked", Boolean.class)),
+                        Boolean.TRUE.equals(row.get("expired", Boolean.class)))));
+    }
+
+    /** Every engine job the job's approvals and decisions enqueued, oldest first. */
+    public List<EngineRun> engineRuns(String jobId) {
+        return transactions.inTransaction(db -> db.fetch("select r.engine_job_id, r.kind, r.at, j.state from ("
+                + "select engine_job_id, 'RUN' as kind, approved_at as at from rule_change_approval where job_id = {0} "
+                + "union all select engine_job_id, decision, decided_at from rule_change_decision where job_id = {0}) r "
+                + "left join jobs j on j.job_id = r.engine_job_id order by r.at, r.engine_job_id", jobId)
+                .map(row -> new EngineRun(row.get("engine_job_id", String.class), row.get("kind", String.class),
+                        instant(row, "at"), row.get("state", String.class))));
+    }
+
+    public Optional<String> jobOfDecision(String engineJobId) {
+        return transactions.inTransaction(db -> db.fetch(
+                "select job_id from rule_change_decision where engine_job_id = {0}", engineJobId).stream().findFirst()
+                .map(row -> row.get("job_id", String.class)));
+    }
+
+    public Optional<String> decisionOfEngineJob(String engineJobId) {
+        return transactions.inTransaction(db -> db.fetch(
+                "select decision from rule_change_decision where engine_job_id = {0}", engineJobId).stream().findFirst()
+                .map(row -> row.get("decision", String.class)));
+    }
+
+    /** By access layer UID, the name of a policy package of one domain that the job's list found the layer's rules in. */
+    public Map<String, String> packagesOfLayers(String jobId, String target) {
+        return transactions.inTransaction(db -> {
+            Map<String, String> packages = new LinkedHashMap<>();
+            db.fetch("select i.layer_uid, p.policy_name from rule_change_item i join rule_change_part p "
+                    + "on p.job_id = i.job_id and p.part_no = i.part_no where i.job_id = {0} and p.target = {1} "
+                    + "and p.vendor = 'CP' and i.layer_uid is not null order by p.part_no, i.line_no", jobId, target)
+                    .forEach(row -> packages.putIfAbsent(row.get("layer_uid", String.class),
+                            row.get("policy_name", String.class)));
+            return packages;
+        });
+    }
+
+    public List<Batch> batches(String jobId) {
+        return transactions.inTransaction(db -> db.fetch(
+                "select batch_no, target_name, state from rule_change_batch where job_id = {0} order by batch_no", jobId)
+                .map(row -> new Batch(row.get("batch_no", Integer.class), row.get("target_name", String.class),
+                        row.get("state", String.class))));
+    }
+
+    public Optional<String> ruleState(String jobId, int batch, String ruleUid) {
+        return transactions.inTransaction(db -> db.fetch("select state from rule_change_rule where job_id = {0} "
+                + "and batch_no = {1} and rule_uid = {2}", jobId, batch, ruleUid).stream().findFirst()
+                .map(row -> row.get("state", String.class)));
+    }
+
+    public List<Request> requests(String jobId) {
+        return transactions.inTransaction(db -> db.fetch("select row_id, job_id, batch_no, rule_uid, step, take_back, "
+                + "round_no, request_sha256, outcome, detail, completed_at from rule_change_request where job_id = {0} "
+                + "order by row_id", jobId).map(row -> new Request(row.get("row_id", Long.class),
+                        row.get("job_id", String.class), row.get("batch_no", Integer.class),
+                        row.get("rule_uid", String.class), row.get("step", String.class),
+                        Boolean.TRUE.equals(row.get("take_back", Boolean.class)), row.get("round_no", Integer.class),
+                        row.get("request_sha256", String.class), row.get("outcome", String.class),
+                        row.get("detail", String.class), instant(row, "completed_at"))));
+    }
+
+    /** When the last commit of the job was accepted; empty when none was. */
+    public Optional<Instant> lastAcceptedCommit(String jobId) {
+        return requests(jobId).stream().filter(row -> "COMMIT".equals(row.step()) && "ACCEPTED".equals(row.outcome()))
+                .map(Request::completedAt).filter(Objects::nonNull).reduce((first, second) -> second);
+    }
+
+    // ---- what a person decides -----------------------------------------------------------------------------------
+
+    /**
+     * Stores the approval, fixes the batches, enqueues the run and moves the job CHECKED -> APPROVED, all or nothing. An
+     * approved job of the same manager whose approval has ended without a run goes back to CHECKED first.
+     */
+    public Approved approve(RunJob job, NewApproval approval, List<RunRule> rules, String actor) {
+        String manager = rules.get(0).managerId();
+        RuleChangeVendor vendor = "PAN".equals(rules.get(0).vendor()) ? RuleChangeVendor.PALO_ALTO
+                : RuleChangeVendor.CHECK_POINT;
+        lapse(manager, actor);
+        try {
+            return audited.inTransaction(actor, "rule_change_job_approve", db -> {
+                if (db.fetch("select 1 from rule_change_job where job_id = {0} and revision = {1} and state = 'CHECKED' "
+                        + "for update", job.jobId(), job.revision()).isEmpty()) {
+                    return Approved.CHANGED_MEANWHILE;
+                }
+                db.execute("delete from rule_change_rule where job_id = {0}", job.jobId());
+                db.execute("delete from rule_change_batch where job_id = {0}", job.jobId());
+                db.execute("insert into rule_change_approval(approval_id, job_id, job_revision, digest, record_digest, "
+                        + "typed_count, credential_reference_id, reason, business_hours_confirmed, approved_by, "
+                        + "expires_at, engine_job_id) values ({0}, {1}, {2}, {3}, {4}, {5}, {6}, {7}, {8}, {9}, "
+                        + "now() + interval '24 hours', {10})", approval.approvalId(), job.jobId(), job.revision(),
+                        approval.digest(), job.recordDigest(), approval.typedCount(), approval.credentialReferenceId(),
+                        approval.reason(), approval.businessHoursConfirmed(), actor, approval.engineJobId());
+                for (RunRule rule : rules) {
+                    if (rule.seq() == 1) {
+                        db.execute("insert into rule_change_batch(job_id, batch_no, target_name) values ({0}, {1}, {2})",
+                                job.jobId(), rule.batch(), rule.target());
+                    }
+                    db.execute("insert into rule_change_rule(job_id, batch_no, seq, line_no, rule_uid) "
+                            + "values ({0}, {1}, {2}, {3}, {4})", job.jobId(), rule.batch(), rule.seq(), rule.lineNo(),
+                            rule.uid());
+                }
+                enqueue(db, approval.engineJobId(), vendor, job.jobId(), actor, job.startAt(),
+                        approval.businessHoursConfirmed());
+                db.execute("update rule_change_job set state = 'APPROVED', state_reason = 'APPROVED', "
+                        + "manager_device_id = {0}, cancel_requested = false, updated_at = now(), updated_by = {1} "
+                        + "where job_id = {2}", manager, actor, job.jobId());
+                return Approved.DONE;
+            });
+        } catch (RuntimeException e) {
+            if (mentions(e, "uq_rule_change_job_one_per_manager")) return Approved.MANAGER_BUSY;
+            throw e;
+        }
+    }
+
+    /** APPROVED jobs of a manager that can no longer start (approval expired, or their run ended) go back to CHECKED. */
+    private void lapse(String managerDeviceId, String actor) {
+        audited.inTransaction(actor, "rule_change_approval_lapse", db -> db.execute(
+                "update rule_change_job set state = 'CHECKED', state_reason = 'APPROVAL_ENDED', updated_at = now(), "
+                        + "updated_by = {0} where manager_device_id = {1} and state = 'APPROVED' and not exists ("
+                        + "select 1 from rule_change_approval a join jobs j on j.job_id = a.engine_job_id "
+                        + "where a.job_id = rule_change_job.job_id and a.used_at is null and a.revoked_at is null "
+                        + "and a.expires_at > now() and j.state in ('REQUESTED', 'CLAIMED', 'EXECUTING'))",
+                actor, managerDeviceId));
+    }
+
+    private static void enqueue(DSLContext db, String engineJobId, RuleChangeVendor vendor, String jobId, String actor,
+            Instant startAt, boolean businessHoursConfirmed) {
+        db.execute("insert into jobs(job_id, job_type, capability_id, target_ref, target_kind, "
+                + "submitted_by_actor_fingerprint, submitted_at, idempotency_key, action_class, state, "
+                + "window_bypass_role, submitted_in_business_hours, business_hours_ack_by, business_hours_ack_at, "
+                + "admission_not_before) values ({0}, {1}, {1}, {2}, 'rule_change', {3}, now(), {4}, "
+                + "'configuration-write', 'REQUESTED', 'security_admin', {5}, {6}, "
+                + "case when {5} then now() end, coalesce({7}::timestamptz, now()))",
+                engineJobId, vendor.jobType(), jobId, actor, "rule-change:" + engineJobId, businessHoursConfirmed,
+                businessHoursConfirmed ? actor : null, startAt == null ? null : startAt.toString());
+    }
+
+    /**
+     * A decision for a waiting job, or the comparison of an unclear one. It also ends an earlier request to cancel, which
+     * would otherwise stop the decided run before its first request.
+     *
+     * @return false when the job is not in that state or a decision is already on its way
+     */
+    public boolean decide(RunJob job, RuleChangeVendor vendor, String decision, String reason,
+            boolean businessHoursConfirmed, String actor) {
+        String engineJobId = UUID.randomUUID().toString();
+        return audited.inTransaction(actor, "rule_change_job_decide", db -> {
+            String state = "COMPARE".equals(decision) ? "UNCLEAR" : "WAITING_FOR_PERSON";
+            if (db.fetch("select 1 from rule_change_job where job_id = {0} and state = {1} for update",
+                    job.jobId(), state).isEmpty()
+                    || !db.fetch("select 1 from rule_change_decision d join jobs j on j.job_id = d.engine_job_id "
+                            + "where d.job_id = {0} and d.taken_at is null and j.state in ('REQUESTED', 'CLAIMED', "
+                            + "'EXECUTING')", job.jobId()).isEmpty()) {
+                return false;
+            }
+            db.execute("update rule_change_decision set taken_at = now() where job_id = {0} and taken_at is null",
+                    job.jobId());
+            db.execute("update rule_change_job set cancel_requested = false where job_id = {0} and cancel_requested",
+                    job.jobId());
+            db.execute("insert into rule_change_decision(decision_id, job_id, engine_job_id, decision, reason, "
+                    + "decided_by) values ({0}, {1}, {2}, {3}, {4}, {5})", UUID.randomUUID().toString(), job.jobId(),
+                    engineJobId, decision, reason, actor);
+            enqueue(db, engineJobId, vendor, job.jobId(), actor, null, businessHoursConfirmed);
+            return true;
+        });
+    }
+
+    /** Settles an unclear job (contract section 4): it becomes STOPPED and no longer blocks its manager. */
+    public boolean settle(String jobId, String reason, String actor) {
+        return audited.inTransaction(actor, "rule_change_job_settle", db -> db.execute(
+                "update rule_change_job set state = 'STOPPED', state_reason = 'SETTLED', settled_reason = {0}, "
+                        + "settled_by = {1}, updated_at = now(), updated_by = {1} where job_id = {2} "
+                        + "and state = 'UNCLEAR'", reason, actor, jobId) == 1);
+    }
+
+    /**
+     * Cancel of a started job: a running one is asked to stop; a waiting one is cancelled only between batches.
+     *
+     * @return false when nothing could be cancelled
+     */
+    public boolean cancelStarted(String jobId, String actor) {
+        return audited.inTransaction(actor, "rule_change_job_cancel", db -> {
+            if (db.execute("update rule_change_job set cancel_requested = true, updated_at = now(), updated_by = {0} "
+                    + "where job_id = {1} and state = 'RUNNING'", actor, jobId) == 1) {
+                return true;
+            }
+            return db.execute("update rule_change_job set state = 'CANCELLED', state_reason = 'CANCELLED', "
+                    + "cancelled_at = now(), cancelled_by = {0}, updated_at = now(), updated_by = {0} where job_id = {1} "
+                    + "and state = 'WAITING_FOR_PERSON' and not exists (select 1 from rule_change_batch b "
+                    + "where b.job_id = {1} and b.state not in ('PLANNED', 'DONE'))", actor, jobId) == 1;
+        });
+    }
+
+    /** Ties a derived job to its source, before its approval. */
+    public void deriveFrom(String jobId, String sourceJobId, String actor) {
+        audited.inTransaction(actor, "rule_change_job_derive", db -> db.execute(
+                "update rule_change_job set source_job_id = {0} where job_id = {1}", sourceJobId, jobId));
+    }
+
+    // ---- what the run writes -------------------------------------------------------------------------------------
+
+    /** @return the approved decision, marked as used before it is returned */
+    public Optional<String> takeDecision(String jobId, String actor) {
+        return audited.inTransaction(actor, "rule_change_decision_take", db -> db.fetch(
+                "update rule_change_decision set taken_at = now() where job_id = {0} and taken_at is null "
+                        + "returning decision", jobId).stream().findFirst()
+                .map(row -> row.get("decision", String.class)));
+    }
+
+    /** Compare and set. A start without the one open approval of this record answers false. */
+    public boolean moveJob(String jobId, String from, String to, String reason, String actor) {
+        try {
+            return audited.inTransaction(actor, "rule_change_job_state", db -> db.execute(
+                    "update rule_change_job set state = {0}, state_reason = {1}, updated_at = now(), updated_by = {2} "
+                            + "where job_id = {3} and state = {4}", to, code(reason), actor, jobId, from) == 1);
+        } catch (RuntimeException e) {
+            if (mentions(e, "RULE_CHANGE_NOT_APPROVED")) return false;
+            throw e;
+        }
+    }
+
+    public void setBatch(String jobId, int batch, String state) {
+        transactions.inTransaction(db -> db.execute("update rule_change_batch set state = {0}, updated_at = now() "
+                + "where job_id = {1} and batch_no = {2}", state, jobId, batch));
+    }
+
+    public void setRule(String jobId, int batch, String ruleUid, String state, String note) {
+        transactions.inTransaction(db -> db.execute("update rule_change_rule set state = {0}, note = {1}, "
+                + "updated_at = now() where job_id = {2} and batch_no = {3} and rule_uid = {4}", state, code(note), jobId,
+                batch, ruleUid));
+    }
+
+    public void provenDigest(String jobId, int batch, String ruleUid, String digest) {
+        transactions.inTransaction(db -> db.execute("update rule_change_rule set proven_digest = {0} "
+                + "where job_id = {1} and batch_no = {2} and rule_uid = {3}", digest, jobId, batch, ruleUid));
+    }
+
+    /**
+     * The "may have changed something" row, committed before this returns. It throws and writes nothing when the same
+     * request is already recorded as anything but not sent, or when the job is not an approved running one.
+     */
+    public long intent(String jobId, int batch, String ruleUid, String step, boolean takeBack, int round,
+            String requestSha256) {
+        return transactions.inTransaction(db -> db.fetchOne("insert into rule_change_request(job_id, batch_no, rule_uid, "
+                + "step, take_back, round_no, request_sha256) values ({0}, {1}, {2}, {3}, {4}, {5}, {6}) returning row_id",
+                jobId, batch, ruleUid, step, takeBack, round, requestSha256).get("row_id", Long.class));
+    }
+
+    public void complete(long rowId, String outcome, String detail) {
+        int updated = transactions.inTransaction(db -> db.execute("update rule_change_request set outcome = {0}, "
+                + "detail = {1}, completed_at = clock_timestamp() where row_id = {2} and outcome is null", outcome,
+                detail == null || detail.length() <= 200 ? detail : detail.substring(0, 200), rowId));
+        if (updated != 1) {
+            throw new IllegalStateException("RULE_CHANGE_LEDGER: the row is already completed or unknown");
+        }
+    }
+
+    /** Removes rule copies older than one year (contract section 6); the only way a copy leaves. */
+    public static long pruneCopies(TransactionBoundary transactions) {
+        return transactions.inTransaction(db -> db.fetchOne("select ui2_rule_change_copy_prune() as n")
+                .get("n", Long.class));
+    }
+
+    private static String code(String word) {
+        return word == null || word.length() <= 80 ? word : word.substring(0, 80);
+    }
+
+    private static boolean mentions(Throwable error, String word) {
+        for (Throwable cause = error; cause != null; cause = cause.getCause()) {
+            if (String.valueOf(cause.getMessage()).contains(word)) return true;
+        }
+        return false;
+    }
+
+    private static RunRule rule(Record row, int batch, int seq, String state, String note, String provenDigest) {
+        return new RunRule(batch, seq, row.get("line_no", Integer.class), row.get("uid", String.class),
+                row.get("name", String.class), row.get("rulebase", String.class),
+                row.get("layer_or_owner", String.class), row.get("manager_id", String.class),
+                row.get("target", String.class), row.get("vendor", String.class),
+                row.get("content_digest", String.class), state, note, provenDigest);
+    }
+
+    private static Instant instant(Record row, String column) {
+        OffsetDateTime value = row.get(column, OffsetDateTime.class);
+        return value == null ? null : value.toInstant();
+    }
+}

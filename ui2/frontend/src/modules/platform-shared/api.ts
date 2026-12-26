@@ -677,7 +677,7 @@ export interface NotificationSettingsView {
 }
 
 export interface NotificationRouteView {
-  type: "admin_event" | "login_security" | "backup_failure" | "job_failure" | "config_change" | "compliance_regression" | "device_health" | "security_scan" | "device_crash_file" | "backup_size_anomaly" | "log_finding_critical" | "generic_device_connection";
+  type: "admin_event" | "login_security" | "backup_failure" | "job_failure" | "config_change" | "compliance_regression" | "device_health" | "security_scan" | "device_crash_file" | "backup_size_anomaly" | "log_finding_critical" | "generic_device_connection" | "rule_change";
   enabled: boolean;
   recipients: string | null;
   last_sent_at: string | null;
@@ -2048,3 +2048,40 @@ export async function getJobLive(jobId: string, after: number): Promise<JobLiveV
   }
   return value;
 }
+
+// Rule change switches, permissions and accepted certificates (RuleChangeSettingsController.java; these routes answer
+// snake_case). The routes are administration routes of PlatformRoutes, so the client lives here.
+
+export interface RuleCertificate {
+  readonly entry_id: string; readonly status: string; readonly fingerprint_sha256: string;
+  readonly subject_cn: string; readonly issuer_cn: string; readonly not_after: string;
+}
+export interface RuleManagerSettings {
+  readonly device_id: string; readonly name: string; readonly vendor: string; readonly reads_paused: boolean;
+  readonly targets: readonly { readonly target_name: string; readonly allowed: boolean }[];
+  readonly accounts: readonly { readonly credential_reference_id: string; readonly allowed: boolean }[];
+  readonly certificates: readonly RuleCertificate[];
+}
+export interface RuleChangeSettings {
+  readonly lock_enabled: boolean;
+  readonly vendors: readonly { readonly vendor: string; readonly enabled: boolean; readonly reason: string | null; readonly changed_at: string | null }[];
+  readonly managers: readonly RuleManagerSettings[];
+}
+export interface RuleAccount {
+  readonly credential_reference_id: string; readonly name: string; readonly kind: string; readonly allowed: boolean;
+}
+
+const RULE_SETTINGS = "/api/v2/rule-change-settings";
+const ruleManager = (managerId: string) => `${RULE_SETTINGS}/managers/${encodeURIComponent(managerId)}`;
+
+export const getRuleSettings = () => call<RuleChangeSettings>(RULE_SETTINGS, "GET");
+export const listRuleAccounts = (managerId: string) =>
+  call<{ readonly accounts: readonly RuleAccount[] }>(`${ruleManager(managerId)}/accounts`, "GET");
+export const setRuleSwitch = (vendor: string, on: boolean, reason: string) =>
+  call<unknown>(`${RULE_SETTINGS}/vendors/${encodeURIComponent(vendor)}/${on ? "on" : "off"}`, "PUT", { reason });
+export const setRuleTarget = (managerId: string, targetName: string, allowed: boolean) =>
+  call<unknown>(`${ruleManager(managerId)}/target-permission`, "PUT", { target_name: targetName, allowed });
+export const setRuleAccount = (managerId: string, credentialReferenceId: string, allowed: boolean) =>
+  call<unknown>(`${ruleManager(managerId)}/account-permission`, "PUT", { credential_reference_id: credentialReferenceId, allowed });
+export const acceptRuleCertificate = (managerId: string, entryId: string, fingerprint: string) =>
+  call<unknown>(`${ruleManager(managerId)}/certificate/accept`, "POST", { entry_id: entryId, fingerprint_sha256: fingerprint });

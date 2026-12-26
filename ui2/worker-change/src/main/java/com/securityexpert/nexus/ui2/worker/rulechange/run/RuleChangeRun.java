@@ -1,0 +1,386 @@
+package com.securityexpert.nexus.ui2.worker.rulechange.run;
+
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Optional;
+import java.util.Set;
+import java.util.function.BooleanSupplier;
+import java.util.function.Function;
+import java.util.logging.Logger;
+import java.util.stream.Collectors;
+
+import com.securityexpert.nexus.ui2.jobs.JobState;
+import com.securityexpert.nexus.ui2.jobs.lease.ClaimedJob;
+import com.securityexpert.nexus.ui2.jobs.lease.JobLeaseRepository;
+import com.securityexpert.nexus.ui2.platform.rulechange.RuleChangeJob;
+import com.securityexpert.nexus.ui2.platform.rulechange.RuleChangeRefusal;
+import com.securityexpert.nexus.ui2.platform.rulechange.RuleChangeRequestLine;
+import com.securityexpert.nexus.ui2.platform.rulechange.RuleChangeVendor;
+import com.securityexpert.nexus.ui2.worker.rulechange.RuleChangeRequestGate;
+import com.securityexpert.nexus.ui2.worker.rulechange.RuleChangeRunExecutor;
+import com.securityexpert.nexus.ui2.worker.transcript.JobLiveRecorder;
+
+/**
+ * The shared run of a rule change job: the batch loop, the decisions of a person, the restart and the end states. The
+ * engine job stays {@code CLAIMED} while the run lasts, so a job whose process died is queued again and claimed anew; the
+ * stored job state {@code RUNNING} then says it is a restart, which only reads.
+ *
+ * <p>{@code ui2-change} joins it with the database job records, ledger and copies only.</p>
+ */
+public final class RuleChangeRun implements RuleChangeRunExecutor {
+
+    static final String ACTION_ID = "rule_change_run";
+    private static final String ACTOR = "system:worker";
+    private static final Logger LOG = Logger.getLogger(RuleChangeRun.class.getName());
+
+    private final JobLeaseRepository leases;
+    private final RuleChangeRequestGate gate;
+    private final ApprovedJobs jobs;
+    private final ChangeLedger ledger;
+    private final RuleCopies copies;
+    private final RunStates states;
+    private final Map<RuleChangeVendor, VendorDriver> drivers;
+    private final Function<String, JobLiveRecorder.Sink> live;
+    private final RunFrame.Pace pace;
+    private final Set<String> lookedAt = new HashSet<>();
+
+    public RuleChangeRun(JobLeaseRepository leases, RuleChangeRequestGate gate, ApprovedJobs jobs, ChangeLedger ledger,
+            RuleCopies copies, RunStates states, List<VendorDriver> drivers, Function<String, JobLiveRecorder.Sink> live,
+            RunFrame.Pace pace) {
+        this.leases = Objects.requireNonNull(leases, "leases");
+        this.gate = Objects.requireNonNull(gate, "gate");
+        this.jobs = Objects.requireNonNull(jobs, "jobs");
+        this.ledger = Objects.requireNonNull(ledger, "ledger");
+        this.copies = Objects.requireNonNull(copies, "copies");
+        this.states = Objects.requireNonNull(states, "states");
+        this.drivers = drivers.stream().collect(Collectors.toMap(VendorDriver::vendor, Function.identity()));
+        this.live = Objects.requireNonNull(live, "live");
+        this.pace = Objects.requireNonNull(pace, "pace");
+    }
+
+    @Override
+    public void execute(ClaimedJob claimed, BooleanSupplier leaseLost) {
+        Optional<ApprovedJobs.ApprovedJob> approved = jobs.approved(claimed.jobId());
+        if (approved.isEmpty()) {
+            reject(claimed, "RULE_CHANGE_NOT_APPROVED");
+            return;
+        }
+        ApprovedJobs.ApprovedJob job = approved.get();
+        VendorDriver driver = drivers.get(job.vendor());
+        if (driver == null) {
+            reject(claimed, RuleChangeRefusal.RULE_CHANGE_RUN_NOT_BUILT.name());
+            return;
+        }
+        JobLiveRecorder recorder = new JobLiveRecorder(live.apply(claimed.jobId()));
+        RunFrame frame = new RunFrame(job, gate, ledger, states, copies, recorder, leaseLost,
+                () -> leases.cancellationRequested(claimed.jobId(), claimed.leaseEpoch())
+                        || leases.cancelledByRequest(claimed.jobId(), claimed.leaseEpoch())
+                        || states.job(job.jobId()) != RunStates.JobStatus.UNCLEAR
+                                && states.cancelRequested(job.jobId()), pace);
+        try {
+            switch (states.job(job.jobId())) {
+                case APPROVED -> {
+                    if (!ledger.rows(job.jobId()).isEmpty()) {
+                        move(job, RunStates.JobStatus.APPROVED, RunStates.JobStatus.RUNNING, "RESTART");
+                        restart(frame, driver.open(frame));
+                    } else if (move(job, RunStates.JobStatus.APPROVED, RunStates.JobStatus.RUNNING, "STARTED")) {
+                        start(frame, driver);
+                    }
+                }
+                case RUNNING -> restart(frame, driver.open(frame));
+                case WAITING_FOR_PERSON -> decided(frame, driver);
+                case UNCLEAR -> {
+                    compare(claimed, frame, driver);
+                    return;
+                }
+                default -> recorder.note("nothing to run in this state");
+            }
+        } catch (RunFrame.Abandoned lost) {
+            return;
+        }
+        finish(claimed, states.job(job.jobId()));
+    }
+
+    /**
+     * A cancellation ends the engine job at once (and the reconciler does it for a lost one), so a run whose process died
+     * meanwhile is never claimed again. Such a job still says {@code RUNNING}: it is settled here as after a restart, by
+     * reading only. Each job is looked at once per process.
+     */
+    @Override
+    public void settleCancelled() {
+        for (ClaimedJob claimed : leases.findCancelledAfterClaim(RuleChangeJob.CAPABILITIES)) {
+            if (lookedAt.contains(claimed.jobId())) {
+                continue;
+            }
+            Optional<ApprovedJobs.ApprovedJob> job = jobs.approved(claimed.jobId());
+            if (job.isPresent() && states.job(job.get().jobId()) == RunStates.JobStatus.RUNNING) {
+                execute(claimed, () -> false);
+            }
+            lookedAt.add(claimed.jobId());
+        }
+    }
+
+    // ---- the ways into a run ------------------------------------------------------------------------------------
+
+    private void start(RunFrame frame, VendorDriver driver) {
+        ApprovedJobs.ApprovedJob job = frame.job();
+        states.notice(job.jobId(), RunStates.Notice.STARTED, count(job));
+        VendorDriver.VendorRun run = driver.open(frame);
+        guarded(frame, () -> {
+            for (ApprovedJobs.ApprovedBatch batch : job.batches()) {
+                frame.target(batch.targetName());
+                for (RuleChangeRequestLine line : driver.lines(job.action())) {
+                    gate.admit(frame.scope(), line).ifPresent(refusal -> {
+                        throw RunStop.stopped(refusal.name());
+                    });
+                }
+            }
+            forward(frame, run);
+        });
+    }
+
+    private void forward(RunFrame frame, VendorDriver.VendorRun run) {
+        ApprovedJobs.ApprovedJob job = frame.job();
+        for (int i = 0; i < job.batches().size(); i++) {
+            ApprovedJobs.ApprovedBatch batch = job.batches().get(i);
+            if (states.batch(job.jobId(), batch.number()) == RunStates.BatchStatus.DONE) {
+                continue;
+            }
+            frame.target(batch.targetName());
+            frame.check();
+            frame.note("batch " + batch.number() + " of " + job.batches().size() + ", " + batch.rules().size() + " rules");
+            run.run(batch);
+            done(frame, batch);
+            if (job.settings().pauseAfterBatch() && i + 1 < job.batches().size()) {
+                end(job, RunStates.JobStatus.WAITING_FOR_PERSON, "BATCH_PAUSE");
+                return;
+            }
+        }
+        boolean unclear = job.batches().stream().anyMatch(batch -> batch.rules().stream().anyMatch(rule ->
+                states.rule(job.jobId(), batch.number(), rule.uid()) == RunStates.RuleStatus.UNCLEAR));
+        end(job, unclear ? RunStates.JobStatus.UNCLEAR : RunStates.JobStatus.DONE, unclear ? "RULE_UNCLEAR" : "");
+    }
+
+    /** A batch the vendor run proved: whatever was never written in it is named as skipped. */
+    private void done(RunFrame frame, ApprovedJobs.ApprovedBatch batch) {
+        String jobId = frame.job().jobId();
+        for (ApprovedJobs.ApprovedRule rule : batch.rules()) {
+            if (states.rule(jobId, batch.number(), rule.uid()) == RunStates.RuleStatus.PLANNED) {
+                states.setRule(jobId, batch.number(), rule.uid(), RunStates.RuleStatus.SKIPPED, "NOT_WRITTEN");
+            }
+        }
+        states.setBatch(jobId, batch.number(), RunStates.BatchStatus.DONE);
+        states.notice(jobId, RunStates.Notice.BATCH_COMMITTED, batch.rules().size());
+    }
+
+    private void decided(RunFrame frame, VendorDriver driver) {
+        ApprovedJobs.ApprovedJob job = frame.job();
+        if (!move(job, RunStates.JobStatus.WAITING_FOR_PERSON, RunStates.JobStatus.RUNNING, "DECIDED")) {
+            return;
+        }
+        Optional<ApprovedJobs.Decision> decision = jobs.takeDecision(job.jobId());
+        if (decision.isEmpty()) {
+            move(job, RunStates.JobStatus.RUNNING, RunStates.JobStatus.WAITING_FOR_PERSON, "NO_DECISION");
+            return;
+        }
+        frame.nextRound();
+        VendorDriver.VendorRun run = driver.open(frame);
+        Optional<ApprovedJobs.ApprovedBatch> unfinished = job.batches().stream().filter(batch -> {
+            RunStates.BatchStatus status = states.batch(job.jobId(), batch.number());
+            return status != RunStates.BatchStatus.DONE && status != RunStates.BatchStatus.PLANNED;
+        }).findFirst();
+        guarded(frame, () -> {
+            switch (decision.get()) {
+                case CONTINUE -> {
+                    if (unfinished.isPresent()) {
+                        end(job, RunStates.JobStatus.WAITING_FOR_PERSON, "BATCH_NOT_FINISHED");
+                        return;
+                    }
+                    release(frame, run);
+                    forward(frame, run);
+                }
+                case COMMIT_AGAIN -> {
+                    if (unfinished.isPresent()) {
+                        frame.target(unfinished.get().targetName());
+                        frame.lockHeld(true);
+                        run.commitAgain(unfinished.get());
+                        done(frame, unfinished.get());
+                    }
+                    release(frame, run);
+                    forward(frame, run);
+                }
+                case COMPARE -> end(job, RunStates.JobStatus.WAITING_FOR_PERSON, "NOT_UNCLEAR");
+                case TAKE_BACK -> {
+                    if (unfinished.isEmpty()) {
+                        end(job, RunStates.JobStatus.WAITING_FOR_PERSON, "NOTHING_TO_TAKE_BACK");
+                        return;
+                    }
+                    frame.target(unfinished.get().targetName());
+                    frame.lockHeld(true);
+                    run.takeBack(unfinished.get());
+                    states.setBatch(job.jobId(), unfinished.get().number(), RunStates.BatchStatus.STOPPED);
+                    end(job, RunStates.JobStatus.STOPPED, "TAKEN_BACK");
+                }
+            }
+        });
+    }
+
+    /**
+     * Contract section 4: the comparison a person asks for before settling an {@code UNCLEAR} job. Reads only; the job,
+     * its batches and its rule states stay as they are, and only the engine job ends.
+     */
+    private void compare(ClaimedJob claimed, RunFrame frame, VendorDriver driver) {
+        ApprovedJobs.ApprovedJob job = frame.job();
+        if (!jobs.takeDecision(job.jobId()).equals(Optional.of(ApprovedJobs.Decision.COMPARE))) {
+            reject(claimed, "NO_COMPARISON_ASKED");
+            return;
+        }
+        frame.note("comparison of an unclear job: reading only, nothing that changes is sent");
+        boolean complete = true;
+        VendorDriver.VendorRun run = driver.open(frame);
+        for (ApprovedJobs.ApprovedBatch batch : job.batches()) {
+            if (copies.read(job.jobId(), batch.number()).isEmpty()) {
+                continue;
+            }
+            frame.target(batch.targetName());
+            try {
+                run.compare(batch);
+            } catch (RunFrame.Abandoned lost) {
+                return;
+            } catch (RuntimeException unread) {
+                // No text of an unexpected cause: it may quote what a manager answered.
+                frame.note("batch " + batch.number() + " could not be compared"
+                        + (unread instanceof RunStop stop ? ": " + stop.reason() : ""));
+                complete = false;
+            }
+        }
+        if (leases.transitionState(claimed.jobId(), claimed.leaseEpoch(), JobState.CLAIMED, JobState.EXECUTING, ACTOR,
+                ACTION_ID)) {
+            leases.transitionState(claimed.jobId(), claimed.leaseEpoch(), JobState.EXECUTING,
+                    complete ? JobState.COMPLETED : JobState.FAILED, ACTOR, ACTION_ID,
+                    complete ? "COMPARED" : "COMPARE_INCOMPLETE");
+        }
+    }
+
+    private void release(RunFrame frame, VendorDriver.VendorRun run) {
+        for (ApprovedJobs.ApprovedBatch batch : frame.job().batches()) {
+            if (states.batch(frame.job().jobId(), batch.number()) == RunStates.BatchStatus.DONE) {
+                frame.target(batch.targetName());
+                run.releaseLock(batch);
+            }
+        }
+    }
+
+    /** Contract section 6.3: reads, shows and waits; never a changing request, never {@code DONE}. */
+    private void restart(RunFrame frame, VendorDriver.VendorRun run) {
+        ApprovedJobs.ApprovedJob job = frame.job();
+        frame.note("restart after an interrupted run: reading only, nothing that changes is sent");
+        frame.settling();
+        guarded(frame, () -> {
+            boolean proven = true;
+            for (ApprovedJobs.ApprovedBatch batch : job.batches()) {
+                if (frame.rows(batch.number()).isEmpty()) {
+                    if (states.batch(job.jobId(), batch.number()) != RunStates.BatchStatus.DONE) {
+                        states.setBatch(job.jobId(), batch.number(), RunStates.BatchStatus.PLANNED);
+                    }
+                    continue;
+                }
+                frame.target(batch.targetName());
+                try {
+                    proven &= run.inspect(batch);
+                } catch (RunStop stop) {
+                    frame.note("the state of batch " + batch.number() + " could not be read: " + stop.reason());
+                    states.setBatch(job.jobId(), batch.number(), RunStates.BatchStatus.UNCLEAR);
+                    proven = false;
+                }
+            }
+            // A cancelled job with a sent request that has no answer is never CANCELLED (contract section 4).
+            boolean unanswered = frame.cancelled()
+                    && ledger.rows(job.jobId()).stream().anyMatch(row -> row.outcome().isEmpty());
+            RunStates.JobStatus to = !proven || unanswered ? RunStates.JobStatus.UNCLEAR
+                    : frame.cancelled() && !frame.lockHeld() ? RunStates.JobStatus.CANCELLED
+                            : RunStates.JobStatus.WAITING_FOR_PERSON;
+            end(job, to, "RESTART");
+        });
+    }
+
+    // ---- ends ---------------------------------------------------------------------------------------------------
+
+    private void guarded(RunFrame frame, Runnable body) {
+        try {
+            body.run();
+        } catch (RunStop stop) {
+            stopped(frame, stop);
+        } catch (RunFrame.Abandoned lost) {
+            throw lost;
+        } catch (RuntimeException unexpected) {
+            // No text of the cause: it may quote what a manager answered.
+            LOG.warning("rule_change_run_failed: " + unexpected.getClass().getSimpleName());
+            stopped(frame, RunStop.unclear("RUN_FAILED"));
+        }
+    }
+
+    private void stopped(RunFrame frame, RunStop stop) {
+        ApprovedJobs.ApprovedJob job = frame.job();
+        frame.warning("stopped: " + stop.reason());
+        boolean unclear = stop.unclear() || frame.unsettled();
+        for (ApprovedJobs.ApprovedBatch batch : job.batches()) {
+            RunStates.BatchStatus status = states.batch(job.jobId(), batch.number());
+            if (status != RunStates.BatchStatus.DONE && status != RunStates.BatchStatus.PLANNED) {
+                states.setBatch(job.jobId(), batch.number(),
+                        unclear ? RunStates.BatchStatus.UNCLEAR : RunStates.BatchStatus.STOPPED);
+            }
+        }
+        if (unclear) {
+            end(job, RunStates.JobStatus.UNCLEAR, stop.reason());
+        } else if (frame.lockHeld()) {
+            end(job, RunStates.JobStatus.WAITING_FOR_PERSON, stop.reason());
+        } else {
+            end(job, frame.cancelled() ? RunStates.JobStatus.CANCELLED : RunStates.JobStatus.STOPPED, stop.reason());
+        }
+    }
+
+    private void end(ApprovedJobs.ApprovedJob job, RunStates.JobStatus to, String reason) {
+        if (move(job, RunStates.JobStatus.RUNNING, to, reason)) {
+            RunStates.Notice notice = switch (to) {
+                case WAITING_FOR_PERSON -> RunStates.Notice.WAITING_FOR_PERSON;
+                case STOPPED, UNCLEAR, CANCELLED -> RunStates.Notice.STOPPED_OR_UNCLEAR;
+                default -> RunStates.Notice.FINISHED;
+            };
+            states.notice(job.jobId(), notice, count(job));
+        }
+    }
+
+    private boolean move(ApprovedJobs.ApprovedJob job, RunStates.JobStatus from, RunStates.JobStatus to, String reason) {
+        return states.moveJob(job.jobId(), from, to, reason);
+    }
+
+    private static int count(ApprovedJobs.ApprovedJob job) {
+        return job.batches().stream().mapToInt(batch -> batch.rules().size()).sum();
+    }
+
+    private void reject(ClaimedJob claimed, String reason) {
+        leases.transitionState(claimed.jobId(), claimed.leaseEpoch(), JobState.CLAIMED, JobState.REJECTED, ACTOR,
+                ACTION_ID, reason);
+    }
+
+    private void finish(ClaimedJob claimed, RunStates.JobStatus status) {
+        if (status == RunStates.JobStatus.CANCELLED) {
+            leases.transitionState(claimed.jobId(), claimed.leaseEpoch(), JobState.CLAIMED, JobState.CANCELLED, ACTOR,
+                    ACTION_ID, status.name());
+            return;
+        }
+        JobState end = switch (status) {
+            case DONE, WAITING_FOR_PERSON -> JobState.COMPLETED;
+            case UNCLEAR, RUNNING -> JobState.OUTCOME_UNKNOWN;
+            default -> JobState.FAILED;
+        };
+        if (leases.transitionState(claimed.jobId(), claimed.leaseEpoch(), JobState.CLAIMED, JobState.EXECUTING, ACTOR,
+                ACTION_ID)) {
+            leases.transitionState(claimed.jobId(), claimed.leaseEpoch(), JobState.EXECUTING, end, ACTOR, ACTION_ID,
+                    status.name());
+        }
+    }
+}
