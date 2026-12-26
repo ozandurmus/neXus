@@ -33,6 +33,12 @@ public final class PolicyCollectionJobExecutor {
             com.securityexpert.nexus.ui2.persistence.jobrecords.JobRecordDao jobs) {
         transcriptStore = store; transcriptJobs = jobs; return this;
     }
+    private java.util.function.Function<String, com.securityexpert.nexus.ui2.worker.transcript.JobLiveRecorder.Sink> liveEvents;
+    /** The live view of a running collection: per job id, where its lines are stored. */
+    public PolicyCollectionJobExecutor withLiveEvents(
+            java.util.function.Function<String, com.securityexpert.nexus.ui2.worker.transcript.JobLiveRecorder.Sink> sinks) {
+        liveEvents = sinks; return this;
+    }
     private final ObjectMapper json = new ObjectMapper();
 
     public PolicyCollectionJobExecutor(JobLeaseRepository leases, JobStepAttemptRepository attempts,
@@ -77,7 +83,10 @@ public final class PolicyCollectionJobExecutor {
     public JobOutcome execute(String jobId, long epoch, String runId) {
         var transcript = new com.securityexpert.nexus.ui2.worker.transcript.JobTranscript();
         var pending = new java.util.concurrent.ConcurrentHashMap<Long, String>();
-        try (var jobLog = com.securityexpert.nexus.ui2.platform.logging.JobLogContext.open(jobId, "policy_collect");
+        var live = liveEvents == null ? null
+            : new com.securityexpert.nexus.ui2.worker.transcript.JobLiveRecorder(liveEvents.apply(jobId));
+        try (var liveScope = com.securityexpert.nexus.ui2.worker.transcript.JobLiveScope.open(live);
+             var jobLog = com.securityexpert.nexus.ui2.platform.logging.JobLogContext.open(jobId, "policy_collect");
              var cancellation = new com.securityexpert.nexus.ui2.worker.JobCancellationScope(
                 () -> leases.cancellationRequested(jobId, epoch));
              var scope = com.securityexpert.nexus.ui2.worker.transcript.JobTranscriptScope.open(transcript);
@@ -106,7 +115,9 @@ public final class PolicyCollectionJobExecutor {
                  if (id == null || !attempts.writeOutcome(id, epoch, "MATCHED", null, true, null, null, null))
                      throw PolicyCollectionTrace.failure("LEASE_LOST");
              })) {
+            if (live != null) live.note("policy collection started");
             JobOutcome outcome = executeScoped(jobId, epoch, runId);
+            if (live != null) closeLive(live, outcome);
             for (String id : pending.values()) attempts.writeOutcome(id, epoch,
                 outcome instanceof JobOutcome.Completed ? "MATCHED" : "EXPECTATION_UNMET", null,
                 outcome instanceof JobOutcome.Completed, null, null, null);
@@ -126,6 +137,18 @@ public final class PolicyCollectionJobExecutor {
                 }
             }
         }
+    }
+
+    private static void closeLive(com.securityexpert.nexus.ui2.worker.transcript.JobLiveRecorder live, JobOutcome outcome) {
+        if (outcome instanceof JobOutcome.Completed)
+            live.closing(com.securityexpert.nexus.ui2.worker.transcript.JobLiveRecorder.Kind.NOTE, "policy collection finished");
+        else if (outcome instanceof JobOutcome.Failed failed)
+            live.closing(com.securityexpert.nexus.ui2.worker.transcript.JobLiveRecorder.Kind.ERROR, "policy collection failed: " + failed.terminalReason());
+        else if (outcome instanceof JobOutcome.Rejected rejected)
+            live.closing(com.securityexpert.nexus.ui2.worker.transcript.JobLiveRecorder.Kind.ERROR, "policy collection refused: " + rejected.reason());
+        else if (outcome instanceof JobOutcome.Cancelled)
+            live.closing(com.securityexpert.nexus.ui2.worker.transcript.JobLiveRecorder.Kind.WARNING, "policy collection cancelled");
+        else live.closing(com.securityexpert.nexus.ui2.worker.transcript.JobLiveRecorder.Kind.WARNING, "this worker stopped; the job may be continued by another worker");
     }
 
     private JobOutcome executeScoped(String jobId, long epoch, String runId) {

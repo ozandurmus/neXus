@@ -138,6 +138,55 @@ class PolicyCollectionJobExecutorTest {
     }
 
     @Test @org.junit.jupiter.api.Timeout(15)
+    void aRunningCollectionWritesItsLiveLinesAndAFailedWriteChangesNothing() {
+        for (boolean broken : new boolean[] {false, true}) {
+            var leases = mock(JobLeaseRepository.class);
+            var attempts = mock(JobStepAttemptRepository.class);
+            var runs = mock(DiscoveryRunRepository.class);
+            var repository = mock(PolicyCollectionRepository.class);
+            var collector = mock(CheckPointPolicyCollector.class);
+            var run = new DiscoveryRun("run-1", "check_point", "192.0.2.10", "synthetic-ref", "synthetic-actor",
+                DiscoveryRunState.FINISHED, Optional.empty(), Optional.empty(), Optional.empty(), Optional.empty());
+            when(runs.findRun("run-1")).thenReturn(Optional.of(run));
+            when(repository.request("job-1")).thenReturn(Optional.of(new PolicyCollectionRepository.Request("mds-1", "", false)));
+            when(repository.eligible("mds-1", "run-1")).thenReturn(true);
+            when(leases.transitionState(anyString(), anyLong(), any(), any(), anyString(), anyString())).thenReturn(true);
+            when(attempts.insertPreContact(anyString(), anyLong(), anyInt(), anyString(), anyString(), anyInt()))
+                .thenAnswer(call -> "attempt-" + call.getArgument(2));
+            when(attempts.writeOutcome(anyString(), anyLong(), anyString(), isNull(), anyBoolean(), any(), isNull(), isNull())).thenReturn(true);
+            when(repository.publish(anyString(), anyLong(), anyList(), anyString())).thenReturn(true);
+            var during = new ArrayList<String>();
+            var lines = Collections.synchronizedList(new ArrayList<String>());
+            doAnswer(call -> {
+                // A second thread, as the parallel page reads run: it writes into the same job's live view.
+                var pool = java.util.concurrent.Executors.newSingleThreadExecutor();
+                try {
+                    pool.submit(PolicyCollectionTrace.worker(() -> {
+                        PolicyCollectionTrace.step("synthetic-page", "opaque-ref");
+                        PolicyCollectionTrace.sent();
+                        during.addAll(lines);
+                        PolicyCollectionTrace.result(System.nanoTime(), 7, "Completed");
+                        return null;
+                    })).get(5, java.util.concurrent.TimeUnit.SECONDS);
+                } finally { pool.shutdownNow(); }
+                return List.of();
+            }).when(collector).collect(any(), any(), any(), any(), any(), any());
+            var executor = new PolicyCollectionJobExecutor(leases, attempts, runs, repository, collector, key -> List.of())
+                .withLiveEvents(jobId -> event -> {
+                    if (broken) throw new IllegalStateException("synthetic store down");
+                    lines.add(event.kind().wire() + " " + event.operation() + " " + event.detail());
+                });
+            assertInstanceOf(JobOutcome.Completed.class, executor.execute("job-1", 1, "run-1"));
+            assertNull(com.securityexpert.nexus.ui2.worker.transcript.JobLiveScope.current());
+            if (broken) { assertEquals(List.of(), lines); continue; }
+            assertEquals("sent synthetic-page null", during.get(during.size() - 1), "the sent line exists before the answer");
+            assertTrue(lines.contains("answer synthetic-page null"), lines.toString());
+            assertEquals("note null policy collection started", lines.get(0));
+            assertEquals("note null policy collection finished", lines.get(lines.size() - 1));
+        }
+    }
+
+    @Test @org.junit.jupiter.api.Timeout(15)
     void concurrentPagesCloseTheirOwnLedgerAttempts() {
         var leases = mock(JobLeaseRepository.class);
         var attempts = mock(JobStepAttemptRepository.class);

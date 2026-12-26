@@ -1,0 +1,105 @@
+package com.securityexpert.nexus.ui2.service.api;
+
+import java.time.Clock;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
+import java.util.Set;
+
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.http.CacheControl;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RestController;
+
+import com.securityexpert.nexus.ui2.jobs.JobState;
+import com.securityexpert.nexus.ui2.persistence.TransactionBoundary;
+import com.securityexpert.nexus.ui2.persistence.jobrecords.JobLiveEventRepository;
+import com.securityexpert.nexus.ui2.service.audit.JobLogQueryService;
+import com.securityexpert.nexus.ui2.service.privacy.PrivacyMaskingResponseBodyAdvice;
+import com.securityexpert.nexus.ui2.service.privacy.SubnetPreservingIpMasker;
+import com.securityexpert.nexus.ui2.service.privacy.TopologyNamePseudonymizer;
+import com.securityexpert.nexus.ui2.service.security.GateChainInterceptor;
+import com.securityexpert.nexus.ui2.service.security.ModuleEntitlements;
+
+import jakarta.servlet.http.HttpServletRequest;
+
+/**
+ * The live view of a job: {@code GET /api/v2/jobs/{id}/live?after=<sequence>}. Read only. The same job-family scope as the
+ * transcript; a job outside it reads as absent. The display text is built here at read time from the stored typed fields,
+ * and masked for the aiview persona.
+ */
+@RestController
+public final class JobLiveController {
+    static final int PAGE = 500;
+
+    private final JobLiveEventRepository events;
+    private final JobLogQueryService jobLog;
+    private final ModuleEntitlements entitlements;
+    private final SubnetPreservingIpMasker ipMasker;
+    private final TopologyNamePseudonymizer pseudonymizer;
+    private final Clock clock;
+
+    @Autowired
+    public JobLiveController(TransactionBoundary tx, JobLogQueryService jobLog, ModuleEntitlements entitlements,
+            SubnetPreservingIpMasker ipMasker, TopologyNamePseudonymizer pseudonymizer) {
+        this(new JobLiveEventRepository(tx), jobLog, entitlements, ipMasker, pseudonymizer, Clock.systemUTC());
+    }
+
+    JobLiveController(JobLiveEventRepository events, JobLogQueryService jobLog, ModuleEntitlements entitlements,
+            SubnetPreservingIpMasker ipMasker, TopologyNamePseudonymizer pseudonymizer, Clock clock) {
+        this.events = events;
+        this.jobLog = jobLog;
+        this.entitlements = entitlements;
+        this.ipMasker = ipMasker;
+        this.pseudonymizer = pseudonymizer;
+        this.clock = clock;
+    }
+
+    @GetMapping("/api/v2/jobs/{jobId}/live")
+    public ResponseEntity<JobLiveResponse> live(@PathVariable String jobId,
+            @RequestParam(name = "after", defaultValue = "0") long after, HttpServletRequest request) {
+        // The state is read before the lines: an ended job's answer holds every line written before it ended.
+        var state = inScope(jobId, request) ? events.jobState(jobId) : java.util.Optional.<String>empty();
+        if (state.isEmpty()) {
+            return ResponseEntity.status(HttpStatus.NOT_FOUND).cacheControl(CacheControl.noStore()).build();
+        }
+        boolean masked = PrivacyMaskingResponseBodyAdvice.isReplayViewer(request);
+        var stored = events.after(jobId, Math.max(0, after), PAGE + 1);
+        List<JobLiveResponse.Line> lines = new ArrayList<>();
+        for (var line : stored.subList(0, Math.min(PAGE, stored.size()))) {
+            String text = text(line);
+            if (masked) text = pseudonymizer.maskText(ipMasker.maskText(text));
+            lines.add(new JobLiveResponse.Line(line.seq(), line.at().toInstant(), line.kind(), text));
+        }
+        var view = new JobLiveResponse.View(jobId, state.get(), JobState.valueOf(state.get()).isTerminal(),
+                clock.instant(), lines, stored.size() > PAGE);
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(new JobLiveResponse(masked, view));
+    }
+
+    private static String text(JobLiveEventRepository.Line line) {
+        return switch (line.kind()) {
+            case "sent" -> "→ " + unknown(line.operation())
+                    + (line.target() == null ? "" : "  [" + line.target() + "]");
+            case "answer" -> "← " + unknown(line.outcome()) + " · " + unknown(line.operation()) + " · "
+                    + (line.bytes() == null ? "size unknown" : line.bytes() + " bytes")
+                    + (line.durationMs() == null ? "" : String.format(Locale.ROOT, " · %.1f s", line.durationMs() / 1000.0));
+            default -> line.detail() == null ? "" : line.detail();
+        };
+    }
+
+    private static String unknown(String value) {
+        return value == null || value.isBlank() ? "UNKNOWN" : value;
+    }
+
+    private boolean inScope(String jobId, HttpServletRequest request) {
+        if (jobLog == null || entitlements == null) return true;
+        String actor = (String) request.getAttribute(GateChainInterceptor.ACTOR_FINGERPRINT_ATTRIBUTE);
+        Set<String> entitled = entitlements.entitledModules(actor);
+        if (entitlements.entitledToAll(entitled)) return true;
+        return jobLog.familyOf(jobId).map(entitled::contains).orElse(false);
+    }
+}

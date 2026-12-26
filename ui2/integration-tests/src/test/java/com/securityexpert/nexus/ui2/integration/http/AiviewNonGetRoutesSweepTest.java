@@ -208,6 +208,12 @@ class AiviewNonGetRoutesSweepTest {
                                     "service", "tcp/443", "target", c.e.cpMemberA().hostname(), "context", c.e.cluster()))
                                     .typedRaw());
                 }));
+        TABLE.put("POST /api/v2/change/rule-lists/resolve", Row.fire(
+                "the rule list of the seeded policy: its raw rule name and number inside the chosen policy, and raw hostname "
+                        + "and address lines that match no rule (a name that matched nothing is never echoed)",
+                200, c -> List.of(Req.json("POST", "/api/v2/change/rule-lists/resolve", Map.of(
+                        "lines", List.of(c.e.ruleName(), "#1", c.e.cpMemberA().hostname(), c.e.panFirewall().managementAddress()),
+                        "candidateId", c.e.policyId())))));
         TABLE.put("POST /api/v2/policy/source-reach", Row.fire(
                 "the source reach answer over the seeded policies for one raw seeded address: a masked viewer gets it in "
                         + "the report's pseudonyms, the typed address included",
@@ -416,6 +422,7 @@ class AiviewNonGetRoutesSweepTest {
      */
     static final Map<String, Function<Estate, String>> MARKERS = Map.of(
             "POST /api/v2/policy/policies/*/lookup", Estate::ruleId,
+            "POST /api/v2/change/rule-lists/resolve", Estate::policyId,
             "POST /compliance/evaluate", e -> "\"total_firewalls\":",
             "POST /api/v2/reports/preview", e -> "RPT-05",
             "POST /api/v2/path-analysis/query", e -> "\"verdict\":",

@@ -206,6 +206,15 @@ public class PrivacyMaskingResponseBodyAdvice implements ResponseBodyAdvice<Obje
             }
             return pilot.body();
         }
+        if (body instanceof com.securityexpert.nexus.ui2.service.api.JobLiveResponse jobLive) {
+            // The live view builds and masks each line's text itself (IP and name pseudonyms); the body passes through and
+            // an unmasked body never reaches aiview.
+            if (Boolean.TRUE.equals(isReplayViewer)) {
+                if (!jobLive.masked()) throw new IllegalStateException("job live projection required");
+                if (response != null) response.getHeaders().set(MASKED_HEADER, "true");
+            }
+            return jobLive.body();
+        }
         if (body instanceof com.securityexpert.nexus.ui2.service.packetanalysis.PacketDeviceEventsResponse deviceEvents) {
             // Packet Analysis > Device events masks itself the same way (device pseudonyms, label pseudonyms, log masking
             // rules on cpwd text); the body passes through and an unmasked body never reaches aiview.
@@ -251,6 +260,15 @@ public class PrivacyMaskingResponseBodyAdvice implements ResponseBodyAdvice<Obje
                 if (response != null) response.getHeaders().set(MASKED_HEADER, "true");
             }
             return investigation.body();
+        }
+        if (body instanceof com.securityexpert.nexus.ui2.service.change.RuleListResponse ruleList) {
+            // The rule list resolver projects itself (RuleListView: the policy screens' pseudonyms, unmatched pasted text
+            // withheld); an unmasked body never reaches aiview.
+            if (Boolean.TRUE.equals(isReplayViewer)) {
+                if (!ruleList.masked()) throw new IllegalStateException("rule list projection required");
+                if (response != null) response.getHeaders().set(MASKED_HEADER, "true");
+            }
+            return ruleList.body();
         }
         if (body instanceof com.securityexpert.nexus.ui2.service.policy.PolicyResponse policy) {
             if (!Boolean.TRUE.equals(isReplayViewer)) return policy.body();

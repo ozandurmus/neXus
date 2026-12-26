@@ -76,6 +76,7 @@
   "/api/v2/jobs/export.csv",
   "/api/v2/jobs/facets",
   "/api/v2/jobs/stats",
+  "/api/v2/jobs/synthetic-ref/live",
   "/api/v2/jobs/synthetic-ref/transcript/health",
   "/api/v2/labels",
   "/api/v2/labels/assignments",

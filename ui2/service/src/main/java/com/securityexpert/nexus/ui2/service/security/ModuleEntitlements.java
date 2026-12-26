@@ -63,6 +63,8 @@ public final class ModuleEntitlements {
         for (var route : ProductModuleMapping.PLACEMENT_BY_ROUTE.entrySet()) {
             ProductModuleMapping.Placement placement = route.getValue();
             if (placement.kind() != RouteKind.DOMAIN) continue;
+            // The reserved change module entitles nobody: its read-only route is admitted by its own action alone.
+            if (placement.module() == ProductModuleId.CHANGE) continue;
             Set<String> roles = out.get(placement.module());
             if (roles == null) {
                 throw new IllegalStateException("domain route " + route.getKey() + " is placed in " + placement.module());

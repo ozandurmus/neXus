@@ -211,10 +211,13 @@ final class CpPolicyParallelCollection {
                 PolicyCollectionTrace.step("connect", request.sourceId());
                 long remaining = deadline - clock.getAsLong();
                 if (remaining <= 0) throw PolicyCollectionTrace.failure("JOB_DEADLINE");
+                PolicyCollectionTrace.sent();
+                long connectStarted = System.nanoTime();
                 ConnectResult connected = JobTranscriptScope.withoutRecording(() -> collector.transport.connect(
                     new ConnectionTarget(run.managementAddress(), com.securityexpert.nexus.ui2.persistence.runtime.EndpointAddress.host(run.managementAddress()), com.securityexpert.nexus.ui2.persistence.runtime.EndpointAddress.port(run.managementAddress(), 22)),
                     new ConnectSpec(run.credentialReferenceId(), PersistedManagementEndpointTrustResolver.scopeRef(com.securityexpert.nexus.ui2.persistence.runtime.EndpointAddress.host(run.managementAddress()), com.securityexpert.nexus.ui2.persistence.runtime.EndpointAddress.port(run.managementAddress(), 22)), Optional.empty()),
                     Duration.ofNanos(Math.min(Duration.ofSeconds(30).toNanos(), remaining))));
+                PolicyCollectionTrace.connected(connectStarted, connected.getClass().getSimpleName());
                 if (!(connected instanceof ConnectResult.Authenticated authenticated))
                     throw PolicyCollectionTrace.failure(connected.getClass().getSimpleName());
                 session.set(authenticated.session()); sessions.add(authenticated.session());

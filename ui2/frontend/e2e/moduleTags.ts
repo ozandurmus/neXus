@@ -17,7 +17,7 @@ export type E2eTag =
   | "@smoke"
   | ProductModuleE2eTag
   | "@module-policy" | "@module-backup" | "@module-devices" | "@module-configuration" | "@module-compliance"
-  | "@module-operations" | "@module-tools" | "@module-sanitizer" | "@module-reporting" | "@module-platform-shared";
+  | "@module-operations" | "@module-tools" | "@module-sanitizer" | "@module-reporting" | "@module-change" | "@module-platform-shared";
 
 /** The module(s) whose code a screen shows; carries both backend code-module tags and product-module tags (§8.4). */
 export const SCREEN_TAGS: Record<ScreenId, readonly E2eTag[]> = {

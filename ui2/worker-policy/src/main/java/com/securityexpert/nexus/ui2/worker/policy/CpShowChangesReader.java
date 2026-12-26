@@ -29,6 +29,7 @@ import com.securityexpert.nexus.ui2.platform.HostnameFingerprint;
 import com.securityexpert.nexus.ui2.platform.JobWindowPolicy;
 import com.securityexpert.nexus.ui2.policy.PolicySnapshot;
 import com.securityexpert.nexus.ui2.worker.discovery.cp.MgmtCliCommands;
+import com.securityexpert.nexus.ui2.worker.transcript.JobLiveScope;
 import com.securityexpert.nexus.ui2.worker.transcript.JobTranscriptScope;
 
 /**
@@ -221,8 +222,15 @@ final class CpShowChangesReader {
         if (!PolicyCompletenessGates.enabled(gates, gate)) throw new Unknown("POLICY_GATE_UNAVAILABLE");
         long remaining = deadline - System.nanoTime();
         if (remaining <= 0) throw new Unknown("READER_BUDGET_EXHAUSTED");
+        // The gate's command template, never the filled command (it names the domain).
+        JobLiveScope.record(live -> live.sent(gate.text(), "cp-change-reader"));
+        long started = System.nanoTime();
         var result = JobTranscriptScope.withoutRecording(() -> collector.transport.execInteractive(session, new ExecSpec(command, false, 0),
                 Duration.ofNanos(Math.min(Duration.ofSeconds(gate.timeoutS()).toNanos(), remaining))));
+        long durationMs = (System.nanoTime() - started) / 1_000_000;
+        JobLiveScope.record(live -> live.answer(gate.text(), "cp-change-reader", result.getClass().getSimpleName(),
+                result instanceof ExecResult.Completed done ? done.output().getBytes(java.nio.charset.StandardCharsets.UTF_8).length : -1,
+                durationMs));
         if (result instanceof ExecResult.TimedOut) throw new Unknown("TIMEOUT");
         if (!(result instanceof ExecResult.Completed completed)) throw new Unknown("CHANNEL_FAILED");
         JsonNode root;

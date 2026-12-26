@@ -35,6 +35,7 @@ public final class ModuleRoutes {
         modules.put(ToolsRoutes.MODULE, ToolsRoutes.ACTION_ID_BY_ROUTE);
         modules.put(SanitizerRoutes.MODULE, SanitizerRoutes.ACTION_ID_BY_ROUTE);
         modules.put(ReportingRoutes.MODULE, ReportingRoutes.ACTION_ID_BY_ROUTE);
+        modules.put(ChangeRoutes.MODULE, ChangeRoutes.ACTION_ID_BY_ROUTE);
         modules.put(PlatformRoutes.MODULE, PlatformRoutes.ACTION_ID_BY_ROUTE);
         return Collections.unmodifiableMap(modules);
     }
