@@ -127,6 +127,28 @@ class TopologyMeasurementDraftAdmissionTest {
         assertEquals(List.of(), repository.created);
     }
 
+    /** PO 2026-12-26: the router command trial is one capability for the two router kinds, DRAFT or ENROLLED. */
+    @Test
+    void theRouterTrialIsAdmittedForARouterOfEitherKindDraftOrEnrolledAndForNothingElse() {
+        String capability = "router_command_trial";
+        for (String vendor : List.of("cisco_iosxr", "cisco_ios")) {
+            for (DeviceEnrollmentState state : List.of(DeviceEnrollmentState.DRAFT, DeviceEnrollmentState.ENROLLED)) {
+                var service = new JobAdmissionService(CapabilityRegistry.of(List.of(placeholder(capability))),
+                        deviceId -> Optional.of(new DeviceEnrollmentSnapshot(deviceId, state, false, vendor)), repository);
+                assertInstanceOf(AdmissionResult.Admitted.class,
+                        service.submitTopologyMeasurement(capability, "device-1", null, "actor", "action"), vendor + " " + state);
+            }
+        }
+        for (String vendor : VENDORS) {
+            var service = new JobAdmissionService(CapabilityRegistry.of(List.of(placeholder(capability))),
+                    deviceId -> Optional.of(new DeviceEnrollmentSnapshot(deviceId, DeviceEnrollmentState.DRAFT, false, vendor)),
+                    repository);
+            assertEquals("DEVICE_NOT_ELIGIBLE",
+                    code(service.submitTopologyMeasurement(capability, "device-1", null, "actor", "action")), vendor);
+        }
+        assertEquals(4, repository.created.size());
+    }
+
     @Test
     void everyOtherDiagnosticCapabilityIsStillRefusedOnDraft() {
         for (String vendor : VENDORS) {

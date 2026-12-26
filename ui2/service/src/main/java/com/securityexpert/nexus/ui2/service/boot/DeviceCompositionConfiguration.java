@@ -309,6 +309,11 @@ public class DeviceCompositionConfiguration {
                 confirmCapability(com.securityexpert.nexus.ui2.jobs.diagnostic.NexusCommandMeasurement.CAPABILITY,
                         com.securityexpert.nexus.ui2.jobs.diagnostic.NexusCommandMeasurement.VENDOR,
                         com.securityexpert.nexus.ui2.jobs.diagnostic.NexusCommandMeasurement.PLATFORM_ROLE_SCOPE, TransportKind.SSH_EXEC),
+                // Cisco router command trial (PO 2026-12-26, V456): placeholder steps like the Nexus measurement; the worker's
+                // RouterCommandTrialJobExecutor resolves each MEASUREMENT_ONLY row of the router's kind before it logs in.
+                confirmCapability(com.securityexpert.nexus.ui2.jobs.diagnostic.RouterCommandTrial.CAPABILITY,
+                        com.securityexpert.nexus.ui2.jobs.diagnostic.RouterCommandTrial.VENDOR_IOSXR,
+                        com.securityexpert.nexus.ui2.jobs.diagnostic.RouterCommandTrial.VENDOR_IOSXR, TransportKind.SSH_EXEC),
                 // Cisco NX-OS switch enrolment and regular read (PO 2026-12-24, V442): placeholder steps; the worker's
                 // NxosSwitchJobExecutor resolves each of the eight signed-off gate rows before it sends anything.
                 confirmCapability(ConfirmCapabilityIds.DEVICE_CONFIRM_CISCO_NXOS,

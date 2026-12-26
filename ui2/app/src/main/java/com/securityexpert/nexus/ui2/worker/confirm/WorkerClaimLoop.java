@@ -68,6 +68,7 @@ public final class WorkerClaimLoop {
             com.securityexpert.nexus.ui2.jobs.diagnostic.F5BigIpSshMeasurement.CAPABILITY, ConfirmCapabilityIds.DEVICE_CONFIRM_F5_BIGIP,
             com.securityexpert.nexus.ui2.jobs.diagnostic.F5BigIpRead.CAPABILITY,
             com.securityexpert.nexus.ui2.jobs.diagnostic.CitrixAdcCommandMeasurement.CAPABILITY,
+            com.securityexpert.nexus.ui2.jobs.diagnostic.RouterCommandTrial.CAPABILITY,
             com.securityexpert.nexus.ui2.jobs.pathvalidation.PathValidation.CAPABILITY,
             com.securityexpert.nexus.ui2.jobs.staticroute.StaticRoutePreview.CAPABILITY,
             ConfirmCapabilityIds.DEVICE_CONFIRM_CHECK_POINT, ConfirmCapabilityIds.DEVICE_CONFIRM_PALO_ALTO,
@@ -282,6 +283,12 @@ public final class WorkerClaimLoop {
     }
     private com.securityexpert.nexus.ui2.worker.diagnostic.NexusCommandMeasurementJobExecutor nexusCommandMeasurementExecutor;
     /** Cisco Nexus read-only command measurement (PO 2026-12-16, V396): every row off until the server setting names it. */
+    private com.securityexpert.nexus.ui2.worker.diagnostic.RouterCommandTrialJobExecutor routerCommandTrialExecutor;
+    public WorkerClaimLoop withRouterCommandTrial(
+            com.securityexpert.nexus.ui2.worker.diagnostic.RouterCommandTrialJobExecutor executor) {
+        this.routerCommandTrialExecutor = executor; return this;
+    }
+
     private com.securityexpert.nexus.ui2.worker.inventory.nxosread.NxosSwitchJobExecutor nxosSwitchExecutor;
     public WorkerClaimLoop withNxosSwitch(com.securityexpert.nexus.ui2.worker.inventory.nxosread.NxosSwitchJobExecutor executor) {
         this.nxosSwitchExecutor = executor; return this;
@@ -513,6 +520,7 @@ public final class WorkerClaimLoop {
             || capability.equals(com.securityexpert.nexus.ui2.jobs.diagnostic.F5BigIpSshMeasurement.CAPABILITY)
             || capability.equals(com.securityexpert.nexus.ui2.jobs.diagnostic.F5BigIpRead.CAPABILITY)
             || capability.equals(com.securityexpert.nexus.ui2.jobs.diagnostic.CitrixAdcCommandMeasurement.CAPABILITY)
+            || capability.equals(com.securityexpert.nexus.ui2.jobs.diagnostic.RouterCommandTrial.CAPABILITY)
             || capability.equals(com.securityexpert.nexus.ui2.jobs.pathvalidation.PathValidation.CAPABILITY)
             || capability.equals(com.securityexpert.nexus.ui2.jobs.staticroute.StaticRoutePreview.CAPABILITY) ? "DIAGNOSTIC" : "INVENTORY";
     }
@@ -927,6 +935,18 @@ public final class WorkerClaimLoop {
                 } else {
                     citrixAdcCommandMeasurementExecutor.execute(claimed.jobId(),claimed.leaseEpoch(),job.targetDeviceId(),
                         hostOf(endpoint.addressRef()),httpsPortOf(endpoint.addressRef()),device.credentialReferenceId());
+                }
+                return true;
+            }
+            // Cisco router command trial (V456): hand-started only, one SSH session on the registered endpoint.
+            if (com.securityexpert.nexus.ui2.jobs.diagnostic.RouterCommandTrial.CAPABILITY.equals(job.capabilityId())) {
+                if (routerCommandTrialExecutor == null) {
+                    leaseRepository.transitionState(claimed.jobId(), claimed.leaseEpoch(), com.securityexpert.nexus.ui2.jobs.JobState.CLAIMED,
+                            com.securityexpert.nexus.ui2.jobs.JobState.REJECTED, "system:worker", "router_trial_claim_check",
+                            "EXECUTOR_UNAVAILABLE");
+                } else {
+                    routerCommandTrialExecutor.execute(claimed.jobId(), claimed.leaseEpoch(), job.targetDeviceId(),
+                            hostOf(endpoint.addressRef()), portOf(endpoint.addressRef()), device.credentialReferenceId());
                 }
                 return true;
             }

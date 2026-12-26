@@ -13,7 +13,8 @@ import java.util.List;
  * commands: the list, the manual connection check of one device and the hand-started read of a switch (the worker does both;
  * the command only asks), and a switch's stored configuration: its versions and sections, the masked text the Configuration tab
  * shows (secret values are withheld by the service and no parameter returns them), the comparison of two versions, and the
- * hand-started configuration read.
+ * hand-started configuration read, and the hand-started trial of the approved router read commands (its result is read with
+ * {@code syslog-measurements vendor=cisco_iosxr} or {@code vendor=cisco_ios}).
  */
 final class DeviceReadsCli {
 
@@ -33,9 +34,12 @@ final class DeviceReadsCli {
     static final String USAGE_GENERIC_DEVICE_CONFIG_COMPARE = "generic-device-config-compare <deviceId> <fromVersion> <toVersion>";
     static final String USAGE_GENERIC_DEVICE_CONFIG_READ = "generic-device-config-read <deviceId>";
 
+    static final String USAGE_ROUTER_COMMAND_TRIAL = "router-command-trial <deviceId>";
+
     private static final List<String> NAMES = List.of("device-inventory", "cluster-inventory", "device-configuration",
             "targets", "project-plan", "generic-devices", "generic-device", "generic-device-check", "generic-device-read",
-            "generic-device-config", "generic-device-config-text", "generic-device-config-compare", "generic-device-config-read");
+            "generic-device-config", "generic-device-config-text", "generic-device-config-compare", "generic-device-config-read",
+            "router-command-trial");
 
     private final NexusSessionCli cli;
 
@@ -62,6 +66,11 @@ final class DeviceReadsCli {
         System.out.println("  " + USAGE_GENERIC_DEVICE_CONFIG_TEXT + "   Its text with secret values withheld (GET .../configuration/text; as a stored firewall configuration's text)");
         System.out.println("  " + USAGE_GENERIC_DEVICE_CONFIG_COMPARE + "   Line comparison of two versions, secret values withheld (GET .../configuration/compare)");
         System.out.println("  " + USAGE_GENERIC_DEVICE_CONFIG_READ + "   Read the configuration from the switch now (POST /api/v2/generic-device-reads/{deviceId}/configuration; security_admin)");
+        printRouterUsage();
+    }
+
+    private static void printRouterUsage() {
+        System.out.println("  " + USAGE_ROUTER_COMMAND_TRIAL + "   One trial of the approved read commands on a Cisco router (POST /api/v2/diagnostics; security_admin or aiview); result: syslog-measurements vendor=cisco_iosxr|cisco_ios");
     }
 
     /** @return exit code, or -1 when {@code args[0]} is not one of these commands */
@@ -106,6 +115,15 @@ final class DeviceReadsCli {
                 }
                 return NexusSessionCli.print(cli.call("POST",
                         "/api/v2/generic-device-reads/" + PlatformReadCli.encode(args[1]) + "/configuration", null));
+            }
+            case "router-command-trial" -> {
+                if (args.length != 2 || args[1].isBlank()) {
+                    throw new IllegalArgumentException("usage: " + USAGE_ROUTER_COMMAND_TRIAL);
+                }
+                java.util.Map<String, Object> body = new java.util.LinkedHashMap<>();
+                body.put("job_type", "router_command_trial");
+                body.put("device_id", args[1]);
+                return NexusSessionCli.print(cli.call("POST", "/api/v2/diagnostics", NexusSessionCli.json(body)));
             }
             case "generic-device-check" -> {
                 if (args.length != 2 || args[1].isBlank()) {

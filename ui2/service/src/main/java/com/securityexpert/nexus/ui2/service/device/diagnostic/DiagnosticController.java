@@ -74,6 +74,14 @@ public final class DiagnosticController {
         this.citrixAdcMeasurement = citrixAdcMeasurement;
     }
 
+    /** Cisco router command trial (PO 2026-12-26); absent in a context without it, then the typed intent is refused. */
+    private RouterTrialService routerTrial;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setRouterTrial(RouterTrialService routerTrial) {
+        this.routerTrial = routerTrial;
+    }
+
     @GetMapping("/api/v2/diagnostics/targets")
     public ResponseEntity<?> targets(HttpServletRequest request) {
         requireReadAccess(request);
@@ -132,6 +140,9 @@ public final class DiagnosticController {
             }
             if (com.securityexpert.nexus.ui2.jobs.diagnostic.CitrixAdcCommandMeasurement.CAPABILITY.equals(request.get("job_type"))) {
                 return citrixAdcMeasurement(request, servletRequest);
+            }
+            if (com.securityexpert.nexus.ui2.jobs.diagnostic.RouterCommandTrial.CAPABILITY.equals(request.get("job_type"))) {
+                return routerTrial(request, servletRequest);
             }
             return nexusMeasurement(request, servletRequest);
         }
@@ -286,6 +297,28 @@ public final class DiagnosticController {
         }
         String actor = (String) servletRequest.getAttribute(GateChainInterceptor.ACTOR_FINGERPRINT_ATTRIBUTE);
         return admitted(citrixAdcMeasurement.submit(deviceId, (String) request.get("request_id"), actor));
+    }
+
+    /**
+     * Typed intent {@code {"job_type": "router_command_trial", "device_id": "<opaque id>", "request_id": "<uuid>"?}}: one trial
+     * of the approved read commands on one Cisco router (PO 2026-12-26). Started by a security_admin or the aiview persona
+     * (PO_DECISION_RECORD_2026_12_25_AIVIEW_STARTS_APPROVED_READS). No command, row or literal is accepted from the client.
+     */
+    private ResponseEntity<?> routerTrial(Map<String, Object> request, HttpServletRequest servletRequest) {
+        if (!Set.of("job_type", "device_id", "request_id").containsAll(request.keySet())
+                || !(request.get("device_id") instanceof String deviceId)
+                || (request.containsKey("request_id") && !(request.get("request_id") instanceof String))) {
+            return ResponseEntity.badRequest().body(Map.of("code", "INVALID_DIAGNOSTIC_REQUEST"));
+        }
+        boolean administrator = !isMasked(servletRequest) && isAdministrator(servletRequest);
+        if (!isMasked(servletRequest) && !administrator) {
+            return ResponseEntity.status(HttpStatus.FORBIDDEN).body(Map.of("code", "ROUTER_TRIAL_NOT_PERMITTED"));
+        }
+        if (routerTrial == null) {
+            return ResponseEntity.status(HttpStatus.CONFLICT).body(Map.of("code", "ROUTER_TRIAL_UNAVAILABLE"));
+        }
+        String actor = (String) servletRequest.getAttribute(GateChainInterceptor.ACTOR_FINGERPRINT_ATTRIBUTE);
+        return admitted(routerTrial.submit(deviceId, (String) request.get("request_id"), actor, administrator));
     }
 
     private static ResponseEntity<?> admitted(AdmissionResult result) {
