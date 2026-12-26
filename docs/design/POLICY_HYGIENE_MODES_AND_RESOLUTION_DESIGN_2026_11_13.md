@@ -91,7 +91,7 @@ Each model applies wherever a selector is resolved: the rule's own match, full e
 | Id | Construct | Model | Data | Measured scope | Gate |
 |---|---|---|---|---|---|
 | R1 | CP `service-icmp` / `service-icmp6` | protocol families `icmp`, `icmp6`; value = type x code (code absent = every code); disjoint from TCP/UDP | `icmp-type`, `icmp-code` stored | 66 objects, 887 references | A0-1 citation required (CP API `add-service-icmp`) |
-| R2 | CP port expressions | `N`, `N-M`, `>N` = N+1..65535, `<N` = 0..N-1; any other shape stays UNKNOWN | stored | 12 objects (all `>N`) | A0-2 citation required (CP service `port` grammar) |
+| R2 | CP port expressions | `N`, `N-M`, `>N` = N+1..65535, `<N` = 0..N-1; any other shape stays UNKNOWN | stored | 12 objects (all `>N`) | A0-2 citation required (CP service `port` grammar); `>N` / `<N` by PO decision 2026-12-26: `PO_DECISION_RECORD_2026_12_26_CHECK_POINT_PORT_COMPARISON_FORM.md` |
 | R3 | PAN source port | a fifth dimension per protocol (`protocol/tcp/source-port`, `.../udp/source-port`); absent = every source port; ranges and lists as for destination ports | stored | 88 objects | A0-3 citation required (PAN service object) |
 | R4 | CP `service-other` | IP protocol number family (`ipproto`) | **`ip-protocol` not stored**: mapper parse-scope extension of the same dictionary read (C4) | 19 objects | C4 |
 | R4b | CP `service-rpc`, `service-dce-rpc` | stays UNKNOWN (dynamic ports) | - | 3 objects | none |
@@ -170,6 +170,7 @@ Vendor semantics (A0), each frozen only with an official citation read in full; 
 - **A0-1** CP ICMP services: a `service-icmp`/`service-icmp6` object matches ICMP/ICMPv6 packets of its type and, when
   given, code; no code means every code.
 - **A0-2** CP service port grammar: `N`, `N-M`, `>N`, `<N` as stated in the official service object documentation.
+  For `>N` / `<N` see the PO decision of 2026-12-26: `PO_DECISION_RECORD_2026_12_26_CHECK_POINT_PORT_COMPARISON_FORM.md`.
 - **A0-3** PAN service source port: a service with `source-port` matches only packets whose source port is in it.
 - **A0-4** Negated cells (CP "Negate Cell", PAN "Negate" on source/destination): the rule matches every address not
   in the cell, of every address family.

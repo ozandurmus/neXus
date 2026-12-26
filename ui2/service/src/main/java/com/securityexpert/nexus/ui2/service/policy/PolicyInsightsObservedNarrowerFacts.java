@@ -261,7 +261,7 @@ final class PolicyInsightsObservedNarrowerFacts {
         int days = opened.days().getOrDefault(dimension, Set.of()).size();
         boolean tooDiverse = opened.tooDiverse().contains(dimension);
         try {
-            var resolver = new PolicyNormalization.Resolver(snapshot.objects(), new PolicyNormalization.Budget(CELL_WORK));
+            var resolver = PolicyNormalization.Resolver.plain(snapshot, new PolicyNormalization.Budget(CELL_WORK));
             var selector = resolver.cell(stored, dimension == Dimension.SERVICE ? "service" : "address");
             if (!selector.tokens().isEmpty()) throw new PolicyNormalization.Unknown("opaque token");
             List<Range> content = selector.any() ? List.of() : expansion.rangesOf(selector, dimension);
@@ -275,7 +275,7 @@ final class PolicyInsightsObservedNarrowerFacts {
     /** The ranges of one stored cell in the key space of the value sets; empty when it is {@code any} or cannot be resolved. */
     static Optional<List<Range>> cellRanges(PolicySnapshot snapshot, PolicySnapshot.Cell stored, Dimension dimension) {
         try {
-            var resolver = new PolicyNormalization.Resolver(snapshot.objects(), new PolicyNormalization.Budget(CELL_WORK));
+            var resolver = PolicyNormalization.Resolver.plain(snapshot, new PolicyNormalization.Budget(CELL_WORK));
             var selector = resolver.cell(stored, dimension == Dimension.SERVICE ? "service" : "address");
             if (stored.negated() || selector.any() || !selector.tokens().isEmpty()) return Optional.empty();
             return Optional.of(PolicyInsightsObservedNarrower.merge(new Expansion(snapshot).rangesOf(selector, dimension)));
@@ -319,7 +319,7 @@ final class PolicyInsightsObservedNarrowerFacts {
             boolean service = dimension == Dimension.SERVICE;
             Set<String> types = service ? Set.of("service", "service-tcp", "service-udp", "service-group")
                 : Set.of("address", "host", "network", "address-range", "group", "address-group");
-            var resolver = new PolicyNormalization.Resolver(snapshot.objects(), new PolicyNormalization.Budget(CANDIDATE_WORK));
+            var resolver = PolicyNormalization.Resolver.plain(snapshot, new PolicyNormalization.Budget(CANDIDATE_WORK));
             List<Candidate> out = new ArrayList<>();
             for (String id : new TreeSet<>(snapshot.objects().keySet())) {
                 if (out.size() >= MAX_CANDIDATES) break;

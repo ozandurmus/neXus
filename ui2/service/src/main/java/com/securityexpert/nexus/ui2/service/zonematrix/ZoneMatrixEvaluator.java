@@ -19,7 +19,7 @@ import java.util.*;
 public final class ZoneMatrixEvaluator {
     private ZoneMatrixEvaluator() {}
 
-    public static final String ENGINE_VERSION = "step3-v1";
+    public static final String ENGINE_VERSION = "step3-v2";
 
     /** Coverage code and reason of a policy source whose vendor has no policy collection at all (section 5.8). */
     public static final String COVERAGE_POLICY_NOT_COLLECTED = "POLICY_NOT_COLLECTED";

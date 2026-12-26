@@ -14,6 +14,7 @@ import com.securityexpert.nexus.ui2.accesspath.rulequery.PortSet;
 import com.securityexpert.nexus.ui2.policy.PolicySnapshot;
 import com.securityexpert.nexus.ui2.policy.PolicySnapshot.Cell;
 import com.securityexpert.nexus.ui2.policy.PolicySnapshot.PolicyObject;
+import com.securityexpert.nexus.ui2.policy.PortExpression;
 
 /**
  * The address and service cells of one stored snapshot as sets, read the way the policy lookup's resolver reads them. Every
@@ -344,7 +345,7 @@ final class PolicyObjects {
         return servicePorts(o);
     }
 
-    private static Services servicePorts(PolicyObject o) {
+    private Services servicePorts(PolicyObject o) {
         Map<String, String> fields = fields(o);
         if (fields == null) return Services.unread("ambiguous object values");
         String protocol = fields.get("protocol");
@@ -367,7 +368,8 @@ final class PolicyObjects {
             String proto = key.equals("port") ? protocol : key.equals("protocol/tcp/port") ? "tcp"
                     : key.equals("protocol/udp/port") ? "udp" : null;
             if (!"tcp".equals(proto) && !"udp".equals(proto)) return Services.unread(SERVICE_UNREADABLE);
-            PortSet read = portList(proto, field.getValue());
+            PortSet read = portList(proto, field.getValue(),
+                    PortExpression.readsComparisons(snapshot.metadata().vendor(), proto));
             if (read == null) return Services.unread("unsupported port expression");
             ports = ports.union(read);
         }
@@ -376,17 +378,18 @@ final class PolicyObjects {
         return sourceLimited ? new Services(PortSet.NONE, ports, true, Set.of(SERVICE_UNREADABLE)) : Services.exact(ports);
     }
 
-    /** {@code N}, {@code N-M} and comma lists of them; {@code null} for anything else. */
-    private static PortSet portList(String protocol, String text) {
+    /** A comma list of {@link PortExpression} parts; {@code null} when a part is not read or names no port range. */
+    private static PortSet portList(String protocol, String text, boolean comparisons) {
         PortSet out = PortSet.NONE;
         for (String part : text.split(",", -1)) {
-            String port = part.strip();
-            if (!port.matches("[0-9]{1,5}(?:-[0-9]{1,5})?")) return null;
-            String[] ends = port.split("-");
-            int first = Integer.parseInt(ends[0]);
-            int last = Integer.parseInt(ends[ends.length - 1]);
-            if (last > Intervals.PORT_MAX || first > last) return null;
-            out = out.union(protocol.equals("tcp") ? PortSet.tcp(first, last) : PortSet.udp(first, last));
+            PortExpression.Range range;
+            try {
+                range = PortExpression.read(part, comparisons);
+            } catch (NumberFormatException invalid) {
+                return null;
+            }
+            if (range == null) return null;
+            out = out.union(protocol.equals("tcp") ? PortSet.tcp(range.first(), range.last()) : PortSet.udp(range.first(), range.last()));
         }
         return out;
     }
@@ -436,7 +439,7 @@ final class PolicyObjects {
             String spec = value.substring("default/port: ".length()).strip();
             int slash = spec.indexOf('/');
             String protocol = slash < 0 ? "" : spec.substring(0, slash);
-            PortSet read = protocol.equals("tcp") || protocol.equals("udp") ? portList(protocol, spec.substring(slash + 1)) : null;
+            PortSet read = protocol.equals("tcp") || protocol.equals("udp") ? portList(protocol, spec.substring(slash + 1), false) : null;
             if (read == null) return null;
             out = out.union(read);
         }

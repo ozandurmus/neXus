@@ -1,5 +1,6 @@
 package com.securityexpert.nexus.ui2.service.packetanalysis;
 
+import com.securityexpert.nexus.ui2.policy.PortExpression;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -1189,7 +1190,7 @@ public final class PacketAnalysisCorrelationService {
                     continue;
                 }
 
-                CellMatch svcMatch = matchServiceCell(rule.service(), tuple.proto, tuple.dport, objects);
+                CellMatch svcMatch = matchServiceCell(rule.service(), tuple.proto, tuple.dport, objects, snapshot.metadata().vendor());
                 if (svcMatch.incomplete) {
                     sawIncomplete = true;
                     incompleteReason = svcMatch.reason;
@@ -1316,7 +1317,7 @@ public final class PacketAnalysisCorrelationService {
         return new ObjectEval(false, false, null, obj.name());
     }
 
-    private CellMatch matchServiceCell(Cell cell, String proto, int dport, Map<String, PolicyObject> objects) {
+    private CellMatch matchServiceCell(Cell cell, String proto, int dport, Map<String, PolicyObject> objects, String vendor) {
         if (cell == null || cell.refs().isEmpty()) {
             return new CellMatch(false, true, "Rule has empty service cell", List.of());
         }
@@ -1325,7 +1326,7 @@ public final class PacketAnalysisCorrelationService {
         String incReason = null;
 
         for (String ref : cell.refs()) {
-            ObjectEval ev = evaluateServiceObject(ref, proto, dport, objects, new HashSet<>());
+            ObjectEval ev = evaluateServiceObject(ref, proto, dport, objects, vendor, new HashSet<>());
             if (ev.incomplete) {
                 anyIncomplete = true;
                 incReason = ev.reason;
@@ -1340,7 +1341,7 @@ public final class PacketAnalysisCorrelationService {
     }
 
     private ObjectEval evaluateServiceObject(
-            String id, String proto, int dport, Map<String, PolicyObject> objects, Set<String> visited) {
+            String id, String proto, int dport, Map<String, PolicyObject> objects, String vendor, Set<String> visited) {
         if ("any".equalsIgnoreCase(id) || "application-default".equalsIgnoreCase(id)) {
             return new ObjectEval(true, false, null, id);
         }
@@ -1355,7 +1356,7 @@ public final class PacketAnalysisCorrelationService {
                 String litProto = parts[0].strip().toLowerCase(Locale.ROOT);
                 if (Set.of("tcp", "udp", "icmp", "icmpv6", "icmp6").contains(litProto)) {
                     visited.remove(id);
-                    boolean matched = litProto.equals(normProto) && portListContains(parts[1], dport);
+                    boolean matched = litProto.equals(normProto) && portListContains(parts[1], dport, false);
                     return new ObjectEval(matched, false, null, id);
                 }
             }
@@ -1374,7 +1375,7 @@ public final class PacketAnalysisCorrelationService {
             boolean incomplete = false;
             String reason = null;
             for (String member : obj.members()) {
-                ObjectEval child = evaluateServiceObject(member, proto, dport, objects, visited);
+                ObjectEval child = evaluateServiceObject(member, proto, dport, objects, vendor, visited);
                 if (child.incomplete) {
                     incomplete = true;
                     reason = child.reason;
@@ -1418,7 +1419,7 @@ public final class PacketAnalysisCorrelationService {
             String p = "port".equals(key) ? objProto
                     : "protocol/tcp/port".equals(key) ? "tcp"
                     : "protocol/udp/port".equals(key) ? "udp" : null;
-            if (p != null && p.equalsIgnoreCase(normProto) && portListContains(entry.getValue(), dport)) {
+            if (p != null && p.equalsIgnoreCase(normProto) && portListContains(entry.getValue(), dport, PortExpression.readsComparisons(vendor, normProto))) {
                 visited.remove(id);
                 return new ObjectEval(true, false, null, obj.name());
             }
@@ -1430,11 +1431,11 @@ public final class PacketAnalysisCorrelationService {
             }
             if (lit.contains("/")) {
                 String[] parts = lit.split("/", 2);
-                if (parts[0].equalsIgnoreCase(normProto) && portListContains(parts[1], dport)) {
+                if (parts[0].equalsIgnoreCase(normProto) && portListContains(parts[1], dport, false)) {
                     visited.remove(id);
                     return new ObjectEval(true, false, null, obj.name());
                 }
-            } else if (objProto != null && objProto.equalsIgnoreCase(normProto) && portListContains(lit, dport)) {
+            } else if (objProto != null && objProto.equalsIgnoreCase(normProto) && portListContains(lit, dport, PortExpression.readsComparisons(vendor, normProto))) {
                 visited.remove(id);
                 return new ObjectEval(true, false, null, obj.name());
             }
@@ -1443,13 +1444,18 @@ public final class PacketAnalysisCorrelationService {
         return new ObjectEval(false, false, null, obj.name());
     }
 
-    private static boolean portListContains(String expr, int targetPort) {
+    private static boolean portListContains(String expr, int targetPort, boolean comparisons) {
         for (String token : expr.split(",")) {
             String t = token.strip();
             if (t.isEmpty()) continue;
             if ("any".equalsIgnoreCase(t)) return true;
             String[] ends = t.split("-", -1);
             try {
+                if (comparisons && (t.startsWith(">") || t.startsWith("<"))) {
+                    var read = PortExpression.read(t, true);
+                    if (read != null && targetPort >= read.first() && targetPort <= read.last()) return true;
+                    continue;
+                }
                 int a = Integer.parseInt(ends[0].strip());
                 int b = ends.length > 1 ? Integer.parseInt(ends[1].strip()) : a;
                 if (targetPort >= a && targetPort <= b) {

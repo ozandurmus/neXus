@@ -22,7 +22,7 @@ import java.util.*;
 public final class CutoverAssessment {
     private CutoverAssessment() {}
 
-    public static final String ENGINE_VERSION = "cutover-1";
+    public static final String ENGINE_VERSION = "cutover-2";
     public static final int MAX_TUPLES = 50_000;
     public static final int MAX_UPLOADS = 8;
     public static final int MAX_BLOCKS = 4096;

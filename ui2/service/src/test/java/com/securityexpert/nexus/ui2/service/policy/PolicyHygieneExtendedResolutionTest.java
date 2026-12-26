@@ -167,8 +167,9 @@ class PolicyHygieneExtendedResolutionTest {
         assertEquals(Set.of("icmp6"), resolver.cell(new Cell(List.of("echo6"), false), "service").ranges().keySet());
         // No stored code: the API default is code 0, not "every code", so the object stays unresolved.
         assertThrows(PolicyNormalization.Unknown.class, () -> resolver.cell(new Cell(List.of("unreach"), false), "service"));
-        // The comparison port forms are not described by the vendor: unresolved.
-        assertThrows(PolicyNormalization.Unknown.class, () -> resolver.cell(new Cell(List.of("greater"), false), "service"));
+        // The comparison port forms are read for Check Point (PO 2026-12-26).
+        assertEquals(Map.of("tcp", List.of(new PolicyNormalization.Range(1024, 65535))),
+            resolver.cell(new Cell(List.of("greater"), false), "service").ranges());
         // ICMP and TCP never overlap; ICMP and ICMPv6 neither.
         var tcp = new PolicyNormalization.Selector(false, Map.of("tcp", List.of(new PolicyNormalization.Range(0, 65535))));
         assertTrue(PolicyNormalization.disjoint(echo, tcp, budget));

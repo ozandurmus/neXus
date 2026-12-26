@@ -1431,7 +1431,7 @@ public final class ZoneMatrixPolicyBridge {
                 if (cp && "service".equals(o.type()) && hasIcmpProtocolValue(cleaned)) {
                     return resolveCpServiceIcmp(cleaned, budget);
                 }
-                Resolver plain = new Resolver(Map.of(o.id(), cleaned), budget);
+                Resolver plain = new Resolver(Map.of(o.id(), cleaned), budget, cp);
                 Selector sel = plain.service(cleaned);
                 Map<String, List<PortRange>> ports = new TreeMap<>();
                 for (var entry : sel.ranges().entrySet()) {

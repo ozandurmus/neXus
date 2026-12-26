@@ -1,5 +1,6 @@
 package com.securityexpert.nexus.ui2.service.policy;
 
+import com.securityexpert.nexus.ui2.policy.PortExpression;
 import static com.securityexpert.nexus.ui2.policy.PolicySnapshot.*;
 import com.securityexpert.nexus.ui2.policy.PolicySchedule;
 import java.time.Instant;
@@ -153,7 +154,7 @@ final class PolicyRuleMetrics {
             if (cell.refs().isEmpty()) { gaps.add(EMPTY_SELECTOR); known = false; }
             for (String id : cell.refs()) {
                 if (budget[0] <= 0) { gaps.add(BUDGET); known = false; break; }
-                known &= breadth(id, entry.getKey(), objects, reasons, gaps, new HashSet<>(), budget, pan);
+                known &= breadth(id, entry.getKey(), objects, reasons, gaps, new HashSet<>(), budget, vendor);
             }
         }
         if (reasons.contains("Any application") && !reasons.contains("Any service")) {
@@ -184,14 +185,15 @@ final class PolicyRuleMetrics {
         int[] budget = {RULE_BUDGET};
         for (String id : cell.refs()) {
             if (budget[0] <= 0) { gaps.add(BUDGET); break; }
-            breadth(id, field, objects, reasons, gaps, new HashSet<>(), budget, "PAN".equals(vendor));
+            breadth(id, field, objects, reasons, gaps, new HashSet<>(), budget, vendor);
         }
         if (reasons.contains("Any " + field)) return true;
         return gaps.stream().anyMatch(UNREAD_FOR_ANY::contains) ? null : false;
     }
     private static boolean fail(Set<String> gaps, String reason) { gaps.add(reason); return false; }
     private static boolean breadth(String id, String field, Map<String, PolicyObject> objects, Set<String> reasons, Set<String> gaps,
-            Set<String> path, int[] budget, boolean pan) {
+            Set<String> path, int[] budget, String vendor) {
+        boolean pan = "PAN".equals(vendor);
         if (--budget[0] < 0) return fail(gaps, BUDGET);
         var o = objects.get(id);
         if (o == null) return fail(gaps, NOT_COLLECTED);
@@ -241,9 +243,17 @@ final class PolicyRuleMetrics {
             if (v.startsWith("dynamic/")) return fail(gaps, DYNAMIC_BY_TYPE.get("address-group"));
             if (v.matches(".*\\/(?:[0-9]|1[0-6])$") || v.matches("mask-length4: (?:[0-9]|1[0-6])")) reasons.add("Large CIDR in " + field);
             if (v.startsWith("port: ") || v.matches("protocol/(tcp|udp)/port: .*")) {
+                boolean comparisons = v.startsWith("port: ") && (PortExpression.readsComparisons(vendor, "tcp") && o.values().contains("protocol: tcp")
+                        || PortExpression.readsComparisons(vendor, "udp") && o.values().contains("protocol: udp"));
                 for (String range : v.substring(v.indexOf(": ") + 2).split(",")) {
                     String[] ends = range.trim().split("-");
-                    try { if (ends.length == 2 && Integer.parseInt(ends[1]) - Integer.parseInt(ends[0]) >= 1024) reasons.add("Broad service range"); }
+                    try {
+                        if (comparisons && (range.strip().startsWith(">") || range.strip().startsWith("<"))) {
+                            var read = PortExpression.read(range, true);
+                            if (read != null && read.last() - read.first() >= 1024) reasons.add("Broad service range");
+                            continue;
+                        }
+                        if (ends.length == 2 && Integer.parseInt(ends[1]) - Integer.parseInt(ends[0]) >= 1024) reasons.add("Broad service range"); }
                     catch (NumberFormatException ignored) { return fail(gaps, PORT); }
                 }
             }
@@ -251,7 +261,7 @@ final class PolicyRuleMetrics {
         boolean known = true;
         for (String child : o.members()) {
             if (budget[0] <= 0) return fail(gaps, BUDGET);
-            known &= breadth(child, field, objects, reasons, gaps, path, budget, pan);
+            known &= breadth(child, field, objects, reasons, gaps, path, budget, vendor);
         }
         path.remove(id); return known;
     }

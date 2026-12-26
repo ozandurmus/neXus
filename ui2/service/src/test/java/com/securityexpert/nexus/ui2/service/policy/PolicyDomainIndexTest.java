@@ -93,7 +93,10 @@ class PolicyDomainIndexTest {
         assertNull(PolicyDomainIndex.normalized(item("bad", "Synthetic incomplete", "network", List.of(), "subnet4: 192.0.2.0")));
         assertNull(PolicyDomainIndex.normalized(item("bad", "Synthetic incomplete", "host", List.of())));
         assertNull(PolicyDomainIndex.normalized(item("bad", "Synthetic invalid", "network", List.of(), "subnet4: 192.0.2.0", "subnet-mask: 255.0.255.0")));
-        assertNull(PolicyDomainIndex.normalized(item("bad", "Synthetic expression", "service-tcp", List.of(), "port: >1024")));
+        assertNull(PolicyDomainIndex.normalized(item("bad", "Synthetic expression", "service-tcp", List.of(), "port: >=1024")));
+        assertNull(PolicyDomainIndex.normalized(item("bad", "Synthetic expression", "service-sctp", List.of(), "port: >1024")));
+        assertEquals(PolicyDomainIndex.normalized(item("s4", "Synthetic range", "service-tcp", List.of(), "port: 1025-65535")),
+                PolicyDomainIndex.normalized(item("s5", "Synthetic comparison", "service-tcp", List.of(), "port: >1024")));
         assertNull(PolicyDomainIndex.normalized(item("bad", "Synthetic exclusion", "group-with-exclusion", List.of())));
     }
     @Test void hygieneKeepsMissingUnusedEvidenceUnknownAndFlagsOnlyOrdinaryGroups() {
