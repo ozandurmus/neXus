@@ -1,0 +1,152 @@
+# Rule change jobs: execution contract
+
+## Status
+
+`FROZEN -- PO APPROVED 2026-12-26` (poll answer "Evet, girsin"). Authority: `AGENTS.md`, amendment of 2026-12-26;
+`PO_DECISION_RECORD_2026_12_26_RULE_CHANGE_JOBS.md` (the record). This contract approves no request: a line of section 7 gets a
+gate row only after the Product Owner approved that line. The approved lines and their limits stand in section 3 of the record.
+
+Background, not authority: `RULE_CHANGE_JOBS_DESIGN_2026_12_26.md`. Where the two differ, this contract wins.
+
+## 1. Scope
+
+In: disable, enable again, delete, create again of one security rule at a time, on Panorama (device group pre or post rules) and in
+a Check Point management domain (access rules), with the partial commit or publish that belongs to it.
+Out, refused in code: install and push; shared, NAT and default rules; whole layers, sections, objects; rules that open an inline
+layer (delete); the global Check Point domain; a full Panorama commit; direct firewalls; scripts and `mgmt_cli -r true`.
+
+## 2. Who runs it
+
+- Module and program `change` (`ui2-change`), own claim role and own database role. Job types `rule_change_pan` and
+  `rule_change_cp`; no other program claims them and `change` claims nothing else. The `general` fallback never applies.
+- Only `ui2-change` contains the class that sends a class 3 rule request. An architecture test holds that fence, as
+  `PanConfigSyncFenceTest` does for the configuration sync.
+- One job of this kind per manager at a time. Inside a job one request at a time.
+- Roles: `security_admin` and `operation_admin` prepare; only `security_admin` approves, runs, decides at a stop and reads rule
+  copies. The masked persona reads masked jobs and has no action.
+
+## 3. Switches
+
+Every one is checked before the sign-in, before every rule request and before every commit or publish:
+1. environment lock `NEXUS_RULE_CHANGE_ENABLED`, default false, in `ui2-change` and the service;
+2. database switch per vendor, default OFF; `security_admin` turns it on with a reason, both administrators may turn it off;
+3. write permission per target (manager and device group or domain), default no, set by `security_admin`;
+4. write permission of the chosen credential for that manager, default no, set by `security_admin`. Any entry of the store may
+   be chosen; without the permission the run is refused.
+
+A switch turned off during a run stops before the next request. A commit or publish that was sent is followed to its end.
+
+## 4. States
+
+| Level | States |
+|---|---|
+| Job | `DRAFT`, `CHECKED`, `APPROVED`, `RUNNING`, `WAITING_FOR_PERSON`, `DONE`, `STOPPED`, `UNCLEAR`, `CANCELLED` |
+| Batch | `PLANNED`, `WRITING`, `PROVING_CANDIDATE`, `COMMITTING`, `PROVING_RUNNING`, `DONE`, `STOPPED`, `UNCLEAR` |
+| Rule | `PLANNED`, `SKIPPED`, `INTENT`, `WRITTEN`, `REFUSED`, `UNCLEAR`, `PROVEN`, `TAKEN_BACK` |
+
+- Only `PROVEN` counts as disabled, enabled, deleted or created. `DONE` means no rule is `UNCLEAR`; skipped rules are named.
+- `UNCLEAR` never leaves by itself. It blocks every new job on that manager until a `security_admin` settles it with a reason,
+  after the read-only comparison Overwatch offers.
+- A cancelled job with a sent and unanswered request ends `UNCLEAR`, never `CANCELLED`.
+
+## 5. Approval
+
+The digest covers, in order: action, manager, target, credential reference, settings, the approved request lines, and per rule its
+UID, name, layer or owner group and content digest. The person types the number of rules. The approval lives 24 hours, is used
+once, and any change ends it. Between 08:00 and 20:00 it carries the business-hours confirmation. A delete within 7 days of the
+proven installation of the disable, or without a disable job, needs a reason of 5-500 characters.
+
+## 6. The run
+
+**Ledger first.** Before every request that changes something (lock, rule, commit, publish, discard) one row is committed: job,
+batch, rule, request id, SHA-256 of the request without secrets, attempt 1, "may have changed something". No row, no request.
+Answer, parsed result and time complete the row. **A changing request is never sent twice.** An answer that is lost, late or not
+understood is settled only by a read: the wanted state proves it, everything else is `UNCLEAR` and stops the job.
+
+**Copy first.** Before the first change of a batch every rule of it is stored encrypted: the vendor's full rule, position, nearest
+staying neighbours, old text. No copy, no change. One year; read by `security_admin`, each read audited.
+
+### 6.1 Palo Alto batch
+1. P1, then P2. Stop if our account has a pending change, the device group has any pending change, or any commit lock or
+   configuration lock covers it (a lock of our own account without this job's text counts as foreign).
+2. P4 add, with the job's text. Read the locks again: ours must be listed.
+3. P3 candidate and running, whole rulebase. A rule whose name, UUID or content digest differs from the approval is `SKIPPED`.
+4. Copies. Then per rule ledger, P5 (or P6, P7, P8).
+5. P3 candidate once: every written rule as wanted, every other rule byte-equal to step 3, same order. A difference stops the
+   job before the commit; the lock stays.
+6. P9; its job is read every 5 seconds up to the set time. Only `FIN` and `OK` is success. No job number or no end is `UNCLEAR`.
+7. P3 running: every rule proven by UUID, the rest unchanged. Then P4 remove, only our own lock.
+8. **Failed commit:** the lock stays, state `WAITING_FOR_PERSON`, one mail. "Commit again" repeats steps 5-7 with a new ledger
+   row. "Take back" sends P6 for the written rules (P8 for deleted ones), proves the candidate equals step 3, removes the lock.
+
+### 6.2 Check Point batch (one domain)
+1. C1 login with the job's session name; no earlier session is continued. Stop on a pending change of our session.
+2. C2: the layer still belongs to the package; positions and neighbours of the listed rules. Copies.
+3. Per rule: C2 read by UID and compare with the approval (`SKIPPED` if different or locked), ledger, C3 (or C4, C5, C6), check
+   the answer.
+4. C7 publish; its task is read every 2 seconds up to the set time. Only `succeeded` is success. A partial or missing end is
+   `UNCLEAR` and stops the job for every domain.
+5. C1 logout, new read-only C1 login, C2 per rule: `PROVEN`.
+6. Refused rule: skipped by name, the others go on until the "failed in a row" limit. Unclear rule or failed publish: C7
+   discard of **our own session only**, then a read that proves nothing was left.
+
+### 6.3 After a restart
+`ui2-change` sends nothing that changes. It reads the locks, the candidate and running rules or the task, shows what it found and
+waits: `WAITING_FOR_PERSON` if everything is proven, else `UNCLEAR`.
+
+## 7. Requests
+
+Values in `<>` come from the manager's own answer or the approved record, are escaped for their place, and never from the pasted
+text. Palo Alto: HTTPS POST to `/api/`, key in the header `X-PAN-KEY`. Check Point: HTTPS POST to `/web_api/<command>`, session id in
+`X-chkp-sid`. No redirect is followed. No automatic repeat, except the sign-in on the answer "too many logins" (15, 30, 60 s).
+
+`<RULES>` = `/config/devices/entry[@name='localhost.localdomain']/device-group/entry[@name='<DG>']/<pre|post>-rulebase/security/rules`
+
+| # | Request |
+|---|---|
+| P1 | `type=keygen` with user and password in the body |
+| P2 | `type=op`, `cmd` one of `<show><system><info/></system></show>`, `<check><pending-changes/></check>`, `<show><config><list><change-summary/></list></config></show>`, `<show><config-locks/></show>`, `<show><commit-locks/></show>`, `<show><jobs><id><N></id></jobs></show>` |
+| P3 | `type=config`, `action=get` or `action=show`, `xpath=<RULES>` or `<RULES>/entry[@name='<RULE>']` |
+| P4 | `type=op`, `vsys=<DG>`, `cmd` = `<request><config-lock><add><comment><JOB></comment></add></config-lock></request>` or `<request><config-lock><remove/></config-lock></request>` |
+| P5 | `type=config`, `action=set`, `xpath=<RULES>/entry[@name='<RULE>']`, `element=<disabled>yes</disabled>` and, unless the text does not fit, `<description><TEXT></description>` |
+| P6 | the same with `<disabled>no</disabled>` and the old description; a rule that had none gets `action=delete` on its `/description` |
+| P7 | `type=config`, `action=delete`, `xpath=<RULES>/entry[@name='<RULE>']` |
+| P8 | `type=config`, `action=set`, `xpath=<RULES>/entry[@name='<RULE>']`, `element=<stored content>`; then `action=move`, `where=before` or `after`, `dst=<neighbour>` |
+| P9 | `type=commit`, `action=partial`, `cmd=<commit><partial><admin><member><OUR ACCOUNT></member></admin><device-group><member><DG></member></device-group></partial></commit>` |
+| C1 | `login` `{user, password, domain, read-only, continue-last-session: false, session-name, session-description}`; `logout` `{}` |
+| C2 | `show-access-rule` `{layer, uid, details-level: "full"}`; `show-access-rulebase` `{uid: <LAYER>, limit: 500, offset, details-level: "standard"}`; `show-package` `{name}`; `show-task` `{task-id, details-level: "full"}` |
+| C3 | `set-access-rule` `{layer, uid, enabled: false, comments}` |
+| C4 | `set-access-rule` `{layer, uid, enabled: true, comments: <old text>}` |
+| C5 | `delete-access-rule` `{layer, uid}` |
+| C6 | `add-access-rule` `{layer, position: {below or above: <neighbour UID>}, <stored fields>}` |
+| C7 | `publish` `{}`; `discard` `{}` |
+
+Against the record's section 3: `show-access-rulebase` is named in C2 (the script uses it; the place of a rule comes from it) and the
+removal of a description that was not there before in P6. The Product Owner saw the P6 part when he approved it.
+
+Times: sign-in 60 s, read 120 s, change 60 s; commit or publish as set (15-60 min). Class: P1-P3, C1-C2 `CLASS_0_READ`, the rest
+`CLASS_3_CONFIGURATION_WRITE`.
+
+## 8. Manager identity
+
+For these jobs the manager's leaf certificate is accepted once by a `security_admin` and pinned. No accepted pin or a different
+certificate ends the handshake before a password, key or request is sent. This does not change how collections connect.
+
+## 9. What is shown and kept
+
+`job_live_event` holds typed steps and parsed answers; the ledger holds the digests. Never kept or shown: passwords, API keys,
+session ids, raw replies (except the encrypted rule copy). Mails: started, batch committed, waiting for a person, stopped or
+unclear, finished; counts and a link only.
+
+## 10. Tests and the way to the first real rule
+
+1. **Simulator.** Both managers are simulated over real HTTPS with locks, pending changes, two accounts, slow and lost answers, and
+   state that survives a client crash. The order of requests of the Product Owner's scripts is the reference. The product's
+   client talks to it unchanged.
+2. **Must be proven there:** lost answer before and after the change; crash at every ledger row; foreign lock; foreign change
+   during the lock; name now owned by another UUID; failed, partial and never-ending commit and publish; switch off in the
+   middle; certificate changed; account without write right; "take back"; delete of a rule that was enabled again.
+3. **Real managers, each step on the Product Owner's word:** three rules made for the test that match no traffic (disable,
+   enable, disable, delete, create again), then 10, 100 and 500 real rules. One vendor at a time.
+4. Measured in step 3 and recorded here: what a Panorama lock stops; what the partial commit carries; the UUID after P8; the Check
+   Point comment limit; publish time at 10, 100, 500; whether the chosen account may write.

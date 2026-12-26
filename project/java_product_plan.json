@@ -482,6 +482,7 @@
     "verify_first_scheduled_mds_export_and_asa_saved_state": "agent_operations",
     "policy_install_p2_p4": "java_feature",
     "static_route_add_delete": "java_feature",
+    "rule_change_jobs": "java_feature",
     "asa_failover_execution": "java_feature",
     "fortigate_route_changes_via_fortimanager": "java_feature",
     "pan_change_actor_submitted_join_gap": "java_debt",

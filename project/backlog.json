@@ -1079,6 +1079,15 @@
       "priority": "P1",
       "target": "",
       "note": ""
+    },
+    {
+      "id": "rule_change_jobs",
+      "category": "operations",
+      "title": "Operations: rule change jobs (disable and delete a list of rules, watched live)",
+      "status": "in_progress",
+      "priority": "P1",
+      "target": "docs/design/RULE_CHANGE_JOBS_DESIGN_2026_12_26.md",
+      "note": ""
     }
   ]
 }

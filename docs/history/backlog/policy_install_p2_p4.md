@@ -9,3 +9,5 @@ status: planned · target: OPERATIONS_POLICY_INSTALL_CONTRACT_DRAFT_2026_11_17 (
 2026-12-18 (target pointer cleanup for GOV.ORCH.9 budget; full earlier target string preserved verbatim): OPERATIONS_POLICY_INSTALL_CONTRACT_DRAFT_2026_11_17 (DRAFT); blocked on GI-1..GI-10 measurements and a constitutional amendment
 
 2026-12-24 backlog truth: waits for PO decision. Constitutional amendment and GI-1..GI-10 measurements.
+
+2026-12-26 PO: the install module and its automation will be built later (P2), reached from rule change jobs. Design: docs/design/POLICY_INSTALL_MODULE_DESIGN_2026_12_26.md (DRAFT).
