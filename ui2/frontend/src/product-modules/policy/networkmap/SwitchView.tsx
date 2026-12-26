@@ -65,9 +65,12 @@ export function evidenceLine(data: TopologyMapResponse, middle: TopologyMiddle, 
 
 function cutLine(middle: TopologyMiddle): string | null {
   const c = middle.cut;
-  return c && (c.devices || c.gateways || c.attachments || c.links)
-    ? `Cut to the size limit: +${c.devices} more devices, +${c.gateways} more gateways, +${c.attachments} more firewall connections, +${c.links} more links are not shown.`
-    : null;
+  if (!c || !(c.devices || c.gateways || c.attachments || c.links || c.networks_of || c.next_hops)) return null;
+  const more = [
+    `+${c.devices} more devices`, `+${c.gateways} more gateways`, `+${c.attachments} more firewall connections`, `+${c.links} more links`,
+    c.networks_of ? `+${c.networks_of} more device networks` : null, c.next_hops ? `+${c.next_hops} more next hops` : null,
+  ].filter(Boolean).join(", ");
+  return `Cut to the size limit: ${more} are not shown.`;
 }
 
 const at = (x: number, y: number, width: number, height: number): CSSProperties =>
@@ -152,8 +155,10 @@ function DeviceBox({ model, placed, opacity, match, pointing }: {
   const names = placed.elsewhere.length
     ? `${placed.elsewhere.slice(0, BOX_NAMES).join(", ")}${placed.elsewhere.length > BOX_NAMES ? `, +${placed.elsewhere.length - BOX_NAMES} more` : ""}`
     : null;
+  const stands = count === 0 ? model.stands.get(device.id) ?? [] : [];
   const sub = [
     unknown ? `${plural(count, "firewall")} ${count === 1 ? "sends" : "send"} to it` : `${kindWord(device)} · ${hangsOn(model, device)}`,
+    stands.length ? `on ${stands[0].network ?? "network UNKNOWN"}${stands.length > 1 ? ` +${stands.length - 1} more` : ""}` : null,
     placed.linkedTo.length ? `linked to ${placed.linkedTo.join(", ")}` : null,
   ].filter(Boolean).join(" · ");
   // A searched gateway comes first, so that those shown include it.
@@ -199,11 +204,13 @@ function sideWords(model: SwitchModel, placed: PlacedSide, lined: boolean): { ti
   const linkedTo = [...new Set(model.links.flatMap((l) => (placed.deviceIds.includes(l.a) ? [l.b] : placed.deviceIds.includes(l.b) ? [l.a] : [])))]
     .filter((id) => !placed.deviceIds.includes(id)).map((id) => linkName(model.devices.get(id)!)).sort(byText);
   const where = lined ? "" : linkedTo.length ? ` · on ${linkedTo.join(", ")}` : " · no link known";
-  const full = [devices.map((d) => `${d.name} (${makeWord(d.vendor)})`).join(", "), where.replace(/^ · /, "")].filter(Boolean).join(" · ");
-  if (devices.length === 1) return { title: shortName(devices[0]), sub: `${kindWord(devices[0])} · ${marks}${where}`, full };
+  const full = [devices.map((d) => `${d.name} (${makeWord(d.vendor)})`).join(", "),
+    placed.network ? `on ${placed.network}` : where.replace(/^ · /, "")].filter(Boolean).join(" · ");
+  if (devices.length === 1 && !placed.network) return { title: shortName(devices[0]), sub: `${kindWord(devices[0])} · ${marks}${where}`, full };
   const pairs = devices.every((d) => d.members.length === 2 && !d.shown_together);
   const noun = placed.kind === "router" ? "router" : "load balancer";
-  return { title: plural(devices.length, pairs ? `${noun} pair` : noun), sub: `${marks}${where}`, full };
+  const title = plural(devices.length, pairs ? `${noun} pair` : noun);
+  return { title, sub: `${marks}${placed.network ? ` · ${placed.network}` : where}`, full };
 }
 
 /** The drawing: lines under, boxes over them, each pointable element a button. */
@@ -227,6 +234,24 @@ export function SwitchDrawing({ model, layout, target, focus, pointing, onSite }
     && (target.kind === "firewall" ? target.key === boxKey : target.kind === "gateway" ? target.port === port
       : target.kind === "device" && target.id === deviceId);
 
+  /** From what is pointed at to what holds its default next hop, where both are drawn: only while pointed at. */
+  const hopLines = useMemo(() => {
+    const ids = target?.kind === "device" ? [target.id] : target?.kind === "side" ? target.deviceIds : [];
+    const rectOf = (kind: "device" | "box", id: string) => (kind === "box" ? layout.firewalls.find((f) => f.key === id)
+      : layout.devices.find((d) => d.id === id) ?? layout.sides.find((s) => s.deviceIds.includes(id)));
+    const out = new Map<string, { x1: number; y1: number; x2: number; y2: number }>();
+    for (const id of ids) {
+      const from = rectOf("device", id);
+      for (const hop of model.nextHops.get(id) ?? []) {
+        const to = hop.isDefault && hop.holder ? rectOf(hop.holder.kind, hop.holder.id) : undefined;
+        if (from && to && from !== to) {
+          out.set(`hop:${id}:${hop.holder!.id}`, { x1: from.x + from.width / 2, y1: from.y + from.height / 2, x2: to.x + to.width / 2, y2: to.y + to.height / 2 });
+        }
+      }
+    }
+    return [...out];
+  }, [model, layout, target]);
+
   return (
     <>
       <svg aria-hidden="true" width={layout.width} height={layout.height} style={{ position: "absolute", inset: 0, pointerEvents: "none" }}>
@@ -235,6 +260,7 @@ export function SwitchDrawing({ model, layout, target, focus, pointing, onSite }
             strokeWidth={lit && lineLit(line.needs, line.any) ? 3.2 : 2.2} opacity={lineLit(line.needs, line.any) ? 1 : FADED}
             points={line.points.map((p) => p.join(",")).join(" ")} />
         ))}
+        {hopLines.map(([id, line]) => <line key={id} data-line={id} {...line} stroke={m3.success} strokeWidth={2.2} strokeDasharray="6 4" />)}
         {unknown.map((u) => <line key={u.id} data-line={u.id} x1={u.x1} y1={u.y1} x2={u.x2} y2={u.y2} stroke={m3.onSurface} strokeWidth={2.2} />)}
       </svg>
       {layout.devices.map((placed) => <DeviceBox key={placed.id} model={model} placed={placed} opacity={opacity} match={focus.match} pointing={pointing} />)}

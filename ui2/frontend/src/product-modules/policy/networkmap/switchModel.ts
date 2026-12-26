@@ -62,6 +62,24 @@ export interface FwBox {
 
 export interface DeviceLink { readonly a: string; readonly b: string; readonly records: number }
 
+/** A network of the map a read device stands on with an address of its own (`networks_of`). */
+export interface Stand {
+  readonly segmentId: string;
+  /** Null: the map answer names no prefix for it. */
+  readonly network: string | null;
+  readonly address: string;
+  readonly floating: boolean;
+  /** The firewall units on the network. */
+  readonly nodeIds: readonly string[];
+}
+
+/** A next hop of a read device's routes and, when known, what drawn thing holds it. */
+export interface NextHop {
+  readonly address: string;
+  readonly holder: { readonly kind: "device" | "box"; readonly id: string } | null;
+  readonly isDefault: boolean;
+}
+
 export interface SwitchModel {
   readonly boxes: readonly FwBox[];
   readonly boxByKey: ReadonlyMap<string, FwBox>;
@@ -73,6 +91,10 @@ export interface SwitchModel {
   readonly links: readonly DeviceLink[];
   /** middle device id -> keys of the firewall boxes connected to it, in box order. */
   readonly connected: ReadonlyMap<string, readonly string[]>;
+  /** middle device id -> the networks it stands on, the one of its default next hop first. */
+  readonly stands: ReadonlyMap<string, readonly Stand[]>;
+  /** middle device id -> its next hops. */
+  readonly nextHops: ReadonlyMap<string, readonly NextHop[]>;
 }
 
 /** The port a connection ends on: its gateway, or the device's "gateway unknown" port. */
@@ -139,9 +161,12 @@ export function buildSwitchModel(data: TopologyMapResponse, middle: TopologyMidd
       interfaceName: a.interface_name, routeCount: a.route_count, defaultRoute: a.default_route, records: gateway.records,
     });
   }
+  // A link no record says, only a read device's default next hop, is no permanent line: it is shown when pointed at.
+  const hopPairs = new Set((middle.next_hops ?? []).flatMap((h) => (h.default && h.holder_id
+    ? [`${h.device_id}|${h.holder_id}`, `${h.holder_id}|${h.device_id}`] : [])));
   const pairs = new Map<string, DeviceLink>();
   for (const link of middle.links) {
-    if (!devices.has(link.a)) continue;
+    if (!devices.has(link.a) || (link.records === 0 && hopPairs.has(`${link.a}|${link.b}`))) continue;
     if (devices.has(link.b)) {
       if (link.a === link.b) continue;
       const [a, b] = [link.a, link.b].sort(byText);
@@ -156,6 +181,43 @@ export function buildSwitchModel(data: TopologyMapResponse, middle: TopologyMidd
           routeCount: 0, defaultRoute: false, records: link.records,
         });
       }
+    }
+  }
+
+  const nextHops = new Map<string, NextHop[]>();
+  for (const h of middle.next_hops ?? []) {
+    if (!devices.has(h.device_id)) continue;
+    const box = h.holder_id ? keyOfNode.get(h.holder_id) ?? boxOfNode.get(h.holder_id) : undefined;
+    const holder = h.holder_id && devices.has(h.holder_id) ? { kind: "device" as const, id: h.holder_id }
+      : box ? { kind: "box" as const, id: box } : null;
+    const list = nextHops.get(h.device_id) ?? [];
+    list.push({ address: h.address, holder, isDefault: h.default });
+    nextHops.set(h.device_id, list);
+  }
+  const segments = new Map(data.networks.map((n) => [n.segment_id, n]));
+  const stands = new Map<string, Stand[]>();
+  for (const s of middle.networks_of ?? []) {
+    if (!devices.has(s.device_id)) continue;
+    const segment = segments.get(s.network_id);
+    const list = stands.get(s.device_id) ?? [];
+    list.push({ segmentId: s.network_id, network: segment?.network ?? null, address: s.address, floating: s.floating, nodeIds: segment?.node_ids ?? [] });
+    stands.set(s.device_id, list);
+  }
+  for (const [id, list] of stands) {
+    const gateways = (nextHops.get(id) ?? []).filter((h) => h.isDefault).map((h) => h.address);
+    const leads = (s: Stand) => gateways.some((a) => inNetwork(a, s.network));
+    list.sort((a, b) => Number(leads(b)) - Number(leads(a)) || byText(`${a.network ?? "~"}|${a.segmentId}`, `${b.network ?? "~"}|${b.segmentId}`));
+  }
+  // A switch or fabric that only stands in a network gets one line per network, to the device that holds its gateway.
+  for (const [id, list] of stands) {
+    const kind = devices.get(id)!.kind;
+    if ((kind !== "switch" && kind !== "aci") || [...pairs.values()].some((l) => l.a === id || l.b === id)
+      || [...connections.values()].some((cs) => cs.some((c) => c.deviceId === id))) continue;
+    for (const stand of list) {
+      const holder = [...gateways.values()].find((g) => g.network === stand.network && g.device_id !== id)?.device_id;
+      if (!holder) continue;
+      const [a, b] = [id, holder].sort(byText);
+      pairs.set(`${a}|${b}`, { a, b, records: 0 });
     }
   }
 
@@ -188,7 +250,17 @@ export function buildSwitchModel(data: TopologyMapResponse, middle: TopologyMidd
     }
   }
   const links = [...pairs.values()].sort((x, y) => byText(`${x.a}|${x.b}`, `${y.a}|${y.b}`));
-  return { boxes, boxByKey: new Map(boxes.map((b) => [b.key, b])), boxOfNode, devices, gateways, links, connected };
+  return { boxes, boxByKey: new Map(boxes.map((b) => [b.key, b])), boxOfNode, devices, gateways, links, connected, stands, nextHops };
+}
+
+/** Whether an IPv4 address lies in a prefix; false for anything that is not IPv4. */
+function inNetwork(address: string, network: string | null): boolean {
+  if (!network) return false;
+  const host = (text: string) => text.split("/")[0].split(".").reduce((n, part) => n * 256 + Number(part), 0);
+  const size = 2 ** (32 - Number(network.split("/")[1] ?? 32));
+  const a = host(address);
+  const n = host(network);
+  return Number.isFinite(a) && Number.isFinite(n) && Math.floor(a / size) === Math.floor(n / size);
 }
 
 // ---- names ----------------------------------------------------------------------------------------------------------
@@ -222,7 +294,7 @@ export function fitName(name: string, perLine: number): readonly string[] {
  */
 export function unplacedBalancers(model: SwitchModel): ReadonlySet<string> {
   const serves = (id: string) => !!model.connected.get(id)?.length;
-  return new Set([...model.devices.values()].filter((d) => d.kind === "load_balancer" && !serves(d.id) && !model.links.some((l) => {
+  return new Set([...model.devices.values()].filter((d) => d.kind === "load_balancer" && !serves(d.id) && !model.stands.has(d.id) && !model.links.some((l) => {
     const other = l.a === d.id ? l.b : l.b === d.id ? l.a : null;
     return other !== null && (model.devices.get(other)!.kind !== "load_balancer" || serves(other));
   })).map((d) => d.id));
@@ -254,6 +326,12 @@ export function siteGroups(model: SwitchModel): readonly SiteGroup[] {
       for (const key of model.connected.get(device.id) ?? []) {
         const s = model.boxByKey.get(key)!.site;
         if (s) votes.set(s, (votes.get(s) ?? 0) + 1);
+      }
+      if (!votes.size) {
+        for (const nodeId of (model.stands.get(device.id) ?? []).flatMap((s) => s.nodeIds)) {
+          const s = model.boxByKey.get(model.boxOfNode.get(nodeId) ?? "")?.site;
+          if (s) votes.set(s, (votes.get(s) ?? 0) + 1);
+        }
       }
       site = [...votes].sort((a, b) => b[1] - a[1] || byText(a[0], b[0]))[0]?.[0] ?? null;
     }

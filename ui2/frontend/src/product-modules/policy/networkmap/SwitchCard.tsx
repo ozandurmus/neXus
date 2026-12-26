@@ -121,6 +121,23 @@ function gatewayLine(g: TopologyMiddleGateway, device: TopologyMiddleDevice) {
   );
 }
 
+/** "192.0.2.64/27 as 192.0.2.66", one per network the device stands on. */
+export const standWords = (model: SwitchModel, id: string) => (model.stands.get(id) ?? [])
+  .map((s) => `${s.network ?? "network UNKNOWN"} as ${s.address}${s.floating ? " (floating)" : ""}`);
+
+/** "192.0.2.65 on SW-BRAVO": where the default route goes, and who holds that address when it is known. */
+export const defaultHopWords = (model: SwitchModel, id: string) => (model.nextHops.get(id) ?? []).filter((h) => h.isDefault)
+  .map((h) => `${h.address} on ${h.holder ? (h.holder.kind === "box" ? model.boxByKey.get(h.holder.id)!.name : model.devices.get(h.holder.id)!.name) : "a device not known"}`);
+
+const standLines = (model: SwitchModel, id: string): readonly string[] => {
+  const on = standWords(model, id);
+  const hops = defaultHopWords(model, id);
+  return [
+    ...(on.length ? [`on ${on.slice(0, SHORT_ROWS).join(", ")}${on.length > SHORT_ROWS ? `, +${on.length - SHORT_ROWS} more networks` : ""}`] : []),
+    ...(hops.length ? [`default next hop ${hops.slice(0, SHORT_ROWS).join(", ")}${hops.length > SHORT_ROWS ? `, +${hops.length - SHORT_ROWS} more` : ""}`] : []),
+  ];
+};
+
 function DeviceBody({ model, device }: { readonly model: SwitchModel; readonly device: TopologyMiddleDevice }) {
   const gateways = [...model.gateways.values()].filter((g) => g.device_id === device.id);
   const linked = model.links.filter((l) => l.a === device.id || l.b === device.id)
@@ -134,6 +151,7 @@ function DeviceBody({ model, device }: { readonly model: SwitchModel; readonly d
       <Line>{holderWords(device, device.records)}</Line>
       {gateways.length ? <Box component="ul" sx={{ m: 0, pl: 2 }}>{gateways.slice(0, CARD_ROWS).map((g) => gatewayLine(g, device))}</Box> : null}
       <More n={gateways.length - CARD_ROWS} what="gateways" />
+      {standLines(model, device.id).map((line) => <Line key={line}>{line}</Line>)}
       {linked.length ? <Line>Linked to {linked.slice(0, CARD_ROWS).join(", ")}</Line> : null}
       <More n={linked.length - CARD_ROWS} what="linked devices" />
     </>
@@ -144,7 +162,9 @@ export function cardTitle(model: SwitchModel, target: SwitchTarget): string {
   if (target.kind === "gateway") return `gateway ${model.gateways.get(target.port)?.address ?? "unknown"}`;
   if (target.kind === "firewall") return model.boxByKey.get(target.key)?.name ?? "Not on the map";
   if (target.kind === "device") return model.devices.get(target.id)?.name ?? "Not on the map";
-  return target.deviceIds.length === 1 ? model.devices.get(target.deviceIds[0])!.name : `${target.deviceIds.length} devices`;
+  if (target.deviceIds.length === 1) return model.devices.get(target.deviceIds[0])!.name;
+  const balancers = target.deviceIds.every((id) => model.devices.get(id)!.kind === "load_balancer");
+  return `${target.deviceIds.length} ${balancers ? "load balancers" : "devices"}`;
 }
 
 /** The full account of what is kept, inside the side panel. A group of devices offers each one's own panel. */
@@ -229,10 +249,13 @@ export function shortLines(model: SwitchModel, target: SwitchTarget): readonly s
       deviceLine(model, device),
       ...(device.members.length > 1 ? [device.members.join(", ")] : []),
       ...(device.shown_together ? [SHOWN_TOGETHER] : []),
+      ...standLines(model, device.id),
     ];
   }
   const devices = target.deviceIds.map((id) => model.devices.get(id)!);
-  return [...devices.slice(0, SHORT_ROWS).map((d) => `${d.name}: ${[kindWord(d), vendorOf(d)].filter(Boolean).join(" · ")}`), ...more(devices.length, "devices")];
+  return [...devices.slice(0, SHORT_ROWS).flatMap((d) => [
+    `${d.name}: ${[kindWord(d), vendorOf(d), d.members.length > 1 ? d.members.join(", ") : null].filter(Boolean).join(" · ")}`, ...standLines(model, d.id),
+  ]), ...more(devices.length, "devices")];
 }
 
 export function HoverCard({ model, target, note, place }: {
