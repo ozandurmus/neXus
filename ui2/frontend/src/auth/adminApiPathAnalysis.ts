@@ -486,7 +486,32 @@ export interface TopologyMiddle {
     readonly same_addresses: number;
     readonly addresses: number;
   }[];
-  readonly cut: { readonly devices: number; readonly gateways: number; readonly attachments: number; readonly links: number };
+  /** A read device stands on a map network with this address of its own; absent on an older server, as the next two. */
+  readonly networks_of?: readonly {
+    readonly device_id: string;
+    readonly network_id: string;
+    readonly address: string;
+    readonly evidence: string;
+    readonly floating: boolean;
+  }[];
+  /** Next hops of the read devices' own routes; `holder_id` is a middle id, a map node id, or null: not known. */
+  readonly next_hops?: readonly {
+    readonly device_id: string;
+    readonly address: string;
+    readonly holder_id: string | null;
+    readonly default: boolean;
+  }[];
+  /** Read devices by kind: `read` is `drawn` plus the counts of `not_drawn`, keyed by a closed reason. */
+  readonly coverage?: readonly {
+    readonly kind: string;
+    readonly read: number;
+    readonly drawn: number;
+    readonly not_drawn: Readonly<Record<string, number>>;
+  }[];
+  readonly cut: {
+    readonly devices: number; readonly gateways: number; readonly attachments: number; readonly links: number;
+    readonly networks_of?: number; readonly next_hops?: number;
+  };
 }
 export interface TopologyMapResponse {
   readonly status: "BUILT" | "NOT_BUILT" | string;

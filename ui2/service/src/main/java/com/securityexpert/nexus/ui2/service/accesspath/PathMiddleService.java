@@ -37,7 +37,7 @@ public final class PathMiddleService implements MapMiddleSource {
 
     static final int MAX_RECORDS = 2_000;
     /** Vendor words that are products, though the closed-word rule would refuse them. */
-    private static final Set<String> PRODUCTS = Set.of("f5", "f5 networks", "citrix_adc");
+    private static final Set<String> PRODUCTS = Set.of("f5", "f5 networks", "f5_bigip", "citrix_adc");
 
     private static final Logger LOG = LoggerFactory.getLogger(PathMiddleService.class);
 
@@ -176,11 +176,38 @@ public final class PathMiddleService implements MapMiddleSource {
             row.put("addresses", c.addresses());
             return row;
         }).toList());
+        out.put("networks_of", r.networksOf().stream().map(n -> {
+            Map<String, Object> row = new LinkedHashMap<>();
+            row.put("device_id", n.deviceId());
+            row.put("network_id", text.apply(n.networkId()));
+            row.put("address", n.address());
+            row.put("evidence", n.evidence());
+            row.put("floating", n.floating());
+            return row;
+        }).toList());
+        out.put("next_hops", r.nextHops().stream().map(n -> {
+            Map<String, Object> row = new LinkedHashMap<>();
+            row.put("device_id", n.deviceId());
+            row.put("address", n.address());
+            row.put("holder_id", text.apply(n.holderId()));
+            row.put("default", n.defaultRoute());
+            return row;
+        }).toList());
+        out.put("coverage", r.coverage().stream().map(c -> {
+            Map<String, Object> row = new LinkedHashMap<>();
+            row.put("kind", c.kind());
+            row.put("read", c.read());
+            row.put("drawn", c.drawn());
+            row.put("not_drawn", c.notDrawn());
+            return row;
+        }).toList());
         Map<String, Object> cut = new LinkedHashMap<>();
         cut.put("devices", r.cut().devices());
         cut.put("gateways", r.cut().gateways());
         cut.put("attachments", r.cut().attachments());
         cut.put("links", r.cut().links());
+        cut.put("networks_of", r.networksOfCut());
+        cut.put("next_hops", r.nextHopsCut());
         out.put("unheld", r.unheld().stream().map(u -> {
             Map<String, Object> row = new LinkedHashMap<>();
             row.put("address", u.address());

@@ -98,6 +98,9 @@ function estate(): TopologyMapResponse {
     ],
     unit_sites: nodes.map((n) => ({ node_id: n.node_id, site: n.node_id.startsWith("n-s") && n.node_id !== "n-sb" ? "South" : "North" })),
     standby_copies: [{ node_ids: ["n-sb"], of_node_ids: ["n-a1"], same_addresses: 3, addresses: 4 }],
+    networks_of: [{ device_id: "md-s", network_id: "ts-s", address: "192.0.2.161", evidence: "DEVICE_READ", floating: false }],
+    next_hops: [{ device_id: "md-s", address: "192.0.2.171", holder_id: "n-s1", default: true }],
+    coverage: [{ kind: "switch", read: 2, drawn: 1, not_drawn: { NO_NETWORK_IN_MAP: 1 } }],
     cut: { devices: 0, gateways: 0, attachments: 0, links: 0 },
   };
   return {

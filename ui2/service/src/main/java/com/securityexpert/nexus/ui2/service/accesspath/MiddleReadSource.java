@@ -7,9 +7,9 @@ import java.util.Optional;
 import com.securityexpert.nexus.ui2.service.pathanalysis.topology.Ipv4Prefix;
 
 /**
- * The gateway addresses the switches, ACI fabrics and load balancers that were read say they hold themselves. For the
- * drawing of the Network map only; nothing in it is an input to the path engine, and it does not depend on whether
- * switches or fabrics are routing nodes of the graph.
+ * What the switches, ACI fabrics and load balancers that were read say about themselves: the addresses they hold and the
+ * next hops they forward to. For the drawing of the Network map only; nothing in it is an input to the path engine, and
+ * it does not depend on whether switches or fabrics are routing nodes of the graph.
  */
 public interface MiddleReadSource {
 
@@ -26,23 +26,42 @@ public interface MiddleReadSource {
         }
     };
 
-    /** {@code hsrpGroup} is set for an HSRP virtual address and null for every other address. */
-    record Held(Ipv4Prefix.HostAddress address, Integer hsrpGroup) {
+    /**
+     * {@code hsrpGroup} is set for an HSRP virtual address and null for every other address. {@code floating}: a self
+     * address the read marks as moving between the units of a pair. {@code virtualServer}: an address a service is offered
+     * on; it is held, but it does not say in which network the device stands.
+     */
+    record Held(Ipv4Prefix.HostAddress address, Integer hsrpGroup, boolean floating, boolean virtualServer) {
+        public Held(Ipv4Prefix.HostAddress address, Integer hsrpGroup) {
+            this(address, hsrpGroup, false, false);
+        }
+    }
+
+    /** A next hop of the device's own routes; {@code defaultRoute}: at least one default route uses it. */
+    record NextHop(String address, boolean defaultRoute) {
     }
 
     /**
      * One read device. {@code kind} is a {@link PathMiddle} device kind; {@code readAt} is the age of the oldest read
-     * behind {@code addresses}.
+     * behind {@code addresses} and {@code nextHops}. {@code otherDomain}: addresses left out because they are of another
+     * route domain than the default one, which are never compared with addresses of other domains.
      */
-    record Read(String deviceId, String kind, String vendor, Optional<String> name, Instant readAt, List<Held> addresses) {
+    record Read(String deviceId, String kind, String vendor, Optional<String> name, Instant readAt, List<Held> addresses,
+            List<NextHop> nextHops, int otherDomain) {
         public Read {
             addresses = List.copyOf(addresses);
+            nextHops = List.copyOf(nextHops);
+        }
+
+        public Read(String deviceId, String kind, String vendor, Optional<String> name, Instant readAt,
+                List<Held> addresses) {
+            this(deviceId, kind, vendor, name, readAt, addresses, List.of(), 0);
         }
     }
 
     /** Changes when a read or a listed device does; the drawing is computed again then. */
     String stamp();
 
-    /** The read devices that hold at least one address. */
+    /** The devices that were read, also those that hold no usable address: they are counted. */
     List<Read> load();
 }
