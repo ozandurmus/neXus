@@ -91,6 +91,13 @@ public final class ActionRegistry {
      * grants no write: the change itself has no action yet.
      */
     public static final String CHANGE_RULE_LIST_RESOLVE = "change_rule_list_resolve";
+    /**
+     * Rule change jobs up to the check (RULE_CHANGE_JOBS_CONTRACT_2026_12_26.md section 2): read (aiview masked), prepare
+     * (create, change, tick, cancel) and export the checked list. None grants a write to a manager.
+     */
+    public static final String CHANGE_RULE_JOB_READ = "change_rule_job_read";
+    public static final String CHANGE_RULE_JOB_WRITE = "change_rule_job_write";
+    public static final String CHANGE_RULE_JOB_EXPORT = "change_rule_job_export";
     public static final String POLICY_READ = "policy_read";
     /**
      * Policy Change Investigation (POLICY_CHANGE_INVESTIGATION_CONTRACT_2026_12_16.md section 4, FROZEN 2026-12-16; PO PCI-1,
@@ -604,6 +611,12 @@ public final class ActionRegistry {
                 java.util.Set.of(RoleToken.OPERATION_ADMIN, RoleToken.REPLAY_VIEWER)));
         register(new ActionDescriptor(CHANGE_RULE_LIST_RESOLVE, true, Optional.of(RoleToken.SECURITY_ADMIN),
                 java.util.Set.of(RoleToken.OPERATION_ADMIN, RoleToken.REPLAY_VIEWER)));
+        register(new ActionDescriptor(CHANGE_RULE_JOB_READ, true, Optional.of(RoleToken.SECURITY_ADMIN),
+                java.util.Set.of(RoleToken.OPERATION_ADMIN, RoleToken.REPLAY_VIEWER)));
+        register(new ActionDescriptor(CHANGE_RULE_JOB_WRITE, true, Optional.of(RoleToken.SECURITY_ADMIN),
+                java.util.Set.of(RoleToken.OPERATION_ADMIN)));
+        register(new ActionDescriptor(CHANGE_RULE_JOB_EXPORT, true, Optional.of(RoleToken.SECURITY_ADMIN),
+                java.util.Set.of(RoleToken.OPERATION_ADMIN)));
         register(new ActionDescriptor(ACCESS_PATH_SETTINGS, true, Optional.of(RoleToken.SECURITY_ADMIN)));
         register(new ActionDescriptor(ACCESS_PATH_SETTINGS_TEST, true, Optional.of(RoleToken.SECURITY_ADMIN)));
         register(new ActionDescriptor(OVERVIEW_ATTENTION_SETTINGS_WRITE, true, Optional.of(RoleToken.SECURITY_ADMIN)));

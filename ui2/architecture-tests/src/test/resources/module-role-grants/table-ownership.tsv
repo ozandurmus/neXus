@@ -136,6 +136,10 @@ switch_config_version	devices	OWNED	service,inventory,worker_general	V445; grant
 manager_read_pause	devices	OWNED	service	V458; granted by its own migration; written and listed by the service; other roles ask the SECURITY DEFINER functions
 policy_rule_index_policy	policy	OWNED	service	V460; granted by its own migration; written by the snapshot trigger only, read by the rule list
 policy_rule_index	policy	OWNED	service	V460; granted by its own migration; written by the snapshot trigger only, read by the rule list
+rule_change_job	policy	OWNED	service	V463; granted by its own migration; written and read by the rule change job routes
+rule_change_part	policy	OWNED	service	V463; granted by its own migration; written and read by the rule change job routes
+rule_change_item	policy	OWNED	service	V463; granted by its own migration; written and read by the rule change job routes
+rule_change_export	policy	OWNED	service	V463; granted by its own migration; written and read by the rule change job routes
 job_live_event	platform-shared	SHARED	service,policy,worker_general	V461; granted by its own migration; written by the running job, read by the live view route; pruned through ui2_job_live_event_prune()
 rule_change_account_permission	platform-shared	OWNED	service	V462; granted by its own migration; ui2_change reads it through ui2_apply_change_role_grants
 rule_change_manager_certificate	platform-shared	OWNED	service	V462; granted by its own migration; ui2_change reads it through ui2_apply_change_role_grants

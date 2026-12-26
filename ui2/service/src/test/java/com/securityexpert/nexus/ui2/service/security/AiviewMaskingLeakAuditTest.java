@@ -97,6 +97,9 @@ class AiviewMaskingLeakAuditTest {
             // pseudonyms of the policy screens, an unmatched pasted line is withheld (RuleListView); the advice refuses an
             // unmasked body
             "RuleListResponse",
+            // Rule change jobs (2026-12-26): the same pseudonyms, object names and free text withheld (RuleChangeJobView);
+            // the advice refuses an unmasked body
+            "RuleChangeJobResponse",
             // counts and closed vocabularies only (no names, addresses, serials or users)
             "Stats", "Facets", "TranscriptHealth");
 
