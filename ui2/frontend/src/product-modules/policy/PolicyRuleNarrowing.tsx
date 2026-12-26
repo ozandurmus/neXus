@@ -110,7 +110,7 @@ export function NarrowingChoice({ narrowing, selected, onSelect }: {
     </RadioGroup>
     {narrowing.recommended === "" && <Typography variant="body2" sx={{ mt: 0.5 }}>
       {narrowing.options.some(option => option.available)
-        ? "Overwatch recommends none of these. Choose one yourself or review the rule by hand."
-        : "None of these is available. Review the rule by hand."}</Typography>}
+        ? "Overwatch recommends none of these. Choose one yourself."
+        : "None of these is available; each line says why. Analyse a shorter period or fewer rows."}</Typography>}
   </>;
 }

@@ -358,7 +358,8 @@ it("shows the planned rules of an uploaded-log run and approves the one broad ru
   await open();
   const table = await screen.findByRole("table", { name: "Planned rules" });
   expect(within(table).getByText("198.51.100.10/32")).toBeInTheDocument();
-  expect(screen.getByText(/Traffic on 40 days · 3 observed .* covered · 1 left out/)).toBeInTheDocument();
+  expect(screen.getByText("The log has traffic on 40 days. A cleanup run normally asks for 90.")).toBeInTheDocument();
+  expect(screen.getByText(/3 observed .* covered · 1 left out/)).toBeInTheDocument();
   expect(screen.getByText(/Part of the observed traffic is left out/)).toBeInTheDocument();
   expect(screen.getByText(/Too few days with traffic/)).toBeInTheDocument();
   expect(screen.getByText("Reason given: Synthetic reason for the test")).toBeInTheDocument();
@@ -367,6 +368,18 @@ it("shows the planned rules of an uploaded-log run and approves the one broad ru
   await waitFor(() => expect(approve).toBeEnabled());
   fireEvent.click(approve);
   await waitFor(() => expect(sent(fetchMock, "/approve-stage")).toEqual({ stage: 1, selections: [{ ruleId: "r7", option: "NARROW_RULE" }] }));
+});
+
+// Product Owner, 2026-12-25, Q31 (a), condition 1: the approver reads the days of the log, and never 0 for an unknown number.
+it.each<[number | null, string]>([
+  [null, "It is not known on how many days the log has traffic. A cleanup run normally asks for 90."],
+  [0, "It is not known on how many days the log has traffic. A cleanup run normally asks for 90."],
+  [1, "The log has traffic on 1 day. A cleanup run normally asks for 90."],
+  [120, "The log has traffic on 120 days."],
+])("tells the approver about %s days with traffic", async (observedDays, words) => {
+  mount(uploaded({ candidatesTotal: 1, narrowCandidates: [{ ...uploadedCandidate, observedDays }], excluded: {} }));
+  await open();
+  expect(await screen.findByText(words)).toBeInTheDocument();
 });
 
 it("says why a stored choice can no longer be used", async () => {

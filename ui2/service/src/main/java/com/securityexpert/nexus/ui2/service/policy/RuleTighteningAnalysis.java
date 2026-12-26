@@ -341,22 +341,30 @@ final class RuleTighteningAnalysis {
     }
     private static String service(long key) { return key >= RuleTightening.UDP_OFFSET ? "udp/" + (key - RuleTightening.UDP_OFFSET) : "tcp/" + key; }
 
-    /** The proposed rules with what each one rests on. The rules partition the relations, so a relation counts in exactly one rule. */
+    /**
+     * The proposed rules with what each one rests on. The rules partition the relations, so a relation counts in exactly one rule.
+     * Call only with validated rules: every combination of a rule was observed, so walking them ends after at most one per relation,
+     * and no relation has to be looked up in every rule.
+     */
     private static List<Map<String, Object>> view(List<Proposed> rules, Map<Flow, Seen> flows) {
-        var boxes = new ArrayList<List<List<PolicyInsightsObservedNarrower.Range>>>(); var totals = new ArrayList<Seen>(); long[] relations = new long[rules.size()];
         var kinds = PolicyInsightsObservedNarrower.Dimension.values();
-        for (Proposed rule : rules) {
-            var cells = new ArrayList<List<PolicyInsightsObservedNarrower.Range>>();
+        var owner = new HashMap<Flow, Integer>(); var totals = new ArrayList<Seen>(rules.size()); long[] relations = new long[rules.size()];
+        for (int r = 0; r < rules.size(); r++) {
+            Proposed rule = rules.get(r);
+            var cells = new ArrayList<List<PolicyInsightsObservedNarrower.Range>>(3);
             for (int i = 0; i < 3; i++) {
                 var kind = kinds[i];
                 cells.add((i == 0 ? rule.source() : i == 1 ? rule.destination() : rule.service()).stream().map(e -> PolicyInsightsObservedNarrowerFacts.parse(kind, e)).toList());
             }
-            boxes.add(cells); totals.add(new Seen());
+            for (var s : cells.get(0)) for (long source = s.start(); source <= s.end(); source++)
+                for (var d : cells.get(1)) for (long destination = d.start(); destination <= d.end(); destination++)
+                    for (var v : cells.get(2)) for (long service = v.start(); service <= v.end(); service++)
+                        owner.putIfAbsent(new Flow(source, destination, service), r);
+            totals.add(new Seen());
         }
         flows.forEach((flow, seen) -> {
-            for (int i = 0; i < boxes.size(); i++) if (in(boxes.get(i).get(0), flow.source()) && in(boxes.get(i).get(1), flow.destination()) && in(boxes.get(i).get(2), flow.service())) {
-                relations[i]++; totals.get(i).add(seen); break;
-            }
+            int r = owner.get(flow);
+            relations[r]++; totals.get(r).add(seen);
         });
         var out = new ArrayList<Map<String, Object>>();
         for (int i = 0; i < rules.size(); i++) {
@@ -370,9 +378,5 @@ final class RuleTighteningAnalysis {
     static void basis(Map<String, Object> view, long relations, Seen total) {
         view.put("distinctFlows", relations); view.put("flowCount", total.count);
         view.put("firstSeen", total.first == null ? "" : total.first.toString()); view.put("lastSeen", total.last == null ? "" : total.last.toString());
-    }
-    private static boolean in(List<PolicyInsightsObservedNarrower.Range> ranges, long value) {
-        for (var r : ranges) if (value >= r.start() && value <= r.end()) return true;
-        return false;
     }
 }

@@ -31,6 +31,7 @@ final class RuleTighteningValidator {
     private RuleTighteningValidator() {}
     static final String PASS = "PASS", FAIL = "FAIL", INDETERMINATE = "INDETERMINATE";
     static final String INSIDE_ORIGINAL = "INSIDE_ORIGINAL_RULE", NO_NEW_COMBINATION = "NO_UNOBSERVED_COMBINATION", OBSERVED_KEPT = "OBSERVED_TRAFFIC_KEPT";
+    /** The work one proposed rule may take to be shown inside the original rule. */
     private static final int WORK = 5_000_000;
 
     /** {@code counterexample} is null unless the result is FAIL (and always from {@link #validateCells}); {@code rule} is the 1-based proposed rule, 0 when none applies. */
@@ -81,8 +82,8 @@ final class RuleTighteningValidator {
     }
 
     private static Check insideCells(List<List<List<Range>>> rules, boolean[] narrowed, Box original) {
-        var budget = new Budget(WORK);
         for (int i = 0; i < rules.size(); i++) {
+            var budget = new Budget(WORK);
             var cells = rules.get(i);
             List<Dim> dims = new ArrayList<>(original.dims());
             for (int cell = 0; cell < 3; cell++)
@@ -107,8 +108,8 @@ final class RuleTighteningValidator {
     }
 
     private static Check inside(List<List<List<Range>>> rules, Box original) {
-        var budget = new Budget(WORK);
         for (int i = 0; i < rules.size(); i++) {
+            var budget = new Budget(WORK);
             var cells = rules.get(i);
             var box = new Box(List.of(new Dim(false, Map.of("ipv4", cells.get(0))), new Dim(false, Map.of("ipv4", cells.get(1))),
                 new Dim(false, families(cells.get(2))), original.dims().get(3)));
@@ -169,15 +170,27 @@ final class RuleTighteningValidator {
         List<Range> out = new ArrayList<>();
         for (String entry : entries) {
             int slash = entry.indexOf('/');
-            long prefix = number(entry.substring(slash + 1), 32), address = 0;
-            String[] octets = entry.substring(0, slash).split("\\.", -1);
-            if (octets.length != 4) throw new IllegalArgumentException("address entry");
-            for (String octet : octets) address = address * 256 + number(octet, 255);
+            if (slash < 0) {
+                int dash = entry.indexOf('-');
+                long first = address(dash < 0 ? entry : entry.substring(0, dash)), last = dash < 0 ? first : address(entry.substring(dash + 1));
+                if (last < first) throw new IllegalArgumentException("address entry");
+                out.add(new Range(first, last));
+                continue;
+            }
+            long prefix = number(entry.substring(slash + 1), 32), address = address(entry.substring(0, slash));
             long last = address + (1L << (32 - prefix)) - 1;
             if ((address & (last - address)) != 0) throw new IllegalArgumentException("address entry");
             out.add(new Range(address, last));
         }
         return sorted(out);
+    }
+
+    private static long address(String text) {
+        String[] octets = text.split("\\.", -1);
+        if (octets.length != 4) throw new IllegalArgumentException("address entry");
+        long address = 0;
+        for (String octet : octets) address = address * 256 + number(octet, 255);
+        return address;
     }
 
     private static List<Range> services(List<String> entries) {

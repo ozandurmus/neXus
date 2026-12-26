@@ -22,9 +22,14 @@ The relation is still complete while an uploaded log is read. This design uses i
 |---|---|---|
 | Eligibility | `RuleTighteningAnalysis` | Check Point or Palo Alto, rule-complete snapshot, enabled allow rule, every cell resolved. Anything else is `NOT_ELIGIBLE` with a reason |
 | Attribution | `RuleTighteningAnalysis` | Only the log's own rule identity (id, uuid, or a name one rule has; surrounding spaces ignored). The lookup engine does not guess. When the action column is mapped, only accept words count and known drop words are left out; `encrypt` and `decrypt` are not accepted |
-| Synthesis | `RuleTightening` | Two rules join only when equal in two of three cells. Six join orders, smallest result, fixed tie-break. Not a proven global minimum |
+| Synthesis | `RuleTightening` | Two rules join only when equal in two of three cells. Six join orders, smallest result, fixed tie-break. Not a proven global minimum. Entries are written as below |
 | Validation | `RuleTighteningValidator` | Reads the written entries again and looks for a counterexample: outside the original rule, a combination that was not observed, an observed relation that is lost |
 | Later rules | `RuleTighteningDownstream` | Which allow rules below would still pass the traffic once the broad rule is removed |
+
+**Entries** (wish of the person running the contributor seat, 2026-12-26). One run of consecutive observed addresses is one entry,
+`192.0.2.10-192.0.2.20`; a single address has no suffix, `192.0.2.10`; a run that happens to be a whole subnet is a range too. A
+gap is never bridged. Services are `tcp/80-90` and `udp/53`. This holds for `proposedRules`, `singleRule` and the `narrowing`
+options; the usage ledger's stored value sets and I14 keep CIDR blocks, and every reader of entries accepts CIDR as well.
 
 ## 3. Answers
 
@@ -96,8 +101,13 @@ remains the answer is `NO_TRAFFIC_OBSERVED` with `ONLY_UNANSWERED_FLOWS`. The fl
 
 ## 4. Limits
 
-Defaults: 200,000 distinct relations, 50 proposed rules (`maxRules` 1 to 500), 200 entries per cell, 30 days. Upload limits are those
-of the offline analysis. The rule and entry limits apply to each option of `narrowing` on its own.
+Defaults: 200,000 distinct relations, 500 proposed rules (`maxRules` 1 to 500), 200 entries (ranges) per cell, 30 days. Upload limits
+are those of the offline analysis. The rule and entry limits apply to each option of `narrowing` on its own.
+
+Wish of the person running the contributor seat, 2026-12-26: a result of more than 50 rules is computed, validated, shown, exported
+and tickable like any other (the default was 50), and no text tells the person to do a large result by hand; it says to choose a
+smaller part where one is available, or to analyse a shorter period or fewer rows. The screen shows the number of rules in a
+scrolling table. The plan text of a send to approval stays at 2000 characters: a longer choice is refused, and fewer rules are ticked.
 
 ## 5. Not covered
 
@@ -123,20 +133,21 @@ Notes for the review:
 
 - The stored I14 counts and `DEFINITION_VERSION` are unchanged; no migration.
 - The button is shown on the detail of a broad rule (I6) and on the Overview of the ordinary rule detail of a High or Medium rule that is an enabled allow rule of a completely collected Check Point or Palo Alto security rulebase.
-- A chosen result is exported as CSV. While rules can be ticked, the file holds only the ticked rules, with their screen numbers. Sending it into a cleanup run is section 7 and is switched off.
+- A chosen result is exported as CSV. While rules can be ticked, the file holds only the ticked rules, with their screen numbers. Sending it into a cleanup run is section 7.
 
 ## 7. Sending a choice into a cleanup run (draft)
 
-**Switch:** `ui2.policy-cleanup.uploaded-log-narrowing`, default off, separate from `usage-ledger-validated`. While off the route
-answers 409 `UPLOADED_LOG_NARROWING_OFF` without reading the file.
+**Switch:** `ui2.policy-cleanup.uploaded-log-narrowing`, default on, separate from `usage-ledger-validated`. An installation can
+turn it off; while off the route answers 409 `UPLOADED_LOG_NARROWING_OFF` without reading the file.
 
 **Route:** `POST /api/v2/policy/policies/{id}/rule-tightening/cleanup-run`, the body of section 2 plus `choice` (`SEVERAL` or
-`SINGLE`), `positions` (only for `SEVERAL`), `reason` (10 to 2000 characters, required when the evidence has gaps) and optionally
+`SINGLE`), `positions` (only for `SEVERAL`), `reason` (10 to 2000 characters, always required) and optionally
 `waitDays`. It needs `policy_offline_write` and `policy_proposal_write`. The server computes the result again from the file; the body
 also carries `resultSha256` of the answer the operator chose from (broad rule id and hashes, offered rules, single rule), and another
 digest is refused with 409 `RESULT_CHANGED`. A broad rule whose objects cannot be resolved is refused with `OBJECTS_NOT_RESOLVED`,
 because a later change of them would not be seen. Gaps do
-not block; they are shown and the reason is kept (decision of the person running the contributor seat, 2026-12-24).
+not block; they are shown and the reason is kept. The dialog and the run's selection view say on how many days the log has
+traffic, that a cleanup run normally asks for 90 when it is fewer, and that the number is not known when the rows carry no time.
 
 **Stored:** one `policy_offline_analysis` record, mode `RULE_TIGHTENING_CHOICE`, without a migration: the broad rule's id and hashes,
 the choice, the chosen rules, covered and left out relations (`PARTIAL_COVERAGE`), the evidence, its gaps and the reason. It is not
@@ -158,5 +169,7 @@ unplanned new rule there: `DRIFTED`. A planned rule twice: `AMBIGUOUS`. Each new
 overridden. An uploaded log is not the usage ledger: while the ledger holds no log of the broad rule the gate says `LOGS_UNKNOWN`,
 and only an override with a reason passes it.
 
-**Open for the Product Owner:** the frozen cleanup design (12.3, Flow 9b, Q31) allows narrowing only from the validated usage ledger
-with at least 90 covered days. May an uploaded log, possibly covering fewer days, be the evidence of a narrowing run?
+**Decision (Product Owner, 2026-12-25, Q31 answer (a), by poll; `seat/ozan` commit `03bf3d6bc`):** an uploaded traffic log may
+start a narrowing run, also when it covers less than 90 days, on two conditions: the gaps of the log are shown on the screen, and
+the user writes a reason before the run starts. The switch may be on by default. The frozen cleanup design (12.3, Flow 9b, Q31)
+still names only the validated usage ledger with at least 90 covered days.

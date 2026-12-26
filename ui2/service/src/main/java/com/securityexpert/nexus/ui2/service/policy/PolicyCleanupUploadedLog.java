@@ -43,7 +43,7 @@ final class PolicyCleanupUploadedLog {
         void delete(String analysisId, String actor);
     }
 
-    /** What the operator asked to send; {@code positions} and {@code reason} are null when not given. */
+    /** What the operator asked to send; {@code positions} and {@code reason} are null when not given (a reason is required). */
     record Request(String choice, String positions, String reason) {
     }
 
@@ -74,10 +74,9 @@ final class PolicyCleanupUploadedLog {
         if (!SEVERAL.equals(choice) && !SINGLE.equals(choice)) return refused(400, "CHOICE_INVALID", "The choice is SEVERAL or SINGLE.");
         List<String> gaps = result.get("evidenceGaps") instanceof List<?> list ? list.stream().map(String::valueOf).toList() : List.of();
         String reason = request.reason() == null || request.reason().isBlank() ? null : request.reason().strip();
-        if (reason == null && (!gaps.isEmpty() || "INSUFFICIENT_EVIDENCE".equals(status))) {
-            return refused(400, "REASON_REQUIRED", "The evidence has gaps; sending these rules needs a reason.");
-        }
-        if (reason != null && (reason.length() < 10 || reason.length() > 2000)) {
+        // Product Owner, 2026-12-25 (Q31): an uploaded log starts a run only with a reason, also when the evidence has no gaps.
+        if (reason == null) return refused(400, "REASON_REQUIRED", "Sending rules from an uploaded log needs a reason.");
+        if (reason.length() < 10 || reason.length() > 2000) {
             return refused(400, "REASON_INVALID", "A reason has 10 to 2000 characters.");
         }
 
@@ -111,7 +110,7 @@ final class PolicyCleanupUploadedLog {
         }
         if (planText(rules).length() > MAX_PLAN_TEXT) {
             return refused(409, "PLAN_TOO_LARGE", "The chosen rules are longer than " + MAX_PLAN_TEXT
-                    + " characters as a plan. Choose fewer rules.");
+                    + " characters as a plan. Tick fewer rules to send them; the CSV export holds all rules while all are ticked.");
         }
         Optional<Target> target = target(snapshot, String.valueOf(result.get("ruleId")));
         if (target.isEmpty()) return refused(409, "BROAD_RULE_GONE", "The broad rule is not in the stored policy.");
@@ -142,7 +141,7 @@ final class PolicyCleanupUploadedLog {
         record.put("status", status);
         record.put("evidence", evidence);
         record.put("evidenceGaps", gaps);
-        if (reason != null) record.put("reason", reason);
+        record.put("reason", reason);
         return new Chosen(record, null);
     }
 
