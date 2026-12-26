@@ -290,7 +290,9 @@ final class ApicTopologyRows {
                 policy.downAction().known() ? word(policy.downAction().value()) : "UNKNOWN",
                 policy.destinationType().known() ? policy.destinationType().value().name() : "UNKNOWN"));
         for (AciObjects.Destination destination : policy.destinations()) {
-            rows.add(new TopologyRow.RedirectDestination(sealed.key(), required(destination.address())));
+            if (destination.address().reason() != AciValue.Unknown.UNSPECIFIED) {
+                rows.add(new TopologyRow.RedirectDestination(sealed.key(), required(destination.address())));
+            }
             if (destination.secondAddress().known()) {
                 rows.add(new TopologyRow.RedirectDestination(sealed.key(), destination.secondAddress().value().raw()));
             }

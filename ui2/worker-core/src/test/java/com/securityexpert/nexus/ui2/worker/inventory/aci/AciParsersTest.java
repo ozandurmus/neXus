@@ -204,6 +204,23 @@ class AciParsersTest {
     // ------------------------------------------------------------------ contract details of the same answers
 
     @Test
+    void anUnspecifiedRedirectAddressIsNotAnAddress() {
+        RedirectPolicy policy = only(one(AciParsers.REDIRECT_POLICIES, mo("vnsSvcRedirectPol",
+                "'dn':'" + PBR_DN + "','destType':'L3'",
+                mo("vnsRedirectDest", "'ip':'192.0.2.20','ip2':'0.0.0.0'"),
+                mo("vnsRedirectDest", "'ip':'192.0.2.21','ip2':'198.51.100.21'"),
+                mo("vnsRedirectDest", "'ip':'192.0.2.22'"),
+                mo("vnsRedirectDest", "'ip':'0.0.0.0','ip2':'::'"))));
+        var destinations = policy.destinations();
+        assertEquals("192.0.2.20", raw(destinations.get(0).address()));
+        assertEquals(Unknown.UNSPECIFIED, destinations.get(0).secondAddress().reason());
+        assertEquals("198.51.100.21", raw(destinations.get(1).secondAddress()));
+        assertFalse(destinations.get(2).secondAddress().known());
+        assertEquals(Unknown.UNSPECIFIED, destinations.get(3).address().reason());
+        assertEquals(Unknown.UNSPECIFIED, destinations.get(3).secondAddress().reason());
+    }
+
+    @Test
     void theContractDetailsOfTheApprovedAnswersAreKeptAsClosedWords() {
         Epg epg = only(one(AciParsers.EPGS,
                 mo("fvAEPg", "'dn':'uni/tn-TANGO/ap-A/epg-E','shutdown':'yes','descr':'synthetic-marker'")));

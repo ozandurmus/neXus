@@ -141,7 +141,8 @@ class AciContractsTest {
                 inspectedName, graphName, null, "consumer", policy.key(), null, null, null),
                 new TopologyRow.DeviceSelection(seal(Namespace.DEVICE_SELECTION, "synthetic-selection").key(),
                         inspectedName, graphName, null, "provider", policy.key(), null, null, null));
-        put(tables, Request.A13, new TopologyRow.RedirectDestination(policy.key(), "203.0.113.10"));
+        put(tables, Request.A13, new TopologyRow.RedirectDestination(policy.key(), "203.0.113.10"),
+                new TopologyRow.RedirectDestination(policy.key(), "0.0.0.0"));
 
         var classes = new LinkedHashMap<Request, TopologySourceRepository.ClassRead>();
         for (Request request : List.of(Request.A1, Request.A2, Request.A3, Request.A4, Request.A5, Request.A8, Request.A9,

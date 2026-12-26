@@ -358,6 +358,21 @@ class ApicSourceJobExecutorTest {
     }
 
     @Test
+    void anUnspecifiedRedirectAddressStoresNoRow() {
+        var h = enrolled();
+        h.apic.classes.put("vnsSvcRedirectPol", one(mo("vnsSvcRedirectPol", "'dn':'" + PBR + "','destType':'L3'",
+                mo("vnsRedirectDest", "'ip':'192.0.2.20','ip2':'0.0.0.0'"),
+                mo("vnsRedirectDest", "'ip':'0.0.0.0','ip2':'198.51.100.21'"),
+                mo("vnsRedirectDest", "'ip':'0.0.0.0','ip2':'0.0.0.0'"))));
+        h.read();
+
+        assertEquals(List.of("192.0.2.20", "198.51.100.21"), h.storage.rows(Request.A13).stream()
+                .filter(r -> r instanceof TopologyRow.RedirectDestination)
+                .map(r -> ((TopologyRow.RedirectDestination) r).address()).toList());
+        assertEquals(1, h.storage.rows(Request.A13).stream().filter(r -> r instanceof TopologyRow.RedirectPolicy).count());
+    }
+
+    @Test
     void twoRequestsStartAtLeastHalfASecondApart() {
         var h = enrolled().read();
         assertEquals(16, h.apic.sentAtMs.size());

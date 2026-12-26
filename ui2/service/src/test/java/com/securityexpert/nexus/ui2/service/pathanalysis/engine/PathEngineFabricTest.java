@@ -187,6 +187,19 @@ class PathEngineFabricTest {
     }
 
     @Test
+    void aStoredUnspecifiedSecondAddressIsLeftOutAndTaintsNothing() {
+        TopologyGraph g = graph(serviceFirewalls(), redirecting("192.0.2.10").destination("0.0.0.0"));
+        PathResult r = run(g, WEB_TO_APP);
+        PathResult.Branch branch = r.branches().get(0);
+        assertEquals(List.of("dev-apic", "dev-b02", "dev-apic"), devices(g, branch), branch.termination());
+        assertFalse(branch.hops().get(0).reasons().contains(PBR_HASH_SYMMETRY_UNVERIFIED));
+        assertEquals(ALLOWED, r.verdict());
+
+        TopologyGraph nobody = graph(serviceFirewalls(), redirecting("192.0.2.12").destination("0.0.0.0"));
+        assertEquals(FABRIC_REDIRECT_BINDING_MISSING, run(nobody, WEB_TO_APP).branches().get(0).termination());
+    }
+
+    @Test
     void aRedirectAddressTwoFirewallsHoldEndsTheWalk() {
         List<String> two = new ArrayList<>(serviceFirewalls());
         two.add(serviceFirewall("dev-j06", "FW-JULIET-06"));
@@ -940,6 +953,12 @@ class PathEngineFabricTest {
             }
             add(Request.A13, new TopologyRow.RedirectPolicy(policy, "sip-dip-protocol", "no", "no", "deny", "L3"));
             return add(Request.A13, new TopologyRow.RedirectDestination(policy.key(), destination));
+        }
+
+        /** One more address of the redirect policy, as stored. */
+        Fabric destination(String address) {
+            return add(Request.A13,
+                    new TopologyRow.RedirectDestination(seal(Namespace.REDIRECT_POLICY, "policy").key(), address));
         }
 
         String column(Request request, String column, int row) {

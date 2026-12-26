@@ -38,6 +38,7 @@ import com.securityexpert.nexus.ui2.persistence.topology.TopologySourceRepositor
 import com.securityexpert.nexus.ui2.persistence.topology.TopologySourceRepository.Outcome;
 import com.securityexpert.nexus.ui2.persistence.topology.TopologySourceRepository.Request;
 import com.securityexpert.nexus.ui2.persistence.topology.TopologySourceRepository.Snapshot;
+import com.securityexpert.nexus.ui2.persistence.topology.TopologyRow;
 
 /**
  * The tables of a Cisco ACI APIC, a NetScaler and an F5, from the topology source storage (V439). Names are the stored
@@ -217,7 +218,8 @@ final class TopologyDeviceTables {
 
     private DeviceTable redirectTable() {
         Map<String, List<Map<String, String>>> destinations = grouped(snapshot.rows("ts_address_set").stream()
-                .filter(r -> "PBR_DESTINATION".equals(r.get("set_kind"))).toList(), "set_key");
+                .filter(r -> "PBR_DESTINATION".equals(r.get("set_kind"))
+                        && !TopologyRow.RedirectDestination.unspecified(r.get("address"))).toList(), "set_key");
         return table("redirects", "Redirects",
                 List.of(col("name", "Redirect policy"), col("type", "Destination type"), col("destinations", "Destinations"),
                         col("hashing", "Hashing"), col("resilient", "Resilient hash"), col("threshold", "Threshold"),

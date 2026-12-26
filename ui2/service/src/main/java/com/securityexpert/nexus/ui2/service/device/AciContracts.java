@@ -35,6 +35,7 @@ import com.securityexpert.nexus.ui2.persistence.topology.TopologySourceRepositor
 import com.securityexpert.nexus.ui2.persistence.topology.TopologySourceRepository.Outcome;
 import com.securityexpert.nexus.ui2.persistence.topology.TopologySourceRepository.Request;
 import com.securityexpert.nexus.ui2.persistence.topology.TopologySourceRepository.Snapshot;
+import com.securityexpert.nexus.ui2.persistence.topology.TopologyRow;
 
 /**
  * Who may talk to whom, as the APIC's contracts say it: one row per consumer, provider and contract, or the groups without
@@ -445,6 +446,7 @@ final class AciContracts {
             if (side == null) continue;
             snapshot.rows("ts_address_set").stream()
                     .filter(a -> "PBR_DESTINATION".equals(a.get("set_kind"))
+                            && !TopologyRow.RedirectDestination.unspecified(a.get("address"))
                             && selection.get("redirect_policy_key").equals(a.get("set_key")))
                     .forEach(a -> side.add(values.address(a.get("address"))));
         }
