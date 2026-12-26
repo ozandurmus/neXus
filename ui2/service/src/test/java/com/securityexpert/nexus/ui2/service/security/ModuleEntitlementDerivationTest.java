@@ -89,7 +89,7 @@ class ModuleEntitlementDerivationTest {
     }
 
     @Test
-    void shellRoutesAreExactlyTheReportingAndPlatformCodeAndTheOnlyChangeRouteIsTheRuleListRead() {
+    void shellRoutesAreExactlyTheReportingAndPlatformCodeAndTheChangeRoutesEntitleNobody() {
         List<String> changeRoutes = new ArrayList<>();
         for (var route : ProductModuleMapping.PLACEMENT_BY_ROUTE.entrySet()) {
             String codeModule = ModuleRoutes.moduleOf(route.getKey());
@@ -99,8 +99,12 @@ class ModuleEntitlementDerivationTest {
             assertEquals(shellCode, placement.kind() == RouteKind.SHELL, route.getKey());
             if (placement.module() == ProductModuleId.CHANGE) changeRoutes.add(route.getKey());
         }
-        // The change module is still reserved: it has this one read, it entitles nobody and no write route.
-        assertEquals(List.of("POST /api/v2/change/rule-lists/resolve"), changeRoutes);
+        // The change module is still reserved: it reads stored policies and keeps job records, it entitles nobody and no
+        // route of it writes to a manager or a device.
+        assertEquals(Set.of("POST /api/v2/change/rule-lists/resolve", "GET /api/v2/change/rule-jobs",
+                "GET /api/v2/change/rule-jobs/*", "POST /api/v2/change/rule-jobs", "PUT /api/v2/change/rule-jobs/*",
+                "POST /api/v2/change/rule-jobs/*/ticks", "POST /api/v2/change/rule-jobs/*/cancel",
+                "GET /api/v2/change/rule-jobs/*/export.xlsx"), new TreeSet<>(changeRoutes));
         assertFalse(ModuleEntitlements.rolesByModuleId(registry).containsKey(ProductModuleId.CHANGE));
     }
 

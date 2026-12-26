@@ -15,6 +15,15 @@
   "references": [
     {
       "path": "../../contracts"
+    },
+    {
+      "path": "../../ui-kit"
+    },
+    {
+      "path": "../../modules"
+    },
+    {
+      "path": "../../app-shell/tsconfig.core.json"
     }
   ]
 }

@@ -58,6 +58,7 @@ export const SCREEN_HEADINGS: Record<ScreenId, string> = {
   backups: "Backups", operations: "Operations", administration: "Device registry", packet_analysis: "Forensic tools",
   sanitizer: "Forensic tools", trace: "Trace", changes: "Changes", diagnostics: "Diagnostics and support", rule_usage: "Rule object usage", cutover: "Cutover impact",
   zone_matrix: "Zone matrix", support_bundles: "Diagnostics and support",
+  rule_changes: "Rule changes",
 };
 /** Administration's seven pages: the canonical path, legacy query, and heading of each (the same words as its navigation entry). */
 export const ADMIN_PAGES: readonly { readonly href: string; readonly query: string; readonly heading: string }[] = [

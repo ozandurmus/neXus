@@ -39,6 +39,7 @@ export const SCREEN_TAGS: Record<ScreenId, readonly E2eTag[]> = {
   support_bundles: ["@mod-operations", "@module-operations"],
   packet_analysis: ["@mod-operations", "@module-tools"],
   sanitizer: ["@mod-operations", "@module-sanitizer"],
+  rule_changes: ["@mod-operations", "@module-change"],
 };
 // The smoke set: login (the machine session every test starts from) and navigation through the shell, plus one read screen
 // per live pod -- service (overview), devices and configuration (inventory), policy, compliance, backup, the general worker

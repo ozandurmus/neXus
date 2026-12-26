@@ -1,0 +1,267 @@
+package com.securityexpert.nexus.ui2.service.change;
+
+import java.time.Instant;
+import java.time.LocalDate;
+import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
+import java.time.format.DateTimeParseException;
+import java.time.temporal.ChronoUnit;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Optional;
+import java.util.Set;
+import java.util.function.Function;
+import java.util.function.Supplier;
+
+import com.securityexpert.nexus.ui2.persistence.policy.PolicyRuleIndexRepository;
+import com.securityexpert.nexus.ui2.persistence.policy.PolicyRuleIndexRepository.Found;
+import com.securityexpert.nexus.ui2.policy.PolicySnapshot;
+import com.securityexpert.nexus.ui2.policy.RuleChangeDigest;
+
+/**
+ * The check of a rule change job (design sections 3 to 5): each pasted line against the stored policies, with a result word
+ * and warning classes (RULE_CHANGE_JOBS_DESIGN_2026_12_26.md section 4). It reads stored policies only. Rules the contract
+ * leaves out (section 1: shared, NAT and default rules, the global domain, deleting a rule that opens an inline layer) are
+ * OUT_OF_SCOPE; every other risk is a warning the person may tick.
+ */
+final class RuleChangeCheck {
+
+    static final String BLOCKING = "BLOCKING", SHARED = "SHARED", OPENS_INLINE_LAYER = "OPENS_INLINE_LAYER",
+            TRAFFIC_SINCE_LIST = "TRAFFIC_SINCE_LIST", STILL_ENABLED = "STILL_ENABLED", STATE_NOT_KNOWN = "STATE_NOT_KNOWN";
+    static final List<String> WARNING_CLASSES = List.of(BLOCKING, SHARED, OPENS_INLINE_LAYER, TRAFFIC_SINCE_LIST,
+            STILL_ENABLED, STATE_NOT_KNOWN);
+
+    static final String WILL_CHANGE = "WILL_CHANGE", ALREADY_DISABLED = "ALREADY_DISABLED", NEEDS_A_LOOK = "NEEDS_A_LOOK",
+            NOT_FOUND = "NOT_FOUND", FOUND_IN_SEVERAL = "FOUND_IN_SEVERAL", NUMBER_NEEDS_POLICY = "NUMBER_NEEDS_POLICY",
+            DUPLICATE_LINE = "DUPLICATE_LINE", OUT_OF_SCOPE = "OUT_OF_SCOPE";
+    static final List<String> RESULTS = List.of(WILL_CHANGE, ALREADY_DISABLED, NEEDS_A_LOOK, NOT_FOUND, FOUND_IN_SEVERAL,
+            NUMBER_NEEDS_POLICY, DUPLICATE_LINE, OUT_OF_SCOPE);
+
+    static final int NAMES_PER_CELL = 20;
+    private static final Set<String> ALLOWING = Set.of("accept", "allow");
+
+    /** One rule column: the number of objects and at most {@link #NAMES_PER_CELL} of their names. */
+    record Cell(int count, List<String> names, boolean negated) {
+    }
+
+    /** What the stored policy shows about a rule, kept with the item as it was at the check. */
+    record Detail(Boolean enabled, String action, Cell source, Cell destination, Cell service, Long hits, String lastHit,
+            String hitsCollectedAt, List<String> alsoInPolicies) {
+        static final Detail NONE = new Detail(null, null, null, null, null, null, null, null, List.of());
+    }
+
+    record Part(int partNo, String policyId, String vendor, String managerId, String manager, String target, String policy,
+            String collectedAt, boolean complete, String delivery) {
+    }
+
+    record Item(int line, String text, String kind, String result, String reason, Integer duplicateOf, Integer partNo,
+            String uid, String name, String layerUid, String layer, String rulebase, Integer position, String contentDigest,
+            List<String> warnings, Detail detail) {
+    }
+
+    record Checked(String chosen, List<Part> parts, List<Item> items, List<RuleChangeJobApi.CandidateView> candidates) {
+
+        /** True while the list still waits for the person to choose a policy, or holds no rule of the job. */
+        boolean draft() {
+            return chosen == null && items.stream().anyMatch(i -> FOUND_IN_SEVERAL.equals(i.result())
+                    || NUMBER_NEEDS_POLICY.equals(i.result()))
+                    || items.stream().noneMatch(i -> i.partNo() != null);
+        }
+    }
+
+    private final PolicyRuleIndexRepository index;
+    private final Supplier<Map<String, String>> delivery;
+    private final Function<String, Optional<PolicySnapshot>> policies;
+
+    /**
+     * @param delivery by policy id, whether the manager still delivers it
+     * @param policies the stored policy as the policy screens read it
+     */
+    RuleChangeCheck(PolicyRuleIndexRepository index, Supplier<Map<String, String>> delivery,
+            Function<String, Optional<PolicySnapshot>> policies) {
+        this.index = Objects.requireNonNull(index);
+        this.delivery = Objects.requireNonNull(delivery);
+        this.policies = Objects.requireNonNull(policies);
+    }
+
+    /**
+     * @param raw      the pasted list
+     * @param chosen   the policy the person chose, or null: then the one policy that holds every name is taken, if there is one
+     * @param listMade when the list was made, or null: traffic since the list is then not evaluated
+     * @throws RuleListResolver.Refusal for a list that cannot be read or an unknown chosen candidate
+     */
+    Checked run(String action, List<String> raw, String chosen, Instant listMade) {
+        List<RuleListResolver.Line> lines = RuleListResolver.parse(raw);
+        Map<String, String> delivered = new HashMap<>(delivery.get());
+        Found found = index.search(RuleListResolver.keys(lines), chosen, RuleListResolver.numbers(lines));
+        RuleListResolver.Answer answer = RuleListResolver.resolve(lines, chosen, found, delivered);
+        if (chosen == null && answer.proposed() != null) {
+            chosen = answer.proposed();
+            found = index.search(RuleListResolver.keys(lines), chosen, RuleListResolver.numbers(lines));
+            answer = RuleListResolver.resolve(lines, chosen, found, delivered);
+        }
+
+        Map<String, Optional<PolicySnapshot>> loaded = new HashMap<>();
+        Map<String, Part> parts = new LinkedHashMap<>();
+        Map<String, Integer> ruleLine = new HashMap<>();
+        List<Item> items = new ArrayList<>();
+        Map<Integer, String> texts = new HashMap<>();
+        lines.forEach(line -> texts.put(line.number(), line.text()));
+        for (RuleListResolver.LineAnswer line : answer.lines()) {
+            String text = texts.get(line.line());
+            String kind = line.kind().name();
+            if (line.result() != RuleListResolver.Result.FOUND) {
+                items.add(unpinned(line.line(), text, kind, line.result().name(), null, line.duplicateOf()));
+                continue;
+            }
+            RuleListResolver.Match match = line.matches().get(0);
+            String selected = chosen;
+            var inside = match.policies().stream().filter(p -> p.candidateId().equals(selected)).findFirst();
+            // A name is never matched by guess: a name the chosen policy does not hold is not a rule of this list.
+            if (selected != null && inside.isEmpty() && line.kind() == RuleListResolver.Kind.NAME) {
+                items.add(unpinned(line.line(), text, kind, NOT_FOUND, "NOT_IN_CHOSEN_POLICY", null));
+                continue;
+            }
+            RuleListResolver.Place place = inside.orElse(match.policies().get(0));
+            String excluded = excluded(match);
+            if (excluded == null && place.policyId() == null) excluded = "OWNER_POLICY_NOT_STORED";
+            if (excluded != null) {
+                items.add(unpinned(line.line(), text, kind, OUT_OF_SCOPE, excluded, null));
+                continue;
+            }
+            // A UID line and a name line may name the same rule: it is changed once.
+            String identity = String.join("\u0000", match.vendor(), match.managerId(), match.container(),
+                    match.uid().isEmpty() ? "name:" + match.name() : "uid:" + match.uid());
+            Integer first = ruleLine.putIfAbsent(identity, line.line());
+            if (first != null) {
+                items.add(unpinned(line.line(), text, kind, DUPLICATE_LINE, null, first));
+                continue;
+            }
+            PolicySnapshot snapshot = loaded.computeIfAbsent(place.policyId(), policies).orElse(null);
+            Located located = snapshot == null ? null : locate(snapshot, match);
+            if (located == null) {
+                items.add(unpinned(line.line(), text, kind, NOT_FOUND, "RULE_NOT_IN_STORED_POLICY", null));
+                continue;
+            }
+            PolicySnapshot.Rule rule = located.rule();
+            boolean inline = opensInlineLayer(snapshot, rule);
+            if (inline && "DELETE".equals(action)) {
+                items.add(unpinned(line.line(), text, kind, OUT_OF_SCOPE, "INLINE_LAYER_CALLER_DELETE", null));
+                continue;
+            }
+            List<String> warnings = warnings(action, rule, inline, shared(match, found), listMade);
+            String result = "DISABLE".equals(action) && Boolean.FALSE.equals(rule.enabled()) ? ALREADY_DISABLED
+                    : warnings.isEmpty() ? WILL_CHANGE : NEEDS_A_LOOK;
+            Part part = parts.computeIfAbsent(place.policyId(), id -> new Part(parts.size() + 1, id, match.vendor(),
+                    match.managerId(), match.manager(), match.container(), place.policy(), place.collectedAt(),
+                    Boolean.TRUE.equals(place.complete()), place.delivery()));
+            List<String> alsoIn = match.policies().stream().filter(p -> !p.candidateId().equals(place.candidateId()))
+                    .map(RuleListResolver.Place::policy).toList();
+            String section = located.section().name();
+            String layer = "PAN".equals(match.vendor()) ? match.container() : PolicySnapshot.layerName(List.of(located.section()));
+            String rulebase = !"PAN".equals(match.vendor()) ? "ACCESS"
+                    : section.startsWith("Pre") ? "PRE" : section.startsWith("Post") ? "POST" : "LOCAL";
+            var hits = rule.hitCounts();
+            items.add(new Item(line.line(), text, kind, result, null, null, part.partNo(), match.uid(), match.name(),
+                    layerUid(snapshot, located.section()), layer, rulebase, rule.number() > 0 ? rule.number() : null,
+                    RuleChangeDigest.content(rule), warnings, new Detail(rule.enabled(), rule.action(),
+                            cell(snapshot, rule.source()), cell(snapshot, rule.destination()), cell(snapshot, rule.service()),
+                            hits == null ? null : hits.hits(), hits == null ? null : hits.lastHit(),
+                            hits == null ? null : hits.collectedAt(), alsoIn)));
+        }
+        var candidates = answer.candidates().stream().map(c -> new RuleChangeJobApi.CandidateView(c.candidateId(), c.policyId(),
+                c.vendor(), c.managerId(), c.manager(), c.container(), c.policy(), c.lineCount(), c.complete(), c.delivery()))
+                .toList();
+        return new Checked(chosen, List.copyOf(parts.values()), List.copyOf(items), candidates);
+    }
+
+    private static Item unpinned(int line, String text, String kind, String result, String reason, Integer duplicateOf) {
+        return new Item(line, text, kind, result, reason, duplicateOf, null, null, null, null, null, null, null, null,
+                List.of(), Detail.NONE);
+    }
+
+    private static String excluded(RuleListResolver.Match match) {
+        if ("PAN".equals(match.vendor()) && RuleListResolver.PAN_SHARED.equals(match.container())) return "PAN_SHARED_RULE";
+        if ("CP".equals(match.vendor()) && "Global".equalsIgnoreCase(match.container())) return "CP_GLOBAL_DOMAIN";
+        return "ACCESS".equals(match.rulebase()) ? null : "NAT_OR_DEFAULT_RULE";
+    }
+
+    private record Located(PolicySnapshot.Section section, PolicySnapshot.Rule rule) {
+    }
+
+    private static Located locate(PolicySnapshot snapshot, RuleListResolver.Match match) {
+        for (PolicySnapshot.Section section : snapshot.sections()) {
+            if ("PAN".equals(match.vendor()) && !match.container().equals(section.source())) continue;
+            if (PolicySnapshot.outsideSecurityEvaluation(snapshot.metadata(), section)) continue;
+            for (PolicySnapshot.Rule rule : section.rules()) {
+                if (match.uid().isEmpty() ? match.name().equals(rule.name()) : match.uid().equals(rule.uuid())) {
+                    return new Located(section, rule);
+                }
+            }
+        }
+        return null;
+    }
+
+    private static boolean opensInlineLayer(PolicySnapshot snapshot, PolicySnapshot.Rule rule) {
+        return rule.extras().containsKey("inline-layer")
+                || snapshot.sections().stream().anyMatch(s -> rule.id().equals(s.parentRuleId()));
+    }
+
+    /** A Check Point rule in several packages, or a Palo Alto rule that other device groups show from the owning group. */
+    private static boolean shared(RuleListResolver.Match match, Found found) {
+        if (!"PAN".equals(match.vendor())) return match.policies().size() > 1;
+        if (match.uid().isEmpty()) return false;
+        Set<String> ofManager = found.policies().stream().filter(p -> p.sourceId().equals(match.managerId()))
+                .map(PolicyRuleIndexRepository.Policy::policyId).collect(java.util.stream.Collectors.toSet());
+        return found.rules().stream().filter(r -> match.uid().equals(r.uid()) && match.container().equals(r.sectionSource())
+                && ofManager.contains(r.policyId())).map(PolicyRuleIndexRepository.Rule::policyId).distinct().count() > 1;
+    }
+
+    private static List<String> warnings(String action, PolicySnapshot.Rule rule, boolean inline, boolean shared,
+            Instant listMade) {
+        List<String> warnings = new ArrayList<>();
+        // An action that is not known to allow is treated as blocking.
+        if (!inline && (rule.action() == null || !ALLOWING.contains(rule.action().toLowerCase(Locale.ROOT)))) {
+            warnings.add(BLOCKING);
+        }
+        if (shared) warnings.add(SHARED);
+        if (inline) warnings.add(OPENS_INLINE_LAYER);
+        Instant lastHit = rule.hitCounts() == null ? null : instant(rule.hitCounts().lastHit());
+        if (listMade != null && lastHit != null && !lastHit.isBefore(listMade)) warnings.add(TRAFFIC_SINCE_LIST);
+        if ("DELETE".equals(action) && Boolean.TRUE.equals(rule.enabled())) warnings.add(STILL_ENABLED);
+        if (rule.enabled() == null) warnings.add(STATE_NOT_KNOWN);
+        return List.copyOf(warnings);
+    }
+
+    /** A date (start of that day, UTC) or an instant with or without offset; null for anything else. */
+    static Instant instant(String text) {
+        if (text == null || text.isBlank()) return null;
+        String value = text.strip();
+        try {
+            if (value.length() == 10) return LocalDate.parse(value).atStartOfDay(ZoneOffset.UTC).toInstant();
+            return OffsetDateTime.parse(value).toInstant().truncatedTo(ChronoUnit.SECONDS);
+        } catch (DateTimeParseException unreadable) {
+            return null;
+        }
+    }
+
+    private static String layerUid(PolicySnapshot snapshot, PolicySnapshot.Section section) {
+        if (snapshot.metadata() == null) return null;
+        return snapshot.metadata().layerEnds().stream().filter(end -> end.sectionIds().contains(section.id()))
+                .map(PolicySnapshot.LayerEnd::layerUid).findFirst().orElse(null);
+    }
+
+    private static Cell cell(PolicySnapshot snapshot, PolicySnapshot.Cell cell) {
+        if (cell == null) return null;
+        List<String> names = cell.refs().stream().limit(NAMES_PER_CELL).map(ref -> {
+            var object = snapshot.objects().get(ref);
+            return object == null ? "UNKNOWN" : object.name();
+        }).toList();
+        return new Cell(cell.refs().size(), names, cell.negated());
+    }
+}

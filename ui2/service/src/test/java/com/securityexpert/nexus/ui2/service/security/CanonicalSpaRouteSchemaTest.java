@@ -125,7 +125,8 @@ class CanonicalSpaRouteSchemaTest {
             for (String template : StaticResourceConfig.CANONICAL_SPA_ROUTES) {
                 String concrete = template
                         .replace(":device_id", "dev-opaque-01")
-                        .replace(":proposal_id", "prop-opaque-01");
+                        .replace(":proposal_id", "prop-opaque-01")
+                        .replace(":job_id", "job-opaque-01");
                 assertTrue(StaticResourceConfig.isCanonicalSpaPath(concrete), concrete);
                 mvc.perform(get(concrete).servletPath(concrete).queryParam("from", "inventory"))
                         .andExpect(status().isOk())

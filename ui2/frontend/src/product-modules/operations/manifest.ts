@@ -10,7 +10,7 @@ export { CpFailoverPanel } from "./CpFailoverPanel";
 export const OPERATIONS_MANIFEST: ModuleManifest = {
   id: "operations",
   displayName: "Overwatch Operations",
-  screens: ["operations", "diagnostics", "support_bundles", "packet_analysis", "sanitizer"],
+  screens: ["operations", "diagnostics", "support_bundles", "packet_analysis", "sanitizer", "rule_changes"],
   codeModules: ["operations", "tools"],
   railEntries: [
     {
@@ -33,6 +33,13 @@ export const OPERATIONS_MANIFEST: ModuleManifest = {
       canonicalPath: "/m/operations/health",
       legacyHref: "?screen=operations&tab=health",
       screen: "operations",
+    },
+    {
+      id: "operations-rule-changes",
+      label: "Rule changes",
+      canonicalPath: "/m/change/rule-jobs",
+      legacyHref: "?screen=rule_changes",
+      screen: "rule_changes",
     },
     {
       id: "operations-automation",

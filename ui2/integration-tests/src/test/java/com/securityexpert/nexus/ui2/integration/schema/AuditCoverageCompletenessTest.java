@@ -227,6 +227,10 @@ class AuditCoverageCompletenessTest {
                     + "the jobs row is audited"),
             Map.entry("policy_rule_index", "V460: search rows derived from policy_snapshot by its trigger, never operator-written; "
                     + "the jobs row is audited"),
+            Map.entry("rule_change_part", "V463: the policies of a rule change job, written only in the same audited transaction as "
+                    + "their rule_change_job row (trg_audit_rule_change_job)"),
+            Map.entry("rule_change_item", "V463: the checked lines of a rule change job, written only in the same audited transaction "
+                    + "as their rule_change_job row (trg_audit_rule_change_job), whose digest covers them"),
             Map.entry("policy_rule_history", "V120: parsed rule revisions recorded by snapshot publishers"),
             Map.entry("policy_rule_history_baseline", "V120: parsed rule revisions recorded by snapshot publishers"),
             Map.entry("policy_capture_ledger", "V403: one row per history capture written by the snapshot trigger (outcome, times, counts); the jobs row is audited"),

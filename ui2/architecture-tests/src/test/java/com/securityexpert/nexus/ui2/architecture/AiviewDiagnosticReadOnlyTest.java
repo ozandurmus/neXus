@@ -79,6 +79,9 @@ class AiviewDiagnosticReadOnlyTest {
                 // the rule list resolver, a read of stored policies with pseudonymised names; no write path exists
                 // (PO task 2026-12-26, docs/design/RULE_CHANGE_JOBS_DESIGN_2026_12_26.md section 3)
                 ActionRegistry.CHANGE_RULE_LIST_RESOLVE,
+                // rule change job records, a masked read (RULE_CHANGE_JOBS_CONTRACT_2026_12_26.md section 2: aiview reads
+                // masked jobs and has no action)
+                ActionRegistry.CHANGE_RULE_JOB_READ,
                 // pre-cutover impact analysis read, masked (PO_DECISION_RECORD_2026_11_14_ACI_SEGMENTATION_SUPPORT.md,
                 // step 1 under ACI-6); never cutover_assessment_write
                 ActionRegistry.CUTOVER_ASSESSMENT_READ,

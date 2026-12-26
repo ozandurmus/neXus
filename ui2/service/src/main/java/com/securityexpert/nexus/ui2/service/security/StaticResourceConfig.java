@@ -62,6 +62,8 @@ public class StaticResourceConfig implements WebMvcConfigurer {
             "/m/operations/automation",
             "/m/operations/diagnostics",
             "/m/operations/forensics",
+            "/m/change/rule-jobs",
+            "/m/change/rule-jobs/:job_id",
             "/m/change/proposals",
             "/m/change/proposals/:proposal_id");
 
@@ -78,7 +80,8 @@ public class StaticResourceConfig implements WebMvcConfigurer {
             "/m/{module:policy}/{entry:rules|trace|changes|rule-usage|zone-matrix|cutover}",
             "/m/{module:recovery}/{entry:fleet|deviations|retention|jobs}",
             "/m/{module:operations}/{entry:ha|jobs|health|automation|diagnostics|forensics}",
-            "/m/{module:change}/{entry:proposals}",
+            "/m/{module:change}/{entry:proposals|rule-jobs}",
+            "/m/{module:change}/rule-jobs/{jobId}",
             "/m/{module:change}/proposals/{proposalId}");
 
     private static final Set<String> EXACT_CANONICAL_SPA_PATHS = Set.copyOf(
@@ -97,6 +100,10 @@ public class StaticResourceConfig implements WebMvcConfigurer {
         }
         if (clean.startsWith("/m/inventory/devices/")) {
             String rest = clean.substring("/m/inventory/devices/".length());
+            return !rest.isEmpty() && !rest.contains("/");
+        }
+        if (clean.startsWith("/m/change/rule-jobs/")) {
+            String rest = clean.substring("/m/change/rule-jobs/".length());
             return !rest.isEmpty() && !rest.contains("/");
         }
         if (clean.startsWith("/m/change/proposals/")) {

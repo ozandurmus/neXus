@@ -1,7 +1,7 @@
 /**
- * Change: this module's API client (ui2/MODULE_MAP.yaml). One read so far: a pasted list of rule UIDs or names finds its
+ * Change: this module's API client (ui2/MODULE_MAP.yaml): a pasted list of rule UIDs or names finds its
  * policy (docs/design/RULE_CHANGE_JOBS_DESIGN_2026_12_26.md section 3). Nothing here writes to a manager or a device;
- * adminApi.ts re-exports this file.
+ * adminApi.ts re-exports this file. Then the rule change jobs, up to the check.
  */
 import { call } from "../../auth/apiClient";
 
@@ -45,3 +45,90 @@ export interface RuleListAnswer {
 
 export const resolveRuleList = (lines: readonly string[], candidateId?: string) =>
   call<RuleListAnswer>("/api/v2/change/rule-lists/resolve", "POST", { lines, candidateId: candidateId ?? null });
+
+// The job records up to the check (docs/design/RULE_CHANGE_JOBS_CONTRACT_2026_12_26.md). The shapes are those of
+// service/change/RuleChangeJobApi.java; nothing here writes to a manager or a device.
+
+export type RuleJobAction = "DISABLE" | "DELETE";
+export type RuleWarningClass =
+  | "BLOCKING" | "SHARED" | "OPENS_INLINE_LAYER" | "TRAFFIC_SINCE_LIST" | "STILL_ENABLED" | "STATE_NOT_KNOWN";
+
+/** Every field may be left out. `description`: left out means the default text, empty means none. */
+export interface RuleJobSettingsRequest {
+  readonly firstBatch?: number; readonly rulesPerCommit?: number; readonly description?: string;
+  readonly afterBatch?: "GO_ON" | "WAIT"; readonly commitWaitMinutes?: number; readonly stopAfterFailures?: number;
+  readonly startAt?: string;
+}
+
+export interface RuleJobRequest {
+  readonly name?: string; readonly action?: RuleJobAction; readonly lines?: readonly string[];
+  readonly candidateId?: string; readonly listMadeAt?: string; readonly settings?: RuleJobSettingsRequest;
+}
+
+export interface RuleJobSettings {
+  readonly firstBatch: number; readonly rulesPerCommit: number; readonly description: string; readonly afterBatch: string;
+  readonly commitWaitMinutes: number; readonly stopAfterFailures: number; readonly startAt: string | null;
+}
+
+export interface RuleJobSummary {
+  readonly jobId: string; readonly name: string; readonly action: RuleJobAction; readonly state: string;
+  readonly lineCount: number; readonly selectedRules: number; readonly partCount: number; readonly digest: string;
+  readonly createdAt: string; readonly updatedAt: string; readonly checkedAt: string | null;
+}
+
+export interface RuleJobList { readonly jobs: readonly RuleJobSummary[]; readonly more: number }
+
+export interface RuleJobPart {
+  readonly partNo: number; readonly policyId: string; readonly vendor: "CP" | "PAN"; readonly managerId: string;
+  readonly manager: string; readonly target: string; readonly policy: string; readonly collectedAt: string | null;
+  readonly complete: boolean; readonly delivery: string; readonly rules: number; readonly selectedRules: number;
+}
+
+/** One rule column: `names` is null when withheld or not known; it holds at most 20 of the `count` objects. */
+export interface RuleJobCell { readonly count: number; readonly names: readonly string[] | null; readonly negated: boolean }
+
+export interface RuleJobItem {
+  readonly line: number; readonly text: string | null; readonly kind: RuleLineKind; readonly result: string;
+  readonly reason: string | null; readonly duplicateOf: number | null; readonly partNo: number | null;
+  readonly uid: string | null; readonly name: string | null; readonly layer: string | null;
+  readonly rulebase: string | null; readonly position: number | null; readonly enabled: boolean | null;
+  readonly action: string | null; readonly source: RuleJobCell | null; readonly destination: RuleJobCell | null;
+  readonly service: RuleJobCell | null; readonly hits: number | null; readonly lastHit: string | null;
+  readonly hitsCollectedAt: string | null; readonly alsoInPolicies: readonly string[];
+  readonly contentDigest: string | null; readonly warnings: readonly RuleWarningClass[]; readonly selected: boolean;
+}
+
+export interface RuleJobCandidate {
+  readonly candidateId: string; readonly policyId: string | null; readonly vendor: "CP" | "PAN"; readonly managerId: string;
+  readonly manager: string; readonly target: string; readonly policy: string; readonly lineCount: number;
+  readonly complete: boolean | null; readonly delivery: string;
+}
+
+export interface RuleJobEstimate {
+  readonly paloAltoRules: number; readonly paloAltoCommits: number; readonly paloAltoMinSeconds: number;
+  readonly paloAltoMaxSeconds: number; readonly checkPointRules: number; readonly checkPoint: string | null;
+}
+
+export interface RuleJobView {
+  readonly jobId: string; readonly name: string; readonly action: RuleJobAction; readonly state: string;
+  readonly digest: string; readonly createdAt: string; readonly updatedAt: string; readonly checkedAt: string | null;
+  readonly cancelledAt: string | null; readonly listMadeAt: string | null; readonly chosenCandidateId: string | null;
+  readonly settings: RuleJobSettings; readonly tickedClasses: readonly RuleWarningClass[];
+  readonly lineCount: number; readonly selectedRules: number; readonly results: Readonly<Record<string, number>>;
+  readonly warnings: Readonly<Record<string, number>>; readonly trafficSinceListEvaluated: boolean;
+  readonly trafficNotKnown: number; readonly parts: readonly RuleJobPart[]; readonly items: readonly RuleJobItem[];
+  readonly candidates: readonly RuleJobCandidate[]; readonly estimate: RuleJobEstimate;
+}
+
+const JOBS = "/api/v2/change/rule-jobs";
+const job = (jobId: string) => `${JOBS}/${encodeURIComponent(jobId)}`;
+
+export const listRuleJobs = () => call<RuleJobList>(JOBS, "GET");
+export const getRuleJob = (jobId: string) => call<RuleJobView>(job(jobId), "GET");
+export const createRuleJob = (request: RuleJobRequest) => call<RuleJobView>(JOBS, "POST", request);
+export const changeRuleJob = (jobId: string, request: RuleJobRequest) => call<RuleJobView>(job(jobId), "PUT", request);
+export const tickRuleJob = (jobId: string, warningClass: RuleWarningClass, ticked: boolean) =>
+  call<RuleJobView>(`${job(jobId)}/ticks`, "POST", { warningClass, ticked });
+export const cancelRuleJob = (jobId: string) => call<RuleJobView>(`${job(jobId)}/cancel`, "POST");
+/** The browser's own download of the selected rules (the masked persona is refused by the server). */
+export const ruleJobExportHref = (jobId: string) => `${job(jobId)}/export.xlsx`;

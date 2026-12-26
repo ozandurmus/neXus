@@ -50,7 +50,7 @@ export const CODE_MODULES_BY_PRODUCT_MODULE: Readonly<Record<ProductModuleId, re
   policy: ["policy"],
   operations: ["operations", "tools"],
   recovery: ["backup"],
-  change: [],
+  change: ["change"],
   shell: ["platform-shared", "tools"],
 };
 
@@ -74,6 +74,8 @@ export const SCREEN_OWNER_BY_ID: Readonly<Record<ScreenId, ProductModuleId>> = {
   support_bundles: "operations",
   packet_analysis: "operations",
   sanitizer: "operations",
+  // Rule changes stands in the Operations rail; its code is product-modules/change (the change module stays reserved).
+  rule_changes: "operations",
 };
 
 export interface ModuleRailEntry {

@@ -194,7 +194,7 @@ modules:
     deploy_targets: [service]
     ui_bundle: true
     shared: false
-    title: "Rule changes: a pasted rule list finds its policy"
+    title: "Rule changes: a pasted rule list finds its policy and a job keeps its checked list"
     route_class: com.securityexpert.nexus.ui2.service.security.routes.ChangeRoutes
     route_golden: ui2/service/src/test/resources/authorization/route-authorization-change.golden.txt
     frontend_api: ui2/frontend/src/modules/change/api.ts

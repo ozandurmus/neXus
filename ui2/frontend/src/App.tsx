@@ -58,6 +58,7 @@ const SanitizerScreen = lazyNamed(() => import("./product-modules/operations/man
 const SanitizerPreview = lazyNamed(() => import("./preview/SanitizerPreview"), "SanitizerPreview");
 const SupportBundlesScreen = lazyNamed(() => import("./product-modules/operations/manifest"), "SupportBundlesScreen");
 const SupportBundlesPreview = lazyNamed(() => import("./preview/SupportBundlesPreview"), "SupportBundlesPreview");
+const RuleChangeScreen = lazyNamed(() => import("./product-modules/change/manifest"), "RuleChangeScreen");
 const ReportsScreen = lazyNamed(() => import("./app-shell/reports/ReportsScreen"), "ReportsScreen");
 const AdministrationScreen = lazyNamed(() => import("./app-shell/admin/AdministrationScreen"), "AdministrationScreen");
 const LazyCpFailoverPanel = lazyNamed(() => import("./product-modules/operations/manifest"), "CpFailoverPanel");
@@ -116,6 +117,7 @@ const PRODUCT_SCREENS: Record<ScreenId, ComponentType> = {
   packet_analysis: PacketAnalysisScreen,
   sanitizer: SanitizerScreen,
   support_bundles: SupportBundlesScreen,
+  rule_changes: RuleChangeScreen,
 };
 
 const PREVIEW_SCREENS: Record<ScreenId, ComponentType> = {
@@ -137,6 +139,7 @@ const PREVIEW_SCREENS: Record<ScreenId, ComponentType> = {
   packet_analysis: PacketAnalysisPreview,
   sanitizer: SanitizerPreview,
   support_bundles: SupportBundlesPreview,
+  rule_changes: OperationsPreview,
 };
 
 /** Resolves any legacy query string (or canonical path) to its active `ScreenId` and preview state, rewriting `window.location` in place. */
@@ -248,7 +251,7 @@ export function App({
   const routeOwner = resolved.owner;
 
   const hasExplicitEntitlements = session !== null && session.entitledModules !== undefined;
-  // Reserved `change` (`/m/change/*`) is always refused fail-closed until Step 10 freezes and mounts it;
+  // Reserved `change` (`/m/change/*`, except Rule changes, which Operations owns) is always refused fail-closed until Step 10 freezes and mounts it;
   // active business modules are refused when absent from the session's server-computed `entitled_modules`.
   const entitledModules = hasExplicitEntitlements ? parseEntitledModules(session.entitledModules) : null;
   const moduleAccessDenied =

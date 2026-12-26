@@ -31,8 +31,9 @@ public final class ProductModuleMapping {
     /**
      * Code module (ui2/MODULE_MAP.yaml) to product module. Inventory spans devices, configuration and compliance; operations
      * spans the operations, packet-analysis (tools) and sanitizer code; reporting and platform-shared are the shell.
-     * {@code change} is still reserved: it owns only the read-only rule list resolver (RULE_CHANGE_JOBS_DESIGN_2026_12_26.md
-     * part S0), entitles nobody ({@link ModuleEntitlements}) and owns no write.
+     * {@code change} is still reserved: it owns only the rule list resolver and the rule change job records
+     * (RULE_CHANGE_JOBS_DESIGN_2026_12_26.md part S0), entitles nobody ({@link ModuleEntitlements}) and writes nothing to
+     * a device or manager.
      */
     public static final Map<String, ProductModuleId> PRODUCT_MODULE_BY_CODE_MODULE = Map.ofEntries(
             Map.entry("devices", ProductModuleId.INVENTORY),
