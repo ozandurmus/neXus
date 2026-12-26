@@ -497,10 +497,11 @@ public final class Ui2WorkerMain {
                 new com.securityexpert.nexus.ui2.persistence.diagnostic.JooqSystemLogMeasurementRepository(transactionBoundary),
                 com.securityexpert.nexus.ui2.jobs.diagnostic.NexusCommandMeasurement.Settings.fromEnvironment());
         // Cisco router command trial (PO 2026-12-26, V456): hand-started only; one login, the approved show commands once.
-        // A changed host key is refused in either stored trust mode, before the password is sent.
+        // A changed host key is refused in either stored trust mode, before the password is sent. The login also answers a
+        // single hidden password question: IOS XR asks for the password that way.
         var routerCommandTrialExecutor = new com.securityexpert.nexus.ui2.worker.diagnostic.RouterCommandTrialJobExecutor(
                 leaseRepository, attemptRepository, deviceRepository,
-                readOnlySsh.refusingChangedHostKey().withSingleLoginAttempt(), gateRegistry,
+                readOnlySsh.refusingChangedHostKey().withPasswordQuestionAnswer(), gateRegistry,
                 new com.securityexpert.nexus.ui2.persistence.diagnostic.JooqSystemLogMeasurementRepository(transactionBoundary));
         // Cisco NX-OS switch confirm and read (PO 2026-12-24, V442): hand-started only; a changed serial warns (not strict).
         var nxosSwitchExecutor = new com.securityexpert.nexus.ui2.worker.inventory.nxosread.NxosSwitchJobExecutor(

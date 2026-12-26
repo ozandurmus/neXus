@@ -196,7 +196,7 @@ class RouterCommandTrialJobExecutorTest {
             // As Ui2WorkerMain wires it.
             var transport = new SshExecTransport(ref -> new SshCredentialMaterial("synthetic", password.toCharArray(), null),
                     new PersistedManagementEndpointTrustResolver(trust, ref -> Optional.empty(), true), true, policy)
-                    .refusingChangedHostKey().withSingleLoginAttempt();
+                    .refusingChangedHostKey().withPasswordQuestionAnswer();
             new RouterCommandTrialJobExecutor(leases, attempts, devices, transport, gates(), measurements)
                     .execute("job-1", 1L, "device-1", "127.0.0.1", server.getPort(), "credential-ref");
         }
@@ -271,6 +271,35 @@ class RouterCommandTrialJobExecutorTest {
             assertFinished(JobState.FAILED, "AUTH_FAILED");
             assertEquals(11, measurements.rows.size());
             for (Row row : RouterCommandTrial.rows("cisco_iosxr")) assertEquals("NOT_SENT", outcome(row));
+        }
+
+        @Test
+        void aRouterThatOnlyAsksForThePasswordAsAQuestionIsAnswered() throws IOException {
+            server.setUserAuthFactories(
+                    List.of(org.apache.sshd.server.auth.keyboard.UserAuthKeyboardInteractiveFactory.INSTANCE));
+
+            run();
+
+            assertFinished(JobState.COMPLETED, "ROUTER_TRIAL_RECORDED");
+            assertEquals(1, device.passwordChecks.get());
+            assertEquals(literals("cisco_iosxr"), device.commands);
+        }
+
+        @Test
+        void aRefusedPasswordQuestionIsTriedOnceAndKeepsTheOfferedMethodsInTheLedger() throws IOException {
+            server.setUserAuthFactories(
+                    List.of(org.apache.sshd.server.auth.keyboard.UserAuthKeyboardInteractiveFactory.INSTANCE));
+            password = UUID.randomUUID().toString();
+
+            run();
+
+            assertEquals(1, device.passwordChecks.get(), "one login attempt and no second one");
+            assertFinished(JobState.FAILED, "AUTH_FAILED");
+            org.mockito.Mockito.verify(attempts).writeOutcome(anyString(), org.mockito.ArgumentMatchers.eq(1L),
+                    org.mockito.ArgumentMatchers.eq("EXPECTATION_UNMET"),
+                    org.mockito.ArgumentMatchers.eq("AUTH_FAILED offered=keyboard-interactive"),
+                    org.mockito.ArgumentMatchers.eq(false), org.mockito.ArgumentMatchers.isNull(),
+                    org.mockito.ArgumentMatchers.isNull(), org.mockito.ArgumentMatchers.isNull());
         }
     }
 
