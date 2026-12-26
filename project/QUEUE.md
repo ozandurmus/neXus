@@ -1,5 +1,5 @@
 # Project queue (generated — do not edit; run: py tools/delivery/project_queue.py render)
-Build: NXS-LOCAL-0427 · Track: PCP.x · Generated: 2026-12-26T20:49:25Z
+Build: NXS-LOCAL-0427 · Track: PCP.x · Generated: 2026-12-26T17:45:10Z
 
 ## Now
 - NXS-LOCAL-0427 — Policy Insights for Palo Alto in the read-only list and detail, ASA/FortiGate lookup and hygiene oracle tests, zone matrix evaluator oracle, Reports CLI parity, Script Execution repository PostgreSQL proof, aiview sweeps, log detection root cause G980 (automated_validated)
@@ -11,6 +11,7 @@ Build: NXS-LOCAL-0427 · Track: PCP.x · Generated: 2026-12-26T20:49:25Z
 - P1/in_progress asa_fortigate_policy_model — ASA and FortiGate policy model for lookup and hygiene
 - P1/in_progress failover_controlled_execution__fortigate_execution — FortiGate (FGCP a-p) failover execution: reset-uptime with
 - P1/in_progress policy_collection_gaps — Policy collection gaps: CP gateway objects (D-1), PAN App-
+- P1/in_progress policy_rule_decisions — Policy insights: one decision per rule (what to do, why, h
 - P1/in_progress rule_change_jobs — Operations: rule change jobs (disable and delete a list of
 - P1/in_progress rule_recertification_campaigns — Rule recertification and cleanup campaigns
 - P1/in_progress script_execution_module — Script Execution: operator scripts (.sh/.py/.jar or...

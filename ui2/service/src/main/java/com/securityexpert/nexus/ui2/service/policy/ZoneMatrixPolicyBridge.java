@@ -1546,7 +1546,7 @@ public final class ZoneMatrixPolicyBridge {
         return false;
     }
 
-    private static boolean isCpApplicationObject(PolicyObject o) {
+    static boolean isCpApplicationObject(PolicyObject o) {
         if (Set.of("application", "application-site", "application-group").contains(o.type())) return true;
         for (String v : o.values()) {
             if (v.startsWith("native-type: application-site")) return true;

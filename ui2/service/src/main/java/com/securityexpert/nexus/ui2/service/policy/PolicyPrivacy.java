@@ -284,6 +284,13 @@ public final class PolicyPrivacy {
         // Risky rules (PolicyRiskyRules): the list, state and mark codes are closed words.
         if (key.equals("riskList") || key.equals("riskState") || key.equals("riskMarks") || key.equals("riskUnknown"))
             return PolicyRiskyRules.WORDS.contains(text) ? text : "UNKNOWN";
+        // Rule decisions (PolicyRuleDecisions): fixed words only, and the open space as digits.
+        if (key.equals("decision") || key.equals("ruleDecision")) return PolicyRuleDecisions.CODES.contains(text) ? text : "UNKNOWN";
+        if (key.equals("decisionReasons")) return PolicyRuleDecisions.REASONS.contains(text) ? text : "UNKNOWN";
+        if (key.equals("decisionCautions")) return PolicyRuleDecisions.CAUTIONS.contains(text) ? text : "UNKNOWN";
+        if (key.equals("wideFields")) return PolicyRuleDecisions.FIELDS.contains(text) ? text : "UNKNOWN";
+        if (key.equals("protectedSites")) return java.util.Arrays.stream(ProtectedSites.State.values()).anyMatch(s -> s.name().equals(text)) ? text : "UNREADABLE";
+        if (key.equals("openSpace")) return text.matches("[0-9]{1,30}") ? text : null;
         if (key.equals("shadowStatus")) return Set.of("UNKNOWN", "NOT_SHADOWED", "REDUNDANT", "CONFLICT").contains(text) ? text : "UNKNOWN";
         if (key.equals("shadowReason")) return HYGIENE_REASONS.contains(text) ? text : "unsupported rule constraint";
         // Policy Insights (PolicyInsights): closed vocabularies; anything else reads as the weakest, least specific word.

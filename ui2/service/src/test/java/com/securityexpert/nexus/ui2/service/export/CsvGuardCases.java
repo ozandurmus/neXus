@@ -19,6 +19,8 @@ import java.util.function.Function;
  *       {@code PolicyQueryService.csvCell} (the same writer as the hygiene export).</li>
  *   <li>Policy risky rules export, {@code .../risky-rules.csv}: {@code policy.PolicyRiskyRules.csv} ->
  *       {@code PolicyQueryService.csvCell} (the same writer as the hygiene export).</li>
+ *   <li>Policy rule decisions export, {@code .../rule-decisions.csv}: {@code policy.PolicyRuleDecisions.csv} ->
+ *       {@code PolicyQueryService.csvCell} (the same writer as the hygiene export).</li>
  *   <li>Policy download of all policies, {@code /api/v2/policy/export.zip}: the rules CSV renderer plus {@code policy.PolicyExportZip}'s
  *       index -> {@code PolicyQueryService.csvCell}.</li>
  *   <li>Policy changes export, {@code /api/v2/policy/changes.csv}: {@code policy.PolicyChangesService.csv} ->

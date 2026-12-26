@@ -1097,6 +1097,15 @@
       "priority": "P4",
       "target": "",
       "note": ""
+    },
+    {
+      "id": "policy_rule_decisions",
+      "category": "policy",
+      "title": "Policy insights: one decision per rule (what to do, why, how much it opens)",
+      "status": "in_progress",
+      "priority": "P1",
+      "target": "docs/design/PO_DECISION_RECORD_2026_12_26_RULE_DECISIONS.md",
+      "note": ""
     }
   ]
 }

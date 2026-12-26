@@ -113,9 +113,7 @@ final class PolicyRiskyRules {
     private static Entry entry(PolicySnapshot snapshot, String vendor, Section section, Rule rule,
             Map<String, Object> permissiveness, int points) {
         Map<String, PolicyObject> objects = snapshot.objects();
-        List<String> users = new ArrayList<>();
-        for (String key : List.of("source-user", "user"))
-            for (String value : rule.extras().getOrDefault(key, List.of())) if (!"any".equals(value)) users.add(value);
+        List<String> users = users(rule);
         List<String> groups = rule.extras().getOrDefault("security-group", List.of());
         Boolean source = users.isEmpty() ? anyAddress(snapshot, rule.source(), "source") : Boolean.FALSE;
         Boolean destination = anyAddress(snapshot, rule.destination(), "destination");
@@ -137,10 +135,22 @@ final class PolicyRiskyRules {
             if (value == null) unknown.add(list);
             else if (value) marks.add(list);
         });
-        List<String> identities = new ArrayList<>(users);
-        identities.addAll(groups);
         return new Entry(rule, section.name(), List.copyOf(marks), List.copyOf(unknown), List.copyOf(riskyPorts),
-            List.copyOf(identities), points);
+            identities(rule), points);
+    }
+
+    private static List<String> users(Rule rule) {
+        List<String> users = new ArrayList<>();
+        for (String key : List.of("source-user", "user"))
+            for (String value : rule.extras().getOrDefault(key, List.of())) if (!"any".equals(value)) users.add(value);
+        return users;
+    }
+
+    /** The stored user and security group criteria that narrow who the rule matches. */
+    static List<String> identities(Rule rule) {
+        List<String> identities = users(rule);
+        identities.addAll(rule.extras().getOrDefault("security-group", List.of()));
+        return List.copyOf(identities);
     }
 
     /** The Any test of the address lists: {@link PolicyRuleMetrics#anyCell}, or a cell proven to cover all of IPv4. */
@@ -213,13 +223,13 @@ final class PolicyRiskyRules {
      * The text filter: rule number, rule name, the names of the objects in the four cells and the user criteria, as a
      * case-insensitive substring. {@code shown} is the snapshot whose names the caller may see (masked for AIView).
      */
-    static List<Entry> filter(List<Entry> entries, String query, PolicySnapshot shown) {
+    static <T> List<T> filter(List<T> entries, Function<T, Rule> ruleOf, String query, PolicySnapshot shown) {
         String needle = query == null ? "" : query.strip().toLowerCase(Locale.ROOT);
         if (needle.isEmpty()) return entries;
         Map<String, Rule> rules = new java.util.HashMap<>();
         for (Section section : shown.sections()) for (Rule rule : section.rules()) rules.putIfAbsent(rule.id(), rule);
         return entries.stream().filter(entry -> {
-            Rule rule = rules.get(entry.rule().id());
+            Rule rule = rules.get(ruleOf.apply(entry).id());
             if (rule == null) return false;
             List<String> words = new ArrayList<>(List.of(String.valueOf(rule.number()), String.valueOf(rule.name())));
             for (Cell cell : List.of(rule.source(), rule.destination(), rule.service(), rule.application()))
@@ -256,7 +266,7 @@ final class PolicyRiskyRules {
         return m;
     }
 
-    private static Map<String, Object> cell(Cell cell) {
+    static Map<String, Object> cell(Cell cell) {
         Map<String, Object> m = new LinkedHashMap<>();
         m.put("refs", cell.refs());
         m.put("negated", cell.negated());
@@ -309,14 +319,14 @@ final class PolicyRiskyRules {
     }
 
     /** An object the snapshot does not hold is written as UNKNOWN, never left out. */
-    private static String cellText(Object value, Map<Object, Object> names) {
+    static String cellText(Object value, Map<Object, Object> names) {
         if (!(value instanceof Map<?, ?> cell) || !(cell.get("refs") instanceof List<?> refs)) return "";
         String text = refs.stream().map(ref -> String.valueOf(names.getOrDefault(ref, "UNKNOWN")))
             .collect(java.util.stream.Collectors.joining("; "));
         return Boolean.TRUE.equals(cell.get("negated")) ? "not " + text : text;
     }
 
-    private static String joined(Object value) {
+    static String joined(Object value) {
         return value instanceof List<?> list ? list.stream().map(String::valueOf).collect(java.util.stream.Collectors.joining("; ")) : "";
     }
 

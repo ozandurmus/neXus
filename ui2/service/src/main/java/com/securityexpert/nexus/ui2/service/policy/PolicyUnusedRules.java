@@ -87,7 +87,7 @@ public final class PolicyUnusedRules {
     }
 
     /** Why the counter cannot say whether the rule is unused, or null when it can (the fail-closed cases of the hygiene verdict). */
-    private static String gap(PolicySnapshot snapshot, HitCounts h) {
+    static String gap(PolicySnapshot snapshot, HitCounts h) {
         if (h != null && HitCounts.NOT_ON_FIREWALL.equals(h.counterState())) return "Not listed by any firewall";
         if (h == null || h.hits() == null || h.hits() < 0) return "No hit counter returned";
         Instant at = instant(h.collectedAt());
