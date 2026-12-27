@@ -471,6 +471,15 @@ public final class CheckPointSimulator extends SimulatedManager {
         rule.put("available-actions", map("edit", allowed, "delete", allowed, "clone", "not_supported"));
         rule.putIfAbsent("tags", List.of());
         rule.putIfAbsent("service-resource", "");
+        for (String field : List.of("vpn", "content")) {
+            rule.putIfAbsent(field, List.of(objects.get(uidOf("Any"))));
+        }
+        for (String field : List.of("source-negate", "destination-negate", "service-negate", "content-negate")) {
+            rule.putIfAbsent(field, false);
+        }
+        rule.putIfAbsent("content-direction", "any");
+        rule.putIfAbsent("custom-fields", map("field-1", "", "field-2", "", "field-3", ""));
+        rule.putIfAbsent("action-settings", map("enable-identity-captive-portal", false));
         return rule;
     }
 
@@ -560,7 +569,37 @@ public final class CheckPointSimulator extends SimulatedManager {
         return ok(full(session, layer, find(view(layer, List.of(session)), uid)));
     }
 
+    /**
+     * The first field that repeats what the manager puts in by itself, or {@code null}. The real manager refused a request
+     * that repeated them all (2026-12-27) without saying which one, so here each of them is refused.
+     */
+    private String repeated(Map<String, Object> body) {
+        for (Map.Entry<String, Object> given : body.entrySet()) {
+            Object value = given.getValue();
+            boolean refused = switch (given.getKey()) {
+                case "vpn", "content", "time" -> List.of(uidOf("Any")).equals(value) || uidOf("Any").equals(value);
+                case "install-on" -> List.of(uidOf("Policy Targets")).equals(value);
+                case "source-negate", "destination-negate", "service-negate", "content-negate" ->
+                    Boolean.FALSE.equals(value);
+                case "content-direction" -> "any".equals(value);
+                case "custom-fields" -> value instanceof Map<?, ?> fields && fields.values().stream().allMatch(""::equals);
+                case "action-settings" -> value instanceof Map<?, ?> settings
+                        && settings.values().stream().allMatch(Boolean.FALSE::equals);
+                case "track" -> value instanceof Map<?, ?> track && "none".equals(track.get("alert"));
+                default -> false;
+            };
+            if (refused) {
+                return given.getKey();
+            }
+        }
+        return null;
+    }
+
     private Answer addRule(SessionState session, Map<String, Object> body) {
+        String repeated = repeated(body);
+        if (repeated != null) {
+            return error(400, "generic_err_invalid_parameter", "Invalid parameter for [" + repeated + "]");
+        }
         Layer layer = layerNamed(session, body.get("layer"));
         if (layer == null) {
             return notFound(body.get("layer"));

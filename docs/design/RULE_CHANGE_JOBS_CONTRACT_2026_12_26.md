@@ -118,7 +118,7 @@ text. Palo Alto: HTTPS POST to `/api/`, key in the header `X-PAN-KEY`. Check Poi
 | C3 | `set-access-rule` `{layer, uid, enabled: false, comments}` |
 | C4 | `set-access-rule` `{layer, uid, enabled: true, comments: <old text>}` |
 | C5 | `delete-access-rule` `{layer, uid}` |
-| C6 | `add-access-rule` `{layer, position: {below or above: <neighbour UID>}, <stored fields>}` |
+| C6 | `add-access-rule` `{layer, position: {below or above: <neighbour UID>}, <stored fields>}`. Note 2026-12-27, measured on the real manager in the first trial: a request that repeated every stored field was refused (`generic_err_invalid_parameter`, no field named to us); the same rule without the values the manager puts in by itself (`Any` in vpn, content and time, `Policy Targets`, false, empty, track settings of the type) had been accepted before. Those values are left out; the read after the publish still compares every content field with the copy |
 | C7 | `publish` `{}`; `discard` `{}` |
 
 Against the record's section 3: `show-access-rulebase` is named in C2 (the script uses it; the place of a rule comes from it) and the

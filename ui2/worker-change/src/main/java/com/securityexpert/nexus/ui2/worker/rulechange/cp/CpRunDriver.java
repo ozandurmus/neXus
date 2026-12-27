@@ -904,8 +904,10 @@ public final class CpRunDriver implements VendorDriver {
     private static <T> Reply<T> reply(CpResult<T> result) {
         return switch (result) {
             case CpResult.Accepted<T> accepted -> new Reply.Accepted<>(accepted.value());
+            // A refusal of a value also says which field of our request it was, so that a person need not guess.
             case CpResult.Refused<T> refused -> refused.sent()
-                    ? new Reply.Refused<>(refused.code()) : new Reply.NotSent<>(refused.code());
+                    ? new Reply.Refused<>(refused.code().startsWith("generic_err_invalid_parameter")
+                            ? refused.code() + CpStoredRule.namedField(refused.message()) : refused.code()) : new Reply.NotSent<>(refused.code());
             case CpResult.Unclear<T> unclear -> new Reply.Unclear<>(unclear.reason());
         };
     }
