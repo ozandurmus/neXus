@@ -28,9 +28,12 @@ final class RuleListView {
 
     private final TopologyNamePseudonymizer names;
 
-    /** {@code names}: null for an unmasked answer. */
-    RuleListView(TopologyNamePseudonymizer names) {
+    private final Map<String, String> hostnames;
+
+    /** {@code names}: null for an unmasked answer. {@code hostnames}: see {@link ManagerName#of}. */
+    RuleListView(TopologyNamePseudonymizer names, Map<String, String> hostnames) {
         this.names = names;
+        this.hostnames = hostnames;
     }
 
     Map<String, Object> render(RuleListResolver.Answer answer) {
@@ -133,8 +136,9 @@ final class RuleListView {
         return line.matches().isEmpty() ? null : ruleName(line.matches().get(0).name());
     }
 
-    private String manager(String name, String sourceId) {
-        return names == null || name.isEmpty() ? name : names.maskDeviceName(name, null, sourceId);
+    private String manager(String stored, String sourceId) {
+        String name = ManagerName.of(hostnames, sourceId, stored);
+        return names == null || ManagerName.NOT_KNOWN.equals(name) ? name : names.maskDeviceName(name, null, sourceId);
     }
 
     private String container(String name) {

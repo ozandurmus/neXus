@@ -69,6 +69,8 @@ class RuleChangeJobPostgresTest {
             assertEquals(List.of(true, true, false, false, false, false),
                     both.items().stream().map(RuleChangeJobApi.ItemView::selected).toList());
             assertNotEquals(job.digest(), both.digest());
+            assertEquals(java.util.Set.of("mgr"), snapshots.sourceIds(), "the managers a policy was collected from");
+            assertEquals("manager-one", job.parts().get(0).manager(), "without a device directory the stored name stands");
             var back = service.tick(job.jobId(), new RuleChangeJobApi.TickRequest("BLOCKING", false), ACTOR);
             assertEquals(job.digest(), back.digest());
 

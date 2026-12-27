@@ -61,12 +61,21 @@ public final class RuleChangeJobService {
     private final RuleChangeJobRepository jobs;
     private final RuleChangeCheck check;
     private final TopologyNamePseudonymizer names;
+    private final Supplier<Map<String, String>> hostnames;
     private final ObjectMapper json = new ObjectMapper();
 
     /** @param names the pseudonyms of the masked answer; null refuses a masked request */
     public RuleChangeJobService(RuleChangeJobRepository jobs, PolicyRuleIndexRepository index,
             Supplier<Map<String, String>> delivery, Function<String, Optional<PolicySnapshot>> policies,
             TopologyNamePseudonymizer names) {
+        this(jobs, index, delivery, policies, names, () -> null);
+    }
+
+    /** @param hostnames the manager names of an answer by device id, see {@link ManagerName#of} */
+    public RuleChangeJobService(RuleChangeJobRepository jobs, PolicyRuleIndexRepository index,
+            Supplier<Map<String, String>> delivery, Function<String, Optional<PolicySnapshot>> policies,
+            TopologyNamePseudonymizer names, Supplier<Map<String, String>> hostnames) {
+        this.hostnames = Objects.requireNonNull(hostnames);
         this.jobs = Objects.requireNonNull(jobs);
         this.check = new RuleChangeCheck(index, delivery, policies);
         this.names = names;
@@ -309,7 +318,7 @@ public final class RuleChangeJobService {
 
     private RuleChangeJobView view(boolean masked) {
         if (masked && names == null) throw new IllegalStateException("rule change projection unavailable");
-        return new RuleChangeJobView(masked ? names : null);
+        return new RuleChangeJobView(masked ? names : null, hostnames.get());
     }
 
     // ---- request values -----------------------------------------------------------------------------------------------

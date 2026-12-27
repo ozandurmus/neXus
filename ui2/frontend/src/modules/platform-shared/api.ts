@@ -2066,6 +2066,8 @@ export interface RuleChangeSettings {
   readonly lock_enabled: boolean;
   readonly vendors: readonly { readonly vendor: string; readonly enabled: boolean; readonly reason: string | null; readonly changed_at: string | null }[];
   readonly managers: readonly RuleManagerSettings[];
+  /** Management servers left out of the list: no stored policy, permission or certificate. */
+  readonly managers_without_policy?: number;
 }
 export interface RuleAccount {
   readonly credential_reference_id: string; readonly name: string; readonly kind: string; readonly allowed: boolean;

@@ -1,8 +1,12 @@
 package com.securityexpert.nexus.ui2.service.rulechange;
 
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.function.Supplier;
 
 import jakarta.servlet.http.HttpServletRequest;
 
@@ -20,9 +24,12 @@ import org.springframework.web.bind.annotation.RestController;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.securityexpert.nexus.ui2.persistence.TransactionBoundary;
 import com.securityexpert.nexus.ui2.persistence.device.DeviceDeclaredNameRepository;
+import com.securityexpert.nexus.ui2.persistence.device.DeviceRepository;
+import com.securityexpert.nexus.ui2.persistence.policy.PolicySnapshotRepository;
 import com.securityexpert.nexus.ui2.persistence.rulechange.RuleChangeSettingsRepository;
 import com.securityexpert.nexus.ui2.platform.rulechange.RuleChangeLock;
 import com.securityexpert.nexus.ui2.platform.rulechange.RuleChangeVendor;
+import com.securityexpert.nexus.ui2.service.change.ManagerName;
 import com.securityexpert.nexus.ui2.service.security.GateChainInterceptor;
 
 /**
@@ -40,16 +47,28 @@ public final class RuleChangeSettingsController {
     private final RuleChangeSettingsRepository settings;
     private final RuleChangeLock lock;
     private final DeviceDeclaredNameRepository declaredNames;
+    private final Supplier<Map<String, String>> hostnames;
+    private final Supplier<Set<String>> policySources;
 
     @Autowired
     public RuleChangeSettingsController(TransactionBoundary transactions,
-            ObjectProvider<DeviceDeclaredNameRepository> declaredNames) {
+            ObjectProvider<DeviceDeclaredNameRepository> declaredNames, ObjectProvider<DeviceRepository> devices) {
         this(new RuleChangeSettingsRepository(transactions), RuleChangeLock.fromEnvironment(),
-                declaredNames.getIfAvailable(() -> DeviceDeclaredNameRepository.NONE));
+                declaredNames.getIfAvailable(() -> DeviceDeclaredNameRepository.NONE), () -> {
+                    var repository = devices.getIfAvailable();
+                    if (repository == null) return null;
+                    var names = new HashMap<String, String>();
+                    repository.listNameIdentities()
+                            .forEach(d -> d.hostname().ifPresent(h -> names.put(d.deviceId(), h)));
+                    return names;
+                }, new PolicySnapshotRepository(transactions)::sourceIds);
     }
 
     public RuleChangeSettingsController(RuleChangeSettingsRepository settings, RuleChangeLock lock,
-            DeviceDeclaredNameRepository declaredNames) {
+            DeviceDeclaredNameRepository declaredNames, Supplier<Map<String, String>> hostnames,
+            Supplier<Set<String>> policySources) {
+        this.hostnames = hostnames;
+        this.policySources = policySources;
         this.settings = settings;
         this.lock = lock;
         this.declaredNames = declaredNames;
@@ -76,12 +95,20 @@ public final class RuleChangeSettingsController {
         var accounts = settings.accountPermissions();
         var certificates = settings.certificates();
         var declared = declaredNames.findAll();
-        List<Map<String, Object>> managers = settings.managers().stream().map(manager -> {
+        var names = hostnames.get();
+        // Only a manager that holds rules, or that someone already decided something about, is offered for a permission.
+        Set<String> listed = new HashSet<>(policySources.get());
+        targets.forEach(t -> listed.add(t.managerDeviceId()));
+        accounts.forEach(a -> listed.add(a.managerDeviceId()));
+        certificates.forEach(c -> listed.add(c.managerDeviceId()));
+        var all = settings.managers();
+        List<Map<String, Object>> managers = all.stream().filter(m -> listed.contains(m.deviceId())).map(manager -> {
             Map<String, Object> row = new LinkedHashMap<>();
             row.put("device_id", manager.deviceId());
-            // The declared name is shown only while there is no observed hostname; presentation, never a join.
-            row.put("name", manager.label().equals(manager.deviceId()) && declared.containsKey(manager.deviceId())
-                    ? declared.get(manager.deviceId()).name() : manager.label());
+            // The declared name is shown only while there is no hostname; presentation, never a join.
+            String name = ManagerName.of(names, manager.deviceId(), manager.label());
+            row.put("name", ManagerName.NOT_KNOWN.equals(name) && declared.containsKey(manager.deviceId())
+                    ? declared.get(manager.deviceId()).name() : name);
             row.put("vendor", manager.vendor().value());
             row.put("reads_paused", settings.managerReadsPaused(manager.deviceId()));
             row.put("targets", targets.stream().filter(t -> t.managerDeviceId().equals(manager.deviceId()))
@@ -109,6 +136,7 @@ public final class RuleChangeSettingsController {
             return row;
         }).toList());
         body.put("managers", managers);
+        body.put("managers_without_policy", all.size() - managers.size());
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(body);
     }
 

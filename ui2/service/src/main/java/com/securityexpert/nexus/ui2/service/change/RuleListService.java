@@ -18,6 +18,7 @@ public final class RuleListService {
     private final PolicyRuleIndexRepository index;
     private final Supplier<Map<String, String>> delivery;
     private final TopologyNamePseudonymizer names;
+    private final Supplier<Map<String, String>> hostnames;
 
     /**
      * @param delivery by policy id, {@code DELIVERED}, {@code NOT_DELIVERED} or {@code NOT_KNOWN}
@@ -25,6 +26,13 @@ public final class RuleListService {
      */
     public RuleListService(PolicyRuleIndexRepository index, Supplier<Map<String, String>> delivery,
             TopologyNamePseudonymizer names) {
+        this(index, delivery, names, () -> null);
+    }
+
+    /** @param hostnames the manager names of an answer by device id, see {@link ManagerName#of} */
+    public RuleListService(PolicyRuleIndexRepository index, Supplier<Map<String, String>> delivery,
+            TopologyNamePseudonymizer names, Supplier<Map<String, String>> hostnames) {
+        this.hostnames = Objects.requireNonNull(hostnames);
         this.index = Objects.requireNonNull(index);
         this.delivery = Objects.requireNonNull(delivery);
         this.names = names;
@@ -37,6 +45,6 @@ public final class RuleListService {
         String chosen = candidateId == null || candidateId.isBlank() || candidateId.indexOf(0) >= 0 ? null : candidateId;
         var found = index.search(RuleListResolver.keys(lines), chosen, RuleListResolver.numbers(lines));
         var answer = RuleListResolver.resolve(lines, chosen, found, new HashMap<>(delivery.get()));
-        return new RuleListView(masked ? names : null).render(answer);
+        return new RuleListView(masked ? names : null, hostnames.get()).render(answer);
     }
 }

@@ -433,6 +433,19 @@ describe("the settings", () => {
     expect(calls.find((c) => c.path.endsWith("/account-permission"))!.body).toEqual({ credential_reference_id: "c1", allowed: false });
   });
 
+  it("counts the managers without a stored policy in one line", async () => {
+    api(read(settings({ managers_without_policy: 2 })));
+    at("/m/change/rule-jobs/settings");
+    expect(await screen.findByText("2 managers without a stored policy are not listed.")).toBeInTheDocument();
+  });
+
+  it("does not call a filtered-out list unregistered", async () => {
+    api(read(settings({ managers: [], managers_without_policy: 1 })));
+    at("/m/change/rule-jobs/settings");
+    expect(await screen.findByText("No management server with a stored policy")).toBeInTheDocument();
+    expect(screen.getByText("1 manager without a stored policy is not listed.")).toBeInTheDocument();
+  });
+
   it("lets an operation administrator only turn a switch off, and keeps the persona out", async () => {
     api(read(settings()));
     const first = at("/m/change/rule-jobs/settings", "operation");

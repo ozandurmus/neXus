@@ -58,6 +58,13 @@ public final class PolicySnapshotRepository {
         return transactions.inTransaction(db -> db.fetch("select metadata::text as metadata from policy_snapshot order by policy_id")
                 .map(row -> row.get("metadata", String.class)));
     }
+    /** The source (manager or firewall) ids Overwatch holds at least one collected policy from. */
+    public java.util.Set<String> sourceIds() {
+        return transactions.inTransaction(db -> db.fetch("select distinct metadata->>'sourceId' as source_id "
+                        + "from policy_snapshot where metadata->>'sourceId' is not null").stream()
+                .map(row -> row.get("source_id", String.class))
+                .collect(java.util.stream.Collectors.toUnmodifiableSet()));
+    }
     /** A rule count and the row version it was counted on. */
     private record CountedRules(String version, com.securityexpert.nexus.ui2.policy.PolicySnapshot.RuleCounts counts) {
         int ruleCount() { return counts.total(); }
