@@ -33,7 +33,11 @@ import com.securityexpert.nexus.ui2.persistence.runtime.ModuleRuntimeRepository;
  */
 class ScriptRunnerDatabaseRoleIntegrationTest {
 
-    private static final String ROLE = "ui2_script_runner";
+    /**
+     * A role of its own, created after the migrations: a ui2_script_runner that another class of the same cluster created
+     * earlier would also hold what the migrations grant directly, and hide a right the grant function lacks.
+     */
+    private static final String ROLE = "t" + password().substring(1, 13) + "_script_runner";
 
     private static String password() {
         byte[] b = new byte[18];
@@ -60,59 +64,64 @@ class ScriptRunnerDatabaseRoleIntegrationTest {
         try (var fixture = Ui2PostgresFixture.createAndMigrate("script_runner_role")) {
             String pw = password();
             try (Connection admin = fixture.adminDatabaseConnection(); Statement st = admin.createStatement()) {
-                st.execute("DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = '" + ROLE + "') THEN "
-                        + "CREATE ROLE " + ROLE + " NOLOGIN; END IF; END $$");
-                st.execute("ALTER ROLE " + ROLE + " LOGIN PASSWORD '" + pw + "'");
+                st.execute("CREATE ROLE " + ROLE + " LOGIN PASSWORD '" + pw + "'");
             }
             try (Connection migrate = fixture.migrateConnection(); Statement st = migrate.createStatement()) {
-                st.execute("SELECT ui2_apply_script_runner_role_grants()");
+                st.execute("SELECT ui2_apply_script_runner_role_grants('" + ROLE + "')");
             }
-            insertJob(fixture, "job-script-role-1");
-            insertJob(fixture, "job-script-role-2");
+            try {
+                insertJob(fixture, "job-script-role-1");
+                insertJob(fixture, "job-script-role-2");
 
-            PGSimpleDataSource source = new PGSimpleDataSource();
-            source.setUrl(fixture.databaseJdbcUrl());
-            source.setUser(ROLE);
-            source.setPassword(pw);
-            var tx = new JooqTransactionBoundary(DSL.using(source, SQLDialect.POSTGRES));
-            String worker = "script_runner-" + UUID.randomUUID();
+                PGSimpleDataSource source = new PGSimpleDataSource();
+                source.setUrl(fixture.databaseJdbcUrl());
+                source.setUser(ROLE);
+                source.setPassword(pw);
+                var tx = new JooqTransactionBoundary(DSL.using(source, SQLDialect.POSTGRES));
+                String worker = "script_runner-" + UUID.randomUUID();
 
-            ModuleRuntimeRepository runtime = new ModuleRuntimeRepository(tx);
-            assertTrue(runtime.heartbeat("script_runner", worker), "the broker owns its module row");
-            var leases = new JooqJobLeaseDao(tx, JobWindowTestPolicy.PERMISSIVE);
-            var attempts = new JooqJobStepAttemptDao(tx);
+                ModuleRuntimeRepository runtime = new ModuleRuntimeRepository(tx);
+                assertTrue(runtime.heartbeat("script_runner", worker), "the broker owns its module row");
+                var leases = new JooqJobLeaseDao(tx, JobWindowTestPolicy.PERMISSIVE);
+                var attempts = new JooqJobStepAttemptDao(tx);
 
-            var first = leases.claimNext(worker, List.of("script_run"), Duration.ofSeconds(60)).orElseThrow();
-            assertTrue(leases.heartbeat(first.jobId(), first.leaseEpoch(), Duration.ofSeconds(60)));
-            assertTrue(leases.transitionState(first.jobId(), first.leaseEpoch(), "CLAIMED", "EXECUTING",
-                    "system:worker", "script_run_running"));
-            String attempt = attempts.insertPreContact(first.jobId(), first.leaseEpoch(), 0, "SCRIPT_RUN", "read", 1);
-            assertTrue(attempts.writeOutcome(attempt, first.leaseEpoch(), "MATCHED", null, true, 10L, 0L, null));
-            assertTrue(leases.transitionState(first.jobId(), first.leaseEpoch(), "EXECUTING", "COMPLETED",
-                    "system:worker", "script_run_completed", "COMPLETED"));
+                var first = leases.claimNext(worker, List.of("script_run"), Duration.ofSeconds(60)).orElseThrow();
+                assertTrue(leases.heartbeat(first.jobId(), first.leaseEpoch(), Duration.ofSeconds(60)));
+                assertTrue(leases.transitionState(first.jobId(), first.leaseEpoch(), "CLAIMED", "EXECUTING",
+                        "system:worker", "script_run_running"));
+                String attempt = attempts.insertPreContact(first.jobId(), first.leaseEpoch(), 0, "SCRIPT_RUN", "read", 1);
+                assertTrue(attempts.writeOutcome(attempt, first.leaseEpoch(), "MATCHED", null, true, 10L, 0L, null));
+                assertTrue(leases.transitionState(first.jobId(), first.leaseEpoch(), "EXECUTING", "COMPLETED",
+                        "system:worker", "script_run_completed", "COMPLETED"));
 
-            var second = leases.claimNext(worker, List.of("script_run"), Duration.ofSeconds(60)).orElseThrow();
-            assertTrue(leases.transitionState(second.jobId(), second.leaseEpoch(), "CLAIMED", "EXECUTING",
-                    "system:worker", "script_run_running"));
-            assertTrue(leases.transitionState(second.jobId(), second.leaseEpoch(), "EXECUTING", "FAILED",
-                    "system:worker", "script_run_failed", "EXIT_CODE_3"));
-            assertTrue(runtime.heartbeat("script_runner", worker));
-            runtime.releaseOwnership("script_runner", worker);
+                var second = leases.claimNext(worker, List.of("script_run"), Duration.ofSeconds(60)).orElseThrow();
+                assertTrue(leases.transitionState(second.jobId(), second.leaseEpoch(), "CLAIMED", "EXECUTING",
+                        "system:worker", "script_run_running"));
+                assertTrue(leases.transitionState(second.jobId(), second.leaseEpoch(), "EXECUTING", "FAILED",
+                        "system:worker", "script_run_failed", "EXIT_CODE_3"));
+                assertTrue(runtime.heartbeat("script_runner", worker));
+                runtime.releaseOwnership("script_runner", worker);
 
-            try (Connection broker = source.getConnection(); Statement st = broker.createStatement()) {
-                for (String table : List.of("script", "script_version", "script_run", "credentials",
-                        "credential_references", "sessions", "audit_log", "backup_artefact", "local_credentials")) {
-                    SQLException denied = org.junit.jupiter.api.Assertions.assertThrows(SQLException.class,
-                            () -> st.executeQuery("select 1 from " + table + " limit 1"), table);
-                    assertEquals("42501", denied.getSQLState(), table);
+                try (Connection broker = source.getConnection(); Statement st = broker.createStatement()) {
+                    for (String table : List.of("script", "script_version", "script_run", "credentials",
+                            "credential_references", "sessions", "audit_log", "backup_artefact", "local_credentials")) {
+                        SQLException denied = org.junit.jupiter.api.Assertions.assertThrows(SQLException.class,
+                                () -> st.executeQuery("select 1 from " + table + " limit 1"), table);
+                        assertEquals("42501", denied.getSQLState(), table);
+                    }
+                    // Readable, because the claim statement itself reads the event trigger switches (V467); never writable.
+                    try (var switches = st.executeQuery("select 1 from event_trigger_settings limit 1")) {
+                        switches.next();
+                    }
+                    SQLException readOnly = org.junit.jupiter.api.Assertions.assertThrows(SQLException.class,
+                            () -> st.executeUpdate("update event_trigger_settings set enabled = enabled"));
+                    assertEquals("42501", readOnly.getSQLState());
                 }
-                // Readable, because the claim statement itself reads the event trigger switches (V467); never writable.
-                try (var switches = st.executeQuery("select 1 from event_trigger_settings limit 1")) {
-                    switches.next();
+            } finally {
+                try (Connection admin = fixture.adminDatabaseConnection(); Statement st = admin.createStatement()) {
+                    st.execute("DROP OWNED BY " + ROLE);
+                    st.execute("DROP ROLE " + ROLE);
                 }
-                SQLException readOnly = org.junit.jupiter.api.Assertions.assertThrows(SQLException.class,
-                        () -> st.executeUpdate("update event_trigger_settings set enabled = enabled"));
-                assertEquals("42501", readOnly.getSQLState());
             }
         }
     }
