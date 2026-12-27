@@ -23,10 +23,11 @@ final class CpParsers {
 
     /**
      * Not part of the digest: identity, what the manager counts or shows, and the two fields a disable writes. Every other
-     * field, also one not known here, is part of it, so an unexpected change skips the rule.
+     * field, also one not known here, is part of it, so an unexpected change skips the rule. {@code available-actions} says
+     * what the asking session may do with the rule: a read-only session gets another answer for the same rule.
      */
     private static final Set<String> NOT_CONTENT = Set.of("uid", "type", "domain", "layer", "meta-info", "rule-number",
-            "enabled", "comments");
+            "available-actions", "enabled", "comments");
 
     /** References whose order says nothing. */
     private static final Set<String> SETS = Set.of("source", "destination", "service", "install-on", "time", "vpn",
@@ -76,6 +77,17 @@ final class CpParsers {
         }
         return Optional.of(new CpRule(uid, text(rule, "name"), enabled.asBoolean(), comments.asText(), layer,
                 CpLockState.of(text(rule.path("meta-info"), "lock")), inline, contentDigest(rule), CpStoredRule.of(rule)));
+    }
+
+    /** The names of the content fields two answers of one rule do not agree on, sorted; never their values. */
+    static List<String> differingContent(ObjectNode one, ObjectNode other) {
+        Set<String> names = new java.util.TreeSet<>();
+        one.fieldNames().forEachRemaining(names::add);
+        other.fieldNames().forEachRemaining(names::add);
+        return names.stream().filter(name -> !NOT_CONTENT.contains(name))
+                .filter(name -> !canonical(one.path(name), SETS.contains(name))
+                        .equals(canonical(other.path(name), SETS.contains(name))))
+                .toList();
     }
 
     static String contentDigest(ObjectNode rule) {

@@ -21,8 +21,12 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
  */
 public final class CpStoredRule {
 
-    /** Set by the manager itself: not sent, and not a loss. */
-    private static final Set<String> MANAGER_MADE = Set.of("uid", "type", "domain", "layer", "meta-info", "rule-number");
+    /** Set by the manager itself: not sent, and not a loss. {@code available-actions} is about the asking session. */
+    private static final Set<String> MANAGER_MADE = Set.of("uid", "type", "domain", "layer", "meta-info", "rule-number",
+            "available-actions");
+
+    /** Shown on every rule of the real manager; not sent. Only a filled one is something this program cannot create again. */
+    private static final Set<String> NOTHING_WHEN_EMPTY = Set.of("tags", "service-resource");
 
     /** Lists of object references: each object is sent as its UID. */
     private static final Set<String> REFERENCE_LISTS = Set.of("source", "destination", "service", "install-on", "time",
@@ -84,7 +88,7 @@ public final class CpStoredRule {
         List<String> unknown = new ArrayList<>();
         rule.fieldNames().forEachRemaining(name -> {
             if (MANAGER_MADE.contains(name) || PLAIN.contains(name) || REFERENCE_LISTS.contains(name)
-                    || "action".equals(name)) {
+                    || "action".equals(name) || saysNothing(name, rule.get(name))) {
                 return;
             }
             if (NESTED.containsKey(name) && rule.get(name).isObject()) {
@@ -95,6 +99,16 @@ public final class CpStoredRule {
         });
         unknown.sort(null);
         return List.copyOf(unknown);
+    }
+
+    private static boolean saysNothing(String name, JsonNode value) {
+        return NOTHING_WHEN_EMPTY.contains(name)
+                && (value.isArray() && value.isEmpty() || value.isTextual() && value.asText().isEmpty());
+    }
+
+    /** The names of the content fields this copy and another do not agree on; never their values. */
+    List<String> differingContent(CpStoredRule other) {
+        return CpParsers.differingContent(rule, other.rule);
     }
 
     private static void unknownNested(String path, JsonNode node, List<String> unknown) {
@@ -122,7 +136,7 @@ public final class CpStoredRule {
         for (Map.Entry<String, JsonNode> field : rule.properties()) {
             String name = field.getKey();
             JsonNode value = field.getValue();
-            if (MANAGER_MADE.contains(name) || value.isNull()) {
+            if (MANAGER_MADE.contains(name) || value.isNull() || saysNothing(name, value)) {
                 continue;
             }
             if (REFERENCE_LISTS.contains(name) && value.isArray()) {

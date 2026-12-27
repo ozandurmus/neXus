@@ -225,6 +225,24 @@ class CpRunDriverTest {
         assertEquals(JobState.COMPLETED, leases.state);
     }
 
+    @Test
+    void aRuleSomebodyEditedAfterAnUnclearPublishIsNeitherWantedNorEarlier() {
+        ApprovedJob job = job("job-1", Action.DISABLE, 1, 2);
+        manager.fault(RuleChangeRequestKind.CP_PUBLISH, 1, SimFault.lostAfter());
+        assertEquals(JobStatus.UNCLEAR, run(job));
+        // The publish whose answer was lost goes on; our lock is free when it ends.
+        manager.finishTasks();
+        CheckPointSimulator.Administrator other = manager.administrator("other-admin", DOMAIN);
+        assertTrue(other.set(layer, rules.get(1), false, "edited"));
+        other.publish();
+
+        records.decide("job-1", com.securityexpert.nexus.ui2.worker.rulechange.run.ApprovedJobs.Decision.COMPARE);
+        execute("engine-1");
+
+        assertEquals("COMPARE_NEITHER", records.note("job-1", 1, rules.get(1)));
+        assertEquals("COMPARE_WANTED_STATE", records.note("job-1", 1, rules.get(2)));
+    }
+
     // ---- what is skipped ------------------------------------------------------------------------------------------
 
     @Test

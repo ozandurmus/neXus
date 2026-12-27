@@ -319,12 +319,13 @@ class CpRuleChangeClientTest {
         String copy = accepted(client.showAccessRule(session, layer, first)).stored().json();
         int sent = manager.requests().size();
 
-        CpStoredRule extended = CpStoredRule.parse(copy.replace("\"enabled\":", "\"tags\":[],\"enabled\":")
+        CpStoredRule extended = CpStoredRule.parse(copy.replace("\"tags\":[]", "\"tags\":[{\"name\":\"kept\"}]")
+                .replace("\"service-resource\":\"\"", "\"service-resource\":\"a-resource\"")
                 .replace("\"track\":{", "\"track\":{\"new-thing\":true,")).orElseThrow();
-        assertEquals(List.of("tags", "track.new-thing"), extended.unknownFields());
+        assertEquals(List.of("service-resource", "tags", "track.new-thing"), extended.unknownFields());
         CpResult.Refused<?> unknown = refused(client.addRule(session, layer, CpPosition.above(second), extended));
         assertEquals("STORED_FIELD_UNKNOWN", unknown.code());
-        assertEquals("tags,track.new-thing", unknown.message());
+        assertEquals("service-resource,tags,track.new-thing", unknown.message());
 
         CpStoredRule narrow = CpStoredRule.parse("{\"uid\":\"u\",\"layer\":\"" + layer + "\",\"enabled\":true}")
                 .orElseThrow();
