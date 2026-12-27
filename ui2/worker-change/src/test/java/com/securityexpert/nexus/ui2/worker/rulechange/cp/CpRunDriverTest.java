@@ -18,11 +18,16 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
+import java.util.stream.IntStream;
 import java.util.stream.Stream;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.MethodSource;
 
 import com.securityexpert.nexus.ui2.capability.CanonicalCommandKey;
 import com.securityexpert.nexus.ui2.capability.GateRegistryPort;
@@ -48,8 +53,10 @@ import com.securityexpert.nexus.ui2.worker.rulechange.run.ApprovedJobs.Action;
 import com.securityexpert.nexus.ui2.worker.rulechange.run.ApprovedJobs.ApprovedBatch;
 import com.securityexpert.nexus.ui2.worker.rulechange.run.ApprovedJobs.ApprovedJob;
 import com.securityexpert.nexus.ui2.worker.rulechange.run.ApprovedJobs.ApprovedRule;
+import com.securityexpert.nexus.ui2.worker.rulechange.run.ApprovedJobs.Decision;
 import com.securityexpert.nexus.ui2.worker.rulechange.run.ApprovedJobs.Settings;
 import com.securityexpert.nexus.ui2.worker.rulechange.run.ChangeLedger;
+import com.securityexpert.nexus.ui2.worker.rulechange.run.ChangeLedger.Step;
 import com.securityexpert.nexus.ui2.worker.rulechange.run.RuleChangeRun;
 import com.securityexpert.nexus.ui2.worker.rulechange.run.RunFrame;
 import com.securityexpert.nexus.ui2.worker.rulechange.run.RunStates.BatchStatus;
@@ -226,6 +233,19 @@ class CpRunDriverTest {
     }
 
     @Test
+    void aLockThatAppearsBetweenOurReadAndOurWriteIsARefusalOfThatRuleOnly() {
+        ApprovedJob job = job("job-1", Action.DISABLE, 1, 2);
+        manager.beforeRequest(numberOf(job, RuleChangeRequestKind.CP_DISABLE, 1),
+                () -> manager.administrator("other-admin", DOMAIN).lock(rules.get(1)));
+
+        assertEquals(JobStatus.DONE, run(job));
+
+        statuses(job, RuleStatus.REFUSED, RuleStatus.PROVEN);
+        assertEquals("REFUSED_generic_err_object_locked", records.note("job-1", 1, rules.get(1)));
+        assertTrue(manager.running(layer).get(1).enabled());
+    }
+
+    @Test
     void aRuleThatWasEnabledAgainIsNotDeleted() {
         run(job("job-1", Action.DISABLE, 1));
         ApprovedJob delete = jobFrom("job-2", Action.DELETE, "job-1", 1);
@@ -326,6 +346,67 @@ class CpRunDriverTest {
         }
     }
 
+    @ParameterizedTest
+    @EnumSource(value = Scenario.class, names = {"DISABLE", "ENABLE", "DELETE", "CREATE"})
+    void anAnswerLostAfterAnyRuleWriteIsProvenByAReadWhereAReadCan(Scenario scenario) {
+        Prepared prepared = prepared(scenario);
+        RuleChangeRequestKind kind = write(scenario);
+        int already = (int) count(kind);
+        int changes = changing().size();
+        manager.fault(kind, already + 1, SimFault.lostAfter());
+
+        execute(prepared.engine());
+
+        if (scenario == Scenario.CREATE) {
+            // The UID of a created rule comes with the answer only.
+            nothingPublishedAndNothingLeft(prepared, kind, already);
+        } else {
+            assertEquals(JobStatus.DONE, records.job("job-1"));
+            statuses(prepared.job(), RuleStatus.PROVEN, RuleStatus.PROVEN);
+            assertEquals(changes + 3, changing().size(), "two rules and one publish");
+        }
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = Scenario.class, names = {"DISABLE", "ENABLE", "DELETE", "CREATE"})
+    void anAnswerLostBeforeAnyRuleWriteStaysUnclearAndOurSessionIsDiscarded(Scenario scenario) {
+        Prepared prepared = prepared(scenario);
+        RuleChangeRequestKind kind = write(scenario);
+        int already = (int) count(kind);
+        manager.fault(kind, already + 1, SimFault.lostBefore());
+
+        execute(prepared.engine());
+
+        nothingPublishedAndNothingLeft(prepared, kind, already);
+    }
+
+    private void nothingPublishedAndNothingLeft(Prepared prepared, RuleChangeRequestKind kind, int already) {
+        assertEquals(JobStatus.UNCLEAR, records.job("job-1"));
+        assertEquals(RuleStatus.UNCLEAR, records.rule("job-1", 1, rules.get(1)));
+        assertEquals(already + 1, count(kind), "never sent again, and nothing for the next rule");
+        assertEquals(1, count(RuleChangeRequestKind.CP_DISCARD));
+        assertFalse(records.rows("job-1").stream().anyMatch(r -> r.key().step() == Step.COMMIT));
+        assertEquals(prepared.before(), manager.running(layer));
+        assertEquals(prepared.before(), manager.candidate(layer));
+    }
+
+    @Test
+    void aDiscardWithoutAnAnswerIsUnclearAndNeverSentAgain() {
+        for (SimFault fault : List.of(SimFault.lostBefore(), SimFault.lostAfter())) {
+            again();
+            ApprovedJob job = job("job-1", Action.DISABLE, 1, 2);
+            manager.fault(RuleChangeRequestKind.CP_PUBLISH, 1, SimFault.jobFails());
+            manager.fault(RuleChangeRequestKind.CP_DISCARD, 1, fault);
+
+            assertEquals(JobStatus.UNCLEAR, run(job), fault.type().name());
+
+            assertEquals(1, count(RuleChangeRequestKind.CP_DISCARD));
+            statuses(job, RuleStatus.WRITTEN, RuleStatus.WRITTEN);
+            assertEquals(BatchStatus.UNCLEAR, records.batch("job-1", 1));
+            assertEquals(List.of(true, true, true, true, true), enabled());
+        }
+    }
+
     // ---- the publish ----------------------------------------------------------------------------------------------
 
     @Test
@@ -367,6 +448,16 @@ class CpRunDriverTest {
     }
 
     // ---- stopped in the middle ------------------------------------------------------------------------------------
+
+    @Test
+    void aPublishThatWasSentIsFollowedToItsEndWithTheSwitchOff() {
+        ApprovedJob job = job("job-1", Action.DISABLE, 1, 2);
+        manager.afterRequest(numberOf(job, RuleChangeRequestKind.CP_PUBLISH, 1), () -> vendorOn = false);
+
+        assertEquals(JobStatus.DONE, run(job));
+
+        statuses(job, RuleStatus.PROVEN, RuleStatus.PROVEN);
+    }
 
     @Test
     void aSwitchTurnedOffStopsBeforeTheNextRequest() {
@@ -418,42 +509,148 @@ class CpRunDriverTest {
         assertEquals(first, manager.requests().size());
     }
 
-    // ---- kill at every ledger row ---------------------------------------------------------------------------------
+    // ---- a person's decision --------------------------------------------------------------------------------------
 
+    /** Check Point locks nothing that waits for a person: take back only compares, commit again never publishes. */
     @Test
-    void aKillAtEveryLedgerRowNeverSendsTwiceAndNeverEndsDoneWithoutProof() {
-        for (Action action : List.of(Action.DISABLE, Action.DELETE, Action.CREATE)) {
-            for (int row = 1; row <= 3; row++) {
-                for (InMemoryRunRecords.Kill kill : InMemoryRunRecords.Kill.values()) {
-                    String at = action + " row " + row + " " + kill;
-                    again();
-                    ApprovedJob job;
-                    if (action == Action.CREATE) {
-                        ApprovedJob delete = job("job-0", Action.DELETE, 1, 2);
-                        run(delete);
-                        job = new ApprovedJob("job-1", Action.CREATE, RuleChangeVendor.CHECK_POINT, "manager-1",
-                                "credential-1", delete.settings(), Optional.of("job-0"), delete.batches());
-                    } else {
-                        job = job("job-1", action, 1, 2);
-                    }
-                    String engine = "engine-kill-" + ++engineJobs;
-                    records.approve(engine, job);
-                    int before = changing().size();
-                    records.killAt(row, kill);
-                    assertThrows(InMemoryRunRecords.Killed.class, () -> execute(engine), at);
-                    int sent = changing().size();
-                    assertEquals(before + row
-                            - (kill == InMemoryRunRecords.Kill.AFTER_THE_ROW_BEFORE_THE_REQUEST ? 1 : 0), sent, at);
-                    manager.finishTasks();
+    void takeBackAfterARestartOnlyComparesAndCommitAgainNeverPublishes() {
+        for (Decision decision : List.of(Decision.TAKE_BACK, Decision.COMMIT_AGAIN)) {
+            Prepared prepared = prepared(Scenario.DISABLE);
+            records.killAt(1, InMemoryRunRecords.Kill.AFTER_THE_ROW_BEFORE_THE_REQUEST);
+            assertThrows(InMemoryRunRecords.Killed.class, () -> execute(prepared.engine()));
+            execute(prepared.engine());
+            assertEquals(JobStatus.WAITING_FOR_PERSON, records.job("job-1"));
+            int changes = changing().size();
 
-                    execute(engine);
+            records.decide("job-1", decision);
+            execute(prepared.engine());
 
-                    assertEquals(sent, changing().size(), "a restart sends nothing that changes: " + at);
-                    JobStatus end = records.job("job-1");
-                    assertTrue(end == JobStatus.WAITING_FOR_PERSON || end == JobStatus.UNCLEAR, at + " " + end);
-                    if (end == JobStatus.WAITING_FOR_PERSON && records.batch("job-1", 1) == BatchStatus.DONE) {
-                        statuses(job, RuleStatus.PROVEN, RuleStatus.PROVEN);
-                    }
+            assertEquals(decision == Decision.TAKE_BACK ? JobStatus.STOPPED : JobStatus.UNCLEAR, records.job("job-1"));
+            assertEquals(decision == Decision.TAKE_BACK ? "TAKEN_BACK" : "BATCH_SESSION_IS_GONE", lastReason());
+            assertEquals(changes, changing().size(), "nothing that changes is sent");
+            assertEquals(prepared.before(), manager.running(layer));
+        }
+    }
+
+    // ---- crash at every ledger row --------------------------------------------------------------------------------
+
+    /** A run that writes ledger rows: its action and every row it writes, in order. */
+    private enum Scenario {
+        DISABLE(Action.DISABLE, Step.RULE_DISABLE, Step.RULE_DISABLE, Step.COMMIT),
+        ENABLE(Action.ENABLE, Step.RULE_ENABLE, Step.RULE_ENABLE, Step.COMMIT),
+        DELETE(Action.DELETE, Step.RULE_DELETE, Step.RULE_DELETE, Step.COMMIT),
+        CREATE(Action.CREATE, Step.RULE_CREATE, Step.RULE_CREATE, Step.COMMIT),
+        FAILED_PUBLISH(Action.DISABLE, Step.RULE_DISABLE, Step.RULE_DISABLE, Step.COMMIT, Step.LOCK_REMOVE),
+        TWO_DOMAINS(Action.DISABLE, Step.RULE_DISABLE, Step.COMMIT, Step.RULE_DISABLE, Step.COMMIT);
+
+        private final Action action;
+        private final List<Step> rows;
+
+        Scenario(Action action, Step... rows) {
+            this.action = action;
+            this.rows = List.of(rows);
+        }
+    }
+
+    /**
+     * @param engine the engine job whose next execution is the run of the scenario
+     * @param before the published rules of the first domain before the job changed anything
+     */
+    private record Prepared(ApprovedJob job, String engine, List<CheckPointSimulator.Rule> before) {
+    }
+
+    /** A fresh manager and records, brought up to the run of the scenario. */
+    private Prepared prepared(Scenario scenario) {
+        again();
+        ApprovedJob job = switch (scenario) {
+            case DISABLE -> job("job-1", Action.DISABLE, 1, 2);
+            case DELETE -> job("job-1", Action.DELETE, 1, 2);
+            case ENABLE -> {
+                assertEquals(JobStatus.DONE, run(job("job-0", Action.DISABLE, 1, 2)));
+                yield jobFrom("job-1", Action.ENABLE, "job-0", 1, 2);
+            }
+            case CREATE -> {
+                ApprovedJob delete = job("job-0", Action.DELETE, 1, 2);
+                assertEquals(JobStatus.DONE, run(delete));
+                yield new ApprovedJob("job-1", Action.CREATE, RuleChangeVendor.CHECK_POINT, "manager-1",
+                        "credential-1", delete.settings(), Optional.of("job-0"), delete.batches());
+            }
+            case FAILED_PUBLISH -> {
+                manager.fault(RuleChangeRequestKind.CP_PUBLISH, 1, SimFault.jobFails());
+                yield job("job-1", Action.DISABLE, 1, 2);
+            }
+            case TWO_DOMAINS -> twoDomains(TestTimeouts.scaled(Duration.ofSeconds(60)));
+        };
+        List<CheckPointSimulator.Rule> before = manager.running(layer);
+        String engine = "engine-" + ++engineJobs;
+        records.approve(engine, job);
+        return new Prepared(job, engine, before);
+    }
+
+    private static RuleChangeRequestKind write(Scenario scenario) {
+        return switch (scenario.action) {
+            case DISABLE -> RuleChangeRequestKind.CP_DISABLE;
+            case ENABLE -> RuleChangeRequestKind.CP_ENABLE;
+            case DELETE -> RuleChangeRequestKind.CP_DELETE;
+            case CREATE -> RuleChangeRequestKind.CP_ADD;
+        };
+    }
+
+    /** Row 0 is the run without a crash: it shows that the rows listed for the scenario are all there are. */
+    static Stream<Arguments> ledgerRows() {
+        return Stream.of(Scenario.values()).flatMap(scenario -> Stream.concat(
+                Stream.of(Arguments.of(scenario, 0, null)),
+                IntStream.rangeClosed(1, scenario.rows.size()).boxed().flatMap(row -> Stream
+                        .of(InMemoryRunRecords.Kill.values()).map(kill -> Arguments.of(scenario, row, kill)))));
+    }
+
+    @ParameterizedTest(name = "{0} row {1} {2}")
+    @MethodSource("ledgerRows")
+    void aCrashAtAnyLedgerRowSendsNothingAgainAndClaimsNothingUnproven(Scenario scenario, int row,
+            InMemoryRunRecords.Kill kill) {
+        Prepared prepared = prepared(scenario);
+        int written = records.rows("job-1").size();
+        int before = changing().size();
+        if (row == 0) {
+            execute(prepared.engine());
+            assertEquals(scenario.rows, records.rows("job-1").stream().skip(written).map(r -> r.key().step()).toList());
+            return;
+        }
+        records.killAt(row, kill);
+        assertThrows(InMemoryRunRecords.Killed.class, () -> execute(prepared.engine()));
+        int sent = changing().size();
+        assertEquals(before + row - (kill == InMemoryRunRecords.Kill.AFTER_THE_ROW_BEFORE_THE_REQUEST ? 1 : 0), sent);
+        manager.finishTasks();
+
+        execute(prepared.engine());
+
+        assertEquals(sent, changing().size(), "the restart sends nothing that changes");
+        JobStatus status = records.job("job-1");
+        assertTrue(status == JobStatus.WAITING_FOR_PERSON || status == JobStatus.UNCLEAR, status.name());
+        for (ApprovedBatch batch : prepared.job().batches()) {
+            for (ApprovedRule rule : batch.rules()) {
+                RuleStatus state = records.rule("job-1", batch.number(), rule.uid());
+                String published = batch.number() == 1 ? layer : otherLayer;
+                Optional<CheckPointSimulator.Rule> now = manager.running(published).stream()
+                        .filter(r -> r.name().equals(rule.name())).findFirst();
+                if (status == JobStatus.WAITING_FOR_PERSON) {
+                    assertTrue(state != RuleStatus.UNCLEAR, rule.name());
+                }
+                if (records.batch("job-1", batch.number()) == BatchStatus.DONE) {
+                    assertEquals(RuleStatus.PROVEN, state, rule.name());
+                }
+                if (state == RuleStatus.PROVEN) {
+                    assertTrue(switch (scenario.action) {
+                        case DISABLE -> now.map(r -> !r.enabled()).orElse(false);
+                        case ENABLE -> now.map(CheckPointSimulator.Rule::enabled).orElse(false);
+                        case DELETE -> now.isEmpty();
+                        case CREATE -> now.isPresent();
+                    }, rule.name() + " proven without proof");
+                }
+                if (state == RuleStatus.TAKEN_BACK && batch.number() == 1) {
+                    assertEquals(prepared.before().stream().filter(r -> r.name().equals(rule.name()))
+                            .map(CpRunDriverTest::content).toList(),
+                            now.stream().map(CpRunDriverTest::content).toList(), rule.name());
                 }
             }
         }

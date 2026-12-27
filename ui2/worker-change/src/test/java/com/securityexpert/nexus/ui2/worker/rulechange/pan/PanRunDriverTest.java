@@ -14,14 +14,19 @@ import java.util.ArrayList;
 import java.util.HexFormat;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.stream.IntStream;
+import java.util.stream.Stream;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
 
 import com.securityexpert.nexus.ui2.capability.GateRegistryPort;
 import com.securityexpert.nexus.ui2.capability.GateRow;
@@ -49,6 +54,7 @@ import com.securityexpert.nexus.ui2.worker.rulechange.run.ApprovedJobs.ApprovedR
 import com.securityexpert.nexus.ui2.worker.rulechange.run.ApprovedJobs.Decision;
 import com.securityexpert.nexus.ui2.worker.rulechange.run.ApprovedJobs.Settings;
 import com.securityexpert.nexus.ui2.worker.rulechange.run.ChangeLedger;
+import com.securityexpert.nexus.ui2.worker.rulechange.run.ChangeLedger.Step;
 import com.securityexpert.nexus.ui2.worker.rulechange.run.RuleChangeRun;
 import com.securityexpert.nexus.ui2.worker.rulechange.run.RunFrame;
 import com.securityexpert.nexus.ui2.worker.rulechange.run.RunStates.BatchStatus;
@@ -199,6 +205,42 @@ class PanRunDriverTest {
         assertEquals(1, count(RuleChangeRequestKind.PAN_COMMIT), "only the disable committed");
     }
 
+    @Test
+    void aRuleEnabledAgainByOurOwnJobIsNotDeletedByTheFollowUpOfItsDisable() {
+        ApprovedJob disable = job("job-1", Action.DISABLE, "rule-b");
+        assertEquals(JobStatus.DONE, run(disable));
+        String provenDisabled = records.proven.get(uid(disable, 0));
+        assertEquals(JobStatus.DONE, run(jobFrom("job-2", Action.ENABLE, "job-1", "rule-b")));
+        ApprovedJob delete = new ApprovedJob("job-3", Action.DELETE, RuleChangeVendor.PALO_ALTO, "manager-1",
+                "credential-1", disable.settings(), Optional.of("job-1"), List.of(new ApprovedBatch(1, DG,
+                        List.of(new ApprovedRule(uid(disable, 0), "rule-b", "pre", provenDisabled)))));
+
+        assertEquals(JobStatus.DONE, run(delete));
+
+        statuses(delete, RuleStatus.SKIPPED);
+        assertEquals("CHANGED_SINCE_APPROVAL", records.note("job-3", 1, uid(delete, 0)));
+        assertEquals(0, count(RuleChangeRequestKind.PAN_DELETE));
+        assertEquals(NAMES, running().stream().map(PanoramaSimulator.Rule::name).toList());
+    }
+
+    @Test
+    void aCreateAgainOfANameThatAnotherRuleNowHasIsSkipped() {
+        Prepared create = prepared(Scenario.CREATE);
+        PanoramaSimulator.Administrator other = panorama.administrator("other-admin");
+        other.add(DG, PanoramaSimulator.PRE, "rule-b",
+                "<from><member>zone-a</member></from><to><member>zone-b</member></to><source><member>any</member></source>"
+                        + "<destination><member>any</member></destination><action>deny</action>");
+        other.commit();
+        String theirs = running().stream().filter(r -> r.name().equals("rule-b")).findFirst().orElseThrow().uuid();
+
+        execute(create.engine());
+
+        assertEquals(JobStatus.DONE, records.job("job-1"));
+        statuses(create.job(), RuleStatus.SKIPPED, RuleStatus.PROVEN);
+        assertEquals("NAME_IN_USE", records.note("job-1", 1, uid(create.job(), 0)));
+        assertEquals(theirs, running().stream().filter(r -> r.name().equals("rule-b")).findFirst().orElseThrow().uuid());
+    }
+
     // ---- refusals before anything is changed ----------------------------------------------------------------------
 
     @Test
@@ -297,6 +339,74 @@ class PanRunDriverTest {
         assertEquals(JobState.OUTCOME_UNKNOWN, leases.state);
     }
 
+    /** Every kind of rule write a run sends, forward and as a take back. */
+    static Stream<Arguments> ruleWrites() {
+        return Stream.of(
+                Arguments.of(Scenario.DISABLE, RuleChangeRequestKind.PAN_DISABLE),
+                Arguments.of(Scenario.ENABLE, RuleChangeRequestKind.PAN_ENABLE),
+                Arguments.of(Scenario.ENABLE, RuleChangeRequestKind.PAN_REMOVE_DESCRIPTION),
+                Arguments.of(Scenario.DELETE, RuleChangeRequestKind.PAN_DELETE),
+                Arguments.of(Scenario.CREATE, RuleChangeRequestKind.PAN_CREATE),
+                Arguments.of(Scenario.CREATE, RuleChangeRequestKind.PAN_MOVE),
+                Arguments.of(Scenario.TAKE_BACK_DISABLE, RuleChangeRequestKind.PAN_ENABLE),
+                Arguments.of(Scenario.TAKE_BACK_DISABLE, RuleChangeRequestKind.PAN_REMOVE_DESCRIPTION),
+                Arguments.of(Scenario.TAKE_BACK_ENABLE, RuleChangeRequestKind.PAN_DISABLE),
+                Arguments.of(Scenario.TAKE_BACK_DELETE, RuleChangeRequestKind.PAN_CREATE),
+                Arguments.of(Scenario.TAKE_BACK_DELETE, RuleChangeRequestKind.PAN_MOVE),
+                Arguments.of(Scenario.TAKE_BACK_CREATE, RuleChangeRequestKind.PAN_DELETE));
+    }
+
+    @ParameterizedTest
+    @MethodSource("ruleWrites")
+    void anAnswerLostAfterAnyRuleWriteIsSettledByAReadAndNeverSentAgain(Scenario scenario,
+            RuleChangeRequestKind kind) {
+        Prepared prepared = prepared(scenario);
+        int already = (int) count(kind);
+        panorama.fault(kind, already + 1, SimFault.lostAfter());
+
+        execute(prepared.engine());
+
+        boolean takeBack = scenario.decision == Decision.TAKE_BACK;
+        assertEquals(takeBack ? JobStatus.STOPPED : JobStatus.DONE, records.job("job-1"));
+        RuleStatus end = takeBack ? RuleStatus.TAKEN_BACK : RuleStatus.PROVEN;
+        statuses(prepared.job(), end, end);
+        assertEquals(already + 2, count(kind), "one for each of the two rules");
+        assertEquals(Optional.empty(), panorama.configLockHolder(DG));
+    }
+
+    @ParameterizedTest
+    @MethodSource("ruleWrites")
+    void anAnswerLostBeforeAnyRuleWriteStaysUnclearAndKeepsTheLock(Scenario scenario, RuleChangeRequestKind kind) {
+        Prepared prepared = prepared(scenario);
+        int already = (int) count(kind);
+        long commits = count(RuleChangeRequestKind.PAN_COMMIT);
+        panorama.fault(kind, already + 1, SimFault.lostBefore());
+
+        execute(prepared.engine());
+
+        assertEquals(JobStatus.UNCLEAR, records.job("job-1"));
+        assertEquals(RuleStatus.UNCLEAR, records.rule("job-1", 1, uid(prepared.job(), 0)));
+        assertEquals(already + 1, count(kind), "never sent again, and nothing for the next rule");
+        assertEquals(commits, count(RuleChangeRequestKind.PAN_COMMIT));
+        assertEquals(Optional.of(ACCOUNT), panorama.configLockHolder(DG));
+        assertEquals(JobState.OUTCOME_UNKNOWN, leases.state);
+    }
+
+    /** A move whose answer was lost and that a read proves leaves nothing open: a later stop waits, it is not unclear. */
+    @Test
+    void aMoveProvenByAReadLeavesNothingUnsettled() {
+        Prepared create = prepared(Scenario.CREATE);
+        panorama.fault(RuleChangeRequestKind.PAN_MOVE, 1, SimFault.lostAfter());
+        panorama.fault(RuleChangeRequestKind.PAN_COMMIT, (int) count(RuleChangeRequestKind.PAN_COMMIT) + 1,
+                SimFault.jobFails());
+
+        execute(create.engine());
+
+        assertEquals("COMMIT_FAILED", records.reasons.get(records.reasons.size() - 1));
+        assertEquals(JobStatus.WAITING_FOR_PERSON, records.job("job-1"));
+        statuses(create.job(), RuleStatus.WRITTEN, RuleStatus.WRITTEN);
+    }
+
     // ---- foreign work during the run ------------------------------------------------------------------------------
 
     @Test
@@ -305,7 +415,9 @@ class PanRunDriverTest {
                 () -> panorama.administrator("other-admin").set(DG, PanoramaSimulator.PRE, "rule-e",
                         "<action>deny</action>"),
                 () -> panorama.administrator("other-admin").move(DG, PanoramaSimulator.PRE, "rule-e", "before",
-                        "rule-a"));
+                        "rule-a"),
+                () -> panorama.administrator("other-admin").replaceWithAnotherUuid(DG, PanoramaSimulator.PRE,
+                        "rule-b"));
         for (Runnable act : foreign) {
             restartSimulator(new PanBehaviour(PanBehaviour.LockStops.NOTHING, BEHAVIOUR.commitCarries(),
                     BEHAVIOUR.recreatedUuid(), BEHAVIOUR.changeSummary(), BEHAVIOUR.candidateMarks(), 1024));
@@ -343,22 +455,56 @@ class PanRunDriverTest {
 
     @Test
     void takeBackPutsTheWrittenRulesBackAndRemovesTheLock() {
-        for (Action action : List.of(Action.DISABLE, Action.DELETE)) {
-            restartSimulator(BEHAVIOUR);
-            ApprovedJob job = job("job-1", action, "rule-b", "rule-c");
-            List<String> names = candidate().stream().map(PanoramaSimulator.Rule::name).toList();
-            panorama.fault(RuleChangeRequestKind.PAN_COMMIT, 1, SimFault.jobFails());
-            run(job);
+        for (Scenario scenario : List.of(Scenario.TAKE_BACK_DISABLE, Scenario.TAKE_BACK_ENABLE,
+                Scenario.TAKE_BACK_DELETE, Scenario.TAKE_BACK_CREATE)) {
+            Prepared prepared = prepared(scenario);
+            long commits = count(RuleChangeRequestKind.PAN_COMMIT);
 
-            records.decide("job-1", Decision.TAKE_BACK);
-            assertEquals(JobStatus.STOPPED, run(job), action.name());
+            execute(prepared.engine());
 
-            statuses(job, RuleStatus.TAKEN_BACK, RuleStatus.TAKEN_BACK);
-            assertEquals(names, candidate().stream().map(PanoramaSimulator.Rule::name).toList());
-            assertEquals(List.of(false, false, false, false, false),
-                    candidate().stream().map(PanoramaSimulator.Rule::disabled).toList());
+            assertEquals(JobStatus.STOPPED, records.job("job-1"), scenario.name());
+            statuses(prepared.job(), RuleStatus.TAKEN_BACK, RuleStatus.TAKEN_BACK);
+            assertEquals(prepared.before().stream().map(PanoramaSimulator.Rule::name).toList(),
+                    candidate().stream().map(PanoramaSimulator.Rule::name).toList(), scenario.name());
+            for (PanoramaSimulator.Rule was : prepared.before()) {
+                assertAsBefore(prepared.before(), was.name(), scenario.name());
+            }
+            assertEquals(commits, count(RuleChangeRequestKind.PAN_COMMIT), "a take back commits nothing");
             assertEquals(Optional.empty(), panorama.configLockHolder(DG));
         }
+    }
+
+    /** P8 is two requests: a rule that was set again but not moved is not taken back, and a second decision can move it. */
+    @Test
+    void aTakeBackInterruptedBetweenCreateAndMoveIsNotTakenForDoneAndCanBeRepeated() {
+        Prepared prepared = prepared(Scenario.TAKE_BACK_DELETE);
+        records.killAt(1, InMemoryRunRecords.Kill.AFTER_THE_COMPLETION);
+        assertThrows(InMemoryRunRecords.Killed.class, () -> execute(prepared.engine()));
+
+        execute(prepared.engine());
+
+        assertEquals(JobStatus.WAITING_FOR_PERSON, records.job("job-1"));
+        statuses(prepared.job(), RuleStatus.WRITTEN, RuleStatus.WRITTEN);
+
+        records.decide("job-1", Decision.TAKE_BACK);
+        execute(prepared.engine());
+
+        assertEquals(JobStatus.STOPPED, records.job("job-1"));
+        statuses(prepared.job(), RuleStatus.TAKEN_BACK, RuleStatus.TAKEN_BACK);
+        assertEquals(NAMES, candidate().stream().map(PanoramaSimulator.Rule::name).toList());
+        assertEquals(Optional.empty(), panorama.configLockHolder(DG));
+    }
+
+    @Test
+    void aRefusedMoveWhileTakingBackLeavesTheRuleNotTakenBack() {
+        Prepared prepared = prepared(Scenario.TAKE_BACK_DELETE);
+        panorama.fault(RuleChangeRequestKind.PAN_MOVE, 1, SimFault.errorCode("12", "move refused"));
+
+        execute(prepared.engine());
+
+        assertEquals("MOVE_REFUSED", records.reasons.get(records.reasons.size() - 1));
+        assertEquals(JobStatus.WAITING_FOR_PERSON, records.job("job-1"));
+        statuses(prepared.job(), RuleStatus.WRITTEN, RuleStatus.WRITTEN);
     }
 
     @Test
@@ -622,61 +768,152 @@ class PanRunDriverTest {
         assertEquals(JobState.COMPLETED, leases.state);
     }
 
-    // ---- kill at every ledger row ---------------------------------------------------------------------------------
+    // ---- crash at every ledger row --------------------------------------------------------------------------------
 
-    @Test
-    void aKillAtEveryLedgerRowNeverSendsTwiceAndNeverEndsDone() {
-        for (Action action : List.of(Action.DISABLE, Action.CREATE)) {
-            int rows = rowsOfAFullRun(action);
-            assertEquals(action == Action.DISABLE ? 5 : 7, rows);
-            for (int row = 1; row <= rows; row++) {
-                for (InMemoryRunRecords.Kill kill : InMemoryRunRecords.Kill.values()) {
-                    String at = action + " row " + row + " " + kill;
-                    ApprovedJob job = prepared(action);
-                    String engine = "engine-kill-" + ++engineJobs;
-                    records.approve(engine, job);
-                    int before = changingRequests().size();
-                    records.killAt(row, kill);
-                    assertThrows(InMemoryRunRecords.Killed.class, () -> execute(engine), at);
-                    int sent = changingRequests().size();
-                    assertEquals(before + row
-                            - (kill == InMemoryRunRecords.Kill.AFTER_THE_ROW_BEFORE_THE_REQUEST ? 1 : 0), sent, at);
+    /** A run that writes ledger rows: its action, the decision it follows, and every row it writes, in order. */
+    private enum Scenario {
+        DISABLE(Action.DISABLE, null, Step.LOCK_ADD, Step.RULE_DISABLE, Step.RULE_DISABLE, Step.COMMIT,
+                Step.LOCK_REMOVE),
+        ENABLE(Action.ENABLE, null, Step.LOCK_ADD, Step.RULE_ENABLE, Step.RULE_REMOVE_DESCRIPTION, Step.RULE_ENABLE,
+                Step.RULE_REMOVE_DESCRIPTION, Step.COMMIT, Step.LOCK_REMOVE),
+        DELETE(Action.DELETE, null, Step.LOCK_ADD, Step.RULE_DELETE, Step.RULE_DELETE, Step.COMMIT, Step.LOCK_REMOVE),
+        CREATE(Action.CREATE, null, Step.LOCK_ADD, Step.RULE_CREATE, Step.RULE_MOVE, Step.RULE_CREATE, Step.RULE_MOVE,
+                Step.COMMIT, Step.LOCK_REMOVE),
+        TWO_BATCHES(Action.DISABLE, null, Step.LOCK_ADD, Step.RULE_DISABLE, Step.COMMIT, Step.LOCK_REMOVE,
+                Step.LOCK_ADD, Step.RULE_DISABLE, Step.COMMIT, Step.LOCK_REMOVE),
+        COMMIT_AGAIN(Action.DISABLE, Decision.COMMIT_AGAIN, Step.COMMIT, Step.LOCK_REMOVE),
+        TAKE_BACK_DISABLE(Action.DISABLE, Decision.TAKE_BACK, Step.RULE_ENABLE, Step.RULE_REMOVE_DESCRIPTION,
+                Step.RULE_ENABLE, Step.RULE_REMOVE_DESCRIPTION, Step.LOCK_REMOVE),
+        TAKE_BACK_ENABLE(Action.ENABLE, Decision.TAKE_BACK, Step.RULE_DISABLE, Step.RULE_DISABLE, Step.LOCK_REMOVE),
+        TAKE_BACK_DELETE(Action.DELETE, Decision.TAKE_BACK, Step.RULE_CREATE, Step.RULE_MOVE, Step.RULE_CREATE,
+                Step.RULE_MOVE, Step.LOCK_REMOVE),
+        TAKE_BACK_CREATE(Action.CREATE, Decision.TAKE_BACK, Step.RULE_DELETE, Step.RULE_DELETE, Step.LOCK_REMOVE);
 
-                    execute(engine);
+        private final Action action;
+        private final Decision decision;
+        private final List<Step> rows;
 
-                    assertEquals(sent, changingRequests().size(), at + ": the restart sends nothing that changes");
-                    JobStatus status = records.job(job.jobId());
-                    assertTrue(status == JobStatus.WAITING_FOR_PERSON || status == JobStatus.UNCLEAR, at + " " + status);
-                    for (ApprovedRule rule : job.batches().get(0).rules()) {
-                        if (records.rule(job.jobId(), 1, rule.uid()) == RuleStatus.PROVEN) {
-                            assertTrue(running().stream().anyMatch(r -> r.name().equals(rule.name())
-                                    && (action != Action.DISABLE || r.disabled())), at + " proven without proof");
-                        }
-                    }
-                    if (status == JobStatus.UNCLEAR) {
-                        assertEquals(JobState.OUTCOME_UNKNOWN, leases.state, at);
-                    }
+        Scenario(Action action, Decision decision, Step... rows) {
+            this.action = action;
+            this.decision = decision;
+            this.rows = List.of(rows);
+        }
+    }
+
+    /**
+     * @param engine the engine job whose next execution is the run of the scenario
+     * @param before the candidate rulebase before the job changed anything
+     */
+    private record Prepared(ApprovedJob job, String engine, List<PanoramaSimulator.Rule> before) {
+    }
+
+    /** A fresh manager and records, brought up to the run of the scenario. */
+    private Prepared prepared(Scenario scenario) {
+        restartSimulator(BEHAVIOUR);
+        ApprovedJob job = switch (scenario.action) {
+            case DISABLE -> job("job-1", Action.DISABLE, "rule-b", "rule-c");
+            case DELETE -> job("job-1", Action.DELETE, "rule-b", "rule-c");
+            case ENABLE -> {
+                assertEquals(JobStatus.DONE, run(job("job-0", Action.DISABLE, "rule-b", "rule-c")));
+                yield jobFrom("job-1", Action.ENABLE, "job-0", "rule-b", "rule-c");
+            }
+            case CREATE -> {
+                ApprovedJob delete = job("job-0", Action.DELETE, "rule-b", "rule-c");
+                assertEquals(JobStatus.DONE, run(delete));
+                yield new ApprovedJob("job-1", Action.CREATE, RuleChangeVendor.PALO_ALTO, "manager-1", "credential-1",
+                        delete.settings(), Optional.of("job-0"), delete.batches());
+            }
+        };
+        if (scenario == Scenario.TWO_BATCHES) {
+            List<ApprovedRule> rules = job.batches().get(0).rules();
+            job = new ApprovedJob("job-1", job.action(), job.vendor(), "manager-1", "credential-1", job.settings(),
+                    Optional.empty(), List.of(new ApprovedBatch(1, DG, rules.subList(0, 1)),
+                            new ApprovedBatch(2, DG, rules.subList(1, 2))));
+        }
+        List<PanoramaSimulator.Rule> before = candidate();
+        String engine = "engine-" + ++engineJobs;
+        records.approve(engine, job);
+        if (scenario.decision != null) {
+            panorama.fault(RuleChangeRequestKind.PAN_COMMIT, (int) count(RuleChangeRequestKind.PAN_COMMIT) + 1,
+                    SimFault.jobFails());
+            execute(engine);
+            assertEquals(JobStatus.WAITING_FOR_PERSON, records.job("job-1"));
+            records.decide("job-1", scenario.decision);
+        }
+        return new Prepared(job, engine, before);
+    }
+
+    /** Row 0 is the run without a crash: it shows that the rows listed for the scenario are all there are. */
+    static Stream<Arguments> ledgerRows() {
+        return Stream.of(Scenario.values()).flatMap(scenario -> Stream.concat(
+                Stream.of(Arguments.of(scenario, 0, null)),
+                IntStream.rangeClosed(1, scenario.rows.size()).boxed().flatMap(row -> Stream
+                        .of(InMemoryRunRecords.Kill.values()).map(kill -> Arguments.of(scenario, row, kill)))));
+    }
+
+    @ParameterizedTest(name = "{0} row {1} {2}")
+    @MethodSource("ledgerRows")
+    void aCrashAtAnyLedgerRowSendsNothingAgainAndClaimsNothingUnproven(Scenario scenario, int row,
+            InMemoryRunRecords.Kill kill) {
+        Prepared prepared = prepared(scenario);
+        int written = records.rows("job-1").size();
+        int before = changingRequests().size();
+        if (row == 0) {
+            execute(prepared.engine());
+            assertEquals(scenario.rows, records.rows("job-1").stream().skip(written).map(r -> r.key().step()).toList());
+            return;
+        }
+        records.killAt(row, kill);
+        assertThrows(InMemoryRunRecords.Killed.class, () -> execute(prepared.engine()));
+        int sent = changingRequests().size();
+        assertEquals(before + row - (kill == InMemoryRunRecords.Kill.AFTER_THE_ROW_BEFORE_THE_REQUEST ? 1 : 0), sent);
+
+        execute(prepared.engine());
+
+        assertEquals(sent, changingRequests().size(), "the restart sends nothing that changes");
+        JobStatus status = records.job("job-1");
+        assertTrue(status == JobStatus.WAITING_FOR_PERSON || status == JobStatus.UNCLEAR, status.name());
+        if (status == JobStatus.UNCLEAR) {
+            assertEquals(JobState.OUTCOME_UNKNOWN, leases.state);
+        }
+        for (ApprovedBatch batch : prepared.job().batches()) {
+            for (ApprovedRule rule : batch.rules()) {
+                RuleStatus state = records.rule("job-1", batch.number(), rule.uid());
+                if (status == JobStatus.WAITING_FOR_PERSON) {
+                    assertTrue(state != RuleStatus.UNCLEAR, rule.name());
+                }
+                if (state == RuleStatus.PROVEN) {
+                    Optional<PanoramaSimulator.Rule> now = running().stream()
+                            .filter(r -> r.name().equals(rule.name())).findFirst();
+                    assertTrue(switch (scenario.action) {
+                        case DISABLE -> now.map(PanoramaSimulator.Rule::disabled).orElse(false);
+                        case ENABLE -> now.map(r -> !r.disabled()).orElse(false);
+                        case DELETE -> now.isEmpty();
+                        case CREATE -> now.isPresent();
+                    }, rule.name() + " proven without proof");
+                }
+                if (state == RuleStatus.TAKEN_BACK) {
+                    assertAsBefore(prepared.before(), rule.name(), "taken back");
                 }
             }
         }
     }
 
-    private int rowsOfAFullRun(Action action) {
-        ApprovedJob job = prepared(action);
-        assertEquals(JobStatus.DONE, run(job));
-        return records.rows(job.jobId()).size();
-    }
-
-    /** A fresh manager and records; for a create, after the delete whose copies it restores. */
-    private ApprovedJob prepared(Action action) {
-        restartSimulator(BEHAVIOUR);
-        if (action == Action.DISABLE) {
-            return job("job-1", action, "rule-b", "rule-c");
+    /** The rule in the candidate: there or not as before, with the same state and text, and between the same rules. */
+    private void assertAsBefore(List<PanoramaSimulator.Rule> before, String name, String at) {
+        Optional<PanoramaSimulator.Rule> was = before.stream().filter(r -> r.name().equals(name)).findFirst();
+        Optional<PanoramaSimulator.Rule> now = candidate().stream().filter(r -> r.name().equals(name)).findFirst();
+        assertEquals(was.isPresent(), now.isPresent(), at + ": " + name);
+        if (was.isEmpty()) {
+            return;
         }
-        ApprovedJob delete = job("job-0", Action.DELETE, "rule-b", "rule-c");
-        assertEquals(JobStatus.DONE, run(delete));
-        return new ApprovedJob("job-1", Action.CREATE, RuleChangeVendor.PALO_ALTO, "manager-1", "credential-1",
-                delete.settings(), Optional.of("job-0"), delete.batches());
+        assertEquals(was.get().disabled(), now.get().disabled(), at + ": " + name);
+        assertTrue(Objects.equals(was.get().text("description"), now.get().text("description")), at + ": " + name);
+        List<String> order = candidate().stream().map(PanoramaSimulator.Rule::name).toList();
+        if (name.equals("rule-b") || name.equals("rule-c")) {
+            assertTrue(order.indexOf("rule-a") < order.indexOf(name) && order.indexOf(name) < order.indexOf("rule-d"),
+                    at + ": " + name + " is not at its place in " + order);
+        }
     }
 
     // ---- size, live lines, lease ----------------------------------------------------------------------------------

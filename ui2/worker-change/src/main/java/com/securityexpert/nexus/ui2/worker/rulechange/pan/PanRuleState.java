@@ -148,7 +148,8 @@ final class PanRuleState {
         return was.equals(order) && changed.stream().allMatch(copy -> between(now, copy));
     }
 
-    private static boolean between(List<PanRule> now, RuleCopies.RuleCopy copy) {
+    /** Whether the rule stands between the staying neighbours its copy names. */
+    static boolean between(List<PanRule> now, RuleCopies.RuleCopy copy) {
         List<String> order = now.stream().map(PanRule::name).toList();
         int at = order.indexOf(copy.ruleName());
         int above = copy.staysAbove() == null ? -1 : order.indexOf(copy.staysAbove());
