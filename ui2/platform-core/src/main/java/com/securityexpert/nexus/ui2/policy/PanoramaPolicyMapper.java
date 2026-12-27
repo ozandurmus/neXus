@@ -203,8 +203,7 @@ public final class PanoramaPolicyMapper {
                     cell(meta, entry, "service", "service", definitions, objects),
                     cell(meta, entry, "application", "application", definitions, objects),
                     text(entry, "action").isEmpty() ? "UNKNOWN" : text(entry, "action"),
-                    "start=" + unknown(text(entry, "log-start")) + ", end=" + unknown(text(entry, "log-end")),
-                    text(entry, "description"), extras));
+                    logText(entry), text(entry, "description"), extras));
         }
         sections.add(new Section(id, phase.equals("pre-rulebase") ? "Pre rules" : phase.equals("post-rulebase") ? "Post rules" : PolicySnapshot.PAN_LOCAL_RULES, source, null, rules));
     }
@@ -310,8 +309,7 @@ public final class PanoramaPolicyMapper {
             rules.add(new Rule(ref(id, uuid.isEmpty() ? name : uuid), uuid, rules.size() + 1, name, true,
                     new Cell(List.of(), false), new Cell(List.of(), false), new Cell(List.of(), false), new Cell(List.of(), false),
                     text(entry, "action").isEmpty() ? "UNKNOWN" : text(entry, "action"),
-                    "start=" + unknown(text(entry, "log-start")) + ", end=" + unknown(text(entry, "log-end")),
-                    text(entry, "description"), extras));
+                    logText(entry), text(entry, "description"), extras));
         }
         sections.add(new Section(id, phase.equals("pre-rulebase") ? PolicySnapshot.PAN_PRE_DEFAULT
                 : phase.equals("post-rulebase") ? PolicySnapshot.PAN_POST_DEFAULT : PolicySnapshot.PAN_LOCAL_DEFAULT, source, null, rules));
@@ -371,6 +369,23 @@ public final class PanoramaPolicyMapper {
         if (!vsys.isEmpty()) extras.put("target-vsys", List.copyOf(vsys));
         if (!tags.isEmpty()) extras.put("target-tags", List.copyOf(tags));
         if (!unrecognized.isEmpty()) extras.put("target-unrecognized", List.copyOf(new LinkedHashSet<>(unrecognized)));
+    }
+    /** A security rule's log at start and end, in the form the stored policy keeps (and the rule change comparison reads). */
+    public static String logText(Element entry) {
+        return "start=" + unknown(text(entry, "log-start")) + ", end=" + unknown(text(entry, "log-end"));
+    }
+    /**
+     * The extras of one security rule entry that say when it applies, where its log goes and on which devices, under the
+     * stored keys and with the same reading; the schedule is its name here (the stored policy keeps a reference to it).
+     */
+    public static Map<String, List<String>> placementExtras(Element entry) {
+        Map<String, List<String>> extras = new LinkedHashMap<>();
+        for (String key : List.of("schedule", "log-setting", "target/negate")) {
+            List<String> values = members(entry, key);
+            if (!values.isEmpty()) extras.put(key, values);
+        }
+        targets(entry, extras);
+        return extras;
     }
     private static List<Element> children(Element parent) {
         List<Element> out = new ArrayList<>();

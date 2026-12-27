@@ -151,6 +151,12 @@ final class RuleChangeCheck {
                 continue;
             }
             PolicySnapshot.Rule rule = located.rule();
+            // The run proves a layer by the policy package that lists it, and a package does not list its inline layers:
+            // such a job would be approved and then stop. The line says so here instead.
+            if ("CP".equals(match.vendor()) && located.section().parentRuleId() != null) {
+                items.add(unpinned(line.line(), text, kind, OUT_OF_SCOPE, "CP_INLINE_LAYER_RULE", null));
+                continue;
+            }
             boolean inline = opensInlineLayer(snapshot, rule);
             if (inline && "DELETE".equals(action)) {
                 items.add(unpinned(line.line(), text, kind, OUT_OF_SCOPE, "INLINE_LAYER_CALLER_DELETE", null));

@@ -1,7 +1,7 @@
 package com.securityexpert.nexus.ui2.worker.rulechange.cp;
 
+import java.util.List;
 import java.util.Objects;
-import java.util.Optional;
 import java.util.function.Function;
 
 import com.securityexpert.nexus.ui2.worker.rulechange.run.ApprovedJobs;
@@ -15,10 +15,10 @@ public interface CpConnector {
 
     /**
      * @param password       read once for one sign-in and overwritten after it
-     * @param packageOfLayer the name of the policy package the rules of a layer were listed in, from the job's records
+     * @param packageOfLayer the names of the policy packages the rules of a layer were listed in, from the job's records
      */
     record Connection(CpRuleChangeClient client, String account, char[] password,
-            Function<String, Optional<String>> packageOfLayer) {
+            Function<String, List<String>> packageOfLayer) {
         public Connection {
             Objects.requireNonNull(client, "client");
             Objects.requireNonNull(account, "account");

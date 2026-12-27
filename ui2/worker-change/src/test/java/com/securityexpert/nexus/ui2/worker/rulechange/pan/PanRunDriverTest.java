@@ -191,6 +191,24 @@ class PanRunDriverTest {
     }
 
     @Test
+    void aRuleWhoseLogSettingScheduleOrTargetChangedAfterTheApprovalIsSkipped() {
+        ApprovedJob job = job("job-1", Action.DISABLE, "rule-b", "rule-c", "rule-d", "rule-e");
+        PanoramaSimulator.Administrator other = panorama.administrator("other-admin");
+        other.set(DG, PanoramaSimulator.PRE, "rule-b", "<log-setting>forward-tango</log-setting>");
+        other.set(DG, PanoramaSimulator.PRE, "rule-c", "<schedule>night-tango</schedule>");
+        other.set(DG, PanoramaSimulator.PRE, "rule-d",
+                "<target><devices><entry name=\"device-tango\"/></devices></target>");
+        other.commit();
+
+        assertEquals(JobStatus.DONE, run(job));
+
+        statuses(job, RuleStatus.SKIPPED, RuleStatus.SKIPPED, RuleStatus.SKIPPED, RuleStatus.PROVEN);
+        for (int index = 0; index < 3; index++) {
+            assertEquals("CHANGED_SINCE_APPROVAL", records.note("job-1", 1, uid(job, index)), "rule " + index);
+        }
+    }
+
+    @Test
     void aRuleThatWasEnabledAgainIsNotDeleted() {
         run(job("job-1", Action.DISABLE, "rule-b"));
         ApprovedJob delete = job("job-2", Action.DELETE, "rule-b");

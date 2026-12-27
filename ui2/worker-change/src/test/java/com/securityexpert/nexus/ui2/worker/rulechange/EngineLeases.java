@@ -18,6 +18,8 @@ public final class EngineLeases implements JobLeaseRepository {
     public String claimable;
     public String cancelledJob;
     public volatile int heartbeats;
+    /** The process dies before the second engine state change of a run's end. */
+    public boolean diesBeforeTheEnd;
 
     public void cancel() {
         cancelled = true;
@@ -48,6 +50,10 @@ public final class EngineLeases implements JobLeaseRepository {
     @Override
     public boolean transitionState(String jobId, long leaseEpoch, JobState expectedFrom, JobState to,
             String actorFingerprint, String actionId) {
+        if (diesBeforeTheEnd && expectedFrom == JobState.EXECUTING) {
+            diesBeforeTheEnd = false;
+            throw new InMemoryRunRecords.Killed();
+        }
         if (state != expectedFrom || !expectedFrom.canTransitionTo(to)) {
             return false;
         }

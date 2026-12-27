@@ -1,5 +1,7 @@
 package com.securityexpert.nexus.ui2.worker.rulechange.run;
 
+import java.util.List;
+
 /**
  * The stored states of a job, its batches and rules ({@code RULE_CHANGE_JOBS_CONTRACT} section 4). Every write is durably
  * committed before the method returns and throws when it cannot be; every read gives the last committed value. A batch or
@@ -23,6 +25,21 @@ public interface RunStates {
     enum Notice {
         STARTED, BATCH_COMMITTED, WAITING_FOR_PERSON, STOPPED_OR_UNCLEAR, FINISHED
     }
+
+    /**
+     * An engine job of a rule change job that is still {@code EXECUTING} although its lease ran out, with the stored state of
+     * the rule change job it ran for. {@code comparison}: it only compared an unclear job with the manager.
+     */
+    record LeftExecuting(String engineJobId, long leaseEpoch, JobStatus job, boolean comparison) {
+    }
+
+    List<LeftExecuting> leftExecuting();
+
+    /**
+     * Ends the engine job of {@code left} with {@code endState} (an engine state), only if it is still {@code EXECUTING} on
+     * a run-out lease.
+     */
+    void endLeftExecuting(LeftExecuting left, String endState, String reason);
 
     JobStatus job(String jobId);
 

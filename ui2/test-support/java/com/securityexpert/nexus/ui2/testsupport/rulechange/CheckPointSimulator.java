@@ -146,7 +146,8 @@ public final class CheckPointSimulator extends SimulatedManager {
         String source = object("host-tango-" + objects.size(), "host");
         String destination = object("host-juliet-" + objects.size(), "host");
         Map<String, Object> fields = map("enabled", true, "comments", "", "source", List.of(source), "destination",
-                List.of(destination), "service", List.of(uidOf("Any")), "action", uidOf("Accept"), "track", uidOf("Log"));
+                List.of(destination), "service", List.of(uidOf("Any")), "action", uidOf("Accept"), "track",
+                trackOf(uidOf("Log")), "install-on", List.of(uidOf("Policy Targets")), "time", List.of(uidOf("Any")));
         if (name != null) {
             fields.put("name", name);
         }
@@ -164,6 +165,25 @@ public final class CheckPointSimulator extends SimulatedManager {
 
     public synchronized void comment(String layerUid, String ruleUid, String comments) {
         find(layerOf(layerUid).published(), ruleUid).fields.put("comments", comments);
+    }
+
+    /** One setting of a published rule's track; {@code type} takes a track object's name. */
+    public synchronized void track(String layerUid, String ruleUid, String setting, Object value) {
+        Entry entry = find(layerOf(layerUid).published(), ruleUid);
+        Map<String, Object> track = new LinkedHashMap<>();
+        ((Map<?, ?>) entry.fields.get("track")).forEach((key, old) -> track.put(String.valueOf(key), old));
+        track.put(setting, "type".equals(setting) ? uidOf(String.valueOf(value)) : value);
+        entry.fields.put("track", track);
+    }
+
+    /** Sets {@code install-on} or {@code time} of a published rule to these objects. */
+    public synchronized void references(String layerUid, String ruleUid, String field, String... objectUids) {
+        find(layerOf(layerUid).published(), ruleUid).fields.put(field, List.of(objectUids));
+    }
+
+    private static Map<String, Object> trackOf(String type) {
+        return map("type", type, "accounting", false, "alert", "none", "per-connection", true, "per-session", false,
+                "enable-firewall-session", false);
     }
 
     // ---- state --------------------------------------------------------------------------------------------------
@@ -424,10 +444,15 @@ public final class CheckPointSimulator extends SimulatedManager {
                 "layer", layer.uid());
         entry.fields.forEach((name, value) -> {
             switch (name) {
-                case "source", "destination", "service" -> rule.put(name,
+                case "source", "destination", "service", "install-on", "time" -> rule.put(name,
                         ((List<?>) value).stream().map(uid -> objects.get(String.valueOf(uid))).toList());
                 case "action" -> rule.put(name, objects.get(String.valueOf(value)));
-                case "track" -> rule.put(name, map("type", objects.get(String.valueOf(value))));
+                case "track" -> {
+                    Map<String, Object> track = new LinkedHashMap<>();
+                    ((Map<?, ?>) value).forEach((key, one) -> track.put(String.valueOf(key),
+                            "type".equals(key) ? objects.get(String.valueOf(one)) : one));
+                    rule.put(name, track);
+                }
                 default -> rule.put(name, value);
             }
         });
@@ -457,6 +482,9 @@ public final class CheckPointSimulator extends SimulatedManager {
                 rule.put(name, value);
                 if (value instanceof List<?> uids) {
                     uids.forEach(uid -> used.put(String.valueOf(uid), objects.get(String.valueOf(uid))));
+                } else if (value instanceof Map<?, ?> track && "track".equals(name)) {
+                    String type = String.valueOf(track.get("type"));
+                    used.put(type, objects.get(type));
                 } else if (objects.containsKey(String.valueOf(value))) {
                     used.put(String.valueOf(value), objects.get(String.valueOf(value)));
                 }
@@ -533,14 +561,15 @@ public final class CheckPointSimulator extends SimulatedManager {
             return notFound(neighbour);
         }
         Map<String, Object> fields = map("enabled", true, "comments", "", "source", List.of(uidOf("Any")), "destination",
-                List.of(uidOf("Any")), "service", List.of(uidOf("Any")), "action", uidOf("Drop"), "track", uidOf("None"));
+                List.of(uidOf("Any")), "service", List.of(uidOf("Any")), "action", uidOf("Drop"), "track",
+                trackOf(uidOf("None")), "install-on", List.of(uidOf("Policy Targets")), "time", List.of(uidOf("Any")));
         for (Map.Entry<String, Object> given : body.entrySet()) {
             String name = given.getKey();
             Object value = given.getValue();
             switch (name) {
                 case "layer", "position" -> {
                 }
-                case "source", "destination", "service" -> {
+                case "source", "destination", "service", "install-on", "time" -> {
                     List<?> wanted = value instanceof List<?> list ? list : List.of(value);
                     List<String> uids = wanted.stream().map(one -> resolve(String.valueOf(one))).toList();
                     if (uids.contains(null)) {
@@ -554,7 +583,19 @@ public final class CheckPointSimulator extends SimulatedManager {
                     if (uid == null) {
                         return notFound(one);
                     }
-                    fields.put(name, uid);
+                    if ("action".equals(name)) {
+                        fields.put(name, uid);
+                        continue;
+                    }
+                    Map<String, Object> track = trackOf(uid);
+                    if (value instanceof Map<?, ?> nested) {
+                        nested.forEach((key, setting) -> {
+                            if (!"type".equals(key)) {
+                                track.put(String.valueOf(key), setting);
+                            }
+                        });
+                    }
+                    fields.put(name, track);
                 }
                 case "comments" -> {
                     String comments = limited(String.valueOf(value));

@@ -13,4 +13,8 @@ public interface RuleChangeRunExecutor {
     /** Called while nothing is queued: settles, by reads only, runs whose engine job was cancelled under them. */
     default void settleCancelled() {
     }
+
+    /** Called at every cycle: ends engine jobs a dead process left open although the rule change job had ended. */
+    default void settleLeftExecuting() {
+    }
 }

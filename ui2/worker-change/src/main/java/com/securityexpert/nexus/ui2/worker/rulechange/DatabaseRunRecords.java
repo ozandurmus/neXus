@@ -125,6 +125,17 @@ public final class DatabaseRunRecords implements ApprovedJobs, ChangeLedger, Rul
     }
 
     @Override
+    public List<LeftExecuting> leftExecuting() {
+        return runs.leftExecuting().stream().map(left -> new LeftExecuting(left.engineJobId(), left.leaseEpoch(),
+                JobStatus.valueOf(left.jobState()), "COMPARE".equals(left.kind()))).toList();
+    }
+
+    @Override
+    public void endLeftExecuting(LeftExecuting left, String endState, String reason) {
+        runs.endLeftExecuting(left.engineJobId(), left.leaseEpoch(), endState, reason, "system:worker");
+    }
+
+    @Override
     public JobStatus job(String jobId) {
         return JobStatus.valueOf(runs.job(jobId).orElseThrow().state());
     }

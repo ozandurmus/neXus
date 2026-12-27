@@ -79,7 +79,7 @@ public final class CpRunDriver implements VendorDriver {
     }
 
     /** A signed-in session of one domain and the client that holds it. */
-    private record Signed(CpRuleChangeClient client, CpSession session, Function<String, Optional<String>> packages) {
+    private record Signed(CpRuleChangeClient client, CpSession session, Function<String, List<String>> packages) {
     }
 
     private final class Run implements VendorRun {
@@ -384,10 +384,21 @@ public final class CpRunDriver implements VendorDriver {
 
         /** The layer still belongs to its package, and all its rules in their order. */
         private CpRulebase layer(Signed signed, String layerUid) {
-            String name = signed.packages().apply(layerUid)
-                    .orElseThrow(() -> RunStop.stopped("PACKAGE_NOT_KNOWN"));
-            CpPackage policyPackage = need(frame.read("read the policy package", name,
-                    () -> reply(signed.client().showPackage(signed.session(), name))));
+            List<String> names = signed.packages().apply(layerUid);
+            if (names.isEmpty()) {
+                throw RunStop.stopped("PACKAGE_NOT_KNOWN");
+            }
+            // The job's list found the layer's rules under more than one package: none is picked for the person.
+            if (names.size() > 1) {
+                throw RunStop.stopped("LAYER_IN_SEVERAL_PACKAGES");
+            }
+            String name = names.get(0);
+            Reply<CpPackage> read = frame.read("read the policy package", name,
+                    () -> reply(signed.client().showPackage(signed.session(), name)));
+            if (read instanceof Reply.Refused<CpPackage> refused && NOT_FOUND.equals(refused.code())) {
+                throw RunStop.stopped("PACKAGE_NOT_ON_MANAGER");
+            }
+            CpPackage policyPackage = need(read);
             if (!policyPackage.holdsLayer(layerUid)) {
                 throw RunStop.stopped("LAYER_NOT_IN_PACKAGE");
             }

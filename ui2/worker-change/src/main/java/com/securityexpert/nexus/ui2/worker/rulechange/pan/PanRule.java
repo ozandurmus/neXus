@@ -5,12 +5,15 @@ import java.security.NoSuchAlgorithmException;
 import java.nio.charset.StandardCharsets;
 import java.util.HexFormat;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 
 import org.w3c.dom.Element;
 
+import com.securityexpert.nexus.ui2.policy.PanoramaPolicyMapper;
 import com.securityexpert.nexus.ui2.policy.RuleComparison;
+import com.securityexpert.nexus.ui2.policy.StoredRuleContent;
 
 /**
  * One rule as the manager gave it. It is made only by parsing: from an answer of the manager, or from the stored copy of
@@ -86,10 +89,16 @@ public final class PanRule {
         if (action.isEmpty()) {
             return Optional.empty();
         }
+        Map<String, List<String>> placement = PanoramaPolicyMapper.placementExtras(entry);
+        Optional<List<String>> target = StoredRuleContent.panAppliesTo(placement);
+        if (target.isEmpty()) {
+            return Optional.empty();
+        }
         return Optional.of(RuleComparison.digest(new RuleComparison.Content(uuid, name, !"yes".equals(disabled),
                 action, cell(entry, "source"), cell(entry, "destination"),
                 cell(entry, "service"), cell(entry, "application"), members(entry, "from"), members(entry, "to"),
-                text(entry, "description"))));
+                text(entry, "description"), StoredRuleContent.panLog(PanoramaPolicyMapper.logText(entry), placement),
+                target.get(), placement.getOrDefault("schedule", List.of()))));
     }
 
     private static RuleComparison.Cell cell(Element entry, String field) {
