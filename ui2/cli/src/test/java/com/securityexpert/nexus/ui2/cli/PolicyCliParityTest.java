@@ -61,6 +61,8 @@ class PolicyCliParityTest {
         table.put("GET /policies/{id}/rules", new String[] {"policy-rule", POLICY, "RULE-1"});
         table.put("GET /policies/{id}/hygiene.csv", new String[] {"policy-hygiene-csv", POLICY});
         table.put("GET /policies/{id}/rules.csv", new String[] {"policy-rules-csv", POLICY});
+        table.put("GET /policies/{id}/rules.xlsx", new String[] {"policy-rules-xlsx", POLICY,
+                Path.of(System.getProperty("java.io.tmpdir"), "policy-rules-parity-test.xlsx").toString()});
         table.put("GET /export.zip", new String[] {"policy-export-zip",
                 Path.of(System.getProperty("java.io.tmpdir"), "policy-export-parity-test.zip").toString()});
         table.put("GET /tree", new String[] {"policy-tree"});
@@ -164,7 +166,7 @@ class PolicyCliParityTest {
     void everyScreenRouteHasACliCommand(@TempDir Path home) throws Exception {
         Map<String, String[]> table = commands();
         List<String> routes = controllerRoutes();
-        assertEquals(32, routes.size(), "the controller's mapping count changed; extend PolicyCli and this table: " + routes);
+        assertEquals(33, routes.size(), "the controller's mapping count changed; extend PolicyCli and this table: " + routes);
         assertEquals(routes.size(), new TreeSet<>(routes).size(), "a route is mapped twice: " + routes);
         for (String route : routes) {
             assertTrue(table.containsKey(route), "the controller route " + route + " has no PolicyCli command in this test's mapping table");
