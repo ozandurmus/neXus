@@ -36,6 +36,11 @@ import java.util.regex.Pattern;
  * named findings that leave traffic out, write a network instead of changing addresses, or merge similar rules. Each can be switched
  * off. A rule may open combinations nobody was seen using, never anything the broad rule does not allow; both are checked on the
  * result, and a failed check gives no rules. Used only by {@link RuleTighteningAnalysis}; nothing is stored.
+ *
+ * <p>Two further levels stand beside it in {@code levels}. {@link #EXACT_CLEAN}: the exact synthesis of what is left after the findings
+ * that leave traffic out. {@link #FEWEST}: the practical rules, with several addresses of one known network written as that network,
+ * merged within wider bounds; it therefore allows everything the practical rules allow. Each level is checked from its written entries
+ * ({@link RuleTighteningValidator}) and has its own work budget, so a level that fails leaves the others standing.
  */
 final class RuleTighteningPractical {
     private RuleTighteningPractical() {}
@@ -44,12 +49,18 @@ final class RuleTighteningPractical {
         RARE_FLOW = "RARE_FLOW", STOPPED_SOURCE = "STOPPED_SOURCE", CHANGING_ADDRESSES = "CHANGING_ADDRESSES", SIMILAR_RULES = "SIMILAR_RULES";
     private static final Set<String> KINDS = Set.of(FIREWALL_OWN_ADDRESS, PORT_SWEEP, CLIENT_SOURCE, RARE_FLOW, STOPPED_SOURCE, CHANGING_ADDRESSES, SIMILAR_RULES);
     static final String RULE_LIMIT = "RULE_LIMIT_EXCEEDED", ENTRY_LIMIT = "ENTRY_LIMIT_EXCEEDED", NOTHING_LEFT = "ONLY_LEFT_OUT_FLOWS",
-        CHECK_FAILED = "PRACTICAL_CHECK_FAILED", BUDGET = "ANALYSIS_BUDGET_EXCEEDED";
+        CHECK_FAILED = "PRACTICAL_CHECK_FAILED", BUDGET = "ANALYSIS_BUDGET_EXCEEDED", LEVEL_CHECK_FAILED = "LEVEL_CHECK_FAILED";
+    static final String EXACT_CLEAN = "EXACT_CLEAN", FEWEST = "FEWEST";
 
     /** The thresholds of the decision record. */
     static final int SWEEP_PORTS = 10, SWEEP_MOST_ALLOWED_PORTS = 1000, CLIENT_MOST_DAYS = 3, RARE_MOST_COUNT = 10, RARE_LOG_DAYS = 30,
         STOPPED_GAP_DAYS = 14, STOPPED_LOG_DAYS = 45, STOPPED_LEAST_DAYS = 5, CHANGING_ADDRESS_COUNT = 5, CHANGING_EDGE_COUNT = 2,
         LAST_WEEK_DAYS = 7, SHORTEST_PREFIX = 16, MERGE_PERCENT = 25, MERGE_SMALL = 50, REPLAY_LOG_DAYS = 45, MOST_VALUES = 50;
+    /** The thresholds of the fewest-rules level (amendment of the same record): /24 is the largest network it writes itself. */
+    static final int FEWEST_ADDRESS_COUNT = 3, FEWEST_SHORTEST_PREFIX = 24;
+    /** When two rules may be merged: at most {@code percent} unobserved, or at most {@code few} while no more than {@code fewPercent}. */
+    record Bounds(int percent, int few, int fewPercent) {}
+    static final Bounds SIMILAR = new Bounds(MERGE_PERCENT, MERGE_SMALL, 50), WIDE = new Bounds(75, 500, 75);
     private static final long TOKEN = 1L << 32;
     private static final int WORK = 20_000_000;
 
@@ -69,8 +80,10 @@ final class RuleTighteningPractical {
         Set<Long> firewallAddresses(Set<Long> among);
         Map<Long, Network> networksOf(Set<Long> addresses);
     }
-    /** What the operator asked for. */
-    record Options(Facts facts, Set<String> off) {}
+    /** What the operator asked for. {@code levelWork} is the work one level may take for its proof and its count. */
+    record Options(Facts facts, Set<String> off, int levelWork) {
+        Options(Facts facts, Set<String> off) { this(facts, off, WORK); }
+    }
     /** The rows of one relation per day index, for the replay. */
     static final class Daily {
         int[] day = new int[1]; long[] count = new long[1]; int size;
@@ -172,7 +185,14 @@ final class RuleTighteningPractical {
     }
     /** One practical rule as ranges over real addresses, and as it is written. */
     private record Shape(List<Range> source, List<Range> destination, List<Range> service, RuleTightening.Proposed written) {}
-    private record Computed(List<Finding> findings, Set<Flow> leftOut, List<Shape> rules, String reason) {}
+    /** {@code base} is what the fewest-rules level builds on; null when the computation ended before it. */
+    private record Computed(List<Finding> findings, Set<Flow> leftOut, List<Shape> rules, String reason, Base base) {}
+    /** What remains: the relations with written networks as tokens, and the rules before the entry and rule limits. */
+    private record Base(Set<Flow> relations, List<Network> written, List<List<List<Long>>> rules) {}
+    /** One level: its written rules as ranges over real addresses, or the closed reason there are none. */
+    private record Level(List<Shape> rules, String reason) {
+        static Level none(String reason) { return new Level(List.of(), reason); }
+    }
 
     /**
      * The {@code practical} part of the answer. {@code days} maps the day index of {@link Seen#days} to a date; {@code timed} says
@@ -199,41 +219,19 @@ final class RuleTighteningPractical {
         Computed full = compute(items, context);
         List<Item> kept = items.stream().filter(i -> !full.leftOut().contains(i.flow())).toList();
 
-        var rules = new ArrayList<Map<String, Object>>(); var reasons = new ArrayList<String>();
-        var positions = new ArrayList<List<Item>>();
-        BigInteger unobserved = BigInteger.ZERO; long coveredCount = 0;
+        var reasons = new ArrayList<String>();
+        Described described = Described.NONE;
         if (full.reason() != null) reasons.add(full.reason());
         else {
             var matcher = new Matcher(full.rules());
-            var observed = new long[full.rules().size()]; long inAny = 0;
-            for (int r = 0; r < full.rules().size(); r++) positions.add(new ArrayList<>());
-            boolean lost = false;
-            for (Item item : items) {
-                BitSet held = matcher.rules(item.flow());
-                for (int r = held.nextSetBit(0); r >= 0; r = held.nextSetBit(r + 1)) observed[r]++;
-                if (!held.isEmpty()) inAny++;
-                if (full.leftOut().contains(item.flow())) continue;
-                if (held.isEmpty()) lost = true;
-                else positions.get(held.nextSetBit(0)).add(item);
-            }
-            BigInteger union = union(full.rules(), original);
+            boolean lost = kept.stream().anyMatch(item -> matcher.rules(item.flow()).isEmpty());
+            BigInteger union = union(full.rules(), original, WORK);
             if (lost || !inside(full.rules(), original)) reasons.add(CHECK_FAILED);
             else if (union == null) reasons.add(BUDGET);
-            else {
-                unobserved = union.subtract(BigInteger.valueOf(inAny));
-                for (int r = 0; r < full.rules().size(); r++) {
-                    Shape shape = full.rules().get(r);
-                    var view = new LinkedHashMap<String, Object>();
-                    view.put("position", r + 1); view.put("source", shape.written().source()); view.put("destination", shape.written().destination());
-                    view.put("service", shape.written().service());
-                    basis(view, positions.get(r));
-                    view.put("unobservedCombinations", size(shape.source()).multiply(size(shape.destination())).multiply(size(shape.service()))
-                        .subtract(BigInteger.valueOf(observed[r])).toString());
-                    rules.add(view);
-                    for (Item item : positions.get(r)) coveredCount += item.count();
-                }
-            }
+            else described = describe(full.rules(), items, full.leftOut(), union);
         }
+        var rules = described.rules(); var positions = described.positions();
+        BigInteger unobserved = described.unobserved(); long coveredCount = described.coveredCount();
 
         var findings = new ArrayList<Map<String, Object>>();
         for (Finding finding : full.findings()) {
@@ -259,9 +257,103 @@ final class RuleTighteningPractical {
         out.put("coveredFlows", rules.isEmpty() ? 0 : kept.size()); out.put("coveredCount", coveredCount);
         out.put("leftOutFlows", full.leftOut().size()); out.put("leftOutCount", leftCount);
         out.put("unobservedCombinations", unobserved.toString());
-        out.put("replay", rules.isEmpty() || !timed || span < REPLAY_LOG_DAYS ? null : replay(kept, items, daily, days, start, context));
+        boolean replayable = timed && span >= REPLAY_LOG_DAYS;
+        Learned learned = replayable ? learn(items, daily, days, start, context) : null;
+        out.put("replay", rules.isEmpty() || learned == null ? null : replay(learned, kept, daily, days, start));
         out.put("reasons", reasons);
+        out.put("levels", levels(full, kept, items, learned, daily, days, start, context, options.levelWork()));
         return out;
+    }
+
+    /** The rules as shown, the kept relations of each and what they open together. */
+    private record Described(List<Map<String, Object>> rules, List<List<Item>> positions, BigInteger unobserved, long coveredCount) {
+        static final Described NONE = new Described(List.of(), List.of(), BigInteger.ZERO, 0);
+    }
+
+    /**
+     * Call only with proven rules. A relation counts in the first rule that holds it; a left-out one that a rule holds is not unobserved.
+     * {@code union} is what the rules allow together, or null when every rule allows only what was observed.
+     */
+    private static Described describe(List<Shape> shapes, List<Item> items, Set<Flow> leftOut, BigInteger union) {
+        var matcher = new Matcher(shapes);
+        var observed = new long[shapes.size()]; long inAny = 0;
+        var positions = new ArrayList<List<Item>>();
+        for (int r = 0; r < shapes.size(); r++) positions.add(new ArrayList<>());
+        for (Item item : items) {
+            BitSet held = matcher.rules(item.flow());
+            for (int r = held.nextSetBit(0); r >= 0; r = held.nextSetBit(r + 1)) observed[r]++;
+            if (!held.isEmpty()) inAny++;
+            if (!held.isEmpty() && !leftOut.contains(item.flow())) positions.get(held.nextSetBit(0)).add(item);
+        }
+        var rules = new ArrayList<Map<String, Object>>(shapes.size()); long coveredCount = 0;
+        for (int r = 0; r < shapes.size(); r++) {
+            Shape shape = shapes.get(r);
+            var view = new LinkedHashMap<String, Object>();
+            view.put("position", r + 1); view.put("source", shape.written().source()); view.put("destination", shape.written().destination());
+            view.put("service", shape.written().service());
+            basis(view, positions.get(r));
+            view.put("unobservedCombinations", union == null ? "0" : size(shape.source()).multiply(size(shape.destination())).multiply(size(shape.service()))
+                .subtract(BigInteger.valueOf(observed[r])).toString());
+            rules.add(view);
+            for (Item item : positions.get(r)) coveredCount += item.count();
+        }
+        return new Described(rules, positions, union == null ? BigInteger.ZERO : union.subtract(BigInteger.valueOf(inAny)), coveredCount);
+    }
+
+    private static Map<String, Object> levelView(String id, Level level, List<Item> kept, List<Item> all, Set<Flow> leftOut, Box original, int work) {
+        String reason = level.reason();
+        Described described = Described.NONE;
+        if (reason == null) {
+            // The exact rules were proven to allow only observed relations, so there is nothing to count.
+            BigInteger union = id.equals(EXACT_CLEAN) ? null : union(level.rules(), original, work);
+            if (union == null && !id.equals(EXACT_CLEAN)) reason = BUDGET;
+            else described = describe(level.rules(), all, leftOut, union);
+        }
+        long keptCount = 0, leftCount = 0;
+        for (Item item : all) if (leftOut.contains(item.flow())) leftCount += item.count();
+        for (Item item : kept) keptCount += item.count();
+        var out = new LinkedHashMap<String, Object>();
+        out.put("id", id); out.put("rules", described.rules()); out.put("ruleCount", described.rules().size());
+        out.put("unobservedCombinations", described.unobserved().toString());
+        out.put("coveredFlows", reason == null ? kept.size() : 0); out.put("coveredCount", reason == null ? keptCount : 0);
+        out.put("leftOutFlows", leftOut.size()); out.put("leftOutCount", leftCount);
+        out.put("reasons", reason == null ? List.of() : List.of(reason));
+        return out;
+    }
+
+    private static String failed(List<RuleTighteningValidator.Check> checks) {
+        if (checks.stream().anyMatch(c -> c.result().equals(RuleTighteningValidator.FAIL))) return LEVEL_CHECK_FAILED;
+        if (checks.stream().allMatch(c -> c.result().equals(RuleTighteningValidator.PASS))) return null;
+        // Undecided for a numbered rule is the work limit; without a number the entries could not be read.
+        return checks.stream().anyMatch(c -> c.rule() > 0) ? BUDGET : LEVEL_CHECK_FAILED;
+    }
+
+    private static List<Range> parsed(int cell, List<String> entries) {
+        var dimension = PolicyInsightsObservedNarrower.Dimension.values()[cell];
+        return entries.stream().map(e -> PolicyInsightsObservedNarrowerFacts.parse(dimension, e)).map(r -> new Range(r.start(), r.end())).toList();
+    }
+
+    /**
+     * Side, network, opposite value and service of a relation whose address on that side could be written as its network: a known
+     * network of at most /24, not switched off, and wholly inside the broad rule. Null otherwise.
+     */
+    private static List<Long> group(Flow flow, int side, Context context, Map<List<Long>, Boolean> usable) {
+        long value = side == 0 ? flow.source() : flow.destination();
+        Network network = value < TOKEN ? context.facts().networks().get(value) : null;
+        if (network == null || network.prefix() < FEWEST_SHORTEST_PREFIX || context.off().contains(CHANGING_ADDRESSES)
+                || context.off().contains(CHANGING_ADDRESSES + ":" + network.text())) return null;
+        if (!usable.computeIfAbsent(List.of((long) side, network.start(), (long) network.prefix()), k -> within(network, side, context.original()))) return null;
+        return List.of((long) side, network.start(), (long) network.prefix(), side == 0 ? flow.destination() : flow.source(), flow.service());
+    }
+
+    private static boolean within(Network network, int cell, Box original) {
+        var dims = new ArrayList<>(original.dims());
+        dims.set(cell, new Dim(false, Map.of("ipv4", List.of(new Range(network.start(), network.end())))));
+        return PolicyRegion.residual(new Box(dims), List.of(original), new Budget(WORK)).covered();
+    }
+
+    private static boolean tooLong(Shape shape, int maxEntries) {
+        return Math.max(shape.written().source().size(), Math.max(shape.written().destination().size(), shape.written().service().size())) > maxEntries;
     }
 
     private static void basis(Map<String, Object> view, List<Item> items) {
@@ -275,11 +367,10 @@ final class RuleTighteningPractical {
         view.put("daysSeen", days.cardinality());
     }
 
-    /**
-     * Both proposals learned from the first two thirds of the days, the rest replayed against them. The exact rules are the learned
-     * relations themselves, so they need no synthesis here. Null when no practical rules come out of the first part.
-     */
-    private static Map<String, Object> replay(List<Item> kept, List<Item> all, Map<Flow, Daily> daily, List<LocalDate> days, long start, Context whole) {
+    /** The first two thirds of the days: what is in them, and what each proposal makes of it. */
+    private record Learned(int cut, int span, Context context, List<Item> items, Set<Flow> known, Computed computed) {}
+
+    private static Learned learn(List<Item> all, Map<Flow, Daily> daily, List<LocalDate> days, long start, Context whole) {
         int cut = whole.span() * 2 / 3;
         var learned = new ArrayList<Item>(); var known = new HashSet<Flow>();
         for (Item item : all) {
@@ -291,22 +382,169 @@ final class RuleTighteningPractical {
             known.add(item.flow());
         }
         if (learned.isEmpty()) return null;
-        Computed computed = compute(learned, new Context(whole.facts(), whole.off(), true, cut, whole.original(), whole.portsAllowed(), whole.limits()));
-        if (computed.reason() != null) return null;
-        var matcher = new Matcher(computed.rules());
-        long replayed = 0, exactCut = 0, practicalCut = 0;
+        var context = new Context(whole.facts(), whole.off(), true, cut, whole.original(), whole.portsAllowed(), whole.limits());
+        return new Learned(cut, whole.span(), context, learned, known, compute(learned, context));
+    }
+
+    /** The rows of the later days of the kept relations, and those of them that {@code allowed} does not hold. */
+    private record Cut(long replayed, long cut) {}
+    private static Cut cut(Learned learned, List<Item> kept, Map<Flow, Daily> daily, List<LocalDate> days, long start, Predicate<Flow> allowed) {
+        long replayed = 0, lost = 0;
         for (Item item : kept) {
             Daily of = daily.get(item.flow()); long count = 0;
-            for (int i = 0; i < of.size; i++) if (days.get(of.day[i]).toEpochDay() - start >= cut) count += of.count[i];
+            for (int i = 0; i < of.size; i++) if (days.get(of.day[i]).toEpochDay() - start >= learned.cut()) count += of.count[i];
             if (count == 0) continue;
             replayed += count;
-            if (!known.contains(item.flow())) exactCut += count;
-            if (matcher.rules(item.flow()).isEmpty()) practicalCut += count;
+            if (!allowed.test(item.flow())) lost += count;
         }
+        return new Cut(replayed, lost);
+    }
+
+    private static Map<String, Object> replayWindow(Learned learned, long replayed) {
         var out = new LinkedHashMap<String, Object>();
-        out.put("learnedDays", cut); out.put("replayedDays", whole.span() - cut); out.put("replayedCount", replayed);
-        out.put("exactCut", exactCut); out.put("practicalCut", practicalCut);
+        out.put("learnedDays", learned.cut()); out.put("replayedDays", learned.span() - learned.cut()); out.put("replayedCount", replayed);
         return out;
+    }
+
+    /**
+     * Both proposals learned from the first part, the rest replayed against them. The exact rules are the learned relations themselves,
+     * so they need no synthesis here. Null when no practical rules come out of the first part.
+     */
+    private static Map<String, Object> replay(Learned learned, List<Item> kept, Map<Flow, Daily> daily, List<LocalDate> days, long start) {
+        if (learned.computed().reason() != null) return null;
+        var matcher = new Matcher(learned.computed().rules());
+        Cut exact = cut(learned, kept, daily, days, start, learned.known()::contains);
+        Cut practical = cut(learned, kept, daily, days, start, flow -> !matcher.rules(flow).isEmpty());
+        var out = replayWindow(learned, exact.replayed());
+        out.put("exactCut", exact.cut()); out.put("practicalCut", practical.cut());
+        return out;
+    }
+
+    private static List<Map<String, Object>> levels(Computed full, List<Item> kept, List<Item> all, Learned learned, Map<Flow, Daily> daily,
+            List<LocalDate> days, long start, Context context, int work) {
+        var out = new ArrayList<Map<String, Object>>(2);
+        for (String id : new String[]{EXACT_CLEAN, FEWEST}) {
+            interrupted();
+            Level level = id.equals(EXACT_CLEAN) ? exactClean(kept, context) : fewest(full, all, context);
+            var view = levelView(id, level, kept, all, full.leftOut(), context.original(), work);
+            Map<String, Object> replay = null;
+            if (learned != null && !((List<?>) view.get("rules")).isEmpty()) {
+                Predicate<Flow> allowed = learnedRules(id, learned);
+                if (allowed != null) {
+                    Cut cut = cut(learned, kept, daily, days, start, allowed);
+                    replay = replayWindow(learned, cut.replayed()); replay.put("cut", cut.cut());
+                }
+            }
+            view.put("replay", replay);
+            out.add(view);
+        }
+        return out;
+    }
+
+    /** What the level learned from the first part allows; null when the level gives no rules there. */
+    private static Predicate<Flow> learnedRules(String id, Learned learned) {
+        if (id.equals(EXACT_CLEAN)) {
+            // The exact rules of the learned relations allow exactly those of them that no finding left out.
+            return flow -> learned.known().contains(flow) && !learned.computed().leftOut().contains(flow);
+        }
+        Level level = fewest(learned.computed(), learned.items(), learned.context());
+        if (level.reason() != null) return null;
+        var matcher = new Matcher(level.rules());
+        return flow -> !matcher.rules(flow).isEmpty();
+    }
+
+    /** The exact rules of what is left after the leaving findings: no network, no merging, no unobserved combination. */
+    private static Level exactClean(List<Item> kept, Context context) {
+        if (kept.isEmpty()) return Level.none(NOTHING_LEFT);
+        var relations = new HashSet<Flow>();
+        for (Item item : kept) relations.add(item.flow());
+        var synthesis = RuleTightening.synthesize(relations, context.limits());
+        if (!synthesis.withinLimits()) return Level.none(synthesis.rulesNeeded() > context.limits().maxRules() ? RULE_LIMIT : ENTRY_LIMIT);
+        var checks = RuleTighteningValidator.validate(synthesis.rules(), relations, context.original());
+        String failed = failed(checks);
+        if (failed != null) return Level.none(failed);
+        var shapes = new ArrayList<Shape>(synthesis.rules().size());
+        for (var rule : synthesis.rules()) shapes.add(new Shape(parsed(0, rule.source()), parsed(1, rule.destination()), parsed(2, rule.service()), rule));
+        return new Level(shapes, null);
+    }
+
+    /**
+     * The practical rules before their limits, widened: where at least {@link #FEWEST_ADDRESS_COUNT} addresses of one known network
+     * were observed with the same service and the same opposite address, the rules that hold those relations write the network; then
+     * the same merging with wider bounds. Every step only widens a rule, so the result allows all the practical rules allow. A switch
+     * that is off for a network, or for merging, is off here too.
+     */
+    private static Level fewest(Computed practical, List<Item> items, Context context) {
+        Base base = practical.base();
+        if (base == null) return Level.none(practical.reason() == null ? NOTHING_LEFT : practical.reason());
+        var usable = new HashMap<List<Long>, Boolean>();
+        var groups = new HashMap<List<Long>, Set<Long>>();
+        for (Flow flow : base.relations()) {
+            interrupted();
+            for (int side = 0; side < 2; side++) {
+                List<Long> group = group(flow, side, context, usable);
+                if (group != null) groups.computeIfAbsent(group, k -> new HashSet<>(4)).add(side == 0 ? flow.source() : flow.destination());
+            }
+        }
+        // The networks each rule writes, per address side.
+        var marked = new ArrayList<List<Set<List<Long>>>>(base.rules().size());
+        for (int r = 0; r < base.rules().size(); r++) marked.add(List.of(new HashSet<>(), new HashSet<>()));
+        var holding = new Holding(base.rules());
+        for (Flow flow : base.relations()) for (int side = 0; side < 2; side++) {
+            List<Long> group = group(flow, side, context, usable);
+            if (group != null && groups.get(group).size() >= FEWEST_ADDRESS_COUNT) marked.get(holding.first(flow)).get(side).add(group.subList(1, 3));
+        }
+
+        var written = new ArrayList<>(base.written());
+        var tokens = new HashMap<List<Long>, Long>();
+        var rules = new ArrayList<List<List<Long>>>(base.rules().size());
+        // Which replacements each rule made: source address to token, destination address to token.
+        var replaced = new ArrayList<List<Map<Long, Long>>>(base.rules().size());
+        for (int r = 0; r < base.rules().size(); r++) {
+            var cells = new ArrayList<>(base.rules().get(r));
+            var made = new ArrayList<Map<Long, Long>>(2);
+            for (int side = 0; side < 2; side++) {
+                var changed = new HashMap<Long, Long>();
+                var values = new TreeSet<Long>();
+                for (long value : cells.get(side)) {
+                    Network network = value < TOKEN ? context.facts().networks().get(value) : null;
+                    List<Long> key = network == null ? null : List.of(network.start(), (long) network.prefix());
+                    if (key != null && marked.get(r).get(side).contains(key)) {
+                        long token = tokens.computeIfAbsent(key, k -> { written.add(network); return TOKEN + 2L * (written.size() - 1); });
+                        changed.put(value, token);
+                    }
+                    values.add(changed.getOrDefault(value, value));
+                }
+                cells.set(side, List.copyOf(values));
+                made.add(changed);
+            }
+            rules.add(cells);
+            replaced.add(made);
+        }
+        // Each relation in the words of the first rule that holds it, so that a written network counts as one address.
+        var relations = new HashSet<Flow>();
+        for (Flow flow : base.relations()) {
+            var made = replaced.get(holding.first(flow));
+            relations.add(new Flow(made.get(0).getOrDefault(flow.source(), flow.source()), made.get(1).getOrDefault(flow.destination(), flow.destination()), flow.service()));
+        }
+        List<List<List<Long>>> result = rules;
+        if (!context.off().contains(SIMILAR_RULES)) {
+            var observed = RuleTightening.blocks(relations);
+            var merge = new Merge(rules, observed, relations.size(), written, context.limits().maxEntries(), WIDE);
+            merge.run();
+            result = merge.rules;
+        }
+        if (result.size() > context.limits().maxRules()) return Level.none(RULE_LIMIT);
+        var shapes = new ArrayList<Shape>(result.size());
+        for (var block : result) {
+            Shape shape = shape(block, written);
+            if (tooLong(shape, context.limits().maxEntries())) return Level.none(ENTRY_LIMIT);
+            shapes.add(shape);
+        }
+        var real = new HashSet<Flow>();
+        for (Item item : items) if (!practical.leftOut().contains(item.flow())) real.add(item.flow());
+        String failed = failed(RuleTighteningValidator.validateOpening(shapes.stream().map(Shape::written).toList(), real, context.original()));
+        return failed == null ? new Level(shapes, null) : Level.none(failed);
     }
 
     /** Findings in their order, then synthesis and merging of what remains. {@code items} are in flow order. */
@@ -351,11 +589,11 @@ final class RuleTighteningPractical {
             Flow flow = item.flow(); Long token = replaced.get(flow);
             relations.add(token == null ? flow : new Flow(flow.source(), token, flow.service()));
         }
-        if (relations.isEmpty()) return new Computed(findings, leftOut, List.of(), NOTHING_LEFT);
+        if (relations.isEmpty()) return new Computed(findings, leftOut, List.of(), NOTHING_LEFT, null);
 
         List<List<List<Long>>> blocks = RuleTightening.blocks(relations);
-        if (blocks.size() > Limits.MOST_RULES) return new Computed(findings, leftOut, List.of(), RULE_LIMIT);
-        var merge = new Merge(blocks, relations.size(), written, context.limits().maxEntries());
+        if (blocks.size() > Limits.MOST_RULES) return new Computed(findings, leftOut, List.of(), RULE_LIMIT, null);
+        var merge = new Merge(blocks, blocks, relations.size(), written, context.limits().maxEntries(), SIMILAR);
         merge.run();
         boolean apply = !context.off().contains(SIMILAR_RULES);
         List<List<List<Long>>> result = apply ? merge.rules : blocks;
@@ -364,15 +602,15 @@ final class RuleTighteningPractical {
             for (int i = 0; i < result.size(); i++) if (merge.joined(apply, i)) similar.values.add(Integer.toString(i + 1));
             findings.add(similar);
         }
-        if (result.size() > context.limits().maxRules()) return new Computed(findings, leftOut, List.of(), RULE_LIMIT);
+        var base = new Base(relations, written, result);
+        if (result.size() > context.limits().maxRules()) return new Computed(findings, leftOut, List.of(), RULE_LIMIT, base);
         var shapes = new ArrayList<Shape>(result.size());
         for (var block : result) {
             Shape shape = shape(block, written);
-            if (Math.max(shape.written().source().size(), Math.max(shape.written().destination().size(), shape.written().service().size())) > context.limits().maxEntries())
-                return new Computed(findings, leftOut, List.of(), ENTRY_LIMIT);
+            if (tooLong(shape, context.limits().maxEntries())) return new Computed(findings, leftOut, List.of(), ENTRY_LIMIT, base);
             shapes.add(shape);
         }
-        return new Computed(findings, leftOut, shapes, null);
+        return new Computed(findings, leftOut, shapes, null, base);
     }
 
     private static Map<Long, BitSet> sourceDays(List<Item> items) {
@@ -458,24 +696,30 @@ final class RuleTighteningPractical {
 
     /** A block of values and network tokens as a rule. An address or network inside another written network is not written again. */
     private static Shape shape(List<List<Long>> block, List<Network> written) {
+        Side source = side(block.get(0), written), destination = side(block.get(1), written);
+        var services = PolicyInsightsObservedNarrower.entries(PolicyInsightsObservedNarrower.Dimension.SERVICE,
+            PolicyInsightsObservedNarrower.merge(block.get(2).stream().map(v -> new PolicyInsightsObservedNarrower.Range(v, v)).toList()));
+        return new Shape(source.ranges(), destination.ranges(), ranges(block.get(2)),
+            new RuleTightening.Proposed(source.entries(), destination.entries(), services));
+    }
+    private record Side(List<Range> ranges, List<String> entries) {}
+    private static Side side(List<Long> values, List<Network> written) {
         var networks = new ArrayList<Network>();
-        for (long value : block.get(1)) if (value >= TOKEN) networks.add(written.get((int) ((value - TOKEN) / 2)));
+        for (long value : values) if (value >= TOKEN) networks.add(written.get((int) ((value - TOKEN) / 2)));
         networks.sort(Comparator.comparingLong(Network::start).thenComparingInt(Network::prefix));
         var outer = new ArrayList<Network>();
         for (Network n : networks) if (outer.isEmpty() || n.start() > outer.get(outer.size() - 1).end()) outer.add(n);
         var plain = new ArrayList<Long>();
-        for (long value : block.get(1)) if (value < TOKEN && outer.stream().noneMatch(n -> value >= n.start() && value <= n.end())) plain.add(value);
-        List<Range> source = ranges(block.get(0)), service = ranges(block.get(2)), single = ranges(plain), destination = new ArrayList<>(single);
-        for (Network n : outer) destination.add(new Range(n.start(), n.end()));
-        destination.sort(Comparator.comparingLong(Range::start));
-        var destinations = new ArrayList<String>();
-        for (Range r : destination) {
+        for (long value : values) if (value < TOKEN && outer.stream().noneMatch(n -> value >= n.start() && value <= n.end())) plain.add(value);
+        List<Range> single = ranges(plain), all = new ArrayList<>(single);
+        for (Network n : outer) all.add(new Range(n.start(), n.end()));
+        all.sort(Comparator.comparingLong(Range::start));
+        var entries = new ArrayList<String>();
+        for (Range r : all) {
             Network network = outer.stream().filter(n -> n.start() == r.start() && n.end() == r.end()).findFirst().orElse(null);
-            destinations.add(network != null && !single.contains(r) ? network.text() : text(r));
+            entries.add(network != null && !single.contains(r) ? network.text() : text(r));
         }
-        var services = PolicyInsightsObservedNarrower.entries(PolicyInsightsObservedNarrower.Dimension.SERVICE,
-            PolicyInsightsObservedNarrower.merge(block.get(2).stream().map(v -> new PolicyInsightsObservedNarrower.Range(v, v)).toList()));
-        return new Shape(source, destination, service, new RuleTightening.Proposed(source.stream().map(RuleTighteningPractical::text).toList(), destinations, services));
+        return new Side(all, entries);
     }
     private static String text(Range r) {
         return r.start() == r.end() ? RouObservedValueSets.dotted(r.start()) : RouObservedValueSets.dotted(r.start()) + "-" + RouObservedValueSets.dotted(r.end());
@@ -502,30 +746,40 @@ final class RuleTighteningPractical {
         private final long total;
         private final List<Network> written;
         private final int maxEntries;
+        private final Bounds bounds;
         final List<List<List<Long>>> rules = new ArrayList<>();
         /** Which of the starting rules went into one with another, and which results hold more than one. */
         private final BitSet starting = new BitSet(), merged = new BitSet();
 
+        /**
+         * {@code blocks} are the rules to merge; {@code seen} are blocks that hold the {@code relations} observed relations, each once.
+         * At the first merging both are the same.
+         */
         @SuppressWarnings("unchecked")
-        Merge(List<List<List<Long>>> blocks, int relations, List<Network> written, int maxEntries) {
-            this.total = relations; this.written = written; this.maxEntries = maxEntries;
+        Merge(List<List<List<Long>>> blocks, List<List<List<Long>>> seen, int relations, List<Network> written, int maxEntries, Bounds bounds) {
+            this.total = relations; this.written = written; this.maxEntries = maxEntries; this.bounds = bounds;
             values = new List[3];
             var index = new ArrayList<Map<Long, Integer>>();
             for (int c = 0; c < 3; c++) {
                 var all = new TreeSet<Long>();
                 for (var block : blocks) all.addAll(block.get(c));
+                for (var block : seen) all.addAll(block.get(c));
                 values[c] = new ArrayList<>(all);
                 var of = new HashMap<Long, Integer>();
                 for (int i = 0; i < values[c].size(); i++) of.put(values[c].get(i), i);
                 index.add(of);
             }
-            bits = new long[blocks.size()][3][];
+            bits = bits(blocks, index);
+            observed = bits(seen, index);
+        }
+
+        private long[][][] bits(List<List<List<Long>>> blocks, List<Map<Long, Integer>> index) {
+            var out = new long[blocks.size()][3][];
             for (int b = 0; b < blocks.size(); b++) for (int c = 0; c < 3; c++) {
-                bits[b][c] = new long[(values[c].size() + 63) / 64];
-                for (long value : blocks.get(b).get(c)) { int i = index.get(c).get(value); bits[b][c][i >> 6] |= 1L << i; }
+                out[b][c] = new long[(values[c].size() + 63) / 64];
+                for (long value : blocks.get(b).get(c)) { int i = index.get(c).get(value); out[b][c][i >> 6] |= 1L << i; }
             }
-            observed = bits.clone();
-            for (int b = 0; b < observed.length; b++) observed[b] = bits[b].clone();
+            return out;
         }
 
         void run() {
@@ -561,8 +815,8 @@ final class RuleTighteningPractical {
         private long cost(int a, int b) {
             long[][] union = or(bits[a], bits[b]);
             double estimate = (double) count(union[0]) * count(union[1]) * count(union[2]);
-            // More than twice the relations means more than half unobserved.
-            if (estimate > 2.0 * total) return -1;
+            // So many more combinations than relations that even the widest share allowed is passed.
+            if (estimate * (100 - Math.max(bounds.percent(), bounds.fewPercent())) > 100.0 * total) return -1;
             long combinations = (long) estimate, seen = 0;
             for (long[][] block : observed) {
                 long services = common(union[2], block[2]);
@@ -572,7 +826,7 @@ final class RuleTighteningPractical {
                 seen += services * sources * common(union[1], block[1]);
             }
             long open = combinations - seen;
-            if (!(open * 100 <= combinations * MERGE_PERCENT || open <= MERGE_SMALL && open * 2 <= combinations)) return -1;
+            if (!(open * 100 <= combinations * bounds.percent() || open <= bounds.few() && open * 100 <= combinations * bounds.fewPercent())) return -1;
             var written = shape(block(union), this.written).written();
             return Math.max(written.source().size(), Math.max(written.destination().size(), written.service().size())) > maxEntries ? -1 : open;
         }
@@ -603,6 +857,21 @@ final class RuleTighteningPractical {
             long n = 0;
             for (int w = 0; w < a.length; w++) n += Long.bitCount(a[w] & b[w]);
             return n;
+        }
+    }
+
+    /** The first of the blocks that holds a relation written with tokens; each value is looked up once. */
+    private static final class Holding {
+        private final List<Map<Long, BitSet>> cells = List.of(new HashMap<>(), new HashMap<>(), new HashMap<>());
+        Holding(List<List<List<Long>>> blocks) {
+            for (int b = 0; b < blocks.size(); b++) for (int c = 0; c < 3; c++)
+                for (long value : blocks.get(b).get(c)) cells.get(c).computeIfAbsent(value, k -> new BitSet()).set(b);
+        }
+        int first(Flow flow) {
+            var out = (BitSet) cells.get(0).get(flow.source()).clone();
+            out.and(cells.get(1).get(flow.destination()));
+            out.and(cells.get(2).get(flow.service()));
+            return out.nextSetBit(0);
         }
     }
 
@@ -647,8 +916,8 @@ final class RuleTighteningPractical {
         return true;
     }
     /** The combinations the rules allow together, each counted once; null when the work limit is reached. */
-    private static BigInteger union(List<Shape> rules, Box original) {
-        var budget = new Budget(WORK); var earlier = new ArrayList<Box>(); BigInteger total = BigInteger.ZERO;
+    private static BigInteger union(List<Shape> rules, Box original, int work) {
+        var budget = new Budget(work); var earlier = new ArrayList<Box>(); BigInteger total = BigInteger.ZERO;
         for (Shape shape : rules) {
             interrupted();
             Box box = box(shape, original);

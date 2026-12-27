@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { ThemeProvider } from "@mui/material/styles";
 import { m3Theme } from "../src/theme/m3Theme";
 import { PolicyRuleTightening } from "../src/product-modules/policy/PolicyRuleTightening";
-import { readPractical, type Finding, type Practical } from "../src/product-modules/policy/PolicyRulePractical";
+import { readLevels, readPractical, type Finding, type Level, type Practical } from "../src/product-modules/policy/PolicyRulePractical";
 import type { RuleTighteningResult } from "../src/auth/adminApi";
 import { downloadText } from "../src/ui-kit/csv";
 
@@ -24,6 +24,13 @@ const answer = (over: Partial<RuleTighteningResult> = {}): RuleTighteningResult 
   status: "PROVISIONAL_RECOMMENDATION", reasons: [], ruleId: "r1", limitations: [], distinctFlows: 3,
   proposedRules: [line(1, "192.0.2.1", 5, 1), line(2, "192.0.2.2", 3000, 4), line(3, "192.0.2.3", 40, 0)],
   combinationsBefore: "100", combinationsAfter: "3", canSendToCleanup: true, resultSha256: "a".repeat(64), practical: practical(), ...over });
+
+const level = (id: string, over: Partial<Level> = {}): Level => ({ id, rules: [{ ...line(1, "192.0.2.20", 700, 3), unobservedCombinations: "0" }],
+  ruleCount: 1, unobservedCombinations: "0", coveredFlows: 3, coveredCount: 1600, leftOutFlows: 2, leftOutCount: 24,
+  replay: { learnedDays: 62, replayedDays: 32, replayedCount: 700000, cut: 669000 }, reasons: [], ...over });
+const LEVELS = [level("EXACT_CLEAN"), level("FEWEST", { unobservedCombinations: "4500",
+  rules: [{ ...line(1, "198.51.100.0/24", 1600, 9), unobservedCombinations: "4500" }] })];
+const choices = () => within(screen.getByRole("group", { name: "Which proposal" })).getAllByRole("button").map(b => b.textContent);
 
 type Sent = { url: string; mapping: Record<string, string>; file: File };
 function mount(...replies: RuleTighteningResult[]) {
@@ -190,4 +197,55 @@ describe("Practical proposal", () => {
       expect(screen.getByRole("button", { name: "Send to approval" })).toBeTruthy();
       expect(rows()).toHaveLength(3);
     });
+
+  it("orders the four levels from strict to wide and still shows the practical one first", async () => {
+    mount(answer({ practical: practical({ levels: LEVELS }) }));
+    await analyse();
+    expect(choices()).toEqual(["Exact (3 rules)", "Exact without noise (1 rule)", "Practical (1 rule)", "Fewest rules (1 rule)"]);
+    expect(pressed(/^Practical \(/)).toBe("true");
+    expect(region()).toContain("Exact without noise: The log without what the findings mark as noise: leaves out 2 observed combinations and opens 0 combinations beyond the traffic seen.");
+    expect(region()).toContain("Fewest rules: Writes known networks and merges more: leaves out 2 observed combinations and opens 4,500 combinations beyond the traffic seen. This is the widest of the four.");
+  });
+
+  it("shows the rules of a level, offers no send and exports them", async () => {
+    mount(answer({ practical: practical({ levels: LEVELS }) }));
+    await analyse();
+    fireEvent.click(view(/^Fewest rules/));
+    expect(rows()).toHaveLength(1);
+    expect(rows()[0].textContent).toContain("198.51.100.0/24");
+    expect(rows()[0].textContent).toContain("4,500");
+    expect(region()).toContain("this level would cut 669,000 connections.");
+    expect(region()).toContain("only exact rules can be sent to approval.");
+    expect(screen.queryByRole("button", { name: "Send to approval" })).toBeNull();
+    expect(screen.queryByRole("list", { name: "What was changed" })).toBeNull();
+    await waitFor(() => expect(screen.getByRole("button", { name: "Export rules (CSV)" })).toBeEnabled());
+    fireEvent.click(screen.getByRole("button", { name: "Export rules (CSV)" }));
+    expect(csv()).toEqual(["narrower-rules-fewest.csv", ['"Position","Source","Destination","Service","Log rows","Days seen","Not seen before"',
+      '"1","198.51.100.0/24","198.51.100.10","tcp/443","1600","9","4500"'].join("\r\n")]);
+    fireEvent.click(view(/^Exact without noise/));
+    fireEvent.click(screen.getByRole("button", { name: "Export rules (CSV)" }));
+    expect(csv()[0]).toBe("narrower-rules-exact-without-noise.csv");
+    fireEvent.click(view(/^Exact \(/));
+    expect(screen.getByRole("button", { name: "Send to approval" })).toBeTruthy();
+  });
+
+  it("says why a level gives no rules and keeps the others", async () => {
+    mount(answer({ practical: practical({ levels: [LEVELS[0],
+      level("FEWEST", { rules: [], ruleCount: 0, replay: null, reasons: ["ANALYSIS_BUDGET_EXCEEDED"] })] }) }));
+    await analyse();
+    expect(region()).toContain("Fewest rules: Not available. This level needs more work than one analysis may use.");
+    fireEvent.click(view(/^Fewest rules \(0 rules\)/));
+    expect(screen.queryByRole("table")).toBeNull();
+    fireEvent.click(view(/^Exact without noise/));
+    expect(rows()).toHaveLength(1);
+  });
+
+  it("shows the two proposals as before for an answer without levels or with broken ones", async () => {
+    const broken = practical({ levels: [{ id: "FEWEST" } as unknown as Level, level("OTHER")] });
+    expect(readLevels(broken)).toEqual([]);
+    expect(readLevels(practical())).toEqual([]);
+    mount(answer({ practical: broken }));
+    await analyse();
+    expect(choices()).toEqual(["Practical (1 rule)", "Exact (3 rules)"]);
+  });
 });

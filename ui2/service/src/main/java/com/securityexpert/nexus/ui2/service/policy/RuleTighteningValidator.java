@@ -55,6 +55,22 @@ final class RuleTighteningValidator {
     }
 
     /**
+     * For a proposal that may open combinations nobody was seen using: every rule lies inside the original rule and every observed
+     * relation is allowed by one. Read from the written entries, as {@link #validate} does.
+     */
+    static List<Check> validateOpening(List<Proposed> rules, Set<Flow> observed, Box original) {
+        List<List<List<Range>>> parsed = new ArrayList<>();
+        try {
+            if (rules.isEmpty()) throw new IllegalArgumentException("no rule");
+            for (Proposed rule : rules) parsed.add(List.of(addresses(rule.source()), addresses(rule.destination()), services(rule.service())));
+        } catch (RuntimeException unreadable) {
+            return List.of(new Check(INSIDE_ORIGINAL, INDETERMINATE, 0, null), new Check(OBSERVED_KEPT, INDETERMINATE, 0, null));
+        }
+        // No walk of the combinations, so each relation is looked up in the rules.
+        return List.of(inside(parsed, original), kept(parsed, observed, Set.of(), new Check(NO_NEW_COMBINATION, INDETERMINATE, 0, null)));
+    }
+
+    /**
      * The same three checks for a proposal that narrows only the cells marked in {@code narrowed} (source, destination, service); the
      * entries of the other cells are not read, as those cells stay as in the original rule. The observed relations are projected here,
      * not taken from the synthesis: each kept cell becomes one constant, so a kept cell is never enumerated and the walk stays bounded

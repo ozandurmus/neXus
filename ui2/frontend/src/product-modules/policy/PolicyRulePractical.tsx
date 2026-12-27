@@ -7,7 +7,9 @@ import { RulesTable, combinationWords, counted, seenCsv } from "./PolicyRuleTabl
 
 export type Practical = NonNullable<RuleTighteningResult["practical"]>;
 export type Finding = Practical["findings"][number];
-export type ProposalView = "practical" | "exact";
+export type Level = NonNullable<Practical["levels"]>[number];
+export type LevelId = "EXACT_CLEAN" | "FEWEST";
+export type ProposalView = "practical" | "exact" | LevelId;
 
 const record = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
 const texts = (value: unknown): value is string[] => Array.isArray(value) && value.every(item => typeof item === "string");
@@ -30,24 +32,88 @@ export function readPractical(result: RuleTighteningResult): Practical | null {
   return value as unknown as Practical;
 }
 
+const LEVEL_IDS: readonly string[] = ["EXACT_CLEAN", "FEWEST"];
+const goodLevelReplay = (r: unknown) => r === null || (record(r) && numbers(r, ["learnedDays", "replayedDays", "replayedCount", "cut"]));
+const goodLevel = (l: unknown) => record(l) && typeof l.id === "string" && LEVEL_IDS.includes(l.id) && Array.isArray(l.rules) && l.rules.every(goodRule)
+  && numbers(l, ["ruleCount", "coveredFlows", "coveredCount", "leftOutFlows", "leftOutCount"]) && typeof l.unobservedCombinations === "string"
+  && goodLevelReplay(l.replay) && texts(l.reasons);
+
+/** The further levels that are in the expected form; an answer without them, or with a broken one, shows the proposals it can. */
+export function readLevels(practical: Practical): readonly Level[] {
+  const value: unknown = practical.levels;
+  return Array.isArray(value) ? value.filter(goodLevel) as Level[] : [];
+}
+
 const rulesWord = (count: number) => count === 1 ? "1 rule" : `${counted(count) ?? "UNKNOWN"} rules`;
 const PROPOSALS: readonly { view: ProposalView; name: string; words: string }[] = [
   { view: "practical", name: "Practical", words: "Leaves out what looks like scans and one-off access, writes networks for changing addresses and merges similar rules. May open traffic that was not seen." },
   { view: "exact", name: "Exact", words: "Only what the log shows. Breaks when an address changes." },
 ];
 
+const LEVEL_NAMES: Readonly<Record<LevelId, string>> = { EXACT_CLEAN: "Exact without noise", FEWEST: "Fewest rules" };
+const LEVEL_REASON_WORDS: Readonly<Record<string, string>> = {
+  RULE_LIMIT_EXCEEDED: "More rules are needed than the limit allows.",
+  ENTRY_LIMIT_EXCEEDED: "Longer lists are needed than the limit allows.",
+  ONLY_LEFT_OUT_FLOWS: "Nothing is left after what the findings leave out.",
+  ANALYSIS_BUDGET_EXCEEDED: "This level needs more work than one analysis may use.",
+  LEVEL_CHECK_FAILED: "This level did not pass its own check and is withheld.",
+};
+const levelReason = (code: string) => LEVEL_REASON_WORDS[code] ?? "UNKNOWN reason.";
+
+/** One sentence per further level: what it leaves out and what it opens beyond the traffic seen. */
+function levelWords(level: Level): string {
+  if (level.reasons.length > 0) return `Not available. ${level.reasons.map(levelReason).join(" ")}`;
+  const left = level.leftOutFlows === 0 ? "nothing" : plural(level.leftOutFlows, "observed combination", "observed combinations");
+  const opened = `${combinationWords(level.unobservedCombinations) ?? "UNKNOWN"} ${level.unobservedCombinations === "1" ? "combination" : "combinations"} beyond the traffic seen`;
+  return level.id === "EXACT_CLEAN" ? `The log without what the findings mark as noise: leaves out ${left} and opens ${opened}.`
+    : `Writes known networks and merges more: leaves out ${left} and opens ${opened}. This is the widest of the four.`;
+}
+
+/** With further levels the entries stand from strict to wide; without them the two are as before. */
+function entries(practical: Practical): readonly { view: ProposalView; name: string; words: string; rules: number }[] {
+  const two = PROPOSALS.map(p => ({ ...p, rules: p.view === "exact" ? practical.rulesExact : practical.rulesPractical }));
+  const levels = readLevels(practical);
+  if (levels.length === 0) return two;
+  const level = (id: LevelId) => levels.filter(l => l.id === id).slice(0, 1)
+    .map(l => ({ view: id as ProposalView, name: LEVEL_NAMES[id], words: levelWords(l), rules: l.ruleCount }));
+  return [...two.filter(p => p.view === "exact"), ...level("EXACT_CLEAN"), ...two.filter(p => p.view === "practical"), ...level("FEWEST")];
+}
+
 export function ProposalChoice({ practical, view, disabled, onView }: {
   readonly practical: Practical; readonly view: ProposalView; readonly disabled: boolean; readonly onView: (view: ProposalView) => void;
 }) {
+  const shown = entries(practical);
   return <Box sx={{ mt: 1.5 }}>
-    <ToggleButtonGroup exclusive size="small" color="primary" aria-label="Which proposal" value={view} disabled={disabled}
+    <ToggleButtonGroup exclusive size="small" color="primary" aria-label="Which proposal" value={view} disabled={disabled} sx={{ flexWrap: "wrap" }}
       onChange={(_e, value: ProposalView | null) => { if (value) onView(value); }}>
-      {PROPOSALS.map(p => <ToggleButton key={p.view} value={p.view} aria-describedby={`proposal-${p.view}`} sx={{ textTransform: "none" }}>
-        {p.name} ({rulesWord(p.view === "exact" ? practical.rulesExact : practical.rulesPractical)})</ToggleButton>)}
+      {shown.map(p => <ToggleButton key={p.view} value={p.view} aria-describedby={`proposal-${p.view}`} sx={{ textTransform: "none" }}>
+        {p.name} ({rulesWord(p.rules)})</ToggleButton>)}
     </ToggleButtonGroup>
-    {PROPOSALS.map(p => <Typography key={p.view} id={`proposal-${p.view}`} variant="body2" sx={{ mt: 0.5, color: p.view === view ? "inherit" : m3.onSurfaceVar }}>
+    {shown.map(p => <Typography key={p.view} id={`proposal-${p.view}`} variant="body2" sx={{ mt: 0.5, color: p.view === view ? "inherit" : m3.onSurfaceVar }}>
       {p.name}: {p.words}</Typography>)}
   </Box>;
+}
+
+const LEVEL_FILES: Readonly<Record<LevelId, string>> = { EXACT_CLEAN: "narrower-rules-exact-without-noise.csv", FEWEST: "narrower-rules-fewest.csv" };
+
+/** A further level: what it covers and opens, and its rules. Its findings and switches are those of the practical proposal. */
+export function LevelProposal({ level, countMapped, busy }: { readonly level: Level; readonly countMapped: boolean; readonly busy: boolean }) {
+  const { rules, replay, reasons } = level;
+  const id = level.id as LevelId;
+  const times = (count: number) => countMapped ? plural(count, "time seen", "times seen") : plural(count, "log row", "log rows");
+  return <>
+    {rules.length > 0 && <Typography variant="body2" sx={{ mt: 1 }}>Covers {plural(level.coveredFlows, "observed combination", "observed combinations")} ({times(level.coveredCount)}), leaves out {counted(level.leftOutFlows) ?? "UNKNOWN"} ({times(level.leftOutCount)}). Combinations opened that were not observed: {combinationWords(level.unobservedCombinations) ?? "UNKNOWN"}.</Typography>}
+    {replay && <Typography variant="body2" sx={{ mt: 0.5 }}>Tried on the last {counted(replay.replayedDays)} days with rules from the first {counted(replay.learnedDays)}: this level would cut {counted(replay.cut)} connections.</Typography>}
+    <Typography variant="body2" sx={{ mt: 0.5 }}>The switches under Practical apply here too.</Typography>
+    {reasons.map(code => <Alert key={code} severity="warning" sx={{ mt: 1 }}>{levelReason(code)}</Alert>)}
+    {rules.length > 0 && <>
+      <Typography variant="subtitle2" sx={{ mt: 1.5 }}>{rulesWord(rules.length)}</Typography>
+      <RulesTable key={id} rules={rules} seenColumns={{ countMapped, unobserved: true }} />
+      <Button size="small" variant="outlined" sx={{ mt: 1 }} disabled={busy}
+        onClick={() => downloadText(LEVEL_FILES[id], seenCsv(rules, countMapped, true))}>Export rules (CSV)</Button>
+    </>}
+    <Typography variant="body2" sx={{ mt: 1 }}>{LEVEL_NAMES[id]} rules are exported as CSV for now; only exact rules can be sent to approval.</Typography>
+  </>;
 }
 
 const TITLES: Readonly<Record<string, string>> = {

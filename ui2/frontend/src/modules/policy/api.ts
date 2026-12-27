@@ -1331,6 +1331,13 @@ export interface RuleTighteningResult {
     unobservedCombinations: string;
     replay: { learnedDays: number; replayedDays: number; replayedCount: number; exactCut: number; practicalCut: number } | null;
     reasons: string[];
+    /** Two further proposals, `EXACT_CLEAN` and `FEWEST`; absent in an answer of an older server. `rules` is empty when `reasons` is not. */
+    levels?: {
+      id: string; rules: (TighteningRule & { unobservedCombinations: string })[]; ruleCount: number; unobservedCombinations: string;
+      coveredFlows: number; coveredCount: number; leftOutFlows: number; leftOutCount: number;
+      replay: { learnedDays: number; replayedDays: number; replayedCount: number; cut: number } | null;
+      reasons: string[];
+    }[];
   };
 }
 /** Narrower rules for one broad rule from one log file. `mapping` is the column mapping and must name the rule column. */

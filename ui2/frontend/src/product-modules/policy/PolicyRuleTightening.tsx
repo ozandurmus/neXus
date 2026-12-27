@@ -6,7 +6,7 @@ import { isPolicyBusy, POLICY_BUSY_MESSAGE } from "./policyBusy";
 import { downloadText } from "../../ui-kit/csv";
 import { DYNAMIC_PORTS_WARNING, NarrowingChoice, openCellsWarning, readNarrowing, wholeNumber, writesDynamicPorts } from "./PolicyRuleNarrowing";
 import { RepliesBlock, readReplies, replyHeader } from "./PolicyRuleReplies";
-import { PracticalProposal, ProposalChoice, readPractical, type ProposalView } from "./PolicyRulePractical";
+import { LevelProposal, PracticalProposal, ProposalChoice, readLevels, readPractical, type ProposalView } from "./PolicyRulePractical";
 import { RulesTable, seenCsv } from "./PolicyRuleTable";
 import { m3 } from "../../theme/m3Theme";
 
@@ -236,6 +236,13 @@ const PRACTICAL_WORDS: Readonly<Record<string, string>> = {
   MANUAL_REVIEW_REQUIRED: "The exact proposal needs a manual review. The practical rules below are a suggestion from the log, not proof.",
 };
 
+/** The status words of a further level. */
+const LEVEL_WORDS: Readonly<Record<string, string>> = {
+  PROVISIONAL_RECOMMENDATION: "The rules of this level are a suggestion from the log, not proof. People still have to approve them.",
+  INSUFFICIENT_EVIDENCE: "The evidence has gaps. The rules of this level are a suggestion from what could be read, not proof.",
+  MANUAL_REVIEW_REQUIRED: "The exact proposal needs a manual review. The rules of this level are a suggestion from the log, not proof.",
+};
+
 /** The status text while a choice is open or a part is chosen: the usual words speak of rules below, which the table then does not hold. */
 function choiceStatusWords(status: string, selected: boolean, partAvailable: boolean): string | undefined {
   if (partAvailable && status === "MANUAL_REVIEW_REQUIRED") return "Narrowing everything needs more than the limit allows. You can narrow part of the rule below.";
@@ -252,8 +259,13 @@ function Result({ analysed, target, busy, view, onView, onLeaveOut, onApply }: {
 }) {
   const { result } = analysed;
   const practical = readPractical(result);
-  const shownView: ProposalView = !practical ? "exact" : view ?? (practical.rules.length > 0 ? "practical" : "exact");
-  const isPractical = shownView === "practical";
+  const first: ProposalView = practical && practical.rules.length > 0 ? "practical" : "exact";
+  const levels = practical ? readLevels(practical) : [];
+  // A level the new answer no longer holds gives way to the view shown first.
+  const known = view === "exact" || view === "practical" || levels.some(l => l.id === view);
+  const shownView: ProposalView = !practical ? "exact" : view && known ? view : first;
+  const isPractical = shownView === "practical", isExactView = shownView === "exact";
+  const level = levels.find(l => l.id === shownView);
   const countMapped = !!analysed.mapping.count;
   const [off, setOff] = useState<ReadonlySet<string>>(() => new Set(practical?.findings.filter(f => !f.applied).map(f => f.id)));
   const switchFinding = (id: string, on: boolean) => setOff(prev => { const next = new Set(prev); if (on) next.delete(id); else next.add(id); return next; });
@@ -285,7 +297,7 @@ function Result({ analysed, target, busy, view, onView, onLeaveOut, onApply }: {
   const statusWords = (!exact && available.length > 0 ? choiceStatusWords(result.status, part !== undefined, available.some(o => !o.exact)) : undefined)
     ?? (leftOut ? LEFT_OUT_WORDS[result.status] : undefined) ?? STATUS_WORDS[result.status] ?? "UNKNOWN result.";
   return <Box role="region" aria-label="Narrower rules" data-tightening-status={result.status} sx={{ mt: 1.5 }}>
-    <Alert severity={result.status === "PROVISIONAL_RECOMMENDATION" && (exact || isPractical) ? "info" : "warning"}>{(isPractical ? PRACTICAL_WORDS[result.status] : undefined) ?? statusWords}</Alert>
+    <Alert severity={result.status === "PROVISIONAL_RECOMMENDATION" && (exact || !isExactView) ? "info" : "warning"}>{(isPractical ? PRACTICAL_WORDS[result.status] : level ? LEVEL_WORDS[result.status] : undefined) ?? statusWords}</Alert>
     {gaps.length > 0 && <Box component="ul" aria-label="What limits this result" sx={{ m: 0, mt: 1, pl: 2.5 }}>
       {gaps.map(code => <li key={code}><Typography variant="body2">{reasonWords(code)}</Typography></li>)}</Box>}
     {result.evidence && <Typography variant="body2" sx={{ mt: 1 }}>Traffic on {result.evidence.observedDays > 0 ? result.evidence.observedDays : "an unknown number of"} days · {result.distinctFlows ?? "UNKNOWN"} different source, destination and port combinations
@@ -297,8 +309,12 @@ function Result({ analysed, target, busy, view, onView, onLeaveOut, onApply }: {
       <PracticalProposal practical={practical} off={off} countMapped={countMapped} busy={busy} words={reasonWords} onSwitch={switchFinding} onApply={onApply} />
       {result.placement && <Typography variant="body2" sx={{ mt: 1 }}>Where to write them: {result.placement}</Typography>}
     </>}
-    {!isPractical && narrowing && <NarrowingChoice narrowing={narrowing} selected={chosen?.id ?? ""} onSelect={setSelected} />}
-    {!isPractical && tableShown && <>
+    {level && <>
+      <LevelProposal level={level} countMapped={countMapped} busy={busy} />
+      {result.placement && <Typography variant="body2" sx={{ mt: 1 }}>Where to write them: {result.placement}</Typography>}
+    </>}
+    {isExactView && narrowing && <NarrowingChoice narrowing={narrowing} selected={chosen?.id ?? ""} onSelect={setSelected} />}
+    {isExactView && tableShown && <>
       {narrowing && part && <Alert severity="warning" sx={{ mt: 1 }}>{openCellsWarning(narrowing, part)}</Alert>}
       {portsMayChange && <Alert severity="warning" sx={{ mt: 1 }}>{DYNAMIC_PORTS_WARNING}</Alert>}
       <Typography variant="body2" sx={{ mt: 1 }}>Combinations the rule allows today: {wholeNumber(result.combinationsBefore)}. With the narrower rules: {wholeNumber(part ? part.combinationsAfter : result.combinationsAfter)}.</Typography>
