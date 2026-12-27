@@ -113,3 +113,20 @@ Product Owner (translated): "Yes, decide them."
 - Still `CANNOT_TELL`: a negated cell; an access role in the destination; any other object that cannot be resolved (zone,
   domain name, feed, unsupported type), also when it stands beside an access role in the source.
 - The covering-rule finding is read as before; what counts as proven cover is not widened.
+
+## Amendment 2026-12-27: "unused" is the rule of Policy Insights
+
+The first lists called a rule without a hit `DISABLE` 60 days after its last change, while Policy Insights (I10) holds the
+same rule back. Product Owner (translated): "Put this setting back to the old order."
+
+- A rule is `DISABLE` for non-use (`NO_HIT_RECORDED`, `LAST_HIT_OLD`) only when Policy Insights offers the same rule for the
+  same policy, the same stored collection and the same number of unused days, and does not mark it "not a removal candidate
+  yet" (added or changed in the last 90 days, or the change history cannot be read). The server asks one shared test.
+- A rule with an unused counter that fails this test is `WAIT` / `UNUSED_NOT_PROVEN_YET`: "No hit, but the rule changed
+  inside the unused window: look again when it is older." It is never `DISABLE`, `NARROW` or `KEEP`.
+- Policy Insights' proof of age is followed as it is. A rule changed more than 90 days ago but inside the unused window is
+  offered there once Overwatch has watched it for the whole window (basis `OVERWATCH_OBSERVED`); it is then `DISABLE` here
+  too.
+- The order of the method does not change. Line 2 (changed in the last 60 days) still answers first; a protected site is
+  still `KEEP_PROTECTED`; a rule covered by an earlier rule that is going to change is still `WAIT` /
+  `COVERING_RULE_WILL_CHANGE`.

@@ -100,6 +100,19 @@ describe("the plan's result and steps", () => {
     expect(urls[0]).toContain("decision=TURN_ON_LOG&page=0&q=&days=180&order=rule");
   });
 
+  it("says in words that a rule without a hit is not old enough yet", async () => {
+    const waiting = decisions().map(item => item.id === "WAIT"
+      ? { ...item, reasons: [{ id: "CHANGED_RECENTLY", count: 64 }, { id: "UNUSED_NOT_PROVEN_YET", count: 86 }] } : item);
+    stub({ over: { decisions: waiting }, rows: { ...ROWS, WAIT: [row(60, "WAIT", { decisionReasons: ["UNUSED_NOT_PROVEN_YET"] })] } });
+    mount();
+    await table("Turn on logging");
+    expect(step("WAIT")).toHaveTextContent("64 changed recently, 86 without a hit, not old enough");
+    fireEvent.click(step("WAIT"));
+    await table("Come back later");
+    openLine(60);
+    expect(detail("r60")).toHaveTextContent("No hit, but the rule changed inside the unused window: look again when it is older.");
+  });
+
   it("opens the first step with rules, keeps an empty step visible, and unfolds the lists outside the plan", async () => {
     stub({ over: { decisions: decisions({ TURN_ON_LOG: 0 }) } });
     mount();

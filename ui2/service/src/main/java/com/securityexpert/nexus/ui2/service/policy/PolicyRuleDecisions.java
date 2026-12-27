@@ -28,6 +28,9 @@ import java.util.Set;
  * <p>An access role in the source cell (amendment 2026-12-27) holds an unknown number of addresses: the rule is still
  * decided, from the rest, its open space is unknown and each of its answers carries {@link #SOURCE_IS_USER_GROUP}.</p>
  *
+ * <p>Non-use (amendment 2026-12-27): a rule is disabled for it only when Policy Insights offers it as a removal candidate
+ * ({@link PolicyInsights#unusedRemovalCandidate}); any other rule with an unused counter waits.</p>
+ *
  * <p>The open space is a size (source addresses x destination addresses x protocol and port pairs), never a risk score.</p>
  */
 final class PolicyRuleDecisions {
@@ -41,12 +44,13 @@ final class PolicyRuleDecisions {
     static final String NO_HIT_RECORDED = "NO_HIT_RECORDED", LAST_HIT_OLD = "LAST_HIT_OLD",
         COVERED_BY_EARLIER_RULE = "COVERED_BY_EARLIER_RULE", WIDE_SOURCE = "WIDE_SOURCE", WIDE_DESTINATION = "WIDE_DESTINATION",
         WIDE_SERVICE = "WIDE_SERVICE", DYNAMIC_PORT_RANGE = "DYNAMIC_PORT_RANGE", NOT_LOGGED = "NOT_LOGGED",
-        CHANGED_RECENTLY = "CHANGED_RECENTLY", COVERING_RULE_WILL_CHANGE = "COVERING_RULE_WILL_CHANGE",
+        CHANGED_RECENTLY = "CHANGED_RECENTLY", UNUSED_NOT_PROVEN_YET = "UNUSED_NOT_PROVEN_YET",
+        COVERING_RULE_WILL_CHANGE = "COVERING_RULE_WILL_CHANGE",
         PROTECTED_SITE = "PROTECTED_SITE", FIREWALL_OWN_RULE = "FIREWALL_OWN_RULE", NOTHING_TO_DO = "NOTHING_TO_DO",
         HITS_UNKNOWN = "HITS_UNKNOWN", CELL_UNREADABLE = "CELL_UNREADABLE";
     static final List<String> REASONS = List.of(NO_HIT_RECORDED, LAST_HIT_OLD, COVERED_BY_EARLIER_RULE, WIDE_SOURCE,
-        WIDE_DESTINATION, WIDE_SERVICE, DYNAMIC_PORT_RANGE, NOT_LOGGED, CHANGED_RECENTLY, COVERING_RULE_WILL_CHANGE,
-        PROTECTED_SITE, FIREWALL_OWN_RULE, NOTHING_TO_DO, HITS_UNKNOWN, CELL_UNREADABLE);
+        WIDE_DESTINATION, WIDE_SERVICE, DYNAMIC_PORT_RANGE, NOT_LOGGED, CHANGED_RECENTLY, UNUSED_NOT_PROVEN_YET,
+        COVERING_RULE_WILL_CHANGE, PROTECTED_SITE, FIREWALL_OWN_RULE, NOTHING_TO_DO, HITS_UNKNOWN, CELL_UNREADABLE);
 
     static final String PROTECTED_SIDE_STAYS = "PROTECTED_SIDE_STAYS", HIDES_LOWER_RULES = "HIDES_LOWER_RULES",
         USED_NEAR_THRESHOLD = "USED_NEAR_THRESHOLD", NOT_USED = "NOT_USED", CONFIRM_IN_LOGS = "CONFIRM_IN_LOGS",
@@ -128,10 +132,12 @@ final class PolicyRuleDecisions {
     /**
      * Reads every rule of {@code snapshot} once. {@code snapshot} carries the joined objects; {@code assessments} are the
      * hygiene verdicts of the same {@code unusedDays} (the unused finding and the earlier covering rule are read from them);
-     * {@code dates} the reference dates of {@link RuleReferenceDates}.
+     * {@code dates} the reference dates of {@link RuleReferenceDates}; {@code observation} how long the package and its
+     * unused-counter rules have been observed, as the I10 list reads it.
      */
     static Result evaluate(PolicySnapshot snapshot, Map<String, PolicyHygiene.Assessment> assessments,
-            Map<String, RuleReferenceDates.Dates> dates, ProtectedSites sites, int unusedDays) {
+            Map<String, RuleReferenceDates.Dates> dates, ProtectedSites sites, int unusedDays,
+            PolicyObservationFacts.Result observation) {
         var reader = new CellReader(snapshot, sites);
         Map<String, Entry> first = new LinkedHashMap<>();
         Map<String, String> covers = new HashMap<>();
@@ -151,7 +157,7 @@ final class PolicyRuleDecisions {
                 String cover = PolicyInsights.provenRedundantCover(snapshot, assessment);
                 if (cover != null) covers.put(rule.id(), cover);
                 Entry entry = decide(snapshot, reader, numbers, section, rule, assessment, cover,
-                    dates.getOrDefault(rule.id(), RuleReferenceDates.Dates.UNKNOWN), unusedDays);
+                    dates.getOrDefault(rule.id(), RuleReferenceDates.Dates.UNKNOWN), unusedDays, observation);
                 first.putIfAbsent(rule.id(), entry);
                 order.add(entry);
             }
@@ -162,7 +168,9 @@ final class PolicyRuleDecisions {
         for (Entry entry : order) {
             String cover = covers.get(entry.rule().id());
             Entry earlier = cover == null ? null : first.get(cover);
-            if (earlier == null || !entry.decision().equals(DISABLE) || !WILL_CHANGE.contains(earlier.decision())) {
+            // Waiting for proof of non-use does not end the wait for the covering rule: that rule still hides this one.
+            boolean follows = entry.decision().equals(DISABLE) || entry.reasons().contains(UNUSED_NOT_PROVEN_YET);
+            if (earlier == null || !follows || !WILL_CHANGE.contains(earlier.decision())) {
                 entries.add(entry);
                 continue;
             }
@@ -189,14 +197,16 @@ final class PolicyRuleDecisions {
 
     /** The first line of the method that applies to one rule, without the "covering rule will change" test. */
     private static Entry decide(PolicySnapshot snapshot, CellReader reader, Map<String, Integer> numbers, Section section, Rule rule,
-            PolicyHygiene.Assessment assessment, String cover, RuleReferenceDates.Dates dates, int unusedDays) {
+            PolicyHygiene.Assessment assessment, String cover, RuleReferenceDates.Dates dates, int unusedDays,
+            PolicyObservationFacts.Result observation) {
         Addresses source = reader.addresses(rule.source()), destination = reader.addresses(rule.destination());
         Ports service = reader.ports(rule.service());
         Boolean logged = logged(snapshot.metadata().vendor(), rule);
         // A user group can be read as a source only; as a destination it is one more object that cannot be resolved.
         if (source.unreadable || destination.unreadable || destination.userGroup || service.unreadable)
             return new Entry(rule, section.name(), CANNOT_TELL, List.of(CELL_UNREADABLE), List.of(), List.of(), List.of(), null, logged);
-        Entry entry = decideRead(snapshot, numbers, section, rule, assessment, cover, dates, unusedDays, source, destination, service, logged);
+        Entry entry = decideRead(snapshot, numbers, section, rule, assessment, cover, dates, unusedDays, observation, source,
+            destination, service, logged);
         if (!source.userGroup) return entry;
         List<String> cautions = new ArrayList<>(entry.cautions());
         cautions.add(SOURCE_IS_USER_GROUP);
@@ -205,8 +215,8 @@ final class PolicyRuleDecisions {
 
     /** Lines 1 to 7, for a rule whose cells could be read. */
     private static Entry decideRead(PolicySnapshot snapshot, Map<String, Integer> numbers, Section section, Rule rule,
-            PolicyHygiene.Assessment assessment, String cover, RuleReferenceDates.Dates dates, int unusedDays, Addresses source,
-            Addresses destination, Ports service, Boolean logged) {
+            PolicyHygiene.Assessment assessment, String cover, RuleReferenceDates.Dates dates, int unusedDays,
+            PolicyObservationFacts.Result observation, Addresses source, Addresses destination, Ports service, Boolean logged) {
 
         List<String> wide = new ArrayList<>();
         if (source.wide()) wide.add(SOURCE);
@@ -233,6 +243,8 @@ final class PolicyRuleDecisions {
             return base.with(KEEP_PROTECTED, List.of(PROTECTED_SITE), unused ? List.of(NOT_USED) : List.of(), List.of());
 
         if (unused) {
+            if (!PolicyInsights.unusedRemovalCandidate(snapshot.metadata(), rule, unusedDays, observation, dates))
+                return base.with(WAIT, List.of(UNUSED_NOT_PROVEN_YET), List.of(), List.of());
             Instant last = instant(hits.lastHit());
             List<String> cautions = new ArrayList<>(List.of(CONFIRM_IN_LOGS));
             if (last != null && counted != null && !last.isBefore(counted.minus(Duration.ofDays((long) unusedDays + NEAR_DAYS))))

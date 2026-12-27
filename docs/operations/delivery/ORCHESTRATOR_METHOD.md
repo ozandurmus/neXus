@@ -105,3 +105,13 @@ MEMORY.md and the latest HANDOVER-*.md.
   are navigation and RBAC groupings, never products, SKUs or licences. security_admin performs device writes alone;
   two-person approval is an optional setting. Explain choices in plain sentences without abbreviations.
 - **Context hand-off**: past roughly 350k tokens of context, write the HANDOVER and open a fresh PO session (section 1).
+- **Existing screens keep their name, place and behaviour** (PO 2026-12-27: "Bu ara çok cesur değişiklikler yapıyorsun, ben
+  fark etmediğimde ortalık dağılıyor. Biraz toparlayalım." and "Bunu prosedüre ekle."). A new idea goes beside an existing
+  screen, under its own name, as an extra feature. Refactoring a screen is allowed, but it is proposed first: one plain
+  sentence on the problem it solves, one on what the PO will no longer see or what will count differently, then his yes to
+  exactly that. "ok" to a design picture is not a yes to renaming, moving or removing. The same holds for a rule or a
+  threshold that judges something: compare it with the earlier decisions on the subject and name the difference.
+- **Policy Insights has one purpose** (PO 2026-12-27): to find the best rule analysis that is possible without a review by
+  artificial intelligence. A file or an example from the PO is a question about the method ("would searching this way be
+  good?"), not an order to rebuild the screen: the answer is an addition to Policy Insights or a separately named extra.
+  Every Policy Insights proposal says how it serves this purpose.
