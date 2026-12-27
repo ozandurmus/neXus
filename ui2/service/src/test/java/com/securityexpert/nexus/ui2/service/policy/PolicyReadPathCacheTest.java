@@ -36,6 +36,15 @@ class PolicyReadPathCacheTest {
             var tx = new JooqTransactionBoundary(DSL.using(new MockConnection(context -> {
                 sql.add(context.sql());
                 String text = context.sql();
+                // The domain index of the Check Point analysis: no stored inventory, and this one row as the domain's snapshots.
+                if (text.contains("cp_policy_object_inventory") || text.contains("cp_policy_json_chunk"))
+                    return new MockResult[]{new MockResult(0, create.fetchFromStringData(new String[]{"snapshot"}))};
+                if (text.contains("as revision"))
+                    return new MockResult[]{new MockResult(1, create.fetchFromStringData(new String[]{"revision"}, new String[]{"p1|" + version}))};
+                if (text.contains("select snapshot::text as snapshot from policy_snapshot where metadata")) {
+                    documentReads.incrementAndGet();
+                    return new MockResult[]{new MockResult(1, create.fetchFromStringData(new String[]{"snapshot"}, new String[]{json}))};
+                }
                 if (text.contains("select 1 from policy_snapshot"))
                     return new MockResult[]{new MockResult(present ? 1 : 0, present ? create.fetchFromStringData(new String[]{"?column?"}, new String[]{"1"})
                         : create.fetchFromStringData(new String[]{"?column?"}))};
@@ -103,7 +112,7 @@ class PolicyReadPathCacheTest {
     }
 
     @Test void sourceNamingKeepsOneInstanceWhileHostnamesAreUnchanged() {
-        var store = new Store("v1", withRules("p1", 40));
+        var store = new Store("2026-10-09T12:00:00.000000|100", withRules("p1", 40));
         var service = store.service(PolicyQueryService.DEFAULT_SNAPSHOT_CACHE_WEIGHT);
         var devices = org.mockito.Mockito.mock(com.securityexpert.nexus.ui2.persistence.device.DeviceRepository.class);
         var sourceId = withRules("p1", 1).metadata().sourceId();
@@ -131,6 +140,29 @@ class PolicyReadPathCacheTest {
             for (var r : results) assertSame(first, r.get(20, TimeUnit.SECONDS));
             assertEquals(1, service.snapshotParseCount());
         } finally { pool.shutdownNow(); }
+    }
+
+    @Test void openingAPolicyParsesItOnceAndLaterRequestsNotAtAll() {
+        var store = new Store("2026-10-09T12:00:00.000000|100", withRules("p1", 300));
+        var service = store.service(PolicyQueryService.DEFAULT_SNAPSHOT_CACHE_WEIGHT);
+        var controller = new PolicyController(service);
+        var request = new org.springframework.mock.web.MockHttpServletRequest();
+        request.setAttribute(com.securityexpert.nexus.ui2.service.security.GateChainInterceptor.IS_REPLAY_VIEWER_ATTRIBUTE, true);
+        for (int i = 0; i < 3; i++)
+            assertEquals(200, controller.filteredPage("p1", 0, "", "", null, "", "", "", request).getStatusCode().value());
+        assertEquals(1, service.snapshotParseCount(), "the domain index takes the parse the request already holds");
+        assertEquals(1, store.documentReads.get());
+        assertTrue(store.sql.stream().anyMatch(s -> s.contains("as revision")), "the domain index was built");
+    }
+
+    @Test void theDomainIndexParsesARowThatIsNotHeldAndKeepsItOutOfTheCache() {
+        var store = new Store("2026-10-09T12:00:00.000000|100", withRules("p1", 100));
+        var service = store.service(PolicyQueryService.DEFAULT_SNAPSHOT_CACHE_WEIGHT);
+        var metadata = withRules("p1", 1).metadata();
+        var index = service.domainIndex(metadata.sourceId(), metadata.containerId());
+        assertEquals(1, index.snapshots.size());
+        assertEquals(1, service.snapshotParseCount());
+        assertEquals(0, service.snapshotCache().size());
     }
 
     @Test void historyExistenceNeverReadsTheDocument() {
