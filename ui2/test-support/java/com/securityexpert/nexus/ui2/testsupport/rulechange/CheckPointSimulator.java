@@ -29,6 +29,9 @@ public final class CheckPointSimulator extends SimulatedManager {
 
     private static final Set<String> LOGIN = Set.of("user", "password", "domain", "read-only", "continue-last-session",
             "session-name", "session-description");
+    /** What the manager takes with a read-write sign-in only. */
+    private static final Set<String> WRITE_LOGIN_ONLY = Set.of("continue-last-session", "session-name",
+            "session-description", "session-comments");
     private static final Set<String> STORED_FIELDS = Set.of("name", "source", "destination", "service", "action", "track",
             "enabled", "comments", "source-negate", "destination-negate", "service-negate", "install-on", "time", "vpn",
             "content", "content-direction", "content-negate", "inline-layer", "custom-fields", "action-settings", "user-check");
@@ -287,8 +290,9 @@ public final class CheckPointSimulator extends SimulatedManager {
             if (sid) {
                 throw new Violation("sign-in with a session");
             }
-            only(body, LOGIN);
-            if (!Boolean.FALSE.equals(body.get("continue-last-session")) || !(body.get("read-only") instanceof Boolean)) {
+            only(body, loginFields(body));
+            if (!Boolean.FALSE.equals(body.getOrDefault("continue-last-session", false))
+                    || !(body.get("read-only") instanceof Boolean)) {
                 throw new Violation("an earlier session is continued, or read-only is not said");
             }
             return RuleChangeRequestKind.CP_LOGIN;
@@ -395,6 +399,9 @@ public final class CheckPointSimulator extends SimulatedManager {
     }
 
     private Answer login(Map<String, Object> body) {
+        if (Boolean.TRUE.equals(body.get("read-only")) && WRITE_LOGIN_ONLY.stream().anyMatch(body::containsKey)) {
+            return error(400, "generic_err_invalid_parameter", "Invalid parameter for a read-only login");
+        }
         Account account = accounts.get(String.valueOf(body.get("user")));
         String domain = String.valueOf(body.get("domain"));
         if (account == null || !account.password().equals(body.get("password"))
@@ -402,7 +409,7 @@ public final class CheckPointSimulator extends SimulatedManager {
             return error(400, "err_login_failed", "Authentication to server failed.");
         }
         SessionState session = new SessionState(String.valueOf(body.get("user")), domain,
-                String.valueOf(body.get("session-name")), (Boolean) body.get("read-only"));
+                body.get("session-name") instanceof String name ? name : "", (Boolean) body.get("read-only"));
         String sid = UUID.randomUUID().toString().replace("-", "");
         sessions.put(sid, session);
         all.add(session);
@@ -782,6 +789,20 @@ public final class CheckPointSimulator extends SimulatedManager {
             map.put(String.valueOf(pairs[i]), pairs[i + 1]);
         }
         return map;
+    }
+
+    /**
+     * A read-write sign-in has exactly the fields of C1; a read-only one has none of the session fields. One that carries
+     * them anyway is let through, so that it is answered as the manager answers it (see {@link #login}).
+     */
+    private static Set<String> loginFields(Map<String, Object> body) {
+        if (!Boolean.TRUE.equals(body.get("read-only"))) {
+            return LOGIN;
+        }
+        Set<String> fields = new java.util.HashSet<>(LOGIN);
+        fields.removeIf(field -> WRITE_LOGIN_ONLY.contains(field) && !body.containsKey(field));
+        WRITE_LOGIN_ONLY.stream().filter(body::containsKey).forEach(fields::add);
+        return fields;
     }
 
     private static void only(Map<String, Object> body, Set<String> names) {

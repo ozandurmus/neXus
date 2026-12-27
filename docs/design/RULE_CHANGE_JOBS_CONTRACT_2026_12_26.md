@@ -113,7 +113,7 @@ text. Palo Alto: HTTPS POST to `/api/`, key in the header `X-PAN-KEY`. Check Poi
 | P7 | `type=config`, `action=delete`, `xpath=<RULES>/entry[@name='<RULE>']` |
 | P8 | `type=config`, `action=set`, `xpath=<RULES>/entry[@name='<RULE>']`, `element=<stored content>`; then `action=move`, `where=before` or `after`, `dst=<neighbour>` |
 | P9 | `type=commit`, `action=partial`, `cmd=<commit><partial><admin><member><OUR ACCOUNT></member></admin><device-group><member><DG></member></device-group></partial></commit>` |
-| C1 | `login` `{user, password, domain, read-only, continue-last-session: false, session-name, session-description}`; `logout` `{}` |
+| C1 | `login` `{user, password, domain, read-only, continue-last-session: false, session-name, session-description}`; `logout` `{}`. Note 2026-12-27, measured on the real manager in the first trial: a read-only `login` carries only `user`, `password`, `domain` and `read-only` (the refusal named no field; the Product Owner's working script sends exactly these four) |
 | C2 | `show-access-rule` `{layer, uid, details-level: "full"}`; `show-access-rulebase` `{uid: <LAYER>, limit: 500, offset, details-level: "standard"}`; `show-package` `{name}`; `show-task` `{task-id, details-level: "full"}` |
 | C3 | `set-access-rule` `{layer, uid, enabled: false, comments}` |
 | C4 | `set-access-rule` `{layer, uid, enabled: true, comments: <old text>}` |

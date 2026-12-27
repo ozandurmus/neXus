@@ -94,6 +94,8 @@ public final class CpRunDriver implements VendorDriver {
         private final Map<String, String> created = new HashMap<>();
         /** The comment the manager answered a change with, which it may have cut. */
         private final Map<String, String> answered = new HashMap<>();
+        /** Sessions a sign-out was asked for: the manager refuses a second one of a session that is gone. */
+        private final Set<String> signedOut = new HashSet<>();
 
         private Run(RunFrame frame) {
             this.frame = frame;
@@ -310,6 +312,9 @@ public final class CpRunDriver implements VendorDriver {
         }
 
         private void signOut(Signed signed) {
+            if (!signedOut.add(signed.session().sid())) {
+                return;
+            }
             Reply<CpRuleChangeClient.Done> answer = frame.followUp("sign out", "",
                     () -> reply(signed.client().logout(signed.session())));
             if (!(answer instanceof Reply.Accepted<CpRuleChangeClient.Done>)) {

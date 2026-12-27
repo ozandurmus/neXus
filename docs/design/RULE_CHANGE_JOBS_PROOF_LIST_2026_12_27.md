@@ -42,6 +42,12 @@ group from one without rules, so only that refusal keeps a create again from wri
 
 No point is missing.
 
+## Measured on the real manager
+
+2026-12-27, first trial: the management server refuses a read-only `login` that carries `session-name` or
+`session-description` (`generic_err_invalid_parameter`). The product sends neither with a read-only login, and
+`CheckPointSimulator` refuses them in the same way.
+
 ## Defects these tests found, fixed (Palo Alto, the move of P8)
 
 1. A lost answer to a move that a read then proved stayed unsettled: any later stop ended `UNCLEAR` instead of waiting.

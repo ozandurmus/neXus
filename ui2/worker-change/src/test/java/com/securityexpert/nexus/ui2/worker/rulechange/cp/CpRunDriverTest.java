@@ -199,6 +199,32 @@ class CpRunDriverTest {
         assertEquals(JobState.COMPLETED, leases.state);
     }
 
+    @Test
+    void aPublishedChangeThatCouldNotBeReadIsFoundByTheComparison() {
+        ApprovedJob job = job("job-1", Action.DISABLE, 1, 2);
+        // The approval above signed in already: the run's write sign-in is the next one, its proof sign-in the one after.
+        long logins = count(RuleChangeRequestKind.CP_LOGIN);
+        long logouts = count(RuleChangeRequestKind.CP_LOGOUT);
+        manager.fault(RuleChangeRequestKind.CP_LOGIN, (int) logins + 2,
+                SimFault.errorCode("generic_err_invalid_parameter", "no"));
+        assertEquals(JobStatus.UNCLEAR, run(job));
+        assertEquals(List.of(), manager.unfiredFaults());
+        assertEquals(List.of(true, false, false, true, true), enabled());
+        statuses(job, RuleStatus.UNCLEAR, RuleStatus.UNCLEAR);
+        assertEquals("PUBLISHED_STATE_NOT_READ", lastReason());
+        assertEquals(logouts + 1, count(RuleChangeRequestKind.CP_LOGOUT), "no sign-out without a session");
+        int changes = changing().size();
+
+        records.decide("job-1", com.securityexpert.nexus.ui2.worker.rulechange.run.ApprovedJobs.Decision.COMPARE);
+        execute("engine-1");
+
+        assertEquals("COMPARE_WANTED_STATE", records.note("job-1", 1, rules.get(1)));
+        assertEquals("COMPARE_WANTED_STATE", records.note("job-1", 1, rules.get(2)));
+        assertEquals(changes, changing().size(), "reads only");
+        // A comparison that ended is what makes the service offer "settle".
+        assertEquals(JobState.COMPLETED, leases.state);
+    }
+
     // ---- what is skipped ------------------------------------------------------------------------------------------
 
     @Test
