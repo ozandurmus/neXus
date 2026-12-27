@@ -106,6 +106,13 @@ class ScriptRunnerDatabaseRoleIntegrationTest {
                             () -> st.executeQuery("select 1 from " + table + " limit 1"), table);
                     assertEquals("42501", denied.getSQLState(), table);
                 }
+                // Readable, because the claim statement itself reads the event trigger switches (V467); never writable.
+                try (var switches = st.executeQuery("select 1 from event_trigger_settings limit 1")) {
+                    switches.next();
+                }
+                SQLException readOnly = org.junit.jupiter.api.Assertions.assertThrows(SQLException.class,
+                        () -> st.executeUpdate("update event_trigger_settings set enabled = enabled"));
+                assertEquals("42501", readOnly.getSQLState());
             }
         }
     }
