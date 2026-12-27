@@ -187,6 +187,24 @@ public final class PanKeygenRetry {
         return "NO_KEY";
     }
 
+    /**
+     * The closed code a job stores when a keygen answer gave no key: {@code KEYGEN_LOGIN_REFUSED} for a login the
+     * firewall refused (HTTP 401/403, PAN code 403, or an error answer without a code), otherwise {@code KEYGEN_} plus
+     * {@link #safeLogCode}. Only {@code [A-Z0-9_]}: no address, name or device text.
+     */
+    public static String failureCode(XmlApiResult result) {
+        if (result instanceof XmlApiResult.Completed c) {
+            Optional<String> code = xmlErrorCode(c.body());
+            boolean errorWithoutCode = c.httpStatus() == 200 && code.isEmpty() && c.body() != null
+                    && (c.body().contains("status=\"error\"") || c.body().contains("status='error'"));
+            if (c.httpStatus() == 401 || c.httpStatus() == 403 || errorWithoutCode
+                    || (c.httpStatus() == 200 && code.filter("403"::equals).isPresent())) {
+                return "KEYGEN_LOGIN_REFUSED";
+            }
+        }
+        return "KEYGEN_" + safeLogCode(result);
+    }
+
     private static Optional<String> xmlErrorCode(String body) {
         if (body == null || body.isBlank()) return Optional.empty();
         Matcher m = XML_ERROR_CODE.matcher(body);

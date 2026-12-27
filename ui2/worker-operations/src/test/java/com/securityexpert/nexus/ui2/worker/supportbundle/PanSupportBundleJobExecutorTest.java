@@ -273,7 +273,7 @@ class PanSupportBundleJobExecutorTest {
         pan.keygenFails = true;
         var store = store("pan_firewall");
         run(h, store, pan);
-        assertEquals("AUTH_UNAVAILABLE", store.code("pan_tsf"));
+        assertEquals("KEYGEN_LOGIN_REFUSED", store.code("pan_tsf"));
         assertEquals(List.of("keygen"), pan.calls);
         assertEquals("FAILED", h.finalState);
     }

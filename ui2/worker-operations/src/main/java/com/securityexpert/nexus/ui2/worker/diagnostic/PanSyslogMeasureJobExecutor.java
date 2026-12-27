@@ -5,7 +5,6 @@ import java.time.Duration;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
 import java.util.regex.Pattern;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -102,16 +101,16 @@ public final class PanSyslogMeasureJobExecutor {
         Run run = new Run(jobId, epoch, new ApiTarget(endpoint.get().endpointId(), endpoint.get().addressRef()));
         try {
             if (!attempts.findByJobAndStep(jobId, 0).isEmpty()) throw new Abort(JobState.OUTCOME_UNKNOWN, "PRIOR_ATTEMPT_NOT_REPLAYED");
-            Optional<String> key = apiKey(run.target, device.get().credentialReferenceId());
+            ApiKey key = apiKey(run.target, device.get().credentialReferenceId());
             List<String> failures = new java.util.ArrayList<>();
             for (String source : List.of(PanLogMeasurementSummary.SYSTEM, PanLogMeasurementSummary.CONFIG)) {
                 Map<String, Object> summary;
-                if (key.isEmpty()) {
-                    summary = PanLogMeasurementSummary.unknown("AUTH_UNAVAILABLE");
+                if (key.value() == null) {
+                    summary = PanLogMeasurementSummary.unknown(key.failure());
                 } else {
                     GateResolution.Known enqueue = PanLogMeasurementSummary.SYSTEM.equals(source) ? system.get() : config.get();
                     try {
-                        summary = measure(run, source, enqueue, get.get(), key.get());
+                        summary = measure(run, source, enqueue, get.get(), key.value());
                     } catch (Unknown unknown) {
                         summary = PanLogMeasurementSummary.unknown(unknown.code);
                     }
@@ -181,21 +180,28 @@ public final class PanSyslogMeasureJobExecutor {
         return ((XmlApiResult.Completed) result).body();
     }
 
-    /** The existing PAN authentication path (as inventory and failover use it); the key lives in memory only. */
-    private Optional<String> apiKey(ApiTarget target, String credentialRef) {
+    /** The key, or the closed code saying why there is none (the key lives in memory only). */
+    private record ApiKey(String value, String failure) {
+    }
+
+    /** The existing PAN authentication path (as inventory and failover use it). */
+    private ApiKey apiKey(ApiTarget target, String credentialRef) {
+        String failure = "KEYGEN_CREDENTIAL_UNRESOLVABLE";
         try {
             var credential = credentials.resolve(credentialRef);
+            failure = "KEYGEN_TRANSPORT_FAILED";
             var result = transport.xmlApiCall(target, new XmlApiSpec("POST", "keygen", "", "",
                     Map.of("user", credential.username(), "password", new String(credential.password())), Map.of()),
                     Duration.ofSeconds(PanSyslogMeasure.TIMEOUT_S));
             String body = result instanceof XmlApiResult.Completed c && c.httpStatus() == 200 ? c.body() : "";
             var match = KEY.matcher(body == null ? "" : body);
-            return PanLogMeasurementSummary.success(body) && match.find() ? Optional.of(match.group(1)) : Optional.empty();
+            if (PanLogMeasurementSummary.success(body) && match.find()) return new ApiKey(match.group(1), null);
+            failure = com.securityexpert.nexus.ui2.worker.transport.xmlapi.PanKeygenRetry.failureCode(result);
         } catch (RuntimeException unavailable) {
             com.securityexpert.nexus.ui2.worker.transport.EndpointRuntime.rethrow(unavailable);
             if (unavailable instanceof com.securityexpert.nexus.ui2.worker.JobCancellationScope.Cancelled cancelled) throw cancelled;
-            return Optional.empty();
         }
+        return new ApiKey(null, failure);
     }
 
     private void finish(String jobId, long epoch, JobState state, String reason) {

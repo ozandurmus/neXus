@@ -101,8 +101,10 @@ public final class PanSupportBundleJobExecutor extends VendorBundleExecutor {
     Optional<String> open(Run run, String host, int port, String credentialRef, Optional<EndpointRecord> endpoint) {
         scope = scopeOf(run.device);
         target = new ApiTarget(endpoint.get().endpointId(), endpoint.get().addressRef());
+        String failure = "KEYGEN_CREDENTIAL_UNRESOLVABLE";
         try {
             var credential = credentials.resolve(credentialRef);
+            failure = "KEYGEN_TRANSPORT_FAILED";
             var result = transport.xmlApiCall(target, new XmlApiSpec("POST", "keygen", "", "",
                     Map.of("user", credential.username(), "password", new String(credential.password())), Map.of()),
                     Duration.ofSeconds(30));
@@ -112,10 +114,11 @@ public final class PanSupportBundleJobExecutor extends VendorBundleExecutor {
                 apiKey = key.group(1);
                 return Optional.empty();
             }
-            return Optional.of("AUTH_UNAVAILABLE");
+            return Optional.of(com.securityexpert.nexus.ui2.worker.transport.xmlapi.PanKeygenRetry.failureCode(result));
         } catch (RuntimeException unavailable) {
             com.securityexpert.nexus.ui2.worker.transport.EndpointRuntime.rethrow(unavailable);
-            return Optional.of("AUTH_UNAVAILABLE");
+            if (unavailable instanceof com.securityexpert.nexus.ui2.worker.JobCancellationScope.Cancelled cancelled) throw cancelled;
+            return Optional.of(failure);
         }
     }
 

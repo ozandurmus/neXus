@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   actorLabel, artefactClassLabel, completedReasonOutcome, formatClock, jobStateWord, jobTypeLabel, outcomeLine, presentRaw,
-  failoverRefusalLabel, readinessReasonLabel, runStopLabel, statusWord, clusterModeWord, vendorLabel,
+  failureCauseLabel, failoverRefusalLabel, readinessReasonLabel, runStopLabel, statusWord, clusterModeWord, vendorLabel,
 } from "../src/ui-kit/presenters";
 import { resultWords } from "../src/product-modules/operations/JobLogsPanel";
 import { displayInputToIso, formatStamp, isoToDisplayInput } from "../src/ui-kit/time";
@@ -39,6 +39,21 @@ describe("job type labels", () => {
   it("returns a capability id it does not know unchanged", () => {
     expect(jobTypeLabel("brand_new_capability")).toBe("brand_new_capability");
     expect(jobTypeLabel("")).toBe("UNKNOWN");
+  });
+});
+
+describe("Palo Alto jobs without an API key", () => {
+  it.each([
+    ["KEYGEN_TIMEOUT_CONNECT_TIMEOUT", "Not reachable: the connection timed out"],
+    ["KEYGEN_TRANSPORT_ERROR_CONNECT_REFUSED", "Not reachable: the connection was refused"],
+    ["KEYGEN_NO_ROUTE", "Not reachable: no route to the firewall"],
+    ["KEYGEN_LOGIN_REFUSED", "Login refused: the firewall did not accept the account"],
+    ["KEYGEN_NO_KEY", "No API key: the firewall's answer could not be read"],
+    ["KEYGEN_MALFORMED_RESPONSE", "No API key: the firewall's answer could not be read"],
+  ])("says %s in words on the Jobs page and in summaries", (code, words) => {
+    expect(readinessReasonLabel(code)).toBe(words);
+    expect(failureCauseLabel(code)).toBe(words);
+    expect(resultWords({ state: "FAILED", outcome: null, terminal_reason: code } as never).reason).toBe(code);
   });
 });
 

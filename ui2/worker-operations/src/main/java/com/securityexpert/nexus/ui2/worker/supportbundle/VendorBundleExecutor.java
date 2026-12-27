@@ -171,7 +171,8 @@ abstract class VendorBundleExecutor {
                     String state = completed + stored > 0 ? "PARTIAL" : "FAILED";
                     store.finishRequest(req.id(), state, state, json.writeValueAsString(run.precheck), run.expiresAt);
                     finish(jobId, epoch, "FAILED".equals(state) ? JobState.FAILED : JobState.COMPLETED,
-                            "SUPPORT_BUNDLE_CONNECTION_FAILED");
+                            // A missing Palo Alto API key says why; every other vendor keeps the one code.
+                            failure.get().startsWith("KEYGEN_") ? failure.get() : "SUPPORT_BUNDLE_CONNECTION_FAILED");
                     return;
                 }
                 opened = true;

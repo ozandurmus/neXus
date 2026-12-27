@@ -553,24 +553,48 @@ class PanSystemLogCollectJobExecutorTest {
         doReturn(new XmlApiResult.Completed(200, "<response status=\"error\"><msg><line>Invalid credentials</line></msg></response>"))
                 .when(h.transport).xmlApiCall(any(), any(), any());
         h.run();
-        assertEquals("partial:AUTH_UNAVAILABLE", h.finalReason);
+        assertEquals("KEYGEN_LOGIN_REFUSED", h.finalReason);
         assertEquals("UNKNOWN", h.write("pan_system").run().outcome());
         assertEquals("UNKNOWN", h.write("pan_config").run().outcome());
         verify(h.transport, times(1)).xmlApiCall(any(), any(), any());
     }
 
     @Test
-    void transportKeygenFailureStillProducesAuthUnavailableWithNoDeviceText(@TempDir Path dir) throws Exception {
+    void theStoredReasonSaysWhetherTheFirewallWasUnreachableRefusedTheLoginOrAnsweredUnreadably(@TempDir Path dir)
+            throws Exception {
+        Map<XmlApiResult, String> cases = new LinkedHashMap<>();
+        cases.put(new XmlApiResult.Failed("pan keygen TIMEOUT [CONNECT_TIMEOUT]: no usable key after 3 attempt(s)"),
+                "KEYGEN_TIMEOUT_CONNECT_TIMEOUT");
+        cases.put(new XmlApiResult.Failed("pan keygen TRANSPORT_ERROR [CONNECT_REFUSED]: no usable key after 3 attempt(s)"),
+                "KEYGEN_TRANSPORT_ERROR_CONNECT_REFUSED");
+        cases.put(new XmlApiResult.Completed(403, "<response status=\"error\" code=\"403\"/>"), "KEYGEN_LOGIN_REFUSED");
+        cases.put(new XmlApiResult.Completed(200, "<html>synthetic</html>"), "KEYGEN_NO_KEY");
+        cases.put(new XmlApiResult.Failed("pan keygen MALFORMED_RESPONSE: no usable key after 3 attempt(s)"),
+                "KEYGEN_MALFORMED_RESPONSE");
+        int n = 0;
+        for (var entry : cases.entrySet()) {
+            var h = new Harness(dir.resolve("case-" + n++), "gateway", "palo_alto");
+            doReturn(entry.getKey()).when(h.transport).xmlApiCall(any(), any(), any());
+            h.run();
+            assertEquals("FAILED", h.finalState);
+            assertEquals(entry.getValue(), h.finalReason);
+            assertEquals(entry.getValue(), h.detail("pan_config").get("reason"));
+            h.assertNoDeviceTextInRecords();
+        }
+    }
+
+    @Test
+    void aTransportKeygenFailureKeepsItsCauseWithNoDeviceText(@TempDir Path dir) throws Exception {
         var h = new Harness(dir, "gateway", "palo_alto");
         doReturn(new XmlApiResult.Failed("pan keygen TRANSPORT_ERROR [TLS_CERT_EXPIRED]: no usable key after 3 attempt(s)"))
                 .when(h.transport).xmlApiCall(any(), any(), any());
         h.run();
         assertEquals("FAILED", h.finalState);
-        assertEquals("partial:AUTH_UNAVAILABLE", h.finalReason);
+        assertEquals("KEYGEN_TRANSPORT_ERROR_TLS_CERT_EXPIRED", h.finalReason);
         assertEquals("UNKNOWN", h.write("pan_system").run().outcome());
-        assertEquals("AUTH_UNAVAILABLE", h.detail("pan_system").get("reason"));
+        assertEquals("KEYGEN_TRANSPORT_ERROR_TLS_CERT_EXPIRED", h.detail("pan_system").get("reason"));
         assertEquals("UNKNOWN", h.write("pan_config").run().outcome());
-        assertEquals("AUTH_UNAVAILABLE", h.detail("pan_config").get("reason"));
+        assertEquals("KEYGEN_TRANSPORT_ERROR_TLS_CERT_EXPIRED", h.detail("pan_config").get("reason"));
         verify(h.transport, times(1)).xmlApiCall(any(), any(), any());
         h.assertNoDeviceTextInRecords();
     }

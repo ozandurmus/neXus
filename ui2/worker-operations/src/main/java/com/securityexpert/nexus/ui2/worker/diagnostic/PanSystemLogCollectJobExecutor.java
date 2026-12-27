@@ -185,7 +185,7 @@ public final class PanSystemLogCollectJobExecutor {
         Run run = new Run(jobId, epoch, deviceId, new ApiTarget(endpoint.get().endpointId(), endpoint.get().addressRef()));
         try {
             if (!attempts.findByJobAndStep(jobId, 0).isEmpty()) throw new Abort(JobState.OUTCOME_UNKNOWN, "PRIOR_ATTEMPT_NOT_REPLAYED");
-            Optional<String> key = apiKey(deviceId, run.target, device.get().credentialReferenceId());
+            ApiKey key = apiKey(deviceId, run.target, device.get().credentialReferenceId());
             var settings = repository.settings();
             int retentionDays = settings.rawRetentionDays();
             run.guard = VolumeGuard.of(settings);
@@ -194,10 +194,10 @@ public final class PanSystemLogCollectJobExecutor {
             for (String source : List.of(SystemLogCollectionRepository.SOURCE_PAN_SYSTEM, SystemLogCollectionRepository.SOURCE_PAN_CONFIG)) {
                 long started = clock.millis();
                 SourceResult result;
-                if (key.isEmpty()) {
-                    result = unknown("AUTH_UNAVAILABLE", started, List.of(), 0, 0);
+                if (key.value() == null) {
+                    result = unknown(key.failure(), started, List.of(), 0, 0);
                 } else {
-                    result = collect(run, source, resolved.get(), key.get(), retentionDays, hostnameSource, started);
+                    result = collect(run, source, resolved.get(), key.value(), retentionDays, hostnameSource, started);
                 }
                 if (!CLEAN_OUTCOMES.contains(result.outcome())) failures.add(result.reason());
                 var chunk = result.write().chunk();
@@ -217,7 +217,7 @@ public final class PanSystemLogCollectJobExecutor {
                 run.reads = 0;
             }
             finish(jobId, epoch, failures.isEmpty() ? JobState.COMPLETED : JobState.FAILED,
-                    failures.isEmpty() ? "SYSTEM_LOG_COLLECTED" : "partial:" + failures.get(0));
+                    failures.isEmpty() ? "SYSTEM_LOG_COLLECTED" : key.value() == null ? key.failure() : "partial:" + failures.get(0));
         } catch (Abort abort) {
             finish(jobId, epoch, abort.state, abort.code);
         } catch (InterruptedException interrupted) {
@@ -529,27 +529,31 @@ public final class PanSystemLogCollectJobExecutor {
         }
     }
 
-    /** The existing PAN authentication path (as inventory and failover use it); the key lives in memory only. */
-    private Optional<String> apiKey(String deviceId, ApiTarget target, String credentialRef) {
+    /** The key, or the closed code saying why there is none (the key lives in memory only). */
+    private record ApiKey(String value, String failure) {
+    }
+
+    /** The existing PAN authentication path (as inventory and failover use it). */
+    private ApiKey apiKey(String deviceId, ApiTarget target, String credentialRef) {
+        String failure = "KEYGEN_CREDENTIAL_UNRESOLVABLE";
         try {
             var credential = credentials.resolve(credentialRef);
+            failure = "KEYGEN_TRANSPORT_FAILED";
             var result = transport.xmlApiCall(target, new XmlApiSpec("POST", "keygen", "", "",
                     Map.of("user", credential.username(), "password", new String(credential.password())), Map.of()),
                     Duration.ofSeconds(PanSystemLogCollect.TIMEOUT_S));
             String body = result instanceof XmlApiResult.Completed c && c.httpStatus() == 200 ? c.body() : "";
             var match = KEY.matcher(body == null ? "" : body);
             if (PanLogMeasurementSummary.success(body) && match.find()) {
-                return Optional.of(match.group(1));
+                return new ApiKey(match.group(1), null);
             }
-            LOG.log(System.Logger.Level.WARNING, "[PAN_SYSLOG_AUTH] device={0} cause={1}",
-                    deviceId, com.securityexpert.nexus.ui2.worker.transport.xmlapi.PanKeygenRetry.safeLogCode(result));
-            return Optional.empty();
+            failure = com.securityexpert.nexus.ui2.worker.transport.xmlapi.PanKeygenRetry.failureCode(result);
         } catch (RuntimeException unavailable) {
             com.securityexpert.nexus.ui2.worker.transport.EndpointRuntime.rethrow(unavailable);
             if (unavailable instanceof com.securityexpert.nexus.ui2.worker.JobCancellationScope.Cancelled cancelled) throw cancelled;
-            LOG.log(System.Logger.Level.WARNING, "[PAN_SYSLOG_AUTH] device={0} cause=CREDENTIAL_UNRESOLVABLE", deviceId);
-            return Optional.empty();
         }
+        LOG.log(System.Logger.Level.WARNING, "[PAN_SYSLOG_AUTH] device={0} cause={1}", deviceId, failure);
+        return new ApiKey(null, failure);
     }
 
     private void finish(String jobId, long epoch, JobState state, String reason) {

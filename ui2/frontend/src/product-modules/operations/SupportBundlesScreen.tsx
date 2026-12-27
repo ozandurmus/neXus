@@ -32,7 +32,7 @@ import { ToolFrame } from "./ToolFrame";
 import { PLANE_COLLECT, ROLE_LOCK_LABEL, useRoleAllows } from "../../app-shell/actionAccess";
 import { StatePanel } from "../../ui-kit/States";
 import { StatusPill } from "../../ui-kit/StatusPill";
-import { statusWord } from "../../ui-kit/presenters";
+import { statusWord, panKeygenWords } from "../../ui-kit/presenters";
 import { displayInputToIso, formatStamp, isoToDisplayInput } from "../../ui-kit/time";
 
 /**
@@ -358,7 +358,7 @@ function Requests({ rows, onChange, onRequestAgain }: {
               Automatic retry skipped (business-hours confirmation required).</Typography>}
           </TableCell>
           <TableCell>{r.items.map((i) => <Box key={`${i.kind}-${i.ordinal}`} component="div" data-item={i.kind}>
-            {KIND_LABELS[i.kind] ?? i.kind}: {statusWord(i.state)}{i.outcome_code && i.outcome_code !== "COMPLETED" ? ` (${statusWord(i.outcome_code)})` : ""}
+            {KIND_LABELS[i.kind] ?? i.kind}: {statusWord(i.state)}{i.outcome_code && i.outcome_code !== "COMPLETED" ? ` (${panKeygenWords(i.outcome_code) ?? statusWord(i.outcome_code)})` : ""}
             {i.size_bytes !== null ? ` ${sizeText(i.size_bytes)}` : ""}{i.digest_prefix ? ` ${i.digest_prefix}` : ""}</Box>)}</TableCell>
           <TableCell sx={{ whiteSpace: "nowrap" }}>{formatStamp(r.requested_at)}
             {r.run_mode === "AT" && r.state === "QUEUED" && <Typography variant="caption" component="div" color="text.secondary">
