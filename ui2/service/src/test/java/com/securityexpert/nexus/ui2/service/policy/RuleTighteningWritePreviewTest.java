@@ -160,6 +160,19 @@ class RuleTighteningWritePreviewTest {
     }
 
     @Test
+    void theStoredFormatsAndLabelTextAreUsed() {
+        var names = com.securityexpert.nexus.ui2.platform.policyedit.NameFormats.DEFAULTS;
+        controller.setFormats(() -> new com.securityexpert.nexus.ui2.platform.policyedit.EditFormats(
+                new com.securityexpert.nexus.ui2.platform.policyedit.NameFormats("HOST-{address}", names.network(),
+                        names.service(), names.portRange(), names.addressRange(), names.ruleName()),
+                "NARROW-ME", List.of(), List.of()));
+        String digest = analysed();
+        var plan = (Map<?, ?>) body(preview(mapping("EXACT", "1", "OCO123456", digest, ""), ROWS)).get("plan");
+        assertTrue(plan.get("newObjects").toString().contains("HOST-192.0.2.10"), plan.toString());
+        assertEquals("old text NARROW-ME", ((Map<?, ?>) ((List<?>) plan.get("labels")).get(0)).get("comment"));
+    }
+
+    @Test
     void anotherFileAnotherPolicyOrOtherSwitchesAreRefused() {
         String digest = analysed();
         String mapping = mapping("EXACT", "1", "OCO123456", digest, "");

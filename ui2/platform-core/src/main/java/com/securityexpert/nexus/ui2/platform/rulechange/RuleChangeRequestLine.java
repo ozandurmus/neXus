@@ -6,8 +6,8 @@ import com.securityexpert.nexus.ui2.platform.ActionClass;
 
 /**
  * The request lines of {@code RULE_CHANGE_JOBS_CONTRACT} 7, as identifiers only. The request text lives in the two vendor
- * clients. A line runs only when the gate registry holds one signed-off row under {@link #gateId()} for it; no such row is
- * shipped until the Product Owner approves the line.
+ * clients. A line runs only when the gate registry holds one signed-off row under {@link #gateId()} for it; the 16 rows of
+ * the lines the Product Owner approved on 2026-12-26 are written by V469.
  */
 public enum RuleChangeRequestLine {
     P1(RuleChangeVendor.PALO_ALTO, false),

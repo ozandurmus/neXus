@@ -165,6 +165,12 @@ public final class PlatformRoutes {
             // V462: rule change switches, write permissions and accepted manager certificates.
             Map.entry("GET /api/v2/rule-change-settings", ActionRegistry.RULE_CHANGE_SETTINGS_READ),
             Map.entry("GET /api/v2/rule-change-settings/managers/*/accounts", ActionRegistry.RULE_CHANGE_SETTINGS_READ),
+            // V470: the policy editing formats; the write is the security administrator's, as the other settings writes.
+            Map.entry("GET /api/v2/rule-change-settings/policy-editing-formats", ActionRegistry.RULE_CHANGE_SETTINGS_READ),
+            Map.entry("POST /api/v2/rule-change-settings/policy-editing-formats/examples",
+                    ActionRegistry.RULE_CHANGE_SETTINGS_READ),
+            Map.entry("PUT /api/v2/rule-change-settings/policy-editing-formats",
+                    ActionRegistry.RULE_CHANGE_PERMISSION_WRITE),
             Map.entry("PUT /api/v2/rule-change-settings/vendors/*/on", ActionRegistry.RULE_CHANGE_SWITCH_ON),
             Map.entry("PUT /api/v2/rule-change-settings/vendors/*/off", ActionRegistry.RULE_CHANGE_SWITCH_OFF),
             Map.entry("PUT /api/v2/rule-change-settings/managers/*/target-permission",

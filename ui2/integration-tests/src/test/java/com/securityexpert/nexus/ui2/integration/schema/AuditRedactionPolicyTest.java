@@ -90,6 +90,9 @@ class AuditRedactionPolicyTest {
             "rule_change_manager_certificate.fingerprint_sha256", "rule_change_manager_certificate.first_seen_at",
             "rule_change_manager_certificate.manager_device_id", "rule_change_manager_certificate.not_after",
             "rule_change_manager_certificate.status",
+            // policy_edit_format_settings (V470): the fixed key, the version, who and when.
+            "policy_edit_format_settings.settings_id", "policy_edit_format_settings.revision",
+            "policy_edit_format_settings.changed_by", "policy_edit_format_settings.changed_at",
             // artefact_retention_ledger
             "artefact_retention_ledger.artefact_id", "artefact_retention_ledger.event",
             "artefact_retention_ledger.ledger_id", "artefact_retention_ledger.occurred_at",
@@ -1178,6 +1181,17 @@ class AuditRedactionPolicyTest {
             "rule_change_vendor_switch.reason", 2, "rule_change_target_permission.reason", 2,
             "rule_change_account_permission.reason", 2, "rule_change_target_permission.target_name", 2,
             "rule_change_manager_certificate.subject_cn", 2, "rule_change_manager_certificate.issuer_cn", 2,
+            // V470: the typed formats, label texts and reason of the policy editing formats.
+            "policy_edit_format_settings.host_format", 2,
+            "policy_edit_format_settings.network_format", 2,
+            "policy_edit_format_settings.service_format", 2,
+            "policy_edit_format_settings.port_range_format", 2,
+            "policy_edit_format_settings.address_range_format", 2,
+            "policy_edit_format_settings.rule_name_format", 2,
+            "policy_edit_format_settings.label_text", 2,
+            "policy_edit_format_settings.passed_over", 2,
+            "policy_edit_format_settings.not_existing_access", 2,
+            "policy_edit_format_settings.reason", 2,
             // V203 (4805eb19): operator free text, as failover_approval.reason.
             "scheduled_job_family.reason", 2,
             // V251 / V258: operator-declared egress targets and credential reference ids, secret-scan locations, wrapped keys, inline output tail.

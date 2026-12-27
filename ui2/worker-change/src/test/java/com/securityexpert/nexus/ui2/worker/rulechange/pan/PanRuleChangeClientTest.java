@@ -376,15 +376,27 @@ class PanRuleChangeClientTest {
     }
 
     @Test
-    void theCommittedRegistryOpensNoLine() {
+    void withoutTheRuleChangeRowsNoLineIsOpen() {
         List<GateRow> committed = GateRegistryFixtureLoader.loadFromStream(
                 getClass().getResourceAsStream("/capabilities/gate_registry_fixture.yaml"));
         assertFalse(committed.isEmpty());
         PanRuleChangeClient real = new PanRuleChangeClient(panorama.host(), panorama.port(),
-                key -> committed.stream().filter(row -> row.key().equals(key)).toList(), () -> true, pinOf(panorama));
+                key -> committed.stream()
+                        .filter(row -> row.key().equals(key) && !row.gateId().startsWith("rule_change_")).toList(),
+                () -> true, pinOf(panorama));
         assertEquals(new PanResult.NotSent<>(NotSentReason.COMMAND_GATE_UNAVAILABLE),
                 real.signIn(ACCOUNT, PASSWORD.toCharArray()));
         assertEquals(List.of(), panorama.requests());
+    }
+
+    @Test
+    void theShippedRowsLetTheSignInReachTheManager() {
+        List<GateRow> committed = GateRegistryFixtureLoader.loadFromStream(
+                getClass().getResourceAsStream("/capabilities/gate_registry_fixture.yaml"));
+        PanRuleChangeClient real = new PanRuleChangeClient(panorama.host(), panorama.port(),
+                key -> committed.stream().filter(row -> row.key().equals(key)).toList(), () -> true, pinOf(panorama));
+        accepted(real.signIn(ACCOUNT, PASSWORD.toCharArray()));
+        assertEquals(1, panorama.requests().size());
     }
 
     @Test

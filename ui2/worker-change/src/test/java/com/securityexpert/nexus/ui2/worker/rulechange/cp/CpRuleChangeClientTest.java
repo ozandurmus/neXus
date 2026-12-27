@@ -38,7 +38,7 @@ import com.securityexpert.nexus.ui2.testsupport.rulechange.SimulatedManager;
 import com.securityexpert.nexus.ui2.worker.rulechange.ManagerCertificateTrust;
 import com.securityexpert.nexus.ui2.worker.rulechange.RuleChangeRequestGate;
 
-/** The product's Check Point client against the simulator. The gate rows exist only inside this test. */
+/** The product's Check Point client against the simulator. The gate rows are made up inside this test, except where one says shipped. */
 class CpRuleChangeClientTest {
 
     private static final String DOMAIN = "DOM-TANGO";
@@ -163,10 +163,11 @@ class CpRuleChangeClientTest {
     // ---- the gate and the certificate ---------------------------------------------------------------------------
 
     @Test
-    void withTheCommittedRegistryEveryRequestIsRefusedAndNothingLeaves() {
+    void withoutTheRuleChangeRowsEveryRequestIsRefusedAndNothingLeaves() {
         List<GateRow> committed = GateRegistryFixtureLoader.loadFromStream(
                 CpRuleChangeClientTest.class.getResourceAsStream("/capabilities/gate_registry_fixture.yaml"));
-        GateRegistryPort repository = key -> committed.stream().filter(row -> row.key().equals(key)).toList();
+        GateRegistryPort repository = key -> committed.stream()
+                .filter(row -> row.key().equals(key) && !row.gateId().startsWith("rule_change_")).toList();
         Duration bound = TestTimeouts.scaled(Duration.ofSeconds(10));
         CpRuleChangeClient client = client(repository, DOMAIN, new CpRuleChangeClient.Timeouts(bound, bound, bound));
         CpSession session = new CpSession("not-a-session", false);
@@ -191,6 +192,19 @@ class CpRuleChangeClientTest {
             assertFalse(refused(result).sent());
         }
         assertEquals(List.of(), manager.requests());
+    }
+
+    @Test
+    void theShippedRowsLetTheSignInReachTheManager() {
+        List<GateRow> committed = GateRegistryFixtureLoader.loadFromStream(
+                CpRuleChangeClientTest.class.getResourceAsStream("/capabilities/gate_registry_fixture.yaml"));
+        Duration bound = TestTimeouts.scaled(Duration.ofSeconds(10));
+        CpRuleChangeClient client = client(key -> committed.stream().filter(row -> row.key().equals(key)).toList(),
+                DOMAIN, new CpRuleChangeClient.Timeouts(bound, bound, bound));
+
+        signedIn(client);
+
+        assertEquals(List.of(CP_LOGIN), manager.kinds());
     }
 
     @Test
