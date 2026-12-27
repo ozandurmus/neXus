@@ -374,12 +374,29 @@ public final class PolicyQueryService {
         String key = ref(source, domain);
         var cached = domainCache.get(key);
         if (cached != null && cached.revision().equals(revision)) return cached.index();
-        var domainSnapshots = derived.isEmpty() ? repository.domainSnapshots(source, domain).stream().map(json -> readSnapshot(json)).toList() : derived;
+        var domainSnapshots = derived.isEmpty() ? domainParses(source, domain, snapshotRevisions) : derived;
         var index = new PolicyDomainIndex(consume -> inventoryChunks(source, domain, consume), domainSnapshots);
         if (domainSnapshots.stream().anyMatch(PanSnapshotHydrator::degraded)) return index;
         domainCache.put(key, new CachedDomain(revision, index));
         if (domainCache.size() > 32) domainCache.remove(domainCache.keySet().iterator().next());
         return index;
+    }
+    /**
+     * The stored snapshots of a domain for its index. A row whose parse is already held for this very version is taken from the
+     * parse cache, so the index and the viewer share one copy instead of parsing it a second time. The other rows are parsed
+     * as before and are not put into the cache.
+     */
+    private List<PolicySnapshot> domainParses(String source, String domain, List<String> revisions) {
+        var rows = revisions.stream().flatMap(revision -> PolicySnapshotRepository.RevisionRow.of(revision).stream()).toList();
+        var cache = snapshotCache;
+        var held = new HashMap<String, PolicySnapshot>();
+        for (var row : rows) {
+            var parsed = cache.get(row.policyId(), row.version());
+            if (parsed != null) held.put(row.policyId(), parsed);
+        }
+        if (held.isEmpty()) return repository.domainSnapshots(source, domain).stream().map(this::readSnapshot).toList();
+        return rows.stream().flatMap(row -> Optional.ofNullable(held.get(row.policyId())).map(this::zoned)
+                .or(() -> repository.find(row.policyId()).map(this::readSnapshot)).stream()).toList();
     }
     @SuppressWarnings("unchecked")
     private Map<String, Object> searchable(Map<String, Object> row, boolean masked) {
@@ -2856,9 +2873,11 @@ public final class PolicyQueryService {
         if (!validLogState(logState)) throw new IllegalArgumentException("Invalid log state");
         var now = requestInstant();
         var hygiene = analysis(snapshot, days, now);
+        // Only a query or a sort reads names from the masked copy. Without either (the plain open) every rule matches, and
+        // masking the whole snapshot would hold two more copies of it and claim a label for every name in it.
         PolicySnapshot searchable = snapshot;
-        if (masked) searchable = mapper.convertValue(PolicyPrivacy.mask(map(snapshot), "", names,
-                ips), PolicySnapshot.class);
+        if (masked && (!query.isEmpty() || sort != null && !sort.isBlank()))
+            searchable = mapper.convertValue(PolicyPrivacy.mask(map(snapshot), "", names, ips), PolicySnapshot.class);
         // The names searched are the (masked) snapshot's; the schedule terms read the joined objects the Time column reads, at the one request instant.
         var predicate = PolicyRuleQuery.compile(query, searchable.objects(), joinedObjects(snapshot, hygiene), now, snapshot.metadata().vendor(), hygiene.expiringHorizon());
         Set<String> matches = searchable.sections().stream().flatMap(s -> s.rules().stream()).filter(predicate)

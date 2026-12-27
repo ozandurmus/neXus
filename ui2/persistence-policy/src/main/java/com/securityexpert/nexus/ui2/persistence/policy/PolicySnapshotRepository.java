@@ -268,9 +268,17 @@ public final class PolicySnapshotRepository {
     }
     /** Cheap change marker per stored snapshot; content only changes with a strictly newer collected_at in {@link #save}. */
     public List<String> domainSnapshotRevisions(String source, String domain) {
-        return transactions.inTransaction(db -> db.fetch("select policy_id || '|' || collected_at::text || '|' || pg_column_size(snapshot)::text as revision "
+        return transactions.inTransaction(db -> db.fetch("select policy_id || '|' || " + VERSION + " as revision "
                 + "from policy_snapshot where metadata->>'sourceId' = {0} and metadata->>'containerId' = {1} order by policy_id", source, domain)
                 .map(row -> row.get("revision", String.class)));
+    }
+    /** A {@link #domainSnapshotRevisions} entry taken apart: the policy id and the {@link #version} of its row. */
+    public record RevisionRow(String policyId, String version) {
+        /** Empty for a text that is not such an entry. The version itself holds one separator, so the id ends at the one before it. */
+        public static Optional<RevisionRow> of(String revision) {
+            int size = revision.lastIndexOf('|'), collected = size < 1 ? -1 : revision.lastIndexOf('|', size - 1);
+            return collected < 1 ? Optional.empty() : Optional.of(new RevisionRow(revision.substring(0, collected), revision.substring(collected + 1)));
+        }
     }
     public List<String> domainSnapshots(String source, String domain) {
         return transactions.inTransaction(db -> db.fetch("select snapshot::text as snapshot from policy_snapshot "
