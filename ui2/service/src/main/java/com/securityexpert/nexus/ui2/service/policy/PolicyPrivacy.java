@@ -14,14 +14,84 @@ public final class PolicyPrivacy {
     /** The FortiOS setting names FortiGatePolicyMapper writes into {@code fgt-missing-default}: product words, no customer data. */
     private static final Set<String> FGT_SETTING_NAMES = Set.of("srcintf", "dstintf", "status", "action", "srcaddr", "dstaddr", "service",
             "schedule", "srcaddr-negate", "dstaddr-negate", "service-negate", "internet-service", "internet-service-src", "nat", "ippool");
-    /**
-     * The rule extras that say when a rule applies. Check Point ("time") and Palo Alto ("schedule") store an object id there; Cisco
-     * ASA and FortiGate store the schedule's own name under "time", which is configuration text.
-     */
-    private static final Set<String> SCHEDULE_EXTRAS = Set.of("time", "schedule");
-    /** The vendor words for "no time restriction", and the product's word for a stored history reference to no object. */
+    /** The product's word for a stored history reference to no object. */
     private static final String UNRESOLVED_OBJECT = "Unresolved object";
+    /** The vendor words of a reference that names no particular object, and of a schedule that means "no time restriction". */
+    private static final Set<String> OBJECT_WORDS = Set.of("any", "Any", "ANY", UNRESOLVED_OBJECT);
     private static final Set<String> SCHEDULE_WORDS = Set.of("always", "any", "Any", "ANY", UNRESOLVED_OBJECT);
+    /** How the masked view reads one extra that a vendor mapper writes into a stored rule or NAT rule. */
+    private enum Extra {
+        /**
+         * A schedule: Check Point ("time") and Palo Alto ("schedule") store an object id, Cisco ASA and FortiGate store the
+         * schedule's own name under "time". An object id of the same policy or a vendor word passes, else the schedule's pseudonym.
+         */
+        SCHEDULE,
+        /** A VPN: Check Point stores object ids, FortiGate the tunnel's own name. The same rule, with the tunnel's pseudonym. */
+        TUNNEL,
+        /** References every mapper writes as object ids: an object id or a vendor word passes, any other text is a pseudonym. */
+        OBJECTS,
+        /** Configuration names: the pseudonym of the field's own namespace ("any" stays where the vendor writes it). */
+        NAMES,
+        /** A closed vendor word of the rule type. */
+        RULE_TYPE,
+        /** FortiOS setting names, product words. */
+        SETTING_NAMES,
+        CHANGE_TIME,
+        /** Firewall serials: the keyed serial token. */
+        SERIALS,
+        /** Never shown. */
+        WITHHELD
+    }
+    /**
+     * Every extra key the four mappers write (Check Point, Palo Alto, Cisco ASA, FortiGate). A key with no row is withheld; an
+     * architecture test reads the mappers and fails when one of them writes a key that has no row here.
+     */
+    private static final Map<String, Extra> EXTRAS = extraRules(Map.of(
+            Extra.SCHEDULE, List.of("time", "schedule"),
+            Extra.TUNNEL, List.of("vpn"),
+            Extra.OBJECTS, List.of("install-on", "content", "inline-layer", "translated-source", "translated-destination",
+                    "translated-service", "translated-source-fallback", "translated-destination-dynamic"),
+            Extra.NAMES, List.of("from", "to", "source-user", "category", "tag", "last-modifier", "layer-name", "log-setting",
+                    "profile-setting/group", "profile-setting/profiles/virus", "profile-setting/profiles/spyware",
+                    "profile-setting/profiles/vulnerability", "profile-setting/profiles/url-filtering",
+                    "profile-setting/profiles/file-blocking", "profile-setting/profiles/wildfire-analysis"),
+            Extra.RULE_TYPE, List.of("rule-type"),
+            // The schedule state reads "schedule" here: withholding it would show an uncollected schedule as "always".
+            Extra.SETTING_NAMES, List.of("fgt-missing-default"),
+            Extra.CHANGE_TIME, List.of("last-modified"),
+            Extra.SERIALS, List.of("target-selectors"),
+            Extra.WITHHELD, List.of(
+                    // Check Point
+                    "track-accounting", "track-alert", "track-per-connection", "track-per-session", "track-enable-firewall-session",
+                    "time-uncollected", "auto-generated",
+                    // Palo Alto
+                    "target/negate", "target-vsys", "target-tags", "target-unrecognized", "to-interface", "nat-type", "group-tag",
+                    "active-active-device-binding", "source-translation-type", "source-translation-interface",
+                    "source-translation-interface-ip", "source-translation-interface-floating-ip",
+                    "source-translation-bi-directional", "source-translation-fallback-type",
+                    "source-translation-fallback-interface", "source-translation-fallback-ip",
+                    "source-translation-fallback-floating-ip", "translated-destination-port", "destination-dns-rewrite",
+                    "translated-destination-dynamic-port", "destination-dynamic-distribution",
+                    // Cisco ASA
+                    "asa-direction", "asa-acl", "asa-acl-use", "asa-unparsed", "asa-nat-interfaces", "asa-nat-type", "user",
+                    "security-group",
+                    // FortiGate
+                    "fgt-action", "time-schedule", "fgt-application", "fgt-match-vip", "fgt-match-vip-only",
+                    "fgt-internet-service", "fgt-internet-service-src", "fgt-vip", "fgt-unparsed", "fgt-central-snat",
+                    "fgt-policy-table", "fgt-not-evaluated-reason")));
+
+    private static Map<String, Extra> extraRules(Map<Extra, List<String>> byRule) {
+        Map<String, Extra> out = new HashMap<>();
+        byRule.forEach((rule, keys) -> keys.forEach(key -> {
+            if (out.put(key, rule) != null) throw new IllegalStateException("two masking rules for one rule extra: " + key);
+        }));
+        return Map.copyOf(out);
+    }
+
+    /** The rule extras that have a decided masking rule. */
+    public static Set<String> classifiedExtras() {
+        return EXTRAS.keySet();
+    }
     /** The form of every object id the policy mappers write ({@code PolicySnapshot.ref}). */
     private static final java.util.regex.Pattern OBJECT_ID = java.util.regex.Pattern.compile("[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}");
     private static final Set<String> ENUMS = Set.of("CP", "PAN", "ASA", "FGT", "permit", "accept", "log", "asa-interfaces", "fgt-interfaces", "zone", "sdwan-zone", "static", "hide", "any", "address", "group", "service", "service-group", "address-group",
@@ -138,18 +208,19 @@ public final class PolicyPrivacy {
             Map<String, Object> out = new LinkedHashMap<>();
             extras.forEach((k, v) -> {
                 String field = String.valueOf(k);
-                if (SCHEDULE_EXTRAS.contains(field)) out.put(field, scheduleReference(v, field, names, objectIds));
-                else if (Set.of("install-on", "vpn", "content", "inline-layer", "translated-source", "translated-destination", "translated-service", "translated-source-fallback", "translated-destination-dynamic").contains(field)) out.put(field, mask(v, "refs", names, ips));
-                else if (field.equals("last-modified")) out.put(field, mask(v, "changedOn", names, ips));
-                // PAN target selectors are firewall serials: the keyed serial token, the same one targetDevices carries.
-                else if (field.equals("target-selectors")) out.put(field, mask(v, "serial", names, ips));
-                else if (Set.of("from", "to", "source-user", "category", "tag", "last-modifier", "layer-name", "log-setting", "profile-setting/group", "profile-setting/profiles/virus", "profile-setting/profiles/spyware", "profile-setting/profiles/vulnerability", "profile-setting/profiles/url-filtering", "profile-setting/profiles/file-blocking", "profile-setting/profiles/wildfire-analysis").contains(field))
-                    out.put(field, mask(v, field, names, ips));
-                else if (field.equals("rule-type")) out.put(field, mask(v, "ruleType", names, ips));
-                // The schedule state reads "schedule" here: withholding it would show an uncollected schedule as "always".
-                else if (field.equals("fgt-missing-default") && v instanceof List<?> settings) out.put(field,
-                        settings.stream().map(s -> s instanceof String name && FGT_SETTING_NAMES.contains(name) ? name : "Withheld in AIView").toList());
-                else out.put(field, List.of("Withheld in AIView"));
+                Extra rule = EXTRAS.getOrDefault(field, Extra.WITHHELD);
+                out.put(field, switch (rule) {
+                    case SCHEDULE, TUNNEL, OBJECTS -> reference(v, rule, field, names, objectIds);
+                    case NAMES -> mask(v, field, names, ips);
+                    case RULE_TYPE -> mask(v, "ruleType", names, ips);
+                    case CHANGE_TIME -> mask(v, "changedOn", names, ips);
+                    // PAN target selectors are firewall serials: the keyed serial token, the same one targetDevices carries.
+                    case SERIALS -> mask(v, "serial", names, ips);
+                    case SETTING_NAMES -> v instanceof List<?> settings
+                            ? settings.stream().map(s -> s instanceof String name && FGT_SETTING_NAMES.contains(name) ? name : WITHHELD).toList()
+                            : List.of(WITHHELD);
+                    case WITHHELD -> List.of(WITHHELD);
+                });
             });
             return out;
         }
@@ -486,25 +557,50 @@ public final class PolicyPrivacy {
     }
 
     /**
-     * A value of the "time" or "schedule" extra: the id of an object of the stored policy (that object's name is masked in the object
-     * list) or a vendor word passes; every other text is a schedule name and reads as the pseudonym the object list gives a schedule
-     * of that name. The stored rule history carries {@code {id, name}} pairs: there a name beside an id says the id was an object.
+     * A value of a reference extra ({@code Extra.SCHEDULE}, {@code TUNNEL}, {@code OBJECTS}): the id of an object of the stored
+     * policy (that object's name is masked in the object list) or a vendor word passes; every other text is a name and reads as a
+     * pseudonym. {@code OBJECTS} holds ids only, so there the object id form is enough. The stored rule history carries
+     * {@code {id, name}} pairs: there a name beside an id says the id was an object.
      */
-    private static Object scheduleReference(Object value, String field, TopologyNamePseudonymizer names, Set<String> objectIds) {
+    private static Object reference(Object value, Extra rule, String field, TopologyNamePseudonymizer names, Set<String> objectIds) {
         if (value == null || value instanceof Boolean || value instanceof Number) return value;
-        if (value instanceof List<?> list) return list.stream().map(item -> scheduleReference(item, field, names, objectIds)).toList();
+        if (value instanceof List<?> list) return list.stream().map(item -> reference(item, rule, field, names, objectIds)).toList();
+        Set<String> words = rule == Extra.SCHEDULE ? SCHEDULE_WORDS : OBJECT_WORDS;
         if (value instanceof String text)
-            return text.isEmpty() || SCHEDULE_WORDS.contains(text) || objectIds.contains(text) ? text : names.maskPolicyName("schedule", text);
-        if (!(value instanceof Map<?, ?> reference)) return "Withheld in AIView";
+            return text.isEmpty() || words.contains(text) || objectIds.contains(text)
+                    || rule == Extra.OBJECTS && OBJECT_ID.matcher(text).matches()
+                    ? text : names.maskPolicyName(referenceNamespace(field), text);
+        if (!(value instanceof Map<?, ?> reference)) return WITHHELD;
         Map<String, Object> out = new LinkedHashMap<>();
         boolean stored = reference.get("name") instanceof String name && !name.equals(UNRESOLVED_OBJECT)
                 && reference.get("id") instanceof String id && OBJECT_ID.matcher(id).matches();
         if (reference.containsKey("id"))
-            out.put("id", stored ? reference.get("id") : scheduleReference(reference.get("id"), field, names, objectIds));
-        // A Check Point "time" object keeps the label the history gave it before; a "schedule" object reads as in the object list.
-        if (reference.containsKey("name")) out.put("name", !(reference.get("name") instanceof String name) ? "Withheld in AIView"
-                : SCHEDULE_WORDS.contains(name) ? name : names.maskPolicyName(field.equals("schedule") ? "schedule" : "name", name));
+            out.put("id", stored ? reference.get("id") : reference(reference.get("id"), rule, field, names, objectIds));
+        if (reference.containsKey("name")) out.put("name", !(reference.get("name") instanceof String name) ? WITHHELD
+                : words.contains(name) ? name : names.maskPolicyName(storedNameNamespace(field), name));
         return out;
+    }
+
+    /** The pseudonym namespace of a name a rule extra holds in place of an object id. */
+    private static String referenceNamespace(String field) {
+        return switch (field) {
+            case "time", "schedule" -> "schedule";
+            case "vpn" -> "vpn";
+            default -> "object";
+        };
+    }
+
+    /**
+     * The namespace of an object's name in a stored history pair: the one the object list gives that object, so a schedule or a
+     * tunnel reads the same on every page. Check Point lists a time object as "time" and a VPN community as "unresolved".
+     */
+    private static String storedNameNamespace(String field) {
+        return switch (field) {
+            case "schedule" -> "schedule";
+            case "time" -> "time";
+            case "vpn" -> "unresolved";
+            default -> "name";
+        };
     }
 
     /**

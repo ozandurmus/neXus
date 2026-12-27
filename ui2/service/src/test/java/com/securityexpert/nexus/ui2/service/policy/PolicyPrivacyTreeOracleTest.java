@@ -153,9 +153,6 @@ class PolicyPrivacyTreeOracleTest {
     private static final List<String> SEPARATORS = List.of(" ", ", ", " | ", "; ", " -> ");
     private static final List<String> FIXED_SECTIONS = List.of("Pre rules", "Post rules", "global", "ASA NAT section 1",
             "FGT VIP");
-    private static final List<String> PATTERN_VENDOR_FIELDS = List.of("install-on", "vpn", "content",
-            "inline-layer", "translated-source", "translated-destination", "translated-service",
-            "translated-source-fallback", "translated-destination-dynamic");
     private static final List<String> EXTRAS_MASKED_FIELDS = List.of("last-modified", "target-selectors", "from", "to",
             "source-user", "category", "tag", "last-modifier", "layer-name", "log-setting", "profile-setting/group",
             "profile-setting/profiles/virus", "rule-type");
@@ -631,16 +628,9 @@ class PolicyPrivacyTreeOracleTest {
                 String field = pick(EXTRAS_FIELDS);
                 if (m.containsKey(field)) continue;
                 String fieldPath = path + "." + field;
-                boolean refsField = PATTERN_VENDOR_FIELDS.contains(field);
-                Object v;
-                if (refsField) {
-                    // masked like "refs": a reference passes (documented); allowed by design
-                    v = r.nextBoolean() ? (Object) plantAllowed(fieldPath, "special:extras-refs")
-                            : List.of(plantAllowed(fieldPath + "[0]", "special:extras-refs"));
-                } else {
-                    v = r.nextBoolean() ? leafAt(fieldKey(field), fieldPath, "special:extras")
-                            : List.of(leafAt(fieldKey(field), fieldPath + "[0]", "special:extras"));
-                }
+                // No extra passes a planted name: the reference extras too take only object ids and vendor words.
+                Object v = r.nextBoolean() ? leafAt(fieldKey(field), fieldPath, "special:extras")
+                        : List.of(leafAt(fieldKey(field), fieldPath + "[0]", "special:extras"));
                 m.put(field, v);
             }
             return m;
@@ -1059,20 +1049,22 @@ class PolicyPrivacyTreeOracleTest {
     }
 
     @Test
-    void OBSERVED_extrasReferenceFieldsPassLikeRefs() {
-        // QUESTION FOR THE PRODUCT OWNER: extras fields "install-on", "vpn", "content", "inline-layer" and the
-        // translated-* fields are masked under the key "refs", i.e. verbatim; a field the mapper fills with a name rather
-        // than a reference would pass. Every other extras field answers "Withheld in AIView".
+    void extrasReferenceFieldsPassObjectIdsAndNeverAName() {
         Map<String, Object> extras = new LinkedHashMap<>();
         extras.put("install-on", List.of(host(10)));
         extras.put("vpn", host(11));
         extras.put("owner-notes", List.of(host(12)));
         extras.put("tag", host(13));
+        extras.put("content", List.of(host(15)));
+        extras.put("inline-layer", List.of(host(16)));
+        extras.put("translated-source", List.of(host(17)));
         String out = masked(Map.of("extras", extras));
-        assertThat(survives(out, host(10))).isTrue();
-        assertThat(survives(out, host(11))).isTrue();
-        assertThat(survives(out, host(12))).isFalse();
-        assertThat(survives(out, host(13))).isFalse();
+        for (int i : new int[] {10, 11, 12, 13, 15, 16, 17}) assertThat(survives(out, host(i))).isFalse();
+        String id = "0f8fad5b-d9cb-469f-a165-70867728950e";
+        assertThat(masked(Map.of("extras", Map.of("install-on", List.of(id))))).contains(id);
+        // a VPN value can be a tunnel name, so its id passes only as an object of the same policy
+        assertThat(masked(Map.of("extras", Map.of("vpn", List.of(id))))).doesNotContain(id);
+        assertThat(masked(Map.of("extras", Map.of("vpn", List.of(id)), "objects", List.of(Map.of("id", id))))).contains("\"vpn\":[\"" + id);
     }
 
     @Test

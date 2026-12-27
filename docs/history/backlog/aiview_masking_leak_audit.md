@@ -81,3 +81,5 @@ The stored gap ranges have no raw output path today (summary lists them as null 
 2026-12-24 backlog truth: waits for PO decision. Open children: live counts probe by the PO and the read-model decision.
 
 2026-12-27: masked policy view showed Cisco ASA and FortiGate schedule names (extras.time, also the stored history ref id). Fixed: time/schedule pass only as an object id of the same policy or a vendor word, else the schedule pseudonym. Check Point and Palo Alto store ids. Open, read from code, not proven: FortiGate extras.vpn holds the tunnel name and install-on/vpn/content still pass as references.
+
+2026-12-27 rule extras: every extra key the four policy mappers write now has a decided masking rule in PolicyPrivacy; an unclassified key is withheld and PolicyExtraClassificationTest fails on it. Fixed: the FortiGate vpn extra (tunnel name) passed unchanged on the rule pages and in the stored history; the change investigation now gives an ASA/FortiGate schedule the rule list's pseudonym. Automated only, not real-environment validated.
