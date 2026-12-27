@@ -2087,3 +2087,34 @@ export const setRuleAccount = (managerId: string, credentialReferenceId: string,
   call<unknown>(`${ruleManager(managerId)}/account-permission`, "PUT", { credential_reference_id: credentialReferenceId, allowed });
 export const acceptRuleCertificate = (managerId: string, entryId: string, fingerprint: string) =>
   call<unknown>(`${ruleManager(managerId)}/certificate/accept`, "POST", { entry_id: entryId, fingerprint_sha256: fingerprint });
+
+// ---- Policy editing formats (V470): settings only, nothing is written to a manager ----
+export type PolicyLabelKind = "WORD" | "RULE_NAME" | "TAG";
+export type PolicyLabelEntry = { readonly kind: PolicyLabelKind; readonly text: string };
+export type PolicyEditValues = {
+  readonly formats: Readonly<Record<string, string>>;
+  readonly label_text: string;
+  readonly passed_over: readonly PolicyLabelEntry[];
+  readonly not_existing_access: readonly PolicyLabelEntry[];
+};
+export type PolicyEditProblem = { readonly field: string; readonly code: string; readonly message: string };
+export type PolicyEditChecked = {
+  readonly examples: Readonly<Record<string, Readonly<Record<string, { readonly text: string | null; readonly problem: string | null }>>>>;
+  readonly errors: readonly PolicyEditProblem[];
+  readonly warnings: readonly PolicyEditProblem[];
+};
+export type PolicyEditFormats = PolicyEditChecked & {
+  readonly revision: number;
+  readonly changed_by: string | null;
+  readonly changed_at: string | null;
+  readonly reason: string | null;
+  readonly settings: PolicyEditValues;
+  readonly defaults: PolicyEditValues;
+};
+const POLICY_FORMATS = `${RULE_SETTINGS}/policy-editing-formats`;
+const policyValues = (values: PolicyEditValues, revision: number, reason: string) => ({ ...values, revision, reason });
+export const getPolicyEditFormats = () => call<PolicyEditFormats>(POLICY_FORMATS, "GET");
+export const checkPolicyEditFormats = (values: PolicyEditValues) =>
+  call<PolicyEditChecked>(`${POLICY_FORMATS}/examples`, "POST", policyValues(values, 0, ""));
+export const savePolicyEditFormats = (values: PolicyEditValues, revision: number, reason: string) =>
+  call<PolicyEditFormats>(POLICY_FORMATS, "PUT", policyValues(values, revision, reason));

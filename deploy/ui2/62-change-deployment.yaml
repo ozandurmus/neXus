@@ -1,7 +1,9 @@
 # Rule changes: ui2-change, the only program that may send a configuration write to a Panorama or a Check Point management
 # domain (docs/design/RULE_CHANGE_JOBS_CONTRACT_2026_12_26.md section 2). Service image, one replica, args [worker, change].
 # It claims rule_change_pan and rule_change_cp only and runs one job at a time.
-# NEXUS_RULE_CHANGE_ENABLED is "false" here and in ui2-service: the pod starts, claims nothing and reports healthy.
+# NEXUS_RULE_CHANGE_ENABLED is "true" here and in ui2-service since 2026-12-27 (Product Owner): the pod claims approved jobs.
+# Set it to "false" in both files to stop every rule change. The vendor switch, the target permission, the account
+# permission, the accepted certificate and one approval per job still stand before every run.
 # Network: no ingress; egress DNS, the database and HTTPS (443) to the managers only.
 #
 # Hand-made on the host, never committed (tools/delivery/change_db_login.py):
@@ -121,9 +123,10 @@ spec:
               value: "9405"
             - name: NEXUS_LOG_RAW_ADDRESSES
               value: "1"
-            # RULE_CHANGE_JOBS_CONTRACT section 3 switch 1. Off until the Product Owner says otherwise.
+            # RULE_CHANGE_JOBS_CONTRACT section 3 switch 1. Open since 2026-12-27 by the Product Owner; "false" here and in
+            # ui2-service stops every rule change. The other switches and the approval of each job stand as before.
             - name: NEXUS_RULE_CHANGE_ENABLED
-              value: "false"
+              value: "true"
             - name: UI2_DB_HOST
               valueFrom:
                 configMapKeyRef:

@@ -12,6 +12,7 @@ import java.util.Optional;
 import org.junit.jupiter.api.Test;
 
 import com.securityexpert.nexus.ui2.capability.CanonicalCommandKey;
+import com.securityexpert.nexus.ui2.capability.GateRegistryFixtureLoader;
 import com.securityexpert.nexus.ui2.capability.GateRegistryPort;
 import com.securityexpert.nexus.ui2.capability.GateRow;
 import com.securityexpert.nexus.ui2.capability.SignOffState;
@@ -50,7 +51,7 @@ class RuleChangeRequestGateTest {
         }
     }
 
-    /** Gate rows that exist only inside this test: the repository ships none. */
+    /** Gate rows made up inside this test; the shipped rows have their own test below. */
     private static final class Rows implements GateRegistryPort {
         final Map<String, List<GateRow>> byKey = new HashMap<>();
 
@@ -99,6 +100,21 @@ class RuleChangeRequestGateTest {
     void withTheRowsOfThisTestEveryLineIsAdmitted() {
         signOffEveryLine();
         assertEveryLine(gate(true), Optional.empty());
+    }
+
+    @Test
+    void theShippedRowsAdmitEveryLineAndARemovedRowRefusesThatLine() {
+        List<GateRow> shipped = GateRegistryFixtureLoader.loadFromStream(
+                getClass().getResourceAsStream("/capabilities/gate_registry_fixture.yaml"));
+        for (RuleChangeRequestLine removed : RuleChangeRequestLine.values()) {
+            RuleChangeRequestGate gate = new RuleChangeRequestGate(new RuleChangeLock(true), stored,
+                    key -> shipped.stream().filter(row -> row.key().equals(key)
+                            && !row.gateId().equals(removed.gateId())).toList());
+            for (RuleChangeRequestLine line : RuleChangeRequestLine.values()) {
+                assertEquals(line == removed ? Optional.of(RuleChangeRefusal.COMMAND_GATE_UNAVAILABLE) : Optional.empty(),
+                        gate.admit(scope(line), line), line.name() + " without " + removed.name());
+            }
+        }
     }
 
     @Test

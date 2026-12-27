@@ -7,8 +7,7 @@ import com.securityexpert.nexus.ui2.platform.ActionClass;
 
 /**
  * The Panorama lines of contract section 7 as gate identities: a line is sent only while the gate registry holds exactly
- * one signed-off row under {@link #gateId()} with the line's class. No such row is shipped until the Product Owner approves
- * the line.
+ * one signed-off row under {@link #gateId()} with the line's class. The rows of the approved lines are written by V469.
  */
 public enum PanRequestLine {
     P1(false),

@@ -34,6 +34,15 @@ public final class OfflineAnalysisController {
     private com.securityexpert.nexus.ui2.platform.policyedit.EditPlanner planner;
     @org.springframework.beans.factory.annotation.Autowired
     void setEditPlanner(com.securityexpert.nexus.ui2.platform.policyedit.EditPlanner planner) { this.planner = planner; }
+    /** The stored name formats and label text; the defaults in the code while nothing is stored. */
+    private java.util.function.Supplier<com.securityexpert.nexus.ui2.platform.policyedit.EditFormats> formats =
+            () -> com.securityexpert.nexus.ui2.platform.policyedit.EditFormats.DEFAULTS;
+    @org.springframework.beans.factory.annotation.Autowired
+    void setFormatSettings(org.springframework.beans.factory.ObjectProvider<com.securityexpert.nexus.ui2.persistence.TransactionBoundary> transactions) {
+        var boundary = transactions.getIfAvailable();
+        if (boundary != null) setFormats(new com.securityexpert.nexus.ui2.persistence.rulechange.PolicyEditFormatSettingsRepository(boundary)::effective);
+    }
+    void setFormats(java.util.function.Supplier<com.securityexpert.nexus.ui2.platform.policyedit.EditFormats> formats) { this.formats = formats; }
     public OfflineAnalysisController(PolicyQueryService policies, OfflineAnalysisService analyses, RbacEvaluator rbac) {
         this(policies, analyses, rbac, new PolicyBulkhead());
     }
@@ -179,9 +188,10 @@ public final class OfflineAnalysisController {
             var ordered = RuleTighteningWritePreview.order(snapshot.get(), again.result(), chosen);
             if (ordered.refusal() != null) return refuse(ordered.refusal());
             var metadata = snapshot.get().metadata();
+            var stored = formats.get();
             var plan = planner.plan(ordered.order(), snapshot.get(),
                     policies.objectInventories(metadata.sourceId(), metadata.containerId()),
-                    com.securityexpert.nexus.ui2.platform.policyedit.NameFormats.DEFAULTS, RuleTighteningWritePreview.LABELS);
+                    stored.names(), Map.of(RuleTighteningWritePreview.LABEL_KEY, stored.labelText()));
             var anchor = new LinkedHashMap<String, Object>();
             anchor.put("uid", ordered.anchor().uuid());
             anchor.put("number", ordered.anchor().number());

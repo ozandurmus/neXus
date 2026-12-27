@@ -126,9 +126,10 @@ spec:
             # PO 2026-10-08: failover mutation enabled; set to "false" to disable writes (restart required)
             - name: NEXUS_FAILOVER_MUTATION_ENABLED
               value: "true"
-            # Rule changes (RULE_CHANGE_JOBS_CONTRACT section 3 switch 1): off here and in ui2-change.
+            # Rule changes (RULE_CHANGE_JOBS_CONTRACT section 3 switch 1): open since 2026-12-27 by the Product Owner; set to
+            # "false" here and in ui2-change to stop every rule change. The other switches and the approval stand as before.
             - name: NEXUS_RULE_CHANGE_ENABLED
-              value: "false"
+              value: "true"
             # PO decision 2026-10-18: scheduled system-log collection for the fleet (DEVICE_SYSTEM_LOG_PHASE_B_CONTRACT.md
             # section 15 item 7; the small test of the 06:05 window passed). SystemLogCollectionScheduler is a bean of this
             # process only; the code default (application.yml) stays "false". Set to "false" to stop it (restart required).

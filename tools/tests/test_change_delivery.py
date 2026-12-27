@@ -1,5 +1,5 @@
 """Rule change module delivery (RULE_CHANGE_JOBS_CONTRACT_2026_12_26.md section 2): its own pod, database login and
-network reach, the lock off everywhere, and a first release that waits for the hand-made login. Local doubles only;
+network reach, the lock open in both production manifests, and a first release that waits for the hand-made login. Local doubles only;
 secret-shaped values are built at run time."""
 import base64
 import json
@@ -25,23 +25,33 @@ def _of(kind):
     return next(d for d in _docs(deploy.render_change(SERVICE)) if d["kind"] == kind)
 
 
-def test_the_pod_runs_the_change_role_with_the_lock_off_and_no_cluster_token():
+def test_the_pod_runs_the_change_role_with_the_lock_open_and_no_cluster_token():
     pod = _of("Deployment")["spec"]["template"]["spec"]
     (container,) = pod["containers"]
     env = {e["name"]: e.get("value") for e in container["env"]}
     assert container["image"] == SERVICE and container["args"] == ["worker", "change"]
-    assert env["NEXUS_RULE_CHANGE_ENABLED"] == "false"
+    assert env["NEXUS_RULE_CHANGE_ENABLED"] == "true"
     assert pod["automountServiceAccountToken"] is False
     mounted = {v["secret"]["secretName"] for v in pod["volumes"] if "secret" in v}
     stores = {"ui2-%s-store-key" % kind for kind in ("artefact", "credential")}
     assert mounted == stores | {login.DB_LOGIN_OBJECT}
 
 
-def test_the_service_carries_the_same_lock():
+def _service_lock():
     service = next(d for d in _docs((ROOT / "deploy/ui2/50-service-deployment.yaml").read_text())
                    for d in d.get("items", [d]) if d["kind"] == "Deployment")
     env = {e["name"]: e.get("value") for e in service["spec"]["template"]["spec"]["containers"][0]["env"]}
-    assert env["NEXUS_RULE_CHANGE_ENABLED"] == "false"
+    return env["NEXUS_RULE_CHANGE_ENABLED"]
+
+
+def test_the_service_has_the_lock_open():
+    assert _service_lock() == "true"
+
+
+def test_both_manifests_carry_the_same_lock_value():
+    (container,) = _of("Deployment")["spec"]["template"]["spec"]["containers"]
+    env = {e["name"]: e.get("value") for e in container["env"]}
+    assert env["NEXUS_RULE_CHANGE_ENABLED"] == _service_lock()
 
 
 def test_the_network_reach_is_dns_the_database_and_the_managers_https_only():

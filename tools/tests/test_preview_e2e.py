@@ -95,6 +95,17 @@ def test_preview_forces_failover_mutation_disabled_without_changing_source(entry
     assert source == before
 
 
+@pytest.mark.parametrize("manifest", ["deploy/ui2/50-service-deployment.yaml", "deploy/ui2/62-change-deployment.yaml"])
+def test_preview_keeps_the_rule_change_lock_closed_without_changing_source(manifest):
+    source = template(manifest, "Deployment")
+    before = copy.deepcopy(source)
+    candidate = preview.workload_manifest(source, IMAGE, "192.0.2.10", ENDPOINTS)
+    env = candidate["spec"]["template"]["spec"]["containers"][0]["env"]
+    assert [e for e in env if e["name"] == "NEXUS_RULE_CHANGE_ENABLED"] == [
+        {"name": "NEXUS_RULE_CHANGE_ENABLED", "value": "false"}]
+    assert source == before
+
+
 def test_preview_never_claims_the_live_pods_syslog_host_port():
     source = template("deploy/ui2/50-service-deployment.yaml", "Deployment")
     before = copy.deepcopy(source)
