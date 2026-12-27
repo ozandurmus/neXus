@@ -383,8 +383,8 @@ public final class PolicyQueryService {
     }
     /**
      * The stored snapshots of a domain for its index. A row whose parse is already held for this very version is taken from the
-     * parse cache, so the index and the viewer share one copy instead of parsing it a second time. The other rows are parsed
-     * as before and are not put into the cache.
+     * parse cache, so the index and the viewer share one copy instead of parsing it a second time. The other rows are read
+     * together in one statement, parsed, and not put into the cache.
      */
     private List<PolicySnapshot> domainParses(String source, String domain, List<String> revisions) {
         var rows = revisions.stream().flatMap(revision -> PolicySnapshotRepository.RevisionRow.of(revision).stream()).toList();
@@ -395,8 +395,9 @@ public final class PolicyQueryService {
             if (parsed != null) held.put(row.policyId(), parsed);
         }
         if (held.isEmpty()) return repository.domainSnapshots(source, domain).stream().map(this::readSnapshot).toList();
+        var others = held.size() < rows.size() ? repository.domainSnapshotsExcept(source, domain, held.keySet()) : Map.<String, String>of();
         return rows.stream().flatMap(row -> Optional.ofNullable(held.get(row.policyId())).map(this::zoned)
-                .or(() -> repository.find(row.policyId()).map(this::readSnapshot)).stream()).toList();
+                .or(() -> Optional.ofNullable(others.get(row.policyId())).map(this::readSnapshot)).stream()).toList();
     }
     @SuppressWarnings("unchecked")
     private Map<String, Object> searchable(Map<String, Object> row, boolean masked) {
