@@ -14,7 +14,7 @@ public interface RuleChangeRunExecutor {
     default void settleCancelled() {
     }
 
-    /** Called at every cycle: ends engine jobs a dead process left open although the rule change job had ended. */
+    /** Called at every cycle: ends engine jobs a dead process left open after the rule change job ended or waited. */
     default void settleLeftExecuting() {
     }
 }

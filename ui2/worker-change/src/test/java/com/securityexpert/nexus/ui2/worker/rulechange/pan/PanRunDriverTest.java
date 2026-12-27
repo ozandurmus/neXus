@@ -59,6 +59,7 @@ import com.securityexpert.nexus.ui2.worker.rulechange.run.RuleChangeRun;
 import com.securityexpert.nexus.ui2.worker.rulechange.run.RunFrame;
 import com.securityexpert.nexus.ui2.worker.rulechange.run.RunStates.BatchStatus;
 import com.securityexpert.nexus.ui2.worker.rulechange.run.RunStates.JobStatus;
+import com.securityexpert.nexus.ui2.worker.rulechange.run.RunStates.LeftExecuting;
 import com.securityexpert.nexus.ui2.worker.rulechange.run.RunStates.RuleStatus;
 import com.securityexpert.nexus.ui2.worker.transcript.JobLiveRecorder;
 
@@ -469,6 +470,65 @@ class PanRunDriverTest {
         assertEquals(2, count(RuleChangeRequestKind.PAN_COMMIT));
         assertEquals(2, count(RuleChangeRequestKind.PAN_DISABLE), "no rule is written again");
         assertEquals(Optional.empty(), panorama.configLockHolder(DG));
+    }
+
+    // ---- the program dies while the job waits for a person --------------------------------------------------------
+
+    @Test
+    void aProcessThatDiedAfterAFailedCommitIsSettledOnceAndTheDecisionRuns() {
+        ApprovedJob job = job("job-1", Action.DISABLE, "rule-b", "rule-c");
+        panorama.fault(RuleChangeRequestKind.PAN_COMMIT, 1, SimFault.jobFails());
+        leases.diesBeforeTheEnd = true;
+        assertThrows(InMemoryRunRecords.Killed.class, () -> run(job));
+
+        settleLeftByTheDeadProcess(job);
+
+        records.decide("job-1", Decision.COMMIT_AGAIN);
+        assertEquals(JobStatus.DONE, run(job));
+        assertEquals(JobState.COMPLETED, leases.state);
+        statuses(job, RuleStatus.PROVEN, RuleStatus.PROVEN);
+    }
+
+    @Test
+    void aProcessThatDiedDuringADecisionsRunIsSettledOnceAndTheNextDecisionRuns() {
+        ApprovedJob job = job("job-1", Action.DISABLE, "rule-b", "rule-c");
+        panorama.fault(RuleChangeRequestKind.PAN_COMMIT, 1, SimFault.jobFails());
+        panorama.fault(RuleChangeRequestKind.PAN_COMMIT, 2, SimFault.jobFails());
+        assertEquals(JobStatus.WAITING_FOR_PERSON, run(job));
+        records.decide("job-1", Decision.COMMIT_AGAIN);
+        leases.diesBeforeTheEnd = true;
+        assertThrows(InMemoryRunRecords.Killed.class, () -> run(job));
+        assertEquals(2, count(RuleChangeRequestKind.PAN_COMMIT));
+
+        settleLeftByTheDeadProcess(job);
+
+        records.decide("job-1", Decision.TAKE_BACK);
+        assertEquals(JobStatus.STOPPED, run(job));
+        statuses(job, RuleStatus.TAKEN_BACK, RuleStatus.TAKEN_BACK);
+        assertEquals(Optional.empty(), panorama.configLockHolder(DG));
+    }
+
+    /** Two cycles over what the newest run left: ended once, and neither the job nor the manager is touched. */
+    private void settleLeftByTheDeadProcess(ApprovedJob job) {
+        assertEquals(JobState.EXECUTING, leases.state);
+        assertEquals(JobStatus.WAITING_FOR_PERSON, records.job(job.jobId()));
+        String engine = "engine-" + engineJobs;
+        int sent = panorama.requests().size();
+        List<ChangeLedger.Row> rows = records.rows(job.jobId());
+        BatchStatus batch = records.batch(job.jobId(), 1);
+        records.leftExecuting.add(new LeftExecuting(engine, 1, records.job(job.jobId()), false));
+
+        executor().settleLeftExecuting();
+        executor().settleLeftExecuting();
+
+        assertEquals("COMPLETED WAITING_FOR_PERSON", records.ended.get(engine));
+        assertEquals(List.of(), records.leftExecuting());
+        assertEquals(sent, panorama.requests().size(), "no request to the manager");
+        assertEquals(JobStatus.WAITING_FOR_PERSON, records.job(job.jobId()));
+        assertEquals(batch, records.batch(job.jobId(), 1));
+        assertEquals(rows, records.rows(job.jobId()));
+        statuses(job, RuleStatus.WRITTEN, RuleStatus.WRITTEN);
+        assertEquals(Optional.of(ACCOUNT), panorama.configLockHolder(DG));
     }
 
     @Test

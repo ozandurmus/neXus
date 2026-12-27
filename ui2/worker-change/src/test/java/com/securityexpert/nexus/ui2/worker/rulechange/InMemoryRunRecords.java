@@ -145,6 +145,9 @@ public final class InMemoryRunRecords implements ApprovedJobs, ChangeLedger, Rul
         if (!JobState.EXECUTING.canTransitionTo(JobState.valueOf(endState))) {
             throw new AssertionError("forbidden engine transition to " + endState);
         }
+        if (!leftExecuting.remove(left)) {
+            throw new AssertionError("ended twice: it is no longer listed");
+        }
         ended.put(left.engineJobId(), endState + " " + reason);
     }
 

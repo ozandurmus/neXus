@@ -192,12 +192,14 @@ class RuleChangeRunPostgresTest {
             night.decide(other.jobId(), new RuleChangeJobApi.DecisionRequest("TAKE_BACK", null, false), ACTOR);
             refused("DECISION_PENDING", () -> night.decide(other.jobId(),
                     new RuleChangeJobApi.DecisionRequest("COMMIT_AGAIN", null, false), ACTOR));
+            String takeBack = decisionEngineJob(fixture, other.jobId());
             assertEquals("TAKE_BACK", run.takeDecision(other.jobId(), RUNNER).orElseThrow());
             assertTrue(run.takeDecision(other.jobId(), RUNNER).isEmpty());
 
             aCancelledEngineJobIsSeenByItsHolderAndAfterwards(fixture, new PersistenceJobLeaseRepository(leases),
                     claimed.jobId(), claimed.leaseEpoch());
             anEngineJobLeftExecutingIsFoundByItsRunOutLeaseAndEnded(fixture, run, leases, worker);
+            aWaitingJobCanBeDecidedAfterItsDecisionsRunDied(fixture, run, night, leases, worker, other.jobId(), takeBack);
         }
     }
 
@@ -303,15 +305,7 @@ class RuleChangeRunPostgresTest {
                 "rule_change_run"));
         assertEquals(List.of(), run.leftExecuting(), "a process that holds its lease is not touched");
         assertFalse(run.endLeftExecuting(dead.jobId(), dead.leaseEpoch(), "COMPLETED", "DONE", RUNNER));
-        try (Connection db = fixture.appConnection()) {
-            db.setAutoCommit(false);
-            Ui2Rows.setAuditContext(db, ACTOR, "fixture.lease_end");
-            try (Statement st = db.createStatement()) {
-                assertEquals(1, st.executeUpdate("update jobs set lease_expires_at = now() - interval '1 second' "
-                        + "where job_id = '" + dead.jobId() + "'"));
-            }
-            db.commit();
-        }
+        endLease(fixture, dead.jobId());
 
         var left = run.leftExecuting();
 
@@ -326,6 +320,76 @@ class RuleChangeRunPostgresTest {
             assertEquals(1L, Ui2Rows.count(db, "select count(*) from jobs where job_id = '" + dead.jobId()
                     + "' and state = 'COMPLETED' and outcome = 'COMPLETED' and terminal_reason = 'DONE' "
                     + "and finished_at is not null"));
+        }
+    }
+
+    /**
+     * The program died between the two engine state changes of a decision's run: while the engine job stays
+     * {@code EXECUTING} the page takes the decision for one on its way. Once it is ended, a decision is claimed again.
+     */
+    private static void aWaitingJobCanBeDecidedAfterItsDecisionsRunDied(Ui2PostgresFixture fixture,
+            RuleChangeRunRepository run, RuleChangeRunService service, JooqJobLeaseDao leases, String worker,
+            String jobId, String engineJobId) throws SQLException {
+        claimEngineJob(leases, worker, engineJobId, "EXECUTING");
+        assertEquals(List.of(), run.leftExecuting(), "a process that holds its lease is not touched");
+        assertEquals("ACTIVE", lastRun(service.run(jobId, false)).status());
+        endLease(fixture, engineJobId);
+        var left = run.leftExecuting();
+        assertEquals(List.of(engineJobId),
+                left.stream().map(RuleChangeRunRepository.LeftEngineJob::engineJobId).toList());
+        assertEquals("TAKE_BACK", left.get(0).kind());
+        assertEquals("WAITING_FOR_PERSON", left.get(0).jobState());
+        var batches = run.batches(jobId);
+        var requests = run.requests(jobId);
+
+        assertTrue(run.endLeftExecuting(engineJobId, left.get(0).leaseEpoch(), "COMPLETED", "WAITING_FOR_PERSON",
+                RUNNER));
+        assertFalse(run.endLeftExecuting(engineJobId, left.get(0).leaseEpoch(), "COMPLETED", "WAITING_FOR_PERSON",
+                RUNNER));
+
+        var view = service.run(jobId, false);
+        assertEquals("WAITING_FOR_PERSON", view.state());
+        assertEquals("COMPLETED", lastRun(view).status());
+        assertEquals(List.of("COMMIT_AGAIN", "TAKE_BACK"), view.decisions());
+        assertEquals(batches, run.batches(jobId));
+        assertEquals(requests, run.requests(jobId));
+
+        service.decide(jobId, new RuleChangeJobApi.DecisionRequest("COMMIT_AGAIN", null, false), ACTOR);
+        claimEngineJob(leases, worker, decisionEngineJob(fixture, jobId), "CLAIMED");
+        assertEquals("COMMIT_AGAIN", run.takeDecision(jobId, RUNNER).orElseThrow());
+        assertTrue(run.moveJob(jobId, "WAITING_FOR_PERSON", "RUNNING", "DECIDED", RUNNER));
+    }
+
+    /** Claims until {@code engineJobId} comes, ending the older queued ones, and leaves it in {@code state}. */
+    private static void claimEngineJob(JooqJobLeaseDao leases, String worker, String engineJobId, String state) {
+        for (int i = 0; i < 10; i++) {
+            var next = leases.claimNext(worker, List.of("rule_change_cp"), Duration.ofSeconds(60)).orElseThrow();
+            if (next.jobId().equals(engineJobId)) {
+                if (!"CLAIMED".equals(state)) {
+                    assertTrue(leases.transitionState(next.jobId(), next.leaseEpoch(), "CLAIMED", state,
+                            "system:worker", "rule_change_run"));
+                }
+                return;
+            }
+            assertTrue(leases.transitionState(next.jobId(), next.leaseEpoch(), "CLAIMED", "REJECTED", "system:worker",
+                    "job_claim", "RULE_CHANGE_NOT_APPROVED"));
+        }
+        throw new AssertionError("the engine job was never claimed");
+    }
+
+    private static RuleChangeJobApi.EngineRunView lastRun(RuleChangeJobApi.RunView view) {
+        return view.runs().get(view.runs().size() - 1);
+    }
+
+    private static void endLease(Ui2PostgresFixture fixture, String engineJobId) throws SQLException {
+        try (Connection db = fixture.appConnection()) {
+            db.setAutoCommit(false);
+            Ui2Rows.setAuditContext(db, ACTOR, "fixture.lease_end");
+            try (Statement st = db.createStatement()) {
+                assertEquals(1, st.executeUpdate("update jobs set lease_expires_at = now() - interval '1 second' "
+                        + "where job_id = '" + engineJobId + "'"));
+            }
+            db.commit();
         }
     }
 
