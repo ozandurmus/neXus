@@ -141,7 +141,7 @@ class SplunkConnectionServiceTest {
     }
 
     /** The credential tables in memory, behind the real credential store. */
-    private static final class Records implements CredentialRepository {
+    static final class Records implements CredentialRepository {
         final Map<String, CredentialRecord> rows = new LinkedHashMap<>();
         final Map<String, String> references = new LinkedHashMap<>();
 
@@ -184,7 +184,7 @@ class SplunkConnectionServiceTest {
         }
     }
 
-    private static final class Log implements SplunkConnectionLog {
+    static final class Log implements SplunkConnectionLog {
         final List<Entry> entries = new ArrayList<>();
 
         @Override public void record(String actor, Event event) {
@@ -201,7 +201,7 @@ class SplunkConnectionServiceTest {
     }
 
     /** The pinning rule of the repository: nothing is trusted until a person accepts the certificate that was seen. */
-    private static final class Certificates implements SplunkConnection.Certificates {
+    static final class Certificates implements SplunkConnection.Certificates {
         HttpsCertificateTrustRepository.Certificate accepted;
         HttpsCertificateTrustRepository.Certificate pending;
 
@@ -251,7 +251,7 @@ class SplunkConnectionServiceTest {
             connection);
     private final String token = (UUID.randomUUID() + "." + UUID.randomUUID()).replace("-", "");
 
-    private static CredentialStoreCipher cipher() {
+    static CredentialStoreCipher cipher() {
         byte[] key = new byte[32];
         new SecureRandom().nextBytes(key);
         return CredentialStoreCipher.fromBase64Key(Base64.getEncoder().encodeToString(key));

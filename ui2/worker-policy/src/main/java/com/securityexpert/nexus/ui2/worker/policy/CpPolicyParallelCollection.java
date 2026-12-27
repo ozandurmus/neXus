@@ -71,6 +71,8 @@ final class CpPolicyParallelCollection {
                 if (pending.isEmpty() && active == 0) {
                     if (stopped || objectsPhase) break;
                     objectsPhase = true;
+                    // A one-policy read takes the objects its rulebases carry, not the domain-wide inventory.
+                    if (request.onePolicy()) objectDomains.clear();
                     collector.checkActive(deadline, lease);
                     for (String type : CpPolicyGates.OBJECT_TYPES)
                         objectDomains.forEach((container, domain) -> {
@@ -328,10 +330,11 @@ final class CpPolicyParallelCollection {
 
     private void packages(String domainUid, String domain, String container, List<JsonNode> items) {
         objectDomains.put(container, domain);
-        reuse.planned(container, items.size());
-        PolicyCollectionTrace.packages(items.size());
+        List<JsonNode> chosen = chosenPackages(request, domainUid, items, domainFailure);
+        reuse.planned(container, chosen.size());
+        PolicyCollectionTrace.packages(chosen.size());
         Set<String> seen = new HashSet<>();
-        for (JsonNode node : items) {
+        for (JsonNode node : chosen) {
             String uid = required(node, "uid"), name = required(node, "name");
             if (!seen.add(uid)) throw failure();
             var completed = reuse.resumedPackage(container, ref(request.sourceId(), domainUid, uid));

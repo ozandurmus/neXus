@@ -45,12 +45,14 @@ class PolicyCollectionRepositoryTest {
             sql.add(context.sql()); bindings.add(context.bindings());
             if (context.sql().contains("from policy_collection_request")) {
                 var fields = new Field<?>[]{DSL.field("source_id", String.class), DSL.field("domain_ref", String.class),
-                    DSL.field("automatic", Boolean.class), DSL.field("mode", String.class), DSL.field("scheduled", Boolean.class)};
+                    DSL.field("automatic", Boolean.class), DSL.field("mode", String.class), DSL.field("scheduled", Boolean.class),
+                    DSL.field("policy_id", String.class)};
                 var rows = create.newResult(fields);
                 var row = create.newRecord(fields);
                 row.set(DSL.field("source_id", String.class), "source-1"); row.set(DSL.field("domain_ref", String.class), "");
                 row.set(DSL.field("automatic", Boolean.class), true); row.set(DSL.field("mode", String.class), "CHANGED_ONLY");
                 row.set(DSL.field("scheduled", Boolean.class), true);
+                row.set(DSL.field("policy_id", String.class), "");
                 rows.add(row);
                 return new MockResult[] { new MockResult(1, rows) };
             }

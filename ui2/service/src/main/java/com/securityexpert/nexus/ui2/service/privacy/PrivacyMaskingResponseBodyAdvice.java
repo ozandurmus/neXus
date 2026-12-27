@@ -1190,6 +1190,13 @@ public class PrivacyMaskingResponseBodyAdvice implements ResponseBodyAdvice<Obje
             String rawUnit = name != null && !name.isBlank() ? name : (clusterRef != null ? clusterRef : deviceId);
             return rawUnit != null ? topologyPseudonymizer.maskVirtualSystem(rawUnit, clusterRef) : null;
         }
+        if ("policy".equals(kind) && name != null) {
+            String domain = clusterRef == null ? "" : clusterRef + " / ";
+            return !domain.isEmpty() && name.startsWith(domain)
+                    ? topologyPseudonymizer.maskDomainName(clusterRef) + " / "
+                        + topologyPseudonymizer.maskPolicyName("policy", name.substring(domain.length()))
+                    : topologyPseudonymizer.maskPolicyName("policy", name);
+        }
         if ("policy_container".equals(kind)) {
             String rawContainer = name != null && !name.isBlank() ? name : (clusterRef != null ? clusterRef : deviceId);
             return rawContainer != null ? topologyPseudonymizer.maskDomainName(rawContainer) : null;

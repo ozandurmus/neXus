@@ -9,6 +9,7 @@ import com.securityexpert.nexus.ui2.persistence.TransactionBoundary;
 import com.securityexpert.nexus.ui2.persistence.credential.CredentialRepository;
 import com.securityexpert.nexus.ui2.persistence.https.HttpsCertificateTrustRepository;
 import com.securityexpert.nexus.ui2.persistence.splunk.JooqSplunkConnectionLog;
+import com.securityexpert.nexus.ui2.persistence.splunk.JooqSplunkSearchLog;
 import com.securityexpert.nexus.ui2.persistence.splunk.JooqSplunkSettingsStore;
 import com.securityexpert.nexus.ui2.persistence.splunk.SplunkConnectionLog;
 import com.securityexpert.nexus.ui2.persistence.splunk.SplunkSettingsStore;
@@ -18,6 +19,7 @@ import com.securityexpert.nexus.ui2.service.splunk.SplunkClient;
 import com.securityexpert.nexus.ui2.service.splunk.SplunkConnection;
 import com.securityexpert.nexus.ui2.service.splunk.SplunkConnectionService;
 import com.securityexpert.nexus.ui2.service.splunk.SplunkLogins;
+import com.securityexpert.nexus.ui2.service.splunk.SplunkSearchService;
 
 /** Wiring of the Splunk connection (PO_DECISION_RECORD_2026_12_27_SPLUNK_RULE_LOG_QUERY): only the service asks Splunk. */
 @Configuration
@@ -71,5 +73,10 @@ public class SplunkConfiguration {
     public SplunkConnectionService splunkConnectionService(SplunkSettingsStore settings, SplunkConnectionLog log,
             SplunkConnection.Certificates certificates, SplunkLogins logins, SplunkConnection connection) {
         return new SplunkConnectionService(settings, log, certificates, logins, connection);
+    }
+
+    @Bean(destroyMethod = "close")
+    public SplunkSearchService splunkSearchService(SplunkConnection connection, TransactionBoundary transactionBoundary) {
+        return new SplunkSearchService(connection, new JooqSplunkSearchLog(transactionBoundary));
     }
 }

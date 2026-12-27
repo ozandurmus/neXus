@@ -252,6 +252,19 @@ class JobLogQueryServiceTest {
         assertEquals("DOM-ALPHA-01", containerEvent.deviceName());
         assertEquals("policy_container", containerEvent.targetKind());
 
+        var fPolicy = org.jooq.impl.DSL.field("policy_name", String.class);
+        var policyRow = ctx.newRecord(fJobId, fType, fDevice, fName, fDomain, fContainer, fPolicy, fSource, fState, fOutcome, fReason, fSubmitted, fFinished, fTranscript, fDuration);
+        defaults.accept(policyRow);
+        policyRow.set(fType, "cp_policy_collect");
+        policyRow.set(fDevice, "mgr-1");
+        policyRow.set(fDomain, "dom-uid-1");
+        policyRow.set(fContainer, "DOM-ALPHA-01");
+        policyRow.set(fPolicy, "OBJ-POLICY-01");
+        JobEvent policyEvent = JobLogQueryService.toEvent(policyRow);
+        assertEquals("DOM-ALPHA-01 / OBJ-POLICY-01", policyEvent.deviceName());
+        assertEquals("policy", policyEvent.targetKind());
+        assertEquals("DOM-ALPHA-01", policyEvent.clusterRef());
+
         var sourceRow = ctx.newRecord(fJobId, fType, fDevice, fName, fDomain, fContainer, fSource, fTargetKind, fTargetRef, fState, fOutcome, fReason, fSubmitted, fFinished, fTranscript, fDuration);
         defaults.accept(sourceRow);
         sourceRow.set(fType, "pan_policy_collect");

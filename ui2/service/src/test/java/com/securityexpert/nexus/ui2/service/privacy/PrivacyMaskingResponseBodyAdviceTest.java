@@ -396,6 +396,20 @@ class PrivacyMaskingResponseBodyAdviceTest {
     }
 
     @Test
+    void masksBothTheDomainAndThePolicyOfAOnePolicyReadJob() {
+        when(httpRequest.getAttribute(GateChainInterceptor.IS_REPLAY_VIEWER_ATTRIBUTE)).thenReturn(true);
+        JobEvent event = new JobEvent("job-3", "cp_policy_collect", "148bd45b-e5b4-490b-95c5-54862e2d63d0",
+                "real-domain-name / real-policy-name", "COMPLETED", "SUCCESS", null, Instant.now(), null, null, false, null,
+                "policy", "real-domain-name");
+
+        var result = (JobEvent) advice.beforeBodyWrite(event, null, null, null, serverRequest, null);
+
+        assertThat(result.deviceName()).isEqualTo(topologyPseudonymizer.maskDomainName("real-domain-name") + " / "
+                + topologyPseudonymizer.maskPolicyName("policy", "real-policy-name"));
+        assertThat(result.deviceName()).doesNotContain("real-domain-name").doesNotContain("real-policy-name");
+    }
+
+    @Test
     void theMaskedJobLogPageKeepsWhatItTellsTheUiAboutSortAndSearch() {
         // Security review 2026-11-05 M-2: the masked page says Target is not sortable and search matches ids only; the
         // advice rebuilt the page from four fields and would have dropped both. Cancellation stays off, as before.
