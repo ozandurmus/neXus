@@ -1,11 +1,14 @@
 package com.securityexpert.nexus.ui2.integration.schema;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.security.SecureRandom;
 import java.sql.ResultSet;
+import java.time.Instant;
 import java.util.Base64;
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -17,6 +20,11 @@ import com.securityexpert.nexus.ui2.integration.support.Ui2PostgresFixture;
 import com.securityexpert.nexus.ui2.persistence.JooqTransactionBoundary;
 import com.securityexpert.nexus.ui2.persistence.credential.CredentialAdministration;
 import com.securityexpert.nexus.ui2.persistence.credential.JooqCredentialRepository;
+import com.securityexpert.nexus.ui2.persistence.https.HttpsCertificateTrustRepository;
+import com.securityexpert.nexus.ui2.persistence.https.HttpsCertificateTrustRepository.Acceptance;
+import com.securityexpert.nexus.ui2.persistence.https.HttpsCertificateTrustRepository.Certificate;
+import com.securityexpert.nexus.ui2.persistence.https.HttpsCertificateTrustRepository.Decision;
+import com.securityexpert.nexus.ui2.persistence.https.HttpsCertificateTrustRepository.Entry;
 import com.securityexpert.nexus.ui2.persistence.splunk.JooqSplunkConnectionLog;
 import com.securityexpert.nexus.ui2.persistence.splunk.JooqSplunkSearchLog;
 import com.securityexpert.nexus.ui2.persistence.splunk.JooqSplunkSettingsStore;
@@ -83,5 +91,45 @@ class SplunkConnectionStoreTest {
                 }
             }
         }
+    }
+
+    /** V473: one address, several servers with a certificate each; every other endpoint keeps one accepted certificate. */
+    @Test
+    void severalCertificatesOfTheSplunkAddressStayAcceptedAndADeviceKeepsOne() throws Exception {
+        try (var fixture = Ui2PostgresFixture.create("splunk_certificates")) {
+            fixture.runFlyway();
+            var trust = new HttpsCertificateTrustRepository(
+                    new JooqTransactionBoundary(DSL.using(fixture.appDataSource(), SQLDialect.POSTGRES)));
+            // The one accepted before V473 stays good.
+            assertEquals(Acceptance.NOT_ACCEPTED, trust.observeForAcceptance("splunk.example", 8089, certificate("a"), "actor"));
+            assertTrue(trust.accept("splunk.example", 8089, trust.entries("splunk.example", 8089).get(0).trustEntryId(), "actor"));
+            assertEquals(Acceptance.ACCEPTED, trust.observeBeside("splunk.example", 8089, certificate("a"), "actor"));
+            for (String server : new String[] {"b", "c"}) {
+                assertEquals(Acceptance.CHANGED, trust.observeBeside("splunk.example", 8089, certificate(server), "actor"));
+                assertEquals(Acceptance.CHANGED, trust.observeBeside("splunk.example", 8089, certificate(server), "actor"));
+                String waiting = trust.entriesBeside("splunk.example", 8089).stream()
+                        .filter(entry -> "PENDING".equals(entry.status())).map(Entry::trustEntryId)
+                        .reduce((one, two) -> { throw new AssertionError("waits once only"); }).orElseThrow();
+                assertTrue(trust.acceptBeside("splunk.example", 8089, waiting, "actor"));
+                assertFalse(trust.acceptBeside("splunk.example", 8089, waiting, "actor"));
+            }
+            for (String server : new String[] {"a", "b", "c"}) {
+                assertEquals(Acceptance.ACCEPTED, trust.observeBeside("splunk.example", 8089, certificate(server), "actor"));
+            }
+            assertEquals(List.of("ACTIVE", "ACTIVE", "ACTIVE"),
+                    trust.entriesBeside("splunk.example", 8089).stream().map(Entry::status).toList());
+
+            assertEquals(Decision.FIRST_USE, trust.observe("192.0.2.10", 443, certificate("a")));
+            assertEquals(Decision.WARN, trust.observe("192.0.2.10", 443, certificate("b")));
+            String changed = trust.entries("192.0.2.10", 443).stream().filter(entry -> "PENDING".equals(entry.status()))
+                    .findFirst().orElseThrow().trustEntryId();
+            assertFalse(trust.acceptBeside("192.0.2.10", 443, changed, "actor"));
+            assertTrue(trust.accept("192.0.2.10", 443, changed, "actor"));
+            assertEquals(List.of("ACTIVE"), trust.entries("192.0.2.10", 443).stream().map(Entry::status).toList());
+        }
+    }
+
+    private static Certificate certificate(String digit) {
+        return new Certificate(digit.repeat(64), "FW-TANGO-04", "Synthetic issuer", Instant.parse("2030-01-01T00:00:00Z"));
     }
 }

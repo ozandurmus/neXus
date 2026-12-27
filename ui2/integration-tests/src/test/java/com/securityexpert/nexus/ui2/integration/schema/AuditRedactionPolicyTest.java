@@ -362,6 +362,7 @@ class AuditRedactionPolicyTest {
             // https_endpoint_cert_trust
             "https_endpoint_cert_trust.authorized_at", "https_endpoint_cert_trust.first_seen_at",
             "https_endpoint_cert_trust.management_port", "https_endpoint_cert_trust.not_after",
+            "https_endpoint_cert_trust.one_of_several",
             "https_endpoint_cert_trust.status", "https_endpoint_cert_trust.trust_entry_id",
             // job_reconciliation
             "job_reconciliation.job_id", "job_reconciliation.reconciled_outcome",

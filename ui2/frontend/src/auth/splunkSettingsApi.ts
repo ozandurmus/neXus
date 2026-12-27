@@ -36,8 +36,9 @@ export interface SplunkSettings {
   readonly state: SplunkState;
   /** Null when never tested, or when the address, token, user or certificate changed since. */
   readonly lastTest: (SplunkOutcome & { readonly at: string }) | null;
-  readonly acceptedCertificate: SplunkCertificate | null;
-  readonly pendingCertificate: SplunkCertificate | null;
+  /** Several when the address is a load balancer: each server behind it shows a certificate of its own. */
+  readonly acceptedCertificates: readonly SplunkCertificate[];
+  readonly pendingCertificates: readonly SplunkCertificate[];
   /** Only on the answer of a test. `sent: false`: a refused token was not sent again, or no request left. */
   readonly test?: SplunkOutcome & { readonly sent: boolean };
 }

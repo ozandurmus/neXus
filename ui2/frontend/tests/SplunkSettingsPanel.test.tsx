@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { SplunkSettingsPanel } from "../src/app-shell/admin/settings/SplunkSettingsPanel";
 import type { SplunkSettings } from "../src/auth/splunkSettingsApi";
 
@@ -12,8 +12,8 @@ const certificate = {
 };
 const view = (over: Partial<SplunkSettings> = {}): SplunkSettings => ({
   url: "https://splunk.example:8089", enabled: true, userName: "svc-synthetic", index: "checkpoint", sourceType: "cp_log",
-  tokenSetAt: "2026-12-27T08:00:00Z", state: "NOT_TESTED", lastTest: null, acceptedCertificate: null,
-  pendingCertificate: null, ...over,
+  tokenSetAt: "2026-12-27T08:00:00Z", state: "NOT_TESTED", lastTest: null, acceptedCertificates: [],
+  pendingCertificates: [], ...over,
 });
 const empty = view({ url: "", enabled: false, userName: "", tokenSetAt: null, state: "NOT_SET_UP" });
 
@@ -92,10 +92,10 @@ describe("SplunkSettingsPanel", () => {
 
   it("shows the first certificate, accepts it and then reads working", async () => {
     const calls = mockApi({
-      test: { body: view({ state: "FAILING", pendingCertificate: certificate,
+      test: { body: view({ state: "FAILING", pendingCertificates: [certificate],
         lastTest: { result: "CERTIFICATE_NOT_ACCEPTED", userMatches: null, at: "2026-12-27T08:01:00Z" },
         test: { result: "CERTIFICATE_NOT_ACCEPTED", userMatches: null, sent: false } }) },
-      accept: { body: view({ acceptedCertificate: certificate }) },
+      accept: { body: view({ acceptedCertificates: [certificate] }) },
     });
     render(<SplunkSettingsPanel />);
     await screen.findByTestId("splunk-state");
@@ -110,7 +110,7 @@ describe("SplunkSettingsPanel", () => {
     expect(calls.find((c) => c.url.endsWith("/certificate"))?.body).toEqual({ certificateId: "pending-1" });
 
     vi.restoreAllMocks();
-    mockApi({ test: { body: view({ state: "WORKING", acceptedCertificate: certificate,
+    mockApi({ test: { body: view({ state: "WORKING", acceptedCertificates: [certificate],
       lastTest: { result: "WORKING", userMatches: true, at: "2026-12-27T08:02:00Z" },
       test: { result: "WORKING", userMatches: true, sent: true } }) } });
     fireEvent.click(button("Test connection"));
@@ -119,13 +119,37 @@ describe("SplunkSettingsPanel", () => {
     expect(screen.getByTestId("splunk-last-test")).toHaveTextContent("Last test");
   });
 
+  it("shows a second server's certificate beside the accepted one and accepts exactly that one", async () => {
+    const other = { ...certificate, certificateId: "pending-2", subject: "FW-BRAVO-02", fingerprintSha256: "b".repeat(64) };
+    const third = { ...certificate, certificateId: "pending-3", fingerprintSha256: "c".repeat(64) };
+    const calls = mockApi({
+      test: { body: view({ acceptedCertificates: [certificate], pendingCertificates: [other, third] }) },
+      accept: { body: view({ acceptedCertificates: [certificate, third], pendingCertificates: [other] }) },
+    });
+    render(<SplunkSettingsPanel />);
+    await screen.findByTestId("splunk-state");
+    fireEvent.click(button("Test connection"));
+    const waiting = await screen.findAllByTestId("splunk-pending-certificate");
+    expect(waiting).toHaveLength(2);
+    expect(waiting[0]).toHaveTextContent("Another certificate");
+    expect(waiting[0]).toHaveTextContent("the accepted ones stay accepted");
+    const accept = within(waiting[1]!).getByRole("button", { name: "Accept this certificate" });
+    await waitFor(() => expect(accept).toBeEnabled());
+    fireEvent.click(accept);
+    await waitFor(() => expect(screen.getAllByTestId("splunk-pending-certificate")).toHaveLength(1));
+    expect(calls.find((c) => c.url.endsWith("/certificate"))?.body).toEqual({ certificateId: "pending-3" });
+    const accepted = screen.getByTestId("splunk-accepted-certificate");
+    expect(accepted).toHaveTextContent("Accepted certificates (2)");
+    expect(accepted).toHaveTextContent("c".repeat(64));
+  });
+
   it.each([
     ["WORKING", false, true, "another user than the user name entered", "State: Working"],
     ["LOGIN_REFUSED", null, true, "It was sent once and is not sent again until you save the token.", "State: Failing"],
     ["LOGIN_REFUSED", null, false, "Not sent again", "State: Failing"],
     ["NO_PERMISSION", null, true, "No permission", "State: Failing"],
     ["UNREACHABLE", null, true, "Not reachable", "State: Failing"],
-    ["CERTIFICATE_CHANGED", null, false, "Certificate changed. No token was sent.", "State: Failing"],
+    ["CERTIFICATE_CHANGED", null, false, "The address showed a certificate that is not accepted. No token was sent.", "State: Failing"],
     ["TLS_REFUSED", null, false, "secure connection could not be set up", "State: Failing"],
     ["UNEXPECTED_ANSWER", null, true, "not as expected of a Splunk management port", "State: Failing"],
   ] as const)("says %s in plain words (user matches %s, sent %s)", async (result, userMatches, sent, words, state) => {

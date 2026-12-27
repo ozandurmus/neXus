@@ -34,7 +34,7 @@ const RESULT_WORDS: Record<SplunkTestResult, string> = {
   TLS_REFUSED: "A secure connection could not be set up with that address.",
   UNEXPECTED_ANSWER: "The address answered, but not as expected of a Splunk management port. Check the address.",
   CERTIFICATE_NOT_ACCEPTED: "Certificate not accepted yet. No token was sent.",
-  CERTIFICATE_CHANGED: "Certificate changed. No token was sent.",
+  CERTIFICATE_CHANGED: "The address showed a certificate that is not accepted. No token was sent.",
 };
 
 const TOKEN_HELP = "An authentication token for searching. A token of the HTTP Event Collector only sends data in and does not work here.";
@@ -89,7 +89,7 @@ const formOf = (view: SplunkSettings): Form =>
 
 /**
  * Administration > Notifications and logging > Splunk integration (security_admin): the Splunk management address, a search
- * token, the Check Point index and source type and the on/off switch, a connection test, and the certificate that is
+ * token, the Check Point index and source type and the on/off switch, a connection test, and the certificates that are
  * accepted before the token is ever sent.
  */
 export function SplunkSettingsPanel() {
@@ -153,8 +153,7 @@ export function SplunkSettingsPanel() {
     sourceType: form.sourceType.trim(), enabled: form.enabled,
   });
 
-  const pending = saved.pendingCertificate;
-  const accepted = saved.acceptedCertificate;
+  const accepted = saved.acceptedCertificates;
   const test = saved.test;
 
   return (
@@ -221,13 +220,13 @@ export function SplunkSettingsPanel() {
             <Typography variant="caption" color="text.secondary">The test uses the saved values: save first.</Typography>
           ) : null}
 
-          {pending ? (
-            <Alert severity="warning" data-testid="splunk-pending-certificate">
+          {saved.pendingCertificates.map((pending) => (
+            <Alert key={pending.certificateId} severity="warning" data-testid="splunk-pending-certificate">
               <Stack spacing={1} alignItems="flex-start">
-                <Typography variant="subtitle2">{accepted ? "Certificate changed" : "Certificate not accepted yet"}</Typography>
+                <Typography variant="subtitle2">{accepted.length > 0 ? "Another certificate" : "Certificate not accepted yet"}</Typography>
                 <Typography variant="body2">
-                  {accepted
-                    ? "A certificate that differs from the accepted one was seen at this address. Accept it only if you expect the change."
+                  {accepted.length > 0
+                    ? "This address also showed a certificate that is not accepted. It can be another server behind the same address, or a changed certificate. Accept it only if you expect it; the accepted ones stay accepted."
                     : "Check that this is your Splunk server's certificate. The token is sent only after you accept it."}
                 </Typography>
                 <CertificateDetails certificate={pending} />
@@ -237,11 +236,11 @@ export function SplunkSettingsPanel() {
                 </M3Button>
               </Stack>
             </Alert>
-          ) : null}
-          {accepted ? (
-            <Stack spacing={0.5} data-testid="splunk-accepted-certificate">
-              <Typography variant="subtitle2">Accepted certificate</Typography>
-              <CertificateDetails certificate={accepted} />
+          ))}
+          {accepted.length > 0 ? (
+            <Stack spacing={1} data-testid="splunk-accepted-certificate">
+              <Typography variant="subtitle2">{accepted.length > 1 ? `Accepted certificates (${accepted.length})` : "Accepted certificate"}</Typography>
+              {accepted.map((certificate) => <CertificateDetails key={certificate.certificateId} certificate={certificate} />)}
             </Stack>
           ) : null}
         </Stack>
