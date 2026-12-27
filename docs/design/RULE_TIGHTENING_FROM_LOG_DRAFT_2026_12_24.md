@@ -107,7 +107,9 @@ are those of the offline analysis. The rule and entry limits apply to each optio
 Wish of the person running the contributor seat, 2026-12-26: a result of more than 50 rules is computed, validated, shown, exported
 and tickable like any other (the default was 50), and no text tells the person to do a large result by hand; it says to choose a
 smaller part where one is available, or to analyse a shorter period or fewer rows. The screen shows the number of rules in a
-scrolling table. The plan text of a send to approval stays at 2000 characters: a longer choice is refused, and fewer rules are ticked.
+scrolling table. The plan text of a send to approval has at most 500,000 characters once its database migration lands
+(`RULE_TIGHTENING_PLAN_SIZE_MIGRATION_DRAFT.sql`; decision of the person running the contributor seat, 2026-12-27): a longer choice
+is refused, and fewer rules are ticked. A typed reason stays at 2000 characters.
 
 ## 5. Not covered
 

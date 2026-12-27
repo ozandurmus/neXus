@@ -271,15 +271,52 @@ class PolicyCleanupUploadedLogTest {
         assertEquals("false", environment.resolveRequiredPlaceholders(value));
     }
 
-    @Test
-    void aPlanLongerThanTheReasonFieldIsRefusedAndNeverCut() throws Exception {
-        var rows = new StringBuilder();
-        // 180 addresses no two of which are consecutive, so every one is written out.
-        for (int i = 0; i < 90; i++) {
-            rows.append(row("192.0.2." + i * 2, "198.51.100.10", 443, EARLY));
-            rows.append(row("198.51.100." + i * 2, "198.51.100.10", 443, LATE));
+    /** A result of {@code count} rules, about 3,600 characters of plan each, as the analysis would hand it over. */
+    private static Map<String, Object> largeResult(int count) {
+        List<String> sources = new ArrayList<>(), destinations = new ArrayList<>();
+        for (int i = 0; i < 128; i++) {
+            sources.add("192.0.2." + i * 2);
+            destinations.add("198.51.100." + i * 2);
         }
-        assertEquals("PLAN_TOO_LARGE", code(choose(rows.toString(), several("1", REASON))));
+        List<Map<String, Object>> proposed = new ArrayList<>();
+        for (int i = 0; i < count; i++) {
+            proposed.add(Map.of("source", sources, "destination", destinations, "service", List.of("tcp/443"), "distinctFlows", 1));
+        }
+        return Map.of("status", "PROPOSED", "ruleId", "r1", "distinctFlows", count, "proposedRules", proposed,
+                "evidence", Map.of("rowCount", count, "observedDays", 120), "evidenceGaps", List.of());
+    }
+
+    private static String positions(int count) {
+        return java.util.stream.IntStream.rangeClosed(1, count).mapToObj(Integer::toString)
+                .collect(java.util.stream.Collectors.joining(","));
+    }
+
+    @Test
+    void aPlanOfFiftyThousandCharactersReachesTheLedgerAndIsReadBack() {
+        var chosen = PolicyCleanupUploadedLog.choose(current, largeResult(16), several(positions(16), REASON));
+        int length = PolicyCleanupUploadedLog.planText((List<?>) chosen.record().get("rules")).length();
+        assertTrue(length > 50_000 && length < 500_000, String.valueOf(length));
+        var created = service.createFromUploadedLog(ACTOR, current.metadata().id(), "synthetic.csv", chosen.record(), null);
+        assertTrue(created.isOk(), () -> String.valueOf(created.refusal()));
+        String runId = (String) ((Map<?, ?>) created.body().get("cleanupRun")).get("runId");
+        var planned = plans(runId);
+        var answer = service.approveStage(ACTOR, runId, select("NARROW_RULE"));
+        assertTrue(answer.isOk(), () -> String.valueOf(answer.refusal()));
+        assertEquals(planned, plan(runId).get("plannedRules"));
+    }
+
+    @Test
+    void aPlanAboveTheLimitIsRefusedAndNeverCut() {
+        assertEquals("PLAN_TOO_LARGE",
+                code(PolicyCleanupUploadedLog.choose(current, largeResult(160), several(positions(160), REASON))));
+    }
+
+    @Test
+    void aTypedReasonStaysAtTwoThousandCharacters() throws Exception {
+        String runId = start("1,2,3");
+        var answer = service.approveStage(ACTOR, runId, Map.of("stage", 1, "selections",
+                List.of(Map.of("ruleId", "r1", "option", "KEEP_WITH_REASON", "reason", "x".repeat(2001)))));
+        assertEquals("PROPOSAL_ITEM_INVALID", answer.refusal().code());
     }
 
     @Test

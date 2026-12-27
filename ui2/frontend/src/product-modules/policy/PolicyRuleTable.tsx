@@ -26,7 +26,7 @@ export function seenCsv(rules: readonly ShownRule[], countMapped: boolean, unobs
     r.flowCount ? String(r.flowCount) : "", r.daysSeen ? String(r.daysSeen) : "", ...(unobserved ? [r.unobservedCombinations ?? ""] : [])]])]);
 }
 
-function Entries({ values, label }: { readonly values: readonly string[] | null; readonly label: string }) {
+export function Entries({ values, label }: { readonly values: readonly string[] | null; readonly label: string }) {
   const [all, setAll] = useState(false);
   if (!values) return <>As in the rule today</>;
   if (values.length <= LONG_CELL) return <>{values.join(", ")}</>;
