@@ -1,0 +1,75 @@
+package com.securityexpert.nexus.ui2.service.boot;
+
+import java.util.List;
+
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+
+import com.securityexpert.nexus.ui2.persistence.TransactionBoundary;
+import com.securityexpert.nexus.ui2.persistence.credential.CredentialRepository;
+import com.securityexpert.nexus.ui2.persistence.https.HttpsCertificateTrustRepository;
+import com.securityexpert.nexus.ui2.persistence.splunk.JooqSplunkConnectionLog;
+import com.securityexpert.nexus.ui2.persistence.splunk.JooqSplunkSettingsStore;
+import com.securityexpert.nexus.ui2.persistence.splunk.SplunkConnectionLog;
+import com.securityexpert.nexus.ui2.persistence.splunk.SplunkSettingsStore;
+import com.securityexpert.nexus.ui2.platform.CredentialStoreCipher;
+import com.securityexpert.nexus.ui2.platform.CredentialStorePort;
+import com.securityexpert.nexus.ui2.service.splunk.SplunkClient;
+import com.securityexpert.nexus.ui2.service.splunk.SplunkConnection;
+import com.securityexpert.nexus.ui2.service.splunk.SplunkConnectionService;
+import com.securityexpert.nexus.ui2.service.splunk.SplunkLogins;
+
+/** Wiring of the Splunk connection (PO_DECISION_RECORD_2026_12_27_SPLUNK_RULE_LOG_QUERY): only the service asks Splunk. */
+@Configuration
+public class SplunkConfiguration {
+
+    @Bean
+    public SplunkSettingsStore splunkSettingsStore(TransactionBoundary transactionBoundary) {
+        return new JooqSplunkSettingsStore(transactionBoundary);
+    }
+
+    @Bean
+    public SplunkConnectionLog splunkConnectionLog(TransactionBoundary transactionBoundary) {
+        return new JooqSplunkConnectionLog(transactionBoundary);
+    }
+
+    @Bean
+    public SplunkConnection.Certificates splunkCertificates(TransactionBoundary transactionBoundary) {
+        var trust = new HttpsCertificateTrustRepository(transactionBoundary);
+        return new SplunkConnection.Certificates() {
+            @Override
+            public List<HttpsCertificateTrustRepository.Entry> entries(String host, int port) {
+                return trust.entries(host, port);
+            }
+
+            @Override
+            public HttpsCertificateTrustRepository.Acceptance observe(String host, int port,
+                    HttpsCertificateTrustRepository.Certificate certificate, String actor) {
+                return trust.observeForAcceptance(host, port, certificate, actor);
+            }
+
+            @Override
+            public boolean accept(String host, int port, String pendingId, String actor) {
+                return trust.accept(host, port, pendingId, actor);
+            }
+        };
+    }
+
+    @Bean
+    public SplunkLogins splunkLogins(CredentialStorePort credentials, CredentialRepository records,
+            CredentialStoreCipher cipher) {
+        return new SplunkLogins(credentials, records, cipher);
+    }
+
+    @Bean
+    public SplunkConnection splunkConnection(SplunkSettingsStore settings, SplunkConnectionLog log,
+            SplunkConnection.Certificates certificates, SplunkLogins logins) {
+        return new SplunkConnection(settings, log, certificates, logins, new SplunkClient());
+    }
+
+    @Bean
+    public SplunkConnectionService splunkConnectionService(SplunkSettingsStore settings, SplunkConnectionLog log,
+            SplunkConnection.Certificates certificates, SplunkLogins logins, SplunkConnection connection) {
+        return new SplunkConnectionService(settings, log, certificates, logins, connection);
+    }
+}

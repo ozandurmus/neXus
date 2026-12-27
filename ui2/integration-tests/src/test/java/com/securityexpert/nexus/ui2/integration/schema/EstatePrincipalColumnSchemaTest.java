@@ -72,7 +72,7 @@ class EstatePrincipalColumnSchemaTest {
                 "access_path_comparison.created_by", "tufin_rule_query_run.requested_by", "tufin_rule_saved_query.updated_by", "generic_device_check_request.requested_by", "topology_source_read_run.requested_by",
                 "rule_change_vendor_switch.changed_by", "rule_change_target_permission.changed_by",
                 "rule_change_account_permission.changed_by", "rule_change_manager_certificate.authorized_by",
-                "policy_edit_format_settings.changed_by",
+                "policy_edit_format_settings.changed_by", "splunk_setting.updated_by",
                 "ipam_network.zone_set_by", "ipam_network.role_set_by", "ipam_network.environment_set_by",
                 "ipam_label_mapping.updated_by", "ipam_network_label.updated_by", "ipam_vrf_mapping.updated_by", "ipam_vrf_tenant_mapping.updated_by",
                 "zone_matrix_settings.updated_by", "zone_matrix_version.created_by", "zone_matrix_version.published_by", "zone_matrix_version.updated_by"}) {

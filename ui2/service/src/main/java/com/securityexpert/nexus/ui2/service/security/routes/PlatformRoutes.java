@@ -77,6 +77,11 @@ public final class PlatformRoutes {
             Map.entry("PUT /api/v2/config/notifications", ActionRegistry.NOTIFICATION_CONFIG_WRITE),
             Map.entry("POST /api/v2/config/notifications/test-syslog", ActionRegistry.NOTIFICATION_CONFIG_WRITE),
             Map.entry("POST /api/v2/config/notifications/test-mail", ActionRegistry.NOTIFICATION_CONFIG_WRITE),
+            // The Splunk connection (PO 2026-12-27): the settings card and its connection test.
+            Map.entry("GET /api/v2/config/splunk", ActionRegistry.SPLUNK_SETTINGS),
+            Map.entry("PUT /api/v2/config/splunk", ActionRegistry.SPLUNK_SETTINGS),
+            Map.entry("POST /api/v2/config/splunk/certificate", ActionRegistry.SPLUNK_SETTINGS),
+            Map.entry("POST /api/v2/config/splunk/test", ActionRegistry.SPLUNK_SETTINGS_TEST),
             Map.entry("GET /api/v2/system/pods", ActionRegistry.SYSTEM_STATUS_READ),
             Map.entry("GET /api/v2/overview", ActionRegistry.SYSTEM_STATUS_READ),
             Map.entry("GET /api/v2/overview/attention-settings", ActionRegistry.SYSTEM_STATUS_READ),

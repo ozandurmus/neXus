@@ -127,6 +127,7 @@ const ADMIN_SECTION_OWNER_REGISTRY: ReadonlyArray<readonly [string, ProductModul
   ["platform:policy-schedules", "shell"],
   ["platform:home-attention", "shell"],
   ["platform:tufin-integration", "shell"],
+  ["platform:splunk-integration", "shell"],
   ["platform-status:platform-status", "shell"],
   ["audit:audit-logs", "shell"],
   ["product:delivery-plan", "shell"],

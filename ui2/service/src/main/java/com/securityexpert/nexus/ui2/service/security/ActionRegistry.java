@@ -80,6 +80,10 @@ public final class ActionRegistry {
     public static final String ACCESS_PATH_SETTINGS = "access_path_settings";
     /** Sends the one Tufin test request with the stored login (PO 2026-12-23): {@code security_admin} only. */
     public static final String ACCESS_PATH_SETTINGS_TEST = "access_path_settings_test";
+    /** The Splunk connection (PO 2026-12-27), read and write; security_admin only, never aiview. */
+    public static final String SPLUNK_SETTINGS = "splunk_settings";
+    /** Sends the one Splunk test request with the stored token; {@code security_admin} only. */
+    public static final String SPLUNK_SETTINGS_TEST = "splunk_settings_test";
     /** Policy schedules: writes the expiring horizon ({@code PUT /api/v2/policy/schedule-settings}); security_admin, never aiview. The read is {@link #POLICY_READ}. */
     public static final String POLICY_SCHEDULE_SETTINGS_WRITE = "policy_schedule_settings_write";
     /** Home attention thresholds: writes backup too old / license soon / change look-back ({@code PUT /api/v2/overview/attention-settings}); security_admin, never aiview. The read is {@link #SYSTEM_STATUS_READ}. */
@@ -622,6 +626,8 @@ public final class ActionRegistry {
                 java.util.Set.of(RoleToken.OPERATION_ADMIN)));
         register(new ActionDescriptor(ACCESS_PATH_SETTINGS, true, Optional.of(RoleToken.SECURITY_ADMIN)));
         register(new ActionDescriptor(ACCESS_PATH_SETTINGS_TEST, true, Optional.of(RoleToken.SECURITY_ADMIN)));
+        register(new ActionDescriptor(SPLUNK_SETTINGS, true, Optional.of(RoleToken.SECURITY_ADMIN)));
+        register(new ActionDescriptor(SPLUNK_SETTINGS_TEST, true, Optional.of(RoleToken.SECURITY_ADMIN)));
         register(new ActionDescriptor(OVERVIEW_ATTENTION_SETTINGS_WRITE, true, Optional.of(RoleToken.SECURITY_ADMIN)));
         register(new ActionDescriptor(LIFECYCLE_CATALOG_WRITE, true, Optional.of(RoleToken.SECURITY_ADMIN)));
         register(new ActionDescriptor(ZONE_MATRIX_READ, true, Optional.of(RoleToken.SECURITY_ADMIN),

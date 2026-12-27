@@ -93,6 +93,9 @@ class AuditRedactionPolicyTest {
             // policy_edit_format_settings (V470): the fixed key, the version, who and when.
             "policy_edit_format_settings.settings_id", "policy_edit_format_settings.revision",
             "policy_edit_format_settings.changed_by", "policy_edit_format_settings.changed_at",
+            // splunk_setting (V471): the fixed key, port, switch, the plain index and source type names and when.
+            "splunk_setting.setting_id", "splunk_setting.port", "splunk_setting.enabled", "splunk_setting.cp_index",
+            "splunk_setting.cp_source_type", "splunk_setting.updated_at",
             // artefact_retention_ledger
             "artefact_retention_ledger.artefact_id", "artefact_retention_ledger.event",
             "artefact_retention_ledger.ledger_id", "artefact_retention_ledger.occurred_at",
@@ -1201,7 +1204,10 @@ class AuditRedactionPolicyTest {
             "script_version.credential_refs", 2, "script_version.secret_findings", 2,
             "script_version.wrapped_data_key", 1,
             // V435: the reason given with a backup request, operator free text.
-            "backup_job_authorization.reason", 2);
+            "backup_job_authorization.reason", 2,
+            // V471 Splunk connection: the server address, the account name, the credential reference and the actor.
+            "splunk_setting.host", 2, "splunk_setting.user_name", 2, "splunk_setting.credential_reference_id", 2,
+            "splunk_setting.updated_by", 2);
 
     private static java.util.Map<String, Integer> declaredRedactions(Object... pairs) {
         java.util.Map<String, Integer> declared = new java.util.LinkedHashMap<>();
