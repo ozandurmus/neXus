@@ -195,8 +195,32 @@ class CpRunDriverTest {
         assertEquals(JobStatus.UNCLEAR, records.job("job-1"));
         assertEquals("COMPARE_WANTED_STATE", records.note("job-1", 1, rules.get(1)));
         assertEquals("COMPARE_WANTED_STATE", records.note("job-1", 1, rules.get(2)));
+        statuses(job, RuleStatus.PROVEN, RuleStatus.PROVEN);
         assertEquals(changes, changing().size(), "reads only");
         assertEquals(JobState.COMPLETED, leases.state);
+    }
+
+    @Test
+    void aDisableWithALostEndIsComparedSettledAndEnabledAgainFromWhatWasRead() {
+        ApprovedJob job = job("job-1", Action.DISABLE, 1, 2);
+        manager.fault(RuleChangeRequestKind.CP_PUBLISH, 1, SimFault.lostAfter());
+        assertEquals(JobStatus.UNCLEAR, run(job));
+        records.decide("job-1", com.securityexpert.nexus.ui2.worker.rulechange.run.ApprovedJobs.Decision.COMPARE);
+        execute("engine-1");
+        assertTrue(records.moveJob("job-1", JobStatus.UNCLEAR, JobStatus.STOPPED, "SETTLED"));
+        manager.finishTasks();
+
+        // What the follow-up job is approved with: the digests the comparison recorded, not a new read.
+        List<ApprovedRule> proven = job.batches().get(0).rules().stream().map(rule -> new ApprovedRule(rule.uid(),
+                rule.name(), rule.rulebase(), records.proven.get(rule.uid()))).toList();
+        ApprovedJob enable = new ApprovedJob("job-2", Action.ENABLE, RuleChangeVendor.CHECK_POINT, "manager-1",
+                "credential-1", new Settings(Optional.empty(), false, job.settings().commitWait(), 5),
+                Optional.of("job-1"), List.of(new ApprovedBatch(1, DOMAIN, proven)));
+
+        assertEquals(JobStatus.DONE, run(enable));
+
+        assertEquals(List.of(true, true, true, true, true), enabled());
+        statuses(enable, RuleStatus.PROVEN, RuleStatus.PROVEN);
     }
 
     @Test
@@ -241,6 +265,9 @@ class CpRunDriverTest {
 
         assertEquals("COMPARE_NEITHER", records.note("job-1", 1, rules.get(1)));
         assertEquals("COMPARE_WANTED_STATE", records.note("job-1", 1, rules.get(2)));
+        statuses(job, RuleStatus.UNCLEAR, RuleStatus.PROVEN);
+        assertFalse(records.proven.containsKey(rules.get(1)));
+        assertTrue(records.proven.containsKey(rules.get(2)));
     }
 
     // ---- what is skipped ------------------------------------------------------------------------------------------

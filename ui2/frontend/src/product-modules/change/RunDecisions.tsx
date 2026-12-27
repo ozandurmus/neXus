@@ -1,4 +1,4 @@
-/** What a person decides: a job that waits, or one that is unclear (contract sections 4 and 6). */
+/** What a person decides: a job that waits, one that is unclear, or a settled one compared again (sections 4 and 6). */
 import { useState } from "react";
 import Box from "@mui/material/Box";
 import Card from "@mui/material/Card";
@@ -64,8 +64,11 @@ export function RunDecisions({ jobId, run, onRun }: { readonly jobId: string; re
   const sent = (run.runs ?? []).some((r) => r.kind !== "RUN" && r.status === "ACTIVE");
   const [failure, setFailure] = useState<string | null>(null);
   const unclear = run.state === "UNCLEAR";
+  // A settled job: only the comparison is left; what happened to it is told by the finish above.
+  const settled = run.state === "STOPPED";
   const words = explain(run.reason);
   const written = counted(run, "WRITTEN") + counted(run, "INTENT");
+  const open = counted(run, "UNCLEAR") + written;
 
   const decide = async (decision: RuleDecision) => {
     setBusy(true);
@@ -84,10 +87,14 @@ export function RunDecisions({ jobId, run, onRun }: { readonly jobId: string; re
 
   return (
     <Card sx={cardSx} data-testid="run-decisions">
-      <Typography component="h3" sx={{ ...TYPE.section }}>{unclear ? "Unclear: what was found" : "Waiting for you"}</Typography>
-      <Typography sx={{ ...TYPE.body }}><strong>What happened.</strong> {words.happened}</Typography>
-      <Typography sx={{ ...TYPE.body }}><strong>What to do.</strong> {words.next}</Typography>
-      {unclear ? (
+      <Typography component="h3" sx={{ ...TYPE.section }}>{settled ? "Settled: rules not proven" : unclear ? "Unclear: what was found" : "Waiting for you"}</Typography>
+      {settled ? <Typography sx={{ ...TYPE.body }}>
+        {plural(open, "rule")} of this job may have been changed and {open === 1 ? "is" : "are"} not proven. Comparing reads them on the manager; a rule found as the job wanted counts as proven. The job stays stopped.
+      </Typography> : <>
+        <Typography sx={{ ...TYPE.body }}><strong>What happened.</strong> {words.happened}</Typography>
+        <Typography sx={{ ...TYPE.body }}><strong>What to do.</strong> {words.next}</Typography>
+      </>}
+      {settled ? null : unclear ? (
         <Typography sx={{ ...TYPE.body }}>
           On the manager: {plural(counted(run, "UNCLEAR"), "rule")} unclear, {plural(counted(run, "PROVEN"), "rule")} proven,
           {" "}{plural(written, "rule")} written and not proven, {plural(run.unansweredRequests, "request")} without an answer.
@@ -100,8 +107,8 @@ export function RunDecisions({ jobId, run, onRun }: { readonly jobId: string; re
       ) : (
         <Typography sx={{ ...TYPE.body }}>Stays on the manager: the committed batches. The other rules are unchanged.</Typography>
       )}
-      <RuleStates run={run} />
-      {unclear ? <Comparison run={run} /> : null}
+      {settled ? null : <RuleStates run={run} />}
+      {unclear || settled ? <Comparison run={run} /> : null}
 
       {!admin ? <Typography sx={{ ...TYPE.body }}>Only a security administrator can decide.</Typography> : null}
       {hoursNeeded ? <FormControlLabel control={<Checkbox size="small" checked={hours} onChange={(e) => setHours(e.target.checked)} />}

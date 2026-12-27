@@ -271,6 +271,29 @@ describe("after a decision", () => {
     expect(calls.find((c) => c.path.endsWith("/decisions"))!.body).toMatchObject({ decision: "COMPARE" });
   });
 
+  it("compares a settled job again and then offers to enable what was proven", async () => {
+    const earlier = { engineJobId: "engine-3", kind: "COMPARE", at: "2026-12-26T12:00:00Z", status: "COMPLETED" } as const;
+    let compared = false;
+    const settled = () => run(compared
+      ? { state: "STOPPED", reason: "SETTLED", runs: [session1, earlier], decisions: [], rules: [rule(1, "PROVEN", "COMPARE_WANTED_STATE")] }
+      : { state: "STOPPED", reason: "SETTLED", runs: [session1, earlier], decisions: ["COMPARE"], rules: [rule(1, "UNCLEAR", "NO_CLEAR_ANSWER")] });
+    const calls = api(routes(view({ state: "STOPPED" }), {
+      [`${JOB}/run`]: () => ({ body: settled() }),
+      "POST /api/v2/change/rule-jobs/job-1/decisions": () => { compared = true; return { body: settled() }; },
+    }));
+    at("/m/change/rule-jobs/job-1");
+    expect(await screen.findByTestId("run-decisions")).toHaveTextContent("1 rule of this job may have been changed and is not proven");
+    expect(screen.queryByRole("button", { name: "Enable again" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Settle" })).not.toBeInTheDocument();
+    await press("Compare with the manager");
+    await press("Yes, compare");
+    expect(await screen.findByRole("button", { name: "Enable again" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Delete these rules" })).toBeInTheDocument();
+    expect(screen.getByTestId("run-done")).toHaveTextContent("Stopped: 1 rule disabled and proven");
+    expect(screen.queryByTestId("run-decisions")).not.toBeInTheDocument();
+    expect(calls.find((c) => c.path.endsWith("/decisions"))!.body).toEqual({ decision: "COMPARE", businessHoursConfirmed: false });
+  });
+
   it("says from which day a finished disable job may be deleted without a reason", async () => {
     running("DONE", { reason: "", rules: [rule(1, "PROVEN")], deleteDay: { installState: "INSTALLED", freeFrom: "2027-01-02T10:00:00Z" } });
     const first = at("/m/change/rule-jobs/job-1", "persona");

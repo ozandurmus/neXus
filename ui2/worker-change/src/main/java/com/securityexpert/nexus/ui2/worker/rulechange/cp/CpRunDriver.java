@@ -190,8 +190,10 @@ public final class CpRunDriver implements VendorDriver {
             Signed signed = signIn(batch, true, false);
             for (RuleCopies.RuleCopy copy : ordered(copies)) {
                 Compared result = Compared.NOT_READ;
+                Reply<CpRule> seen = null;
                 if (action != ApprovedJobs.Action.CREATE || created.containsKey(copy.ruleUid())) {
                     Reply<CpRule> now = read(signed, copy, false);
+                    seen = now;
                     if (now instanceof Reply.Accepted<CpRule> || notThere(now)) {
                         result = wanted(now, copy) ? Compared.WANTED_STATE
                                 : asCopied(now, copy) ? Compared.EARLIER_STATE : Compared.NEITHER;
@@ -203,7 +205,9 @@ public final class CpRunDriver implements VendorDriver {
                         frame.tell("check the lock of the rule", copy.ruleName(), "locked by another session");
                     }
                 }
-                frame.compared(batch.number(), copy, result);
+                if (frame.compared(batch.number(), copy, result)) {
+                    provenContent(batch, copy, seen);
+                }
             }
             signOut(signed);
         }

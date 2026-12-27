@@ -987,9 +987,34 @@ class PanRunDriverTest {
         execute("engine-1");
 
         assertEquals(JobStatus.UNCLEAR, records.job("job-1"));
-        assertEquals("COMPARE_WANTED_STATE", records.note("job-1", 1, job.batches().get(0).rules().get(0).uid()));
+        ApprovedRule rule = job.batches().get(0).rules().get(0);
+        assertEquals("COMPARE_WANTED_STATE", records.note("job-1", 1, rule.uid()));
+        statuses(job, RuleStatus.PROVEN);
         assertEquals(changes, changingRequests().size(), "reads only");
         assertEquals(JobState.COMPLETED, leases.state);
+
+        // Settled, then compared once more: the job stays stopped and nothing is sent.
+        assertTrue(records.moveJob("job-1", JobStatus.UNCLEAR, JobStatus.STOPPED, "SETTLED"));
+        records.decide("job-1", Decision.COMPARE);
+        execute("engine-1");
+        assertEquals(JobStatus.STOPPED, records.job("job-1"));
+        assertEquals(changes, changingRequests().size(), "reads only");
+        assertEquals(JobState.COMPLETED, leases.state);
+
+        // The unclear job left its lock on the device group; a person removes it on the manager before the next job.
+        assertEquals(Optional.of(ACCOUNT), panorama.configLockHolder(DG));
+        panorama.administrator("other-admin").unlock(DG);
+
+        // The follow-up is approved with what the comparison read. Its commit ends in time again.
+        panorama.jobLength(1);
+        ApprovedJob enable = new ApprovedJob("job-2", Action.ENABLE, RuleChangeVendor.PALO_ALTO, "manager-1",
+                "credential-1", new Settings(Optional.empty(), false, TestTimeouts.scaled(Duration.ofSeconds(60)), 5),
+                Optional.of("job-1"), List.of(new ApprovedBatch(1, DG,
+                        List.of(new ApprovedRule(rule.uid(), rule.name(), rule.rulebase(),
+                                records.proven.get(rule.uid()))))));
+        assertEquals(JobStatus.DONE, run(enable));
+        assertEquals(List.of(false, false, false, false, false), disabled());
+        statuses(enable, RuleStatus.PROVEN);
     }
 
     // ---- crash at every ledger row --------------------------------------------------------------------------------

@@ -32,6 +32,8 @@ public final class RuleChangeRunService {
 
     static final Duration DELETE_WAIT = Duration.ofDays(7);
     private static final Set<String> DECISIONS = Set.of("CONTINUE", "COMMIT_AGAIN", "TAKE_BACK", "COMPARE");
+    /** Rule states of a change that may have reached the manager and that a read can still prove. */
+    private static final Set<String> UNPROVEN = Set.of("INTENT", "WRITTEN", "UNCLEAR");
 
     private final RuleChangeJobService jobs;
     private final RuleChangeJobRepository records;
@@ -83,6 +85,20 @@ public final class RuleChangeRunService {
         if (!proven) return new DeleteRule("NOT_PROVEN_ON_FIREWALL", "NOT_PROVEN", null);
         Instant freeFrom = installed.plus(DELETE_WAIT);
         return new DeleteRule(now.isBefore(freeFrom) ? "WITHIN_7_DAYS" : null, "INSTALLED", freeFrom);
+    }
+
+    /**
+     * The accepted commit the delete rule counts from: none when a batch that holds proven rules has no accepted commit
+     * of its own (its rules were proven by a read alone), so another batch's commit never stands in for it.
+     */
+    static Optional<Instant> committedAt(Optional<Instant> lastAccepted, List<RuleChangeRunRepository.Request> requests,
+            List<RuleChangeRunRepository.RunRule> rules) {
+        Set<Integer> accepted = requests.stream()
+                .filter(row -> "COMMIT".equals(row.step()) && "ACCEPTED".equals(row.outcome()))
+                .map(RuleChangeRunRepository.Request::batch).collect(Collectors.toSet());
+        boolean withoutCommit = rules.stream()
+                .anyMatch(rule -> "PROVEN".equals(rule.state()) && !accepted.contains(rule.batch()));
+        return withoutCommit ? Optional.empty() : lastAccepted;
     }
 
     /** @param credentialReferenceId the account the person has chosen, or null */
@@ -202,7 +218,7 @@ public final class RuleChangeRunService {
                         approval.expiresAt().toString(), approval.used(), approval.revoked()),
                 batchViews, ruleViews, states,
                 (int) runs.requests(jobId).stream().filter(row -> row.outcome() == null).count(),
-                decisions(job.state(), batches, engineRuns), runViews, deleteDay(job, states));
+                decisions(job, rules, batches, engineRuns), runViews, deleteDay(job, states));
     }
 
     /** Null unless a finished disable job holds proven rules. */
@@ -230,10 +246,21 @@ public final class RuleChangeRunService {
         return unfinished ? List.of("COMMIT_AGAIN", "TAKE_BACK") : List.of("CONTINUE");
     }
 
+    static List<String> decisions(RuleChangeRunRepository.RunJob job, List<RuleChangeRunRepository.RunRule> rules,
+            List<RuleChangeRunRepository.Batch> batches, List<RuleChangeRunRepository.EngineRun> engineRuns) {
+        if (!"STOPPED".equals(job.state())) return decisions(job.state(), batches, engineRuns);
+        // A settled disable job may be compared again while a change it may have sent is not proven.
+        boolean open = "SETTLED".equals(job.stateReason()) && "DISABLE".equals(job.action()) && rules.stream()
+                .anyMatch(rule -> rule.state() != null && UNPROVEN.contains(rule.state()));
+        boolean comparing = engineRuns.stream().anyMatch(run -> "COMPARE".equals(run.kind()) && run.active());
+        return open && !comparing ? List.of("COMPARE") : List.of();
+    }
+
     public RuleChangeJobApi.RunView decide(String jobId, RuleChangeJobApi.DecisionRequest request, String actor) {
         if (request == null || request.decision() == null) throw new Refusal(400, "BODY_REQUIRED", null);
         var job = job(jobId);
-        if (!decisions(job.state(), runs.batches(jobId), runs.engineRuns(jobId)).contains(request.decision())) {
+        if (!decisions(job, runs.rules(jobId), runs.batches(jobId), runs.engineRuns(jobId))
+                .contains(request.decision())) {
             throw new Refusal(409, "DECISION_NOT_POSSIBLE", null);
         }
         String reason = reason(request.reason());
@@ -338,7 +365,8 @@ public final class RuleChangeRunService {
     private DeleteRule deleteRuleAfter(String jobId, String disableJobId) {
         Set<String> policies = records.find(jobId).orElseThrow().parts().stream()
                 .map(RuleChangeJobRepository.Part::policyId).collect(Collectors.toSet());
-        Optional<Instant> committed = runs.lastAcceptedCommit(disableJobId);
+        Optional<Instant> committed = committedAt(runs.lastAcceptedCommit(disableJobId), runs.requests(disableJobId),
+                runs.rules(disableJobId));
         return deleteRule(true, committed, committed.isPresent() ? installRows.apply(policies) : List.of(), windows.now());
     }
 

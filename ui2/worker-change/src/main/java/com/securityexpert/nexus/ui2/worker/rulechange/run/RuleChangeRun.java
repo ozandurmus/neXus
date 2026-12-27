@@ -92,7 +92,8 @@ public final class RuleChangeRun implements RuleChangeRunExecutor {
                 }
                 case RUNNING -> restart(frame, driver.open(frame));
                 case WAITING_FOR_PERSON -> decided(frame, driver);
-                case UNCLEAR -> {
+                // STOPPED: only the comparison of a settled job is answered by ApprovedJobs.
+                case UNCLEAR, STOPPED -> {
                     compare(claimed, frame, driver);
                     return;
                 }
@@ -253,8 +254,9 @@ public final class RuleChangeRun implements RuleChangeRunExecutor {
     }
 
     /**
-     * Contract section 4: the comparison a person asks for before settling an {@code UNCLEAR} job. Reads only; the job,
-     * its batches and its rule states stay as they are, and only the engine job ends.
+     * Contract section 4: the comparison a person asks for before settling an {@code UNCLEAR} job, or again for a settled
+     * one. Reads only; the job and its batches stay as they are, and only the engine job ends. A rule the job may have
+     * changed and that is seen in the wanted state becomes proven; every other rule keeps its state.
      */
     private void compare(ClaimedJob claimed, RunFrame frame, VendorDriver driver) {
         ApprovedJobs.ApprovedJob job = frame.job();
@@ -262,7 +264,7 @@ public final class RuleChangeRun implements RuleChangeRunExecutor {
             reject(claimed, "NO_COMPARISON_ASKED");
             return;
         }
-        frame.note("comparison of an unclear job: reading only, nothing that changes is sent");
+        frame.note("comparison with the manager: reading only, nothing that changes is sent");
         boolean complete = true;
         VendorDriver.VendorRun run = driver.open(frame);
         for (ApprovedJobs.ApprovedBatch batch : job.batches()) {

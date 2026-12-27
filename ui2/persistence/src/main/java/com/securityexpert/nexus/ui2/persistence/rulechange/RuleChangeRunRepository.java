@@ -379,7 +379,7 @@ public final class RuleChangeRunRepository {
     }
 
     /**
-     * A decision for a waiting job, or the comparison of an unclear one. It also ends an earlier request to cancel, which
+     * A decision for a waiting job, or the comparison of an unclear or a settled one. It also ends an earlier request to cancel, which
      * would otherwise stop the decided run before its first request.
      *
      * @return false when the job is not in that state or a decision is already on its way
@@ -388,9 +388,11 @@ public final class RuleChangeRunRepository {
             boolean businessHoursConfirmed, String actor) {
         String engineJobId = UUID.randomUUID().toString();
         return audited.inTransaction(actor, "rule_change_job_decide", db -> {
-            String state = "COMPARE".equals(decision) ? "UNCLEAR" : "WAITING_FOR_PERSON";
-            if (db.fetch("select 1 from rule_change_job where job_id = {0} and state = {1} for update",
-                    job.jobId(), state).isEmpty()
+            String where = "COMPARE".equals(decision)
+                    ? "(state = 'UNCLEAR' or state = 'STOPPED' and state_reason = 'SETTLED')"
+                    : "state = 'WAITING_FOR_PERSON'";
+            if (db.fetch("select 1 from rule_change_job where job_id = {0} and " + where + " for update",
+                    job.jobId()).isEmpty()
                     || !db.fetch("select 1 from rule_change_decision d join jobs j on j.job_id = d.engine_job_id "
                             + "where d.job_id = {0} and d.taken_at is null and j.state in ('REQUESTED', 'CLAIMED', "
                             + "'EXECUTING')", job.jobId()).isEmpty()) {
