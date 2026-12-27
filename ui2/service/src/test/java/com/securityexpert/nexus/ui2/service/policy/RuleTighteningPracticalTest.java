@@ -37,6 +37,8 @@ class RuleTighteningPracticalTest {
         final Set<String> off = new HashSet<>();
         long allowedPorts = 131_072;
         boolean timed = true;
+        RuleTightening.Limits limits = RuleTightening.Limits.DEFAULT;
+        Integer levelWork;
         List<Range> destinations = List.of(new Range(0, 0xffffffffL));
 
         Log row(long source, long destination, int port, int day, long count) {
@@ -62,8 +64,8 @@ class RuleTighteningPracticalTest {
                 @Override public Set<Long> firewallAddresses(Set<Long> among) { return firewall; }
                 @Override public Map<Long, Network> networksOf(Set<Long> addresses) { return networks; }
             };
-            return RuleTighteningPractical.evaluate(new RuleTighteningPractical.Options(facts, off), flows, daily, days, timed, box,
-                BigInteger.valueOf(allowedPorts), RuleTightening.Limits.DEFAULT, 99);
+            var options = levelWork == null ? new RuleTighteningPractical.Options(facts, off) : new RuleTighteningPractical.Options(facts, off, levelWork);
+            return RuleTighteningPractical.evaluate(options, flows, daily, days, timed, box, BigInteger.valueOf(allowedPorts), limits, 99);
         }
     }
 
@@ -265,6 +267,146 @@ class RuleTighteningPracticalTest {
         assertEquals(62, replay.get("learnedDays")); assertEquals(32, replay.get("replayedDays"));
         assertTrue((long) replay.get("practicalCut") <= (long) replay.get("exactCut"), replay.toString());
         assertEquals(answer, estate().run(), "equal input gives an equal answer");
+    }
+
+    private static Map<String, Object> level(Map<String, Object> answer, String id) {
+        return list(answer, "levels").stream().filter(l -> l.get("id").equals(id)).findFirst().orElseThrow();
+    }
+
+    @Test void exactWithoutNoiseIsTheExactRulesOfWhatTheFindingsKeep() {
+        var log = other(2).row(ip("192.0.2.1"), TARGET, 22, 0, 3);
+        log.firewall.add(TARGET);
+        var answer = log.run();
+        assertEquals(List.of("EXACT_CLEAN", "FEWEST"), list(answer, "levels").stream().map(l -> l.get("id")).toList());
+        var clean = level(answer, "EXACT_CLEAN");
+        assertEquals(1, clean.get("ruleCount")); assertEquals("0", clean.get("unobservedCombinations"));
+        var rule = list(clean, "rules").get(0);
+        assertEquals(List.of("192.0.2.200"), rule.get("source")); assertEquals(List.of("203.0.113.200"), rule.get("destination"));
+        assertEquals(List.of("tcp/8443"), rule.get("service")); assertEquals("0", rule.get("unobservedCombinations"));
+        assertEquals(1, clean.get("coveredFlows")); assertEquals(60L, clean.get("coveredCount"));
+        assertEquals(1, clean.get("leftOutFlows")); assertEquals(3L, clean.get("leftOutCount"));
+        assertEquals(List.of(), clean.get("reasons")); assertNull(clean.get("replay"));
+
+        log.off.add("FIREWALL_OWN_ADDRESS");
+        var kept = level(log.run(), "EXACT_CLEAN");
+        assertEquals(2, kept.get("ruleCount")); assertEquals(0, kept.get("leftOutFlows"));
+        assertTrue(kept.get("rules").toString().contains("203.0.113.10"));
+    }
+
+    @Test void aLevelWithNothingLeftSaysSo() {
+        var log = new Log().row(ip("192.0.2.1"), TARGET, 22, 0, 3);
+        log.firewall.add(TARGET);
+        var answer = log.run();
+        for (var level : list(answer, "levels")) {
+            assertEquals(List.of("ONLY_LEFT_OUT_FLOWS"), level.get("reasons")); assertEquals(0, level.get("ruleCount"));
+            assertEquals(1, level.get("leftOutFlows"));
+        }
+    }
+
+    /** One source reaches {@code addresses} servers of one network on tcp 443, all on one day. */
+    private static Log servers(int addresses, int prefix) {
+        var log = new Log();
+        for (int i = 0; i < addresses; i++) {
+            log.row(ip("192.0.2.1"), SERVERS + i * 2 + 1, 443, 0, 20);
+            log.networks.put(SERVERS + i * 2 + 1, new Network(SERVERS, prefix, false, "platform"));
+        }
+        return log;
+    }
+
+    @Test void fewestRulesWritesAKnownNetworkForThreeAddresses() {
+        var answer = servers(3, 24).run();
+        assertEquals("0", answer.get("unobservedCombinations"));
+        assertEquals(3, ((List<?>) list(answer, "rules").get(0).get("destination")).size());
+        var fewest = level(answer, "FEWEST");
+        assertEquals(List.of(), fewest.get("reasons"));
+        assertEquals(List.of("198.18.0.0/24"), list(fewest, "rules").get(0).get("destination"));
+        assertEquals("253", fewest.get("unobservedCombinations")); assertEquals("253", list(fewest, "rules").get(0).get("unobservedCombinations"));
+        assertEquals(3, fewest.get("coveredFlows")); assertEquals(60L, fewest.get("coveredCount"));
+        assertEquals("0", level(answer, "EXACT_CLEAN").get("unobservedCombinations"));
+        assertEquals("125", level(servers(3, 25).run(), "FEWEST").get("unobservedCombinations"));
+    }
+
+    @Test void aNetworkIsWrittenByFewestRulesOnlyWithinItsBounds() {
+        for (Log log : List.of(servers(2, 24), servers(3, 23)))
+            assertEquals("0", level(log.run(), "FEWEST").get("unobservedCombinations"));
+        for (String id : new String[]{"CHANGING_ADDRESSES:198.18.0.0/24", "CHANGING_ADDRESSES"}) {
+            var off = servers(3, 24);
+            off.off.add(id);
+            assertEquals("0", level(off.run(), "FEWEST").get("unobservedCombinations"));
+        }
+        var outside = servers(3, 24);
+        outside.destinations = List.of(new Range(SERVERS, SERVERS + 127));
+        var fewest = level(outside.run(), "FEWEST");
+        assertEquals(List.of(), fewest.get("reasons")); assertEquals("0", fewest.get("unobservedCombinations"));
+        // Three addresses, but only two of them on the same service.
+        var services = servers(2, 24).row(ip("192.0.2.1"), SERVERS + 5, 22, 0, 20);
+        services.networks.put(SERVERS + 5, new Network(SERVERS, 24, false, "platform"));
+        assertFalse(level(services.run(), "FEWEST").get("rules").toString().contains("/24"));
+    }
+
+    @Test void fewestRulesWritesASourceNetworkToo() {
+        var log = new Log();
+        for (int i = 0; i < 3; i++) {
+            log.row(CLIENTS + i * 2 + 1, TARGET, 443, 0, 20);
+            log.networks.put(CLIENTS + i * 2 + 1, new Network(CLIENTS, 24, false, "users"));
+        }
+        var fewest = level(log.run(), "FEWEST");
+        assertEquals(List.of("198.51.100.0/24"), list(fewest, "rules").get(0).get("source"));
+        assertEquals("253", fewest.get("unobservedCombinations"));
+    }
+
+    /** {@code pairs} sources that each reach a server of their own. */
+    private static Log diagonal(int pairs) {
+        var log = new Log();
+        for (int i = 0; i < pairs; i++) log.row(ip("192.0.2.1") + i * 2, SERVERS + i * 2, 443, 0, 20);
+        return log;
+    }
+
+    @Test void fewestRulesMergesUpToThreeQuartersUnobserved() {
+        var four = diagonal(4).run();
+        assertEquals(2, four.get("rulesPractical"));
+        assertEquals(1, level(four, "FEWEST").get("ruleCount"));
+        assertEquals("12", level(four, "FEWEST").get("unobservedCombinations"));
+        assertEquals(4, level(four, "EXACT_CLEAN").get("ruleCount"));
+        // Five would leave four of five unobserved in one rule.
+        assertEquals(2, level(diagonal(5).run(), "FEWEST").get("ruleCount"));
+        var off = diagonal(4);
+        off.off.add("SIMILAR_RULES");
+        assertEquals(4, level(off.run(), "FEWEST").get("ruleCount"));
+    }
+
+    @Test void aLevelThatPassesALimitSaysSoAndTheOthersAreShown() {
+        var log = diagonal(4);
+        log.limits = RuleTightening.Limits.DEFAULT.withMaxRules(1);
+        var answer = log.run();
+        assertEquals(List.of("RULE_LIMIT_EXCEEDED"), answer.get("reasons"));
+        assertEquals(List.of("RULE_LIMIT_EXCEEDED"), level(answer, "EXACT_CLEAN").get("reasons"));
+        assertEquals(List.of(), level(answer, "FEWEST").get("reasons"));
+        assertEquals(1, level(answer, "FEWEST").get("ruleCount"));
+
+        var budget = diagonal(5);
+        budget.levelWork = 1;
+        var short_ = budget.run();
+        assertEquals(List.of("ANALYSIS_BUDGET_EXCEEDED"), level(short_, "FEWEST").get("reasons"));
+        assertEquals(List.of(), level(short_, "FEWEST").get("rules"));
+        assertEquals(5, level(short_, "EXACT_CLEAN").get("ruleCount"));
+        assertEquals(3, short_.get("rulesPractical")); assertEquals(List.of(), short_.get("reasons"));
+    }
+
+    @Test void theLevelsOfTheRecordsCaseStandFromStrictToWide() {
+        var log = estate();
+        var answer = log.run();
+        var clean = level(answer, "EXACT_CLEAN"); var fewest = level(answer, "FEWEST");
+        assertEquals(List.of(), clean.get("reasons")); assertEquals(List.of(), fewest.get("reasons"));
+        assertEquals("0", clean.get("unobservedCombinations"));
+        assertTrue(new BigInteger((String) fewest.get("unobservedCombinations")).compareTo(new BigInteger((String) answer.get("unobservedCombinations"))) >= 0);
+        assertTrue((int) fewest.get("ruleCount") <= (int) answer.get("rulesPractical"));
+        for (var level : List.of(clean, fewest)) assertEquals(log.flows.size(), (int) level.get("coveredFlows") + (int) level.get("leftOutFlows"));
+        var replay = (Map<?, ?>) answer.get("replay");
+        var cleanReplay = (Map<?, ?>) clean.get("replay"); var fewestReplay = (Map<?, ?>) fewest.get("replay");
+        assertEquals(62, cleanReplay.get("learnedDays")); assertEquals(replay.get("replayedCount"), cleanReplay.get("replayedCount"));
+        assertTrue((long) cleanReplay.get("cut") >= (long) replay.get("exactCut"), cleanReplay.toString());
+        assertTrue((long) fewestReplay.get("cut") <= (long) replay.get("practicalCut"), fewestReplay.toString());
     }
 
     @Test void aBadRequestKeyIsRefused() {

@@ -69,3 +69,42 @@ without the flows the findings left out. `rules` is empty with a closed word in 
 
 Sending a practical proposal into a cleanup run: that contract states that both choices are exact, so it needs its own change. Until
 then the practical rules are exported as CSV.
+
+## Amendment 2026-12-27: two further levels
+
+RATIFIED (Product Owner, 2026-12-27: "Evet, başla" to the first part of the policy editing engine, and narrowing "in several levels";
+`PO_DECISION_RECORD_2026_12_27_POLICY_EDITING_ENGINE.md` section 2). The exact and the practical proposal keep their name, content
+and numbers, and the one shown first stays the same. On the screen the four stand from strict to wide: `Exact`,
+`Exact without noise`, `Practical`, `Fewest rules`.
+
+| Level | Id | Content |
+|---|---|---|
+| Exact without noise | `EXACT_CLEAN` | the exact synthesis of the relations left after the findings that leave traffic out, with the operator's switches; no network, no merging, no unobserved combination |
+| Fewest rules | `FEWEST` | the practical rules, widened by (a) and merged further by (b); the widest of the four |
+
+`Fewest rules`, on the relations the practical proposal keeps:
+
+- (a) Where at least 3 addresses of one known IPAM network were observed with the same service and the same opposite address, the
+  rules that hold those relations write the network instead of the addresses, on the source and on the destination side. The network
+  is never larger than /24 and lies wholly inside what the broad rule allows. A network the practical proposal already writes for
+  changing addresses stays written.
+- (b) Then the merging of `SIMILAR_RULES` with wider bounds: at most 75 percent unobserved combinations, or at most 500 while no more
+  than three quarters.
+
+(a) starts from the practical rules (before their rule and entry limits), so every step only widens a rule and `Fewest rules` allows
+everything `Practical` allows. A finding switched off stays off in every level: a switched-off network is not written by (a) either,
+and with `SIMILAR_RULES` off nothing is merged.
+
+Each level is checked from its written rules, not from the synthesis: nothing outside the broad rule and no kept relation lost, and
+for `Exact without noise` no unobserved combination. A failed check, a passed limit or a passed work budget gives that level no rules
+and a closed word; the others are still shown.
+
+The `practical` part of the answer carries one more key:
+
+```
+"levels": [{"id": "EXACT_CLEAN|FEWEST", "rules": [], "ruleCount": 0, "unobservedCombinations": "0", "coveredFlows": 0,
+            "coveredCount": 0, "leftOutFlows": 0, "leftOutCount": 0,
+            "replay": {"learnedDays": 62, "replayedDays": 32, "replayedCount": 0, "cut": 0}, "reasons": []}]
+```
+
+A rule has the shape of `practical.rules`. The levels are exported as CSV; only the exact proposal can be sent into a cleanup run.
