@@ -205,8 +205,8 @@ class RuleListResolverTest {
         rules.add(new Rule("p1", 0, UID_A, "zzrule-real", 1, true, "zzaction-real", "zzsection-real", "CP access layer"));
         var answer = resolve(null, "zzrule-real", UID_A, "zzunknown-typed", "zzrule-real");
 
-        String masked = new RuleListView(new TopologyNamePseudonymizer(new byte[32])).render(answer).toString();
-        String plain = new RuleListView(null).render(answer).toString();
+        String masked = new RuleListView(new TopologyNamePseudonymizer(new byte[32]), null).render(answer).toString();
+        String plain = new RuleListView(null, null).render(answer).toString();
 
         assertTrue(plain.contains("zzrule-real") && plain.contains("zzunknown-typed"), plain);
         assertFalse(masked.toLowerCase(java.util.Locale.ROOT).contains("zz"), masked);

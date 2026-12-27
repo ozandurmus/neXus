@@ -21,9 +21,12 @@ final class RuleChangeJobView {
 
     private final TopologyNamePseudonymizer names;
 
-    /** {@code names}: null for an unmasked answer. */
-    RuleChangeJobView(TopologyNamePseudonymizer names) {
+    private final Map<String, String> hostnames;
+
+    /** {@code names}: null for an unmasked answer. {@code hostnames}: see {@link ManagerName#of}. */
+    RuleChangeJobView(TopologyNamePseudonymizer names, Map<String, String> hostnames) {
         this.names = names;
+        this.hostnames = hostnames;
     }
 
     RuleChangeJobApi.JobSummary summary(RuleChangeJobRepository.Job job) {
@@ -81,8 +84,9 @@ final class RuleChangeJobView {
         return new RuleChangeJobApi.Cell(cell.count(), names == null ? cell.names() : null, cell.negated());
     }
 
-    private String manager(String name, String managerId) {
-        return names == null || name.isEmpty() ? name : names.maskDeviceName(name, null, managerId);
+    private String manager(String stored, String managerId) {
+        String name = ManagerName.of(hostnames, managerId, stored);
+        return names == null || ManagerName.NOT_KNOWN.equals(name) ? name : names.maskDeviceName(name, null, managerId);
     }
 
     private String container(String name) {

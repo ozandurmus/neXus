@@ -26,6 +26,9 @@ const vendorName = (vendor: string) => VENDORS[vendor] ?? vendor;
 // Built here, not in the JSX: the disabled-click lint would otherwise read a template as "any two words".
 const toggleLabel = (allowed: boolean, name: string) => `${allowed ? "Remove" : "Permit"} ${name}`;
 const switchLabel = (vendor: string, to: "on" | "off") => `Turn ${vendorName(vendor)} ${to}`;
+const notListed = (count: number) => count === 1
+  ? "1 manager without a stored policy is not listed."
+  : `${count} managers without a stored policy are not listed.`;
 const row = { display: "flex", gap: 1.5, alignItems: "center", flexWrap: "wrap" } as const;
 
 type Save = (work: () => Promise<unknown>) => void;
@@ -162,8 +165,10 @@ export function RuleChangeSettingsPage({ canPrepare }: { readonly canPrepare: bo
           {saveFailure ? <StatePanel variant="error" title="The change was not saved" body={saveFailure} /> : null}
           {!admin ? <Typography sx={{ ...TYPE.body, color: m3.onSurfaceVar }}>Only a security administrator changes these, except turning a switch off.</Typography> : null}
           <Switches settings={settings} admin={admin} busy={busy} save={save} />
-          {settings.managers.length === 0 ? <StatePanel variant="empty" title="No management server is registered" titleAs="h3" />
+          {settings.managers.length === 0 ? <StatePanel variant="empty" titleAs="h3"
+              title={settings.managers_without_policy ? "No management server with a stored policy" : "No management server is registered"} />
             : settings.managers.map((m) => <Manager key={m.device_id} manager={m} admin={admin} busy={busy} save={save} version={version} />)}
+          {settings.managers_without_policy ? <Typography sx={{ ...TYPE.body, color: m3.onSurfaceVar }}>{notListed(settings.managers_without_policy)}</Typography> : null}
         </>}
     </ScreenRoot>
   );

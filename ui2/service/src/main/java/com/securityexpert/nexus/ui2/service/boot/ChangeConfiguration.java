@@ -12,6 +12,7 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
 import com.securityexpert.nexus.ui2.persistence.TransactionBoundary;
+import com.securityexpert.nexus.ui2.persistence.device.DeviceRepository;
 import com.securityexpert.nexus.ui2.persistence.policy.PolicyRuleIndexRepository;
 import com.securityexpert.nexus.ui2.persistence.policy.PolicySnapshotRepository;
 import com.securityexpert.nexus.ui2.persistence.policy.RuleChangeJobRepository;
@@ -36,20 +37,21 @@ public class ChangeConfiguration {
 
     @Bean
     public RuleListService ruleListService(TransactionBoundary transactionBoundary,
-            ObjectProvider<TopologyNamePseudonymizer> names) {
+            ObjectProvider<TopologyNamePseudonymizer> names, ObjectProvider<DeviceRepository> devices) {
         return new RuleListService(new PolicyRuleIndexRepository(transactionBoundary), delivery(transactionBoundary),
-                names.getIfAvailable());
+                names.getIfAvailable(), hostnames(devices));
     }
 
     /** The stored policy of a job's check is the one the policy screens read; without that service no policy is readable. */
     @Bean
     public RuleChangeJobService ruleChangeJobService(TransactionBoundary transactionBoundary,
-            ObjectProvider<PolicyQueryService> policies, ObjectProvider<TopologyNamePseudonymizer> names) {
+            ObjectProvider<PolicyQueryService> policies, ObjectProvider<TopologyNamePseudonymizer> names,
+            ObjectProvider<DeviceRepository> devices) {
         return new RuleChangeJobService(new RuleChangeJobRepository(transactionBoundary),
                 new PolicyRuleIndexRepository(transactionBoundary), delivery(transactionBoundary), id -> {
                     var query = policies.getIfAvailable();
                     return query == null ? Optional.empty() : query.find(id);
-                }, names.getIfAvailable());
+                }, names.getIfAvailable(), hostnames(devices));
     }
 
     /** Without the artefact store key the rule copies cannot be read; everything else works. */
@@ -64,6 +66,18 @@ public class ChangeConfiguration {
                 new RuleChangeRunRepository(transactionBoundary), new RuleChangeSettingsRepository(transactionBoundary),
                 copies, installs::rowsForPackages, names.getIfAvailable(),
                 new JobWindowPolicy(Clock.systemUTC(), 360), RuleChangeLock.fromEnvironment());
+    }
+
+    /** The hostnames the Policy page names a policy source with; null without a device directory. */
+    private static Supplier<Map<String, String>> hostnames(ObjectProvider<DeviceRepository> devices) {
+        return () -> {
+            var repository = devices.getIfAvailable();
+            if (repository == null) return null;
+            var names = new HashMap<String, String>();
+            repository.listNameIdentities()
+                    .forEach(d -> d.hostname().ifPresent(h -> names.put(d.deviceId(), h)));
+            return names;
+        };
     }
 
     private static Supplier<Map<String, String>> delivery(TransactionBoundary transactionBoundary) {
