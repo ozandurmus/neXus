@@ -1,5 +1,5 @@
 # Project queue (generated — do not edit; run: py tools/delivery/project_queue.py render)
-Build: NXS-LOCAL-0427 · Track: PCP.x · Generated: 2026-12-27T13:07:59Z
+Build: NXS-LOCAL-0427 · Track: PCP.x · Generated: 2026-12-27T15:52:38Z
 
 ## Now
 - NXS-LOCAL-0427 — Policy Insights for Palo Alto in the read-only list and detail, ASA/FortiGate lookup and hygiene oracle tests, zone matrix evaluator oracle, Reports CLI parity, Script Execution repository PostgreSQL proof, aiview sweeps, log detection root cause G980 (automated_validated)
@@ -59,6 +59,7 @@ Build: NXS-LOCAL-0427 · Track: PCP.x · Generated: 2026-12-27T13:07:59Z
 - P1/planned splunk_rule_log_query
 - P1/planned system_log_template_census_run
 - P1/planned tdb_recurring_20aba4cb9a2d
+- P1/planned tdb_recurring_65e8bf1f0b8c
 - P1/planned tdb_recurring_d55ac86ead71
 - P1/planned tdb_recurring_eb2f90062a02
 - P1/planned tdb_recurring_ec4d4cc9ebb3
