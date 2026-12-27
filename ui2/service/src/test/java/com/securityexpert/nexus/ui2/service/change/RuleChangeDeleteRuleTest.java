@@ -60,6 +60,47 @@ class RuleChangeDeleteRuleTest {
     }
 
     @Test
+    void aSettledDisableJobWithUnprovenRulesMayBeComparedAgain() {
+        assertEquals(List.of("COMPARE"), settled("DISABLE", "SETTLED", "UNCLEAR", run("COMPARE", "COMPLETED")));
+        assertEquals(List.of("COMPARE"), settled("DISABLE", "SETTLED", "WRITTEN"));
+        assertEquals(List.of(), settled("DISABLE", "SETTLED", "UNCLEAR", run("COMPARE", "EXECUTING")));
+        // Proven or never sent: nothing a read could still prove.
+        assertEquals(List.of(), settled("DISABLE", "SETTLED", "PROVEN"));
+        assertEquals(List.of(), settled("DISABLE", "SETTLED", "SKIPPED"));
+        assertEquals(List.of(), settled("DISABLE", "TAKEN_BACK", "UNCLEAR"));
+        assertEquals(List.of(), settled("DELETE", "SETTLED", "UNCLEAR"));
+    }
+
+    private static List<String> settled(String action, String reason, String ruleState,
+            RuleChangeRunRepository.EngineRun... runs) {
+        var job = new RuleChangeRunRepository.RunJob("job", action, "STOPPED", 1, "d", 1, 1, "", "GO_ON", 30, 5,
+                null, 1, "manager", null, false, reason);
+        return RuleChangeRunService.decisions(job, List.of(rule(1, ruleState)), List.of(), List.of(runs));
+    }
+
+    private static RuleChangeRunRepository.RunRule rule(int batch, String state) {
+        return new RuleChangeRunRepository.RunRule(batch, 1, 1, "uid", "rule", "access", "layer", "manager", "d1",
+                "CP", "d", state, null, null);
+    }
+
+    private static RuleChangeRunRepository.Request commit(int batch, String outcome) {
+        return new RuleChangeRunRepository.Request(batch, "job", batch, "", "COMMIT", false, 0, "sha", outcome, "",
+                COMMIT);
+    }
+
+    @Test
+    void anEarlierBatchesCommitNeverStandsInForRulesProvenByAReadAlone() {
+        var last = Optional.of(COMMIT);
+        var both = List.of(rule(1, "PROVEN"), rule(2, "PROVEN"));
+        assertEquals(last, RuleChangeRunService.committedAt(last,
+                List.of(commit(1, "ACCEPTED"), commit(2, "ACCEPTED")), both));
+        assertEquals(Optional.empty(), RuleChangeRunService.committedAt(last,
+                List.of(commit(1, "ACCEPTED"), commit(2, "UNCLEAR")), both));
+        assertEquals(last, RuleChangeRunService.committedAt(last, List.of(commit(1, "ACCEPTED")),
+                List.of(rule(1, "PROVEN"), rule(2, "UNCLEAR"))));
+    }
+
+    @Test
     void theSevenDayTable() {
         var installed = List.of(row("INSTALLED", INSTALL));
         Instant week = INSTALL.plus(Duration.ofDays(7));

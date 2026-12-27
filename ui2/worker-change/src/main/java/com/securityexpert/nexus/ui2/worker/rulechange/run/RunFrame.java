@@ -100,10 +100,16 @@ public final class RunFrame {
     }
 
     /** The result of the comparison, kept as the rule's note; the rule's state stays as it is. */
-    public void compared(int batch, RuleCopies.RuleCopy copy, VendorDriver.Compared result) {
-        states.setRule(job.jobId(), batch, copy.ruleUid(), states.rule(job.jobId(), batch, copy.ruleUid()),
+    public boolean compared(int batch, RuleCopies.RuleCopy copy, VendorDriver.Compared result) {
+        RunStates.RuleStatus was = states.rule(job.jobId(), batch, copy.ruleUid());
+        // Only a change this job may have sent can be proven by a read: a rule never written stays as it is.
+        boolean proven = result == VendorDriver.Compared.WANTED_STATE && (was == RunStates.RuleStatus.INTENT
+                || was == RunStates.RuleStatus.WRITTEN || was == RunStates.RuleStatus.UNCLEAR
+                || was == RunStates.RuleStatus.PROVEN);
+        states.setRule(job.jobId(), batch, copy.ruleUid(), proven ? RunStates.RuleStatus.PROVEN : was,
                 "COMPARE_" + result.name());
         tell("compare the rule with what the job wanted and what it was", copy.ruleName(), result.name());
+        return proven;
     }
 
     boolean cancelled() {

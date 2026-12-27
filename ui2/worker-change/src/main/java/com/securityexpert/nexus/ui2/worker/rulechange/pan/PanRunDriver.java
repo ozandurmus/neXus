@@ -190,8 +190,12 @@ public final class PanRunDriver implements VendorDriver {
                 boolean earlier = views.stream().allMatch(view -> PanRuleState.done(action, true,
                         PanRuleState.find(view.get(position(copy.rulebase())), copy.ruleName()), copy,
                         wantedText(copy, true)));
-                frame.compared(batch.number(), copy, wanted ? Compared.WANTED_STATE
-                        : earlier ? Compared.EARLIER_STATE : Compared.NEITHER);
+                if (frame.compared(batch.number(), copy, wanted ? Compared.WANTED_STATE
+                        : earlier ? Compared.EARLIER_STATE : Compared.NEITHER)) {
+                    // The running view, as the run's own proof reads it.
+                    provenContent(batch, copy, PanRuleState.find(views.get(
+                            PanRuleChangeClient.View.RUNNING.ordinal()).get(position(copy.rulebase())), copy.ruleName()));
+                }
             }
         }
 
@@ -672,13 +676,7 @@ public final class PanRunDriver implements VendorDriver {
                 rule(batch, copy.ruleUid(), done ? RuleStatus.PROVEN : RuleStatus.UNCLEAR,
                         done ? "" : "NOT_IN_RUNNING");
                 if (done) {
-                    // What a follow-up job starts from: the running rule, or for a delete the rule that was stored.
-                    // The same digest the follow-up's approval is compared with.
-                    (action == ApprovedJobs.Action.DELETE
-                            ? Optional.of(PanRule.fromStoredCopy(copy.content(), copy.order())) : found)
-                            .flatMap(PanRule::comparisonDigest)
-                            .ifPresent(digest -> frame.states().provenContent(jobId, batch.number(), copy.ruleUid(),
-                                    digest));
+                    provenContent(batch, copy, found);
                 }
                 all &= done;
             }
@@ -686,6 +684,15 @@ public final class PanRunDriver implements VendorDriver {
             frame.note(all && rest ? "running configuration proven for " + written.size() + " rules"
                     : "the running configuration is not as expected");
             return all && rest;
+        }
+
+        /** What a follow-up job starts from: the running rule, or for a delete the rule that was stored. */
+        private void provenContent(ApprovedBatch batch, RuleCopies.RuleCopy copy, Optional<PanRule> running) {
+            // The same digest the follow-up's approval is compared with.
+            (action == ApprovedJobs.Action.DELETE
+                    ? Optional.of(PanRule.fromStoredCopy(copy.content(), copy.order())) : running)
+                    .flatMap(PanRule::comparisonDigest)
+                    .ifPresent(digest -> frame.states().provenContent(jobId, batch.number(), copy.ruleUid(), digest));
         }
 
         /**

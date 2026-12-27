@@ -49,7 +49,7 @@ public final class DatabaseRunRecords implements ApprovedJobs, ChangeLedger, Rul
         boolean started = approved.used()
                 && (job.state().equals("RUNNING") || job.state().equals("WAITING_FOR_PERSON"));
         // A comparison a person asked for reads with the approval the run used.
-        boolean comparing = approved.used() && job.state().equals("UNCLEAR")
+        boolean comparing = approved.used() && comparable(job.state(), job.stateReason())
                 && runs.decisionOfEngineJob(engineJobId).filter("COMPARE"::equals).isPresent();
         if (!(started || comparing || approved.open() && job.state().equals("APPROVED"))) return Optional.empty();
         List<RuleChangeRunRepository.RunRule> rules = runs.rules(job.jobId());
@@ -74,6 +74,11 @@ public final class DatabaseRunRecords implements ApprovedJobs, ChangeLedger, Rul
                 "PAN".equals(rules.get(0).vendor()) ? RuleChangeVendor.PALO_ALTO : RuleChangeVendor.CHECK_POINT,
                 job.managerDeviceId(), approved.credentialReferenceId(), settings,
                 Optional.ofNullable(job.sourceJobId()), approvedBatches));
+    }
+
+    /** The job states a person may ask to compare in: unclear, or settled after that. */
+    static boolean comparable(String state, String stateReason) {
+        return state.equals("UNCLEAR") || state.equals("STOPPED") && "SETTLED".equals(stateReason);
     }
 
     @Override

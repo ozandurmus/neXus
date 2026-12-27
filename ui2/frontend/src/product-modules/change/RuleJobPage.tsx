@@ -147,6 +147,8 @@ export function RuleJobPage({ jobId, canPrepare }: { readonly jobId: string; rea
         <>
           {state === "WAITING_FOR_PERSON" || state === "UNCLEAR" ? <RunDecisions jobId={jobId} run={run} onRun={setRun} /> : null}
           {state === "DONE" || state === "STOPPED" || state === "CANCELLED" ? <RunDone view={view} run={run} canPrepare={canPrepare} /> : null}
+          {state === "STOPPED" && (run.decisions.includes("COMPARE") || (run.runs ?? []).some((r) => r.kind === "COMPARE" && r.status === "ACTIVE"))
+            ? <RunDecisions jobId={jobId} run={run} onRun={setRun} /> : null}
           <RunWatch view={view} run={run} canExport={canPrepare} />
           <Box>
             <M3Button emphasis="text" onClick={() => setListShown((v) => !v)}>{listShown ? "Hide the checked list" : "Show the checked list"}</M3Button>

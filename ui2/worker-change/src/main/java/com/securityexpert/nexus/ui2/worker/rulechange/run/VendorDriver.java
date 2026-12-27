@@ -37,8 +37,9 @@ public interface VendorDriver {
         boolean inspect(ApprovedJobs.ApprovedBatch batch);
 
         /**
-         * For an {@code UNCLEAR} job a person asked to compare: reads only, sends nothing that changes and marks each
-         * rule that has a stored copy through {@link RunFrame#compared}. No state changes.
+         * For an {@code UNCLEAR} or settled job a person asked to compare: reads only, sends nothing that changes and
+         * marks each rule that has a stored copy through {@link RunFrame#compared}. Where that says the rule is proven,
+         * its content is recorded as after the run's own proof. No job or batch state changes.
          */
         void compare(ApprovedJobs.ApprovedBatch batch);
 
