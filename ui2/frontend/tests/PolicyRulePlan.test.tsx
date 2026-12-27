@@ -348,7 +348,7 @@ describe("states and exports", () => {
   });
 });
 
-describe("the Plan and Findings tabs of the Policy screen", () => {
+describe("the Policy Insights and Rule improvements tabs of the Policy screen", () => {
   const policy = { id: "p1", sourceId: "s1", sourceName: "MGR-BRAVO-01", vendor: "CP", containerId: "c1", containerName: "DOM-TANGO-01", name: "POL-TANGO-01",
     collectedAt: "2026-12-26T09:38:00Z", artefactRef: "artifact-1", targets: [] };
   const serve = () => {
@@ -378,40 +378,59 @@ describe("the Plan and Findings tabs of the Policy screen", () => {
   const tab = (name: string) => screen.getByRole("tab", { name });
   const address = () => new URLSearchParams(window.location.search);
 
-  it("opens the Plan for the old Rule decisions address", async () => {
+  it.each(["improvements", "plan"])("opens Rule improvements, with its one line, for tab=%s", async slug => {
+    serve();
+    open(`/?screen=policy&tab=${slug}&policy_id=p1`);
+    await table("Disable");
+    expect(tab("Rule improvements")).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByText("Extra: what could be made better, one proposal per rule. The findings are in Policy Insights.")).toBeInTheDocument();
+  });
+
+  it.each(["insights", "findings", "hygiene"])("opens Policy Insights for tab=%s", async slug => {
+    serve();
+    open(`/?screen=policy&tab=${slug}&policy_id=p1`);
+    await screen.findByRole("region", { name: "Action queues" });
+    expect(tab("Policy Insights")).toHaveAttribute("aria-selected", "true");
+    fireEvent.click(tab("Rule improvements"));
+    expect(address().get("tab")).toBe("improvements");
+    fireEvent.click(tab("Policy Insights"));
+    expect(address().get("tab")).toBe("insights");
+  });
+
+  it("opens Rule improvements for the old Rule decisions address", async () => {
     serve();
     open("/?screen=policy&tab=insights&policy_id=p1&queue=decisions");
     await table("Disable");
-    expect(tab("Plan")).toHaveAttribute("aria-selected", "true");
-    fireEvent.click(tab("Findings"));
-    expect(tab("Findings")).toHaveAttribute("aria-selected", "true");
-    expect(address().get("tab")).toBe("findings");
+    expect(tab("Rule improvements")).toHaveAttribute("aria-selected", "true");
+    fireEvent.click(tab("Policy Insights"));
+    expect(tab("Policy Insights")).toHaveAttribute("aria-selected", "true");
+    expect(address().get("tab")).toBe("insights");
     expect(address().get("queue")).toBeNull();
     await screen.findByRole("region", { name: "Action queues" });
     expect(document.querySelector('[data-queue-card="decisions"]')).toBeNull();
   });
 
-  it("opens Findings for any other Insights address, on the same queue", async () => {
+  it("opens Policy Insights for any other Insights address, on the same queue", async () => {
     serve();
     open("/?screen=policy&tab=insights&policy_id=p1&queue=unused");
     await screen.findByRole("region", { name: "Action queues" });
-    expect(tab("Findings")).toHaveAttribute("aria-selected", "true");
+    expect(tab("Policy Insights")).toHaveAttribute("aria-selected", "true");
     expect(document.querySelector('[data-queue-card="unused"]')).toHaveAttribute("aria-pressed", "true");
   });
 
-  it("leads from a rule of the Plan to its queue and keeps the ticked rules on the way back", async () => {
+  it("leads from a rule of Rule improvements to its queue and keeps the ticked rules on the way back", async () => {
     serve();
-    open("/?screen=policy&tab=plan&policy_id=p1");
+    open("/?screen=policy&tab=improvements&policy_id=p1");
     await table("Disable");
     pick(12);
     openLine(12);
     fireEvent.click(screen.getByRole("button", { name: "Open rule 12 in the unused queue" }));
     await screen.findByRole("region", { name: "Action queues" });
-    expect(tab("Findings")).toHaveAttribute("aria-selected", "true");
+    expect(tab("Policy Insights")).toHaveAttribute("aria-selected", "true");
     expect(address().get("queue")).toBe("unused");
     expect(address().get("insightRule")).toBe("r12");
     expect(document.querySelector('[data-queue-card="unused"]')).toHaveAttribute("aria-pressed", "true");
-    fireEvent.click(tab("Plan"));
+    fireEvent.click(tab("Rule improvements"));
     await table("Disable");
     expect(address().get("queue")).toBeNull();
     expect(screen.getByRole("checkbox", { name: "Pick rule 12" })).toBeChecked();

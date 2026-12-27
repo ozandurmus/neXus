@@ -198,7 +198,7 @@ function SendToApproval({ analysed, target, option, positions, gaps, portsMayCha
   if (runId) return <Alert severity="success" sx={{ mt: 1 }}
     action={openRun ? <Button size="small" color="inherit" onClick={() => openRun(runId)}>Open cleanup run</Button> : undefined}>
     Sent to approval: a cleanup run was created. Nothing was changed on the firewall.
-    {openRun ? null : " You find the run under Policy, Findings tab, Cleanup runs."}
+    {openRun ? null : " You find the run under Policy, Policy Insights tab, Cleanup runs."}
   </Alert>;
   return <>
     <Button size="small" variant="contained" sx={{ mt: 1, ml: 1 }} disabled={count === 0} onClick={() => { setError(""); setOpen(true); }}>Send to approval</Button>
