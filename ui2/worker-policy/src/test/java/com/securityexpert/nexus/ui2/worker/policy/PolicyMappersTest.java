@@ -42,6 +42,9 @@ class PolicyMappersTest {
         assertEquals(List.of("type=Log", "accounting=false", "alert=none", "per-connection=true", "per-session=false"), content.log());
         assertEquals(List.of("Policy Targets"), content.appliesTo());
         assertEquals(List.of("Any"), content.time());
+        // The masked policy view relies on it: Check Point stores the id of the time object, never its name.
+        assertEquals(List.of(ref("policy-1", "object", "any-1")), on.rule().extras().get("time"));
+        assertTrue(on.snapshot().objects().containsKey(on.rule().extras().get("time").get(0)));
         assertNotEquals(content.log(), StoredRuleContent.of(on.snapshot(), on.rule()).orElseThrow().log());
         var partial = storedRule("\"type\":\"log-01\"");
         assertTrue(StoredRuleContent.of(partial.snapshot(), partial.rule()).isEmpty(), "a setting that was not given is never equal");

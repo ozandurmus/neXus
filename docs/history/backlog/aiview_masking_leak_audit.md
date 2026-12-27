@@ -79,3 +79,5 @@ The stored gap ranges have no raw output path today (summary lists them as null 
 2026-12-18 (target pointer cleanup for GOV.ORCH.9 budget; full earlier target string preserved verbatim): PO 2026-09-22 proposal (separate masked...; sweep round 10 1c19b650 and 6f2d066c, round 12 a86d476c, hygiene.csv 6b6dc81d, advisories b583cef7, zone matrix witness refusal b164c55d, V271/V273 f90a8056, ZM-01 and zone gaps 091a1d94, packet compare and topology 8de7abf8, Infoblox grid summary b911aa07; automated only
 
 2026-12-24 backlog truth: waits for PO decision. Open children: live counts probe by the PO and the read-model decision.
+
+2026-12-27: masked policy view showed Cisco ASA and FortiGate schedule names (extras.time, also the stored history ref id). Fixed: time/schedule pass only as an object id of the same policy or a vendor word, else the schedule pseudonym. Check Point and Palo Alto store ids. Open, read from code, not proven: FortiGate extras.vpn holds the tunnel name and install-on/vpn/content still pass as references.
