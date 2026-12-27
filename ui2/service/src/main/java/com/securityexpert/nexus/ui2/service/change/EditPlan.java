@@ -1,0 +1,88 @@
+package com.securityexpert.nexus.ui2.service.change;
+
+import java.util.List;
+
+/**
+ * What an edit order would write, as {@link EditCompiler} computed it from stored data. Nothing in it was read from a manager
+ * now and nothing in it is stored or sent. It holds object names and addresses as the policy has them: a caller that shows
+ * it has to mask it.
+ *
+ * @param policyCollectedAt  when the stored policy was collected
+ * @param objectsCollectedAt the oldest stored object list of the policy's own domain that was read; null when there is none
+ * @param rules              the planned new rules, in the order of the operations; a refused rule is not among them
+ * @param newObjects         every object that would be created, once each
+ */
+record EditPlan(String policyCollectedAt, String objectsCollectedAt, List<RulePlan> rules, List<Label> labels,
+        List<NewObject> newObjects, List<Notice> warnings, List<Notice> refusals) {
+
+    EditPlan {
+        rules = List.copyOf(rules);
+        labels = List.copyOf(labels);
+        newObjects = List.copyOf(newObjects);
+        warnings = List.copyOf(warnings);
+        refusals = List.copyOf(refusals);
+    }
+
+    /** CANNOT_TELL: at least one entry could not be decided, so the rule is not yet writable as shown. */
+    enum RuleState {
+        TO_WRITE, ALREADY_THERE, CANNOT_TELL
+    }
+
+    enum EntryState {
+        FOUND, NEW, SAME, CANNOT_TELL
+    }
+
+    /**
+     * One new rule above its anchor. For {@code ALREADY_THERE}, {@code existing} is the rule that stands there, and name and
+     * comment are its own.
+     *
+     * @param action    the anchor's action
+     * @param track     the anchor's track: type and settings
+     * @param installOn the anchor's install-on names
+     */
+    record RulePlan(RuleState state, String name, String comment, String action, List<String> track,
+            List<String> installOn, List<Entry> source, List<Entry> destination, List<Entry> service, Place place,
+            Existing existing) {
+        RulePlan {
+            track = List.copyOf(track);
+            installOn = List.copyOf(installOn);
+            source = List.copyOf(source);
+            destination = List.copyOf(destination);
+            service = List.copyOf(service);
+        }
+    }
+
+    /** Directly above this rule; number and name are those of the stored policy, number is null when it has none. */
+    record Place(String anchorUid, Integer number, String name, String layer) {
+    }
+
+    record Existing(String uid, Integer number, String name) {
+    }
+
+    /**
+     * One entry of a cell. FOUND: an existing object ({@code name}, {@code uid}); {@code others} are further objects with the
+     * same value. NEW: {@code name} by format. SAME: the anchor's own cell, {@code anchorObjects} are its names.
+     * CANNOT_TELL: {@code name} is the wanted name and {@code why} says what is missing.
+     */
+    record Entry(EntryState state, String type, String value, String name, String uid, List<Other> others,
+            List<String> anchorObjects, String why) {
+        Entry {
+            others = List.copyOf(others);
+            anchorObjects = List.copyOf(anchorObjects);
+        }
+    }
+
+    record Other(String name, String uid) {
+    }
+
+    /** The comment the anchor would get; {@code changed} is false when the label already stands there. */
+    record Label(String anchorUid, Integer number, String name, String comment, boolean changed) {
+    }
+
+    record NewObject(String name, String type, String value) {
+    }
+
+    /** A warning or a refusal: a closed code, what it is about, and the reason in words. */
+    record Notice(String code, String subject, String text) {
+    }
+}
