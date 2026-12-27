@@ -15,11 +15,11 @@ import java.util.stream.IntStream;
 import org.junit.jupiter.api.Test;
 
 /**
- * The masked copy of a whole snapshot is built only for a query or a sort. The plain open of a policy answers exactly what it
- * answered with the copy: a query that matches every rule still takes that path, so it is the reference here.
+ * A masked view is built only for a query or a sort. The plain open of a policy answers exactly what it answers through that
+ * path: a query that matches every rule still takes it, so it is the reference here.
  */
 class PolicyPageMaskedCopyTest {
-    /** Every rule has a hit counter, so this matches all of them through the full masked copy. */
+    /** Every rule has a hit counter, so this matches all of them through the masked search path. */
     private static final String EVERY_RULE = "hits = 0 OR hits > 0";
     private final ObjectMapper mapper = new ObjectMapper();
 
@@ -78,7 +78,7 @@ class PolicyPageMaskedCopyTest {
             assertEquals(new Viewer().answer(snapshot, page, EVERY_RULE, false), new Viewer().answer(snapshot, page, "", false));
     }
 
-    @Test void thePlainMaskedAnswerCarriesTheSameLabelsAsThroughTheMaskedCopy() {
+    @Test void thePlainMaskedAnswerCarriesTheSameLabelsAsThroughTheSearchPath() {
         var snapshot = snapshot();
         var stored = PseudonymRegistry.inMemory();
         for (int page = 0; page < 3; page++)

@@ -52,7 +52,7 @@ final class PolicyRuleQuery {
      */
     static Predicate<Rule> compile(String query, Map<String, PolicyObject> objects, Map<String, PolicyObject> timeObjects,
             java.time.Instant now, String vendor, java.time.Duration horizon) {
-        if (!query.contains("=") && !query.contains(">") && !query.contains("<") && !query.matches("(?is).*\\b(AND|OR|NOT)\\b.*") && !query.contains("(") && !query.contains(")")) {
+        if (plain(query)) {
             String term = query.toLowerCase(Locale.ROOT);
             return r -> (r.name() + " " + r.comment()).toLowerCase(Locale.ROOT).contains(term);
         }
@@ -60,6 +60,22 @@ final class PolicyRuleQuery {
         Match match = parser.or(0);
         if (parser.pos != parser.tokens.size()) throw invalid();
         return rule -> match.test(rule) == Truth.YES;
+    }
+    /** A query without an operator or bracket is one text searched in the rule's name and comment. */
+    private static boolean plain(String query) {
+        return !query.contains("=") && !query.contains(">") && !query.contains("<") && !query.matches("(?is).*\\b(AND|OR|NOT)\\b.*") && !query.contains("(") && !query.contains(")");
+    }
+    /** The fields {@link #compile} reads from a rule for this query; a quoted value is never a field. */
+    static Set<String> fieldsRead(String query) {
+        if (query.isEmpty()) return Set.of();
+        if (plain(query)) return Set.of("name", "comment");
+        Set<String> read = new HashSet<>();
+        var matcher = TOKEN.matcher(query);
+        while (matcher.find()) {
+            String token = matcher.group(1).toLowerCase(Locale.ROOT);
+            if (FIELDS.contains(token)) read.add(token);
+        }
+        return read;
     }
     private Match or(int depth) {
         Match result = and(depth);

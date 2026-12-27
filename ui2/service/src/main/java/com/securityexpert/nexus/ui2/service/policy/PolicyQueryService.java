@@ -1889,6 +1889,72 @@ public final class PolicyQueryService {
         var view = new PolicySnapshot(snapshot.metadata(), List.of(new PolicySnapshot.Section("", "", "", null, rules)), objects);
         return mapper.convertValue(PolicyPrivacy.mask(map(view), "", names, ips), PolicySnapshot.class);
     }
+    /**
+     * The AIView projection of only what the rule query and the sort read, with the values {@link PolicyPrivacy#mask} gives them
+     * in a whole snapshot. A rule or object field neither reads is left empty, never raw. The objects are masked in their stored order when the
+     * query reads cells (an address pseudonym can depend on the networks masked before it); a sort by a cell reads only the
+     * names of the objects that column names. {@code sort} is stripped, empty for none.
+     */
+    PolicySnapshot maskedSearchView(PolicySnapshot snapshot, String query, String sort) {
+        var fields = PolicyRuleQuery.fieldsRead(query);
+        boolean name = fields.contains("name") || sort.equals("name") || sort.equals("rule");
+        boolean hits = fields.contains("hits") || fields.contains("lasthit.days");
+        boolean cellTerms = !java.util.Collections.disjoint(fields, Set.of("source.ip", "destination.ip", "service", "application"));
+        Set<String> extraKeys = new LinkedHashSet<>();
+        if (fields.contains("zone.from")) extraKeys.add("from");
+        if (fields.contains("zone.to")) extraKeys.add("to");
+        if (fields.contains("user")) extraKeys.add("source-user");
+        if (!java.util.Collections.disjoint(fields, Set.of("expired", "time", "schedule", "expiring", "recurring")))
+            extraKeys.addAll(List.of("time", "schedule", "time-uncollected", "fgt-missing-default"));
+        Set<String> sortRefs = new HashSet<>();
+        List<PolicySnapshot.Section> sections = new ArrayList<>(snapshot.sections().size());
+        for (var section : snapshot.sections()) {
+            List<Rule> rules = new ArrayList<>(section.rules().size());
+            for (var rule : section.rules()) {
+                Cell column = switch (sort) {
+                    case "source" -> rule.source(); case "destination" -> rule.destination();
+                    case "service" -> rule.service(); case "application" -> rule.application(); default -> null;
+                };
+                if (column != null) sortRefs.addAll(column.refs());
+                Map<String, List<String>> extras = new LinkedHashMap<>();
+                for (String key : extraKeys) if (rule.extras().containsKey(key)) extras.put(key, rule.extras().get(key));
+                @SuppressWarnings("unchecked")
+                var safeExtras = extras.isEmpty() ? extras : (Map<String, List<String>>) maskedField("extras", extras);
+                PolicySnapshot.HitCounts counts = null;
+                if (hits && rule.hitCounts() != null) counts = new PolicySnapshot.HitCounts(rule.hitCounts().hits(), null,
+                    (String) maskedField("lastHit", rule.hitCounts().lastHit()), "", null, null, List.of());
+                rules.add(new Rule(rule.id(), "", rule.number(), name ? maskedRuleName(rule) : "", rule.enabled(),
+                    rule.source(), rule.destination(), rule.service(), rule.application(),
+                    fields.contains("action") ? (String) maskedField("action", rule.action()) : "", "",
+                    fields.contains("comment") ? (String) maskedField("comment", rule.comment()) : "", safeExtras, counts));
+            }
+            sections.add(new PolicySnapshot.Section(section.id(), "", "", section.parentRuleId(), rules));
+        }
+        Map<String, PolicyObject> objects = new LinkedHashMap<>();
+        snapshot.objects().forEach((id, object) -> {
+            if (cellTerms || sortRefs.contains(id)) objects.put(id, maskedObject(object, cellTerms));
+        });
+        return new PolicySnapshot(snapshot.metadata(), sections, objects);
+    }
+    private Object maskedField(String key, Object value) {
+        return ((Map<?, ?>) PolicyPrivacy.mask(java.util.Collections.singletonMap(key, value), "", names, ips)).get(key);
+    }
+    /** The rule number beside the name is what makes it a rule's name to the projection. */
+    private String maskedRuleName(Rule rule) {
+        Map<String, Object> row = new LinkedHashMap<>();
+        row.put("number", rule.number()); row.put("name", rule.name());
+        return (String) ((Map<?, ?>) PolicyPrivacy.mask(row, "", names, ips)).get("name");
+    }
+    /** {@code whole}: with the values and status a cell term reads; otherwise the name alone. The schedule is never read from it. */
+    @SuppressWarnings("unchecked")
+    private PolicyObject maskedObject(PolicyObject object, boolean whole) {
+        Map<String, Object> row = new LinkedHashMap<>();
+        row.put("name", object.name()); row.put("type", object.type());
+        if (whole) { row.put("values", object.values()); row.put("status", object.status()); }
+        var safe = (Map<String, Object>) PolicyPrivacy.mask(row, "", names, ips);
+        return new PolicyObject(object.id(), (String) safe.get("name"), (String) safe.get("type"), whole ? object.members() : List.of(),
+            whole ? (List<String>) safe.get("values") : List.of(), (String) safe.get("status"));
+    }
     /** The protected sites of the rule decisions; none is chosen until {@link ProtectedSitesService} feeds it. */
     private volatile java.util.function.Supplier<ProtectedSites> protectedSites = () -> ProtectedSites.NOT_SET;
     /** Production wiring of the V465 setting; absent in unit tests, which then read NOT_SET. */
@@ -2883,11 +2949,10 @@ public final class PolicyQueryService {
         if (!validLogState(logState)) throw new IllegalArgumentException("Invalid log state");
         var now = requestInstant();
         var hygiene = analysis(snapshot, days, now);
-        // Only a query or a sort reads names from the masked copy. Without either (the plain open) every rule matches, and
-        // masking the whole snapshot would hold two more copies of it and claim a label for every name in it.
+        // Only a query or a sort reads names. A masked caller's are matched and ordered on a masked view of just what they read.
         PolicySnapshot searchable = snapshot;
         if (masked && (!query.isEmpty() || sort != null && !sort.isBlank()))
-            searchable = mapper.convertValue(PolicyPrivacy.mask(map(snapshot), "", names, ips), PolicySnapshot.class);
+            searchable = maskedSearchView(snapshot, query, sort == null ? "" : sort.strip());
         // The names searched are the (masked) snapshot's; the schedule terms read the joined objects the Time column reads, at the one request instant.
         var predicate = PolicyRuleQuery.compile(query, searchable.objects(), joinedObjects(snapshot, hygiene), now, snapshot.metadata().vendor(), hygiene.expiringHorizon());
         Set<String> matches = searchable.sections().stream().flatMap(s -> s.rules().stream()).filter(predicate)
@@ -3037,7 +3102,7 @@ public final class PolicyQueryService {
      * {@code now} is the request's single instant (the one the query predicate was compiled at); {@code timeObjects} are the
      * unmasked objects the schedules resolve through (masking renames, it never changes a schedule).
      */
-    private static Comparator<Rule> ruleComparator(Map<String, Rule> searchableRules, Map<String, PolicyObject> objects,
+    static Comparator<Rule> ruleComparator(Map<String, Rule> searchableRules, Map<String, PolicyObject> objects,
             PolicyHygiene.Result hygiene, String sort, String order, java.time.Instant now,
             Map<String, PolicyObject> timeObjects, String vendor) {
         Comparator<Rule> tiebreak = Comparator.comparing(Rule::id);

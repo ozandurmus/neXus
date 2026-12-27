@@ -1008,6 +1008,24 @@
       "priority": "P2",
       "target": "",
       "note": ""
+    },
+    {
+      "id": "tdb_recurring_3dce6b0ad8f0",
+      "category": "technical_debt",
+      "title": "TDB-P1: IP search fails in a parallel plan (parallel-safe SQL function starts a subtransaction)",
+      "status": "done",
+      "priority": "P1",
+      "target": "",
+      "note": ""
+    },
+    {
+      "id": "tdb_recurring_6427f46aed4e",
+      "category": "technical_debt",
+      "title": "TDB-P1: PAN backup drops the endpoint port (always 443); keygen CONNECT_REFUSED leaves affected firewalls without backup",
+      "status": "done",
+      "priority": "P1",
+      "target": "",
+      "note": ""
     }
   ]
 }

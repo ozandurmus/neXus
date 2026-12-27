@@ -991,15 +991,6 @@
       "note": ""
     },
     {
-      "id": "tdb_recurring_6427f46aed4e",
-      "category": "technical_debt",
-      "title": "TDB-P1: PAN backup drops the endpoint port (always 443); keygen CONNECT_REFUSED leaves affected firewalls without backup",
-      "status": "planned",
-      "priority": "P1",
-      "target": "",
-      "note": ""
-    },
-    {
       "id": "tdb_recurring_d8bcdbf1af5d",
       "category": "technical_debt",
       "title": "TDB-P2: Panorama CLI running-config read still streaming at the fixed timeout; backup stored partial",
@@ -1021,15 +1012,6 @@
       "id": "tdb_recurring_eb2f90062a02",
       "category": "technical_debt",
       "title": "TDB-P1: ui2-service request handler runs out of Java heap; the request is not yet attributed (leading candidate: unguarded policy catalog reads that parse stored firewall configurations)",
-      "status": "planned",
-      "priority": "P1",
-      "target": "",
-      "note": ""
-    },
-    {
-      "id": "tdb_recurring_3dce6b0ad8f0",
-      "category": "technical_debt",
-      "title": "TDB-P1: IP search fails in a parallel plan (parallel-safe SQL function starts a subtransaction)",
       "status": "planned",
       "priority": "P1",
       "target": "",
