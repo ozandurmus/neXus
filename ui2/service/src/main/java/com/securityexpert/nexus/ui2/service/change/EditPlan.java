@@ -9,11 +9,12 @@ import java.util.List;
  *
  * @param policyCollectedAt  when the stored policy was collected
  * @param objectsCollectedAt the oldest stored object list of the policy's own domain that was read; null when there is none
- * @param rules              the planned new rules, in the order of the operations; a refused rule is not among them
+ * @param rules              the planned new rules, in the order of the operations; a refused rule is not among them,
+ *                           except one refused as wider than its anchor, which stays with that answer
  * @param newObjects         every object that would be created, once each
  */
 record EditPlan(String policyCollectedAt, String objectsCollectedAt, List<RulePlan> rules, List<Label> labels,
-        List<NewObject> newObjects, List<Notice> warnings, List<Notice> refusals) {
+        List<NewObject> newObjects, List<Notice> warnings, List<Notice> refusals, Total notWider) {
 
     EditPlan {
         rules = List.copyOf(rules);
@@ -39,10 +40,11 @@ record EditPlan(String policyCollectedAt, String objectsCollectedAt, List<RulePl
      * @param action    the anchor's action
      * @param track     the anchor's track: type and settings
      * @param installOn the anchor's install-on names
+     * @param notWider  whether the rule is proven not wider than its anchor
      */
     record RulePlan(RuleState state, String name, String comment, String action, List<String> track,
             List<String> installOn, List<Entry> source, List<Entry> destination, List<Entry> service, Place place,
-            Existing existing) {
+            Existing existing, Proof notWider) {
         RulePlan {
             track = List.copyOf(track);
             installOn = List.copyOf(installOn);
@@ -50,6 +52,17 @@ record EditPlan(String policyCollectedAt, String objectsCollectedAt, List<RulePl
             destination = List.copyOf(destination);
             service = List.copyOf(service);
         }
+    }
+
+    /**
+     * The answer of {@code Containment} for one rule: INSIDE, WIDER or CANNOT_TELL; {@code cell} is source, destination,
+     * service or other, null for INSIDE. {@code verdict} repeats {@code state} under the name the preview page reads.
+     */
+    record Proof(String state, String cell, String reason, String verdict) {
+    }
+
+    /** The answer for the whole plan: the worst of its rules and how many gave each; CANNOT_TELL when there is no rule. */
+    record Total(String state, int inside, int wider, int cannotTell) {
     }
 
     /** Directly above this rule; number and name are those of the stored policy, number is null when it has none. */

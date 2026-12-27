@@ -12,6 +12,7 @@ import java.util.Objects;
 import java.util.Set;
 
 import com.securityexpert.nexus.ui2.platform.policyedit.CellTerm;
+import com.securityexpert.nexus.ui2.platform.policyedit.Containment;
 import com.securityexpert.nexus.ui2.platform.policyedit.EditOperation;
 import com.securityexpert.nexus.ui2.platform.policyedit.EditOrder;
 import com.securityexpert.nexus.ui2.platform.policyedit.EditRefusal;
@@ -27,7 +28,8 @@ import com.securityexpert.nexus.ui2.policy.StoredRuleContent;
 /**
  * The plan of an edit order on the stored policy (PO_DECISION_RECORD_2026_12_27_POLICY_EDITING_ENGINE section 2): which
  * objects exist and which would be created, the names, the comments and the places. Pure: no database, no network, no
- * write. Check Point only. It does not prove that a new rule is not wider than its anchor.
+ * write. Check Point only. Every planned rule carries the answer whether it is proven not wider than its anchor
+ * ({@link EditContainment}); a wider one is refused.
  */
 final class EditCompiler {
 
@@ -49,6 +51,9 @@ final class EditCompiler {
     /** The names the plan already gives to new objects. */
     private final Map<String, EditObjectIndex.Key> plannedNames = new HashMap<>();
     private final Set<String> matched = new HashSet<>();
+    private final EditContainment containment;
+    /** One per anchor: its cells are read once for all the rules above it. */
+    private final Map<String, Containment> within = new HashMap<>();
 
     private EditCompiler(PolicySnapshot snapshot, EditObjectIndex objects, FormatRenderer renderer,
             String requestNumber) {
@@ -56,6 +61,7 @@ final class EditCompiler {
         this.objects = objects;
         this.renderer = renderer;
         this.requestNumber = requestNumber;
+        this.containment = new EditContainment(snapshot, objects);
     }
 
     /**
@@ -85,7 +91,7 @@ final class EditCompiler {
 
     private static EditPlan refused(PolicySnapshot snapshot, String code, String subject, String text) {
         return new EditPlan(snapshot.metadata().collectedAt(), null, List.of(), List.of(), List.of(), List.of(),
-                List.of(new EditPlan.Notice(code, subject, text)));
+                List.of(new EditPlan.Notice(code, subject, text)), EditContainment.total(List.of()));
     }
 
     private EditPlan run(EditOrder order, Map<String, String> labels) {
@@ -111,7 +117,11 @@ final class EditCompiler {
                 EditPlan.RulePlan plan = rule(add, anchor, n);
                 if (plan != null) {
                     rules.add(plan);
-                    withRule.add(uid);
+                    if (wider(plan.notWider())) {
+                        refuse("WIDER_THAN_OLD_RULE", plan.name(), plan.notWider().reason());
+                    } else {
+                        withRule.add(uid);
+                    }
                 }
             } catch (EditRefusedException refusal) {
                 refuse(refusal.reason() == EditRefusal.DOES_NOT_FIT ? "DOES_NOT_FIT" : refusal.reason().name(), uid,
@@ -143,7 +153,7 @@ final class EditCompiler {
             }
         }
         return new EditPlan(snapshot.metadata().collectedAt(), objects.collectedAt(), rules, labelled,
-                List.copyOf(created.values()), List.copyOf(warnings), List.copyOf(refusals));
+                List.copyOf(created.values()), List.copyOf(warnings), List.copyOf(refusals), EditContainment.total(rules));
     }
 
     // ---- the anchor ----
@@ -232,7 +242,10 @@ final class EditCompiler {
 
     // ---- one new rule ----
 
-    /** Null when the rule is refused; its refusal is then recorded and it brings no object. */
+    /**
+     * Null when the rule is refused for a name; its refusal is then recorded. A refused rule, also a wider one, brings no
+     * object.
+     */
     private EditPlan.RulePlan rule(EditOperation.AddRule add, Anchor anchor, int n) {
         var place = new EditPlan.Place(anchor.rule().uuid(), number(anchor.rule()), anchor.rule().name(), anchor.layer());
         List<List<CellTerm>> cells = List.of(sorted(add.source()), sorted(add.destination()), sorted(add.service()));
@@ -268,22 +281,28 @@ final class EditCompiler {
         }
         if (taken) return null;
         var content = anchor.content();
+        Containment proof = within.computeIfAbsent(anchor.rule().uuid(),
+                uid -> Containment.within(containment.old(anchor.rule(), content)));
         if (there != null) {
             return new EditPlan.RulePlan(EditPlan.RuleState.ALREADY_THERE, there.name(), there.comment(), content.action(),
                     content.log(), content.appliesTo(), entries.get(0), entries.get(1), entries.get(2), place,
-                    new EditPlan.Existing(there.uuid(), number(there), there.name()));
+                    new EditPlan.Existing(there.uuid(), number(there), there.name()),
+                    EditContainment.answer(proof.prove(containment.standing(there, anchor.rule()))));
         }
         String name = renderer.ruleName(VENDOR, anchor.rule().uuid(), n).text();
         String comment = renderer.newRuleComment(VENDOR, requestNumber).text();
         if (snapshot.sections().stream().flatMap(section -> section.rules().stream()).anyMatch(r -> name.equals(r.name()))) {
             warn("RULE_NAME_IN_USE", name, "A rule with this name already stands in the policy.");
         }
-        plannedNames.putAll(namesOfRule);
-        objectsOfRule.forEach(created::putIfAbsent);
+        var notWider = EditContainment.answer(proof.prove(containment.planned(entries, content)));
+        if (!wider(notWider)) {
+            plannedNames.putAll(namesOfRule);
+            objectsOfRule.forEach(created::putIfAbsent);
+        }
         boolean open = entries.stream().flatMap(List::stream).anyMatch(e -> e.state() == EditPlan.EntryState.CANNOT_TELL);
         return new EditPlan.RulePlan(open ? EditPlan.RuleState.CANNOT_TELL : EditPlan.RuleState.TO_WRITE, name, comment,
                 content.action(), content.log(), content.appliesTo(), entries.get(0), entries.get(1), entries.get(2), place,
-                null);
+                null, notWider);
     }
 
     private EditPlan.Entry same(PolicySnapshot.Cell cell) {
@@ -367,6 +386,10 @@ final class EditCompiler {
     }
 
     // ---- small ----
+
+    private static boolean wider(EditPlan.Proof proof) {
+        return Containment.State.WIDER.name().equals(proof.state());
+    }
 
     /** By type, then by number; a term given twice is one. */
     private static List<CellTerm> sorted(List<CellTerm> terms) {

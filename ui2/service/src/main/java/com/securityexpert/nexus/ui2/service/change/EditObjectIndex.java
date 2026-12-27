@@ -63,6 +63,7 @@ final class EditObjectIndex {
     private final Map<Key, List<Known>> different = new HashMap<>();
     private final Map<String, List<Key>> names = new HashMap<>();
     private final Map<String, Key> snapshotKeys = new HashMap<>();
+    private final Map<String, CpObjectInventory.Item> byUid = new HashMap<>();
     private final Set<Kind> complete = EnumSet.noneOf(Kind.class);
     private final String collectedAt;
 
@@ -108,6 +109,7 @@ final class EditObjectIndex {
             for (CpObjectInventory.Item item : inventory.objects()) {
                 if (!seen.add(item.uid())) continue;
                 inSnapshot.add(PolicySnapshot.ref(metadata.id(), "object", item.uid()));
+                index.byUid.put(item.uid(), item);
                 index.addListed(item);
             }
         }
@@ -140,7 +142,7 @@ final class EditObjectIndex {
     }
 
     /** The snapshot keeps the viewer's class, not the manager's type: the type is read from which values it holds. */
-    private static Key snapshotKey(PolicySnapshot.PolicyObject object) {
+    static Key snapshotKey(PolicySnapshot.PolicyObject object) {
         if (!"RESOLVED".equals(object.status())) return null;
         Map<String, String> values = values(object.values());
         if ("address".equals(object.type())) {
@@ -156,7 +158,7 @@ final class EditObjectIndex {
         return null;
     }
 
-    private static Key key(Kind kind, Map<String, String> values) {
+    static Key key(Kind kind, Map<String, String> values) {
         String value = switch (kind) {
             case HOST -> blank(values.get("ipv6-address")) ? values.get("ipv4-address") : null;
             case NETWORK -> network(values);
@@ -192,7 +194,7 @@ final class EditObjectIndex {
         return blank(first) || blank(last) ? null : first + "-" + last;
     }
 
-    private static Map<String, String> values(List<String> entries) {
+    static Map<String, String> values(List<String> entries) {
         Map<String, String> values = new HashMap<>();
         for (String entry : entries) {
             int colon = entry.indexOf(": ");
@@ -256,6 +258,11 @@ final class EditObjectIndex {
     /** The value of an object a stored rule refers to; null when the snapshot does not say it. */
     Key keyOfReference(String reference) {
         return snapshotKeys.get(reference);
+    }
+
+    /** The object of the stored lists with this UID, or null. */
+    CpObjectInventory.Item stored(String uid) {
+        return byUid.get(uid);
     }
 
     String collectedAt() {
