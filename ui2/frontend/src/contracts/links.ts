@@ -475,6 +475,9 @@ export const canonicalOperationsEntryHref = (
   handoff?: HandoffOptions,
 ): string => withHandoffParams(`/m/operations/${entry}`, handoff);
 
+/** The New job form of Rule changes. It takes no parameter: rule data never goes into an address. */
+export const ruleJobNewHref = (): string => "/m/change/rule-jobs/new";
+
 export const canonicalRecoveryEntryHref = (
   entry: "fleet" | "deviations" | "retention" | "jobs",
   handoff?: HandoffOptions,

@@ -6,6 +6,7 @@
 import type { PolicyCell, PolicyObject, RuleDecisionRow, RuleDecisionsPage } from "../../modules/policy/api";
 import { formatCount } from "../../ui-kit/format";
 import { formatStamp } from "../../ui-kit/time";
+import { RULE_JOB_MAX_LINES, type RuleJobHandover } from "../../contracts/ruleJobHandover";
 import { csvText } from "./offlineCsv";
 
 export type DisableQueue = "unused" | "shadowed";
@@ -294,4 +295,33 @@ export function pickedCsv(groups: ReturnType<typeof pickedGroups>): string {
     row["source-user"].join("; "), why, row.decisionCautions.map(cautionWords).join("; "),
     row.hits === null ? "UNKNOWN" : String(row.hits), row.lastHit ?? "", row.logged === true ? "yes" : row.logged === false ? "no" : "UNKNOWN"]));
   return `\uFEFF${csvText([header, ...lines])}\r\n`;
+}
+
+export interface PlanJob {
+  readonly label: string;
+  /** Why no job can be made; empty when it can. */
+  readonly blocked: string;
+  readonly handover: RuleJobHandover | null;
+}
+
+/** The rule change job of the picked rules: only those of the step Disable go, and never a cut list. */
+export function planJob(groups: ReturnType<typeof pickedGroups>, policyId: string, protectedSites: string): PlanJob {
+  const rules = groups.find(group => group.list.id === DISABLE.id)?.rules ?? [];
+  const others = groups.reduce((total, group) => total + group.rules.length, 0) - rules.length;
+  const label = rules.length > 0 && others > 0
+    ? `Disable job with ${rulesWords(rules.length)}; ${formatCount(others)} picked ${others === 1 ? "rule" : "rules"} of other steps ${others === 1 ? "stays" : "stay"} here`
+    : "Create rule change job";
+  const noUid = rules.filter(({ row }) => !row.ruleUid).length;
+  const blocked = rules.length === 0 ? "No picked rule is in the step Disable."
+    : noUid > 0 ? `${rulesWords(noUid)} of the step Disable ${noUid === 1 ? "has" : "have"} no UID. Untick ${noUid === 1 ? "it" : "them"} to make a job.`
+    : rules.length > RULE_JOB_MAX_LINES ? `A job holds at most ${formatCount(RULE_JOB_MAX_LINES)} rules and ${formatCount(rules.length)} of the step Disable are picked. Pick fewer.`
+    : "";
+  const cautioned = (code: string) => rules.filter(({ row }) => row.decisionCautions.includes(code)).length;
+  return {
+    label, blocked,
+    handover: blocked ? null : {
+      policyId, ruleUids: rules.map(({ row }) => row.ruleUid as string),
+      confirmInLogs: cautioned("CONFIRM_IN_LOGS"), usedNearThreshold: cautioned("USED_NEAR_THRESHOLD"), protectedSites,
+    },
+  };
 }

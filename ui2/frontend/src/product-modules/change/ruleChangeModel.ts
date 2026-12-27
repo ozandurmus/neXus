@@ -1,8 +1,9 @@
 /** Rule changes: the words and the small calculations of the screens (design RULE_CHANGE_JOBS_DESIGN_2026_12_26.md). */
 import type { ApiError } from "../../auth/apiClient";
+import { RULE_JOB_MAX_LINES } from "../../contracts/ruleJobHandover";
 import type { RuleJobCell, RuleJobEstimate, RuleJobItem, RuleWarningClass } from "../../modules/change/api";
 
-export const MAX_LINES = 2000;
+export const MAX_LINES = RULE_JOB_MAX_LINES;
 export const RULE_JOBS_PATH = "/m/change/rule-jobs";
 export const ruleJobPath = (jobId: string) => `${RULE_JOBS_PATH}/${encodeURIComponent(jobId)}`;
 

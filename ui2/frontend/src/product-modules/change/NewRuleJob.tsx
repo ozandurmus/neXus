@@ -10,6 +10,7 @@ import ToggleButtonGroup from "@mui/material/ToggleButtonGroup";
 import Typography from "@mui/material/Typography";
 
 import { navigateTo } from "../../app-shell/urlParams";
+import { dropRuleJobHandover, peekRuleJobHandover, type RuleJobHandover } from "../../contracts/ruleJobHandover";
 import { createRuleJob, resolveRuleList, type RuleJobAction, type RuleListAnswer } from "../../modules/change/api";
 import { m3 } from "../../theme/m3Theme";
 import { TYPE } from "../../theme/tokens";
@@ -17,7 +18,7 @@ import { M3Button } from "../../ui-kit/M3Widgets";
 import { ScreenHeader, ScreenRoot } from "../../ui-kit/ScreenLayout";
 import { StatePanel } from "../../ui-kit/States";
 import { PolicyChoice, StepBar, cardSx } from "./RuleJobParts";
-import { MAX_LINES, RULE_JOBS_PATH, errorText, ruleJobPath } from "./ruleChangeModel";
+import { MAX_LINES, RULE_JOBS_PATH, errorText, plural, ruleJobPath } from "./ruleChangeModel";
 import { readRuleList } from "./ruleListFile";
 
 const two = (n: number) => String(n).padStart(2, "0");
@@ -30,10 +31,17 @@ const number = (text: string) => (text.trim() === "" ? undefined : Math.trunc(Nu
 /** The whole new job on one page: name, action, the pasted list with the policy found, the settings, one button. */
 export function NewRuleJob({ canPrepare }: { readonly canPrepare: boolean }) {
   const [name, setName] = useState(defaultName);
+  // Read once, when the form opens, then dropped: a reload shows the empty form.
+  const [handover] = useState(peekRuleJobHandover);
+  useEffect(dropRuleJobHandover, []);
   const [action, setAction] = useState<RuleJobAction>("DISABLE");
-  const [list, setList] = useState("");
+  const [list, setList] = useState(() => handover?.ruleUids.join("\n") ?? "");
   const [fileNote, setFileNote] = useState<string | null>(null);
-  const [candidateId, setCandidateId] = useState<string | undefined>(undefined);
+  const [candidateId, setCandidateId] = useState<string | undefined>(handover?.policyId);
+  // The plan's policy stays chosen only when the list resolves to it and to nothing else.
+  const [proposal, setProposal] = useState<string | undefined>(handover?.policyId);
+  const [proposalNote, setProposalNote] = useState<string | null>(null);
+  const [fromPlan, setFromPlan] = useState<RuleJobHandover | null>(handover);
   const [found, setFound] = useState<RuleListAnswer | null>(null);
   const [finding, setFinding] = useState(false);
   const [findFailure, setFindFailure] = useState<string | null>(null);
@@ -59,14 +67,31 @@ export function NewRuleJob({ canPrepare }: { readonly canPrepare: boolean }) {
     setFindFailure(null);
     if (count === 0 || count > MAX_LINES) { setFinding(false); return; }
     setFinding(true);
+    const proposed = proposal !== undefined && proposal === candidateId ? proposal : undefined;
+    const withdraw = (note: string) => { setProposal(undefined); setCandidateId(undefined); setProposalNote(note); };
     const timer = setTimeout(() => {
       resolveRuleList(lines, candidateId).then(
-        (answer) => { if (current === sequence.current) { setFound(answer); setFinding(false); } },
-        (error) => { if (current === sequence.current) { setFindFailure(errorText(error)); setFinding(false); } },
+        (answer) => {
+          if (current !== sequence.current) return;
+          if (proposed && !(answer.candidates.length === 1 && answer.candidates[0].candidateId === proposed)) {
+            withdraw(answer.candidates.some((c) => c.candidateId === proposed)
+              ? "More than the plan's policy holds these rules, so the policy of the plan is not chosen for you."
+              : "These rules do not resolve to the policy of the plan.");
+            return;
+          }
+          setFound(answer);
+          setFinding(false);
+        },
+        (error) => {
+          if (current !== sequence.current) return;
+          if (proposed) { withdraw("The list could not be looked up with the policy of the plan, so it is not chosen."); return; }
+          setFindFailure(errorText(error));
+          setFinding(false);
+        },
       );
     }, 500);
     return () => clearTimeout(timer);
-  }, [lines, count, candidateId]);
+  }, [lines, count, candidateId, proposal]);
 
   if (!canPrepare) {
     return (
@@ -77,7 +102,10 @@ export function NewRuleJob({ canPrepare }: { readonly canPrepare: boolean }) {
     );
   }
 
-  const paste = (text: string) => { setList(text); setCandidateId(undefined); setFileNote(null); };
+  const paste = (text: string) => {
+    setList(text); setCandidateId(undefined); setFileNote(null);
+    setProposal(undefined); setProposalNote(null); setFromPlan(null);
+  };
   const choose = async (file: File | undefined) => {
     if (!file) return;
     try {
@@ -111,13 +139,16 @@ export function NewRuleJob({ canPrepare }: { readonly canPrepare: boolean }) {
   };
 
   const checkPoint = found?.candidates.some((c) => c.vendor === "CP") ?? false;
-  const ready = name.trim() !== "" && count > 0 && count <= MAX_LINES;
+  // A policy of the plan that is not yet confirmed by the lookup is not sent with a job.
+  const confirming = proposal !== undefined && proposal === candidateId && !found;
+  const ready = name.trim() !== "" && count > 0 && count <= MAX_LINES && !confirming;
 
   return (
     <ScreenRoot>
       <ScreenHeader title="New job" subtitle="Paste the rules, check the settings, then check the list. Nothing is changed on a manager or a firewall."
         actions={<M3Button emphasis="text" onClick={() => navigateTo(RULE_JOBS_PATH)}>Back to jobs</M3Button>} />
       <StepBar active={0} />
+      {fromPlan ? <PlanCautions handover={fromPlan} /> : null}
 
       <Card sx={cardSx}>
         <Box sx={{ display: "flex", flexWrap: "wrap", gap: 2, alignItems: "center" }}>
@@ -153,6 +184,7 @@ export function NewRuleJob({ canPrepare }: { readonly canPrepare: boolean }) {
         {count > MAX_LINES ? <StatePanel variant="error" title={`A job holds at most ${MAX_LINES} rules`} body="Split the list into several jobs." /> : null}
         {finding ? <Box sx={{ display: "flex", gap: 1, alignItems: "center" }}><CircularProgress size={18} aria-label="Finding the policy" /><Typography sx={TYPE.body}>Finding the policy…</Typography></Box> : null}
         {findFailure ? <StatePanel variant="error" title="The policy could not be looked up" body={findFailure} /> : null}
+        {proposalNote ? <Typography role="status" data-testid="plan-policy-note" sx={{ ...TYPE.body }}>{proposalNote}</Typography> : null}
         {found ? <PolicyFound answer={found} chosen={candidateId} onChoose={setCandidateId} /> : null}
       </Card>
 
@@ -184,9 +216,29 @@ export function NewRuleJob({ canPrepare }: { readonly canPrepare: boolean }) {
       <Box sx={{ display: "flex", gap: 2, alignItems: "center" }}>
         <M3Button emphasis="filled" disabled={!ready || saving} onClick={() => void check()}>Check the list</M3Button>
         {saving ? <CircularProgress size={20} aria-label="Checking the list" /> : null}
-        {!ready ? <Typography sx={{ ...TYPE.label, color: m3.onSurfaceVar }}>A name and at least one rule are needed.</Typography> : null}
+        {!ready ? (
+          <Typography sx={{ ...TYPE.label, color: m3.onSurfaceVar }}>
+            {confirming && name.trim() !== "" ? "Waiting for the policy of the list." : "A name and at least one rule are needed."}
+          </Typography>
+        ) : null}
       </Box>
     </ScreenRoot>
+  );
+}
+
+/** The cautions of the rules picked in the policy plan, as counts of those rules. */
+function PlanCautions({ handover }: { readonly handover: RuleJobHandover }) {
+  const total = handover.ruleUids.length;
+  const protectedWords = handover.protectedSites === "SET" ? null
+    : handover.protectedSites === "NOT_SET" ? `Protected site not set: ${plural(total, "rule")} decided without it`
+    : `Whether protected sites are set is UNKNOWN for ${plural(total, "rule")}`;
+  return (
+    <Card sx={cardSx} data-testid="plan-cautions">
+      <Typography component="h3" sx={{ ...TYPE.section }}>From the policy plan: {plural(total, "rule")} to disable</Typography>
+      <Typography sx={{ ...TYPE.body }}>Confirm in the traffic log: {plural(handover.confirmInLogs, "rule")}</Typography>
+      <Typography sx={{ ...TYPE.body }}>Last used close to the limit: {plural(handover.usedNearThreshold, "rule")}</Typography>
+      {protectedWords ? <Typography sx={{ ...TYPE.body }}>{protectedWords}</Typography> : null}
+    </Card>
   );
 }
 
