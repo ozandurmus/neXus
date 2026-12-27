@@ -2,7 +2,6 @@ package com.securityexpert.nexus.ui2.service.accesspath;
 
 import java.io.IOException;
 import java.io.InputStream;
-import java.net.Socket;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -10,32 +9,25 @@ import java.net.http.HttpResponse;
 import java.nio.CharBuffer;
 import java.nio.charset.StandardCharsets;
 import java.security.GeneralSecurityException;
-import java.security.MessageDigest;
 import java.security.SecureRandom;
 import java.security.cert.CertificateException;
-import java.security.cert.X509Certificate;
 import java.time.Duration;
 import java.util.Arrays;
 import java.util.Base64;
-import java.util.HexFormat;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 
-import javax.naming.ldap.LdapName;
-import javax.naming.ldap.Rdn;
 import javax.net.ssl.SSLContext;
-import javax.net.ssl.SSLEngine;
 import javax.net.ssl.SSLException;
 import javax.net.ssl.SSLParameters;
 import javax.net.ssl.TrustManager;
-import javax.net.ssl.X509ExtendedTrustManager;
-import javax.security.auth.x500.X500Principal;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.securityexpert.nexus.ui2.persistence.accesspath.TufinConnectionLog.Event;
 import com.securityexpert.nexus.ui2.persistence.https.HttpsCertificateTrustRepository;
+import com.securityexpert.nexus.ui2.service.tls.PinnedLeafTrustManager;
 
 /**
  * {@code GET /securetrack/api/devices} on the accepted certificate of the configured endpoint. One request: a refused login is
@@ -64,7 +56,7 @@ final class PinnedTufinProbe implements TufinProbe {
         AtomicReference<HttpsCertificateTrustRepository.Acceptance> verdict = new AtomicReference<>();
         try {
             SSLContext ssl = SSLContext.getInstance("TLSv1.3");
-            ssl.init(null, new TrustManager[] {new Pinned(trust, verdict)}, new SecureRandom());
+            ssl.init(null, new TrustManager[] {new PinnedLeafTrustManager(trust::check, verdict)}, new SecureRandom());
             SSLParameters parameters = new SSLParameters();
             // The accepted leaf certificate is the trust: the server may be addressed by IP.
             parameters.setEndpointIdentificationAlgorithm("");
@@ -160,67 +152,5 @@ final class PinnedTufinProbe implements TufinProbe {
             if (cause instanceof SSLException || cause instanceof CertificateException) return true;
         }
         return false;
-    }
-
-    private static final class Pinned extends X509ExtendedTrustManager {
-        private final Trust trust;
-        private final AtomicReference<HttpsCertificateTrustRepository.Acceptance> verdict;
-
-        Pinned(Trust trust, AtomicReference<HttpsCertificateTrustRepository.Acceptance> verdict) {
-            this.trust = trust;
-            this.verdict = verdict;
-        }
-
-        @Override public void checkServerTrusted(X509Certificate[] chain, String authType) throws CertificateException {
-            if (chain == null || chain.length == 0) throw new CertificateException("missing certificate");
-            HttpsCertificateTrustRepository.Acceptance acceptance;
-            try {
-                X509Certificate leaf = chain[0];
-                acceptance = trust.check(new HttpsCertificateTrustRepository.Certificate(
-                        HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(leaf.getEncoded())),
-                        cn(leaf.getSubjectX500Principal()), cn(leaf.getIssuerX500Principal()), leaf.getNotAfter().toInstant()));
-            } catch (Exception unavailable) {
-                throw new CertificateException("certificate trust unavailable");
-            }
-            verdict.set(acceptance);
-            if (acceptance != HttpsCertificateTrustRepository.Acceptance.ACCEPTED) {
-                throw new CertificateException("certificate not accepted");
-            }
-        }
-
-        private static String cn(X500Principal principal) throws javax.naming.InvalidNameException {
-            for (Rdn rdn : new LdapName(principal.getName(X500Principal.RFC2253)).getRdns()) {
-                if ("CN".equalsIgnoreCase(rdn.getType())) return String.valueOf(rdn.getValue());
-            }
-            return "";
-        }
-
-        @Override public void checkServerTrusted(X509Certificate[] chain, String authType, Socket socket)
-                throws CertificateException {
-            checkServerTrusted(chain, authType);
-        }
-
-        @Override public void checkServerTrusted(X509Certificate[] chain, String authType, SSLEngine engine)
-                throws CertificateException {
-            checkServerTrusted(chain, authType);
-        }
-
-        @Override public void checkClientTrusted(X509Certificate[] chain, String authType) throws CertificateException {
-            throw new CertificateException("client certificates unsupported");
-        }
-
-        @Override public void checkClientTrusted(X509Certificate[] chain, String authType, Socket socket)
-                throws CertificateException {
-            checkClientTrusted(chain, authType);
-        }
-
-        @Override public void checkClientTrusted(X509Certificate[] chain, String authType, SSLEngine engine)
-                throws CertificateException {
-            checkClientTrusted(chain, authType);
-        }
-
-        @Override public X509Certificate[] getAcceptedIssuers() {
-            return new X509Certificate[0];
-        }
     }
 }

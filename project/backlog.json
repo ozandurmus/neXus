@@ -1115,6 +1115,15 @@
       "priority": "P3",
       "target": "",
       "note": ""
+    },
+    {
+      "id": "splunk_rule_log_query",
+      "category": "policy",
+      "title": "Ask Splunk for the traffic of one rule from the Narrow this rule from a log panel (connection card first, then the search; Check Point first)",
+      "status": "planned",
+      "priority": "P1",
+      "target": "",
+      "note": ""
     }
   ]
 }

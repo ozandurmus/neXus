@@ -882,7 +882,8 @@
     "topology_network_map_drawing": "java_feature",
     "policy_rule_decisions": "java_feature",
     "policy_editing_engine": "java_feature",
-    "policy_ai_review_layer": "java_feature"
+    "policy_ai_review_layer": "java_feature",
+    "splunk_rule_log_query": "java_feature"
   },
   "converted_lessons": [
     {

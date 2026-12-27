@@ -263,7 +263,10 @@ class AiviewMaskingLeakAuditTest {
             Map.entry("login_account", "GenericDeviceController: an ordinal of this answer for units that share an account"),
             Map.entry("login_held", "GenericDeviceController: boolean"),
             Map.entry("login_refused", "GenericDeviceController: boolean"),
-            Map.entry("last_login_at", "GenericDeviceController: a timestamp"));
+            Map.entry("last_login_at", "GenericDeviceController: a timestamp"),
+            // Splunk integration card: the controller refuses every caller but security_admin, aiview included
+            Map.entry("userName", "SplunkConnectionController: security_admin only, aiview refused"),
+            Map.entry("userMatches", "SplunkConnectionController: a boolean, security_admin only"));
 
     @Test
     void identityNamedKeysThatPassThroughAreReviewed() throws Exception {
