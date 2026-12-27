@@ -47,6 +47,27 @@ export function planeLine(p: ReportPlaneAsOf): string {
     + (p.stale > 0 ? ` · ${p.stale} stale` : "");
 }
 
+function samePlanes(a: readonly ReportPlaneAsOf[], b: readonly ReportPlaneAsOf[]): boolean {
+  const key = (p: ReportPlaneAsOf) => JSON.stringify([p.plane, p.newest, p.oldest, p.covered, p.total, p.stale, p.unit]);
+  const other = new Set(b.map(key));
+  return a.length === b.length && a.every(p => other.has(key(p)));
+}
+
+/** A section's own data age. "stale" is the server's per-plane stale count (the one `planeLine` prints), never computed here. */
+function SectionDataAsOf({ planes, report }: { readonly planes: readonly ReportPlaneAsOf[]; readonly report: readonly ReportPlaneAsOf[] }) {
+  if (planes.length === 0) return <Typography variant="caption" data-section-as-of="none">Data as of: not recorded for this section</Typography>;
+  const same = samePlanes(planes, report);
+  return (
+    <Box data-section-as-of={same ? "report" : "own"}>
+      <Stack direction="row" spacing={1} alignItems="center">
+        <Typography variant="caption">{same ? "Data as of: same as the whole report" : "Data as of"}</Typography>
+        {planes.some(p => p.stale > 0) && <StatusChip tone={toneOf("STALE")} label="stale" dense />}
+      </Stack>
+      {!same && planes.map(p => <Typography key={p.plane} variant="body2" data-plane={p.plane}>{planeLine(p)}</Typography>)}
+    </Box>
+  );
+}
+
 /** The on-screen report: the same projected document the PDF, XLSX and CSV files are rendered from. */
 export function ReportDocumentPanel({ doc }: { readonly doc: ReportDocumentView }) {
   return (
@@ -69,6 +90,7 @@ export function ReportDocumentPanel({ doc }: { readonly doc: ReportDocumentView 
       {doc.sections.map(s => (
         <Box key={s.id} data-report-section={s.id} sx={{ display: "flex", flexDirection: "column", gap: 1 }}>
           <Typography variant="h6">{s.title}</Typography>
+          <SectionDataAsOf planes={s.data_as_of} report={doc.data_as_of} />
           {s.kpis.length > 0 && <Stack direction="row" sx={{ flexWrap: "wrap", gap: 1 }}>
             {s.kpis.map(k => <Box key={k.label} sx={{ p: 1.5, border: `1px solid ${m3.outlineVar}`, borderRadius: 2, minWidth: 160 }}>
               <Typography variant="h6">{k.value}</Typography>
