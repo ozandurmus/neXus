@@ -180,6 +180,30 @@ def test_a_module_map_change_runs_the_full_suite_and_adds_no_target():
     assert sa.deploy_plan(["ui2/MODULE_MAP.yaml"])["no_runtime"] is True
 
 
+# ui2/test-support/ is compiled by test source sets only (TestSupportIsTestOnlyFenceTest): it reaches no workload.
+TEST_SUPPORT = "ui2/test-support/java/" + J + "testsupport/TestTimeouts.java"
+
+
+def test_a_test_support_only_change_deploys_no_target():
+    plan = sa.deploy_plan([TEST_SUPPORT, "ui2/test-support/README.md"])
+    assert not plan["all"] and plan["targets"] == () and plan["no_runtime"] is True
+
+
+def test_test_support_with_one_service_path_deploys_that_paths_targets_only():
+    plan = sa.deploy_plan([TEST_SUPPORT, SERVICE_POLICY])
+    assert not plan["all"] and plan["targets"] == ("service",) and plan["no_runtime"] is False
+
+
+@pytest.mark.parametrize("unknown", ["ui2/newmodule/src/A.java", "ui2/test-supportx/java/A.java"])
+def test_test_support_does_not_narrow_an_unknown_path(unknown):
+    plan = sa.deploy_plan([TEST_SUPPORT, unknown])
+    assert plan["all"] and plan["targets"] == MAP.all_targets
+
+
+def test_a_test_support_change_still_runs_the_full_suite():
+    assert ps.scope_for([TEST_SUPPORT], ROOT)["scope"] == "full"
+
+
 # ------------------------------------------------------------------------- path sets -> modules, tests, targets
 
 def test_a_policy_only_change_selects_policy_tests_and_rolls_policy_only():
