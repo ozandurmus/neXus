@@ -34,7 +34,7 @@ public record PortSet(Intervals tcp, Intervals udp, boolean other, boolean icmp)
         return new PortSet(tcp.intersect(o.tcp), udp.intersect(o.udp), other && o.other, icmp && o.icmp);
     }
 
-    boolean covers(PortSet o) {
+    public boolean covers(PortSet o) {
         return tcp.covers(o.tcp) && udp.covers(o.udp) && (other || !o.other) && (icmp || !o.icmp);
     }
 

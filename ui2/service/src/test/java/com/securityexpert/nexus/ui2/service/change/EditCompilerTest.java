@@ -399,6 +399,91 @@ class EditCompilerTest {
         assertEquals(EditPlan.RuleState.ALREADY_THERE, plan().rules().get(0).state());
     }
 
+    // ---- not wider than the anchor ----
+
+    private static EditPlan.Proof inside() {
+        return new EditPlan.Proof("INSIDE", null, "Every part of the new rule is inside the old rule.", "INSIDE");
+    }
+
+    @Test
+    void everyPlannedRuleAndThePlanSayWhetherTheyAreInsideTheAnchor() {
+        var plan = plan(add(CLIENT, SERVER, HTTPS), add(SAME_CELL, SERVER, HTTPS));
+
+        assertEquals(List.of(inside(), inside()), plan.rules().stream().map(EditPlan.RulePlan::notWider).toList());
+        assertEquals(new EditPlan.Total("INSIDE", 2, 0, 0), plan.notWider());
+    }
+
+    @Test
+    void aWiderRuleIsRefusedAndBringsNoObjectAndNoLabel() {
+        var digest = digest();
+        var plan = plan(add(digest, new CellTerm.Address("203.0.113.7"), SERVER, HTTPS),
+                new EditOperation.SetComment(ANCHOR, digest, EditOperation.CommentKind.LABEL, "narrowed"));
+
+        var proof = plan.rules().get(0).notWider();
+        assertEquals("WIDER", proof.state());
+        assertEquals("source", proof.cell());
+        assertFalse(proof.reason().contains("203.0.113"), proof.reason());
+        assertEquals(List.of(new EditPlan.Notice("WIDER_THAN_OLD_RULE", "OCO-11111111-1", proof.reason())), plan.refusals());
+        assertTrue(plan.newObjects().isEmpty());
+        assertTrue(plan.labels().isEmpty());
+        assertEquals(new EditPlan.Total("WIDER", 0, 1, 0), plan.notWider());
+    }
+
+    @Test
+    void anExistingObjectWhoseNameFitsButWhoseStoredValueIsWiderIsNotBelieved() {
+        // The object list says one host of this name and value; the policy holds a network under the same UID.
+        host("h1", "H_192.0.2.10", "192.0.2.10");
+        object("h1", "H_192.0.2.10", "address", "subnet4: 203.0.113.0", "mask-length4: 24");
+
+        var plan = plan();
+
+        assertEquals(FOUND, plan.rules().get(0).destination().get(0).state());
+        assertEquals("WIDER", plan.rules().get(0).notWider().state());
+        assertEquals("destination", plan.rules().get(0).notWider().cell());
+        assertEquals(List.of("WIDER_THAN_OLD_RULE"), codes(plan.refusals()));
+    }
+
+    @Test
+    void anAnchorGroupIsOpenedAndAMissingMemberCannotBeProven() {
+        object("users-a", "users-a", "address", "subnet4: 198.51.100.0", "mask-length4: 25");
+        objects.put(ref("net-users"), new PolicySnapshot.PolicyObject(ref("net-users"), "net-users", "group",
+                List.of(ref("users-a")), List.of(), "RESOLVED"));
+        assertEquals(inside(), plan().rules().get(0).notWider());
+
+        objects.put(ref("net-users"), new PolicySnapshot.PolicyObject(ref("net-users"), "net-users", "group",
+                List.of(ref("users-a"), ref("gone")), List.of(), "RESOLVED"));
+        var plan = plan();
+        assertEquals("CANNOT_TELL", plan.rules().get(0).notWider().state());
+        assertEquals("source", plan.rules().get(0).notWider().cell());
+        assertTrue(plan.refusals().isEmpty());
+        assertEquals(new EditPlan.Total("CANNOT_TELL", 0, 0, 1), plan.notWider());
+    }
+
+    @Test
+    void anUndecidedEntryCannotBeProvenAndAPlanWithoutRulesIsNotCalledInside() {
+        incompleteList = "hosts";
+        assertEquals("CANNOT_TELL", plan().rules().get(0).notWider().state());
+
+        action = "Drop";
+        assertEquals(new EditPlan.Total("CANNOT_TELL", 0, 0, 0), plan().notWider());
+    }
+
+    @Test
+    void aStandingRuleWithAnotherTrackIsNotCalledInside() {
+        standing("u-1", 6, REQUEST);
+        assertEquals(inside(), plan().rules().get(0).notWider());
+
+        var own = new LinkedHashMap<>(extras);
+        own.put("track-alert", List.of("true"));
+        var rule = above.remove(0);
+        above.add(new PolicySnapshot.Rule(rule.id(), rule.uuid(), rule.number(), rule.name(), true, rule.source(),
+                rule.destination(), rule.service(), rule.application(), rule.action(), rule.log(), rule.comment(), own));
+        var plan = plan();
+        assertEquals(EditPlan.RuleState.ALREADY_THERE, plan.rules().get(0).state());
+        assertEquals("CANNOT_TELL", plan.rules().get(0).notWider().state());
+        assertEquals("other", plan.rules().get(0).notWider().cell());
+    }
+
     // ---- refusals ----
 
     @Test

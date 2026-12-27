@@ -148,6 +148,11 @@ class RuleTighteningWritePreviewTest {
             var rule = (Map<?, ?>) ((List<?>) plan.get("rules")).get(0);
             assertEquals("TO_WRITE", rule.get("state"), level);
             assertEquals("OCO123456", rule.get("comment"));
+            var notWider = (Map<?, ?>) rule.get("notWider");
+            assertEquals("INSIDE", notWider.get("state"), level);
+            assertNull(notWider.get("cell"), level);
+            assertEquals("Every part of the new rule is inside the old rule.", notWider.get("reason"));
+            assertEquals(Map.of("state", "INSIDE", "inside", 1, "wider", 0, "cannotTell", 0), plan.get("notWider"), level);
             assertTrue(plan.get("newObjects").toString().contains("H_192.0.2.10"), plan.toString());
             assertEquals("old text TO-NARROW", ((Map<?, ?>) ((List<?>) plan.get("labels")).get(0)).get("comment"));
         }

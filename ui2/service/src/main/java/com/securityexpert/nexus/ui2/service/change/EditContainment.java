@@ -1,0 +1,191 @@
+package com.securityexpert.nexus.ui2.service.change;
+
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+
+import com.securityexpert.nexus.ui2.platform.policyedit.Containment;
+import com.securityexpert.nexus.ui2.platform.policyedit.ResolvedObject;
+import com.securityexpert.nexus.ui2.policy.CpObjectInventory;
+import com.securityexpert.nexus.ui2.policy.PolicySnapshot;
+import com.securityexpert.nexus.ui2.policy.RuleComparison;
+
+/**
+ * The stored data of a Check Point plan as the input of {@link Containment}. The old rule is read from the stored policy. An
+ * existing object of a new rule is read from what is stored for it, never from the value it was looked up by: the object
+ * list and, when the policy uses it, the policy; both readings have to be inside. A new object is read from the value it
+ * would be created with.
+ */
+final class EditContainment {
+
+    /** Nesting beyond this is not read. */
+    private static final int DEPTH = 32;
+
+    private final PolicySnapshot snapshot;
+    private final EditObjectIndex objects;
+    private final Map<String, ResolvedObject> read = new HashMap<>();
+
+    EditContainment(PolicySnapshot snapshot, EditObjectIndex objects) {
+        this.snapshot = snapshot;
+        this.objects = objects;
+    }
+
+    Containment.Rule old(PolicySnapshot.Rule rule, RuleComparison.Content content) {
+        return new Containment.Rule(stored(rule.source()), stored(rule.destination()), stored(rule.service()),
+                conditions(rule, content));
+    }
+
+    /** A rule that already stands in the policy; a cell with the anchor's own objects is the anchor's cell. */
+    Containment.Rule standing(PolicySnapshot.Rule rule, PolicySnapshot.Rule anchor) {
+        var content = com.securityexpert.nexus.ui2.policy.StoredRuleContent.of(snapshot, rule).orElseThrow();
+        return new Containment.Rule(taken(rule.source(), anchor.source()), taken(rule.destination(), anchor.destination()),
+                taken(rule.service(), anchor.service()), conditions(rule, content));
+    }
+
+    /**
+     * A new rule: its three columns, and the anchor's action, track and install-on, as it would be written. It gets no VPN,
+     * content or time condition.
+     */
+    Containment.Rule planned(List<List<EditPlan.Entry>> columns, RuleComparison.Content anchor) {
+        return new Containment.Rule(column(columns.get(0)), column(columns.get(1)), column(columns.get(2)),
+                new Containment.Conditions(List.of(), List.of(), List.of(), restrictions(anchor.appliesTo()),
+                        anchor.action(), anchor.log()));
+    }
+
+    static EditPlan.Proof answer(Containment.Verdict verdict) {
+        String cell = verdict.part() == null ? null : verdict.part().name().toLowerCase(Locale.ROOT);
+        return new EditPlan.Proof(verdict.state().name(), cell, verdict.reason(), verdict.state().name());
+    }
+
+    static EditPlan.Total total(List<EditPlan.RulePlan> rules) {
+        int inside = 0, wider = 0, cannotTell = 0;
+        for (EditPlan.RulePlan rule : rules) {
+            switch (Containment.State.valueOf(rule.notWider().state())) {
+                case INSIDE -> inside++;
+                case WIDER -> wider++;
+                case CANNOT_TELL -> cannotTell++;
+            }
+        }
+        var state = wider > 0 ? Containment.State.WIDER
+                : cannotTell > 0 || inside == 0 ? Containment.State.CANNOT_TELL : Containment.State.INSIDE;
+        return new EditPlan.Total(state.name(), inside, wider, cannotTell);
+    }
+
+    // ---- cells ----
+
+    private Containment.Cell stored(PolicySnapshot.Cell cell) {
+        return new Containment.Cell(false, cell.negated(),
+                cell.refs().stream().map(reference -> object(reference, new HashSet<>())).toList());
+    }
+
+    private Containment.Cell taken(PolicySnapshot.Cell cell, PolicySnapshot.Cell anchor) {
+        return cell.negated() == anchor.negated() && new HashSet<>(cell.refs()).equals(new HashSet<>(anchor.refs()))
+                ? Containment.Cell.unchanged()
+                : stored(cell);
+    }
+
+    private Containment.Cell column(List<EditPlan.Entry> entries) {
+        if (entries.stream().anyMatch(entry -> entry.state() == EditPlan.EntryState.SAME)) {
+            return Containment.Cell.unchanged();
+        }
+        List<ResolvedObject> out = new ArrayList<>();
+        for (EditPlan.Entry entry : entries) {
+            switch (entry.state()) {
+                case NEW -> out.add(created(entry));
+                case FOUND -> {
+                    var item = objects.stored(entry.uid());
+                    out.add(item == null ? ResolvedObject.UNKNOWN : listed(item));
+                    String reference = PolicySnapshot.ref(snapshot.metadata().id(), "object", entry.uid());
+                    if (snapshot.objects().containsKey(reference)) out.add(object(reference, new HashSet<>()));
+                }
+                case SAME, CANNOT_TELL -> out.add(ResolvedObject.UNKNOWN);
+            }
+        }
+        return Containment.Cell.of(out);
+    }
+
+    // ---- objects ----
+
+    private static ResolvedObject created(EditPlan.Entry entry) {
+        for (EditObjectIndex.Kind kind : EditObjectIndex.Kind.values()) {
+            if (kind.type.equals(entry.type())) return valued(new EditObjectIndex.Key(kind, entry.value()));
+        }
+        return ResolvedObject.UNKNOWN;
+    }
+
+    private static ResolvedObject listed(CpObjectInventory.Item item) {
+        if ("CpmiAnyObject".equals(item.type())) return ResolvedObject.ANY;
+        Map<String, String> values = EditObjectIndex.values(item.values());
+        for (EditObjectIndex.Kind kind : EditObjectIndex.Kind.values()) {
+            if (!kind.type.equals(item.type())) continue;
+            // A source port narrows the service and a protocol handler may open more than its port.
+            if (kind.service() && (values.containsKey("source-port") || values.containsKey("protocol"))) break;
+            var key = EditObjectIndex.key(kind, values);
+            return key == null ? ResolvedObject.UNKNOWN : valued(key);
+        }
+        return ResolvedObject.UNKNOWN;
+    }
+
+    private static ResolvedObject valued(EditObjectIndex.Key key) {
+        String value = key.value();
+        return switch (key.kind()) {
+            case HOST -> ResolvedObject.host(value);
+            case NETWORK -> ResolvedObject.network(value);
+            case RANGE -> {
+                int dash = value.indexOf('-');
+                yield dash < 0 ? ResolvedObject.UNKNOWN
+                        : ResolvedObject.range(value.substring(0, dash), value.substring(dash + 1));
+            }
+            case TCP -> ResolvedObject.tcp(value);
+            case UDP -> ResolvedObject.udp(value);
+        };
+    }
+
+    /** An object of the stored policy; a group is opened to its members. {@code open} holds the groups around it. */
+    private ResolvedObject object(String reference, Set<String> open) {
+        ResolvedObject known = read.get(reference);
+        if (known != null) return known;
+        var object = snapshot.objects().get(reference);
+        if (object == null) return ResolvedObject.UNKNOWN;
+        ResolvedObject out = ResolvedObject.UNKNOWN;
+        if ("any".equals(object.type())) {
+            out = ResolvedObject.ANY;
+        } else if ("RESOLVED".equals(object.status())) {
+            if ("group".equals(object.type()) || "service-group".equals(object.type())) {
+                if (open.size() < DEPTH && open.add(reference)) {
+                    out = new ResolvedObject.Group(object.members().stream().map(member -> object(member, open)).toList());
+                    open.remove(reference);
+                }
+            } else if (!EditObjectIndex.values(object.values()).containsKey("exp")) {
+                var key = EditObjectIndex.snapshotKey(object);
+                if (key != null) out = valued(key);
+            }
+        }
+        read.put(reference, out);
+        return out;
+    }
+
+    // ---- the other fields ----
+
+    private Containment.Conditions conditions(PolicySnapshot.Rule rule, RuleComparison.Content content) {
+        return new Containment.Conditions(column(rule, "vpn"), column(rule, "content"), column(rule, "time"),
+                restrictions(content.appliesTo()), content.action(), content.log());
+    }
+
+    /** The objects of a condition column without the Any object. */
+    private List<String> column(PolicySnapshot.Rule rule, String column) {
+        return rule.extras().getOrDefault(column, List.of()).stream().filter(reference -> {
+            var object = snapshot.objects().get(reference);
+            return object == null || !"any".equals(object.type());
+        }).toList();
+    }
+
+    /** Install-on names without the two that restrict nothing. */
+    private static List<String> restrictions(List<String> installOn) {
+        return installOn.stream().filter(name -> !"Any".equals(name) && !"Policy Targets".equals(name)).toList();
+    }
+}
