@@ -55,6 +55,7 @@ const REASON_WORDS: Readonly<Record<string, string>> = {
   NO_FLOW_OF_THIS_RULE: "No accepted flow in the log names this rule.",
   FLOW_LIMIT_EXCEEDED: "The log holds more distinct flows of this rule than can be analysed.",
   RULE_EXPANSION_LIMIT_EXCEEDED: "More rules, or longer lists, are needed than the limit allows.",
+  ENTRY_LIMIT_EXCEEDED: "Longer lists are needed than the limit allows.",
   UNANSWERED_LEFT_OUT: "Destinations that never answered are left out of these rules, as you chose.",
   ONLY_UNANSWERED_FLOWS: "No destination answered, so nothing is left after leaving them out.",
   INSIDE_ORIGINAL_RULE: "Check not passed: every new rule lies inside the original rule.",
@@ -80,6 +81,12 @@ const REMOVAL_WORDS: Readonly<Record<string, string>> = {
 export const reasonWords = (code: string) => REASON_WORDS[code]
   ?? (code.startsWith("RULE_NOT_RESOLVED: ") ? `The rule could not be resolved: ${code.slice("RULE_NOT_RESOLVED: ".length)}.` : "UNKNOWN reason.");
 export { wholeNumber };
+
+/** Address or port ranges in one list of a proposed rule; the server's default and its most. */
+const DEFAULT_ENTRIES = 200, MOST_ENTRIES = 1000;
+/** The server's most rules; an option that needs more is not helped by longer lists. */
+const MOST_RULES = 500;
+const ENTRIES_LABEL = "Most entries in one list";
 
 type Option = "several" | "single";
 type Cells = Pick<TighteningRule, "source" | "destination" | "service">;
@@ -319,8 +326,16 @@ function Result({ analysed, target, busy, view, onView, onLeaveOut, onApply }: {
   const leftOut = replies?.leftOut === true || gaps.includes("UNANSWERED_LEFT_OUT");
   const statusWords = (!exact && available.length > 0 ? choiceStatusWords(result.status, part !== undefined, available.some(o => !o.exact)) : undefined)
     ?? (leftOut ? LEFT_OUT_WORDS[result.status] : undefined) ?? STATUS_WORDS[result.status] ?? "UNKNOWN result.";
+  // The server uses one code for too many rules and too long lists, so an option that needs too many rules is not counted.
+  const fewEnough = (needed: unknown) => typeof needed !== "number" || needed <= MOST_RULES;
+  const listsTooLong = (narrowing
+    ? narrowing.options.some(o => !o.available && o.reason === "RULE_EXPANSION_LIMIT_EXCEEDED" && fewEnough(o.rulesNeeded))
+    : result.reasons.includes("RULE_EXPANSION_LIMIT_EXCEEDED") && fewEnough(result.rulesNeeded))
+    || [practical, ...levels].some(p => p?.reasons.includes("ENTRY_LIMIT_EXCEEDED"));
+  const canRaise = listsTooLong && Number(analysed.mapping.maxEntries ?? DEFAULT_ENTRIES) < MOST_ENTRIES;
   return <Box role="region" aria-label="Narrower rules" data-tightening-status={result.status} sx={{ mt: 1.5 }}>
     <Alert severity={result.status === "PROVISIONAL_RECOMMENDATION" && (exact || !isExactView) ? "info" : "warning"}>{(isPractical ? PRACTICAL_WORDS[result.status] : level ? LEVEL_WORDS[result.status] : undefined) ?? statusWords}</Alert>
+    {canRaise && <Typography variant="body2" sx={{ mt: 1 }}>You can raise "{ENTRIES_LABEL}" up to {MOST_ENTRIES} and analyse again.</Typography>}
     {gaps.length > 0 && <Box component="ul" aria-label="What limits this result" sx={{ m: 0, mt: 1, pl: 2.5 }}>
       {gaps.map(code => <li key={code}><Typography variant="body2">{reasonWords(code)}</Typography></li>)}</Box>}
     {result.evidence && <Typography variant="body2" sx={{ mt: 1 }}>Traffic on {result.evidence.observedDays > 0 ? result.evidence.observedDays : "an unknown number of"} days · {result.distinctFlows ?? "UNKNOWN"} different source, destination and port combinations
@@ -378,6 +393,7 @@ export function PolicyRuleTightening({ policy, ruleId, ruleName, vendor }: { rea
   const [mapping, setMapping] = useState<Mapping>({}), [confirmed, setConfirmed] = useState(false);
   const [busy, setBusy] = useState(false), [error, setError] = useState(""), [analysed, setAnalysed] = useState<Analysed | null>(null);
   const [view, setView] = useState<ProposalView | null>(null);
+  const [entries, setEntries] = useState(String(DEFAULT_ENTRIES));
   const request = useRef(0);
   useEffect(() => () => { request.current++; }, []);
   useEffect(() => {
@@ -426,10 +442,12 @@ export function PolicyRuleTightening({ policy, ruleId, ruleName, vendor }: { rea
         : status === 0 ? "The request timed out. Nothing was stored; try again." : `Upload rejected. ${body?.error ?? "Check the CSV and column mapping."}`);
     } finally { if (request.current === mine) setBusy(false); }
   };
+  const entriesFit = /^\d{1,4}$/.test(entries) && Number(entries) >= 1 && Number(entries) <= MOST_ENTRIES;
   const submit = () => {
-    if (!file || !confirmed || !complete(mapping) || busy) return;
+    if (!file || !confirmed || !complete(mapping) || !entriesFit || busy) return;
     setAnalysed(null); setView(null);
-    void run(file, picked(mapping));
+    // The default is not sent. What is sent stays with the result, so a recomputation, a preview and a send use the same limit.
+    void run(file, { ...picked(mapping), ...(Number(entries) === DEFAULT_ENTRIES ? {} : { maxEntries: String(Number(entries)) }) });
   };
   /** The same file and columns again, with or without the destinations that never answered. */
   const leaveOut = (on: boolean) => {
@@ -461,9 +479,12 @@ export function PolicyRuleTightening({ policy, ruleId, ruleName, vendor }: { rea
           {note ? undefined : [<MenuItem key="" value="">{needed ? "Select column" : "Not mapped"}</MenuItem>, ...headers.map(h => <MenuItem key={h} value={h}>{h}</MenuItem>)]}
         </TextField>)}
       </Stack>
+      <TextField size="small" type="number" label={ENTRIES_LABEL} disabled={busy} value={entries} sx={{ mt: 1.5, maxWidth: 420, display: "flex" }}
+        onChange={e => setEntries(e.target.value)} error={!entriesFit} inputProps={{ min: 1, max: MOST_ENTRIES, step: 1 }}
+        helperText={`${entriesFit ? "" : `Use a whole number from 1 to ${MOST_ENTRIES}. `}Address or port ranges in one source, destination or service list of a proposed rule. Longer lists are harder to review and to install.`} />
       <Stack direction="row" gap={1} flexWrap="wrap" alignItems="center" sx={{ mt: 1 }}>
         <FormControlLabel label="I confirm the columns" control={<Checkbox size="small" checked={confirmed} disabled={busy || !complete(mapping)} onChange={e => setConfirmed(e.target.checked)} />} />
-        <Button size="small" variant="contained" disabled={busy || !confirmed || !complete(mapping)} onClick={submit}>Find narrower rules</Button>
+        <Button size="small" variant="contained" disabled={busy || !confirmed || !complete(mapping) || !entriesFit} onClick={submit}>Find narrower rules</Button>
       </Stack>
     </>}
     {busy && <Typography role="status" variant="body2" sx={{ mt: 1 }}>Analysing… a large log may take several minutes.</Typography>}

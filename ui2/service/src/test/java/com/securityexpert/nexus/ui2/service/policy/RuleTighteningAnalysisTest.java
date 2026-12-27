@@ -265,6 +265,21 @@ class RuleTighteningAnalysisTest {
         assertFalse(run(broad(), "192.0.2.99,198.51.100.99,23,tcp,uuid-r1," + LATE + ",deny\n").containsKey("narrowing"));
     }
 
+    @Test void aLongerListIsProposedOnlyWhenThePersonRaisesTheEntryLimit() throws Exception {
+        // 201 destinations, every second address, so no two of them join into one range.
+        var rows = new StringBuilder();
+        for (int i = 0; i < 201; i++)
+            rows.append(row("192.0.2.10", i < 128 ? "198.51.100." + 2 * i : "203.0.113." + 2 * (i - 128), 443, i % 2 == 0 ? EARLY : LATE));
+        var held = option(run(broad(), rows.toString()), "DESTINATION");
+        assertEquals(false, held.get("available")); assertEquals("RULE_EXPANSION_LIMIT_EXCEEDED", held.get("reason"));
+        var raised = RuleTighteningAnalysis.analyze(broad(), csv(HEADER + rows), mapping(), "r1", TWO_DAYS.withMaxEntries(Limits.MOST_ENTRIES));
+        var destinations = option(raised, "DESTINATION");
+        assertEquals(true, destinations.get("available"), destinations.toString()); assertEquals(1, destinations.get("rulesNeeded"));
+        assertEquals(Limits.MOST_ENTRIES, ((Map<?, ?>) raised.get("limits")).get("maxEntries"));
+        assertThrows(IllegalArgumentException.class, () -> TWO_DAYS.withMaxEntries(Limits.MOST_ENTRIES + 1));
+        assertThrows(IllegalArgumentException.class, () -> TWO_DAYS.withMaxEntries(0));
+    }
+
     /** Eight or more sources, every second address, on one destination; the ports are taken in turn. */
     static String onPorts(String... services) {
         var rows = new StringBuilder();
