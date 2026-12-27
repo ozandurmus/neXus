@@ -6,6 +6,9 @@
 `PO_DECISION_RECORD_2026_12_26_RULE_CHANGE_JOBS.md` (the record). This contract approves no request: a line of section 7 gets a
 gate row only after the Product Owner approved that line. The approved lines and their limits stand in section 3 of the record.
 
+For writing new rules see `RULE_CHANGE_JOBS_CONTRACT_V2_2026_12_27.md` (FROZEN, 2026-12-27). This contract stays FROZEN for
+disable, enable again, delete and create again.
+
 Background, not authority: `RULE_CHANGE_JOBS_DESIGN_2026_12_26.md`. Where the two differ, this contract wins.
 
 ## 1. Scope

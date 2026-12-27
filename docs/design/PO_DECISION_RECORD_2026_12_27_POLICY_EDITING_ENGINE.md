@@ -3,7 +3,8 @@
 ## Status
 
 RATIFIED -- PRODUCT OWNER DECISION, 2026-12-27 (chat and three polls). Section 1 holds his answers, section 2 what may be built now.
-This record approves no command and no write to a manager. The design drafts named below are not authority.
+Sections 1-3 approve no command and no write to a manager; the amendment "rule writing" at the end of this record does, within its
+limits. The design drafts named below are not authority.
 
 ## 1. Decided by the Product Owner
 
@@ -56,3 +57,36 @@ request system, its proof, the limits, the hours); three test rules before the f
 Product Owner, 2026-12-27, asked whether a settings page of its own, "Policy editing formats", may be built beside the rule change
 settings: "Evet, yap". It holds the formats of object names, rule names and comments and the two label lists of section 1, point 5.
 The page stores settings only. It approves no command and no write to a manager; the write button of the preview page stays off.
+
+### Amendment 2026-12-27: rule writing
+
+Given after the sections and the amendment above. Where it differs from section 2, from section 3 or from the sentence "It approves
+no command and no write to a manager" of the amendment above, this amendment counts.
+
+The Product Owner's decisions of 2026-12-27, unchanged:
+
+- a. "Yazma, artık izinli. Kurallar ve modüllerin sınırları dahilinde yazma işi gerçekleştirilebilir. Kural daraltma, taleple
+  yazma, disable enable delete komut gonderimleri obje yaratma kural merge etme konsolidasyon Shadow düzeltmeleri hepsi ok. Her
+  bir modül özelinde ihtiyaca gore kullanılır."
+- b. "Abi sadece checkpoint değil. Tüm vendorlar için test edilip realize edilen komutlar ve sınırlarla izinli. Bugün CP ve pan
+  pncelikli kalanlar ihtiyaç olursa sonradan yapılacak."
+- c. Request lines W1-W10 of `RULE_CHANGE_JOBS_CONTRACT_V2_DRAFT_2026_12_27.md`, and C1, C2, C5, C7 for this new use: approved
+  ("Evet, hepsi").
+- d. A refused or warned creation: everything is discarded ("Hepsini geri al").
+- e. The rehearsal that discards before publish comes first ("Evet, önce prova"), then three test rules.
+- f. At most 200 new rules a day per manager, changeable in the settings.
+- g. Install and push stay prohibited.
+- h. On the way of writing: "Senin yazma seklin ve metodlarinla yapabilecekse yaratabilecekse ok. En kötü .sh gibi değil API
+  komutlarıyla yapabiliyor olmalı."
+- i. The write button of the preview is switched on ("Evet acilsin"): it makes the job and opens the job page; it writes nothing.
+
+What this means:
+
+- The permission is in `AGENTS.md`, "PO Amendment (2026-12-27, rule writing)". It replaces the amendment of 2026-12-26 there.
+- `PO_DECISION_RECORD_2026_12_26_RULE_CHANGE_JOBS.md` stays in force for disable, enable, delete and create again, with its
+  approved lines and limits.
+- Every other operation or vendor needs its own command list, approved line by line before its first use. The lines of point c
+  are approved for one use: writing new rules from a Check Point narrowing.
+- The frozen contract for that use is `RULE_CHANGE_JOBS_CONTRACT_V2_2026_12_27.md`.
+- A permission is not a proof. A command is sent only when its line is approved, its gate row exists and the tests of the
+  contract are passed. This amendment adds no gate row and lifts no stop of manager reads.

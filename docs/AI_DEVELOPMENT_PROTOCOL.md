@@ -210,7 +210,9 @@ No new class 2, 3 or 4 command at the current product maturity, except the stati
 IPv4 route add/delete commands (with save/commit and inverse) admitted by
 `PO_DECISION_RECORD_2026_11_18_STATIC_ROUTE_CONFIGURATION_WRITES.md` (RATIFIED) and the rule
 disable, enable again, delete and create again commands (with commit or publish) admitted by
-`PO_DECISION_RECORD_2026_12_26_RULE_CHANGE_JOBS.md` (RATIFIED), each with
+`PO_DECISION_RECORD_2026_12_26_RULE_CHANGE_JOBS.md` (RATIFIED), and the further rule
+writing commands of rule change jobs under
+`PO_DECISION_RECORD_2026_12_27_POLICY_EDITING_ENGINE.md` (RATIFIED), each with
 its own gate entry and the PO's literal sign-off per phase. A new class 1
 command requires the recovery contracts in
 `docs/design/RECOVERY_OPERATIONAL_WRITE_LEDGER.md` **and** an approved gate
@@ -242,6 +244,8 @@ one static IPv4 route add or delete (with its save or commit) under
 `PO_DECISION_RECORD_2026_11_18_STATIC_ROUTE_CONFIGURATION_WRITES.md`, and except
 rule disable, enable again, delete and create again on Panorama or a Check Point
 management domain (with its commit or publish, never install or push) under
-`PO_DECISION_RECORD_2026_12_26_RULE_CHANGE_JOBS.md`. Class 1
+`PO_DECISION_RECORD_2026_12_26_RULE_CHANGE_JOBS.md`, and except the further rule
+writing of rule change jobs (never install or push) under
+`PO_DECISION_RECORD_2026_12_27_POLICY_EDITING_ENGINE.md`. Class 1
 controlled recovery writes are permitted only through their existing contracts
 and are never exposed on an HTTP surface.

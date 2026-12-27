@@ -305,6 +305,7 @@ paths:
   - {gradle: persistence, package: persistence/jobrecords/, module: platform-shared}
   - {gradle: persistence, package: persistence/runtime/, module: platform-shared}
   - {gradle: persistence, package: persistence/rulechange/, module: platform-shared}
+  - {gradle: persistence, package: persistence/splunk/, module: platform-shared}
   - {prefix: ui2/service/src/main/resources/db/migration/, module: platform-shared}
   # The service boot jar is the jar EVERY role runs (application.yml: "shared by service and workers"); its resources
   # (config, logback, logdetect/systemlog catalogs) reach every workload, so a change there rolls all targets.
