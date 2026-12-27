@@ -341,6 +341,20 @@ public final class RuleChangeRunRepository {
         }
     }
 
+    /**
+     * The run found no usable approval: a job that is still APPROVED by exactly that one goes back to CHECKED, which also
+     * ends the approval (V466), and says why. A used, ended or replaced approval changes nothing.
+     */
+    public boolean giveBack(String engineJobId, String actor) {
+        Approval approval = approvalOfEngineJob(engineJobId).orElse(null);
+        if (approval == null || approval.used() || approval.revoked() || !latestApproval(approval.jobId())
+                .map(Approval::approvalId).equals(Optional.of(approval.approvalId()))) {
+            return false;
+        }
+        return moveJob(approval.jobId(), "APPROVED", "CHECKED",
+                approval.expired() ? "APPROVAL_ENDED" : "APPROVAL_NO_LONGER_FITS", actor);
+    }
+
     /** APPROVED jobs of a manager that can no longer start (approval expired, or their run ended) go back to CHECKED. */
     private void lapse(String managerDeviceId, String actor) {
         audited.inTransaction(actor, "rule_change_approval_lapse", db -> db.execute(

@@ -106,6 +106,20 @@ class RuleChangeRunPostgresTest {
             // No approval, no run: the database does not let a checked job start.
             denied(fixture, "update rule_change_job set state = 'RUNNING' where job_id = '" + id + "'");
 
+            // An approval whose digest no longer fits (made over another list of request lines) does not run.
+            String earlier = UUID.randomUUID().toString();
+            var unchanged = runs.job(id).orElseThrow();
+            assertEquals(RuleChangeRunRepository.Approved.DONE, runs.approve(unchanged,
+                    new RuleChangeRunRepository.NewApproval(UUID.randomUUID().toString(), "0".repeat(64), 2, credential,
+                            null, false, earlier), runs.plan(unchanged), ACTOR));
+            assertTrue(run.giveBack(earlier, RUNNER));
+            assertEquals("CHECKED", run.job(id).orElseThrow().state());
+            assertEquals("APPROVAL_NO_LONGER_FITS", run.job(id).orElseThrow().stateReason());
+            assertFalse(open(run, earlier));
+            assertFalse(run.giveBack(earlier, RUNNER));
+            // Its queued engine job is ended, out of the way of the claim below.
+            endEngineJob(fixture, earlier);
+
             // A changed setting after the approval ends it.
             var first = night.approve(id, approve(job, 2, credential), ACTOR);
             assertEquals("APPROVED", first.state());
@@ -163,9 +177,9 @@ class RuleChangeRunPostgresTest {
             // The view names the newest engine job and keeps the earlier ones.
             String comparison = decisionEngineJob(fixture, id);
             assertEquals(comparison, comparing.engineJobId());
-            assertEquals(List.of(first.engineJobId(), engineJob, comparison),
+            assertEquals(List.of(earlier, first.engineJobId(), engineJob, comparison),
                     comparing.runs().stream().map(RuleChangeJobApi.EngineRunView::engineJobId).toList());
-            assertEquals("ACTIVE", comparing.runs().get(2).status());
+            assertEquals("ACTIVE", comparing.runs().get(3).status());
             assertEquals(List.of(), comparing.decisions());
             assertEquals("COMPARE", run.decisionOfEngineJob(decisionEngineJob(fixture, id)).orElseThrow());
             assertEquals("COMPARE", run.takeDecision(id, RUNNER).orElseThrow());

@@ -64,6 +64,7 @@ public final class RuleChangeRun implements RuleChangeRunExecutor {
     public void execute(ClaimedJob claimed, BooleanSupplier leaseLost) {
         Optional<ApprovedJobs.ApprovedJob> approved = jobs.approved(claimed.jobId());
         if (approved.isEmpty()) {
+            jobs.giveBack(claimed.jobId());
             reject(claimed, "RULE_CHANGE_NOT_APPROVED");
             return;
         }

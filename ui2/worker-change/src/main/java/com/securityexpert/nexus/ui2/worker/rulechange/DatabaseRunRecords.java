@@ -77,6 +77,11 @@ public final class DatabaseRunRecords implements ApprovedJobs, ChangeLedger, Rul
     }
 
     @Override
+    public void giveBack(String engineJobId) {
+        runs.giveBack(engineJobId, ACTOR);
+    }
+
+    @Override
     public Optional<Decision> takeDecision(String jobId) {
         return runs.takeDecision(jobId, ACTOR).map(Decision::valueOf);
     }

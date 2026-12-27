@@ -141,7 +141,7 @@ export function RuleJobPage({ jobId, canPrepare }: { readonly jobId: string; rea
       {actionFailure ? <StatePanel variant="error" title="The change was not saved" body={actionFailure} action={<M3Button emphasis="outlined" onClick={load}>Reload</M3Button>} /> : null}
       {lost ? <StatePanel variant="error" title="The run could not be read" body={`${lost} The job goes on without this page.`} action={<M3Button emphasis="outlined" onClick={retry}>Retry</M3Button>} /> : null}
       {state !== "DRAFT" && state !== "CHECKED" && !run && !lost ? <CircularProgress aria-label="Loading the run" /> : null}
-      {state === "CHECKED" && run?.reason === "APPROVAL_ENDED" ? <Typography role="status" sx={{ ...TYPE.body }}>{explain(run.reason).happened} {explain(run.reason).next}</Typography> : null}
+      {state === "CHECKED" && (run?.reason === "APPROVAL_ENDED" || run?.reason === "APPROVAL_NO_LONGER_FITS") ? <Typography role="status" sx={{ ...TYPE.body }}>{explain(run.reason).happened} {explain(run.reason).next}</Typography> : null}
 
       {started && run ? (
         <>
