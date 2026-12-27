@@ -4,7 +4,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 /** The CSV Splunk answers with, and the CSV a person downloads. */
-final class SplunkCsv {
+public final class SplunkCsv {
 
     private SplunkCsv() {
     }
@@ -56,7 +56,7 @@ final class SplunkCsv {
      * One cell of the download. A value a spreadsheet would run as a formula ({@code = + @}, or {@code -} not followed by a
      * digit) gets an apostrophe: log values are written by whoever made the traffic.
      */
-    static String cell(String value) {
+    public static String cell(String value) {
         String text = value;
         if (!text.isEmpty()) {
             char first = text.charAt(0);

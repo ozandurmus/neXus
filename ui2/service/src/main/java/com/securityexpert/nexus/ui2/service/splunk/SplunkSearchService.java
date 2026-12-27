@@ -27,7 +27,6 @@ import com.securityexpert.nexus.ui2.persistence.splunk.SplunkSearchLog;
  */
 public final class SplunkSearchService implements AutoCloseable {
 
-    static final int MAX_RUNNING = 2;
     static final int SHOWN_ROWS = 1_000;
     static final int SHOWN_CELL = 2_000;
     static final Duration HELD = Duration.ofMinutes(10);
@@ -79,6 +78,7 @@ public final class SplunkSearchService implements AutoCloseable {
         SplunkSearchJob.Result result;
         String message;
         ScheduledFuture<?> expiry;
+        SplunkRunSlots.Ticket ticket;
 
         Run(String actor, String search, Instant started) {
             this.actor = actor;
@@ -98,11 +98,19 @@ public final class SplunkSearchService implements AutoCloseable {
         return thread;
     });
 
-    public SplunkSearchService(SplunkConnection connection, SplunkSearchLog log) {
-        this(connection, log, SplunkSearchJob.Limits.DEFAULT, HELD);
+    private final SplunkRunSlots slots;
+
+    public SplunkSearchService(SplunkConnection connection, SplunkSearchLog log, SplunkRunSlots slots) {
+        this(connection, log, SplunkSearchJob.Limits.DEFAULT, HELD, slots);
     }
 
     SplunkSearchService(SplunkConnection connection, SplunkSearchLog log, SplunkSearchJob.Limits limits, Duration held) {
+        this(connection, log, limits, held, new SplunkRunSlots());
+    }
+
+    private SplunkSearchService(SplunkConnection connection, SplunkSearchLog log, SplunkSearchJob.Limits limits,
+            Duration held, SplunkRunSlots slots) {
+        this.slots = slots;
         this.connection = connection;
         this.log = log;
         this.job = new SplunkSearchJob(connection, limits);
@@ -133,17 +141,23 @@ public final class SplunkSearchService implements AutoCloseable {
         if (!connection.ready()) throw new Refusal(409, "NOT_SET_UP", "Splunk is not set up or is switched off.");
         Run run;
         synchronized (this) {
-            Run before = byActor.get(actor);
-            if (before != null && before.state == State.RUNNING) {
-                throw new Refusal(409, "ALREADY_RUNNING", "You have a search running. Cancel it or wait for it.");
-            }
-            if (byActor.values().stream().filter(r -> r.state == State.RUNNING).count() >= MAX_RUNNING) {
-                throw new Refusal(409, "BUSY", "Two searches are running already. Try again when one has ended.");
+            SplunkRunSlots.Ticket ticket;
+            try {
+                ticket = slots.take(actor);
+            } catch (SplunkRunSlots.Full full) {
+                throw new Refusal(409, full.code(), full.getMessage());
             }
             // On record before anything is sent; no record, no search.
-            log.record(actor, SplunkSearchLog.Result.STARTED, when.label(), length, null);
+            try {
+                log.record(actor, SplunkSearchLog.Result.STARTED, when.label(), length, null);
+            } catch (RuntimeException unrecorded) {
+                slots.release(ticket);
+                throw unrecorded;
+            }
+            Run before = byActor.get(actor);
             if (before != null) drop(before);
             run = new Run(actor, search, Instant.now());
+            run.ticket = ticket;
             byActor.put(actor, run);
         }
         Run started = run;
@@ -174,6 +188,7 @@ public final class SplunkSearchService implements AutoCloseable {
         }
         Long rows = null;
         synchronized (this) {
+            slots.release(run.ticket);
             // A cancel that came while the last page was read: the person was told it is cancelled.
             if (run.state == State.CANCELLED) outcome = SplunkSearchLog.Result.CANCELLED;
             else {
@@ -224,6 +239,7 @@ public final class SplunkSearchService implements AutoCloseable {
             run.message = "Cancelled.";
             run.finished = Instant.now();
             run.cancel.countDown();
+            slots.release(run.ticket);
             hold(run);
         }
         return view(run, null, false);

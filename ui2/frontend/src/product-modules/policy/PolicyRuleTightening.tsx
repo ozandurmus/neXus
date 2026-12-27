@@ -10,6 +10,7 @@ import { LevelProposal, PracticalProposal, ProposalChoice, readLevels, readPract
 import { RulesTable, seenCsv, type Ticks } from "./PolicyRuleTable";
 import { WriteRulesButton, type WriteChoice } from "./PolicyRuleWritePreview";
 import { m3 } from "../../theme/m3Theme";
+import { PolicyRuleSplunk } from "./PolicyRuleSplunk";
 
 /** The columns this analysis reads; the rule column is required, because a row counts only when the log itself names the rule. */
 type Column = OfflineField | "replies";
@@ -403,6 +404,12 @@ export function PolicyRuleTightening({ policy, ruleId, ruleName, vendor }: { rea
       setHeaders(parsed.headers); setMapping(suggested(parsed.headers)); setFile(selected);
     } catch { if (request.current === mine) setError("The CSV header could not be read. Use UTF-8, commas and valid quoting."); }
   };
+  /** The answer of Splunk as the chosen file, its columns mapped as an upload of it would be. */
+  const take = (source: File, columns: string[]) => {
+    request.current++;
+    setBusy(false); setNote(""); setConfirmed(false); setError(""); setAnalysed(null); setView(null);
+    setHeaders(columns); setMapping(suggested(columns)); setFile(source);
+  };
   /** A result on screen stays until the new one is there, so that a failure brings it back as it was. */
   const run = async (source: File, columns: Record<string, string>, off: readonly string[] = []) => {
     const mine = ++request.current;
@@ -444,6 +451,7 @@ export function PolicyRuleTightening({ policy, ruleId, ruleName, vendor }: { rea
       <Button component="label" role={undefined} variant="outlined" size="small" disabled={busy}>Choose log export
         <input aria-label="Traffic log CSV file" type="file" accept=".csv,.csv.gz,text/csv" hidden onChange={e => { void choose(e.target.files?.[0]); e.target.value = ""; }} /></Button>
       {file && <Typography component="span" variant="body2" sx={{ overflowWrap: "anywhere" }}>{file.name}</Typography>}
+      <PolicyRuleSplunk key={`${policy}/${ruleId}`} policy={policy} ruleId={ruleId} disabled={busy} onFile={take} />
     </Stack>
     {file && <>
       {note && <Typography variant="caption" display="block" role="status" sx={{ mt: 1 }}>{note}.</Typography>}
