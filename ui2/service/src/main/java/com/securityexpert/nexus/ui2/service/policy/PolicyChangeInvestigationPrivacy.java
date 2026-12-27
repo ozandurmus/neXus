@@ -53,6 +53,8 @@ public final class PolicyChangeInvestigationPrivacy {
         all.addAll(ADDRESS_TYPES); all.addAll(GROUP_TYPES); all.addAll(SERVICE_TYPES); all.addAll(APPLICATION_TYPES); all.addAll(OTHER_TYPES);
         OBJECT_TYPES = Collections.unmodifiableSet(all);
     }
+    private static final Set<String> SCHEDULE_TYPES = Set.of("time", "time-group", "schedule");
+    private static final Set<String> SCHEDULE_REFERENCE_WORDS = Set.of("always", "any", "Any", "ANY", PolicyChangeInvestigation.UNRESOLVED_OBJECT);
     /** The pseudonym namespace of an object name of this type (section 8); {@code name} when the type is unknown or of no typed family. */
     static String namespace(String type) {
         if (type == null) return "name";
@@ -388,34 +390,36 @@ public final class PolicyChangeInvestigationPrivacy {
                         ? PolicyPrivacy.mask(s, "fromZones".equals(cell) ? "from" : "to", names, ips) : WITHHELD).toList() : WITHHELD;
                 case "targetSelectors":
                     return v instanceof List<?> serials ? serials.stream().map(z -> z instanceof String s ? names.maskSerial(s) : WITHHELD).toList() : WITHHELD;
-                default: return refs(v);
+                case "time": case "schedule": return refs(v, cell);
+                default: return refs(v, null);
             }
         }
 
         /** {negated, refs[]} or a list of references; each reference {id, name, resolution} or a bare id. */
-        Object refs(Object v) {
+        Object refs(Object v, String schedule) {
             if (v instanceof Map<?, ?> map && map.containsKey("refs")) {
                 Map<String, Object> out = new LinkedHashMap<>();
                 if (map.get("negated") instanceof Boolean b) out.put("negated", b);
-                out.put("refs", map.get("refs") instanceof List<?> list ? list.stream().map(this::ref).toList() : List.of());
+                out.put("refs", map.get("refs") instanceof List<?> list ? list.stream().map(item -> ref(item, schedule)).toList() : List.of());
                 return out;
             }
-            if (v instanceof List<?> list) return list.stream().map(this::ref).toList();
+            if (v instanceof List<?> list) return list.stream().map(item -> ref(item, schedule)).toList();
             return WITHHELD;
         }
 
-        Object ref(Object item) {
-            if (item instanceof String id) return id(id);
+        /** {@code schedule}: the cell name of a time or schedule reference, else null. */
+        Object ref(Object item, String schedule) {
+            if (item instanceof String id) return schedule == null ? id(id) : scheduleId(id);
             if (!(item instanceof Map<?, ?> map)) return WITHHELD;
             Map<String, Object> out = new LinkedHashMap<>();
             String rawId = map.get("id") instanceof String id ? id : null;
-            out.put("id", rawId == null ? null : id(rawId));
+            out.put("id", rawId == null ? null : schedule == null ? id(rawId) : scheduleId(rawId));
             Object name = map.get("name");
             // Section 8: the typed namespace only when the stored definition names a type of the closed set.
             Map<?, ?> definition = map.get("definition") instanceof Map<?, ?> d ? d : null;
             String type = definition != null && definition.get("type") instanceof String t && OBJECT_TYPES.contains(t) ? t : null;
             String nameType = type != null ? type : rawId == null ? null : typeById.get(rawId);
-            out.put("name", name instanceof String s ? refName(s, rawId, nameType) : null);
+            out.put("name", !(name instanceof String s) ? null : schedule == null ? refName(s, rawId, nameType) : scheduleName(s, rawId, nameType, schedule));
             if (map.containsKey("resolution"))
                 out.put("resolution", map.get("resolution") instanceof String r && Set.of("NAME_AT_CAPTURE", "UNRESOLVED_AT_CAPTURE",
                     PolicyChangeInvestigation.DEFINITION_AT_CHANGE).contains(r) ? r : "UNKNOWN");
@@ -453,6 +457,23 @@ public final class PolicyChangeInvestigationPrivacy {
             if (UUID_LIKE.matcher(id).matches() || "any".equals(id) || "Any".equals(id)) return id;
             if (IPV4_LIKE.matcher(id).matches()) return ips.maskText(id);
             return names.maskPolicyName("member", id);
+        }
+
+        /**
+         * Cisco ASA and FortiGate store a schedule's own name where an object id stands: it reads as the pseudonym the rule
+         * list gives that schedule.
+         */
+        String scheduleId(String id) {
+            if (UUID_LIKE.matcher(id).matches() || SCHEDULE_REFERENCE_WORDS.contains(id)) return id;
+            return names.maskPolicyName("schedule", id);
+        }
+
+        /** A schedule object's name in the namespace the object list gives it: its stored type, else the cell's own. */
+        String scheduleName(String name, String objectId, String type, String cell) {
+            if (SCHEDULE_REFERENCE_WORDS.contains(name)) return name;
+            String namespace = type != null && SCHEDULE_TYPES.contains(type) ? type : cell;
+            if (objectId == null) return names.maskPolicyName(namespace, name);
+            return pseudonymById.computeIfAbsent(objectId, k -> names.maskPolicyName(namespace, name));
         }
 
         String refName(String name, String objectId, String type) {

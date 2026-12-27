@@ -43,9 +43,10 @@ class PanNatSectionsEvaluationTest {
         assertEquals("UNKNOWN", PolicyPrivacy.mask("anything-else-nat", "action", null, null));
         assertEquals("external-list", PolicyPrivacy.mask("external-list", "type", null, null));
         // Translated addresses are opaque object references; other NAT detail stays withheld.
-        var extras = (Map<?, ?>) PolicyPrivacy.mask(new LinkedHashMap<>(Map.of("translated-source", List.of("opaque-object-id"),
+        var objectId = ref("p1", "object", "translated-1");
+        var extras = (Map<?, ?>) PolicyPrivacy.mask(new LinkedHashMap<>(Map.of("translated-source", List.of(objectId),
             "source-translation-interface", List.of("ethernet1/1"))), "extras", null, null);
-        assertEquals(List.of("opaque-object-id"), extras.get("translated-source"));
+        assertEquals(List.of(objectId), extras.get("translated-source"));
         assertEquals(List.of("Withheld in AIView"), extras.get("source-translation-interface"));
     }
 }
