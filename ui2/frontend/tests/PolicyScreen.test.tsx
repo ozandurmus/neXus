@@ -171,7 +171,9 @@ it("downloads the Excel file for the same query and contents choice, under the s
   fireEvent.change(await screen.findByLabelText("Rule query"), { target: { value: "action='accept'" } });
   await waitFor(() => expect(fetch.mock.calls.some(([url]) => String(url).includes("page=0&q=action%3D'accept'"))).toBe(true));
   fireEvent.change(await screen.findByLabelText("CSV content"), { target: { value: "contents" } });
-  fireEvent.click(await screen.findByRole("button", { name: "Export Excel" }));
+  const button = await screen.findByRole("button", { name: "Export Excel" });
+  await waitFor(() => expect(button).toBeEnabled());
+  fireEvent.click(button);
   await waitFor(() => expect(download.click).toHaveBeenCalledTimes(1));
   const call = fetch.mock.calls.find(([url]) => String(url).includes("/rules.xlsx"))!;
   expect(String(call[0])).toBe(`/api/v2/policy/policies/${metadata.id}/rules.xlsx?q=action%3D'accept'&contents=true`);
