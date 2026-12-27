@@ -1060,34 +1060,78 @@ public final class PolicyInsights {
         counter.put("hitsCollectedAt", a.hitsCollectedAt()); counter.put("level", h == null ? null : h.level());
         counter.put("thresholdDays", thresholdDays);
         boolean noHit = h == null || h.lastHit() == null;
-        int window = Math.max(UNUSED_MINIMUM_DAYS, thresholdDays);
-        String basis = null, why = null;
-        VendorAge age = noHit ? vendorAge(meta.vendor(), rule, window) : null;
         java.time.Instant counted = h == null ? null : instant(h.collectedAt());
-        if (age != null && dates != null && dates.changed() != null && counted != null
-                && dates.changed().isAfter(counted.minus(java.time.Duration.ofDays(window)))) age = null;
-        if (!noHit) { gate[2]++; basis = BASIS_LAST_HIT; why = UNUSED_BY_LAST_HIT; }
-        else if (age != null) {
-            gate[3]++; basis = age.basis(); why = BASIS_RULE_CREATED.equals(basis) ? UNUSED_BY_CREATION : UNUSED_BY_MODIFICATION;
-            counter.put(BASIS_RULE_CREATED.equals(basis) ? "createdAt" : "modifiedAt", age.at());
-        } else if (observation.wired()) {
-            // Q19: no vendor date proves the age; the age Overwatch can prove is the age of the evidence (the collection time).
-            Integer observed = observation.readable() ? observedDays(PolicyObservationFacts.startOf(observation, rule.id()), meta.collectedAt()) : null;
-            if (observed == null) { gate[1]++; return; }
-            if (observed < window) { gate[0]++; return; }
-            gate[4]++; basis = BASIS_OBSERVED; why = UNUSED_BY_OBSERVATION;
-            counter.put("observedDays", observed);
-            counter.put("requiredObservedDays", window);
+        Offer offer = offer(meta, rule, thresholdDays, observation, dates);
+        if (offer.gate() >= 0) gate[offer.gate()]++;
+        if (!offer.offered()) return;
+        String basis = offer.basis(), why = offer.why();
+        if (offer.age() != null) counter.put(BASIS_RULE_CREATED.equals(basis) ? "createdAt" : "modifiedAt", offer.age().at());
+        if (offer.observedDays() != null) {
+            counter.put("observedDays", offer.observedDays());
+            counter.put("requiredObservedDays", Math.max(UNUSED_MINIMUM_DAYS, thresholdDays));
         }
         // The zero-hit finding says since when the policy's counters count; the hygiene finding keeps its closed sentence.
         String found = finding.get().evidence();
         List<String> evidence = new ArrayList<>(List.of(PolicyHygiene.ZERO_HITS_NO_LAST_HIT.equals(found) ? zeroHits : found));
         if (basis != null) { counter.put("unusedBasis", basis); evidence.add(why); }
         if (noHit) evidence.add("CP".equals(meta.vendor()) ? NO_HIT_NOT_PROVEN_CP : NO_HIT_NOT_PROVEN);
-        if (dates != null) referenceFacts(dates, counted != null ? counted : instant(meta.collectedAt()), counter, evidence);
+        if (dates != null) referenceFacts(dates, referenceAnchor(meta, rule), counter, evidence);
         out.add(new Insight(PolicySnapshot.ref("insight", meta.id(), "I10", rule.id()), "I10", SUPPORTED, "package",
             List.of(new RuleRef(rule.id(), rule.number(), rule.name(), "subject")), List.of(),
             SUPPORTED, NONE, List.of(), List.copyOf(evidence), counter));
+    }
+
+    /** The places of {@code unusedGate}; {@link #NOT_GATED} is offered without a history store and counted nowhere. */
+    private static final int NOT_GATED = -1, HELD_UNDER_OBSERVATION = 0, HELD_UNPROVEN = 1, OFFERED_BY_LAST_HIT = 2,
+        OFFERED_BY_VENDOR_DATE = 3, OFFERED_BY_OBSERVATION = 4;
+
+    /** What I10 answers about one rule with an unused counter: why it is offered, or the gate that holds it. */
+    private record Offer(int gate, String basis, String why, VendorAge age, Integer observedDays) {
+        boolean offered() { return gate != HELD_UNDER_OBSERVATION && gate != HELD_UNPROVEN; }
+    }
+
+    private static Offer offer(Metadata meta, Rule rule, int thresholdDays, PolicyObservationFacts.Result observation,
+            RuleReferenceDates.Dates dates) {
+        var h = rule.hitCounts();
+        if (h != null && h.lastHit() != null) return new Offer(OFFERED_BY_LAST_HIT, BASIS_LAST_HIT, UNUSED_BY_LAST_HIT, null, null);
+        int window = Math.max(UNUSED_MINIMUM_DAYS, thresholdDays);
+        VendorAge age = vendorAge(meta.vendor(), rule, window);
+        java.time.Instant counted = h == null ? null : instant(h.collectedAt());
+        if (age != null && dates != null && dates.changed() != null && counted != null
+                && dates.changed().isAfter(counted.minus(java.time.Duration.ofDays(window)))) age = null;
+        if (age != null) return new Offer(OFFERED_BY_VENDOR_DATE, age.basis(),
+            BASIS_RULE_CREATED.equals(age.basis()) ? UNUSED_BY_CREATION : UNUSED_BY_MODIFICATION, age, null);
+        if (!observation.wired()) return new Offer(NOT_GATED, null, null, null, null);
+        // Q19: no vendor date proves the age; the age Overwatch can prove is the age of the evidence (the collection time).
+        Integer observed = observation.readable() ? observedDays(PolicyObservationFacts.startOf(observation, rule.id()), meta.collectedAt()) : null;
+        if (observed == null) return new Offer(HELD_UNPROVEN, null, null, null, null);
+        if (observed < window) return new Offer(HELD_UNDER_OBSERVATION, null, null, null, null);
+        return new Offer(OFFERED_BY_OBSERVATION, BASIS_OBSERVED, UNUSED_BY_OBSERVATION, null, observed);
+    }
+
+    /**
+     * The one test of "removal candidate for non-use" (PO 2026-12-27), which the rule decisions read too: I10 offers the rule and
+     * does not mark it "not a removal candidate yet". The caller has seen the hygiene {@code unused} finding of the same
+     * {@code thresholdDays}; {@code observation} and {@code dates} are those the I10 list of the same collection is built from.
+     */
+    static boolean unusedRemovalCandidate(Metadata meta, Rule rule, int thresholdDays, PolicyObservationFacts.Result observation,
+            RuleReferenceDates.Dates dates) {
+        return offer(meta, rule, thresholdDays, observation, dates).offered() && notCandidateYet(dates, referenceAnchor(meta, rule)).isEmpty();
+    }
+
+    /** The instant a rule's reference date is aged against: its counter's collection, else the snapshot's. */
+    private static java.time.Instant referenceAnchor(Metadata meta, Rule rule) {
+        var h = rule.hitCounts();
+        java.time.Instant counted = h == null ? null : instant(h.collectedAt());
+        return counted != null ? counted : instant(meta.collectedAt());
+    }
+
+    /** Why an offered rule is not a removal candidate yet; empty when it is one. */
+    private static List<String> notCandidateYet(RuleReferenceDates.Dates dates, java.time.Instant anchor) {
+        List<String> why = new ArrayList<>();
+        if (dates.mark(anchor) != null) why.add(NOT_CANDIDATE_RECENT);
+        if (dates.historyUnreadable()) why.add(NOT_CANDIDATE_HISTORY_UNREADABLE);
+        return why;
     }
 
     /** The reference date of an I10 rule and, when it is young or unreadable, why the rule is not a removal candidate yet. */
@@ -1098,8 +1142,9 @@ public final class PolicyInsights {
             if (dates.orEarlier()) { counter.put("referenceOrEarlier", true); evidence.add(CREATED_OR_EARLIER); }
         }
         String mark = dates.mark(anchor);
-        if (mark != null) { counter.put("recentMark", mark); evidence.add(NOT_CANDIDATE_RECENT); }
-        if (dates.historyUnreadable()) { counter.put("changeHistory", "UNREADABLE"); evidence.add(NOT_CANDIDATE_HISTORY_UNREADABLE); }
+        if (mark != null) counter.put("recentMark", mark);
+        if (dates.historyUnreadable()) counter.put("changeHistory", "UNREADABLE");
+        evidence.addAll(notCandidateYet(dates, anchor));
     }
 
     /** A vendor date that proves a rule existed for the whole unused window: which date it is and its instant. */

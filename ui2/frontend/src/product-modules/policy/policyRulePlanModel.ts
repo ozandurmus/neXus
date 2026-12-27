@@ -132,6 +132,7 @@ export function stepNote(data: RuleDecisionsPage, number: number): string {
     case 5: return "Done on the manager";
     default: return split(WAIT.id, [
       [["CHANGED_RECENTLY"], n => `${formatCount(n)} changed recently`],
+      [["UNUSED_NOT_PROVEN_YET"], n => `${formatCount(n)} without a hit, not old enough`],
       [["COVERING_RULE_WILL_CHANGE"], n => `${formatCount(n)} ${n === 1 ? "waits" : "wait"} for an earlier step`],
     ]);
   }
@@ -147,6 +148,7 @@ const REASON_WORDS: Record<string, (unused: string, recent: string) => string> =
   DYNAMIC_PORT_RANGE: () => "The service includes a dynamic port range.",
   NOT_LOGGED: () => "The rule does not log.",
   CHANGED_RECENTLY: (_unused, recent) => `The rule changed in the last ${recent} days.`,
+  UNUSED_NOT_PROVEN_YET: () => "No hit, but the rule changed inside the unused window: look again when it is older.",
   COVERING_RULE_WILL_CHANGE: () => "The rule that covers it is due to change first.",
   PROTECTED_SITE: () => "It serves a protected site.",
   FIREWALL_OWN_RULE: () => "It is a rule for the firewall itself.",

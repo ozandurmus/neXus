@@ -6,6 +6,7 @@ import com.securityexpert.nexus.ui2.persistence.TransactionBoundary;
 import com.securityexpert.nexus.ui2.persistence.ipam.IpamNetworkRepository;
 import com.securityexpert.nexus.ui2.policy.PolicySnapshot;
 import com.securityexpert.nexus.ui2.policy.PolicySnapshot.Cell;
+import com.securityexpert.nexus.ui2.policy.PolicySnapshot.FirewallHits;
 import com.securityexpert.nexus.ui2.policy.PolicySnapshot.HitCounts;
 import com.securityexpert.nexus.ui2.policy.PolicySnapshot.Metadata;
 import com.securityexpert.nexus.ui2.policy.PolicySnapshot.PolicyObject;
@@ -18,6 +19,7 @@ import jakarta.servlet.http.HttpServletRequest;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -252,6 +254,150 @@ class PolicyRuleDecisionsTest {
         assertEquals("WAIT [CHANGED_RECENTLY] [] []", one(changed(1, "any", "any", "any", NEVER, "2026-11-20T09:00:00Z")));
         assertEquals("WAIT [CHANGED_RECENTLY] [] []", one(changed(1, "host", "host2", "https", USED, "2026-10-02T10:00:00Z")));
         assertEquals("KEEP [NOTHING_TO_DO] [] []", one(changed(1, "host", "host2", "https", USED, "2026-10-01T09:00:00Z")));
+    }
+
+    private static final String PROVEN_UNUSED = "DISABLE [NO_HIT_RECORDED] [CONFIRM_IN_LOGS] []";
+    private static final String NOT_PROVEN = "WAIT [UNUSED_NOT_PROVEN_YET] [] []";
+
+    private static String daysBefore(int days) { return Instant.parse(COLLECTED).minus(days, ChronoUnit.DAYS).toString(); }
+
+    /** Overwatch has watched the package and every rule of {@code snapshot} for {@code days}, as the server reads it. */
+    private void watched(PolicySnapshot snapshot, int days) {
+        Map<String, String> starts = new LinkedHashMap<>();
+        snapshot.sections().forEach(s -> s.rules().forEach(r -> starts.put(r.id(), daysBefore(days))));
+        query.observationReader = (s, hygiene) -> new PolicyObservationFacts.Result(true, true, daysBefore(days), starts);
+    }
+
+    private Map<String, JsonNode> decide(PolicySnapshot snapshot, int days) {
+        Map<String, JsonNode> out = new LinkedHashMap<>();
+        mapper.valueToTree(query.ruleDecisions(snapshot, "", 0, "", days, false).body()).path("rows")
+            .forEach(row -> out.put(row.path("ruleId").asText(), row));
+        return out;
+    }
+
+    /** One zero-hit Check Point rule changed {@code changed} days before the count, or with no date for null. */
+    private static PolicySnapshot zeroHit(Integer changed) {
+        return cp(changed == null ? rule(1, "host", "host2", "https", NEVER)
+            : changed(1, "host", "host2", "https", NEVER, daysBefore(changed)));
+    }
+
+    /** One zero-hit Palo Alto rule created 500 days before the count and changed {@code changed} days before it. */
+    private static PolicySnapshot panZeroHit(int changed) {
+        var firewall = new FirewallHits("fw-1", "vsys1", 0L, null, null, daysBefore(500), daysBefore(changed), COLLECTED);
+        var hits = new HitCounts(0L, null, null, "device", COLLECTED, null, List.of(firewall));
+        return snapshot("PAN", objects(), List.of(rule(1, cell("host"), cell("host2"), cell("https"), hits, "start=no, end=yes", Map.of())));
+    }
+
+    private String answerOf(PolicySnapshot snapshot, int days) {
+        watched(snapshot, 30);
+        return answer(decide(snapshot, days).get("r1"));
+    }
+
+    @Test void aRuleWithoutAHitIsDisabledOnlyWhenItIsOlderThanTheUnusedWindow() {
+        assertEquals("WAIT [CHANGED_RECENTLY] [] []", answerOf(zeroHit(59), 180));
+        for (int changed : new int[]{61, 89, 91, 179}) {
+            assertEquals(NOT_PROVEN, answerOf(zeroHit(changed), 180), "CP " + changed);
+            assertEquals(NOT_PROVEN, answerOf(panZeroHit(changed), 180), "PAN " + changed);
+        }
+        assertEquals(PROVEN_UNUSED, answerOf(zeroHit(181), 180));
+        assertEquals(PROVEN_UNUSED, answerOf(panZeroHit(181), 180));
+        assertEquals("WAIT [CHANGED_RECENTLY] [] []", answerOf(panZeroHit(59), 180));
+    }
+
+    @Test void theUnusedDaysSettingMovesTheLineAndNeverBelow90() {
+        for (int days : new int[]{1, 90}) {
+            assertEquals(NOT_PROVEN, answerOf(zeroHit(89), days));
+            assertEquals(PROVEN_UNUSED, answerOf(zeroHit(91), days));
+            assertEquals(PROVEN_UNUSED, answerOf(panZeroHit(91), days));
+        }
+        assertEquals(NOT_PROVEN, answerOf(zeroHit(181), 365));
+        assertEquals(PROVEN_UNUSED, answerOf(zeroHit(366), 365));
+    }
+
+    @Test void withNoDateStoredOnlyOverwatchsOwnObservationProvesTheAge() {
+        var snapshot = zeroHit(null);
+        assertEquals(NOT_PROVEN, answerOf(snapshot, 180));
+        watched(snapshot, 200);
+        assertEquals(PROVEN_UNUSED, answer(decide(snapshot, 180).get("r1")));
+        query.observationReader = (s, hygiene) -> PolicyObservationFacts.Result.unreadable();
+        assertEquals(NOT_PROVEN, answer(decide(snapshot, 180).get("r1")));
+        // A change history that cannot be read proves no age either.
+        var rule = snapshot.sections().get(0).rules().get(0);
+        var unreadable = new RuleReferenceDates.Dates(null, false, null, false, true);
+        assertFalse(PolicyInsights.unusedRemovalCandidate(snapshot.metadata(), rule, 180, PolicyObservationFacts.Result.NOT_WIRED, unreadable));
+        assertTrue(PolicyInsights.unusedRemovalCandidate(snapshot.metadata(), rule, 180, PolicyObservationFacts.Result.NOT_WIRED,
+            RuleReferenceDates.Dates.UNKNOWN));
+    }
+
+    @Test void anOldLastHitWaitsOnlyWhileTheRuleIsMarkedNotACandidate() {
+        HitCounts old = hits(5L, daysBefore(200));
+        for (int changed : new int[]{61, 89})
+            assertEquals(NOT_PROVEN, answerOf(cp(changed(1, "host", "host2", "https", old, daysBefore(changed))), 180));
+        assertEquals("DISABLE [LAST_HIT_OLD] [CONFIRM_IN_LOGS, USED_NEAR_THRESHOLD] []",
+            answerOf(cp(changed(1, "host", "host2", "https", old, daysBefore(91))), 180));
+    }
+
+    @Test void anUnprovenRuleKeepsItsUserGroupCautionItsProtectionAndItsWaitForTheCoveringRule() {
+        assertEquals("WAIT [UNUSED_NOT_PROVEN_YET] [SOURCE_IS_USER_GROUP] []",
+            answerOf(cp(changed(1, "role", "host2", "https", NEVER, daysBefore(100))), 180));
+        assertEquals("DISABLE [NO_HIT_RECORDED] [CONFIRM_IN_LOGS, SOURCE_IS_USER_GROUP] []",
+            answerOf(cp(changed(1, "role", "host2", "https", NEVER, daysBefore(181))), 180));
+        // A wide rule without a proven age waits; it is not narrowed or kept.
+        assertEquals(NOT_PROVEN, answerOf(cp(changed(1, "any", "any", "any", NEVER, daysBefore(100))), 180));
+
+        var kept = cp(changed(1, "net24", "host3", "https", USED, daysBefore(400)),
+            changed(2, "host", "host3", "https", NEVER, daysBefore(100)));
+        watched(kept, 30);
+        assertEquals(NOT_PROVEN, answer(decide(kept, 180).get("r2")));
+        var narrowed = cp(changed(1, "any", "net8", "https", USED, daysBefore(400)),
+            changed(2, "host", "in8", "https", NEVER, daysBefore(100)));
+        watched(narrowed, 30);
+        var rows = decide(narrowed, 180);
+        assertEquals("NARROW [WIDE_SOURCE, WIDE_DESTINATION] [HIDES_LOWER_RULES] [r2]", answer(rows.get("r1")));
+        assertEquals("WAIT [COVERING_RULE_WILL_CHANGE] [] [r1]", answer(rows.get("r2")));
+
+        protect();
+        assertEquals("KEEP_PROTECTED [PROTECTED_SITE] [NOT_USED] []",
+            answerOf(cp(changed(1, "host", "prot", "https", NEVER, daysBefore(100))), 180));
+    }
+
+    @Test void everyRuleDisabledForNonUseIsARemovalCandidateInPolicyInsights() {
+        Integer[] changed = {null, 10, 59, 61, 89, 90, 91, 179, 180, 181, 366, 500};
+        List<Rule> checkPoint = new ArrayList<>(), paloAlto = new ArrayList<>();
+        int number = 0;
+        for (Integer age : changed) {
+            // Never hit, last hit long ago, last hit recently; each on its own destination, so no rule covers another.
+            for (HitCounts counter : java.util.Arrays.asList(NEVER, hits(5L, daysBefore(200)), hits(5L, daysBefore(400)), USED)) {
+                number++;
+                String destination = "d" + number;
+                checkPoint.add(age == null ? rule(number, "host", destination, "https", counter)
+                    : changed(number, "host", destination, "https", counter, daysBefore(age)));
+                var firewall = new FirewallHits("fw-1", "vsys1", counter.hits(), null, counter.lastHit(),
+                    age == null ? null : daysBefore(age), age == null ? null : daysBefore(age), COLLECTED);
+                paloAlto.add(rule(number, cell("host"), cell(destination), cell("https"), new HitCounts(counter.hits(), null,
+                    counter.lastHit(), "device", COLLECTED, null, List.of(firewall)), "start=no, end=yes", Map.of()));
+            }
+        }
+        var objects = objects();
+        for (int i = 1; i <= number; i++) put(objects, "d" + i, "address", "ip-netmask: 198.51.100." + (100 + i));
+        for (var snapshot : List.of(snapshot("CP", objects, checkPoint), snapshot("PAN", objects, paloAlto))) {
+            for (int watched : new int[]{30, 200, 400}) {
+                for (int days : new int[]{90, 180, 365}) {
+                    watched(snapshot, watched);
+                    var listed = query.cleanupInsights(snapshot, days).insights().stream().filter(i -> i.type().equals("I10")).toList();
+                    var candidates = listed.stream()
+                        .filter(i -> !i.counter().containsKey("recentMark") && !i.counter().containsKey("changeHistory"))
+                        .map(i -> i.rules().get(0).ruleId()).collect(java.util.stream.Collectors.toSet());
+                    var disabled = decide(snapshot, days).values().stream()
+                        .filter(row -> row.path("ruleDecision").asText().equals("DISABLE"))
+                        .map(row -> row.path("ruleId").asText()).collect(java.util.stream.Collectors.toSet());
+                    String at = snapshot.metadata().vendor() + " watched " + watched + ", days " + days;
+                    assertFalse(disabled.isEmpty(), at);
+                    // No rule here is covered, protected or a firewall's own: the two lists name the same rules.
+                    assertEquals(candidates, disabled, at);
+                }
+            }
+        }
     }
 
     @Test void line3AProtectedRuleIsKeptUnlessItIsWideAndUsed() {

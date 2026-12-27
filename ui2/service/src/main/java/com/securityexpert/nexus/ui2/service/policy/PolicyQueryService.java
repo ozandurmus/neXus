@@ -1951,7 +1951,8 @@ public final class PolicyQueryService {
         try { sites = protectedSites.get(); }
         catch (RuntimeException unreadable) { sites = ProtectedSites.UNREADABLE; }
         var dates = RuleReferenceDates.of(snapshot, () -> ruleHistory(snapshot));
-        return new Decided(joined, PolicyRuleDecisions.evaluate(joined, hygiene.rules(), dates, sites, days), days, sites.state());
+        return new Decided(joined, PolicyRuleDecisions.evaluate(joined, hygiene.rules(), dates, sites, days,
+            observationReader.apply(snapshot, hygiene)), days, sites.state());
     }
     private List<PolicyRuleDecisions.Entry> decisionRows(Decided decided, String decision, String order, String query, boolean masked) {
         var entries = decided.result().list(decision, order);

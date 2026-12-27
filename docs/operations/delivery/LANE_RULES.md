@@ -4,6 +4,8 @@
 - No new or changed device command, gate row, frequency or command context.
 - Follow the design: UI work in the alternative Estate view follows design/opus-bold/CONCEPT.md (`git show design/opus-1119:design/opus-bold/CONCEPT.md`) and the patterns already in ui2/frontend/src/estate (EstatePrimitives, estateTokens, an existing lens or screen as the model). Read-only screens; actions link to the standard view with `standard=1`. UNKNOWN or unreadable is never shown as OK; every count says what it counts; capped lists print "+N more"; every age is the age of the evidence.
 - Synthetic test data only (FW-TANGO-04 style names, 192.0.2.x / 198.51.100.x addresses). No real hostnames, IPs, serials, usernames or bank names; build secret-shaped test values at runtime, never as literals (gitleaks).
+- Existing screens, tabs, links and thresholds keep their name, place and behaviour. Change one only when the brief quotes the
+  Product Owner's yes to exactly that; otherwise leave it and write the idea into the final report (PO 2026-12-27).
 - Product rule: warn, do not refuse, operator input on policy grounds (PO 2026-11-18).
 - Tests never run on this Mac (PO decisions 2026-11-24 D6 and 2026-12-09): no gradle, vitest, npm test, pytest, tsc or local PostgreSQL here. Commit first, then run `python3 tools/delivery/hosta_test_run.py --repo . --commit HEAD --base origin/main` with the flags you need; it runs in HOST-A's ui2-test namespace and prints a sanitized summary. This tool is the only HOST-A access a lane has.
 - Tests: run only the narrow set named under "Delivery model" below; the harness runs the wide set once. New backlog items need project/java_product_plan.json backlog_classifications.
