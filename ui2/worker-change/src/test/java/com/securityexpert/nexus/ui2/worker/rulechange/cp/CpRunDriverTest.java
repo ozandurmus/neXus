@@ -310,12 +310,13 @@ class CpRunDriverTest {
 
     @ParameterizedTest
     @EnumSource(JobStatus.class)
-    void onlyAnEndedRuleChangeJobEndsAnEngineJobLeftExecuting(JobStatus status) {
+    void onlyAnEndedOrWaitingRuleChangeJobEndsAnEngineJobLeftExecuting(JobStatus status) {
         String expected = switch (status) {
             case DONE -> "COMPLETED DONE";
             case UNCLEAR -> "OUTCOME_UNKNOWN UNCLEAR";
             case STOPPED, CANCELLED -> "FAILED " + status.name();
-            case DRAFT, CHECKED, APPROVED, RUNNING, WAITING_FOR_PERSON -> null;
+            case WAITING_FOR_PERSON -> "COMPLETED WAITING_FOR_PERSON";
+            case DRAFT, CHECKED, APPROVED, RUNNING -> null;
         };
         records.leftExecuting.add(new LeftExecuting("engine-1", 1, status, false));
 

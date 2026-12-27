@@ -124,18 +124,19 @@ public final class RuleChangeRun implements RuleChangeRunExecutor {
 
     /**
      * A process that died between the two engine state changes of {@link #finish} (or of a comparison) leaves its engine job
-     * {@code EXECUTING}: no one claims it again, and it keeps a place among the running jobs. It is ended here from the
-     * stored state alone, and only when the rule change job has ended; nothing is sent to a manager. A comparison is ended
-     * as failed, because whether all of it was stored is not known.
+     * {@code EXECUTING}: no one claims it again, it keeps a place among the running jobs, and the job page takes a
+     * decision's run for one still on its way. It is ended here from the stored state alone, and only when the rule change
+     * job has ended or waits for a person; the rule change job, its batches, ledger and lock stay as they are and nothing
+     * is sent to a manager. A comparison is ended as failed, because whether all of it was stored is not known.
      */
     @Override
     public void settleLeftExecuting() {
         for (RunStates.LeftExecuting left : states.leftExecuting()) {
             JobState end = switch (left.job()) {
-                case DONE -> JobState.COMPLETED;
+                case DONE, WAITING_FOR_PERSON -> JobState.COMPLETED;
                 case UNCLEAR -> JobState.OUTCOME_UNKNOWN;
                 case STOPPED, CANCELLED -> JobState.FAILED;
-                case DRAFT, CHECKED, APPROVED, RUNNING, WAITING_FOR_PERSON -> null;
+                case DRAFT, CHECKED, APPROVED, RUNNING -> null;
             };
             if (end == null) {
                 continue;
