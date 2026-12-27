@@ -11,8 +11,9 @@ function fixture({ runnable = true, masked = true, terminal = 'COMPLETED', statu
   const calls = [], output = [];
   let polls = 0;
   const target = { target: pseudonym, deviceId: 'opaque-device', vendor: cpview ? 'check_point' : 'synthetic',
-    cluster: cpview ? 'CLS-ROMEO-01' : null, virtualSystems: cpview ? [] : ['001', '13'],
-    commands: [{ gate_id: cpview ? 'cp_diagnostic_cpview_measure' : 'synthetic_read', runnable }, { gate_id: 'synthetic_disabled', runnable: false }] };
+    cluster: cpview ? 'CLS-ROMEO-01' : null, virtualSystems: cpview ? [] : ['001', '13'], commandSet: 0 };
+  const commandSets = [[{ gate_id: cpview ? 'cp_diagnostic_cpview_measure' : 'synthetic_read', runnable },
+    { gate_id: 'synthetic_disabled', runnable: false }]];
   return { calls, output, io: { print: text => output.push(text), pause: async () => {},
     request: async (url, init) => {
       calls.push({ url: String(url), init });
@@ -20,7 +21,7 @@ function fixture({ runnable = true, masked = true, terminal = 'COMPLETED', statu
       let body = {};
       if (path === '/internal/machine-session') body = { csrf_token: 'synthetic-csrf' };
       if (path === '/session/status') body = { authenticated: true, role_tokens: ['role:replay_viewer'] };
-      if (path.endsWith('/targets')) body = { canExecute, targets: duplicates ? [target, target] : [target] };
+      if (path.endsWith('/targets')) body = { canExecute, commandSets, targets: duplicates ? [target, target] : [target] };
       if (path === '/api/v2/diagnostics') body = { job_id: 'opaque-job' };
       if (path.endsWith('/opaque-job')) body = { state: ++polls === 1 ? 'REQUESTED' : terminal, masked, output: 'Status: UP' };
       return new Response(JSON.stringify(body), { status, headers: { 'set-cookie': 'ui2_session=synthetic-cookie; HttpOnly' } });

@@ -11,6 +11,7 @@ import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.locks.ReentrantLock;
+import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
@@ -51,6 +52,8 @@ public final class TopologyService {
             return status;
         }
     }
+
+    private static final System.Logger LOG = System.getLogger(TopologyService.class.getName());
 
     public static final int MAX_DEVICES = 2_000;
     /** Interfaces + addresses + routes over every input run. */
@@ -169,10 +172,31 @@ public final class TopologyService {
                     graph.fingerprints(), graph.counts(), 0, millis);
             int stored = repository.recordSnapshot(header, graph.conflicts(), MAX_STORED_CONFLICTS, SNAPSHOTS_KEPT);
             current.set(graph);
+            notifyStored(graph);
             return new Rebuilt(graph, new TopologyRepository.SnapshotHeader(snapshotId, builtAt, actorFingerprint,
                     graph.fingerprints(), graph.counts(), stored, millis));
         } finally {
             rebuildLock.unlock();
+        }
+    }
+
+    private volatile Consumer<TopologyGraph> snapshotListener;
+
+    /** Told once per stored snapshot, after the graph is held; wired once at composition. */
+    public void attachSnapshotListener(Consumer<TopologyGraph> listener) {
+        this.snapshotListener = listener;
+    }
+
+    /** A listener prepares reads only: its failure must never fail a rebuild. */
+    private void notifyStored(TopologyGraph graph) {
+        Consumer<TopologyGraph> listener = snapshotListener;
+        if (listener != null) {
+            try {
+                listener.accept(graph);
+            } catch (RuntimeException e) {
+                LOG.log(System.Logger.Level.WARNING, "[TOPOLOGY_SNAPSHOT_LISTENER] failed: {0}",
+                        e.getClass().getSimpleName());
+            }
         }
     }
 

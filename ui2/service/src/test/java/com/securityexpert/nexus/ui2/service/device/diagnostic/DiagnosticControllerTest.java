@@ -38,10 +38,10 @@ class DiagnosticControllerTest {
         verifyNoInteractions(service);
         when(request.getAttribute(com.securityexpert.nexus.ui2.service.security.GateChainInterceptor.IS_REPLAY_VIEWER_ATTRIBUTE))
                 .thenReturn(true);
-        when(service.targets(true)).thenReturn(java.util.List.of());
+        when(service.targets(true)).thenReturn(new DiagnosticService.TargetList(java.util.List.of(), java.util.List.of()));
         var response = controller.targets(request);
         assertEquals(200, response.getStatusCode().value());
-        assertEquals(true, ((Map<?, ?>)response.getBody()).get("canExecute"));
+        assertEquals(true, ((DiagnosticController.TargetsBody) response.getBody()).canExecute());
         verify(service).targets(true);
     }
 
@@ -64,10 +64,10 @@ class DiagnosticControllerTest {
         when(rbac.evaluate(eq("synthetic-operator"), any(), any())).thenReturn(denied);
         when(rbac.evaluateAny(eq("synthetic-operator"), eq(com.securityexpert.nexus.ui2.service.security.ActionRegistry.OPERATIONS_READ_ROLES), any()))
                 .thenReturn(permitted);
-        when(service.targets(false)).thenReturn(java.util.List.of());
+        when(service.targets(false)).thenReturn(new DiagnosticService.TargetList(java.util.List.of(), java.util.List.of()));
         var response = controller.targets(request);
         assertEquals(200, response.getStatusCode().value());
-        assertEquals(false, ((Map<?, ?>) response.getBody()).get("canExecute"));
+        assertEquals(false, ((DiagnosticController.TargetsBody) response.getBody()).canExecute());
         verify(service).targets(false);
     }
 

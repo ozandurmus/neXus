@@ -12,6 +12,8 @@ const templates = [
   "/api/v2/system/pods", "/api/v2/system/storage",
   // Overview attention list reads (2026-11-13): named so a slow read is reported by its route, not as {unmapped}.
   "/api/v2/changes/feed", "/api/v2/lifecycle",
+  // The Network map (nightly 2026-12-27: a slow first read was reported as {unmapped}).
+  "/api/v2/topology/map",
   // Every other /api read the screens of the route walk make on first view (nightly 2026-12-23: two slow reads were
   // reported as {unmapped}). Literal patterns only: an identifier position is always {id}.
   "/api/v2/targets/summary", "/api/v2/overview/attention-settings", "/api/v2/zone-matrix/summary", "/api/v2/job-window",

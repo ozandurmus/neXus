@@ -275,9 +275,9 @@ describe("Diagnostics (UI review 2026-10-18, F-11)", () => {
     vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input);
       if (url === "/session/status") return json({ csrf_token: "synthetic-csrf" });
-      if (url === "/api/v2/diagnostics/targets") return json({ canExecute: false, targets: [
-        { deviceId: "d1", target: "FW-FOXTROT-08", vendor: "cisco_asa", virtualSystems: [], commands: [] },
-        { deviceId: "d2", target: "FW-TANGO-04", vendor: "fortinet", virtualSystems: [], commands: [] }] });
+      if (url === "/api/v2/diagnostics/targets") return json({ canExecute: false, commandSets: [[]], targets: [
+        { deviceId: "d1", target: "FW-FOXTROT-08", vendor: "cisco_asa", virtualSystems: [], commandSet: 0 },
+        { deviceId: "d2", target: "FW-TANGO-04", vendor: "fortinet", virtualSystems: [], commandSet: 0 }] });
       if (url.startsWith("/api/v2/diagnostics/history")) return json({ runs: [{ jobId: "j1", targetDeviceId: "d1", target: "FW-FOXTROT-08", command: "show version",
         description: "Version", state: "COMPLETED", actor: "ACTOR-01", submittedAt: "2026-10-17T00:16:36Z", durationMs: 1500 }] });
       return json({});

@@ -82,11 +82,17 @@ public final class DiagnosticController {
         this.routerTrial = routerTrial;
     }
 
+    /** One record for the whole answer, so the replay viewer's masking pass runs over each command set once. */
+    public record TargetsBody(java.util.List<DiagnosticService.TargetOption> targets,
+            java.util.List<java.util.List<Map<String, Object>>> commandSets, boolean canExecute) {
+    }
+
     @GetMapping("/api/v2/diagnostics/targets")
     public ResponseEntity<?> targets(HttpServletRequest request) {
         requireReadAccess(request);
-        return ResponseEntity.ok(Map.of("targets", service.targets(isMasked(request)),
-                "canExecute", isMasked(request) || isAdministrator(request)));
+        var list = service.targets(isMasked(request));
+        return ResponseEntity.ok(new TargetsBody(list.targets(), list.commandSets(),
+                isMasked(request) || isAdministrator(request)));
     }
 
     @GetMapping("/api/v2/diagnostics/ports")

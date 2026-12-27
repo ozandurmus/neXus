@@ -62,17 +62,20 @@ export async function run(args = process.argv.slice(2), env = process.env,
   const targets = listing.targets?.filter(target => target.target === values.target) ?? [];
   if (targets.length !== 1 || listing.canExecute !== true) throw new Error('Target is unavailable or ambiguous');
   const target = targets[0];
+  // Devices with the same permitted commands share one set in the answer.
+  const commands = listing.commandSets?.[target.commandSet];
+  if (!Array.isArray(commands)) throw new Error('Target command list is unavailable');
   if (values.gate === 'cp_diagnostic_cpview_measure' && (values.param !== undefined
       || target.vendor !== 'check_point' || !target.cluster || !Array.isArray(target.virtualSystems)
       || target.virtualSystems.length !== 0)) throw new Error('A plain Check Point gateway member is required');
   if (values.list) {
     print(JSON.stringify({ target: target.target,
-      runnableGateIds: (target.commands ?? []).filter(command => command.runnable === true).map(command => command.gate_id),
+      runnableGateIds: commands.filter(command => command.runnable === true).map(command => command.gate_id),
       virtualSystems: target.virtualSystems ?? [],
     }) + '\n');
     return;
   }
-  if (!target.commands?.some(command => command.gate_id === values.gate && command.runnable === true)) {
+  if (!commands.some(command => command.gate_id === values.gate && command.runnable === true)) {
     throw new Error('Gate is not runnable for this target');
   }
   const admitted = await api('/api/v2/diagnostics', { method: 'POST', headers: {
