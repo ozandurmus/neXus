@@ -5,11 +5,21 @@
 `DRAFT` -- evidence only. It approves no request, changes no contract and no limit. Contract:
 `RULE_CHANGE_JOBS_CONTRACT_2026_12_26.md` (FROZEN) section 10.
 
-All proofs are against the simulated managers over HTTPS with the product's own client. Nothing here says how a real Panorama
-or management server behaves (section 10 points 3 and 4).
+All proofs are against the simulated managers over HTTPS with the product's own client. Apart from the one vendor answer
+below, nothing here says how a real Panorama or management server behaves (section 10 points 3 and 4).
 
 Test classes, both in `ui2/worker-change/src/test/java/com/securityexpert/nexus/ui2/worker/rulechange/`:
 `pan/PanRunDriverTest` and `cp/CpRunDriverTest`.
+
+## One vendor answer, known from a real manager
+
+Source: a real Panorama, 2026-12-27 (Product Owner's screen; no address or account recorded). Reading the running
+configuration (`action=show`) of a device group's security rules section that does not exist answers `status="error"` with
+the text `No such node`; the candidate (`action=get`) answers a missing node with `status="success" code="7"` and an empty
+result. The two whole rulebase reads of P3 take exactly these two answers as an empty section; the simulated Panorama gives
+them for a section without a rule. Still not proven: how the running view answers a section that exists but holds no rule;
+and that the manager refuses the configuration lock of a device group it does not have (the reads alone cannot tell such a
+group from one without rules, so only that refusal keeps a create again from writing there).
 
 ## Points
 

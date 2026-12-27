@@ -174,6 +174,92 @@ class PanRuleChangeClientTest {
                 fields(panorama.requests().get(1).body()).get(2));
     }
 
+    // ---- a section that is not there ----------------------------------------------------------------------------
+
+    @Test
+    void aMissingSectionIsAnEmptyRulebaseInBothWholeReadsOnly() {
+        PanSession session = signIn();
+        PanRulebase post = new PanRulebase(DG, PanRulebase.Position.POST);
+        for (PanRuleChangeClient.View view : PanRuleChangeClient.View.values()) {
+            assertEquals(List.of(), accepted(client.readRulebase(session, post, view)), view.name());
+        }
+        assertEquals(List.of(), accepted(client.readRunningAfterCommit(session, post)));
+        PanRuleRef nobody = new PanRuleRef(post, "rule-a");
+        assertEquals(new PanResult.Refused<>("7"),
+                client.readRule(session, nobody, PanRuleChangeClient.View.RUNNING));
+        assertEquals(Optional.empty(),
+                accepted(client.readRule(session, nobody, PanRuleChangeClient.View.CANDIDATE)));
+    }
+
+    @Test
+    void theLastRuleOfASectionIsGoneAfterTheCommitAndTheSectionReadsEmpty() {
+        PanSession session = signIn();
+        List.of("rule-a", "rule-b", "rule-c").forEach(name -> accepted(client.deleteRule(session, rule(name))));
+        assertEquals(List.of(),
+                accepted(client.readRulebase(session, PRE, PanRuleChangeClient.View.CANDIDATE)));
+        PanJobId job = accepted(client.commitPartial(session, DG));
+        panorama.finishJobs();
+        assertTrue(accepted(client.jobStatus(session, job)).succeeded());
+        assertEquals(List.of(), accepted(client.readRunningAfterCommit(session, PRE)));
+    }
+
+    @Test
+    void onlyTheExactAnswerOfAMissingSectionIsReadAsEmpty() {
+        PanSession session = signIn();
+        for (String text : List.of("No such node", "No such node.", "  no SUCH node  ", "NO SUCH NODE")) {
+            panorama.fault(panorama.requests().size() + 1, SimFault.errorCode("7", text));
+            assertEquals(new PanResult.Accepted<>(List.of()),
+                    client.readRulebase(session, PRE, PanRuleChangeClient.View.RUNNING), text);
+            panorama.fault(panorama.requests().size() + 1, SimFault.errorCode("7", text));
+            assertEquals(new PanResult.Accepted<>(List.of()), client.readRunningAfterCommit(session, PRE), text);
+        }
+        for (String text : List.of("No such node..", "No such nodes", "No such node: device-group",
+                "Error: No such node", "No such", "Unauthorized request", "")) {
+            panorama.fault(panorama.requests().size() + 1, SimFault.errorCode("7", text));
+            assertEquals(new PanResult.Refused<>("7"),
+                    client.readRulebase(session, PRE, PanRuleChangeClient.View.RUNNING), text);
+            panorama.fault(panorama.requests().size() + 1, SimFault.errorCode("7", text));
+            assertEquals(new PanResult.Refused<>("7"), client.readRunningAfterCommit(session, PRE), text);
+        }
+        // The running answer is not the candidate's.
+        panorama.fault(panorama.requests().size() + 1, SimFault.errorCode("7", "No such node"));
+        assertEquals(new PanResult.Refused<>("7"),
+                client.readRulebase(session, PRE, PanRuleChangeClient.View.CANDIDATE));
+        // A server failure with the same words proves nothing.
+        panorama.fault(panorama.requests().size() + 1, SimFault.httpError(500));
+        assertEquals(new PanResult.Unclear<>(UnclearReason.HTTP_STATUS), client.readRunningAfterCommit(session, PRE));
+    }
+
+    @Test
+    void noOtherRequestTakesTheAnswerOfAMissingSection() {
+        PanSession session = signIn();
+        PanRule stored = accepted(client.readRulebase(session, PRE, PanRuleChangeClient.View.RUNNING)).get(1);
+        everyRequest(session, stored).forEach((name, call) -> {
+            if (!"readRulebase".equals(name)) {
+                panorama.fault(panorama.requests().size() + 1, SimFault.errorCode("7", "No such node"));
+                assertEquals(new PanResult.Refused<>("7"), call.get(), name);
+            }
+        });
+        panorama.fault(panorama.requests().size() + 1, SimFault.errorCode("7", "No such node"));
+        assertEquals(new PanResult.Refused<>("7"), client.signIn(ACCOUNT, PASSWORD.toCharArray()));
+    }
+
+    @Test
+    void onlyABlankCode7SuccessIsAnEmptyCandidateRulebase() {
+        for (String result : List.of("<result/>", "<result total-count=\"0\" count=\"0\"/>", "<result>  </result>")) {
+            assertEquals(List.of(), PanAnswers.candidateRulebase(
+                    PanXml.parse("<response status=\"success\" code=\"7\">" + result + "</response>")), result);
+        }
+        for (String answer : List.of("<response status=\"success\"><result/></response>",
+                "<response status=\"success\" code=\"19\"><result/></response>",
+                "<response status=\"success\" code=\"7\"/>",
+                "<response status=\"success\" code=\"7\"><result>held</result></response>",
+                "<response status=\"success\" code=\"7\"><result><other/></result></response>",
+                "<response status=\"success\" code=\"7\"><result><entry name=\"a\" uuid=\"b\"/></result></response>")) {
+            assertThrows(PanXml.Unreadable.class, () -> PanAnswers.candidateRulebase(PanXml.parse(answer)), answer);
+        }
+    }
+
     // ---- escaping -----------------------------------------------------------------------------------------------
 
     @Test

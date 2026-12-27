@@ -441,7 +441,8 @@ public final class PanoramaSimulator extends SimulatedManager {
         String rulebase = xpath.group(3);
         String rule = either(xpath, 4);
         if (!groups.contains(group)) {
-            return error("7", "No such node");
+            return kind == RuleChangeRequestKind.PAN_RULES_CANDIDATE ? missingCandidateNode()
+                    : error("7", "No such node");
         }
         if (kind == RuleChangeRequestKind.PAN_RULES_CANDIDATE) {
             return read(list(candidate, group, rulebase), rule, group, rulebase, true);
@@ -488,16 +489,23 @@ public final class PanoramaSimulator extends SimulatedManager {
         if (rule != null) {
             Entry entry = find(rules, rule);
             if (entry == null) {
-                return marked
-                        ? new Answer(200, "application/xml",
-                                "<response status=\"success\" code=\"7\"><result total-count=\"0\" count=\"0\"/></response>")
-                        : error("7", "No such node");
+                return marked ? missingCandidateNode() : error("7", "No such node");
             }
             return success("total-count=\"1\" count=\"1\"", render(entry, group, rulebase, marks));
+        }
+        // A section that holds no rule is a node that is not there. How the running view of a real Panorama answers a
+        // section that is there and holds no rule is not known.
+        if (rules.isEmpty()) {
+            return marked ? missingCandidateNode() : error("7", "No such node");
         }
         StringBuilder all = new StringBuilder("<rules>");
         rules.forEach(entry -> all.append(render(entry, group, rulebase, marks)));
         return success("total-count=\"1\" count=\"1\"", all.append("</rules>").toString());
+    }
+
+    private static Answer missingCandidateNode() {
+        return new Answer(200, "application/xml",
+                "<response status=\"success\" code=\"7\"><result total-count=\"0\" count=\"0\"/></response>");
     }
 
     private String render(Entry entry, String group, String rulebase, boolean marks) {

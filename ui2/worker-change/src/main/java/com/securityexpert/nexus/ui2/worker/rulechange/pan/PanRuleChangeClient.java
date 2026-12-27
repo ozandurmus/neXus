@@ -177,24 +177,36 @@ public final class PanRuleChangeClient {
 
     // ---- P3 -----------------------------------------------------------------------------------------------------
 
-    /** The whole rulebase in its order. */
+    /** The whole rulebase in its order; empty when the device group has no such section. */
     public PanResult<List<PanRule>> readRulebase(PanSession session, PanRulebase rulebase, View view) {
+        return wholeRulebase(session, rulebase, view, true);
+    }
+
+    /** The running rulebase after a commit that was sent: like {@link #jobStatus}, a switch turned off does not stop it. */
+    public PanResult<List<PanRule>> readRunningAfterCommit(PanSession session, PanRulebase rulebase) {
+        return wholeRulebase(session, rulebase, View.RUNNING, false);
+    }
+
+    /**
+     * The only two requests that read "no such section" as no rules. The candidate says it with a success of code 7, which
+     * {@link PanAnswers#candidateRulebase} knows; the running view says it with an error, whose text is looked at here and
+     * goes nowhere else.
+     */
+    private PanResult<List<PanRule>> wholeRulebase(PanSession session, PanRulebase rulebase, View view,
+            boolean askSwitches) {
         Optional<String> path = rules(rulebase);
         if (path.isEmpty()) {
             return unsendable();
         }
         Form form = config(view.action, path.get());
-        return send(PanRequestLine.P3, session, form, times.read(), PanAnswers::rulebase, null);
-    }
-
-    /** The running rulebase after a commit that was sent: like {@link #jobStatus}, a switch turned off does not stop it. */
-    public PanResult<List<PanRule>> readRunningAfterCommit(PanSession session, PanRulebase rulebase) {
-        Optional<String> path = rules(rulebase);
-        if (path.isEmpty()) {
-            return unsendable();
+        if (view == View.CANDIDATE) {
+            return send(PanRequestLine.P3, session, form, times.read(), PanAnswers::candidateRulebase, null, askSwitches);
         }
-        return send(PanRequestLine.P3, session, config(View.RUNNING.action, path.get()), times.read(),
-                PanAnswers::rulebase, null, false);
+        AtomicReference<String> message = new AtomicReference<>("");
+        PanResult<List<PanRule>> result = send(PanRequestLine.P3, session, form, times.read(), PanAnswers::rulebase,
+                message, askSwitches);
+        return result instanceof PanResult.Refused<List<PanRule>> && PanAnswers.noSuchNode(message.get())
+                ? new PanResult.Accepted<>(List.of()) : result;
     }
 
     /** One rule; empty when the candidate has no rule of that name (the running view answers that with an error). */
