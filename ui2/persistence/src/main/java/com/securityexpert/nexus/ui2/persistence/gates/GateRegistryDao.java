@@ -15,5 +15,8 @@ public interface GateRegistryDao {
     List<GateRowData> findByCanonicalKey(String vendor, String platformRoleScope, String shellContext,
             String transportKind, String canonicalCommandKey);
 
+    /** Every row, in one statement: a list read resolves many keys against it instead of one query per key. */
+    List<GateRowData> findAll();
+
     void upsert(GateRowData row);
 }

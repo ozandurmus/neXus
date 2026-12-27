@@ -433,6 +433,15 @@ public class PrivacyMaskingResponseBodyAdvice implements ResponseBodyAdvice<Obje
         }
     }
 
+    /**
+     * Runs the replay viewer's projection of a body and drops the result, so that the names it needs are resolved before
+     * a reader asks (the Network map after a restart). It does what a masked read of the same body would do, no more.
+     */
+    public void prepare(Object body) {
+        preRegisterSubnets(body);
+        maskObject(body, null);
+    }
+
     /** True when the request's session is the replay viewer (AIView), i.e. when a body must be masked. */
     public static boolean isReplayViewer(HttpServletRequest request) {
         return Boolean.TRUE.equals(request.getAttribute(GateChainInterceptor.IS_REPLAY_VIEWER_ATTRIBUTE));

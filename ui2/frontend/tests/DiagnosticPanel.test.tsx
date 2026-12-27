@@ -18,14 +18,16 @@ function setup({ canExecute = true, queued = false, runnable = true } = {}) {
     if (url === "/session/status") return reply({ csrf_token: "synthetic-csrf" });
     if (url === "/api/v2/diagnostics/targets") return reply({ targets: [
       { deviceId: "device-2", target: "FW-BRAVO-02", vendor: "check_point", cluster: "CLS-ROMEO-01", virtualSystems: ["001", "13"],
-        commands: [{ gate_id: "cp_inventory_vsid_cphaprob_stat", description: "Virtual system cluster status",
+        commandSet: 0 },
+      { deviceId: "device-1", target: "FW-TANGO-04", vendor: "fortinet", virtualSystems: [], commandSet: 1 }],
+      commandSets: [
+        [{ gate_id: "cp_inventory_vsid_cphaprob_stat", description: "Virtual system cluster status",
           command_template: "bash -lc 'vsenv <VSID> && cphaprob stat'", timeout_s: 30, runnable },
           { gate_id: "cp_inventory_cphaprob_stat", description: "ZZ Plain cluster status",
-            command_template: "cphaprob stat", timeout_s: 30, runnable }] },
-      { deviceId: "device-1", target: "FW-TANGO-04", vendor: "fortinet", virtualSystems: [], commands: [
-        { gate_id: "fgt_get_system_status", description: "System status", command_template: "get system status", timeout_s: 30, runnable },
-        { gate_id: "fgt_read_parameter", description: "Interface details", command_template: "show interface <name>", timeout_s: 30, runnable },
-      ] }], canExecute });
+            command_template: "cphaprob stat", timeout_s: 30, runnable }],
+        [{ gate_id: "fgt_get_system_status", description: "System status", command_template: "get system status", timeout_s: 30, runnable },
+          { gate_id: "fgt_read_parameter", description: "Interface details", command_template: "show interface <name>", timeout_s: 30, runnable }],
+      ], canExecute });
     if (url.startsWith("/api/v2/diagnostics/history")) return reply({ runs: [row, { ...row, jobId: "other-job", targetDeviceId: "device-2", actor: "ACTOR-02" }] });
     if (url === "/api/v2/diagnostics" && init?.method === "POST") return reply({ job_id: "job-1" });
     if (url === "/api/v2/diagnostics/job-1") return reply({ ...row, jobId: "job-1", state: queued ? "REQUESTED" : "COMPLETED",
@@ -137,4 +139,12 @@ it("sorts diagnostic history on the server through sortable column headers", asy
   await waitFor(() => expect(calls.some(c => c.url.includes("/api/v2/diagnostics/history") && c.url.includes("sort=duration&order=asc"))).toBe(true));
   fireEvent.click(durationHeader);
   await waitFor(() => expect(calls.some(c => c.url.includes("/api/v2/diagnostics/history") && c.url.includes("sort=duration&order=desc"))).toBe(true));
+});
+
+it("reports an answer that names a missing command set as not loaded, never as a device without reads", async () => {
+  vi.stubGlobal("fetch", vi.fn().mockImplementation(() => Promise.resolve(new Response(JSON.stringify({ canExecute: true,
+    targets: [{ deviceId: "device-1", target: "FW-TANGO-04", vendor: "fortinet", virtualSystems: [], commandSet: 1 }],
+    commandSets: [[]] }), { status: 200 }))));
+  render(<ThemeProvider theme={m3Theme}><DiagnosticPanel /></ThemeProvider>);
+  expect(await screen.findByText("Diagnostics could not be loaded or access is unavailable.")).toBeInTheDocument();
 });

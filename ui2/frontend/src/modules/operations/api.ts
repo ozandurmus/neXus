@@ -17,8 +17,21 @@ export interface DiagnosticTarget {
   readonly commands: ReadonlyArray<{ gate_id: string; command_template: string; description?: string; timeout_s: number; runnable: boolean }>;
 }
 
-export function listFmgDiagnosticTargets(): Promise<{ targets: DiagnosticTarget[]; canExecute: boolean }> {
-  return call("/api/v2/diagnostics/targets", "GET");
+/** The answer's shape: devices with the same permitted commands share one entry of `commandSets`. */
+interface DiagnosticTargetsBody {
+  readonly targets: ReadonlyArray<Omit<DiagnosticTarget, "commands"> & { readonly commandSet: number }>;
+  readonly commandSets: ReadonlyArray<DiagnosticTarget["commands"]>;
+  readonly canExecute: boolean;
+}
+
+export async function listFmgDiagnosticTargets(): Promise<{ targets: DiagnosticTarget[]; canExecute: boolean }> {
+  const body = await call<DiagnosticTargetsBody>("/api/v2/diagnostics/targets", "GET");
+  return { canExecute: body.canExecute, targets: body.targets.map(({ commandSet, ...target }) => {
+    const commands = body.commandSets[commandSet];
+    // A device without its set is an unreadable answer, never a device with no approved reads.
+    if (!commands) throw new Error("Diagnostic targets answer is incomplete");
+    return { ...target, commands };
+  }) };
 }
 
 export interface DiagnosticHistoryRow {

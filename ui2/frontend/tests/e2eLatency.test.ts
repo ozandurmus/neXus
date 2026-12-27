@@ -31,6 +31,7 @@ it("names the route pattern of the reads the route walk's screens make, never an
   const origin = "https://example.invalid";
   expect(pathTemplate(`${origin}/api/v2/log-findings/chips?x=1`)).toBe("/api/v2/log-findings/chips");
   expect(pathTemplate(`${origin}/api/v2/compliance/firewalls`)).toBe("/api/v2/compliance/firewalls");
+  expect(pathTemplate(`${origin}/api/v2/topology/map`)).toBe("/api/v2/topology/map");
   expect(pathTemplate(`${origin}/api/v2/policy/policies/synthetic-id`)).toBe("/api/v2/policy/policies/{id}");
   expect(latencyViolation(`${origin}/api/v2/policy/policies/synthetic-id/rule-usage-ledger/rules?ruleIds=a`, 3983))
     .toBe("API latency budget exceeded: /api/v2/policy/policies/{id}/rule-usage-ledger/rules (3983 ms > 3000 ms)");

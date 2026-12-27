@@ -117,11 +117,13 @@ class DiagnosticServiceTest {
         when(devices.listReadCollectionTargets("ssh_exec")).thenReturn(summaries);
         when(inventory.findLatestContextIdsByDevice()).thenReturn(java.util.Map.of(
             "plain-first",List.of("physical"),"vs-middle",List.of("physical","001"),"plain-last",List.of("physical")));
-        var targets=service.targets(true);
+        var list=service.targets(true);
+        var targets=list.targets();
         assertEquals(81,targets.size());
+        assertEquals(2,list.commandSets().size(),"one set for the plain members, one for the member with a virtual system");
         for(var target:targets) {
-            assertTrue(target.commands().stream().anyMatch(c -> "cp_failover_syncstat".equals(c.get("gate_id"))));
-            assertEquals(target.deviceId().equals("vs-middle"),target.commands().stream()
+            assertTrue(list.commands(target).stream().anyMatch(c -> "cp_failover_syncstat".equals(c.get("gate_id"))));
+            assertEquals(target.deviceId().equals("vs-middle"),list.commands(target).stream()
                 .anyMatch(c -> ((String)c.get("command_template")).contains("<VSID>")));
         }
         assertEquals(List.of("001"),targets.get(1).virtualSystems());
@@ -158,11 +160,12 @@ class DiagnosticServiceTest {
                 "device-1", Optional.empty(), Optional.empty(), Optional.of("gaia_embedded"),
                 java.util.Map.of(), Optional.empty(), "cp_spark_show_diag_software_version", Optional.empty())));
 
-        var target = service.targets(true).get(0);
+        var list = service.targets(true);
+        var target = list.targets().get(0);
         assertEquals(List.of("001"), target.virtualSystems());
         assertTrue(target.cluster().startsWith("CLS-"));
         assertFalse(target.cluster().contains("synthetic-cluster"));
-        var commands = target.commands();
+        var commands = list.commands(target);
         assertTrue(commands.stream().anyMatch(command -> "System diagnostics".equals(command.get("description"))));
         assertTrue(commands.stream().anyMatch(command -> "cp_spark_show_diag".equals(command.get("gate_id"))));
         assertTrue(commands.stream().anyMatch(command -> "cp_spark_show_software_version".equals(command.get("gate_id"))));
@@ -260,13 +263,13 @@ class DiagnosticServiceTest {
         when(devices.listReadCollectionTargets("ssh_exec")).thenReturn(List.of(summary));
         when(devices.findEndpointByDeviceId("device-1")).thenReturn(Optional.of(
             new EndpointRecord("endpoint-1","device-1","ssh_exec","192.0.2.10",Instant.now())));
-        String projected = service.targets(true).get(0).target();
+        String projected = service.targets(true).targets().get(0).target();
         assertTrue(projected.startsWith("FW-"));
         assertFalse(projected.contains("synthetic-device-name"));
-        assertEquals("synthetic-device-name", service.targets(false).get(0).target());
+        assertEquals("synthetic-device-name", service.targets(false).targets().get(0).target());
         when(summary.vendorHint()).thenReturn("cisco");
         when(summary.role()).thenReturn("gateway");
-        assertEquals(1, service.targets(false).size());
+        assertEquals(1, service.targets(false).targets().size());
     }
 
     @Test
@@ -297,7 +300,8 @@ class DiagnosticServiceTest {
         when(devices.listRegistered()).thenReturn(List.of(summary));
         when(devices.listReadCollectionTargets("ssh_exec")).thenReturn(List.of(summary));
         when(devices.findSummary("device-1")).thenReturn(Optional.of(summary));
-        var commands=service.targets(true).get(0).commands();
+        var list=service.targets(true);
+        var commands=list.commands(list.targets().get(0));
         assertTrue(commands.stream().anyMatch(c -> "fgt_get_system_status".equals(c.get("gate_id"))));
         assertTrue(commands.stream().allMatch(c -> Boolean.TRUE.equals(c.get("runnable"))));
         assertFalse(commands.stream().anyMatch(c -> String.valueOf(c.get("gate_id")).startsWith("cp_")));

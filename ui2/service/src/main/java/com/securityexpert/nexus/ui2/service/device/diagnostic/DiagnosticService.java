@@ -34,8 +34,16 @@ public final class DiagnosticService {
             int gateRevision, int timeoutSeconds, String retry, String frequency) {
     }
 
+    /** {@code commandSet} is the index of this device's permitted commands in {@link TargetList#commandSets}. */
     public record TargetOption(String deviceId, String target, String vendor,
-            String cluster, List<String> virtualSystems, List<java.util.Map<String,Object>> commands) {
+            String cluster, List<String> virtualSystems, int commandSet) {
+    }
+
+    /** The target list; devices with the same permitted commands share one set, so a list is sent once. */
+    public record TargetList(List<TargetOption> targets, List<List<java.util.Map<String,Object>>> commandSets) {
+        public List<java.util.Map<String,Object>> commands(TargetOption target) {
+            return commandSets.get(target.commandSet());
+        }
     }
 
     private static final java.util.Map<String, String> DESCRIPTIONS = java.util.Map.ofEntries(
@@ -267,41 +275,75 @@ public final class DiagnosticService {
                         && PORT.matcher(i.name()).matches()).map(InventoryInterface::name).distinct().toList();
     }
 
-    public List<TargetOption> targets(boolean masked) {
-        // Measured 2026-09-30: resolving every gate row per device (81 devices x ~100 rows, one registry query each)
-        // took 31 s. The registry answer depends only on the canonical key, and a device's command list only on
+    public TargetList targets(boolean masked) {
+        // The number of queries does not grow with the number of devices (2026-12-27: 2.5 s live, one whole inventory
+        // run plus a device row read for every Check Point gateway, and one registry query per command).
+        var rows = devices.listReadCollectionTargets("ssh_exec");
+        var contextsByDevice = inventory.findLatestContextIdsByDevice();
+        var platformsByDevice = platformFacts.findAll();
+        var registry = gates instanceof com.securityexpert.nexus.ui2.jobs.capability.SnapshotGateRegistryPort bulk
+                ? bulk.snapshot() : gates;
+        // The registry answer depends only on the canonical key, and a device's command list only on
         // (vendor, role, model/platform): both are memoised for this one request.
         java.util.Map<com.securityexpert.nexus.ui2.capability.CanonicalCommandKey,
                 List<com.securityexpert.nexus.ui2.capability.GateRow>> rowsByKey = new java.util.HashMap<>();
         com.securityexpert.nexus.ui2.capability.GateRegistryPort cachedGates =
-                key -> rowsByKey.computeIfAbsent(key, gates::findByCanonicalKey);
+                key -> rowsByKey.computeIfAbsent(key, registry::findByCanonicalKey);
         java.util.Map<String, List<java.util.Map<String, Object>>> commandsByProfile = new java.util.HashMap<>();
-        var contextsByDevice = inventory.findLatestContextIdsByDevice();
-        var platformsByDevice = platformFacts.findAll();
-        return devices.listReadCollectionTargets("ssh_exec").stream()
-                .map(d -> {
-                    String model = Optional.ofNullable(platformsByDevice.get(d.deviceId()))
-                            .flatMap(f -> f.platformFamily()).filter("gaia_embedded"::equals)
-                            .orElse(d.observedModel().orElse(null));
-                    String profile = d.vendorHint() + "|" + d.role() + "|" + model;
-                    List<java.util.Map<String, Object>> commands = commandsByProfile.computeIfAbsent(profile, k ->
-                            com.securityexpert.nexus.ui2.jobs.diagnostic.DiagnosticRead.commands(d.vendorHint(), d.role(),
-                                    model, cachedGates).stream().map(c -> java.util.Map.<String, Object>of(
-                                    "gate_id", c.gateId(), "command_template", c.commandTemplate(), "description", description(c.gateId(), c.commandTemplate()), "timeout_s", c.timeoutS(), "runnable", true))
-                                    .toList());
-                    List<String> virtualSystems = virtualSystems(contextsByDevice.getOrDefault(d.deviceId(), List.of()));
-                    if (virtualSystems.isEmpty()) commands = commands.stream()
-                            .filter(c -> !((String) c.get("command_template")).contains("<VSID>")).toList();
-                    if (commands.stream().anyMatch(c -> com.securityexpert.nexus.ui2.jobs.diagnostic.DiagnosticRead.CPVIEW_GATE.equals(c.get("gate_id")))
-                            && !devices.find(d.deviceId()).filter(device -> com.securityexpert.nexus.ui2.persistence.device.CpviewTarget.eligible(
-                            device, Optional.of(d), inventory.findLatestRun(d.deviceId()))).isPresent())
-                        commands = commands.stream().filter(c -> !com.securityexpert.nexus.ui2.jobs.diagnostic.DiagnosticRead.CPVIEW_GATE.equals(c.get("gate_id"))).toList();
-                    return new TargetOption(d.deviceId(), d.observedHostname()
-                            .map(name -> masked ? names.maskDeviceName(name, d.clusterMemberRef().orElse(null), d.deviceId()) : name)
-                            .orElse("Unknown"), d.vendorHint(),
-                            d.clusterMemberRef().map(ref -> masked ? names.maskClusterName(ref) : ref).orElse(null),
-                            virtualSystems, commands);
-                }).toList();
+        var commandsByDevice = rows.stream().map(d -> {
+            String model = Optional.ofNullable(platformsByDevice.get(d.deviceId()))
+                    .flatMap(f -> f.platformFamily()).filter("gaia_embedded"::equals)
+                    .orElse(d.observedModel().orElse(null));
+            return commandsByProfile.computeIfAbsent(d.vendorHint() + "|" + d.role() + "|" + model,
+                    k -> commands(d.vendorHint(), d.role(), model, cachedGates));
+        }).toList();
+        // CPView is offered to a plain cluster member only; the newest run headers of the candidates are one read.
+        var candidates = new java.util.ArrayList<String>();
+        for (int i = 0; i < rows.size(); i++) {
+            if (commandsByDevice.get(i).stream().anyMatch(DiagnosticService::isCpview)
+                    && com.securityexpert.nexus.ui2.persistence.device.CpviewTarget.candidate(rows.get(i))) {
+                candidates.add(rows.get(i).deviceId());
+            }
+        }
+        var reportedVirtualSystems = new java.util.HashMap<String, Optional<String>>();
+        if (!candidates.isEmpty()) {
+            inventory.findLatestRunHeaders(candidates)
+                    .forEach(run -> reportedVirtualSystems.put(run.deviceId(), run.virtualSystems()));
+        }
+        java.util.Map<List<java.util.Map<String, Object>>, Integer> setIndex = new java.util.LinkedHashMap<>();
+        var targets = new java.util.ArrayList<TargetOption>(rows.size());
+        for (int i = 0; i < rows.size(); i++) {
+            var d = rows.get(i);
+            List<String> contexts = contextsByDevice.getOrDefault(d.deviceId(), List.of());
+            List<String> virtualSystems = virtualSystems(contexts);
+            var reported = reportedVirtualSystems.get(d.deviceId());
+            boolean cpview = reported != null
+                    && com.securityexpert.nexus.ui2.persistence.device.CpviewTarget.plainRun(reported, contexts);
+            var commands = commandsByDevice.get(i).stream()
+                    .filter(c -> !virtualSystems.isEmpty() || !((String) c.get("command_template")).contains("<VSID>"))
+                    .filter(c -> cpview || !isCpview(c))
+                    .toList();
+            int set = setIndex.computeIfAbsent(commands, k -> setIndex.size());
+            targets.add(new TargetOption(d.deviceId(), d.observedHostname()
+                    .map(name -> masked ? names.maskDeviceName(name, d.clusterMemberRef().orElse(null), d.deviceId()) : name)
+                    .orElse("Unknown"), d.vendorHint(),
+                    d.clusterMemberRef().map(ref -> masked ? names.maskClusterName(ref) : ref).orElse(null),
+                    virtualSystems, set));
+        }
+        return new TargetList(List.copyOf(targets), List.copyOf(setIndex.keySet()));
+    }
+
+    private static List<java.util.Map<String, Object>> commands(String vendor, String role, String model,
+            com.securityexpert.nexus.ui2.capability.GateRegistryPort registry) {
+        return com.securityexpert.nexus.ui2.jobs.diagnostic.DiagnosticRead.commands(vendor, role, model, registry).stream()
+                .map(c -> java.util.Map.<String, Object>of("gate_id", c.gateId(),
+                        "command_template", c.commandTemplate(), "description", description(c.gateId(), c.commandTemplate()),
+                        "timeout_s", c.timeoutS(), "runnable", true))
+                .toList();
+    }
+
+    private static boolean isCpview(java.util.Map<String, Object> command) {
+        return com.securityexpert.nexus.ui2.jobs.diagnostic.DiagnosticRead.CPVIEW_GATE.equals(command.get("gate_id"));
     }
 
     private List<String> virtualSystems(List<String> contexts) {

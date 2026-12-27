@@ -34,6 +34,12 @@ public final class JooqGateRegistryDao implements GateRegistryDao {
     }
 
     @Override
+    public List<GateRowData> findAll() {
+        return transactionBoundary.inTransaction(dsl -> dsl.fetch("select * from gate_registry")
+                .stream().map(JooqGateRegistryDao::toRow).toList());
+    }
+
+    @Override
     public void upsert(GateRowData row) {
         String telemetryJson = toJsonArray(row.safeTelemetryFields());
         auditedTransactionBoundary.inTransaction("system:worker", "gate_registry_seed", dsl -> dsl.execute(
