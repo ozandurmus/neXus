@@ -27,7 +27,7 @@ class PolicyCollectionRuleDropGuardTest {
             "2026-11-13T00:00:00Z", "a1", List.of()), List.of(new Section("s1", "Section A", "CP access layer", null, list)), Map.of());
     }
 
-    private record Fixture(PolicyCollectionJobExecutor executor, PolicyCollectionRepository repository) {}
+    private record Fixture(PolicyCollectionJobExecutor executor, PolicyCollectionRepository repository, CheckPointPolicyCollector collector) {}
 
     private static Fixture fixture(int storedRules, int collectedRules, String revision, boolean completeness) {
         var leases = mock(JobLeaseRepository.class);
@@ -56,7 +56,7 @@ class PolicyCollectionRuleDropGuardTest {
         }).when(collector).collect(any(), any(), any(), any(), any(), any());
         var executor = new PolicyCollectionJobExecutor(leases, attempts, runs, repository, collector, key -> List.of());
         if (completeness) executor.withCompleteness(mock(PolicyCompletenessCoordinator.class));
-        return new Fixture(executor, repository);
+        return new Fixture(executor, repository, collector);
     }
 
     @Test void unconfirmedSharpDropKeepsTheStoredSnapshotAndFailsTheJob() {
@@ -90,6 +90,29 @@ class PolicyCollectionRuleDropGuardTest {
             var f = fixture(counts[0], counts[1], "UNCHANGED", true);
             assertInstanceOf(JobOutcome.Completed.class, f.executor().execute("job-1", 1, "run-1"), Arrays.toString(counts));
             verify(f.repository()).checkpoint(eq("job-1"), eq(1L), any(), anyString());
+            verify(f.repository(), never()).revisionState(anyString(), anyString());
+        }
+    }
+
+    @Test void aOnePolicyReadPublishesADropOnlyWhenTheDomainWasPublishedSinceItsLastRun() {
+        for (boolean published : new boolean[] { true, false }) {
+            var f = fixture(9407, 6262, null, true);
+            var alone = new PolicyCollectionRepository.Request("mds-1", "c1", false, PolicyCollectionRepository.Mode.CHANGED_ONLY,
+                "job-1", 1, false, "p1");
+            when(f.repository().request("job-1")).thenReturn(Optional.of(alone));
+            var collected = snapshot(6262);
+            doAnswer(call -> {
+                @SuppressWarnings("unchecked") var publish = (Consumer<PolicySnapshot>) call.getArgument(3);
+                publish.accept(collected);
+                if (published) call.<PolicyObservations>getArgument(5).publishedSinceDomainRead("c1");
+                return List.of(collected);
+            }).when(f.collector()).collect(any(), any(), any(), any(), any(), any());
+
+            var outcome = f.executor().execute("job-1", 1, "run-1");
+
+            if (published) assertInstanceOf(JobOutcome.Completed.class, outcome);
+            else assertInstanceOf(JobOutcome.Failed.class, outcome);
+            verify(f.repository(), published ? times(1) : never()).checkpoint(anyString(), anyLong(), any(), anyString());
             verify(f.repository(), never()).revisionState(anyString(), anyString());
         }
     }

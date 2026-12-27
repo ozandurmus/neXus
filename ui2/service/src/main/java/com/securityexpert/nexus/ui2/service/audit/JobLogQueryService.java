@@ -51,7 +51,7 @@ public final class JobLogQueryService {
              *  Phase 2 follow-up: the RESULT cell says {@code Collected · 1,234 lines}). Null for every other job type,
              *  and for a collection run that left no chunk row -- never 0 in place of "not recorded". */
             @JsonProperty("lines_stored") Long linesStored,
-            /** Closed target kind ({@code device}, {@code cluster}, {@code failover_unit}, {@code policy_source}, {@code policy_container}, {@code packet_analysis_case}, {@code script}, {@code fleet}). */
+            /** Closed target kind ({@code device}, {@code cluster}, {@code failover_unit}, {@code policy_source}, {@code policy_container}, {@code policy}, {@code packet_analysis_case}, {@code script}, {@code fleet}). */
             @JsonProperty("target_kind") String targetKind,
             /** Internal cluster or fallback reference for server-side AIView masking; never serialised raw. */
             @JsonIgnore String clusterRef) {
@@ -303,6 +303,9 @@ public final class JobLogQueryService {
             + "                  and ps.metadata->>'containerId' = nullif(btrim(pcr.domain_ref), '') limit 1), "
             + "               nullif(btrim(pcr.domain_ref), '') "
             + "           ) as container_name, "
+            + "           case when pcr.policy_id <> '' then coalesce( "
+            + "               (select nullif(btrim(ps.metadata->>'name'), '') from policy_snapshot ps where ps.policy_id = pcr.policy_id), "
+            + "               pcr.policy_id) end as policy_name, "
             + "           coalesce( "
             + "               nullif(btrim(d_src.observed_hostname), ''), "
             + "               nullif(btrim(dc_src.display_name), ''), "
@@ -351,6 +354,7 @@ public final class JobLogQueryService {
             + "fo.vs_id as failover_vs_id, "
             + "pol.domain_ref as policy_domain_ref, "
             + "pol.container_name as policy_container_name, "
+            + "pol.policy_name as policy_name, "
             + "pol.source_name as policy_source_name, "
             + "nullif(btrim(pac.title), '') as packet_case_title, "
             + "nullif(btrim(scr.name), '') as script_name, "
@@ -676,6 +680,7 @@ public final class JobLogQueryService {
         String failoverVsId = optionalString(row, "failover_vs_id");
         String policyDomainRef = optionalString(row, "policy_domain_ref");
         String policyContainerName = optionalString(row, "policy_container_name");
+        String policyName = optionalString(row, "policy_name");
         String policySourceName = optionalString(row, "policy_source_name");
         String packetCaseTitle = optionalString(row, "packet_case_title");
         String scriptName = optionalString(row, "script_name");
@@ -700,6 +705,11 @@ public final class JobLogQueryService {
             resolvedName = clusterRef;
             resolvedKind = "cluster";
             resolvedClusterRef = clusterRef;
+        } else if (policyDomainRef != null && policyName != null) {
+            // A read of one policy: "<domain> / <policy>"; the masked view splits it at the domain name it also gets.
+            resolvedClusterRef = firstNonBlank(policyContainerName, policyDomainRef);
+            resolvedName = resolvedClusterRef + " / " + policyName;
+            resolvedKind = "policy";
         } else if (policyDomainRef != null) {
             resolvedName = firstNonBlank(policyContainerName, policyDomainRef);
             resolvedKind = "policy_container";

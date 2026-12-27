@@ -73,6 +73,24 @@ class PolicyCollectionControllerTest {
                 .andExpect(status().isBadRequest()).andExpect(jsonPath("$.error").value("INVALID_COLLECTION_MODE"));
         verifyNoInteractions(collections);
     }
+    @Test void aNamedPolicyIsReadAloneAndAForeignOneIsRefusedWithItsOwnError() throws Exception {
+        var collections = mock(PolicyCollectionService.class);
+        var mvc = MockMvcBuilders.standaloneSetup(new PolicyCollectionController(collections, mock(RbacEvaluator.class))).build();
+        var mode = com.securityexpert.nexus.ui2.persistence.policy.PolicyCollectionRepository.Mode.CHANGED_ONLY;
+        when(collections.collectPolicy("source-1", "domain-1", "policy-1", "synthetic-actor", mode)).thenReturn(Optional.of("job-1"));
+        when(collections.collectPolicy("source-1", "domain-1", "policy-foreign", "synthetic-actor", mode))
+            .thenThrow(new PolicyCollectionService.UnknownPolicy());
+        for (String policy : List.of("policy-1", "policy-foreign")) {
+            var result = mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post("/api/v2/policy/sources/source-1/collect")
+                .contentType(org.springframework.http.MediaType.APPLICATION_JSON)
+                .content("{\"domainRef\":\"domain-1\",\"policyId\":\"" + policy + "\"}")
+                .requestAttr(GateChainInterceptor.ACTOR_FINGERPRINT_ATTRIBUTE, "synthetic-actor"));
+            if (policy.equals("policy-1")) result.andExpect(status().isAccepted()).andExpect(jsonPath("$.jobId").value("job-1"));
+            else result.andExpect(status().isBadRequest()).andExpect(jsonPath("$.error").value("POLICY_NOT_IN_SOURCE_DOMAIN"));
+        }
+        verify(collections, never()).collect(anyString(), anyString(), anyString(), any());
+    }
+
     @Test void theOneTimeConfigLogBackfillIsNeverStartableByAReplayViewer() throws Exception {
         var collections = mock(PolicyCollectionService.class);
         var mvc = MockMvcBuilders.standaloneSetup(new PolicyCollectionController(collections, mock(RbacEvaluator.class))).build();

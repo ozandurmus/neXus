@@ -12,8 +12,10 @@ import com.securityexpert.nexus.ui2.platform.*;
 
 @RestController
 public final class PolicyCollectionController {
-    public record CollectRequest(String domainRef, String mode) {
-        public CollectRequest(String domainRef) { this(domainRef, null); }
+    /** {@code policyId}: optional; reads that one stored Check Point policy of {@code domainRef} alone. */
+    public record CollectRequest(String domainRef, String mode, String policyId) {
+        public CollectRequest(String domainRef) { this(domainRef, null, null); }
+        public CollectRequest(String domainRef, String mode) { this(domainRef, mode, null); }
     }
     private final PolicyCollectionService collections;
     private final RbacEvaluator rbac;
@@ -44,9 +46,14 @@ public final class PolicyCollectionController {
                     && (PrivacyMaskingResponseBodyAdvice.isReplayViewer(request)
                         || rbac.evaluateAny(actor(request), Set.of(RoleToken.SECURITY_ADMIN), Instant.now()).outcome() != AuthzOutcome.PERMITTED))
                 return ResponseEntity.status(403).cacheControl(CacheControl.noStore()).body(Map.of("error", "CONFIG_LOG_BACKFILL_SECURITY_ADMIN_ONLY"));
-            return collections.collect(id, body.domainRef() == null ? "" : body.domainRef(), actor(request), mode).<ResponseEntity<?>>map(job ->
+            String domain = body.domainRef() == null ? "" : body.domainRef();
+            var admitted = body.policyId() == null ? collections.collect(id, domain, actor(request), mode)
+                : collections.collectPolicy(id, domain, body.policyId(), actor(request), mode);
+            return admitted.<ResponseEntity<?>>map(job ->
                 ResponseEntity.accepted().cacheControl(CacheControl.noStore()).body(Map.of("jobId", job)))
                 .orElseGet(() -> ResponseEntity.status(409).cacheControl(CacheControl.noStore()).body(Map.of("error", "POLICY_SOURCE_BUSY_OR_INELIGIBLE")));
+        } catch (PolicyCollectionService.UnknownPolicy unknown) {
+            return ResponseEntity.badRequest().cacheControl(CacheControl.noStore()).body(Map.of("error", "POLICY_NOT_IN_SOURCE_DOMAIN"));
         } catch (IllegalArgumentException invalid) {
             return ResponseEntity.badRequest().cacheControl(CacheControl.noStore()).body(Map.of("error", "INVALID_COLLECTION_MODE"));
         } catch (IllegalStateException unavailable) {

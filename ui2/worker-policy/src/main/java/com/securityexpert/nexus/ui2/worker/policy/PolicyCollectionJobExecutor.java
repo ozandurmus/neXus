@@ -218,7 +218,9 @@ public final class PolicyCollectionJobExecutor {
             recordGaps(jobId, epoch, gaps);
             recordRun(jobId, epoch, request.get(), run.get().vendor(), runStarted);
             String reason = failures.stream().map(f -> f.layerRef() + ": " + f.reason()).findFirst().orElse("");
-            String drop = resolveHeld(jobId, epoch, held, latest);
+            java.util.function.Predicate<String> changed = request.get().onePolicy() ? observations::wasPublishedSinceDomainRead
+                : container -> completeness != null && repository.revisionState(jobId, container).filter("CHANGED"::equals).isPresent();
+            String drop = resolveHeld(jobId, epoch, held, latest, changed);
             if (!drop.isEmpty()) return finish(jobId, epoch, attempt, latest[0], reason.isEmpty() ? drop : drop + "; " + reason, true);
             return finish(jobId, epoch, attempt, latest[0], reason, false);
         } catch (Exception incomplete) {
@@ -265,15 +267,16 @@ public final class PolicyCollectionJobExecutor {
 
     /**
      * Publishes each held snapshot whose container this job recorded as CHANGED (a new CP published session or PAN
-     * content version: the drop may be a real deletion); refuses the rest, so the last rule-complete snapshot stays
+     * content version: the drop may be a real deletion), or, for a one-policy read, whose published session moved since the
+     * domain's newest run; refuses the rest, so the last rule-complete snapshot stays
      * current. Returns the job failure reason for refused snapshots (counts only), or empty. A failed job reaches the
      * job-failure syslog and mail routes.
      */
-    private String resolveHeld(String jobId, long epoch, Map<String, Held> held, PolicySnapshotRepository.Stored[] latest) {
+    private String resolveHeld(String jobId, long epoch, Map<String, Held> held, PolicySnapshotRepository.Stored[] latest,
+            java.util.function.Predicate<String> publicationProven) {
         List<Held> refused = new ArrayList<>();
         for (Held h : held.values()) {
-            boolean changed = completeness != null && repository.revisionState(jobId, h.container()).filter("CHANGED"::equals).isPresent();
-            if (!changed) { refused.add(h); continue; }
+            if (!publicationProven.test(h.container())) { refused.add(h); continue; }
             if (!repository.checkpoint(jobId, epoch, h.stored(), ACTOR)) throw PolicyCollectionTrace.failure("LEASE_LOST");
             latest[0] = h.stored();
             com.securityexpert.nexus.ui2.worker.transcript.JobTranscriptScope.add("job", "note",
@@ -317,7 +320,8 @@ public final class PolicyCollectionJobExecutor {
                 + "_SIZE_" + reject.sizeBucket()
                 + "_COUNT_" + entry.getValue(), null);
         }
-        String origin = request.scheduled() ? "SCHEDULED" : request.automatic() ? "AUTOMATIC" : "MANUAL";
+        // A one-policy read reads no whole domain: its record must not count as a manual changed-only run.
+        String origin = request.onePolicy() ? "ONEPOLICY" : request.scheduled() ? "SCHEDULED" : request.automatic() ? "AUTOMATIC" : "MANUAL";
         long seconds = (System.nanoTime() - started) / 1_000_000_000L;
         String summary = "POLICY_RUN_" + request.mode() + "_" + origin + "_" + domainsReused + "_" + domainsRead
             + "_" + packagesReused + "_" + packagesRead + "_" + seconds;

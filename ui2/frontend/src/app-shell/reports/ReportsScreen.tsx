@@ -15,6 +15,7 @@ import { m3 } from "../../theme/m3Theme";
 import { ReportRetentionControl } from "./ReportRetentionControl";
 import { FRAMEWORK_LABELS, ReportDocumentPanel, parameterLabel, parametersSummary, planeLine, toneOf } from "./ReportDocumentPanel";
 import { TufinQueryPanel } from "./tufin/TufinQueryPanel";
+import { SplunkSearchPanel } from "./splunk/SplunkSearchPanel";
 import { InsightsLabelFilter } from "../../shared-domain/InsightsLabelFilter";
 import { useApprovedLabels, useLabelFilter } from "../../shared-domain/LabelFilter";
 import { formatLabelFilter } from "../../shared-domain/labelModel";
@@ -29,6 +30,8 @@ export { ReportDocumentPanel, parameterLabel };
  */
 
 const TUFIN_TAB = 3;
+/** The free read-only Splunk search (PO 2026-12-27), `?tab=splunk`. */
+const SPLUNK_TAB = 4;
 /** ACC-01 and EXP-01 are made from a stored Tufin run, so they have no run form of their own. */
 const TUFIN_TEMPLATES: readonly string[] = ["ACC-01", "EXP-01"];
 
@@ -127,10 +130,14 @@ export function ReportsScreen() {
   const urlTemplate = templateFromUrl();
   const search = useLocationSearch();
   const tufinAddressed = new URLSearchParams(search).get("tab") === "tufin" || (urlTemplate !== null && TUFIN_TEMPLATES.includes(urlTemplate));
-  const [tab, setTab] = useState(focusRun ? 2 : tufinAddressed ? TUFIN_TAB : urlTemplate ? 1 : 0);
+  const splunkAddressed = new URLSearchParams(search).get("tab") === "splunk";
+  const [tab, setTab] = useState(focusRun ? 2 : tufinAddressed ? TUFIN_TAB : splunkAddressed ? SPLUNK_TAB : urlTemplate ? 1 : 0);
   // A link to the tab (the global search) opens it on a screen that is already shown.
   useEffect(() => { if (tufinAddressed) setTab(TUFIN_TAB); }, [tufinAddressed]);
-  const changeTab = (next: number) => { setTab(next); writeUrlParams({ tab: next === TUFIN_TAB ? "tufin" : null }); };
+  const changeTab = (next: number) => {
+    setTab(next);
+    writeUrlParams({ tab: next === TUFIN_TAB ? "tufin" : next === SPLUNK_TAB ? "splunk" : null });
+  };
   const [template, setTemplate] = useState(urlTemplate && !TUFIN_TEMPLATES.includes(urlTemplate) ? urlTemplate : "RPT-01");
   const [historyKey, setHistoryKey] = useState(0);
   const masked = catalogue.data?.permissions.masked ?? true;
@@ -141,7 +148,9 @@ export function ReportsScreen() {
   return (
     <ScreenRoot screenType="summary">
       <ScreenHeader title="Reports"
-        subtitle={tab === TUFIN_TAB
+        subtitle={tab === SPLUNK_TAB
+          ? "A search you write, sent read-only to Splunk: no device is contacted. Rows are held for at most 10 minutes and are not stored."
+          : tab === TUFIN_TAB
           ? "Ready-made questions to Tufin: no device is contacted. A result is what Tufin said at its read time, and UNKNOWN is shown as its own category."
           : "Predefined reports built from stored evidence only: no device is contacted. Every report and section states its data age and coverage, and UNKNOWN is shown as its own category."}
         actions={catalogue.data ? <StatusChip tone={masked ? "neutral" : "warn"}
@@ -153,6 +162,7 @@ export function ReportsScreen() {
         { label: "History", panel: <HistoryPanel key={historyKey} focusRun={focusRun} templates={catalogue.data?.templates ?? []}
           retentionDays={catalogue.data?.retention_days ?? null} onRetentionChanged={catalogue.refresh} /> },
         { label: "Tufin query", panel: <TufinQueryPanel rawAllowed={catalogue.data?.permissions.raw_view ?? false} /> },
+        { label: "Splunk search", panel: <SplunkSearchPanel /> },
       ]} />
     </ScreenRoot>
   );
