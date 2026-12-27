@@ -99,6 +99,15 @@ class RuleChangeJobPostgresTest {
             }
             assertTrue(masked.contains("uid-web"));
 
+            // A rule inside an inline layer is named in the check, before any approval: the run could not change it.
+            var inner = service.create(new RuleChangeJobApi.JobRequest("synthetic-inline", "DISABLE",
+                    List.of("uid-inner"), null, null, null), ACTOR);
+            assertEquals("DRAFT", inner.state());
+            assertEquals(0, inner.selectedRules());
+            var item = inner.items().get(0);
+            assertEquals(List.of("uid-inner", "OUT_OF_SCOPE", "CP_INLINE_LAYER_RULE"),
+                    List.of(item.text(), item.result(), item.reason()));
+
             assertEquals("CANCELLED", service.cancel(job.jobId(), ACTOR).state());
             var cancelled = assertThrows(RuntimeException.class,
                     () -> service.change(job.jobId(), request(null, settings(5)), ACTOR));
@@ -140,7 +149,10 @@ class RuleChangeJobPostgresTest {
         return out.toString();
     }
 
-    /** One Check Point package: two allow rules, a blocking rule with recent traffic, an inline-layer caller, a disabled rule. */
+    /**
+     * One Check Point package: two allow rules, a blocking rule with recent traffic, an inline-layer caller with one rule
+     * inside, a disabled rule.
+     */
     static void storePolicy(Ui2PostgresFixture fixture) throws Exception {
         String metadata = "{\"id\":\"cp-1\",\"sourceId\":\"mgr\",\"sourceName\":\"manager-one\",\"vendor\":\"CP\","
                 + "\"containerId\":\"d1\",\"containerName\":\"domain-one\",\"name\":\"package-one\","
@@ -152,9 +164,12 @@ class RuleChangeJobPostgresTest {
                 rule("uid-off", "old-rule", false, "Accept", "{}", "null"),
                 rule("uid-db", "allow-db", true, "Accept", "{}", "null"));
         String snapshot = "{\"metadata\":" + metadata + ",\"sections\":[{\"id\":\"s1\",\"name\":\"Network\","
-                + "\"source\":\"CP access layer\",\"rules\":[" + rules + "]}],\"objects\":{\"o1\":{\"id\":\"o1\","
-                + "\"name\":\"object-host\",\"type\":\"host\",\"members\":[],\"values\":[],\"status\":\"RESOLVED\"}},"
-                + "\"failures\":[]}";
+                + "\"source\":\"CP access layer\",\"rules\":[" + rules + "]},{\"id\":\"s2\",\"name\":\"Inner\","
+                + "\"source\":\"CP access layer\",\"parentRuleId\":\"uid-caller\",\"rules\":["
+                + rule("uid-inner", "inner-web", true, "Accept", "{}", "null") + "]}],\"objects\":{"
+                + object("o1", "object-host", "host", "RESOLVED") + ","
+                + object("o2", "Policy Targets", "unresolved", "UNSUPPORTED") + ","
+                + object("o3", "ANY", "any", "RESOLVED") + "},\"failures\":[]}";
         try (var db = fixture.migrateConnection(); var statement = db.prepareStatement(
                 "insert into policy_snapshot(policy_id, collected_at, metadata, snapshot) values "
                         + "('cp-1', '2026-12-26T06:00:00Z'::timestamptz, ?::jsonb, ?::jsonb)")) {
@@ -164,11 +179,20 @@ class RuleChangeJobPostgresTest {
         }
     }
 
+    private static String object(String id, String name, String type, String status) {
+        return "\"" + id + "\":{\"id\":\"" + id + "\",\"name\":\"" + name + "\",\"type\":\"" + type
+                + "\",\"members\":[],\"values\":[],\"status\":\"" + status + "\"}";
+    }
+
     private static String rule(String uid, String name, boolean enabled, String action, String extras, String hits) {
+        // Track, install-on and time as the collector keeps them: without them a rule cannot be compared.
+        String placed = "\"track-accounting\":[\"false\"],\"track-alert\":[\"none\"],\"track-per-connection\":[\"true\"],"
+                + "\"track-per-session\":[\"false\"],\"install-on\":[\"o2\"],\"time\":[\"o3\"]";
+        String all = "{}".equals(extras) ? "{" + placed + "}" : "{" + placed + "," + extras.substring(1);
         String cell = "{\"refs\":[\"o1\"],\"negated\":false}";
         return "{\"id\":\"" + uid + "\",\"uuid\":\"" + uid + "\",\"number\":1,\"name\":\"" + name + "\",\"enabled\":" + enabled
                 + ",\"source\":" + cell + ",\"destination\":" + cell + ",\"service\":" + cell + ",\"application\":" + cell
-                + ",\"action\":\"" + action + "\",\"log\":\"Log\",\"comment\":\"\",\"extras\":" + extras + ",\"hitCounts\":" + hits
+                + ",\"action\":\"" + action + "\",\"log\":\"Log\",\"comment\":\"\",\"extras\":" + all + ",\"hitCounts\":" + hits
                 + "}";
     }
 }

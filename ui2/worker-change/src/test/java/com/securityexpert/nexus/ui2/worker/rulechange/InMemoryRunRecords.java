@@ -8,6 +8,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.Optional;
 
+import com.securityexpert.nexus.ui2.jobs.JobState;
 import com.securityexpert.nexus.ui2.platform.rulechange.RuleChangeTransitions;
 import com.securityexpert.nexus.ui2.worker.rulechange.run.ApprovedJobs;
 import com.securityexpert.nexus.ui2.worker.rulechange.run.ChangeLedger;
@@ -45,6 +46,10 @@ public final class InMemoryRunRecords implements ApprovedJobs, ChangeLedger, Rul
     private int killAt;
     private Kill kill;
     public boolean copiesFail;
+    /** What {@link #leftExecuting} gives: the engine jobs a test says a dead process left behind. */
+    public final List<LeftExecuting> leftExecuting = new ArrayList<>();
+    /** By engine job, the end state and reason it was settled with. */
+    public final Map<String, String> ended = new HashMap<>();
     /** Proven digests by rule UID. */
     public final Map<String, String> proven = new HashMap<>();
 
@@ -128,6 +133,19 @@ public final class InMemoryRunRecords implements ApprovedJobs, ChangeLedger, Rul
     public synchronized Optional<RuleCopy> copyOf(String sourceJobId, String ruleUid) {
         return copies.entrySet().stream().filter(e -> e.getKey().startsWith(sourceJobId + "/"))
                 .flatMap(e -> e.getValue().copies().stream()).filter(c -> c.ruleUid().equals(ruleUid)).findFirst();
+    }
+
+    @Override
+    public synchronized List<LeftExecuting> leftExecuting() {
+        return List.copyOf(leftExecuting);
+    }
+
+    @Override
+    public synchronized void endLeftExecuting(LeftExecuting left, String endState, String reason) {
+        if (!JobState.EXECUTING.canTransitionTo(JobState.valueOf(endState))) {
+            throw new AssertionError("forbidden engine transition to " + endState);
+        }
+        ended.put(left.engineJobId(), endState + " " + reason);
     }
 
     @Override

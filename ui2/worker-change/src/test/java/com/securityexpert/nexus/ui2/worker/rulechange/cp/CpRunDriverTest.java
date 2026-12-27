@@ -61,6 +61,7 @@ import com.securityexpert.nexus.ui2.worker.rulechange.run.RuleChangeRun;
 import com.securityexpert.nexus.ui2.worker.rulechange.run.RunFrame;
 import com.securityexpert.nexus.ui2.worker.rulechange.run.RunStates.BatchStatus;
 import com.securityexpert.nexus.ui2.worker.rulechange.run.RunStates.JobStatus;
+import com.securityexpert.nexus.ui2.worker.rulechange.run.RunStates.LeftExecuting;
 import com.securityexpert.nexus.ui2.worker.rulechange.run.RunStates.RuleStatus;
 
 /**
@@ -87,6 +88,8 @@ class CpRunDriverTest {
     private String account = ACCOUNT;
     private String pinned;
     private int engineJobs;
+    /** What the job's records say: the packages a layer's rules were listed under. */
+    private List<String> packageNames = List.of("Standard");
 
     @BeforeEach
     void start() {
@@ -106,6 +109,7 @@ class CpRunDriverTest {
         pinned = manager.certificate().fingerprintSha256();
         vendorOn = true;
         account = ACCOUNT;
+        packageNames = List.of("Standard");
         missingRows.clear();
     }
 
@@ -230,6 +234,104 @@ class CpRunDriverTest {
 
         statuses(job, RuleStatus.PROVEN, RuleStatus.SKIPPED);
         assertEquals("CHANGED_SINCE_APPROVAL", records.note("job-1", 1, rules.get(2)));
+    }
+
+    @Test
+    void aRuleWhoseTrackInstallOnOrTimeChangedAfterTheApprovalIsSkipped() {
+        ApprovedJob job = job("job-1", Action.DISABLE, 0, 1, 2, 3, 4);
+        manager.track(layer, rules.get(0), "accounting", true);
+        manager.track(layer, rules.get(1), "type", "None");
+        manager.references(layer, rules.get(2), "install-on", manager.object("gw-tango", "simple-gateway"));
+        manager.references(layer, rules.get(3), "time", manager.object("time-tango", "time"));
+
+        assertEquals(JobStatus.DONE, run(job));
+
+        statuses(job, RuleStatus.SKIPPED, RuleStatus.SKIPPED, RuleStatus.SKIPPED, RuleStatus.SKIPPED,
+                RuleStatus.PROVEN);
+        for (int index = 0; index < 4; index++) {
+            assertEquals("CHANGED_SINCE_APPROVAL", records.note("job-1", 1, rules.get(index)), "rule " + index);
+        }
+        assertEquals(List.of(true, true, true, true, false), enabled());
+    }
+
+    // ---- the policy package of a layer ----------------------------------------------------------------------------
+
+    @Test
+    void aPackageNameTheManagerDoesNotHaveStopsBeforeAnyChange() {
+        stopsBeforeAnyChange(List.of("Gone"), "PACKAGE_NOT_ON_MANAGER");
+    }
+
+    @Test
+    void aPackageThatDoesNotHoldTheLayerStopsBeforeAnyChange() {
+        manager.policyPackage(DOMAIN, "Other", manager.layer(DOMAIN, "Other"));
+        stopsBeforeAnyChange(List.of("Other"), "LAYER_NOT_IN_PACKAGE");
+    }
+
+    @Test
+    void aLayerListedUnderTwoPackagesStopsBeforeAnyChange() {
+        manager.policyPackage(DOMAIN, "Second", layer);
+        stopsBeforeAnyChange(List.of("Standard", "Second"), "LAYER_IN_SEVERAL_PACKAGES");
+    }
+
+    @Test
+    void aLayerListedUnderNoPackageStopsBeforeAnyChange() {
+        stopsBeforeAnyChange(List.of(), "PACKAGE_NOT_KNOWN");
+    }
+
+    private void stopsBeforeAnyChange(List<String> listedUnder, String reason) {
+        ApprovedJob job = job("job-1", Action.DISABLE, 1);
+        packageNames = listedUnder;
+
+        assertEquals(JobStatus.STOPPED, run(job));
+
+        assertEquals(reason, lastReason());
+        assertEquals(List.of(), changing());
+        assertEquals(List.of(true, true, true, true, true), enabled());
+    }
+
+    // ---- an engine job a dead process left behind -----------------------------------------------------------------
+
+    @Test
+    void anEngineJobLeftExecutingByADeadProcessIsEndedFromTheStoredStateWithoutARequest() {
+        ApprovedJob job = job("job-1", Action.DISABLE, 1);
+        records.approve("engine-1", job);
+        leases.diesBeforeTheEnd = true;
+        assertThrows(InMemoryRunRecords.Killed.class, () -> execute("engine-1"));
+        assertEquals(JobState.EXECUTING, leases.state);
+        assertEquals(JobStatus.DONE, records.job("job-1"));
+        int sent = manager.requests().size();
+        records.leftExecuting.add(new LeftExecuting("engine-1", 1, records.job("job-1"), false));
+
+        executor().settleLeftExecuting();
+
+        assertEquals("COMPLETED DONE", records.ended.get("engine-1"));
+        assertEquals(sent, manager.requests().size());
+    }
+
+    @ParameterizedTest
+    @EnumSource(JobStatus.class)
+    void onlyAnEndedRuleChangeJobEndsAnEngineJobLeftExecuting(JobStatus status) {
+        String expected = switch (status) {
+            case DONE -> "COMPLETED DONE";
+            case UNCLEAR -> "OUTCOME_UNKNOWN UNCLEAR";
+            case STOPPED, CANCELLED -> "FAILED " + status.name();
+            case DRAFT, CHECKED, APPROVED, RUNNING, WAITING_FOR_PERSON -> null;
+        };
+        records.leftExecuting.add(new LeftExecuting("engine-1", 1, status, false));
+
+        executor().settleLeftExecuting();
+
+        assertEquals(expected, records.ended.get("engine-1"));
+        assertEquals(List.of(), manager.requests());
+    }
+
+    @Test
+    void aComparisonLeftExecutingIsEndedAsFailed() {
+        records.leftExecuting.add(new LeftExecuting("engine-1", 1, JobStatus.UNCLEAR, true));
+
+        executor().settleLeftExecuting();
+
+        assertEquals("FAILED COMPARE_END_NOT_STORED", records.ended.get("engine-1"));
     }
 
     @Test
@@ -744,7 +846,7 @@ class CpRunDriverTest {
     private RuleChangeRun executor() {
         GateRegistryPort gates = gates(missingRows);
         CpConnector connector = (job, domain) -> new CpConnector.Connection(client(domain, gates, () -> vendorOn),
-                account, PASSWORD.toCharArray(), layerUid -> Optional.of("Standard"));
+                account, PASSWORD.toCharArray(), layerUid -> packageNames);
         return new RuleChangeRun(leases, gate(gates, () -> vendorOn), records, records, records, records,
                 List.of(new CpRunDriver(connector)), id -> event -> {
                 }, new RunFrame.Pace(Duration.ofMillis(20), Duration.ofMillis(200)));

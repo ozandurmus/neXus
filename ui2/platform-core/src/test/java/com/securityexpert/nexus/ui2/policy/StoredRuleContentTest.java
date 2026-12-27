@@ -37,7 +37,7 @@ class StoredRuleContentTest {
                 new RuleComparison.Cell(true, List.of("any")),
                 new RuleComparison.Cell(false, List.of("application-default")),
                 new RuleComparison.Cell(false, List.of("web-browsing")), List.of("trust"), List.of("untrust"),
-                "synthetic note");
+                "synthetic note", List.of("start=UNKNOWN, end=UNKNOWN"), List.of(), List.of());
         assertEquals(expected, StoredRuleContent.of(snapshot, rule).orElseThrow());
 
         var withoutObjects = new PolicySnapshot(snapshot.metadata(), snapshot.sections(), Map.of());

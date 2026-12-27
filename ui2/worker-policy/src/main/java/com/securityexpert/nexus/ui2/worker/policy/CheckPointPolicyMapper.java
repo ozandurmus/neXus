@@ -212,6 +212,9 @@ public final class CheckPointPolicyMapper {
             }
             for (String field : List.of("accounting", "alert", "per-connection", "per-session"))
                 if (node.path("track").has(field)) extras.put("track-" + field, List.of(node.path("track").path(field).asText()));
+            // Kept only when on: the policy history compares every extra, and "off" on each rule would be a change of each.
+            if (node.path("track").path("enable-firewall-session").asBoolean(false))
+                extras.put("track-enable-firewall-session", List.of("true"));
             extras.put("layer-name", List.of(layerName));
             if (!node.has("time")) extras.put("time-uncollected", List.of("true"));
             String modified = modifiedTime(node.path("meta-info").path("last-modify-time"));

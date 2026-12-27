@@ -67,6 +67,9 @@ public final class RuleChangeRunRepository {
      * One engine job of a rule change job. {@code kind}: {@code RUN} for an approval, else the decision word.
      * {@code engineState}: the engine job's state, null when it is gone.
      */
+    public record LeftEngineJob(String engineJobId, long leaseEpoch, String kind, String jobState) {
+    }
+
     public record EngineRun(String engineJobId, String kind, Instant at, String engineState) {
         public boolean active() {
             return "REQUESTED".equals(engineState) || "CLAIMED".equals(engineState) || "EXECUTING".equals(engineState);
@@ -201,6 +204,35 @@ public final class RuleChangeRunRepository {
                         instant(row, "at"), row.get("state", String.class))));
     }
 
+    /**
+     * Engine jobs of rule change jobs still {@code EXECUTING} after their lease ran out, with the rule change job's stored
+     * state; {@code kind} is {@code RUN} or the decision. A cancel request is the reconciler's to close.
+     */
+    public List<LeftEngineJob> leftExecuting() {
+        return transactions.inTransaction(db -> db.fetch("select j.job_id as engine_job_id, j.lease_epoch, r.kind, c.state "
+                + "from jobs j join ("
+                + "select engine_job_id, job_id, 'RUN' as kind from rule_change_approval "
+                + "union all select engine_job_id, job_id, decision from rule_change_decision) r "
+                + "on r.engine_job_id = j.job_id join rule_change_job c on c.job_id = r.job_id "
+                + "where j.state = 'EXECUTING' and j.lease_expires_at < now() and not j.cancel_requested "
+                + "and j.capability_id in ('rule_change_pan', 'rule_change_cp') order by j.job_id")
+                .map(row -> new LeftEngineJob(row.get("engine_job_id", String.class), row.get("lease_epoch", Long.class),
+                        row.get("kind", String.class), row.get("state", String.class))));
+    }
+
+    /**
+     * Ends one of {@link #leftExecuting}, checking again in the same statement that its lease ran out. It is not the job
+     * engine's transition: that asks for the owner, which is gone, and its reconciliation form reads a failover table the
+     * change login has no right on.
+     */
+    public boolean endLeftExecuting(String engineJobId, long leaseEpoch, String toState, String reason, String actor) {
+        return audited.inTransaction(actor, "rule_change_engine_job_settle", db -> db.execute(
+                "update jobs set state = {0}, outcome = {0}, terminal_reason = {1}, finished_at = now() "
+                        + "where job_id = {2} and lease_epoch = {3} and state = 'EXECUTING' and lease_expires_at < now() "
+                        + "and not cancel_requested and capability_id in ('rule_change_pan', 'rule_change_cp')",
+                toState, reason, engineJobId, leaseEpoch) == 1);
+    }
+
     public Optional<String> jobOfDecision(String engineJobId) {
         return transactions.inTransaction(db -> db.fetch(
                 "select job_id from rule_change_decision where engine_job_id = {0}", engineJobId).stream().findFirst()
@@ -213,15 +245,21 @@ public final class RuleChangeRunRepository {
                 .map(row -> row.get("decision", String.class)));
     }
 
-    /** By access layer UID, the name of a policy package of one domain that the job's list found the layer's rules in. */
-    public Map<String, String> packagesOfLayers(String jobId, String target) {
+    /** By access layer UID, the names of the policy packages of one domain that the job's list found the layer's rules in. */
+    public Map<String, List<String>> packagesOfLayers(String jobId, String target) {
         return transactions.inTransaction(db -> {
-            Map<String, String> packages = new LinkedHashMap<>();
+            Map<String, List<String>> packages = new LinkedHashMap<>();
             db.fetch("select i.layer_uid, p.policy_name from rule_change_item i join rule_change_part p "
                     + "on p.job_id = i.job_id and p.part_no = i.part_no where i.job_id = {0} and p.target = {1} "
                     + "and p.vendor = 'CP' and i.layer_uid is not null order by p.part_no, i.line_no", jobId, target)
-                    .forEach(row -> packages.putIfAbsent(row.get("layer_uid", String.class),
-                            row.get("policy_name", String.class)));
+                    .forEach(row -> {
+                        List<String> names = packages.computeIfAbsent(row.get("layer_uid", String.class),
+                                layer -> new ArrayList<>());
+                        String name = row.get("policy_name", String.class);
+                        if (!names.contains(name)) {
+                            names.add(name);
+                        }
+                    });
             return packages;
         });
     }

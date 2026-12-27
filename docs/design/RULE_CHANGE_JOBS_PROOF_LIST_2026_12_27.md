@@ -51,12 +51,15 @@ No point is missing.
 3. Check Point after a crash: the dead session keeps its changes and locks on the manager; no request of section 7 ends another
    session. The crash test shows the job ending `UNCLEAR` where this leaves something unproven.
 
-## Known gaps, unchanged
+## Known gaps
 
-| Gap | Does a test show it? |
-|---|---|
-| A rule in an inline layer stops with `LAYER_NOT_IN_PACKAGE` | No. The run tests answer the package from a stub and use ordered layers only. |
-| The package name comes from the job's policy name | No test of a mismatch. `RuleChangeRunPostgresTest` shows only that `packagesOfLayers` returns the stored policy name. |
-| A pending change of the own session is not handled (section 6.2 step 1) | No. |
-| The comparison with the approval ignores track, install-on and time (`RuleComparison.Content`) | No. |
-| A process that dies between the two engine state changes at the end of a run can leave the engine job `EXECUTING` | No. `RuleChangeRun.finish` is shared by both vendors; such a job has no step attempt, so the reconciler's queries for expired jobs do not pick it up unless a cancellation was asked. Read from code only. |
+| Gap | State | Test, or why it stays |
+|---|---|---|
+| A rule in an inline layer stops with `LAYER_NOT_IN_PACKAGE` | Closed: the check names it `OUT_OF_SCOPE` / `CP_INLINE_LAYER_RULE`, before any approval. Such a rule cannot be changed by a job. | `RuleChangeJobPostgresTest` (the stored policy, its rule index and the service; no stub) |
+| The package name comes from the job's policy name | Closed for what the requests show: the run stops before any change with `PACKAGE_NOT_ON_MANAGER`, `LAYER_NOT_IN_PACKAGE`, `LAYER_IN_SEVERAL_PACKAGES` (the job lists the layer under two packages) or `PACKAGE_NOT_KNOWN`, each in words. | `aPackageNameTheManagerDoesNotHaveStopsBeforeAnyChange`, `aPackageThatDoesNotHoldTheLayerStopsBeforeAnyChange`, `aLayerListedUnderTwoPackagesStopsBeforeAnyChange`, `aLayerListedUnderNoPackageStopsBeforeAnyChange` |
+| A layer that several packages of the manager hold, listed by the job under one of them | Open, as designed: the check warns `SHARED` when the stored policies show it. No request of section 7 lists the packages of a layer. | None |
+| A pending change of the own session is not handled (section 6.2 step 1) | Open: no request of section 7 shows the pending changes of a session, and every sign-in is a new session (`continue-last-session` false). | None |
+| The comparison with the approval ignores track, install-on and time (`RuleComparison.Content`) | Closed. Palo Alto: log settings, target, schedule. A Check Point field that one side does not give, or a target of an unparsed shape, makes the rule `CANNOT_BE_COMPARED`. A leaf PAN-OS leaves out of the XML is left out on both sides. | `RuleComparisonTest`, `CpRuleComparisonTest`, `PanRuleComparisonTest`, `PolicyMappersTest.checkpointKeepsTheTrackTheInstallOnAndTheTimeForTheRuleChangeComparison`, `aRuleWhoseTrackInstallOnOrTimeChangedAfterTheApprovalIsSkipped`, `aRuleWhoseLogSettingScheduleOrTargetChangedAfterTheApprovalIsSkipped` |
+| Check Point `enable-firewall-session` in a policy collected before this change | Open until the next collection of that domain: the stored form reads it as off, so a rule that has it on is skipped as changed. | None |
+| A process that dies between the two engine state changes at the end of a run can leave the engine job `EXECUTING` | Closed when the rule change job has ended (`DONE`, `STOPPED`, `CANCELLED`, `UNCLEAR`): settled at the next cycle of the program from the stored state, with no request to a manager. | `anEngineJobLeftExecutingByADeadProcessIsEndedFromTheStoredStateWithoutARequest`, `onlyAnEndedRuleChangeJobEndsAnEngineJobLeftExecuting`, `aComparisonLeftExecutingIsEndedAsFailed`, `RuleChangeClaimLoopTest`, `RuleChangeRunPostgresTest` |
+| The same, when the rule change job is `WAITING_FOR_PERSON` | Open: that job has not ended. The engine job stays `EXECUTING` and keeps one of the running places; when it was a decision's run, the job page shows no decision button. | None |

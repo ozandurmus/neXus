@@ -35,9 +35,13 @@ public final class RuleComparison {
      * @param from        Palo Alto source zones; Check Point: empty
      * @param to          Palo Alto destination zones; Check Point: empty
      * @param comment     Palo Alto description, Check Point comments; empty when there is none
+     * @param log         Palo Alto: log at start and end, and the log setting; Check Point: the track
+     * @param appliesTo   Palo Alto: the target; Check Point: install-on
+     * @param time        Palo Alto: the schedule; Check Point: the time objects
      */
     public record Content(String uid, String name, boolean enabled, String action, Cell source, Cell destination,
-            Cell service, Cell application, List<String> from, List<String> to, String comment) {
+            Cell service, Cell application, List<String> from, List<String> to, String comment, List<String> log,
+            List<String> appliesTo, List<String> time) {
         public Content {
             Objects.requireNonNull(uid, "uid");
             Objects.requireNonNull(name, "name");
@@ -49,6 +53,9 @@ public final class RuleComparison {
             Objects.requireNonNull(comment, "comment");
             from = List.copyOf(from);
             to = List.copyOf(to);
+            log = List.copyOf(log);
+            appliesTo = List.copyOf(appliesTo);
+            time = List.copyOf(time);
         }
 
         @Override
@@ -65,7 +72,7 @@ public final class RuleComparison {
     /** SHA-256 over length-prefixed parts, so no two different contents read the same. */
     public static String digest(Content rule) {
         MessageDigest digest = sha256();
-        put(digest, "rule-comparison-1");
+        put(digest, "rule-comparison-2");
         put(digest, rule.uid());
         put(digest, rule.name());
         put(digest, Boolean.toString(rule.enabled()));
@@ -77,6 +84,9 @@ public final class RuleComparison {
         put(digest, rule.from());
         put(digest, rule.to());
         put(digest, rule.comment());
+        put(digest, rule.log());
+        put(digest, rule.appliesTo());
+        put(digest, rule.time());
         return HexFormat.of().formatHex(digest.digest());
     }
 

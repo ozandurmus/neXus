@@ -117,7 +117,7 @@ public final class EstateNameCatalog implements Supplier<EstateDictionary> {
     private static final Set<String> SKIP_KEYS = Set.of("comment", "comments", "uuid", "id", "parentruleid", "type", "action",
             "time", "log", "enabled", "status", "number", "schedule", "values", "vendor", "artefactref", "collectedat",
             "sourceid", "containerid", "inventoryprovenance", "content", "vpn", "last-modified", "track-accounting",
-            "track-per-connection", "track-per-session", "track-alert", "negated", "failures", "kind");
+            "track-per-connection", "track-per-session", "track-alert", "track-enable-firewall-session", "negated", "failures", "kind");
     private static final Set<String> REF_KEYS = Set.of("refs", "members", "source", "destination", "service", "application",
             "services", "applications", "sources", "destinations", "member");
 

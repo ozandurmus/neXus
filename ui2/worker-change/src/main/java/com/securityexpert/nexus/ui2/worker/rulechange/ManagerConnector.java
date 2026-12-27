@@ -1,8 +1,8 @@
 package com.securityexpert.nexus.ui2.worker.rulechange;
 
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
-import java.util.Optional;
 import java.util.function.BiFunction;
 import java.util.function.BooleanSupplier;
 
@@ -38,14 +38,14 @@ final class ManagerConnector implements PanConnector, CpConnector {
     private final RuleChangeSettingsRepository settings;
     private final GateRegistryPort gates;
     private final RuleChangeRequestGate gate;
-    private final BiFunction<String, String, Map<String, String>> packagesOfLayers;
+    private final BiFunction<String, String, Map<String, List<String>>> packagesOfLayers;
     private final int port;
 
-    /** @param packagesOfLayers by job and Check Point domain, the package of each access layer of the job's list */
+    /** @param packagesOfLayers by job and Check Point domain, the packages of each access layer of the job's list */
     ManagerConnector(DeviceRepository devices, CredentialReferenceRepository references,
             CredentialRepository credentials, CredentialStoreCipher cipher, RuleChangeSettingsRepository settings,
             GateRegistryPort gates, RuleChangeRequestGate gate,
-            BiFunction<String, String, Map<String, String>> packagesOfLayers) {
+            BiFunction<String, String, Map<String, List<String>>> packagesOfLayers) {
         this(devices, references, credentials, cipher, settings, gates, gate, packagesOfLayers, HTTPS);
     }
 
@@ -53,7 +53,7 @@ final class ManagerConnector implements PanConnector, CpConnector {
     ManagerConnector(DeviceRepository devices, CredentialReferenceRepository references,
             CredentialRepository credentials, CredentialStoreCipher cipher, RuleChangeSettingsRepository settings,
             GateRegistryPort gates, RuleChangeRequestGate gate,
-            BiFunction<String, String, Map<String, String>> packagesOfLayers, int port) {
+            BiFunction<String, String, Map<String, List<String>>> packagesOfLayers, int port) {
         this.port = port;
         this.devices = Objects.requireNonNull(devices, "devices");
         this.references = Objects.requireNonNull(references, "references");
@@ -85,9 +85,9 @@ final class ManagerConnector implements PanConnector, CpConnector {
                 new RuleChangeRequestGate.Scope(RuleChangeVendor.CHECK_POINT, job.managerDeviceId(), domain,
                         job.credentialReferenceId()),
                 address, port);
-        Map<String, String> packages = packagesOfLayers.apply(job.jobId(), domain);
+        Map<String, List<String>> packages = packagesOfLayers.apply(job.jobId(), domain);
         return new CpConnector.Connection(client, credential.username(), password(credential),
-                layer -> Optional.ofNullable(packages.get(layer)));
+                layer -> packages.getOrDefault(layer, List.of()));
     }
 
     private String address(ApprovedJobs.ApprovedJob job) {

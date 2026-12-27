@@ -171,7 +171,7 @@ class RuleChangeRunPostgresTest {
             assertEquals("COMPARE", run.takeDecision(id, RUNNER).orElseThrow());
             var rule = run.rules(id).get(0);
             assertEquals("layer-net", rule.layerOrOwner());
-            assertEquals(Map.of("layer-net", "package-one"), run.packagesOfLayers(id, rule.target()));
+            assertEquals(Map.of("layer-net", List.of("package-one")), run.packagesOfLayers(id, rule.target()));
             endEngineJob(fixture, comparison);
             assertEquals(List.of("COMPARE", "SETTLE_UNCLEAR"), night.run(id, false).decisions());
             refused("REASON_REQUIRED", () -> night.decide(id,
@@ -197,6 +197,7 @@ class RuleChangeRunPostgresTest {
 
             aCancelledEngineJobIsSeenByItsHolderAndAfterwards(fixture, new PersistenceJobLeaseRepository(leases),
                     claimed.jobId(), claimed.leaseEpoch());
+            anEngineJobLeftExecutingIsFoundByItsRunOutLeaseAndEnded(fixture, run, leases, worker);
         }
     }
 
@@ -291,6 +292,40 @@ class RuleChangeRunPostgresTest {
                         + "' and taken_at is null")) {
             assertTrue(row.next());
             return row.getString(1);
+        }
+    }
+
+    /** A process that died between the two engine state changes: the change login finds its job and may end it. */
+    private static void anEngineJobLeftExecutingIsFoundByItsRunOutLeaseAndEnded(Ui2PostgresFixture fixture,
+            RuleChangeRunRepository run, JooqJobLeaseDao leases, String worker) throws SQLException {
+        var dead = leases.claimNext(worker, List.of("rule_change_cp"), Duration.ofSeconds(60)).orElseThrow();
+        assertTrue(leases.transitionState(dead.jobId(), dead.leaseEpoch(), "CLAIMED", "EXECUTING", "system:worker",
+                "rule_change_run"));
+        assertEquals(List.of(), run.leftExecuting(), "a process that holds its lease is not touched");
+        assertFalse(run.endLeftExecuting(dead.jobId(), dead.leaseEpoch(), "COMPLETED", "DONE", RUNNER));
+        try (Connection db = fixture.appConnection()) {
+            db.setAutoCommit(false);
+            Ui2Rows.setAuditContext(db, ACTOR, "fixture.lease_end");
+            try (Statement st = db.createStatement()) {
+                assertEquals(1, st.executeUpdate("update jobs set lease_expires_at = now() - interval '1 second' "
+                        + "where job_id = '" + dead.jobId() + "'"));
+            }
+            db.commit();
+        }
+
+        var left = run.leftExecuting();
+
+        assertEquals(List.of(dead.jobId()),
+                left.stream().map(RuleChangeRunRepository.LeftEngineJob::engineJobId).toList());
+        assertEquals(dead.leaseEpoch(), left.get(0).leaseEpoch());
+        assertFalse(run.endLeftExecuting(dead.jobId(), dead.leaseEpoch() + 1, "COMPLETED", "DONE", RUNNER));
+        assertTrue(run.endLeftExecuting(dead.jobId(), dead.leaseEpoch(), "COMPLETED", "DONE", RUNNER));
+        assertFalse(run.endLeftExecuting(dead.jobId(), dead.leaseEpoch(), "FAILED", "STOPPED", RUNNER));
+        assertEquals(List.of(), run.leftExecuting());
+        try (Connection db = fixture.migrateConnection()) {
+            assertEquals(1L, Ui2Rows.count(db, "select count(*) from jobs where job_id = '" + dead.jobId()
+                    + "' and state = 'COMPLETED' and outcome = 'COMPLETED' and terminal_reason = 'DONE' "
+                    + "and finished_at is not null"));
         }
     }
 

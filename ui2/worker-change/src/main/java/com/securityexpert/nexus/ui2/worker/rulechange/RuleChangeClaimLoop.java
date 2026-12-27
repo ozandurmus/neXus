@@ -58,7 +58,11 @@ public final class RuleChangeClaimLoop {
     }
 
     public boolean runSingleIteration() {
-        if (!lock.enabled() || !running || drainCheck.getAsBoolean()) {
+        if (!running || drainCheck.getAsBoolean()) {
+            return false;
+        }
+        settleLeftExecuting();
+        if (!lock.enabled()) {
             return false;
         }
         Optional<ClaimedJob> claimedOpt = leases.claimNext(workerId, RuleChangeJob.CAPABILITIES, leaseDuration);
@@ -94,6 +98,15 @@ public final class RuleChangeClaimLoop {
             scheduler.shutdownNow();
         }
         return true;
+    }
+
+    /** Sends nothing to a manager, so it needs no process lock; a failure here must not keep the queue from running. */
+    private void settleLeftExecuting() {
+        try {
+            executor.settleLeftExecuting();
+        } catch (RuntimeException unavailable) {
+            LOG.log(Level.WARNING, "rule_change_left_executing_not_settled", unavailable);
+        }
     }
 
     public void runLoop() {

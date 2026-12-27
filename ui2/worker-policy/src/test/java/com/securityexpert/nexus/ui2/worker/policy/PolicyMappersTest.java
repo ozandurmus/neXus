@@ -5,6 +5,7 @@ import org.junit.jupiter.api.Test;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.securityexpert.nexus.ui2.worker.discovery.pan.PanoramaPolicyMapper;
 import com.securityexpert.nexus.ui2.policy.PolicySnapshot;
+import com.securityexpert.nexus.ui2.policy.StoredRuleContent;
 import static com.securityexpert.nexus.ui2.policy.PolicySnapshot.*;
 import java.nio.charset.StandardCharsets;
 import java.util.*;
@@ -29,6 +30,33 @@ class PolicyMappersTest {
                 .sections().stream().flatMap(s -> s.rules().stream()).toList();
         assertEquals("2026-09-01T08:00:00Z", rules.get(0).hitCounts().createdAt());
         assertFalse(rules.get(0).extras().containsKey("creation-time"), "an extras key would read as a change of every rule");
+    }
+    /** What the rule change approval binds of the track, the install-on and the time, from the stored form of a rule. */
+    @Test void checkpointKeepsTheTrackTheInstallOnAndTheTimeForTheRuleChangeComparison() throws Exception {
+        String track = "\"type\":\"log-01\",\"accounting\":false,\"alert\":\"none\",\"per-connection\":true,\"per-session\":false";
+        var on = storedRule(track + ",\"enable-firewall-session\":true");
+        var off = storedRule(track + ",\"enable-firewall-session\":false");
+        assertEquals(List.of("true"), on.rule().extras().get("track-enable-firewall-session"));
+        assertFalse(off.rule().extras().containsKey("track-enable-firewall-session"), "an extras key would read as a change of every rule");
+        var content = StoredRuleContent.of(off.snapshot(), off.rule()).orElseThrow();
+        assertEquals(List.of("type=Log", "accounting=false", "alert=none", "per-connection=true", "per-session=false"), content.log());
+        assertEquals(List.of("Policy Targets"), content.appliesTo());
+        assertEquals(List.of("Any"), content.time());
+        assertNotEquals(content.log(), StoredRuleContent.of(on.snapshot(), on.rule()).orElseThrow().log());
+        var partial = storedRule("\"type\":\"log-01\"");
+        assertTrue(StoredRuleContent.of(partial.snapshot(), partial.rule()).isEmpty(), "a setting that was not given is never equal");
+    }
+    private record Stored(PolicySnapshot snapshot, Rule rule) { }
+    private Stored storedRule(String track) throws Exception {
+        var page = new ObjectMapper().readTree("""
+            {"uid":"layer-01","name":"Synthetic access","from":1,"to":1,"total":1,
+             "objects-dictionary":[{"uid":"any-1","type":"CpmiAnyObject","name":"Any"},{"uid":"accept-01","type":"RulebaseAction","name":"Accept"},
+               {"uid":"log-01","type":"Track","name":"Log"},{"uid":"targets-01","type":"Global","name":"Policy Targets"}],
+             "rulebase":[{"uid":"rule-001","type":"access-rule","rule-number":1,"enabled":true,"source":["any-1"],"destination":["any-1"],
+               "service":["any-1"],"action":"accept-01","track":{%s},"install-on":["targets-01"],"time":["any-1"]}]}
+            """.formatted(track));
+        var snapshot = new CheckPointPolicyMapper().map(metadata("CP"), List.of(page));
+        return new Stored(snapshot, snapshot.sections().get(0).rules().get(0));
     }
     private Metadata metadata(String vendor) { return new Metadata("policy-1", "manager-1", "Synthetic manager", vendor,
             "container-1", "Synthetic container", "Synthetic policy", "2026-10-01T12:00:00Z", "artifact-1",
