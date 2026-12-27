@@ -18,7 +18,10 @@ import com.securityexpert.nexus.ui2.persistence.splunk.SplunkSettingsStore;
  */
 public final class SplunkConnection {
 
-    /** The certificates of the Splunk endpoint. */
+    /**
+     * The certificates of the Splunk endpoint. Several may be accepted: the address can be a load balancer whose servers each
+     * show a certificate of their own.
+     */
     public interface Certificates {
         List<HttpsCertificateTrustRepository.Entry> entries(String host, int port);
 

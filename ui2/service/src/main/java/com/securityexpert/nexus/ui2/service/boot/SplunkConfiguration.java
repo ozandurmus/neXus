@@ -43,18 +43,18 @@ public class SplunkConfiguration {
         return new SplunkConnection.Certificates() {
             @Override
             public List<HttpsCertificateTrustRepository.Entry> entries(String host, int port) {
-                return trust.entries(host, port);
+                return trust.entriesBeside(host, port);
             }
 
             @Override
             public HttpsCertificateTrustRepository.Acceptance observe(String host, int port,
                     HttpsCertificateTrustRepository.Certificate certificate, String actor) {
-                return trust.observeForAcceptance(host, port, certificate, actor);
+                return trust.observeBeside(host, port, certificate, actor);
             }
 
             @Override
             public boolean accept(String host, int port, String pendingId, String actor) {
-                return trust.accept(host, port, pendingId, actor);
+                return trust.acceptBeside(host, port, pendingId, actor);
             }
         };
     }

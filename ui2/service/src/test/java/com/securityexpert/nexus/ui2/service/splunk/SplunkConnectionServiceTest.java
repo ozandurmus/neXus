@@ -202,30 +202,32 @@ class SplunkConnectionServiceTest {
 
     /** The pinning rule of the repository: nothing is trusted until a person accepts the certificate that was seen. */
     static final class Certificates implements SplunkConnection.Certificates {
-        HttpsCertificateTrustRepository.Certificate accepted;
-        HttpsCertificateTrustRepository.Certificate pending;
+        final List<HttpsCertificateTrustRepository.Certificate> accepted = new ArrayList<>();
+        final List<HttpsCertificateTrustRepository.Certificate> pending = new ArrayList<>();
 
         @Override public List<HttpsCertificateTrustRepository.Entry> entries(String host, int port) {
             List<HttpsCertificateTrustRepository.Entry> entries = new ArrayList<>();
-            if (accepted != null) entries.add(new HttpsCertificateTrustRepository.Entry("active-1", accepted, "ACTIVE"));
-            if (pending != null) entries.add(new HttpsCertificateTrustRepository.Entry("pending-1", pending, "PENDING"));
+            accepted.forEach(one -> entries.add(new HttpsCertificateTrustRepository.Entry("active-" + entries.size(), one, "ACTIVE")));
+            for (int i = 0; i < pending.size(); i++) {
+                entries.add(new HttpsCertificateTrustRepository.Entry("pending-" + (i + 1), pending.get(i), "PENDING"));
+            }
             return entries;
         }
 
         @Override public HttpsCertificateTrustRepository.Acceptance observe(String host, int port,
                 HttpsCertificateTrustRepository.Certificate certificate, String actor) {
-            if (accepted != null && accepted.fingerprintSha256().equals(certificate.fingerprintSha256())) {
+            if (accepted.stream().anyMatch(one -> one.fingerprintSha256().equals(certificate.fingerprintSha256()))) {
                 return HttpsCertificateTrustRepository.Acceptance.ACCEPTED;
             }
-            pending = certificate;
-            return accepted == null ? HttpsCertificateTrustRepository.Acceptance.NOT_ACCEPTED
+            if (!pending.contains(certificate)) pending.add(certificate);
+            return accepted.isEmpty() ? HttpsCertificateTrustRepository.Acceptance.NOT_ACCEPTED
                     : HttpsCertificateTrustRepository.Acceptance.CHANGED;
         }
 
         @Override public boolean accept(String host, int port, String pendingId, String actor) {
-            if (pending == null || !"pending-1".equals(pendingId)) return false;
-            accepted = pending;
-            pending = null;
+            int index = Integer.parseInt(pendingId.substring("pending-".length())) - 1;
+            if (index < 0 || index >= pending.size()) return false;
+            accepted.add(pending.remove(index));
             return true;
         }
     }
@@ -346,7 +348,7 @@ class SplunkConnectionServiceTest {
         Map<String, Object> answer = service.test("actor");
         assertEquals("CERTIFICATE_NOT_ACCEPTED", result(answer, "result"));
         assertTrue(REQUESTS.isEmpty(), "no request byte, so no token, reached the server");
-        assertEquals("FW-TANGO-04", ((Map<?, ?>) answer.get("pendingCertificate")).get("subject"));
+        assertEquals("FW-TANGO-04", certificates(answer, "pendingCertificates").get(0).get("subject"));
 
         service.accept("actor", "pending-1");
         answer = service.test("actor");
@@ -357,10 +359,23 @@ class SplunkConnectionServiceTest {
         assertFalse(json(answer).contains(token));
 
         REQUESTS.clear();
-        certificates.accepted = new HttpsCertificateTrustRepository.Certificate("b".repeat(64), "FW-JULIET-06",
-                "FW-JULIET-06", Instant.parse("2030-01-01T00:00:00Z"));
-        assertEquals("CERTIFICATE_CHANGED", result(service.test("actor"), "result"));
+        // Another server behind the same address: its certificate waits beside the accepted one, and both are good after.
+        var shown = certificates.accepted.set(0, new HttpsCertificateTrustRepository.Certificate("b".repeat(64),
+                "FW-JULIET-06", "FW-JULIET-06", Instant.parse("2030-01-01T00:00:00Z")));
+        answer = service.test("actor");
+        assertEquals("CERTIFICATE_CHANGED", result(answer, "result"));
         assertTrue(REQUESTS.isEmpty());
+        assertEquals(shown.fingerprintSha256(), certificates(answer, "pendingCertificates").get(0).get("fingerprintSha256"));
+        answer = service.accept("actor", "pending-1");
+        assertEquals(List.of("b".repeat(64), shown.fingerprintSha256()),
+                certificates(answer, "acceptedCertificates").stream().map(one -> one.get("fingerprintSha256")).toList());
+        assertEquals(List.of(), certificates(answer, "pendingCertificates"));
+        assertEquals("WORKING", result(service.test("actor"), "result"));
+    }
+
+    @SuppressWarnings("unchecked")
+    private static List<Map<String, Object>> certificates(Map<String, Object> view, String which) {
+        return (List<Map<String, Object>>) view.get(which);
     }
 
     @Test

@@ -98,4 +98,18 @@ class HttpsCertificateTrustRepositoryTest {
         assertFalse(new HttpsCertificateTrustRepository(store).accept(ADDRESS, 8443, "stale-id", "synthetic-actor"));
         assertTrue(store.sql.stream().noneMatch(s -> s.startsWith("UPDATE")));
     }
+
+    @Test void severalCertificatesOfOneAddressAreAcceptedBesideEachOther() {
+        var store = new Store(); var repo = new HttpsCertificateTrustRepository(store);
+        assertEquals(Acceptance.NOT_ACCEPTED, repo.observeBeside(ADDRESS, 8089, CERT, "synthetic-actor"));
+        assertEquals("PENDING", store.inserts.getFirst()[7]);
+        assertEquals(true, store.inserts.getFirst()[10]);
+        store.active = "b".repeat(64);
+        assertEquals(Acceptance.CHANGED, repo.observeBeside(ADDRESS, 8089, CERT, "synthetic-actor"));
+        store.pending = true;
+        assertTrue(repo.acceptBeside(ADDRESS, 8089, "pending-id", "synthetic-actor"));
+        assertEquals(1, store.sql.stream().filter(s -> s.startsWith("UPDATE")).count(), "nothing is superseded");
+        store.active = CERT.fingerprintSha256();
+        assertEquals(Acceptance.ACCEPTED, repo.observeBeside(ADDRESS, 8089, CERT, "synthetic-actor"));
+    }
 }

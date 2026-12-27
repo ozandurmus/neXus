@@ -104,3 +104,16 @@ text comes from the browser" for this screen only. Saved searches and the narrow
 - Whether Splunk reads a pipe in a subsearch's output as a command, and whether a macro between double quotes stays text.
 - A field already named `search` or `query` in the data or a lookup cannot be seen when the search is read. Splunk's own
   `delete` needs a capability (`can_delete`) that the token's role should not hold.
+
+## Amendment 2026-12-27: several certificates
+
+Measured on the first real question: the Splunk name is a load balancer, and at least four servers behind it each show a
+certificate of their own. With one accepted certificate per address the connection stopped whenever another server answered.
+
+PO, 2026-12-27: "Sertifikaların hepsini kabul et" (accept all of the certificates). Therefore:
+
+- The Splunk address may hold several accepted certificates (V473). Each one is still shown to a Security Admin with its
+  subject, issuer, date and fingerprint and accepted one by one; none is accepted by itself.
+- The token is sent only to a server that shows one of the accepted certificates.
+- Every other endpoint keeps one accepted certificate.
+- Known gap: an accepted certificate cannot be withdrawn on the screen.

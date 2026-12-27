@@ -58,16 +58,16 @@ public final class HttpsCertificateTrustRepository {
         Decision decision = audited.inTransaction("system:worker", "https_certificate_observe", dsl -> {
             lock(dsl, address, port);
             var active = dsl.fetchOne("SELECT fingerprint_sha256 FROM https_endpoint_cert_trust "
-                    + "WHERE management_address = ? AND management_port = ? AND status = 'ACTIVE'", address, port);
+                    + "WHERE management_address = ? AND management_port = ? AND status = 'ACTIVE' AND NOT one_of_several", address, port);
             if (active == null) {
-                insert(dsl, address, port, certificate, "ACTIVE");
+                insert(dsl, address, port, certificate, "ACTIVE", false);
                 return Decision.FIRST_USE;
             }
             if (certificate.fingerprintSha256().equals(active.get(0, String.class))) return Decision.MATCH;
             if (dsl.fetchOne("SELECT trust_entry_id FROM https_endpoint_cert_trust WHERE management_address = ? "
-                    + "AND management_port = ? AND fingerprint_sha256 = ? AND status = 'PENDING'",
+                    + "AND management_port = ? AND fingerprint_sha256 = ? AND status = 'PENDING' AND NOT one_of_several",
                     address, port, certificate.fingerprintSha256()) == null)
-                insert(dsl, address, port, certificate, "PENDING");
+                insert(dsl, address, port, certificate, "PENDING", false);
             boolean strict = dsl.fetch(ENDPOINTS + "WHERE d.vendor_hint <> 'palo_alto' "
                     + "AND e.address_ref IN (?, ?)", address, address + ":" + port).stream()
                     .map(HttpsCertificateTrustRepository::endpoint)
@@ -91,12 +91,12 @@ public final class HttpsCertificateTrustRepository {
         return audited.inTransaction(actor, "https_certificate_observe", dsl -> {
             lock(dsl, address, port);
             var active = dsl.fetchOne("SELECT fingerprint_sha256 FROM https_endpoint_cert_trust "
-                    + "WHERE management_address = ? AND management_port = ? AND status = 'ACTIVE'", address, port);
+                    + "WHERE management_address = ? AND management_port = ? AND status = 'ACTIVE' AND NOT one_of_several", address, port);
             if (active != null && certificate.fingerprintSha256().equals(active.get(0, String.class))) return Acceptance.ACCEPTED;
             if (dsl.fetchOne("SELECT trust_entry_id FROM https_endpoint_cert_trust WHERE management_address = ? "
-                    + "AND management_port = ? AND fingerprint_sha256 = ? AND status = 'PENDING'",
+                    + "AND management_port = ? AND fingerprint_sha256 = ? AND status = 'PENDING' AND NOT one_of_several",
                     address, port, certificate.fingerprintSha256()) == null)
-                insert(dsl, address, port, certificate, "PENDING");
+                insert(dsl, address, port, certificate, "PENDING", false);
             return active == null ? Acceptance.NOT_ACCEPTED : Acceptance.CHANGED;
         });
     }
@@ -127,10 +127,51 @@ public final class HttpsCertificateTrustRepository {
         }
     }
 
+    /**
+     * As {@link #observeForAcceptance}, for one address with several servers behind it (the Splunk load balancer): any
+     * accepted certificate is good, and a new one waits beside the accepted ones.
+     */
+    public Acceptance observeBeside(String address, int port, Certificate certificate, String actor) {
+        return audited.inTransaction(actor, "https_certificate_observe", dsl -> {
+            lock(dsl, address, port);
+            List<String> active = dsl.fetch("SELECT fingerprint_sha256 FROM https_endpoint_cert_trust "
+                    + "WHERE management_address = ? AND management_port = ? AND status = 'ACTIVE'", address, port)
+                    .getValues(0, String.class);
+            if (active.contains(certificate.fingerprintSha256())) return Acceptance.ACCEPTED;
+            if (dsl.fetchOne("SELECT trust_entry_id FROM https_endpoint_cert_trust WHERE management_address = ? "
+                    + "AND management_port = ? AND fingerprint_sha256 = ? AND status = 'PENDING' AND one_of_several",
+                    address, port, certificate.fingerprintSha256()) == null)
+                insert(dsl, address, port, certificate, "PENDING", true);
+            return active.isEmpty() ? Acceptance.NOT_ACCEPTED : Acceptance.CHANGED;
+        });
+    }
+
+    /** Accepts one waiting certificate of {@link #observeBeside}; the certificates accepted before stay accepted. */
+    public boolean acceptBeside(String address, int port, String pendingId, String actor) {
+        return audited.inTransaction(actor, "https_certificate_accept", dsl -> {
+            lock(dsl, address, port);
+            if (dsl.fetchOne("SELECT trust_entry_id FROM https_endpoint_cert_trust WHERE trust_entry_id = ? "
+                    + "AND management_address = ? AND management_port = ? AND status = 'PENDING' AND one_of_several",
+                    pendingId, address, port) == null) return false;
+            dsl.execute("UPDATE https_endpoint_cert_trust SET status = 'ACTIVE', authorized_by = ?, authorized_at = now() "
+                    + "WHERE trust_entry_id = ?", actor, pendingId);
+            return true;
+        });
+    }
+
+    /** Every accepted certificate of the address, and those that wait beside them. */
+    public List<Entry> entriesBeside(String address, int port) {
+        return entries(address, port, "(status = 'ACTIVE' OR status = 'PENDING' AND one_of_several)");
+    }
+
     public List<Entry> entries(String address, int port) {
+        return entries(address, port, "status IN ('ACTIVE', 'PENDING') AND NOT one_of_several");
+    }
+
+    private List<Entry> entries(String address, int port, String which) {
         return transactions.inTransaction(dsl -> dsl.fetch("SELECT trust_entry_id, fingerprint_sha256, subject_cn, "
                 + "issuer_cn, not_after, status FROM https_endpoint_cert_trust WHERE management_address = ? "
-                + "AND management_port = ? AND status IN ('ACTIVE', 'PENDING') ORDER BY first_seen_at, trust_entry_id", address, port)
+                + "AND management_port = ? AND " + which + " ORDER BY first_seen_at, trust_entry_id", address, port)
                 .stream().map(r -> new Entry(r.get("trust_entry_id", String.class),
                         new Certificate(r.get("fingerprint_sha256", String.class), r.get("subject_cn", String.class),
                                 r.get("issuer_cn", String.class), r.get("not_after", Timestamp.class).toInstant()),
@@ -142,10 +183,10 @@ public final class HttpsCertificateTrustRepository {
         return audited.inTransaction(actor, "https_certificate_accept", dsl -> {
             lock(dsl, address, port);
             if (dsl.fetchOne("SELECT trust_entry_id FROM https_endpoint_cert_trust WHERE trust_entry_id = ? "
-                    + "AND management_address = ? AND management_port = ? AND status = 'PENDING'",
+                    + "AND management_address = ? AND management_port = ? AND status = 'PENDING' AND NOT one_of_several",
                     pendingId, address, port) == null) return false;
             dsl.execute("UPDATE https_endpoint_cert_trust SET status = 'SUPERSEDED' WHERE management_address = ? "
-                    + "AND management_port = ? AND status IN ('ACTIVE', 'PENDING') AND trust_entry_id <> ?", address, port, pendingId);
+                    + "AND management_port = ? AND status IN ('ACTIVE', 'PENDING') AND NOT one_of_several AND trust_entry_id <> ?", address, port, pendingId);
             dsl.execute("UPDATE https_endpoint_cert_trust SET status = 'ACTIVE', authorized_by = ?, authorized_at = now() "
                     + "WHERE trust_entry_id = ?", actor, pendingId);
             return true;
@@ -164,11 +205,12 @@ public final class HttpsCertificateTrustRepository {
         dsl.execute("SELECT pg_advisory_xact_lock(hashtextextended(?, 0))", "https:" + address + ":" + port);
     }
 
-    private static void insert(DSLContext dsl, String address, int port, Certificate c, String status) {
+    private static void insert(DSLContext dsl, String address, int port, Certificate c, String status,
+            boolean oneOfSeveral) {
         dsl.execute("INSERT INTO https_endpoint_cert_trust (trust_entry_id, management_address, management_port, "
-                + "fingerprint_sha256, subject_cn, issuer_cn, not_after, status, authorized_by, authorized_at) "
-                + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, CASE WHEN ? = 'ACTIVE' THEN now() ELSE NULL END)", UUID.randomUUID().toString(), address, port, c.fingerprintSha256(),
+                + "fingerprint_sha256, subject_cn, issuer_cn, not_after, status, authorized_by, authorized_at, one_of_several) "
+                + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, CASE WHEN ? = 'ACTIVE' THEN now() ELSE NULL END, ?)", UUID.randomUUID().toString(), address, port, c.fingerprintSha256(),
                 c.subjectCn(), c.issuerCn(), Timestamp.from(c.notAfter()), status,
-                "ACTIVE".equals(status) ? "system:worker" : null, status);
+                "ACTIVE".equals(status) ? "system:worker" : null, status, oneOfSeveral);
     }
 }

@@ -194,7 +194,7 @@ public final class AuditPresentationAllowlist {
                     "source_document_pointer", "timeout_s", "transport_kind",
                     "unsupported_behavior_ref", "vendor")),
             Map.entry("https_endpoint_cert_trust", Set.of(
-                    "authorized_at", "first_seen_at", "management_port", "not_after", "status",
+                    "authorized_at", "first_seen_at", "management_port", "not_after", "one_of_several", "status",
                     "trust_entry_id")),
             Map.entry("job_reconciliation", Set.of(
                     "job_id", "reconciled_outcome", "recorded_at", "recorded_by")),
