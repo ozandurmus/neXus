@@ -40,12 +40,15 @@ final class RuleTightening {
      */
     record Limits(int maxFlows, int maxRules, int maxEntries, int minDays) {
         static final int MOST_RULES = 500;
+        /** The longest list in one cell a person may ask for; longer lists are hard to review and to install. */
+        static final int MOST_ENTRIES = 1000;
         /** The default rule limit is the most a result holds: a large exact result is proposed, not refused (2026-12-26). */
         static final Limits DEFAULT = new Limits(200_000, MOST_RULES, 200, LedgerEvidenceThresholds.DEFAULT_MIN_VALUE_SET_DAYS);
         Limits {
-            if (maxFlows < 1 || maxRules < 1 || maxRules > MOST_RULES || maxEntries < 1 || minDays < 1) throw new IllegalArgumentException("invalid limits");
+            if (maxFlows < 1 || maxRules < 1 || maxRules > MOST_RULES || maxEntries < 1 || maxEntries > MOST_ENTRIES || minDays < 1) throw new IllegalArgumentException("invalid limits");
         }
         Limits withMaxRules(int rules) { return new Limits(maxFlows, rules, maxEntries, minDays); }
+        Limits withMaxEntries(int entries) { return new Limits(maxFlows, maxRules, entries, minDays); }
     }
 
     /**

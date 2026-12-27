@@ -89,7 +89,7 @@ final class PathTopologyCli {
                     "delete a saved offline policy analysis"),
             new Command("policy-offline-rule-tightening", "POST", "/api/v2/policy/policies/{id}/rule-tightening", "policyId",
                     NONE, BodyKind.MULTIPART_OFFLINE_CSV,
-                    "narrower rules for one broad rule from a CSV log (mapping: ruleId, a rule column, optional maxRules); nothing is stored"),
+                    "narrower rules for one broad rule from a CSV log (mapping: ruleId, a rule column, optional maxRules and maxEntries); nothing is stored"),
             new Command("policy-offline-rule-tightening-cleanup-run", "POST",
                     "/api/v2/policy/policies/{id}/rule-tightening/cleanup-run", "policyId",
                     NONE, BodyKind.MULTIPART_OFFLINE_CSV,
