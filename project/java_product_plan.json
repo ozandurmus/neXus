@@ -880,7 +880,9 @@
     "tdb_recurring_3dce6b0ad8f0": "java_debt",
     "tdb_image_build_transfer_fault": "java_debt",
     "topology_network_map_drawing": "java_feature",
-    "policy_rule_decisions": "java_feature"
+    "policy_rule_decisions": "java_feature",
+    "policy_editing_engine": "java_feature",
+    "policy_ai_review_layer": "java_feature"
   },
   "converted_lessons": [
     {

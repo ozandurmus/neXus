@@ -1115,6 +1115,24 @@
       "priority": "P4",
       "target": "docs/design/ROOT_CAUSE_RECURRING_LEDGER_OBJECT_USAGE_TEST_2026_12_27.md",
       "note": ""
+    },
+    {
+      "id": "policy_editing_engine",
+      "category": "policy",
+      "title": "One policy editing engine: add, extend, disable, delete, end date, comment and name formats; first caller the narrowing result, later the request screen",
+      "status": "planned",
+      "priority": "P1",
+      "target": "",
+      "note": ""
+    },
+    {
+      "id": "policy_ai_review_layer",
+      "category": "policy",
+      "title": "Separate AI review layer on the data of the rule analysis: what a server does (inventory service, IPAM, monitoring and endpoint products), extra suggestions a person approves",
+      "status": "planned",
+      "priority": "P3",
+      "target": "",
+      "note": ""
     }
   ]
 }
