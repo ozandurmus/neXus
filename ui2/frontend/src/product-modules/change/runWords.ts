@@ -90,6 +90,7 @@ const REASONS: Readonly<Record<string, Explanation>> = {
   RULE_CHANGE_LOCKED: { happened: "Rule changes are locked on the server.", next: "The server administrator unlocks them (NEXUS_RULE_CHANGE_ENABLED)." },
   COMMAND_GATE_UNAVAILABLE: { happened: "A request is not approved in the command gate, so it was not sent.", next: "Tell the Overwatch team." },
   APPROVAL_ENDED: { happened: "The last approval ended before the job started. Nothing was sent.", next: "Approve again." },
+  APPROVAL_NO_LONGER_FITS: { happened: "The last approval no longer fits this job. Nothing was sent.", next: "Approve again." },
   CANCELLED: { happened: "The job was cancelled.", next: "Prepare a new job for any rule that is still to be changed." },
 };
 

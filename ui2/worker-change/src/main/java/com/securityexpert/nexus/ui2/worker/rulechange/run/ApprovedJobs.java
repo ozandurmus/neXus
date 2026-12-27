@@ -91,6 +91,13 @@ public interface ApprovedJobs {
     Optional<ApprovedJob> approved(String engineJobId);
 
     /**
+     * {@link #approved} answered nothing for this job of the job engine: a job that was approved and never started goes
+     * back to checked, so a person reads why and can approve again.
+     */
+    default void giveBack(String engineJobId) {
+    }
+
+    /**
      * Takes the decision a person made. It is marked as used and that is durably committed before this returns, so one
      * decision starts one attempt, whatever happens to the process afterwards.
      */
