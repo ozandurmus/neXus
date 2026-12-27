@@ -1919,7 +1919,9 @@ public final class PolicyQueryService {
                 Map<String, List<String>> extras = new LinkedHashMap<>();
                 for (String key : extraKeys) if (rule.extras().containsKey(key)) extras.put(key, rule.extras().get(key));
                 @SuppressWarnings("unchecked")
-                var safeExtras = extras.isEmpty() ? extras : (Map<String, List<String>>) maskedField("extras", extras);
+                // With the policy's object ids, so a schedule reference stays readable and only a schedule name is replaced.
+                var safeExtras = extras.isEmpty() ? extras : (Map<String, List<String>>) ((Map<?, ?>) PolicyPrivacy.mask(
+                    Map.of("extras", extras), "", names, ips, snapshot.objects().keySet())).get("extras");
                 PolicySnapshot.HitCounts counts = null;
                 if (hits && rule.hitCounts() != null) counts = new PolicySnapshot.HitCounts(rule.hitCounts().hits(), null,
                     (String) maskedField("lastHit", rule.hitCounts().lastHit()), "", null, null, List.of());

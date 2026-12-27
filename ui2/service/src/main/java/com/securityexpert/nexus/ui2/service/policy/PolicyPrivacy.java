@@ -14,6 +14,16 @@ public final class PolicyPrivacy {
     /** The FortiOS setting names FortiGatePolicyMapper writes into {@code fgt-missing-default}: product words, no customer data. */
     private static final Set<String> FGT_SETTING_NAMES = Set.of("srcintf", "dstintf", "status", "action", "srcaddr", "dstaddr", "service",
             "schedule", "srcaddr-negate", "dstaddr-negate", "service-negate", "internet-service", "internet-service-src", "nat", "ippool");
+    /**
+     * The rule extras that say when a rule applies. Check Point ("time") and Palo Alto ("schedule") store an object id there; Cisco
+     * ASA and FortiGate store the schedule's own name under "time", which is configuration text.
+     */
+    private static final Set<String> SCHEDULE_EXTRAS = Set.of("time", "schedule");
+    /** The vendor words for "no time restriction", and the product's word for a stored history reference to no object. */
+    private static final String UNRESOLVED_OBJECT = "Unresolved object";
+    private static final Set<String> SCHEDULE_WORDS = Set.of("always", "any", "Any", "ANY", UNRESOLVED_OBJECT);
+    /** The form of every object id the policy mappers write ({@code PolicySnapshot.ref}). */
+    private static final java.util.regex.Pattern OBJECT_ID = java.util.regex.Pattern.compile("[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}");
     private static final Set<String> ENUMS = Set.of("CP", "PAN", "ASA", "FGT", "permit", "accept", "log", "asa-interfaces", "fgt-interfaces", "zone", "sdwan-zone", "static", "hide", "any", "address", "group", "service", "service-group", "address-group",
             "simple-gateway", "simple-cluster", "cluster", "gateway", "checkpoint-host", "vsx-cluster", "vsx-gateway", "vsx-cluster-member", "CpmiGatewayCluster", "CpmiVsClusterNetobj", "CpmiVsxClusterNetobj", "CpmiVsxNetobj", "CpmiVsxClusterMember",
             "COLLECTION_FAILED", "host", "network", "address-range", "group-with-exclusion", "service-tcp", "service-udp", "service-icmp", "service-icmp6", "service-other", "service-sctp", "service-dce-rpc", "service-rpc", "access-role", "dynamic-object", "dns-domain", "security-zone",
@@ -69,6 +79,11 @@ public final class PolicyPrivacy {
     }
 
     public static Object mask(Object value, String key, TopologyNamePseudonymizer names, SubnetPreservingIpMasker ips) {
+        return mask(value, key, names, ips, Set.of());
+    }
+
+    /** {@code objectIds}: the ids of the stored policy's objects, known to the caller or carried by the body being projected. */
+    static Object mask(Object value, String key, TopologyNamePseudonymizer names, SubnetPreservingIpMasker ips, Set<String> objectIds) {
         // I14 (observed narrower): the proposal's own entries are plain observed values (prefixes, port ranges, reused object ids); a masked role
         // gets only the counts that sit beside it (narrowToEntries, reuseObjects), never an entry (ROU-L11).
         if (key.equals("narrowTo")) return Map.of();
@@ -115,15 +130,16 @@ public final class PolicyPrivacy {
             String field = String.valueOf(row.get("field"));
             if (!Set.of("name", "number", "enabled", "source", "destination", "service", "application", "action", "log", "comment", "extras", "container", "section", "parentRuleId").contains(field)) return Map.of();
             Map<String, Object> out = new LinkedHashMap<>(); out.put("field", field);
-            out.put("before", mask(row.get("before"), field.equals("name") ? "rule" : field, names, ips));
-            out.put("after", mask(row.get("after"), field.equals("name") ? "rule" : field, names, ips));
+            out.put("before", mask(row.get("before"), field.equals("name") ? "rule" : field, names, ips, objectIds));
+            out.put("after", mask(row.get("after"), field.equals("name") ? "rule" : field, names, ips, objectIds));
             return out;
         }).toList();
         if (key.equals("extras") && value instanceof Map<?, ?> extras) {
             Map<String, Object> out = new LinkedHashMap<>();
             extras.forEach((k, v) -> {
                 String field = String.valueOf(k);
-                if (Set.of("time", "schedule", "install-on", "vpn", "content", "inline-layer", "translated-source", "translated-destination", "translated-service", "translated-source-fallback", "translated-destination-dynamic").contains(field)) out.put(field, mask(v, "refs", names, ips));
+                if (SCHEDULE_EXTRAS.contains(field)) out.put(field, scheduleReference(v, field, names, objectIds));
+                else if (Set.of("install-on", "vpn", "content", "inline-layer", "translated-source", "translated-destination", "translated-service", "translated-source-fallback", "translated-destination-dynamic").contains(field)) out.put(field, mask(v, "refs", names, ips));
                 else if (field.equals("last-modified")) out.put(field, mask(v, "changedOn", names, ips));
                 // PAN target selectors are firewall serials: the keyed serial token, the same one targetDevices carries.
                 else if (field.equals("target-selectors")) out.put(field, mask(v, "serial", names, ips));
@@ -148,6 +164,7 @@ public final class PolicyPrivacy {
         if (key.equals("order") && value instanceof List<?> sections) return PolicyProposalView.maskOrder(sections);
         if (value instanceof Map<?, ?> row && row.containsKey("blockedRules") && row.containsKey("partialPrior")) return blockerSplitRow(row);
         if (value instanceof Map<?, ?> map) {
+            Set<String> known = withObjectIds(map, objectIds);
             Map<String, Object> out = new LinkedHashMap<>();
             map.forEach((k, v) -> {
                 String field = String.valueOf(k);
@@ -173,11 +190,11 @@ public final class PolicyPrivacy {
                 else if (field.equals("source") && "ledger".equals(v) && map.containsKey("minNotSeenCoveredDays")) out.put(field, "ledger");
                 else if (field.equals("reason") && map.containsKey("crossedRules") && v instanceof String text)
                     out.put(field, PolicyProposal.BUDGET.equals(text) ? text : "UNKNOWN");
-                else out.put(field, mask(v, field, names, ips));
+                else out.put(field, mask(v, field, names, ips, known));
             });
             return out;
         }
-        if (value instanceof List<?> list) return list.stream().map(item -> mask(item, key, names, ips)).toList();
+        if (value instanceof List<?> list) return list.stream().map(item -> mask(item, key, names, ips, objectIds)).toList();
         if (!(value instanceof String text)) return "Withheld in AIView";
         if (text.isEmpty()) return text;
         if (Set.of("usageReasons", "unusedReasons", "usageGaps").contains(key)) return PolicyDomainIndex.REASONS.contains(text) ? text : "UNKNOWN";
@@ -455,6 +472,41 @@ public final class PolicyPrivacy {
             return ips.maskText(text);
         return names.maskPolicyName(key, text);
     }
+    /** The objects a body carries beside its rules: a list of rows ("objects", the insight detail's "ruleObjects") or a snapshot's map by id. */
+    private static Set<String> withObjectIds(Map<?, ?> body, Set<String> known) {
+        Set<String> out = known;
+        for (String key : List.of("objects", "ruleObjects")) {
+            Object objects = body.get(key);
+            if (!(objects instanceof List<?>) && !(objects instanceof Map<?, ?>)) continue;
+            if (out == known) out = new HashSet<>(known);
+            if (objects instanceof Map<?, ?> byId) for (Object id : byId.keySet()) out.add(String.valueOf(id));
+            else for (Object row : (List<?>) objects) if (row instanceof Map<?, ?> object && object.get("id") instanceof String id) out.add(id);
+        }
+        return out;
+    }
+
+    /**
+     * A value of the "time" or "schedule" extra: the id of an object of the stored policy (that object's name is masked in the object
+     * list) or a vendor word passes; every other text is a schedule name and reads as the pseudonym the object list gives a schedule
+     * of that name. The stored rule history carries {@code {id, name}} pairs: there a name beside an id says the id was an object.
+     */
+    private static Object scheduleReference(Object value, String field, TopologyNamePseudonymizer names, Set<String> objectIds) {
+        if (value == null || value instanceof Boolean || value instanceof Number) return value;
+        if (value instanceof List<?> list) return list.stream().map(item -> scheduleReference(item, field, names, objectIds)).toList();
+        if (value instanceof String text)
+            return text.isEmpty() || SCHEDULE_WORDS.contains(text) || objectIds.contains(text) ? text : names.maskPolicyName("schedule", text);
+        if (!(value instanceof Map<?, ?> reference)) return "Withheld in AIView";
+        Map<String, Object> out = new LinkedHashMap<>();
+        boolean stored = reference.get("name") instanceof String name && !name.equals(UNRESOLVED_OBJECT)
+                && reference.get("id") instanceof String id && OBJECT_ID.matcher(id).matches();
+        if (reference.containsKey("id"))
+            out.put("id", stored ? reference.get("id") : scheduleReference(reference.get("id"), field, names, objectIds));
+        // A Check Point "time" object keeps the label the history gave it before; a "schedule" object reads as in the object list.
+        if (reference.containsKey("name")) out.put("name", !(reference.get("name") instanceof String name) ? "Withheld in AIView"
+                : SCHEDULE_WORDS.contains(name) ? name : names.maskPolicyName(field.equals("schedule") ? "schedule" : "name", name));
+        return out;
+    }
+
     /**
      * Local gateway coverage (PolicyGatewayCoverageService): per vendor a closed state word, counts, and per gateway a device
      * pseudonym (the inventory hostname, never an id), a closed reason word and a collection time; nothing else survives.

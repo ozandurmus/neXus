@@ -57,8 +57,8 @@ import com.securityexpert.nexus.ui2.service.privacy.TopologyNamePseudonymizer;
  * {@code collectedAt} keeps its value (these carry the vendor's own opaque references, never a name); text that passes a
  * regex gate is returned unchanged ({@code nextCursor} {@code [A-Za-z0-9_-]{1,1024}}, {@code querySource} /
  * {@code queryDestination} {@code [0-9./-]{7,35}}, {@code revision} digits, the {@code native-type: token} form of
- * {@code values}); the {@code extras} fields that carry references ({@code time}, {@code install-on}, ...) are masked like
- * {@code refs}. A list of bare strings under such a key, and the other places where the gate cannot tell a name from a
+ * {@code values}); the {@code extras} fields that carry references ({@code install-on}, {@code vpn}, ...) are masked like
+ * {@code refs}; {@code time} and {@code schedule} are not among them (a planted name there must not survive). A list of bare strings under such a key, and the other places where the gate cannot tell a name from a
  * token, are pinned by the {@code OBSERVED_} tests: they are open questions for the Product Owner, not decisions.</p>
  */
 class PolicyPrivacyTreeOracleTest {
@@ -153,7 +153,7 @@ class PolicyPrivacyTreeOracleTest {
     private static final List<String> SEPARATORS = List.of(" ", ", ", " | ", "; ", " -> ");
     private static final List<String> FIXED_SECTIONS = List.of("Pre rules", "Post rules", "global", "ASA NAT section 1",
             "FGT VIP");
-    private static final List<String> PATTERN_VENDOR_FIELDS = List.of("time", "schedule", "install-on", "vpn", "content",
+    private static final List<String> PATTERN_VENDOR_FIELDS = List.of("install-on", "vpn", "content",
             "inline-layer", "translated-source", "translated-destination", "translated-service",
             "translated-source-fallback", "translated-destination-dynamic");
     private static final List<String> EXTRAS_MASKED_FIELDS = List.of("last-modified", "target-selectors", "from", "to",
@@ -1060,7 +1060,7 @@ class PolicyPrivacyTreeOracleTest {
 
     @Test
     void OBSERVED_extrasReferenceFieldsPassLikeRefs() {
-        // QUESTION FOR THE PRODUCT OWNER: extras fields "time", "install-on", "vpn", "content", "inline-layer" and the
+        // QUESTION FOR THE PRODUCT OWNER: extras fields "install-on", "vpn", "content", "inline-layer" and the
         // translated-* fields are masked under the key "refs", i.e. verbatim; a field the mapper fills with a name rather
         // than a reference would pass. Every other extras field answers "Withheld in AIView".
         Map<String, Object> extras = new LinkedHashMap<>();
