@@ -196,6 +196,9 @@ public final class CpRunDriver implements VendorDriver {
                         result = wanted(now, copy) ? Compared.WANTED_STATE
                                 : asCopied(now, copy) ? Compared.EARLIER_STATE : Compared.NEITHER;
                     }
+                    if (result == Compared.NEITHER) {
+                        frame.tell("look for the fields that are not as wanted", copy.ruleName(), notAsWanted(now, copy));
+                    }
                     if (now instanceof Reply.Accepted<CpRule> rule && rule.value().lock() != CpLockState.UNLOCKED) {
                         frame.tell("check the lock of the rule", copy.ruleName(), "locked by another session");
                     }
@@ -771,6 +774,24 @@ public final class CpRunDriver implements VendorDriver {
                     .map(was -> now.value().contentDigest().equals(was.contentDigest())).orElse(false)
                     && now.value().enabled() == (action == ApprovedJobs.Action.ENABLE)
                     && now.value().comments().equals(answered.getOrDefault(copy.ruleUid(), wantedText(copy)));
+        }
+
+        /** Names of fields only, so that a person knows where to look; never a value. */
+        private String notAsWanted(Reply<CpRule> read, RuleCopies.RuleCopy copy) {
+            Optional<CpRule> was = storedRule(copy);
+            if (!(read instanceof Reply.Accepted<CpRule> now) || was.isEmpty()) {
+                return "not known";
+            }
+            List<String> fields = new ArrayList<>(was.get().stored().differingContent(now.value().stored()));
+            if (action == ApprovedJobs.Action.ENABLE || action == ApprovedJobs.Action.DISABLE) {
+                if (now.value().enabled() != (action == ApprovedJobs.Action.ENABLE)) {
+                    fields.add("enabled");
+                }
+                if (!now.value().comments().equals(wantedText(copy))) {
+                    fields.add("comments");
+                }
+            }
+            return fields.isEmpty() ? "not known" : String.join(", ", fields);
         }
 
         /** Whether the rule is as it was before this job's change, and nobody holds it. */

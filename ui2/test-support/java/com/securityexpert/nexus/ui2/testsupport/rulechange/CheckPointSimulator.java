@@ -466,6 +466,11 @@ public final class CheckPointSimulator extends SimulatedManager {
         String lock = lockedByOther(session, entry.uid) ? "locked by other session"
                 : holds(session, entry.uid) ? "locked by current session" : "unlocked";
         rule.put("meta-info", map("lock", lock, "validation-state", "ok"));
+        // As the real manager answers (2026-12-27): what this session may do, and two fields that are empty on most rules.
+        String allowed = String.valueOf(!session.readOnly);
+        rule.put("available-actions", map("edit", allowed, "delete", allowed, "clone", "not_supported"));
+        rule.putIfAbsent("tags", List.of());
+        rule.putIfAbsent("service-resource", "");
         return rule;
     }
 

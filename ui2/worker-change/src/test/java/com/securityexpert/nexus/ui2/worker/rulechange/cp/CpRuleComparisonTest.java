@@ -1,6 +1,7 @@
 package com.securityexpert.nexus.ui2.worker.rulechange.cp;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.LinkedHashMap;
@@ -66,5 +67,25 @@ class CpRuleComparisonTest {
             cut.remove(without);
             assertTrue(CpParsers.rule(cut).map(CpRule::comparisonDigest).flatMap(digest -> digest).isEmpty(), without);
         }
+    }
+
+    /** Measured on the real manager on 2026-12-27: the copy comes from a read-write session, the proof from a read-only one. */
+    @Test
+    void whatASessionMayDoWithARuleIsNotPartOfTheRule() throws JsonProcessingException {
+        String rule = "{\"uid\":\"r-1\",\"name\":\"rule-a\",\"layer\":\"l-1\",\"enabled\":true,\"comments\":\"\","
+                + "\"meta-info\":{\"lock\":\"unlocked\"},\"service-resource\":\"\",\"tags\":[],"
+                + "\"source\":[{\"uid\":\"o-1\",\"name\":\"host-a\"}],\"available-actions\":{\"edit\":\"%s\"}}";
+        CpRule writer = CpParsers.rule(CpParsers.JSON.readTree(rule.formatted("true"))).orElseThrow();
+        CpRule reader = CpParsers.rule(CpParsers.JSON.readTree(rule.formatted("false"))).orElseThrow();
+        assertEquals(writer.contentDigest(), reader.contentDigest());
+        assertEquals(List.of(), writer.stored().differingContent(reader.stored()));
+        assertEquals(List.of(), writer.stored().unknownFields());
+
+        var other = (ObjectNode) CpParsers.JSON.readTree(rule.formatted("true").replace("o-1", "o-2"));
+        other.putArray("tags").add("kept");
+        CpRule changed = CpParsers.rule(other).orElseThrow();
+        assertNotEquals(writer.contentDigest(), changed.contentDigest());
+        assertEquals(List.of("source", "tags"), writer.stored().differingContent(changed.stored()));
+        assertEquals(List.of("tags"), changed.stored().unknownFields());
     }
 }
