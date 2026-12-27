@@ -86,6 +86,17 @@ person, Protected site and Keep folded below, one line per rule that opens in pl
 saved as CSV. Findings holds every card and queue of the former Insights tab except the Rule decisions card, unchanged. The
 old address `tab=insights&queue=decisions` opens Plan; every other `tab=insights` address opens Findings.
 
+## Amendment 2026-12-27, the tab names
+
+Product Owner (translated): "The screen name stays Policy Insights. The basic work is clear and that was the old insights.
+The new, wider screen is for what could be done better. Put it in as an extra feature under a different name."
+
+This replaces the names, order and addresses of the amendment above. The tab Findings is `Policy Insights` again, stands
+first in its group and is what links to insights, hygiene or a finding open. The tab Plan is `Rule improvements`, stands
+after it and is an extra. `tab=insights` (written by the screen), `tab=findings` and `tab=hygiene` open Policy Insights;
+`tab=improvements`, `tab=plan` and `tab=insights&queue=decisions` open Rule improvements. The content of both tabs is
+unchanged; the former Rule decisions card does not come back.
+
 ## Amendment 2026-12-27: a user group as the source
 
 Question: may rules whose source holds an access role, nearly all of the undecided ones, be decided from their use,

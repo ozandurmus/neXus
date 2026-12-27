@@ -38,9 +38,9 @@ it("opens the tabs and the Installation section, retains Rules and sends hit fil
   fireEvent.click(screen.getByRole("button", { name: `Policy ${metadata.name}` }));
   await screen.findByRole("region", { name: "Policy rulebase" });
   expect(screen.getByRole("tab", { name: "Rules & Containers" })).toHaveAttribute("aria-selected", "true");
-  // Four tabs (Insights split into Plan and Findings, PO 2026-12-27; Hygiene merged into Insights, PO 2026-12-09; UI review 2026-11-05, C2; Insights added by Policy Insights P1; Changes moved out in module step 8b), each named by its own label, grouped Browse · Judge.
+  // Four tabs (Policy Insights and the extra Rule improvements, PO 2026-12-27; Hygiene merged into Insights, PO 2026-12-09; UI review 2026-11-05, C2; Insights added by Policy Insights P1; Changes moved out in module step 8b), each named by its own label, grouped Browse · Judge.
   const tabs = within(screen.getByRole("tablist", { name: "Policy tabs" })).getAllByRole("tab");
-  expect(tabs.map(t => t.getAttribute("aria-label"))).toEqual(["Rules & Containers", "Objects", "Plan", "Findings"]);
+  expect(tabs.map(t => t.getAttribute("aria-label"))).toEqual(["Rules & Containers", "Objects", "Policy Insights", "Rule improvements"]);
   expect(tabs.map(t => t.getAttribute("data-tab-group"))).toEqual(["Browse", "Browse", "Judge", "Judge"]);
   // The old fifth tab is Changes and install > Policy rule revisions, scoped to the open policy.
   expect(screen.queryByRole("tab", { name: "Changes" })).toBeNull();

@@ -18,8 +18,8 @@ describe("Policy tab slugs (C2)", () => {
   it("maps the slugs, defaulting to Rules & Containers", () => {
     expect(policyTabFromSlug("rules")).toBe("Rules & Containers");
     expect(policyTabFromSlug("objects")).toBe("Objects");
-    // Hygiene was merged into Insights, now Findings: the old address lands on the one screen.
-    expect(policyTabFromSlug("hygiene")).toBe("Findings");
+    // Hygiene was merged into Policy Insights: the old address lands on the one screen.
+    expect(policyTabFromSlug("hygiene")).toBe("Policy Insights");
     // The retired fifth tab: its slug is rewritten to Changes and install in legacyRoutes, and falls back here if it ever arrives.
     expect(policyTabFromSlug("changes")).toBe("Rules & Containers");
     expect(policyTabFromSlug(null)).toBe("Rules & Containers");

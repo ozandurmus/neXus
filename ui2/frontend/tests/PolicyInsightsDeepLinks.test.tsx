@@ -16,7 +16,7 @@ afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); vi.restoreAllMocks(
 
 it("parses the queue: valid values pass, unknown, empty and repeated-garbage values fall back to all", () => {
   for (const slug of ["expired", "disabled", "shadowed", "unused", "broad", "reorder", "proposals", "risky"]) expect(parseInsightsQueue(slug)).toBe(slug);
-  // "decisions" opens the Plan tab, not a Findings view.
+  // "decisions" opens Rule improvements, not a Policy Insights view.
   for (const bad of ["decisions", "EXPIRED", "expired,unused", "expired expired", "", "  ", "../x", "all", null, undefined]) expect(parseInsightsQueue(bad)).toBe("all");
   expect(new URLSearchParams("queue=unused&queue=bogus").get("queue")).toBe("unused");
   expect(parseInsightRuleKey("  r2 ")).toBe("r2");

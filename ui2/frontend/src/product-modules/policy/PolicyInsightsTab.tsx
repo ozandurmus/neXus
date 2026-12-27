@@ -2024,7 +2024,7 @@ export function PolicyInsightsTab({
   // The risky-rules list outlives a reload of the insight page: the report already read says the vendor is covered.
   const riskyListShown = baseData?.supported === true && data?.supported !== false;
 
-  return <Box role="tabpanel" aria-label="Findings">
+  return <Box role="tabpanel" aria-label="Policy Insights">
     {data && !data.supported
       ? <Typography variant="body2" data-insights-intro="not-evaluated">Insights are not evaluated for {vendorWord(data.vendor)} policies in this phase. Nothing below is a result of nothing found.</Typography>
       : <Typography variant="body2" data-insights-intro="short">Findings read from the stored policy. Nothing is changed on a firewall.</Typography>}

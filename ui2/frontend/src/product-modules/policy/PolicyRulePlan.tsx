@@ -275,7 +275,8 @@ export function PolicyRulePlan({ policy, days, picks, onPicks, openRule, openQue
     </>;
   };
 
-  return <Box role="tabpanel" aria-label="Plan" data-rule-plan>
+  return <Box role="tabpanel" aria-label="Rule improvements" data-rule-plan>
+    <Typography variant="body2" data-plan-extra sx={muted}>Extra: what could be made better, one proposal per rule. The findings are in Policy Insights.</Typography>
     {failed}
     {!data && !error && !unavailable && <Typography role="status" variant="body2">Loading the plan…</Typography>}
     {data && !data.supported && <Typography variant="body2">Rule decisions are not evaluated for this policy&apos;s vendor. This is not a result of nothing found.</Typography>}
