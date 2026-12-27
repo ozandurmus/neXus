@@ -183,4 +183,19 @@ class PanKeygenRetryTest {
         assertEquals("palo alto key generation did not return a usable key",
                 PanKeygenRetry.describeKeygenFailure(new XmlApiResult.Completed(200, "<response status=\"success\"/>")));
     }
+
+    @Test
+    void theStoredCodeSeparatesARefusedLoginFromEveryOtherCause() {
+        for (XmlApiResult refused : java.util.List.<XmlApiResult>of(
+                new XmlApiResult.Completed(403, "<response status=\"error\" code=\"403\"/>"),
+                new XmlApiResult.Completed(401, ""),
+                new XmlApiResult.Completed(200, "<response status=\"error\" code=\"403\"/>"),
+                new XmlApiResult.Completed(200, "<response status='error'><msg/></response>"))) {
+            org.junit.jupiter.api.Assertions.assertEquals("KEYGEN_LOGIN_REFUSED", PanKeygenRetry.failureCode(refused));
+        }
+        org.junit.jupiter.api.Assertions.assertEquals("KEYGEN_CONNECT_REFUSED",
+                PanKeygenRetry.failureCode(new XmlApiResult.Failed("xml api call did not complete: CONNECT_REFUSED")));
+        org.junit.jupiter.api.Assertions.assertEquals("KEYGEN_HTTP_503",
+                PanKeygenRetry.failureCode(new XmlApiResult.Completed(503, "")));
+    }
 }

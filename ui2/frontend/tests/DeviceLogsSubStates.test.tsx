@@ -63,6 +63,13 @@ describe("classifyCollection", () => {
     expect(classifyCollection(emptyState(), latest("REJECTED", null))).toEqual({ kind: "failed", reason: "rejected" });
   });
 
+  it("says in words why a Palo Alto run got no API key", () => {
+    expect(classifyCollection(emptyState(), latest("FAILED", "KEYGEN_TIMEOUT_CONNECT_TIMEOUT")))
+      .toEqual({ kind: "failed", reason: "Not reachable: the connection timed out" });
+    expect(classifyCollection(emptyState(), latest("FAILED", "KEYGEN_LOGIN_REFUSED")))
+      .toEqual({ kind: "failed", reason: "Login refused: the firewall did not accept the account" });
+  });
+
   it("is collected with 0 lines when runs are recorded and nothing is stored", () => {
     expect(classifyCollection(sources(), latest("COMPLETED"))).toEqual({ kind: "zero", unrecorded: false });
     expect(classifyCollection(sources(), null)).toEqual({ kind: "zero", unrecorded: false });
@@ -146,5 +153,12 @@ describe("the Logs tab renders each sub-state", () => {
     view();
     fireEvent.click(await screen.findByRole("button", { name: "Refresh" }));
     await waitFor(() => expect((fetch as unknown as ReturnType<typeof vi.fn>).mock.calls.filter(([url]) => String(url).startsWith("/api/v2/jobs"))).toHaveLength(2));
+  });
+
+  it("keeps the stored lines and still says why the newest run got no API key", async () => {
+    stub(sources({ sources: [source("cp_messages", {}, 12)] }), [job("FAILED", "KEYGEN_TRANSPORT_ERROR_CONNECT_REFUSED")]);
+    view();
+    expect((await screen.findByTestId("last-collection-failure")).textContent)
+      .toBe("Last collection failed \u00b7 Not reachable: the connection was refused");
   });
 });

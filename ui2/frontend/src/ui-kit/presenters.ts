@@ -519,10 +519,34 @@ export function loginQuestionWords(code: string): string | null {
   return `the unit asked a question that is not answered; no password was sent (${why})`;
 }
 
+/**
+ * Why a Palo Alto job got no API key (`KEYGEN_<class>`, the worker's keygen classification): not reachable or login
+ * refused; null for every other code. The order matters: a named transport cause wins over the bare TIMEOUT.
+ */
+export function panKeygenWords(code: string | null | undefined): string | null {
+  const value = /^KEYGEN_([A-Z0-9_]+)$/.exec((code ?? "").trim())?.[1];
+  if (!value) return null;
+  if (value === "LOGIN_REFUSED") return "Login refused: the firewall did not accept the account";
+  if (value === "CREDENTIAL_UNRESOLVABLE") return "Not sent: the stored credential could not be read";
+  if (value.includes("TLS_")) return "Secure connection to the firewall failed";
+  if (value.includes("CONNECT_TIMEOUT")) return "Not reachable: the connection timed out";
+  if (value.includes("CONNECT_REFUSED")) return "Not reachable: the connection was refused";
+  if (value.includes("NO_ROUTE")) return "Not reachable: no route to the firewall";
+  if (value.includes("DNS_UNRESOLVED")) return "Not reachable: the firewall's name could not be resolved";
+  if (value.includes("CONNECTION_RESET")) return "Not reachable: the connection was reset";
+  if (value.includes("TIMEOUT")) return "No answer in time from the firewall";
+  if (value.startsWith("TRANSPORT") || value === "IO_ERROR") return "Not reachable: the connection failed";
+  if (value === "DEVICE_BUSY" || /^HTTP_(429|5)/.test(value)) return "No API key: the firewall was busy or answered with a server error";
+  if (value === "NO_KEY" || value === "EMPTY_KEY" || value === "MALFORMED_RESPONSE") {
+    return "No API key: the firewall's answer could not be read";
+  }
+  return `No API key: ${codeWords(value)}`;
+}
+
 export function readinessReasonLabel(code: string | null | undefined): string {
   const value = (code ?? "").trim();
   if (!value) return "UNKNOWN";
-  const question = loginQuestionWords(value);
+  const question = loginQuestionWords(value) ?? panKeygenWords(value);
   if (question) return question;
   // A job reason may carry the code behind its own prefix (`connect_failed: <code>`).
   // The confirm job also appends its duration: ` (after <n>ms)`.
@@ -781,6 +805,8 @@ const CAUSE_CODES: Readonly<Record<string, string>> = {
 export function failureCauseLabel(reason: string | null | undefined): string {
   const value = (reason ?? "").trim();
   if (!value) return "UNKNOWN";
+  const keygen = panKeygenWords(value);
+  if (keygen) return keygen;
   const named = (text: string) => CAUSE_NAMES.reduce((acc, [re, name]) => acc.replace(re, name), text);
   const m = /^([a-z][a-z0-9_]*)\s*:\s*(.+)$/.exec(value);
   if (m) {

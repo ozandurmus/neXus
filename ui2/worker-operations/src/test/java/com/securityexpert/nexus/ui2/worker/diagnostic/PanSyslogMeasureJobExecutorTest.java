@@ -272,6 +272,17 @@ class PanSyslogMeasureJobExecutorTest {
         assertTrue(PanSyslogMeasure.capability(gates).executionEligible());
     }
 
+    @Test
+    void aMissingKeyIsRecordedWithItsCauseNeverAsOneAuthWord() throws Exception {
+        var harness = new Harness("gateway", spec -> null);
+        org.mockito.Mockito.doReturn(new XmlApiResult.Failed(
+                "pan keygen TIMEOUT [CONNECT_TIMEOUT]: no usable key after 3 attempt(s)"))
+                .when(harness.transport).xmlApiCall(any(), any(), any());
+        harness.run();
+        for (String source : List.of("pan_system", "pan_config"))
+            assertEquals(Map.of("status", "UNKNOWN", "reason", "KEYGEN_TIMEOUT_CONNECT_TIMEOUT"), harness.summary(source));
+    }
+
     /** Every stored string is a field name, an enum-like token, a status/reason code or the time format. */
     @SuppressWarnings("unchecked")
     private static void assertAllValuesSafe(Object value) {

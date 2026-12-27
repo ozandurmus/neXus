@@ -23,7 +23,7 @@ import { useJobWindow } from "../../app-shell/JobWindow";
 import type { Tone } from "../../ui-kit/tone";
 import { formatStamp, formatTime, relativeAge } from "../../ui-kit/time";
 import { lineDeviceTime, lineSeverity, windowWords, type LineSeverity } from "./logLineTime";
-import { gapKindLabel, jobStateWord, statusWord } from "../../ui-kit/presenters";
+import { gapKindLabel, jobStateWord, statusWord, panKeygenWords } from "../../ui-kit/presenters";
 import { useFetchOnMount } from "../../ui-kit/useFetchOnMount";
 import { MONO, m3 } from "../../theme/m3Theme";
 import type { LogFocusRequest } from "../../ui-kit/LogViewerFocus";
@@ -176,7 +176,7 @@ export type CollectionSubState =
 /** `partial:CONNECTION_FAILED` and the like, without the `partial:` echo. */
 function jobReason(reason: string | null | undefined): string | null {
   const text = (reason ?? "").replace(/^partial:\s*/i, "").trim();
-  return text.length > 0 ? text : null;
+  return text.length > 0 ? panKeygenWords(text) ?? text : null;
 }
 
 /**
@@ -501,6 +501,12 @@ function LogsBody({ deviceId, data, latest, onRefresh, collectAction, outcomeBan
         </Box>
       </Box>
       {outcomeBanner}
+      {/* Lines of an earlier run stay on screen, so a newest run that got no API key says so here. */}
+      {!emptyState && latest && FAILED_JOB_STATES.has(latest.state) && panKeygenWords(latest.reason) && (
+        <Typography variant="body2" color="error" data-testid="last-collection-failure">
+          Last collection failed · {panKeygenWords(latest.reason)}
+        </Typography>
+      )}
       {detailsOpen && <RunDetails data={data} />}
       <M3Tabs ariaLabel="Logs view" value={view} onChange={setView} tabs={[
         { label: "Lines", panel: emptyState ?? <LogViewer vm={vm} sources={lineSources} canViewUnmasked={data.can_view_unmasked} maxPageBytes={data.max_page_bytes} gaps={gaps.data?.gaps ?? []} onJump={jump} /> },
