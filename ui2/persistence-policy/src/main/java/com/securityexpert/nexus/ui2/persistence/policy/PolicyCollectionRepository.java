@@ -34,16 +34,24 @@ public class PolicyCollectionRepository {
     /**
      * scheduled: an automatic request queued by the scheduled discovery refresh (one per job window). It runs once per
      * window by construction, so the six-hour allowance for other automatic requests does not apply to it.
+     * policyId: empty for a domain or source read; else the one stored Check Point policy of {@code domainRef} this manual
+     * request reads alone. Such a read moves nothing of its domain (no run row, no allowance stamp, no revision row).
      */
-    public record Request(String sourceId, String domainRef, boolean automatic, Mode mode, String jobId, long epoch, boolean scheduled) {
+    public record Request(String sourceId, String domainRef, boolean automatic, Mode mode, String jobId, long epoch, boolean scheduled,
+            String policyId) {
+        public Request { policyId = policyId == null ? "" : policyId; }
         public Request(String sourceId, String domainRef, boolean automatic) {
             this(sourceId, domainRef, automatic, Mode.CHANGED_ONLY, "", 0);
         }
         public Request(String sourceId, String domainRef, boolean automatic, Mode mode, String jobId, long epoch) {
             this(sourceId, domainRef, automatic, mode, jobId, epoch, false);
         }
+        public Request(String sourceId, String domainRef, boolean automatic, Mode mode, String jobId, long epoch, boolean scheduled) {
+            this(sourceId, domainRef, automatic, mode, jobId, epoch, scheduled, "");
+        }
+        public boolean onePolicy() { return !policyId.isEmpty(); }
         public boolean throttledAutomatic() { return automatic && mode == Mode.CHANGED_ONLY && !scheduled; }
-        public Request withLease(long epoch) { return new Request(sourceId, domainRef, automatic, mode, jobId, epoch, scheduled); }
+        public Request withLease(long epoch) { return new Request(sourceId, domainRef, automatic, mode, jobId, epoch, scheduled, policyId); }
     }
     public record DomainRun(boolean complete, String signalJson, String snapshotsJson) {}
     public record FirewallEndpoint(String address, String credentialReferenceId) {}
@@ -93,12 +101,13 @@ public class PolicyCollectionRepository {
 
     public Optional<Request> request(String jobId) {
         // The job targets its discovery run; a run started by the scheduled refresh makes the automatic request scheduled.
-        return tx.inTransaction(db -> db.fetch("select p.source_id, p.domain_ref, p.automatic, p.mode, "
+        return tx.inTransaction(db -> db.fetch("select p.source_id, p.domain_ref, p.policy_id, p.automatic, p.mode, "
                 + "coalesce(p.automatic and r.requested_by_actor_fingerprint = {1}, false) as scheduled "
                 + "from policy_collection_request p left join jobs j on j.job_id = p.job_id and j.target_kind = 'discovery_run' "
                 + "left join discovery_run r on r.run_id = j.target_ref where p.job_id = {0}", jobId, SCHEDULED_REFRESH_ACTOR)
             .stream().findFirst().map(r -> new Request(r.get("source_id", String.class), r.get("domain_ref", String.class), r.get("automatic", Boolean.class),
-                Mode.valueOf(r.get("mode", String.class)), jobId, 0, Boolean.TRUE.equals(r.get("scheduled", Boolean.class)))));
+                Mode.valueOf(r.get("mode", String.class)), jobId, 0, Boolean.TRUE.equals(r.get("scheduled", Boolean.class)),
+                r.get("policy_id", String.class))));
     }
 
     /** Serialize admission per MDS, including requests against different discovery runs. */
@@ -156,6 +165,35 @@ public class PolicyCollectionRepository {
         });
     }
 
+    /**
+     * The manual read of one stored Check Point policy alone. The policy, source and domain must belong together; otherwise,
+     * or while the source has an active job, no job is made. Same audit action as {@link #enqueue}.
+     */
+    public Optional<String> enqueuePolicy(String sourceId, String domainRef, String policyId, String actor, Mode mode) {
+        Objects.requireNonNull(mode);
+        if (mode == Mode.CONFIG_LOG_BACKFILL || domainRef.isEmpty() || policyId.isEmpty()) return Optional.empty();
+        return new AuditedTransactionBoundary(tx).inTransaction(actor, "policy_collect", db -> {
+            db.execute("select pg_advisory_xact_lock(hashtextextended({0}, 0))", "policy:" + sourceId);
+            var self = scopedTo(db);
+            var source = self.sources().stream().filter(s -> s.sourceId().equals(sourceId) && "check_point".equals(s.vendor())).findFirst();
+            if (source.isEmpty() || !self.storedPolicy(sourceId, domainRef, policyId) || self.hasActiveJob(db, sourceId))
+                return Optional.<String>empty();
+            return self.insertJob(db, source.get(), domainRef, policyId, false, actor, mode);
+        });
+    }
+
+    /** Whether {@code policyId} is a stored Check Point policy of this source and this domain. */
+    public boolean storedPolicy(String sourceId, String domainRef, String policyId) {
+        return tx.inTransaction(db -> !db.fetch("select 1 from policy_snapshot where policy_id = {2} and metadata->>'sourceId' = {0} "
+            + "and metadata->>'containerId' = {1} and metadata->>'vendor' = 'CP'", sourceId, domainRef, policyId).isEmpty());
+    }
+
+    /** Whether this policy was ever asked to be read alone with hit counts: its stored counts may then be newer than the domain run's. */
+    public boolean readAloneWithHits(String sourceId, String policyId) {
+        return tx.inTransaction(db -> !db.fetch("select 1 from policy_collection_request where source_id = {0} and policy_id = {1} "
+            + "and mode = 'FULL' limit 1", sourceId, policyId).isEmpty());
+    }
+
     /** V458: the reads of this source are paused. A scheduled run is skipped or its hold kept; a manual one is refused by the guard. */
     public boolean readsPaused(String sourceId) {
         return tx.inTransaction(db -> db.fetch("select ui2_manager_reads_paused({0}, null) as paused", sourceId).stream()
@@ -169,6 +207,11 @@ public class PolicyCollectionRepository {
 
     /** The job and its request row, under the caller's per-source advisory lock; empty when a Palo Alto domain is inside its allowance. */
     private Optional<String> insertJob(org.jooq.DSLContext db, Source source, String domainRef, boolean automatic, String actor, Mode mode) {
+        return insertJob(db, source, domainRef, "", automatic, actor, mode);
+    }
+
+    private Optional<String> insertJob(org.jooq.DSLContext db, Source source, String domainRef, String policyId, boolean automatic,
+            String actor, Mode mode) {
         if ("palo_alto".equals(source.vendor()) && !scopedTo(db).beginDomain(source.sourceId(), "", automatic && mode == Mode.CHANGED_ONLY))
             return Optional.empty();
         if (mode == Mode.CONFIG_LOG_BACKFILL && (automatic || !"palo_alto".equals(source.vendor()) || !domainRef.isEmpty()
@@ -179,8 +222,12 @@ public class PolicyCollectionRepository {
         String id = UUID.randomUUID().toString();
         new JooqJobRecordDao(scoped(db), windows).insertRequestedIfAbsentForRun(id, id, capability, source.runId(),
                 "read", capability, actor, "policy_collect").orElseThrow();
-        db.execute("insert into policy_collection_request(job_id, source_id, domain_ref, automatic, mode) values ({0},{1},{2},{3},{4})",
+        if (policyId.isEmpty())
+            db.execute("insert into policy_collection_request(job_id, source_id, domain_ref, automatic, mode) values ({0},{1},{2},{3},{4})",
                 id, source.sourceId(), domainRef, automatic, mode.name());
+        else
+            db.execute("insert into policy_collection_request(job_id, source_id, domain_ref, automatic, mode, policy_id) "
+                + "values ({0},{1},{2},{3},{4},{5})", id, source.sourceId(), domainRef, automatic, mode.name(), policyId);
         return Optional.of(id);
     }
 
@@ -309,6 +356,7 @@ public class PolicyCollectionRepository {
     }
 
     public boolean beginDomain(Request request, String domain) {
+        if (request.onePolicy()) return true; // Neither throttled nor stamped: the domain's last read does not move.
         if (!request.jobId().isEmpty() && tx.inTransaction(db -> !db.fetch(
                 "select job_id from cp_policy_domain_run where job_id={0} and source_id={1} and domain_ref={2}",
                 request.jobId(), request.sourceId(), domain).isEmpty())) return true;
@@ -408,6 +456,13 @@ public class PolicyCollectionRepository {
             r.field("chunk_generation") == null || r.get("chunk_generation", String.class) == null ? r.get("snapshots", String.class)
                 : new PolicyChunkStore(tx).read(source, domain, "", "DOMAIN", new PolicyChunkStore.Manifest(
                     r.get("chunk_generation", String.class), r.get("chunk_count", Integer.class))));
+    }
+
+    /** The published-session signal of the newest domain run, without reading its snapshots. */
+    public Optional<String> lastDomainSignal(String source, String domain) {
+        return tx.inTransaction(db -> db.fetch("select signal::text as signal from cp_policy_domain_run "
+            + "where source_id = {0} and domain_ref = {1} order by attempted_at desc limit 1", source, domain)
+            .stream().findFirst().map(r -> r.get("signal", String.class)));
     }
 
     /** A fenced, small manifest publishes only a fully written immutable generation. */
@@ -619,9 +674,11 @@ public class PolicyCollectionRepository {
                 new FirewallEndpoint(r.get("address_ref", String.class), r.get("credential_reference_id", String.class))));
     }
 
+    /** The source's newest read. A one-policy read shows only while it runs: it never becomes the source's or a domain's last read. */
     public Optional<Map<String, Object>> latestStatus(String sourceId) {
         return tx.inTransaction(db -> db.fetch("select p.job_id from policy_collection_request p join jobs j on j.job_id = p.job_id "
-            + "where p.source_id = {0} order by j.submitted_at desc limit 1", sourceId).stream().findFirst()
+            + "where p.source_id = {0} and (p.policy_id = '' or j.state in ('REQUESTED','CLAIMED','EXECUTING','RECONCILING')) "
+            + "order by j.submitted_at desc limit 1", sourceId).stream().findFirst()
             .flatMap(r -> new PolicyCollectionRepository(scoped(db)).status(r.get("job_id", String.class))));
     }
     public Optional<Map<String, Object>> status(String jobId) {

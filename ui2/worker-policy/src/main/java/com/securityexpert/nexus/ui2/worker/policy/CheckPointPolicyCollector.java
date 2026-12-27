@@ -207,6 +207,7 @@ public final class CheckPointPolicyCollector {
             domainFailure.accept(gap);
         };
         if (!"check_point".equals(run.vendor())) throw failure();
+        if (request.onePolicy()) note("[CP_POLICY_SCOPE] scope=ONE_POLICY policy=" + request.policyId());
         CpPolicyGates.requireAll(gates);
         if (!lease.getAsBoolean()) throw PolicyCollectionTrace.failure("LEASE_LOST");
         PolicyCollectionTrace.timeout(readTimeout);
@@ -279,10 +280,11 @@ public final class CheckPointPolicyCollector {
                     continue;
                 }
                 objectDomains.put(container, domainName);
-                reuse.planned(container, packages.size());
-                PolicyCollectionTrace.packages(packages.size());
+                List<JsonNode> chosen = chosenPackages(request, domainUid, packages, domainFailure);
+                reuse.planned(container, chosen.size());
+                PolicyCollectionTrace.packages(chosen.size());
                 Set<String> seen = new HashSet<>();
-                for (JsonNode policy : packages) {
+                for (JsonNode policy : chosen) {
                     String uid = required(policy, "uid"), name = required(policy, "name");
                     if (!seen.add(uid)) throw failure();
                     var resumed = reuse.resumedPackage(container, ref(request.sourceId(), domainUid, uid));
@@ -337,6 +339,8 @@ public final class CheckPointPolicyCollector {
                 }
             }
             if (!found) throw failure();
+            // A one-policy read takes the objects its rulebases carry; the domain-wide inventory belongs to the domain read.
+            if (request.onePolicy()) objectDomains.clear();
             for (var domain : objectDomains.entrySet()) {
                 if (session == null) session = connect(run, deadline, lease);
                 try { collectObjects(session, request.sourceId(), domain.getKey(), domain.getValue(), deadline, lease); }
@@ -450,6 +454,16 @@ public final class CheckPointPolicyCollector {
             } catch (RuntimeException fallback) {
             com.securityexpert.nexus.ui2.worker.transport.EndpointRuntime.rethrow(fallback); throw new PageFailure(PolicyCollectionTrace.reason(fallback), offset, null); }
         }
+    }
+
+    /** Every listed package, or for a one-policy read only the named one; its absence is a named failure, never a removal. */
+    static List<JsonNode> chosenPackages(PolicyCollectionRepository.Request request, String domainUid, List<JsonNode> packages,
+            Consumer<CollectionFailure> failures) {
+        if (!request.onePolicy()) return packages;
+        List<JsonNode> chosen = packages.stream()
+            .filter(p -> request.policyId().equals(ref(request.sourceId(), domainUid, required(p, "uid")))).toList();
+        if (chosen.isEmpty()) failures.accept(new CollectionFailure(request.policyId(), "POLICY_NOT_ON_MANAGER", "Packages", 0));
+        return chosen;
     }
 
     static boolean collectObjectsEnabled() {

@@ -34,7 +34,7 @@ public final class SplunkConnection {
     }
 
     /**
-     * {@code ANSWERED}: {@code httpStatus}, and for 200 the bounded {@code body}. {@code LOGIN_REFUSED} with
+     * {@code ANSWERED}: {@code httpStatus} and the bounded {@code body}. {@code LOGIN_REFUSED} with
      * {@code sent} false: the token was refused before and was not sent.
      */
     public record Answer(Status status, int httpStatus, boolean json, byte[] body, boolean truncated, boolean sent) {
@@ -78,9 +78,35 @@ public final class SplunkConnection {
         return sendEvenWhenOff(actor, pathAndQuery, form, deadline, maxBytes);
     }
 
+    /** Switched on, with a stored token: a search can be asked. It does not say that Splunk will answer. */
+    public boolean ready() {
+        return settings.settings().filter(SplunkSettingsStore.Settings::enabled)
+                .flatMap(stored -> logins.find(stored.credentialReferenceId())).isPresent();
+    }
+
+    /**
+     * Removes what this product itself started (a search job), also when the connection was switched off in the meantime.
+     * {@code pathAndQuery} is written by the caller's code.
+     */
+    public Answer delete(String actor, String pathAndQuery, Duration deadline) throws InterruptedException {
+        return exchange(actor, (stored, token) -> client.delete(stored.host(), stored.port(), token,
+                certificate -> certificates.observe(stored.host(), stored.port(), certificate, actor), pathAndQuery,
+                deadline));
+    }
+
     /** For the connection test, which a Security Admin may run before switching the connection on. */
     Answer sendEvenWhenOff(String actor, String pathAndQuery, byte[] form, Duration deadline, int maxBytes)
             throws InterruptedException {
+        return exchange(actor, (stored, token) -> client.send(stored.host(), stored.port(), token,
+                certificate -> certificates.observe(stored.host(), stored.port(), certificate, actor), pathAndQuery,
+                form, deadline, maxBytes));
+    }
+
+    private interface Request {
+        SplunkClient.Reply send(SplunkSettingsStore.Settings stored, char[] token) throws InterruptedException;
+    }
+
+    private Answer exchange(String actor, Request request) throws InterruptedException {
         SplunkSettingsStore.Settings stored = settings.settings().orElse(null);
         SplunkLogins.Login login = stored == null ? null : logins.find(stored.credentialReferenceId()).orElse(null);
         if (login == null) return Answer.unsent(Status.NOT_SET_UP);
@@ -89,9 +115,7 @@ public final class SplunkConnection {
         }
         SplunkClient.Reply reply;
         try {
-            reply = logins.use(stored.credentialReferenceId(), token -> client.send(stored.host(), stored.port(), token,
-                    certificate -> certificates.observe(stored.host(), stored.port(), certificate, actor), pathAndQuery,
-                    form, deadline, maxBytes));
+            reply = logins.use(stored.credentialReferenceId(), token -> request.send(stored, token));
         } catch (RuntimeException unusable) {
             return Answer.unsent(Status.TOKEN_UNREADABLE);
         }

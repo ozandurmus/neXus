@@ -56,3 +56,48 @@ None of the following has been measured on the real Splunk server; it comes from
 
 Every answer of another shape is reported as "unexpected answer", never as working. The search of part 2 and the Splunk
 fields it reads are not proven either.
+
+## Part 2: the free query field (PO, 2026-12-27, first priority)
+
+The PO's words in chat, in Turkish:
+
+> "Sifre user girilecek yer, sonrasinda en guzelinden random sorgu girilebilecek bir alan. Ve sonrasinda bunu statik hale
+> getiririz ise yarayacak sekilde, sonra direk bunu narrow down kismina entegre edecek yol."
+
+In English: "A place to enter the password and user, then a good field where any query can be typed. Later we make it
+static in a useful form, then the way to put it straight into the narrow-down part."
+
+This adds to decision 1: besides the fixed search of the narrowing panel, a person may write a search. It replaces "no search
+text comes from the browser" for this screen only. Saved searches and the narrowing panel come later.
+
+- **Who.** `security_admin` only, on every route (`splunk_search`). AIView is refused; a masked session asks nothing.
+- **Where.** Reports > "Splunk search". A period (last 24 hours, 7, 31, 93 days, or from/to) is sent with the job; an
+  `earliest`/`latest` written in the search replaces it, and the screen says so.
+- **Read only: a closed command list.** Splunk's REST interface runs commands that write, delete or send without asking, so
+  the server reads the search first and starts only: search, where, regex, rex, eval, fields, table, rename, stats,
+  eventstats, streamstats, timechart, chart, bin, bucket, dedup, sort, head, tail, reverse, top, rare, fillnull, filldown,
+  makemv, mvexpand, mvcombine, spath, convert, tstats, transaction, iplocation, untable, xyseries, transpose, addtotals,
+  append, appendpipe, join, format, return, metadata, fieldsummary, eventcount, inputlookup, lookup. Subsearches are read the
+  same way. Refused: any other command, a macro, `savedsearch=`/`savedsplunk=`, text that can be read two ways (a pipe,
+  bracket or quote between single quotes; a backslash before them outside double quotes). Comments are cut out before
+  sending. Nothing is sent for a refused search. The list is in `SplunkSearchGuard`.
+- **Subsearch text.** The output of a subsearch outside `append`, `join` and `appendpipe` becomes text of the outer search.
+  There `return $field`, `format` with arguments, a field named `search` or `query`, `transpose`, `xyseries`, `untable`,
+  unquoted braces and a wildcard rename are refused.
+- **The job.** `SplunkSearchJob` creates, watches, reads (CSV in pages) and deletes one job; the narrowing lane uses it.
+- **Bounds.** One running search per person, two in all, 15 minutes, 500,000 rows, 100 MB. Rows stay in the service's
+  memory for at most 10 minutes, one result per person (all held results together at most 200 MB of CSV, the oldest is
+  dropped first), never in the database, a log or an audit row.
+- **Audit.** One row before a search is sent and one with its end (a refused search: one row): who, when, the period, the
+  length of the search and the result with its row count. Not the text.
+
+### Not proven for part 2 (UNKNOWN)
+
+- Only the v2 results path is confirmed from the vendor page. The job create, status, delete, their JSON fields
+  (`sid`, `dispatchState`, `isDone`, `isFailed`, `isFinalized`, `resultCount`, `messages`), `max_count`, `auto_cancel`,
+  `timeout` and the CSV shape are from general knowledge. The number of rows read is compared with `resultCount`; a difference
+  is shown.
+- Whether `resultCount` of a search without a transforming command counts every matching event.
+- Whether Splunk reads a pipe in a subsearch's output as a command, and whether a macro between double quotes stays text.
+- A field already named `search` or `query` in the data or a lookup cannot be seen when the search is read. Splunk's own
+  `delete` needs a capability (`can_delete`) that the token's role should not hold.

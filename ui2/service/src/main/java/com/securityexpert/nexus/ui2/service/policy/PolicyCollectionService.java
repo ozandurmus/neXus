@@ -82,4 +82,18 @@ public class PolicyCollectionService {
         else CpPolicyGates.requireAll(gates);
         return repository.enqueue(source, domain, false, actor, mode);
     }
+    /** The named policy is not a stored Check Point policy of that source and domain; no job was made. */
+    public static final class UnknownPolicy extends RuntimeException {
+        public UnknownPolicy() { super("POLICY_NOT_IN_SOURCE_DOMAIN"); }
+    }
+    /** Reads one stored Check Point policy alone; same commands, gates and audit action as the domain read. */
+    public Optional<String> collectPolicy(String source, String domain, String policyId, String actor, PolicyCollectionRepository.Mode mode) {
+        if (source == null || source.isBlank() || domain == null || domain.isEmpty() || domain.length() > 100
+                || policyId == null || policyId.isEmpty() || policyId.length() > 100) throw new UnknownPolicy();
+        var eligible = repository.sources().stream().filter(s -> s.sourceId().equals(source)).findFirst();
+        if (eligible.isEmpty()) return Optional.empty();
+        if (!"check_point".equals(eligible.get().vendor()) || !repository.storedPolicy(source, domain, policyId)) throw new UnknownPolicy();
+        CpPolicyGates.requireAll(gates);
+        return repository.enqueuePolicy(source, domain, policyId, actor, mode);
+    }
 }

@@ -82,6 +82,12 @@ public final class PlatformRoutes {
             Map.entry("PUT /api/v2/config/splunk", ActionRegistry.SPLUNK_SETTINGS),
             Map.entry("POST /api/v2/config/splunk/certificate", ActionRegistry.SPLUNK_SETTINGS),
             Map.entry("POST /api/v2/config/splunk/test", ActionRegistry.SPLUNK_SETTINGS_TEST),
+            // The free Splunk search of Reports (PO 2026-12-27).
+            Map.entry("GET /api/v2/splunk-search", ActionRegistry.SPLUNK_SEARCH),
+            Map.entry("POST /api/v2/splunk-search", ActionRegistry.SPLUNK_SEARCH),
+            Map.entry("GET /api/v2/splunk-search/*", ActionRegistry.SPLUNK_SEARCH),
+            Map.entry("POST /api/v2/splunk-search/*/cancel", ActionRegistry.SPLUNK_SEARCH),
+            Map.entry("GET /api/v2/splunk-search/*/results.csv", ActionRegistry.SPLUNK_SEARCH),
             Map.entry("GET /api/v2/system/pods", ActionRegistry.SYSTEM_STATUS_READ),
             Map.entry("GET /api/v2/overview", ActionRegistry.SYSTEM_STATUS_READ),
             Map.entry("GET /api/v2/overview/attention-settings", ActionRegistry.SYSTEM_STATUS_READ),

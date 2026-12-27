@@ -38,6 +38,14 @@ public final class PolicyObservations {
         return layerSettingsNotRead.stream().map(container -> new com.securityexpert.nexus.ui2.policy.PolicySnapshot.CollectionFailure(
                 com.securityexpert.nexus.ui2.policy.PolicySnapshot.ref("cp-layer-settings", container), "LAYER_SETTINGS_NOT_READ")).toList();
     }
+    private final java.util.Set<String> publishedSinceDomainRead = new java.util.HashSet<>();
+
+    /**
+     * A one-policy read saw a published session that differs from the domain's newest run. It writes no revision row, so this
+     * in-memory fact is the change evidence the rule-drop guard uses.
+     */
+    public synchronized void publishedSinceDomainRead(String container) { publishedSinceDomainRead.add(container); }
+    public synchronized boolean wasPublishedSinceDomainRead(String container) { return publishedSinceDomainRead.contains(container); }
     public synchronized void add(Cp observation) { cp.add(observation); }
     public synchronized void add(Pan observation) { pan.add(observation); }
     public synchronized List<Cp> cp() { return List.copyOf(cp); }

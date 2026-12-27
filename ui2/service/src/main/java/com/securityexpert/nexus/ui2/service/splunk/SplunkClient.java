@@ -6,6 +6,7 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
 import java.security.GeneralSecurityException;
 import java.security.SecureRandom;
 import java.security.cert.CertificateException;
@@ -25,13 +26,14 @@ import com.securityexpert.nexus.ui2.service.tls.PinnedLeafTrustManager;
 
 /**
  * One HTTPS request to the Splunk management port with a bearer token, on the accepted certificate only. No redirect is
- * followed and no proxy is used, one deadline covers the whole exchange, at most {@code maxBytes} of a {@code 200} answer
- * are read (no other answer body is read), and nothing is logged: neither the header nor an exception text leaves this
- * class. TLS 1.2 is allowed beside 1.3, which a Splunk management port may not offer.
+ * followed and no proxy is used, one deadline covers the whole exchange, at most {@code maxBytes} of an answer are read
+ * (of a refusal at most 64 KB, of a {@code 401} nothing), and nothing is logged: neither the header nor an exception text
+ * leaves this class. TLS 1.2 is allowed beside 1.3, which a Splunk management port may not offer.
  */
 public final class SplunkClient {
 
     private static final Duration CONNECT_TIMEOUT = Duration.ofSeconds(10);
+    private static final int REFUSAL_BYTES = 64 * 1024;
 
     /** Asked in the TLS handshake, before any request byte: only {@code ACCEPTED} lets the token be sent. */
     public interface Trust {
@@ -44,7 +46,7 @@ public final class SplunkClient {
     }
 
     /**
-     * {@code failure} null: Splunk answered with {@code status}. {@code body} is empty unless the status is 200;
+     * {@code failure} null: Splunk answered with {@code status}; {@code body} is what it said, never holding the token.
      * {@code truncated}: the answer was longer than the bound.
      */
     public record Reply(Failure failure, int status, boolean json, byte[] body, boolean truncated) {
@@ -59,6 +61,17 @@ public final class SplunkClient {
      */
     public Reply send(String host, int port, char[] token, Trust trust, String pathAndQuery, byte[] form, Duration deadline,
             int maxBytes) throws InterruptedException {
+        return exchange(form == null ? "GET" : "POST", host, port, token, trust, pathAndQuery, form, deadline, maxBytes);
+    }
+
+    /** {@code DELETE}, with the same rules as {@link #send}. */
+    public Reply delete(String host, int port, char[] token, Trust trust, String pathAndQuery, Duration deadline)
+            throws InterruptedException {
+        return exchange("DELETE", host, port, token, trust, pathAndQuery, null, deadline, REFUSAL_BYTES);
+    }
+
+    private Reply exchange(String method, String host, int port, char[] token, Trust trust, String pathAndQuery, byte[] form,
+            Duration deadline, int maxBytes) throws InterruptedException {
         if (!pathAndQuery.startsWith("/")) throw new IllegalArgumentException("a path starts with /");
         AtomicReference<HttpsCertificateTrustRepository.Acceptance> verdict = new AtomicReference<>();
         try {
@@ -75,9 +88,9 @@ public final class SplunkClient {
                 HttpRequest.Builder request = HttpRequest.newBuilder(URI.create("https://" + host + ":" + port + pathAndQuery))
                         .timeout(deadline).header("Accept", "application/json")
                         .header("Authorization", "Bearer " + new String(token));
-                if (form == null) request.GET();
+                if (form == null) request.method(method, HttpRequest.BodyPublishers.noBody());
                 else request.header("Content-Type", "application/x-www-form-urlencoded")
-                        .POST(HttpRequest.BodyPublishers.ofByteArray(form));
+                        .method(method, HttpRequest.BodyPublishers.ofByteArray(form));
                 // The request timeout ends at the headers; a body that stalls is cut off by closing the client.
                 CompletableFuture<Void> expiry = new CompletableFuture<>();
                 expiry.orTimeout(deadline.toMillis(), TimeUnit.MILLISECONDS).whenComplete((done, expired) -> {
@@ -90,12 +103,16 @@ public final class SplunkClient {
                                 .contains("json");
                         byte[] body = new byte[0];
                         boolean truncated = false;
-                        if (response.statusCode() == 200) {
-                            byte[] read = in.readNBytes(maxBytes + 1);
-                            truncated = read.length > maxBytes;
-                            body = truncated ? java.util.Arrays.copyOf(read, maxBytes) : read;
+                        int status = response.statusCode();
+                        boolean taken = status / 100 == 2;
+                        if (status != 401 && status != 204) {
+                            int bound = taken ? maxBytes : Math.min(maxBytes, REFUSAL_BYTES);
+                            byte[] read = in.readNBytes(bound + 1);
+                            truncated = read.length > bound;
+                            body = truncated ? java.util.Arrays.copyOf(read, bound) : read;
                         }
-                        if (truncated || response.statusCode() != 200) client.shutdownNow();
+                        if (truncated || !taken) client.shutdownNow();
+                        if (json) body = without(body, token);
                         if (expiry.isCompletedExceptionally()) return unreached(Failure.UNREACHABLE);
                         return new Reply(null, response.statusCode(), json, body, truncated);
                     }
@@ -113,6 +130,14 @@ public final class SplunkClient {
             }
             return unreached(tls(failed) ? Failure.TLS_REFUSED : Failure.UNREACHABLE);
         }
+    }
+
+    /** The answer with every copy of the token starred out. */
+    private static byte[] without(byte[] body, char[] token) {
+        if (token.length == 0 || body.length < token.length) return body;
+        String text = new String(body, StandardCharsets.UTF_8);
+        String secret = new String(token);
+        return text.contains(secret) ? text.replace(secret, "***").getBytes(StandardCharsets.UTF_8) : body;
     }
 
     private static Reply unreached(Failure failure) {

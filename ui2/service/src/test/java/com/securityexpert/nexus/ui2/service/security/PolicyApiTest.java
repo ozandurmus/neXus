@@ -33,8 +33,9 @@ class PolicyApiTest {
         assertEquals(Set.of(RoleToken.SECURITY_ADMIN, RoleToken.POLICY_ENGINEER, RoleToken.REPLAY_VIEWER),
                 new ActionRegistry().find(ActionRegistry.POLICY_COLLECT).orElseThrow().requiredRoleTokens());
         assertEquals(ActionRegistry.POLICY_COLLECT, SecurityWebMvcConfig.ACTION_ID_BY_ROUTE.get("POST /api/v2/policy/sources/*/collect"));
-        // The request cannot carry a command, endpoint, credential or arbitrary transport parameters.
-        assertEquals(List.of("domainRef", "mode"), Arrays.stream(
+        // The request cannot carry a command, endpoint, credential or arbitrary transport parameters. policyId is the opaque
+        // reference of a stored policy; one that is not stored under this source and domain is refused before a job exists.
+        assertEquals(List.of("domainRef", "mode", "policyId"), Arrays.stream(
                 com.securityexpert.nexus.ui2.service.policy.PolicyCollectionController.CollectRequest.class.getRecordComponents())
                 .map(java.lang.reflect.RecordComponent::getName).toList());
         var collections = mock(PolicyCollectionService.class);

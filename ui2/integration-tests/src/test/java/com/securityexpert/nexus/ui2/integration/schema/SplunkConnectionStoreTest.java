@@ -18,8 +18,10 @@ import com.securityexpert.nexus.ui2.persistence.JooqTransactionBoundary;
 import com.securityexpert.nexus.ui2.persistence.credential.CredentialAdministration;
 import com.securityexpert.nexus.ui2.persistence.credential.JooqCredentialRepository;
 import com.securityexpert.nexus.ui2.persistence.splunk.JooqSplunkConnectionLog;
+import com.securityexpert.nexus.ui2.persistence.splunk.JooqSplunkSearchLog;
 import com.securityexpert.nexus.ui2.persistence.splunk.JooqSplunkSettingsStore;
 import com.securityexpert.nexus.ui2.persistence.splunk.SplunkConnectionLog.Event;
+import com.securityexpert.nexus.ui2.persistence.splunk.SplunkSearchLog;
 import com.securityexpert.nexus.ui2.persistence.splunk.SplunkSettingsStore.Settings;
 import com.securityexpert.nexus.ui2.platform.CredentialStoreCipher;
 import com.securityexpert.nexus.ui2.platform.CredentialStorePort.CredentialKind;
@@ -60,12 +62,19 @@ class SplunkConnectionStoreTest {
             assertEquals(Event.CONNECTION_CHANGED, log.latest().orElseThrow().event());
             assertTrue(log.latestRefusal().isPresent(), "a later event does not hide the refusal");
             assertTrue(!log.latestRefusal().orElseThrow().isBefore(created.secretSetAt()));
+            new JooqSplunkSearchLog(transactions).record("actor-synthetic", SplunkSearchLog.Result.DONE, "7d", 42, 3L);
+            assertEquals(Event.CONNECTION_CHANGED, log.latest().orElseThrow().event(), "a search is not a connection event");
 
             try (var db = fixture.appDataSource().getConnection(); var st = db.createStatement()) {
                 try (ResultSet rs = st.executeQuery("select count(*) from audit_log where action_id like 'splunk_event_%' "
                         + "and actor_fingerprint = 'actor-synthetic'")) {
                     rs.next();
                     assertEquals(2, rs.getInt(1));
+                }
+                try (ResultSet rs = st.executeQuery("select count(*) from audit_log where action_id = "
+                        + "'splunk_search_done period=7d chars=42 rows=3' and actor_fingerprint = 'actor-synthetic'")) {
+                    rs.next();
+                    assertEquals(1, rs.getInt(1));
                 }
                 try (ResultSet rs = st.executeQuery("select count(*) from audit_log where table_name = 'splunk_setting' and "
                         + "(coalesce(before_state::text, '') || coalesce(after_state::text, '')) ~ 'splunk.example|svc-synthetic'")) {

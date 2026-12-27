@@ -85,6 +85,35 @@ class CpDomainReuseTest {
         assertTrue(saved.get("domain-0").complete());
     }
 
+    @Test void aDomainReadKeepsTheNewerHitCountsOfALaterReadOfThatPolicyAlone() throws Exception {
+        var repository = mock(PolicyCollectionRepository.class);
+        var json = new ObjectMapper();
+        var domainRun = hits("2026-10-05T00:00:00Z", 5);
+        var alone = hits("2026-10-06T00:00:00Z", 9);
+        when(repository.previousDomain(anyString(), anyString())).thenReturn(Optional.of(
+            new PolicyCollectionRepository.DomainRun(true, null, json.writeValueAsString(List.of(domainRun)))));
+        when(repository.storedSnapshot("policy-0")).thenReturn(Optional.of(json.writeValueAsString(alone)));
+        for (boolean readAlone : new boolean[] { false, true }) {
+            when(repository.readAloneWithHits("source-1", "policy-0")).thenReturn(readAlone);
+            var reuse = new CpDomainReuse(repository, new PolicyCollectionRepository.Request("source-1", "", false,
+                PolicyCollectionRepository.Mode.CHANGED_ONLY, "", 0));
+            reuse.begin("domain-0");
+            var carried = reuse.retainPreviousHitCounts(hits(null, 0));
+            assertEquals(readAlone ? "2026-10-06T00:00:00Z" : "2026-10-05T00:00:00Z",
+                carried.sections().get(0).rules().get(0).hitCounts().collectedAt());
+        }
+    }
+
+    private static PolicySnapshot hits(String collectedAt, long total) {
+        var cell = new PolicySnapshot.Cell(List.of(), false);
+        var rule = new PolicySnapshot.Rule("r1", "u1", 1, "RULE-TEST-1", true, cell, cell, cell, cell, "Accept", "Log", "", Map.of());
+        if (collectedAt != null) rule = rule.withHitCounts(new PolicySnapshot.HitCounts(total, null, null, "management", collectedAt, null, List.of()));
+        var metadata = new PolicySnapshot.Metadata("policy-0", "source-1", "MGR-TANGO-01", "CP",
+            "domain-0", "DOM-TANGO-01", "OBJ-POLICY-01", "2026-10-05T00:00:00Z", "", List.of());
+        return new PolicySnapshot(metadata, List.of(new PolicySnapshot.Section("s1", "Section A", "CP access layer", null, List.of(rule))),
+            Map.of());
+    }
+
     private static PolicySnapshot snapshot(String id, String domain, List<PolicySnapshot.CollectionFailure> failures) {
         var metadata = new PolicySnapshot.Metadata(id, "source-1", "MGR-TANGO-01", "CP",
             domain, "DOM-TANGO-01", "OBJ-POLICY-01", "2026-10-05T00:00:00Z", "", List.of());

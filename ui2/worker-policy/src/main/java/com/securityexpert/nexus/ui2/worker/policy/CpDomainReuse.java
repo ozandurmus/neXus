@@ -55,6 +55,9 @@ final class CpDomainReuse {
         /** Packages an earlier attempt of this same job stored completely, taken over and not read again. */
         final Set<String> takenOver = new HashSet<>();
     }
+    /** One-policy read: domains whose published session differs from the one their newest domain run saw. */
+    private final Set<String> publishedSinceDomainRead = new LinkedHashSet<>();
+    private final Map<String, PriorHits> aloneHits = new HashMap<>();
     private final CpChangedOnlyDomains changedOnly;
     private final java.util.function.LongSupplier clock;
     CpDomainReuse(PolicyCollectionRepository repository, PolicyCollectionRepository.Request request) {
@@ -74,6 +77,8 @@ final class CpDomainReuse {
     void begin(String container) { begin(container, null); }
     /** The domain name is kept in memory only, for the optional change reader (C-1 needs it as the -d argument). */
     void begin(String container, String domainName) {
+        // A one-policy read keeps no domain state: nothing is reused, checkpointed or written for the domain.
+        if (request.onePolicy()) return;
         Domain domain = new Domain();
         domain.name = domainName;
         // Read before recording the current pending attempt, including empty complete domains.
@@ -98,6 +103,10 @@ final class CpDomainReuse {
         } catch (RuntimeException invalid) { return null; }
     }
     List<PolicySnapshot> decide(String container, JsonNode root) {
+        if (request.onePolicy()) {
+            notePublication(container, root == null ? null : signal(root));
+            return null;
+        }
         Domain domain = domains.get(container);
         domain.signal = root == null ? null : signal(root);
         boolean recollect = false;
@@ -162,6 +171,17 @@ final class CpDomainReuse {
         }
         save(container, domain, "COLLECTING", false);
         return null;
+    }
+    /** Proven only by two readable, different signals; anything else stays unproven and the rule-drop guard holds. */
+    private void notePublication(String container, Signal current) {
+        if (current == null) return;
+        try {
+            var last = repository.lastDomainSignal(request.sourceId(), container);
+            if (last != null && last.isPresent() && !current.equals(JSON.readValue(last.get(), Signal.class)))
+                publishedSinceDomainRead.add(container);
+        } catch (java.io.IOException unreadable) {
+            /* Unreadable earlier signal: no proof of a publication. */
+        }
     }
     /** Every reused snapshot was read within the max age; an unparseable time is not fresh. A domain without packages has nothing to age. */
     private boolean fresh(List<PolicySnapshot> snapshots) {
@@ -254,6 +274,8 @@ final class CpDomainReuse {
     private PriorHits priorHitsFor(String container, String policyId) {
         Domain domain = domains.get(container);
         if (domain != null && domain.priorHits.containsKey(policyId)) return domain.priorHits.get(policyId);
+        // Read once, before this run's own checkpoints replace the stored snapshot.
+        if (request.onePolicy() && aloneHits.containsKey(policyId)) return aloneHits.get(policyId);
         PolicySnapshot previous = null;
         if (domain != null) {
             if (!domain.priorParsed) {
@@ -273,20 +295,43 @@ final class CpDomainReuse {
             }
             previous = domain.priorByPolicy.get(policyId);
         }
-        if (previous == null) {
-            try {
-                var stored = Objects.requireNonNullElse(repository.storedSnapshot(policyId), Optional.<String>empty());
-                if (stored.isPresent()) {
-                    PolicySnapshot candidate = JSON.readValue(stored.get(), PolicySnapshot.class);
-                    if (matchesIdentity(candidate, container, policyId)) previous = candidate;
-                }
-            } catch (java.io.IOException | RuntimeException ignored) {
-                /* Fail closed: never invent or fail collection on unreadable prior snapshot JSON. */
-            }
+        PriorHits built;
+        if (previous == null) built = extractPriorHits(storedPrevious(container, policyId));
+        else {
+            built = extractPriorHits(previous);
+            // A later read of this policy alone may have counted hits the domain run never saw.
+            if (repository.readAloneWithHits(request.sourceId(), policyId))
+                built = newest(built, extractPriorHits(storedPrevious(container, policyId)));
         }
-        PriorHits built = extractPriorHits(previous);
         if (domain != null) domain.priorHits.put(policyId, built);
+        else if (request.onePolicy()) aloneHits.put(policyId, built);
         return built;
+    }
+    private PolicySnapshot storedPrevious(String container, String policyId) {
+        try {
+            var stored = Objects.requireNonNullElse(repository.storedSnapshot(policyId), Optional.<String>empty());
+            if (stored.isPresent()) {
+                PolicySnapshot candidate = JSON.readValue(stored.get(), PolicySnapshot.class);
+                if (matchesIdentity(candidate, container, policyId)) return candidate;
+            }
+        } catch (java.io.IOException | RuntimeException ignored) {
+            /* Fail closed: never invent or fail collection on unreadable prior snapshot JSON. */
+        }
+        return null;
+    }
+    /** Per rule, the counts that were collected later. */
+    private static PriorHits newest(PriorHits first, PriorHits second) {
+        return new PriorHits(newest(first.byRuleId(), second.byRuleId()), newest(first.byUuid(), second.byUuid()));
+    }
+    private static Map<String, PolicySnapshot.HitCounts> newest(Map<String, PolicySnapshot.HitCounts> first,
+            Map<String, PolicySnapshot.HitCounts> second) {
+        var merged = new HashMap<>(first);
+        second.forEach((key, counts) -> merged.merge(key, counts, (a, b) -> later(b, a) ? b : a));
+        return merged;
+    }
+    private static boolean later(PolicySnapshot.HitCounts counts, PolicySnapshot.HitCounts than) {
+        try { return Instant.parse(counts.collectedAt()).isAfter(Instant.parse(than.collectedAt())); }
+        catch (RuntimeException unparseable) { return false; }
     }
     private boolean matchesIdentity(PolicySnapshot candidate, String container, String policyId) {
         return candidate != null && candidate.metadata() != null && policyId != null
@@ -339,7 +384,9 @@ final class CpDomainReuse {
         update(snapshot.metadata().containerId(), domain);
     }
     void planned(String container, int packages) {
-        Domain domain = domains.get(container); domain.expected = packages; update(container, domain);
+        Domain domain = domains.get(container);
+        if (domain == null) return;
+        domain.expected = packages; update(container, domain);
     }
     // Only proven non-rule gaps are advisory. Unknown reasons remain fail-closed.
     private static boolean ruleComplete(PolicySnapshot snapshot) {
@@ -391,6 +438,7 @@ final class CpDomainReuse {
      */
     void observe(PolicyObservations sink) {
         layerEndsUnread.forEach(sink::layerSettingsNotRead);
+        publishedSinceDomainRead.forEach(sink::publishedSinceDomainRead);
         domains.forEach((container, domain) -> {
             boolean complete = !domain.gap && (domain.reused || domain.expected >= 0 && domain.snapshots.size() == domain.expected)
                 && domain.snapshots.values().stream().allMatch(CpDomainReuse::completeWithUnknownParts);
