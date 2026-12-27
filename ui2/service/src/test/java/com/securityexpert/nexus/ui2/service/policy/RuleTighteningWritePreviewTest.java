@@ -1,0 +1,212 @@
+package com.securityexpert.nexus.ui2.service.policy;
+
+import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.Mockito.*;
+
+import com.securityexpert.nexus.ui2.policy.PolicySnapshot;
+import com.securityexpert.nexus.ui2.policy.CpObjectInventory;
+import com.securityexpert.nexus.ui2.platform.AuthzOutcome;
+import com.securityexpert.nexus.ui2.service.change.StoredPolicyEditPlanner;
+import com.securityexpert.nexus.ui2.service.security.GateChainInterceptor;
+import com.securityexpert.nexus.ui2.service.security.RbacEvaluator;
+import java.nio.charset.StandardCharsets;
+import java.time.LocalDate;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.http.ResponseEntity;
+import org.springframework.mock.web.MockHttpServletRequest;
+
+/** PO_DECISION_RECORD_2026_12_27_POLICY_EDITING_ENGINE section 2: the preview of what writing narrower rules would do. */
+class RuleTighteningWritePreviewTest {
+    private static final String AT = "2026-10-09T12:00:00Z";
+    private static final String RULE_UID = "11111111-0000-4000-8000-000000000001";
+    private static final String MAPPING = "{\"source\":\"src\",\"destination\":\"dst\",\"port\":\"port\",\"protocol\":\"proto\","
+            + "\"rule\":\"rule\",\"time\":\"time\",\"action\":\"action\",\"ruleId\":\"r1\",\"practical\":\"true\"";
+    private static final String HEADER = "src,dst,port,proto,rule,time,action\n";
+    private static final String ROWS = row("198.51.100.10", "192.0.2.10", "2026-10-01T10:00:00Z")
+            + row("198.51.100.20", "192.0.2.10", "2026-10-02T10:00:00Z");
+
+    private final PolicyQueryService policies = mock(PolicyQueryService.class);
+    private final OfflineAnalysisService analyses = mock(OfflineAnalysisService.class);
+    private final RbacEvaluator rbac = mock(RbacEvaluator.class);
+    private final OfflineAnalysisController controller = new OfflineAnalysisController(policies, analyses, rbac);
+
+    private static String row(String source, String destination, String time) {
+        return source + "," + destination + ",443,tcp," + RULE_UID + "," + time + ",accept\n";
+    }
+
+    @BeforeEach
+    void setUp() {
+        controller.setEditPlanner(new StoredPolicyEditPlanner());
+        decide(AuthzOutcome.PERMITTED);
+        when(policies.find("p1")).thenReturn(Optional.of(snapshot("198.51.100.0")));
+        var lists = new ArrayList<CpObjectInventory>();
+        for (String type : List.of("hosts", "networks", "address-ranges", "services-tcp", "services-udp")) {
+            lists.add(new CpObjectInventory("mgr-1", "domain-1", type, AT, "RESOLVED", "", List.of(), 1, 0));
+        }
+        when(policies.objectInventories("mgr-1", "domain-1")).thenReturn(lists);
+    }
+
+    private void decide(AuthzOutcome outcome) {
+        when(rbac.evaluateAny(anyString(), anySet(), any())).thenReturn(
+                new RbacEvaluator.Decision(outcome, Optional.of("test"), Optional.empty(), Optional.empty()));
+    }
+
+    private static PolicySnapshot snapshot(String users) {
+        var objects = new LinkedHashMap<String, PolicySnapshot.PolicyObject>();
+        object(objects, "any", "Any", "any");
+        object(objects, "targets", "Policy Targets", "gateway");
+        object(objects, "net-users", "net-users", "address", "subnet4: " + users, "mask-length4: 24");
+        object(objects, "net-servers", "net-servers", "address", "subnet4: 192.0.2.0", "mask-length4: 24");
+        object(objects, "svc-low", "low-ports", "service", "protocol: tcp", "port: 1-1024");
+        var extras = new LinkedHashMap<String, List<String>>();
+        extras.put("install-on", List.of("targets"));
+        extras.put("time", List.of("any"));
+        extras.put("vpn", List.of("any"));
+        extras.put("content", List.of("any"));
+        extras.put("layer-name", List.of("Network"));
+        extras.put("last-modified", List.of("2026-09-01T00:00:00Z"));
+        for (String setting : List.of("accounting", "alert", "per-connection", "per-session")) {
+            extras.put("track-" + setting, List.of("false"));
+        }
+        var rule = new PolicySnapshot.Rule("r1", RULE_UID, 7, "wide-rule", true, cell("net-users"), cell("net-servers"),
+                cell("svc-low"), cell("any"), "Accept", "Log", "old text", extras);
+        var metadata = new PolicySnapshot.Metadata("p1", "mgr-1", "MGR-ALPHA", "CP", "domain-1", "DOM-ALPHA", "POL-ALPHA", AT,
+                "artefact", List.of());
+        return new PolicySnapshot(metadata,
+                List.of(new PolicySnapshot.Section("s1", "Network", "CP access layer", null, List.of(rule))), objects);
+    }
+
+    private static PolicySnapshot.Cell cell(String id) {
+        return new PolicySnapshot.Cell(List.of(id), false);
+    }
+
+    private static void object(Map<String, PolicySnapshot.PolicyObject> objects, String id, String name, String type,
+            String... values) {
+        objects.put(id, new PolicySnapshot.PolicyObject(id, name, type, List.of(), List.of(values), "RESOLVED"));
+    }
+
+    private static MockHttpServletRequest request(boolean masked, String mapping, String rows) {
+        var request = new MockHttpServletRequest("POST", "/api/v2/policy/policies/p1/rule-tightening/write-preview");
+        request.setAttribute(GateChainInterceptor.ACTOR_FINGERPRINT_ATTRIBUTE, "synthetic-actor");
+        request.setAttribute(GateChainInterceptor.IS_REPLAY_VIEWER_ATTRIBUTE, masked);
+        request.setContentType("multipart/form-data; boundary=SyntheticBoundary");
+        String content = "--SyntheticBoundary\r\nContent-Disposition: form-data; name=\"mapping\"\r\n\r\n" + mapping
+                + "\r\n--SyntheticBoundary\r\nContent-Disposition: form-data; name=\"file\"; filename=\"synthetic.csv\"\r\n"
+                + "Content-Type: text/csv\r\n\r\n" + HEADER + rows + "\r\n--SyntheticBoundary--\r\n";
+        request.setContent(content.getBytes(StandardCharsets.UTF_8));
+        return request;
+    }
+
+    private static Map<?, ?> body(ResponseEntity<?> response) {
+        return ((PolicyResponse) response.getBody()).body();
+    }
+
+    /** The digest the narrowing answer gives, which the page sends back. */
+    private String analysed() {
+        var response = controller.tighten("p1", request(false, MAPPING + "}", ROWS));
+        assertEquals(200, response.getStatusCode().value(), String.valueOf(response.getBody()));
+        return (String) body(response).get("levelsSha256");
+    }
+
+    private static String mapping(String level, String positions, String requestNumber, String digest, String more) {
+        return MAPPING + ",\"level\":\"" + level + "\",\"positions\":\"" + positions + "\",\"requestNumber\":\""
+                + requestNumber + "\",\"resultSha256\":\"" + digest + "\"" + more + "}";
+    }
+
+    private ResponseEntity<?> preview(String mapping, String rows) {
+        return controller.writePreview("p1", request(false, mapping, rows));
+    }
+
+    private void assertRefused(int status, String code, ResponseEntity<?> response) {
+        assertEquals(status, response.getStatusCode().value(), String.valueOf(response.getBody()));
+        assertEquals(code, ((Map<?, ?>) response.getBody()).get("code"));
+    }
+
+    @Test
+    void everyLevelGivesAPlanAndNothingIsStoredOrWritten() {
+        String digest = analysed();
+        for (String level : List.of("EXACT", "EXACT_CLEAN", "PRACTICAL", "FEWEST")) {
+            var response = preview(mapping(level, "1", "OCO123456", digest, ""), ROWS);
+            assertEquals(200, response.getStatusCode().value(), level + " " + response.getBody());
+            assertEquals("no-store", response.getHeaders().getCacheControl());
+            var body = body(response);
+            assertEquals("CP", body.get("vendor"), level);
+            assertEquals(Map.of("id", "p1", "name", "POL-ALPHA"), body.get("policy"));
+            assertEquals("Network", body.get("layer"));
+            assertEquals(AT, body.get("dataTime"));
+            assertEquals(level, body.get("level"));
+            assertEquals(RULE_UID, ((Map<?, ?>) body.get("anchor")).get("uid"));
+            assertEquals(Map.of("available", false, "reason", "WRITING_NOT_SWITCHED_ON"), body.get("writing"));
+            var plan = (Map<?, ?>) body.get("plan");
+            assertEquals(List.of(), plan.get("refusals"), level);
+            var rule = (Map<?, ?>) ((List<?>) plan.get("rules")).get(0);
+            assertEquals("TO_WRITE", rule.get("state"), level);
+            assertEquals("OCO123456", rule.get("comment"));
+            assertTrue(plan.get("newObjects").toString().contains("H_192.0.2.10"), plan.toString());
+            assertEquals("old text TO-NARROW", ((Map<?, ?>) ((List<?>) plan.get("labels")).get(0)).get("comment"));
+        }
+        verifyNoInteractions(analyses);
+    }
+
+    @Test
+    void anotherFileAnotherPolicyOrOtherSwitchesAreRefused() {
+        String digest = analysed();
+        String mapping = mapping("EXACT", "1", "OCO123456", digest, "");
+        assertRefused(409, "RESULT_CHANGED",
+                preview(mapping, ROWS + row("198.51.100.30", "192.0.2.11", "2026-10-02T11:00:00Z")));
+        assertRefused(409, "RESULT_CHANGED",
+                preview(mapping("EXACT", "1", "OCO123456", digest, ",\"practicalOff\":\"RARE_FLOW\""), ROWS));
+        assertRefused(409, "RESULT_CHANGED", preview(mapping("EXACT", "1", "OCO123456", "", ""), ROWS));
+        when(policies.find("p1")).thenReturn(Optional.of(snapshot("198.51.0.0")));
+        assertRefused(409, "RESULT_CHANGED", preview(mapping, ROWS));
+        verifyNoInteractions(analyses);
+    }
+
+    @Test
+    void theChoiceIsCheckedBeforeAnyRuleIsMade() {
+        String digest = analysed();
+        for (String positions : List.of("9", "0", "1,1", "", "a")) {
+            assertRefused(400, "POSITIONS_INVALID", preview(mapping("EXACT", positions, "OCO123456", digest, ""), ROWS));
+        }
+        for (String number : List.of("", "has space", "x".repeat(41))) {
+            assertRefused(400, "REQUEST_NUMBER_INVALID", preview(mapping("EXACT", "1", number, digest, ""), ROWS));
+        }
+        assertRefused(400, "LEVEL_INVALID", preview(mapping("WIDEST", "1", "OCO123456", digest, ""), ROWS));
+        for (String date : List.of(LocalDate.now().toString(), "2026-13-01", "tomorrow")) {
+            assertRefused(400, "END_DATE_INVALID",
+                    preview(mapping("EXACT", "1", "OCO123456", digest, ",\"endsOn\":\"" + date + "\""), ROWS));
+        }
+        verifyNoInteractions(analyses);
+    }
+
+    @Test
+    void anEndDateAfterTodayIsAnsweredByThePlanWhichDoesNotWriteItYet() {
+        String digest = analysed();
+        var response = preview(mapping("EXACT", "1", "OCO123456", digest,
+                ",\"endsOn\":\"" + LocalDate.now().plusDays(30) + "\""), ROWS);
+        assertEquals(200, response.getStatusCode().value(), String.valueOf(response.getBody()));
+        var plan = (Map<?, ?>) body(response).get("plan");
+        assertEquals(List.of(), plan.get("rules"));
+        assertEquals("END_NOT_YET", ((Map<?, ?>) ((List<?>) plan.get("refusals")).get(0)).get("code"));
+    }
+
+    @Test
+    void aRoleWithoutThePermissionAMaskedViewAndAnUnknownPolicyGetNoPlan() {
+        String mapping = mapping("EXACT", "1", "OCO123456", analysed(), "");
+        assertEquals(403, controller.writePreview("p1", request(true, mapping, ROWS)).getStatusCode().value());
+        assertEquals(404, controller.writePreview("p2", request(false, mapping, ROWS)).getStatusCode().value());
+        decide(AuthzOutcome.DENIED);
+        assertEquals(403, preview(mapping, ROWS).getStatusCode().value());
+        verify(policies, never()).objectInventories(anyString(), anyString());
+        verifyNoInteractions(analyses);
+        var upload = request(false, mapping, ROWS);
+        assertFalse(new OfflineMultipartConfiguration().multipartResolver().isMultipart(upload),
+                "streamed after the gates, never spooled");
+    }
+}

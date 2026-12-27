@@ -82,6 +82,8 @@ public final class PolicyRoutes {
             Map.entry("POST /api/v2/policy/policies/*/rule-tightening", ActionRegistry.POLICY_OFFLINE_WRITE),
             // Starts a cleanup run from an uploaded log; the controller also needs policy_offline_write.
             Map.entry("POST /api/v2/policy/policies/*/rule-tightening/cleanup-run", ActionRegistry.POLICY_PROPOSAL_WRITE),
+            // What writing narrower rules would do; read-only, the answer is not stored.
+            Map.entry("POST /api/v2/policy/policies/*/rule-tightening/write-preview", ActionRegistry.POLICY_OFFLINE_WRITE),
             Map.entry("POST /api/v2/policy/offline-analyses", ActionRegistry.POLICY_OFFLINE_WRITE),
             Map.entry("GET /api/v2/policy/offline-analyses", ActionRegistry.POLICY_READ),
             Map.entry("GET /api/v2/policy/policies/*/offline-analyses", ActionRegistry.POLICY_READ),

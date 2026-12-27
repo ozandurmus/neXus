@@ -305,6 +305,14 @@ public final class PolicyQueryService {
             "objects", objects, "total", total[0])));
     }
 
+    /** The stored object lists of one Check Point domain and of the Global domain, as the edit planner reads them. */
+    public List<com.securityexpert.nexus.ui2.policy.CpObjectInventory> objectInventories(String source, String domain) {
+        var out = new ArrayList<com.securityexpert.nexus.ui2.policy.CpObjectInventory>();
+        inventoryChunks(source, domain, out::add);
+        if (!"Global".equals(domain)) inventoryChunks(source, "Global", out::add);
+        return out;
+    }
+
     /** New inventories are parsed as bounded item batches; old JSON rows retain compatibility. */
     private void inventoryChunks(String source, String domain, java.util.function.Consumer<com.securityexpert.nexus.ui2.policy.CpObjectInventory> consume) {
         repository.streamInventoryChunks(source, domain, (metadata, reader) -> {

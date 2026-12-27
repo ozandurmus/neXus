@@ -227,7 +227,9 @@ class OfflineAnalysisRawViewApiTest {
             // Reads an uploaded log too; answers with the proposed rules, never with the file, and stores nothing.
             "[POST] /api/v2/policy/policies/{id}/rule-tightening",
             // Computes the same result and keeps only the chosen rules, for one cleanup run; never the file.
-            "[POST] /api/v2/policy/policies/{id}/rule-tightening/cleanup-run")), routes);
+            "[POST] /api/v2/policy/policies/{id}/rule-tightening/cleanup-run",
+            // Computes the same result and answers with what writing the chosen rules would do; stores nothing.
+            "[POST] /api/v2/policy/policies/{id}/rule-tightening/write-preview")), routes);
         assertEquals(Set.of("GET /api/v2/policy/policies/*/offline-analyses", "GET /api/v2/policy/offline-analyses/*",
             "DELETE /api/v2/policy/offline-analyses/*", "POST /api/v2/policy/policies/*/offline-analyses",
             "POST /api/v2/policy/offline-analyses", "GET /api/v2/policy/offline-analyses"),

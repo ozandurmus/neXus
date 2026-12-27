@@ -30,6 +30,10 @@ public final class OfflineAnalysisController {
     private final ActionRegistry actions = new ActionRegistry();
     /** What the practical rule-tightening proposal may know about addresses. */
     private final RuleTighteningPractical.Facts facts;
+    /** The editing engine's planner; null in the tests that need no write preview. */
+    private com.securityexpert.nexus.ui2.platform.policyedit.EditPlanner planner;
+    @org.springframework.beans.factory.annotation.Autowired
+    void setEditPlanner(com.securityexpert.nexus.ui2.platform.policyedit.EditPlanner planner) { this.planner = planner; }
     public OfflineAnalysisController(PolicyQueryService policies, OfflineAnalysisService analyses, RbacEvaluator rbac) {
         this(policies, analyses, rbac, new PolicyBulkhead());
     }
@@ -96,7 +100,12 @@ public final class OfflineAnalysisController {
             var found = policies.find(id);
             if (found.isEmpty()) return error(404, "POLICY_NOT_FOUND");
             snapshot.set(found.get()); return null;
-        }, (mapping, filename, csv) -> tightening(snapshot.get(), csv, mapping, facts), result -> {
+        }, (mapping, filename, csv) -> {
+            var off = RuleTighteningWritePreview.switchedOff(mapping);
+            var result = tightening(snapshot.get(), csv, mapping, facts);
+            result.put("levelsSha256", RuleTighteningWritePreview.levelsDigest(snapshot.get(), result, off));
+            return result;
+        }, result -> {
             result.put("resultSha256", PolicyCleanupUploadedLog.resultDigest(snapshot.get(), result));
             result.put("canSendToCleanup", cleanupRuns != null && cleanupRuns.uploadedLogNarrowing() && mayStartCleanup(request));
             return ok(result);
@@ -139,6 +148,61 @@ public final class OfflineAnalysisController {
             if (!answer.isOk()) return refuse(answer.refusal());
             return ResponseEntity.status(201).cacheControl(CacheControl.noStore()).body(new PolicyResponse(answer.body()));
         });
+    }
+    /**
+     * What writing the chosen rules of one level would do to the stored policy. The narrowing is computed again from the file, so
+     * no rule, name or place comes from the client. Nothing is stored, no job is made and nothing is sent to a manager. The answer
+     * holds addresses and object names, so it goes only to the roles that may upload a log, never to a masked view.
+     */
+    @PostMapping(path = "/api/v2/policy/policies/{id}/rule-tightening/write-preview", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    public ResponseEntity<?> writePreview(@PathVariable String id, HttpServletRequest request) {
+        record Again(Map<String, Object> result, RuleTighteningWritePreview.Read read, String levelsSha256) {}
+        var snapshot = new java.util.concurrent.atomic.AtomicReference<com.securityexpert.nexus.ui2.policy.PolicySnapshot>();
+        return guardedUpload(request, () -> {
+            var found = policies.find(id);
+            if (found.isEmpty()) return error(404, "POLICY_NOT_FOUND");
+            snapshot.set(found.get()); return null;
+        }, (mapping, filename, csv) -> {
+            var read = RuleTighteningWritePreview.take(mapping, java.time.LocalDate.now());
+            if (read.refusal() != null) return new Again(null, read, null);
+            var off = RuleTighteningWritePreview.switchedOff(mapping);
+            var result = tightening(snapshot.get(), csv, mapping, facts);
+            return new Again(result, read, RuleTighteningWritePreview.levelsDigest(snapshot.get(), result, off));
+        }, again -> {
+            if (again.result() == null) return refuse(again.read().refusal());
+            var chosen = again.read().request();
+            // A newer policy, another file or other switches give other rules: a position would then name another rule.
+            if (!again.levelsSha256().equals(chosen.resultSha256())) {
+                return refuse(new PolicyProposalService.Refusal(409, "RESULT_CHANGED",
+                        "The result differs from the one the rules were chosen from. Run the analysis again."));
+            }
+            var ordered = RuleTighteningWritePreview.order(snapshot.get(), again.result(), chosen);
+            if (ordered.refusal() != null) return refuse(ordered.refusal());
+            var metadata = snapshot.get().metadata();
+            var plan = planner.plan(ordered.order(), snapshot.get(),
+                    policies.objectInventories(metadata.sourceId(), metadata.containerId()),
+                    com.securityexpert.nexus.ui2.platform.policyedit.NameFormats.DEFAULTS, RuleTighteningWritePreview.LABELS);
+            var anchor = new LinkedHashMap<String, Object>();
+            anchor.put("uid", ordered.anchor().uuid());
+            anchor.put("number", ordered.anchor().number());
+            anchor.put("name", ordered.anchor().name());
+            var body = new LinkedHashMap<String, Object>();
+            body.put("vendor", metadata.vendor());
+            body.put("policy", Map.of("id", metadata.id(), "name", metadata.name()));
+            body.put("layer", layerOf(snapshot.get(), ordered.anchor()));
+            body.put("dataTime", metadata.collectedAt());
+            body.put("level", chosen.level());
+            body.put("anchor", anchor);
+            body.put("plan", plan);
+            body.put("writing", Map.of("available", false, "reason", "WRITING_NOT_SWITCHED_ON"));
+            return ok(body);
+        });
+    }
+    private static String layerOf(com.securityexpert.nexus.ui2.policy.PolicySnapshot snapshot,
+            com.securityexpert.nexus.ui2.policy.PolicySnapshot.Rule anchor) {
+        for (var section : snapshot.sections()) for (var rule : section.rules())
+            if (rule == anchor) return com.securityexpert.nexus.ui2.policy.PolicySnapshot.layerName(List.of(section));
+        return "";
     }
     private static Map<String, Object> tightening(com.securityexpert.nexus.ui2.policy.PolicySnapshot snapshot, InputStream csv,
             Map<String, String> mapping, RuleTighteningPractical.Facts facts) throws IOException {
