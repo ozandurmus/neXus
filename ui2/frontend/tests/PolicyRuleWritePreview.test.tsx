@@ -1,0 +1,183 @@
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { ThemeProvider } from "@mui/material/styles";
+import { m3Theme } from "../src/theme/m3Theme";
+import { PolicyRuleTightening } from "../src/product-modules/policy/PolicyRuleTightening";
+import { proofOf } from "../src/product-modules/policy/PolicyRuleWritePreview";
+import type { RuleTighteningResult, RuleWriteEntry, RuleWritePreview, RuleWriteRule } from "../src/auth/adminApi";
+
+const LEVELS_SHA = "b".repeat(64);
+const line = (position: number, source: string) => ({ position, source: [source], destination: ["198.51.100.10"], service: ["tcp/443"],
+  distinctFlows: 1, flowCount: 1, daysSeen: 1, firstSeen: "", lastSeen: "", unobservedCombinations: "0" });
+const RULES = [line(1, "192.0.2.10"), line(2, "192.0.2.20")];
+const result: RuleTighteningResult = {
+  status: "PROVISIONAL_RECOMMENDATION", reasons: [], ruleId: "r1", limitations: [], distinctFlows: 2, proposedRules: RULES,
+  levelsSha256: LEVELS_SHA, resultSha256: "a".repeat(64), collectedAt: "2026-10-09T12:00:00Z",
+  practical: { findings: [{ id: "RARE_FLOW", kind: "RARE_FLOW", applied: false, effect: "LEFT_OUT", values: [], valuesTotal: 0, distinctFlows: 1,
+    flowCount: 1, daysSeen: 1, firstSeen: "", lastSeen: "" }], rules: RULES, rulesExact: 2, rulesPractical: 2, coveredFlows: 2, coveredCount: 2,
+    leftOutFlows: 0, leftOutCount: 0, unobservedCombinations: "0", replay: null, reasons: [] },
+};
+
+const entry = (state: RuleWriteEntry["state"], name: string, over: Partial<RuleWriteEntry> = {}): RuleWriteEntry =>
+  ({ state, name, anchorObjects: [], ...over });
+const planned = (name: string, over: Partial<RuleWriteRule> = {}): RuleWriteRule => ({ state: "TO_WRITE", name, comment: "OCO123456",
+  source: [entry("NEW", "H_192.0.2.10")], destination: [entry("FOUND", "OBJ-SERVER-01")],
+  service: [{ state: "SAME", anchorObjects: ["low-ports"] }], place: { number: 470, name: "wide-rule" }, ...over });
+const preview = (rules: RuleWriteRule[] = [planned("RULE-A"), planned("RULE-B")], over: Partial<RuleWritePreview["plan"]> = {}): RuleWritePreview => ({
+  vendor: "CP", policy: { id: "p1", name: "POL-ALPHA" }, layer: "Network", dataTime: "2026-10-09T12:00:00Z", level: "PRACTICAL",
+  anchor: { uid: "uid-old", number: 470, name: "wide-rule" },
+  plan: { rules, labels: [{ anchorUid: "uid-old", comment: "old text TO-NARROW", changed: true }],
+    newObjects: [{ name: "H_192.0.2.10", type: "host", value: "192.0.2.10" }], warnings: [], refusals: [], ...over },
+});
+
+type Sent = { url: string; mapping: Record<string, string> };
+function mount(vendor: string | undefined, reply: unknown = preview(), status = 200, analysis = result) {
+  const sent: Sent[] = [];
+  vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+    if (String(url).includes("/offline-analyses?")) return new Response(JSON.stringify({ analyses: [], canManage: true }), { status: 200 });
+    if (!(init?.body instanceof FormData)) return new Response("{}", { status: 200 });
+    sent.push({ url: String(url), mapping: JSON.parse(String(init.body.get("mapping"))) });
+    return String(url).endsWith("/write-preview") ? new Response(JSON.stringify(reply), { status }) : new Response(JSON.stringify(analysis), { status: 200 });
+  }));
+  render(<ThemeProvider theme={m3Theme}><PolicyRuleTightening policy="p1" ruleId="r1" vendor={vendor} /></ThemeProvider>);
+  return sent;
+}
+async function analyse() {
+  fireEvent.click(await screen.findByRole("button", { name: "Narrow this rule from a log" }));
+  const text = "src,dst,dport,proto,rule,time\n192.0.2.10,198.51.100.10,443,tcp,r1,2026-10-01T10:00:00Z\n";
+  const file = new File([text], "log.csv", { type: "text/csv" });
+  // jsdom has no Blob.text(); the preview reads the slice it takes of the picked file.
+  vi.spyOn(file, "slice").mockReturnValue({ size: file.size, text: async () => text } as Blob);
+  fireEvent.change(screen.getByLabelText("Traffic log CSV file"), { target: { files: [file] } });
+  const confirm = await screen.findByRole("checkbox", { name: "I confirm the columns" });
+  await waitFor(() => expect(confirm).toBeEnabled());
+  fireEvent.click(confirm);
+  await waitFor(() => expect(screen.getByRole("button", { name: "Find narrower rules" })).toBeEnabled());
+  fireEvent.click(screen.getByRole("button", { name: "Find narrower rules" }));
+  await screen.findByRole("region", { name: "Narrower rules" });
+}
+const open = async () => {
+  await waitFor(() => expect(screen.getByRole("button", { name: "Write these rules…" })).toBeEnabled());
+  fireEvent.click(screen.getByRole("button", { name: "Write these rules…" }));
+  return screen.findByRole("dialog", { name: "Preview: rules to write" });
+};
+const type = (dialog: HTMLElement, number: string) =>
+  fireEvent.change(within(dialog).getByRole("textbox", { name: /OCO number/ }), { target: { value: number } });
+async function show(dialog: HTMLElement, number = "OCO123456") {
+  type(dialog, number);
+  await waitFor(() => expect(within(dialog).getByRole("button", { name: "Show the preview" })).toBeEnabled());
+  fireEvent.click(within(dialog).getByRole("button", { name: "Show the preview" }));
+}
+const table = (dialog: HTMLElement) => within(dialog).findByRole("table", { name: "Rules to write" });
+afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
+
+describe("Write these rules", { timeout: 20_000 }, () => {
+  it("sends the ticked rules of the shown level with the same mapping and the levels digest", async () => {
+    const sent = mount("CP");
+    await analyse();
+    fireEvent.click(screen.getByRole("checkbox", { name: "Write rule 1" }));
+    const dialog = await open();
+    expect(dialog.textContent).toContain("Practical, 1 of 2 rules ticked");
+    expect((within(dialog).getByRole("button", { name: "Show the preview" }) as HTMLButtonElement).disabled).toBe(true);
+    type(dialog, "has space");
+    expect((within(dialog).getByRole("button", { name: "Show the preview" }) as HTMLButtonElement).disabled).toBe(true);
+    await show(dialog);
+    await table(dialog);
+    expect(sent[1].url).toContain("/api/v2/policy/policies/p1/rule-tightening/write-preview");
+    expect(sent[1].mapping).toEqual({ source: "src", destination: "dst", port: "dport", protocol: "proto", rule: "rule", time: "time",
+      practical: "true", practicalOff: undefined, ruleId: "r1", level: "PRACTICAL", positions: "2", requestNumber: "OCO123456", resultSha256: LEVELS_SHA });
+  });
+
+  it("offers the exact level with its own ticks", async () => {
+    const sent = mount("CP");
+    await analyse();
+    fireEvent.click(screen.getByRole("button", { name: /^Exact \(2 rules\)/ }));
+    const dialog = await open();
+    await show(dialog);
+    await table(dialog);
+    expect(sent[1].mapping).toMatchObject({ level: "EXACT", positions: "1,2" });
+  });
+
+  it("shows every entry, the old rule, the new objects and a switched-off button, and never says proven", async () => {
+    mount("CP");
+    await analyse();
+    const dialog = await open();
+    await show(dialog);
+    const rows = within(await table(dialog)).getAllByRole("row");
+    expect(rows).toHaveLength(4);
+    expect(rows[1].textContent).toContain("Above rule 470");
+    expect(rows[1].textContent).toContain("H_192.0.2.10new");
+    expect(rows[1].textContent).toContain("OBJ-SERVER-01exists");
+    expect(rows[1].textContent).toContain("low-portsexists");
+    expect(rows[1].textContent).toContain("Not checked yet");
+    expect(rows[3].textContent).toContain("Old rule, stays as it is");
+    expect(rows[3].textContent).toContain("old text TO-NARROWlabel added");
+    expect(rows[3].textContent).toContain("Only the comment changes");
+    expect(dialog.textContent).toContain("2 rules above rule 470, 1 new object, 2 existing ones used");
+    expect(within(dialog).getByRole("table", { name: "New objects" }).textContent).toContain("host192.0.2.10");
+    expect(dialog.textContent).toContain("It stays enabled below the new rules.");
+    expect(dialog.textContent).toContain("The rules would be published, not installed.");
+    expect(dialog.textContent).toContain("Writing is not switched on yet.");
+    expect((within(dialog).getByRole("button", { name: "Write 2 rules" }) as HTMLButtonElement).disabled).toBe(true);
+    expect(within(dialog).queryByRole("list", { name: "Look first" })).toBeNull();
+  });
+
+  it("puts refusals and warnings first, says each proof in words and opens long cells", async () => {
+    const many = Array.from({ length: 8 }, (_v, i) => entry("NEW", `H_192.0.2.${i}`));
+    mount("CP", preview([
+      planned("RULE-IN", { notWider: "INSIDE", source: many }),
+      planned("RULE-WIDE", { notWider: { verdict: "WIDER", reason: "it opens another port" } }),
+      planned("RULE-OPEN", { notWider: "CANNOT_TELL", notWiderReason: "a group is not stored", state: "CANNOT_TELL",
+        source: [entry("CANNOT_TELL", "H_192.0.2.50", { why: "The stored list is too old." })] }),
+      planned("RULE-THERE", { state: "ALREADY_THERE" }),
+    ], { refusals: [{ code: "NAME_TAKEN", text: "The name is taken." }], warnings: [{ code: "X", text: "A part could not be collected." }] }));
+    await analyse();
+    const dialog = await open();
+    await show(dialog);
+    const rows = within(await table(dialog)).getAllByRole("row");
+    const first = within(dialog).getByRole("list", { name: "Look first" }).textContent ?? "";
+    expect(first).toMatch(/^Refused: RULE-WIDE would be wider than the old rule: it opens another port.*The name is taken.*could not be collected/);
+    expect(rows[1].textContent).toContain("Not wider than the old rule");
+    expect(rows[2].textContent).toContain("Refused, wider than the old rule: it opens another port");
+    expect(rows[3].textContent).toContain("Not proven: a group is not stored");
+    expect(rows[3].textContent).toContain("The stored list is too old.");
+    expect(rows[4].textContent).toContain("Already there, not written again.");
+    expect(rows[1].textContent).not.toContain("H_192.0.2.7");
+    fireEvent.click(within(rows[1]).getByRole("button", { name: "+3 more sources of RULE-IN" }));
+    expect(rows[1].textContent).toContain("H_192.0.2.7");
+    expect(dialog.textContent).toContain("1 rule above rule 470");
+    expect(dialog.textContent).toContain("1 rule is already there, 1 rule is not proven, 1 rule is refused");
+  });
+
+  it("forgets the preview when the number changes and says a refusal in words", async () => {
+    mount("CP", { code: "RESULT_CHANGED", error: "x" }, 409);
+    await analyse();
+    const dialog = await open();
+    await show(dialog);
+    expect(await within(dialog).findByText(/Run the analysis again/)).toBeTruthy();
+    fireEvent.change(within(dialog).getByRole("textbox", { name: /OCO number/ }), { target: { value: "OCO2" } });
+    expect(within(dialog).queryByRole("alert")).toBeNull();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Close" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  });
+
+  it("cannot be opened with nothing ticked", async () => {
+    mount("CP");
+    await analyse();
+    fireEvent.click(screen.getByRole("checkbox", { name: "Write all rules" }));
+    expect((screen.getByRole("button", { name: "Write these rules…" }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it("says that another vendor is not prepared, without button or ticks", async () => {
+    mount("PAN");
+    await analyse();
+    expect(screen.getByText("Writing rules is prepared for Check Point first.")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Write these rules…" })).toBeNull();
+    expect(screen.queryByRole("checkbox", { name: /Write/ })).toBeNull();
+  });
+
+  it("reads an unknown proof as not proven and a missing one as not checked", () => {
+    expect(proofOf(planned("a")).verdict).toBeNull();
+    expect(proofOf(planned("a", { notWider: "SOMETHING" })).verdict).toBe("CANNOT_TELL");
+  });
+});

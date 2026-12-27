@@ -902,7 +902,7 @@ export function RuleDetailPanel({ rule, section, metadata, objects, openObject, 
         {tab === "Overview" && <Box sx={{ display: "grid", gap: 1.5 }}>
           <RuleFields rule={rule} objects={objects} openObject={openObject} />
           {!incomplete && offersNarrowing(permissivenessWords(rule).level, rule, section, metadata) && <Box sx={{ minWidth: 0, "&:empty": { display: "none" } }}>
-            <PolicyRuleTightening key={rule.id} policy={metadata.id} ruleId={rule.id} ruleName={ruleLabel(rule.number, rule.name, undefined, { hash: true })} />
+            <PolicyRuleTightening key={rule.id} policy={metadata.id} vendor={metadata.vendor} ruleId={rule.id} ruleName={ruleLabel(rule.number, rule.name, undefined, { hash: true })} />
           </Box>}
           <RuleMetrics rule={rule} openRuleId={openRuleId} openHygiene={openHygiene} now={now} vendor={metadata.vendor} ledger={ledger} oldestFirstHit={metadata.oldestFirstHit} />
           {!!rule.hitCounts?.missingGroups?.length && <Typography variant="body2" role="status">UNKNOWN: no stored hit counts from device group {rule.hitCounts.missingGroups.join(", ")}.</Typography>}
