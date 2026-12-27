@@ -3,6 +3,9 @@
 Java test helpers shared by every module. `java/` is added to the test source set of every Java project in
 `ui2/build.gradle.kts` (no project dependency, no new Gradle module).
 
+It is test code only: a ship treats a change here as reaching no workload. `TestSupportIsTestOnlyFenceTest`
+(architecture-tests) fails when a build file uses this directory in any other way.
+
 - `TestTimeouts.scaled(Duration)`: a fixed test time bound multiplied by `-Dui2.test.timeScale` (default 1). Use it for
   every `assertTimeout` / `assertTimeoutPreemptively`.
 - `@ScaledTimeout(value, unit)`: drop-in for JUnit's `@Timeout`, scaled the same way.

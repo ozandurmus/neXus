@@ -684,7 +684,9 @@ IMAGE_BAKED_PROJECT_PREFIXES = ("project/archive/",)
 NO_RUNTIME_PREFIXES = ("tools/", "docs/", "project/", "relay/", "deploy/hosta/")
 # Gradle test modules nothing depends on and no image contains (module independence phase 2, step 1, D6; D20261206-40 rolled
 # 8 of 8 workloads for ui2/integration-tests/build.gradle.kts).
-NO_RUNTIME_TEST_MODULES = ("ui2/architecture-tests/", "ui2/integration-tests/")
+# ui2/test-support/ is no module but a source directory that only test source sets compile (D20261227-53 rolled 9 of 9 for
+# it); TestSupportIsTestOnlyFenceTest (architecture-tests) fails when a build file starts to use it any other way.
+NO_RUNTIME_TEST_MODULES = ("ui2/architecture-tests/", "ui2/integration-tests/", "ui2/test-support/")
 # Setting files in no image (D20261225-08 rolled 8 of 8 for .gitattributes). Exact names only: run_build.sh tars ui2,
 # project and docs as the build context and no rolled-out Containerfile copies these (requirements-dev.txt goes only into
 # the test-runner image, which no ship rolls out). .dockerignore is not listed: it decides what enters the image.
@@ -728,8 +730,8 @@ def is_docs_path(path: str) -> bool:
 
 def is_no_runtime_path(path: str) -> bool:
     """True when `path` is in no image the ship rolls out: tools/, docs/, project/, relay/, any *.md, or test-only
-    sources (src/test/, frontend *.test.ts(x), tools/tests/), and the two Gradle test modules architecture-tests and
-    integration-tests (their build files too), and the exact NO_RUNTIME_FILES. Callers check the image-baked project files
+    sources (src/test/, frontend *.test.ts(x), tools/tests/), the two Gradle test modules architecture-tests and
+    integration-tests (their build files too), the shared test sources ui2/test-support, and the exact NO_RUNTIME_FILES. Callers check the image-baked project files
     first."""
     if not path or path.startswith("/") or "\\" in path or any(part in ("", ".", "..") for part in path.split("/")):
         return False
