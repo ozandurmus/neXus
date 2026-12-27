@@ -369,6 +369,8 @@ describe("Zone matrix coverage strip", () => {
     render(<ZoneMatrixScreen />);
 
     const strip = await screen.findByTestId("zone-matrix-coverage-strip");
+    // The strip is drawn before the screen asks for the summary: wait until the handler was really called.
+    await waitFor(() => expect(resolveSummary).toBeDefined());
     expect(strip).toHaveAttribute("data-coverage-state", "unknown");
     expect(strip).toHaveAttribute("data-clean", "no");
     expect(strip.querySelector("[data-pill='unknown']")).not.toBeNull();
@@ -418,10 +420,12 @@ describe("Zone matrix coverage strip", () => {
       }),
     }],
   ])("shows 'coverage not known' with UNKNOWN styling and never clean for %s", async (_label, opts) => {
-    serveScreen(opts);
+    const requests = serveScreen(opts);
     render(<ZoneMatrixScreen />);
 
     const strip = await screen.findByTestId("zone-matrix-coverage-strip");
+    // The strip reads "unknown" before the summary is asked for too: wait for the request before checking.
+    await waitFor(() => expect(requests).toContain("/api/v2/zone-matrix/summary"));
     await waitFor(() => expect(strip).toHaveAttribute("data-coverage-state", "unknown"));
     expect(strip).toHaveAttribute("data-clean", "no");
     expect(strip.querySelector("[data-pill='unknown']")).not.toBeNull();
