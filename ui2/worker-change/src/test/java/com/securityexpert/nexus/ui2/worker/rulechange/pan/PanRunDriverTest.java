@@ -91,6 +91,8 @@ class PanRunDriverTest {
     private String account = ACCOUNT;
     private String pinned;
     private int engineJobs;
+    /** The section the helpers name and read. */
+    private String section = PanoramaSimulator.PRE;
 
     @BeforeEach
     void start() {
@@ -258,6 +260,150 @@ class PanRunDriverTest {
         statuses(create.job(), RuleStatus.SKIPPED, RuleStatus.PROVEN);
         assertEquals("NAME_IN_USE", records.note("job-1", 1, uid(create.job(), 0)));
         assertEquals(theirs, running().stream().filter(r -> r.name().equals("rule-b")).findFirst().orElseThrow().uuid());
+    }
+
+    // ---- a section that is not there ------------------------------------------------------------------------------
+
+    @Test
+    void aGroupWithOnlyAPreSectionIsChangedAndProven() {
+        assertEquals(List.of(), panorama.candidate(DG, PanoramaSimulator.POST));
+        ApprovedJob job = job("job-1", Action.DISABLE, "rule-b");
+
+        assertEquals(JobStatus.DONE, run(job));
+
+        statuses(job, RuleStatus.PROVEN);
+    }
+
+    @Test
+    void aGroupWithOnlyAPostSectionIsChangedAndProven() {
+        panorama.close();
+        start(BEHAVIOUR, List.of());
+        section = PanoramaSimulator.POST;
+        NAMES.forEach(name -> panorama.rule(DG, section, name));
+        ApprovedJob disable = job("job-1", Action.DISABLE, "rule-b", "rule-c");
+
+        assertEquals(JobStatus.DONE, run(disable));
+        statuses(disable, RuleStatus.PROVEN, RuleStatus.PROVEN);
+
+        ApprovedJob delete = job("job-2", Action.DELETE, "rule-b", "rule-c");
+        assertEquals(JobStatus.DONE, run(delete));
+        statuses(delete, RuleStatus.PROVEN, RuleStatus.PROVEN);
+        assertEquals(List.of("rule-a", "rule-d", "rule-e"),
+                running().stream().map(PanoramaSimulator.Rule::name).toList());
+    }
+
+    @Test
+    void theDeleteOfTheLastRulesOfASectionIsProvenAndTheyCanBeCreatedAgain() {
+        ApprovedJob delete = job("job-1", Action.DELETE, NAMES.toArray(String[]::new));
+
+        assertEquals(JobStatus.DONE, run(delete));
+
+        assertEquals(List.of(), running());
+        statuses(delete, RuleStatus.PROVEN, RuleStatus.PROVEN, RuleStatus.PROVEN, RuleStatus.PROVEN,
+                RuleStatus.PROVEN);
+        assertEquals(Optional.empty(), panorama.configLockHolder(DG));
+
+        ApprovedJob create = new ApprovedJob("job-2", Action.CREATE, RuleChangeVendor.PALO_ALTO, "manager-1",
+                "credential-1", delete.settings(), Optional.of("job-1"), delete.batches());
+        assertEquals(JobStatus.DONE, run(create));
+
+        assertEquals(NAMES, running().stream().map(PanoramaSimulator.Rule::name).toList());
+        statuses(create, RuleStatus.PROVEN, RuleStatus.PROVEN, RuleStatus.PROVEN, RuleStatus.PROVEN,
+                RuleStatus.PROVEN);
+    }
+
+    @Test
+    void aFailedCommitOfTheDeleteOfAWholeSectionCanBeCommittedAgainOrTakenBack() {
+        for (Decision decision : List.of(Decision.COMMIT_AGAIN, Decision.TAKE_BACK)) {
+            restartSimulator(BEHAVIOUR);
+            ApprovedJob delete = job("job-1", Action.DELETE, NAMES.toArray(String[]::new));
+            panorama.fault(RuleChangeRequestKind.PAN_COMMIT, 1, SimFault.jobFails());
+            assertEquals(JobStatus.WAITING_FOR_PERSON, run(delete), decision.name());
+
+            records.decide("job-1", decision);
+            boolean again = decision == Decision.COMMIT_AGAIN;
+            assertEquals(again ? JobStatus.DONE : JobStatus.STOPPED, run(delete), decision.name());
+
+            RuleStatus end = again ? RuleStatus.PROVEN : RuleStatus.TAKEN_BACK;
+            statuses(delete, end, end, end, end, end);
+            assertEquals(again ? List.of() : NAMES, candidate().stream().map(PanoramaSimulator.Rule::name).toList());
+            assertEquals(Optional.empty(), panorama.configLockHolder(DG));
+        }
+    }
+
+    @Test
+    void aListedRuleOfASectionThatIsNotThereIsNeverWritten() {
+        ApprovedJob pre = job("job-1", Action.DELETE, "rule-b");
+        ApprovedRule listed = pre.batches().get(0).rules().get(0);
+        ApprovedJob job = new ApprovedJob("job-1", Action.DELETE, pre.vendor(), "manager-1", "credential-1",
+                pre.settings(), Optional.empty(), List.of(new ApprovedBatch(1, DG,
+                        List.of(new ApprovedRule(listed.uid(), listed.name(), "post", listed.contentDigest())))));
+
+        assertEquals(JobStatus.DONE, run(job));
+
+        statuses(job, RuleStatus.SKIPPED);
+        assertEquals("NOT_FOUND", records.note("job-1", 1, listed.uid()));
+        assertOnlyOurLockWasSent();
+    }
+
+    @Test
+    void aRuleInTheCandidateWhoseRunningSectionIsNotThereIsNeverWritten() {
+        ApprovedJob job = job("job-1", Action.DELETE, "rule-b");
+        panorama.fault(RuleChangeRequestKind.PAN_RULES_RUNNING, 1, SimFault.errorCode("7", "No such node"));
+
+        assertEquals(JobStatus.STOPPED, run(job));
+
+        assertEquals("DEVICE_GROUP_PENDING_CHANGES", records.reasons.get(records.reasons.size() - 1));
+        assertOnlyOurLockWasSent();
+    }
+
+    @Test
+    void aDisableEnableOrCreateThatTheRunningSectionDoesNotShowIsNeverProven() {
+        for (Scenario scenario : List.of(Scenario.DISABLE, Scenario.ENABLE, Scenario.CREATE)) {
+            Prepared prepared = prepared(scenario);
+            // Two running reads before the writes; the third is the proof of the pre rulebase.
+            panorama.fault(RuleChangeRequestKind.PAN_RULES_RUNNING,
+                    (int) count(RuleChangeRequestKind.PAN_RULES_RUNNING) + 3,
+                    SimFault.errorCode("7", "No such node"));
+
+            execute(prepared.engine());
+
+            assertEquals(List.of(), panorama.unfiredFaults(), scenario.name());
+            assertEquals(JobStatus.UNCLEAR, records.job("job-1"), scenario.name());
+            assertEquals("RUNNING_DIFFERS", records.reasons.get(records.reasons.size() - 1), scenario.name());
+            statuses(prepared.job(), RuleStatus.UNCLEAR, RuleStatus.UNCLEAR);
+        }
+    }
+
+    @Test
+    void aDeviceGroupThatDoesNotHoldTheListedRulesGetsNoRuleWrite() {
+        for (Action action : List.of(Action.DISABLE, Action.ENABLE, Action.DELETE)) {
+            restartSimulator(BEHAVIOUR);
+            panorama.deviceGroup("DG-OTHER");
+            if (action == Action.ENABLE) {
+                assertEquals(JobStatus.DONE, run(job("job-0", Action.DISABLE, "rule-b")));
+            }
+            int before = changingRequests().size();
+            ApprovedJob right = action == Action.ENABLE ? jobFrom("job-1", action, "job-0", "rule-b")
+                    : job("job-1", action, "rule-b");
+            for (String group : List.of("DG-OTHER", "DG-NOBODY")) {
+                ApprovedJob wrong = new ApprovedJob(group, action, right.vendor(), "manager-1", "credential-1",
+                        right.settings(), right.sourceJobId(),
+                        List.of(new ApprovedBatch(1, group, right.batches().get(0).rules())));
+                JobStatus end = run(wrong);
+                // A group the manager does not know is refused at the lock; one without the rules skips every rule.
+                assertEquals(group.equals("DG-OTHER") ? JobStatus.DONE : JobStatus.STOPPED, end, action.name());
+            }
+            assertEquals(List.of(RuleChangeRequestKind.PAN_LOCK_ADD, RuleChangeRequestKind.PAN_LOCK_REMOVE,
+                    RuleChangeRequestKind.PAN_LOCK_ADD),
+                    changingRequests().stream().skip(before).map(SimulatedManager.Request::kind).toList(),
+                    action.name());
+        }
+    }
+
+    private void assertOnlyOurLockWasSent() {
+        assertEquals(List.of(RuleChangeRequestKind.PAN_LOCK_ADD, RuleChangeRequestKind.PAN_LOCK_REMOVE),
+                changingRequests().stream().map(SimulatedManager.Request::kind).toList());
     }
 
     // ---- refusals before anything is changed ----------------------------------------------------------------------
@@ -1072,7 +1218,7 @@ class PanRunDriverTest {
         List<ApprovedRule> rules = new ArrayList<>();
         for (String name : names) {
             PanoramaSimulator.Rule rule = now.stream().filter(r -> r.name().equals(name)).findFirst().orElseThrow();
-            rules.add(new ApprovedRule(rule.uuid(), name, "pre",
+            rules.add(new ApprovedRule(rule.uuid(), name, section,
                     PanRule.fromStoredCopy(rule.xml(), 0).comparisonDigest().orElseThrow()));
         }
         return new ApprovedJob(id, action, RuleChangeVendor.PALO_ALTO, "manager-1", "credential-1",
@@ -1146,11 +1292,11 @@ class PanRunDriverTest {
     }
 
     private List<PanoramaSimulator.Rule> running() {
-        return panorama.running(DG, PanoramaSimulator.PRE);
+        return panorama.running(DG, section);
     }
 
     private List<PanoramaSimulator.Rule> candidate() {
-        return panorama.candidate(DG, PanoramaSimulator.PRE);
+        return panorama.candidate(DG, section);
     }
 
     private List<Boolean> disabled() {

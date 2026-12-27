@@ -109,13 +109,39 @@ final class PanAnswers {
         return List.copyOf(found);
     }
 
+    /** The candidate's whole rulebase: a section that is not there is answered like a rule that is not there. */
+    static List<PanRule> candidateRulebase(Element response) {
+        return noSuchCandidateNode(response) ? List.of() : rulebase(response);
+    }
+
+    /**
+     * Whether the text of an error answer is the running view's "that node is not there" and nothing else (real Panorama,
+     * 2026-12-27). Only the read of a whole rulebase asks.
+     */
+    static boolean noSuchNode(String errorText) {
+        String text = errorText.strip();
+        if (text.endsWith(".")) {
+            text = text.substring(0, text.length() - 1);
+        }
+        return "No such node".equalsIgnoreCase(text);
+    }
+
+    /** Success with code 7 and a blank result is the candidate's "that node is not there". */
+    private static boolean noSuchCandidateNode(Element response) {
+        if (!"7".equals(response.getAttribute("code"))) {
+            return false;
+        }
+        Element result = result(response);
+        return PanXml.children(result).isEmpty() && result.getTextContent().isBlank();
+    }
+
     /** One rule by name. Success with code 7 and nothing in it is the candidate's "no such rule". */
     static Function<Element, Optional<PanRule>> rule(String name) {
         return response -> {
             Element result = result(response);
             List<Element> entries = PanXml.children(result);
             if (entries.isEmpty()) {
-                if ("7".equals(response.getAttribute("code")) && result.getTextContent().isBlank()) {
+                if (noSuchCandidateNode(response)) {
                     return Optional.empty();
                 }
                 throw new PanXml.Unreadable();
