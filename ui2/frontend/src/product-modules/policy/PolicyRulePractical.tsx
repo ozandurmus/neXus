@@ -1,9 +1,9 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { Alert, Box, Button, FormControlLabel, Switch, ToggleButton, ToggleButtonGroup, Typography } from "@mui/material";
 import type { RuleTighteningResult } from "../../auth/adminApi";
 import { downloadText } from "../../ui-kit/csv";
 import { m3 } from "../../theme/m3Theme";
-import { RulesTable, combinationWords, counted, seenCsv } from "./PolicyRuleTable";
+import { RulesTable, combinationWords, counted, seenCsv, type Ticks } from "./PolicyRuleTable";
 
 export type Practical = NonNullable<RuleTighteningResult["practical"]>;
 export type Finding = Practical["findings"][number];
@@ -97,7 +97,9 @@ export function ProposalChoice({ practical, view, disabled, onView }: {
 const LEVEL_FILES: Readonly<Record<LevelId, string>> = { EXACT_CLEAN: "narrower-rules-exact-without-noise.csv", FEWEST: "narrower-rules-fewest.csv" };
 
 /** A further level: what it covers and opens, and its rules. Its findings and switches are those of the practical proposal. */
-export function LevelProposal({ level, countMapped, busy }: { readonly level: Level; readonly countMapped: boolean; readonly busy: boolean }) {
+export function LevelProposal({ level, countMapped, busy, ticks, action }: {
+  readonly level: Level; readonly countMapped: boolean; readonly busy: boolean; readonly ticks?: Ticks; readonly action?: ReactNode;
+}) {
   const { rules, replay, reasons } = level;
   const id = level.id as LevelId;
   const times = (count: number) => countMapped ? plural(count, "time seen", "times seen") : plural(count, "log row", "log rows");
@@ -108,9 +110,10 @@ export function LevelProposal({ level, countMapped, busy }: { readonly level: Le
     {reasons.map(code => <Alert key={code} severity="warning" sx={{ mt: 1 }}>{levelReason(code)}</Alert>)}
     {rules.length > 0 && <>
       <Typography variant="subtitle2" sx={{ mt: 1.5 }}>{rulesWord(rules.length)}</Typography>
-      <RulesTable key={id} rules={rules} seenColumns={{ countMapped, unobserved: true }} />
+      <RulesTable key={id} rules={rules} seenColumns={{ countMapped, unobserved: true }} ticks={ticks} />
       <Button size="small" variant="outlined" sx={{ mt: 1 }} disabled={busy}
         onClick={() => downloadText(LEVEL_FILES[id], seenCsv(rules, countMapped, true))}>Export rules (CSV)</Button>
+      {action}
     </>}
     <Typography variant="body2" sx={{ mt: 1 }}>{LEVEL_NAMES[id]} rules are exported as CSV for now; only exact rules can be sent to approval.</Typography>
   </>;
@@ -166,9 +169,10 @@ export function replayWords({ learnedDays, replayedDays, exactCut, practicalCut 
 }
 
 /** The practical proposal: what was changed, with a switch for each finding, and the rules that result. */
-export function PracticalProposal({ practical, off, countMapped, busy, words, onSwitch, onApply }: {
+export function PracticalProposal({ practical, off, countMapped, busy, words, onSwitch, onApply, ticks, action }: {
   readonly practical: Practical; readonly off: ReadonlySet<string>; readonly countMapped: boolean; readonly busy: boolean;
   readonly words: (code: string) => string; readonly onSwitch: (id: string, on: boolean) => void; readonly onApply: (off: readonly string[]) => void;
+  readonly ticks?: Ticks; readonly action?: ReactNode;
 }) {
   const { findings, rules, replay, reasons } = practical;
   const changed = findings.some(f => off.has(f.id) === f.applied);
@@ -188,9 +192,10 @@ export function PracticalProposal({ practical, off, countMapped, busy, words, on
     {reasons.map(code => <Alert key={code} severity="warning" sx={{ mt: 1 }}>{words(code)}</Alert>)}
     {rules.length > 0 && <>
       <Typography variant="subtitle2" sx={{ mt: 1.5 }}>{rulesWord(rules.length)}</Typography>
-      <RulesTable rules={rules} seenColumns={{ countMapped, unobserved: true }} />
+      <RulesTable rules={rules} seenColumns={{ countMapped, unobserved: true }} ticks={ticks} />
       <Button size="small" variant="outlined" sx={{ mt: 1 }} disabled={busy}
         onClick={() => downloadText("narrower-rules-practical.csv", seenCsv(rules, countMapped, true))}>Export rules (CSV)</Button>
+      {action}
     </>}
     <Typography variant="body2" sx={{ mt: 1 }}>Practical rules are exported as CSV for now; only exact rules can be sent to approval.</Typography>
   </>;

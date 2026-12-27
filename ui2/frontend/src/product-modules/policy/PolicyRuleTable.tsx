@@ -36,6 +36,8 @@ function Entries({ values, label }: { readonly values: readonly string[] | null;
 }
 
 export interface Ticks {
+  /** What a tick does, as the column says it. */
+  readonly word?: "Send" | "Write";
   readonly unticked: ReadonlySet<number>; readonly onTick: (position: number, on: boolean) => void; readonly onAll: () => void;
 }
 
@@ -57,7 +59,7 @@ export function RulesTable({ rules, ticks, seenColumns }: {
   return <Box sx={{ overflow: "auto", maxHeight: 440, mt: 0.5 }}><Table size="small" stickyHeader aria-label="Proposed rules">
     <TableHead><TableRow>{ticks && <TableCell padding="checkbox" sx={{ whiteSpace: "nowrap" }}>
       <Checkbox size="small" checked={ticked === rules.length} indeterminate={ticked > 0 && ticked < rules.length}
-        inputProps={{ "aria-label": "Send all rules" }} onChange={ticks.onAll} />Send</TableCell>}
+        inputProps={{ "aria-label": `${ticks.word ?? "Send"} all rules` }} onChange={ticks.onAll} />{ticks.word ?? "Send"}</TableCell>}
       {["#", "Source", "Destination", "Service"].map(t => <TableCell key={t}>{t}</TableCell>)}
       {seenColumns && <>
         <TableCell align="right" sortDirection={sort ?? false} sx={{ whiteSpace: "nowrap" }}>
@@ -67,7 +69,7 @@ export function RulesTable({ rules, ticks, seenColumns }: {
         {seenColumns.unobserved && <TableCell align="right" sx={{ whiteSpace: "nowrap" }}>Not seen before</TableCell>}
       </>}</TableRow></TableHead>
     <TableBody>{rows.map(({ rule, position }) => <TableRow key={position}>
-      {ticks && <TableCell padding="checkbox"><Checkbox size="small" checked={!ticks.unticked.has(position)} inputProps={{ "aria-label": `Send rule ${position}` }}
+      {ticks && <TableCell padding="checkbox"><Checkbox size="small" checked={!ticks.unticked.has(position)} inputProps={{ "aria-label": `${ticks.word ?? "Send"} rule ${position}` }}
         onChange={e => ticks.onTick(position, e.target.checked)} /></TableCell>}
       <TableCell sx={{ verticalAlign: "top" }}>{position}</TableCell>
       {([["sources", rule.source], ["destinations", rule.destination], ["services", rule.service]] as const).map(([name, cell]) =>

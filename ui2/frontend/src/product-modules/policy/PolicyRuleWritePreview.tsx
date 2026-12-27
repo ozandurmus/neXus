@@ -1,0 +1,215 @@
+import { useRef, useState } from "react";
+import { Alert, Box, Button, Dialog, DialogActions, DialogContent, DialogTitle, Table, TableBody, TableCell, TableHead, TableRow, TextField, Typography } from "@mui/material";
+import { previewRuleWrite, type RuleWriteEntry, type RuleWriteLevel, type RuleWritePreview, type RuleWriteRule } from "../../auth/adminApi";
+import { formatStamp, relativeAge } from "../../ui-kit/time";
+import { m3 } from "../../theme/m3Theme";
+import { isPolicyBusy, POLICY_BUSY_MESSAGE } from "./policyBusy";
+
+/**
+ * "Write these rules": what writing the ticked rules of one narrowing level would do (PO decision 2026-12-27, policy editing engine).
+ * A page only: the file is computed again on the server, nothing is stored or sent to a manager, and the write button stays off.
+ */
+const LEVEL_NAMES: Readonly<Record<RuleWriteLevel, string>> = { EXACT: "Exact", EXACT_CLEAN: "Exact without noise", PRACTICAL: "Practical", FEWEST: "Fewest rules" };
+const NUMBER = /^[A-Za-z0-9_/.:-]{1,40}$/;
+/** How many entries a cell, and how many new objects, are shown before they are opened. */
+const FIRST_ENTRIES = 5, FIRST_OBJECTS = 20;
+
+const FAILURES: Readonly<Record<string, string>> = {
+  ADMIN_REQUIRED: "Your role may not upload a log.",
+  RESULT_CHANGED: "The result is no longer the one you chose from. Run the analysis again.",
+  REQUEST_NUMBER_INVALID: "The OCO number was not accepted.",
+  POSITIONS_INVALID: "The ticked rules were not accepted. Run the analysis again, or tick fewer rules.",
+  LEVEL_INVALID: "The choice was not accepted. Run the analysis again.",
+  NO_PROPOSED_RULES: "This log gives no rules at this level.",
+  BROAD_RULE_GONE: "The broad rule is no longer in the stored policy.",
+  ORDER_NOT_POSSIBLE: "These rules cannot be prepared for writing as they are.",
+  POLICY_NOT_FOUND: "No stored collection of this policy was found.",
+};
+function failureWords(failure: unknown): string {
+  const { status, body } = failure as { status?: number; body?: { code?: string; error?: string } };
+  if (isPolicyBusy(failure)) return POLICY_BUSY_MESSAGE;
+  const words = FAILURES[body?.code ?? body?.error ?? ""];
+  if (words) return words;
+  if (status === 403) return FAILURES.ADMIN_REQUIRED;
+  return status === 429 ? "Another analysis is running. Retry shortly."
+    : status === 0 ? "The request timed out. Nothing was stored; try again."
+    : "The preview could not be made. Run the analysis again.";
+}
+
+const readable = (answer: RuleWritePreview | null | undefined) => !!answer?.plan && !!answer.anchor && !!answer.policy
+  && [answer.plan.rules, answer.plan.labels, answer.plan.newObjects, answer.plan.warnings, answer.plan.refusals].every(Array.isArray)
+  && answer.plan.rules.every(r => [r.source, r.destination, r.service].every(Array.isArray));
+
+type Proof = { readonly verdict: "INSIDE" | "WIDER" | "CANNOT_TELL" | null; readonly reason: string };
+/** Whether the new rule is proven not wider than the old one; without an answer the page never says it is. */
+export function proofOf(rule: RuleWriteRule): Proof {
+  const value = rule.notWider;
+  if (value === undefined || value === null) return { verdict: null, reason: "" };
+  const holder = typeof value === "object" ? value : null;
+  const verdict = holder ? holder.verdict : value;
+  const reason = holder?.reason ?? holder?.why ?? rule.notWiderReason ?? "";
+  return { verdict: verdict === "INSIDE" || verdict === "WIDER" ? verdict : "CANNOT_TELL", reason };
+}
+const withReason = (words: string, reason: string) => reason ? `${words}: ${reason}` : words;
+function checkWords(rule: RuleWriteRule): string {
+  const { verdict, reason } = proofOf(rule);
+  const proof = verdict === null ? "Not checked yet" : verdict === "INSIDE" ? "Not wider than the old rule"
+    : verdict === "WIDER" ? withReason("Refused, wider than the old rule", reason) : withReason("Not proven", reason);
+  if (rule.state === "ALREADY_THERE") return `Already there, not written again. ${proof}`;
+  return rule.state === "TO_WRITE" ? proof : `Not proven: an object could not be decided. ${proof === "Not checked yet" ? "" : proof}`.trim();
+}
+
+const plural = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`;
+const ruleName = (number: number | null | undefined, name: string | null | undefined) => number ? `rule ${number}` : `rule ${name || "UNKNOWN"}`;
+
+/** A rule that would be written: to write, and not refused as wider than the old one. */
+const written = (rule: RuleWriteRule) => rule.state === "TO_WRITE" && proofOf(rule).verdict !== "WIDER";
+
+/** The one sentence: what would be written, and what it uses. */
+export function summaryWords(preview: RuleWritePreview): string {
+  const { plan, anchor } = preview;
+  const toWrite = plan.rules.filter(written).length;
+  const there = plan.rules.filter(r => r.state === "ALREADY_THERE").length;
+  const refused = plan.rules.filter(r => r.state === "TO_WRITE" && proofOf(r).verdict === "WIDER").length;
+  const open = plan.rules.filter(r => r.state === "CANNOT_TELL").length;
+  const used = new Set(plan.rules.flatMap(r => [...r.source, ...r.destination, ...r.service])
+    .flatMap(e => e.state === "FOUND" ? [e.name ?? ""] : e.state === "SAME" ? e.anchorObjects : []));
+  return [`${plural(toWrite, "rule", "rules")} above ${ruleName(anchor.number, anchor.name)}`,
+    plural(plan.newObjects.length, "new object", "new objects"), `${plural(used.size, "existing one", "existing ones")} used`,
+    ...(there ? [`${plural(there, "rule is", "rules are")} already there`] : []),
+    ...(open ? [`${plural(open, "rule is", "rules are")} not proven`] : []),
+    ...(refused ? [`${plural(refused, "rule is", "rules are")} refused`] : [])].join(", ");
+}
+
+const muted = { color: m3.onSurfaceVar };
+const Mark = ({ children }: { readonly children: string }) =>
+  <Box component="span" sx={{ ...muted, fontSize: 11.5, ml: 0.5, border: `1px solid ${m3.outlineVar}`, borderRadius: 1, px: 0.5, whiteSpace: "nowrap" }}>{children}</Box>;
+
+interface Shown { readonly name: string; readonly mark: string; readonly why?: string }
+const shown = (entry: RuleWriteEntry): Shown[] => entry.state === "SAME"
+  ? entry.anchorObjects.map(name => ({ name, mark: "exists" }))
+  : [{ name: entry.name ?? entry.value ?? "UNKNOWN", mark: entry.state === "FOUND" ? "exists" : entry.state === "NEW" ? "new" : "not proven",
+    why: entry.state === "CANNOT_TELL" ? entry.why ?? undefined : undefined }];
+
+function Cell({ entries, label }: { readonly entries: readonly RuleWriteEntry[]; readonly label: string }) {
+  const [all, setAll] = useState(false);
+  const items = entries.flatMap(shown);
+  const more = items.length - FIRST_ENTRIES;
+  return <>{(all ? items : items.slice(0, FIRST_ENTRIES)).map((item, i) => <Box key={i} sx={{ overflowWrap: "anywhere" }}>
+    {item.name}<Mark>{item.mark}</Mark>{item.why && <Typography variant="caption" display="block" sx={muted}>{item.why}</Typography>}</Box>)}
+    {more > 0 && <Button size="small" sx={{ p: 0, minWidth: 0 }} aria-expanded={all} aria-label={`${all ? "Show fewer" : `+${more} more`} ${label}`}
+      onClick={() => setAll(!all)}>{all ? "Show fewer" : `+${more} more`}</Button>}</>;
+}
+
+const cellSx = { verticalAlign: "top" } as const;
+
+function Preview({ preview }: { readonly preview: RuleWritePreview }) {
+  const [allObjects, setAllObjects] = useState(false);
+  const { plan, anchor } = preview;
+  const label = plan.labels.find(l => l.anchorUid === anchor.uid);
+  const old = ruleName(anchor.number, anchor.name);
+  const wider = plan.rules.flatMap(r => proofOf(r).verdict === "WIDER"
+    ? [withReason(`Refused: ${r.name} would be wider than the old rule`, proofOf(r).reason)] : []);
+  const refusals = [...wider, ...plan.refusals.map(n => `Refused: ${n.text}`)];
+  const warnings = plan.warnings.map(n => n.text);
+  const objects = allObjects ? plan.newObjects : plan.newObjects.slice(0, FIRST_OBJECTS);
+  const moreObjects = plan.newObjects.length - FIRST_OBJECTS;
+  return <>
+    <Typography sx={{ mt: 1.5, fontWeight: 600 }}>{summaryWords(preview)}</Typography>
+    {refusals.length + warnings.length > 0 && <Alert severity="warning" sx={{ mt: 1 }}>
+      <Typography variant="subtitle2">Look first</Typography>
+      <Box component="ul" aria-label="Look first" sx={{ m: 0, pl: 2.5 }}>
+        {[...refusals, ...warnings].map((text, i) => <li key={i}><Typography variant="body2">{text}</Typography></li>)}</Box>
+    </Alert>}
+    <Box sx={{ overflow: "auto", maxHeight: 440, mt: 1 }}><Table size="small" stickyHeader aria-label="Rules to write">
+      <TableHead><TableRow>{["Place", "Name", "Source", "Destination", "Service", "Comment", "Check"].map(t => <TableCell key={t}>{t}</TableCell>)}</TableRow></TableHead>
+      <TableBody>
+        {plan.rules.map((rule, i) => <TableRow key={i}>
+          <TableCell sx={cellSx}>Above {ruleName(rule.place?.number, rule.place?.name)}</TableCell>
+          <TableCell sx={{ ...cellSx, overflowWrap: "anywhere" }}>{rule.name}</TableCell>
+          {([["sources", rule.source], ["destinations", rule.destination], ["services", rule.service]] as const).map(([name, entries]) =>
+            <TableCell key={name} sx={{ ...cellSx, minWidth: 130 }}><Cell entries={entries} label={`${name} of ${rule.name}`} /></TableCell>)}
+          <TableCell sx={{ ...cellSx, overflowWrap: "anywhere" }}>{rule.comment}</TableCell>
+          <TableCell sx={{ ...cellSx, minWidth: 130 }}>{checkWords(rule)}</TableCell>
+        </TableRow>)}
+        <TableRow data-old-rule sx={{ bgcolor: m3.scHigh }}>
+          <TableCell sx={cellSx}>{anchor.number ? `Rule ${anchor.number}` : "Old rule"}</TableCell>
+          <TableCell sx={{ ...cellSx, overflowWrap: "anywhere" }}>{anchor.name || "No name"}</TableCell>
+          <TableCell sx={cellSx} colSpan={3}>Old rule, stays as it is</TableCell>
+          <TableCell sx={{ ...cellSx, overflowWrap: "anywhere" }}>{label ? <>{label.comment}{label.changed && <Mark>label added</Mark>}</> : "As today"}</TableCell>
+          <TableCell sx={cellSx}>{label?.changed ? "Only the comment changes" : "Nothing changes"}</TableCell>
+        </TableRow>
+      </TableBody>
+    </Table></Box>
+    <Box sx={{ display: "grid", gridTemplateColumns: { xs: "minmax(0, 1fr)", md: "minmax(0, 1fr) minmax(0, 1fr)" }, gap: 2, mt: 2 }}>
+      <Box>
+        <Typography variant="subtitle2">New objects ({plan.newObjects.length})</Typography>
+        {plan.newObjects.length === 0 ? <Typography variant="body2">No new object is needed.</Typography>
+          : <Table size="small" aria-label="New objects"><TableHead><TableRow>{["Name", "Type", "Value"].map(t => <TableCell key={t}>{t}</TableCell>)}</TableRow></TableHead>
+            <TableBody>{objects.map(o => <TableRow key={o.name}>{[o.name, o.type, o.value].map((v, i) => <TableCell key={i} sx={{ overflowWrap: "anywhere" }}>{v}</TableCell>)}</TableRow>)}</TableBody></Table>}
+        {moreObjects > 0 && <Button size="small" aria-expanded={allObjects} onClick={() => setAllObjects(!allObjects)}>{allObjects ? "Show fewer" : `+${moreObjects} more`}</Button>}
+      </Box>
+      <Box>
+        <Typography variant="subtitle2">What happens to {old}</Typography>
+        <Typography variant="body2">It stays enabled below the new rules. You disable it later, when its hits have stopped.</Typography>
+        <Typography variant="body2" sx={{ mt: 1 }}>The rules would be published, not installed. Installation is done by a person.</Typography>
+      </Box>
+    </Box>
+  </>;
+}
+
+export interface WriteChoice {
+  readonly policy: string; readonly ruleId: string; readonly file: File; readonly mapping: Record<string, string>;
+  readonly level: RuleWriteLevel; readonly positions: readonly number[]; readonly total: number;
+  readonly resultSha256: string; readonly collectedAt?: string;
+}
+
+function WriteDialog({ choice, onClose }: { readonly choice: WriteChoice; readonly onClose: () => void }) {
+  const { policy, ruleId, file, mapping, level, positions, total, resultSha256, collectedAt } = choice;
+  const [number, setNumber] = useState(""), [busy, setBusy] = useState(false), [error, setError] = useState("");
+  const [preview, setPreview] = useState<RuleWritePreview | null>(null);
+  const asking = useRef(false);
+  const fits = NUMBER.test(number);
+  const show = async () => {
+    if (asking.current || !fits) return;
+    asking.current = true;
+    setBusy(true); setError(""); setPreview(null);
+    try {
+      const answer = await previewRuleWrite(policy, ruleId, file, mapping, { level, positions, requestNumber: number, resultSha256 });
+      if (readable(answer)) setPreview(answer); else setError("The answer could not be read.");
+    } catch (failure) { setError(failureWords(failure)); }
+    finally { asking.current = false; setBusy(false); }
+  };
+  const stored = preview?.dataTime ?? collectedAt;
+  const toWrite = preview ? preview.plan.rules.filter(written).length : positions.length;
+  return <Dialog open onClose={() => { if (!busy) onClose(); }} fullWidth maxWidth="xl" aria-labelledby="rule-write-title">
+    <DialogTitle id="rule-write-title">Preview: rules to write</DialogTitle>
+    <DialogContent>
+      <Typography variant="body2" sx={muted}>{preview ? `${preview.policy.name} · ` : ""}
+        {stored ? `Stored policy of ${formatStamp(stored)} (${relativeAge(stored)})` : "Age of the stored policy: UNKNOWN"} · {LEVEL_NAMES[level]}, {positions.length} of {plural(total, "rule", "rules")} ticked</Typography>
+      <Box component="form" sx={{ display: "flex", gap: 1.5, flexWrap: "wrap", alignItems: "flex-start", mt: 1.5 }}
+        onSubmit={e => { e.preventDefault(); void show(); }}>
+        <TextField size="small" label="OCO number" required autoFocus disabled={busy} value={number} error={number !== "" && !fits}
+          helperText="1 to 40 letters, digits or _ / . : -" onChange={e => { setNumber(e.target.value); setPreview(null); setError(""); }} />
+        <Button type="submit" size="small" variant="contained" sx={{ mt: 0.5 }} disabled={busy || !fits}>Show the preview</Button>
+      </Box>
+      {busy && <Typography role="status" variant="body2" sx={{ mt: 1 }}>Preparing… the file is uploaded and calculated again, which may take several minutes.</Typography>}
+      {error && <Alert severity="error" sx={{ mt: 1 }}>{error}</Alert>}
+      {preview && <Preview preview={preview} />}
+    </DialogContent>
+    <DialogActions sx={{ flexWrap: "wrap", gap: 1 }}>
+      <Typography id="rule-write-off" variant="body2" sx={{ ...muted, mr: "auto", pl: 2 }}>Writing is not switched on yet. This page only shows what would be written.</Typography>
+      <Button size="small" disabled={busy} onClick={onClose}>Close</Button>
+      <Button size="small" variant="contained" disabled aria-describedby="rule-write-off">Write {plural(toWrite, "rule", "rules")}</Button>
+    </DialogActions>
+  </Dialog>;
+}
+
+/** The button beside the export of one level, and its dialog. `choice` is what is ticked now. */
+export function WriteRulesButton({ choice, disabled }: { readonly choice: WriteChoice; readonly disabled?: boolean }) {
+  const [open, setOpen] = useState<WriteChoice | null>(null);
+  return <>
+    <Button size="small" variant="outlined" sx={{ mt: 1, ml: 1 }} disabled={disabled || choice.positions.length === 0} onClick={() => setOpen(choice)}>Write these rules…</Button>
+    {open && <WriteDialog choice={open} onClose={() => setOpen(null)} />}
+  </>;
+}

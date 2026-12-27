@@ -7,7 +7,8 @@ import { downloadText } from "../../ui-kit/csv";
 import { DYNAMIC_PORTS_WARNING, NarrowingChoice, openCellsWarning, readNarrowing, wholeNumber, writesDynamicPorts } from "./PolicyRuleNarrowing";
 import { RepliesBlock, readReplies, replyHeader } from "./PolicyRuleReplies";
 import { LevelProposal, PracticalProposal, ProposalChoice, readLevels, readPractical, type ProposalView } from "./PolicyRulePractical";
-import { RulesTable, seenCsv } from "./PolicyRuleTable";
+import { RulesTable, seenCsv, type Ticks } from "./PolicyRuleTable";
+import { WriteRulesButton, type WriteChoice } from "./PolicyRuleWritePreview";
 import { m3 } from "../../theme/m3Theme";
 
 /** The columns this analysis reads; the rule column is required, because a row counts only when the log itself names the rule. */
@@ -154,7 +155,7 @@ export function logDaysWords(days: number | null | undefined): string {
  * findings switched off for the practical proposal; it is not a column, so the send does not carry it.
  */
 interface Analysed { readonly id: number; readonly file: File; readonly mapping: Record<string, string>; readonly off: readonly string[]; readonly result: RuleTighteningResult }
-interface Target { readonly policy: string; readonly ruleId: string; readonly broadRule: string }
+interface Target { readonly policy: string; readonly ruleId: string; readonly broadRule: string; readonly vendor?: string }
 
 function SendToApproval({ analysed, target, option, positions, gaps, portsMayChange, runId, onSent }: {
   readonly analysed: Analysed; readonly target: Target; readonly option: Option; readonly positions: readonly number[]; readonly gaps: readonly string[];
@@ -277,6 +278,8 @@ function Result({ analysed, target, busy, view, onView, onLeaveOut, onApply }: {
   const [option, setOption] = useState<Option>("several");
   const [unticked, setUnticked] = useState<ReadonlySet<number>>(() => new Set());
   const [runId, setRunId] = useState("");
+  /** The unticked rules of the practical proposal and of the further levels, for writing; the exact ones are `unticked`. */
+  const [notWritten, setNotWritten] = useState<Readonly<Record<string, ReadonlySet<number>>>>({});
   const several = result.proposedRules ?? [], one = result.singleRule;
   const chosen = narrowing?.options.find(o => o.available && o.id === selected);
   // Without choices, and with the option that narrows everything, the view and the send are those of the exact result.
@@ -292,6 +295,25 @@ function Result({ analysed, target, busy, view, onView, onLeaveOut, onApply }: {
   const positions = several.map((_r, i) => i + 1).filter(p => !unticked.has(p));
   const exported = ticking ? positions.length : rules.length;
   const tick = (position: number, on: boolean) => setUnticked(prev => { const next = new Set(prev); if (on) next.delete(position); else next.add(position); return next; });
+  // Writing is prepared for Check Point; an answer without the digest of its levels cannot be previewed.
+  const writable = target.vendor === "CP" && !!result.levelsSha256;
+  const writeRules = isPractical ? practical?.rules ?? [] : level ? level.rules : several;
+  const skipped: ReadonlySet<number> = isExactView ? unticked : notWritten[shownView] ?? new Set();
+  const writePositions = writeRules.map((_r, i) => i + 1).filter(p => !skipped.has(p));
+  const skip = (next: ReadonlySet<number>) => setNotWritten(prev => ({ ...prev, [shownView]: next }));
+  const levelTicks: Ticks | undefined = writable ? {
+    word: "Write", unticked: skipped,
+    onTick: (position, on) => { const next = new Set(skipped); if (on) next.delete(position); else next.add(position); skip(next); },
+    onAll: () => skip(new Set(writePositions.length === writeRules.length ? writePositions : [])),
+  } : undefined;
+  const writeChoice: WriteChoice = {
+    policy: target.policy, ruleId: target.ruleId, file: analysed.file,
+    mapping: { ...analysed.mapping, practical: "true", ...(analysed.off.length ? { practicalOff: analysed.off.join(",") } : {}) },
+    level: isPractical ? "PRACTICAL" : level ? level.id as "EXACT_CLEAN" | "FEWEST" : "EXACT",
+    positions: writePositions, total: writeRules.length, resultSha256: result.levelsSha256 ?? "", collectedAt: result.collectedAt,
+  };
+  const otherVendor = target.vendor !== "CP" && <Typography variant="caption" display="block" sx={{ mt: 0.5, color: m3.onSurfaceVar }}>Writing rules is prepared for Check Point first.</Typography>;
+  const writeButton = (disabled: boolean) => writable ? <WriteRulesButton key={shownView} choice={writeChoice} disabled={disabled} /> : otherVendor;
   const available = narrowing?.options.filter(o => o.available) ?? [];
   const leftOut = replies?.leftOut === true || gaps.includes("UNANSWERED_LEFT_OUT");
   const statusWords = (!exact && available.length > 0 ? choiceStatusWords(result.status, part !== undefined, available.some(o => !o.exact)) : undefined)
@@ -306,11 +328,12 @@ function Result({ analysed, target, busy, view, onView, onLeaveOut, onApply }: {
       : couldAsk && <Typography variant="caption" display="block" sx={{ mt: 1, color: m3.onSurfaceVar }}>Map the reply packets column to see destinations that never answered.</Typography>}
     {practical && <ProposalChoice practical={practical} view={shownView} disabled={busy} onView={onView} />}
     {practical && isPractical && <>
-      <PracticalProposal practical={practical} off={off} countMapped={countMapped} busy={busy} words={reasonWords} onSwitch={switchFinding} onApply={onApply} />
+      <PracticalProposal practical={practical} off={off} countMapped={countMapped} busy={busy} words={reasonWords} onSwitch={switchFinding} onApply={onApply}
+        ticks={levelTicks} action={writeButton(busy)} />
       {result.placement && <Typography variant="body2" sx={{ mt: 1 }}>Where to write them: {result.placement}</Typography>}
     </>}
     {level && <>
-      <LevelProposal level={level} countMapped={countMapped} busy={busy} />
+      <LevelProposal level={level} countMapped={countMapped} busy={busy} ticks={levelTicks} action={writeButton(busy)} />
       {result.placement && <Typography variant="body2" sx={{ mt: 1 }}>Where to write them: {result.placement}</Typography>}
     </>}
     {isExactView && narrowing && <NarrowingChoice narrowing={narrowing} selected={chosen?.id ?? ""} onSelect={setSelected} />}
@@ -325,12 +348,14 @@ function Result({ analysed, target, busy, view, onView, onLeaveOut, onApply }: {
       </RadioGroup>}
       <Typography variant="subtitle2" sx={{ mt: 1 }}>{rules.length === 1 ? "1 rule" : `${rules.length} rules`}{ticking && positions.length < several.length ? `, ${positions.length} ticked` : ""}</Typography>
       <RulesTable key={`${option}-${selected}`} rules={rules} seenColumns={practical ? { countMapped, unobserved: false } : undefined}
-        ticks={ticking ? { unticked, onTick: tick, onAll: () => setUnticked(new Set(positions.length === several.length ? positions : [])) } : undefined} />
+        ticks={ticking || (writable && exact && option === "several") ? { word: ticking ? "Send" : "Write", unticked, onTick: tick, onAll: () => setUnticked(new Set(positions.length === several.length ? positions : [])) } : undefined} />
       <Button size="small" variant="outlined" sx={{ mt: 1 }} disabled={ticking && exported === 0}
         onClick={() => downloadText("narrower-rules.csv", practical
           ? seenCsv(exact && option === "several" ? several : rules, countMapped, false, ticking ? positions : undefined)
           : tighteningCsv(rules, ticking ? positions : undefined))}>
         {exported < rules.length ? `Export ${exported} of ${rules.length} rules (CSV)` : "Export rules (CSV)"}</Button>
+      {exact && option === "several" ? writeButton(busy) : writable
+        ? <Typography variant="caption" display="block" sx={{ mt: 0.5, color: m3.onSurfaceVar }}>Writing is prepared for the several rules that narrow everything.</Typography> : otherVendor}
       {canSend && exact && <SendToApproval analysed={analysed} target={target} option={option} positions={positions} gaps={gaps} portsMayChange={portsMayChange} runId={runId} onSent={setRunId} />}
       {canSend && part && <Typography variant="caption" display="block" sx={{ mt: 0.5, color: m3.onSurfaceVar }}>Only the option that narrows everything can be sent to approval for now.</Typography>}
       {result.placement && <Typography variant="body2" sx={{ mt: 1 }}>Where to write them: {result.placement}</Typography>}
@@ -345,7 +370,7 @@ function Result({ analysed, target, busy, view, onView, onLeaveOut, onApply }: {
  * the chosen rules are stored only when they are sent to approval. Nothing contacts a device or enters a change list. Shown only when
  * the server says this user may upload a log.
  */
-export function PolicyRuleTightening({ policy, ruleId, ruleName }: { readonly policy: string; readonly ruleId: string; readonly ruleName?: string }) {
+export function PolicyRuleTightening({ policy, ruleId, ruleName, vendor }: { readonly policy: string; readonly ruleId: string; readonly ruleName?: string; readonly vendor?: string }) {
   // The policy the server said this user may upload a log for; the role planes are wider than that permission.
   const [managed, setManaged] = useState<string | null>(null);
   const [open, setOpen] = useState(false), [file, setFile] = useState<File | null>(null), [headers, setHeaders] = useState<string[]>([]), [note, setNote] = useState("");
@@ -436,6 +461,6 @@ export function PolicyRuleTightening({ policy, ruleId, ruleName }: { readonly po
     {busy && <Typography role="status" variant="body2" sx={{ mt: 1 }}>Analysing… a large log may take several minutes.</Typography>}
     {error && <Alert severity="error" sx={{ mt: 1 }}>{error}</Alert>}
     {/* Hidden while it is computed again: the old rules, export and send must not be used. A new result starts with fresh choices. */}
-    {analysed && <div hidden={busy}><Result key={analysed.id} analysed={analysed} target={{ policy, ruleId, broadRule: ruleName || ruleId }} busy={busy} view={view} onView={setView} onLeaveOut={leaveOut} onApply={applyFindings} /></div>}
+    {analysed && <div hidden={busy}><Result key={analysed.id} analysed={analysed} target={{ policy, ruleId, broadRule: ruleName || ruleId, vendor }} busy={busy} view={view} onView={setView} onLeaveOut={leaveOut} onApply={applyFindings} /></div>}
   </Box>;
 }

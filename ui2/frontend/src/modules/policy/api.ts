@@ -1294,6 +1294,8 @@ export interface RuleTighteningResult {
   resultSha256?: string;
   /** True only when the server would accept a choice into a cleanup run from this user. */
   canSendToCleanup?: boolean;
+  /** Names the rules of every level; sent back with a write preview. */
+  levelsSha256?: string;
   /**
    * What narrowing only some of the cells gives. It may come without `proposedRules`. The option marked `exact` is the result above;
    * in the rules of the others a null cell stays exactly as in the rule today.
@@ -1344,6 +1346,38 @@ export interface RuleTighteningResult {
 export function tightenRule(policy: string, ruleId: string, file: File, mapping: Record<string, string>): Promise<RuleTighteningResult> {
   const body = new FormData(); body.append("mapping", JSON.stringify({ ...mapping, ruleId })); body.append("file", file);
   return offlineMutation(`/api/v2/policy/policies/${encodeURIComponent(policy)}/rule-tightening`, "POST", body);
+}
+
+export type RuleWriteLevel = "EXACT" | "EXACT_CLEAN" | "PRACTICAL" | "FEWEST";
+/** One entry of a cell. SAME is the old rule's own cell, `anchorObjects` are its names. */
+export interface RuleWriteEntry {
+  state: "FOUND" | "NEW" | "SAME" | "CANNOT_TELL"; type?: string | null; value?: string | null; name?: string | null; anchorObjects: string[]; why?: string | null;
+}
+export interface RuleWriteRule {
+  state: "TO_WRITE" | "ALREADY_THERE" | "CANNOT_TELL"; name: string; comment: string;
+  source: RuleWriteEntry[]; destination: RuleWriteEntry[]; service: RuleWriteEntry[];
+  place?: { number: number | null; name: string | null };
+  /** The proof that the rule is not wider than the old one; absent while the server does not check it. */
+  notWider?: string | { verdict: string; reason?: string; why?: string } | null; notWiderReason?: string;
+}
+export interface RuleWriteNotice { code: string; text: string }
+/** What writing the chosen rules would do. Read only: nothing is stored or sent to a manager. */
+export interface RuleWritePreview {
+  vendor: string; policy: { id: string; name: string }; layer: string; dataTime?: string; level: RuleWriteLevel;
+  anchor: { uid: string; number: number | null; name: string | null };
+  plan: {
+    rules: RuleWriteRule[]; labels: { anchorUid: string; comment: string; changed: boolean }[];
+    newObjects: { name: string; type: string; value: string }[]; warnings: RuleWriteNotice[]; refusals: RuleWriteNotice[];
+  };
+}
+/** `mapping` is the one of the analysis; the server computes the rules again from the same file and refuses another result. */
+export function previewRuleWrite(policy: string, ruleId: string, file: File, mapping: Record<string, string>,
+  choice: { level: RuleWriteLevel; positions: readonly number[]; requestNumber: string; resultSha256: string }): Promise<RuleWritePreview> {
+  const body = new FormData();
+  body.append("mapping", JSON.stringify({ ...mapping, ruleId, level: choice.level, positions: choice.positions.join(","),
+    requestNumber: choice.requestNumber, resultSha256: choice.resultSha256 }));
+  body.append("file", file);
+  return offlineMutation(`/api/v2/policy/policies/${encodeURIComponent(policy)}/rule-tightening/write-preview`, "POST", body);
 }
 
 /** What the operator chose from one result; `positions` belong to SEVERAL only, `waitDays` absent means the server's default. */

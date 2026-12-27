@@ -306,7 +306,7 @@ export function InsightDetail({ policy, vendor, insightId, days, openRule, openO
     </Box>}
     {insight.insightType === "I6" && typeof counter.permissivenessScore === "number" && <Typography variant="body2" aria-label="Permissiveness evidence" sx={{ mt: 1 }}>
       Stored permissiveness: {String(counter.permissivenessLevel ?? "UNKNOWN")}, score {counter.permissivenessScore}. The reasons above are the ones the Hygiene view shows.</Typography>}
-    {insight.insightType === "I6" && insight.evidenceGrade !== "NOT_EVALUABLE" && insight.rules.length === 1 && <PolicyRuleTightening key={insight.rules[0].ruleId} policy={policy} ruleId={insight.rules[0].ruleId}
+    {insight.insightType === "I6" && insight.evidenceGrade !== "NOT_EVALUABLE" && insight.rules.length === 1 && <PolicyRuleTightening key={insight.rules[0].ruleId} policy={policy} vendor={vendor} ruleId={insight.rules[0].ruleId}
       ruleName={ruleLabel(insight.rules[0].number, insight.rules[0].name, undefined, { hash: true })} />}
     {insight.insightType === "I5" && <MergeEvidence insight={insight} vendor={vendor} />}
     {insight.insightType === "I7" && <ReorderEvidence insight={insight} detail={detail} />}
