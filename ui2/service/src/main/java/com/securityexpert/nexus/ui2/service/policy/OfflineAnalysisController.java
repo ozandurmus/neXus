@@ -146,7 +146,7 @@ public final class OfflineAnalysisController {
         }, sent -> {
             if (sent.result() == null) return refuse(new PolicyProposalService.Refusal(400, "PRACTICAL_NOT_SENDABLE",
                     "Only the exact proposal can be sent into a cleanup run."));
-            // A newer policy, another file or another maxRules gives other rules: a position would then name another rule.
+            // A newer policy, another file, maxRules or maxEntries gives other rules: a position would then name another rule.
             if (!PolicyCleanupUploadedLog.resultDigest(snapshot.get(), sent.result()).equals(sent.resultSha256())) {
                 return refuse(new PolicyProposalService.Refusal(409, "RESULT_CHANGED",
                         "The result differs from the one the rules were chosen from. Run the analysis again."));
@@ -217,12 +217,17 @@ public final class OfflineAnalysisController {
     private static Map<String, Object> tightening(com.securityexpert.nexus.ui2.policy.PolicySnapshot snapshot, InputStream csv,
             Map<String, String> mapping, RuleTighteningPractical.Facts facts) throws IOException {
         var practical = RuleTighteningPractical.take(mapping, facts);
-        String ruleId = mapping.remove("ruleId"), maxRules = mapping.remove("maxRules");
+        String ruleId = mapping.remove("ruleId"), maxRules = mapping.remove("maxRules"), maxEntries = mapping.remove("maxEntries");
         var limits = RuleTightening.Limits.DEFAULT;
         if (maxRules != null) {
             if (!maxRules.matches("[1-9][0-9]{0,2}") || Integer.parseInt(maxRules) > RuleTightening.Limits.MOST_RULES)
                 throw new IllegalArgumentException("CSV_MAPPING: maxRules must be between 1 and " + RuleTightening.Limits.MOST_RULES);
             limits = limits.withMaxRules(Integer.parseInt(maxRules));
+        }
+        if (maxEntries != null) {
+            if (!maxEntries.matches("[1-9][0-9]{0,3}") || Integer.parseInt(maxEntries) > RuleTightening.Limits.MOST_ENTRIES)
+                throw new IllegalArgumentException("CSV_MAPPING: maxEntries must be between 1 and " + RuleTightening.Limits.MOST_ENTRIES);
+            limits = limits.withMaxEntries(Integer.parseInt(maxEntries));
         }
         return RuleTighteningAnalysis.analyze(snapshot, csv, mapping, ruleId, limits, practical);
     }

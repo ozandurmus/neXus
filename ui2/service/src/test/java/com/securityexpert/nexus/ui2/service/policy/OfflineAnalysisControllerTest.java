@@ -77,6 +77,15 @@ class OfflineAnalysisControllerTest {
         var body = ((PolicyResponse) response.getBody()).body();
         assertEquals("INSUFFICIENT_EVIDENCE", body.get("status")); assertEquals(1, ((List<?>) body.get("proposedRules")).size());
         assertEquals(400, controller.tighten("p1", request(false, mapping + ",\"maxRules\":\"501\"}", data, false)).getStatusCode().value());
+        assertEquals(200, ((Map<?, ?>) body.get("limits")).get("maxEntries"));
+        var raised = controller.tighten("p1", request(false, mapping + ",\"maxEntries\":\"1000\"}", data, false));
+        assertEquals(200, raised.getStatusCode().value());
+        assertEquals(1000, ((Map<?, ?>) ((PolicyResponse) raised.getBody()).body().get("limits")).get("maxEntries"));
+        for (String bad : new String[] {"1001", "0", "01", "-1", "many", ""}) {
+            var refused = controller.tighten("p1", request(false, mapping + ",\"maxEntries\":\"" + bad + "\"}", data, false));
+            assertEquals(400, refused.getStatusCode().value(), bad);
+            assertEquals(Map.of("error", "CSV_MAPPING: maxEntries must be between 1 and 1000"), refused.getBody(), bad);
+        }
         assertEquals(400, controller.tighten("p1", request(false, MAPPING, data, false)).getStatusCode().value());
         assertEquals(403, controller.tighten("p1", request(true, mapping + "}", data, false)).getStatusCode().value());
         assertEquals(404, controller.tighten("p2", request(false, mapping + "}", data, false)).getStatusCode().value());

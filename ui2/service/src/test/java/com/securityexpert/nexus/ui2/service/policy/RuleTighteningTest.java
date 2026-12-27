@@ -16,7 +16,7 @@ import org.junit.jupiter.api.Test;
 /** The synthesis keeps relations whole, and the validator refutes proposals that do not. */
 class RuleTighteningTest {
     static final Box ANY = new Box(List.of(Dim.ANY, Dim.ANY, Dim.ANY, Dim.ANY));
-    static final Limits WIDE = new Limits(200_000, 500, 200_000, 30);
+    static final Limits WIDE = new Limits(200_000, 500, Limits.MOST_ENTRIES, 30);
     static long ip(String text) { return PolicyRuleQuery.interval(text)[0]; }
     static Flow flow(String source, String destination, long service) { return new Flow(ip(source), ip(destination), service); }
     static List<String> results(List<Check> checks) { return checks.stream().map(Check::result).toList(); }
