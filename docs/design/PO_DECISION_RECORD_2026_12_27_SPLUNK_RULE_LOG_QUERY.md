@@ -22,7 +22,10 @@ log' part, a feature is needed that asks Splunk for this UID, this ID name."
 3. **Rows are not stored.** What Splunk returns is used to answer and is not kept.
 4. **No schedule.** Nothing asks Splunk on its own.
 5. **The token is in the credential store.** It is write-only: no answer, log, error or audit row holds it.
-6. **Check Point first.** Palo Alto follows after its Splunk fields are measured.
+6. **Check Point first.** Palo Alto follows after its Splunk fields are measured. Amended the same day: the Product Owner
+   gave the working Palo Alto search (`index=paloalto_fw sourcetype=pan:traffic`, fields `src`, `dest`, `dest_port`,
+   `transport`, `rule`, `action`) and decided "Rule adına göre gideceğiz": a Palo Alto rule is asked by its name. A name is not
+   an identity, so the panel says that another rule with the same name on another firewall is in the answer too.
 7. **AIView may neither see the settings nor ask.**
 
 ## What this replaces

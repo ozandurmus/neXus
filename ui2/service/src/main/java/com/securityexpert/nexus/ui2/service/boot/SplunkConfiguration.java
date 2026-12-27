@@ -15,10 +15,12 @@ import com.securityexpert.nexus.ui2.persistence.splunk.SplunkConnectionLog;
 import com.securityexpert.nexus.ui2.persistence.splunk.SplunkSettingsStore;
 import com.securityexpert.nexus.ui2.platform.CredentialStoreCipher;
 import com.securityexpert.nexus.ui2.platform.CredentialStorePort;
+import com.securityexpert.nexus.ui2.service.policy.PolicySplunkLogService;
 import com.securityexpert.nexus.ui2.service.splunk.SplunkClient;
 import com.securityexpert.nexus.ui2.service.splunk.SplunkConnection;
 import com.securityexpert.nexus.ui2.service.splunk.SplunkConnectionService;
 import com.securityexpert.nexus.ui2.service.splunk.SplunkLogins;
+import com.securityexpert.nexus.ui2.service.splunk.SplunkRunSlots;
 import com.securityexpert.nexus.ui2.service.splunk.SplunkSearchService;
 
 /** Wiring of the Splunk connection (PO_DECISION_RECORD_2026_12_27_SPLUNK_RULE_LOG_QUERY): only the service asks Splunk. */
@@ -75,8 +77,21 @@ public class SplunkConfiguration {
         return new SplunkConnectionService(settings, log, certificates, logins, connection);
     }
 
+    /** One per person and two in all, for the free search and the question for one rule together. */
+    @Bean
+    public SplunkRunSlots splunkRunSlots() {
+        return new SplunkRunSlots();
+    }
+
     @Bean(destroyMethod = "close")
-    public SplunkSearchService splunkSearchService(SplunkConnection connection, TransactionBoundary transactionBoundary) {
-        return new SplunkSearchService(connection, new JooqSplunkSearchLog(transactionBoundary));
+    public SplunkSearchService splunkSearchService(SplunkConnection connection, TransactionBoundary transactionBoundary,
+            SplunkRunSlots slots) {
+        return new SplunkSearchService(connection, new JooqSplunkSearchLog(transactionBoundary), slots);
+    }
+
+    @Bean(destroyMethod = "close")
+    public PolicySplunkLogService policySplunkLogService(SplunkConnection connection,
+            TransactionBoundary transactionBoundary, SplunkRunSlots slots) {
+        return new PolicySplunkLogService(connection, new JooqSplunkSearchLog(transactionBoundary), slots);
     }
 }
