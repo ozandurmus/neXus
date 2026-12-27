@@ -3,7 +3,10 @@ import { Box, Button, Link, Stack, Table, TableBody, TableCell, TableContainer, 
 import { downloadPolicyRuleDecisions, getPolicyRuleDecisions, type PolicyObject, type RuleDecisionRow, type RuleDecisionsPage } from "../../modules/policy/api";
 import { getPolicyScheduleSettings } from "../../auth/policyScheduleSettingsApi";
 import { navigateTo } from "../../app-shell/urlParams";
-import { shellAdminHref } from "../../contracts/links";
+import { ruleJobNewHref, shellAdminHref } from "../../contracts/links";
+import { offerRuleJobHandover } from "../../contracts/ruleJobHandover";
+import { responsesAreMasked } from "../../auth/apiClient";
+import { useRoleAllows } from "../../ui-kit/gateContext";
 import { downloadText } from "../../ui-kit/csv";
 import { formatCount } from "../../ui-kit/format";
 import { formatStamp } from "../../ui-kit/time";
@@ -11,7 +14,7 @@ import { m3 } from "../../theme/m3Theme";
 import { policyFailureText } from "./PolicyRuleViewer";
 import { PLAN_COLUMNS, PolicyRulePlanLine } from "./PolicyRulePlanLine";
 import {
-  barParts, copyText, countOf, countWords, firstList, NO_PICKS, pickedCsv, pickedGroups, PLAN_REST, PLAN_STEPS, planList,
+  barParts, copyText, countOf, countWords, firstList, NO_PICKS, pickedCsv, pickedGroups, PLAN_REST, PLAN_STEPS, planJob, planList,
   PROTECTED_WORDS, reasonCount, reasonWords, restLists, ruleCells, rulesWords, stepNote, sumOf,
   type BarPart, type DisableQueue, type PickedRule, type PlanPicks,
 } from "./policyRulePlanModel";
@@ -47,6 +50,8 @@ export function PolicyRulePlan({ policy, days, picks, onPicks, openRule, openQue
   const [openId, setOpenId] = useState(""), [restOpened, setRestOpened] = useState(false);
   const [copied, setCopied] = useState(""), [hasSetting, setHasSetting] = useState(false);
   const decision = chosen ?? "TURN_ON_LOG";
+  // The permission of the change screens; the masked persona reads only.
+  const mayPrepare = useRoleAllows("Operations") && !responsesAreMasked();
 
   useEffect(() => {
     const timer = window.setTimeout(() => { if (text !== query) { setQuery(text); setPage(0); } }, 300);
@@ -94,6 +99,7 @@ export function PolicyRulePlan({ policy, days, picks, onPicks, openRule, openQue
 
   const picked = picks.policy === policy ? picks.rules : NO_PICKS.rules;
   const groups = pickedGroups(data, picked);
+  const job = planJob(groups, policy, data?.supported ? data.protectedSites ?? "" : "");
   // The rows belong to the list the service answered for; until it answers for the chosen one the table says it is loading.
   const current = data?.supported && data.decision === decision && data.page === page ? data : null;
   const rows = current?.rows ?? [];
@@ -123,6 +129,13 @@ export function PolicyRulePlan({ policy, days, picks, onPicks, openRule, openQue
       a.href = url; a.download = "policy-rule-decisions.csv"; a.click(); URL.revokeObjectURL(url);
     } catch (failure) { setExportError(policyFailureText(failure, "Rule decisions CSV could not be exported.")); }
     finally { setExporting(false); }
+  };
+
+  // Only opens the form: nothing is saved, approved or sent from here.
+  const createJob = () => {
+    if (!job.handover) return;
+    offerRuleJobHandover(job.handover);
+    navigateTo(ruleJobNewHref());
   };
 
   const copy = async () => {
@@ -274,6 +287,11 @@ export function PolicyRulePlan({ policy, days, picks, onPicks, openRule, openQue
         {rulesWords(picked.size)} picked: {groups.map(group => `${formatCount(group.rules.length)} ${group.list.title}`).join(", ")}
       </Typography>
       {copied && <Typography role="status" variant="body2">{copied}</Typography>}
+      {mayPrepare && <>
+        {job.blocked && <Typography variant="body2" data-plan-job-blocked>{job.blocked}</Typography>}
+        <Button size="small" variant="outlined" disabled={!!job.blocked} onClick={createJob}
+          sx={{ "&.Mui-disabled": { color: "inherit", borderColor: "currentColor", opacity: 0.55 } }}>{job.label}</Button>
+      </>}
       <Button size="small" variant="outlined" onClick={() => void copy()}>Copy numbers and UIDs</Button>
       <Button size="small" variant="outlined" onClick={() => downloadText("policy-plan-picked-rules.csv", pickedCsv(groups))}>CSV</Button>
       <Button size="small" variant="outlined" onClick={() => setPicked(rules => rules.clear())}>Clear</Button>
