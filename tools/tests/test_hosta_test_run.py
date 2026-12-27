@@ -351,6 +351,34 @@ def test_explicit_tasks_name_the_module_tests_and_skip_pretest_scope():
             driver.build_scope(ROOT, "origin/main", java, False, False, tasks=tasks)
 
 
+def test_the_architecture_task_is_read_under_both_names(monkeypatch, capsys):
+    seen = {}
+    monkeypatch.setattr(driver, "host_name", lambda: "host")
+    monkeypatch.setattr(driver.signal, "signal", lambda *a: None)
+    monkeypatch.setattr(driver, "run", lambda repo, commit, scope_, *a, **k: seen.update(scope_) or 0)
+    alias, real = ":architecture-tests:architectureTest", ":architecture-tests:test"
+    assert driver.main(["--repo", str(ROOT), "--tasks", alias + "," + real, "--test-classes",
+                        alias + "=com.securityexpert.nexus.ui2.FooTest"]) == 0
+    assert seen["tasks"] == [real] and list(seen["test_filters"]) == [real]
+    said = [line for line in capsys.readouterr().err.splitlines() if "is read as" in line]
+    assert said == ["[hosta-test] %s is read as %s" % (alias, real)]
+
+
+@pytest.mark.parametrize("flag,name,allowed", [("--tasks", ":service:unitTest", ":service:test"),
+                                               ("--tasks", ":integration-tests:test", "--integration"),
+                                               ("--compile", ":service:compile", ":service:testClasses")])
+def test_an_unknown_task_name_is_named_with_the_allowed_names(capsys, flag, name, allowed):
+    argv = ["--repo", str(ROOT), flag, name]
+    if flag == "--compile":
+        argv += ["--tasks", ":service:test"]
+    assert driver.main(argv) == 2
+    out = capsys.readouterr()
+    answer = json.loads(out.out)
+    assert (answer["status"], answer["reason"]) == ("ERROR", "empty_scope")
+    assert "not understood: %s." % name in answer["detail"] and allowed in answer["detail"]
+    assert answer["detail"] in out.err
+
+
 # ------------------------------------------------------------------------------------------------ end to end
 
 SSH_STUB = '''#!/usr/bin/env bash

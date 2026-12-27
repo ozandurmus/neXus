@@ -645,6 +645,41 @@ def run(repo, commit, scope, timeout_s, host, out=sys.stdout, clock=time.monoton
     return EXIT[result["status"]]
 
 
+# The lane rules' name of the architecture task, read as the name this tool runs.
+TASK_ALIASES = {":architecture-tests:architectureTest": ":architecture-tests:test"}
+
+
+def canonical_tasks(tasks, test_classes):
+    """(tasks, test_classes) with every alias replaced by its task, said in one line; a task then named twice is one."""
+    used = sorted({n for n in [*tasks, *(e.partition("=")[0] for e in test_classes)] if n in TASK_ALIASES})
+    if not used:
+        return tasks, test_classes
+    tell("[hosta-test] " + ", ".join("%s is read as %s" % (n, TASK_ALIASES[n]) for n in used))
+    classes = []
+    for entry in test_classes:
+        task, sep, name = entry.partition("=")
+        classes.append(TASK_ALIASES.get(task, task) + sep + name)
+    return list(dict.fromkeys(TASK_ALIASES.get(t, t) for t in tasks)), classes
+
+
+def unknown_task_note(repo, commit, tasks, compile_tasks):
+    """Plain words for a --tasks or --compile name this tool does not take; "" when every name has an allowed form."""
+    bad_test = [t for t in tasks if not remote.TASK.fullmatch(t) or t == ":integration-tests:test"]
+    bad_compile = [t for t in compile_tasks if not remote.COMPILE_TASK.fullmatch(t)]
+    if not bad_test and not bad_compile:
+        return ""
+    modules = candidate_modules(repo, commit) or ["<module>"]
+    notes = []
+    if bad_test:
+        allowed = [":%s:test" % m for m in modules if m != "integration-tests"] + sorted(TASK_ALIASES)
+        notes.append("task name not understood: %s. Allowed names: %s. Integration tests run with --integration or "
+                     "--integration-tests." % (", ".join(bad_test), ", ".join(allowed)))
+    if bad_compile:
+        notes.append("compile task name not understood: %s. Allowed names: %s."
+                     % (", ".join(bad_compile), ", ".join(":%s:testClasses" % m for m in modules)))
+    return " ".join(notes)
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--repo", type=Path, required=True, help="the lane worktree")
@@ -680,8 +715,9 @@ def main(argv=None):
                         "PriorityClass, may use every pod of the quota)")
     args = parser.parse_args(argv)
 
-    def fail(reason, code=2):
-        print(json.dumps({"status": "ERROR" if code == 2 else "NOT_CONFIGURED", "reason": reason}))
+    def fail(reason, code=2, detail=""):
+        print(json.dumps({"status": "ERROR" if code == 2 else "NOT_CONFIGURED", "reason": reason,
+                          **({"detail": detail} if detail else {})}))
         return code
 
     if not MIN_TIMEOUT_S <= args.timeout <= MAX_TIMEOUT_S:
@@ -689,19 +725,25 @@ def main(argv=None):
     commit = git(args.repo, "rev-parse", "--verify", args.commit + "^{commit}").stdout.strip()
     if not remote.SHA.fullmatch(commit):
         return fail("bad_commit")
+    tasks, test_classes = canonical_tasks([t for t in args.tasks.split(",") if t],
+                                          [x for x in args.test_classes.split(",") if x])
+    compile_tasks = [x for x in args.compile.split(",") if x]
     try:
         scope, _ = build_scope(args.repo, args.base, args.java, args.integration, args.vitest,
-                               tasks=[t for t in args.tasks.split(",") if t], tsc=args.tsc, pytest_phase=args.pytest,
+                               tasks=tasks, tsc=args.tsc, pytest_phase=args.pytest,
                                governance=args.governance, build=args.build,
                                time_shift=time_shift_of(args.time_shift, args.time_shift_days),
                                pytest_targets=[x for x in args.pytest_targets.split(",") if x],
                                integration_tests=[x for x in args.integration_tests.split(",") if x],
-                               compile_tasks=[x for x in args.compile.split(",") if x],
-                               test_classes=[x for x in args.test_classes.split(",") if x],
+                               compile_tasks=compile_tasks,
+                               test_classes=test_classes,
                                vitest_files=[x for x in args.vitest_files.split(",") if x],
                                vitest_related=[x for x in args.vitest_related.split(",") if x])
     except ValueError:
-        return fail("empty_scope")
+        note = unknown_task_note(args.repo, commit, tasks, compile_tasks)
+        if note:
+            tell("[hosta-test] " + note)
+        return fail("empty_scope", detail=note)
     try:
         origin = origin_of(args.origin)
     except ValueError:
