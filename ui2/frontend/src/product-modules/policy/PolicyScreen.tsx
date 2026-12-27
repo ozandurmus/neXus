@@ -76,7 +76,7 @@ const PANE_PADDING = 16;
 /** A window this low cannot hold the header card and a useful list together: the page scrolls and the list keeps this height. */
 const SHORT_WINDOW = "@media (max-height: 700px)";
 const SHORT_WINDOW_PANE_PX = 480;
-const QUERY_HELP = "Fields: source.ip, destination.ip, service, application, action, name, comment, user, zone.from, zone.to, enabled, expired, time. Schedule filters: schedule='active' (always, active, upcoming, expired), expiring=true, recurring=true. Hit filters: lasthit.days>90, hits=0. AND / OR / NOT, parentheses; plain text searches names and comments.";
+const QUERY_HELP = "Fields: source.ip, destination.ip, service, application, action, name, comment, uid, user, zone.from, zone.to, enabled, expired, time. Schedule filters: schedule='active' (always, active, upcoming, expired), expiring=true, recurring=true. Hit filters: lasthit.days>90, hits=0. AND / OR / NOT, parentheses; plain text searches names and comments, and matches a full rule UID.";
 // Labels are presentation only; identifiers remain unchanged as request keys.
 const displayName = (name: string | undefined, fallback: string) =>
   !name || /[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}/i.test(name) ? fallback : name;

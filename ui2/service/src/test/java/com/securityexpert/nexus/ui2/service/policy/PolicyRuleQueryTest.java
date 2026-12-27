@@ -33,6 +33,41 @@ class PolicyRuleQueryTest {
                 new Cell(List.of("service"), false), empty, "Accept", "Log", "Synthetic comment", Map.of("from", List.of("OBJ-ZONE-01"), "source-user", List.of("OBJ-USER-01")));
     }
     private boolean match(String query, Rule rule) { return PolicyRuleQuery.compile(query, objects(), now).test(rule); }
+    private Rule withUid(String uid) {
+        var base = rule(new Cell(List.of("any"), false));
+        return new Rule(base.id(), uid, 1, "FW-TANGO-04 web rule", true, base.source(), base.destination(), base.service(), base.application(), "Accept", "Log", "Synthetic comment", Map.of());
+    }
+    @Test void ruleUidMatchesWholeValueOnly() {
+        var r = withUid("0000000a-0000-4000-8000-000000000001");
+        assertTrue(match("uid='0000000a-0000-4000-8000-000000000001'", r));
+        assertTrue(match("UID='0000000A-0000-4000-8000-000000000001'", r));
+        assertTrue(match("uid=' {0000000A-0000-4000-8000-000000000001} '", r));
+        assertTrue(match("uid='0000000a-0000-4000-8000-000000000001' AND action='accept'", r));
+        assertFalse(match("uid='0000000a-0000-4000-8000-000000000001' AND action='drop'", r));
+        assertFalse(match("uid='00000000-0000-4000-8000-000000000002'", r));
+        assertTrue(match("NOT uid='00000000-0000-4000-8000-000000000002'", r));
+        assertFalse(match("uid='0000000a'", r));
+        assertEquals(Set.of("uid", "action"), PolicyRuleQuery.fieldsRead("uid='0000000a-0000-4000-8000-000000000001' AND action='accept'"));
+    }
+    @Test void plainTextFindsAFullUidAndStillSearchesNames() {
+        var r = withUid("0000000a-0000-4000-8000-000000000001");
+        assertTrue(match("0000000a-0000-4000-8000-000000000001", r));
+        assertTrue(match(" {0000000A-0000-4000-8000-000000000001} ", r));
+        assertFalse(match("00000000-0000-4000-8000-000000000002", r));
+        assertFalse(match("0000000a-0000", r));
+        assertTrue(match("tango-04", r));
+        assertEquals(Set.of("name", "comment", "uid"), PolicyRuleQuery.fieldsRead("0000000a-0000-4000-8000-000000000001"));
+        assertEquals(Set.of("name", "comment"), PolicyRuleQuery.fieldsRead("tango"));
+    }
+    @Test void ruleWithoutADeviceUidIsUnknown() {
+        for (String stored : Arrays.asList(null, "", "RULE-TANGO-01")) {
+            var r = withUid(stored);
+            assertFalse(match("uid='00000000-0000-4000-8000-000000000001'", r));
+            assertFalse(match("NOT uid='00000000-0000-4000-8000-000000000001'", r));
+            assertFalse(match("uid='RULE-TANGO-01'", r));
+            assertFalse(match("00000000-0000-4000-8000-000000000001", r));
+        }
+    }
     @Test void precedenceParenthesesAllFieldsAndGroupRangeContainment() {
         var r = rule(new Cell(List.of("group"), false));
         assertTrue(match("source.ip='192.0.2.10' AND destination.ip='192.0.2.0/24' AND service='tcp/443' AND action='accept'", r));

@@ -15,8 +15,10 @@ final class PolicyRuleQuery {
         Truth or(Truth b) { return this == YES || b == YES ? YES : this == NO && b == NO ? NO : UNKNOWN; }
     }
     interface Match { Truth test(Rule rule); }
-    private static final Set<String> FIELDS = Set.of("source.ip", "destination.ip", "service", "application", "action", "name", "comment", "user", "zone.from", "zone.to", "enabled", "expired", "time", "schedule", "expiring", "recurring", "hits", "lasthit.days");
+    private static final Set<String> FIELDS = Set.of("source.ip", "destination.ip", "service", "application", "action", "name", "comment", "uid", "user", "zone.from", "zone.to", "enabled", "expired", "time", "schedule", "expiring", "recurring", "hits", "lasthit.days");
     private static final Pattern TOKEN = Pattern.compile("\\G\\s*(AND\\b|OR\\b|NOT\\b|[()=<>]|[0-9]+|[a-zA-Z][a-zA-Z.]*|true\\b|false\\b|'(?:[^'\\\\]|\\\\.)*')", Pattern.CASE_INSENSITIVE);
+    /** A device rule UID; an AIView label in its place never has this shape, so a masked caller matches no rule by UID. */
+    private static final Pattern UID = Pattern.compile("[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}");
     private final List<String> tokens = new ArrayList<>();
     private final Map<String, PolicyObject> objects;
     /** The objects the time terms (expired, time, schedule, expiring, recurring) read schedules from; names are never read from it. */
@@ -54,21 +56,30 @@ final class PolicyRuleQuery {
             java.time.Instant now, String vendor, java.time.Duration horizon) {
         if (plain(query)) {
             String term = query.toLowerCase(Locale.ROOT);
-            return r -> (r.name() + " " + r.comment()).toLowerCase(Locale.ROOT).contains(term);
+            String uid = uid(query);
+            return r -> (r.name() + " " + r.comment()).toLowerCase(Locale.ROOT).contains(term) || uid != null && uid.equals(uid(r.uuid()));
         }
         var parser = new PolicyRuleQuery(query, objects, timeObjects, now, vendor, horizon);
         Match match = parser.or(0);
         if (parser.pos != parser.tokens.size()) throw invalid();
         return rule -> match.test(rule) == Truth.YES;
     }
-    /** A query without an operator or bracket is one text searched in the rule's name and comment. */
+    /** The text as a comparable rule UID (trimmed, without braces, lower case), or null when it is not one. */
+    private static String uid(String text) {
+        if (text == null) return null;
+        String value = text.trim();
+        if (value.startsWith("{") && value.endsWith("}")) value = value.substring(1, value.length() - 1);
+        value = value.toLowerCase(Locale.ROOT);
+        return UID.matcher(value).matches() ? value : null;
+    }
+    /** A query without an operator or bracket is one text searched in the rule's name and comment, and as a whole rule UID. */
     private static boolean plain(String query) {
         return !query.contains("=") && !query.contains(">") && !query.contains("<") && !query.matches("(?is).*\\b(AND|OR|NOT)\\b.*") && !query.contains("(") && !query.contains(")");
     }
     /** The fields {@link #compile} reads from a rule for this query; a quoted value is never a field. */
     static Set<String> fieldsRead(String query) {
         if (query.isEmpty()) return Set.of();
-        if (plain(query)) return Set.of("name", "comment");
+        if (plain(query)) return uid(query) == null ? Set.of("name", "comment") : Set.of("name", "comment", "uid");
         Set<String> read = new HashSet<>();
         var matcher = TOKEN.matcher(query);
         while (matcher.find()) {
@@ -124,8 +135,10 @@ final class PolicyRuleQuery {
         final String expected = value;
         final long[] ip = field.endsWith(".ip") ? interval(value) : null;
         final Map<Cell, Truth> cells = new HashMap<>();
+        final String expectedUid = field.equals("uid") ? uid(value) : null;
         return r -> switch (field) {
             case "source.ip", "destination.ip" -> cells.computeIfAbsent(field.equals("source.ip") ? r.source() : r.destination(), c -> addresses(c, ip));
+            case "uid" -> { String actual = uid(r.uuid()); yield actual == null ? Truth.UNKNOWN : truth(actual.equals(expectedUid)); }
             case "enabled" -> r.enabled() == null ? Truth.UNKNOWN : truth(r.enabled() == Boolean.parseBoolean(expected));
             case "expired" -> { String status = PolicyRuleMetrics.time(r, timeObjects, now, vendor).status(); yield status.equals("unknown") ? Truth.UNKNOWN : truth(status.equals("expired") == Boolean.parseBoolean(expected)); }
             case "time" -> { String status = PolicyRuleMetrics.time(r, timeObjects, now, vendor).status(); yield status.equals("unknown") ? Truth.UNKNOWN : truth(expected.equals("any") == status.equals("always")); }
