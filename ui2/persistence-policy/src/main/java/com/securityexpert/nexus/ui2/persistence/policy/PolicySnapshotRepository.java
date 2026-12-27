@@ -285,6 +285,20 @@ public final class PolicySnapshotRepository {
                 + "where metadata->>'sourceId' = {0} and metadata->>'containerId' = {1} order by policy_id", source, domain)
                 .map(row -> row.get("snapshot", String.class)));
     }
+    /**
+     * The documents of a domain's stored snapshots by policy id, without those in {@code held} (the caller has their parse):
+     * one statement, however many policies the domain has.
+     */
+    public java.util.Map<String, String> domainSnapshotsExcept(String source, String domain, java.util.Collection<String> held) {
+        return transactions.inTransaction(db -> {
+            var result = new java.util.HashMap<String, String>();
+            db.fetch("select policy_id, snapshot::text as snapshot from policy_snapshot "
+                    + "where metadata->>'sourceId' = {0} and metadata->>'containerId' = {1} and policy_id <> all({2})",
+                    source, domain, (Object) held.toArray(String[]::new))
+                .forEach(row -> result.put(row.get("policy_id", String.class), row.get("snapshot", String.class)));
+            return result;
+        });
+    }
     public record InventoryLink(String uid, String name, String deviceId) {}
     /** Navigation links only: exact stored UID/name matches within the management source/domain, never identity proof. */
     public List<InventoryLink> inventoryLinks(String source, String domain) {
