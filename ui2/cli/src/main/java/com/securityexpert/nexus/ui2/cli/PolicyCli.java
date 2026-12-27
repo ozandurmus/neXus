@@ -13,7 +13,7 @@ import java.util.List;
  * routes, session cookie and role gates as the screens. Arguments are the controller's own parameter names, in the order of
  * the usage text; an optional argument given as {@code -} is "not given" and the server's own default applies. The CLI never
  * adds, renames or corrects a parameter. The output is the server's answer, so the server's aiview projection is the CLI's
- * output; {@code policy-hygiene-csv}, {@code policy-insights-csv}, {@code policy-rules-csv}, {@code policy-export-zip} (saved, not printed), {@code policy-risky-rules-csv}, {@code policy-rule-decisions-csv} and {@code policy-domain-objects-csv} print the CSV body as it came.
+ * output; {@code policy-hygiene-csv}, {@code policy-insights-csv}, {@code policy-rules-csv}, {@code policy-export-zip} and {@code policy-rules-xlsx} (saved, not printed), {@code policy-risky-rules-csv}, {@code policy-rule-decisions-csv} and {@code policy-domain-objects-csv} print the CSV body as it came.
  *
  * <p>{@code rule-usage-ledger-calendar} is the one command of the usage ledger screen's own controller
  * ({@code RuleUsageLedgerCalendarController}); it lives in this table because it is a policy read on the same base route.</p>
@@ -35,6 +35,7 @@ final class PolicyCli {
     private static final String WHAT_IF = "policy-what-if";
     /** The one command whose first argument is a local file path, not an identifier: the ZIP is binary and is saved. */
     private static final String EXPORT_ZIP = "policy-export-zip";
+    private static final String RULES_XLSX = "policy-rules-xlsx";
     private static final String[] WHAT_IF_ARGS = {"placement", "anchorRule", "action", "source", "destination", "service", "application", "fromZones", "toZones"};
 
     /**
@@ -108,6 +109,8 @@ final class PolicyCli {
             new Command("policy-rule", "/policies/{id}/rules", "policyId", 1, new String[] {"ruleId", "days"}, "one rule with its findings and hits"),
             new Command("policy-hygiene-csv", "/policies/{id}/hygiene.csv", "policyId", 0, new String[] {"findingClass", "severity", "days"}, "hygiene findings as CSV (printed as received)"),
             new Command("policy-rules-csv", "/policies/{id}/rules.csv", "policyId", 0, new String[] {"q", "hitFilter", "days", "sort", "order", "logState", "contents"}, "the rules matching a query as CSV, every page, at most 20000 (printed as received); contents=true adds what the source, destination and service objects contain; logState=NOT_SEEN_IN_COVERED_PERIOD (or SEEN, NOT_EVALUABLE, NO_LEDGER_DAYS, UNKNOWN) keeps the rules the uploaded logs show in that state"),
+            new Command(RULES_XLSX, "/policies/{id}/rules.xlsx", "policyId", "destPath", 0, new String[] {"q", "hitFilter", "days", "sort", "order", "logState", "contents"},
+                    "the rules matching a query and the networks behind the policy's firewalls, saved as an Excel file at destPath; same arguments as policy-rules-csv"),
             new Command(EXPORT_ZIP, "/export.zip", "destPath", 0, new String[] {"contents"},
                     "every stored policy as one CSV each plus index.csv, saved as a ZIP file at destPath; contents=true adds what the objects contain"),
             new Command("policy-tree", "/tree", null, 0, new String[] {"source", "container", "device"}, "the policy tree"),
@@ -207,6 +210,14 @@ final class PolicyCli {
             boolean contents = args.length > 2 && !args[2].equals("-");
             String query = contents ? "?contents=" + URLEncoder.encode(args[2], StandardCharsets.UTF_8) : "";
             return NexusSessionCli.saveTo(cli.call("GET", BASE + command.route() + query, null), Path.of(args[1]));
+        }
+        if (command.name().equals(RULES_XLSX)) {
+            String route = command.route().replace("{id}", SanitizerCli.id(args[1]));
+            List<String> query = new ArrayList<>();
+            for (int i = 0; i < command.query().length && 3 + i < args.length; i++) {
+                if (!args[3 + i].equals("-")) query.add(command.query()[i] + "=" + URLEncoder.encode(args[3 + i], StandardCharsets.UTF_8));
+            }
+            return NexusSessionCli.saveTo(cli.call("GET", BASE + route + (query.isEmpty() ? "" : "?" + String.join("&", query)), null), Path.of(args[2]));
         }
         int next = 1;
         String route = command.route();

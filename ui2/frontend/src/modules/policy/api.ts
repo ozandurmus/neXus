@@ -1038,6 +1038,16 @@ export async function downloadPolicyRules(id: string, q: string, hitFilter = "",
   return { blob: await response.blob(), capped: response.headers.get("X-Rows-Capped") === "true", cut: response.headers.get("X-Cells-Cut") === "true" };
 }
 /**
+ * The same rules as `downloadPolicyRules` (same parameters) as an Excel file with a second sheet of the networks behind the policy's
+ * firewalls. `fileName` is the server's (`Content-Disposition`), empty when it sent none. Refused (403) for the masked view.
+ */
+export async function downloadPolicyRulesXlsx(id: string, q: string, hitFilter = "", days = 90, sort = "", order = "", logState = "", contents = false): Promise<{ blob: Blob; capped: boolean; cut: boolean; fileName: string }> {
+  const response = await fetch(`/api/v2/policy/policies/${encodeURIComponent(id)}/rules.xlsx?q=${encodeURIComponent(q)}${hitFilter ? `&hitFilter=${hitFilter}&days=${days}` : ""}${policySortParam(sort, order)}${policyLogStateParam(logState)}${contents ? "&contents=true" : ""}`, { credentials: "include" });
+  if (!response.ok) throw { status: response.status, body: await response.json().catch(() => ({ error: "Rules export failed" })) } satisfies ApiError;
+  return { blob: await response.blob(), capped: response.headers.get("X-Rows-Capped") === "true", cut: response.headers.get("X-Cells-Cut") === "true",
+    fileName: /filename="?([A-Za-z0-9._-]+)"?/.exec(response.headers.get("Content-Disposition") ?? "")?.[1] ?? "" };
+}
+/**
  * Every stored policy as one CSV each plus `index.csv`, in one ZIP file. One such download runs at a time (503 `POLICY_BUSY` otherwise).
  * `onBytes` is called with the bytes that arrived so far (the size is not known beforehand: the server writes the file as it prepares it).
  * A stream that breaks, or ends without the ZIP's end record, is an error: a half file is never handed back.

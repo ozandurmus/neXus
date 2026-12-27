@@ -14,7 +14,7 @@ import { JobTranscriptDrawer } from "../../shared-domain/JobTranscriptDrawer";
 import { LiveJobWindow } from "../../shared-domain/LiveJobWindow";
 import { m3 } from "../../theme/m3Theme";
 import { formatBytes } from "../../ui-kit/bytes";
-import { cancelJob, listPolicies, getPolicyCollectionStatus, type PolicyCollectionMode, type PolicyCollectionStatus, listPolicySources, collectPolicies, type PolicyCollectionSource, getPolicy, downloadPolicyRules, downloadAllPolicies, getPolicyObject, type PolicyTarget, type PolicyMetadata, type PolicyDistinctRules, type PolicyObject, type PolicyRule, type PolicyPage, getPolicyRule, type PolicyRuleDetail } from "../../auth/adminApi";
+import { cancelJob, listPolicies, getPolicyCollectionStatus, type PolicyCollectionMode, type PolicyCollectionStatus, listPolicySources, collectPolicies, type PolicyCollectionSource, getPolicy, downloadPolicyRules, downloadPolicyRulesXlsx, downloadAllPolicies, getPolicyObject, type PolicyTarget, type PolicyMetadata, type PolicyDistinctRules, type PolicyObject, type PolicyRule, type PolicyPage, getPolicyRule, type PolicyRuleDetail } from "../../auth/adminApi";
 
 import { useRuleLedger } from "./useRuleLedger";
 import { LOG_FILTER_UNAVAILABLE_SENTENCE, LOG_STATE_CHOICES, LOG_STATE_LABEL, hasRuleLedger, logFilterSentence, logStateRequest, type LogStateChoice } from "./ruleLedgerWords";
@@ -754,6 +754,20 @@ export function PolicyScreen({ preview = false }: { preview?: boolean }) {
         cut ? "Some contents cells were too long; each says how many members it left out" : ""].filter(Boolean).join(". ") });
     } catch (failure) { setRuleExport({ busy: false, note: policyFailureText(failure, "Rules CSV could not be exported.") }); }
   };
+  /** The same rules as an Excel file, with the networks behind the policy's firewalls on a second sheet. */
+  const exportRulesExcel = async () => {
+    if (!selected || ruleExport.busy) return;
+    setRuleExport({ busy: true, note: "" });
+    try {
+      const request = rulesRequest(usage, hitDays, query, schedule, unusedDays);
+      const { blob, capped, cut, fileName } = await downloadPolicyRulesXlsx(selected, request.q, request.hitFilter, request.days, ruleSortKey, ruleSortOrder, logState, exportContents);
+      const url = URL.createObjectURL(blob), anchor = document.createElement("a");
+      anchor.href = url; anchor.download = fileName || `${(data?.metadata.name ?? "policy").replace(/[^A-Za-z0-9._-]+/g, "_")}-rules.xlsx`;
+      anchor.click(); URL.revokeObjectURL(url);
+      setRuleExport({ busy: false, note: [capped ? "The file holds the first 20000 rules; narrow the query" : "",
+        cut ? "Some cells were too long and were cut" : ""].filter(Boolean).join(". ") });
+    } catch (failure) { setRuleExport({ busy: false, note: policyFailureText(failure, "Rules Excel file could not be exported.") }); }
+  };
   useEffect(() => { setRuleExport({ busy: false, note: "" }); }, [selected, query, usage, schedule, hitDays, unusedDays, logState]);
   /** Every stored policy in one ZIP file, made by the server. */
   const exportAll = async () => {
@@ -1140,6 +1154,8 @@ export function PolicyScreen({ preview = false }: { preview?: boolean }) {
                 <Button size="small" onClick={() => { drawerRequest.current++; setDrawer({ history: true }); }}>Policy history</Button>
                 <Button size="small" disabled={!selected || data.total <= 0 || ruleExport.busy} onClick={() => void exportRules()}
                   title="Downloads every rule that matches the current query and filters (at most 20000) as a CSV file; read from the stored snapshot">Export CSV ({data.total} rules)</Button>
+                <Button size="small" disabled={!selected || data.total <= 0 || ruleExport.busy} onClick={() => void exportRulesExcel()}
+                  title="Downloads every rule that matches the current query and filters (at most 20000) as an Excel file with a second sheet of the networks behind the policy's firewalls; read from the stored snapshot and the latest inventory">Export Excel</Button>
                 {contentChoice("CSV content")}
                 {ruleExport.note && <Typography role="status" variant="caption" sx={{ color: m3.onSurfaceVar }}>{ruleExport.note}</Typography>}
                 {/* The one pagination footer (post-release review 2026-10-20, N15): `1–200 of 870 rules`, the same buttons every table has. */}

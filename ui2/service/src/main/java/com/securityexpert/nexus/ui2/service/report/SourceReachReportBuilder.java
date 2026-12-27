@@ -21,6 +21,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BooleanSupplier;
 import java.util.function.IntFunction;
+import java.util.function.Supplier;
 import java.util.stream.Stream;
 
 import org.apache.poi.ss.usermodel.CellStyle;
@@ -59,6 +60,7 @@ import com.securityexpert.nexus.ui2.service.accesspath.AccessPathService;
 import com.securityexpert.nexus.ui2.service.accesspath.TufinFirewallTie;
 import com.securityexpert.nexus.ui2.service.ipam.DcNetworkLookup;
 import com.securityexpert.nexus.ui2.service.pathanalysis.query.RouteFollower;
+import com.securityexpert.nexus.ui2.service.pathanalysis.query.TargetContexts;
 import com.securityexpert.nexus.ui2.service.pathanalysis.query.VirtualSystemTie;
 import com.securityexpert.nexus.ui2.service.pathanalysis.topology.TopologyGraph;
 import com.securityexpert.nexus.ui2.service.pathanalysis.topology.TopologyService;
@@ -419,30 +421,23 @@ public final class SourceReachReportBuilder implements ReportBuilder {
             List<DeviceSummaryRecord> listed, Map<String, InventoryRun> runs) {
         List<Network> out = new ArrayList<>();
         Map<String, Instant> carried = new HashMap<>();
-        VirtualSystemLookup virtualSystems = null;
+        VirtualSystemLookup[] virtualSystems = new VirtualSystemLookup[1];
+        Supplier<VirtualSystemLookup> lookup = () -> {
+            if (virtualSystems[0] == null) virtualSystems[0] = virtualSystems(source, listed, runs);
+            return virtualSystems[0];
+        };
         for (PolicySnapshot.Metadata policy : policies) {
             for (PolicySnapshot.Target target : policy.targets()) {
                 InventoryRun run = target.deviceId() == null ? null : runs.get(target.deviceId());
-                if (VirtualSystemTie.mayBeVirtualSystem(policy.vendor(), run, target)) {
-                    if (virtualSystems == null) virtualSystems = virtualSystems(source, listed, runs);
-                    List<VirtualSystemLookup.Held> held = virtualSystems.find(target.name());
-                    if (!held.isEmpty()) {
-                        for (VirtualSystemLookup.Held member : held) {
-                            add(out, policy.id(), member.context());
-                            if (target.deviceId() != null && member.collectedAt() != null) {
-                                carried.merge(target.deviceId(), member.collectedAt(), (a, b) -> a.isBefore(b) ? a : b);
-                            }
-                        }
-                        continue;
+                for (TargetContexts.Held held : TargetContexts.of(policy.vendor(), target, run, lookup)) {
+                    add(out, policy.id(), held.context());
+                    if (held.virtualSystem() && target.deviceId() != null && held.collectedAt() != null) {
+                        carried.merge(target.deviceId(), held.collectedAt(), (a, b) -> a.isBefore(b) ? a : b);
                     }
-                }
-                if (run == null) continue;
-                for (InventoryContext context : run.contexts()) {
-                    if (sameContext(policy.vendor(), run, context.context(), target.context())) add(out, policy.id(), context);
                 }
             }
         }
-        return new Networks(out, carried, virtualSystems);
+        return new Networks(out, carried, virtualSystems[0]);
     }
 
     /** The gateways' latest runs, those of policy targets not read a second time. */
@@ -462,17 +457,9 @@ public final class SourceReachReportBuilder implements ReportBuilder {
         }
     }
 
-    /**
-     * An inventory context belongs to a policy target when both name it, when both mean the physical firewall, or -- never
-     * for Check Point, whose Virtual Systems are apart -- when the device has only one context.
-     */
+    /** {@link TargetContexts#sameContext}. */
     static boolean sameContext(String vendor, InventoryRun run, String inventory, String target) {
-        String wanted = target == null ? "" : target;
-        if (inventory.equals(wanted)) return true;
-        if (InventoryContext.PHYSICAL.equals(inventory) && (wanted.isEmpty() || "FGT".equals(vendor) && "root".equals(wanted))) {
-            return true;
-        }
-        return !"CP".equals(vendor) && run.contexts().size() == 1;
+        return TargetContexts.sameContext(vendor, run, inventory, target);
     }
 
     private static Optional<Network> network(String policyId, InventoryContext context, String interfaceName,
