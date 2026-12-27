@@ -2767,11 +2767,24 @@ public final class PolicyQueryService {
         int horizonDays() { return (int) horizon.toDays(); }
     }
     /**
+     * The unmasked cells of the rules file, for the Excel export ({@link PolicyRulesXlsx}): the same rules, order, cap and cell
+     * values as {@link #rulesCsv}. There is no masked form; the route refuses a masked caller.
+     */
+    PolicyRulesCsv.Table rulesTable(PolicySnapshot snapshot, String query, String hitFilter, int days, String sort, String order,
+            java.util.function.Function<List<String>, List<RouRuleLedgerView.RuleLedger>> ledger, String logState, boolean contents) {
+        return rulesRows(snapshot, query, false, hitFilter, days, sort, order, ledger, logState, contents, null);
+    }
+    private RulesCsv rulesCsv(PolicySnapshot snapshot, String query, boolean masked, String hitFilter, int days, String sort, String order,
+            java.util.function.Function<List<String>, List<RouRuleLedgerView.RuleLedger>> ledger, String logState, boolean contents, Reading given) {
+        var table = rulesRows(snapshot, query, masked, hitFilter, days, sort, order, ledger, logState, contents, given);
+        return new RulesCsv(PolicyRulesCsv.csv(table), table.capped(), table.cellsCut());
+    }
+    /**
      * The hygiene analysis (shadowing and the rest) runs only for a sorted file; an unsorted one reads the joined objects
      * and the horizon directly, the same values the analysis would carry. {@code given} supplies them for the download of
      * all policies, which reads each domain's inventory once.
      */
-    private RulesCsv rulesCsv(PolicySnapshot snapshot, String query, boolean masked, String hitFilter, int days, String sort, String order,
+    private PolicyRulesCsv.Table rulesRows(PolicySnapshot snapshot, String query, boolean masked, String hitFilter, int days, String sort, String order,
             java.util.function.Function<List<String>, List<RouRuleLedgerView.RuleLedger>> ledger, String logState, boolean contents, Reading given) {
         if (!validRuleSort(sort, order)) throw new IllegalArgumentException("Invalid rule sort");
         if (!validLogState(logState)) throw new IllegalArgumentException("Invalid log state");
@@ -2847,8 +2860,7 @@ public final class PolicyQueryService {
             }
         }
         var resolver = contents ? new PolicyRuleContents(snapshot.objects(), searchable.objects(), masked) : null;
-        var csv = PolicyRulesCsv.render(projected, matching.size(), cap, entries, resolver);
-        return new RulesCsv(csv.body(), csv.capped(), csv.cellsCut());
+        return PolicyRulesCsv.table(projected, matching.size(), cap, entries, resolver);
     }
     static String csvCell(Object value) {
         String text = value == null ? "" : String.valueOf(value);

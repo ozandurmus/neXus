@@ -174,6 +174,7 @@ public final class PolicyRoutes {
             Map.entry("POST /api/v2/policy/policies/*/rule-usage-ledger/gateway-aliases/remove", ActionRegistry.POLICY_OFFLINE_WRITE),
             Map.entry("GET /api/v2/policy/policies/*/rules", ActionRegistry.POLICY_READ),
             Map.entry("GET /api/v2/policy/policies/*/rules.csv", ActionRegistry.POLICY_READ),
+            Map.entry("GET /api/v2/policy/policies/*/rules.xlsx", ActionRegistry.POLICY_READ),
             Map.entry("GET /api/v2/policy/export.zip", ActionRegistry.POLICY_READ),
             Map.entry("GET /api/v2/policy/changes", ActionRegistry.POLICY_READ),
             Map.entry("GET /api/v2/policy/changes.csv", ActionRegistry.POLICY_READ),
