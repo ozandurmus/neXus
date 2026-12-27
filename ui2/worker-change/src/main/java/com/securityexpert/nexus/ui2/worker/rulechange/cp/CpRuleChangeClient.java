@@ -110,7 +110,10 @@ public final class CpRuleChangeClient {
 
     // ---- C1 -----------------------------------------------------------------------------------------------------
 
-    /** Signs in to the domain of the scope with a new session; no earlier session is continued. */
+    /**
+     * Signs in to the domain of the scope with a new session; no earlier session is continued. The session name and
+     * description go with a write sign-in only: the manager refuses a read-only sign-in that carries them.
+     */
     public CpResult<CpSession> login(String user, char[] password, String sessionName, String sessionDescription,
             boolean readOnly) {
         if ("global".equalsIgnoreCase(scope.targetName().strip())) {
@@ -120,8 +123,10 @@ public final class CpRuleChangeClient {
             followingPublish = false;
         }
         ObjectNode body = body().put("user", user).put("password", new String(password))
-                .put("domain", scope.targetName()).put("read-only", readOnly).put("continue-last-session", false)
-                .put("session-name", sessionName).put("session-description", sessionDescription);
+                .put("domain", scope.targetName()).put("read-only", readOnly);
+        if (!readOnly) {
+            body.put("continue-last-session", false).put("session-name", sessionName).put("session-description", sessionDescription);
+        }
         for (int attempt = 0;; attempt++) {
             Optional<RuleChangeRefusal> refusal = admit(RuleChangeRequestLine.C1, !readOnly);
             if (refusal.isPresent()) {

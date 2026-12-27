@@ -183,8 +183,11 @@ final class SimCalls {
 
     Reply login(String user, String domain, boolean readOnly) {
         token = null;
-        Reply reply = cp("login", "user", user, "password", PASSWORD, "domain", domain, "read-only", readOnly,
-                "continue-last-session", false, "session-name", "job-1", "session-description", "rule change job 1");
+        Reply reply = readOnly
+                ? cp("login", "user", user, "password", PASSWORD, "domain", domain, "read-only", true)
+                : cp("login", "user", user, "password", PASSWORD, "domain", domain, "read-only", false,
+                        "continue-last-session", false, "session-name", "job-1", "session-description",
+                        "rule change job 1");
         if (reply.status() == 200) {
             token = (String) reply.json().get("sid");
         }

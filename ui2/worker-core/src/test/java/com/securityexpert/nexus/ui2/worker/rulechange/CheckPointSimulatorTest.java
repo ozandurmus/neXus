@@ -93,6 +93,18 @@ class CheckPointSimulatorTest {
     }
 
     @Test
+    void aReadOnlyLoginWithAFieldOfAWriteLoginIsRefused() {
+        for (String field : List.of("continue-last-session", "session-name", "session-description", "session-comments")) {
+            Object value = field.equals("continue-last-session") ? (Object) false : "n";
+            SimCalls.Reply reply = calls.cp("login", "user", "svc-change", "password", SimCalls.PASSWORD, "domain",
+                    DOMAIN, "read-only", true, field, value);
+            assertEquals(400, reply.status(), field);
+            assertEquals("generic_err_invalid_parameter", reply.json().get("code"), field);
+        }
+        assertTrue(manager.sessions().isEmpty());
+    }
+
+    @Test
     void whatALogoutDoesWithUnpublishedChangesIsASwitch() {
         for (CpBehaviour.LogoutWithChanges logout : CpBehaviour.LogoutWithChanges.values()) {
             manager.close();
