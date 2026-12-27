@@ -263,6 +263,10 @@ public final class PanRunDriver implements VendorDriver {
             Optional<PanRule> now = PanRuleState.find(candidate.get(position(copy.get().rulebase())),
                     copy.get().ruleName());
             boolean wanted = PanRuleState.done(action, takeBack, now, copy.get(), wantedText(copy.get(), takeBack));
+            // P8 is a set and a move: a rule set back but left elsewhere is not taken back.
+            if (wanted && takeBack && PanRuleState.adds(action, true)) {
+                wanted = PanRuleState.between(candidate.get(position(copy.get().rulebase())), copy.get());
+            }
             RuleStatus status;
             if (wanted) {
                 status = takeBack ? RuleStatus.TAKEN_BACK : RuleStatus.WRITTEN;
@@ -563,22 +567,22 @@ public final class PanRunDriver implements VendorDriver {
             if (reply instanceof Reply.Accepted<Void>) {
                 return;
             }
-            // The rule exists now; only its place is open.
-            rule(batch, copy.ruleUid(), takeBack ? RuleStatus.TAKEN_BACK : RuleStatus.WRITTEN, "NOT_AT_ITS_PLACE");
-            if (reply instanceof Reply.Refused<Void>) {
-                throw RunStop.stopped("MOVE_REFUSED");
-            }
-            if (reply instanceof Reply.NotSent<Void> notSent) {
-                throw RunStop.stopped(notSent.reason());
-            }
-            List<String> order = readAll(batch.targetName(), PanRuleChangeClient.View.CANDIDATE)
-                    .get(position(copy.rulebase())).stream().map(PanRule::name).toList();
-            int at = order.indexOf(copy.ruleName());
-            int of = order.indexOf(other);
-            if (at < 0 || of < 0 || at != (to == PanRuleChangeClient.Where.BEFORE ? of - 1 : of + 1)) {
+            if (reply instanceof Reply.Unclear<Void>) {
+                List<String> order = readAll(batch.targetName(), PanRuleChangeClient.View.CANDIDATE)
+                        .get(position(copy.rulebase())).stream().map(PanRule::name).toList();
+                int at = order.indexOf(copy.ruleName());
+                int of = order.indexOf(other);
+                if (at >= 0 && of >= 0 && at == (to == PanRuleChangeClient.Where.BEFORE ? of - 1 : of + 1)) {
+                    frame.tell("the read proves the move", copy.ruleName(), "at its place");
+                    frame.settled();
+                    return;
+                }
                 rule(batch, copy.ruleUid(), RuleStatus.UNCLEAR, "NO_CLEAR_ANSWER");
                 throw RunStop.unclear("RULE_MOVE_UNCLEAR");
             }
+            // The rule exists now; only its place is open. It stays WRITTEN, also in a take back: that is not done.
+            rule(batch, copy.ruleUid(), RuleStatus.WRITTEN, "NOT_AT_ITS_PLACE");
+            throw RunStop.stopped(reply instanceof Reply.NotSent<Void> notSent ? notSent.reason() : "MOVE_REFUSED");
         }
 
         /** Steps 5 (the proof), 6 and 7. */
