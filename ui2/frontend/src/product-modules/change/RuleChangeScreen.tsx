@@ -1,6 +1,7 @@
 import { useLocationPathname } from "../../app-shell/urlParams";
 import { useRoleAllows } from "../../ui-kit/gateContext";
 import { NewRuleJob } from "./NewRuleJob";
+import { PolicyEditFormatsPage } from "./PolicyEditFormatsPage";
 import { RuleChangeSettingsPage } from "./RuleChangeSettingsPage";
 import { RuleJobList } from "./RuleJobList";
 import { RuleJobPage } from "./RuleJobPage";
@@ -15,6 +16,7 @@ export function RuleChangeScreen() {
   const canPrepare = useRoleAllows("Operations");
   const rest = pathname.startsWith(`${RULE_JOBS_PATH}/`) ? pathname.slice(RULE_JOBS_PATH.length + 1).replace(/\/$/, "") : "";
   if (rest === "settings") return <RuleChangeSettingsPage canPrepare={canPrepare} />;
+  if (rest === "formats") return <PolicyEditFormatsPage canPrepare={canPrepare} />;
   if (rest === "new") return <NewRuleJob canPrepare={canPrepare} />;
   if (rest) return <RuleJobPage key={rest} jobId={decodeURIComponent(rest)} canPrepare={canPrepare} />;
   return <RuleJobList canPrepare={canPrepare} />;

@@ -32,8 +32,11 @@ class PanConfigSyncSchemaTest {
                 assertEquals("none", scalar(db, "select retry_rule from gate_registry where gate_id='pan_failover_config_sync'"));
                 assertTrue(scalar(db, "select source_document_pointer from gate_registry where gate_id='pan_failover_config_sync'")
                     .contains("PO_DECISION_RECORD_2026_10_24_PAN_CONFIG_SYNC.md"));
+                // The rule change lines (V469) are the other configuration-write rows; GateResolver refuses them.
                 assertEquals("1", scalar(db, "select count(*) from gate_registry where action_class='configuration-write' "
-                    + "and sign_off_state='SIGNED_OFF'"));
+                    + "and sign_off_state='SIGNED_OFF' and gate_id not like 'rule\\_change\\_%'"));
+                assertEquals("11", scalar(db, "select count(*) from gate_registry where action_class='configuration-write' "
+                    + "and sign_off_state='SIGNED_OFF' and gate_id like 'rule\\_change\\_%'"));
                 assertTrue(scalar(db, "select max_frequency from gate_registry where gate_id='pan_inventory_show_ha_state'")
                     .contains("config sync (PO 2026-10-24)"));
                 assertEquals("failover", scalar(db, "select ui2_job_module('pan_failover_config_sync')"));

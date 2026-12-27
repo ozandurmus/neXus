@@ -22,7 +22,6 @@ import org.junit.jupiter.api.Test;
 import org.postgresql.ds.PGSimpleDataSource;
 
 import com.securityexpert.nexus.ui2.capability.CanonicalCommandKey;
-import com.securityexpert.nexus.ui2.capability.SignOffState;
 import com.securityexpert.nexus.ui2.integration.support.JobWindowTestPolicy;
 import com.securityexpert.nexus.ui2.integration.support.Ui2PostgresFixture;
 import com.securityexpert.nexus.ui2.integration.support.Ui2Rows;
@@ -99,7 +98,7 @@ class RuleChangeModuleIntegrationTest {
 
             jobsOfItsOwnTypesOnly(fixture, change, app);
             switchesAndCertificate(fixture, change, app);
-            noLineWithoutAGateRow(fixture, change);
+            theShippedGateRowsAreReadable(change);
             foreignTablesAndSwitchWritesAreDenied(fixture, pw);
         }
     }
@@ -203,32 +202,14 @@ class RuleChangeModuleIntegrationTest {
     }
 
     /**
-     * What the module's request gate reads, under its own role. The refusal itself is {@code RuleChangeRequestGateTest} in
-     * {@code worker-change}; this module may not depend on a worker unit.
+     * What the module's request gate reads, under its own role: the rows of V469. The rows themselves are checked in
+     * {@code RuleChangeGateRowsPostgresTest}.
      */
-    private void noLineWithoutAGateRow(Ui2PostgresFixture fixture, TransactionBoundary change) throws Exception {
+    private void theShippedGateRowsAreReadable(TransactionBoundary change) {
         var gates = new PersistenceGateRegistryPort(new JooqGateRegistryDao(change));
-        try (Connection db = fixture.migrateConnection()) {
-            assertEquals(0L, Ui2Rows.count(db, "select count(*) from gate_registry where gate_id like 'rule_change%'"),
-                    "the repository ships no gate row for a rule change line");
-        }
         for (RuleChangeRequestLine line : RuleChangeRequestLine.values()) {
-            assertEquals(List.of(), gates.findByCanonicalKey(key(line)), line.name());
+            assertEquals(1, gates.findByCanonicalKey(key(line)).size(), line.name());
         }
-        // A row that exists in this test only.
-        String line = "rule_change_p5";
-        try (Connection db = fixture.migrateConnection()) {
-            execute(db, "insert into gate_registry(gate_id, vendor, platform_role_scope, shell_context, "
-                    + "transport_kind, canonical_command_key, action_class, sign_off_state, timeout_s, retry_rule, "
-                    + "max_frequency, session_reuse_rule, unsupported_behavior_ref, secret_output_risk, "
-                    + "source_document_pointer) values ('" + line + "', 'palo_alto', 'panorama', 'not_applicable', "
-                    + "'PAN_XML_API', '" + line + "', 'configuration-write', 'SIGNED_OFF', 60, 'none', 'test', "
-                    + "'test', 'test', 'test', 'test')");
-        }
-        var rows = gates.findByCanonicalKey(key(RuleChangeRequestLine.P5));
-        assertEquals(1, rows.size());
-        assertEquals(SignOffState.SIGNED_OFF, rows.get(0).signOffState());
-        assertEquals(RuleChangeRequestLine.P5.actionClass(), rows.get(0).actionClass());
     }
 
     private static CanonicalCommandKey key(RuleChangeRequestLine line) {

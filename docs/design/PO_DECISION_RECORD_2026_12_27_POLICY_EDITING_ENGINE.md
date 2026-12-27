@@ -50,3 +50,9 @@ request system, its proof, the limits, the hours); three test rules before the f
 
 `RULE_WRITER_ARCHITECTURE_FABLE_V2_2026_12_27.md` (DRAFT), `RULE_WRITER_REVIEW_2026_12_27.md` (DRAFT), `NSPM_RESEARCH_2026_12_27.md` (DRAFT),
 `RULE_WRITER_VENDOR_FACTS_2026_12_27.md` (DRAFT).
+
+### Amendment 2026-12-27: settings page for formats and labels
+
+Product Owner, 2026-12-27, asked whether a settings page of its own, "Policy editing formats", may be built beside the rule change
+settings: "Evet, yap". It holds the formats of object names, rule names and comments and the two label lists of section 1, point 5.
+The page stores settings only. It approves no command and no write to a manager; the write button of the preview page stays off.

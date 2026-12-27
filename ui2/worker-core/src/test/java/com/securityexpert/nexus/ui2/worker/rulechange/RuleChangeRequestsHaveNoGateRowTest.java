@@ -20,8 +20,9 @@ import com.securityexpert.nexus.ui2.capability.SignOffState;
 import com.securityexpert.nexus.ui2.platform.ActionClass;
 
 /**
- * Contract section 7 approves no request: no gate row for a rule change stands in the committed registry, a request without a
- * row is refused, and a configuration-write row made up in a test is refused as well.
+ * No gate row opens a rule change request under its own command text for any caller of {@link GateResolver}: the committed
+ * rows of the rule change program are keyed by their line id (V469) and read only by that program. A request without a row
+ * is refused, and a configuration-write row made up in a test is refused as well.
  */
 class RuleChangeRequestsHaveNoGateRowTest {
 
@@ -50,7 +51,7 @@ class RuleChangeRequestsHaveNoGateRowTest {
     }
 
     @Test
-    void theCommittedRegistryHasNoRowForAChangingRequest() {
+    void theCommittedRegistryHasNoRowUnderTheTextOfAChangingRequest() {
         assertFalse(COMMITTED.isEmpty());
         assertEquals(List.of(), COMMITTED.stream()
                 .filter(row -> CHANGING_REQUEST.matcher(row.canonicalCommandKey()).find())

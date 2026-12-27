@@ -73,3 +73,12 @@ The exact form of every request is section 7 of `RULE_CHANGE_JOBS_CONTRACT_2026_
 
 The stop of all manager reads of 2026-12-26 stays in force: none of these lines is sent to a manager before the Product Owner
 lifts it or names the test.
+
+### Amendment 2026-12-27: server lock open, first trial
+
+Product Owner, 2026-12-27 (poll): "artık ürün execution moduna geçiyor tabiki yapacaksın. Gerekli onaylar ok bende" and, for the
+first trial, "ikisi de hazır olsun". The change program is installed and lock 1 of contract section 3
+(`NEXUS_RULE_CHANGE_ENABLED`) is open in `ui2-change` and the service. The other switches and permissions of section 3, the
+accepted certificate and the approval of every job stay as they are and are set by a security administrator on the screen. The
+limits of the approved lines stay: first three rules made for the test that match no traffic, per vendor; 10, 100 and 500 rules
+are asked again; install and push stay prohibited.

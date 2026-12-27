@@ -19,8 +19,8 @@ import com.securityexpert.nexus.ui2.platform.rulechange.RuleChangeVendor;
  * Every call reads the switches again, so a switch turned off during a run stops before the next request.
  *
  * <p>The gate registry is read here and not through {@code GateResolver}: the resolver refuses every signed-off class 3 row
- * of any other caller, and that stays so. A line needs exactly one signed-off row with its own id and class; the
- * repository ships none until the Product Owner approves the line.</p>
+ * of any other caller, and that stays so. A line needs exactly one signed-off row with its own id and class; V469 ships
+ * one for each of the 16 lines the Product Owner approved on 2026-12-26.</p>
  */
 public final class RuleChangeRequestGate {
 

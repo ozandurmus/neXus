@@ -152,3 +152,4 @@ rule_change_account_permission	platform-shared	OWNED	service	V462; granted by it
 rule_change_manager_certificate	platform-shared	OWNED	service	V462; granted by its own migration; ui2_change reads it through ui2_apply_change_role_grants
 rule_change_target_permission	platform-shared	OWNED	service	V462; granted by its own migration; ui2_change reads it through ui2_apply_change_role_grants
 rule_change_vendor_switch	platform-shared	OWNED	service	V462; granted by its own migration; ui2_change reads it through ui2_apply_change_role_grants
+policy_edit_format_settings	platform-shared	OWNED	service	V470; granted through the grant functions; written by the policy editing formats page; ui2_change reads it through ui2_apply_change_role_grants

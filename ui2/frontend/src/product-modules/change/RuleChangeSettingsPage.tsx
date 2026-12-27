@@ -157,7 +157,10 @@ export function RuleChangeSettingsPage({ canPrepare }: { readonly canPrepare: bo
   return (
     <ScreenRoot screenType="list">
       <ScreenHeader title="Rule change settings" subtitle="What must be on before a job may start: switch, target, account and certificate."
-        actions={<M3Button emphasis="text" onClick={() => navigateTo(RULE_JOBS_PATH)}>Back to jobs</M3Button>} />
+        actions={<>
+          <M3Button emphasis="text" onClick={() => navigateTo(`${RULE_JOBS_PATH}/formats`)}>Policy editing formats</M3Button>
+          <M3Button emphasis="text" onClick={() => navigateTo(RULE_JOBS_PATH)}>Back to jobs</M3Button>
+        </>} />
       {!canPrepare || isRefused(failure) ? <StatePanel variant="restricted" title="These settings are not open to this account" />
         : failure ? <StatePanel variant="error" title="The settings could not be read" body={errorText(failure)} action={<M3Button emphasis="outlined" onClick={load}>Retry</M3Button>} />
         : !settings?.managers ? <CircularProgress aria-label="Loading the settings" />

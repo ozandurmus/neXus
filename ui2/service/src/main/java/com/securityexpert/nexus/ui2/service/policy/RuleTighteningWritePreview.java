@@ -29,9 +29,8 @@ import com.securityexpert.nexus.ui2.policy.StoredRuleContent;
  */
 final class RuleTighteningWritePreview {
 
-    /** The label the narrowed rule gets. The settings page that will hold the text does not exist yet. */
-    static final String LABEL_KEY = "narrowed", LABEL_TEXT = "TO-NARROW";
-    static final Map<String, String> LABELS = Map.of(LABEL_KEY, LABEL_TEXT);
+    /** The key of the narrowed rule's label; its text is a stored setting. */
+    static final String LABEL_KEY = "narrowed";
     private static final String EXACT = "EXACT", PRACTICAL = "PRACTICAL";
     private static final List<String> LEVELS = List.of(EXACT, RuleTighteningPractical.EXACT_CLEAN, PRACTICAL,
             RuleTighteningPractical.FEWEST);
