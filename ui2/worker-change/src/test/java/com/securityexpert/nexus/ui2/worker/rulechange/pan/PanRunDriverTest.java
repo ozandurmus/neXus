@@ -14,10 +14,12 @@ import java.util.ArrayList;
 import java.util.HexFormat;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 import java.util.stream.Stream;
 
@@ -900,7 +902,8 @@ class PanRunDriverTest {
     @Test
     void aCancellationWithEveryRequestAnsweredLeavesTheLockAndWaits() {
         int lock = requestNumberOf(RuleChangeRequestKind.PAN_LOCK_ADD);
-        for (int after : List.of(lock, lock + 7)) {
+        // After the lock, then after the last rulebase read before the first write (one lock read fewer since 2026-12-29).
+        for (int after : List.of(lock, lock + 6)) {
             restartSimulator(BEHAVIOUR);
             ApprovedJob job = job("job-1", Action.DISABLE, "rule-b", "rule-c");
             panorama.afterRequest(after, leases::cancel);
@@ -1221,6 +1224,41 @@ class PanRunDriverTest {
         assertTrue(running().stream().allMatch(PanoramaSimulator.Rule::disabled));
     }
 
+    /**
+     * Speed note 2026-12-29 (RULE_CHANGE_JOBS_SPEED_2026_12_29.md): a disable of 50 rules in one batch sends exactly these
+     * requests. Before that note step 2 read the configuration locks twice, once for our lock and once for a foreign one
+     * (4 in all, 70 requests); one read answers both (3 in all, 69 requests). One write per rule, the whole rulebases read
+     * before and after, the commit job followed: as before.
+     */
+    @Test
+    void aDisableOfFiftyRulesReadsTheConfigurationLocksOnceAfterTheLock() {
+        List<String> names = IntStream.range(0, 50).mapToObj(i -> "speed-" + i).toList();
+        panorama.close();
+        start(BEHAVIOUR, names);
+        ApprovedJob job = job("job-1", Action.DISABLE, names.toArray(String[]::new));
+
+        assertEquals(JobStatus.DONE, run(job));
+
+        Map<RuleChangeRequestKind, Long> sent = panorama.kinds().stream()
+                .filter(kind -> kind != RuleChangeRequestKind.PAN_JOB)
+                .collect(Collectors.groupingBy(kind -> kind, Collectors.counting()));
+        assertEquals(Map.ofEntries(Map.entry(RuleChangeRequestKind.PAN_KEYGEN, 1L),
+                Map.entry(RuleChangeRequestKind.PAN_PENDING_CHANGES, 1L),
+                Map.entry(RuleChangeRequestKind.PAN_CHANGE_SUMMARY, 1L),
+                Map.entry(RuleChangeRequestKind.PAN_CONFIG_LOCKS, 3L),
+                Map.entry(RuleChangeRequestKind.PAN_COMMIT_LOCKS, 2L),
+                Map.entry(RuleChangeRequestKind.PAN_LOCK_ADD, 1L),
+                Map.entry(RuleChangeRequestKind.PAN_RULES_CANDIDATE, 4L),
+                Map.entry(RuleChangeRequestKind.PAN_RULES_RUNNING, 4L),
+                Map.entry(RuleChangeRequestKind.PAN_DISABLE, 50L),
+                Map.entry(RuleChangeRequestKind.PAN_COMMIT, 1L),
+                Map.entry(RuleChangeRequestKind.PAN_LOCK_REMOVE, 1L)), sent);
+        assertEquals(69L, sent.values().stream().mapToLong(Long::longValue).sum(),
+                "70 before the speed note: the configuration locks were read twice after the lock");
+        statuses(job, java.util.Collections.nCopies(50, RuleStatus.PROVEN).toArray(RuleStatus[]::new));
+        assertTrue(running().stream().allMatch(PanoramaSimulator.Rule::disabled));
+    }
+
     @Test
     void namesStandOnlyInTheTargetOfALiveLine() {
         run(job("job-1", Action.DISABLE, "rule-b", "rule-c"));
@@ -1341,9 +1379,12 @@ class PanRunDriverTest {
                 }, new RunFrame.Pace(Duration.ofMillis(20), Duration.ofMillis(200)));
     }
 
-    /** The number of the first rule write of a run that starts now: after sign-in, checks, lock and the four reads. */
+    /**
+     * The number of the first rule write of a run that starts now: after sign-in (1), the checks (4), the lock and its
+     * two lock reads (3) and the four rulebase reads (4).
+     */
     private int firstWriteNumber() {
-        return panorama.requests().size() + 14;
+        return panorama.requests().size() + 13;
     }
 
     private List<PanoramaSimulator.Rule> running() {
