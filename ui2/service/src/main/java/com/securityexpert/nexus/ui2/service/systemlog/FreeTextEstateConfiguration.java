@@ -22,7 +22,7 @@ import com.securityexpert.nexus.ui2.service.privacy.TopologyNamePseudonymizer;
 
 /**
  * Wires the serials and principal names the aiview free-text masking uses ({@link FreeTextEstate}). The principals are
- * the USER column group of {@code JooqEstateNameRepository}: policy change authors, local logins and the failover
+ * {@code JooqEstateNameRepository.userNames()}: policy change authors, local logins and the failover
  * requesters, approvers and releasers Overwatch stored. A name typed into free text that no stored principal column
  * holds stays unrecognised (accepted residual, PO 2026-11-30). Only serials and
  * principals: policy, rule and object names are ordinary words often enough that matching them in every response would
@@ -45,9 +45,7 @@ public class FreeTextEstateConfiguration {
             DevicePlatformFactsRepository platformFacts, TopologyNamePseudonymizer names, TransactionBoundary transactions) {
         return create(keys.getSecretKey(),
                 SystemLogReadConfiguration.estateIdentities(devices, platformFacts, names),
-                () -> new JooqEstateNameRepository(transactions).flatNames().stream()
-                        .filter(f -> f.category() == JooqEstateNameRepository.Category.USER)
-                        .map(JooqEstateNameRepository.FlatName::value).toList());
+                () -> new JooqEstateNameRepository(transactions).userNames());
     }
 
     /** Serials from the device identities and eligible administrator names, as one keyed dictionary source. */
