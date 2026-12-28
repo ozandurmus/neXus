@@ -382,7 +382,7 @@ function Result({ analysed, target, busy, view, onView, onLeaveOut, onApply }: {
 }
 
 /**
- * "Narrow this rule" on the detail of a broad rule: one log file in, exact narrower rules out. The file and its rows are never stored;
+ * "Narrow this rule" on the detail of a rule: one log file in, exact narrower rules out. The file and its rows are never stored;
  * the chosen rules are stored only when they are sent to approval. Nothing contacts a device or enters a change list. Shown only when
  * the server says this user may upload a log.
  */

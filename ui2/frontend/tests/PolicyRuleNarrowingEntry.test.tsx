@@ -52,14 +52,13 @@ const settle = () => act(() => new Promise<void>(done => setTimeout(done, 20)));
 afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
 describe("Narrowing from the ordinary rule detail", () => {
-  it.each(["High", "Medium"] as const)("is offered for a %s rule", async level => {
+  it.each(["High", "Medium", "Low"] as const)("is offered for a %s rule", async level => {
     server();
     render(panel({ rule: { permissiveness: { level, reasons: [] } } }));
     expect(await screen.findByRole("button", NARROW)).toBeTruthy();
   });
 
   it.each<[string, Given]>([
-    ["a Low rule", { rule: { permissiveness: { level: "Low", reasons: [] } } }],
     ["an Unknown rule", { rule: { permissiveness: { level: "Unknown", reasons: [] } } }],
     ["a rule without an assessment", { rule: { permissiveness: undefined } }],
     ["a disabled rule", { rule: { enabled: false } }],
