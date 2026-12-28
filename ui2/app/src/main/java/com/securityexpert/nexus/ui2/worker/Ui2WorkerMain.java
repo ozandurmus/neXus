@@ -896,8 +896,8 @@ public final class Ui2WorkerMain {
             }
         }, 300, 3600, java.util.concurrent.TimeUnit.SECONDS);
 
-        // V262 (PO 2026-11-23): unreferenced policy chunk generations, hourly, outside the job windows, on its own
-        // thread so its paced batches never hold back the job reconciler. UI2_POLICY_CHUNK_GC=off stops it.
+        // V262 (PO 2026-11-23): unreferenced policy chunk generations, hourly, outside the start of each job slot
+        // (PolicyChunkGcCycle), on its own thread so its paced batches never hold back the job reconciler. UI2_POLICY_CHUNK_GC=off stops it.
         if (!"off".equalsIgnoreCase(OverwatchEnv.getOrDefault("UI2_POLICY_CHUNK_GC", "on"))) {
             var chunkGc = new com.securityexpert.nexus.ui2.persistence.policy.PolicyChunkGarbageCollector(transactionBoundary,
                     policyChunkGcSettings());
@@ -908,11 +908,12 @@ public final class Ui2WorkerMain {
                 t.setDaemon(true);
                 return t;
             });
+            var chunkGcCycle = new PolicyChunkGcCycle(com.securityexpert.nexus.ui2.platform.JobWindowPolicy.SYSTEM,
+                    (task, action) -> moduleRuntime.runTask(role, instance, task, action), chunkGc::runOnce, panChunkGc::runOnce,
+                    message -> System.getLogger(Ui2WorkerMain.class.getName()).log(System.Logger.Level.INFO, message));
             chunkGcExecutor.scheduleWithFixedDelay(() -> {
                 try {
-                    if (com.securityexpert.nexus.ui2.platform.JobWindowPolicy.SYSTEM.isOpen()) return;
-                    moduleRuntime.runTask(role, instance, "PolicyChunkGarbageCollector.runOnce", chunkGc::runOnce);
-                    moduleRuntime.runTask(role, instance, "PanPolicyChunkGarbageCollector.runOnce", panChunkGc::runOnce);
+                    chunkGcCycle.run();
                 } catch (Throwable t) {
                     System.getLogger(Ui2WorkerMain.class.getName())
                             .log(System.Logger.Level.WARNING, "Policy chunk collection error: " + t.getClass().getSimpleName());

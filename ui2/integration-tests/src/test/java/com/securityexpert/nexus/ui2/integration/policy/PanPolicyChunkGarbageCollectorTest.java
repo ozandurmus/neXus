@@ -96,6 +96,27 @@ class PanPolicyChunkGarbageCollectorTest {
         assertEquals(0, stamped());
     }
 
+    /** 3,000 stamps and 17,000 checkpoints with stored-out-of-line snapshots, statistics as before the first stamp. */
+    @Test void clearingStampsAtCheckpointScaleStaysWellInsideTheStatementLimit() throws Exception {
+        sql("insert into pan_policy_json_chunk(generation, source_id, scope_ref, ordinal, payload, plain_bytes) "
+            + "select 'p' || i, 'src', 'shared', 0, decode('00','hex'), 1 from generate_series(1, 3000) i");
+        sql("insert into policy_unit_checkpoint(job_id, unit_ref, source_version, snapshot, complete, chunk_generation, chunk_count) "
+            + "select 'job-pan-gc', 'u' || i, 'v1', jsonb_build_object('pad', (select string_agg(md5(i::text || n::text), '') from generate_series(1, 100) n), "
+            + "'panScopeLinks', jsonb_build_array(jsonb_build_object('generation', 'p' || (1 + i % 1000)))), true, 'cp-' || i, 1 "
+            + "from generate_series(1, 17000) i");
+        try (var admin = fixture.adminDatabaseConnection(); var statement = admin.createStatement()) {
+            statement.execute("vacuum analyze pan_policy_json_chunk, policy_unit_checkpoint");
+        }
+        sql("update pan_policy_json_chunk set unreferenced_since = now()");
+
+        var run = new PanPolicyChunkGarbageCollector(tx, new PolicyChunkGarbageCollector.Settings(
+            PolicyChunkGarbageCollector.MIN_SAFETY_AGE, 5_000, 10, Duration.ZERO, Duration.ofSeconds(20))).runOnce();
+
+        assertEquals(1000, run.cleared(), "exactly the generations a checkpoint link names");
+        assertEquals(2000, stamped());
+        assertEquals(0, run.deleted());
+    }
+
     /** Seeded sequences of writes, publications, links, checkpoints, unpublications and runs: a named generation never loses a chunk. */
     @Test void aSeededSequenceNeverDeletesANamedGeneration() {
         for (long seed = 1; seed <= 30; seed++) {
