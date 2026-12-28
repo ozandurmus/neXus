@@ -96,7 +96,7 @@ class PanRuleChangeClientTest {
         PanSession session = signIn();
         accepted(client.systemInfo(session));
         accepted(client.pendingChanges(session));
-        accepted(client.changeSummary(session));
+        accepted(client.changeSummary(session, false));
         accepted(client.configLocks(session));
         accepted(client.commitLocks(session));
         accepted(client.addConfigLock(session, DG, "job 1"));
@@ -341,7 +341,7 @@ class PanRuleChangeClientTest {
         Map<String, Supplier<PanResult<?>>> calls = new LinkedHashMap<>();
         calls.put("systemInfo", () -> client.systemInfo(session));
         calls.put("pendingChanges", () -> client.pendingChanges(session));
-        calls.put("changeSummary", () -> client.changeSummary(session));
+        calls.put("changeSummary", () -> client.changeSummary(session, false));
         calls.put("configLocks", () -> client.configLocks(session));
         calls.put("commitLocks", () -> client.commitLocks(session));
         calls.put("jobStatus", () -> client.jobStatus(session, new PanJobId("1")));
@@ -620,21 +620,16 @@ class PanRuleChangeClientTest {
             start(behaviour);
             PanSession session = signIn();
             assertFalse(accepted(client.pendingChanges(session)), behaviour.toString());
-            if (behaviour.changeSummary() == PanBehaviour.ChangeSummary.DEVICE_GROUPS_AS_TEXT) {
-                // With nothing pending the simulator answers a blank result, which is not recorded.
-                assertEquals(new PanResult.Unclear<>(UnclearReason.UNREADABLE_ANSWER), client.changeSummary(session));
-            } else {
-                PanChangeSummary clean = accepted(client.changeSummary(session));
-                assertEquals(List.of(), clean.deviceGroups());
-                assertEquals(Optional.of(List.of()), clean.administrators());
-            }
+            PanChangeSummary clean = accepted(client.changeSummary(session, false));
+            assertEquals(List.of(), clean.deviceGroups());
+            assertEquals(Optional.of(List.of()), clean.administrators());
             accepted(client.addConfigLock(session, DG, "job 1"));
             PanLock lock = accepted(client.configLocks(session)).get(0);
             assertEquals(ACCOUNT, lock.holder());
             PanRule stored = accepted(client.readRulebase(session, PRE, PanRuleChangeClient.View.RUNNING)).get(1);
             accepted(client.deleteRule(session, rule("rule-b")));
             assertTrue(accepted(client.pendingChanges(session)));
-            PanChangeSummary dirty = accepted(client.changeSummary(session));
+            PanChangeSummary dirty = accepted(client.changeSummary(session, true));
             assertEquals(List.of(DG), dirty.deviceGroups());
             assertEquals(behaviour.changeSummary() == PanBehaviour.ChangeSummary.DEVICE_GROUPS_AND_ADMINISTRATORS
                     ? Optional.of(List.of(ACCOUNT)) : Optional.empty(), dirty.administrators(), "not said is not nobody");
@@ -662,11 +657,11 @@ class PanRuleChangeClientTest {
                 Device and network configuration
 
                 Other configuration
-                """));
+                """), true);
         assertEquals(List.of("DG-TANGO-1", "DG-TANGO-2", "DG-TANGO-3"), pending.deviceGroups());
         assertEquals(Optional.empty(), pending.administrators(), "the text names nobody");
 
-        PanChangeSummary headings = PanAnswers.changeSummary(response("\nShared configuration\n\nOther configuration\n"));
+        PanChangeSummary headings = PanAnswers.changeSummary(response("\nShared configuration\n\nOther configuration\n"), true);
         assertEquals(List.of(), headings.deviceGroups());
         assertEquals(Optional.empty(), headings.administrators());
     }
@@ -674,10 +669,10 @@ class PanRuleChangeClientTest {
     @Test
     void theElementFormOfTheChangeSummaryIsStillRead() {
         PanChangeSummary summary = PanAnswers.changeSummary(response("<summary><device-group><member>DG-TANGO-1</member>"
-                + "</device-group><admins><member>other-admin</member></admins></summary>"));
+                + "</device-group><admins><member>other-admin</member></admins></summary>"), true);
         assertEquals(List.of("DG-TANGO-1"), summary.deviceGroups());
         assertEquals(Optional.of(List.of("other-admin")), summary.administrators());
-        assertEquals(Optional.of(List.of()), PanAnswers.changeSummary(response("<summary/>")).administrators());
+        assertEquals(Optional.of(List.of()), PanAnswers.changeSummary(response("<summary/>"), false).administrators());
     }
 
     @Test
@@ -688,7 +683,7 @@ class PanRuleChangeClientTest {
                 "Device groups:\nDG-TANGO-1\n\nDevice groups:\nDG-TANGO-2", "Device groups:",
                 "Device groups:\n\nShared configuration", "Device groups:\nDG-TANGO-1\nShared configuration",
                 "Device groups:\nDG-TANGO-1\n<summary/>", "<summary/>Shared configuration")) {
-            assertThrows(PanXml.Unreadable.class, () -> PanAnswers.changeSummary(response(result)), result);
+            assertThrows(PanXml.Unreadable.class, () -> PanAnswers.changeSummary(response(result), true), result);
         }
         for (String result : List.of("", "<config-locks><lock name=\"a\"/></config-locks>",
                 "<config-locks>held by someone</config-locks>")) {
@@ -805,6 +800,67 @@ class PanRuleChangeClientTest {
     private static List<String> fields(String body) {
         return java.util.Arrays.stream(body.split("&"))
                 .map(field -> URLDecoder.decode(field, StandardCharsets.UTF_8)).toList();
+    }
+
+    @Test
+    void aBlankChangeSummaryMeansNothingPendingOnlyWhenTheManagerSaidNoPendingChanges() {
+        for (String inside : List.of("<result></result>", "<result/>", "<result>\n  \n</result>",
+                "<result total-count=\"0\"/>", "", "\n  ")) {
+            org.w3c.dom.Element answer = PanXml.parse("<response status=\"success\">" + inside + "</response>");
+            PanChangeSummary none = PanAnswers.changeSummary(answer, false);
+            assertEquals(List.of(), none.deviceGroups(), inside);
+            assertEquals(Optional.of(List.of()), none.administrators(), inside);
+            assertThrows(PanXml.Unreadable.class, () -> PanAnswers.changeSummary(answer, true), inside);
+        }
+        for (String inside : List.of("<summary/>", "<msg>done</msg>", "done")) {
+            org.w3c.dom.Element answer = PanXml.parse("<response status=\"success\">" + inside + "</response>");
+            assertThrows(PanXml.Unreadable.class, () -> PanAnswers.changeSummary(answer, false), inside);
+        }
+    }
+
+    @Test
+    void everyKnownHeadingMayBeWrittenInAnyCaseWithAColonAndCarryItsOwnList() {
+        for (String heading : List.of("Shared configuration", "Device and network configuration", "Other configuration",
+                "Templates", "Template stacks", "Log collector groups", "Collector groups",
+                "Wildfire appliance clusters")) {
+            for (String written : List.of(heading, heading + ":", "  " + heading.toUpperCase(java.util.Locale.ROOT) + " :  ")) {
+                PanChangeSummary summary = PanAnswers.changeSummary(response(written + "\nTPL-TANGO-1\nTPL-TANGO-2"), true);
+                assertEquals(List.of(), summary.deviceGroups(), written);
+            }
+        }
+        PanChangeSummary mixed = PanAnswers.changeSummary(response(
+                "device GROUPS\nDG-TANGO-1\n\nTemplates:\nTPL-TANGO-1\n\nShared configuration\nTemplate stacks"), true);
+        assertEquals(List.of("DG-TANGO-1"), mixed.deviceGroups());
+    }
+
+    @Test
+    void anUnreadableAnswerSaysItsShapeAndNoName() {
+        assertEquals("blank", shape(response("")));
+        assertEquals("no result element, blank", shape(PanXml.parse("<response status=\"success\"/>")));
+        assertEquals("text with 4 lines, 1 known headings, 3 unknown lines; headings seen: \"Unknown places:\"",
+                shape(response("Templates\nTPL-TANGO-1\n\nUnknown places:\nDG-TANGO-SECRET")));
+        assertEquals("elements: summary, shared, 1 other element names",
+                shape(response("<summary><shared/><DG-TANGO-SECRET/></summary>")));
+        assertEquals("mixed: elements: summary; text with 1 lines, 0 known headings, 1 unknown lines",
+                shape(response("<summary/>DG-TANGO-SECRET")));
+        StringBuilder many = new StringBuilder("<summary>");
+        for (char tag = 'a'; tag < 'm'; tag++) {
+            many.append('<').append(tag).append("/>");
+        }
+        assertEquals("elements: summary, a, b, c, d, e, f, g, h, i, +3 more", shape(response(many + "</summary>")));
+        for (String line : List.of("tango-9:", "a: b:", "A heading far too long to be one of the vendor:", "DG TANGO")) {
+            assertFalse(shape(response(line)).contains(line), line);
+        }
+        assertEquals("elements: config-locks, lock",
+                assertThrows(PanXml.Unreadable.class, () -> PanAnswers.locks(
+                        response("<config-locks><lock name=\"DG-TANGO-SECRET\"/></config-locks>"), "config-locks")).shape());
+    }
+
+    private static String shape(org.w3c.dom.Element answer) {
+        PanXml.Unreadable unreadable =
+                assertThrows(PanXml.Unreadable.class, () -> PanAnswers.changeSummary(answer, true));
+        assertEquals("unreadable XML", unreadable.getMessage());
+        return unreadable.shape();
     }
 
     private static org.w3c.dom.Element response(String result) {

@@ -46,6 +46,8 @@ public final class TopologyGraph {
     private final List<HeldApart> heldApart;
     /** (segment, unit) to the (segment, unit) pairs a path also reaches it from, once passive duplicates are set aside. */
     private final Map<SegmentNode, Set<SegmentNode>> pathNeighbours;
+    /** Empty when the load balancer setting is off. */
+    private final Optional<LoadBalancers> loadBalancers;
 
     /**
      * A cluster member's own address on one of a unit's interfaces. Not an attachment: a Check Point cluster is reached
@@ -80,14 +82,15 @@ public final class TopologyGraph {
      * Node kinds; B/C kinds ({@code lb_virtual_server}, {@code aci_vrf}) are reserved (F§1.4). {@code ROUTER} is the
      * reserved {@code router} kind: a switch or router VRF that routes and neither allows nor denies (switch-nodes amendment
      * 2026-12-24). {@code FABRIC_VRF} is one VRF of an ACI fabric, routing only in the same way (ACI-nodes amendment
-     * 2026-12-24).
+     * 2026-12-24). {@code LOAD_BALANCER} is one routing context of a BIG-IP or NetScaler (load balancer path hop contract
+     * section 1, DRAFT): it never allows or denies.
      */
     public enum NodeKind {
-        ROUTING_CONTEXT, CLUSTER_UNIT, CLOUD, ROUTER, FABRIC_VRF;
+        ROUTING_CONTEXT, CLUSTER_UNIT, CLOUD, ROUTER, FABRIC_VRF, LOAD_BALANCER;
 
-        /** A unit that forwards only: it has no policy, keeps no connection state and is never a firewall. */
+        /** A unit that is never a firewall: it has no security policy that is evaluated here. */
         public boolean routingOnly() {
-            return this == ROUTER || this == FABRIC_VRF;
+            return this == ROUTER || this == FABRIC_VRF || this == LOAD_BALANCER;
         }
     }
 
@@ -116,7 +119,40 @@ public final class TopologyGraph {
         /** The switch has NAT enabled; its translations are not read. */
         SWITCH_NAT_PRESENT,
         /** A class of the fabric read is missing or an object could not be placed: routes may be missing. */
-        FABRIC_EVIDENCE_INCOMPLETE
+        FABRIC_EVIDENCE_INCOMPLETE,
+        /** A load balancer's routes are configuration, not the device's own table. */
+        LB_CONFIG_DERIVED_ROUTES
+    }
+
+    /**
+     * Two load balancer units answered together by the path calculation (contract section 1.1): a next hop to one of the
+     * shared addresses that both hold reaches {@code leadNodeId}, and the hop names both. Nothing is merged: both stay
+     * units of the graph.
+     */
+    public record LoadBalancerPair(String leadNodeId, String otherNodeId, Set<String> sharedAddresses) {
+        public LoadBalancerPair {
+            sharedAddresses = Set.copyOf(sharedAddresses);
+        }
+    }
+
+    /**
+     * What the map says about load balancers, as numbers.
+     *
+     * @param entered                  units that are on the map
+     * @param notEntered               reason word to the units it kept out
+     * @param missingClasses           class row to the units without a complete read of it
+     * @param nextHopAddressesHeldByTwo addresses (per network) that routes name as next hop and exactly two load
+     *                                 balancers hold
+     * @param answeredTogether         those of them whose two holders are answered together
+     */
+    public record LoadBalancerCounts(int entered, Map<String, Integer> notEntered, Map<String, Integer> missingClasses,
+            int nextHopAddressesHeldByTwo, int answeredTogether) {
+    }
+
+    public record LoadBalancers(List<LoadBalancerPair> pairs, LoadBalancerCounts counts) {
+        public LoadBalancers {
+            pairs = List.copyOf(pairs);
+        }
     }
 
     public enum SegmentKind {
@@ -225,7 +261,7 @@ public final class TopologyGraph {
             Set<SegmentAddress> disputedAddresses, Set<SegmentNode> standbyGateways,
             Map<String, FabricModel.VrfPolicy> fabricPolicies) {
         this(snapshotId, builtAt, nodes, segments, attachments, conflicts, overrides, nextHops, counts, fingerprints,
-                disputedAddresses, standbyGateways, fabricPolicies, Map.of(), Map.of(), Set.of(), List.of());
+                disputedAddresses, standbyGateways, fabricPolicies, Map.of(), Map.of(), Set.of(), List.of(), Optional.empty());
     }
 
     private TopologyGraph(String snapshotId, Instant builtAt, List<Node> nodes, List<Segment> segments,
@@ -233,7 +269,9 @@ public final class TopologyGraph {
             List<NextHopEdge> nextHops, Counts counts, Fingerprints fingerprints,
             Set<SegmentAddress> disputedAddresses, Set<SegmentNode> standbyGateways,
             Map<String, FabricModel.VrfPolicy> fabricPolicies, Map<String, List<MemberAddress>> memberAddresses,
-            Map<SegmentAddress, List<Claim>> disputedClaims, Set<String> passiveNodes, List<HeldApart> heldApart) {
+            Map<SegmentAddress, List<Claim>> disputedClaims, Set<String> passiveNodes, List<HeldApart> heldApart,
+            Optional<LoadBalancers> loadBalancers) {
+        this.loadBalancers = loadBalancers;
         this.memberAddresses = Map.copyOf(memberAddresses);
         this.disputedClaims = Map.copyOf(disputedClaims);
         this.passiveNodes = Set.copyOf(passiveNodes);
@@ -260,14 +298,14 @@ public final class TopologyGraph {
     public TopologyGraph withMemberAddresses(Map<String, List<MemberAddress>> addresses) {
         return new TopologyGraph(snapshotId, builtAt, nodes, segments, attachments, conflicts, overrides, nextHops, counts,
                 fingerprints, disputedAddresses, standbyGateways, fabricPolicies, addresses, disputedClaims, passiveNodes,
-                heldApart);
+                heldApart, loadBalancers);
     }
 
     /** The same graph with who claims each disputed address. */
     TopologyGraph withDisputedClaims(Map<SegmentAddress, List<Claim>> claims) {
         return new TopologyGraph(snapshotId, builtAt, nodes, segments, attachments, conflicts, overrides, nextHops, counts,
                 fingerprints, disputedAddresses, standbyGateways, fabricPolicies, memberAddresses, claims, passiveNodes,
-                heldApart);
+                heldApart, loadBalancers);
     }
 
     /**
@@ -277,14 +315,48 @@ public final class TopologyGraph {
     public TopologyGraph withPassiveSite(Set<String> nameParts) {
         return new TopologyGraph(snapshotId, builtAt, nodes, segments, attachments, conflicts, overrides, nextHops, counts,
                 fingerprints, disputedAddresses, standbyGateways, fabricPolicies, memberAddresses, disputedClaims,
-                PassiveSite.nodesOf(nodes, nameParts), heldApart);
+                PassiveSite.nodesOf(nodes, nameParts), heldApart, loadBalancers);
     }
 
     /** The same graph with the fabric joins that duplicate addresses refused. */
     TopologyGraph withHeldApart(List<HeldApart> apart) {
         return new TopologyGraph(snapshotId, builtAt, nodes, segments, attachments, conflicts, overrides, nextHops, counts,
                 fingerprints, disputedAddresses, standbyGateways, fabricPolicies, memberAddresses, disputedClaims,
-                passiveNodes, apart);
+                passiveNodes, apart, loadBalancers);
+    }
+
+    /** The same graph with what it says about load balancers. */
+    TopologyGraph withLoadBalancers(LoadBalancers said) {
+        return new TopologyGraph(snapshotId, builtAt, nodes, segments, attachments, conflicts, overrides, nextHops, counts,
+                fingerprints, disputedAddresses, standbyGateways, fabricPolicies, memberAddresses, disputedClaims,
+                passiveNodes, heldApart, Optional.of(said));
+    }
+
+    /** Empty when the load balancer setting is off. */
+    public Optional<LoadBalancerCounts> loadBalancerCounts() {
+        return loadBalancers.map(LoadBalancers::counts);
+    }
+
+    /** The pair a unit is answered together in; empty for every unit that is answered alone. */
+    public Optional<LoadBalancerPair> loadBalancerPair(String nodeId) {
+        return loadBalancers.flatMap(l -> l.pairs().stream()
+                .filter(p -> p.leadNodeId().equals(nodeId) || p.otherNodeId().equals(nodeId)).findFirst());
+    }
+
+    /**
+     * A next hop held by exactly the two units of a pair, at one of their shared addresses, reaches the pair's lead;
+     * every other outcome stays as it is.
+     */
+    public NextHop answeredTogether(NextHop hop, String address) {
+        if (!(hop instanceof NextHop.Ambiguous ambiguous) || ambiguous.nodeIds().size() != 2) {
+            return hop;
+        }
+        Optional<String> host = Ipv4Prefix.parseHost(address).map(Ipv4Prefix.HostAddress::hostText);
+        return loadBalancerPair(ambiguous.nodeIds().get(0))
+                .filter(p -> ambiguous.nodeIds().contains(p.leadNodeId()) && ambiguous.nodeIds().contains(p.otherNodeId())
+                        && host.filter(p.sharedAddresses()::contains).isPresent())
+                .<NextHop>map(p -> new NextHop.ToNode(p.leadNodeId(), ambiguous.segmentId()))
+                .orElse(hop);
     }
 
     /** The unit on another segment that a path reaches from this one because only a passive unit kept them apart. */
@@ -425,10 +497,13 @@ public final class TopologyGraph {
 
     /**
      * {@link #resolveNextHop} for a path on the main site (PO record 2026-12-28): where the address is held by several
-     * units and at least one is not of the passive site, the passive ones are left out before today's rules.
+     * units and at least one is not of the passive site, the passive ones are left out before today's rules. A load
+     * balancer pair is then answered together.
      */
     public PathNextHop resolvePathNextHop(String nodeId, Optional<String> egressInterface, String nextHopAddress) {
-        return resolver.resolve(nodeId, egressInterface, nextHopAddress, passiveNodes, settledWithoutPassive,
+        PathNextHop next = resolver.resolve(nodeId, egressInterface, nextHopAddress, passiveNodes, settledWithoutPassive,
                 pathNeighbours);
+        NextHop together = answeredTogether(next.hop(), nextHopAddress);
+        return together == next.hop() ? next : new PathNextHop(together, next.passiveLeftOut(), next.from());
     }
 }

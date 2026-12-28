@@ -85,6 +85,7 @@ public final class TopologyService {
     private final SwitchTopologySource switches;
     private final FabricTopologySource fabrics;
     private final Set<String> passiveSiteNameParts;
+    private final LoadBalancerTopologySource loadBalancers;
     private final SecureRandom random = new SecureRandom();
     private final ReentrantLock rebuildLock = new ReentrantLock();
     private final AtomicReference<TopologyGraph> current = new AtomicReference<>();
@@ -119,6 +120,15 @@ public final class TopologyService {
     public TopologyService(DeviceRepository devices, DeviceInventoryRepository inventory, TopologyRepository repository,
             Clock clock, ManagementVsSource managementVs, InterfaceNameSource interfaceNames,
             SwitchTopologySource switches, FabricTopologySource fabrics, Set<String> passiveSiteNameParts) {
+        this(devices, inventory, repository, clock, managementVs, interfaceNames, switches, fabrics, passiveSiteNameParts,
+                LoadBalancerTopologySource.NONE);
+    }
+
+    public TopologyService(DeviceRepository devices, DeviceInventoryRepository inventory, TopologyRepository repository,
+            Clock clock, ManagementVsSource managementVs, InterfaceNameSource interfaceNames,
+            SwitchTopologySource switches, FabricTopologySource fabrics, Set<String> passiveSiteNameParts,
+            LoadBalancerTopologySource loadBalancers) {
+        this.loadBalancers = Objects.requireNonNull(loadBalancers, "loadBalancers");
         this.passiveSiteNameParts = Set.copyOf(passiveSiteNameParts);
         this.fabrics = Objects.requireNonNull(fabrics, "fabrics");
         this.switches = Objects.requireNonNull(switches, "switches");
@@ -151,12 +161,16 @@ public final class TopologyService {
                     .collect(Collectors.toMap(InventoryRun::deviceId, Function.identity(), (a, b) -> a));
             List<TopologyInput.SwitchFacts> switchFacts = loadSwitches();
             List<FabricModel.Facts> fabricFacts = loadFabrics();
+            Optional<List<TopologyInput.LoadBalancerFacts>> loadBalancerFacts = loadLoadBalancers();
             long fabricRows = fabricFacts.stream().flatMap(f -> f.vrfs().stream())
                     .mapToLong(v -> v.gateways().size() + v.l3OutAddresses().size() + v.staticRoutes().size()
                             + v.externalNetworks().size())
                     .sum();
-            long rows = fabricRows + Stream.concat(runs.values().stream().flatMap(r -> r.contexts().stream()),
-                    switchFacts.stream().flatMap(s -> s.contexts().stream()))
+            long rows = fabricRows + Stream.of(runs.values().stream().flatMap(r -> r.contexts().stream()),
+                    switchFacts.stream().flatMap(s -> s.contexts().stream()),
+                    loadBalancerFacts.stream().flatMap(List::stream).flatMap(u -> u.contexts().stream())
+                            .map(TopologyInput.LoadBalancerContext::context))
+                    .flatMap(Function.identity())
                     .mapToLong(c -> c.routes().size() + c.interfaces().size()
                             + c.interfaces().stream().mapToLong(i -> i.addresses().size()).sum())
                     .sum();
@@ -175,7 +189,7 @@ public final class TopologyService {
             TopologyGraph graph = TopologyBuilder.build(new TopologyInput(snapshotId, builtAt, facts,
                     repository.listOverrides(), salt, loadManagementVs(builtAt),
                     candidates.stream().anyMatch(d -> TopologyInput.VENDOR_CISCO_ASA.equals(d.vendorHint()))
-                            ? loadInterfaceNames() : Map.of(), switchFacts, fabricFacts))
+                            ? loadInterfaceNames() : Map.of(), switchFacts, fabricFacts, loadBalancerFacts))
                     .withPassiveSite(passiveSiteNameParts);
             long millis = (System.nanoTime() - started) / 1_000_000;
             var header = new TopologyRepository.SnapshotHeader(snapshotId, builtAt, actorFingerprint,
@@ -262,6 +276,28 @@ public final class TopologyService {
         }
     }
 
+    /**
+     * A failing load balancer read must never fail a rebuild: the topology is then built without them and says nothing
+     * about them, which is not "none".
+     */
+    private Optional<List<TopologyInput.LoadBalancerFacts>> loadLoadBalancers() {
+        try {
+            return loadBalancers.load();
+        } catch (RuntimeException unreadable) {
+            LOG.log(System.Logger.Level.WARNING, "[TOPOLOGY_LOAD_BALANCERS] not read: {0}",
+                    unreadable.getClass().getSimpleName());
+            return Optional.empty();
+        }
+    }
+
+    private Map<String, String> loadBalancerStamps() {
+        try {
+            return loadBalancers.stamps();
+        } catch (RuntimeException unreadable) {
+            return Map.of();
+        }
+    }
+
     /** The devices a topology is built from; refused above {@link #MAX_DEVICES}. */
     private List<DeviceSummaryRecord> candidates() {
         List<DeviceSummaryRecord> candidates = devices.listAll().stream()
@@ -293,6 +329,7 @@ public final class TopologyService {
         }
         switchStamps().forEach((deviceId, stamp) -> lines.add(TopologyBuilder.switchLine(deviceId, stamp)));
         fabricStamps().forEach((deviceId, stamp) -> lines.add(TopologyBuilder.fabricLine(deviceId, stamp)));
+        loadBalancerStamps().forEach((deviceId, stamp) -> lines.add(TopologyBuilder.loadBalancerLine(deviceId, stamp)));
         return TopologyBuilder.inventoryFingerprint(lines);
     }
 

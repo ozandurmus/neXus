@@ -54,6 +54,10 @@ ui2:
     # step only; the path verdict never changes with it. OFF by default; needs fabric-nodes.
     fabric-contracts:
       enabled: ${UI2_TOPOLOGY_FABRIC_CONTRACTS_ENABLED:false}
+    # BIG-IP and NetScaler units as nodes (LOAD_BALANCER_PATH_HOP_CONTRACT_2026_12_29.md, DRAFT). OFF until the Product
+    # Owner accepts it on a measured result; off reads no load balancer row and changes nothing.
+    load-balancer-nodes:
+      enabled: ${UI2_TOPOLOGY_LOAD_BALANCER_NODES_ENABLED:false}
   disk-headroom:
     # Disk headroom alert (docs/operations/DISK_HEADROOM_ALERT.md): percent of a volume used. Warning raises a syslog
     # notification; critical also makes the top-bar health light read "degraded". Invalid values fall back to 80/90/2.

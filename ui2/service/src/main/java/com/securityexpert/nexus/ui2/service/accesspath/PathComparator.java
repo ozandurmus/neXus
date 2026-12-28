@@ -500,6 +500,7 @@ final class PathComparator {
     static final String FIREWALL = "FIREWALL";
     static final String SWITCH = "SWITCH";
     static final String FABRIC = "FABRIC";
+    static final String LOAD_BALANCER = "LOAD_BALANCER";
     /** A start candidate the walk did not trace: there is no branch to say where it ends. */
     static final String NOT_TRACED = "NOT_TRACED";
 
@@ -535,6 +536,10 @@ final class PathComparator {
             return new Stop(result.reason(), null, null, null, "NOT_KNOWN");
         }
         BranchEnd end = end(branch, byNode);
+        if (LOAD_BALANCER.equals(end.at().kind())) {
+            // The stored stop-node kinds (V454) have no load balancer: it is not named rather than called something else.
+            return new Stop(end.reason(), null, null, null, end.nextHopIsUnreadDevice());
+        }
         return new Stop(end.reason(), end.at().deviceId(), end.at().context(), end.at().kind(), end.nextHopIsUnreadDevice());
     }
 
@@ -566,6 +571,7 @@ final class PathComparator {
     private static String kind(String nodeKind) {
         if (TopologyGraph.NodeKind.ROUTER.name().equals(nodeKind)) return SWITCH;
         if (TopologyGraph.NodeKind.FABRIC_VRF.name().equals(nodeKind)) return FABRIC;
+        if (TopologyGraph.NodeKind.LOAD_BALANCER.name().equals(nodeKind)) return LOAD_BALANCER;
         return FIREWALL;
     }
 

@@ -179,13 +179,112 @@ class PanRunDriverTest {
     // ---- the change summary as plain text -------------------------------------------------------------------------
 
     @Test
-    void aBlankTextChangeSummaryStopsTheRunBeforeTheLock() {
+    void aBlankTextChangeSummaryWithNoPendingChangesGoesOn() {
         restartSimulator(textSummary());
+
+        assertEquals(JobStatus.DONE, run(job("job-1", Action.DISABLE, "rule-b")));
+
+        assertTrue(window().contains("the manager says pending changes: no"), window());
+    }
+
+    @Test
+    void anAnswerWithoutAResultWithNoPendingChangesGoesOn() {
+        panorama.answers(RuleChangeRequestKind.PAN_CHANGE_SUMMARY, "");
+
+        assertEquals(JobStatus.DONE, run(job("job-1", Action.DISABLE, "rule-b")));
+    }
+
+    @Test
+    void aBlankChangeSummaryWithPendingChangesStopsTheRunBeforeTheLock() {
+        panorama.administrator("other-admin").set(DG, PanoramaSimulator.PRE, "rule-e", "<action>deny</action>");
+        panorama.answers(RuleChangeRequestKind.PAN_CHANGE_SUMMARY, "<result/>");
 
         run(job("job-1", Action.DISABLE, "rule-b"));
 
         assertEquals("NO_CLEAR_ANSWER_TO_A_READ", records.reasons.get(records.reasons.size() - 1));
+        assertTrue(window().contains("the manager says pending changes: yes"), window());
+        assertTrue(window().contains("UNREADABLE_ANSWER, shape: blank"), window());
         assertEquals(List.of(), changingRequests());
+    }
+
+    @Test
+    void aListUnderTemplatesStopsForTheUnknownAdministrator() {
+        panorama.administrator("other-admin").set(DG, PanoramaSimulator.PRE, "rule-e", "<action>deny</action>");
+        panorama.answers(RuleChangeRequestKind.PAN_CHANGE_SUMMARY, "<result>Templates:\n" + DG + "\n</result>");
+
+        run(job("job-1", Action.DISABLE, "rule-b"));
+
+        assertEquals("PENDING_CHANGES_OF_UNKNOWN_ADMINISTRATOR", records.reasons.get(records.reasons.size() - 1));
+        assertEquals(List.of(), changingRequests());
+    }
+
+    /** The two answers contradict each other: the named groups count as before. */
+    @Test
+    void aSummaryThatNamesChangesAlthoughNothingIsPendingIsTakenAsItReads() {
+        panorama.answers(RuleChangeRequestKind.PAN_CHANGE_SUMMARY, "<result>Device groups:\n" + DG + "\n</result>");
+
+        run(job("job-1", Action.DISABLE, "rule-b"));
+
+        assertEquals("DEVICE_GROUP_PENDING_CHANGES", records.reasons.get(records.reasons.size() - 1));
+        assertEquals(List.of(), changingRequests());
+
+        panorama.answers(RuleChangeRequestKind.PAN_CHANGE_SUMMARY, "<result>Device groups:\nDG-SIERRA\n</result>");
+        assertEquals(JobStatus.DONE, run(job("job-2", Action.DISABLE, "rule-b")));
+    }
+
+    @Test
+    void anUnknownHeadingIsNamedInTheWindowAndLogAndANameIsNot() {
+        panorama.answers(RuleChangeRequestKind.PAN_CHANGE_SUMMARY,
+                "<result>Unknown places:\nDG-SIERRA-SECRET\n</result>");
+        List<String> logged = new ArrayList<>();
+        java.util.logging.Logger log = java.util.logging.Logger.getLogger(PanRunDriver.class.getName());
+        java.util.logging.Handler handler = handler(logged);
+        log.addHandler(handler);
+        try {
+            run(job("job-1", Action.DISABLE, "rule-b"));
+        } finally {
+            log.removeHandler(handler);
+        }
+
+        assertEquals("NO_CLEAR_ANSWER_TO_A_READ", records.reasons.get(records.reasons.size() - 1));
+        for (String said : List.of(window(), String.join("\n", logged))) {
+            assertTrue(said.contains("Unknown places:"), said);
+            assertFalse(said.contains("SECRET"), said);
+        }
+    }
+
+    @Test
+    void aLockListOfAnUnknownShapeStopsTheRunAndSaysItsShape() {
+        panorama.answers(RuleChangeRequestKind.PAN_COMMIT_LOCKS,
+                "<result><commit-locks>DG-SIERRA-SECRET</commit-locks></result>");
+
+        run(job("job-1", Action.DISABLE, "rule-b"));
+
+        assertEquals("NO_CLEAR_ANSWER_TO_A_READ", records.reasons.get(records.reasons.size() - 1));
+        assertTrue(window().contains("UNREADABLE_ANSWER, shape: elements: commit-locks"), window());
+        assertFalse(window().contains("SECRET"), window());
+        assertEquals(List.of(), changingRequests());
+    }
+
+    private String window() {
+        return String.join("\n", live.stream().map(Object::toString).toList());
+    }
+
+    private static java.util.logging.Handler handler(List<String> into) {
+        return new java.util.logging.Handler() {
+            @Override
+            public void publish(java.util.logging.LogRecord record) {
+                into.add(record.getMessage());
+            }
+
+            @Override
+            public void flush() {
+            }
+
+            @Override
+            public void close() {
+            }
+        };
     }
 
     @Test

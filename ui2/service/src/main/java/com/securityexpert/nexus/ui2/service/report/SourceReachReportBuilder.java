@@ -1752,7 +1752,11 @@ public final class SourceReachReportBuilder implements ReportBuilder {
             String name = device == null ? member.hostname().orElse(null)
                     : device.observedHostname().or(member::hostname).orElse(null);
             boolean routingOnly = node.kind().routingOnly();
-            String forwards = node.kind() == TopologyGraph.NodeKind.FABRIC_VRF ? "fabric" : "switch";
+            String forwards = switch (node.kind()) {
+                case FABRIC_VRF -> "fabric";
+                case LOAD_BALANCER -> "load balancer";
+                default -> "switch";
+            };
             String label = name == null ? "unnamed " + (routingOnly ? forwards : "firewall")
                     : writer.mask.firewall(name, node.clusterMemberRef().orElse(null), member.deviceId());
             // A switch's context is a VRF name, which the report does not carry.

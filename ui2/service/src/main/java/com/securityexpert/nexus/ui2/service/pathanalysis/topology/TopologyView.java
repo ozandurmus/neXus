@@ -136,6 +136,8 @@ public final class TopologyView {
         counts.put("unplaced_routes", map.unplacedRoutes());
         counts.put("units_without_collected_at", map.unitsWithoutCollectedAt());
         counts.put("oldest_collected_at", map.oldestCollectedAt().map(Object::toString).orElse(null));
+        // Only with the load balancer setting on; off, the body is what it was.
+        g.loadBalancerCounts().ifPresent(c -> counts.put("load_balancers", loadBalancerCounts(c)));
         body.put("counts", counts);
         Map<String, Object> cut = new LinkedHashMap<>();
         cut.put("units", map.totals().units() - map.units().size());
@@ -165,6 +167,17 @@ public final class TopologyView {
             return row;
         }).toList());
         between.ifPresent(m -> body.put("middle", m.body()));
+        return body;
+    }
+
+    private static Map<String, Object> loadBalancerCounts(TopologyGraph.LoadBalancerCounts c) {
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("entered", c.entered());
+        body.put("not_entered", c.notEntered().values().stream().mapToInt(Integer::intValue).sum());
+        body.put("not_entered_by_reason", c.notEntered());
+        body.put("missing_classes", c.missingClasses());
+        body.put("next_hop_addresses_held_by_two", c.nextHopAddressesHeldByTwo());
+        body.put("answered_together", c.answeredTogether());
         return body;
     }
 

@@ -116,9 +116,11 @@ export interface PathHop {
   readonly caveats: readonly string[];
   readonly notes: readonly string[];
   readonly flags: readonly string[];
-  /** Switch (`node_kind` ROUTER) and fabric (FABRIC_VRF) hops only: the name the device list shows and when its routes were read. */
+  /** Switch (`node_kind` ROUTER), fabric (FABRIC_VRF) and load balancer hops only: the name the device list shows and when its routes were read. */
   readonly hostname?: string | null;
   readonly evidence_collected_at?: string | null;
+  /** Only a load balancer hop answered by a pair: the second unit. */
+  readonly paired_unit?: { readonly device_id?: string | null; readonly hostname?: string | null; readonly evidence_collected_at?: string | null };
   /** Only a fabric hop whose contracts were asked (contract evaluation on); it takes no part in any verdict. */
   readonly fabric_contracts?: PathFabricContracts;
 }
@@ -434,6 +436,16 @@ export interface TopologyMapCounts {
   readonly unplaced_routes: number;
   readonly units_without_collected_at: number;
   readonly oldest_collected_at: string | null;
+  /** Only when load balancers are part of the map (server setting). */
+  readonly load_balancers?: TopologyLoadBalancerCounts;
+}
+export interface TopologyLoadBalancerCounts {
+  readonly entered: number;
+  readonly not_entered: number;
+  readonly not_entered_by_reason: Readonly<Record<string, number>>;
+  readonly missing_classes: Readonly<Record<string, number>>;
+  readonly next_hop_addresses_held_by_two: number;
+  readonly answered_together: number;
 }
 /** What stands between the firewalls, when path records or a device read say so (`middle` of the map answer). */
 export interface TopologyMiddleDevice {

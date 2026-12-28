@@ -6,7 +6,7 @@ import Stack from "@mui/material/Stack";
 import TextField from "@mui/material/TextField";
 import Typography from "@mui/material/Typography";
 
-import { getTopologyMap, type TopologyMapResponse, type TopologyMiddle } from "../../../auth/adminApi";
+import { getTopologyMap, type TopologyLoadBalancerCounts, type TopologyMapResponse, type TopologyMiddle } from "../../../auth/adminApi";
 import { LabelFilter, passesLabelFilter, useApprovedLabels, useLabelFilter } from "../../../shared-domain/LabelFilter";
 import { M3Button } from "../../../ui-kit/M3Widgets";
 import { vendorLabel } from "../../../ui-kit/presenters";
@@ -51,10 +51,32 @@ export function countsLine(data: TopologyMapResponse, now: Date = new Date()): s
   return [
     `${plural(c.devices, "firewall device")} read, ${plural(c.units, "unit")} on the map`,
     plural(c.networks, "network"),
+    ...(c.load_balancers ? [`${plural(c.load_balancers.entered, "load balancer")} entered, ${c.load_balancers.not_entered} not`] : []),
     `${plural(c.exits, "place")} where paths leave the known network`,
     `oldest device data ${c.oldest_collected_at ? relativeAge(c.oldest_collected_at, now) : "UNKNOWN"}`,
     `map built ${relativeAge(data.built_at, now)}`,
   ].join(" · ");
+}
+
+const BALANCER_REASON_WORDS: Readonly<Record<string, string>> = {
+  LB_NEVER_READ: "never read",
+  LB_CLASS_MISSING: "a needed read is not complete",
+  LB_CONTEXT_UNPROVEN: "routing context not proven",
+};
+
+function loadBalancerLines(lb: TopologyLoadBalancerCounts): string[] {
+  const listed = (counts: Readonly<Record<string, number>>, word: (key: string) => string) =>
+    Object.entries(counts).map(([key, n]) => `${word(key)} ${n}`).join(", ");
+  const lines: string[] = [];
+  if (lb.not_entered) {
+    const reasons = listed(lb.not_entered_by_reason, (key) => BALANCER_REASON_WORDS[key] ?? key);
+    const classes = listed(lb.missing_classes, (key) => key);
+    lines.push(`${plural(lb.not_entered, "load balancer")} not on the map (${reasons})${classes ? `; reads missing, by row: ${classes}` : ""}.`);
+  }
+  if (lb.next_hop_addresses_held_by_two) {
+    lines.push(`Next-hop addresses held by two load balancers: ${lb.next_hop_addresses_held_by_two}; answered together: ${lb.answered_together}.`);
+  }
+  return lines;
 }
 
 /** What the snapshot could not say: each line is an absence, never counted as fine. */
@@ -66,6 +88,7 @@ export function gapLines(data: TopologyMapResponse): string[] {
   if (c?.units_without_routes) lines.push(`${plural(c.units_without_routes, "unit")} with no route read: where its paths leave is UNKNOWN.`);
   if (c?.unplaced_routes) lines.push(`${plural(c.unplaced_routes, "route")} with a next hop on no attached network: not drawn.`);
   if (c?.units_without_collected_at) lines.push(`${plural(c.units_without_collected_at, "unit")} with an unknown data age.`);
+  if (c?.load_balancers) lines.push(...loadBalancerLines(c.load_balancers));
   if (cut && (cut.units || cut.networks || cut.links || cut.exits)) {
     lines.push(`The drawing is cut to its size limit: +${cut.units} more units, +${cut.networks} more networks, +${cut.links} more interface links, +${cut.exits} more leaving places are not shown.`);
   }
