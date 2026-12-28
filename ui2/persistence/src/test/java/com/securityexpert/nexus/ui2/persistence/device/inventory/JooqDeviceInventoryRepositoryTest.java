@@ -60,12 +60,19 @@ class JooqDeviceInventoryRepositoryTest {
         assertEquals(List.of(), JooqDeviceInventoryRepository.parseServices(""));
     }
 
+    /** V477: the recorder asks for the device's earlier run; these mocks have none. */
+    private static MockResult[] noRows() {
+        return new MockResult[] { new MockResult(0, DSL.using(SQLDialect.POSTGRES).newResult(
+                DSL.field("run_id", String.class), DSL.field("not_collected", String.class))) };
+    }
+
     @Test
     void recordRunInsertsTheRunAndEveryChildRowInOneAuditedTransaction() {
         List<String> executedSql = new ArrayList<>();
         MockDataProvider provider = ctx -> {
             executedSql.add(ctx.sql());
-            return new MockResult[] { new MockResult(1, null) };
+            return ctx.sql().startsWith("select run_id, not_collected from device_inventory_run") ? noRows()
+                    : new MockResult[] { new MockResult(1, null) };
         };
         DSLContext dsl = DSL.using(new MockConnection(provider), SQLDialect.POSTGRES);
         TransactionBoundary transactionBoundary = new JooqTransactionBoundary(dsl);
@@ -91,6 +98,12 @@ class JooqDeviceInventoryRepositoryTest {
                 "AC-4: the HA fact is written");
         assertTrue(executedSql.get(0).contains("SET LOCAL app.actor_fingerprint"),
                 "the audit context is set before any child row is written");
+        int marker = executedSql.indexOf("set local app.inventory_change_recorded = 'on'");
+        int firstChild = java.util.stream.IntStream.range(0, executedSql.size())
+                .filter(i -> executedSql.get(i).contains("insert into device_interface(")).findFirst().orElseThrow();
+        assertTrue(marker >= 0 && marker < firstChild, "V477: the mark precedes the rows whose audit copy it replaces");
+        assertTrue(executedSql.stream().anyMatch(sql -> sql.contains("insert into device_inventory_change(")),
+                "V477: what the read changed is recorded in the same transaction");
     }
 
     @Test

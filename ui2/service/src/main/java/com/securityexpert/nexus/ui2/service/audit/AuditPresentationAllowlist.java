@@ -126,6 +126,14 @@ public final class AuditPresentationAllowlist {
                     "evidence_grade", "interface_id", "kind", "run_id", "state", "vlan_id")),
             Map.entry("device_interface_address", Set.of(
                     "address_id", "family", "interface_id", "role")),
+            // V477: ids, the time, closed words, the source tables' unredacted values and counts.
+            Map.entry("device_inventory_change", Set.of(
+                    "change", "change_id", "device_id", "evidence_grade", "family", "interface_count",
+                    "interface_kind", "ip_count", "is_active", "is_ecmp", "kind", "metric", "next_hop_kind",
+                    "previous_evidence_grade", "previous_family", "previous_interface_kind", "previous_is_active",
+                    "previous_is_ecmp", "previous_metric", "previous_next_hop_kind", "previous_protocol",
+                    "previous_role", "previous_run_id", "previous_state", "previous_vlan_id", "protocol",
+                    "recorded_at", "role", "route_count", "run_id", "state", "vlan_id")),
             Map.entry("device_inventory_ha", Set.of(
                     "cluster_mode", "ha_id", "role", "run_id", "source")),
             Map.entry("device_inventory_run", Set.of(

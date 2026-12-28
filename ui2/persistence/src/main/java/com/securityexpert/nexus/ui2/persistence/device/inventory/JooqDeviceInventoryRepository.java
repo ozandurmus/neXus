@@ -21,7 +21,8 @@ import com.securityexpert.nexus.ui2.persistence.TransactionBoundary;
  * {@link #recordRun} writes the run row and every child row inside one
  * {@link AuditedTransactionBoundary} call -- a thrown exception (a
  * malformed record, a constraint violation) rolls the whole run back, so
- * no partial run is ever visible to {@link #findLatestRun}.
+ * no partial run is ever visible to {@link #findLatestRun}. The same
+ * transaction records what the run changed ({@link DeviceInventoryChangeRecorder}).
  */
 public final class JooqDeviceInventoryRepository implements DeviceInventoryRepository {
 
@@ -41,6 +42,9 @@ public final class JooqDeviceInventoryRepository implements DeviceInventoryRepos
                     run.runId(), run.deviceId(), run.jobId(), Timestamp.from(run.collectedAt()), run.contextCount(),
                     run.virtualSystems().orElse(null),
                     run.notCollected().isEmpty() ? null : String.join(",", run.notCollected()));
+            // V477: the INSERT audit copy of this run's interfaces, addresses and routes is skipped for a device read
+            // because DeviceInventoryChangeRecorder records its differences below, in this same transaction.
+            dsl.execute("set local app.inventory_change_recorded = 'on'");
 
             for (GridMember m : run.gridMembers()) {
                 dsl.execute("insert into grid_member(member_id, run_id, host_name, vip_address, platform, hardware_type, hypervisor, "
@@ -100,6 +104,7 @@ public final class JooqDeviceInventoryRepository implements DeviceInventoryRepos
                         fact.haId(), run.runId(), fact.context(), fact.role(), fact.clusterMode().orElse(null),
                         fact.source());
             }
+            DeviceInventoryChangeRecorder.record(dsl, run);
             return null;
         });
     }
