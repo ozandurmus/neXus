@@ -12,13 +12,17 @@ answer sits under the verdict's `related` key, so a reader that does not know it
             Every module of the wide selection still compiles its tests.
             A changed class under ui2/test-support (compiled into every module's test sources): the test classes of every
             module that reach it by name, over test-support classes and test sources; integration-tests compiles.
+            A changed class in a module's test sources (a helper, a fixture, a base class, a test other tests use): the
+            same walk, over the test sources that can see it: its own module, and a module whose build file compiles that
+            directory. A .md file under ui2/test-support adds only the tests that name it.
   Frontend  the test files that reach a changed file over imports without passing through the shell and route table
             (SHELL_FILES; G2858), plus the sweep, role, route, shell and source-walking tests, run as plain files. Where
             that walk cannot answer: `vitest related` over the changed files. The build and the type check stay whole.
-  Wide      (fail closed) a changed build file, shared test fixture (testFixtures and module test helpers; under
-            test-support a deleted or renamed, package-level, non-Java, reflectively or service loaded or unused class, or
-            one that reaches more than MAX_TEST_CLASSES tests), resource, configuration property, deleted or renamed
-            class that is still mentioned, generated code, a path no rule knows, any error here; the switch file
+  Wide      (fail closed) a changed build file, shared test fixture (testFixtures; a helper in test-support or a
+            module's test sources that is deleted or renamed, package-level, named in a string or a service file, named by
+            no test, or reaching more than MAX_TEST_CLASSES tests; non-Java under test-support except .md), resource,
+            configuration property, deleted or renamed class that is still mentioned, generated code, a path no rule
+            knows, any error here; the switch file
             $NEXUS_OPS_STATE/RELATED_TESTS_OFF (default ~/Codo/ops-scripts); and while the nightly full run on main is older
             than 48 hours or its last two finished runs were both not green (a missing answer is not green).
 """
@@ -53,6 +57,10 @@ SUPPORT_RE = re.compile(r"ui2/test-support/java/(.+)\.java")
 SUPPORT_BY_TEXT_RE = re.compile(r"""["'][^"'\n]*nexus[./]ui2[./]testsupport""")
 SUPPORT_PACKAGE = "nexus.ui2.testsupport"
 SERVICE_FILE_GLOBS = ("ui2/*/src/*/resources/META-INF/services/*", "ui2/*/src/*/resources/junit-platform.properties")
+# A module build file that compiles another module's test directory (worker-devices and worker-operations take files of
+# ui2/worker/src/test/java), with the block that names the files.
+BORROWED_TESTS_RE = re.compile(r"""(?<![\w-])([a-z0-9-]+)/src/test\b[^"'\n]*["']\s*\)?(?:\s*\{([^{}]*)\})?""")
+STRING_RE = re.compile(r'''"(?:\\.|[^"\\\n])*"''')
 BUILD_FILE_RE = re.compile(
     r"(^|/)(build\.gradle[^/]*|settings\.gradle[^/]*|gradle\.properties|[^/]*\.lockfile|libs\.versions\.toml|"
     r"verification-metadata\.xml|gradle-wrapper\.[a-z]+|package[^/]*\.json|requirements[^/]*\.txt|pyproject\.toml|"
@@ -204,6 +212,7 @@ class Sources:
 
     def __init__(self, repo: Path):
         self.files = {}
+        self.borrowed = borrowed_tests(repo)
         for file in sorted(repo.glob("ui2/*/src/*/java/**/*.java")):
             path = file.relative_to(repo).as_posix()
             match = JAVA_RE.fullmatch(path)
@@ -214,6 +223,14 @@ class Sources:
             path = file.relative_to(repo).as_posix()
             self.files[path] = (SUPPORT, "support", SUPPORT_RE.fullmatch(path).group(1).replace("/", "."),
                                 pretest_scope._java_source(file))
+
+    def compilers(self, path: str) -> set[str]:
+        """The modules whose test or main sources hold `path`: its own, and for a test source a module that borrows it."""
+        module, kind = self.files[path][:2]
+        if kind != "test":
+            return {module}
+        return {module} | {borrower for owner, endings, borrower in self.borrowed
+                           if owner == module and (endings is None or path.endswith(endings))}
 
     def is_test(self, path: str) -> bool:
         """A runnable test class: in a test tree, with a test annotation, not abstract."""
@@ -238,6 +255,22 @@ class Sources:
                     found.add(path)
                     break
         return found
+
+
+def borrowed_tests(repo: Path) -> list[tuple[str, tuple | None, str]]:
+    """(owner module, path endings, borrowing module) for each test directory a module build file takes from another
+    module. Endings None: the whole directory (also for a block this reader does not know)."""
+    found = []
+    for build in sorted(repo.glob("ui2/*/build.gradle.kts")):
+        borrower = build.parent.name
+        for owner, block in BORROWED_TESTS_RE.findall(pretest_scope._java_source(build)):
+            if owner == borrower:
+                continue
+            names = re.findall(r'"([^"]*)"', block)
+            known = "include(" in block and "exclude" not in block and names \
+                and all(re.fullmatch(r"\*\*/[^*?{]+\.java", name) for name in names)
+            found.append((owner, tuple(name[2:] for name in names) if known else None, borrower))
+    return found
 
 
 def literal_readers(files: dict[str, str], names: set[str]) -> set[str]:
@@ -474,6 +507,9 @@ def classify(statuses: dict[str, str], repo: Path, module_map, sources: Sources,
         if pretest_scope.is_docs(path):
             continue
         name = path.rsplit("/", 1)[-1]
+        if path.startswith("ui2/%s/" % SUPPORT) and name.endswith(".md"):     # documentation: only a test that names it
+            out["literal"].add(name)
+            continue
         if BUILD_FILE_RE.search(path):
             raise Wide("changed build file: %s" % path)
         if "/generated/" in path:
@@ -506,6 +542,8 @@ def classify(statuses: dict[str, str], repo: Path, module_map, sources: Sources,
                 out["compile_integration"] = True
                 continue
             if status == "D":
+                if kind == "test" and not name.endswith(("Test.java", "IT.java")):
+                    raise Wide("deleted or renamed shared test class: %s" % path)
                 simple = name[:-len(".java")]
                 used = next((p for p, f in sources.files.items() if re.search(r"\b%s\b" % re.escape(simple), f[3])), None)
                 if used:
@@ -515,8 +553,8 @@ def classify(statuses: dict[str, str], repo: Path, module_map, sources: Sources,
                 raise Wide("changed source cannot be read: %s" % path)
             if GENERATED_RE.search(sources.files[path][3]):
                 raise Wide("generated code: %s" % path)
-            if kind == "test" and status != "A" and not pretest_scope.TEST_ANNOTATION.search(sources.files[path][3]):
-                raise Wide("changed shared test fixture: %s" % path)
+            if kind == "test" and name in ("package-info.java", "module-info.java"):
+                raise Wide("changed package-level shared test source: %s" % path)
             out[kind].append(path)
             out["literal"].add(name)
             continue
@@ -561,18 +599,47 @@ def loaded_by_text(repo: Path, sources: Sources) -> str:
     return ""
 
 
-def support_readers(changed: list[str], sources: Sources) -> set[str]:
-    """The test classes of every module that reach a changed test-support class by name, over test-support classes and
-    test sources to any depth (a helper, an abstract base, a fixture method of another test)."""
+def loaded_by_name(repo: Path, sources: Sources, paths: set[str]) -> str:
+    """The first Java string or service file that holds the qualified name of a class of `paths`, else ""."""
+    if not paths:
+        return ""
+    names = "|".join(sorted(re.escape(sources.files[p][2]).replace(r"\.", "[./]") for p in paths))
+    wanted = re.compile(r"(?:%s)(?!\w|\.java)" % names)
+    for path, entry in sources.files.items():
+        if wanted.search(entry[3]) and any(wanted.search(text) for text in STRING_RE.findall(entry[3])):
+            return path
+    for pattern in SERVICE_FILE_GLOBS:
+        for file in sorted(repo.glob(pattern)):
+            if wanted.search(file.name) or wanted.search(file.read_text(encoding="utf-8", errors="replace")):
+                return file.relative_to(repo).as_posix()
+    return ""
+
+
+def shared_readers(repo: Path, changed: list[str], sources: Sources) -> set[str]:
+    """The test classes that reach a changed test source by name, to any depth (a helper, an abstract base, a fixture
+    method of another test). A test-support class: over test-support classes and test sources of every module. A module's
+    test class: over the test sources of the modules that compile it. A changed test is itself selected."""
     selected: set[str] = set()
     for path in changed:
+        support = sources.files[path][1] == "support"
+        seen_by = sources.compilers(path)
+        if seen_by <= {ARCHITECTURE} and not support:
+            continue                                        # that suite always runs whole
         seen = frontier = {sources.files[path][2]}
-        found: set[str] = set()
+        found = {path} if sources.is_test(path) else set()
+        helpers = set() if sources.is_test(path) else {path}
         while frontier:
-            users = [p for p in sources.naming(frontier) if sources.files[p][1] != "main"]
+            users = [p for p in sources.naming(frontier)
+                     if (sources.files[p][1] != "main" if support
+                         else sources.files[p][1] == "test" and sources.compilers(p) & seen_by)]
             found |= {p for p in users if sources.is_test(p)}
+            helpers |= {p for p in users if not sources.is_test(p)}
             frontier = {sources.files[p][2] for p in users} - seen
             seen = seen | frontier
+        if not support:                                     # test-support: classify refused the whole package name
+            by_text = loaded_by_name(repo, sources, helpers)
+            if by_text:
+                raise Wide("shared test class named for reflection or a service loader: %s" % by_text)
         if not found:
             raise Wide("changed shared test class that no test names: %s" % path)
         if len(found) > MAX_TEST_CLASSES:
@@ -581,16 +648,15 @@ def support_readers(changed: list[str], sources: Sources) -> set[str]:
     return selected
 
 
-def java_selection(change: dict, sources: Sources) -> set[str]:
+def java_selection(repo: Path, change: dict, sources: Sources) -> set[str]:
     """The test class paths related to the change, the always-run ones included."""
     changed_classes = {sources.files[p][2] for p in change["main"]}
-    helpers = {sources.files[p][2] for p in change["test"] if not sources.is_test(p)}
     # One step: main classes and test helpers that directly use a changed class.
     users = {sources.files[p][2] for p in sources.naming(changed_classes) if not sources.is_test(p)}
-    targets = changed_classes | helpers | users
+    targets = changed_classes | users
     selected = {p for p in sources.naming(targets) if sources.is_test(p)}
     selected |= {p for p in change["test"] if sources.is_test(p)}
-    selected |= support_readers(change["support"], sources)
+    selected |= shared_readers(repo, change["support"] + change["test"], sources)
     tests = {p: f[3] for p, f in sources.files.items() if sources.is_test(p)}
     selected |= literal_readers(tests, change["literal"])
     for path, text in tests.items():
@@ -605,7 +671,7 @@ def java_selection(change: dict, sources: Sources) -> set[str]:
     return selected
 
 
-def java_plan(change: dict, sources: Sources, wide: dict, modules: list[str]) -> dict:
+def java_plan(repo: Path, change: dict, sources: Sources, wide: dict, modules: list[str]) -> dict:
     """{"tasks", "test_filters", "compile", "test_classes"} for the pod. It only narrows: no module runs that the wide
     selection would leave out (a frontend-only change keeps the architecture suite alone); on a project/ change service
     is allowed too, because the wide run holds its whole suite for ProjectPlanReaderTest."""
@@ -615,18 +681,20 @@ def java_plan(change: dict, sources: Sources, wide: dict, modules: list[str]) ->
         compiled = set(modules)
     allowed = compiled | ({"service"} if change["project"] else set())
     selected: dict[str, list[str]] = {}
-    for path in sorted(java_selection(change, sources)):
-        module, _kind, fqn, text = sources.files[path]
-        if module in modules and module in allowed and module not in NOT_UNIT_MODULES:
-            selected.setdefault(module, []).append(fqn + ("$*" if "@Nested" in text else ""))
+    for path in sorted(java_selection(repo, change, sources)):
+        _module, _kind, fqn, text = sources.files[path]
+        for module in sorted(sources.compilers(path)):      # ui2/worker's test files run in the module that takes them
+            if module in modules and module in allowed and module not in NOT_UNIT_MODULES:
+                selected.setdefault(module, []).append(fqn + ("$*" if "@Nested" in text else ""))
     compiled = (compiled | set(selected)) & set(modules)
     compiled -= set(NOT_UNIT_MODULES) | {ARCHITECTURE}
     if change["compile_integration"] and INTEGRATION in modules:
         compiled.add(INTEGRATION)
     totals: dict[str, int] = {}
-    for path, entry in sources.files.items():
+    for path in sources.files:
         if sources.is_test(path):
-            totals[entry[0]] = totals.get(entry[0], 0) + 1
+            for module in sources.compilers(path):
+                totals[module] = totals.get(module, 0) + 1
     tasks, filters, count = [], {}, 0
     for module in modules:
         if module == ARCHITECTURE:
@@ -715,7 +783,7 @@ def select_paths(wide: dict, repo: Path, base: str, head: str = "HEAD") -> dict:
     module_map = pretest_scope.load_module_map(repo)
     sources = Sources(repo)
     change = classify(statuses, repo, module_map, sources, base, head)
-    result = java_plan(change, sources, wide, modules)
+    result = java_plan(Path(repo), change, sources, wide, modules)
     files, related, gave_up = vitest_selection(change, repo) if wide.get("frontend") else ([], [], "")
     result.update(vitest_files=files, vitest_related=related, vitest_walk=gave_up)
     return result
