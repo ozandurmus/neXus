@@ -100,6 +100,11 @@ final class PathTopologyCli {
                     NONE, BodyKind.MULTIPART_OFFLINE_CSV,
                     "what writing chosen narrower rules would do (mapping as policy-offline-rule-tightening, plus level, positions, "
                             + "requestNumber, optional endsOn, resultSha256 = levelsSha256 of that answer); nothing is stored or written"),
+            new Command("policy-offline-rule-tightening-write-job", "POST",
+                    "/api/v2/policy/policies/{id}/rule-tightening/write-job", "policyId",
+                    NONE, BodyKind.MULTIPART_OFFLINE_CSV,
+                    "keep that preview as a rule change job (mapping as policy-offline-rule-tightening-write-preview, plus name and "
+                            + "rehearsal, true unless \"false\"); needs approval before it runs, nothing is sent to a manager"),
             new Command("path-query", "POST", "/api/v2/path-analysis/query", null,
                     NONE, BodyKind.JSON,
                     "Trace path query (body: src, dst, protocol, port[, ingress_node_id, ingress_interface_name, edge_mode])"),

@@ -1,0 +1,634 @@
+package com.securityexpert.nexus.ui2.service.change;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+import java.time.Clock;
+import java.time.Instant;
+import java.time.ZoneOffset;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
+import java.util.concurrent.atomic.AtomicReference;
+
+import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
+
+import com.securityexpert.nexus.ui2.persistence.policy.PolicyRuleIndexRepository;
+import com.securityexpert.nexus.ui2.persistence.policy.RuleChangeJobRepository;
+import com.securityexpert.nexus.ui2.persistence.rulechange.RuleChangeRunRepository;
+import com.securityexpert.nexus.ui2.persistence.rulechange.RuleChangeSettingsRepository;
+import com.securityexpert.nexus.ui2.platform.JobWindowPolicy;
+import com.securityexpert.nexus.ui2.platform.policyedit.CellTerm;
+import com.securityexpert.nexus.ui2.platform.policyedit.EditOperation;
+import com.securityexpert.nexus.ui2.platform.policyedit.EditOrder;
+import com.securityexpert.nexus.ui2.platform.policyedit.NameFormats;
+import com.securityexpert.nexus.ui2.platform.policyedit.Place;
+import com.securityexpert.nexus.ui2.platform.policyedit.RuleWriteJobs;
+import com.securityexpert.nexus.ui2.platform.rulechange.RuleChangeLock;
+import com.securityexpert.nexus.ui2.policy.CpObjectInventory;
+import com.securityexpert.nexus.ui2.policy.PolicySnapshot;
+import com.securityexpert.nexus.ui2.policy.RehearsalProof;
+import com.securityexpert.nexus.ui2.policy.RuleComparison;
+import com.securityexpert.nexus.ui2.policy.StoredRuleContent;
+import com.securityexpert.nexus.ui2.service.privacy.TopologyNamePseudonymizer;
+
+/** {@code RULE_CHANGE_JOBS_CONTRACT_V2} sections 2, 4 and 5: the write job made from a narrowing, and what refuses it. */
+class RuleChangeWriteServiceTest {
+
+    private static final String POLICY = "policy-1", SOURCE = "mgr-1", DOMAIN = "domain-1";
+    private static final String ANCHOR = "11111111-0000-4000-8000-000000000001";
+    private static final String REQUEST = "OCO123456";
+    private static final Instant NOW = Instant.parse("2026-12-27T06:00:00Z");
+    private static final CellTerm CLIENT = new CellTerm.Address("198.51.100.10");
+    private static final CellTerm SERVER = new CellTerm.Address("192.0.2.10");
+    private static final CellTerm HTTPS = new CellTerm.Port(CellTerm.Protocol.TCP, 443);
+
+    private final Map<String, PolicySnapshot.PolicyObject> objects = new LinkedHashMap<>();
+    private final List<CpObjectInventory.Item> items = new ArrayList<>();
+    private final RuleChangeJobRepository jobs = mock(RuleChangeJobRepository.class);
+    private final RuleChangeSettingsRepository settings = mock(RuleChangeSettingsRepository.class);
+    private final RuleChangeWriteService service = new RuleChangeWriteService(jobs, settings,
+            () -> Map.of(POLICY, "DELIVERED"), Clock.fixed(NOW, ZoneOffset.UTC));
+    private String listStatus = "RESOLVED";
+
+    RuleChangeWriteServiceTest() {
+        object("any", "ANY", "any");
+        object("targets", "Policy Targets", "gateway");
+        object("net-users", "net-users", "address", "subnet4: 198.51.100.0", "mask-length4: 24");
+        object("net-servers", "net-servers", "address", "subnet4: 192.0.2.0", "mask-length4: 24");
+        object("svc-low", "low-ports", "service", "protocol: tcp", "port: 1-1024");
+        listed("net-users", "net-users", "network", "subnet4: 198.51.100.0", "mask-length4: 24");
+        listed("net-servers", "net-servers", "network", "subnet4: 192.0.2.0", "mask-length4: 24");
+        listed("svc-low", "low-ports", "service-tcp", "port: 1-1024");
+        when(settings.dailyRuleLimit(SOURCE)).thenReturn(200);
+        when(settings.jobRuleLimit(SOURCE)).thenReturn(3);
+        rehearsed(green());
+    }
+
+    /** What a rehearsal shows when every fact of an order held. */
+    private static RehearsalProof.Rehearsal green() {
+        var facts = new LinkedHashMap<String, String>();
+        for (String key : List.of("T1 NAME_SEARCH_ANSWERED", "T2 READ_HOST", "T2 READ_SERVICE_TCP",
+                "T4 HOST_READ_BACK_SAME", "T5 SERVICE_TCP_MATCH_FOR_ANY_FALSE", "T5 SERVICE_TCP_PLAIN_PORT",
+                "T6 PLACED_ABOVE", "T6 NAME_KEPT", "T6 COMMENT_KEPT", "T6 UNSENT_TIME_IS_ANY", "T6 UNSENT_VPN_IS_ANY",
+                "T6 UNSENT_CONTENT_IS_ANY", "T8 SESSIONS_UNDERSTOOD", "T9 LOCK_RELEASED", "T9 RULES_GONE",
+                "T9 OBJECTS_GONE")) {
+            facts.put(key, "YES");
+        }
+        facts.put("T7 LOCK_SEEN_BY_OTHERS", "LOCKED_BY_OTHER_SESSION");
+        return new RehearsalProof.Rehearsal(facts, Set.of());
+    }
+
+    /** What the store finds for the same order; null: no rehearsal of it. */
+    private void rehearsed(RehearsalProof.Rehearsal seen) {
+        when(jobs.rehearsal(eq(SOURCE), any(), any(), any())).thenReturn(Optional.ofNullable(seen));
+    }
+
+    @Test
+    void theJobHoldsTheLabelTheObjectsAndTheRuleWithTheBodiesARunWouldSend() {
+        var answer = create(false, add(CLIENT, SERVER, HTTPS), label());
+
+        assertEquals(201, answer.status(), answer.body()::toString);
+        var stored = stored();
+        assertEquals(List.of("LABEL", "OBJECT", "OBJECT", "OBJECT", "RULE"), stored.write().items().stream()
+                .map(RuleChangeJobRepository.WriteItem::kind).toList());
+        assertEquals(List.of("W9", "W3", "W3", "W6", "W8"), stored.write().items().stream()
+                .map(RuleChangeJobRepository.WriteItem::requestLine).toList());
+        assertEquals("{\"layer\":\"Network\",\"uid\":\"" + ANCHOR + "\",\"comments\":\"old text TO-NARROW\"}",
+                body(stored, 0));
+        assertEquals("{\"name\":\"H_198.51.100.10\",\"ip-address\":\"198.51.100.10\"}", body(stored, 1));
+        assertEquals("{\"name\":\"TCP443\",\"port\":\"443\",\"match-for-any\":false}", body(stored, 3));
+        assertEquals("{\"layer\":\"Network\",\"position\":{\"above\":\"" + ANCHOR + "\"},\"name\":\"OCO-11111111-1\","
+                + "\"source\":[{\"newObject\":\"H_198.51.100.10\"}],\"destination\":[{\"newObject\":\"H_192.0.2.10\"}],"
+                + "\"service\":[{\"newObject\":\"TCP443\"}],\"action\":\"Accept\",\"track\":{\"type\":\"Log\","
+                + "\"accounting\":false,\"alert\":\"false\",\"per-connection\":false,\"per-session\":false},"
+                + "\"install-on\":[\"Policy Targets\"],\"enabled\":true,\"comments\":\"" + REQUEST + "\"}",
+                body(stored, 4));
+        assertEquals(List.of("rule_change_c1", "rule_change_c2", "rule_change_c7", "rule_change_w10", "rule_change_w2",
+                "rule_change_w1", "rule_change_w3", "rule_change_w6", "rule_change_w8", "rule_change_w9"),
+                stored.write().header().requestLines());
+        assertEquals(5, stored.write().header().changeCount());
+        assertEquals("WRITE", stored.job().action());
+        assertEquals("CHECKED", stored.job().state());
+        assertEquals(1, stored.job().selectedRules());
+        assertEquals(64, stored.job().digest().length());
+        assertEquals("DELIVERED", stored.part().delivery());
+    }
+
+    @Test
+    void anObjectThatExistsIsReusedAndARehearsalIsAnotherApproval() {
+        listed("h1", "some-client", "host", "ipv4-address: 198.51.100.10");
+
+        create(false, add(CLIENT, SERVER, HTTPS));
+        create(true, add(CLIENT, SERVER, HTTPS));
+
+        var captured = ArgumentCaptor.forClass(RuleChangeJobRepository.Job.class);
+        var write = ArgumentCaptor.forClass(RuleChangeJobRepository.Write.class);
+        verify(jobs, org.mockito.Mockito.times(2)).createWrite(captured.capture(), any(), write.capture(), eq("person"));
+        assertEquals(2, write.getAllValues().get(0).items().stream().filter(i -> "OBJECT".equals(i.kind())).count());
+        assertTrue(write.getAllValues().get(0).items().get(2).requestBodyJson().contains("\"source\":[\"h1\"]"));
+        assertNotEquals(captured.getAllValues().get(0).digest(), captured.getAllValues().get(1).digest());
+    }
+
+    @Test
+    void whatCannotBeProvenMakesNoJob() {
+        listStatus = "TYPE_INCOMPLETE";
+
+        var answer = create(false, add(CLIENT, SERVER, HTTPS));
+
+        assertEquals(409, answer.status());
+        assertEquals("CANNOT_TELL", answer.body().get("code"));
+        nothingStored();
+    }
+
+    @Test
+    void aRefusedPlanMakesNoJob() {
+        listed("h1", "H_192.0.2.10", "host", "ipv4-address: 192.0.2.11");
+
+        var answer = create(false, add(CLIENT, SERVER, HTTPS));
+
+        assertEquals("PLAN_REFUSED", answer.body().get("code"));
+        nothingStored();
+    }
+
+    @Test
+    void theDayLimitRefusesAPublishingJobAndNotARehearsal() {
+        when(settings.dailyRuleLimit(SOURCE)).thenReturn(3);
+        // 2026-12-27 begins at 21:00 UTC of the day before (GMT+3).
+        when(jobs.newRulesWritten(SOURCE, Instant.parse("2026-12-26T21:00:00Z"))).thenReturn(3);
+
+        var refused = create(false, add(CLIENT, SERVER, HTTPS));
+
+        assertEquals("DAY_LIMIT", refused.body().get("code"));
+        assertEquals("The day limit of 3 new rules would be passed: 3 are already written today and this order adds 1.",
+                refused.body().get("message"));
+        nothingStored();
+        assertEquals(201, create(true, add(CLIENT, SERVER, HTTPS)).status());
+    }
+
+    @Test
+    void moreThanOneHundredChangesDoNotFitOnePublish() {
+        var operations = new ArrayList<EditOperation>();
+        for (int i = 1; i <= 60; i++) {
+            operations.add(add(new CellTerm.Address("198.51.100." + i), SERVER, HTTPS));
+        }
+
+        var answer = create(true, operations.toArray(EditOperation[]::new));
+
+        assertEquals("TOO_MANY_CHANGES", answer.body().get("code"), answer.body()::toString);
+        nothingStored();
+    }
+
+    @Test
+    void aRealRunNeedsARehearsalOfTheSameOrder() {
+        rehearsed(null);
+
+        var refused = create(false, add(CLIENT, SERVER, HTTPS));
+
+        assertEquals("REHEARSAL_REQUIRED", refused.body().get("code"));
+        assertEquals(RehearsalProof.NONE, refused.body().get("message"));
+        nothingStored();
+        assertEquals(201, create(true, add(CLIENT, SERVER, HTTPS)).status());
+    }
+
+    @Test
+    void anOpenFactKeepsTheRealRunShutAndIsSaidInWords() {
+        var facts = new LinkedHashMap<>(green().facts());
+        facts.remove("T7 LOCK_SEEN_BY_OTHERS");
+        rehearsed(new RehearsalProof.Rehearsal(facts, Set.of()));
+        String open = "Open fact T7: another session sees the narrowed rule locked (the rehearsal did not observe it).";
+
+        var refused = create(false, add(CLIENT, SERVER, HTTPS), label());
+
+        assertEquals("REHEARSAL_FACT_OPEN", refused.body().get("code"), refused.body()::toString);
+        assertEquals(open, refused.body().get("message"));
+        nothingStored();
+
+        create(true, add(CLIENT, SERVER, HTTPS), label());
+        var stored = stored();
+        var write = reading(stored).read(stored.job().jobId(), false).write();
+        assertFalse(write.realRunAllowed());
+        assertEquals(List.of(open), write.realRunBlockedBy());
+    }
+
+    @Test
+    void anOrderWithMoreNewRulesThanOneJobMayWriteIsNotApprovedAsARealRun() {
+        create(false, add(CLIENT, SERVER, HTTPS), add(new CellTerm.Address("198.51.100.11"), SERVER, HTTPS));
+        var stored = stored();
+        assertEquals(2, stored.job().selectedRules());
+        var run = running(stored, mock(RuleChangeRunRepository.class), "CHECKED");
+        when(settings.accountExists("cred-1")).thenReturn(true);
+        when(settings.jobRuleLimit(SOURCE)).thenReturn(1);
+
+        assertTrue(run.preview(stored.job().jobId(), null).blockers().contains("STEP_LIMIT"));
+        var refused = assertThrows(RuleChangeJobService.Refusal.class, () -> run.approve(stored.job().jobId(),
+                new RuleChangeJobApi.ApproveRequest(stored.job().digest(), 1, "cred-1", true, null), "person"));
+        assertEquals("STEP_LIMIT", refused.getMessage());
+    }
+
+    @Test
+    void theJobPageReadsTheOrderWithItsCellsAndTheMaskedViewGetsNoNameOfTheEstate() {
+        create(true, add(CLIENT, SERVER, HTTPS), label());
+        var stored = stored();
+        var reading = reading(stored);
+
+        var view = reading.read(stored.job().jobId(), false);
+
+        var write = view.write();
+        assertTrue(write.rehearsal());
+        assertEquals(REQUEST, write.requestNumber());
+        assertEquals("wide-rule", write.anchorName());
+        assertEquals(7, write.anchorNumber());
+        assertEquals(5, write.changes());
+        assertEquals(1, write.rules().size());
+        var rule = write.rules().get(0);
+        assertEquals("PLANNED", rule.state());
+        assertEquals(List.of(new RuleChangeJobApi.WriteEntry("H_198.51.100.10", false)), rule.source().entries());
+        assertEquals(List.of("H_198.51.100.10", "H_192.0.2.10", "TCP443"),
+                write.objects().stream().map(RuleChangeJobApi.WriteObject::name).toList());
+        assertEquals("old text TO-NARROW", write.label().comment());
+        assertTrue(view.items().isEmpty());
+
+        var masked = reading.read(stored.job().jobId(), true).write();
+        assertNull(masked.rules().get(0).source().entries());
+        assertEquals(1, masked.rules().get(0).source().count());
+        String text = masked.toString();
+        for (String hidden : List.of("198.51.100.10", "192.0.2.10", "wide-rule", REQUEST, "old text", "OCO-11111111")) {
+            assertTrue(!text.contains(hidden), hidden + " in " + text);
+        }
+    }
+
+    @Test
+    void theOtherKindOfRunIsANewJobOfTheSameOrderAndReplacesTheOldOne() {
+        create(true, add(CLIENT, SERVER, HTTPS));
+        var rehearsal = stored();
+        var reading = reading(rehearsal);
+        var runs = mock(RuleChangeRunRepository.class);
+        String id = rehearsal.job().jobId();
+        when(runs.job(id)).thenReturn(Optional.of(new RuleChangeRunRepository.RunJob(id, "WRITE", "CHECKED", 1,
+                rehearsal.job().digest(), 0, 100, "", "GO_ON", 30, 1, null, 1, SOURCE, null, false, null)));
+        var run = new RuleChangeRunService(reading, jobs, runs, settings, null, packages -> List.of(), null,
+                new JobWindowPolicy(Clock.fixed(NOW, ZoneOffset.UTC), 360), new RuleChangeLock(true));
+        var made = new AtomicReference<Stored>();
+        doAnswer(call -> {
+            made.set(new Stored(call.getArgument(0), call.getArgument(1), call.getArgument(2)));
+            holds(made.get());
+            return null;
+        }).when(jobs).createWrite(any(), any(), any(), eq("person"));
+
+        rehearsed(null);
+        var refused = assertThrows(RuntimeException.class,
+                () -> run.followUp(id, new RuleChangeJobApi.FollowUpRequest("REAL_RUN", null), "person"));
+        assertEquals("REHEARSAL_REQUIRED", refused.getMessage());
+
+        rehearsed(green());
+        var view = run.followUp(id, new RuleChangeJobApi.FollowUpRequest("REAL_RUN", null), "person");
+
+        assertNotEquals(id, view.jobId());
+        assertFalse(view.write().rehearsal());
+        verify(jobs).cancel(id, "person");
+        // The digest is the one a real run ordered straight from the preview would have.
+        var direct = mock(RuleChangeJobRepository.class);
+        when(direct.rehearsal(eq(SOURCE), any(), any(), any())).thenReturn(Optional.of(green()));
+        new RuleChangeWriteService(direct, settings, () -> Map.of(POLICY, "DELIVERED"), Clock.fixed(NOW, ZoneOffset.UTC))
+                .create(order(add(CLIENT, SERVER, HTTPS)), snapshot(), lists(), NameFormats.DEFAULTS,
+                        Map.of("narrowed", "TO-NARROW"), new RuleWriteJobs.Settings(null, "EXACT", false, "person"));
+        var directJob = ArgumentCaptor.forClass(RuleChangeJobRepository.Job.class);
+        verify(direct).createWrite(directJob.capture(), any(), any(), eq("person"));
+        assertEquals(directJob.getValue().digest(), made.get().job().digest());
+    }
+
+    @Test
+    void theApprovalOfARealRunNamesTheMissingRehearsalAndTheDayLimit() {
+        create(false, add(CLIENT, SERVER, HTTPS));
+        var stored = stored();
+        var runs = mock(RuleChangeRunRepository.class);
+        var run = running(stored, runs, "CHECKED");
+        rehearsed(null);
+        when(settings.dailyRuleLimit(SOURCE)).thenReturn(3);
+        when(jobs.newRulesWritten(SOURCE, Instant.parse("2026-12-26T21:00:00Z"))).thenReturn(3);
+
+        var preview = run.preview(stored.job().jobId(), null);
+
+        assertTrue(preview.blockers().containsAll(List.of("REHEARSAL_REQUIRED", "DAY_LIMIT")),
+                preview.blockers()::toString);
+        assertFalse(preview.blockers().contains("RULE_CHANGE_RUN_NOT_BUILT"), preview.blockers()::toString);
+        assertEquals(stored.write().header().requestLines(), preview.requestLines());
+    }
+
+    @Test
+    void aWriteJobOffersADecisionOnlyWhileItIsUnclearAndShowsItsItemsMasked() {
+        create(true, add(CLIENT, SERVER, HTTPS));
+        var stored = stored();
+        String id = stored.job().jobId();
+        var runs = mock(RuleChangeRunRepository.class);
+        when(runs.writeItems(id)).thenReturn(List.of(
+                new RuleChangeRunRepository.WriteItem(1, "OBJECT", "H_198.51.100.10", "SKIPPED", "REUSED_BY_ADDRESS",
+                        "uid-existing", "W3", "client-198.51.100.10"),
+                new RuleChangeRunRepository.WriteItem(2, "RULE", "OCO-11111111-1", "PLANNED", "", null, "W8", null)));
+        var run = running(stored, runs, "WAITING_FOR_PERSON");
+
+        var view = run.run(id, false);
+
+        assertEquals(List.of("OBJECT", "RULE"), view.rules().stream().map(RuleChangeJobApi.RuleStateView::kind).toList());
+        assertEquals("client-198.51.100.10", view.rules().get(0).usedName());
+        assertEquals(Map.of("PLANNED", 1), view.ruleStates());
+        assertEquals(List.of(), view.decisions());
+        String masked = run.run(id, true).rules().toString();
+        for (String hidden : List.of("198.51.100.10", "OCO-11111111")) {
+            assertFalse(masked.contains(hidden), hidden + " in " + masked);
+        }
+        var refused = assertThrows(RuleChangeJobService.Refusal.class,
+                () -> run.decide(id, new RuleChangeJobApi.DecisionRequest("CONTINUE", null, true), "person"));
+        assertEquals("DECISION_NOT_POSSIBLE", refused.getMessage());
+        assertEquals("A job that writes new rules can only be compared and settled, and only while it is unclear. "
+                + "Nothing was sent.", refused.body().get("message"));
+        verify(runs, never()).decide(any(), any(), any(), any(), org.mockito.ArgumentMatchers.anyBoolean(), any());
+
+        assertEquals(List.of("COMPARE"), running(stored, runs, "UNCLEAR").run(id, false).decisions());
+    }
+
+    // ---- section 5: take back ----
+
+    @Test
+    void theTakeBackHoldsOnlyWhatTheJobCreatedAndIsApprovedWithAReasonAndTheTypedNumber() {
+        create(false, add(CLIENT, SERVER, HTTPS), label());
+        var source = stored();
+        String id = source.job().jobId();
+        var runs = mock(RuleChangeRunRepository.class);
+        when(runs.writeItems(id)).thenReturn(published(source));
+        var run = running(source, runs, "DONE");
+        var made = madeTakeBack();
+
+        var view = run.followUp(id, new RuleChangeJobApi.FollowUpRequest("TAKE_BACK", null), "person");
+
+        var takeBack = made.get();
+        assertEquals("TAKE_BACK", view.action(), "stored as a delete, read as a take back");
+        assertEquals("DELETE", takeBack.job().action());
+        assertNull(view.write());
+        var shown = view.takeBack();
+        assertEquals(id, shown.sourceJobId());
+        assertEquals(REQUEST, shown.requestNumber());
+        assertEquals("wide-rule", shown.anchorName());
+        assertEquals(7, shown.anchorNumber());
+        assertEquals(List.of("PLANNED"), shown.rules().stream().map(RuleChangeJobApi.TakeBackRule::state).toList());
+        assertEquals(new RuleChangeJobApi.TakeBackComment("old text", "PLANNED", ""), shown.comment());
+        assertEquals(List.of("H_198.51.100.10 host SKIPPED STAYS", "H_192.0.2.10 host SKIPPED STAYS"),
+                shown.objects().stream().map(o -> o.name() + " " + o.type() + " " + o.state() + " " + o.note()).toList());
+        String masked = reading(takeBack).read(takeBack.job().jobId(), true).takeBack().toString();
+        for (String hidden : List.of("198.51.100.10", "192.0.2.10", "wide-rule", REQUEST, "old text", "OCO-11111111")) {
+            assertTrue(!masked.contains(hidden), hidden + " in " + masked);
+        }
+        assertEquals(1, view.selectedRules());
+        assertEquals("Take back: " + source.job().name(), takeBack.job().name());
+        assertEquals(List.of("rule_change_c1", "rule_change_c2", "rule_change_c5", "rule_change_c7", "rule_change_w9"),
+                takeBack.write().header().requestLines());
+        // The reused object is not the job's own; the created ones are listed and stay.
+        assertEquals(List.of("LABEL PLANNED", "OBJECT SKIPPED", "OBJECT SKIPPED", "RULE PLANNED"), takeBack.write()
+                .items().stream().map(item -> item.kind() + " " + item.state()).toList());
+        assertEquals("STAYS", takeBack.write().items().get(1).note());
+        var order = RuleChangeTakeBack.ordered(takeBack.write().header().planJson()).orElseThrow();
+        assertEquals("old text TO-NARROW", order.writtenComment());
+        assertEquals(List.of("uid-rule"), order.rules().stream().map(rule -> rule.uid()).toList());
+
+        String back = takeBack.job().jobId();
+        when(runs.job(back)).thenReturn(Optional.of(new RuleChangeRunRepository.RunJob(back, "DELETE", "CHECKED", 1,
+                takeBack.job().digest(), 0, 100, "", "GO_ON", 30, 1, null, 1, SOURCE, id, false, null)));
+        when(runs.writeItems(back)).thenReturn(takeBack.write().items().stream()
+                .map(item -> new RuleChangeRunRepository.WriteItem(item.seq(), item.kind(), item.name(), item.state(),
+                        item.note(), null, null, null)).toList());
+        var preview = run.preview(back, null);
+        assertTrue(preview.reasonRequired());
+        assertEquals(1, preview.ruleCount());
+        assertEquals(List.of("OLD_RULE_NOT_KNOWN"), preview.warnings().stream()
+                .map(RuleChangeJobApi.WriteWarning::code).toList(), "an unreadable policy is never read as fine");
+
+        when(settings.accountExists("credential-1")).thenReturn(true);
+        assertEquals("REASON_REQUIRED", refusal(() -> run.approve(back, approval(preview, 1, " "), "person")));
+        assertEquals("COUNT_DOES_NOT_MATCH",
+                refusal(() -> run.approve(back, approval(preview, 2, "not wanted"), "person")));
+        when(runs.approveWrite(any(), any(), eq(SOURCE), any(), eq("person")))
+                .thenReturn(RuleChangeRunRepository.Approved.DONE);
+        run.approve(back, approval(preview, 1, "not wanted"), "person");
+        var approved = ArgumentCaptor.forClass(RuleChangeRunRepository.NewApproval.class);
+        verify(runs).approveWrite(any(), approved.capture(), eq(SOURCE), any(), eq("person"));
+        assertEquals("not wanted", approved.getValue().reason());
+        assertEquals(1, approved.getValue().typedCount());
+        assertNotEquals(takeBack.job().digest(), approved.getValue().digest(), "the account is part of the approval");
+
+        // Nothing rewrites a take back, and nothing is created again from it.
+        var jobService = reading(takeBack);
+        assertEquals("WRITE_JOB", refusal(() -> jobService.export(back, "person")));
+    }
+
+    @Test
+    void thereIsNoTakeBackOfAJobThatRunsOrCreatedNoRuleOfItsOwn() {
+        create(false, add(CLIENT, SERVER, HTTPS), label());
+        var source = stored();
+        String id = source.job().jobId();
+        var runs = mock(RuleChangeRunRepository.class);
+        var request = new RuleChangeJobApi.FollowUpRequest("TAKE_BACK", null);
+
+        assertEquals("SOURCE_NOT_FINISHED", refusal(() -> running(source, runs, "UNCLEAR")
+                .followUp(id, request, "person")));
+        // Found there already: proven, but not this job's rule.
+        when(runs.writeItems(id)).thenReturn(List.of(new RuleChangeRunRepository.WriteItem(5, "RULE",
+                "OCO-11111111-1", "PROVEN", "ALREADY_THERE", "uid-rule", "W8", null)));
+        assertEquals("NO_CREATED_RULE", refusal(() -> running(source, runs, "DONE").followUp(id, request, "person")));
+        verify(jobs, never()).createTakeBack(any(), any(), any(), any(), any(), any());
+    }
+
+    @Test
+    void theWarningsSayWhatTheStoredPolicyShowsOfTheOldRuleAndHowOldItIs() {
+        create(false, add(CLIENT, SERVER, HTTPS), label());
+        var header = stored().write().header();
+        var before = snapshot();
+        Instant written = NOW.minusSeconds(60);
+
+        assertEquals(List.of(), codes(before, header, written));
+        assertEquals(List.of("OLD_RULE_NOT_SEEN_SINCE_THE_WRITE"), codes(before, header, NOW.plusSeconds(60)));
+        assertEquals(List.of(), codes(withComment(before, "old text TO-NARROW", true), header, written),
+                "the label of the job is not a change");
+        assertEquals(List.of("OLD_RULE_CHANGED"), codes(withComment(before, "something else", true), header, written));
+        assertEquals(List.of("OLD_RULE_DISABLED"), codes(withComment(before, "old text", false), header, written));
+        var empty = new PolicySnapshot(before.metadata(), List.of(), before.objects());
+        assertEquals(List.of("OLD_RULE_GONE"), codes(empty, header, written));
+        assertTrue(RuleChangeTakeBack.warnings(Optional.of(empty), header, "old text TO-NARROW", written).get(0).text()
+                .contains(NOW.toString()));
+    }
+
+    private static List<String> codes(PolicySnapshot policy, RuleChangeJobRepository.WriteHeader header,
+            Instant written) {
+        return RuleChangeTakeBack.warnings(Optional.of(policy), header, "old text TO-NARROW", written).stream()
+                .map(RuleChangeJobApi.WriteWarning::code).toList();
+    }
+
+    private static PolicySnapshot withComment(PolicySnapshot snapshot, String comment, boolean enabled) {
+        var section = snapshot.sections().get(0);
+        var rule = section.rules().get(0);
+        var changed = new PolicySnapshot.Rule(rule.id(), rule.uuid(), rule.number(), rule.name(), enabled, rule.source(),
+                rule.destination(), rule.service(), rule.application(), rule.action(), rule.log(), comment,
+                rule.extras());
+        return new PolicySnapshot(snapshot.metadata(), List.of(new PolicySnapshot.Section(section.id(), section.name(),
+                section.source(), section.parentRuleId(), List.of(changed))), snapshot.objects());
+    }
+
+    /** The items of a published job: the label, three objects of which one was reused, and the rule. */
+    private static List<RuleChangeRunRepository.WriteItem> published(Stored source) {
+        return source.write().items().stream().map(item -> {
+            boolean reused = item.seq() == 4;
+            String uid = "LABEL".equals(item.kind()) ? null : "RULE".equals(item.kind()) ? "uid-rule" : "uid-" + item.seq();
+            return new RuleChangeRunRepository.WriteItem(item.seq(), item.kind(), item.name(),
+                    reused ? "SKIPPED" : "PROVEN", reused ? "REUSED_BY_NAME" : "", uid, item.requestLine(), null);
+        }).toList();
+    }
+
+    private AtomicReference<Stored> madeTakeBack() {
+        var made = new AtomicReference<Stored>();
+        doAnswer(call -> {
+            made.set(new Stored(call.getArgument(0), call.getArgument(1), call.getArgument(2)));
+            holds(made.get());
+            return null;
+        }).when(jobs).createTakeBack(any(), any(), any(), any(), any(), eq("person"));
+        return made;
+    }
+
+    private static RuleChangeJobApi.ApproveRequest approval(RuleChangeJobApi.ApprovalPreview preview, int typed,
+            String reason) {
+        return new RuleChangeJobApi.ApproveRequest(preview.digest(), typed, "credential-1", true, reason);
+    }
+
+    private static String refusal(org.junit.jupiter.api.function.Executable call) {
+        return assertThrows(RuleChangeJobService.Refusal.class, call).getMessage();
+    }
+
+    // ---- fixture ----
+
+    private RuleChangeRunService running(Stored stored, RuleChangeRunRepository runs, String state) {
+        String id = stored.job().jobId();
+        when(runs.job(id)).thenReturn(Optional.of(new RuleChangeRunRepository.RunJob(id, "WRITE", state, 1,
+                stored.job().digest(), 0, 100, "", "GO_ON", 30, 1, null, 1, SOURCE, null, false, null)));
+        return new RuleChangeRunService(reading(stored), jobs, runs, settings, null, packages -> List.of(),
+                new TopologyNamePseudonymizer(new byte[32]), new JobWindowPolicy(Clock.fixed(NOW, ZoneOffset.UTC), 360),
+                new RuleChangeLock(true));
+    }
+
+    private void holds(Stored stored) {
+        String id = stored.job().jobId();
+        when(jobs.find(id)).thenReturn(Optional.of(new RuleChangeJobRepository.Stored(stored.job(), List.of(stored.part()),
+                List.of())));
+        when(jobs.findWrite(id)).thenReturn(Optional.of(stored.write()));
+    }
+
+    private RuleChangeJobService reading(Stored stored) {
+        holds(stored);
+        return new RuleChangeJobService(jobs, mock(PolicyRuleIndexRepository.class), Map::of, id -> Optional.empty(),
+                new TopologyNamePseudonymizer(new byte[32]));
+    }
+
+    private RuleWriteJobs.Answer create(boolean rehearsal, EditOperation... operations) {
+        return service.create(order(operations), snapshot(), lists(), NameFormats.DEFAULTS,
+                Map.of("narrowed", "TO-NARROW"), new RuleWriteJobs.Settings(null, "EXACT", rehearsal, "person"));
+    }
+
+    private static EditOrder order(EditOperation... operations) {
+        return new EditOrder(SOURCE, DOMAIN, EditOrder.Basis.NARROWING,
+                new EditOrder.Origin("order-1", REQUEST, "person", Optional.empty()), List.of(operations));
+    }
+
+    private record Stored(RuleChangeJobRepository.Job job, RuleChangeJobRepository.Part part,
+            RuleChangeJobRepository.Write write) {
+    }
+
+    private Stored stored() {
+        var job = ArgumentCaptor.forClass(RuleChangeJobRepository.Job.class);
+        var part = ArgumentCaptor.forClass(RuleChangeJobRepository.Part.class);
+        var write = ArgumentCaptor.forClass(RuleChangeJobRepository.Write.class);
+        verify(jobs).createWrite(job.capture(), part.capture(), write.capture(), eq("person"));
+        assertNull(write.getValue().items().get(0).note());
+        return new Stored(job.getValue(), part.getValue(), write.getValue());
+    }
+
+    private static String body(Stored stored, int item) {
+        return stored.write().items().get(item).requestBodyJson();
+    }
+
+    private void nothingStored() {
+        verify(jobs, never()).createWrite(any(), any(), any(), any());
+    }
+
+    private static String ref(String uid) {
+        return PolicySnapshot.ref(POLICY, "object", uid);
+    }
+
+    private void object(String uid, String name, String type, String... values) {
+        objects.put(ref(uid), new PolicySnapshot.PolicyObject(ref(uid), name, type, List.of(), List.of(values), "RESOLVED"));
+    }
+
+    private void listed(String uid, String name, String type, String... values) {
+        items.add(new CpObjectInventory.Item(PolicySnapshot.ref(SOURCE, DOMAIN, "object", uid), uid, name, type,
+                List.of(), List.of(values), null, List.of()));
+    }
+
+    private static PolicySnapshot.Cell cell(String uid) {
+        return new PolicySnapshot.Cell(List.of(ref(uid)), false);
+    }
+
+    private PolicySnapshot snapshot() {
+        Map<String, List<String>> extras = new LinkedHashMap<>();
+        extras.put("install-on", List.of(ref("targets")));
+        extras.put("time", List.of(ref("any")));
+        extras.put("vpn", List.of(ref("any")));
+        extras.put("content", List.of(ref("any")));
+        extras.put("layer-name", List.of("Network"));
+        for (String setting : List.of("accounting", "alert", "per-connection", "per-session")) {
+            extras.put("track-" + setting, List.of("false"));
+        }
+        var anchor = new PolicySnapshot.Rule("rule-1", ANCHOR, 7, "wide-rule", true, cell("net-users"), cell("net-servers"),
+                cell("svc-low"), new PolicySnapshot.Cell(List.of(), false), "Accept", "Log", "old text", extras);
+        var metadata = new PolicySnapshot.Metadata(POLICY, SOURCE, "manager", "CP", DOMAIN, "domain-one", "standard",
+                NOW.toString(), "artefact", List.of());
+        return new PolicySnapshot(metadata,
+                List.of(new PolicySnapshot.Section("section-1", "Network", "CP access layer", null, List.of(anchor))),
+                objects);
+    }
+
+    private List<CpObjectInventory> lists() {
+        List<CpObjectInventory> lists = new ArrayList<>();
+        var types = Map.of("hosts", "host", "networks", "network", "address-ranges", "address-range", "services-tcp",
+                "service-tcp", "services-udp", "service-udp", "gateways-and-servers", "simple-gateway");
+        types.forEach((list, type) -> lists.add(new CpObjectInventory(SOURCE, DOMAIN, list, NOW.minusSeconds(3600).toString(),
+                listStatus, "", items.stream().filter(i -> i.type().equals(type)).toList(), 1, 0)));
+        return lists;
+    }
+
+    private String anchorDigest() {
+        var snapshot = snapshot();
+        return StoredRuleContent.of(snapshot, snapshot.sections().get(0).rules().get(0)).map(RuleComparison::digest)
+                .orElse("unreadable");
+    }
+
+    private EditOperation.AddRule add(CellTerm source, CellTerm destination, CellTerm service) {
+        return new EditOperation.AddRule(new Place(ANCHOR, anchorDigest()), List.of(source), List.of(destination),
+                List.of(service), Optional.empty());
+    }
+
+    private EditOperation.SetComment label() {
+        return new EditOperation.SetComment(ANCHOR, anchorDigest(), EditOperation.CommentKind.LABEL, "narrowed");
+    }
+}

@@ -12,11 +12,12 @@ public interface ChangeLedger {
 
     /**
      * On Check Point {@code COMMIT} is the publish of one domain and {@code LOCK_REMOVE} the discard of the job's own
-     * session, which releases what that session locked. There is no {@code LOCK_ADD}.
+     * session, which releases what that session locked. There is no {@code LOCK_ADD}. {@code OBJECT_CREATE} and
+     * {@code RULE_COMMENT} are of a job that writes new rules.
      */
     enum Step {
         LOCK_ADD, RULE_DISABLE, RULE_ENABLE, RULE_REMOVE_DESCRIPTION, RULE_DELETE, RULE_CREATE, RULE_MOVE, COMMIT,
-        LOCK_REMOVE
+        LOCK_REMOVE, OBJECT_CREATE, RULE_COMMENT
     }
 
     /** {@code NOT_SENT}: the client itself held the request back after the row was written; no byte of it left. */

@@ -12,6 +12,7 @@ import java.net.http.HttpResponse;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HexFormat;
 import java.util.List;
@@ -34,8 +35,9 @@ import com.securityexpert.nexus.ui2.worker.rulechange.ManagerCertificateTrust;
 import com.securityexpert.nexus.ui2.worker.rulechange.RuleChangeRequestGate;
 
 /**
- * The closed Check Point client of rule changes: one method per request C1-C7 of {@code RULE_CHANGE_JOBS_CONTRACT} section 7
- * and nothing else. One instance serves one domain of one manager.
+ * The closed Check Point client of rule changes: the requests C1-C7 of {@code RULE_CHANGE_JOBS_CONTRACT} section 7 and
+ * W1-W10 of {@code RULE_CHANGE_JOBS_CONTRACT_V2} section 3, and nothing else. No request carries {@code ignore-warnings},
+ * {@code ignore-errors} or {@code set-if-exists}; there is no install. One instance serves one domain of one manager.
  *
  * <p>Every request passes {@link RuleChangeRequestGate} and goes out on a new connection that completes only against the
  * accepted certificate (section 8). No redirect is followed. Nothing is sent twice; the one exception is the sign-in answered
@@ -61,8 +63,24 @@ public final class CpRuleChangeClient {
         void pause(Duration time) throws InterruptedException;
     }
 
-    /** The answer of a request that returns nothing to keep. */
-    public record Done() {
+    /**
+     * The answer of a request that returns nothing to keep. {@code warnings}: what a delete answer said against itself,
+     * in the manager's words; a delete that carries any is not a success.
+     */
+    public record Done(List<String> warnings) {
+        public Done {
+            warnings = List.copyOf(warnings);
+        }
+
+        public Done() {
+            this(List.of());
+        }
+
+        /** The manager's words may hold names: never in a log or an exception. */
+        @Override
+        public String toString() {
+            return "Done[warnings=" + warnings.size() + "]";
+        }
     }
 
     private final RuleChangeRequestGate gate;
@@ -136,8 +154,10 @@ public final class CpRuleChangeClient {
             if (!tooManyLogins(exchange)) {
                 return result(exchange, answer -> {
                     JsonNode sid = answer.path("sid");
+                    JsonNode uid = answer.path("uid");
                     return sid.isTextual() && !sid.asText().isEmpty()
-                            ? Optional.of(new CpSession(sid.asText(), readOnly)) : Optional.empty();
+                            ? Optional.of(new CpSession(sid.asText(), readOnly, uid.isTextual() ? uid.asText() : null))
+                            : Optional.empty();
                 });
             }
             if (attempt == SIGN_IN_WAITS.size()) {
@@ -205,7 +225,7 @@ public final class CpRuleChangeClient {
     public CpResult<Done> deleteRule(CpSession session, String layerUid, String ruleUid) {
         ObjectNode body = body().put("layer", layerUid).put("uid", ruleUid);
         return send(RuleChangeRequestLine.C5, "delete-access-rule", body, session, timeouts.change(),
-                CpRuleChangeClient::ok);
+                answer -> ok(answer).map(done -> new Done(complaints(answer))));
     }
 
     /**
@@ -255,6 +275,203 @@ public final class CpRuleChangeClient {
         });
     }
 
+    // ---- W1, W2, W10: the reads of a job that writes new rules --------------------------------------------------
+
+    /** The objects a search returned; {@code total} above the returned number means the manager holds more. */
+    record Found(int total, List<CpObject> objects) {
+        Found {
+            objects = List.copyOf(objects);
+        }
+    }
+
+    /** A creation the manager accepted. {@code warned}: the answer carried a warning, which is never passed over. */
+    record Created(String uid, boolean warned) {
+    }
+
+    record AddedRule(CpRule rule, boolean warned) {
+    }
+
+    /** One session of {@code show-sessions}: which, whose and how many changes it holds; {@code uid} may be null. */
+    record SessionSeen(String uid, String userName, int changes) {
+        @Override
+        public String toString() {
+            return "SessionSeen[changes=" + changes + "]";
+        }
+    }
+
+    /**
+     * The new rule of W8. {@code fromOld} holds {@code action}, {@code track}, {@code install-on} and
+     * {@code action-settings} as read from the narrowed rule; no other key of it is sent.
+     */
+    record NewAccessRule(String layerUid, String aboveUid, String name, List<String> source, List<String> destination,
+            List<String> service, ObjectNode fromOld, String comments) {
+        @Override
+        public String toString() {
+            return "NewAccessRule";
+        }
+    }
+
+    /** What of the narrowed rule a new rule is given. */
+    static final List<String> TAKEN_FROM_OLD = List.of("action", "track", "install-on", "action-settings");
+
+    /** W1 by name: the manager's filter also finds names that only hold the word, so the caller compares exactly. */
+    CpResult<Found> showObjectsNamed(CpSession session, String name) {
+        ObjectNode body = body().put("filter", name).put("limit", PAGE_SIZE).put("offset", 0)
+                .put("details-level", "standard");
+        return send(RuleChangeRequestLine.W1, "show-objects", body, session, timeouts.read(),
+                CpRuleChangeClient::found);
+    }
+
+    /** W1 by address: {@code type} is {@code host} or {@code network}. */
+    CpResult<Found> showObjectsAt(CpSession session, String type, String address) {
+        ObjectNode body = body().put("type", type).put("filter", address).put("ip-only", true)
+                .put("details-level", "full").put("limit", PAGE_SIZE);
+        return send(RuleChangeRequestLine.W1, "show-objects", body, session, timeouts.read(),
+                CpRuleChangeClient::found);
+    }
+
+    /** W2. */
+    CpResult<CpObject> showObject(CpSession session, String uid) {
+        ObjectNode body = body().put("uid", uid).put("details-level", "full");
+        return send(RuleChangeRequestLine.W2, "show-object", body, session, timeouts.read(),
+                answer -> object(answer.path("object").isObject() ? answer.path("object") : answer)
+                        .filter(found -> found.uid().equals(uid)));
+    }
+
+    /**
+     * W10. Not understood: no {@code total} or one that is not the number of sessions given, or a session without its
+     * account or its number of changes.
+     */
+    CpResult<List<SessionSeen>> showSessions(CpSession session) {
+        ObjectNode body = body().put("limit", PAGE_SIZE).put("details-level", "full");
+        return send(RuleChangeRequestLine.W10, "show-sessions", body, session, timeouts.read(), answer -> {
+            JsonNode list = answer.path("objects");
+            if (!list.isArray() || !answer.path("total").isIntegralNumber() || answer.path("total").asInt() != list.size()) {
+                return Optional.empty();
+            }
+            List<SessionSeen> sessions = new ArrayList<>();
+            for (JsonNode one : list) {
+                if (!one.path("user-name").isTextual() || one.path("user-name").asText().isEmpty()
+                        || !one.path("changes").isIntegralNumber()) {
+                    return Optional.empty();
+                }
+                sessions.add(new SessionSeen(one.path("uid").isTextual() ? one.path("uid").asText() : null,
+                        one.path("user-name").asText(), one.path("changes").asInt()));
+            }
+            return Optional.of(List.copyOf(sessions));
+        });
+    }
+
+    /** The narrowed rule when the order knows its layer by name only; the answer says the layer's UID. */
+    CpResult<CpRule> showAnchorRule(CpSession session, String layer, String ruleUid) {
+        ObjectNode body = body().put("layer", layer).put("uid", ruleUid).put("details-level", "full");
+        return send(RuleChangeRequestLine.C2, "show-access-rule", body, session, timeouts.read(),
+                answer -> CpParsers.rule(answer).filter(rule -> rule.uid().equals(ruleUid)));
+    }
+
+    // ---- W3-W9: the changes of a job that writes new rules ------------------------------------------------------
+
+    /** The line that creates an object of this type; {@code host}, {@code network}, {@code address-range} or a service. */
+    static RuleChangeRequestLine createLine(String type) {
+        return switch (type) {
+            case "host" -> RuleChangeRequestLine.W3;
+            case "network" -> RuleChangeRequestLine.W4;
+            case "address-range" -> RuleChangeRequestLine.W5;
+            case "service-tcp" -> RuleChangeRequestLine.W6;
+            case "service-udp" -> RuleChangeRequestLine.W7;
+            default -> throw new IllegalArgumentException("no request line creates this object type");
+        };
+    }
+
+    static ObjectNode objectBody(String type, String name, String value) {
+        ObjectNode body = body().put("name", name);
+        switch (type) {
+            case "host" -> body.put("ip-address", value);
+            case "network" -> body.put("subnet", value.substring(0, value.indexOf('/')))
+                    .put("mask-length", Integer.parseInt(value.substring(value.indexOf('/') + 1)));
+            case "address-range" -> body.put("ip-address-first", value.substring(0, value.indexOf('-')))
+                    .put("ip-address-last", value.substring(value.indexOf('-') + 1));
+            default -> body.put("port", value).put("match-for-any", false);
+        }
+        return body;
+    }
+
+    /**
+     * W3-W7. {@code value} is the address, {@code address/length}, {@code first-last} or the port or port range of the
+     * plan.
+     */
+    CpResult<Created> createObject(CpSession session, String type, String name, String value) {
+        RuleChangeRequestLine line = createLine(type);
+        ObjectNode body = objectBody(type, name, value);
+        return send(line, "add-" + type, body, session, timeouts.change(),
+                answer -> object(answer).filter(made -> made.name().equals(name))
+                        .map(made -> new Created(made.uid(), warned(answer))));
+    }
+
+    static ObjectNode ruleBody(NewAccessRule rule) {
+        ObjectNode body = body().put("layer", rule.layerUid());
+        body.putObject("position").put("above", rule.aboveUid());
+        body.put("name", rule.name());
+        rule.source().forEach(body.putArray("source")::add);
+        rule.destination().forEach(body.putArray("destination")::add);
+        rule.service().forEach(body.putArray("service")::add);
+        for (String key : TAKEN_FROM_OLD) {
+            if (rule.fromOld().has(key)) {
+                body.set(key, rule.fromOld().get(key).deepCopy());
+            }
+        }
+        return body.put("enabled", true).put("comments", rule.comments());
+    }
+
+    /** W8: enabled, directly above the narrowed rule. */
+    CpResult<AddedRule> addRuleAbove(CpSession session, NewAccessRule rule) {
+        ObjectNode body = ruleBody(rule);
+        return send(RuleChangeRequestLine.W8, "add-access-rule", body, session, timeouts.change(),
+                answer -> CpParsers.rule(answer).filter(made -> made.layerUid().equals(rule.layerUid()))
+                        .map(made -> new AddedRule(made, warned(answer))));
+    }
+
+    static ObjectNode commentBody(String layerUid, String ruleUid, String comments) {
+        return body().put("layer", layerUid).put("uid", ruleUid)
+                .put("comments", Objects.requireNonNull(comments, "comments"));
+    }
+
+    /** W9: the comment of the narrowed rule and nothing else of it. */
+    CpResult<AddedRule> setComment(CpSession session, String layerUid, String ruleUid, String comments) {
+        ObjectNode body = commentBody(layerUid, ruleUid, comments);
+        return send(RuleChangeRequestLine.W9, "set-access-rule", body, session, timeouts.change(),
+                answer -> CpParsers.rule(answer).filter(rule -> isThe(rule, layerUid, ruleUid))
+                        .map(rule -> new AddedRule(rule, warned(answer))));
+    }
+
+    private static boolean warned(JsonNode answer) {
+        return !answer.path("warnings").isEmpty() || !answer.path("errors").isEmpty();
+    }
+
+    private static Optional<CpObject> object(JsonNode one) {
+        return one instanceof ObjectNode node && node.path("uid").isTextual() && node.path("name").isTextual()
+                && node.path("type").isTextual()
+                        ? Optional.of(new CpObject(node.path("uid").asText(), node.path("name").asText(),
+                                node.path("type").asText(), node))
+                        : Optional.empty();
+    }
+
+    private static Optional<Found> found(JsonNode answer) {
+        JsonNode list = answer.path("objects");
+        if (!list.isArray() || !answer.path("total").isIntegralNumber()) {
+            return Optional.empty();
+        }
+        List<CpObject> objects = new ArrayList<>();
+        for (JsonNode one : list) {
+            Optional<CpObject> found = object(one);
+            if (found.isEmpty()) {
+                return Optional.empty();
+            }
+            objects.add(found.get());
+        }
+        return Optional.of(new Found(answer.path("total").asInt(), objects));
+    }
+
     // ---- sending ------------------------------------------------------------------------------------------------
 
     /** Either an answer ({@code status} above 0) or why there is none; {@code sent} false: no request byte left. */
@@ -274,6 +491,22 @@ public final class CpRuleChangeClient {
 
     private static Optional<Done> ok(JsonNode answer) {
         return "OK".equals(answer.path("message").asText(null)) ? Optional.of(new Done()) : Optional.empty();
+    }
+
+    /** Every warning, error and blocking error of an answer, whatever its shape; an empty list or none says nothing. */
+    private static List<String> complaints(JsonNode answer) {
+        List<String> said = new ArrayList<>();
+        for (String kind : List.of("warnings", "errors", "blocking-errors")) {
+            JsonNode node = answer.path(kind);
+            if (node.isMissingNode() || node.isNull() || node.isContainerNode() && node.isEmpty()) {
+                continue;
+            }
+            for (JsonNode one : node.isArray() ? node : List.of(node)) {
+                said.add(kind + ": " + (one.path("message").isTextual() ? one.path("message").asText()
+                        : one.isTextual() ? one.asText() : "no text"));
+            }
+        }
+        return said;
     }
 
     private static <T> CpResult<T> refused(RuleChangeRefusal refusal) {

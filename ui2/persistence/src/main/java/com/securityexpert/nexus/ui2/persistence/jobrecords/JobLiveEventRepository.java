@@ -50,6 +50,12 @@ public final class JobLiveEventRepository {
                 .findFirst().map(row -> row.get("state", String.class)));
     }
 
+    /** Whether the job runs a rule change: its live lines name rules, objects and layers. */
+    public boolean ruleChangeJob(String jobId) {
+        return tx.inTransaction(db -> !db.fetch("select 1 from jobs where job_id = {0} "
+                + "and job_type in ('rule_change_pan', 'rule_change_cp')", jobId).isEmpty());
+    }
+
     /** Removes lines older than 30 days; returns how many. */
     public long prune() {
         return tx.inTransaction(db -> db.fetchOne("select ui2_job_live_event_prune() as removed").get("removed", Long.class));

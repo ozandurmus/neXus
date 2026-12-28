@@ -47,6 +47,7 @@ public final class RunFrame {
 
     private volatile RuleChangeRequestGate.Scope scope;
     private ChangeLedger.Key pending;
+    private Runnable intended;
     private Long row;
     private boolean lockHeld;
     private boolean unsettled;
@@ -159,6 +160,21 @@ public final class RunFrame {
     }
 
     /**
+     * A changing request of a job that writes new rules: {@code intent} marks its item right after the ledger row is
+     * written and before the request leaves.
+     */
+    public <T> Reply<T> change(ChangeLedger.Key key, String operation, String target, Supplier<Reply<T>> call,
+            Function<T, String> detail, Runnable intent) {
+        check();
+        intended = Objects.requireNonNull(intent, "intent");
+        try {
+            return ledgered(key, operation, target, call, detail);
+        } finally {
+            intended = null;
+        }
+    }
+
+    /**
      * The one changing request a cancelled run still sends: the removal of what only this job's own session holds. Every
      * switch still stops it.
      */
@@ -227,7 +243,9 @@ public final class RunFrame {
         } catch (RuntimeException unwritten) {
             throw RunStop.stopped("LEDGER_ROW_NOT_WRITTEN");
         }
-        if (!pending.ruleUid().isEmpty() && !pending.takeBack()
+        if (intended != null) {
+            intended.run();
+        } else if (!pending.ruleUid().isEmpty() && !pending.takeBack()
                 && states.rule(job.jobId(), pending.batch(), pending.ruleUid()) == RunStates.RuleStatus.PLANNED) {
             states.setRule(job.jobId(), pending.batch(), pending.ruleUid(), RunStates.RuleStatus.INTENT, "");
         }

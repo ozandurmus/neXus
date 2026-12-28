@@ -2061,6 +2061,10 @@ export interface RuleManagerSettings {
   readonly targets: readonly { readonly target_name: string; readonly allowed: boolean }[];
   readonly accounts: readonly { readonly credential_reference_id: string; readonly allowed: boolean }[];
   readonly certificates: readonly RuleCertificate[];
+  /** How many new rules may be written on this manager in one day. */
+  readonly daily_rule_limit?: number;
+  /** How many new rules one job may write on this manager. */
+  readonly job_rule_limit?: number;
 }
 export interface RuleChangeSettings {
   readonly lock_enabled: boolean;
@@ -2085,6 +2089,10 @@ export const setRuleTarget = (managerId: string, targetName: string, allowed: bo
   call<unknown>(`${ruleManager(managerId)}/target-permission`, "PUT", { target_name: targetName, allowed });
 export const setRuleAccount = (managerId: string, credentialReferenceId: string, allowed: boolean) =>
   call<unknown>(`${ruleManager(managerId)}/account-permission`, "PUT", { credential_reference_id: credentialReferenceId, allowed });
+export const setRuleDailyLimit = (managerId: string, newRulesPerDay: number) =>
+  call<unknown>(`${ruleManager(managerId)}/daily-rule-limit`, "PUT", { new_rules_per_day: newRulesPerDay });
+export const setRuleJobLimit = (managerId: string, newRulesPerJob: number) =>
+  call<unknown>(`${ruleManager(managerId)}/daily-rule-limit`, "PUT", { new_rules_per_job: newRulesPerJob });
 export const acceptRuleCertificate = (managerId: string, entryId: string, fingerprint: string) =>
   call<unknown>(`${ruleManager(managerId)}/certificate/accept`, "POST", { entry_id: entryId, fingerprint_sha256: fingerprint });
 

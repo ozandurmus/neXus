@@ -40,6 +40,17 @@ const NOTE_WORDS: Readonly<Record<string, string>> = {
   RESTART: "found after a restart", UNKNOWN_RULEBASE: "the rulebase is not known",
   COMPARE_WANTED_STATE: "the manager has what the job wanted", COMPARE_EARLIER_STATE: "the manager has it as before the job",
   COMPARE_NEITHER: "the manager has neither what was wanted nor what was before", COMPARE_NOT_READ: "it could not be read",
+  ALREADY_THERE: "it was already there", REUSED_BY_ADDRESS: "an existing object with this value is used",
+  REUSED_BY_NAME: "the existing object of this name is used", NAME_TAKEN: "the name is in use",
+  DISCARDED: "discarded, nothing was published", NOT_PROVEN_DISCARDED: "the discard is not proven",
+  SESSION_LEFT: "a session on the manager may still hold it", PUBLISH_NOT_PROVEN: "the publish is not proven",
+  PUBLISHED_STATE_NOT_PROVEN: "published, but not proven by reading back",
+  // A take back and the write job it takes from; no other job records these.
+  REMOVED: "removed", OLD_COMMENT_BACK: "the old comment is back", STAYS: "it stays on the manager",
+  ALREADY_GONE: "it was already gone", NAME_CHANGED: "its name changed since the write",
+  COMMENT_CHANGED: "the comment changed since the write", DISABLED: "it was disabled since the write",
+  CONTENT_CHANGED: "it changed since the write", OLD_RULE_GONE: "the narrowed rule is gone",
+  REMOVED_BY_TAKE_BACK: "removed by a take back",
 };
 
 /** What one engine job of a rule change job was for. */
@@ -90,6 +101,32 @@ const REASONS: Readonly<Record<string, Explanation>> = {
   RULE_CHANGE_LOCKED: { happened: "Rule changes are locked on the server.", next: "The server administrator unlocks them (NEXUS_RULE_CHANGE_ENABLED)." },
   COMMAND_GATE_UNAVAILABLE: { happened: "A request is not approved in the command gate, so it was not sent.", next: "Tell the Overwatch team." },
   APPROVAL_ENDED: { happened: "The last approval ended before the job started. Nothing was sent.", next: "Approve again." },
+  REHEARSAL_REQUIRED: { happened: "A rehearsal of this same order that ended Done in the last 7 days is needed before a real run.", next: "Run the rehearsal first." },
+  REHEARSAL_FACT_OPEN: { happened: "The rehearsal of this order leaves a fact open that the order depends on. Nothing was changed.", next: "Read the open facts, then run the rehearsal again." },
+  STEP_LIMIT: { happened: "The order holds more new rules than one job may write on this manager. Nothing was changed.", next: "Choose fewer rules, or raise the limit in Settings." },
+  OBJECT_NOT_REHEARSED: { happened: "An object the rehearsal found on the manager is not there any more, and creating it was never rehearsed.", next: "Run the rehearsal again." },
+  CREATION_ANSWER_LOST: { happened: "The answer to a creation was lost, so a warning from the manager cannot be ruled out. Nothing was published.", next: "Prepare a new job." },
+  LABEL_ANSWER_LOST: { happened: "The answer to writing the label was lost, so a warning from the manager cannot be ruled out. Nothing was published.", next: "Prepare a new job." },
+  DELETE_ANSWER_LOST: { happened: "The answer to a removal was lost, so a warning from the manager cannot be ruled out. Nothing was published.", next: "Take the rules back again from the write job." },
+  COMMENT_ANSWER_LOST: { happened: "The answer to putting the old comment back was lost, so a warning from the manager cannot be ruled out. Nothing was published.", next: "Take the rules back again from the write job." },
+  RULE_CONDITION_NOT_SHOWN: { happened: "The manager did not show every condition of a rule to remove, so it is not taken for the rule that was written. Nothing was changed.", next: "Tell the Overwatch team." },
+  SOURCE_COPY_NOT_FOUND: { happened: "What the write job stored could not be read. Nothing was changed.", next: "Look at the rules on the manager and tell the Overwatch team." },
+  OWN_SESSION_NOT_TOLD_APART: { happened: "The manager's list of sessions does not show which one is this job's. No other session was touched.", next: "Tell the Overwatch team." },
+  OLD_RULE_CONDITION_NOT_SHOWN: { happened: "The manager did not show every condition of the narrowed rule, so it is not taken as unrestricted. Nothing was changed.", next: "Tell the Overwatch team." },
+  DAY_LIMIT: { happened: "The day limit of new rules for this manager would be passed. Nothing was changed.", next: "Run it on another day, or raise the limit in Settings." },
+  EARLIER_SESSION_HOLDS_CHANGES: { happened: "An earlier session of this account holds changes that are not published.", next: "Publish or discard them on the manager, then prepare a new job." },
+  LOCKED_BY_ANOTHER_SESSION: { happened: "The narrowed rule is locked by another session.", next: LOCKED },
+  OLD_RULE_CHANGED: { happened: "The narrowed rule changed since the approval.", next: "Collect the policy again and prepare a new job." },
+  PLAN_CHANGED: { happened: "The rules on the manager are no longer as the plan saw them.", next: "Collect the policy again and prepare a new job." },
+  NAME_TAKEN: { happened: "A name the job wanted is in use. No second name is invented.", next: "Look at the object or rule on the manager, then prepare a new job." },
+  MANAGER_WARNED: { happened: "The manager answered a change with a warning. A warning is never passed over.", next: "Read the warning in the window below." },
+  PUBLISH_FAILED: { happened: "The publish failed and the session was discarded.", next: "Read the answer in the window below, then prepare a new job." },
+  PUBLISH_UNCLEAR: { happened: "The publish was sent and its result is not known. It is never sent again.", next: "Look at the manager, then settle the job." },
+  PUBLISH_PARTIAL: { happened: "The publish ended only in part. It is never sent again.", next: "Look at the manager, then settle the job." },
+  PUBLISH_END_NOT_SEEN: { happened: "The publish did not end in the set time. It is never sent again.", next: "Look at the publish task on the manager, then settle the job." },
+  PUBLISHED_STATE_NOT_PROVEN: { happened: "The job published, but reading back does not show what was wanted.", next: "Look at the rules on the manager, then settle the job." },
+  WRITE_UNCLEAR: { happened: "A change was sent and no clear answer came.", next: "Look at the manager, then settle the job. It is never sent again by itself." },
+  DISCARD_NOT_PROVEN: { happened: "The discard of the session is not proven. It may still hold changes and locks.", next: "Discard the session on the manager, then settle the job." },
   APPROVAL_NO_LONGER_FITS: { happened: "The last approval no longer fits this job. Nothing was sent.", next: "Approve again." },
   CANCELLED: { happened: "The job was cancelled.", next: "Prepare a new job for any rule that is still to be changed." },
 };
@@ -104,6 +141,10 @@ export function explain(reason: string | null): Explanation {
 export const BLOCKER_WORDS: Readonly<Record<string, string>> = {
   RULE_CHANGE_RUN_NOT_BUILT: "Running Check Point jobs is not built yet.",
   RULE_CHANGE_LOCKED: "Rule changes are locked on this server (NEXUS_RULE_CHANGE_ENABLED is off).",
+  REHEARSAL_REQUIRED: "A rehearsal of this same order that ended Done in the last 7 days is needed before a real run.",
+  REHEARSAL_FACT_OPEN: "The rehearsal of this order leaves a fact open that the order depends on.",
+  STEP_LIMIT: "This order writes more new rules than one job may write on this manager (Settings).",
+  DAY_LIMIT: "The day limit of new rules for this manager would be passed.",
   NOT_A_MANAGEMENT_SERVER: "The manager of this job is not registered as a management server.",
   MANAGER_READS_PAUSED: "Reads of this manager are paused.",
   MANAGER_CERTIFICATE_NOT_ACCEPTED: "The manager's certificate is not accepted yet. A security administrator accepts it in Settings.",
@@ -112,9 +153,22 @@ export const BLOCKER_WORDS: Readonly<Record<string, string>> = {
   CREDENTIAL_NOT_PERMITTED: "This account is not permitted to write on this manager.",
   VENDOR_SWITCH_OFF: "The switch for this vendor is off. A security administrator turns it on in Settings.",
   TARGET_NOT_PERMITTED: "Writing to the device group or domain is not permitted. A security administrator permits it in Settings.",
+  SOURCE_CHANGED: "The write job changed since this take back was made. Make a new take back from the write job.",
+  CANNOT_BE_COMPARED: "The stored order cannot be read, so it cannot be compared.",
 };
 
-export const counted = (run: RuleRunView, state: string) => run.rules.filter((rule) => rule.state === state).length;
+/** A write job also lists its label and objects; every count of rules takes the rules only. */
+export const isRule = (row: RuleRunRule) => (row.kind ?? "RULE") === "RULE";
+
+export const counted = (run: RuleRunView, state: string) => run.rules.filter((rule) => isRule(rule) && rule.state === state).length;
 
 /** Rules the run is finished with: everything but not sent and being sent. */
-export const handled = (rules: readonly RuleRunRule[]) => rules.filter((r) => r.state !== "PLANNED" && r.state !== "INTENT").length;
+export const handled = (rules: readonly RuleRunRule[]) => rules.filter((r) => isRule(r) && r.state !== "PLANNED" && r.state !== "INTENT").length;
+
+/** What a row of the run is called: a rule by its name, an object or label with its kind, and what was used instead. */
+export function rowName(row: RuleRunRule): string {
+  const name = row.name ?? row.uid ?? `line ${row.line}`;
+  if (isRule(row)) return name;
+  const used = row.usedName ? ` (existing: ${row.usedName})` : "";
+  return `${row.kind === "LABEL" ? "label of" : "object"} ${name}${used}`;
+}

@@ -188,6 +188,8 @@ public final class PlatformRoutes {
                     ActionRegistry.RULE_CHANGE_PERMISSION_WRITE),
             Map.entry("PUT /api/v2/rule-change-settings/managers/*/account-permission",
                     ActionRegistry.RULE_CHANGE_PERMISSION_WRITE),
+            Map.entry("PUT /api/v2/rule-change-settings/managers/*/daily-rule-limit",
+                    ActionRegistry.RULE_CHANGE_PERMISSION_WRITE),
             Map.entry("POST /api/v2/rule-change-settings/managers/*/certificate/accept",
                     ActionRegistry.RULE_CHANGE_CERTIFICATE_ACCEPT),
             Map.entry("GET /api/v2/ssh-trust", ActionRegistry.SSH_TRUST_READ),

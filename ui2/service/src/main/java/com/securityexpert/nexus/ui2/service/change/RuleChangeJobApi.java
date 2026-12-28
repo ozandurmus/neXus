@@ -10,7 +10,7 @@ import java.util.Map;
  * <pre>
  * GET  /api/v2/change/rule-jobs                       JobList
  * POST /api/v2/change/rule-jobs                       JobRequest  -> JobView (201)
- * GET  /api/v2/change/rule-jobs/{jobId}               JobView
+ * GET  /api/v2/change/rule-jobs/{jobId}               JobView; a job that writes new rules answers with {@code write}
  * PUT  /api/v2/change/rule-jobs/{jobId}               JobRequest  -> JobView (list or settings; new digest)
  * POST /api/v2/change/rule-jobs/{jobId}/ticks         TickRequest -> JobView
  * POST /api/v2/change/rule-jobs/{jobId}/cancel        (no body)   -> JobView
@@ -19,7 +19,8 @@ import java.util.Map;
  * POST /api/v2/change/rule-jobs/{jobId}/approve       ApproveRequest  -> RunView            security_admin
  * GET  /api/v2/change/rule-jobs/{jobId}/run           RunView: the watch screen; job live lines: the engine job id
  * POST /api/v2/change/rule-jobs/{jobId}/decisions     DecisionRequest -> RunView            security_admin
- * POST /api/v2/change/rule-jobs/{jobId}/follow-ups    FollowUpRequest -> JobView (201)      from the PROVEN rules only
+ * POST /api/v2/change/rule-jobs/{jobId}/follow-ups    FollowUpRequest -> JobView (201)      from the PROVEN rules only;
+ *      a checked write job: REHEARSAL or REAL_RUN makes the job of the other kind and cancels this one
  * GET  /api/v2/change/rule-jobs/{jobId}/copies        CopyList                              security_admin
  * GET  /api/v2/change/rule-jobs/{jobId}/copy?batch=&ruleUid=      CopyContent, audited     security_admin
  * </pre>
@@ -112,13 +113,67 @@ public final class RuleChangeJobApi {
     /**
      * {@code results}: lines per result word. {@code warnings}: rules per warning class (BLOCKING, SHARED,
      * OPENS_INLINE_LAYER, TRAFFIC_SINCE_LIST, STILL_ENABLED, STATE_NOT_KNOWN), ticked or not.
-     * {@code trafficNotKnown}: rules of the job without any stored hit counter.
+     * {@code trafficNotKnown}: rules of the job without any stored hit counter. {@code write}: only for a job that writes
+     * new rules, which holds no {@code items}; null otherwise. {@code takeBack}: only for the take back of such a job,
+     * whose {@code action} reads {@code TAKE_BACK} here and in {@link JobSummary}; null otherwise.
      */
     public record JobView(String jobId, String name, String action, String state, String digest, String createdAt,
             String updatedAt, String checkedAt, String cancelledAt, String listMadeAt, String chosenCandidateId,
             Settings settings, List<String> tickedClasses, int lineCount, int selectedRules, Map<String, Integer> results,
             Map<String, Integer> warnings, boolean trafficSinceListEvaluated, int trafficNotKnown, List<PartView> parts,
-            List<ItemView> items, List<CandidateView> candidates, Estimate estimate) {
+            List<ItemView> items, List<CandidateView> candidates, Estimate estimate, WriteView write,
+            TakeBackView takeBack) {
+    }
+
+    /** One entry of a cell of a new rule; {@code exists} is false for an object the run creates first. */
+    public record WriteEntry(String name, boolean exists) {
+    }
+
+    /** {@code entries} is null when withheld (aiview); {@code count} always says how many there are. */
+    public record WriteCell(int count, List<WriteEntry> entries) {
+    }
+
+    /** One new rule of the order with its stored state; SKIPPED rules already stand on the manager. */
+    public record WriteRule(String name, String comment, String action, WriteCell source, WriteCell destination,
+            WriteCell service, String state, String note) {
+    }
+
+    /** {@code usedName}: the existing object the run used in place of creating this one, else null. */
+    public record WriteObject(String name, String type, String value, String state, String note, String usedName) {
+    }
+
+    /** The comment of the narrowed rule; {@code changed} false: the label already stands there. */
+    public record WriteLabel(String comment, boolean changed, String state, String note) {
+    }
+
+    public record WriteWarning(String code, String text) {
+    }
+
+    /**
+     * The take back of a write job: the rules it removes, the comment it puts back ({@code comment} null: none is put
+     * back) and the objects it leaves. {@code anchorName} is the narrowed rule; its number and layer are null when the
+     * write job's plan cannot be read.
+     */
+    public record TakeBackView(String sourceJobId, String requestNumber, String layer, Integer anchorNumber,
+            String anchorName, List<TakeBackRule> rules, TakeBackComment comment, List<WriteObject> objects) {
+    }
+
+    /** One rule the write job created, with its state in the take back. */
+    public record TakeBackRule(String name, String state, String note) {
+    }
+
+    /** {@code restored}: the old comment as it was before the write, empty when there was none, null when not known. */
+    public record TakeBackComment(String restored, String state, String note) {
+    }
+
+    /**
+     * The order of a job that writes new rules. Every new rule goes directly above the narrowed rule ({@code anchorNumber},
+     * {@code anchorName}). {@code rehearsal}: discarded instead of published. {@code realRunAllowed}: a rehearsal of this
+     * same order ended DONE and proves every fact it depends on; else {@code realRunBlockedBy} says which is open.
+     */
+    public record WriteView(boolean rehearsal, boolean realRunAllowed, List<String> realRunBlockedBy, String requestNumber, String layer,
+            Integer anchorNumber, String anchorName, int changes, List<WriteRule> rules, List<WriteObject> objects,
+            WriteLabel label, List<WriteWarning> warnings) {
     }
 
     /** {@code digest} and {@code ruleCount}: what the person saw and typed. {@code reason}: 5 to 500 characters. */
@@ -130,10 +185,12 @@ public final class RuleChangeJobApi {
      * {@code reasonCode}: why a reason is needed, else null: NO_DISABLE_JOB, WITHIN_7_DAYS or NOT_PROVEN_ON_FIREWALL.
      * {@code installState}: of the source disable job, else null: INSTALLED or NOT_PROVEN. {@code freeFrom}: from when
      * no reason is needed (null while not proven). {@code blockers}: the words that would refuse the run now.
+     * {@code warnings}: of a take back, what is known of the old rule; never a refusal.
      */
     public record ApprovalPreview(String jobId, String state, String digest, int ruleCount, String managerId,
             boolean businessHoursConfirmRequired, boolean reasonRequired, String reasonCode, String installState,
-            String freeFrom, int rulesWithoutDigest, List<String> blockers) {
+            String freeFrom, int rulesWithoutDigest, List<String> blockers, List<String> requestLines,
+            List<WriteWarning> warnings) {
     }
 
     public record ApprovalView(String approvedAt, String expiresAt, boolean used, boolean revoked) {
@@ -144,14 +201,22 @@ public final class RuleChangeJobApi {
     public record DecisionRequest(String decision, String reason, Boolean businessHoursConfirmed) {
     }
 
-    /** {@code action}: DELETE or ENABLE after a finished disable job, CREATE after a finished delete job. */
+    /**
+     * {@code action}: DELETE or ENABLE after a finished disable job, CREATE after a finished delete job, REHEARSAL or
+     * REAL_RUN for a checked write job, TAKE_BACK after a finished write job.
+     */
     public record FollowUpRequest(String action, String name) {
     }
 
     public record BatchView(int batch, String target, String state, int rules) {
     }
 
-    public record RuleStateView(int batch, int line, String uid, String name, String state, String note) {
+    /**
+     * {@code kind}: RULE, or OBJECT or LABEL for those items of a job that writes new rules. {@code usedName}: the
+     * existing object used in place of a new one, else null.
+     */
+    public record RuleStateView(int batch, int line, String uid, String name, String state, String note, String kind,
+            String usedName) {
     }
 
     /**

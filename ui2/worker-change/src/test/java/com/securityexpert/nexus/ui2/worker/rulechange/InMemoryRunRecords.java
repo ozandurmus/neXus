@@ -1,25 +1,31 @@
 package com.securityexpert.nexus.ui2.worker.rulechange;
 
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.stream.Collectors;
+import java.util.stream.Stream;
 import java.util.Optional;
 
+import com.securityexpert.nexus.ui2.policy.RehearsalProof;
 import com.securityexpert.nexus.ui2.jobs.JobState;
 import com.securityexpert.nexus.ui2.platform.rulechange.RuleChangeTransitions;
 import com.securityexpert.nexus.ui2.worker.rulechange.run.ApprovedJobs;
 import com.securityexpert.nexus.ui2.worker.rulechange.run.ChangeLedger;
 import com.securityexpert.nexus.ui2.worker.rulechange.run.RuleCopies;
 import com.securityexpert.nexus.ui2.worker.rulechange.run.RunStates;
+import com.securityexpert.nexus.ui2.worker.rulechange.run.WriteRecords;
 
 /**
- * Tests only: the four stores of a run in memory. They stand in for the database, so they keep their content when the run
+ * Tests only: the stores of a run in memory. They stand in for the database, so they keep their content when the run
  * dies; the ledger can be told to "kill the process" around one of its writes.
  */
-public final class InMemoryRunRecords implements ApprovedJobs, ChangeLedger, RuleCopies, RunStates {
+public final class InMemoryRunRecords implements ApprovedJobs, ChangeLedger, RuleCopies, RunStates, WriteRecords {
 
     /** Where the process dies at the n-th ledger row (from 1). */
     public enum Kill {
@@ -52,6 +58,27 @@ public final class InMemoryRunRecords implements ApprovedJobs, ChangeLedger, Rul
     public final Map<String, String> ended = new HashMap<>();
     /** Proven digests by rule UID. */
     public final Map<String, String> proven = new HashMap<>();
+
+    private final Map<String, ItemState> items = new HashMap<>();
+    /** The existing object each reused item stands for, by {@code job/seq}. */
+    public final Map<String, String> usedNames = new HashMap<>();
+    /** What rehearsals showed, by {@code job test fact}. */
+    public final Map<String, String> facts = new LinkedHashMap<>();
+    /** The managers on which a rehearsal of the order that is run ended {@code DONE}. */
+    public final Set<String> rehearsed = new HashSet<>();
+    public int newRulesBefore;
+    public int dayLimit = 200;
+    public int jobLimit = 3;
+    /** What the rehearsal of a job's order showed, for a manager in {@link #rehearsed}; a test changes single facts. */
+    public final Map<String, String> rehearsalFacts = new HashMap<>(Stream.of("T1 NAME_SEARCH_ANSWERED",
+            "T2 READ_HOST", "T2 READ_NETWORK", "T2 READ_ADDRESS_RANGE", "T2 READ_SERVICE_TCP",
+            "T2 READ_SERVICE_UDP", "T4 HOST_READ_BACK_SAME", "T4 NETWORK_READ_BACK_SAME",
+            "T4 ADDRESS_RANGE_READ_BACK_SAME", "T5 SERVICE_TCP_MATCH_FOR_ANY_FALSE", "T5 SERVICE_TCP_PLAIN_PORT",
+            "T5 SERVICE_UDP_MATCH_FOR_ANY_FALSE", "T5 SERVICE_UDP_PLAIN_PORT", "T6 PLACED_ABOVE", "T6 NAME_KEPT",
+            "T6 COMMENT_KEPT", "T6 UNSENT_TIME_IS_ANY", "T6 UNSENT_VPN_IS_ANY", "T6 UNSENT_CONTENT_IS_ANY",
+            "T8 SESSIONS_UNDERSTOOD", "T9 LOCK_RELEASED", "T9 RULES_GONE", "T9 OBJECTS_GONE")
+            .collect(Collectors.toMap(key -> key, key -> "YES")));
+    public final Set<String> rehearsalReused = new HashSet<>();
 
     public synchronized void approve(String engineJobId, ApprovedJob job) {
         jobs.put(engineJobId, job);
@@ -198,6 +225,70 @@ public final class InMemoryRunRecords implements ApprovedJobs, ChangeLedger, Rul
     @Override
     public synchronized void notice(String jobId, Notice notice, int rules) {
         notices.add(notice.name());
+    }
+
+    @Override
+    public synchronized ItemState item(String jobId, int seq) {
+        return items.getOrDefault(jobId + "/" + seq, new ItemState(RuleStatus.PLANNED, "", null));
+    }
+
+    @Override
+    public synchronized void takenBack(String sourceJobId, int seq, String note) {
+        ItemState old = item(sourceJobId, seq);
+        if (old.state() == RuleStatus.PROVEN) {
+            items.put(sourceJobId + "/" + seq, new ItemState(RuleStatus.TAKEN_BACK, note, old.managerUid()));
+        }
+    }
+
+    @Override
+    public synchronized void setItem(String jobId, int seq, RuleStatus state, String note, String managerUid) {
+        ItemState old = item(jobId, seq);
+        if (!RuleChangeTransitions.writeItemAllowed(old.state().name(), state.name())) {
+            throw new AssertionError("forbidden item transition " + old.state() + " -> " + state);
+        }
+        items.put(jobId + "/" + seq, new ItemState(state, note, managerUid == null ? old.managerUid() : managerUid));
+    }
+
+    @Override
+    public synchronized void reused(String jobId, int seq, String note, String managerUid, String usedName) {
+        setItem(jobId, seq, RuleStatus.SKIPPED, note, managerUid);
+        usedNames.put(jobId + "/" + seq, usedName);
+    }
+
+    @Override
+    public synchronized void fact(String jobId, String test, String fact, String value) {
+        // The checks of the table of V474: no name, address or part of an answer fits them.
+        if (!test.matches("T([1-9]|10)") || !fact.matches("[A-Z0-9_]{1,60}")
+                || !value.matches("[A-Za-z0-9_ .,:=-]{0,80}")) {
+            throw new AssertionError("not a rehearsal fact: " + test + " " + fact);
+        }
+        facts.putIfAbsent(jobId + " " + test + " " + fact, value);
+    }
+
+    @Override
+    public synchronized int newRulesSince(String managerId, Instant since) {
+        return newRulesBefore;
+    }
+
+    @Override
+    public synchronized int dailyLimit(String managerId) {
+        return dayLimit;
+    }
+
+    @Override
+    public synchronized int jobLimit(String managerId) {
+        return jobLimit;
+    }
+
+    @Override
+    public synchronized Optional<RehearsalProof.Rehearsal> rehearsal(String jobId) {
+        return jobs.values().stream().filter(job -> job.jobId().equals(jobId))
+                .filter(job -> rehearsed.contains(job.managerDeviceId())).findFirst()
+                .map(job -> {
+                    Map<String, String> seen = new HashMap<>(rehearsalFacts);
+                    seen.putIfAbsent("T7 LOCK_SEEN_BY_OTHERS", "LOCKED_BY_OTHER_SESSION");
+                    return new RehearsalProof.Rehearsal(seen, rehearsalReused);
+                });
     }
 
     /** The database refuses anything else (V466), so no scenario may rely on it. */

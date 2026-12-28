@@ -1374,6 +1374,8 @@ export interface RuleWriteNotice { code: string; text: string }
 /** What writing the chosen rules would do. Read only: nothing is stored or sent to a manager. */
 export interface RuleWritePreview {
   vendor: string; policy: { id: string; name: string }; layer: string; dataTime?: string; level: RuleWriteLevel;
+  /** Whether this person may make the rule change job; what the plan itself refuses stands in `plan`. */
+  writing?: { available: boolean; reason?: string };
   anchor: { uid: string; number: number | null; name: string | null };
   plan: {
     rules: RuleWriteRule[]; labels: { anchorUid: string; comment: string; changed: boolean }[];
@@ -1388,6 +1390,19 @@ export function previewRuleWrite(policy: string, ruleId: string, file: File, map
     requestNumber: choice.requestNumber, resultSha256: choice.resultSha256 }));
   body.append("file", file);
   return offlineMutation(`/api/v2/policy/policies/${encodeURIComponent(policy)}/rule-tightening/write-preview`, "POST", body);
+}
+
+/**
+ * The same upload kept as a rule change job, a rehearsal unless chosen otherwise on the job's page. Nothing is sent to a
+ * manager: a person approves the job there.
+ */
+export function createRuleWriteJob(policy: string, ruleId: string, file: File, mapping: Record<string, string>,
+  choice: { level: RuleWriteLevel; positions: readonly number[]; requestNumber: string; resultSha256: string }): Promise<{ jobId: string }> {
+  const body = new FormData();
+  body.append("mapping", JSON.stringify({ ...mapping, ruleId, level: choice.level, positions: choice.positions.join(","),
+    requestNumber: choice.requestNumber, resultSha256: choice.resultSha256 }));
+  body.append("file", file);
+  return offlineMutation(`/api/v2/policy/policies/${encodeURIComponent(policy)}/rule-tightening/write-job`, "POST", body);
 }
 
 /** What the operator chose from one result; `positions` belong to SEVERAL only, `waitDays` absent means the server's default. */

@@ -17,7 +17,7 @@ import { formatStamp } from "../../ui-kit/time";
 import { cardSx } from "./RuleJobParts";
 import { RuleStates } from "./RunDone";
 import { errorText, plural } from "./ruleChangeModel";
-import { counted, explain, noteWords, useSecurityAdmin } from "./runWords";
+import { counted, explain, isRule, noteWords, rowName, useSecurityAdmin } from "./runWords";
 
 const CHOICES: Readonly<Record<Exclude<RuleDecision, "SETTLE_UNCLEAR">, { readonly button: string; readonly confirm: string; readonly sentence: string }>> = {
   CONTINUE: { button: "Go on", confirm: "Yes, go on", sentence: "Starts the next batch." },
@@ -45,9 +45,9 @@ function Comparison({ run }: { readonly run: RuleRunView }) {
       </Typography>
       <Box component="ul" aria-label="Comparison result" sx={{ m: 0, pl: 2.5 }}>
         {compared.slice(0, 50).map((r) => (
-          <Typography component="li" key={`${r.batch}-${r.line}`} sx={{ ...TYPE.body }}>{r.name ?? r.uid ?? `line ${r.line}`}: {noteWords(r.note)}</Typography>
+          <Typography component="li" key={`${r.batch}-${r.line}`} sx={{ ...TYPE.body }}>{rowName(r)}: {noteWords(r.note)}</Typography>
         ))}
-        {compared.length > 50 ? <Typography component="li" sx={{ ...TYPE.body }}>+{compared.length - 50} more rules</Typography> : null}
+        {compared.length > 50 ? <Typography component="li" sx={{ ...TYPE.body }}>+{compared.length - 50} more {compared.every(isRule) ? "rules" : "items"}</Typography> : null}
       </Box>
     </Box>
   );
@@ -69,6 +69,8 @@ export function RunDecisions({ jobId, run, onRun }: { readonly jobId: string; re
   const words = explain(run.reason);
   const written = counted(run, "WRITTEN") + counted(run, "INTENT");
   const open = counted(run, "UNCLEAR") + written;
+  // A write job's label and objects are not rules; the rule counts above never include them.
+  const openItems = run.rules.filter((r) => !isRule(r) && ["UNCLEAR", "WRITTEN", "INTENT"].includes(r.state)).length;
 
   const decide = async (decision: RuleDecision) => {
     setBusy(true);
@@ -98,7 +100,8 @@ export function RunDecisions({ jobId, run, onRun }: { readonly jobId: string; re
         <Typography sx={{ ...TYPE.body }}>
           On the manager: {plural(counted(run, "UNCLEAR"), "rule")} unclear, {plural(counted(run, "PROVEN"), "rule")} proven,
           {" "}{plural(written, "rule")} written and not proven, {plural(run.unansweredRequests, "request")} without an answer.
-          No new job can run on this manager until this one is settled.
+          {openItems ? ` ${plural(openItems, "object or label item")} not proven.` : ""}
+          {" "}No new job can run on this manager until this one is settled.
         </Typography>
       ) : run.decisions.includes("COMMIT_AGAIN") ? (
         <Typography sx={{ ...TYPE.body }}>

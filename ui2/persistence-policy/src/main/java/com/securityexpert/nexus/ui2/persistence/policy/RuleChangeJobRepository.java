@@ -1,19 +1,23 @@
 package com.securityexpert.nexus.ui2.persistence.policy;
 
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 
 import org.jooq.DSLContext;
 import org.jooq.Record;
 
+import com.securityexpert.nexus.ui2.persistence.rulechange.RuleChangeRunRepository;
+import com.securityexpert.nexus.ui2.policy.RehearsalProof;
 import com.securityexpert.nexus.ui2.persistence.AuditedTransactionBoundary;
 import com.securityexpert.nexus.ui2.persistence.TransactionBoundary;
 
 /**
- * The records of a rule change job (V463). Every change runs in one audited transaction that writes the job row and, where the
- * check ran again, replaces its parts and items. Times are UTC ISO-8601 text; {@code candidatesJson} and {@code detailJson}
+ * The records of a rule change job (V463, V474). Every change runs in one audited transaction that writes the job row
+ * and, where the check ran again, replaces its parts and items. Times are UTC ISO-8601 text; {@code candidatesJson} and {@code detailJson}
  * are written and read as they are. No manager or device is involved.
  */
 public final class RuleChangeJobRepository {
@@ -37,6 +41,28 @@ public final class RuleChangeJobRepository {
     public record Stored(Job job, List<Part> parts, List<Item> items) {
     }
 
+    /**
+     * The order of a job that writes new rules (V474). {@code requestLines} are gate ids of this job only;
+     * {@code planJson} holds the plan and what the digest covers.
+     */
+    public record WriteHeader(String requestNumber, String level, String layer, String anchorUid, String anchorName,
+            String anchorDigest, String labelText, int changeCount, List<String> requestLines, String planJson) {
+    }
+
+    /** One label, object or rule of a write, in run order; {@code requestLine} and body are null when nothing is sent. */
+    public record WriteItem(int seq, String kind, String name, String requestLine, String requestBodyJson, String state,
+            String note, String usedName) {
+
+        /** As ordered: no run has used an existing object yet. */
+        public WriteItem(int seq, String kind, String name, String requestLine, String requestBodyJson, String state,
+                String note) {
+            this(seq, kind, name, requestLine, requestBodyJson, state, note, null);
+        }
+    }
+
+    public record Write(boolean rehearsal, WriteHeader header, List<WriteItem> items) {
+    }
+
     private final TransactionBoundary transactions;
     private final AuditedTransactionBoundary audited;
 
@@ -58,18 +84,101 @@ public final class RuleChangeJobRepository {
     public void create(Stored stored, String actor) {
         Job job = stored.job();
         audited.inTransaction(actor, "rule_change_job_create", db -> {
-            db.execute("insert into rule_change_job(job_id, name, action, state, chosen_candidate_id, list_made_at, "
-                    + "ticked_classes, first_batch, rules_per_commit, description_text, after_batch, commit_wait_minutes, "
-                    + "stop_after_failures, start_at, digest, line_count, selected_rules, part_count, candidates, created_by, "
-                    + "updated_by) values ({0}, {1}, {2}, {3}, {4}, {5}::timestamptz, {6}, {7}, {8}, {9}, {10}, {11}, {12}, "
-                    + "{13}::timestamptz, {14}, {15}, {16}, {17}, {18}::jsonb, {19}, {19})",
-                    job.jobId(), job.name(), job.action(), job.state(), job.chosenCandidateId(), job.listMadeAt(),
-                    String.join(",", job.tickedClasses()), job.firstBatch(), job.rulesPerCommit(), job.description(),
-                    job.afterBatch(), job.commitWaitMinutes(), job.stopAfterFailures(), job.startAt(), job.digest(),
-                    job.lineCount(), job.selectedRules(), job.partCount(), job.candidatesJson(), actor);
+            insert(db, job, false, actor);
             insert(db, job.jobId(), stored.parts(), stored.items());
             return Boolean.TRUE;
         });
+    }
+
+    /** A job that writes new rules: the job, its one policy and its order, in one audited transaction. */
+    public void createWrite(Job job, Part part, Write write, String actor) {
+        audited.inTransaction(actor, "rule_change_job_create", db -> {
+            insert(db, job, part, write, Map.of(), actor);
+            return Boolean.TRUE;
+        });
+    }
+
+    /**
+     * The take back of a finished write job (RULE_CHANGE_JOBS_CONTRACT_V2 section 5): a delete job with its order, tied
+     * to its source, in one audited transaction. {@code managerUids} holds by item number the UID the source job
+     * recorded for a rule or an object it created.
+     */
+    public void createTakeBack(Job job, Part part, Write write, String sourceJobId, Map<Integer, String> managerUids,
+            String actor) {
+        audited.inTransaction(actor, "rule_change_job_create", db -> {
+            insert(db, job, part, write, managerUids, actor);
+            db.execute("update rule_change_job set source_job_id = {0} where job_id = {1}", sourceJobId, job.jobId());
+            return Boolean.TRUE;
+        });
+    }
+
+    private static void insert(DSLContext db, Job job, Part part, Write write, Map<Integer, String> managerUids,
+            String actor) {
+        WriteHeader header = write.header();
+        insert(db, job, write.rehearsal(), actor);
+        insert(db, job.jobId(), List.of(part), List.of());
+        db.execute("insert into rule_change_write(job_id, request_number, level, layer, anchor_uid, anchor_name, "
+                + "anchor_digest, label_text, change_count, request_lines, plan, created_by) values ({0}, {1}, {2}, "
+                + "{3}, {4}, {5}, {6}, {7}, {8}, {9}, {10}::jsonb, {11})", job.jobId(), header.requestNumber(),
+                header.level(), header.layer(), header.anchorUid(), header.anchorName(), header.anchorDigest(),
+                header.labelText(), header.changeCount(), String.join(",", header.requestLines()), header.planJson(),
+                actor);
+        for (WriteItem item : write.items()) {
+            db.execute("insert into rule_change_write_item(job_id, seq, kind, name, request_line, request_body, state, "
+                    + "note, manager_uid) values ({0}, {1}, {2}, {3}, {4}, {5}::jsonb, {6}, {7}, {8})", job.jobId(),
+                    item.seq(), item.kind(), item.name(), item.requestLine(), item.requestBodyJson(), item.state(),
+                    item.note(), managerUids.get(item.seq()));
+        }
+    }
+
+    public Optional<Write> findWrite(String jobId) {
+        return transactions.inTransaction(db -> {
+            var header = db.fetch("select w.request_number, w.level, w.layer, w.anchor_uid, w.anchor_name, "
+                    + "w.anchor_digest, w.label_text, w.change_count, w.request_lines, w.plan::text as plan, j.rehearsal "
+                    + "from rule_change_write w join rule_change_job j on j.job_id = w.job_id where w.job_id = {0}", jobId)
+                    .stream().findFirst();
+            if (header.isEmpty()) return Optional.<Write>empty();
+            var row = header.get();
+            var items = db.fetch("select seq, kind, name, request_line, request_body::text as request_body, state, note, "
+                    + "used_name from rule_change_write_item where job_id = {0} order by seq", jobId)
+                    .map(item -> new WriteItem(item.get("seq", Integer.class), item.get("kind", String.class),
+                            item.get("name", String.class), item.get("request_line", String.class),
+                            item.get("request_body", String.class), item.get("state", String.class),
+                            item.get("note", String.class), item.get("used_name", String.class)));
+            return Optional.of(new Write(Boolean.TRUE.equals(row.get("rehearsal", Boolean.class)),
+                    new WriteHeader(row.get("request_number", String.class), row.get("level", String.class),
+                            row.get("layer", String.class), row.get("anchor_uid", String.class),
+                            row.get("anchor_name", String.class), row.get("anchor_digest", String.class),
+                            row.get("label_text", String.class), row.get("change_count", Integer.class),
+                            words(row.get("request_lines", String.class)), row.get("plan", String.class)), items));
+        });
+    }
+
+    /** The jobs that are the take back of a write job: a delete job with its order. */
+    public Set<String> takeBackJobIds() {
+        return transactions.inTransaction(db -> Set.copyOf(db.fetch("select w.job_id from rule_change_write w "
+                + "join rule_change_job j on j.job_id = w.job_id where j.action = 'DELETE'")
+                .map(row -> row.get("job_id", String.class))));
+    }
+
+    /** What the rehearsal of this same order showed ({@link RuleChangeRunRepository#rehearsal}); empty: there is none. */
+    public Optional<RehearsalProof.Rehearsal> rehearsal(String managerId, String layer, List<String> requestLines,
+            String planJson) {
+        return transactions.inTransaction(db -> RuleChangeRunRepository.rehearsal(db, managerId, layer,
+                String.join(",", requestLines), planJson));
+    }
+
+    /**
+     * The new rules that count against a manager's day limit since {@code since}: every rule whose state says a request
+     * was begun for it, also one taken back later. A rehearsal publishes nothing and does not count; the rows of a take
+     * back are the same rules again and do not count either.
+     */
+    public int newRulesWritten(String managerId, java.time.Instant since) {
+        return transactions.inTransaction(db -> db.fetchOne("select count(*)::int as n from rule_change_write_item i "
+                + "join rule_change_job j on j.job_id = i.job_id join rule_change_part p on p.job_id = i.job_id "
+                + "where i.kind = 'RULE' and j.action = 'WRITE' and not j.rehearsal and p.manager_id = {0} "
+                + "and i.state in ('INTENT', 'WRITTEN', 'UNCLEAR', 'PROVEN', 'TAKEN_BACK') "
+                + "and i.note is distinct from 'ALREADY_THERE' and i.updated_at >= {1}::timestamptz", managerId, since.toString()).get("n", Integer.class));
     }
 
     /**
@@ -124,7 +233,8 @@ public final class RuleChangeJobRepository {
     }
 
     public int count() {
-        return transactions.inTransaction(db -> db.fetchOne("select count(*)::int as n from rule_change_job").get("n", Integer.class));
+        return transactions.inTransaction(db -> db.fetchOne("select count(*)::int as n from rule_change_job")
+                .get("n", Integer.class));
     }
 
     public Optional<Stored> find(String jobId) {
@@ -171,6 +281,18 @@ public final class RuleChangeJobRepository {
                 row.get("candidates", String.class), row.get("created_at", String.class),
                 row.get("updated_at", String.class), row.get("checked_at", String.class),
                 row.get("cancelled_at", String.class));
+    }
+
+    private static void insert(DSLContext db, Job job, boolean rehearsal, String actor) {
+        db.execute("insert into rule_change_job(job_id, name, action, state, chosen_candidate_id, list_made_at, "
+                + "ticked_classes, first_batch, rules_per_commit, description_text, after_batch, commit_wait_minutes, "
+                + "stop_after_failures, start_at, digest, line_count, selected_rules, part_count, candidates, created_by, "
+                + "updated_by, rehearsal) values ({0}, {1}, {2}, {3}, {4}, {5}::timestamptz, {6}, {7}, {8}, {9}, {10}, "
+                + "{11}, {12}, {13}::timestamptz, {14}, {15}, {16}, {17}, {18}::jsonb, {19}, {19}, {20})",
+                job.jobId(), job.name(), job.action(), job.state(), job.chosenCandidateId(), job.listMadeAt(),
+                String.join(",", job.tickedClasses()), job.firstBatch(), job.rulesPerCommit(), job.description(),
+                job.afterBatch(), job.commitWaitMinutes(), job.stopAfterFailures(), job.startAt(), job.digest(),
+                job.lineCount(), job.selectedRules(), job.partCount(), job.candidatesJson(), actor, rehearsal);
     }
 
     private static void insert(DSLContext db, String jobId, List<Part> parts, List<Item> items) {

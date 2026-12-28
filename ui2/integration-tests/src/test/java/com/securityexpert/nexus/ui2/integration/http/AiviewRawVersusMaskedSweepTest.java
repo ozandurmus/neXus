@@ -122,7 +122,10 @@ class AiviewRawVersusMaskedSweepTest {
      */
     static final Map<String, String> REFUSED_ALTHOUGH_STATICALLY_REACHABLE = Map.of(
             "GET /api/v2/policy/changes/actor-candidates",
-            "PolicyChangesController withholds administrator candidate names from the replay viewer (403 WITHHELD_IN_AIVIEW)");
+            "PolicyChangesController withholds administrator candidate names from the replay viewer (403 WITHHELD_IN_AIVIEW)",
+            "GET /api/v2/policy/policies/*/rules.xlsx",
+            "PolicyController refuses the replay viewer the rules workbook, which holds real names and addresses"
+                    + " (403 READ_ONLY_PERSONA, no content)");
 
     /**
      * Views that must show seeded rows (by opaque id, or the masked log line's process tag), so the zero counts above are

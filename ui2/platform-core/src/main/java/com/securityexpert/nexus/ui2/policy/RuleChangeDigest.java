@@ -4,6 +4,7 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.HexFormat;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -18,7 +19,90 @@ public final class RuleChangeDigest {
     public record Rule(String managerId, String target, String uid, String name, String layerOrOwner, String contentDigest) {
     }
 
+    /**
+     * One new rule of a write (contract V2 section 5). A cell entry says what stands there: the UID of a reused object,
+     * the name of a new one, or a name of the narrowed rule's own cell.
+     */
+    public record NewRule(String name, String above, String comment, List<String> source, List<String> destination,
+            List<String> service, String action, List<String> track, List<String> installOn) {
+    }
+
+    /** An object of a write: a new one has type, name and value; a reused one has its UID. */
+    public record WriteObject(String type, String name, String value, String reusedUid) {
+    }
+
+    /** What a job that writes new rules would do. {@code changes}: new objects, new rules and a changed label. */
+    public record Write(String managerId, String target, String requestNumber, String anchorUid, String anchorDigest,
+            List<NewRule> rules, List<WriteObject> objects, String labelText, String anchorComment,
+            List<String> alreadyThere, int changes) {
+    }
+
+    /** A rule a write job created, by the UID recorded when it was proven. */
+    public record CreatedRule(String uid, String name) {
+    }
+
+    /**
+     * What the take back of a finished write job would do. {@code sourceDigest} is the approved record of that job;
+     * {@code writtenComment} is what it wrote into the old rule, null when it wrote none.
+     */
+    public record TakeBack(String managerId, String target, String sourceJobId, String sourceDigest, String anchorUid,
+            String writtenComment, List<CreatedRule> rules) {
+    }
+
     private RuleChangeDigest() {
+    }
+
+    /**
+     * The settings the digest of a write covers, in their one fixed order: making the job, approving it and the change
+     * program's check all take them from here.
+     */
+    public static Map<String, String> writeSettings(String rehearsal, String level) {
+        Map<String, String> settings = new LinkedHashMap<>();
+        settings.put("rehearsal", rehearsal);
+        settings.put("level", level);
+        return settings;
+    }
+
+    /** The approval digest of a write: action, target, credential reference, settings, request lines and the write. */
+    public static String write(String credentialReference, Map<String, String> settings, List<String> requestLines,
+            Write write) {
+        MessageDigest digest = sha256();
+        put(digest, "job", "WRITE", credentialReference, Integer.toString(settings.size()));
+        settings.forEach((key, value) -> put(digest, key, value));
+        list(digest, requestLines);
+        put(digest, write.managerId(), write.target(), write.requestNumber(), write.anchorUid(), write.anchorDigest(),
+                write.labelText(), write.anchorComment(), Integer.toString(write.changes()));
+        list(digest, write.alreadyThere());
+        put(digest, Integer.toString(write.rules().size()));
+        for (NewRule rule : write.rules()) {
+            put(digest, rule.name(), rule.above(), rule.comment(), rule.action());
+            list(digest, rule.source());
+            list(digest, rule.destination());
+            list(digest, rule.service());
+            list(digest, rule.track());
+            list(digest, rule.installOn());
+        }
+        put(digest, Integer.toString(write.objects().size()));
+        for (WriteObject object : write.objects()) {
+            put(digest, object.type(), object.name(), object.value(), object.reusedUid());
+        }
+        return HexFormat.of().formatHex(digest.digest());
+    }
+
+    /** The approval digest of a take back: action, credential reference, request lines and what is removed. */
+    public static String takeBack(String credentialReference, List<String> requestLines, TakeBack takeBack) {
+        MessageDigest digest = sha256();
+        put(digest, "job", "TAKE_BACK", credentialReference);
+        list(digest, requestLines);
+        put(digest, takeBack.managerId(), takeBack.target(), takeBack.sourceJobId(), takeBack.sourceDigest(),
+                takeBack.anchorUid(), takeBack.writtenComment(), Integer.toString(takeBack.rules().size()));
+        takeBack.rules().forEach(rule -> put(digest, rule.uid(), rule.name()));
+        return HexFormat.of().formatHex(digest.digest());
+    }
+
+    private static void list(MessageDigest digest, List<String> values) {
+        put(digest, Integer.toString(values.size()));
+        values.forEach(value -> put(digest, value));
     }
 
     /**

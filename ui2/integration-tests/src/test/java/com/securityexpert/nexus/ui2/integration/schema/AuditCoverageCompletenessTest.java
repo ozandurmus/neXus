@@ -229,6 +229,10 @@ class AuditCoverageCompletenessTest {
                     + "the jobs row is audited"),
             Map.entry("policy_rule_index", "V460: search rows derived from policy_snapshot by its trigger, never operator-written; "
                     + "the jobs row is audited"),
+            Map.entry("rule_change_write_item", "V474: the label, objects and rules of a write job, written only in the same "
+                    + "audited transaction as their rule_change_job and rule_change_write rows"),
+            Map.entry("rule_change_rehearsal_fact", "V474: typed facts of a rehearsal (closed words and numbers), written once "
+                    + "by the run; its approval and job state are audited"),
             Map.entry("rule_change_batch", "V466: batch states of an approved job; the approval and the job state are audited"),
             Map.entry("rule_change_rule", "V466: rule states of an approved job; the approval and the job state are audited"),
             Map.entry("rule_change_request", "V466: the change ledger itself: append-only, completed once, never removed (database trigger)"),

@@ -1,0 +1,199 @@
+/** The parts of the job page for a job that writes new rules (RULE_CHANGE_JOBS_CONTRACT_V2 sections 4 and 5). */
+import { useState } from "react";
+import Alert from "@mui/material/Alert";
+import Box from "@mui/material/Box";
+import Button from "@mui/material/Button";
+import Card from "@mui/material/Card";
+import FormControlLabel from "@mui/material/FormControlLabel";
+import Radio from "@mui/material/Radio";
+import RadioGroup from "@mui/material/RadioGroup";
+import Table from "@mui/material/Table";
+import TableBody from "@mui/material/TableBody";
+import TableCell from "@mui/material/TableCell";
+import TableHead from "@mui/material/TableHead";
+import TableRow from "@mui/material/TableRow";
+import Typography from "@mui/material/Typography";
+
+import { navigateTo } from "../../app-shell/urlParams";
+import { followUpRuleJob, type RuleJobView, type RuleJobWrite, type RuleRunView, type RuleWriteJobCell } from "../../modules/change/api";
+import { m3 } from "../../theme/m3Theme";
+import { TYPE } from "../../theme/tokens";
+import { StatePanel } from "../../ui-kit/States";
+import { cardSx } from "./RuleJobParts";
+import { errorText, plural, ruleJobPath } from "./ruleChangeModel";
+import { TakeBackButton } from "./TakeBackParts";
+import { RULE_STATE_WORDS, counted, explain, isRule, noteWords } from "./runWords";
+
+/** How many entries of a cell are shown before it is opened. */
+const FIRST_ENTRIES = 5;
+
+function stateWords(state: string, note: string | null, usedName?: string | null): string {
+  if (state === "SKIPPED" && note === "ALREADY_THERE") return "Already there, not written";
+  if (state === "SKIPPED" && note?.startsWith("REUSED_")) return `Existing object used: ${usedName ?? "UNKNOWN"}`;
+  return `${RULE_STATE_WORDS[state] ?? state}${note ? `: ${noteWords(note)}` : ""}`;
+}
+
+const oldRule = (order: RuleJobWrite) => order.anchorNumber ? `rule ${order.anchorNumber}` : `rule ${order.anchorName ?? "UNKNOWN"}`;
+
+function EntryCell({ cell, label }: { readonly cell: RuleWriteJobCell; readonly label: string }) {
+  const [all, setAll] = useState(false);
+  if (cell.entries === null) return <>{cell.count} {cell.count === 1 ? "entry" : "entries"}</>;
+  const more = cell.entries.length - FIRST_ENTRIES;
+  return <>
+    {(all ? cell.entries : cell.entries.slice(0, FIRST_ENTRIES)).map((entry, i) => (
+      <Box key={i} sx={{ overflowWrap: "anywhere" }}>{entry.name} <Box component="span" sx={{ color: m3.onSurfaceVar, fontSize: 11.5 }}>({entry.exists ? "exists" : "new"})</Box></Box>
+    ))}
+    {more > 0 ? <Button size="small" sx={{ p: 0, minWidth: 0 }} aria-expanded={all} aria-label={`${all ? "Show fewer" : `+${more} more`} ${label}`}
+      onClick={() => setAll(!all)}>{all ? "Show fewer" : `+${more} more`}</Button> : null}
+  </>;
+}
+
+const cellSx = { verticalAlign: "top", overflowWrap: "anywhere" } as const;
+const Heads = ({ names }: { readonly names: readonly string[] }) =>
+  <TableHead><TableRow>{names.map((name) => <TableCell key={name}>{name}</TableCell>)}</TableRow></TableHead>;
+
+/** The order as it is stored: the new rules with their place and cells, the new objects and the label. */
+export function WriteOrder({ order }: { readonly order: RuleJobWrite }) {
+  const there = order.rules.filter((rule) => rule.state === "SKIPPED").length;
+  const old = oldRule(order);
+  return (
+    <Card sx={cardSx} data-testid="write-order">
+      <Typography component="h3" sx={{ ...TYPE.section }}>What this job writes</Typography>
+      <Typography sx={{ ...TYPE.body }}>
+        {order.rehearsal ? <><strong>Rehearsal.</strong> The job checks every step on the manager and discards before the publish. Nothing is published.</>
+          : <><strong>Real run.</strong> The change is published, not installed.</>}
+      </Typography>
+      <Typography sx={{ ...TYPE.body }}>
+        Request {order.requestNumber}: {plural(order.rules.length - there, "new rule")} above {old}
+        {order.layer ? ` in layer ${order.layer}` : ""}, {plural(order.objects.length, "new object")}
+        {there ? `, ${plural(there, "rule")} already there` : ""}. {plural(order.changes, "change")} in one publish.
+      </Typography>
+      {order.warnings.length > 0 ? (
+        <Alert severity="warning">
+          <Box component="ul" aria-label="Warnings" sx={{ m: 0, pl: 2.5 }}>
+            {order.warnings.map((warning, i) => <li key={i}>{warning.text}</li>)}
+          </Box>
+        </Alert>
+      ) : null}
+      <Box sx={{ overflow: "auto", maxHeight: 440 }}>
+        <Table size="small" stickyHeader aria-label="New rules">
+          <Heads names={["Place", "Name", "Source", "Destination", "Service", "Comment", "State"]} />
+          <TableBody>
+            {order.rules.map((rule, i) => (
+              <TableRow key={i}>
+                <TableCell sx={cellSx}>Above {old}</TableCell>
+                <TableCell sx={cellSx}>{rule.name}</TableCell>
+                {([["sources", rule.source], ["destinations", rule.destination], ["services", rule.service]] as const).map(([what, cell]) =>
+                  <TableCell key={what} sx={{ ...cellSx, minWidth: 130 }}><EntryCell cell={cell} label={`${what} of ${rule.name}`} /></TableCell>)}
+                <TableCell sx={cellSx}>{rule.comment}</TableCell>
+                <TableCell sx={cellSx}>{stateWords(rule.state, rule.note)}</TableCell>
+              </TableRow>
+            ))}
+          </TableBody>
+        </Table>
+      </Box>
+      <Typography component="h4" variant="subtitle2">New objects ({order.objects.length})</Typography>
+      {order.objects.length === 0 ? <Typography sx={{ ...TYPE.body }}>No new object is needed.</Typography> : (
+        <Box sx={{ overflow: "auto", maxHeight: 320 }}>
+          <Table size="small" stickyHeader aria-label="New objects">
+            <Heads names={["Name", "Type", "Value", "State"]} />
+            <TableBody>
+              {order.objects.map((object, i) => (
+                <TableRow key={i}>
+                  {[object.name, object.type, object.value, stateWords(object.state, object.note, object.usedName)].map((value, n) => <TableCell key={n} sx={cellSx}>{value}</TableCell>)}
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+        </Box>
+      )}
+      <Typography component="h4" variant="subtitle2">Label</Typography>
+      {!order.label ? <Typography sx={{ ...TYPE.body }}>No label is written.</Typography> : (
+        <Typography sx={{ ...TYPE.body, overflowWrap: "anywhere" }}>
+          {order.label.changed ? `The comment of ${old} becomes: ${order.label.comment} (${stateWords(order.label.state, order.label.note)})`
+            : `The label already stands in the comment of ${old}.`}
+        </Typography>
+      )}
+    </Card>
+  );
+}
+
+/** What keeps a real run of the order shut, one sentence per open fact. */
+const openFacts = (order: RuleJobWrite): readonly string[] => order.realRunBlockedBy?.length ? order.realRunBlockedBy
+  : ["A rehearsal of this same order that ended Done in the last 7 days is needed before a real run."];
+
+const OpenFacts = ({ order }: { readonly order: RuleJobWrite }) => (
+  <Box component="ul" aria-label="Open before a real run" sx={{ ...TYPE.body, m: 0, pl: 2.5 }}>
+    {openFacts(order).map((fact) => <li key={fact}>{fact}</li>)}
+  </Box>
+);
+
+/** How a write job ended. A rule counts as written only when it is proven. */
+export function WriteResult({ view, order, run, canPrepare }: {
+  readonly view: RuleJobView; readonly order: RuleJobWrite; readonly run: RuleRunView; readonly canPrepare: boolean;
+}) {
+  const proven = counted(run, "PROVEN");
+  const skipped = counted(run, "SKIPPED");
+  const taken = run.rules.filter((rule) => isRule(rule) && rule.note === "REMOVED_BY_TAKE_BACK").length;
+  // Only rules this job itself created: one it found standing is proven too and is never removed.
+  const takeBack = !order.rehearsal && (run.state === "DONE" || run.state === "STOPPED")
+    && run.rules.some((rule) => isRule(rule) && rule.state === "PROVEN" && rule.note !== "ALREADY_THERE");
+  const stopped = explain(run.reason);
+  // Rules found standing are proven too, so only the reason says that this run wrote nothing.
+  const nothingWritten = run.reason === "ALREADY_THERE" || (skipped > 0 && skipped === run.rules.filter(isRule).length);
+  const line = run.state === "DONE"
+    ? nothingWritten ? "Nothing was written: the new rules were already there."
+      : order.rehearsal ? "Rehearsal done: nothing was published."
+      : proven > 0 ? "Published, not installed."
+      : taken > 0 ? "The new rules of this job were taken back."
+      : "No new rule is proven as written. Look at the manager."
+    : run.state === "STOPPED" ? `Stopped. ${stopped.happened} ${stopped.next}` : "Cancelled.";
+  return (
+    <Card sx={cardSx} data-testid="write-result">
+      <Typography component="h3" sx={{ ...TYPE.section }}>Result</Typography>
+      <Typography role="status" sx={{ ...TYPE.body }}><strong>{line}</strong></Typography>
+      {!order.realRunAllowed && ((order.rehearsal && run.state === "DONE") || run.reason === "REHEARSAL_FACT_OPEN")
+        ? <><Typography sx={{ ...TYPE.body }}>A real run of this order is not open:</Typography><OpenFacts order={order} /></> : null}
+      {!order.rehearsal && !nothingWritten && proven > 0 ? <Typography sx={{ ...TYPE.body }}>
+        {plural(proven, "new rule")} proven{skipped ? `, ${plural(skipped, "rule")} skipped` : ""}. A person installs the policy.
+      </Typography> : null}
+      {taken > 0 ? <Typography sx={{ ...TYPE.body }}>{plural(taken, "new rule")} taken back by a later job.</Typography> : null}
+      {takeBack && canPrepare ? <TakeBackButton view={view} /> : null}
+    </Card>
+  );
+}
+
+/**
+ * Rehearsal or real run, beside the approval. What a job was ordered as never changes, so the other choice makes a new job
+ * from the same order and cancels this one.
+ */
+export function RunKindChoice({ view, order }: { readonly view: RuleJobView; readonly order: RuleJobWrite }) {
+  const [busy, setBusy] = useState(false);
+  const [refused, setRefused] = useState<string | null>(null);
+  const locked = order.rehearsal && !order.realRunAllowed;
+  const choose = async (kind: "REHEARSAL" | "REAL_RUN") => {
+    setBusy(true);
+    setRefused(null);
+    try {
+      const next = await followUpRuleJob(view.jobId, kind, view.name);
+      navigateTo(ruleJobPath(next.jobId));
+    } catch (error) {
+      setRefused(errorText(error));
+      setBusy(false);
+    }
+  };
+  return (
+    <Box>
+      <RadioGroup row aria-label="Rehearsal or real run" name="run-kind" value={order.rehearsal ? "REHEARSAL" : "REAL_RUN"}
+        onChange={(e) => void choose(e.target.value as "REHEARSAL" | "REAL_RUN")}>
+        <FormControlLabel value="REHEARSAL" disabled={busy} control={<Radio size="small" />} label="Rehearsal (nothing is published)" />
+        <FormControlLabel value="REAL_RUN" disabled={busy || locked} control={<Radio size="small" />} label="Real run (published, not installed)" />
+      </RadioGroup>
+      <Typography sx={{ ...TYPE.label, color: m3.onSurfaceVar }}>
+        {locked ? "Only the rehearsal can be chosen." : "Choosing the other one makes a new job from the same order and cancels this one."}
+      </Typography>
+      {locked ? <OpenFacts order={order} /> : null}
+      {refused ? <StatePanel variant="error" title="The choice was not taken" body={refused} /> : null}
+    </Box>
+  );
+}

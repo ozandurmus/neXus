@@ -25,6 +25,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.MethodSource;
@@ -485,6 +486,21 @@ class CpRunDriverTest {
         assertTrue(manager.candidate(layer).get(1).enabled());
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = { "warnings", "errors", "blocking-errors" })
+    void aWarnedDeleteRefusesThatRuleAndPublishesNothing(String list) {
+        ApprovedJob job = job("job-1", Action.DELETE, 1, 2);
+        manager.warnDeleteOf(rules.get(2), list);
+
+        assertEquals(JobStatus.STOPPED, run(job));
+
+        statuses(job, RuleStatus.TAKEN_BACK, RuleStatus.REFUSED);
+        assertEquals(1, count(RuleChangeRequestKind.CP_DISCARD));
+        assertEquals(0, count(RuleChangeRequestKind.CP_PUBLISH));
+        assertEquals(List.of("rule-a", "rule-b", "rule-c", "rule-d", "rule-e"), names());
+        assertEquals(manager.running(layer), manager.candidate(layer));
+    }
+
     // ---- lost answers ---------------------------------------------------------------------------------------------
 
     @Test
@@ -767,6 +783,7 @@ class CpRunDriverTest {
             case ENABLE -> RuleChangeRequestKind.CP_ENABLE;
             case DELETE -> RuleChangeRequestKind.CP_DELETE;
             case CREATE -> RuleChangeRequestKind.CP_ADD;
+            case WRITE, TAKE_BACK -> throw new IllegalStateException("no scenario of this test writes new rules");
         };
     }
 
@@ -819,6 +836,7 @@ class CpRunDriverTest {
                         case ENABLE -> now.map(CheckPointSimulator.Rule::enabled).orElse(false);
                         case DELETE -> now.isEmpty();
                         case CREATE -> now.isPresent();
+                        case WRITE, TAKE_BACK -> false;
                     }, rule.name() + " proven without proof");
                 }
                 if (state == RuleStatus.TAKEN_BACK && batch.number() == 1) {

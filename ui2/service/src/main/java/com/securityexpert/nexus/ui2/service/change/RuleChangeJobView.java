@@ -1,8 +1,11 @@
 package com.securityexpert.nexus.ui2.service.change;
 
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
 
 import com.securityexpert.nexus.ui2.persistence.policy.RuleChangeJobRepository;
@@ -29,8 +32,9 @@ final class RuleChangeJobView {
         this.hostnames = hostnames;
     }
 
-    RuleChangeJobApi.JobSummary summary(RuleChangeJobRepository.Job job) {
-        return new RuleChangeJobApi.JobSummary(job.jobId(), jobName(job.name()), job.action(), job.state(), job.lineCount(),
+    /** @param action the job's action as it is shown: a take back is not shown as a delete */
+    RuleChangeJobApi.JobSummary summary(RuleChangeJobRepository.Job job, String action) {
+        return new RuleChangeJobApi.JobSummary(job.jobId(), jobName(job.name()), action, job.state(), job.lineCount(),
                 job.selectedRules(), job.partCount(), job.digest(), job.createdAt(), job.updatedAt(), job.checkedAt());
     }
 
@@ -50,6 +54,93 @@ final class RuleChangeJobView {
                 cell(detail.service()), detail.hits(), detail.lastHit(), detail.hitsCollectedAt(),
                 detail.alsoInPolicies() == null ? List.of() : detail.alsoInPolicies().stream().map(this::policy).toList(),
                 item.contentDigest(), item.warningClasses(), item.ticked());
+    }
+
+    /**
+     * The order of a write job. The items were stored in run order: the label, the new objects in the plan's order and the
+     * rules in the plan's order, so each takes its state from the item at the same place of its kind.
+     */
+    RuleChangeJobApi.WriteView write(RuleChangeJobRepository.Write order, EditPlan plan, List<String> openFacts) {
+        var header = order.header();
+        var objectItems = order.items().stream().filter(i -> "OBJECT".equals(i.kind())).toList();
+        var ruleItems = order.items().stream().filter(i -> "RULE".equals(i.kind())).toList();
+        var labelItem = order.items().stream().filter(i -> "LABEL".equals(i.kind())).findFirst().orElse(null);
+
+        List<RuleChangeJobApi.WriteRule> rules = new ArrayList<>();
+        for (int i = 0; i < ruleItems.size(); i++) {
+            var rule = plan.rules().get(i);
+            var item = ruleItems.get(i);
+            String action = names == null || rule.action() == null || ACTIONS.contains(rule.action()) ? rule.action()
+                    : WITHHELD;
+            rules.add(new RuleChangeJobApi.WriteRule(rule.name() == null ? null : ruleName(rule.name()),
+                    withheld(rule.comment()), action, cell(rule.source()), cell(rule.destination()), cell(rule.service()),
+                    item.state(), item.note()));
+        }
+        List<RuleChangeJobApi.WriteObject> objects = new ArrayList<>();
+        for (int i = 0; i < objectItems.size(); i++) {
+            var object = plan.newObjects().get(i);
+            var item = objectItems.get(i);
+            objects.add(new RuleChangeJobApi.WriteObject(withheld(object.name()), object.type(), withheld(object.value()),
+                    item.state(), item.note(), names == null || item.usedName() == null ? item.usedName()
+                            : names.maskPolicyName("object", item.usedName())));
+        }
+        RuleChangeJobApi.WriteLabel label = null;
+        if (labelItem != null) {
+            var planned = plan.labels().get(0);
+            label = new RuleChangeJobApi.WriteLabel(withheld(planned.comment()), planned.changed(), labelItem.state(),
+                    labelItem.note());
+        }
+        var anchor = plan.rules().get(0).place();
+        return new RuleChangeJobApi.WriteView(order.rehearsal(), openFacts.isEmpty(), openFacts, withheld(header.requestNumber()),
+                names == null || anchor.layer() == null ? anchor.layer() : names.maskPolicyName("section", anchor.layer()),
+                anchor.number(), header.anchorName() == null || header.anchorName().isBlank() ? null
+                        : ruleName(header.anchorName()),
+                header.changeCount(), rules, objects, label, plan.warnings().stream()
+                        .map(w -> new RuleChangeJobApi.WriteWarning(w.code(), withheld(w.text()))).toList());
+    }
+
+    /**
+     * The order of a take back. Its items are the write job's own: the label when it was proven, the objects it created
+     * and the rules it created.
+     *
+     * @param plan     the write job's plan, or null when it cannot be read
+     * @param restored the comment before the write, or null when not known
+     */
+    RuleChangeJobApi.TakeBackView takeBack(RuleChangeJobRepository.Write order, String sourceJobId, EditPlan plan,
+            String restored) {
+        var header = order.header();
+        var rules = order.items().stream().filter(i -> "RULE".equals(i.kind()))
+                .map(i -> new RuleChangeJobApi.TakeBackRule(i.name() == null ? null : ruleName(i.name()), i.state(), i.note()))
+                .toList();
+        var comment = order.items().stream().filter(i -> "LABEL".equals(i.kind())).findFirst()
+                .map(i -> new RuleChangeJobApi.TakeBackComment(withheld(restored), i.state(), i.note())).orElse(null);
+        var objects = order.items().stream().filter(i -> "OBJECT".equals(i.kind())).map(i -> {
+            var planned = plan == null ? Optional.<EditPlan.NewObject>empty()
+                    : plan.newObjects().stream().filter(o -> Objects.equals(o.name(), i.name())).findFirst();
+            return new RuleChangeJobApi.WriteObject(withheld(i.name()), planned.map(EditPlan.NewObject::type).orElse("UNKNOWN"),
+                    withheld(planned.map(EditPlan.NewObject::value).orElse(null)), i.state(), i.note(), null);
+        }).toList();
+        var anchor = plan == null || plan.rules().isEmpty() ? null : plan.rules().get(0).place();
+        String layer = anchor == null ? null : anchor.layer();
+        return new RuleChangeJobApi.TakeBackView(sourceJobId, withheld(header.requestNumber()),
+                names == null || layer == null ? layer : names.maskPolicyName("section", layer),
+                anchor == null ? null : anchor.number(),
+                header.anchorName() == null || header.anchorName().isBlank() ? null : ruleName(header.anchorName()),
+                rules, comment, objects);
+    }
+
+    private String withheld(String text) {
+        return names == null || text == null || text.isEmpty() ? text : WITHHELD;
+    }
+
+    /** The old rule's own cell stands as its objects; the masked persona gets the number of entries only. */
+    private RuleChangeJobApi.WriteCell cell(List<EditPlan.Entry> entries) {
+        var shown = entries.stream().flatMap(entry -> entry.state() == EditPlan.EntryState.SAME
+                ? entry.anchorObjects().stream().map(name -> new RuleChangeJobApi.WriteEntry(name, true))
+                : java.util.stream.Stream.of(new RuleChangeJobApi.WriteEntry(
+                        entry.name() == null ? entry.value() : entry.name(), entry.state() == EditPlan.EntryState.FOUND)))
+                .toList();
+        return new RuleChangeJobApi.WriteCell(shown.size(), names == null ? shown : null);
     }
 
     RuleChangeJobApi.CandidateView candidate(RuleChangeJobApi.CandidateView c) {

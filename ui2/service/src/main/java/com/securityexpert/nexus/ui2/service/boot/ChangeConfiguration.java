@@ -25,6 +25,7 @@ import com.securityexpert.nexus.ui2.platform.OverwatchEnv;
 import com.securityexpert.nexus.ui2.platform.SecretFile;
 import com.securityexpert.nexus.ui2.service.change.RuleChangeJobService;
 import com.securityexpert.nexus.ui2.service.change.RuleChangeRunService;
+import com.securityexpert.nexus.ui2.service.change.RuleChangeWriteService;
 import com.securityexpert.nexus.ui2.service.policy.PolicyInstallMonitoringService;
 import com.securityexpert.nexus.ui2.service.change.RuleListService;
 import com.securityexpert.nexus.ui2.service.policy.PolicyQueryService;
@@ -52,6 +53,13 @@ public class ChangeConfiguration {
                     var query = policies.getIfAvailable();
                     return query == null ? Optional.empty() : query.find(id);
                 }, names.getIfAvailable(), hostnames(devices));
+    }
+
+    /** The job made from a narrowing's preview; the Policy screens reach it through the platform interface. */
+    @Bean
+    public RuleChangeWriteService ruleChangeWriteService(TransactionBoundary transactionBoundary) {
+        return new RuleChangeWriteService(new RuleChangeJobRepository(transactionBoundary),
+                new RuleChangeSettingsRepository(transactionBoundary), delivery(transactionBoundary), Clock.systemUTC());
     }
 
     /** Without the artefact store key the rule copies cannot be read; everything else works. */

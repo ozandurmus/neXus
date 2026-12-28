@@ -1072,6 +1072,7 @@ class PanRunDriverTest {
                 yield new ApprovedJob("job-1", Action.CREATE, RuleChangeVendor.PALO_ALTO, "manager-1", "credential-1",
                         delete.settings(), Optional.of("job-0"), delete.batches());
             }
+            case WRITE, TAKE_BACK -> throw new IllegalStateException("Panorama writes no new rules");
         };
         if (scenario == Scenario.TWO_BATCHES) {
             List<ApprovedRule> rules = job.batches().get(0).rules();
@@ -1139,6 +1140,7 @@ class PanRunDriverTest {
                         case ENABLE -> now.map(r -> !r.disabled()).orElse(false);
                         case DELETE -> now.isEmpty();
                         case CREATE -> now.isPresent();
+                        case WRITE, TAKE_BACK -> false;
                     }, rule.name() + " proven without proof");
                 }
                 if (state == RuleStatus.TAKEN_BACK) {
