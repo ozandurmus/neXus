@@ -8,6 +8,7 @@ import java.time.format.DateTimeParseException;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -109,6 +110,9 @@ final class RuleChangeCheck {
         }
 
         Map<String, Optional<PolicySnapshot>> loaded = new HashMap<>();
+        // One index per stored policy and one of the shared rules: a list of many thousands is not searched rule by rule.
+        Map<String, SnapshotIndex> indexes = new HashMap<>();
+        Map<String, Set<String>> holders = panHolders(found);
         Map<String, Part> parts = new LinkedHashMap<>();
         Map<String, Integer> ruleLine = new HashMap<>();
         List<Item> items = new ArrayList<>();
@@ -145,7 +149,9 @@ final class RuleChangeCheck {
                 continue;
             }
             PolicySnapshot snapshot = loaded.computeIfAbsent(place.policyId(), policies).orElse(null);
-            Located located = snapshot == null ? null : locate(snapshot, match);
+            SnapshotIndex stored = snapshot == null ? null
+                    : indexes.computeIfAbsent(place.policyId(), id -> SnapshotIndex.of(snapshot));
+            Located located = stored == null ? null : stored.locate(match);
             if (located == null) {
                 items.add(unpinned(line.line(), text, kind, NOT_FOUND, "RULE_NOT_IN_STORED_POLICY", null));
                 continue;
@@ -155,17 +161,17 @@ final class RuleChangeCheck {
             // the run proves an inline layer by the one rule of the package's ordered layers that opens it. That proof
             // has one level only: a rule whose inline layer is opened from another inline layer, or whose opening rule
             // the stored policy does not hold, would be approved and then stop. The line says so here instead.
-            String inlineRefusal = "CP".equals(match.vendor()) ? inlineRefusal(snapshot, located.section()) : null;
+            String inlineRefusal = "CP".equals(match.vendor()) ? stored.inlineRefusal(located.section()) : null;
             if (inlineRefusal != null) {
                 items.add(unpinned(line.line(), text, kind, OUT_OF_SCOPE, inlineRefusal, null));
                 continue;
             }
-            boolean inline = opensInlineLayer(snapshot, rule);
+            boolean inline = stored.opensInlineLayer(rule);
             if (inline && "DELETE".equals(action)) {
                 items.add(unpinned(line.line(), text, kind, OUT_OF_SCOPE, "INLINE_LAYER_CALLER_DELETE", null));
                 continue;
             }
-            List<String> warnings = warnings(action, rule, inline, shared(match, found), listMade);
+            List<String> warnings = warnings(action, rule, inline, shared(match, holders), listMade);
             // What the run compares with the manager's answer; without it the rule can never be approved.
             String contentDigest = StoredRuleContent.of(snapshot, rule).map(RuleComparison::digest).orElse(null);
             String result = contentDigest == null ? CANNOT_BE_COMPARED
@@ -182,7 +188,7 @@ final class RuleChangeCheck {
                     : section.startsWith("Pre") ? "PRE" : section.startsWith("Post") ? "POST" : "LOCAL";
             var hits = rule.hitCounts();
             items.add(new Item(line.line(), text, kind, result, null, null, part.partNo(), match.uid(), match.name(),
-                    layerUid(snapshot, located.section()), layer, rulebase, rule.number() > 0 ? rule.number() : null,
+                    stored.layerUids().get(located.section().id()), layer, rulebase, rule.number() > 0 ? rule.number() : null,
                     contentDigest, warnings, new Detail(rule.enabled(), rule.action(),
                             cell(snapshot, rule.source()), cell(snapshot, rule.destination()), cell(snapshot, rule.service()),
                             hits == null ? null : hits.hits(), hits == null ? null : hits.lastHit(),
@@ -208,45 +214,87 @@ final class RuleChangeCheck {
     private record Located(PolicySnapshot.Section section, PolicySnapshot.Rule rule) {
     }
 
-    private static Located locate(PolicySnapshot snapshot, RuleListResolver.Match match) {
-        for (PolicySnapshot.Section section : snapshot.sections()) {
-            if ("PAN".equals(match.vendor()) && !match.container().equals(section.source())) continue;
-            if (PolicySnapshot.outsideSecurityEvaluation(snapshot.metadata(), section)) continue;
-            for (PolicySnapshot.Rule rule : section.rules()) {
-                if (match.uid().isEmpty() ? match.name().equals(rule.name()) : match.uid().equals(rule.uuid())) {
-                    return new Located(section, rule);
+    /**
+     * @param rules      by section source and UID or name, the first rule of the security evaluation that carries it
+     * @param callers    the rules a section names as its parent
+     * @param layerUids  by section id, the layer that ends with it
+     * @param sectionOf  by rule id, the first section that holds the rule (every section, as a section's parent may be any)
+     */
+    private record SnapshotIndex(boolean paloAlto, Map<String, Located> rules, Set<String> callers,
+            Map<String, String> layerUids, Map<String, PolicySnapshot.Section> sectionOf) {
+
+        static SnapshotIndex of(PolicySnapshot snapshot) {
+            boolean paloAlto = snapshot.metadata() != null && "PAN".equals(snapshot.metadata().vendor());
+            Map<String, Located> rules = new HashMap<>();
+            Set<String> callers = new HashSet<>();
+            Map<String, PolicySnapshot.Section> sectionOf = new HashMap<>();
+            for (PolicySnapshot.Section section : snapshot.sections()) {
+                if (section.parentRuleId() != null) callers.add(section.parentRuleId());
+                for (PolicySnapshot.Rule rule : section.rules()) {
+                    if (rule.id() != null) sectionOf.putIfAbsent(rule.id(), section);
+                }
+                if (PolicySnapshot.outsideSecurityEvaluation(snapshot.metadata(), section)) continue;
+                String scope = paloAlto ? section.source() : "";
+                for (PolicySnapshot.Rule rule : section.rules()) {
+                    Located located = new Located(section, rule);
+                    if (rule.uuid() != null) rules.putIfAbsent(key(scope, "uid", rule.uuid()), located);
+                    if (rule.name() != null) rules.putIfAbsent(key(scope, "name", rule.name()), located);
                 }
             }
+            Map<String, String> layerUids = new HashMap<>();
+            if (snapshot.metadata() != null) {
+                for (PolicySnapshot.LayerEnd end : snapshot.metadata().layerEnds()) {
+                    if (end.layerUid() == null) continue;
+                    end.sectionIds().forEach(section -> layerUids.putIfAbsent(section, end.layerUid()));
+                }
+            }
+            return new SnapshotIndex(paloAlto, rules, callers, layerUids, sectionOf);
         }
-        return null;
+
+        Located locate(RuleListResolver.Match match) {
+            String scope = paloAlto ? match.container() : "";
+            return rules.get(match.uid().isEmpty() ? key(scope, "name", match.name()) : key(scope, "uid", match.uid()));
+        }
+
+        /**
+         * Null for a rule of an ordered layer or of an inline layer opened from an ordered layer; else why the run could
+         * not prove its layer.
+         */
+        String inlineRefusal(PolicySnapshot.Section section) {
+            if (section.parentRuleId() == null) return null;
+            PolicySnapshot.Section caller = sectionOf.get(section.parentRuleId());
+            if (caller == null) return "CP_INLINE_LAYER_RULE";
+            return caller.parentRuleId() == null ? null : "CP_NESTED_INLINE_LAYER_RULE";
+        }
+
+        boolean opensInlineLayer(PolicySnapshot.Rule rule) {
+            return rule.extras().containsKey("inline-layer") || callers.contains(rule.id());
+        }
+
+        private static String key(String scope, String kind, String value) {
+            return String.join("\u0000", scope, kind, value);
+        }
     }
 
-    /**
-     * Null for a rule of an ordered layer or of an inline layer opened from an ordered layer; else why the run could not
-     * prove its layer.
-     */
-    private static String inlineRefusal(PolicySnapshot snapshot, PolicySnapshot.Section section) {
-        if (section.parentRuleId() == null) return null;
-        PolicySnapshot.Section caller = snapshot.sections().stream()
-                .filter(s -> s.rules().stream().anyMatch(r -> section.parentRuleId().equals(r.id())))
-                .findFirst().orElse(null);
-        if (caller == null) return "CP_INLINE_LAYER_RULE";
-        return caller.parentRuleId() == null ? null : "CP_NESTED_INLINE_LAYER_RULE";
-    }
-
-    private static boolean opensInlineLayer(PolicySnapshot snapshot, PolicySnapshot.Rule rule) {
-        return rule.extras().containsKey("inline-layer")
-                || snapshot.sections().stream().anyMatch(s -> rule.id().equals(s.parentRuleId()));
+    /** By manager, device group and UID, the Palo Alto device groups whose stored policy shows the rule. */
+    private static Map<String, Set<String>> panHolders(Found found) {
+        Map<String, String> managers = new HashMap<>();
+        found.policies().forEach(policy -> managers.put(policy.policyId(), policy.sourceId()));
+        Map<String, Set<String>> holders = new HashMap<>();
+        for (PolicyRuleIndexRepository.Rule rule : found.rules()) {
+            String manager = managers.get(rule.policyId());
+            if (manager == null || rule.uid().isEmpty()) continue;
+            holders.computeIfAbsent(String.join("\u0000", manager, rule.sectionSource(), rule.uid()), k -> new HashSet<>())
+                    .add(rule.policyId());
+        }
+        return holders;
     }
 
     /** A Check Point rule in several packages, or a Palo Alto rule that other device groups show from the owning group. */
-    private static boolean shared(RuleListResolver.Match match, Found found) {
+    private static boolean shared(RuleListResolver.Match match, Map<String, Set<String>> holders) {
         if (!"PAN".equals(match.vendor())) return match.policies().size() > 1;
-        if (match.uid().isEmpty()) return false;
-        Set<String> ofManager = found.policies().stream().filter(p -> p.sourceId().equals(match.managerId()))
-                .map(PolicyRuleIndexRepository.Policy::policyId).collect(java.util.stream.Collectors.toSet());
-        return found.rules().stream().filter(r -> match.uid().equals(r.uid()) && match.container().equals(r.sectionSource())
-                && ofManager.contains(r.policyId())).map(PolicyRuleIndexRepository.Rule::policyId).distinct().count() > 1;
+        return !match.uid().isEmpty() && holders
+                .getOrDefault(String.join("\u0000", match.managerId(), match.container(), match.uid()), Set.of()).size() > 1;
     }
 
     private static List<String> warnings(String action, PolicySnapshot.Rule rule, boolean inline, boolean shared,
@@ -275,12 +323,6 @@ final class RuleChangeCheck {
         } catch (DateTimeParseException unreadable) {
             return null;
         }
-    }
-
-    private static String layerUid(PolicySnapshot snapshot, PolicySnapshot.Section section) {
-        if (snapshot.metadata() == null) return null;
-        return snapshot.metadata().layerEnds().stream().filter(end -> end.sectionIds().contains(section.id()))
-                .map(PolicySnapshot.LayerEnd::layerUid).findFirst().orElse(null);
     }
 
     private static Cell cell(PolicySnapshot snapshot, PolicySnapshot.Cell cell) {

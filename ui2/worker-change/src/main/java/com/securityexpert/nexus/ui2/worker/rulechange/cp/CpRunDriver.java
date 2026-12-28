@@ -116,6 +116,8 @@ public final class CpRunDriver implements VendorDriver {
         private final Map<String, String> answered = new HashMap<>();
         /** Sessions a sign-out was asked for: the manager refuses a second one of a session that is gone. */
         private final Set<String> signedOut = new HashSet<>();
+        /** Built by {@link #lastCreated()} on the first rule that needs it. */
+        private Map<String, String> lastCreated;
 
         private Run(RunFrame frame) {
             this.frame = frame;
@@ -600,6 +602,9 @@ public final class CpRunDriver implements VendorDriver {
                     now -> action == ApprovedJobs.Action.CREATE ? now.map(CpRule::uid).orElse("") : "");
             switch (reply) {
                 case Reply.Accepted<Optional<CpRule>> accepted -> {
+                    if (action == ApprovedJobs.Action.CREATE && copy.staysAbove() != null) {
+                        lastCreated().put(placeKey(copy), accepted.value().map(CpRule::uid).orElse(""));
+                    }
                     if (!warnings.isEmpty()) {
                         warned(batch, copy, warnings);
                     }
@@ -677,20 +682,32 @@ public final class CpRunDriver implements VendorDriver {
          */
         private Optional<CpPosition> position(RuleCopies.RuleCopy copy) {
             if (copy.staysAbove() != null) {
-                String neighbour = copy.staysAbove();
-                for (ChangeLedger.Row row : job.batches().stream()
-                        .flatMap(b -> frame.rows(b.number()).stream()).sorted(Comparator
-                                .comparingLong(ChangeLedger.Row::id)).toList()) {
-                    if (row.key().step() == Step.RULE_CREATE && accepted(row) && job.sourceJobId()
-                            .flatMap(id -> frame.copies().copyOf(id, row.key().ruleUid()))
-                            .map(c -> c.rulebase().equals(copy.rulebase())
-                                    && copy.staysAbove().equals(c.staysAbove())).orElse(false)) {
-                        neighbour = row.detail();
-                    }
-                }
-                return Optional.of(CpPosition.below(neighbour));
+                return Optional.of(CpPosition.below(
+                        lastCreated().getOrDefault(placeKey(copy), copy.staysAbove())));
             }
             return Optional.ofNullable(copy.staysBelow()).map(CpPosition::above);
+        }
+
+        private static String placeKey(RuleCopies.RuleCopy copy) {
+            return copy.rulebase() + "\u0000" + copy.staysAbove();
+        }
+
+        /**
+         * By rulebase and the rule that stayed above, the rule created last below it. Read from the ledger once a run and
+         * kept up with what the run creates, so a job of many thousands does not read its ledger for every rule.
+         */
+        private Map<String, String> lastCreated() {
+            if (lastCreated == null) {
+                lastCreated = new HashMap<>();
+                job.batches().stream().flatMap(b -> frame.rows(b.number()).stream())
+                        .sorted(Comparator.comparingLong(ChangeLedger.Row::id))
+                        .filter(row -> row.key().step() == Step.RULE_CREATE && accepted(row))
+                        .forEach(row -> job.sourceJobId()
+                                .flatMap(id -> frame.copies().copyOf(id, row.key().ruleUid()))
+                                .filter(c -> c.staysAbove() != null)
+                                .ifPresent(c -> lastCreated.put(placeKey(c), row.detail())));
+            }
+            return lastCreated;
         }
 
         private String publish(ApprovedBatch batch, Signed signed) {

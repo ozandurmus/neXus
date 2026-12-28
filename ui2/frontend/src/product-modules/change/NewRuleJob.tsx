@@ -17,7 +17,7 @@ import { TYPE } from "../../theme/tokens";
 import { M3Button } from "../../ui-kit/M3Widgets";
 import { ScreenHeader, ScreenRoot } from "../../ui-kit/ScreenLayout";
 import { StatePanel } from "../../ui-kit/States";
-import { PolicyChoice, StepBar, cardSx } from "./RuleJobParts";
+import { LargeJobWarning, PolicyChoice, StepBar, cardSx } from "./RuleJobParts";
 import { MAX_LINES, RULE_JOBS_PATH, errorText, plural, ruleJobPath } from "./ruleChangeModel";
 import { readRuleList } from "./ruleListFile";
 
@@ -181,7 +181,9 @@ export function NewRuleJob({ canPrepare }: { readonly canPrepare: boolean }) {
           <Typography component="span" data-testid="line-count" sx={{ ...TYPE.label, ml: "auto" }}>{count} of at most {MAX_LINES} rules</Typography>
         </Box>
         {fileNote ? <Typography role="status" sx={{ ...TYPE.body }}>{fileNote}</Typography> : null}
-        {count > MAX_LINES ? <StatePanel variant="error" title={`A job holds at most ${MAX_LINES} rules`} body="Split the list into several jobs." /> : null}
+        {count > MAX_LINES
+          ? <StatePanel variant="error" title={`A job holds at most ${MAX_LINES} rules`} body="This is what the server can hold at once. Split the list into several jobs." />
+          : <LargeJobWarning count={count} />}
         {finding ? <Box sx={{ display: "flex", gap: 1, alignItems: "center" }}><CircularProgress size={18} aria-label="Finding the policy" /><Typography sx={TYPE.body}>Finding the policy…</Typography></Box> : null}
         {findFailure ? <StatePanel variant="error" title="The policy could not be looked up" body={findFailure} /> : null}
         {proposalNote ? <Typography role="status" data-testid="plan-policy-note" sx={{ ...TYPE.body }}>{proposalNote}</Typography> : null}

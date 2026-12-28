@@ -133,7 +133,7 @@ describe("the new job page", () => {
     at("/m/change/rule-jobs/new");
     expect(checkButton()).toBeDisabled();
     paste("rule-web\nrule-old");
-    expect(screen.getByTestId("line-count")).toHaveTextContent("2 of at most 2000 rules");
+    expect(screen.getByTestId("line-count")).toHaveTextContent("2 of at most 50000 rules");
     expect(await screen.findByText("Policy found: Policy TANGO", {}, { timeout: 3000 })).toBeInTheDocument();
     await waitFor(() => expect(checkButton()).toBeEnabled());
     fireEvent.click(checkButton());
@@ -167,7 +167,34 @@ describe("the new job page", () => {
     api({ [RESOLVE]: () => ({ status: 400, body: { error: "TOO_MANY_LINES" } }) });
     at("/m/change/rule-jobs/new");
     paste("a");
-    expect(await screen.findByText("A job holds at most 2000 rules. Split the list.", {}, { timeout: 3000 })).toBeInTheDocument();
+    expect(await screen.findByText("A job holds at most 50000 rules, what the server can hold at once. Split the list.", {}, { timeout: 3000 })).toBeInTheDocument();
+  });
+
+  const uids = (n: number) => Array.from({ length: n }, (_, i) => `rule-${i + 1}`).join("\n");
+
+  it("takes 2,000 rules without a word and warns above that, with the button still on", async () => {
+    const calls = api({ [RESOLVE]: () => ({ body: answer({ proposed: "p1", candidates: [candidate("p1", "Policy TANGO", 2000)] }) }) });
+    at("/m/change/rule-jobs/new");
+    paste(uids(2000));
+    expect(screen.queryByTestId("large-job-warning")).not.toBeInTheDocument();
+    paste(uids(2001));
+    const warning = screen.getByTestId("large-job-warning");
+    expect(warning).toHaveTextContent("2001 rules is a large job. You can go on.");
+    expect(warning).toHaveTextContent("One approval covers all of them.");
+    expect(warning).toHaveTextContent("Taking the change back takes as long again.");
+    expect(checkButton()).toBeEnabled();
+    await waitFor(() => expect(calls.at(-1)?.body.lines).toHaveLength(2001), { timeout: 3000 });
+    paste(uids(20000));
+    expect(screen.getByTestId("large-job-warning")).toHaveTextContent("about 7 h 13 min to 10 h 0 min for these");
+    expect(checkButton()).toBeEnabled();
+  });
+
+  it("stops only at the server's technical ceiling and names it", () => {
+    api({});
+    at("/m/change/rule-jobs/new");
+    paste(uids(50001));
+    expect(screen.getByText("A job holds at most 50000 rules")).toBeInTheDocument();
+    expect(checkButton()).toBeDisabled();
   });
 
   it("takes the named column of a file, or a text file line by line", async () => {

@@ -16,6 +16,7 @@ import com.securityexpert.nexus.ui2.persistence.policy.PolicyRuleIndexRepository
 import com.securityexpert.nexus.ui2.persistence.policy.PolicyRuleIndexRepository.Policy;
 import com.securityexpert.nexus.ui2.persistence.policy.PolicyRuleIndexRepository.Rule;
 import com.securityexpert.nexus.ui2.service.privacy.TopologyNamePseudonymizer;
+import com.securityexpert.nexus.ui2.testsupport.TestTimeouts;
 
 /** RULE_CHANGE_JOBS_DESIGN_2026_12_26.md section 3: what a pasted list of rule UIDs or names answers. */
 class RuleListResolverTest {
@@ -192,6 +193,29 @@ class RuleListResolverTest {
         assertEquals(RuleListResolver.MAX_LINES, RuleListResolver.parse(many.subList(1, many.size())).size());
         cp("p1", "standard");
         assertEquals("UNKNOWN_CANDIDATE", refusal(() -> resolve("not-a-policy", "allow-web")));
+    }
+
+    @Test
+    void twoThousandTwoThousandAndOneAndTwentyThousandLinesAreAllResolved() {
+        cp("p1", "standard");
+        for (int i = 1; i <= 20_000; i++) cpRule("p1", i, "uid-" + i, "rule-" + i);
+        Runtime runtime = Runtime.getRuntime();
+        for (int size : new int[] { 2_000, 2_001, 20_000 }) {
+            String[] lines = java.util.stream.IntStream.rangeClosed(1, size).mapToObj(i -> "rule-" + i)
+                    .toArray(String[]::new);
+            System.gc();
+            long before = runtime.totalMemory() - runtime.freeMemory();
+            long started = System.nanoTime();
+            var answer = resolve(null, lines);
+            long millis = (System.nanoTime() - started) / 1_000_000;
+            System.gc();
+            long mebibytes = (runtime.totalMemory() - runtime.freeMemory() - before) >> 20;
+            assertEquals(size, answer.lines().size());
+            assertTrue(answer.lines().stream().allMatch(line -> line.result() == RuleListResolver.Result.FOUND));
+            assertEquals("p1", answer.proposed());
+            assertTrue(mebibytes < 256, mebibytes + " MiB held by the answer");
+            assertTrue(millis < TestTimeouts.scaledSeconds(5).toMillis(), millis + " ms");
+        }
     }
 
     private static String refusal(org.junit.jupiter.api.function.Executable call) {

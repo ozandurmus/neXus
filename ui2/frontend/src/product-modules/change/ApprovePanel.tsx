@@ -18,7 +18,7 @@ import { TYPE } from "../../theme/tokens";
 import { M3Button } from "../../ui-kit/M3Widgets";
 import { StatePanel } from "../../ui-kit/States";
 import { formatStamp } from "../../ui-kit/time";
-import { cardSx } from "./RuleJobParts";
+import { LargeJobWarning, cardSx } from "./RuleJobParts";
 import { RULE_JOBS_PATH, WARNING_WORDS, errorText, plural } from "./ruleChangeModel";
 import { BLOCKER_WORDS, useSecurityAdmin } from "./runWords";
 import { RunKindChoice } from "./WriteJobParts";
@@ -186,6 +186,7 @@ export function ApprovePanel({ view, onApproved }: { readonly view: RuleJobView;
         Commit wait at most {view.settings.commitWaitMinutes} minutes. It stops after {view.settings.stopAfterFailures} failed rules in a row.
         A commit that fails keeps our lock and waits for you.
       </Typography> : null}
+      {view.action !== "WRITE" && view.action !== "TAKE_BACK" ? <LargeJobWarning count={preview.ruleCount} /> : null}
       {view.action === "DELETE" ? <Typography role="alert" sx={{ ...TYPE.body }}>
         {preview.reasonRequired ? deleteWords(preview) : "The disable is proven on the firewalls for more than 7 days."}
       </Typography> : null}

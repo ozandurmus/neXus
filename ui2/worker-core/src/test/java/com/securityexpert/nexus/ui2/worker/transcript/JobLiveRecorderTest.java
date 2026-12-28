@@ -90,6 +90,14 @@ class JobLiveRecorderTest {
     }
 
     @Test
+    void theLineLimitOfAListJobGrowsWithItsList() {
+        List<String> stored = new ArrayList<>();
+        var recorder = JobLiveRecorder.forItems(event -> stored.add(event.detail()), 20_000);
+        for (int i = 0; i < 20_000 * JobLiveRecorder.EVENTS_PER_ITEM; i++) recorder.note("x");
+        assertEquals(20_000 * JobLiveRecorder.EVENTS_PER_ITEM, stored.size(), "no line of 20,000 rules is cut off");
+    }
+
+    @Test
     void progressIsWrittenAtMostEveryFiveSecondsAndTheSameWarningOnce() {
         List<String> stored = new ArrayList<>();
         AtomicLong now = new AtomicLong();

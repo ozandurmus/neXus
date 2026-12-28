@@ -276,6 +276,42 @@ class CpRunDriverTest {
         assertTrue(records.proven.containsKey(rules.get(2)));
     }
 
+    // ---- a large job (PO 2026-12-28: warned about, not refused) ----------------------------------------------------
+
+    @Test
+    void aJobOfMoreThanTwoThousandRulesRunsInItsBatchesAndARefusalInTheMiddleSkipsOnlyThatRule() {
+        List<String> uids = IntStream.rangeClosed(1, 2_001)
+                .mapToObj(n -> manager.rule(layer, "Servers", "bulk-" + n)).toList();
+        CpRuleChangeClient client = client(DOMAIN, gates(Set.of()), () -> true);
+        CpSession session = client.login(ACCOUNT, PASSWORD.toCharArray(), "approval", "approval", true)
+                .accepted().orElseThrow();
+        List<ApprovedRule> approved = IntStream.range(0, uids.size()).mapToObj(n -> new ApprovedRule(uids.get(n),
+                "bulk-" + (n + 1), layer, client.showAccessRule(session, layer, uids.get(n)).accepted()
+                        .flatMap(CpRule::comparisonDigest).orElseThrow())).toList();
+        client.logout(session);
+        List<ApprovedBatch> batches = IntStream.range(0, 5).mapToObj(b -> new ApprovedBatch(b + 1, DOMAIN,
+                approved.subList(b * 500, Math.min(approved.size(), (b + 1) * 500)))).toList();
+        ApprovedJob job = new ApprovedJob("job-1", Action.DISABLE, RuleChangeVendor.CHECK_POINT, "manager-1",
+                "credential-1", new Settings(Optional.of("Disabled by job-1"), false,
+                        TestTimeouts.scaled(Duration.ofSeconds(60)), 5),
+                Optional.empty(), batches);
+        manager.fault(RuleChangeRequestKind.CP_DISABLE, 1_201,
+                SimFault.errorCode("generic_err_invalid_parameter", "no"));
+
+        assertEquals(JobStatus.DONE, run(job));
+
+        assertEquals(5, count(RuleChangeRequestKind.CP_PUBLISH), "one publish per batch");
+        assertEquals(0, count(RuleChangeRequestKind.CP_DISCARD));
+        for (ApprovedBatch batch : batches) {
+            assertEquals(BatchStatus.DONE, records.batch("job-1", batch.number()));
+            for (ApprovedRule rule : batch.rules()) {
+                assertEquals(rule.name().equals("bulk-1201") ? RuleStatus.REFUSED : RuleStatus.PROVEN,
+                        records.rule("job-1", batch.number(), rule.uid()), rule.name());
+            }
+        }
+        assertEquals(2_000, manager.running(layer).stream().filter(rule -> !rule.enabled()).count());
+    }
+
     // ---- what is skipped ------------------------------------------------------------------------------------------
 
     @Test

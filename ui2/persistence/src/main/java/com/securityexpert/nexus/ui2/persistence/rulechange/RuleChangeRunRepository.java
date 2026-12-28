@@ -16,6 +16,7 @@ import org.jooq.DSLContext;
 import org.jooq.Record;
 
 import com.securityexpert.nexus.ui2.persistence.AuditedTransactionBoundary;
+import com.securityexpert.nexus.ui2.persistence.ChunkedInsert;
 import com.securityexpert.nexus.ui2.persistence.TransactionBoundary;
 import com.securityexpert.nexus.ui2.platform.rulechange.RuleChangeRequestLines;
 import com.securityexpert.nexus.ui2.platform.rulechange.RuleChangeVendor;
@@ -291,6 +292,12 @@ public final class RuleChangeRunRepository {
                         row.get("detail", String.class), instant(row, "completed_at"))));
     }
 
+    /** The requests of the job's ledger that have no outcome, without reading the ledger. */
+    public int unanswered(String jobId) {
+        return transactions.inTransaction(db -> db.fetchOne("select count(*)::int as n from rule_change_request "
+                + "where job_id = {0} and outcome is null", jobId).get("n", Integer.class));
+    }
+
     /** When the last commit of the job was accepted; empty when none was. */
     public Optional<Instant> lastAcceptedCommit(String jobId) {
         return requests(jobId).stream().filter(row -> "COMMIT".equals(row.step()) && "ACCEPTED".equals(row.outcome()))
@@ -506,15 +513,12 @@ public final class RuleChangeRunRepository {
                 db.execute("delete from rule_change_rule where job_id = {0}", job.jobId());
                 db.execute("delete from rule_change_batch where job_id = {0}", job.jobId());
                 insertApproval(db, job, approval, actor);
-                for (RunRule rule : rules) {
-                    if (rule.seq() == 1) {
-                        db.execute("insert into rule_change_batch(job_id, batch_no, target_name) values ({0}, {1}, {2})",
-                                job.jobId(), rule.batch(), rule.target());
-                    }
-                    db.execute("insert into rule_change_rule(job_id, batch_no, seq, line_no, rule_uid) "
-                            + "values ({0}, {1}, {2}, {3}, {4})", job.jobId(), rule.batch(), rule.seq(), rule.lineNo(),
-                            rule.uid());
-                }
+                ChunkedInsert.insert(db, "insert into rule_change_batch(job_id, batch_no, target_name)",
+                        List.of("", "", ""), rules.stream().filter(rule -> rule.seq() == 1)
+                                .map(rule -> new Object[] {job.jobId(), rule.batch(), rule.target()}).toList());
+                ChunkedInsert.insert(db, "insert into rule_change_rule(job_id, batch_no, seq, line_no, rule_uid)",
+                        List.of("", "", "", "", ""), rules.stream().map(rule -> new Object[] {job.jobId(), rule.batch(),
+                                rule.seq(), rule.lineNo(), rule.uid()}).toList());
                 enqueue(db, approval.engineJobId(), vendor, job.jobId(), actor, job.startAt(),
                         approval.businessHoursConfirmed());
                 markApproved(db, job.jobId(), manager, actor);
