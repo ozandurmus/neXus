@@ -537,6 +537,11 @@ class AsaFortiGatePolicyMaskingTest {
         when(identities.find(p("FGT-CLUSTER-REF"))).thenReturn(Optional.of(new HaPairIdentity(p("FGT-CLUSTER-REF"), "fortinet", "S1", "S2", HaPairIdentity.State.MISMATCH)));
         return new HaPolicyPairService(local, devices, identities, Clock.fixed(Instant.parse("2026-11-29T10:00:00Z"), ZoneOffset.UTC));
     }
+    @Test void thePolicyDeviceListReadsTheStoredConfigurationsOnce() {
+        clearInvocations(local);
+        body(new PolicyController(service).catalog());
+        verify(local, times(1)).snapshots();
+    }
     @Test void treeCatalogHaPairsAndFleetSummaryAreMasked() {
         var pairs = haPairs();
         var fleet = new PolicyHygieneFleetSummary(service, pairs);

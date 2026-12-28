@@ -6,6 +6,15 @@
 **Debt item:** `tdb_recurring_eb2f90062a02`, **P1**, `technical_debt` / `java_debt`.
 **No fix is implemented** (PO 2026-12-18). No code, manifest, command or gate row changed.
 
+**Status note (2026-12-28), superseding the line above.** Done in code: callers that miss on the same device and version
+now share one parse of a stored ASA, FortiGate or Palo Alto configuration (the single-flight part of option B);
+`GET /api/v2/policy/devices` reads the local snapshots once instead of twice; and a request that ends with
+`OutOfMemoryError` writes one `[HEAP]` WARNING line with the route template and the used and maximum heap (the code part
+of option A), leaving the client answer and the existing error log as they were. Still open: the 60-second entry lifetime
+and keeping metadata and rule counts without the full parsed policy (rest of option B), H2 (caches bounded by entry
+count, not bytes), H3 (concurrent heavy policy requests), and attribution, which waits for the next `[HEAP]` line. The
+root cause is still not proven and `tdb_recurring_eb2f90062a02` stays open.
+
 ## 1. Result
 
 The root cause is **not proven**. An HTTP request handler of `ui2-service` hit `OutOfMemoryError` with a large

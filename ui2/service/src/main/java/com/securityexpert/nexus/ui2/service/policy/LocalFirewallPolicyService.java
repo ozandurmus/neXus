@@ -49,6 +49,14 @@ public final class LocalFirewallPolicyService {
     private final java.util.concurrent.atomic.AtomicLong fgtParses = new java.util.concurrent.atomic.AtomicLong();
     /** Number of FortiGate decrypt-and-parse runs, for tests and diagnostics. */
     long fgtParseCount() { return fgtParses.get(); }
+    /** Cache lookups that found nothing, all vendors, for tests. */
+    long missCount() { return parsed.misses() + asaParsed.misses() + fgtParsed.misses(); }
+
+    private static long weight(List<PolicySnapshot> snapshots) {
+        long weight = 0;
+        for (var snapshot : snapshots) weight += snapshot.sections().stream().mapToLong(section -> section.rules().size()).sum() + snapshot.objects().size();
+        return weight;
+    }
 
     /**
      * Counts-only coverage of one vendor's enrolled gateways in the policy list: how many are enrolled, how many are listed
@@ -136,7 +144,8 @@ public final class LocalFirewallPolicyService {
      * The listing query is cheap and runs on every call; the decrypt and XML parse run only when a device's effective-running
      * artefact (reference and collection time) differs from the cached one, or the entry is older than the short TTL. A
      * newer artefact therefore replaces the entry on the next call, and a device that is no longer listed is dropped.
-     * Parsed snapshots are immutable records and are shared between callers.
+     * Parsed snapshots are immutable records and are shared between callers; callers that miss on the same device and
+     * version at the same time share one parse ({@link VersionedWeightedCache#getOrLoad}).
      */
     public List<PolicySnapshot> snapshots() {
         List<PolicySnapshot> result = new ArrayList<>(panSnapshots());
@@ -173,27 +182,23 @@ public final class LocalFirewallPolicyService {
             String collectedAt = row.get("collected_at", java.sql.Timestamp.class).toInstant().toString();
             String version = row.get("artefact_ref", String.class) + "|" + collectedAt;
             listed.add(deviceId);
-            var cached = asaParsed.get(deviceId, version);
-            if (cached != null) { result.addAll(cached); continue; }
-            List<PolicySnapshot> fresh;
-            try (var input = store.storeOrNull().retrieve(new ArtefactRef(row.get("artefact_ref", String.class)),
-                    row.get("wrapped_data_key", byte[].class), "gzip".equals(row.get("compression", String.class)))) {
-                asaParses.incrementAndGet();
-                var config = com.securityexpert.nexus.ui2.policy.asa.AsaConfigPolicyParser.parse(
-                        new String(input.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8));
-                // The collector stores only text with an "ASA Version" line; anything else is not an ASA configuration.
-                if (config.version().isBlank()) throw new IllegalStateException("not an ASA configuration");
-                fresh = List.of(com.securityexpert.nexus.ui2.policy.asa.AsaPolicyMapper.map(deviceId, "Cisco ASA " + deviceId,
-                        collectedAt, PolicySnapshot.ref("configuration-artefact", row.get("artefact_ref", String.class)), config));
+            try {
+                result.addAll(asaParsed.getOrLoad(deviceId, version, () -> {
+                    try (var input = store.storeOrNull().retrieve(new ArtefactRef(row.get("artefact_ref", String.class)),
+                            row.get("wrapped_data_key", byte[].class), "gzip".equals(row.get("compression", String.class)))) {
+                        asaParses.incrementAndGet();
+                        var config = com.securityexpert.nexus.ui2.policy.asa.AsaConfigPolicyParser.parse(
+                                new String(input.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8));
+                        // The collector stores only text with an "ASA Version" line; anything else is not an ASA configuration.
+                        if (config.version().isBlank()) throw new IllegalStateException("not an ASA configuration");
+                        return List.of(com.securityexpert.nexus.ui2.policy.asa.AsaPolicyMapper.map(deviceId, "Cisco ASA " + deviceId,
+                                collectedAt, PolicySnapshot.ref("configuration-artefact", row.get("artefact_ref", String.class)), config));
+                    }
+                }, LocalFirewallPolicyService::weight));
             } catch (Exception unavailable) {
                 unreadable++;
                 if (failed.size() < COVERAGE_CAP) failed.add(new NotReadable(deviceId, collectedAt));
-                continue;
             }
-            long weight = 0;
-            for (var snapshot : fresh) weight += snapshot.sections().stream().mapToLong(section -> section.rules().size()).sum() + snapshot.objects().size();
-            asaParsed.put(deviceId, version, fresh, weight);
-            result.addAll(fresh);
         }
         asaParsed.retainOnly(listed);
         // For gatewayCoverage(): one per device with a stored run; one whose artefact failed is not listed. Opaque ids, never logged.
@@ -230,30 +235,26 @@ public final class LocalFirewallPolicyService {
             String softwareVersion = row.get("observed_software_version", String.class);
             String version = row.get("artefact_ref", String.class) + "|" + collectedAt + "|" + softwareVersion;
             listed.add(deviceId);
-            var cached = fgtParsed.get(deviceId, version);
-            if (cached != null) { result.addAll(cached); continue; }
-            List<PolicySnapshot> fresh;
-            try (var input = store.storeOrNull().retrieve(new ArtefactRef(row.get("artefact_ref", String.class)),
-                    row.get("wrapped_data_key", byte[].class), "gzip".equals(row.get("compression", String.class)))) {
-                fgtParses.incrementAndGet();
-                String text = new String(input.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
-                var config = com.securityexpert.nexus.ui2.policy.fortigate.FortiGateConfigPolicyParser.parse(text, softwareVersion);
-                // A FortiGate "show" starts with its "#config-version=" header; text without it and without any policy is
-                // not a FortiGate configuration (the parser alone would read it as one empty root VDOM).
-                boolean header = text.lines().limit(20).anyMatch(line -> line.strip().startsWith("#config-version="));
-                if (config.vdoms().isEmpty() || !header && config.vdoms().values().stream().allMatch(v -> v.policies().isEmpty()))
-                    throw new IllegalStateException("not a FortiGate configuration");
-                fresh = com.securityexpert.nexus.ui2.policy.fortigate.FortiGatePolicyMapper.map(deviceId, "FortiGate " + deviceId,
-                        collectedAt, PolicySnapshot.ref("configuration-artefact", row.get("artefact_ref", String.class)), config);
+            try {
+                result.addAll(fgtParsed.getOrLoad(deviceId, version, () -> {
+                    try (var input = store.storeOrNull().retrieve(new ArtefactRef(row.get("artefact_ref", String.class)),
+                            row.get("wrapped_data_key", byte[].class), "gzip".equals(row.get("compression", String.class)))) {
+                        fgtParses.incrementAndGet();
+                        String text = new String(input.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
+                        var config = com.securityexpert.nexus.ui2.policy.fortigate.FortiGateConfigPolicyParser.parse(text, softwareVersion);
+                        // A FortiGate "show" starts with its "#config-version=" header; text without it and without any policy is
+                        // not a FortiGate configuration (the parser alone would read it as one empty root VDOM).
+                        boolean header = text.lines().limit(20).anyMatch(line -> line.strip().startsWith("#config-version="));
+                        if (config.vdoms().isEmpty() || !header && config.vdoms().values().stream().allMatch(v -> v.policies().isEmpty()))
+                            throw new IllegalStateException("not a FortiGate configuration");
+                        return com.securityexpert.nexus.ui2.policy.fortigate.FortiGatePolicyMapper.map(deviceId, "FortiGate " + deviceId,
+                                collectedAt, PolicySnapshot.ref("configuration-artefact", row.get("artefact_ref", String.class)), config);
+                    }
+                }, LocalFirewallPolicyService::weight));
             } catch (Exception unavailable) {
                 unreadable++;
                 if (failed.size() < COVERAGE_CAP) failed.add(new NotReadable(deviceId, collectedAt));
-                continue;
             }
-            long weight = 0;
-            for (var snapshot : fresh) weight += snapshot.sections().stream().mapToLong(section -> section.rules().size()).sum() + snapshot.objects().size();
-            fgtParsed.put(deviceId, version, fresh, weight);
-            result.addAll(fresh);
         }
         fgtParsed.retainOnly(listed);
         // For gatewayCoverage(): one per device with a stored run; one whose artefact failed is not listed. Opaque ids, never logged.
@@ -280,22 +281,19 @@ public final class LocalFirewallPolicyService {
             String deviceId = row.get("device_id", String.class);
             String version = row.get("artefact_ref", String.class) + "|" + row.get("collected_at", java.sql.Timestamp.class).toInstant();
             listed.add(deviceId);
-            var cached = parsed.get(deviceId, version);
-            if (cached != null) { result.addAll(cached); continue; }
-            List<PolicySnapshot> fresh;
-            try (var input = store.storeOrNull().retrieve(new ArtefactRef(row.get("artefact_ref", String.class)),
-                    row.get("wrapped_data_key", byte[].class), "gzip".equals(row.get("compression", String.class)))) {
-                parses.incrementAndGet();
-                fresh = List.copyOf(new PanoramaPolicyMapper().local(deviceId,
-                        row.get("collected_at", java.sql.Timestamp.class).toInstant().toString(), PolicySnapshot.ref("configuration-artefact", row.get("artefact_ref", String.class)),
-                        PolicyXml.parse(input, true).getDocumentElement()));
+            try {
+                result.addAll(parsed.getOrLoad(deviceId, version, () -> {
+                    try (var input = store.storeOrNull().retrieve(new ArtefactRef(row.get("artefact_ref", String.class)),
+                            row.get("wrapped_data_key", byte[].class), "gzip".equals(row.get("compression", String.class)))) {
+                        parses.incrementAndGet();
+                        return List.copyOf(new PanoramaPolicyMapper().local(deviceId,
+                                row.get("collected_at", java.sql.Timestamp.class).toInstant().toString(), PolicySnapshot.ref("configuration-artefact", row.get("artefact_ref", String.class)),
+                                PolicyXml.parse(input, true).getDocumentElement()));
+                    }
+                }, LocalFirewallPolicyService::weight));
             } catch (Exception unavailable) {
                 throw new IllegalStateException("LOCAL_POLICY_CONFIGURATION_UNAVAILABLE");
             }
-            long weight = 0;
-            for (var snapshot : fresh) weight += snapshot.sections().stream().mapToLong(section -> section.rules().size()).sum() + snapshot.objects().size();
-            parsed.put(deviceId, version, fresh, weight);
-            result.addAll(fresh);
         }
         parsed.retainOnly(listed);
         return result;

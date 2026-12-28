@@ -83,6 +83,7 @@ class ServiceModuleVerticalFenceTest {
             "DirectorySettingsController",
             "EstateAsOfController",
             "GlobalSearchController",
+            "HeapExhaustedAdvice",
             "JobCancellationController",
             "JobLiveController",
             "JobLiveResponse",
