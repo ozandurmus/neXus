@@ -11,6 +11,11 @@ import com.securityexpert.nexus.ui2.persistence.TransactionBoundary;
 public final class JooqTufinConnectionLog implements TufinConnectionLog {
 
     private static final String PREFIX = "access_path_event_";
+    // "audit_id + 0": a plain "order by audit_id desc limit 1" lets the planner walk the primary key backwards, which reads the
+    // whole audit log when no row matches. This form reads the settings row's own entries through (table_name, row_pk).
+    public static final String LATEST = "select action_id, occurred_at from audit_log "
+            + "where table_name = 'access_path_tufin_setting' and row_pk = 'tufin' and action_id like {0} "
+            + "order by audit_id + 0 desc limit 1";
 
     private final TransactionBoundary transactions;
     private final AuditedTransactionBoundary audited;
@@ -29,9 +34,7 @@ public final class JooqTufinConnectionLog implements TufinConnectionLog {
 
     @Override
     public Optional<Entry> latest() {
-        return transactions.inTransaction(db -> db.fetch("select action_id, occurred_at from audit_log "
-                + "where table_name = 'access_path_tufin_setting' and row_pk = 'tufin' and action_id like {0} "
-                + "order by audit_id desc limit 1", PREFIX + "%").stream().findFirst()
+        return transactions.inTransaction(db -> db.fetch(LATEST, PREFIX + "%").stream().findFirst()
                 .map(r -> new Entry(
                         Event.valueOf(r.get("action_id", String.class).substring(PREFIX.length()).toUpperCase(Locale.ROOT)),
                         r.get("occurred_at", OffsetDateTime.class).toInstant())));
