@@ -51,7 +51,7 @@ public final class CheckPointPolicyCollector {
         this(transport, gates, repository, jobTimeout, maxSessions, System::nanoTime);
     }
     CheckPointPolicyCollector(DeviceTransport transport, GateRegistryPort gates, PolicyCollectionRepository repository, Duration jobTimeout, int maxSessions, LongSupplier nanoTime) {
-        if (maxSessions < 1 || maxSessions > 4) throw new IllegalArgumentException("POLICY_MAX_SESSIONS_MUST_BE_1_TO_4");
+        if (maxSessions < 1 || maxSessions > 8) throw new IllegalArgumentException("POLICY_MAX_SESSIONS_MUST_BE_1_TO_8");
         this.maxSessions = maxSessions;
         this.readTimeout = configuredReadTimeout();
         this.restartBackoff = configuredRestartBackoff();

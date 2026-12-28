@@ -38,13 +38,14 @@ final class CpPolicyParallelCollection {
     private final ThreadLocal<TransportSession> session = new ThreadLocal<>();
     private final Set<TransportSession> sessions = ConcurrentHashMap.newKeySet();
     private final java.util.concurrent.atomic.AtomicBoolean closeFailed = new java.util.concurrent.atomic.AtomicBoolean();
-    private final ExecutorService pool;
+    private final ThreadPoolExecutor pool;
     private final CompletionService<Result> completions;
     private final Deque<Work> pending = new ArrayDeque<>();
     private final Map<String, String> objectDomains = new LinkedHashMap<>();
     private final List<Policy> policies = new ArrayList<>();
     private final Map<String, Integer> domainOrder = new HashMap<>();
     private final Safety safety;
+    private int highestInFlight, pagesRead;
     private final long checkpointInterval = configuredCheckpointInterval().toNanos();
     /** Dictionary misses resolved from the stored object inventory; read lazily, once per domain for this run. */
     private final CpInventoryObjects inventory;
@@ -57,14 +58,17 @@ final class CpPolicyParallelCollection {
         this.request = request; this.deadline = deadline; this.lease = lease; this.publish = publish; this.domainFailure = domainFailure;
         safety = new Safety(maximum);
         inventory = CpInventoryObjects.enabled() ? new CpInventoryObjects(repository, request.sourceId()) : null;
-        pool = Executors.newFixedThreadPool(maximum, worker -> new Thread(worker, "cp-policy-page"));
+        // A thread opens its own session, so sessions above four are only opened once the limit first goes above four.
+        int threads = Math.min(maximum, Safety.BASE);
+        pool = new ThreadPoolExecutor(threads, threads, 0, TimeUnit.MILLISECONDS, new LinkedBlockingQueue<>(),
+            worker -> new Thread(worker, "cp-policy-page"));
         completions = new ExecutorCompletionService<>(pool);
     }
 
     List<PolicySnapshot> collect() {
         int active = 0;
         boolean stopped = false, objectsPhase = false;
-        PolicyCollectionTrace.concurrency(1, safety.limit);
+        PolicyCollectionTrace.concurrency(1, safety.limit, "RAMP");
         pending.add(new Work(MgmtCliCommands.domainList(), -1, null, 0, 0, 0, this::domains));
         try {
             while (true) {
@@ -86,13 +90,18 @@ final class CpPolicyParallelCollection {
                 collector.checkPublication(deadline, lease);
                 stopped |= cancelled.getAsBoolean();
                 if (stopped) pending.clear();
+                if (safety.limit > pool.getCorePoolSize()) {
+                    pool.setMaximumPoolSize(safety.maximum);
+                    pool.setCorePoolSize(safety.maximum);
+                }
                 while (!stopped && active < safety.limit && !pending.isEmpty()) {
                     Work work = pending.removeFirst();
                     if (work.layer != null && (work.layer.failure != null || stale(work))) continue;
                     if (cancelled.getAsBoolean()) { stopped = true; pending.clear(); break; }
                     collector.checkActive(deadline, lease);
-                    completions.submit(PolicyCollectionTrace.worker(() -> execute(work)));
-                    active++;
+                    int allowed = safety.limit;
+                    completions.submit(PolicyCollectionTrace.worker(() -> execute(work, allowed)));
+                    highestInFlight = Math.max(highestInFlight, ++active);
                 }
                 if (active == 0) break;
                 Result result = completions.take().get(); active--;
@@ -130,7 +139,10 @@ final class CpPolicyParallelCollection {
                     if (work.layer == null || work.layer.failure == null) {
                         try {
                             work.accept.accept(result.page);
-                            if ((work.layer != null && work.layer.failure == null) || (work.gate >= CpPolicyGates.OBJECT_BASE && work.gate < CpPolicyGates.LAST_PUBLISHED_SESSION)) safety.success(result.elapsed);
+                            if ((work.layer != null && work.layer.failure == null) || (work.gate >= CpPolicyGates.OBJECT_BASE && work.gate < CpPolicyGates.LAST_PUBLISHED_SESSION)) {
+                                if (work.layer != null) pagesRead++;
+                                safety.success(result.elapsed, measured(work.gate, result.page) ? result.readNanos : -1, result.allowed);
+                            }
                         }
                         catch (RuntimeException invalid) {
             com.securityexpert.nexus.ui2.worker.transport.EndpointRuntime.rethrow(invalid);
@@ -180,6 +192,7 @@ final class CpPolicyParallelCollection {
             com.securityexpert.nexus.ui2.worker.transport.EndpointRuntime.rethrow(failed);
             throw PolicyCollectionTrace.failure("WORKER_FAILED");
         } finally {
+            PolicyCollectionTrace.sessionCounts(safety.summary(highestInFlight, pagesRead));
             // Interrupt exceptional exits; normal/cancelled exits have drained every submitted read.
             pool.shutdownNow();
             boolean interrupted = Thread.interrupted();
@@ -203,7 +216,7 @@ final class CpPolicyParallelCollection {
         }
     }
 
-    private Result execute(Work work) {
+    private Result execute(Work work, int allowed) {
         long started = clock.getAsLong();
         if (work.inventory != null && work.inventory.started == null) work.inventory.started = started;
         try {
@@ -224,9 +237,12 @@ final class CpPolicyParallelCollection {
                     throw PolicyCollectionTrace.failure(connected.getClass().getSimpleName());
                 session.set(authenticated.session()); sessions.add(authenticated.session());
             }
+            // The page time starts here: opening a session is not part of it.
+            long sentAt = clock.getAsLong();
             JsonNode page = collector.read(session.get(), work.command, work.gate, deadline, lease,
                 work.layer == null ? -1 : work.layer.total, work.layer == null ? "ABSENT" : work.layer.domainType);
-            return new Result(work, page, null, clock.getAsLong() - started, PolicyCollectionTrace.lastCompletedBytes());
+            long received = clock.getAsLong();
+            return new Result(work, page, null, received - started, PolicyCollectionTrace.lastCompletedBytes(), received - sentAt, allowed);
         } catch (RuntimeException error) {
             com.securityexpert.nexus.ui2.worker.transport.EndpointRuntime.rethrow(error);
             try {
@@ -237,7 +253,7 @@ final class CpPolicyParallelCollection {
                 error = closing;
             }
             if (closeFailed.get()) error = PolicyCollectionTrace.failure("SESSION_CLEANUP_FAILED");
-            return new Result(work, null, error, clock.getAsLong() - started, -1);
+            return new Result(work, null, error, clock.getAsLong() - started, -1, -1, allowed);
         }
     }
 
@@ -573,17 +589,65 @@ final class CpPolicyParallelCollection {
             .stream().anyMatch(code -> reason.endsWith(": " + code));
     }
 
+    /** Only access-rule pages read with hit counts and at the full page size are compared with each other. */
+    static boolean measured(int gate, JsonNode page) {
+        return gate == 3 && CheckPointPolicyCollector.ruleCount(page.path("rulebase")) == 100;
+    }
+
+    /**
+     * How many reads may be in flight. Up to a maximum of four: start at two, the maximum after three fast successes,
+     * half on pressure. Above four (decision record 2026-10-02, amendment 2026-12-28): 2, 4, then the maximum once the
+     * pages read at four give a baseline; back to four for the rest of the run when pages get slower; never above four
+     * again after pressure.
+     */
     static final class Safety {
+        static final int BASE = 4, BASELINE_PAGES = 12, RECENT_PAGES = 8;
         final int maximum;
         int limit, streak;
+        private boolean heldAtBase;
+        private long baseline = -1;
+        private final List<Long> atBase = new ArrayList<>(), aboveBase = new ArrayList<>();
         Safety(int maximum) { this.maximum = maximum; limit = Math.min(2, maximum); }
-        void success(long elapsed) {
+        /** A successful read that is not compared: short, NAT, object or without hit counts. */
+        void success(long elapsed) { success(elapsed, -1, limit); }
+        /** {@code pageNanos} is -1 for a read that is not compared; {@code allowed} is the limit it was sent under. */
+        void success(long elapsed, long pageNanos, int allowed) {
+            if (pageNanos >= 0) measure(pageNanos, allowed);
             if (elapsed >= Duration.ofSeconds(60).toNanos()) { streak = 0; return; }
-            if (++streak == 3) { streak = 0; change(maximum); }
+            if (++streak < 3) return;
+            int next = Math.min(limit < BASE ? BASE : maximum, heldAtBase ? Math.min(BASE, maximum) : maximum);
+            if (next > BASE && limit <= BASE) {
+                if (atBase.size() < BASELINE_PAGES) return;
+                baseline = median(atBase);
+            }
+            streak = 0;
+            change(next, "RAMP");
         }
-        void pressure() { streak = 0; change(Math.max(1, limit / 2)); }
-        private void change(int next) {
-            if (next != limit) { PolicyCollectionTrace.concurrency(limit, next); limit = next; }
+        void pressure() { streak = 0; heldAtBase = true; change(Math.max(1, limit / 2), "PRESSURE"); }
+        private void measure(long pageNanos, int allowed) {
+            if (allowed == BASE) atBase.add(pageNanos);
+            if (allowed <= BASE) return;
+            aboveBase.add(pageNanos);
+            if (limit <= BASE || aboveBase.size() < RECENT_PAGES) return;
+            long recent = median(aboveBase.subList(aboveBase.size() - RECENT_PAGES, aboveBase.size()));
+            if (recent <= baseline * 1.5) return;
+            heldAtBase = true; streak = 0;
+            change(BASE, "SLOWER_THAN_AT_FOUR medianAtFourMs=" + millis(baseline) + " medianAboveFourMs=" + millis(recent));
+        }
+        String summary(int highest, int pages) {
+            return "policy concurrencySummary highest=" + highest + " pages=" + pages
+                + " fullHitPagesAtFour=" + atBase.size() + " medianAtFourMs=" + (atBase.isEmpty() ? "UNKNOWN" : millis(median(atBase)))
+                + " fullHitPagesAboveFour=" + aboveBase.size()
+                + " medianAboveFourMs=" + (aboveBase.isEmpty() ? "UNKNOWN" : millis(median(aboveBase)));
+        }
+        private static String millis(long nanos) { return Long.toString(Duration.ofNanos(nanos).toMillis()); }
+        private static long median(List<Long> values) {
+            List<Long> sorted = values.stream().sorted().toList();
+            int middle = sorted.size() / 2;
+            return sorted.size() % 2 == 1 ? sorted.get(middle) : (sorted.get(middle - 1) + sorted.get(middle)) / 2;
+        }
+        private void change(int next, String reason) {
+            if (next != limit) { PolicyCollectionTrace.concurrency(limit, next, reason); limit = next; }
         }
     }
 
@@ -602,7 +666,7 @@ final class CpPolicyParallelCollection {
         }
         Work retry() { return new Work(command, gate, layer, offset, end, 1, accept, failed, inventory, generation); }
     }
-    private record Result(Work work, JsonNode page, RuntimeException error, long elapsed, int bytes) {}
+    private record Result(Work work, JsonNode page, RuntimeException error, long elapsed, int bytes, long readNanos, int allowed) {}
     private static final class Policy {
         final Metadata metadata;
         final String domain;

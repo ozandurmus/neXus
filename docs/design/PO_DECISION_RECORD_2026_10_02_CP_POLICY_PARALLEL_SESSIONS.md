@@ -55,3 +55,39 @@ serial equivalence, changed-only reuse, and session cleanup on failure.
 This local lane may not contact a host/device, deploy or push. Real-MDS
 parallel performance and safety remain unverified until the engineering
 session obtains authorized real-environment evidence.
+
+## Amendment 2026-12-28: one night trial with up to eight sessions
+
+Status: **FROZEN — PO APPROVED** (2026-12-28, in chat).
+
+Question put to the Product Owner, verbatim: "Aynı anda 8 okumayı bu gece Check Point yönetim sunucusunda deneyeyim
+mi?" (May I try 8 reads at the same time on the Check Point management server tonight?) He was told that the number of
+reads drops by itself when the server slows down. Answer, verbatim: "Evet, gece dene" (Yes, try it at night).
+
+Measured with four sessions on 2026-12-28: a page of 100 rules with hit counts takes 19.6 s on average (25-36 s in the
+serial baseline above).
+
+This amends "Safety and result invariants" and "Configuration and disablement" above, including the sentence "No
+automatic increase above four is permitted", only as far as these five points go:
+
+1. `ui2.policy.cp.max-sessions` / `UI2_POLICY_CP_MAX_SESSIONS` accepts 1 to 8. The default stays 4. An invalid value
+   is handled as before.
+2. With a maximum of four or less nothing changes: same start, same steps, same retry.
+3. With a maximum above four the steps are 2, 4, 8, never more than the maximum. The step above four is taken only
+   when the pages read at four give a baseline: the median duration of at least 12 successful access-rule pages with
+   the full page size, read with hit counts while four were allowed. The existing rule of three successive successful
+   reads under 60 seconds still applies to every step.
+4. Above four, when the median of the last eight such pages is more than 1.5 times the baseline, the run goes back to
+   four and stays there. A timeout, session error or "too many" halves as before, and after that the run never goes
+   above four again. Short pages, NAT pages, object pages and pages without hit counts do not count. A run that reads
+   no hit counts therefore never goes above four.
+5. Each change of the number is logged as counts with a fixed reason (`RAMP`, `SLOWER_THAN_AT_FOUR`, `PRESSURE`), on
+   the way back with both medians in milliseconds. At the end of a run one line gives the highest number of reads in
+   flight, the pages read and the median page time at four and above four.
+
+Sessions above four are opened only when the limit first goes above four; after a step back they stay open and issue no
+reads until the run closes them. Commands, parameters, page size, timeouts, frequency and the limit of one run per
+source are unchanged.
+
+This is **one trial at night**. The default stays 4 until the Product Owner decides on the measured result. Real-MDS
+performance and safety above four sessions are unverified until then.
