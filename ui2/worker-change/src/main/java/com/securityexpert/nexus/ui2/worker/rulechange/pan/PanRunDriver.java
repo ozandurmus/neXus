@@ -344,11 +344,14 @@ public final class PanRunDriver implements VendorDriver {
                 case Reply.NotSent<Void> notSent -> throw RunStop.stopped(notSent.reason());
                 case Reply.Unclear<Void> unclear -> frame.lockHeld(true);
             }
-            if (!ownLockListed(group)) {
+            // One read of the configuration locks answers both questions of step 2: ours is listed, no foreign one
+            // covers the group (speed note 2026-12-29; the commit locks are read right after, as before).
+            List<PanLock> configLocks = locks(group, false);
+            if (configLocks.stream().noneMatch(lock -> own(lock, group))) {
                 throw RunStop.unclear("OUR_LOCK_NOT_LISTED");
             }
             frame.settled();
-            boolean foreign = locks(group, false).stream().anyMatch(lock -> covers(lock, group) && !own(lock, group))
+            boolean foreign = configLocks.stream().anyMatch(lock -> covers(lock, group) && !own(lock, group))
                     || locks(group, true).stream()
                             .anyMatch(lock -> covers(lock, group) && !lock.holder().equals(session.account()));
             if (foreign) {

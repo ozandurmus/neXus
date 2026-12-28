@@ -14,6 +14,7 @@ import java.util.ArrayList;
 import java.util.HexFormat;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
@@ -311,6 +312,48 @@ class CpRunDriverTest {
             }
         }
         assertEquals(2_000, manager.running(layer).stream().filter(rule -> !rule.enabled()).count());
+    }
+
+    /**
+     * Speed note 2026-12-29 (RULE_CHANGE_JOBS_SPEED_2026_12_29.md): a disable of 50 rules in five layers of one policy
+     * package sends exactly these requests. Before that note the package was read once per layer (5); now once (1). Every
+     * per-rule read, write and proof of contract section 6.2 is still there: three reads and one write per rule.
+     */
+    @Test
+    void aDisableOfFiftyRulesInFiveLayersOfOnePackageReadsThePackageOnce() {
+        List<String> layers = IntStream.rangeClosed(1, 5).mapToObj(n -> manager.layer(DOMAIN, "Speed-" + n)).toList();
+        manager.policyPackage(DOMAIN, "Standard", Stream.concat(Stream.of(layer), layers.stream())
+                .toArray(String[]::new));
+        List<ApprovedRule> approved = new ArrayList<>();
+        for (int l = 0; l < layers.size(); l++) {
+            for (int n = 1; n <= 10; n++) {
+                String name = "speed-" + (l + 1) + "-" + n;
+                approved.add(approval(DOMAIN, layers.get(l), manager.rule(layers.get(l), "Servers", name), name));
+            }
+        }
+        ApprovedJob job = new ApprovedJob("job-1", Action.DISABLE, RuleChangeVendor.CHECK_POINT, "manager-1",
+                "credential-1", new Settings(Optional.of("Disabled by job-1"), false,
+                        TestTimeouts.scaled(Duration.ofSeconds(60)), 5),
+                Optional.empty(), List.of(new ApprovedBatch(1, DOMAIN, approved)));
+        int before = manager.requests().size();
+
+        assertEquals(JobStatus.DONE, run(job));
+
+        Map<RuleChangeRequestKind, Long> sent = manager.kinds().subList(before, manager.kinds().size()).stream()
+                .filter(kind -> kind != RuleChangeRequestKind.CP_SHOW_TASK)
+                .collect(Collectors.groupingBy(kind -> kind, Collectors.counting()));
+        assertEquals(Map.of(RuleChangeRequestKind.CP_LOGIN, 2L, RuleChangeRequestKind.CP_LOGOUT, 2L,
+                RuleChangeRequestKind.CP_SHOW_PACKAGE, 1L, RuleChangeRequestKind.CP_SHOW_RULEBASE, 5L,
+                RuleChangeRequestKind.CP_SHOW_RULE, 150L, RuleChangeRequestKind.CP_DISABLE, 50L,
+                RuleChangeRequestKind.CP_PUBLISH, 1L), sent);
+        assertEquals(211L, sent.values().stream().mapToLong(Long::longValue).sum(),
+                "215 before the speed note: one package read per layer");
+        for (ApprovedRule rule : approved) {
+            assertEquals(RuleStatus.PROVEN, records.rule("job-1", 1, rule.uid()), rule.name());
+        }
+        for (String uid : layers) {
+            assertTrue(manager.running(uid).stream().noneMatch(CheckPointSimulator.Rule::enabled));
+        }
     }
 
     // ---- what is skipped ------------------------------------------------------------------------------------------

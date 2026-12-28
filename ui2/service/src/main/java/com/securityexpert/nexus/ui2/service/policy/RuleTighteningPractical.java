@@ -59,8 +59,8 @@ final class RuleTighteningPractical {
         LAST_WEEK_DAYS = 7, SHORTEST_PREFIX = 16, MERGE_PERCENT = 25, MERGE_SMALL = 50, REPLAY_LOG_DAYS = 45, MOST_VALUES = 50;
     /** A source is scanning on a day when it reached this many distinct destinations, or this many distinct ports, on that day. */
     static final int SCAN_DESTINATIONS = 50, SCAN_PORTS = 50;
-    /** The thresholds of the fewest-rules level (amendment of the same record): /24 is the largest network it writes itself. */
-    static final int FEWEST_ADDRESS_COUNT = 3, FEWEST_SHORTEST_PREFIX = 24;
+    /** The thresholds of the fewest-rules level (amendments of the same record): /16 is the largest network it writes itself. */
+    static final int FEWEST_ADDRESS_COUNT = 3, FEWEST_SHORTEST_PREFIX = 16;
     /** When two rules may be merged: at most {@code percent} unobserved, or at most {@code few} while no more than {@code fewPercent}. */
     record Bounds(int percent, int few, int fewPercent) {}
     static final Bounds SIMILAR = new Bounds(MERGE_PERCENT, MERGE_SMALL, 50), WIDE = new Bounds(75, 500, 75);
@@ -349,7 +349,7 @@ final class RuleTighteningPractical {
 
     /**
      * Side, network, opposite value and service of a relation whose address on that side could be written as its network: a known
-     * network of at most /24, not switched off, and wholly inside the broad rule. Null otherwise.
+     * network of at most /16, not switched off, and wholly inside the broad rule. Null otherwise.
      */
     private static List<Long> group(Flow flow, int side, Context context, Map<List<Long>, Boolean> usable) {
         long value = side == 0 ? flow.source() : flow.destination();

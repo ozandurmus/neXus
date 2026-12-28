@@ -328,8 +328,7 @@ class RuleTighteningPracticalTest {
     }
 
     @Test void aNetworkIsWrittenByFewestRulesOnlyWithinItsBounds() {
-        for (Log log : List.of(servers(2, 24), servers(3, 23)))
-            assertEquals("0", level(log.run(), "FEWEST").get("unobservedCombinations"));
+        assertEquals("0", level(servers(2, 24).run(), "FEWEST").get("unobservedCombinations"));
         for (String id : new String[]{"CHANGING_ADDRESSES:198.18.0.0/24", "CHANGING_ADDRESSES"}) {
             var off = servers(3, 24);
             off.off.add(id);
@@ -354,6 +353,30 @@ class RuleTighteningPracticalTest {
         var fewest = level(log.run(), "FEWEST");
         assertEquals(List.of("198.51.100.0/24"), list(fewest, "rules").get(0).get("source"));
         assertEquals("253", fewest.get("unobservedCombinations"));
+    }
+
+    /** Three sources of one network of {@code prefix}, in different /24 parts of it, reach one server with one service. */
+    private static Log branch(int prefix) {
+        var log = new Log();
+        for (long source : new long[]{SERVERS + 1, SERVERS + 257, SERVERS + 769}) {
+            log.row(source, TARGET, 443, 0, 20);
+            log.networks.put(source, new Network(SERVERS, prefix, false, "branch"));
+        }
+        return log;
+    }
+
+    @Test void fewestRulesWritesALargerKnownNetwork() {
+        var fewest = level(branch(22).run(), "FEWEST");
+        assertEquals(List.of(), fewest.get("reasons"));
+        assertEquals(List.of("198.18.0.0/22"), list(fewest, "rules").get(0).get("source"));
+        assertEquals("1021", fewest.get("unobservedCombinations"));
+    }
+
+    @Test void fewestRulesWritesNoNetworkWiderThanSixteenBits() {
+        var fewest = level(branch(15).run(), "FEWEST");
+        assertEquals(List.of(), fewest.get("reasons"));
+        assertEquals(3, ((List<?>) list(fewest, "rules").get(0).get("source")).size());
+        assertEquals("0", fewest.get("unobservedCombinations"));
     }
 
     /** {@code pairs} sources that each reach a server of their own. */
