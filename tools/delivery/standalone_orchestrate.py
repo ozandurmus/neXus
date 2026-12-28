@@ -37,6 +37,8 @@ Usage:
     already runs a commit that differs from this branch in frontend/documentation paths alone; anything ambiguous
     takes the full path. The ship prints the chosen path and why (`ship_path`). `classify --branch B
     [--check-deployed]` prints the same decision without shipping.
+    E2e-runner-only changes (ui2/frontend/e2e, plus documentation, tooling and test sources) roll out no workload: the
+    deploy still builds the e2e runner image, so the production e2e and the nightly CronJob run the new specs.
     Diff-driven deploy targets (Fable module-independence review 2026-12-02, step 1): every other code ship rolls out
     only the workloads its change reaches, read from ui2/MODULE_MAP.yaml (`deploy_plan`): the union of the changed
     modules' deploy_targets, the service whenever a UI folder or a service package changed, every target for a shared
@@ -634,7 +636,9 @@ def _deploy(skip_security: str | None = None, targets: tuple[str, ...] | None = 
     if skip_security is None and not security_passed and not not_configured:
         raise SystemExit("security gate success missing; ship stopped before configuration sync")
     if targets is not None and "configuration" not in targets:
-        print(json.dumps({"deploy": "ok", "summary": [t[:160] for t in tail], "targets": list(targets),
+        # The runner-image-only build names a target that run_build.sh drops: nothing was rolled.
+        rolled = [] if targets == E2E_IMAGE_ONLY_TARGETS and not packet_analysis_image else list(targets)
+        print(json.dumps({"deploy": "ok", "summary": [t[:160] for t in tail], "targets": rolled,
                           "configuration": "not part of this deploy; keeps its image"}))
         return
     if targets is not None and "service" not in targets:
@@ -790,6 +794,15 @@ FRONTEND_TREE_PREFIXES = ("ui2/frontend/src/", "ui2/frontend/tests/", "ui2/front
 FRONTEND_EXTENSIONS = (".ts", ".tsx", ".mts", ".mjs", ".css", ".json", ".svg", ".png", ".jpg", ".jpeg", ".webp", ".woff2")
 FRONTEND_FORBIDDEN_SEGMENTS = ("node_modules", "dist", ".git")
 FRONTEND_DEPLOY_TARGETS = ("service",)
+# The e2e runner's own sources. No workload image has them: ui2/Containerfile's build stages copy them (the build's tsc
+# type-checks them) but its final stage takes only the jar and project/*.json. The runner image
+# (ui2/frontend/Dockerfile.e2e) copies them. A change of only these rolls nothing (D20261228-10 and -06 restarted the
+# service for them).
+E2E_RUNNER_PREFIX = "ui2/frontend/e2e/"
+# The runner image is built only inside a deploy (deploy/ui2-image-build/run_build.sh: context stream, service image,
+# security gate, runner image). Naming packet-analysis while no engine image is built makes run_build.sh drop it, which
+# leaves no target to roll out.
+E2E_IMAGE_ONLY_TARGETS = ("packet-analysis",)
 # Every rollout target, in hosta_deploy.sh's default order (= ui2/MODULE_MAP.yaml all_deploy_targets; a test pins both).
 ALL_DEPLOY_TARGETS = ("service", "worker", "configuration", "compliance", "policy", "backup", "script-runner",
                       "change", "packet-analysis")
@@ -1063,7 +1076,9 @@ def deploy_plan(paths: list[str], module_map=None) -> dict:
     {"all": bool, "targets": tuple in all_deploy_targets order (may be empty: documentation and test sources reach no
     workload), "modules": [...], "why": str, "no_runtime": bool}. "all" (every target) for an unmapped or shared path,
     an unusual path, no paths, or an unreadable map: fail closed. "no_runtime" is True when every path reaches no
-    runtime workload (is_no_runtime_path; the image-baked project files do reach the service), so nothing is deployed."""
+    runtime workload (is_no_runtime_path; the image-baked project files do reach the service), so nothing is deployed.
+    "e2e_only" (only present when True): the change has e2e runner sources and nothing else in it reaches a workload, so
+    only the runner image is built. It reads paths alone; the ship drops it for a link (classify_change)."""
     def everything(why):
         return {"all": True, "targets": tuple(getattr(module_map, "all_targets", ())), "modules": [], "why": why}
     if module_map is None:
@@ -1074,9 +1089,12 @@ def deploy_plan(paths: list[str], module_map=None) -> dict:
     if not paths:
         return everything("no changed paths")
     targets, modules, runtime = set(), set(), 0
+    runner_sources, other_sources = False, False
     for path in paths:
         if not path or path.startswith("/") or "\\" in path or any(part in ("", ".", "..") for part in path.split("/")):
             return everything("unusual path: " + path[:80])
+        runner = path.startswith(E2E_RUNNER_PREFIX) and is_frontend_path(path)
+        runner_sources = runner_sources or runner
         if path in IMAGE_BAKED_PROJECT_FILES or path.startswith(IMAGE_BAKED_PROJECT_PREFIXES) \
                 or path.startswith("docs/design/ui2_mockups/"):
             targets |= set(module_map.ui_targets)        # baked into the image the service serves
@@ -1092,9 +1110,15 @@ def deploy_plan(paths: list[str], module_map=None) -> dict:
             return everything("shared path (module %s): %s" % (rule.module, path[:120]))
         modules.add(rule.module)
         targets |= module_map.deploy_targets_of(path, rule)
+        # Under e2e/ only a runner source counts; an unknown kind of file there rolls as before.
+        other_sources = other_sources or not (
+            runner or (pretest_scope.is_test_only(path) and not path.startswith(E2E_RUNNER_PREFIX)))
     ordered = module_map.ordered(targets)
-    return {"all": False, "targets": ordered, "modules": sorted(modules), "no_runtime": runtime == 0,
+    plan = {"all": False, "targets": ordered, "modules": sorted(modules), "no_runtime": runtime == 0,
             "why": "modules %s reach %s" % (",".join(sorted(modules)) or "-", ",".join(ordered) or "no workload")}
+    if runner_sources and not ordered and not other_sources:
+        plan["e2e_only"] = True
+    return plan
 
 
 def parse_module_state(listing: str) -> tuple[dict, dict]:
@@ -1212,7 +1236,7 @@ def failed_e2e_specs(output: str, limit: int = 40) -> list[str]:
 def select_deploy_targets(plan: dict, commit: str) -> dict:
     """The rollout of one ship: {"all": bool, "targets": tuple, "why": str}. Every target when the plan says so or the
     fleet's state cannot be read; otherwise the plan, plus what settle_targets adds; the service alone when nothing
-    in the change reaches a workload (test sources only)."""
+    in the change reaches a workload (test sources only). An e2e-runner-only change rolls nothing ("e2e_image")."""
     try:
         module_map = _module_map()
     except ValueError as error:
@@ -1220,6 +1244,10 @@ def select_deploy_targets(plan: dict, commit: str) -> dict:
     everything = {"all": True, "targets": module_map.all_targets}
     if plan["all"]:
         return dict(everything, why=plan["why"])
+    if plan.get("e2e_only"):
+        # As for no runtime path below: no probe, no rollout; only the runner image is new.
+        return {"all": False, "targets": (), "e2e_image": True,
+                "why": "e2e runner sources only: the runner image is built, no workload is rolled"}
     if plan.get("no_runtime"):
         # PO 2026-12-05: nothing in the change is in an image, so no module is rolled (and the host is not probed);
         # a workload that is behind from an earlier ship is caught up by the next runtime deploy (settle_targets).
@@ -2202,6 +2230,8 @@ def _ship(args: argparse.Namespace) -> int:
     else:
         verdict = _change_verdict(branch)
         module_plan = deploy_plan(verdict["paths"])
+        if "irregular_file" in verdict["classes"]:
+            module_plan.pop("e2e_only", None)       # a link or an odd mode is not a plain e2e source: roll as before
         e2e_selection = module_affinity.e2e_select(verdict["paths"])
         if verdict["kind"] == "docs_only":
             fast_path = True
@@ -2227,7 +2257,8 @@ def _ship(args: argparse.Namespace) -> int:
                 print(json.dumps({
                     "fast_path": "frontend", "files": len(verdict["paths"]), "frontend_files": verdict["frontend_files"],
                     "privacy_gate": "pass", "gitleaks": secret_scan, "preview": "kept", "early_pr": True,
-                    "deploy_targets": list(FRONTEND_DEPLOY_TARGETS), "packet_analysis_image": "skipped",
+                    "deploy_targets": [] if module_plan.get("e2e_only") else list(FRONTEND_DEPLOY_TARGETS),
+                    "packet_analysis_image": "skipped",
                     "other_modules": detail,
                 }), flush=True)
                 print(json.dumps({"ship_path": "frontend", "why": verdict["why"]}), flush=True)
@@ -2268,7 +2299,10 @@ def _ship(args: argparse.Namespace) -> int:
             body += ("\nDocs-only change (every changed path is documentation or project-state text): the isolated "
                      "preview, the image build and the production deploy were skipped by design; the privacy gate and "
                      "the GitHub checks gate the merge.\n")
-        if frontend_path:
+        if module_plan.get("e2e_only"):
+            body += ("\nE2e-runner-only change (nothing but ui2/frontend/e2e reaches an image): the e2e runner image is "
+                     "rebuilt and no workload is rolled out.\n")
+        elif frontend_path:
             body += ("\nFrontend-only change (every changed path is frontend source, tests or e2e under ui2/frontend, or "
                      "documentation): tsc, vitest, the isolated preview e2e, GitHub's checks (including the Java "
                      "suites), the rollback snapshot, the security gate on the service image and the production e2e all "
@@ -2378,13 +2412,16 @@ def _ship(args: argparse.Namespace) -> int:
     # Only the rollout waits for its slot at a job window start (PO decision record 2026-12-02 (2)); the merge never holds.
     _rollout_slot_wait()
     deploy_started = time.monotonic()
-    if frontend_path:
+    if frontend_path and not module_plan.get("e2e_only"):
         _log_deploy_targets(FRONTEND_DEPLOY_TARGETS, len(ALL_DEPLOY_TARGETS), "frontend fast path: " + module_plan["why"])
         _deploy(skip_security, targets=FRONTEND_DEPLOY_TARGETS, packet_analysis_image=False)
     else:
         # Probed now, under the deploy lock: the fleet state the rollout starts from, not the one before the preview.
         selection = select_deploy_targets(module_plan, ship_commit)
-        if selection.get("none"):
+        if selection.get("e2e_image"):
+            _log_deploy_targets((), len(ALL_DEPLOY_TARGETS), selection["why"])
+            _deploy(skip_security, targets=E2E_IMAGE_ONLY_TARGETS, packet_analysis_image=False)
+        elif selection.get("none"):
             # PO 2026-12-05: no path of the change is in an image; nothing is rolled. The production e2e below still runs.
             _log_deploy_targets((), len(ALL_DEPLOY_TARGETS), selection["why"])
             merged_commit = _git("rev-parse", "HEAD")

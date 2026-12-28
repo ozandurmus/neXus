@@ -14,7 +14,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import module_deploy as deploy  # noqa: E402
 import standalone_orchestrate as sa  # noqa: E402
 from delivery_ops_support import OPS, OpsEnv  # noqa: E402
-from tools.tests.test_frontend_fast_path import ship_args, ship_doubles, text  # noqa: E402
+from tools.tests.test_frontend_fast_path import deploy_doubles, raw, ship_args, ship_doubles, text  # noqa: E402
 from tools.tests.test_ship_speed_1117 import run_main  # noqa: E402
 
 sys.path.insert(0, str(OPS))
@@ -115,6 +115,90 @@ def test_the_host_tree_refresh_is_true_only_when_the_tree_reaches_the_commit(mon
     monkeypatch.setattr(sa.subprocess, "run", lambda a, **k: (_ for _ in ()).throw(OSError()))
     assert sa._refresh_host_tree(commit) is False
     assert sa._refresh_host_tree("short") is False
+
+
+# ------------------------------------------------------------- e2e runner sources only: no workload is rolled
+
+E2E_SPEC = "ui2/frontend/e2e/screens.spec.ts"
+E2E_JSON = "ui2/frontend/e2e/latency-allowlist.json"
+E2E_WHY = "e2e runner sources only: the runner image is built, no workload is rolled"
+E2E_DEPLOY = ((None,), {"targets": ("packet-analysis",), "packet_analysis_image": False})
+
+
+@pytest.mark.parametrize("paths", [
+    [E2E_JSON], [E2E_SPEC, E2E_JSON],
+    [E2E_JSON, "ui2/frontend/tests/e2eLatency.test.ts", "ui2/frontend/tests/setup.ts", "tools/tests/test_x.py",
+     "docs/x.md", WORKER_POLICY_TEST],
+])
+def test_a_change_of_only_e2e_runner_sources_rolls_no_workload_and_probes_nothing(monkeypatch, paths):
+    monkeypatch.setattr(sa, "_module_state", lambda: pytest.fail("no probe for an e2e-only change"))
+    plan = sa.deploy_plan(paths)
+    assert plan["e2e_only"] is True and plan["targets"] == () and plan["all"] is False
+    assert sa.select_deploy_targets(plan, "a" * 40) == {"all": False, "targets": (), "e2e_image": True, "why": E2E_WHY}
+
+
+@pytest.mark.parametrize("other", [
+    "ui2/frontend/src/screens/PolicyScreen.tsx", WORKER_POLICY, MIGRATION, "project/backlog.json",
+    "ui2/frontend/Dockerfile.e2e", "ui2/frontend/playwright.config.ts", "ui2/frontend/package.json",
+    "ui2/frontend/package-lock.json", "ui2/frontend/e2e/unknown.sh", "unknown-root-file",
+])
+def test_e2e_sources_mixed_with_any_other_runtime_path_are_not_e2e_only(other):
+    assert "e2e_only" not in sa.deploy_plan([E2E_SPEC, other])
+
+
+def test_the_runner_image_has_the_e2e_sources_and_the_service_image_does_not():
+    runner = (ROOT / "ui2/frontend/Dockerfile.e2e").read_text()
+    assert "COPY e2e/ ./e2e/" in runner
+    final = (ROOT / "ui2/Containerfile").read_text().split("openjdk-21-runtime@", 1)[1]
+    copies = [line for line in final.splitlines() if line.startswith("COPY ")]
+    assert copies and not any("frontend" in line for line in copies)
+
+
+def test_the_build_script_still_builds_the_runner_image_when_no_target_is_left():
+    build = (ROOT / "deploy/ui2-image-build/run_build.sh").read_text()
+    pruned = build.index('if [ -z "$PA_IMAGE" ]')
+    nothing = build.index('if [ -z "$NEXUS_DEPLOY_TARGETS" ]; then')
+    assert pruned < nothing < build.index('python3 "$REPO/tools/delivery/module_deploy.py" --targets')
+    assert build.index('hosta_e2e_image.py" start') < pruned
+    assert build.rindex('hosta_e2e_image.py" ensure') > nothing
+    assert sa.E2E_IMAGE_ONLY_TARGETS == ("packet-analysis",)
+
+
+@pytest.mark.parametrize("paths", [(E2E_SPEC,), (E2E_JSON, "tools/tests/test_x.py")])
+def test_an_e2e_only_ship_builds_the_runner_image_rolls_nothing_and_still_runs_the_e2e(monkeypatch, capsys, paths):
+    events, deploys = [], []
+    ship_doubles(monkeypatch, text(*paths), events, deploys=deploys)
+    monkeypatch.setattr(sa, "_module_state", lambda: pytest.fail("no probe for an e2e-only change"))
+    monkeypatch.setattr(sa, "_refresh_host_tree", lambda commit: pytest.fail("the deploy updates the tree"))
+    assert sa._ship(ship_args()) == 0
+    assert deploys == [E2E_DEPLOY]
+    out = capsys.readouterr().out
+    assert "DEPLOY_TARGETS 0/9  | " + E2E_WHY in out.splitlines()
+    assert '"deploy_targets": ["service"]' not in out
+    assert any("tools/e2e/hosta_e2e.sh" in e for e in events)
+
+
+@pytest.mark.parametrize("modes", [("100644", "120000"), ("100644", "100755")])
+def test_a_link_or_odd_mode_under_e2e_rolls_as_before(monkeypatch, capsys, modes):
+    events, deploys = [], []
+    ship_doubles(monkeypatch, raw((*modes, E2E_SPEC)), events, deploys=deploys)
+    monkeypatch.setattr(sa, "_module_state", lambda: (None, "host probe failed"))
+    assert sa._ship(ship_args()) == 0
+    assert deploys == [((None,), {})]                 # unreadable fleet: every target, as before
+    assert E2E_WHY not in capsys.readouterr().out
+
+
+def test_the_runner_image_only_deploy_builds_no_side_image_and_reports_no_target(monkeypatch, tmp_path, capsys):
+    sys.path.insert(0, str(ROOT))
+    calls, ssh_calls = [], []
+    deploy_doubles(monkeypatch, tmp_path, calls, ssh_calls)
+    sa._deploy(None, targets=sa.E2E_IMAGE_ONLY_TARGETS, packet_analysis_image=False)
+    argv, kwargs = calls[0]
+    assert argv == ["bash", "tools/delivery/hosta_deploy.sh", "--targets", "packet-analysis"]
+    assert kwargs["env"]["NEXUS_BUILD_PACKET_ANALYSIS_IMAGE"] == "0"
+    assert kwargs["env"]["NEXUS_BUILD_SCRIPT_EXEC_IMAGE"] == "0"
+    assert ssh_calls == []                                                    # configuration keeps its image
+    assert '"targets": []' in capsys.readouterr().out
 
 
 # ------------------------------------------------------------------------------------------ 5. module e2e off

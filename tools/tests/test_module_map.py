@@ -253,12 +253,12 @@ def test_per_rule_targets_script_runner_cli_sanitizer_and_packet_analysis():
 
 
 def test_test_sources_docs_and_baked_project_files():
-    # Test-only paths, docs and tooling are no-runtime (PO 2026-12-05); an e2e spec is mapped with no target, so it
-    # still counts as a runtime path that reaches no workload (the service is rolled alone then).
+    # Test-only paths, docs and tooling are no-runtime (PO 2026-12-05); an e2e spec is mapped with no target but is in
+    # the e2e runner image, so the plan is marked e2e_only (that image is built, no workload is rolled).
     assert sa.deploy_plan([WORKER_POLICY_TEST, "ui2/frontend/tests/PolicyScreen.test.tsx",
                            "ui2/frontend/e2e/policy.spec.ts", "CURRENT_STATE.md", "project/QUEUE.md"]) == {
         "all": False, "targets": (), "modules": ["platform-shared"], "no_runtime": False,
-        "why": "modules platform-shared reach no workload"}
+        "why": "modules platform-shared reach no workload", "e2e_only": True}
     assert sa.deploy_plan(["project/backlog.json", "docs/design/X.md"])["targets"] == ("service",)
     assert sa.deploy_plan(["project/archive/build_history_2026.json"])["targets"] == ("service",)
 
@@ -397,8 +397,9 @@ def test_select_deploy_targets_fails_closed(monkeypatch):
     monkeypatch.setattr(sa, "_plan_since", lambda commit, target: nothing_since(commit))
     assert sa.select_deploy_targets(sa.deploy_plan([WORKER_POLICY]), NEW) == {
         "all": False, "targets": ("policy",), "why": "modules policy reach policy"}
-    spec_only = sa.select_deploy_targets(sa.deploy_plan(["ui2/frontend/e2e/policy.spec.ts"]), NEW)
-    assert spec_only["targets"] == ("service",) and "no workload reached" in spec_only["why"]
+    # A test helper outside e2e is in no image either, but is not the runner's: the service is rolled alone, as before.
+    helper_only = sa.select_deploy_targets(sa.deploy_plan(["ui2/frontend/tests/setup.ts"]), NEW)
+    assert helper_only["targets"] == ("service",) and "no workload reached" in helper_only["why"]
     # PO 2026-12-05: a change with no runtime path rolls nothing and does not even probe the host.
     monkeypatch.setattr(sa, "_module_state", lambda: pytest.fail("no probe for a no-runtime plan"))
     tests_only = sa.select_deploy_targets(sa.deploy_plan([WORKER_POLICY_TEST]), NEW)
