@@ -26,37 +26,40 @@ class CpScheduledPolicyRequestSchemaTest {
                 Ui2Rows.insertDevice(db, "source-1", credential, "ENROLLED");
             }
             var jobs = new JooqJobRecordDao(tx, JobWindowTestPolicy.PERMISSIVE);
-            String[][] cases = {
-                {"job-scheduled", "run-scheduled", PolicyCollectionRepository.SCHEDULED_REFRESH_ACTOR, "true"},
-                {"job-operator", "run-operator", "synthetic-operator", "true"},
-                {"job-manual", "run-manual", PolicyCollectionRepository.SCHEDULED_REFRESH_ACTOR, "false"}};
-            for (String[] c : cases) {
-                new AuditedTransactionBoundary(tx).inTransaction("synthetic-actor", "discovery_run_start", db -> {
-                    db.execute("insert into discovery_run(run_id, vendor, management_address, credential_reference_id, "
-                        + "requested_by_actor_fingerprint, state, started_at, finished_at) values ({0}, 'check_point', '192.0.2.10', {1}, {2}, "
-                        + "'FINISHED', now(), now())", c[1], credential, c[2]);
-                    return null;
-                });
-                assertTrue(jobs.insertRequestedIfAbsentForRun(c[0], c[0], "cp_policy_collect", c[1], "read",
-                    "cp_policy_collect", "synthetic-actor", "policy_collect").isPresent());
-                new AuditedTransactionBoundary(tx).inTransaction("synthetic-actor", "policy_collect", db -> {
-                    db.execute("insert into policy_collection_request(job_id, source_id, domain_ref, automatic, mode) "
-                        + "values ({0}, 'source-1', '', {1}, 'CHANGED_ONLY')", c[0], Boolean.parseBoolean(c[3]));
-                    return null;
-                });
-            }
+            queue(tx, jobs, credential, "job-scheduled", "run-scheduled", PolicyCollectionRepository.SCHEDULED_REFRESH_ACTOR, true);
+            queue(tx, jobs, credential, "job-manual", "run-manual", PolicyCollectionRepository.SCHEDULED_REFRESH_ACTOR, false);
             var repository = new PolicyCollectionRepository(tx);
             var scheduled = repository.request("job-scheduled").orElseThrow();
             assertTrue(scheduled.scheduled()); assertFalse(scheduled.throttledAutomatic());
-            var operator = repository.request("job-operator").orElseThrow();
-            assertFalse(operator.scheduled()); assertTrue(operator.throttledAutomatic());
             var manual = repository.request("job-manual").orElseThrow();
             assertFalse(manual.scheduled(), "a manual request is never scheduled"); assertFalse(manual.throttledAutomatic());
             assertTrue(repository.request("job-missing").isEmpty());
             // The scheduled run is admitted twice inside six hours (back-to-back windows); another automatic run is not.
             assertTrue(repository.beginDomain(scheduled, "domain-1"));
             assertTrue(repository.beginDomain(scheduled.withLease(2), "domain-1"));
+            // Queued after those reads, as one job per source at a time does: a stamp made after a job was submitted
+            // counts as that job's own, so an earlier submit would not be throttled.
+            queue(tx, jobs, credential, "job-operator", "run-operator", "synthetic-operator", true);
+            var operator = repository.request("job-operator").orElseThrow();
+            assertFalse(operator.scheduled()); assertTrue(operator.throttledAutomatic());
             assertFalse(repository.beginDomain(operator, "domain-1"));
         }
+    }
+
+    private static void queue(JooqTransactionBoundary tx, JooqJobRecordDao jobs, String credential, String jobId, String runId,
+            String requester, boolean automatic) {
+        new AuditedTransactionBoundary(tx).inTransaction("synthetic-actor", "discovery_run_start", db -> {
+            db.execute("insert into discovery_run(run_id, vendor, management_address, credential_reference_id, "
+                + "requested_by_actor_fingerprint, state, started_at, finished_at) values ({0}, 'check_point', '192.0.2.10', {1}, {2}, "
+                + "'FINISHED', now(), now())", runId, credential, requester);
+            return null;
+        });
+        assertTrue(jobs.insertRequestedIfAbsentForRun(jobId, jobId, "cp_policy_collect", runId, "read",
+            "cp_policy_collect", "synthetic-actor", "policy_collect").isPresent());
+        new AuditedTransactionBoundary(tx).inTransaction("synthetic-actor", "policy_collect", db -> {
+            db.execute("insert into policy_collection_request(job_id, source_id, domain_ref, automatic, mode) "
+                + "values ({0}, 'source-1', '', {1}, 'CHANGED_ONLY')", jobId, automatic);
+            return null;
+        });
     }
 }
