@@ -53,7 +53,10 @@ final class RuleChangeJobView {
                 item.rulebase(), item.position(), detail.enabled(), action, cell(detail.source()), cell(detail.destination()),
                 cell(detail.service()), detail.hits(), detail.lastHit(), detail.hitsCollectedAt(),
                 detail.alsoInPolicies() == null ? List.of() : detail.alsoInPolicies().stream().map(this::policy).toList(),
-                item.contentDigest(), item.warningClasses(), item.ticked());
+                item.contentDigest(), item.warningClasses(), item.ticked(),
+                names != null || detail.protectedSites() == null ? List.of() : detail.protectedSites().stream()
+                        .map(m -> new RuleChangeJobApi.ProtectedSiteView(m.cell(), m.object(), m.network(), m.location()))
+                        .toList());
     }
 
     /**

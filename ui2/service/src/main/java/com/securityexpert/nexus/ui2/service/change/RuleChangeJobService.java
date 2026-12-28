@@ -19,7 +19,9 @@ import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
 import com.securityexpert.nexus.ui2.persistence.policy.PolicyRuleIndexRepository;
+import com.securityexpert.nexus.ui2.persistence.ipam.IpamNetworkRepository;
 import com.securityexpert.nexus.ui2.persistence.policy.RuleChangeJobRepository;
+import com.securityexpert.nexus.ui2.persistence.rulechange.ProtectedSiteSettingsRepository;
 import com.securityexpert.nexus.ui2.policy.PolicySnapshot;
 import com.securityexpert.nexus.ui2.policy.RuleChangeDigest;
 import com.securityexpert.nexus.ui2.service.privacy.TopologyNamePseudonymizer;
@@ -86,11 +88,30 @@ public final class RuleChangeJobService {
     public RuleChangeJobService(RuleChangeJobRepository jobs, PolicyRuleIndexRepository index,
             Supplier<Map<String, String>> delivery, Function<String, Optional<PolicySnapshot>> policies,
             TopologyNamePseudonymizer names, Supplier<Map<String, String>> hostnames) {
+        this(jobs, index, delivery, policies, names, hostnames, () -> ProtectedSites.NONE);
+    }
+
+    private RuleChangeJobService(RuleChangeJobRepository jobs, PolicyRuleIndexRepository index,
+            Supplier<Map<String, String>> delivery, Function<String, Optional<PolicySnapshot>> policies,
+            TopologyNamePseudonymizer names, Supplier<Map<String, String>> hostnames, Supplier<ProtectedSites> sites) {
         this.hostnames = Objects.requireNonNull(hostnames);
         this.jobs = Objects.requireNonNull(jobs);
-        this.check = new RuleChangeCheck(index, delivery, policies);
+        this.check = new RuleChangeCheck(index, delivery, policies, sites);
         this.policies = policies;
         this.names = names;
+    }
+
+    /**
+     * A service whose checks warn about rules of protected sites: the stored settings and the IPAM list as they are at the
+     * time of each check.
+     */
+    public static RuleChangeJobService withProtectedSites(RuleChangeJobRepository jobs, PolicyRuleIndexRepository index,
+            Supplier<Map<String, String>> delivery, Function<String, Optional<PolicySnapshot>> policies,
+            TopologyNamePseudonymizer names, Supplier<Map<String, String>> hostnames,
+            ProtectedSiteSettingsRepository settings, Supplier<List<IpamNetworkRepository.Network>> networks) {
+        return new RuleChangeJobService(jobs, index, delivery, policies, names, hostnames,
+                () -> settings.current().map(stored -> ProtectedSites.of(stored.locations(), stored.extraNetworks(),
+                        stored.locations().isEmpty() ? List.of() : networks.get())).orElse(ProtectedSites.NONE));
     }
 
     public RuleChangeJobApi.JobList list(boolean masked) {
@@ -125,6 +146,7 @@ public final class RuleChangeJobService {
         if (request == null) throw new Refusal(400, "BODY_REQUIRED", null);
         var before = open(jobId);
         var job = before.job();
+        if (Boolean.TRUE.equals(request.leaveOutProtected())) return leaveOutProtected(before, actor);
         String name = request.name() == null ? job.name() : name(request.name());
         String action = request.action() == null ? job.action() : action(request.action());
         var settings = settings(name, action, request.settings(), job);
@@ -146,6 +168,70 @@ public final class RuleChangeJobService {
                 checked, job.createdAt(), now());
         if (!jobs.replace(after, actor, "rule_change_job_update")) throw new Refusal(409, "CHANGED_MEANWHILE", null);
         return read(jobId, false);
+    }
+
+    /**
+     * Takes the rules of protected sites out of the job, with the lines that repeat them. What stays keeps its check, its
+     * ticks and its proven content, and the job gets a new digest.
+     */
+    private RuleChangeJobApi.JobView leaveOutProtected(RuleChangeJobRepository.Stored before, String actor) {
+        var job = before.job();
+        Set<Integer> left = before.items().stream()
+                .filter(i -> i.partNo() != null && i.warningClasses().contains(RuleChangeCheck.PROTECTED_SITE_NETWORK)
+                        && (RuleChangeCheck.WILL_CHANGE.equals(i.result())
+                                || RuleChangeCheck.NEEDS_A_LOOK.equals(i.result())))
+                .map(RuleChangeJobRepository.Item::lineNo).collect(Collectors.toSet());
+        if (left.isEmpty()) return read(job.jobId(), false);
+        List<RuleChangeJobRepository.Item> items = before.items().stream()
+                .filter(i -> !left.contains(i.lineNo()) && (i.duplicateOf() == null || !left.contains(i.duplicateOf())))
+                .toList();
+        if (items.stream().noneMatch(i -> i.partNo() != null)) {
+            throw new Refusal(409, "ONLY_PROTECTED_RULES", null,
+                    "Every rule of this job is of a protected site, so nothing would be left. Cancel the job instead.");
+        }
+        Set<Integer> partNos = items.stream().map(RuleChangeJobRepository.Item::partNo).filter(Objects::nonNull)
+                .collect(Collectors.toSet());
+        List<RuleChangeJobRepository.Part> parts = before.parts().stream().filter(p -> partNos.contains(p.partNo()))
+                .toList();
+        var smaller = new RuleChangeJobRepository.Job(job.jobId(), job.name(), job.action(), job.state(), job.revision(),
+                job.chosenCandidateId(), job.listMadeAt(), job.tickedClasses(), job.firstBatch(), job.rulesPerCommit(),
+                job.description(), job.afterBatch(), job.commitWaitMinutes(), job.stopAfterFailures(), job.startAt(),
+                job.digest(), items.size(), job.selectedRules(), parts.size(), job.candidatesJson(), job.createdAt(), now(),
+                job.checkedAt(), job.cancelledAt());
+        var after = new RuleChangeJobRepository.Stored(with(smaller, job.tickedClasses(), parts, items), parts, items);
+        if (!jobs.replace(after, actor, "rule_change_job_update")) throw new Refusal(409, "CHANGED_MEANWHILE", null);
+        return read(job.jobId(), false);
+    }
+
+    /**
+     * The items of a job made from an earlier one, judged against the protected sites of now. An item whose stored policy
+     * cannot be read keeps what the earlier job found.
+     */
+    List<RuleChangeJobRepository.Item> markProtected(List<RuleChangeJobRepository.Part> parts,
+            List<RuleChangeJobRepository.Item> items) {
+        ProtectedSites sites = check.currentSites();
+        if (sites.isEmpty() && items.stream()
+                .noneMatch(i -> i.warningClasses().contains(RuleChangeCheck.PROTECTED_SITE_NETWORK))) {
+            return items;
+        }
+        Map<Integer, RuleChangeJobRepository.Part> byNo = parts.stream()
+                .collect(Collectors.toMap(RuleChangeJobRepository.Part::partNo, p -> p));
+        Map<String, Optional<PolicySnapshot>> loaded = new java.util.HashMap<>();
+        return items.stream().map(item -> {
+            var part = byNo.get(item.partNo());
+            var snapshot = loaded.computeIfAbsent(part.policyId(), policies).orElse(null);
+            var matches = check.protectedSites(sites, snapshot, part.target(), item.uid(), item.name());
+            if (matches.isEmpty()) return item;
+            List<String> warnings = new ArrayList<>(item.warningClasses());
+            warnings.remove(RuleChangeCheck.PROTECTED_SITE_NETWORK);
+            if (!matches.get().isEmpty()) warnings.add(RuleChangeCheck.PROTECTED_SITE_NETWORK);
+            var detail = read(item.detailJson(), new TypeReference<RuleChangeCheck.Detail>() { })
+                    .withProtectedSites(matches.get());
+            return new RuleChangeJobRepository.Item(item.lineNo(), item.inputText(), item.kind(), item.result(),
+                    item.reason(), item.duplicateOf(), item.partNo(), item.uid(), item.name(), item.layerUid(), item.layer(),
+                    item.rulebase(), item.position(), item.contentDigest(), List.copyOf(warnings), item.ticked(),
+                    write(detail));
+        }).toList();
     }
 
     /** Ticking a class selects the rules whose every warning class is ticked; nothing else changes. */
@@ -250,7 +336,8 @@ public final class RuleChangeJobService {
 
     static boolean selected(String result, List<String> warnings, List<String> ticked) {
         return RuleChangeCheck.WILL_CHANGE.equals(result)
-                || RuleChangeCheck.NEEDS_A_LOOK.equals(result) && ticked.containsAll(warnings);
+                || RuleChangeCheck.NEEDS_A_LOOK.equals(result) && warnings.stream()
+                        .allMatch(w -> RuleChangeCheck.PROTECTED_SITE_NETWORK.equals(w) || ticked.contains(w));
     }
 
     private static RuleChangeJobRepository.Item withTick(RuleChangeJobRepository.Item i, boolean ticked) {

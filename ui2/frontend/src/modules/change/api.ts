@@ -55,6 +55,13 @@ export type RuleJobAction = "DISABLE" | "DELETE" | "ENABLE" | "CREATE" | "WRITE"
 export type RuleWarningClass =
   | "BLOCKING" | "SHARED" | "OPENS_INLINE_LAYER" | "TRAFFIC_SINCE_LIST" | "STILL_ENABLED" | "STATE_NOT_KNOWN";
 
+/** Why a rule carries PROTECTED_SITE_NETWORK; `location` null: an extra network of the settings. */
+export const PROTECTED_SITE_WARNING = "PROTECTED_SITE_NETWORK";
+export type RuleItemWarning = RuleWarningClass | typeof PROTECTED_SITE_WARNING;
+export interface RuleProtectedSite {
+  readonly cell: "SOURCE" | "DESTINATION"; readonly object: string; readonly network: string; readonly location: string | null;
+}
+
 /** Every field may be left out. `description`: left out means the default text, empty means none. */
 export interface RuleJobSettingsRequest {
   readonly firstBatch?: number; readonly rulesPerCommit?: number; readonly description?: string;
@@ -65,6 +72,8 @@ export interface RuleJobSettingsRequest {
 export interface RuleJobRequest {
   readonly name?: string; readonly action?: RuleJobAction; readonly lines?: readonly string[];
   readonly candidateId?: string; readonly listMadeAt?: string; readonly settings?: RuleJobSettingsRequest;
+  /** Only on a change: takes the rules of protected sites out of the job. */
+  readonly leaveOutProtected?: boolean;
 }
 
 export interface RuleJobSettings {
@@ -97,7 +106,9 @@ export interface RuleJobItem {
   readonly action: string | null; readonly source: RuleJobCell | null; readonly destination: RuleJobCell | null;
   readonly service: RuleJobCell | null; readonly hits: number | null; readonly lastHit: string | null;
   readonly hitsCollectedAt: string | null; readonly alsoInPolicies: readonly string[];
-  readonly contentDigest: string | null; readonly warnings: readonly RuleWarningClass[]; readonly selected: boolean;
+  readonly contentDigest: string | null; readonly warnings: readonly RuleItemWarning[]; readonly selected: boolean;
+  /** Empty or absent when the answer withholds names. */
+  readonly protectedSites?: readonly RuleProtectedSite[];
 }
 
 export interface RuleJobCandidate {

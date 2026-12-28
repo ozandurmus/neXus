@@ -37,6 +37,11 @@ final class RuleChangeCheck {
             TRAFFIC_SINCE_LIST = "TRAFFIC_SINCE_LIST", STILL_ENABLED = "STILL_ENABLED", STATE_NOT_KNOWN = "STATE_NOT_KNOWN";
     static final List<String> WARNING_CLASSES = List.of(BLOCKING, SHARED, OPENS_INLINE_LAYER, TRAFFIC_SINCE_LIST,
             STILL_ENABLED, STATE_NOT_KNOWN);
+    /**
+     * The rule touches a protected site ({@link ProtectedSites}). It is not one of {@link #WARNING_CLASSES}: it neither
+     * leaves a rule out nor needs a tick; the person leaves such rules out with one action.
+     */
+    static final String PROTECTED_SITE_NETWORK = "PROTECTED_SITE_NETWORK";
 
     static final String WILL_CHANGE = "WILL_CHANGE", ALREADY_DISABLED = "ALREADY_DISABLED", NEEDS_A_LOOK = "NEEDS_A_LOOK",
             NOT_FOUND = "NOT_FOUND", FOUND_IN_SEVERAL = "FOUND_IN_SEVERAL", NUMBER_NEEDS_POLICY = "NUMBER_NEEDS_POLICY",
@@ -54,8 +59,17 @@ final class RuleChangeCheck {
 
     /** What the stored policy shows about a rule, kept with the item as it was at the check. */
     record Detail(Boolean enabled, String action, Cell source, Cell destination, Cell service, Long hits, String lastHit,
-            String hitsCollectedAt, List<String> alsoInPolicies) {
-        static final Detail NONE = new Detail(null, null, null, null, null, null, null, null, List.of());
+            String hitsCollectedAt, List<String> alsoInPolicies, List<ProtectedSites.Match> protectedSites) {
+        static final Detail NONE = new Detail(null, null, null, null, null, null, null, null, List.of(), List.of());
+
+        Detail {
+            protectedSites = protectedSites == null ? List.of() : List.copyOf(protectedSites);
+        }
+
+        Detail withProtectedSites(List<ProtectedSites.Match> matches) {
+            return new Detail(enabled, action, source, destination, service, hits, lastHit, hitsCollectedAt,
+                    alsoInPolicies, matches);
+        }
     }
 
     record Part(int partNo, String policyId, String vendor, String managerId, String manager, String target, String policy,
@@ -80,6 +94,7 @@ final class RuleChangeCheck {
     private final PolicyRuleIndexRepository index;
     private final Supplier<Map<String, String>> delivery;
     private final Function<String, Optional<PolicySnapshot>> policies;
+    private final Supplier<ProtectedSites> sites;
 
     /**
      * @param delivery by policy id, whether the manager still delivers it
@@ -87,6 +102,13 @@ final class RuleChangeCheck {
      */
     RuleChangeCheck(PolicyRuleIndexRepository index, Supplier<Map<String, String>> delivery,
             Function<String, Optional<PolicySnapshot>> policies) {
+        this(index, delivery, policies, () -> ProtectedSites.NONE);
+    }
+
+    /** @param sites the protected networks as they are now, read once for each check */
+    RuleChangeCheck(PolicyRuleIndexRepository index, Supplier<Map<String, String>> delivery,
+            Function<String, Optional<PolicySnapshot>> policies, Supplier<ProtectedSites> sites) {
+        this.sites = Objects.requireNonNull(sites);
         this.index = Objects.requireNonNull(index);
         this.delivery = Objects.requireNonNull(delivery);
         this.policies = Objects.requireNonNull(policies);
@@ -112,6 +134,8 @@ final class RuleChangeCheck {
         Map<String, Optional<PolicySnapshot>> loaded = new HashMap<>();
         // One index per stored policy and one of the shared rules: a list of many thousands is not searched rule by rule.
         Map<String, SnapshotIndex> indexes = new HashMap<>();
+        ProtectedSites protectedSites = sites.get();
+        Map<String, ProtectedSites.OfPolicy> protectedIn = new HashMap<>();
         Map<String, Set<String>> holders = panHolders(found);
         Map<String, Part> parts = new LinkedHashMap<>();
         Map<String, Integer> ruleLine = new HashMap<>();
@@ -172,11 +196,20 @@ final class RuleChangeCheck {
                 continue;
             }
             List<String> warnings = warnings(action, rule, inline, shared(match, holders), listMade);
+            // The result word does not count the protected site: such a rule stays in the job until it is left out.
+            boolean plain = warnings.isEmpty();
+            List<ProtectedSites.Match> touched = protectedIn
+                    .computeIfAbsent(place.policyId(), id -> protectedSites.new OfPolicy(snapshot)).matches(rule);
+            if (!touched.isEmpty()) {
+                warnings = new ArrayList<>(warnings);
+                warnings.add(PROTECTED_SITE_NETWORK);
+                warnings = List.copyOf(warnings);
+            }
             // What the run compares with the manager's answer; without it the rule can never be approved.
             String contentDigest = StoredRuleContent.of(snapshot, rule).map(RuleComparison::digest).orElse(null);
             String result = contentDigest == null ? CANNOT_BE_COMPARED
                     : "DISABLE".equals(action) && Boolean.FALSE.equals(rule.enabled()) ? ALREADY_DISABLED
-                    : warnings.isEmpty() ? WILL_CHANGE : NEEDS_A_LOOK;
+                    : plain ? WILL_CHANGE : NEEDS_A_LOOK;
             Part part = parts.computeIfAbsent(place.policyId(), id -> new Part(parts.size() + 1, id, match.vendor(),
                     match.managerId(), match.manager(), match.container(), place.policy(), place.collectedAt(),
                     Boolean.TRUE.equals(place.complete()), place.delivery()));
@@ -192,12 +225,28 @@ final class RuleChangeCheck {
                     contentDigest, warnings, new Detail(rule.enabled(), rule.action(),
                             cell(snapshot, rule.source()), cell(snapshot, rule.destination()), cell(snapshot, rule.service()),
                             hits == null ? null : hits.hits(), hits == null ? null : hits.lastHit(),
-                            hits == null ? null : hits.collectedAt(), alsoIn)));
+                            hits == null ? null : hits.collectedAt(), alsoIn, touched)));
         }
         var candidates = answer.candidates().stream().map(c -> new RuleChangeJobApi.CandidateView(c.candidateId(), c.policyId(),
                 c.vendor(), c.managerId(), c.manager(), c.container(), c.policy(), c.lineCount(), c.complete(), c.delivery()))
                 .toList();
         return new Checked(chosen, List.copyOf(parts.values()), List.copyOf(items), candidates);
+    }
+
+    /**
+     * The protected networks one stored rule touches now, for a job made from an earlier one; empty (no value) when the
+     * stored policy or the rule in it cannot be read.
+     */
+    Optional<List<ProtectedSites.Match>> protectedSites(ProtectedSites current, PolicySnapshot snapshot, String container,
+            String uid, String name) {
+        if (snapshot == null) return Optional.empty();
+        Located located = SnapshotIndex.of(snapshot).locate(container, uid == null ? "" : uid, name);
+        return located == null ? Optional.empty()
+                : Optional.of(current.new OfPolicy(snapshot).matches(located.rule()));
+    }
+
+    ProtectedSites currentSites() {
+        return sites.get();
     }
 
     private static Item unpinned(int line, String text, String kind, String result, String reason, Integer duplicateOf) {
@@ -252,8 +301,12 @@ final class RuleChangeCheck {
         }
 
         Located locate(RuleListResolver.Match match) {
-            String scope = paloAlto ? match.container() : "";
-            return rules.get(match.uid().isEmpty() ? key(scope, "name", match.name()) : key(scope, "uid", match.uid()));
+            return locate(match.container(), match.uid(), match.name());
+        }
+
+        Located locate(String container, String uid, String name) {
+            String scope = paloAlto ? container : "";
+            return rules.get(uid.isEmpty() ? key(scope, "name", name) : key(scope, "uid", uid));
         }
 
         /**

@@ -19,8 +19,8 @@ import { RunWatch } from "./RunWatch";
 import { TakeBackOrder, TakeBackResult } from "./TakeBackParts";
 import { WriteOrder, WriteResult } from "./WriteJobParts";
 import { MOVING_STATES, RUN_STATES, explain } from "./runWords";
-import { CheckFigures, CheckTable, EstimateCard, PolicyChoice, StepBar, WarningTicks, cardSx } from "./RuleJobParts";
-import { ACTION_WORDS, RULE_JOBS_PATH, WARN_LINES, errorText, isRefused, stateWord } from "./ruleChangeModel";
+import { CheckFigures, CheckTable, EstimateCard, PolicyChoice, ProtectedSiteWarning, StepBar, WarningTicks, cardSx } from "./RuleJobParts";
+import { ACTION_WORDS, RULE_JOBS_PATH, WARN_LINES, errorText, isRefused, isTickable, stateWord } from "./ruleChangeModel";
 
 const RUN_POLL_MS = 2000;
 /** The answer holds every rule, so a large job is asked less often. */
@@ -131,7 +131,7 @@ export function RuleJobPage({ jobId, canPrepare }: { readonly jobId: string; rea
     || (state === "WAITING_FOR_PERSON" && !!run?.decisions.includes("CONTINUE")));
   const [cancelWord, confirmWord] = state === "RUNNING" ? ["Stop the job", "Yes, stop before the next request"] : ["Cancel job", "Yes, cancel this job"];
   // A job made from an earlier one carries its rules with their warnings already accepted: ticking would choose anew.
-  const carried = view.items.some((i) => i.selected && i.warnings.some((w) => !view.tickedClasses.includes(w)));
+  const carried = view.items.some((i) => i.selected && i.warnings.some((w) => isTickable(w) && !view.tickedClasses.includes(w)));
   // A job that writes new rules holds an order instead of a checked list.
   const write = view.action === "WRITE";
   const order = view.write ?? null;
@@ -190,6 +190,8 @@ export function RuleJobPage({ jobId, canPrepare }: { readonly jobId: string; rea
       ) : null}
 
       {list ? <>
+        <ProtectedSiteWarning view={view} canLeaveOut={editable && !started} disabled={busy}
+          onLeaveOut={() => void act(() => changeRuleJob(jobId, { leaveOutProtected: true }))} />
         <CheckFigures view={view} />
         {carried ? <Typography sx={{ ...TYPE.body }}>This job holds exactly the rules the earlier job proved, with the warnings accepted there.</Typography>
           : <WarningTicks view={view} disabled={!editable || busy} onTick={(warning, ticked) => void act(() => tickRuleJob(jobId, warning, ticked))} />}

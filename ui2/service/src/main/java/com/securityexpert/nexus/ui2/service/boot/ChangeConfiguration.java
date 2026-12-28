@@ -3,6 +3,7 @@ package com.securityexpert.nexus.ui2.service.boot;
 import java.nio.file.Path;
 import java.time.Clock;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.function.Supplier;
@@ -13,9 +14,11 @@ import org.springframework.context.annotation.Configuration;
 
 import com.securityexpert.nexus.ui2.persistence.TransactionBoundary;
 import com.securityexpert.nexus.ui2.persistence.device.DeviceRepository;
+import com.securityexpert.nexus.ui2.persistence.ipam.IpamNetworkRepository;
 import com.securityexpert.nexus.ui2.persistence.policy.PolicyRuleIndexRepository;
 import com.securityexpert.nexus.ui2.persistence.policy.PolicySnapshotRepository;
 import com.securityexpert.nexus.ui2.persistence.policy.RuleChangeJobRepository;
+import com.securityexpert.nexus.ui2.persistence.rulechange.JooqProtectedSiteSettingsRepository;
 import com.securityexpert.nexus.ui2.persistence.rulechange.RuleChangeCopyStore;
 import com.securityexpert.nexus.ui2.persistence.rulechange.RuleChangeRunRepository;
 import com.securityexpert.nexus.ui2.persistence.rulechange.RuleChangeSettingsRepository;
@@ -47,12 +50,16 @@ public class ChangeConfiguration {
     @Bean
     public RuleChangeJobService ruleChangeJobService(TransactionBoundary transactionBoundary,
             ObjectProvider<PolicyQueryService> policies, ObjectProvider<TopologyNamePseudonymizer> names,
-            ObjectProvider<DeviceRepository> devices) {
-        return new RuleChangeJobService(new RuleChangeJobRepository(transactionBoundary),
+            ObjectProvider<DeviceRepository> devices, ObjectProvider<IpamNetworkRepository> networks) {
+        return RuleChangeJobService.withProtectedSites(new RuleChangeJobRepository(transactionBoundary),
                 new PolicyRuleIndexRepository(transactionBoundary), delivery(transactionBoundary), id -> {
                     var query = policies.getIfAvailable();
                     return query == null ? Optional.empty() : query.find(id);
-                }, names.getIfAvailable(), hostnames(devices));
+                }, names.getIfAvailable(), hostnames(devices),
+                new JooqProtectedSiteSettingsRepository(transactionBoundary), () -> {
+                    var ipam = networks.getIfAvailable();
+                    return ipam == null ? List.of() : ipam.all();
+                });
     }
 
     /** The job made from a narrowing's preview; the Policy screens reach it through the platform interface. */

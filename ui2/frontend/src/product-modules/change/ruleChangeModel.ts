@@ -1,7 +1,10 @@
 /** Rule changes: the words and the small calculations of the screens (design RULE_CHANGE_JOBS_DESIGN_2026_12_26.md). */
 import type { ApiError } from "../../auth/apiClient";
 import { RULE_JOB_MAX_LINES, RULE_JOB_WARN_LINES } from "../../contracts/ruleJobHandover";
-import type { RuleJobCell, RuleJobEstimate, RuleJobItem, RuleWarningClass } from "../../modules/change/api";
+import {
+  PROTECTED_SITE_WARNING, type RuleItemWarning, type RuleJobCell, type RuleJobEstimate, type RuleJobItem, type RuleProtectedSite,
+  type RuleWarningClass,
+} from "../../modules/change/api";
 
 export const MAX_LINES = RULE_JOB_MAX_LINES;
 export const WARN_LINES = RULE_JOB_WARN_LINES;
@@ -39,12 +42,25 @@ export function resultText(item: RuleJobItem): string {
   const word = RESULT_WORDS[item.result] ?? item.result;
   if (item.result === "DUPLICATE_LINE" && item.duplicateOf !== null) return `Same as line ${item.duplicateOf}`;
   const why = item.reason ? REASON_WORDS[item.reason] ?? item.reason : "";
-  const warnings = item.warnings.map((w) => WARNING_WORDS[w]?.title ?? w).join(", ");
+  const warnings = item.warnings.filter(isTickable).map((w) => WARNING_WORDS[w]?.title ?? w).join(", ");
+  const protectedSite = item.warnings.includes(PROTECTED_SITE_WARNING) ? ". Protected site network" : "";
   const detail = why || (item.result === "NEEDS_A_LOOK" ? warnings
     : item.result === "CANNOT_BE_COMPARED" ? "what the stored policy holds cannot be compared with the manager, so it is never changed" : "");
   const tick = item.result === "NEEDS_A_LOOK" && item.selected ? " (included)" : "";
-  return `${word}${detail ? `: ${detail}` : ""}${tick}`;
+  return `${word}${detail ? `: ${detail}` : ""}${tick}${protectedSite}`;
 }
+
+/** A warning that leaves a rule out until ticked. The protected site warning is not one: it has its own action. */
+export const isTickable = (warning: RuleItemWarning): warning is RuleWarningClass => warning !== PROTECTED_SITE_WARNING;
+
+/** The rules of a job that "Leave out" takes away: those that would be changed or could be ticked. */
+export const protectedRules = (items: readonly RuleJobItem[]) => items.filter((i) => i.partNo !== null
+  && i.warnings.includes(PROTECTED_SITE_WARNING) && (i.result === "WILL_CHANGE" || i.result === "NEEDS_A_LOOK"));
+
+export const leaveOutLabel = (count: number) => `Leave out the ${count} ${count === 1 ? "rule" : "rules"} of protected sites`;
+
+export const protectedSiteText = (site: RuleProtectedSite) =>
+  `${site.cell === "SOURCE" ? "source" : "destination"} ${site.object} is in ${site.network} (${site.location ?? "extra network"})`;
 
 export const WARNING_WORDS: Readonly<Record<RuleWarningClass, { readonly title: string; readonly sentence: string }>> = {
   BLOCKING: { title: "Blocking rule", sentence: "These rules block or reject traffic, so changing them can let that traffic through." },
@@ -99,6 +115,7 @@ const ERRORS: Readonly<Record<string, string>> = {
   ACTION_NOT_SUPPORTED: "Choose Disable or Delete.", TIME_NOT_READABLE: "That date or time cannot be read.",
   JOB_NOT_FOUND: "This job does not exist.", JOB_CANCELLED: "This job is cancelled.",
   CHANGED_MEANWHILE: "Someone else changed this job. Reload the page.",
+  ONLY_PROTECTED_RULES: "Every rule of this job is of a protected site, so nothing would be left. Cancel the job instead.",
   NOT_CHECKED: "This job is not waiting for an approval. Reload the page.",
   NO_RULE_SELECTED: "No rule is selected. Tick a kind of rule or prepare a new job.",
   COUNT_DOES_NOT_MATCH: "The typed number is not the number of rules of this job. Reload and type it again.",

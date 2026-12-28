@@ -1,0 +1,50 @@
+# Rule change jobs: protected sites (2026-12-29)
+
+## Status
+
+`DRAFT` -- describes what the branch builds. It approves no device command and changes no contract.
+
+## Why
+Rules of a standby data centre have no hits while the site is passive and are still needed. Rules selected for disabling
+because of zero hits therefore had to be enabled again.
+
+## Settings
+One stored row (table `protected_site_settings`, migration number to be reserved:
+`docs/design/drafts/protected_site_settings.sql.draft`). No row means nothing is protected.
+
+- `locations`: IPAM location names, at most 200, matched without case and outer white space. Every active IPAM network
+  (not disabled, not missing) of a listed location is protected.
+- `extra_networks`: IPv4 networks protected in addition, at most 2000, stored as `a.b.c.d/len` with host bits cleared; an
+  address alone is a /32; /0 is refused.
+- revision, reason (1 to 500, required on every change), changed_by, changed_at. Audited.
+
+Routes: `GET` and `PUT /api/v2/rule-change-settings/protected-sites`. The read uses `rule_change_settings_read`, the write
+`rule_change_permission_write` (security administrator), as the other rule change settings. The read also lists the IPAM
+locations that exist. The replay viewer holds neither.
+
+## Match rule
+A rule touches a protected site when one of its source or destination address objects (host, network, range, a gateway
+with a complete address list; groups by their members) lies wholly inside one protected network.
+
+- `any` and a network wider than the protected one do not count. A range counts when both ends are inside one network.
+- A negated cell does not count: it lists what the rule does not match.
+- An object whose content is not known (unresolved, dynamic, FQDN, access role and the like) counts only when its name
+  contains an IPv4 address inside a protected network.
+- Only the rule's own cells are judged, not the rules of an inline layer it opens (that rule already warns
+  OPENS_INLINE_LAYER).
+
+## Warning
+Each such rule gets `PROTECTED_SITE_NETWORK` in the check, with the matched object, the protected network and its location
+(or "extra network"). It is a warning only: it does not change the result word, does not leave the rule out and needs no
+tick. The replay viewer sees the code without object, network or location.
+
+The settings and the IPAM list are read at each check: a changed list, a changed choice of policy or a new job sees them;
+a job already checked keeps what its check found. A delete job made from a finished disable job is judged again when it is
+made.
+
+## Leaving them out
+The job page shows the warning at the top with the number of rules and one button, "Leave out the N rules of protected
+sites". It is a change of the job (`PUT /api/v2/change/rule-jobs/{jobId}` with `leaveOutProtected: true`): the protected
+rules that would be changed or could be ticked leave the job together with lines repeating them. The other rules keep their
+check, ticks and compared content, so no rule is checked against anything new; the job gets a new digest. A job that would
+be left without a rule is not emptied (409 `ONLY_PROTECTED_RULES`).
