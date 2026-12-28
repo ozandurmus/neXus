@@ -132,6 +132,8 @@ public final class TopologyBuilder {
 
         private final Set<TopologyGraph.SegmentAddress> disputedAddresses = new LinkedHashSet<>();
         private final Set<TopologyGraph.SegmentNode> standbyGateways = new LinkedHashSet<>();
+        private final Map<TopologyGraph.SegmentAddress, List<TopologyGraph.Claim>> disputedClaims = new LinkedHashMap<>();
+        private final List<TopologyGraph.HeldApart> heldApart = new ArrayList<>();
         private final Map<String, List<TopologyGraph.MemberAddress>> memberAddresses = new TreeMap<>();
         private final Map<String, PrefixSource> prefixSources = new TreeMap<>();
         /** Address -> whether the management mask equals the device's own prefix, for addresses that have both. */
@@ -220,7 +222,8 @@ public final class TopologyBuilder {
                     attachments.size(), conflicts.size(), applied, overrideResults.size() - applied);
             return new TopologyGraph(input.snapshotId(), input.builtAt(), nodes, segments, attachments, conflicts,
                     overrideResults, edges, counts, fingerprints(devices), disputedAddresses, standbyGateways,
-                    fabricPolicies).withMemberAddresses(memberAddresses);
+                    fabricPolicies).withMemberAddresses(memberAddresses).withDisputedClaims(disputedClaims)
+                    .withHeldApart(heldApart);
         }
 
         /** Counts only: no address, name or network is written. */
@@ -393,7 +396,10 @@ public final class TopologyBuilder {
                 Set<String> active = new TreeSet<>();
                 claimants.stream().filter(Candidate::active).forEach(c -> active.add(c.nodeId()));
                 if (active.size() != 1) {
-                    disputedAddresses.add(new TopologyGraph.SegmentAddress(segmentId, host));
+                    TopologyGraph.SegmentAddress address = new TopologyGraph.SegmentAddress(segmentId, host);
+                    disputedAddresses.add(address);
+                    disputedClaims.put(address, claimants.stream()
+                            .map(c -> new TopologyGraph.Claim(c.nodeId(), c.active())).toList());
                     return;
                 }
                 for (Candidate c : claimants) {
@@ -1030,12 +1036,14 @@ public final class TopologyBuilder {
                         }
                     }
                 }
+                List<String> refused = List.of();
                 if (!prefix.globallyReachable()) {
                     joinHsrpPairs(members, comps);
                     if (fabric.size() == 1) {
-                        joinFabric(fabric.get(0), devicesHere, members, comps);
+                        refused = joinFabric(fabric.get(0), devicesHere, members, comps);
                     }
                 }
+                Map<String, String> segmentOfNode = new TreeMap<>();
                 int componentsBefore = (int) nodes.stream().map(comps::find).distinct().count();
                 Set<List<String>> declaredApart = new TreeSet<>(Comparator.comparing(Object::toString));
                 Set<String> touching = new TreeSet<>();
@@ -1086,6 +1094,7 @@ public final class TopologyBuilder {
                             : SegmentKind.SHARED;
                     String segmentId = id("ts-", "segment|" + prefix + "|" + String.join(",", componentMembers));
                     segments.add(new Segment(segmentId, Optional.of(prefix), kind, Optional.empty()));
+                    componentMembers.forEach(n -> segmentOfNode.put(n, segmentId));
                     Map<String, String> hostOwner = new TreeMap<>();
                     for (Candidate c : holders(members.stream().filter(m -> componentMembers.contains(m.nodeId())).toList(),
                             segmentId)) {
@@ -1097,6 +1106,11 @@ public final class TopologyBuilder {
                                     Optional.empty(), Optional.of(prefix), Optional.empty(), List.of(owner, c.nodeId()));
                         }
                     }
+                }
+                if (!refused.isEmpty()) {
+                    Map<String, String> devices = new TreeMap<>();
+                    refused.forEach(n -> devices.put(n, segmentOfNode.get(n)));
+                    heldApart.add(new TopologyGraph.HeldApart(fabric.get(0), segmentOfNode.get(fabric.get(0)), devices));
                 }
             }
 
@@ -1138,8 +1152,10 @@ public final class TopologyBuilder {
         /**
          * The fabric joins the devices a route corroborates it with -- unless the joined network would then hold one
          * address twice, which makes them duplicates of each other: then it joins none of them.
+         *
+         * @return the corroborated devices it did not join for that reason; empty when it joined
          */
-        private void joinFabric(String fabric, List<String> devicesHere, List<Candidate> members, Components comps) {
+        private List<String> joinFabric(String fabric, List<String> devicesHere, List<Candidate> members, Components comps) {
             List<String> linked = devicesHere.stream().filter(n -> corroborated(fabric, n, members)).toList();
             Set<String> roots = new TreeSet<>();
             linked.forEach(n -> roots.add(comps.find(n)));
@@ -1149,11 +1165,12 @@ public final class TopologyBuilder {
                 if (roots.contains(comps.find(c.nodeId()))) {
                     String other = holder.putIfAbsent(c.host().hostText(), c.nodeId());
                     if (other != null && !other.equals(c.nodeId()) && c.claim().isEmpty()) {
-                        return;
+                        return linked;
                     }
                 }
             }
             linked.forEach(n -> comps.union(fabric, n));
+            return List.of();
         }
 
         private static boolean allPairsDeclaredApart(Map<String, List<String>> componentNodes, Set<List<String>> apart) {

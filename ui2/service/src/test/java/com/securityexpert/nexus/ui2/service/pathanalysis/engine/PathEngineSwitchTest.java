@@ -112,6 +112,23 @@ class PathEngineSwitchTest {
     }
 
     @Test
+    void anAddressDisputedOnlyByAPassiveSiteSwitchGoesToTheMainActiveOne() {
+        TopologyGraph g = graph(firewalls(), sw1("active"),
+                switchOn("dev-sw2", "SW-BRAVO", 4, 12).hsrp("Vlan10", 10, "standby", "192.0.2.3"),
+                switchOn("dev-sw3", "SW-ALPHA-ODM", 5, 13).hsrp("Vlan10", 10, "active", "192.0.2.3"));
+        assertEquals(NEXT_HOP_AMBIGUOUS, run(g, TO_SERVER).branches().get(0).termination());
+        PathResult r = run(g.withPassiveSite(Set.of("odm")), TO_SERVER);
+        assertEquals(List.of("dev-t04", "dev-sw1", "dev-b02"), devices(g, r.branches().get(0)));
+        assertTrue(r.branches().get(0).hops().get(0).caveats().contains(PASSIVE_SITE_HOLDER_LEFT_OUT));
+        // Two active switches of the main site dispute the address whatever the passive site says.
+        TopologyGraph main = graph(firewalls(), sw1("active"),
+                switchOn("dev-sw2", "SW-BRAVO", 4, 12).hsrp("Vlan10", 10, "active", "192.0.2.3"),
+                switchOn("dev-sw3", "SW-ALPHA-ODM", 5, 13).hsrp("Vlan10", 10, "active", "192.0.2.3"));
+        assertEquals(NEXT_HOP_AMBIGUOUS,
+                run(main.withPassiveSite(Set.of("odm")), TO_SERVER).branches().get(0).termination());
+    }
+
+    @Test
     void severalNextHopsAreBranches() {
         Switch ecmp = base("dev-sw1", "SW-ALPHA", 2, 9).hsrp("Vlan10", 10, "active", "192.0.2.3")
                 .route("default", ecmpVia("203.0.113.0/24", "192.0.2.10", "Vlan20"))

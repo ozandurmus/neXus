@@ -39,6 +39,15 @@ describe("a path start chosen after setting a fabric aside", () => {
     expect(assumptionLines(PATH_ALLOWED)).toEqual([]);
   });
 
+  it("says that a holder at the passive site was taken as carrying no traffic, without naming a unit", () => {
+    const code = "PASSIVE_SITE_HOLDER_LEFT_OUT";
+    expect(explain(code)).toMatch(/^Assumption: the passive site's firewall also holds this address/);
+    expect(assumptionLines({ ...PATH_ALLOWED, caveats: [code] })).toEqual([explain(code)]);
+    themed(<PathResultView result={{ ...PATH_ALLOWED, plain: false, caveats: [code] }} />);
+    expect(screen.getByText(ASSUMPTION_PILL)).toBeInTheDocument();
+    expect(screen.getByTestId("path-assumption")).toHaveTextContent("carrying no traffic");
+  });
+
   it("Trace shows a decided verdict as decided with an assumption", () => {
     themed(<PathResultView result={ASSUMED} />);
     expect(screen.getByText(ASSUMPTION_PILL)).toBeInTheDocument();
