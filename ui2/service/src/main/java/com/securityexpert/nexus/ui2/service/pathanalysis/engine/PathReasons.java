@@ -201,6 +201,18 @@ public final class PathReasons {
     /** The hop's next unit comes from a service graph and redirect policy the APIC declares. */
     public static final String FABRIC_REDIRECT_FROM_APIC_INTENT = "FABRIC_REDIRECT_FROM_APIC_INTENT";
 
+    // ---- load balancers (load balancer path hop contract) ----------------------------------------------------------
+    /** The load balancer's own rules (virtual servers, forwarding settings) are not evaluated yet: nothing is decided. */
+    public static final String LB_RULES_NOT_EVALUATED = "LB_RULES_NOT_EVALUATED";
+    /** The two units of a pair would not answer alike. */
+    public static final String LB_PAIR_DIFFERS = "LB_PAIR_DIFFERS";
+    /** Caveat on every load balancer hop: that the unit is in step with a partner, registered or not, is not read. */
+    public static final String LB_PAIR_SYNC_NOT_READ = "LB_PAIR_SYNC_NOT_READ";
+    /** The stored read of the source is older than the freshness limit. */
+    public static final String TOPOLOGY_SOURCE_STALE = "TOPOLOGY_SOURCE_STALE";
+    /** Caveat: the hop's routes are configuration, not the device's own route table. */
+    public static final String CONFIG_DERIVED = "CONFIG_DERIVED";
+
     // ---- notes / warnings ----------------------------------------------------------------------------------------
     public static final String HA_ROUTE_DRIFT = "HA_ROUTE_DRIFT";
     public static final String OUT_OF_STATE_DROP_LIKELY = "OUT_OF_STATE_DROP_LIKELY";

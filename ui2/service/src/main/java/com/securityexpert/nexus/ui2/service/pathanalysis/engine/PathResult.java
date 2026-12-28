@@ -194,7 +194,10 @@ public record PathResult(PathQuery query, String topologySnapshotId, Instant com
      * What a switch or fabric hop shows beyond its node id: the name the device list shows (raw here, masked by the
      * response layer) and when the evidence it forwarded on was read.
      */
-    public record RoutingUnit(String deviceId, Optional<String> name, Instant evidenceAt) {
+    public record RoutingUnit(String deviceId, Optional<String> name, Instant evidenceAt, Optional<RoutingUnit> paired) {
+        public RoutingUnit(String deviceId, Optional<String> name, Instant evidenceAt) {
+            this(deviceId, name, evidenceAt, Optional.empty());
+        }
     }
 
     /**

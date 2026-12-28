@@ -74,6 +74,10 @@ import com.securityexpert.nexus.ui2.service.pathanalysis.topology.TopologyGraph.
  *       none: ambiguous).</li>
  *   <li><b>ACI fabrics</b> (only when {@link TopologyInput#fabrics} is filled): one routing-only {@code FABRIC_VRF} node
  *       per VRF. Two VRFs are never joined by a shared or equal network.</li>
+ *   <li><b>Load balancers</b> (only when {@link TopologyInput#loadBalancers} is present): one {@code LOAD_BALANCER} node
+ *       per unit and routing context, joined by the rules above and by no other. Two units with the same non-empty set
+ *       of shared addresses and the same connected networks are answered together by the path calculation; nothing is
+ *       merged.</li>
  * </ol>
  */
 public final class TopologyBuilder {
@@ -139,6 +143,15 @@ public final class TopologyBuilder {
         /** Address -> whether the management mask equals the device's own prefix, for addresses that have both. */
         private final Map<String, Boolean> managementAgrees = new TreeMap<>();
         private final Map<String, FabricModel.VrfPolicy> fabricPolicies = new LinkedHashMap<>();
+        /** Node id -> what a load balancer unit would share with a partner. */
+        private final Map<String, PairKey> pairKeys = new LinkedHashMap<>();
+        private List<TopologyGraph.LoadBalancerPair> pairs = List.of();
+        /** "network|next hop" that exactly two load balancers hold -> whether the two are answered together. */
+        private final Map<String, Boolean> heldByTwo = new TreeMap<>();
+
+        /** Two load balancer contexts that are equal in this are a pair's two units. */
+        private record PairKey(String vendor, String context, Set<String> shared, Set<String> connected) {
+        }
 
         /** A switch's own claim on a virtual address: the group and the state it reports. */
         private record Claim(int group, String state) {
@@ -194,6 +207,9 @@ public final class TopologyBuilder {
                     .forEach(this::buildSwitch);
             input.fabrics().stream().sorted(Comparator.comparing(FabricModel.Facts::deviceId))
                     .forEach(this::buildFabric);
+            input.loadBalancers().ifPresent(balancers -> balancers.stream()
+                    .sorted(Comparator.comparing(TopologyInput.LoadBalancerFacts::deviceId)).forEach(this::buildLoadBalancer));
+            pairs = pairs();
 
             List<Segment> segments = new ArrayList<>();
             List<Attachment> attachments = new ArrayList<>();
@@ -220,10 +236,13 @@ public final class TopologyBuilder {
                     (int) nodes.stream().filter(n -> n.kind() == NodeKind.CLUSTER_UNIT).count(),
                     (int) nodes.stream().filter(n -> n.kind() == NodeKind.CLOUD).count(), segments.size(),
                     attachments.size(), conflicts.size(), applied, overrideResults.size() - applied);
-            return new TopologyGraph(input.snapshotId(), input.builtAt(), nodes, segments, attachments, conflicts,
-                    overrideResults, edges, counts, fingerprints(devices), disputedAddresses, standbyGateways,
+            TopologyGraph graph = new TopologyGraph(input.snapshotId(), input.builtAt(), nodes, segments, attachments,
+                    conflicts, overrideResults, edges, counts, fingerprints(devices), disputedAddresses, standbyGateways,
                     fabricPolicies).withMemberAddresses(memberAddresses).withDisputedClaims(disputedClaims)
                     .withHeldApart(heldApart);
+            return input.loadBalancers().isEmpty() ? graph
+                    : graph.withLoadBalancers(new TopologyGraph.LoadBalancers(pairs,
+                            loadBalancerCounts(input.loadBalancers().get())));
         }
 
         /** Counts only: no address, name or network is written. */
@@ -360,6 +379,89 @@ public final class TopologyBuilder {
                         r.metric(), Optional.of(InventoryRoute.NEXT_HOP_CONNECTED)) : r);
             }
             return out;
+        }
+
+        // ---- load balancers: one node per unit and routing context (load balancer path hop contract section 1) ---------
+
+        /**
+         * A unit enters only when its source said so. Its addresses join networks by the same rules as every other
+         * unit's. A NetScaler address without a prefix is stored bare and proves no network.
+         */
+        private void buildLoadBalancer(TopologyInput.LoadBalancerFacts facts) {
+            if (facts.notEntered().isPresent()) {
+                return;
+            }
+            for (TopologyInput.LoadBalancerContext unit : facts.contexts()) {
+                InventoryContext context = unit.context();
+                String nodeKey = "d:" + facts.deviceId() + "|lb|" + context.context();
+                String nodeId = id("tn-", "node|" + nodeKey);
+                Set<String> interfaceNames = new TreeSet<>();
+                Map<String, Candidate> nodeCandidates = new TreeMap<>();
+                Set<String> connected = new TreeSet<>();
+                for (InventoryInterface iface : context.interfaces()) {
+                    interfaceNames.add(iface.name());
+                    for (InventoryAddress address : iface.addresses()) {
+                        Optional<Ipv4Prefix.HostAddress> host = Ipv4Prefix.parseHost(address.address());
+                        Optional<Ipv4Prefix> prefix = host.flatMap(Ipv4Prefix.HostAddress::prefix).filter(
+                                p -> p.length() < 32 || !TopologyInput.VENDOR_CITRIX_ADC.equals(facts.vendor()));
+                        if (prefix.isEmpty()) {
+                            conflict(ConflictKind.ADDRESS_PREFIX_UNKNOWN, Optional.of(facts.deviceId()), Optional.empty(),
+                                    Optional.of(context.context()), Optional.empty(), Optional.empty(), List.of(nodeId));
+                            continue;
+                        }
+                        connected.add(prefix.get().toString());
+                        Candidate c = new Candidate(nodeId, iface.name(), host.get(), prefix.get(),
+                                InventoryAddress.ROLE_MEMBER, Optional.empty(), false, false, Optional.empty());
+                        nodeCandidates.put(c.key(), c);
+                    }
+                }
+                candidates.addAll(nodeCandidates.values());
+                interfacesByNode.put(nodeId, interfaceNames);
+                Set<NodeFlag> flags = unit.configDerivedRoutes() ? EnumSet.of(NodeFlag.LB_CONFIG_DERIVED_ROUTES)
+                        : EnumSet.noneOf(NodeFlag.class);
+                Node node = new Node(nodeId, NodeKind.LOAD_BALANCER, facts.vendor(), Optional.empty(),
+                        InventoryContext.PHYSICAL, Optional.of(context.context()),
+                        List.of(new Member(facts.deviceId(), facts.name(), Optional.empty(), Optional.of(facts.stamp()),
+                                facts.evidenceAt())),
+                        Optional.of(facts.deviceId()), flags, context.routes());
+                nodesByKey.put(nodeKey, node);
+                nodesById.put(nodeId, node);
+                nodeKeyOf.put(nodeId, nodeKey);
+                if (!unit.sharedAddresses().isEmpty()) {
+                    pairKeys.put(nodeId, new PairKey(facts.vendor(), context.context(), unit.sharedAddresses(), connected));
+                }
+            }
+        }
+
+        /** Exactly two units with one key; three or more, or unequal sets, are no pair. */
+        private List<TopologyGraph.LoadBalancerPair> pairs() {
+            Map<PairKey, List<String>> alike = new LinkedHashMap<>();
+            pairKeys.forEach((nodeId, key) -> alike.computeIfAbsent(key, k -> new ArrayList<>()).add(nodeId));
+            List<TopologyGraph.LoadBalancerPair> out = new ArrayList<>();
+            alike.forEach((key, nodeIds) -> {
+                if (nodeIds.size() == 2) {
+                    List<String> ordered = nodeIds.stream().sorted(byNodeKey).toList();
+                    out.add(new TopologyGraph.LoadBalancerPair(ordered.get(0), ordered.get(1), key.shared()));
+                }
+            });
+            return out;
+        }
+
+        private TopologyGraph.LoadBalancerCounts loadBalancerCounts(List<TopologyInput.LoadBalancerFacts> units) {
+            Map<String, Integer> notEntered = new TreeMap<>();
+            Map<String, Integer> missing = new TreeMap<>();
+            for (TopologyInput.LoadBalancerFacts unit : units) {
+                unit.notEntered().ifPresent(why -> notEntered.merge(why.name(), 1, Integer::sum));
+                unit.missingClasses().forEach(row -> missing.merge(row, 1, Integer::sum));
+            }
+            int entered = (int) units.stream().filter(u -> u.notEntered().isEmpty()).count();
+            return new TopologyGraph.LoadBalancerCounts(entered, notEntered, missing, heldByTwo.size(),
+                    (int) heldByTwo.values().stream().filter(t -> t).count());
+        }
+
+        private static boolean followable(InventoryRoute route) {
+            return route.active().filter(a -> !a).isEmpty() && route.nextHop().isPresent()
+                    && route.nextHopKind().filter(k -> !InventoryRoute.NEXT_HOP_IP.equals(k)).isEmpty();
         }
 
         /**
@@ -1312,11 +1414,23 @@ public final class TopologyBuilder {
                 boolean unreachable = false;
                 Set<String> ambiguous = new TreeSet<>();
                 for (InventoryRoute route : node.routes()) {
-                    if (route.active().filter(a -> !a).isPresent() || route.nextHop().isEmpty()
-                            || route.nextHopKind().filter(k -> !InventoryRoute.NEXT_HOP_IP.equals(k)).isPresent()) {
+                    if (!followable(route)) {
                         continue;
                     }
                     TopologyGraph.NextHop hop = resolver.resolve(node.nodeId(), route.interfaceName(), route.nextHop().get());
+                    Optional<TopologyGraph.LoadBalancerPair> both = answeredBy(hop, route.nextHop().get());
+                    if (hop instanceof TopologyGraph.NextHop.Ambiguous held && twoLoadBalancers(held.nodeIds())) {
+                        // One per (network, address): the same next hop named by many routes is counted once.
+                        heldByTwo.put(held.segmentId() + "|" + route.nextHop().get().strip(), both.isPresent());
+                    }
+                    if (both.isPresent()) {
+                        // Held by a pair: the route reaches both units, and nothing about it is ambiguous.
+                        String segmentId = ((TopologyGraph.NextHop.Ambiguous) hop).segmentId();
+                        for (String to : List.of(both.get().leadNodeId(), both.get().otherNodeId())) {
+                            edgeCounts.merge(node.nodeId() + "|" + segmentId + "|" + to, 1, Integer::sum);
+                        }
+                        continue;
+                    }
                     switch (hop) {
                         case TopologyGraph.NextHop.ToNode to ->
                             edgeCounts.merge(node.nodeId() + "|" + to.segmentId() + "|" + to.nodeId(), 1, Integer::sum);
@@ -1345,6 +1459,21 @@ public final class TopologyBuilder {
                 String[] parts = key.split("\\|");
                 edges.add(new TopologyGraph.NextHopEdge(parts[0], parts[1], parts[2], count));
             });
+        }
+
+        private boolean twoLoadBalancers(List<String> nodeIds) {
+            return nodeIds.size() == 2 && nodeIds.stream().allMatch(n -> nodesById.get(n).kind() == NodeKind.LOAD_BALANCER);
+        }
+
+        private Optional<TopologyGraph.LoadBalancerPair> answeredBy(TopologyGraph.NextHop hop, String address) {
+            if (!(hop instanceof TopologyGraph.NextHop.Ambiguous ambiguous) || ambiguous.nodeIds().size() != 2) {
+                return Optional.empty();
+            }
+            Optional<String> host = Ipv4Prefix.parseHost(address).map(Ipv4Prefix.HostAddress::hostText);
+            return pairs.stream()
+                    .filter(p -> ambiguous.nodeIds().contains(p.leadNodeId()) && ambiguous.nodeIds().contains(p.otherNodeId())
+                            && host.filter(p.sharedAddresses()::contains).isPresent())
+                    .findFirst();
         }
 
         /** One cloud node per segment: an unknown device (or a VSX virtual switch) the estate does not enrol. */
@@ -1385,6 +1514,8 @@ public final class TopologyBuilder {
             }
             input.switches().forEach(s -> inventory.add(switchLine(s.deviceId(), s.stamp())));
             input.fabrics().forEach(f -> inventory.add(fabricLine(f.deviceId(), f.stamp())));
+            input.loadBalancers().ifPresent(units -> units.stream().filter(u -> !u.stamp().isEmpty())
+                    .forEach(u -> inventory.add(loadBalancerLine(u.deviceId(), u.stamp()))));
             List<String> overrides = new ArrayList<>();
             for (TopologyLinkOverride o : input.overrides()) {
                 overrides.add(o.overrideId() + "|" + o.revokedAt().map(Object::toString).orElse("") + "|"
@@ -1410,6 +1541,11 @@ public final class TopologyBuilder {
     /** One fabric's contribution to the inventory fingerprint: the class reads its facts come from. */
     static String fabricLine(String deviceId, String stamp) {
         return "fabric|" + deviceId + "|" + stamp;
+    }
+
+    /** One load balancer's contribution to the inventory fingerprint: the class reads its facts come from. */
+    static String loadBalancerLine(String deviceId, String stamp) {
+        return "load-balancer|" + deviceId + "|" + stamp;
     }
 
     /** The inventory fingerprint of a set of {@link #inventoryLine} values (order independent). */

@@ -157,8 +157,10 @@ public final class PanRuleChangeClient {
         return op(session, "<check><pending-changes/></check>", PanAnswers::pendingChanges);
     }
 
-    public PanResult<PanChangeSummary> changeSummary(PanSession session) {
-        return op(session, "<show><config><list><change-summary/></list></config></show>", PanAnswers::changeSummary);
+    /** @param pendingChanges the answer of {@link #pendingChanges} read just before: it decides what a blank result is */
+    public PanResult<PanChangeSummary> changeSummary(PanSession session, boolean pendingChanges) {
+        return op(session, "<show><config><list><change-summary/></list></config></show>",
+                response -> PanAnswers.changeSummary(response, pendingChanges));
     }
 
     public PanResult<List<PanLock>> configLocks(PanSession session) {
@@ -546,7 +548,7 @@ public final class PanRuleChangeClient {
             }
             return new PanResult.Accepted<>(parser.apply(response));
         } catch (PanXml.Unreadable notUnderstood) {
-            return new PanResult.Unclear<>(unreadable);
+            return new PanResult.Unclear<>(unreadable, notUnderstood.shape());
         }
     }
 }

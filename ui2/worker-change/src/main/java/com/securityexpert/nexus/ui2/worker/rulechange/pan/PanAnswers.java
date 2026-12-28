@@ -3,6 +3,7 @@ package com.securityexpert.nexus.ui2.worker.rulechange.pan;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Optional;
 import java.util.Set;
 import java.util.function.Function;
@@ -13,14 +14,18 @@ import org.w3c.dom.Node;
 /**
  * The parsers of the successful answers. Each takes the {@code response} element and throws {@link PanXml.Unreadable} for
  * any shape it does not know, so an unknown answer is never read as "nothing there". The lock lists are not confirmed by a
- * recorded answer of a real Panorama (contract section 10 item 4). Of the change summary, the plain-text form with pending
- * changes is recorded (2026-12-28); the element form and the answer with nothing pending are not.
+ * recorded answer of a real Panorama (contract section 10 item 4). Of the change summary, one plain-text form with pending
+ * changes is recorded (2026-12-28); a real Panorama has at least one more form that is not (2026-12-29). The element form
+ * and the answer with nothing pending are not recorded either. An unreadable change summary or lock list therefore carries
+ * its shape ({@link PanAnswerShape}), never its content.
  */
 final class PanAnswers {
 
-    private static final String DEVICE_GROUPS = "Device groups:";
-    private static final Set<String> SUMMARY_HEADINGS = Set.of(DEVICE_GROUPS, "Shared configuration",
-            "Device and network configuration", "Other configuration");
+    private static final String DEVICE_GROUPS = "device groups";
+    /** As {@link #headingKey} writes them. */
+    static final Set<String> SUMMARY_HEADINGS = Set.of(DEVICE_GROUPS, "shared configuration",
+            "device and network configuration", "other configuration", "templates", "template stacks",
+            "log collector groups", "collector groups", "wildfire appliance clusters");
 
     private PanAnswers() {
     }
@@ -43,8 +48,30 @@ final class PanAnswers {
         };
     }
 
-    static PanChangeSummary changeSummary(Element response) {
-        Element result = result(response);
+    /**
+     * A blank result (no elements and only white space, or no {@code result} at all in an otherwise empty answer) alone does
+     * not mean that nothing is pending (seat's answer, 2026-12-28). It does when {@code check pending-changes} of the same
+     * run, read just before, said "no" too: two answers of the manager then say the same. With "yes" it stays unreadable.
+     *
+     * @param pendingChanges the answer of {@code check pending-changes} read just before
+     */
+    static PanChangeSummary changeSummary(Element response, boolean pendingChanges) {
+        try {
+            if (!pendingChanges && blankResult(response)) {
+                return new PanChangeSummary(List.of(), Optional.of(List.of()));
+            }
+            return namedChanges(result(response));
+        } catch (PanXml.Unreadable unreadable) {
+            throw new PanXml.Unreadable(PanAnswerShape.of(response));
+        }
+    }
+
+    private static boolean blankResult(Element response) {
+        Element holder = PanXml.child(response, "result").orElse(response);
+        return PanXml.children(holder).isEmpty() && holder.getTextContent().isBlank();
+    }
+
+    private static PanChangeSummary namedChanges(Element result) {
         if (PanXml.children(result).isEmpty()) {
             return textSummary(result.getTextContent());
         }
@@ -69,26 +96,32 @@ final class PanAnswers {
     }
 
     /**
-     * The summary as plain text: {@code Device groups:} with one name per line up to a blank line, and headings for the
-     * other places with pending changes. It names no administrator. A blank text answer is not recorded and is read as
-     * unreadable; it may be accepted later only once a blank result is recorded for an account without pending changes.
+     * The summary as plain text: known headings for the places with pending changes, each with an optional list of one name
+     * per line up to a blank line. Only the names under {@code Device groups} are device groups; names under another heading
+     * are ignored. It names no administrator. A blank text is unreadable here (see {@link #changeSummary}).
      */
     private static PanChangeSummary textSummary(String text) {
         List<String> groups = new ArrayList<>();
         Set<String> headings = new HashSet<>();
-        boolean inGroups = false;
+        String list = null;
+        boolean named = false;
         for (String raw : text.split("\\R")) {
             String line = raw.strip();
             if (line.isEmpty()) {
-                inGroups = false;
-            } else if (SUMMARY_HEADINGS.contains(line)) {
-                // A heading inside the name list is a layout we do not know.
-                if (inGroups || !headings.add(line)) {
+                list = null;
+            } else if (SUMMARY_HEADINGS.contains(headingKey(line))) {
+                // A heading inside a name list is a layout we do not know.
+                if (list != null && (named || DEVICE_GROUPS.equals(list)) || !headings.add(headingKey(line))) {
                     throw new PanXml.Unreadable();
                 }
-                inGroups = DEVICE_GROUPS.equals(line);
-            } else if (inGroups) {
-                groups.add(line);
+                list = headingKey(line);
+                named = false;
+            } else if (list != null && !line.endsWith(":")) {
+                // A line that ends with a colon is a heading we do not know: no name has a colon.
+                named = true;
+                if (DEVICE_GROUPS.equals(list)) {
+                    groups.add(line);
+                }
             } else {
                 throw new PanXml.Unreadable();
             }
@@ -97,6 +130,15 @@ final class PanAnswers {
             throw new PanXml.Unreadable();
         }
         return new PanChangeSummary(groups, Optional.empty());
+    }
+
+    /** A line as a heading is compared: without case, closing colon and surrounding white space. */
+    static String headingKey(String line) {
+        String key = line.strip();
+        if (key.endsWith(":")) {
+            key = key.substring(0, key.length() - 1).strip();
+        }
+        return key.toLowerCase(Locale.ROOT);
     }
 
     private static void requireNoText(Element parent) {
@@ -109,6 +151,14 @@ final class PanAnswers {
     }
 
     static List<PanLock> locks(Element response, String list) {
+        try {
+            return lockList(response, list);
+        } catch (PanXml.Unreadable unreadable) {
+            throw new PanXml.Unreadable(PanAnswerShape.of(response));
+        }
+    }
+
+    private static List<PanLock> lockList(Element response, String list) {
         Element locks = element(result(response), list);
         List<PanLock> found = new ArrayList<>();
         for (Element entry : PanXml.children(locks)) {

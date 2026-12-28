@@ -22,10 +22,24 @@ import org.xml.sax.helpers.DefaultHandler;
 /** XML and XPath text for the requests, and the answers read with document types and external entities refused. */
 final class PanXml {
 
-    /** An answer or stored copy that is not what it has to be. Carries nothing of the input. */
+    /**
+     * An answer or stored copy that is not what it has to be. Carries nothing of the input, except the shape of an answer
+     * as {@link PanAnswerShape} words it, which is empty for every other case.
+     */
     static final class Unreadable extends RuntimeException {
+        private final String shape;
+
         Unreadable() {
+            this("");
+        }
+
+        Unreadable(String shape) {
             super("unreadable XML", null, false, false);
+            this.shape = shape;
+        }
+
+        String shape() {
+            return shape;
         }
     }
 

@@ -14,6 +14,7 @@ import com.securityexpert.nexus.ui2.persistence.device.DeviceDeclaredNameReposit
 import com.securityexpert.nexus.ui2.persistence.device.DeviceRepository;
 import com.securityexpert.nexus.ui2.persistence.device.inventory.DeviceInventoryRepository;
 import com.securityexpert.nexus.ui2.persistence.device.switchread.JooqSwitchReadRepository;
+import com.securityexpert.nexus.ui2.persistence.topology.JooqLoadBalancerTopologyReads;
 import com.securityexpert.nexus.ui2.persistence.topology.JooqTopologySourceRepository;
 
 /** Path analysis stage A3 composition: the V186 repository and the in-memory topology service. */
@@ -65,6 +66,20 @@ public class TopologyConfiguration {
     }
 
     /**
+     * BIG-IP and NetScaler units as nodes (load balancer path hop contract section 1, DRAFT). Off until the Product Owner
+     * accepts it on a measured result; off means no load balancer row is read and the topology is unchanged.
+     */
+    @Bean
+    public LoadBalancerTopologySource loadBalancerTopologySource(
+            @Value("${ui2.topology.load-balancer-nodes.enabled:false}") boolean enabled, DeviceRepository deviceRepository,
+            DeviceDeclaredNameRepository declaredNames, TransactionBoundary transactionBoundary) {
+        return enabled
+                ? new StoredLoadBalancerTopologySource(deviceRepository, declaredNames,
+                        new JooqLoadBalancerTopologyReads(transactionBoundary))
+                : LoadBalancerTopologySource.NONE;
+    }
+
+    /**
      * {@code passive-site-name-parts} (PO record 2026-12-28): a unit whose every member's name has one of these as a
      * whole part stands at the passive site and is left out beside another holder of an address. Empty switches it off.
      */
@@ -74,10 +89,12 @@ public class TopologyConfiguration {
             ManagementVsSource managementVsSource,
             org.springframework.beans.factory.ObjectProvider<InterfaceNameSource> interfaceNameSource,
             SwitchTopologySource switchTopologySource, FabricTopologySource fabricTopologySource,
+            LoadBalancerTopologySource loadBalancerTopologySource,
             @Value("${ui2.topology.passive-site-name-parts:odm}") String passiveSiteNameParts) {
         return new TopologyService(deviceRepository, deviceInventoryRepository, topologyRepository, Clock.systemUTC(),
                 managementVsSource, interfaceNameSource.getIfAvailable(() -> InterfaceNameSource.NONE),
-                switchTopologySource, fabricTopologySource, PassiveSite.nameParts(passiveSiteNameParts));
+                switchTopologySource, fabricTopologySource, PassiveSite.nameParts(passiveSiteNameParts),
+                loadBalancerTopologySource);
     }
 
     /**

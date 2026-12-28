@@ -20,7 +20,11 @@ public sealed interface PanResult<T> {
     record Refused<T>(String code) implements PanResult<T> {
     }
 
-    record Unclear<T>(UnclearReason reason) implements PanResult<T> {
+    /** @param shape what an unreadable answer looked like ({@link PanAnswerShape}); empty when there is none */
+    record Unclear<T>(UnclearReason reason, String shape) implements PanResult<T> {
+        public Unclear(UnclearReason reason) {
+            this(reason, "");
+        }
     }
 
     record NotSent<T>(NotSentReason reason) implements PanResult<T> {

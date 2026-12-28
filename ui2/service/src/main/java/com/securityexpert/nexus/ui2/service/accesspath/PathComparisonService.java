@@ -340,7 +340,7 @@ public final class PathComparisonService {
         return masked ? masking.device(name) : name;
     }
 
-    /** A firewall, switch or fabric: its kind, opaque device id and name. */
+    /** A firewall, switch, fabric or load balancer: its kind, opaque device id and name. */
     private Map<String, Object> unit(PathComparator.UnitRef unit, boolean masked) {
         if (unit == null) return null;
         Map<String, Object> out = new LinkedHashMap<>();
