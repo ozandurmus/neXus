@@ -15,6 +15,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.securityexpert.nexus.ui2.capability.*;
 import com.securityexpert.nexus.ui2.jobs.executor.JobOutcome;
 import com.securityexpert.nexus.ui2.jobs.lease.JobLeaseRepository;
+import com.securityexpert.nexus.ui2.jobs.stepattempt.StepAttempt;
 import com.securityexpert.nexus.ui2.jobs.stepattempt.JobStepAttemptRepository;
 import com.securityexpert.nexus.ui2.jobs.transport.*;
 import com.securityexpert.nexus.ui2.persistence.discovery.*;
@@ -59,6 +60,10 @@ class PolicyCollectionRestartResumeTest {
         volatile String published = "published-001";
         /** While set, the layer reads of packages 4 and 5 meet the deploy drain, after packages 1 to 3 are stored. */
         volatile boolean drain;
+        /** Whether that wait comes from a release; false is a wait for a busy manager. */
+        volatile boolean release;
+        final List<String> marks = new CopyOnWriteArrayList<>();
+        final List<String> publishedReasons = new CopyOnWriteArrayList<>();
 
         Fixture(int sessions) { this.sessions = sessions; }
 
@@ -80,13 +85,21 @@ class PolicyCollectionRestartResumeTest {
                 return "attempt-1";
             });
             when(attempts.writeOutcome(anyString(), anyLong(), anyString(), any(), anyBoolean(), any(), any(), any())).thenReturn(true);
+            when(attempts.findByJobAndStep(anyString(), eq(PolicyCollectionJobExecutor.RELEASE_REQUEUE_STEP))).thenAnswer(call ->
+                marks.stream().filter(call.getArgument(0)::equals).map(job -> mock(StepAttempt.class)).toList());
+            when(attempts.insertPreContact(anyString(), anyLong(), eq(PolicyCollectionJobExecutor.RELEASE_REQUEUE_STEP), anyString(),
+                    anyString(), anyInt())).thenAnswer(call -> {
+                marks.add(call.getArgument(0));
+                return "attempt-mark";
+            });
             doAnswer(call -> {
                 TransportSession session = () -> "synthetic-session";
                 return new ConnectResult.Authenticated(session);
             }).when(transport).connect(any(), any(), any());
             doAnswer(call -> answer(((ExecSpec) call.getArgument(1)).command())).when(transport).execInteractive(any(), any(), any());
             var collector = new CheckPointPolicyCollector(transport, gates, repository, Duration.ofHours(2), sessions);
-            return new PolicyCollectionJobExecutor(leases, attempts, runs, repository, collector, gates).execute(jobId, epoch, "run-1");
+            return new PolicyCollectionJobExecutor(leases, attempts, runs, repository, collector, gates)
+                .withReleaseStop(() -> release).execute(jobId, epoch, "run-1");
         }
 
         private PolicyCollectionRepository repository(String jobId) {
@@ -120,7 +133,10 @@ class PolicyCollectionRestartResumeTest {
                 return true;
             });
             when(repository.publish(anyString(), anyLong(), anyList(), anyString())).thenReturn(true);
-            when(repository.publish(anyString(), anyLong(), anyList(), anyString(), anyString())).thenReturn(true);
+            when(repository.publish(anyString(), anyLong(), anyList(), anyString(), anyString())).thenAnswer(call -> {
+                publishedReasons.add(call.getArgument(4));
+                return true;
+            });
             when(repository.publishWithWarnings(anyString(), anyLong(), anyList(), anyString(), anyString())).thenReturn(true);
             return repository;
         }
@@ -210,6 +226,33 @@ class PolicyCollectionRestartResumeTest {
         // A third job that stored nothing before its restart takes nothing from the two earlier jobs.
         assertInstanceOf(JobOutcome.Completed.class, fixture.run("job-c", 2));
         assertEquals(PACKAGES, fixture.reads.size());
+    }
+
+    @Test void aReleasePutsAReadBackOnceAndASecondReleaseEndsIt() {
+        for (int sessions : List.of(1, 4)) {
+            var fixture = new Fixture(sessions);
+            fixture.release = true;
+            fixture.stopAfterThree("job-a");
+            assertEquals(List.of("job-a"), fixture.marks, "sessions=" + sessions);
+            assertTrue(fixture.publishedReasons.isEmpty(), "the first stop leaves the job to be put back");
+            fixture.drain = true;
+            var failed = assertInstanceOf(JobOutcome.Failed.class, fixture.run("job-a", 2), "sessions=" + sessions);
+            assertTrue(failed.terminalReason().startsWith("PARTIAL_SNAPSHOT "), failed.terminalReason());
+            assertTrue(failed.terminalReason().contains("stopped-by-a-second-release"), failed.terminalReason());
+            assertTrue(failed.terminalReason().endsWith(": INTERRUPTED"), failed.terminalReason());
+            assertEquals(List.of(failed.terminalReason()), fixture.publishedReasons);
+            assertEquals(List.of("job-a"), fixture.marks);
+        }
+    }
+
+    @Test void aWaitForABusyManagerIsNotCountedAsARelease() {
+        var fixture = new Fixture(1);
+        fixture.stopAfterThree("job-a");
+        fixture.drain = true;
+        assertThrows(EndpointRuntime.AdmissionWait.class, () -> fixture.run("job-a", 2));
+        assertTrue(fixture.marks.isEmpty());
+        fixture.drain = false;
+        assertInstanceOf(JobOutcome.Completed.class, fixture.run("job-a", 3));
     }
 
     @Test void aHeldSharpDropIsReadAgain() {
