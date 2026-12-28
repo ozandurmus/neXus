@@ -36,6 +36,8 @@ A finding is computed over accepted flows of the rule, in this order; a flow lef
 | `CHANGING_ADDRESSES` | at least 5 destination addresses of one IPAM network with the same service, of which at least 2 were first seen after the first third of the period and at least 2 were last seen before its last week | the network is written instead of the addresses |
 | `SIMILAR_RULES` | two rules whose union opens at most 25 percent unobserved combinations, or at most 50 of them while no more than half; a written network counts as one address here | merged, the cheapest pair first |
 
+See "Amendment 2026-12-28" below: `SCANNING_SOURCE` follows `PORT_SWEEP`, and both give one finding per source.
+
 A log without a time for every row gives no finding that rests on days. A network is written only when it lies inside what the broad
 rule allows, is IPv4 and is /16 or smaller in size; the smallest matching IPAM network is taken. Missing IPAM or inventory facts give
 no finding, never a guess. The thresholds are constants of one class.
@@ -108,3 +110,26 @@ The `practical` part of the answer carries one more key:
 ```
 
 A rule has the shape of `practical.rules`. The levels are exported as CSV; only the exact proposal can be sent into a cleanup run.
+
+## Amendment 2026-12-28: scanning sources, one finding per source
+
+RATIFIED (the person of the co-PO seat, 2026-12-28: "50 farklı sunucu veya 50 farklı port olsun").
+
+New kind `SCANNING_SOURCE`, directly after `PORT_SWEEP` in the order:
+
+- A scan day of a source is a day on which it reached at least 50 distinct destination addresses or at least 50 distinct ports (tcp and
+  udp counted together), over all its destinations on that day. As for every finding, flows left out by an earlier one are not counted.
+- Left out are the relations (source, destination, service) of that source that were seen only on its scan days. A relation also seen
+  on another day stays.
+- It rests on days: a log without a time for every row gives no such finding.
+
+One finding per source, for this kind and for `PORT_SWEEP` (its detection rule is unchanged). The ids are `SCANNING_SOURCE:<source>`
+and `PORT_SWEEP:<source>`; `values` holds that one source, and the counts and times are those of what the finding leaves out.
+
+Every such finding is applied unless switched off. `practicalOff` takes a per-source id, which switches off that source only, or the
+plain kind (`SCANNING_SOURCE`, `PORT_SWEEP`), which switches off all of the kind. The relations of a switched-off finding are in all
+levels, as for any switched-off finding. The exact proposal is not changed.
+
+A `SCANNING_SOURCE` finding carries three more optional keys about its busiest scan day (most destinations and ports together, the
+earliest on a tie): `scanDay` (date), `scanDestinations` and `scanPorts` (integers). The screen asks per source whether to give these
+accesses; the switch on means left out.

@@ -46,8 +46,9 @@ final class RuleTighteningPractical {
     private RuleTighteningPractical() {}
 
     static final String FIREWALL_OWN_ADDRESS = "FIREWALL_OWN_ADDRESS", PORT_SWEEP = "PORT_SWEEP", CLIENT_SOURCE = "CLIENT_SOURCE",
-        RARE_FLOW = "RARE_FLOW", STOPPED_SOURCE = "STOPPED_SOURCE", CHANGING_ADDRESSES = "CHANGING_ADDRESSES", SIMILAR_RULES = "SIMILAR_RULES";
-    private static final Set<String> KINDS = Set.of(FIREWALL_OWN_ADDRESS, PORT_SWEEP, CLIENT_SOURCE, RARE_FLOW, STOPPED_SOURCE, CHANGING_ADDRESSES, SIMILAR_RULES);
+        RARE_FLOW = "RARE_FLOW", STOPPED_SOURCE = "STOPPED_SOURCE", CHANGING_ADDRESSES = "CHANGING_ADDRESSES", SIMILAR_RULES = "SIMILAR_RULES",
+        SCANNING_SOURCE = "SCANNING_SOURCE";
+    private static final Set<String> KINDS = Set.of(FIREWALL_OWN_ADDRESS, PORT_SWEEP, SCANNING_SOURCE, CLIENT_SOURCE, RARE_FLOW, STOPPED_SOURCE, CHANGING_ADDRESSES, SIMILAR_RULES);
     static final String RULE_LIMIT = "RULE_LIMIT_EXCEEDED", ENTRY_LIMIT = "ENTRY_LIMIT_EXCEEDED", NOTHING_LEFT = "ONLY_LEFT_OUT_FLOWS",
         CHECK_FAILED = "PRACTICAL_CHECK_FAILED", BUDGET = "ANALYSIS_BUDGET_EXCEEDED", LEVEL_CHECK_FAILED = "LEVEL_CHECK_FAILED";
     static final String EXACT_CLEAN = "EXACT_CLEAN", FEWEST = "FEWEST";
@@ -56,6 +57,8 @@ final class RuleTighteningPractical {
     static final int SWEEP_PORTS = 10, SWEEP_MOST_ALLOWED_PORTS = 1000, CLIENT_MOST_DAYS = 3, RARE_MOST_COUNT = 10, RARE_LOG_DAYS = 30,
         STOPPED_GAP_DAYS = 14, STOPPED_LOG_DAYS = 45, STOPPED_LEAST_DAYS = 5, CHANGING_ADDRESS_COUNT = 5, CHANGING_EDGE_COUNT = 2,
         LAST_WEEK_DAYS = 7, SHORTEST_PREFIX = 16, MERGE_PERCENT = 25, MERGE_SMALL = 50, REPLAY_LOG_DAYS = 45, MOST_VALUES = 50;
+    /** A source is scanning on a day when it reached this many distinct destinations, or this many distinct ports, on that day. */
+    static final int SCAN_DESTINATIONS = 50, SCAN_PORTS = 50;
     /** The thresholds of the fewest-rules level (amendment of the same record): /24 is the largest network it writes itself. */
     static final int FEWEST_ADDRESS_COUNT = 3, FEWEST_SHORTEST_PREFIX = 24;
     /** When two rules may be merged: at most {@code percent} unobserved, or at most {@code few} while no more than {@code fewPercent}. */
@@ -94,7 +97,8 @@ final class RuleTighteningPractical {
         }
     }
 
-    private static final Pattern OFF_ID = Pattern.compile(CHANGING_ADDRESSES + ":([0-9]{1,3}\\.){3}[0-9]{1,3}/[0-9]{1,2}");
+    private static final Pattern OFF_ID = Pattern.compile(CHANGING_ADDRESSES + ":([0-9]{1,3}\\.){3}[0-9]{1,3}/[0-9]{1,2}|(?:"
+        + PORT_SWEEP + "|" + SCANNING_SOURCE + "):([0-9]{1,3}\\.){3}[0-9]{1,3}");
 
     /** Takes {@code practical} and {@code practicalOff} out of {@code mapping}; null when the practical proposal was not asked for. */
     static Options take(Map<String, String> mapping, Facts facts) {
@@ -177,12 +181,18 @@ final class RuleTighteningPractical {
     private record Item(Flow flow, long count, BitSet days, Instant first, Instant last) {}
     private record Stored(Set<Long> firewall, Map<Long, Network> networks) {}
     /** What the whole log says, the same for every computation. */
-    private record Context(Stored facts, Set<String> off, boolean timed, int span, Box original, BigInteger portsAllowed, Limits limits) {}
+    private record Context(Stored facts, Set<String> off, boolean timed, long firstDay, int span, Box original, BigInteger portsAllowed, Limits limits) {}
     private static final class Finding {
         final String id, kind, effect; final boolean applied; Network network;
+        /** Only for a scanning source: its busiest scan day. */
+        ScanDay scan;
         List<String> values = new ArrayList<>(); List<Item> items = new ArrayList<>();
         Finding(String id, String kind, String effect, boolean applied) { this.id = id; this.kind = kind; this.effect = effect; this.applied = applied; }
     }
+    /** What a source reached on one day; {@code day} counts from the first day of the log. */
+    private record ScanDay(int day, int destinations, int ports) {}
+    /** The scan days of one source and the busiest of them: most destinations and ports together, the earliest on a tie. */
+    private record Scan(BitSet days, ScanDay busiest) {}
     /** One practical rule as ranges over real addresses, and as it is written. */
     private record Shape(List<Range> source, List<Range> destination, List<Range> service, RuleTightening.Proposed written) {}
     /** {@code base} is what the fewest-rules level builds on; null when the computation ended before it. */
@@ -215,7 +225,7 @@ final class RuleTighteningPractical {
         items.sort(Comparator.comparing(Item::flow));
         var both = new HashSet<>(sources); both.addAll(destinations);
         var facts = new Stored(options.facts().firewallAddresses(destinations), options.facts().networksOf(both));
-        var context = new Context(facts, options.off(), timed, span, original, portsAllowed, limits);
+        var context = new Context(facts, options.off(), timed, start, span, original, portsAllowed, limits);
         Computed full = compute(items, context);
         List<Item> kept = items.stream().filter(i -> !full.leftOut().contains(i.flow())).toList();
 
@@ -246,6 +256,10 @@ final class RuleTighteningPractical {
             if (finding.network != null) {
                 view.put("network", finding.network.text()); view.put("networkName", finding.network.name());
                 view.put("networkAddresses", 1L << (32 - finding.network.prefix()));
+            }
+            if (finding.scan != null) {
+                view.put("scanDay", LocalDate.ofEpochDay(start + finding.scan.day()).toString());
+                view.put("scanDestinations", finding.scan.destinations()); view.put("scanPorts", finding.scan.ports());
             }
             basis(view, finding.items);
             findings.add(view);
@@ -382,7 +396,7 @@ final class RuleTighteningPractical {
             known.add(item.flow());
         }
         if (learned.isEmpty()) return null;
-        var context = new Context(whole.facts(), whole.off(), true, cut, whole.original(), whole.portsAllowed(), whole.limits());
+        var context = new Context(whole.facts(), whole.off(), true, whole.firstDay(), cut, whole.original(), whole.portsAllowed(), whole.limits());
         return new Learned(cut, whole.span(), context, learned, known, compute(learned, context));
     }
 
@@ -559,12 +573,23 @@ final class RuleTighteningPractical {
             var ports = new HashMap<List<Long>, Integer>();
             for (Item item : remaining) ports.merge(List.of(item.flow().source(), item.flow().destination()), 1, Integer::sum);
             long allowed = context.portsAllowed().longValue();
-            remaining = leave(PORT_SWEEP, remaining, i -> {
+            remaining = leavePerSource(PORT_SWEEP, remaining, i -> {
                 int reached = ports.get(List.of(i.flow().source(), i.flow().destination()));
                 return reached >= SWEEP_PORTS && 2L * reached >= allowed;
-            }, i -> i.flow().source(), RouObservedValueSets::dotted, context, findings, leftOut);
+            }, context, findings, leftOut);
         }
         if (context.timed()) {
+            var scans = scans(remaining);
+            int before = findings.size();
+            remaining = leavePerSource(SCANNING_SOURCE, remaining, i -> {
+                Scan scan = scans.get(i.flow().source());
+                if (scan == null) return false;
+                var elsewhere = (BitSet) i.days().clone();
+                elsewhere.andNot(scan.days());
+                return elsewhere.isEmpty();
+            }, context, findings, leftOut);
+            for (Finding finding : findings.subList(before, findings.size())) finding.scan = scans.get(finding.items.get(0).flow().source()).busiest();
+
             var sourceDays = sourceDays(remaining);
             remaining = leave(CLIENT_SOURCE, remaining, i -> {
                 Network network = context.facts().networks().get(i.flow().source());
@@ -634,6 +659,52 @@ final class RuleTighteningPractical {
         if (!finding.applied) return items;
         for (Item item : matched) leftOut.add(item.flow());
         return rest;
+    }
+
+    /** As {@link #leave}, but one finding per source, which the kind or its own id switches off. */
+    private static List<Item> leavePerSource(String kind, List<Item> items, Predicate<Item> matches, Context context, List<Finding> findings,
+            Set<Flow> leftOut) {
+        var bySource = new TreeMap<Long, List<Item>>();
+        for (Item item : items) if (matches.test(item)) bySource.computeIfAbsent(item.flow().source(), k -> new ArrayList<>()).add(item);
+        if (bySource.isEmpty()) return items;
+        var removed = new HashSet<Flow>();
+        bySource.forEach((source, matched) -> {
+            String text = RouObservedValueSets.dotted(source), id = kind + ":" + text;
+            var finding = new Finding(id, kind, "LEFT_OUT", !context.off().contains(kind) && !context.off().contains(id));
+            finding.values.add(text);
+            finding.items = matched;
+            findings.add(finding);
+            if (finding.applied) for (Item item : matched) removed.add(item.flow());
+        });
+        if (removed.isEmpty()) return items;
+        leftOut.addAll(removed);
+        return items.stream().filter(i -> !removed.contains(i.flow())).toList();
+    }
+
+    /** The sources that scanned on at least one day, each day counted on its own over all destinations of the source. */
+    private static Map<Long, Scan> scans(List<Item> items) {
+        var bySource = new HashMap<Long, List<Item>>();
+        for (Item item : items) bySource.computeIfAbsent(item.flow().source(), k -> new ArrayList<>()).add(item);
+        var out = new HashMap<Long, Scan>();
+        bySource.forEach((source, of) -> {
+            interrupted();
+            // No day can reach a threshold with fewer relations than it.
+            if (of.size() < Math.min(SCAN_DESTINATIONS, SCAN_PORTS)) return;
+            var destinations = new TreeMap<Integer, Set<Long>>(); var ports = new HashMap<Integer, Set<Long>>();
+            for (Item item : of) for (int day = item.days().nextSetBit(0); day >= 0; day = item.days().nextSetBit(day + 1)) {
+                destinations.computeIfAbsent(day, k -> new HashSet<>()).add(item.flow().destination());
+                ports.computeIfAbsent(day, k -> new HashSet<>()).add(item.flow().service());
+            }
+            var days = new BitSet(); ScanDay busiest = null;
+            for (var entry : destinations.entrySet()) {
+                int day = entry.getKey(), reached = entry.getValue().size(), used = ports.get(day).size();
+                if (reached < SCAN_DESTINATIONS && used < SCAN_PORTS) continue;
+                days.set(day);
+                if (busiest == null || reached + used > busiest.destinations() + busiest.ports()) busiest = new ScanDay(day, reached, used);
+            }
+            if (busiest != null) out.put(source, new Scan(days, busiest));
+        });
+        return out;
     }
 
     /** A relation is its own value here: {@code source > destination service}. */
