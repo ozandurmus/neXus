@@ -898,18 +898,22 @@ public final class Ui2WorkerMain {
 
         // V262 (PO 2026-11-23): unreferenced policy chunk generations, hourly, outside the start of each job slot
         // (PolicyChunkGcCycle), on its own thread so its paced batches never hold back the job reconciler. UI2_POLICY_CHUNK_GC=off stops it.
+        // PO 2026-12-28: the same cycle first removes the checkpoints of jobs that ended more than 7 days ago.
         if (!"off".equalsIgnoreCase(OverwatchEnv.getOrDefault("UI2_POLICY_CHUNK_GC", "on"))) {
             var chunkGc = new com.securityexpert.nexus.ui2.persistence.policy.PolicyChunkGarbageCollector(transactionBoundary,
                     policyChunkGcSettings());
             var panChunkGc = new com.securityexpert.nexus.ui2.persistence.policy.PanPolicyChunkGarbageCollector(transactionBoundary,
                     policyChunkGcSettings());
+            var checkpointCleanup = new com.securityexpert.nexus.ui2.persistence.policy.PolicyUnitCheckpointCleanup(
+                    transactionBoundary, policyChunkGcSettings(), PolicyChunkGcCycle.endedJobStates());
             var chunkGcExecutor = java.util.concurrent.Executors.newSingleThreadScheduledExecutor(r -> {
                 Thread t = new Thread(r, "policy-chunk-gc");
                 t.setDaemon(true);
                 return t;
             });
             var chunkGcCycle = new PolicyChunkGcCycle(com.securityexpert.nexus.ui2.platform.JobWindowPolicy.SYSTEM,
-                    (task, action) -> moduleRuntime.runTask(role, instance, task, action), chunkGc::runOnce, panChunkGc::runOnce,
+                    (task, action) -> moduleRuntime.runTask(role, instance, task, action), checkpointCleanup::runOnce,
+                    chunkGc::runOnce, panChunkGc::runOnce,
                     message -> System.getLogger(Ui2WorkerMain.class.getName()).log(System.Logger.Level.INFO, message));
             chunkGcExecutor.scheduleWithFixedDelay(() -> {
                 try {
