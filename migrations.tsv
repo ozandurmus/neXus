@@ -202,3 +202,4 @@
 477	q-20261224-2100-G2998-D273-audit-log-keeps-only-the-differences-of-device-reads	2026-12-28T09:36:38	u-8040b9763e
 478	q-20261224-2100-G3004-D279-policy-change-event-starts-the-read	2026-12-28T13:03:18	u-8040b9763e
 479	q-20261224-2100-G3006-D281-cp-publish-and-change-messages-understood	2026-12-28T13:37:26	u-8040b9763e
+480	q-20261224-2100-G3010-D285-publish-shadow-trial-would-read	2026-12-28T14:58:44	u-8040b9763e
