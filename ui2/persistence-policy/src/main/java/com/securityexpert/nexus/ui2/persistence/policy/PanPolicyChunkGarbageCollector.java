@@ -21,8 +21,17 @@ public final class PanPolicyChunkGarbageCollector {
             + "and not exists (select 1 from policy_unit_checkpoint u, jsonb_array_elements(u.snapshot->'panScopeLinks') l "
             + "where l->>'generation' = %1$s.generation)";
 
-    public static final String CLEAR = "update pan_policy_json_chunk c set unreferenced_since = null "
-            + "where c.unreferenced_since is not null and not (" + UNREFERENCED_PREDICATE.formatted("c") + ")";
+    /**
+     * The same three naming sources as {@link #UNREFERENCED_PREDICATE}, read once into one set. Written as the negated
+     * predicate, PostgreSQL looked the sources up once per stamped row and expanded every checkpoint snapshot each
+     * time: over the 60 s statement limit at 3,000 stamps and 17,000 checkpoints, which ends every later run.
+     */
+    public static final String CLEAR = "with named as materialized ("
+            + "select i.chunk_generation as generation from pan_policy_object_inventory i "
+            + "union select s.chunk_generation from pan_policy_snapshot_scope s "
+            + "union select l->>'generation' from policy_unit_checkpoint u, jsonb_array_elements(u.snapshot->'panScopeLinks') l) "
+            + "update pan_policy_json_chunk c set unreferenced_since = null "
+            + "where c.unreferenced_since is not null and c.generation in (select n.generation from named n)";
 
     public static final String STAMP = "update pan_policy_json_chunk c set unreferenced_since = now() "
             + "where (c.generation, c.ordinal) in (select k.generation, k.ordinal from pan_policy_json_chunk k "
@@ -68,6 +77,9 @@ public final class PanPolicyChunkGarbageCollector {
         if (cleared > 0 || stamped > 0 || deleted > 0)
             LOG.log(System.Logger.Level.INFO, "[PAN_POLICY_CHUNK_GC] cleared={0} stamped={1} deleted={2} batches={3}",
                     cleared, stamped, deleted, batches);
+        else
+            LOG.log(System.Logger.Level.INFO,
+                    "[PAN_POLICY_CHUNK_GC] nothing to do: no stamp to clear, no generation to stamp, none stamped longer ago than the safety age");
         return new PolicyChunkGarbageCollector.Result(false, cleared, stamped, deleted, batches);
     }
 
