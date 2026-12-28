@@ -3,6 +3,7 @@
 ## Status
 
 `FROZEN -- PO APPROVED 2026-12-27`. It supersedes `RULE_CHANGE_JOBS_CONTRACT_V2_DRAFT_2026_12_27.md`.
+Amended 2026-12-28 (how many rules a job holds; the section at the end).
 
 Authority: `AGENTS.md`, amendment of 2026-12-27; `PO_DECISION_RECORD_2026_12_27_POLICY_EDITING_ENGINE.md`, amendment "rule
 writing" (decisions a-g). `RULE_CHANGE_JOBS_CONTRACT_2026_12_26.md` (FROZEN, "the first contract") stays in force for disable,
@@ -344,3 +345,22 @@ requires the list of the job, so this must be fixed before the first new write.
 
 Still to be built, none of it done by this contract: the containment proof on live reads (`EditCompiler` has none), object and
 label rows in ledger and states (a migration), the driver for W1-W10, the day limit, the take back job.
+
+## Amendment 2026-12-28: how many rules a job holds
+
+Product Owner, 2026-12-28 (translated): "I never asked for limits on using the screen. If someone wants to disable 10
+thousand rules, they will be disabled; a warning is another matter." and "There is no limit. Whatever is wanted."
+
+It applies to disable, enable again, delete and create again.
+
+1. **No size limit of use.** A job takes as many rules as the person asks for. The list of at most 2,000 lines is gone.
+2. **Above 2,000 rules the screens warn** on the new job page and at the approval: the number, the time it takes, one approval
+   for all of them, and that taking the change back takes as long. A warning turns no button off.
+3. **One technical ceiling: 50,000 lines** (`TOO_MANY_LINES`), because a checked list is held whole in the memory of the
+   service, the browser and the change program (512 MiB). It is not a rule of use; it moves with that memory.
+4. **The sizes 10, 100 and 500** of contract 10 name the steps of the first proof on real managers and the sizes at which
+   publish time is measured. They do not limit what a person may prepare or approve. Times above the measured sizes, and any
+   Check Point time, stay `UNKNOWN`.
+5. **Unchanged:** every proof of contract section 6, the same rule by UID and unchanged since the list, locks, the stop after refused
+   rules in a row, the switches, the approval with the typed number, the business hours tick, rules per commit or publish
+   (1 to 500), and every limit on writing new rules. No new request, gate row or role. No install or push.

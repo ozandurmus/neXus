@@ -27,7 +27,12 @@ import com.securityexpert.nexus.ui2.policy.PolicySnapshot;
  */
 final class RuleListResolver {
 
-    static final int MAX_LINES = 2000;
+    /**
+     * A technical ceiling, not a policy limit (PO 2026-12-28): a job takes as many rules as the person asks for, and the
+     * screen warns above 2,000. It stands at two and a half times the 20,000 rules a job must take. A checked list is held
+     * whole in the memory of the service, the browser and the change worker (512 MiB), which is what sets it.
+     */
+    static final int MAX_LINES = 50_000;
     static final String PAN_SHARED = "Shared";
     static final String NOT_DELIVERED = "NOT_DELIVERED", NOT_KNOWN = "NOT_KNOWN";
     private static final Pattern NUMBER = Pattern.compile("#[0-9]{1,9}");

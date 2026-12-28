@@ -125,6 +125,33 @@ class RuleChangeJobPostgresTest {
         }
     }
 
+    /** PO 2026-12-28: a large list is not refused. The technical ceiling goes through the search and the chunked inserts. */
+    @Test
+    void aListAtTheCeilingIsStoredAndReadWhole() throws Exception {
+        try (var fixture = Ui2PostgresFixture.createAndMigrate("rule_change_job_large")) {
+            storePolicy(fixture);
+            var tx = new JooqTransactionBoundary(DSL.using(fixture.appDataSource(), SQLDialect.POSTGRES));
+            var snapshots = new PolicySnapshotRepository(tx);
+            var service = new RuleChangeJobService(new RuleChangeJobRepository(tx), new PolicyRuleIndexRepository(tx),
+                    () -> snapshots.delivery().entrySet().stream()
+                            .collect(Collectors.toMap(Map.Entry::getKey, e -> e.getValue().status())),
+                    id -> snapshots.find(id).map(RuleChangeJobPostgresTest::parse),
+                    new TopologyNamePseudonymizer(new byte[32]));
+            List<String> lines = java.util.stream.IntStream.range(0, 50_000)
+                    .mapToObj(n -> n == 49_999 ? "uid-web" : "no-such-rule-" + n).toList();
+
+            var job = service.create(new RuleChangeJobApi.JobRequest("synthetic-large", "DISABLE", lines, null, null,
+                    null), ACTOR);
+
+            assertEquals(50_000, job.lineCount());
+            assertEquals(50_000, job.items().size());
+            assertEquals("uid-web", job.items().get(49_999).text());
+            assertEquals(1, job.selectedRules());
+            assertEquals(50_000, service.tick(job.jobId(), new RuleChangeJobApi.TickRequest("BLOCKING", true), ACTOR)
+                    .items().size(), "the list is written again over itself");
+        }
+    }
+
     private static RuleChangeJobApi.SettingsRequest settings(int rulesPerCommit) {
         return new RuleChangeJobApi.SettingsRequest(null, rulesPerCommit, null, null, null, null, null);
     }

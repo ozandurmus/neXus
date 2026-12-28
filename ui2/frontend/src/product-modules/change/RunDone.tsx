@@ -29,7 +29,10 @@ export function RuleStates({ run }: { readonly run: RuleRunView }) {
   for (const rule of run.rules) {
     if (rule.state === "PROVEN" || rule.state === "PLANNED") continue;
     const key = `${RULE_STATE_WORDS[rule.state] ?? rule.state}: ${noteWords(rule.note)}`;
-    groups.set(key, [...(groups.get(key) ?? []), rule]);
+    // Appended to, not copied: thousands of rules may share a reason.
+    const group = groups.get(key);
+    if (group) group.push(rule);
+    else groups.set(key, [rule]);
   }
   if (groups.size === 0) return null;
   return (

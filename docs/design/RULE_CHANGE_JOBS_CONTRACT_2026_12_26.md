@@ -5,6 +5,7 @@
 `FROZEN -- PO APPROVED 2026-12-26` (poll answer "Evet, girsin"). Authority: `AGENTS.md`, amendment of 2026-12-26;
 `PO_DECISION_RECORD_2026_12_26_RULE_CHANGE_JOBS.md` (the record). This contract approves no request: a line of section 7 gets a
 gate row only after the Product Owner approved that line. The approved lines and their limits stand in section 3 of the record.
+Amended 2026-12-28 (how many rules a job holds; the section at the end).
 
 For writing new rules see `RULE_CHANGE_JOBS_CONTRACT_V2_2026_12_27.md` (FROZEN, 2026-12-27). This contract stays FROZEN for
 disable, enable again, delete and create again.
@@ -153,3 +154,22 @@ unclear, finished; counts and a link only.
    enable, disable, delete, create again), then 10, 100 and 500 real rules. One vendor at a time.
 4. Measured in step 3 and recorded here: what a Panorama lock stops; what the partial commit carries; the UUID after P8; the Check
    Point comment limit; publish time at 10, 100, 500; whether the chosen account may write.
+
+## Amendment 2026-12-28: how many rules a job holds
+
+Product Owner, 2026-12-28 (translated): "I never asked for limits on using the screen. If someone wants to disable 10
+thousand rules, they will be disabled; a warning is another matter." and "There is no limit. Whatever is wanted."
+
+It applies to disable, enable again, delete and create again.
+
+1. **No size limit of use.** A job takes as many rules as the person asks for. The list of at most 2,000 lines is gone.
+2. **Above 2,000 rules the screens warn** on the new job page and at the approval: the number, the time it takes, one approval
+   for all of them, and that taking the change back takes as long. A warning turns no button off.
+3. **One technical ceiling: 50,000 lines** (`TOO_MANY_LINES`), because a checked list is held whole in the memory of the
+   service, the browser and the change program (512 MiB). It is not a rule of use; it moves with that memory.
+4. **The sizes 10, 100 and 500** of section 10 name the steps of the first proof on real managers and the sizes at which
+   publish time is measured. They do not limit what a person may prepare or approve. Times above the measured sizes, and any
+   Check Point time, stay `UNKNOWN`.
+5. **Unchanged:** every proof of section 6, the same rule by UID and unchanged since the list, locks, the stop after refused
+   rules in a row, the switches, the approval with the typed number, the business hours tick, rules per commit or publish
+   (1 to 500), and every limit on writing new rules (contract V2). No new request, gate row or role. No install or push.

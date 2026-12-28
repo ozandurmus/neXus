@@ -4,8 +4,11 @@
  * drops it as soon as it has read it.
  */
 
-/** The most rules one rule change job holds. */
-export const RULE_JOB_MAX_LINES = 2000;
+/** Above this many rules the screens say what a large job means. Nothing is refused (PO 2026-12-28). */
+export const RULE_JOB_WARN_LINES = 2000;
+
+/** The server's technical ceiling for one job (what it holds in memory), not a limit of use. */
+export const RULE_JOB_MAX_LINES = 50_000;
 
 export interface RuleJobHandover {
   /** The policy the plan was made from: a proposal for the form, not a decision. */

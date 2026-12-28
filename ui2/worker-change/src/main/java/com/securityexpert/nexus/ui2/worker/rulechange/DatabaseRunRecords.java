@@ -3,12 +3,15 @@ package com.securityexpert.nexus.ui2.worker.rulechange;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import java.util.logging.Logger;
 
 import com.securityexpert.nexus.ui2.persistence.rulechange.RuleChangeCopyStore;
@@ -36,6 +39,21 @@ public final class DatabaseRunRecords implements ApprovedJobs, ChangeLedger, Rul
 
     private final RuleChangeRunRepository runs;
     private final RuleChangeCopyStore copies;
+
+    /**
+     * Sets of a source job held decrypted at once: a follow-up takes the rules in the source's order, so it stands on at
+     * most two neighbouring sets. More would cost memory the change program does not have (512 MiB).
+     */
+    private static final int KEPT_SETS = 3;
+    private String copiedJob;
+    private final Map<String, Integer> batchOfRule = new HashMap<>();
+    private final Set<Integer> readBatches = new HashSet<>();
+    private final Map<Integer, Map<String, RuleCopy>> keptSets = new LinkedHashMap<>(8, 0.75f, true) {
+        @Override
+        protected boolean removeEldestEntry(Map.Entry<Integer, Map<String, RuleCopy>> eldest) {
+            return size() > KEPT_SETS;
+        }
+    };
 
     public DatabaseRunRecords(RuleChangeRunRepository runs, RuleChangeCopyStore copies) {
         this.runs = Objects.requireNonNull(runs, "runs");
@@ -277,10 +295,40 @@ public final class DatabaseRunRecords implements ApprovedJobs, ChangeLedger, Rul
                         .toList()));
     }
 
+    /**
+     * A follow-up asks for the copy of every rule it changes, so a set of the source job is decrypted once and kept while
+     * its rules are asked for, not once per rule. The sets of a job never change.
+     */
     @Override
-    public Optional<RuleCopy> copyOf(String sourceJobId, String ruleUid) {
-        return copies.batches(sourceJobId).stream().flatMap(set -> set.stored().copies().stream())
-                .filter(c -> c.ruleUid().equals(ruleUid)).findFirst().map(DatabaseRunRecords::copy);
+    public synchronized Optional<RuleCopy> copyOf(String sourceJobId, String ruleUid) {
+        if (!sourceJobId.equals(copiedJob)) {
+            copiedJob = sourceJobId;
+            batchOfRule.clear();
+            readBatches.clear();
+            keptSets.clear();
+        }
+        Integer batch = batchOfRule.get(ruleUid);
+        if (batch == null) {
+            for (int number : copies.batchNumbers(sourceJobId)) {
+                if (readBatches.contains(number)) continue;
+                keep(sourceJobId, number);
+                if (batchOfRule.containsKey(ruleUid)) break;
+            }
+            batch = batchOfRule.get(ruleUid);
+            if (batch == null) return Optional.empty();
+        }
+        Map<String, RuleCopy> set = keptSets.get(batch);
+        return Optional.ofNullable((set == null ? keep(sourceJobId, batch) : set).get(ruleUid));
+    }
+
+    private Map<String, RuleCopy> keep(String sourceJobId, int batch) {
+        Map<String, RuleCopy> set = new HashMap<>();
+        copies.read(sourceJobId, batch).ifPresent(stored -> stored.copies()
+                .forEach(c -> set.putIfAbsent(c.ruleUid(), copy(c))));
+        set.keySet().forEach(uid -> batchOfRule.putIfAbsent(uid, batch));
+        readBatches.add(batch);
+        keptSets.put(batch, set);
+        return set;
     }
 
     @Override

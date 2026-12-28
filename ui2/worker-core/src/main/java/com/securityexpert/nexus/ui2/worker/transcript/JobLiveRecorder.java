@@ -28,6 +28,8 @@ public final class JobLiveRecorder {
     }
 
     static final int MAX_EVENTS = 20_000;
+    /** Lines one item of a job over a list may write (request, answer, reads and notes of one rule). */
+    static final int EVENTS_PER_ITEM = 12;
     static final int MAX_TEXT = 600;
     static final long RETRY_AFTER_NANOS = 30_000_000_000L;
     static final long PROGRESS_EVERY_NANOS = 5_000_000_000L;
@@ -50,6 +52,7 @@ public final class JobLiveRecorder {
 
     private final Sink sink;
     private final LongSupplier nanos;
+    private int maxEvents = MAX_EVENTS;
     private final Set<String> warned = new HashSet<>();
     private int written;
     private int lost;
@@ -65,6 +68,13 @@ public final class JobLiveRecorder {
 
     public JobLiveRecorder(Sink sink) {
         this(sink, System::nanoTime);
+    }
+
+    /** For a job that works through a list: the line limit grows with it, so a long list is not cut off half way. */
+    public static JobLiveRecorder forItems(Sink sink, int items) {
+        JobLiveRecorder recorder = new JobLiveRecorder(sink);
+        recorder.maxEvents = MAX_EVENTS + Math.multiplyExact(Math.max(0, items), EVENTS_PER_ITEM);
+        return recorder;
     }
 
     JobLiveRecorder(Sink sink, LongSupplier nanos) {
@@ -113,11 +123,11 @@ public final class JobLiveRecorder {
     }
 
     private void add(Event event) {
-        if (written > MAX_EVENTS) return;
-        if (written == MAX_EVENTS) {
+        if (written > maxEvents) return;
+        if (written == maxEvents) {
             write(new Event(Kind.WARNING, null, null, null, null, null,
-                    "the live view stops after " + MAX_EVENTS + " lines; the job continues"));
-            written = MAX_EVENTS + 1;
+                    "the live view stops after " + maxEvents + " lines; the job continues"));
+            written = maxEvents + 1;
             return;
         }
         write(event);

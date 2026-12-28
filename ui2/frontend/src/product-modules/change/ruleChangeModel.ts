@@ -1,9 +1,10 @@
 /** Rule changes: the words and the small calculations of the screens (design RULE_CHANGE_JOBS_DESIGN_2026_12_26.md). */
 import type { ApiError } from "../../auth/apiClient";
-import { RULE_JOB_MAX_LINES } from "../../contracts/ruleJobHandover";
+import { RULE_JOB_MAX_LINES, RULE_JOB_WARN_LINES } from "../../contracts/ruleJobHandover";
 import type { RuleJobCell, RuleJobEstimate, RuleJobItem, RuleWarningClass } from "../../modules/change/api";
 
 export const MAX_LINES = RULE_JOB_MAX_LINES;
+export const WARN_LINES = RULE_JOB_WARN_LINES;
 export const RULE_JOBS_PATH = "/m/change/rule-jobs";
 export const ruleJobPath = (jobId: string) => `${RULE_JOBS_PATH}/${encodeURIComponent(jobId)}`;
 
@@ -72,6 +73,15 @@ export function duration(seconds: number): string {
 
 export const plural = (n: number, one: string) => `${n} ${n === 1 ? one : `${one}s`}`;
 
+/** What a job of more than {@link WARN_LINES} rules means for the person; the times are those measured on Palo Alto. */
+export function largeJobWords(count: number): string[] {
+  return [
+    `It takes long: Palo Alto measured 1.3 to 1.8 seconds per rule, about ${duration(Math.round(count * 1.3))} to ${duration(Math.round(count * 1.8))} for these, plus the commits. Check Point has not been measured.`,
+    "One approval covers all of them.",
+    "Taking the change back takes as long again.",
+  ];
+}
+
 export function estimateLines(estimate: RuleJobEstimate): string[] {
   const out: string[] = [];
   if (estimate.paloAltoRules > 0) {
@@ -83,7 +93,7 @@ export function estimateLines(estimate: RuleJobEstimate): string[] {
 }
 
 const ERRORS: Readonly<Record<string, string>> = {
-  LINES_REQUIRED: "Paste at least one rule.", TOO_MANY_LINES: `A job holds at most ${MAX_LINES} rules. Split the list.`,
+  LINES_REQUIRED: "Paste at least one rule.", TOO_MANY_LINES: `A job holds at most ${MAX_LINES} rules, what the server can hold at once. Split the list.`,
   UNKNOWN_CANDIDATE: "The chosen policy is no longer stored. Choose again.", NAME_REQUIRED: "Give the job a name of at most 120 characters.",
   ACTION_NOT_SUPPORTED: "Choose Disable or Delete.", TIME_NOT_READABLE: "That date or time cannot be read.",
   JOB_NOT_FOUND: "This job does not exist.", JOB_CANCELLED: "This job is cancelled.",

@@ -136,15 +136,19 @@ describe("the button of the picked rules", () => {
     expect(jobButton()).toBeNull();
   });
 
-  it("blocks a rule without a UID and more rules than a job holds, and never cuts", () => {
+  it("blocks a rule without a UID and more rules than the server holds, hands a large list over whole", () => {
     const groups = (rules: ReturnType<typeof row>[]) =>
       pickedGroups(null, new Map<string, PickedRule>(rules.map((item): [string, PickedRule] => [item.ruleId, { row: item } as unknown as PickedRule])));
     const noUid = planJob(groups([row(1, "DISABLE", { ruleUid: "" })]), "p1", "SET");
     expect(noUid.blocked).toContain("1 rule of the step Disable has no UID");
     expect(noUid.handover).toBeNull();
-    const many = Array.from({ length: 2001 }, (_, index) => row(index + 1, "DISABLE"));
-    expect(planJob(groups(many), "p1", "SET").blocked).toContain("A job holds at most 2,000 rules and 2,001");
-    expect(planJob(groups(many.slice(1)), "p1", "SET").handover?.ruleUids).toHaveLength(2000);
+    const many = Array.from({ length: 50001 }, (_, index) => row(index + 1, "DISABLE"));
+    expect(planJob(groups(many), "p1", "SET").blocked).toContain("A job holds at most 50,000 rules and 50,001");
+    for (const size of [2000, 2001, 20000]) {
+      const job = planJob(groups(many.slice(0, size)), "p1", "SET");
+      expect(job.blocked).toBe("");
+      expect(job.handover?.ruleUids).toHaveLength(size);
+    }
   });
 });
 
@@ -170,6 +174,13 @@ describe("the new job form opened from the plan", () => {
     form();
     expect(list()).toHaveValue("");
     expect(screen.queryByTestId("plan-cautions")).toBeNull();
+  });
+
+  it("warns about a large hand-over and keeps the button on", async () => {
+    stub();
+    openForm({ ...handover, ruleUids: Array.from({ length: 20000 }, (_, index) => `uid-${index + 1}`) });
+    expect(screen.getByTestId("large-job-warning")).toHaveTextContent("20000 rules is a large job. You can go on.");
+    await waitFor(() => expect(screen.getByRole("button", { name: "Check the list" })).toBeEnabled(), WAIT);
   });
 
   const unresolved: { name: string; holders: string[]; note: string; title: string }[] = [
