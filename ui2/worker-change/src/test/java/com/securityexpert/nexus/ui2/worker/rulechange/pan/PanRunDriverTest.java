@@ -179,11 +179,13 @@ class PanRunDriverTest {
     // ---- the change summary as plain text -------------------------------------------------------------------------
 
     @Test
-    void aTextChangeSummaryThatDoesNotListTheGroupLetsTheRunGoOn() {
+    void aBlankTextChangeSummaryStopsTheRunBeforeTheLock() {
         restartSimulator(textSummary());
 
-        assertEquals(JobStatus.DONE, run(job("job-1", Action.DISABLE, "rule-b")));
-        assertEquals(List.of(false, true, false, false, false), disabled());
+        run(job("job-1", Action.DISABLE, "rule-b"));
+
+        assertEquals("NO_CLEAR_ANSWER_TO_A_READ", records.reasons.get(records.reasons.size() - 1));
+        assertEquals(List.of(), changingRequests());
     }
 
     @Test

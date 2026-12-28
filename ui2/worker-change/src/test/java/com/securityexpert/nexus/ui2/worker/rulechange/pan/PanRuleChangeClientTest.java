@@ -620,9 +620,14 @@ class PanRuleChangeClientTest {
             start(behaviour);
             PanSession session = signIn();
             assertFalse(accepted(client.pendingChanges(session)), behaviour.toString());
-            PanChangeSummary clean = accepted(client.changeSummary(session));
-            assertEquals(List.of(), clean.deviceGroups());
-            assertEquals(Optional.of(List.of()), clean.administrators());
+            if (behaviour.changeSummary() == PanBehaviour.ChangeSummary.DEVICE_GROUPS_AS_TEXT) {
+                // With nothing pending the simulator answers a blank result, which is not recorded.
+                assertEquals(new PanResult.Unclear<>(UnclearReason.UNREADABLE_ANSWER), client.changeSummary(session));
+            } else {
+                PanChangeSummary clean = accepted(client.changeSummary(session));
+                assertEquals(List.of(), clean.deviceGroups());
+                assertEquals(Optional.of(List.of()), clean.administrators());
+            }
             accepted(client.addConfigLock(session, DG, "job 1"));
             PanLock lock = accepted(client.configLocks(session)).get(0);
             assertEquals(ACCOUNT, lock.holder());
@@ -664,12 +669,6 @@ class PanRuleChangeClientTest {
         PanChangeSummary headings = PanAnswers.changeSummary(response("\nShared configuration\n\nOther configuration\n"));
         assertEquals(List.of(), headings.deviceGroups());
         assertEquals(Optional.empty(), headings.administrators());
-
-        for (String blank : List.of("", " \n\n ")) {
-            PanChangeSummary clean = PanAnswers.changeSummary(response(blank));
-            assertEquals(List.of(), clean.deviceGroups());
-            assertEquals(Optional.of(List.of()), clean.administrators());
-        }
     }
 
     @Test
@@ -683,7 +682,7 @@ class PanRuleChangeClientTest {
 
     @Test
     void anUnknownAnswerShapeIsNeverReadAsNothingThere() {
-        for (String result : List.of("<summary><shared/></summary>", "<other/>",
+        for (String result : List.of("<summary><shared/></summary>", "<other/>", "", " \n\n ",
                 "something else", "Device groups:\nDG-TANGO-1\n\nUnknown heading", "Device groups:\nDG-TANGO-1\n\nDG-TANGO-2",
                 "Shared configuration\n\nShared configuration",
                 "Device groups:\nDG-TANGO-1\n\nDevice groups:\nDG-TANGO-2", "Device groups:",

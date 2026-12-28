@@ -70,7 +70,8 @@ final class PanAnswers {
 
     /**
      * The summary as plain text: {@code Device groups:} with one name per line up to a blank line, and headings for the
-     * other places with pending changes. It names no administrator, so only a blank answer says that nobody has any.
+     * other places with pending changes. It names no administrator. A blank text answer is not recorded and is read as
+     * unreadable; it may be accepted later only once a blank result is recorded for an account without pending changes.
      */
     private static PanChangeSummary textSummary(String text) {
         List<String> groups = new ArrayList<>();
@@ -92,10 +93,10 @@ final class PanAnswers {
                 throw new PanXml.Unreadable();
             }
         }
-        if (headings.contains(DEVICE_GROUPS) && groups.isEmpty()) {
+        if (headings.isEmpty() || headings.contains(DEVICE_GROUPS) && groups.isEmpty()) {
             throw new PanXml.Unreadable();
         }
-        return new PanChangeSummary(groups, headings.isEmpty() ? Optional.of(List.of()) : Optional.empty());
+        return new PanChangeSummary(groups, Optional.empty());
     }
 
     private static void requireNoText(Element parent) {
