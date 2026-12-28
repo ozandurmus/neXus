@@ -830,8 +830,10 @@ public class PolicyProposalService {
             return itemRefusal(step, "PROPOSAL_ITEM_INVALID", "differingCell belongs to MERGE_RULES and is one of source, destination, service, application.");
         }
         Object reason = item.get("decisionReason");
-        if (reason != null && !(reason instanceof String r && r.length() <= 2000 && !hasControl(r, true))) {
-            return itemRefusal(step, "PROPOSAL_ITEM_INVALID", "decisionReason must be at most 2000 printable characters.");
+        // The text of a narrowing is its plan (cleanup runs only, see RUN_ONLY); every other decision text is a person's reason.
+        int longest = option.equals("NARROW_RULE") ? PolicyCleanupUploadedLog.MAX_PLAN_TEXT : 2000;
+        if (reason != null && !(reason instanceof String r && r.length() <= longest && !hasControl(r, true))) {
+            return itemRefusal(step, "PROPOSAL_ITEM_INVALID", "decisionReason must be at most " + longest + " printable characters.");
         }
         String reasonText = reason == null || ((String) reason).isBlank() ? null : ((String) reason).strip();
         if (option.equals("KEEP_WITH_REASON") && (reasonText == null || reasonText.length() < 10)) {

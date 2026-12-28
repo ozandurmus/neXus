@@ -273,6 +273,31 @@ class PolicyProposalLedgerPostgresTest {
     }
 
     @Test
+    void aNarrowingPlanIsLongerThanAReason() throws Exception {
+        try (var fixture = Ui2PostgresFixture.create("policy_proposal_plan_text")) {
+            fixture.runFlyway();
+            var env = Env.of(fixture);
+            String id = (String) env.created().get("proposalId");
+            try (var db = fixture.migrateConnection()) {
+                String insert = "insert into policy_change_proposal_item(item_id, proposal_id, step_order, rule_key, rule_id, identity_fallback, "
+                        + "stored_rule_number, stored_rule_name, section_id, rule_hash, objects_hash_unknown, finding_queue, insight_type, "
+                        + "evidence_grade, option_kind, change_effect, decision_reason) values (gen_random_uuid(), '" + id + "', %d, 'uuid:extra-%d', "
+                        + "'rule-x', false, 9, 'RULE-X', 's', decode(repeat('ab', 32), 'hex'), true, 'expired', 'I9', 'PROVEN', '%s', "
+                        + "'BEHAVIOUR_MAY_CHANGE', repeat('x', %d))";
+                try (Statement st = db.createStatement()) {
+                    st.execute("select set_config('app.actor_fingerprint', 'a', false), set_config('app.action_id', 'b', false)");
+                    assertEquals(1, st.executeUpdate(String.format(insert, 50, 50, "NARROW_RULE", 100_000)));
+                }
+                String check = "policy_change_proposal_item_decision_reason_length";
+                assertGuard(db, String.format(insert, 51, 51, "NARROW_RULE", 500_001), check);
+                assertGuard(db, String.format(insert, 52, 52, "DISABLE_RULE", 2_001), check);
+                // the keep_reason CHECK of V344 refuses it too; PostgreSQL checks by name and reports the length CHECK first
+                assertGuard(db, String.format(insert, 53, 53, "KEEP_WITH_REASON", 2_001), check);
+            }
+        }
+    }
+
+    @Test
     void theTransitionsAreAuditedWithTheCorrelationIdAndHoldNoActorOrFreeTextInClear() throws Exception {
         try (var fixture = Ui2PostgresFixture.create("policy_proposal_audit")) {
             fixture.runFlyway();

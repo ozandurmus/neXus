@@ -28,7 +28,8 @@ import com.securityexpert.nexus.ui2.service.policy.PolicyProposalService.Answer;
 final class PolicyCleanupUploadedLog {
     static final String MODE = "RULE_TIGHTENING_CHOICE", SOURCE_WORD = "UPLOADED_LOG";
     static final String SEVERAL = "SEVERAL", SINGLE = "SINGLE", PARTIAL_COVERAGE = "PARTIAL_COVERAGE";
-    static final int MAX_PLAN_TEXT = 2000;
+    /** The plan of a narrowing is one line per rule with every entry; a free-text reason stays at 2000 characters. */
+    static final int MAX_PLAN_TEXT = 500_000;
     static final String OBJECTS_NOT_RESOLVED = "OBJECTS_NOT_RESOLVED";
     private static final ObjectMapper JSON = new ObjectMapper();
     /** What the store adds to a record when it is read back; the digest is over the rest. */
