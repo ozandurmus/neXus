@@ -131,6 +131,27 @@ describe("Practical proposal", () => {
     expect(sent[2].mapping.practicalOff).toBe("PORT_SWEEP");
   });
 
+  it("asks per scanning source and sends its own id when switched off", async () => {
+    const scan = (source: string, over: Partial<Finding> = {}) => finding("SCANNING_SOURCE", { id: `SCANNING_SOURCE:${source}`, values: [source],
+      scanDay: "2026-10-01", scanDestinations: 63, scanPorts: 2, ...over });
+    const found = practical({ findings: [scan("192.0.2.7"), scan("192.0.2.8", { scanDestinations: 1, scanPorts: 80 })] });
+    const sent = mount(answer({ practical: found }), answer({ practical: found }));
+    await analyse();
+    const list = screen.getByRole("list", { name: "What was changed" });
+    expect(list.textContent).toContain("Looks like a scan: many servers or ports in one day");
+    expect(list.textContent).toContain("192.0.2.7: on 2026-10-01 reached 63 servers on 2 ports. Give these accesses?");
+    expect(list.textContent).toContain("192.0.2.8: on 2026-10-01 reached 1 server on 80 ports. Give these accesses?");
+    expect(list.textContent).toContain("Switch off: these accesses are given.");
+    expect(list.textContent).toContain("Confirm with the owner.");
+    const toggle = screen.getByRole("switch", { name: "Leave out the scan accesses of 192.0.2.7" });
+    expect(toggle).toBeChecked();
+    fireEvent.click(toggle);
+    await waitFor(() => expect(screen.getByRole("button", { name: "Apply changes" })).toBeEnabled());
+    fireEvent.click(screen.getByRole("button", { name: "Apply changes" }));
+    await waitFor(() => expect(sent).toHaveLength(2));
+    expect(sent[1].mapping.practicalOff).toBe("SCANNING_SOURCE:192.0.2.7");
+  });
+
   it("sorts by times seen while ticks, numbers and the sent positions stay with their rule", async () => {
     const sent = mount(answer());
     await analyse();
