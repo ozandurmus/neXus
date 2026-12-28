@@ -404,7 +404,7 @@ public final class PolicySnapshotRepository {
                 with reads as materialized (
                     select r.source_id, r.domain_ref, j.job_id, j.submitted_at, coalesce(j.terminal_reason, '') in ('', j.state) as clean
                     from policy_collection_request r join jobs j on j.job_id = r.job_id
-                    where j.state = 'COMPLETED' and r.mode <> 'CONFIG_LOG_BACKFILL'
+                    where j.state = 'COMPLETED' and r.mode not in ('CONFIG_LOG_BACKFILL', 'OBJECTS')
                 ), stored as (
                     select policy_id, collected_at, metadata->>'sourceId' as source_id, metadata->>'containerId' as container,
                         metadata->>'vendor' as vendor

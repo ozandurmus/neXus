@@ -251,6 +251,32 @@ class RuleTighteningWritePreviewTest {
     }
 
     @Test
+    void thePreviewSaysHowOldTheListsItPlansWithAreAndWhoMayRefreshThem() {
+        String digest = analysed();
+        var lists = new ArrayList<>(policies.objectInventories("mgr-1", "domain-1"));
+        lists.set(1, new CpObjectInventory("mgr-1", "domain-1", "networks", "2026-10-08T12:00:00Z", "RESOLVED", "", List.of(), 1, 0));
+        // A type the plan does not use, and the Global domain's lists, do not decide the age.
+        lists.add(new CpObjectInventory("mgr-1", "domain-1", "times", "2026-01-01T00:00:00Z", "RESOLVED", "", List.of(), 1, 0));
+        lists.add(new CpObjectInventory("mgr-1", "Global", "hosts", "2026-01-01T00:00:00Z", "RESOLVED", "", List.of(), 1, 0));
+        when(policies.objectInventories("mgr-1", "domain-1")).thenReturn(lists);
+
+        var objectLists = (Map<?, ?>) body(preview(mapping("EXACT", "1", "OCO123456", digest, ""), ROWS)).get("objectLists");
+        assertEquals("mgr-1", objectLists.get("sourceId"));
+        assertEquals("domain-1", objectLists.get("domainRef"));
+        assertEquals("2026-10-08T12:00:00Z", objectLists.get("readAt"));
+        assertEquals(true, objectLists.get("canRefresh"));
+
+        when(rbac.evaluateAny(anyString(), eq(com.securityexpert.nexus.ui2.service.security.ActionRegistry.POLICY_COLLECT_ROLES), any()))
+                .thenReturn(new RbacEvaluator.Decision(AuthzOutcome.DENIED, Optional.empty(), Optional.empty(), Optional.empty()));
+        lists.removeIf(list -> list.type().equals("services-udp"));
+        var unknown = (Map<?, ?>) body(preview(mapping("EXACT", "1", "OCO123456", digest, ""), ROWS)).get("objectLists");
+        assertNull(unknown.get("readAt"), "a list that was never read has no age");
+        assertEquals(false, unknown.get("canRefresh"));
+        assertNull(OfflineAnalysisController.objectListsReadAt("domain-1", List.of(new CpObjectInventory("mgr-1", "domain-1",
+                "hosts", AT, "TYPE_INCOMPLETE", "", List.of(), 1, 0))));
+    }
+
+    @Test
     void aRoleWithoutThePermissionAMaskedViewAndAnUnknownPolicyGetNoPlan() {
         String mapping = mapping("EXACT", "1", "OCO123456", analysed(), "");
         assertEquals(403, controller.writePreview("p1", request(true, mapping, ROWS)).getStatusCode().value());

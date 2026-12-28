@@ -259,6 +259,8 @@ public final class JobLogQueryService {
     /** The job types whose run stores log chunks; only their rows carry {@code lines_stored} (the CASE keeps the subquery off every other row). */
     static final List<String> LOG_COLLECT_JOB_TYPES = List.of("cp_system_log_collect", "pan_system_log_collect");
     /** Lines stored by one collection run: its chunk ledger rows (kept after pruning), by the device index the table has. */
+    /** The listed job type of an object-list read (PO 2026-12-28); never stored in {@code jobs.job_type}. */
+    static final String OBJECT_LISTS_JOB_TYPE = "cp_policy_object_lists";
     static final String LINES_STORED_SQL = "case when j.job_type in ('cp_system_log_collect', 'pan_system_log_collect') "
             + "then (select sum(c.lines) from system_log_chunk c where c.device_id = j.target_device_id and c.job_id = j.job_id) "
             + "else null end as lines_stored";
@@ -296,6 +298,7 @@ public final class JobLogQueryService {
             + ") fo on j.job_type in ('cp_failover_readiness', 'pan_failover_readiness', 'asa_cluster_failover', 'fgt_failover_readiness', 'cp_cluster_failover', 'pan_cluster_failover', 'fgt_cluster_failover', 'cp_failover_resume', 'pan_failover_config_sync') "
             + "left join lateral ( "
             + "    select coalesce(pcr.source_id, d_mgr.device_id) as source_device_id, "
+            + "           pcr.mode as request_mode, "
             + "           nullif(btrim(pcr.domain_ref), '') as domain_ref, "
             + "           coalesce( "
             + "               (select nullif(btrim(ps.metadata->>'containerName'), '') from policy_snapshot ps "
@@ -346,7 +349,9 @@ public final class JobLogQueryService {
      * The row columns. Read only through {@link #pagedSelect}: the target joins run for the page's job ids alone,
      * never for every filtered row (security review 2026-11-05 M-5).
      */
-    static final String COLUMNS = "select j.job_id, j.job_type, "
+    static final String COLUMNS = "select j.job_id, "
+            // An object-list read is stored as a policy collection job (that is what a worker claims) and listed by its name.
+            + "case when pol.request_mode = 'OBJECTS' then '" + OBJECT_LISTS_JOB_TYPE + "' else j.job_type end as job_type, "
             + "coalesce(j.target_device_id, pol.source_device_id) as target_device_id, "
             + "coalesce(nullif(btrim(d.observed_hostname), ''), nullif(btrim(dc.display_name), ''), "
             + "(select nullif(btrim(split_part(e.address_ref, ':', 1)), '') from endpoints e where e.device_id = d.device_id order by e.created_at asc limit 1)) as device_name, "
@@ -584,6 +589,12 @@ public final class JobLogQueryService {
             bindings.add(id);
         });
         query.jobType().filter(s -> !s.isBlank()).filter(s -> query.scriptId().isEmpty()).ifPresent(s -> {
+            if (OBJECT_LISTS_JOB_TYPE.equals(s.strip())) {
+                clauses.add("(j.job_type = ? and exists (select 1 from policy_collection_request r "
+                        + "where r.job_id = j.job_id and r.mode = 'OBJECTS'))");
+                bindings.add("cp_policy_collect");
+                return;
+            }
             // An exact type, or a vendor-neutral suffix (Overview links: "inventory_collect" matches
             // cp_inventory_collect and pan_inventory_collect; "backup" matches every *_backup type).
             clauses.add("(j.job_type = ? or j.job_type like ?)");

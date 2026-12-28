@@ -26,7 +26,7 @@ import type { Tone } from "../../ui-kit/tone";
 import { Presented, Stamp } from "../../ui-kit/PresentedText";
 import { primaryRoleLabel, roleTokenLabel } from "../../app-shell/roleLabel";
 import { displayInputToIso, formatDuration, isoToDisplayInput, DISPLAY_TZ_LABEL } from "../../ui-kit/time";
-import { completedReasonOutcome, jobOutcomeWord, jobStateWord, outcomeEchoesState, outcomeLine, readinessReasonLabel } from "../../ui-kit/presenters";
+import { completedReasonOutcome, jobOutcomeWord, jobStateWord, objectListsPartial, outcomeEchoesState, outcomeLine, readinessReasonLabel } from "../../ui-kit/presenters";
 import { urlParam, useUrlParamSync, writeUrlParams } from "../../app-shell/urlParams";
 import { MONO, m3 } from "../../theme/m3Theme";
 import { LABEL_UPPER, RADIUS, TYPE } from "../../theme/tokens";
@@ -1031,7 +1031,7 @@ export function JobLogsPanel({
                       <TableCell>
                         {isReconcilable(job)
                           ? <StatusPill tone="unknown" word={RECONCILE_STATUS_WORD} title={job.state} fact="needs-reconciliation" />
-                          : <StatusPill tone={stateTone(job.state)} word={jobStateWord(job.state)} title={job.state} />}
+                          : <StatusPill tone={job.state === "COMPLETED" && objectListsPartial(job.terminal_reason) ? "warn" : stateTone(job.state)} word={jobStateWord(job.state)} title={job.state} />}
                       </TableCell>
                       {/* Duration is neutral -- never red; red is reserved for the state word, shown in the
                           State column above (review §3 "Duration is red on every completed job"). */}

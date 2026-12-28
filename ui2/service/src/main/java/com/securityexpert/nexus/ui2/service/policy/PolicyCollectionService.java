@@ -17,6 +17,7 @@ public class PolicyCollectionService {
     private final PersistenceGateRegistryPort gates;
     private final TransactionBoundary tx;
     private final JooqDeviceRepository devices;
+    private static final java.util.regex.Pattern OBJECT_TYPE_COUNTS = java.util.regex.Pattern.compile("typesRead=(\\d{1,3}) typesUnread=(\\d{1,3})");
     public PolicyCollectionService(TransactionBoundary tx) {
         this.tx = tx;
         devices = new JooqDeviceRepository(tx);
@@ -43,6 +44,14 @@ public class PolicyCollectionService {
             .mapToInt(d -> ((Number) d.get("rules")).intValue()).sum());
         String state = String.valueOf(status.get("state"));
         String reason = String.valueOf(status.get("reason"));
+        boolean objectLists = PolicyCollectionRepository.Mode.OBJECTS.name().equals(status.get("mode"));
+        if (objectLists) {
+            var types = OBJECT_TYPE_COUNTS.matcher(reason);
+            if (types.find()) {
+                view.put("typesRead", Integer.parseInt(types.group(1)));
+                view.put("typesUnread", Integer.parseInt(types.group(2)));
+            }
+        }
         List<?> unitCodes = status.get("unitFailureCodes") instanceof List<?> list ? list : List.of();
         // Fixed-list UNKNOWN parts (e.g. NAT the vendor cannot address uniquely) are explicit, not missing evidence.
         long unknownUnits = unitCodes.stream().filter(com.securityexpert.nexus.ui2.policy.PolicySnapshot.UNKNOWN_PART_REASONS::contains).count();
@@ -64,7 +73,7 @@ public class PolicyCollectionService {
         tx.inTransaction(db -> db.fetch("select finished_at, transcript_artefact_ref is not null as has_transcript from jobs where job_id = {0}", status.get("jobId"))
             .stream().findFirst()).ifPresent(row -> {
                 var at = row.get("finished_at", OffsetDateTime.class);
-                if (at != null && !reason.contains("THROTTLED")
+                if (at != null && !objectLists && !reason.contains("THROTTLED")
                         && !(status.get("unitFailureCodes") instanceof List<?> codes && codes.contains("THROTTLED")))
                     view.put("collectedAt", at.toInstant().toString());
                 view.put("hasTranscript", Boolean.TRUE.equals(row.get("has_transcript", Boolean.class)));
@@ -81,6 +90,25 @@ public class PolicyCollectionService {
         if ("palo_alto".equals(eligible.get().vendor())) PanPolicyGates.requireAll(gates);
         else CpPolicyGates.requireAll(gates);
         return repository.enqueue(source, domain, false, actor, mode);
+    }
+    /** An object-list request that cannot be one; {@code code} says why. No job was made. */
+    public static final class ObjectListsRefused extends RuntimeException {
+        private final String code;
+        public ObjectListsRefused(String code) { super(code); this.code = code; }
+        public String code() { return code; }
+    }
+    /**
+     * The short read of one Check Point domain's object lists (PO 2026-12-28), started by a person. Same gates, admission
+     * and "source busy" answer (empty) as the domain read.
+     */
+    public Optional<String> collectObjectLists(String source, String domain, String actor) {
+        if (domain == null || domain.isBlank() || domain.length() > 100) throw new ObjectListsRefused("OBJECT_LISTS_DOMAIN_REQUIRED");
+        var eligible = repository.sources().stream().filter(s -> s.sourceId().equals(source)).findFirst();
+        if (eligible.isEmpty()) return Optional.empty();
+        if (!"check_point".equals(eligible.get().vendor())) throw new ObjectListsRefused("OBJECT_LISTS_CHECK_POINT_ONLY");
+        if (!repository.storedDomain(source, domain)) throw new ObjectListsRefused("OBJECT_LISTS_DOMAIN_UNKNOWN");
+        CpPolicyGates.requireAll(gates);
+        return repository.enqueue(source, domain, false, actor, PolicyCollectionRepository.Mode.OBJECTS);
     }
     /** The named policy is not a stored Check Point policy of that source and domain; no job was made. */
     public static final class UnknownPolicy extends RuntimeException {

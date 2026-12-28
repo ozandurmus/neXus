@@ -146,7 +146,7 @@ public class PolicyEventTriggerRepository {
         public Reads reads(String managerDeviceId, String domainRef, Instant cooldownSince, Instant hourSince) {
             Record r = db.fetchOne("select "
                     + "(select count(*) from jobs j join policy_collection_request p on p.job_id = j.job_id "
-                    + "  where p.source_id = {0} and (p.domain_ref = '' or {1} = '' or p.domain_ref = {1}) "
+                    + "  where p.source_id = {0} and (p.domain_ref = '' or {1} = '' or p.domain_ref = {1}) and p.mode <> 'OBJECTS' "
                     + "  and j.submitted_at > {2}::timestamptz) as cooling, "
                     + "(select count(*) from jobs j join policy_collection_request p on p.job_id = j.job_id "
                     + "  where p.source_id = {0} and (p.domain_ref = '' or {1} = '' or p.domain_ref = {1}) "

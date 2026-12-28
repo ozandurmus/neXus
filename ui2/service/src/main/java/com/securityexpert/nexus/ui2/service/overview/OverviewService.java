@@ -225,6 +225,11 @@ public class OverviewService {
         return e;
     }
 
+    /** A failed object-list read is listed by its name (PO 2026-12-28), as on the Jobs screen. */
+    private static final String LISTED_JOB_TYPE = "case when job_type = 'cp_policy_collect' and exists (select 1 from "
+            + "policy_collection_request r where r.job_id = jobs.job_id and r.mode = 'OBJECTS') "
+            + "then 'cp_policy_object_lists' else job_type end as job_type";
+
     private Object attention(Fleet fleet, Instant now) {
         List<String> activeIds = fleet.active().stream().map(DeviceSummaryRecord::deviceId).toList();
         String[] ids = activeIds.toArray(String[]::new);
@@ -238,7 +243,7 @@ public class OverviewService {
                 + "(select count(*) from jobs o where o.state in ('OUTCOME_UNKNOWN','REJECTED','CANCELLED') "
                 + "and o.finished_at >= now() - interval '24 hours') as other_terminal "
                 + "from jobs where state in ('COMPLETED','FAILED') and finished_at >= now() - interval '48 hours'"));
-        List<FailedJob> failedAll = q(dsl -> dsl.fetch("select job_type, target_device_id, terminal_reason, finished_at from jobs "
+        List<FailedJob> failedAll = q(dsl -> dsl.fetch("select " + LISTED_JOB_TYPE + ", target_device_id, terminal_reason, finished_at from jobs "
                 + "where state = 'FAILED' and finished_at >= now() - interval '24 hours'")).map(r -> new FailedJob(
                 r.get("job_type", String.class), r.get("target_device_id", String.class),
                 r.get("terminal_reason", String.class), r.get("finished_at", Timestamp.class)));
@@ -254,7 +259,7 @@ public class OverviewService {
         failedTile.put("state", "OK");
         tiles.put("failed_jobs_24h", failedTile);
         List<Map<String, Object>> failedRows = new ArrayList<>();
-        for (Record r : q(dsl -> dsl.fetch("select job_id, job_type, target_device_id, terminal_reason, finished_at from jobs "
+        for (Record r : q(dsl -> dsl.fetch("select job_id, " + LISTED_JOB_TYPE + ", target_device_id, terminal_reason, finished_at from jobs "
                 + "where state = 'FAILED' and finished_at >= now() - interval '24 hours' order by finished_at desc limit 5"))) {
             String deviceId = r.get("target_device_id", String.class);
             Map<String, Object> row = new LinkedHashMap<>();

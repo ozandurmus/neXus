@@ -131,6 +131,7 @@ export const JOB_TYPE_LABELS: Readonly<Record<string, string>> = {
   cp_backup: "Check Point backup",
   cp_diagnostic_cpview_measure: "Check Point diagnostic measurement",
   cp_policy_collect: "Check Point policy collection",
+  cp_policy_object_lists: "Object lists",
   pan_policy_collect: "Palo Alto policy collection",
   pan_policy_rule_hit_count: "Palo Alto rule hit-count read",
   pan_policy_nat_rule_hit_count: "Palo Alto NAT rule hit-count read",
@@ -594,10 +595,23 @@ const COMPLETED_REASON_OUTCOMES: Readonly<Record<string, string>> = {
   SYSTEM_LOG_COLLECTED: "Collected", SYSTEM_LOG_UNSUPPORTED_PLATFORM: "Platform not supported", OUTPUT_RECORDED: "Output recorded",
 };
 
+/** The counts an object-list read records as its reason; a host key warning may follow them. */
+const OBJECT_LISTS_REASON = /^OBJECT_LISTS_(?:READ|PARTIAL) typesRead=(\d+) typesUnread=(\d+)/;
+/** Whether a completed job's reason says that not every object type was read. */
+export function objectListsPartial(reason: string | null | undefined): boolean {
+  const counts = OBJECT_LISTS_REASON.exec((reason ?? "").trim());
+  return !!counts && Number(counts[2]) > 0;
+}
+
 /** The outcome word a completed job's terminal reason carries, or null when the reason only repeats the state. */
 export function completedReasonOutcome(reason: string | null | undefined): string | null {
   const value = (reason ?? "").trim();
   if (!value) return null;
+  const counts = OBJECT_LISTS_REASON.exec(value);
+  if (counts) {
+    const read = `${counts[1]} object types read`;
+    return Number(counts[2]) > 0 ? `Partial · ${read}, ${counts[2]} not read` : read;
+  }
   return COMPLETED_REASON_OUTCOMES[value.toUpperCase()] ?? null;
 }
 

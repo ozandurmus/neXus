@@ -194,6 +194,11 @@ public final class CheckPointPolicyCollector {
      */
     public List<PolicySnapshot> collect(DiscoveryRun run, PolicyCollectionRepository.Request request, BooleanSupplier lease,
             Consumer<PolicySnapshot> publish, Consumer<CollectionFailure> domainFailure, PolicyObservations observations) {
+        // Before anything of a policy read: neither the serial nor the parallel path runs for an object-list request.
+        if (request.mode() == PolicyCollectionRepository.Mode.OBJECTS) {
+            readObjectLists(run, request, lease).unread().forEach(domainFailure);
+            return List.of();
+        }
         var reuse = new CpDomainReuse(repository, request, changedOnly, System::currentTimeMillis).onDatabaseGap(domainFailure);
         Consumer<PolicySnapshot> domainPublish = snapshot -> {
             try { publish.accept(snapshot); reuse.snapshot(snapshot); }
@@ -500,27 +505,88 @@ public final class CheckPointPolicyCollector {
                 storeObjects(source, container, type, List.of(), 0, 0, "UNSUPPORTED", "COLLECTION_SKIPPED", deadline, lease);
                 continue;
             }
-            long started = nanoTime.getAsLong();
-            PackagePages listing = new PackagePages(50, "objects").begin(started);
-            int offset = 0;
-            try {
-                while (true) {
-                    JsonNode page = read(session, MgmtCliCommands.showPolicyObjects(domain, type, offset),
-                        CpPolicyGates.OBJECT_BASE + CpPolicyGates.OBJECT_TYPES.indexOf(type), deadline, lease);
-                    try { if (listing.add(page, offset)) break; }
-                    catch (ListingRejected rejected) {
-                        if (!restartListing(type, listing, rejected, deadline, lease)) throw rejected;
-                        offset = 0; continue;
-                    }
-                    offset = listing.to;
+            readObjectType(session, source, container, domain, type, false, deadline, lease);
+        }
+    }
+
+    /**
+     * One object type, page by page. Null when it was read and stored whole; else the gap, stored as TYPE_INCOMPLETE unless
+     * {@code keepWholeList} and the stored list of this type was read whole: that one then stays.
+     */
+    private RuntimeException readObjectType(TransportSession session, String source, String container, String domain,
+            String type, boolean keepWholeList, long deadline, BooleanSupplier lease) {
+        long started = nanoTime.getAsLong();
+        PackagePages listing = new PackagePages(50, "objects").begin(started);
+        int offset = 0;
+        try {
+            while (true) {
+                JsonNode page = read(session, MgmtCliCommands.showPolicyObjects(domain, type, offset),
+                    CpPolicyGates.OBJECT_BASE + CpPolicyGates.OBJECT_TYPES.indexOf(type), deadline, lease);
+                try { if (listing.add(page, offset)) break; }
+                catch (ListingRejected rejected) {
+                    if (!restartListing(type, listing, rejected, deadline, lease)) throw rejected;
+                    offset = 0; continue;
                 }
-                storeObjects(source, container, type, listing.items, listing.pagesRead(), nanoTime.getAsLong() - started,
-                    "RESOLVED", "", deadline, lease);
-            } catch (RuntimeException gap) {
-            com.securityexpert.nexus.ui2.worker.transport.EndpointRuntime.rethrow(gap);
-                if (PolicyCollectionTrace.fatal(gap)) throw gap;
-                storeIncompleteObjects(source, container, type, listing, nanoTime.getAsLong() - started, gap, deadline, lease);
+                offset = listing.to;
             }
+            storeObjects(source, container, type, listing.items, listing.pagesRead(), nanoTime.getAsLong() - started,
+                "RESOLVED", "", deadline, lease);
+            return null;
+        } catch (RuntimeException gap) {
+            com.securityexpert.nexus.ui2.worker.transport.EndpointRuntime.rethrow(gap);
+            if (PolicyCollectionTrace.fatal(gap)) throw gap;
+            if (!keepWholeList || !repository.inventoryResolved(source, container, type))
+                storeIncompleteObjects(source, container, type, listing, nanoTime.getAsLong() - started, gap, deadline, lease);
+            return gap;
+        }
+    }
+
+    /** What an object-list read got: how many types were read whole, and one gap for each type that was not. */
+    record ObjectListRead(int read, List<CollectionFailure> unread) {}
+
+    /**
+     * The short read of Mode.OBJECTS (PO 2026-12-28): sign in, the domain list, then the object lists of the one named domain,
+     * on one session. No package, rulebase, hit-count or layer read; no snapshot, domain run or "last read" stamp. A stored
+     * list is read again however young it is, and a list read whole is never replaced by one that was not.
+     */
+    ObjectListRead readObjectLists(DiscoveryRun run, PolicyCollectionRepository.Request request, BooleanSupplier lease) {
+        if (!"check_point".equals(run.vendor()) || request.domainRef().isEmpty()) throw failure();
+        note("[CP_POLICY_SCOPE] scope=OBJECT_LISTS");
+        CpPolicyGates.requireAll(gates);
+        if (!lease.getAsBoolean()) throw PolicyCollectionTrace.failure("LEASE_LOST");
+        PolicyCollectionTrace.timeout(readTimeout);
+        long started = nanoTime.getAsLong(), deadline = started + jobTimeout.toNanos();
+        TransportSession session = connect(run, deadline, lease);
+        try {
+            var domains = read(session, MgmtCliCommands.domainList(), -1, deadline, lease);
+            completeList(domains, "objects");
+            String domainName = null;
+            for (JsonNode domain : domains.path("objects"))
+                if (ref(request.sourceId(), required(domain, "uid")).equals(request.domainRef())) domainName = required(domain, "name");
+            if (domainName == null) throw failure();
+            PolicyCollectionTrace.domains(1);
+            int read = 0;
+            List<CollectionFailure> unread = new ArrayList<>();
+            for (String type : CpPolicyGates.OBJECT_TYPES) {
+                // The Global domain has no gateway list: neither read nor missing.
+                if (type.equals("gateways-and-servers") && isGlobalDomain(domainName)) continue;
+                if (!collectObjectsEnabled()) { unread.add(new CollectionFailure(type, "COLLECTION_SKIPPED")); continue; }
+                if (session == null) session = connect(run, deadline, lease);
+                RuntimeException gap;
+                try { gap = readObjectType(session, request.sourceId(), request.domainRef(), domainName, type, true, deadline, lease); }
+                catch (com.securityexpert.nexus.ui2.persistence.policy.PolicyDatabaseFailure unavailable) {
+                    unread.add(new CollectionFailure(type, "POLICY_DB_INVENTORY_WRITE_FAILED")); continue;
+                }
+                if (gap == null) { read++; continue; }
+                unread.add(new CollectionFailure(type, "TYPE_INCOMPLETE"));
+                // A shell that timed out or broke must not carry the next type.
+                if (CpPolicyParallelCollection.retryable(gap)) { transport.disconnect(session); session = null; }
+            }
+            checkActive(deadline, lease);
+            return new ObjectListRead(read, List.copyOf(unread));
+        } finally {
+            if (session != null) transport.disconnect(session);
+            PolicyCollectionTrace.elapsed(nanoTime.getAsLong() - started);
         }
     }
 

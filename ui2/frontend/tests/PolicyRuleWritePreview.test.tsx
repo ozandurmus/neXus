@@ -230,3 +230,59 @@ describe("Write these rules", { timeout: 20_000 }, () => {
     expect(proofOf(planned("a", { notWider: "SOMETHING" })).verdict).toBe("CANNOT_TELL");
   });
 });
+
+describe("Object lists on the preview", { timeout: 20_000 }, () => {
+  const lists = { sourceId: "mgr-1", domainRef: "domain-1", readAt: "2026-10-09T12:00:00Z", canRefresh: true };
+  const withLists = (over: Partial<typeof lists> | { readAt: null } = {}) => ({ ...proven(), objectLists: { ...lists, ...over } });
+
+  it("shows the age of the lists and keeps the write button, also when the age is unknown", async () => {
+    mount("CP", withLists({ readAt: null }));
+    await analyse();
+    const dialog = await open();
+    await show(dialog);
+    await table(dialog);
+    expect(dialog.textContent).toContain("Object lists of this domain last read: UNKNOWN");
+    expect(within(dialog).getByRole("button", { name: /^Refresh object lists/ })).toBeTruthy();
+    expect(writeButton(dialog).disabled).toBe(false);
+  });
+
+  it("offers no refresh to who may not start a policy read", async () => {
+    mount("CP", withLists({ canRefresh: false }));
+    await analyse();
+    const dialog = await open();
+    await show(dialog);
+    await table(dialog);
+    expect(dialog.textContent).toContain("Object lists of this domain last read: ");
+    expect(within(dialog).queryByRole("button", { name: /^Refresh object lists/ })).toBeNull();
+  });
+
+  it("starts the read of the domain, shows it running and asks for a new preview when it is done", async () => {
+    const calls: { url: string; body?: string }[] = [];
+    const previews = vi.fn();
+    mount("CP", withLists());
+    const inner = globalThis.fetch;
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+      if (String(url).endsWith("/collect")) {
+        calls.push({ url: String(url), body: String(init?.body) });
+        return new Response(JSON.stringify({ jobId: "job-lists" }), { status: 202 });
+      }
+      if (String(url).includes("/policy/collections/job-lists")) {
+        return new Response(JSON.stringify({ jobId: "job-lists", state: "COMPLETED", mode: "OBJECTS", typesRead: 20, typesUnread: 2,
+          reason: "", step: 0, total: 0 }), { status: 200 });
+      }
+      if (String(url).endsWith("/write-preview")) previews();
+      return inner(url, init);
+    }));
+    await analyse();
+    const dialog = await open();
+    await show(dialog);
+    await table(dialog);
+    fireEvent.click(within(dialog).getByRole("button", { name: /^Refresh object lists/ }));
+    await waitFor(() => expect(dialog.textContent).toContain("Refreshing the object lists"));
+    await waitFor(() => expect(calls).toHaveLength(1));
+    expect(calls[0].url).toContain("/api/v2/policy/sources/mgr-1/collect");
+    expect(JSON.parse(calls[0].body as string)).toEqual({ domainRef: "domain-1", mode: "OBJECTS" });
+    await waitFor(() => expect(previews).toHaveBeenCalledTimes(2), { timeout: 10_000 });
+    await waitFor(() => expect(dialog.textContent).toContain("Object lists refreshed only in part. 20 object types read, 2 not read."));
+  });
+});
