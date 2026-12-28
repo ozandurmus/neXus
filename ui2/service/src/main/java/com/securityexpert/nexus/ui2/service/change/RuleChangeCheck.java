@@ -28,8 +28,8 @@ import com.securityexpert.nexus.ui2.policy.StoredRuleContent;
 /**
  * The check of a rule change job (design sections 3 to 5): each pasted line against the stored policies, with a result word
  * and warning classes (RULE_CHANGE_JOBS_DESIGN_2026_12_26.md section 4). It reads stored policies only. Rules the contract
- * leaves out (section 1: shared, NAT and default rules, the global domain, deleting a rule that opens an inline layer) are
- * OUT_OF_SCOPE; every other risk is a warning the person may tick.
+ * leaves out (section 1: shared, NAT and default rules, the global domain, deleting a rule that opens an inline layer, a
+ * rule of an inline layer that is opened from another inline layer) are OUT_OF_SCOPE; every other risk is a warning the person may tick.
  */
 final class RuleChangeCheck {
 
@@ -157,10 +157,13 @@ final class RuleChangeCheck {
                 continue;
             }
             PolicySnapshot.Rule rule = located.rule();
-            // The run proves a layer by the policy package that lists it, and a package does not list its inline layers:
-            // such a job would be approved and then stop. The line says so here instead.
-            if ("CP".equals(match.vendor()) && located.section().parentRuleId() != null) {
-                items.add(unpinned(line.line(), text, kind, OUT_OF_SCOPE, "CP_INLINE_LAYER_RULE", null));
+            // The run proves a layer by the policy package that lists it; a package does not list its inline layers, so
+            // the run proves an inline layer by the one rule of the package's ordered layers that opens it. That proof
+            // has one level only: a rule whose inline layer is opened from another inline layer, or whose opening rule
+            // the stored policy does not hold, would be approved and then stop. The line says so here instead.
+            String inlineRefusal = "CP".equals(match.vendor()) ? stored.inlineRefusal(located.section()) : null;
+            if (inlineRefusal != null) {
+                items.add(unpinned(line.line(), text, kind, OUT_OF_SCOPE, inlineRefusal, null));
                 continue;
             }
             boolean inline = stored.opensInlineLayer(rule);
@@ -215,16 +218,21 @@ final class RuleChangeCheck {
      * @param rules      by section source and UID or name, the first rule of the security evaluation that carries it
      * @param callers    the rules a section names as its parent
      * @param layerUids  by section id, the layer that ends with it
+     * @param sectionOf  by rule id, the first section that holds the rule (every section, as a section's parent may be any)
      */
     private record SnapshotIndex(boolean paloAlto, Map<String, Located> rules, Set<String> callers,
-            Map<String, String> layerUids) {
+            Map<String, String> layerUids, Map<String, PolicySnapshot.Section> sectionOf) {
 
         static SnapshotIndex of(PolicySnapshot snapshot) {
             boolean paloAlto = snapshot.metadata() != null && "PAN".equals(snapshot.metadata().vendor());
             Map<String, Located> rules = new HashMap<>();
             Set<String> callers = new HashSet<>();
+            Map<String, PolicySnapshot.Section> sectionOf = new HashMap<>();
             for (PolicySnapshot.Section section : snapshot.sections()) {
                 if (section.parentRuleId() != null) callers.add(section.parentRuleId());
+                for (PolicySnapshot.Rule rule : section.rules()) {
+                    if (rule.id() != null) sectionOf.putIfAbsent(rule.id(), section);
+                }
                 if (PolicySnapshot.outsideSecurityEvaluation(snapshot.metadata(), section)) continue;
                 String scope = paloAlto ? section.source() : "";
                 for (PolicySnapshot.Rule rule : section.rules()) {
@@ -240,12 +248,23 @@ final class RuleChangeCheck {
                     end.sectionIds().forEach(section -> layerUids.putIfAbsent(section, end.layerUid()));
                 }
             }
-            return new SnapshotIndex(paloAlto, rules, callers, layerUids);
+            return new SnapshotIndex(paloAlto, rules, callers, layerUids, sectionOf);
         }
 
         Located locate(RuleListResolver.Match match) {
             String scope = paloAlto ? match.container() : "";
             return rules.get(match.uid().isEmpty() ? key(scope, "name", match.name()) : key(scope, "uid", match.uid()));
+        }
+
+        /**
+         * Null for a rule of an ordered layer or of an inline layer opened from an ordered layer; else why the run could
+         * not prove its layer.
+         */
+        String inlineRefusal(PolicySnapshot.Section section) {
+            if (section.parentRuleId() == null) return null;
+            PolicySnapshot.Section caller = sectionOf.get(section.parentRuleId());
+            if (caller == null) return "CP_INLINE_LAYER_RULE";
+            return caller.parentRuleId() == null ? null : "CP_NESTED_INLINE_LAYER_RULE";
         }
 
         boolean opensInlineLayer(PolicySnapshot.Rule rule) {
