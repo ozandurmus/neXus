@@ -18,7 +18,9 @@ const goodFinding = (f: unknown) => record(f) && typeof f.id === "string" && typ
   && typeof f.effect === "string" && texts(f.values) && numbers(f, ["valuesTotal", "distinctFlows", "flowCount", "daysSeen"])
   && typeof f.firstSeen === "string" && typeof f.lastSeen === "string"
   && (f.effect !== "NETWORK" || (typeof f.network === "string" && typeof f.networkAddresses === "number"
-    && (f.networkName === null || f.networkName === undefined || typeof f.networkName === "string")));
+    && (f.networkName === null || f.networkName === undefined || typeof f.networkName === "string")))
+  && (f.scanDay === undefined || typeof f.scanDay === "string")
+  && [f.scanDestinations, f.scanPorts].every(n => n === undefined || typeof n === "number");
 const goodRule = (r: unknown) => record(r) && [r.source, r.destination, r.service].every(cell => texts(cell) && cell.length > 0)
   && numbers(r, ["distinctFlows", "flowCount", "daysSeen"]) && typeof r.unobservedCombinations === "string";
 const goodReplay = (r: unknown) => r === null || (record(r) && numbers(r, ["learnedDays", "replayedDays", "replayedCount", "exactCut", "practicalCut"]));
@@ -122,6 +124,7 @@ export function LevelProposal({ level, countMapped, busy, ticks, action }: {
 const TITLES: Readonly<Record<string, string>> = {
   FIREWALL_OWN_ADDRESS: "Traffic to the firewall itself left out",
   PORT_SWEEP: "Looks like a port scan, left out",
+  SCANNING_SOURCE: "Looks like a scan: many servers or ports in one day",
   CLIENT_SOURCE: "Personal client addresses left out",
   RARE_FLOW: "Seen on one day only, left out",
   STOPPED_SOURCE: "Sources without recent traffic left out",
@@ -147,7 +150,10 @@ function FindingRow({ finding, on, countMapped, disabled, onToggle }: {
   const [all, setAll] = useState(false);
   const { values, valuesTotal } = finding;
   const title = TITLES[finding.kind] ?? finding.kind;
-  const name = finding.network ? `${title} (${finding.network})` : title;
+  // A finding of one source (id "KIND:address") names it, so that each switch is told apart.
+  const source = (finding.kind === "PORT_SWEEP" || finding.kind === "SCANNING_SOURCE") && finding.id.includes(":") ? values[0] : undefined;
+  const scan = finding.kind === "SCANNING_SOURCE" && source !== undefined;
+  const name = finding.network ? `${title} (${finding.network})` : scan ? `Leave out the scan accesses of ${source}` : source ? `${title} (${source})` : title;
   const listed = all ? values : values.slice(0, FIRST_VALUES);
   const showAll = valuesTotal > values.length ? `Show ${values.length} of ${counted(valuesTotal)}` : `Show all ${values.length}`;
   return <Box component="li" sx={{ display: "flex", gap: 1, alignItems: "flex-start", py: 0.5, borderBottom: `1px solid ${m3.outlineVar}` }}>
@@ -155,8 +161,12 @@ function FindingRow({ finding, on, countMapped, disabled, onToggle }: {
     <Box sx={{ minWidth: 0, overflowWrap: "anywhere" }}>
       <Typography variant="body2" sx={{ fontWeight: 600 }}>{title}</Typography>
       {finding.effect === "NETWORK" && <Typography variant="body2">{finding.network}{finding.networkName ? ` · ${finding.networkName}` : ""} · {plural(valuesTotal, "address", "addresses")} seen, {counted(finding.networkAddresses) ?? "UNKNOWN"} in the network</Typography>}
+      {scan && <>
+        <Typography variant="body2">{source}{finding.scanDay ? `: on ${finding.scanDay} reached ${plural(finding.scanDestinations ?? NaN, "server", "servers")} on ${plural(finding.scanPorts ?? NaN, "port", "ports")}` : ""}. Give these accesses?</Typography>
+        <Typography variant="body2">Switch on: left out of the rules. Switch off: these accesses are given.</Typography>
+      </>}
       <Typography variant="body2" sx={{ color: m3.onSurfaceVar }}>{findingNumbers(finding, countMapped)}</Typography>
-      {values.length > 0 && <Typography variant="body2">{listed.join(", ")}{listed.length < values.length ? ", …" : ""}
+      {!scan && values.length > 0 && <Typography variant="body2">{listed.join(", ")}{listed.length < values.length ? ", …" : ""}
         {values.length > FIRST_VALUES && <Button size="small" sx={{ ml: 0.5, p: 0, minWidth: 0, verticalAlign: "baseline" }} aria-expanded={all}
           aria-label={`${all ? "Show fewer" : showAll} values of ${name}`} onClick={() => setAll(!all)}>{all ? "Show fewer" : showAll}</Button>}</Typography>}
       {finding.effect === "LEFT_OUT" && <Typography variant="caption" display="block" sx={{ color: m3.onSurfaceVar }}>Confirm with the owner.</Typography>}

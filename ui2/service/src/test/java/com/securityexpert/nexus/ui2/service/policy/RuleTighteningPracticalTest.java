@@ -99,7 +99,7 @@ class RuleTighteningPracticalTest {
         var log = other(2);
         log.allowedPorts = allowed;
         for (int port = 1; port <= ports; port++) log.row(ip("192.0.2.1"), TARGET, port, 0, 20);
-        return finding(log.run(), "PORT_SWEEP");
+        return finding(log.run(), "PORT_SWEEP:192.0.2.1");
     }
 
     @Test void aPortSweepNeedsTenPortsAndHalfOfWhatTheRuleAllows() {
@@ -206,7 +206,8 @@ class RuleTighteningPracticalTest {
     /** Source A reaches {@code shared} servers, source B one other: together they open {@code shared + 1} of {@code 2 * shared + 2}. */
     private static Map<String, Object> two(int shared, String off) {
         var log = new Log();
-        for (int i = 0; i < shared; i++) log.row(ip("192.0.2.1"), SERVERS + i * 2, 443, 0, 20);
+        // Over two days, so that fifty servers are not a scan.
+        for (int i = 0; i < shared; i++) log.row(ip("192.0.2.1"), SERVERS + i * 2, 443, i % 2, 20);
         log.row(ip("192.0.2.2"), SERVERS + 1001, 443, 0, 20);
         if (off != null) log.off.add(off);
         return log.run();
@@ -409,6 +410,82 @@ class RuleTighteningPracticalTest {
         assertTrue((long) fewestReplay.get("cut") <= (long) replay.get("practicalCut"), fewestReplay.toString());
     }
 
+    /** {@code source} reaches this many servers on this many ports on one day. */
+    private static Log scan(Log log, String source, int servers, int ports, int day) {
+        for (int i = 0; i < Math.max(servers, ports); i++) log.row(ip(source), SERVERS + i % servers, 1000 + i % ports, day, 20);
+        return log;
+    }
+
+    @Test void aScanningSourceLosesOnlyWhatItDidOnItsScanDays() {
+        var log = scan(other(9), "192.0.2.1", 50, 1, 4).steady(ip("192.0.2.1"), TARGET, 443, 0, 9).row(ip("192.0.2.1"), SERVERS, 1000, 6, 20);
+        var answer = log.run();
+        var finding = finding(answer, "SCANNING_SOURCE:192.0.2.1");
+        assertEquals("SCANNING_SOURCE", finding.get("kind")); assertEquals(true, finding.get("applied")); assertEquals("LEFT_OUT", finding.get("effect"));
+        assertEquals(List.of("192.0.2.1"), finding.get("values"));
+        // The relation also seen on day 6 and the one to another server every day stay.
+        assertEquals(49, finding.get("distinctFlows")); assertEquals(49 * 20L, finding.get("flowCount")); assertEquals(1, finding.get("daysSeen"));
+        assertEquals("2026-01-05", finding.get("scanDay")); assertEquals(51, finding.get("scanDestinations")); assertEquals(2, finding.get("scanPorts"));
+        assertEquals(49, answer.get("leftOutFlows"));
+        assertTrue(answer.get("rules").toString().contains("203.0.113.10"));
+    }
+
+    @Test void aScanNeedsFiftyServersOrFiftyPortsOnOneDay() {
+        assertNull(finding(scan(other(2), "192.0.2.1", 49, 49, 0).run(), "SCANNING_SOURCE:192.0.2.1"));
+        var ports = finding(scan(other(2), "192.0.2.1", 3, 50, 0).run(), "SCANNING_SOURCE:192.0.2.1");
+        assertEquals(3, ports.get("scanDestinations")); assertEquals(50, ports.get("scanPorts"));
+        // Fifty servers, but never on one day.
+        var spread = scan(other(2), "192.0.2.1", 25, 1, 0);
+        for (int i = 25; i < 50; i++) spread.row(ip("192.0.2.1"), SERVERS + i, 1000, 1, 20);
+        assertNull(finding(spread.run(), "SCANNING_SOURCE:192.0.2.1"));
+    }
+
+    @Test void oneScanningSourceIsSwitchedOffOnItsOwnOrWithItsKind() {
+        var log = scan(scan(other(2), "192.0.2.1", 50, 1, 0), "192.0.2.2", 1, 50, 1);
+        var both = log.run();
+        assertEquals(100, both.get("leftOutFlows"));
+        for (var level : list(both, "levels")) assertEquals(100, level.get("leftOutFlows"));
+
+        log.off.add("SCANNING_SOURCE:192.0.2.1");
+        var one = log.run();
+        assertEquals(false, finding(one, "SCANNING_SOURCE:192.0.2.1").get("applied"));
+        assertEquals(true, finding(one, "SCANNING_SOURCE:192.0.2.2").get("applied"));
+        assertEquals(50, one.get("leftOutFlows"));
+        for (var level : list(one, "levels")) {
+            assertEquals(50, level.get("leftOutFlows")); assertEquals(51, level.get("coveredFlows"));
+            assertTrue(level.get("rules").toString().contains("192.0.2.1]") || level.get("rules").toString().contains("192.0.2.1,"), level.toString());
+        }
+        assertTrue(one.get("rules").toString().contains("192.0.2.1]") || one.get("rules").toString().contains("192.0.2.1,"), one.toString());
+        assertEquals(51, one.get("coveredFlows"));
+
+        log.off.clear();
+        log.off.add("SCANNING_SOURCE");
+        var all = log.run();
+        assertEquals(0, all.get("leftOutFlows"));
+        assertEquals(false, finding(all, "SCANNING_SOURCE:192.0.2.2").get("applied"));
+    }
+
+    @Test void aLogWithoutTimesGivesNoScanningSource() {
+        var log = scan(other(2), "192.0.2.1", 60, 60, 0);
+        log.timed = false;
+        var answer = log.run();
+        assertNull(finding(answer, "SCANNING_SOURCE:192.0.2.1"));
+        assertEquals(0, answer.get("leftOutFlows"));
+    }
+
+    @Test void aPortSweepIsNamedAndSwitchedOffPerSource() {
+        var log = other(2);
+        log.allowedPorts = 20;
+        for (int port = 1; port <= 10; port++) log.row(ip("192.0.2.1"), TARGET, port, 0, 20).row(ip("192.0.2.2"), TARGET, port, 0, 20);
+        log.off.add("PORT_SWEEP:192.0.2.2");
+        var answer = log.run();
+        assertEquals(true, finding(answer, "PORT_SWEEP:192.0.2.1").get("applied"));
+        assertEquals(false, finding(answer, "PORT_SWEEP:192.0.2.2").get("applied"));
+        assertNull(finding(answer, "PORT_SWEEP"));
+        assertEquals(10, answer.get("leftOutFlows"));
+        log.off.add("PORT_SWEEP");
+        assertEquals(0, log.run().get("leftOutFlows"));
+    }
+
     @Test void aBadRequestKeyIsRefused() {
         for (var bad : List.of(Map.of("practical", "yes"), Map.of("practicalOff", "RARE_FLOW"), Map.of("practical", "true", "practicalOff", "OTHER"),
                 Map.of("practical", "true", "practicalOff", "RARE_FLOW:198.18.0.0/24"))) {
@@ -416,6 +493,10 @@ class RuleTighteningPracticalTest {
             assertTrue(assertThrows(IllegalArgumentException.class, () -> RuleTighteningPractical.take(mapping, RuleTighteningPractical.Facts.NONE))
                 .getMessage().startsWith("CSV_MAPPING: "));
         }
+        var ids = new HashMap<>(Map.of("practical", "true", "practicalOff", "PORT_SWEEP:192.0.2.1,SCANNING_SOURCE:192.0.2.2,SCANNING_SOURCE"));
+        assertEquals(Set.of("PORT_SWEEP:192.0.2.1", "SCANNING_SOURCE:192.0.2.2", "SCANNING_SOURCE"),
+            RuleTighteningPractical.take(ids, RuleTighteningPractical.Facts.NONE).off());
+
         var mapping = new HashMap<>(Map.of("practical", "true", "practicalOff", "RARE_FLOW,CHANGING_ADDRESSES:198.18.0.0/24", "source", "src"));
         var options = RuleTighteningPractical.take(mapping, RuleTighteningPractical.Facts.NONE);
         assertEquals(Set.of("RARE_FLOW", "CHANGING_ADDRESSES:198.18.0.0/24"), options.off());

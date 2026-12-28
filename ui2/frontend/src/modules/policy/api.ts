@@ -1336,7 +1336,7 @@ export interface RuleTighteningResult {
   practical?: {
     findings: {
       id: string; kind: string; applied: boolean; effect: string; values: string[]; valuesTotal: number; network?: string; networkName?: string | null;
-      networkAddresses?: number; distinctFlows: number; flowCount: number; daysSeen: number; firstSeen: string; lastSeen: string;
+      networkAddresses?: number; scanDay?: string; scanDestinations?: number; scanPorts?: number; distinctFlows: number; flowCount: number; daysSeen: number; firstSeen: string; lastSeen: string;
     }[];
     rules: (TighteningRule & { unobservedCombinations: string })[];
     rulesExact: number; rulesPractical: number; coveredFlows: number; coveredCount: number; leftOutFlows: number; leftOutCount: number;
