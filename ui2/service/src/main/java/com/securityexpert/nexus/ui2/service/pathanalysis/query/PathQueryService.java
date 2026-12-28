@@ -17,6 +17,7 @@ import com.securityexpert.nexus.ui2.service.pathanalysis.engine.PathQuery;
 import com.securityexpert.nexus.ui2.service.pathanalysis.engine.PathResult;
 import com.securityexpert.nexus.ui2.service.pathanalysis.topology.TopologyGraph;
 import com.securityexpert.nexus.ui2.service.pathanalysis.topology.TopologyService;
+import com.securityexpert.nexus.ui2.service.policy.PolicyLookup;
 import com.securityexpert.nexus.ui2.service.privacy.SubnetPreservingIpMasker;
 import com.securityexpert.nexus.ui2.service.privacy.TopologyNamePseudonymizer;
 
@@ -133,7 +134,7 @@ public final class PathQueryService {
         if (!replayViewer) {
             PathQuery query = request.toQuery(request.source(), request.destination(), request.ingressInterface());
             PathResult result = withCutoverCaveat(
-                    PathEngine.analyze(graph, policies.forQuery(clock.instant()), query, clock.instant()), query);
+                    PathEngine.analyze(graph, policies.forQuery(clock.instant(), PolicyLookup.Reading.EVERY_POSSIBLE_RULE), query, clock.instant()), query);
             return new Computed(result, masked(request));
         }
         PathPseudonymMap map = pseudonyms.mapFor(graph);
@@ -160,7 +161,7 @@ public final class PathQueryService {
         PathQuery query = request.toQuery(((PathPseudonymMap.Resolved) src).raw(), ((PathPseudonymMap.Resolved) dst).raw(),
                 iface.map(r -> ((PathPseudonymMap.Resolved) r).raw()));
         PathResult result = withCutoverCaveat(
-                PathEngine.analyze(graph, policies.forQuery(clock.instant()), query, clock.instant()), query);
+                PathEngine.analyze(graph, policies.forQuery(clock.instant(), PolicyLookup.Reading.EVERY_POSSIBLE_RULE), query, clock.instant()), query);
         return new Computed(result, audit);
     }
 

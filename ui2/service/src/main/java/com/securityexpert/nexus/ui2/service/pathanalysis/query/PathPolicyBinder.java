@@ -19,6 +19,7 @@ import com.securityexpert.nexus.ui2.service.pathanalysis.topology.TopologyGraph;
 import com.securityexpert.nexus.ui2.service.pathanalysis.topology.TopologyInput;
 import com.securityexpert.nexus.ui2.service.policy.ClusterMemberBounds;
 import com.securityexpert.nexus.ui2.service.policy.HopPolicyEvaluator;
+import com.securityexpert.nexus.ui2.service.policy.PolicyLookup;
 
 /**
  * Stage A5a production binding of the A4 {@link HopPolicySource} port to stored policy (PATH_ANALYSIS_DESIGN.md §5,
@@ -59,7 +60,7 @@ public final class PathPolicyBinder {
     private final PathPolicyCatalog catalog;
 
     private record PreparedKey(String policyId, String deviceId, String context, String serial,
-            HopPolicyEvaluator.Binding binding) {
+            HopPolicyEvaluator.Binding binding, PolicyLookup.Reading reading) {
     }
 
     private record PreparedEntry(WeakReference<PolicySnapshot> snapshot, HopPolicyEvaluator.Prepared prepared, Instant asOf,
@@ -74,7 +75,13 @@ public final class PathPolicyBinder {
 
     /** A source for one query at {@code now}: the catalog is read at most once, each unit is bound once by the engine. */
     public HopPolicySource forQuery(Instant now) {
+        return forQuery(now, PolicyLookup.Reading.FIRST_MATCH);
+    }
+
+    /** As above with the caller's reading of the access rules: the path analysis asks for every possible rule. */
+    public HopPolicySource forQuery(Instant now, PolicyLookup.Reading reading) {
         Objects.requireNonNull(now, "now");
+        Objects.requireNonNull(reading, "reading");
         // The stored expiring horizon, read once per query (the setting is a convenience: an unreadable value is the 14-day default).
         final Duration horizon = catalog.expiringHorizon();
         // One per query: the cluster members' inventory is read at most once, and only when a bound policy needs it.
@@ -89,7 +96,7 @@ public final class PathPolicyBinder {
                 if (metadata == null) {
                     metadata = List.copyOf(catalog.catalog());
                 }
-                return bind(node, metadata, now, horizon, cluster, lists, () -> {
+                return bind(node, metadata, now, reading, horizon, cluster, lists, () -> {
                     if (estate == null) {
                         estate = catalog.virtualSystems();
                     }
@@ -113,7 +120,8 @@ public final class PathPolicyBinder {
         return TopologyInput.VENDOR_PALO_ALTO.equals(vendor) ? Optional.of(topologyContext) : Optional.empty();
     }
 
-    private HopPolicySource.HopPolicy bind(TopologyGraph.Node node, List<PolicySnapshot.Metadata> metadata, Instant now, Duration horizon,
+    private HopPolicySource.HopPolicy bind(TopologyGraph.Node node, List<PolicySnapshot.Metadata> metadata, Instant now,
+            PolicyLookup.Reading reading, Duration horizon,
             ClusterMemberBounds cluster, InstalledPolicy.Lists lists,
             Supplier<Optional<VirtualSystemTie.Estate>> virtualSystems) {
         if (node.kind() == TopologyGraph.NodeKind.CLOUD || node.activeMemberDeviceId().isEmpty()) {
@@ -194,7 +202,7 @@ public final class PathPolicyBinder {
                 .anyMatch(t -> deviceId.equals(t.deviceId()) && context.equals(t.context())
                         && "OUT_OF_SYNC".equals(t.syncStatus()));
         boolean stale = outOfSync || collectedAt.isEmpty() || collectedAt.get().plus(MAX_POLICY_AGE).isBefore(now);
-        return new HopPolicySource.Bound(prepare(policyId, snapshot, device, binding, now, horizon, cluster.of(snapshot)), collectedAt, stale, tie,
+        return new HopPolicySource.Bound(prepare(policyId, snapshot, device, binding, now, horizon, cluster.of(snapshot), reading), collectedAt, stale, tie,
                 catalog.notDelivered(policyId),
                 installed.map(chosen -> new HopPolicySource.InstalledOfSeveral(chosen.listCollectedAt())));
     }
@@ -215,8 +223,9 @@ public final class PathPolicyBinder {
     }
 
     private HopPolicyEvaluator.Prepared prepare(String policyId, PolicySnapshot snapshot, HopPolicyEvaluator.Device device,
-            HopPolicyEvaluator.Binding binding, Instant now, Duration horizon, Map<String, ClusterMemberBounds.Bound> memberBounds) {
-        var key = new PreparedKey(policyId, device.deviceId(), device.context(), device.panSerial(), binding);
+            HopPolicyEvaluator.Binding binding, Instant now, Duration horizon, Map<String, ClusterMemberBounds.Bound> memberBounds,
+            PolicyLookup.Reading reading) {
+        var key = new PreparedKey(policyId, device.deviceId(), device.context(), device.panSerial(), binding, reading);
         synchronized (prepared) {
             PreparedEntry entry = prepared.get(key);
             if (entry != null && entry.snapshot().get() == snapshot && entry.horizon().equals(horizon) && entry.memberBounds().equals(memberBounds) && !now.isBefore(entry.asOf()) && !entry.asOf().plus(PREPARED_REUSE).isBefore(now)) {
@@ -226,7 +235,7 @@ public final class PathPolicyBinder {
         // Prepared outside the lock: a large policy must not hold every other query.
         // Schedules are judged at the query's instant (the Policy lookup's rule: a rule is left out only when proven expired).
         HopPolicyEvaluator.Prepared made = HopPolicyEvaluator.prepare(snapshot, device, binding, HopPolicyEvaluator.DEFAULT_WORK, now,
-                catalog.scheduleObjects(snapshot), horizon, memberBounds);
+                catalog.scheduleObjects(snapshot), horizon, memberBounds, reading);
         synchronized (prepared) {
             prepared.put(key, new PreparedEntry(new WeakReference<>(snapshot), made, now, horizon, memberBounds));
             while (prepared.size() > PREPARED_KEPT) {

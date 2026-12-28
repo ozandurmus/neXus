@@ -414,6 +414,18 @@ describe("the verdict and the hops (fixture shaped like api-chain.golden.txt)", 
     expect(ruleLabel({ rule_id: "x", rule_number: null, rule_name: null, section_id: null, section_name: "S", action: "drop" })).toBe("S · drop");
   });
 
+  it("a hop allowed whichever rule matches says so and lists the undecided rules, with no rule named and no withheld marker", () => {
+    const undecided = { rule_id: "r0", rule_number: 1, rule_name: "RULE-r0", section_id: "s1", section_name: "OBJ-SECTION-01", action: "Accept" };
+    const either: PathResult = { ...PATH_ALLOWED, branches: [{ ...PATH_ALLOWED.branches[0],
+      hops: [{ ...tangoHop(), security: { security_verdict: "ALLOWED", security_reason: "EVERY_POSSIBLE_RULE_ALLOWS", deciding_rule: null, undecidable_rules: [undecided] }, post_nat_security: null }, bravoHop()] }] };
+    renderResult(either);
+    const hop1 = screen.getByTestId("path-hop-1");
+    expect(hop1).toHaveTextContent("Which rule matches is not certain, but every rule that could match allows.");
+    expect(hop1).toHaveTextContent("RULE-r0");
+    expect(within(hop1).queryByTestId("rule-withheld")).toBeNull();
+    expect(ruleWithheld("ALLOWED", null, "EVERY_POSSIBLE_RULE_ALLOWS")).toBe(false);
+  });
+
   it("the cutover caveat and its unreadable warning render their own sentence and mark the result as caveated", () => {
     expect(explain("FABRIC_REDIRECT_NOT_MODELLED")).toMatch(/ACI cutover segment; the fabric redirect is not modelled/);
     expect(explain("CUTOVER_SEGMENTS_UNREADABLE")).toMatch(/could not be read/);

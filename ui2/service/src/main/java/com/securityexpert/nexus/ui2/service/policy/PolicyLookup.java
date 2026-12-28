@@ -17,6 +17,11 @@ public final class PolicyLookup {
     static final String CP_END_ACCEPTS = "no rule matched; the end of the layer accepts it";
     private static final String PAN_INTRAZONE = "no rule matched; intrazone-default applies (allow by default, override not collected)";
     private static final String PAN_INTERZONE = "no rule matched; interzone-default applies (deny by default, override not collected)";
+    /**
+     * PO decision 2026-12-28: rules before the certain match are undecided, and they and the certain match (or the layer's
+     * read end) all allow. The packet is allowed whichever matches; which rule decides stays unknown.
+     */
+    static final String EVERY_POSSIBLE_RULE_ALLOWS = "every rule that could match allows";
     // Cisco ASA (A0-ASA-1..5, PO_DECISION_RECORD_2026_11_14_ASA_FORTIGATE_POLICY_MODEL.md item 4)
     static final String ASA_IMPLICIT_DENY = "no rule matched; implicit deny of the access list";
     static final String ASA_LEVEL_ALLOW = "no access list applies; higher to lower security level is allowed by default";
@@ -40,12 +45,37 @@ public final class PolicyLookup {
         ASA_INTERFACE_UNKNOWN, ASA_RESULTS, FGT_IMPLICIT_DENY, FGT_INTRAZONE_UNKNOWN, FGT_VIP_PRIORITY_UNPROVEN, FGT_MATCH_VIP_UNPROVEN,
         FGT_VIP_EXTIP_MAPPED_AGREE, FGT_VIP_EXTIP_MAPPED_UNPROVEN, CP_CLEANUP, CP_END_DROPS, CP_END_ACCEPTS, PAN_INTRAZONE, PAN_INTERZONE,
         "multiple ordered layers not evaluated", "ordered layer results", "all ordered layers allowed", "first matching rule", "earlier rule could match",
-        "partial query coverage", "analysis budget", "snapshot collection incomplete", "unsupported evaluation scope",
+        EVERY_POSSIBLE_RULE_ALLOWS, "partial query coverage", "analysis budget", "snapshot collection incomplete", "unsupported evaluation scope",
         "inline layer evaluation unsupported", "zone or target required", "target context unproven", "application constraint",
         "service-wide query requires partitioning", "unsupported rule constraint");
     /** Compiled once: a query is built for every row of an uploaded log. */
     private static final Pattern QUERY_SERVICE = Pattern.compile("any|(?:tcp|udp)/(?:0|[1-9][0-9]{0,4})"),
         QUERY_ADDRESS = Pattern.compile("[0-9.]+(?:/(?:[0-9]|[12][0-9]|3[0-2]))?");
+    /**
+     * The caller's explicit choice (PO decision 2026-12-28, docs/design/PO_DECISION_RECORD_2026_12_28_ALLOWED_EITHER_WAY.md).
+     * {@code FIRST_MATCH}: an undecided earlier rule keeps the answer UNKNOWN, and the work limit is one pool for preparing
+     * and answering; the offline analysis and the cutover assessment read this way. {@code EVERY_POSSIBLE_RULE}: the path
+     * analysis and the Policy lookup -- a Check Point layer or Palo Alto rule list whose every possible rule allows is
+     * ALLOWED with {@link #EVERY_POSSIBLE_RULE_ALLOWS} and no deciding rule, and the work follows the policy's size
+     * ({@link #sizedWork}), preparing and each question having their own. ASA and FortiGate answer the same either way.
+     */
+    public enum Reading { FIRST_MATCH, EVERY_POSSIBLE_RULE }
+    /**
+     * The largest work limit a policy's size can give: one step keeps at most one list reference, so it also bounds what a
+     * prepared policy holds (tens of MB), and it is the order of the three ASA lists a question may already read
+     * ({@link #ASA_LIST_WORK} each). A policy that needs more answers "analysis budget".
+     */
+    static final int MAX_SIZED_WORK = 8_000_000;
+    /** Work per rule, per object reference in a rule's source, destination and service, and per object member or value. */
+    static final int WORK_PER_RULE = 32, WORK_PER_REFERENCE = 8, WORK_PER_OBJECT_ENTRY = 16;
+    /** The work limit this policy's size gives, at least {@link HopPolicyEvaluator#DEFAULT_WORK}, at most {@link #MAX_SIZED_WORK}. */
+    static int sizedWork(PolicySnapshot snapshot) {
+        long work = 0;
+        for (Section section : snapshot.sections()) for (Rule rule : section.rules())
+            work += WORK_PER_RULE + (long) WORK_PER_REFERENCE * (rule.source().refs().size() + rule.destination().refs().size() + rule.service().refs().size());
+        for (PolicyObject object : snapshot.objects().values()) work += (long) WORK_PER_OBJECT_ENTRY * (object.members().size() + object.values().size());
+        return (int) Math.min(MAX_SIZED_WORK, Math.max(HopPolicyEvaluator.DEFAULT_WORK, work));
+    }
     public record Query(String source, String destination, String service, String sourceZone, String destinationZone, String target, String context) {
         public Query {
             address(source); address(destination);
@@ -95,8 +125,13 @@ public final class PolicyLookup {
      */
     private record Asa(Map<String, Integer> lists, Map<String, Integer> levels, Set<String> interfaces, boolean inter, boolean intra, boolean known,
             Map<Integer, Section> sections, Map<Integer, List<Entry>> normalized) {}
+    /** {@code later}: for {@link #EVERY_POSSIBLE_RULE_ALLOWS}, the rules that surely match; never shown as deciding. */
     private record Decision(String verdict, String reason, Map<String, Object> rule, List<Map<String, Object>> undecidable,
-            List<Map<String, Object>> layers, String endLayerName) {
+            List<Map<String, Object>> layers, String endLayerName, List<Map<String, Object>> later) {
+        Decision(String verdict, String reason, Map<String, Object> rule, List<Map<String, Object>> undecidable,
+                List<Map<String, Object>> layers, String endLayerName) {
+            this(verdict, reason, rule, undecidable, layers, endLayerName, List.of());
+        }
         Decision(String verdict, String reason, Map<String, Object> rule, List<Map<String, Object>> undecidable) {
             this(verdict, reason, rule, undecidable, List.of(), null);
         }
@@ -104,7 +139,11 @@ public final class PolicyLookup {
                 List<Map<String, Object>> layers) {
             this(verdict, reason, rule, undecidable, layers, null);
         }
+        /** What the answer says, for comparing the parts of a query range. */
+        Decision said() { return new Decision(verdict, reason, rule, undecidable, layers, endLayerName); }
     }
+    /** A lookup body and the surely matching rules behind {@link #EVERY_POSSIBLE_RULE_ALLOWS}, for the path analysis' caveats. */
+    record Answer(PolicyResponse response, List<Map<String, Object>> surelyMatching) {}
     private static IllegalArgumentException invalid() { return new IllegalArgumentException("Invalid lookup query"); }
     private static String optional(String value) {
         if (value == null) return "";
@@ -140,6 +179,11 @@ public final class PolicyLookup {
             java.time.Duration horizon, Map<String, ClusterMemberBounds.Bound> memberBounds) {
         return prepare(snapshot, workLimit, ExpirySkip.at(asOf, horizon), scheduleObjects, memberBounds).evaluate(query);
     }
+    /** As above with the caller's {@link Reading}. */
+    public static PolicyResponse evaluate(PolicySnapshot snapshot, Query query, int workLimit, Instant asOf, Map<String, PolicyObject> scheduleObjects,
+            java.time.Duration horizon, Map<String, ClusterMemberBounds.Bound> memberBounds, Reading reading) {
+        return prepare(snapshot, workLimit, ExpirySkip.at(asOf, horizon), scheduleObjects, memberBounds, reading).evaluate(query);
+    }
     public static PolicyResponse evaluate(PolicySnapshot snapshot, Query query, int workLimit, ExpirySkip skip, Map<String, PolicyObject> scheduleObjects) {
         return prepare(snapshot, workLimit, skip, scheduleObjects).evaluate(query);
     }
@@ -156,7 +200,13 @@ public final class PolicyLookup {
      */
     public static Prepared prepare(PolicySnapshot snapshot, int workLimit, ExpirySkip skip, Map<String, PolicyObject> scheduleObjects,
             Map<String, ClusterMemberBounds.Bound> memberBounds) {
-        return new Prepared(snapshot, workLimit, skip, scheduleObjects == null ? snapshot.objects() : scheduleObjects, memberBounds);
+        return prepare(snapshot, workLimit, skip, scheduleObjects, memberBounds, Reading.FIRST_MATCH);
+    }
+    /** As above with the caller's {@link Reading}; with {@code EVERY_POSSIBLE_RULE} {@code workLimit} is the least a policy gets. */
+    public static Prepared prepare(PolicySnapshot snapshot, int workLimit, ExpirySkip skip, Map<String, PolicyObject> scheduleObjects,
+            Map<String, ClusterMemberBounds.Bound> memberBounds, Reading reading) {
+        return new Prepared(snapshot, workLimit, skip, scheduleObjects == null ? snapshot.objects() : scheduleObjects, memberBounds,
+            Objects.requireNonNull(reading, "reading"));
     }
     public static final class Prepared {
         private final PolicySnapshot snapshot;
@@ -165,22 +215,31 @@ public final class PolicyLookup {
         private final String problem;
         private final ExpirySkip skip;
         private final Map<String, PolicyObject> scheduleObjects;
+        private final boolean everyRule;
         private Prepared(PolicySnapshot snapshot, int workLimit, ExpirySkip skip, Map<String, PolicyObject> scheduleObjects,
-                Map<String, ClusterMemberBounds.Bound> memberBounds) {
+                Map<String, ClusterMemberBounds.Bound> memberBounds, Reading reading) {
             if (workLimit < 0 || skip == null) throw invalid();
             this.snapshot = snapshot; this.skip = skip; this.scheduleObjects = scheduleObjects;
-            var budget = new Budget(workLimit);
+            String vendor = snapshot.metadata().vendor();
+            // Only Check Point layers and Palo Alto rule lists are read the new way; ASA keeps its own list budget too.
+            this.everyRule = reading == Reading.EVERY_POSSIBLE_RULE && (vendor.equals("CP") || vendor.equals("PAN"));
+            boolean sized = reading == Reading.EVERY_POSSIBLE_RULE && !vendor.equals("ASA");
+            int work = sized ? Math.max(workLimit, sizedWork(snapshot)) : workLimit;
+            var budget = new Budget(work);
             Evaluation parsed = null; String failure = null;
-            try { parsed = entries(snapshot, budget, skip, scheduleObjects, memberBounds); }
+            try { parsed = entries(snapshot, budget, skip, scheduleObjects, memberBounds, everyRule); }
             catch (Unknown unknown) { failure = unknown.getMessage(); }
-            evaluation = parsed; problem = failure; this.workLimit = Math.max(0, budget.left[0]);
+            // A sized question has its own share: preparing a large policy never leaves a question without work.
+            evaluation = parsed; problem = failure; this.workLimit = sized ? work : Math.max(0, budget.left[0]);
         }
-        public PolicyResponse evaluate(Query query) {
-            return PolicyLookup.evaluate(snapshot, query, workLimit, evaluation, problem, skip, scheduleObjects);
+        public PolicyResponse evaluate(Query query) { return answer(query).response(); }
+        Answer answer(Query query) {
+            return PolicyLookup.evaluate(snapshot, query, workLimit, evaluation, problem, skip, scheduleObjects, everyRule);
         }
     }
-    private static PolicyResponse evaluate(PolicySnapshot snapshot, Query query, int workLimit, Evaluation evaluation, String problem, ExpirySkip skip,
-            Map<String, PolicyObject> scheduleObjects) {
+    private static Answer evaluate(PolicySnapshot snapshot, Query query, int workLimit, Evaluation evaluation, String problem, ExpirySkip skip,
+            Map<String, PolicyObject> scheduleObjects, boolean everyRule) {
+        List<Map<String, Object>> surelyMatching = new ArrayList<>();
         var budget = new Budget(workLimit);
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("policyId", snapshot.metadata().id()); result.put("collectedAt", snapshot.metadata().collectedAt());
@@ -219,13 +278,13 @@ public final class PolicyLookup {
                 cuts = new ArrayList<>(entries);
                 for (Entry entry : evaluation.mapped()) if (entry.rule().extras().containsKey("fgt-vip")) cuts.add(entry);
             }
-            var sources = partitions(source, cuts, 0, budget); var destinations = partitions(destination, cuts, 1, budget);
+            var sources = partitions(source, cuts, 0, budget, everyRule); var destinations = partitions(destination, cuts, 1, budget, everyRule);
             if ((long) sources.size() * destinations.size() > 128) throw new Unknown("analysis budget");
             List<Map<String, Object>> parts = new ArrayList<>(); List<Decision> decisions = new ArrayList<>();
             // The time state of every rule row is read at the same instant that decided the skip (schedulesAsOf), never from a second clock.
             var times = skip.active() ? new RuleTimes(snapshot, scheduleObjects, skip.asOf(), skip.horizon()) : null;
             for (Range s : sources) for (Range d : destinations) {
-                Decision decision = decide(snapshot, evaluation, query, s, d, budget);
+                Decision decision = decide(snapshot, evaluation, query, s, d, budget, everyRule);
                 if (times != null) decision = times.stamp(decision);
                 decisions.add(decision);
                 var part = new LinkedHashMap<String, Object>();
@@ -235,7 +294,8 @@ public final class PolicyLookup {
                 if (decision.endLayerName() != null) part.put("endLayerName", decision.endLayerName());
             }
             Decision first = decisions.get(0);
-            boolean same = decisions.stream().allMatch(first::equals);
+            boolean same = decisions.stream().allMatch(d -> d.said().equals(first.said()));
+            for (Decision decision : decisions) for (var row : decision.later()) if (!surelyMatching.contains(row)) surelyMatching.add(row);
             boolean unknown = decisions.stream().anyMatch(d -> d.verdict().equals("UNKNOWN"));
             result.put("verdict", unknown ? "UNKNOWN" : same ? first.verdict() : "PARTIAL");
             result.put("lookupReason", same ? first.reason() : "partial query coverage");
@@ -247,11 +307,12 @@ public final class PolicyLookup {
         } catch (Unknown unknown) {
             result.put("verdict", "UNKNOWN"); result.put("lookupReason", unknown.getMessage());
         }
-        return new PolicyResponse(result);
+        return new Answer(new PolicyResponse(result), List.copyOf(surelyMatching));
     }
     private static Evaluation entries(PolicySnapshot snapshot, Budget budget, ExpirySkip skip, Map<String, PolicyObject> scheduleObjects,
-            Map<String, ClusterMemberBounds.Bound> memberBounds) {
+            Map<String, ClusterMemberBounds.Bound> memberBounds, boolean frugal) {
         var resolver = new Resolver(snapshot.objects(), budget); List<Entry> entries = new ArrayList<>();
+        if (frugal) resolver.frugal();
         // A separate pool: passing a rule over never takes work another rule's answer needs.
         var priorResolver = new Resolver(snapshot.objects(), budget.side()).bounded(memberBounds);
         var scope = new EvaluationScope<Object>(snapshot.metadata(), () -> null); Set<String> sectionIds = new HashSet<>();
@@ -332,11 +393,18 @@ public final class PolicyLookup {
         }
         return new Evaluation(entries, List.copyOf(layers), null, new Expired(List.copyOf(expiredRows), expiredTotal), mapped);
     }
-    private static List<Range> partitions(Range query, List<Entry> entries, int index, Budget budget) {
+    private static List<Range> partitions(Range query, List<Entry> entries, int index, Budget budget, boolean frugal) {
+        // One address cannot be cut: walking every rule's ranges for it was work without a result.
+        if (frugal && query.start() == query.end()) return List.of(query);
         TreeSet<Long> cuts = new TreeSet<>(List.of(query.start(), query.end() + 1));
+        Set<Selector> read = frugal ? Collections.newSetFromMap(new IdentityHashMap<>()) : null;
         for (Entry entry : entries) {
             budget.spend(); if (entry.match().problem() != null) continue;
-            for (Range r : entry.match().selectors().get(index).ranges().getOrDefault("ipv4", List.of())) {
+            Selector selector = entry.match().selectors().get(index);
+            // A selector shared by many rules cuts the same way each time.
+            if (read != null && !read.add(selector)) continue;
+            var ranges = selector.ranges() instanceof Parts cell ? cell.merge(budget) : selector.ranges();
+            for (Range r : ranges.getOrDefault("ipv4", List.of())) {
                 budget.spend();
                 if (r.start() > query.start() && r.start() <= query.end()) cuts.add(r.start());
                 if (r.end() >= query.start() && r.end() < query.end()) cuts.add(r.end() + 1);
@@ -347,18 +415,21 @@ public final class PolicyLookup {
         for (long cut : cuts) { if (previous != null) parts.add(new Range(previous, cut - 1)); previous = cut; }
         return parts;
     }
-    private static Decision decide(PolicySnapshot snapshot, Evaluation evaluation, Query query, Range source, Range destination, Budget budget) {
+    private static Decision decide(PolicySnapshot snapshot, Evaluation evaluation, Query query, Range source, Range destination, Budget budget,
+            boolean everyRule) {
         if (snapshot.metadata().vendor().equals("ASA")) return asa(snapshot, evaluation, query, source, destination, budget);
         if (!snapshot.metadata().vendor().equals("CP")) {
-            Decision external = decide(snapshot, evaluation.entries(), query, source, destination, budget, null, -1, 0);
+            Decision external = decide(snapshot, evaluation.entries(), query, source, destination, budget, null, -1, 0, everyRule);
             if (evaluation.mapped() == null) return external;
-            return vipReadings(external, decide(snapshot, evaluation.mapped(), query, source, destination, budget, null, -1, 0));
+            return vipReadings(external, decide(snapshot, evaluation.mapped(), query, source, destination, budget, null, -1, 0, everyRule));
         }
         if (evaluation.layers().isEmpty()) throw new Unknown("multiple ordered layers not evaluated");
         List<Map<String, Object>> results = new ArrayList<>(), undecidable = new ArrayList<>();
-        boolean unknown = false;
+        List<Map<String, Object>> later = new ArrayList<>();
+        boolean unknown = false, uncertainRule = false;
         for (int layer : evaluation.layers()) {
-            Decision decision = decide(snapshot, evaluation.entries(), query, source, destination, budget, null, layer, 0);
+            // Each ordered layer is judged on its own; the packet is allowed only when every layer allows.
+            Decision decision = decide(snapshot, evaluation.entries(), query, source, destination, budget, null, layer, 0, everyRule);
             if (evaluation.layers().size() == 1) return decision;
             var result = new LinkedHashMap<String, Object>();
             result.put("number", results.size() + 1); result.put("verdict", decision.verdict());
@@ -370,15 +441,26 @@ public final class PolicyLookup {
             if (decision.verdict().equals("DENIED"))
                 return new Decision("DENIED", decision.reason(), decision.rule(), List.copyOf(undecidable), List.copyOf(results), decision.endLayerName());
             unknown |= decision.verdict().equals("UNKNOWN");
+            uncertainRule |= decision.reason().equals(EVERY_POSSIBLE_RULE_ALLOWS);
+            later.addAll(decision.later());
         }
-        return new Decision(unknown ? "UNKNOWN" : "ALLOWED", unknown ? "ordered layer results" : "all ordered layers allowed",
-            null, List.copyOf(undecidable), List.copyOf(results));
+        return new Decision(unknown ? "UNKNOWN" : "ALLOWED",
+            unknown ? "ordered layer results" : uncertainRule ? EVERY_POSSIBLE_RULE_ALLOWS : "all ordered layers allowed",
+            null, List.copyOf(undecidable), List.copyOf(results), null, unknown ? List.of() : List.copyOf(later));
     }
-    private static Decision decide(PolicySnapshot snapshot, List<Entry> entries, Query query, Range source, Range destination, Budget budget, String parent, int layer, int depth) {
-        return decide(snapshot, entries, query, source, destination, budget, parent, l -> l == layer, depth);
+    private static Decision decide(PolicySnapshot snapshot, List<Entry> entries, Query query, Range source, Range destination, Budget budget,
+            String parent, int layer, int depth, boolean everyRule) {
+        return decide(snapshot, entries, query, source, destination, budget, parent, l -> l == layer, depth, everyRule);
+    }
+    /** Every listed rule has an action that lets the traffic through: none of them can be what stops the packet. */
+    private static boolean allAllow(List<Map<String, Object>> rows) {
+        return rows.stream().allMatch(row -> row.get("action") instanceof String action && ALLOWING_ACTIONS.contains(action));
+    }
+    private static Decision allowedEitherWay(List<Map<String, Object>> undecided, List<Map<String, Object>> surelyMatching) {
+        return new Decision("ALLOWED", EVERY_POSSIBLE_RULE_ALLOWS, null, List.copyOf(undecided), List.of(), null, surelyMatching);
     }
     private static Decision decide(PolicySnapshot snapshot, List<Entry> entries, Query query, Range source, Range destination, Budget budget, String parent,
-            java.util.function.IntPredicate layers, int depth) {
+            java.util.function.IntPredicate layers, int depth, boolean everyRule) {
         if (depth > 32) throw new Unknown("analysis budget");
         List<Map<String, Object>> unknown = new ArrayList<>();
         boolean fgt = snapshot.metadata().vendor().equals("FGT");
@@ -390,8 +472,8 @@ public final class PolicyLookup {
             String problem = entry.match().problem();
             if (problem == null) {
                 var selectors = entry.match().selectors();
-                if (!covers(selectors.get(0), "ipv4", source, budget)) continue;
-                if (!covers(selectors.get(1), "ipv4", destination, budget)) {
+                if (!covers(selectors.get(0), "ipv4", source, budget, everyRule)) continue;
+                if (!covers(selectors.get(1), "ipv4", destination, budget, everyRule)) {
                     // A0-FG-20: a deny policy whose destination misses the queried (pre-DNAT) address may still match the
                     // address a VIP maps it to; that is not decided here, so the policy stays an earlier unknown.
                     if (fgt) {
@@ -407,7 +489,7 @@ public final class PolicyLookup {
                 if (query.service().equals("any")) { if (!service.any()) problem = "service-wide query requires partitioning"; }
                 else {
                     String protocol = query.service().substring(0, 3); long port = Long.parseLong(query.service().substring(4));
-                    if (!covers(service, protocol, new Range(port, port), budget)) continue;
+                    if (!covers(service, protocol, new Range(port, port), budget, everyRule)) continue;
                 }
                 if (!selectors.get(3).any()) problem = "application constraint";
                 for (String key : List.of("from", "to", "install-on")) {
@@ -435,10 +517,14 @@ public final class PolicyLookup {
                 }
                 if (!hasChild) problem = "inline layer evaluation unsupported";
                 else {
-                    Decision child = decide(snapshot, entries, query, source, destination, budget, entry.rule().id(), -1, depth + 1);
+                    Decision child = decide(snapshot, entries, query, source, destination, budget, entry.rule().id(), -1, depth + 1, everyRule);
                     unknown.addAll(child.undecidable());
                     if (unknown.size() > 128) throw new Unknown("analysis budget");
-                    return new Decision(unknown.isEmpty() ? child.verdict() : "UNKNOWN", unknown.isEmpty() ? child.reason() : "earlier rule could match", child.rule(), List.copyOf(unknown),
+                    // The inline layer is the certain match only by its own verdict; both lists' undecided rules must allow.
+                    if (everyRule && !unknown.isEmpty() && child.verdict().equals("ALLOWED") && allAllow(unknown))
+                        return allowedEitherWay(unknown, child.rule() == null ? child.later() : List.of(child.rule()));
+                    Map<String, Object> shown = child.rule() == null && !child.later().isEmpty() ? child.later().get(0) : child.rule();
+                    return new Decision(unknown.isEmpty() ? child.verdict() : "UNKNOWN", unknown.isEmpty() ? child.reason() : "earlier rule could match", shown, List.copyOf(unknown),
                         List.of(), unknown.isEmpty() ? child.endLayerName() : null);
                 }
             }
@@ -452,6 +538,8 @@ public final class PolicyLookup {
                 List<Map<String, Object>> later = laterVipPolicies(snapshot, entries, index, query, source, destination, budget);
                 if (!later.isEmpty()) return new Decision("UNKNOWN", FGT_VIP_PRIORITY_UNPROVEN, rule(entry), List.copyOf(later));
             }
+            if (everyRule && !unknown.isEmpty() && ALLOWING_ACTIONS.contains(entry.rule().action()) && allAllow(unknown))
+                return allowedEitherWay(unknown, List.of(rule(entry)));
             return new Decision(unknown.isEmpty() ? (ALLOWING_ACTIONS.contains(entry.rule().action()) ? "ALLOWED" : "DENIED") : "UNKNOWN",
                 unknown.isEmpty() ? "first matching rule" : "earlier rule could match", rule(entry), List.copyOf(unknown));
         }
@@ -460,13 +548,15 @@ public final class PolicyLookup {
             if (fallThrough.equals(FGT_IMPLICIT_DENY) && unknown.isEmpty()) return new Decision("DENIED", FGT_IMPLICIT_DENY, null, List.of());
             return new Decision("UNKNOWN", unknown.isEmpty() ? fallThrough : "earlier rule could match", null, List.copyOf(unknown));
         }
-        if (snapshot.metadata().vendor().equals("CP") && unknown.isEmpty()) {
+        if (snapshot.metadata().vendor().equals("CP") && (unknown.isEmpty() || everyRule && allAllow(unknown))) {
             List<Section> layer = layerSections(snapshot, parent, layers, budget);
             String end = snapshot.layerEndAction(layer);
             if (end != null) {
                 boolean accepts = end.equals(PolicySnapshot.LAYER_END_ACCEPT);
-                return new Decision(accepts ? "ALLOWED" : "DENIED", accepts ? CP_END_ACCEPTS : CP_END_DROPS, null, List.of(), List.of(),
-                    PolicySnapshot.layerName(layer));
+                if (unknown.isEmpty())
+                    return new Decision(accepts ? "ALLOWED" : "DENIED", accepts ? CP_END_ACCEPTS : CP_END_DROPS, null, List.of(), List.of(),
+                        PolicySnapshot.layerName(layer));
+                if (accepts) return allowedEitherWay(unknown, List.of());
             }
         }
         String reason = snapshot.metadata().vendor().equals("CP") ? CP_CLEANUP
@@ -778,7 +868,7 @@ public final class PolicyLookup {
     /** First match over the given access lists in stored order; no match and nothing undecidable is the implicit deny. */
     private static Decision list(PolicySnapshot snapshot, Evaluation evaluation, Query query, Range source, Range destination, Budget budget,
             java.util.function.IntPredicate layers) {
-        Decision decision = decide(snapshot, evaluation.entries(), query, source, destination, budget, null, layers, 0);
+        Decision decision = decide(snapshot, evaluation.entries(), query, source, destination, budget, null, layers, 0, false);
         if (decision.rule() == null && decision.undecidable().isEmpty()) return new Decision("DENIED", ASA_IMPLICIT_DENY, null, List.of());
         return decision;
     }
@@ -802,6 +892,35 @@ public final class PolicyLookup {
         return contains(selector, new Selector(false, Map.of(family, List.of(range))), budget);
     }
     /**
+     * As above; {@code frugal}: a cell of several parts holds one address when one of its parts does, and merged ranges are
+     * searched instead of walked, so a question costs a step per rule dimension, not one per address range before the match.
+     */
+    private static boolean covers(Selector selector, String family, Range range, Budget budget, boolean frugal) {
+        if (!frugal) return covers(selector, family, range, budget);
+        if (selector.any()) return true;
+        var ranges = selector.ranges();
+        if (ranges instanceof Parts cell) {
+            if (range.start() == range.end()) {
+                for (Selector part : cell.parts) {
+                    budget.spend();
+                    if (covers(part, family, range, budget, true)) return true;
+                }
+                return false;
+            }
+            ranges = cell.merge(budget);
+        }
+        budget.spend();
+        // Sorted and disjoint: only the last range starting at or before the queried one can hold it.
+        List<Range> merged = ranges.getOrDefault(family, List.of());
+        int low = 0, high = merged.size() - 1; Range candidate = null;
+        while (low <= high) {
+            int middle = (low + high) >>> 1;
+            if (merged.get(middle).start() <= range.start()) { candidate = merged.get(middle); low = middle + 1; }
+            else high = middle - 1;
+        }
+        return candidate != null && candidate.end() >= range.end();
+    }
+    /**
      * The time state of the rules a result names, judged at the one instant of the lookup ({@code asOf}, the instant behind
      * {@code schedulesAsOf}). A rule row with a time restriction gains {@code timeStatus}, {@code expiring}, {@code timeStatusReason}
      * (only the closed zone word), {@code schedules} and {@code scheduleStates}, the same projection the rules list sends; a rule with no time limit
@@ -819,7 +938,7 @@ public final class PolicyLookup {
         }
         Decision stamp(Decision decision) {
             return new Decision(decision.verdict(), decision.reason(), row(decision.rule()), decision.undecidable().stream().map(this::row).toList(),
-                decision.layers().stream().map(this::layer).toList(), decision.endLayerName());
+                decision.layers().stream().map(this::layer).toList(), decision.endLayerName(), decision.later());
         }
         private Map<String, Object> layer(Map<String, Object> layer) {
             var out = new LinkedHashMap<>(layer);

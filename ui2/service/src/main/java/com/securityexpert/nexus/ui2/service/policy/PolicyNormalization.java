@@ -24,6 +24,24 @@ final class PolicyNormalization {
         boolean applicationDefault() { return tokens.contains(APPLICATION_DEFAULT); }
     }
     /**
+     * The ranges of a cell of several parts, merged only when something needs the merged ranges (a query over an address
+     * range). A query of one address reads the parts and never merges. Only {@link Resolver#frugal} builds it, so only the
+     * path analysis and the Policy lookup. A large policy names the same large groups in thousands of rules: merging them
+     * again for every rule was most of the work of preparing it. As a map it holds exactly what the merged cell holds.
+     */
+    static final class Parts extends AbstractMap<String, List<Range>> {
+        final List<Selector> parts;
+        private volatile Map<String, List<Range>> merged;
+        Parts(List<Selector> parts) { this.parts = List.copyOf(parts); }
+        /** Merge now, spending the merge from {@code budget}; an already merged cell costs nothing. */
+        Map<String, List<Range>> merge(Budget budget) {
+            var out = merged;
+            if (out == null) merged = out = Resolver.union(parts, budget).ranges();
+            return out;
+        }
+        @Override public Set<Map.Entry<String, List<Range>>> entrySet() { return merge(new Budget(Integer.MAX_VALUE)).entrySet(); }
+    }
+    /**
      * Palo Alto {@code application-default} on the service dimension: an opaque token whose meaning depends on the rule's
      * application set. PATH_ANALYSIS_VENDOR_SEMANTICS.md section 6 (FROZEN), quoting the vendor (PA-CSR, PAN-OS 11.1):
      * application-default is used "to ensure that any applications that the rule allows are allowed only on their
@@ -878,6 +896,13 @@ final class PolicyNormalization {
          * ({@link ClusterMemberBounds}). Read only by the upper bounds ({@link #gatewayBound}); {@link #object} never sees it.
          */
         private Map<String, ClusterMemberBounds.Bound> memberBounds = Map.of();
+        /**
+         * Set by {@link #frugal}: a cell of one part is that part, a cell of several parts is merged only when needed
+         * ({@link Parts}), and an object that cannot be resolved is not resolved again for every rule naming it. The same
+         * verdicts and reasons for less work; off for every other caller, whose work limit keeps its meaning.
+         */
+        private Map<String, String> failed;
+        Resolver frugal() { failed = new HashMap<>(); return this; }
         Resolver bounded(Map<String, ClusterMemberBounds.Bound> bounds) { memberBounds = bounds; return this; }
         /**
          * Reference switch for tests only: false gives the former resolution (no extended construct), against which the
@@ -919,6 +944,11 @@ final class PolicyNormalization {
                 var o = family.equals("application") ? objects.get(id) : null;
                 parts.add(o != null && contentApplication(id, o) ? new Selector(false, Map.of(), Set.of(id)) : object(id, family, new HashSet<>()));
             }
+            if (failed != null) {
+                if (parts.size() == 1) return parts.get(0);
+                if (parts.stream().anyMatch(Selector::any)) return new Selector(true, Map.of());
+                if (parts.stream().allMatch(part -> part.tokens().isEmpty())) return new Selector(false, new Parts(parts));
+            }
             return union(parts);
         }
         private static final Set<String> IDENTITY_OBJECT_TYPES = Set.of("access-role", "dynamic-user-group");
@@ -930,6 +960,17 @@ final class PolicyNormalization {
         Selector object(String id, String family, Set<String> path) {
             budget.spend(); String key = family + ":" + id;
             if (memo.containsKey(key)) return memo.get(key);
+            if (failed == null) return resolve(id, family, path, key);
+            String known = failed.get(key);
+            if (known != null) throw new Unknown(known);
+            try { return resolve(id, family, path, key); }
+            catch (Unknown unknown) {
+                // A cycle or depth limit depends on how the object was reached, and a spent budget is no property of it.
+                if (!Set.of("group cycle or depth limit", "analysis budget").contains(unknown.getMessage())) failed.put(key, unknown.getMessage());
+                throw unknown;
+            }
+        }
+        private Selector resolve(String id, String family, Set<String> path, String key) {
             var o = objects.get(id);
             if (o == null) throw new Unknown("unresolved object");
             if (IDENTITY_OBJECT_TYPES.contains(o.type())) throw new Unknown(PolicyHygiene.ACCESS_ROLE_CONSTRAINT);
@@ -1198,7 +1239,8 @@ final class PolicyNormalization {
             return panSnapshot != null && o.status().equals("UNRESOLVED") && o.type().equals("unresolved") && o.members().isEmpty()
                 && o.values().isEmpty() && id.equals(ref(panSnapshot, "application", o.name()));
         }
-        Selector union(List<Selector> parts) {
+        Selector union(List<Selector> parts) { return union(parts, budget); }
+        static Selector union(List<Selector> parts, Budget budget) {
             Map<String, List<Range>> ranges = new TreeMap<>(); boolean any = false;
             Set<String> tokens = new HashSet<>();
             for (Selector part : parts) {

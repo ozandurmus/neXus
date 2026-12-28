@@ -164,6 +164,7 @@ const WORDS: Readonly<Record<string, string>> = {
   CP_LAYER_END_ACCEPTS: "Check Point: no rule matched; the end of the layer accepts the packet.",
   CP_SOURCE_NAT_ACCESS_ON_PRE_NAT: "Check Point: access rules were evaluated on the pre-NAT source.",
   EARLIER_RULE_UNRESOLVED: "An earlier rule could match but could not be resolved.",
+  EVERY_POSSIBLE_RULE_ALLOWS: "Which rule matches is not certain, but every rule that could match allows.",
   INSTALL_ON_UNPROVEN: "Whether this rule is installed on this gateway is not proven.",
   LOOKUP_UNKNOWN: "The rule lookup could not decide.",
   NAT_UNKNOWN: "A NAT rule could match but could not be resolved: a translation may exist.",
@@ -339,7 +340,9 @@ export function decidingRuleScheduleConditional(rule: PathRule | null | undefine
 }
 
 /** A decided hop whose rule is not in the body: the server withheld it (fail-closed rule map, or a masked view). */
-export function ruleWithheld(verdict: string, rule: PathRule | null | undefined): boolean {
+export function ruleWithheld(verdict: string, rule: PathRule | null | undefined, reason?: string): boolean {
+  // Allowed whichever rule matches: no rule is named because none is proven to decide, not because one is hidden.
+  if (reason === "EVERY_POSSIBLE_RULE_ALLOWS") return false;
   return (verdict === "ALLOWED" || verdict === "DENIED") && !rule;
 }
 

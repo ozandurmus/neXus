@@ -10,7 +10,7 @@
  * "same interface; ..." (ASA), "service-wide query requires partitioning", "inline layer evaluation unsupported",
  * "unsupported rulebase", "zone rule type constraint" and the object-value phrases ("unsupported address representation",
  * "missing address values", "ambiguous object values", "unsupported object members", "unsupported service constraint",
- * "missing service values", "unsupported port expression", "invalid port range"). The table is capped at 44 entries.
+ * "missing service values", "unsupported port expression", "invalid port range"). The table is capped at 45 entries.
  */
 export const LOOKUP_REASON_WORDS: Readonly<Record<string, string>> = {
   // PolicyLookup.java:13 (CP_CLEANUP)
@@ -69,6 +69,9 @@ export const LOOKUP_REASON_WORDS: Readonly<Record<string, string>> = {
   // PolicyLookup.java:304, :317, :322
   "earlier rule could match":
     "An earlier rule could match the flow and could not be ruled out, so a later rule is not a proven answer; open the listed rules to see why each one is undecidable.",
+  // PolicyLookup.java (EVERY_POSSIBLE_RULE_ALLOWS, PO decision 2026-12-28)
+  "every rule that could match allows":
+    "Which rule matches is not certain, but every rule that could match allows; no rule is named as deciding, and the undecided rules are listed.",
   // PolicyLookup.java:147
   "partial query coverage":
     "The queried range splits into parts with different answers, so there is no single verdict; read the answer of each part below.",

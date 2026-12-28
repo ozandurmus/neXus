@@ -56,6 +56,8 @@ public final class HopPolicyEvaluator {
     public static final String ALL_ORDERED_LAYERS_ALLOWED = "ALL_ORDERED_LAYERS_ALLOWED";
     public static final String ORDERED_LAYER_UNKNOWN = "ORDERED_LAYER_UNKNOWN";
     public static final String EARLIER_RULE_UNRESOLVED = "EARLIER_RULE_UNRESOLVED";
+    /** Which rule matches is not certain, but every rule that could match allows ({@link PolicyLookup.Reading#EVERY_POSSIBLE_RULE}). */
+    public static final String EVERY_POSSIBLE_RULE_ALLOWS = "EVERY_POSSIBLE_RULE_ALLOWS";
     public static final String CP_CLEANUP_NOT_COLLECTED = "CP_CLEANUP_NOT_COLLECTED";
     public static final String CP_LAYER_END_DROPS = "CP_LAYER_END_DROPS";
     public static final String CP_LAYER_END_ACCEPTS = "CP_LAYER_END_ACCEPTS";
@@ -227,15 +229,25 @@ public final class HopPolicyEvaluator {
     /** As above with the cluster members' address bounds ({@link ClusterMemberBounds#of}), read as the Policy lookup reads them. */
     public static Prepared prepare(PolicySnapshot snapshot, Device device, Binding binding, int workLimit, Instant asOf,
             Map<String, PolicyObject> scheduleObjects, java.time.Duration horizon, Map<String, ClusterMemberBounds.Bound> memberBounds) {
+        return prepare(snapshot, device, binding, workLimit, asOf, scheduleObjects, horizon, memberBounds, PolicyLookup.Reading.FIRST_MATCH);
+    }
+    /**
+     * As above with the caller's {@link PolicyLookup.Reading} of the access rules; {@code workLimit} stays the NAT
+     * evaluation's limit and, with {@code EVERY_POSSIBLE_RULE}, the least the access rules get.
+     */
+    public static Prepared prepare(PolicySnapshot snapshot, Device device, Binding binding, int workLimit, Instant asOf,
+            Map<String, PolicyObject> scheduleObjects, java.time.Duration horizon, Map<String, ClusterMemberBounds.Bound> memberBounds,
+            PolicyLookup.Reading reading) {
         Objects.requireNonNull(asOf, "asOf");
         return new Prepared(snapshot.withPageSplitsMerged(), device, binding == null ? Binding.NONE : binding, workLimit,
-                ExpirySkip.at(asOf, horizon), scheduleObjects, memberBounds);
+                ExpirySkip.at(asOf, horizon), scheduleObjects, memberBounds, reading);
     }
     /** As above with the skip mode named: {@link ExpirySkip#NONE} evaluates every enabled rule (no hidden clock). */
     public static Prepared prepare(PolicySnapshot snapshot, Device device, Binding binding, int workLimit, ExpirySkip expiry,
             Map<String, PolicyObject> scheduleObjects) {
         Objects.requireNonNull(expiry, "expiry");
-        return new Prepared(snapshot.withPageSplitsMerged(), device, binding == null ? Binding.NONE : binding, workLimit, expiry, scheduleObjects, Map.of());
+        return new Prepared(snapshot.withPageSplitsMerged(), device, binding == null ? Binding.NONE : binding, workLimit, expiry, scheduleObjects, Map.of(),
+                PolicyLookup.Reading.FIRST_MATCH);
     }
 
     /** The one-shot helpers below evaluate every enabled rule ({@link ExpirySkip#NONE}); a caller that skips expired rules prepares with its own instant. */
@@ -277,13 +289,13 @@ public final class HopPolicyEvaluator {
         private final PolicyLookup.Prepared lookup;
         private final ExpirySkip expiry;
         private Prepared(PolicySnapshot snapshot, Device device, Binding binding, int workLimit, ExpirySkip expiry, Map<String, PolicyObject> scheduleObjects,
-                Map<String, ClusterMemberBounds.Bound> memberBounds) {
+                Map<String, ClusterMemberBounds.Bound> memberBounds, PolicyLookup.Reading reading) {
             this.snapshot = snapshot; this.device = device; this.binding = binding; this.workLimit = workLimit; this.expiry = expiry;
             this.vendor = snapshot.metadata().vendor();
             this.view = Set.of("CP", "PAN").contains(vendor) ? view(snapshot, device, binding)
                 // The ASA and FortiGate snapshots are the device's (or VDOM's) own configuration: nothing to select per device.
                 : Set.of("ASA", "FGT").contains(vendor) ? new View(snapshot, Map.of(), Set.of(), true) : null;
-            this.lookup = view == null ? null : PolicyLookup.prepare(view.snapshot(), workLimit, expiry, scheduleObjects, memberBounds);
+            this.lookup = view == null ? null : PolicyLookup.prepare(view.snapshot(), workLimit, expiry, scheduleObjects, memberBounds, reading);
         }
         public PolicySnapshot snapshot() { return snapshot; }
         /** Whether, and at which instant, this view leaves out rules whose schedules are proven expired. */
@@ -301,7 +313,8 @@ public final class HopPolicyEvaluator {
             boolean cp = vendor.equals("CP");
             var query = new PolicyLookup.Query(tuple.source(), tuple.destination(), tuple.service(),
                 cp ? null : ingressZone, cp ? null : egressZone, cp ? DEVICE_PLACEMENT : null, null);
-            Map<String, Object> body = lookup.evaluate(query).body();
+            var answer = lookup.answer(query);
+            Map<String, Object> body = answer.response().body();
             String verdict = (String) body.get("verdict"), detail = (String) body.get("lookupReason");
             @SuppressWarnings("unchecked") var deciding = (Map<String, Object>) body.get("decidingRule");
             @SuppressWarnings("unchecked") var layers = (List<Map<String, Object>>) body.get("layers");
@@ -325,8 +338,12 @@ public final class HopPolicyEvaluator {
             Set<String> decidingIds = new HashSet<>();
             if (deciding != null) decidingIds.add((String) deciding.get("ruleId"));
             for (var layer : layers) if (layer.get("decidingRule") instanceof Map<?, ?> rule) decidingIds.add((String) rule.get("ruleId"));
+            // A surely matching rule behind "every possible rule allows" decides nothing by name, and its assumptions still hold.
+            for (var rule : answer.surelyMatching()) decidingIds.add((String) rule.get("ruleId"));
             if (decidingIds.stream().anyMatch(view.appAssumed()::contains)) caveats.add(APP_ID_ASSUMED);
-            if (!cp && !view.local() && deciding != null && PAN_POST.equals(deciding.get("sectionName"))) caveats.add(PAN_LOCAL_RULES_NOT_COLLECTED);
+            if (!cp && !view.local() && (deciding != null && PAN_POST.equals(deciding.get("sectionName"))
+                    || answer.surelyMatching().stream().anyMatch(rule -> PAN_POST.equals(rule.get("sectionName")))))
+                caveats.add(PAN_LOCAL_RULES_NOT_COLLECTED);
             return new Verdict(verdict, reason, detail, deciding, undecidable, layers, caveats, notes, skip);
         }
 
@@ -464,6 +481,7 @@ public final class HopPolicyEvaluator {
             case "all ordered layers allowed" -> ALL_ORDERED_LAYERS_ALLOWED;
             case "ordered layer results" -> ORDERED_LAYER_UNKNOWN;
             case "earlier rule could match" -> EARLIER_RULE_UNRESOLVED;
+            case PolicyLookup.EVERY_POSSIBLE_RULE_ALLOWS -> EVERY_POSSIBLE_RULE_ALLOWS;
             case "implicit cleanup action not collected" -> CP_CLEANUP_NOT_COLLECTED;
             case PolicyLookup.CP_END_DROPS -> CP_LAYER_END_DROPS;
             case PolicyLookup.CP_END_ACCEPTS -> CP_LAYER_END_ACCEPTS;
