@@ -251,6 +251,26 @@ class CpWriteRunTest extends CpWriteFixture {
                         || state == RuleStatus.INTENT));
     }
 
+    /** An answer that complains only in {@code blocking-errors} is a warned answer like any other. */
+    @ParameterizedTest
+    @ValueSource(strings = { "object", "rule", "comment" })
+    void anAnswerWithOnlyBlockingErrorsPublishesNothing(String change) {
+        records.rehearsed.add(MANAGER);
+        switch (change) {
+            case "object" -> manager.warnCreationOf("range-tango", "blocking-errors");
+            case "rule" -> manager.warnCreationOf(SECOND, "blocking-errors");
+            default -> manager.warnChangeOf(anchor, "blocking-errors");
+        }
+        ApprovedJob job = job("job-1", false, plan());
+
+        assertEquals(JobStatus.STOPPED, run(job));
+
+        assertEquals("MANAGER_WARNED", lastReason());
+        assertEquals(0, count(RuleChangeRequestKind.CP_PUBLISH));
+        assertEquals(1, count(RuleChangeRequestKind.CP_DISCARD));
+        untouched();
+    }
+
     @Test
     void aCommentTheManagerCutsFailsTheProofAndIsDiscarded() {
         manager.close();

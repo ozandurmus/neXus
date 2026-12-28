@@ -109,7 +109,8 @@ public final class CheckPointSimulator extends SimulatedManager {
     private final Map<String, SessionState> sessions = new LinkedHashMap<>();
     private final Map<String, Task> tasks = new LinkedHashMap<>();
     private final List<SessionState> all = new ArrayList<>();
-    private final Set<String> warned = new java.util.HashSet<>();
+    /** By name, the list the answer to its next creation carries. */
+    private final Map<String, String> warned = new LinkedHashMap<>();
     /** By rule UID, the list its next delete answer carries beside {@code OK}. */
     private final Map<String, String> warnedChanges = new LinkedHashMap<>();
     /** By account, the name {@code show-sessions} reports it under. */
@@ -202,11 +203,16 @@ public final class CheckPointSimulator extends SimulatedManager {
 
     /** The next creation of an object or a rule of this name is accepted and answered with a warning. */
     public synchronized void warnCreationOf(String name) {
-        warned.add(name);
+        warnCreationOf(name, "warnings");
+    }
+
+    /** As {@link #warnCreationOf(String)}, with the entry in this list and in no other. */
+    public synchronized void warnCreationOf(String name, String list) {
+        warned.put(name, list);
     }
 
     /**
-     * The next disable, enable or delete of this rule is carried out in the session and answered as accepted with one
+     * The next disable, enable, comment or delete of this rule is carried out in the session and answered as accepted with one
      * entry in this list: {@code warnings}, {@code errors} or {@code blocking-errors}.
      */
     public synchronized void warnChangeOf(String ruleUid, String list) {
@@ -725,7 +731,7 @@ public final class CheckPointSimulator extends SimulatedManager {
         }
         change(session, layer.uid(), uid, edit(uid, fields));
         Map<String, Object> answer = full(session, layer, find(view(layer, List.of(session)), uid));
-        return ok(kind == RuleChangeRequestKind.CP_SET_COMMENT ? answer : warnedChange(uid, answer));
+        return ok(warnedChange(uid, answer));
     }
 
     private Map<String, Object> warnedChange(String uid, Map<String, Object> answer) {
@@ -904,8 +910,9 @@ public final class CheckPointSimulator extends SimulatedManager {
     }
 
     private Map<String, Object> warning(Object name, Map<String, Object> answer, boolean always) {
-        if (warned.remove(String.valueOf(name)) || always) {
-            answer.put("warnings", List.of(map("message", "simulated warning")));
+        String list = warned.remove(String.valueOf(name));
+        if (list != null || always) {
+            answer.put(list == null ? "warnings" : list, List.of(map("message", "simulated warning")));
         }
         return answer;
     }

@@ -320,6 +320,19 @@ class CpTakeBackRunTest extends CpWriteFixture {
         }
     }
 
+    @Test
+    void aCommentAnswerWithOnlyBlockingErrorsPublishesNothing() {
+        ApprovedJob job = takeBack(written());
+        manager.warnChangeOf(anchor, "blocking-errors");
+
+        assertEquals(JobStatus.STOPPED, run(job));
+
+        assertEquals("MANAGER_WARNED", lastReason());
+        assertEquals(List.of(RuleChangeRequestKind.CP_SET_COMMENT, RuleChangeRequestKind.CP_DISCARD), sentSince());
+        assertEquals(List.of("rule-above", FIRST, SECOND, "rule-wide", "rule-below"), names());
+        assertEquals(LABEL, running("rule-wide").comments());
+    }
+
     @ParameterizedTest
     @ValueSource(strings = { "source-negate", "time" })
     void aRuleTheManagerDoesNotShowInFullStopsTheJobBeforeAnyChange(String field) {
