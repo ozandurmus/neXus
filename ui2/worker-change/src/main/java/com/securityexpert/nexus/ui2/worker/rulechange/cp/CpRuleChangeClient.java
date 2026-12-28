@@ -463,7 +463,7 @@ public final class CpRuleChangeClient {
     }
 
     private static boolean warned(JsonNode answer) {
-        return !answer.path("warnings").isEmpty() || !answer.path("errors").isEmpty();
+        return !complaints(answer).isEmpty();
     }
 
     private static Optional<CpObject> object(JsonNode one) {
