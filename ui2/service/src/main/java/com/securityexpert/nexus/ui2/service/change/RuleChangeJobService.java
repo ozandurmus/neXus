@@ -102,16 +102,24 @@ public final class RuleChangeJobService {
     }
 
     /**
-     * A service whose checks warn about rules of protected sites: the stored settings and the IPAM list as they are at the
-     * time of each check.
+     * A service whose checks warn about rules of protected sites: the site networks and the stored extra networks as they
+     * are at the time of each check. A check that cannot read them is refused; it never passes as "nothing protected".
+     *
+     * @param siteNetworks the IPAM rows of the protected locations that protect
      */
     public static RuleChangeJobService withProtectedSites(RuleChangeJobRepository jobs, PolicyRuleIndexRepository index,
             Supplier<Map<String, String>> delivery, Function<String, Optional<PolicySnapshot>> policies,
             TopologyNamePseudonymizer names, Supplier<Map<String, String>> hostnames,
-            ProtectedSiteSettingsRepository settings, Supplier<List<IpamNetworkRepository.Network>> networks) {
-        return new RuleChangeJobService(jobs, index, delivery, policies, names, hostnames,
-                () -> settings.current().map(stored -> ProtectedSites.of(stored.locations(), stored.extraNetworks(),
-                        stored.locations().isEmpty() ? List.of() : networks.get())).orElse(ProtectedSites.NONE));
+            Supplier<List<IpamNetworkRepository.Network>> siteNetworks, ProtectedSiteSettingsRepository extras) {
+        return new RuleChangeJobService(jobs, index, delivery, policies, names, hostnames, () -> {
+            try {
+                return ProtectedSites.of(siteNetworks.get(), extras.current()
+                        .map(ProtectedSiteSettingsRepository.Stored::extraNetworks).orElse(List.of()));
+            } catch (RuntimeException unreadable) {
+                throw new Refusal(503, "PROTECTED_SITES_NOT_READABLE", null,
+                        "The protected sites could not be read, so the rules were not checked. Try again.");
+            }
+        });
     }
 
     public RuleChangeJobApi.JobList list(boolean masked) {

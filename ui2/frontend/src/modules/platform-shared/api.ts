@@ -2145,14 +2145,15 @@ export const acceptRuleCertificate = (managerId: string, entryId: string, finger
 
 // ---- Protected sites of rule change jobs (ProtectedSiteSettingsController.java) ----
 export interface ProtectedSiteSettings {
-  readonly revision: number; readonly locations: readonly string[]; readonly extra_networks: readonly string[];
+  readonly revision: number; readonly extra_networks: readonly string[];
   readonly reason: string | null; readonly changed_by: string | null; readonly changed_at: string | null;
-  readonly available_locations: readonly { readonly name: string; readonly networks: number }[];
+  /** The protected sites of the policy schedule settings, shown only; null when they could not be read. */
+  readonly locations: readonly string[] | null; readonly locations_readable: boolean;
 }
 const PROTECTED_SITES = `${RULE_SETTINGS}/protected-sites`;
 export const getProtectedSites = () => call<ProtectedSiteSettings>(PROTECTED_SITES, "GET");
-export const saveProtectedSites = (locations: readonly string[], extraNetworks: readonly string[], revision: number, reason: string) =>
-  call<ProtectedSiteSettings>(PROTECTED_SITES, "PUT", { locations, extra_networks: extraNetworks, revision, reason });
+export const saveProtectedSites = (extraNetworks: readonly string[], revision: number, reason: string) =>
+  call<ProtectedSiteSettings>(PROTECTED_SITES, "PUT", { extra_networks: extraNetworks, revision, reason });
 
 // ---- Policy editing formats (V470): settings only, nothing is written to a manager ----
 export type PolicyLabelKind = "WORD" | "RULE_NAME" | "TAG";

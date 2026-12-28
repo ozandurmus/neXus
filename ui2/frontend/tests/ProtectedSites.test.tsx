@@ -99,21 +99,22 @@ describe("the protected site warning", () => {
 
 describe("the protected sites settings", () => {
   const sites = {
-    revision: 0, locations: [], extra_networks: [], reason: null, changed_by: null, changed_at: null,
-    available_locations: [{ name: "Site-B", networks: 2 }],
+    revision: 0, extra_networks: [], reason: null, changed_by: null, changed_at: null,
+    locations: ["Site-B"], locations_readable: true,
   };
 
-  it("saves the picked location and the extra networks with the reason", async () => {
+  it("shows the chosen sites and saves only the extra networks with the reason", async () => {
     const calls = api({
       "GET /api/v2/rule-change-settings": () => ({ body: { lock_enabled: false, vendors: [], managers: [] } }),
       "GET /api/v2/rule-change-settings/protected-sites": () => ({ body: sites }),
       "PUT /api/v2/rule-change-settings/protected-sites": (body) => ({
-        body: { ...sites, revision: 1, locations: body.locations, extra_networks: ["198.51.100.0/24"], reason: body.reason },
+        body: { ...sites, revision: 1, extra_networks: body.extra_networks, reason: body.reason },
       }),
     });
     at("/m/change/rule-jobs/settings");
 
-    fireEvent.click(await screen.findByRole("checkbox", { name: "Site-B (2 networks)" }));
+    expect(await screen.findByTestId("protected-locations")).toHaveTextContent("Protected sites: Site-B");
+    expect(screen.getByRole("link", { name: "Choose the protected sites in the policy schedule settings" })).toBeInTheDocument();
     fireEvent.change(screen.getByLabelText("Extra protected networks, one per line"), { target: { value: "198.51.100.0/24" } });
     fireEvent.change(screen.getByLabelText("Reason for the protected sites change"), { target: { value: "standby site" } });
     const save = screen.getByRole("button", { name: "Save protected sites" });
@@ -122,7 +123,7 @@ describe("the protected sites settings", () => {
 
     await waitFor(() => expect(calls.some((c) => c.method === "PUT")).toBe(true));
     expect(calls.find((c) => c.method === "PUT")?.body).toEqual({
-      locations: ["Site-B"], extra_networks: ["198.51.100.0/24"], revision: 0, reason: "standby site",
+      extra_networks: ["198.51.100.0/24"], revision: 0, reason: "standby site",
     });
   });
 });

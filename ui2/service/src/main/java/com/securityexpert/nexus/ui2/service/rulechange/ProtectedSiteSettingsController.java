@@ -1,13 +1,10 @@
 package com.securityexpert.nexus.ui2.service.rulechange;
 
-import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
-import java.util.TreeMap;
 import java.util.function.Function;
 import java.util.function.Supplier;
 
@@ -25,53 +22,49 @@ import org.springframework.web.bind.annotation.RestController;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.securityexpert.nexus.ui2.accesspath.rulequery.Intervals;
 import com.securityexpert.nexus.ui2.persistence.TransactionBoundary;
-import com.securityexpert.nexus.ui2.persistence.ipam.IpamNetworkRepository;
 import com.securityexpert.nexus.ui2.persistence.rulechange.JooqProtectedSiteSettingsRepository;
 import com.securityexpert.nexus.ui2.persistence.rulechange.ProtectedSiteSettingsRepository;
+import com.securityexpert.nexus.ui2.service.policy.PolicyScheduleSettingsService;
 import com.securityexpert.nexus.ui2.service.security.GateChainInterceptor;
 import com.securityexpert.nexus.ui2.service.security.LocalIdentityResolver;
 
 /**
- * The protected sites of rule change jobs (docs/design/RULE_CHANGE_PROTECTED_SITES_2026_12_29.md): IPAM location names and
- * extra IPv4 networks. The route gate holds the roles: the ones that read rule change settings read them, only the one
- * that changes those settings writes them. Nothing here contacts a manager; the table audits every write.
+ * The extra protected networks of rule change jobs (docs/design/RULE_CHANGE_PROTECTED_SITES_2026_12_29.md). The protected
+ * locations are chosen in the policy schedule settings and only shown here. The route gate holds the roles: the ones that
+ * read rule change settings read, only the one that changes those settings writes. Nothing here contacts a manager; the
+ * table audits every write.
  */
 @RestController
 public final class ProtectedSiteSettingsController {
 
     static final String PATH = "/api/v2/rule-change-settings/protected-sites";
     static final int MAX_NETWORKS = 2000;
-    static final int MAX_LOCATIONS = 200;
-    static final int MAX_LOCATION_LENGTH = 200;
 
     private final ProtectedSiteSettingsRepository repository;
-    private final Supplier<List<IpamNetworkRepository.Network>> networks;
+    private final Supplier<List<String>> locations;
     private final Function<String, String> actorName;
 
     @Autowired
     public ProtectedSiteSettingsController(TransactionBoundary transactions,
-            ObjectProvider<IpamNetworkRepository> ipam, ObjectProvider<LocalIdentityResolver> identities) {
-        this(new JooqProtectedSiteSettingsRepository(transactions), () -> {
-            IpamNetworkRepository known = ipam.getIfAvailable();
-            return known == null ? List.of() : known.all();
-        }, fingerprint -> {
-            LocalIdentityResolver resolver = identities.getIfAvailable();
-            return resolver == null ? fingerprint
-                    : resolver.resolve(fingerprint).map(record -> record.localIdentityName()).orElse(fingerprint);
-        });
+            ObjectProvider<PolicyScheduleSettingsService> schedules, ObjectProvider<LocalIdentityResolver> identities) {
+        this(new JooqProtectedSiteSettingsRepository(transactions), () -> schedules.getObject().protectedSites(),
+                fingerprint -> {
+                    LocalIdentityResolver resolver = identities.getIfAvailable();
+                    return resolver == null ? fingerprint
+                            : resolver.resolve(fingerprint).map(record -> record.localIdentityName()).orElse(fingerprint);
+                });
     }
 
-    ProtectedSiteSettingsController(ProtectedSiteSettingsRepository repository,
-            Supplier<List<IpamNetworkRepository.Network>> networks, Function<String, String> actorName) {
+    ProtectedSiteSettingsController(ProtectedSiteSettingsRepository repository, Supplier<List<String>> locations,
+            Function<String, String> actorName) {
         this.repository = repository;
-        this.networks = networks;
+        this.locations = locations;
         this.actorName = actorName;
     }
 
     /** {@code revision} is the one the values were read at; 0 when nothing was stored. */
-    public record SitesRequest(@JsonProperty("locations") List<String> locations,
-            @JsonProperty("extra_networks") List<String> extraNetworks, @JsonProperty("revision") Integer revision,
-            @JsonProperty("reason") String reason) {
+    public record SitesRequest(@JsonProperty("extra_networks") List<String> extraNetworks,
+            @JsonProperty("revision") Integer revision, @JsonProperty("reason") String reason) {
     }
 
     @GetMapping(PATH)
@@ -81,7 +74,7 @@ public final class ProtectedSiteSettingsController {
 
     @PutMapping(PATH)
     public ResponseEntity<Map<String, Object>> write(@RequestBody SitesRequest body, HttpServletRequest request) {
-        if (body.locations() == null || body.extraNetworks() == null || body.revision() == null || body.revision() < 0) {
+        if (body.extraNetworks() == null || body.revision() == null || body.revision() < 0) {
             return invalid("VALUES_REQUIRED", null);
         }
         String reason = body.reason() == null ? "" : body.reason().strip();
@@ -90,17 +83,6 @@ public final class ProtectedSiteSettingsController {
         }
         if (reason.length() > RuleChangeSettingsController.MAX_REASON) {
             return invalid("REASON_TOO_LONG", null);
-        }
-        // The same name typed twice, in any case, is kept once, as it was typed first.
-        Map<String, String> locations = new LinkedHashMap<>();
-        for (String location : body.locations()) {
-            String name = location == null ? "" : location.strip();
-            if (name.isEmpty()) continue;
-            if (name.length() > MAX_LOCATION_LENGTH || name.indexOf(0) >= 0) return invalid("LOCATION_TOO_LONG", null);
-            locations.putIfAbsent(name.toLowerCase(Locale.ROOT), name);
-        }
-        if (locations.size() > MAX_LOCATIONS) {
-            return invalid("TOO_MANY_LOCATIONS", null);
         }
         Set<String> extras = new LinkedHashSet<>();
         for (int i = 0; i < body.extraNetworks().size(); i++) {
@@ -114,7 +96,7 @@ public final class ProtectedSiteSettingsController {
             return invalid("TOO_MANY_NETWORKS", null);
         }
         String actor = (String) request.getAttribute(GateChainInterceptor.ACTOR_FINGERPRINT_ATTRIBUTE);
-        if (!repository.save(List.copyOf(locations.values()), List.copyOf(extras), body.revision(), reason, actor)) {
+        if (!repository.save(List.copyOf(extras), body.revision(), reason, actor)) {
             return ResponseEntity.status(409).body(Map.of("error", "CHANGED_MEANWHILE"));
         }
         return read();
@@ -133,29 +115,20 @@ public final class ProtectedSiteSettingsController {
         var stored = repository.current();
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("revision", stored.map(ProtectedSiteSettingsRepository.Stored::revision).orElse(0));
-        body.put("locations", stored.map(ProtectedSiteSettingsRepository.Stored::locations).orElse(List.of()));
         body.put("extra_networks", stored.map(ProtectedSiteSettingsRepository.Stored::extraNetworks).orElse(List.of()));
         body.put("reason", stored.map(ProtectedSiteSettingsRepository.Stored::reason).orElse(null));
         body.put("changed_by", stored.map(s -> actorName.apply(s.changedBy())).orElse(null));
         body.put("changed_at", stored.map(s -> s.changedAt() == null ? null : s.changedAt().toString()).orElse(null));
-        body.put("available_locations", available());
-        return body;
-    }
-
-    /** The locations of the active IPAM networks with their network counts, by name. */
-    private List<Map<String, Object>> available() {
-        Map<String, String> names = new TreeMap<>();
-        Map<String, Integer> counts = new TreeMap<>();
-        for (IpamNetworkRepository.Network network : networks.get()) {
-            String location = network.row().attributes().location();
-            if (!IpamNetworkRepository.ACTIVE.equals(network.state()) || location == null || location.isBlank()) continue;
-            String key = location.strip().toLowerCase(Locale.ROOT);
-            names.putIfAbsent(key, location.strip());
-            counts.merge(key, 1, Integer::sum);
+        // A choice that cannot be read is said as such, never shown as "none".
+        List<String> chosen;
+        try {
+            chosen = locations.get();
+        } catch (RuntimeException unreadable) {
+            chosen = null;
         }
-        List<Map<String, Object>> out = new ArrayList<>();
-        names.forEach((key, name) -> out.add(Map.of("name", name, "networks", counts.get(key))));
-        return out;
+        body.put("locations", chosen);
+        body.put("locations_readable", chosen != null);
+        return body;
     }
 
     private static ResponseEntity<Map<String, Object>> invalid(String reason, Integer line) {

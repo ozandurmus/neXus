@@ -9,18 +9,30 @@ Rules of a standby data centre have no hits while the site is passive and are st
 because of zero hits therefore had to be enabled again.
 
 ## Settings
-One stored row (table `protected_site_settings`, migration number to be reserved:
-`docs/design/drafts/protected_site_settings.sql.draft`). No row means nothing is protected.
+The protected sites (IPAM location names) are the existing setting `policy_schedule_settings.protected_sites` (V465),
+chosen on the policy schedule settings screen and already read by the rule decisions. Rule change jobs read the same
+choice, so sites are chosen in one place only.
 
-- `locations`: IPAM location names, at most 200, matched without case and outer white space. Every active IPAM network
-  (not disabled, not missing) of a listed location is protected.
+Rule change jobs add one list of their own, one stored row (table `protected_site_settings`, migration number to be
+reserved: `docs/design/drafts/protected_site_settings.sql.draft`):
+
 - `extra_networks`: IPv4 networks protected in addition, at most 2000, stored as `a.b.c.d/len` with host bits cleared; an
   address alone is a /32; /0 is refused.
 - revision, reason (1 to 500, required on every change), changed_by, changed_at. Audited.
 
 Routes: `GET` and `PUT /api/v2/rule-change-settings/protected-sites`. The read uses `rule_change_settings_read`, the write
-`rule_change_permission_write` (security administrator), as the other rule change settings. The read also lists the IPAM
-locations that exist. The replay viewer holds neither.
+`rule_change_permission_write` (security administrator), as the other rule change settings. The read also shows the chosen
+sites. The replay viewer holds neither.
+
+## Protected networks
+From the chosen sites, the same rows as for the rule decisions: the location name is equal (outer white space aside), the
+IPAM row is active (not disabled, not missing) and smaller than /16.
+
+One difference: a network whose environment is Test counts here and does not count for the rule decisions. The rule
+decisions only stop proposing a rule. A rule change job disables or deletes it, which is the riskier act, and the
+operator's own filter counted every network of the site, test networks included. The rule decisions are unchanged.
+
+The extra networks count whatever their size: each was typed by a security administrator on purpose.
 
 ## Match rule
 A rule touches a protected site when one of its source or destination address objects (host, network, range, a gateway
@@ -32,6 +44,9 @@ with a complete address list; groups by their members) lies wholly inside one pr
   contains an IPv4 address inside a protected network.
 - Only the rule's own cells are judged, not the rules of an inline layer it opens (that rule already warns
   OPENS_INLINE_LAYER).
+
+A check that cannot read the chosen sites, the network list or the extra networks is refused
+(503 `PROTECTED_SITES_NOT_READABLE`); it never passes as "nothing protected".
 
 ## Warning
 Each such rule gets `PROTECTED_SITE_NETWORK` in the check, with the matched object, the protected network and its location

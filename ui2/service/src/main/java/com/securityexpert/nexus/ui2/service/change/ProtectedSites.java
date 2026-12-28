@@ -5,7 +5,6 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
@@ -57,31 +56,14 @@ final class ProtectedSites {
     }
 
     /**
-     * @param locations IPAM location names, matched without case and outer white space
-     * @param extras    IPv4 networks ({@code a.b.c.d/len}) protected in addition
-     * @param ipam      every IPAM row; only active rows of a listed location count
+     * @param siteRows the IPAM rows of the protected locations that protect, as the policy module chooses them
+     * @param extras   IPv4 networks ({@code a.b.c.d/len}) protected in addition
      */
-    static ProtectedSites of(List<String> locations, List<String> extras, List<IpamNetworkRepository.Network> ipam) {
-        Set<String> wanted = new HashSet<>();
-        locations.forEach(l -> wanted.add(fold(l)));
-        wanted.remove("");
+    static ProtectedSites of(List<IpamNetworkRepository.Network> siteRows, List<String> extras) {
         List<Network> networks = new ArrayList<>();
-        if (!wanted.isEmpty()) {
-            for (IpamNetworkRepository.Network row : ipam) {
-                String location = row.row().attributes().location();
-                if (!IpamNetworkRepository.ACTIVE.equals(row.state()) || location == null
-                        || !wanted.contains(fold(location))) {
-                    continue;
-                }
-                add(networks, row.row().block(), location.strip());
-            }
-        }
+        siteRows.forEach(row -> add(networks, row.row().block(), row.row().attributes().location().strip()));
         extras.forEach(extra -> add(networks, extra, null));
         return networks.isEmpty() ? NONE : new ProtectedSites(networks);
-    }
-
-    private static String fold(String location) {
-        return location.strip().toLowerCase(Locale.ROOT);
     }
 
     /** A block that is not IPv4, or that is the whole address space, protects nothing. */

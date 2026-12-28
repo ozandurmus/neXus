@@ -119,6 +119,7 @@ const ERRORS: Readonly<Record<string, string>> = {
   ACTION_NOT_SUPPORTED: "Choose Disable or Delete.", TIME_NOT_READABLE: "That date or time cannot be read.",
   JOB_NOT_FOUND: "This job does not exist.", JOB_CANCELLED: "This job is cancelled.",
   CHANGED_MEANWHILE: "Someone else changed this job. Reload the page.",
+  PROTECTED_SITES_NOT_READABLE: "The protected sites could not be read, so the rules were not checked. Try again.",
   ONLY_PROTECTED_RULES: "Every rule of this job is of a protected site, so nothing would be left. Cancel the job instead.",
   NOT_CHECKED: "This job is not waiting for an approval. Reload the page.",
   NO_RULE_SELECTED: "No rule is selected. Tick a kind of rule or prepare a new job.",

@@ -15,6 +15,7 @@ import java.util.concurrent.atomic.AtomicReference;
 
 import org.junit.jupiter.api.Test;
 
+import com.securityexpert.nexus.ui2.persistence.ipam.IpamNetworkRepository;
 import com.securityexpert.nexus.ui2.persistence.policy.PolicyRuleIndexRepository;
 import com.securityexpert.nexus.ui2.persistence.policy.RuleChangeJobRepository;
 import com.securityexpert.nexus.ui2.persistence.rulechange.ProtectedSiteSettingsRepository;
@@ -30,7 +31,10 @@ class ProtectedSiteJobTest {
 
     private final AtomicReference<RuleChangeJobRepository.Stored> kept = new AtomicReference<>();
     private Optional<ProtectedSiteSettingsRepository.Stored> settings = Optional.of(
-            new ProtectedSiteSettingsRepository.Stored(List.of("Site-B"), List.of(), 1, "standby", "person", null));
+            new ProtectedSiteSettingsRepository.Stored(List.of(), 1, "standby", "person", null));
+    private List<IpamNetworkRepository.Network> siteRows =
+            List.of(ProtectedSitesTest.network("192.0.2.0/24", "Site-B", false, false));
+    private boolean unreadable;
 
     @Test
     void aProtectedRuleStartsUnticked() {
@@ -110,11 +114,12 @@ class ProtectedSiteJobTest {
     @Test
     void withNothingStoredNothingIsWarnedAndACopiedItemIsJudgedAgain() {
         settings = Optional.empty();
+        siteRows = List.of();
         var service = service();
         var job = create(service, "DISABLE", uid(1));
         assertEquals(List.of(), job.items().get(0).warnings());
 
-        settings = Optional.of(new ProtectedSiteSettingsRepository.Stored(List.of(), List.of("192.0.2.0/24"), 1,
+        settings = Optional.of(new ProtectedSiteSettingsRepository.Stored(List.of("192.0.2.0/24"), 1,
                 "standby", "person", null));
         var marked = service.markProtected(kept.get().parts(), kept.get().items());
 
@@ -122,6 +127,16 @@ class ProtectedSiteJobTest {
         assertEquals("NEEDS_A_LOOK", marked.get(0).result());
         assertTrue(!marked.get(0).ticked(), "ticked for the disable, unticked for the delete");
         assertEquals(List.of(), RuleChangeJobService.withoutProtected(marked).get(0).warningClasses());
+    }
+
+    @Test
+    void aCheckThatCannotReadTheProtectedSitesIsRefused() {
+        unreadable = true;
+        var service = service();
+
+        var refusal = assertThrows(RuleChangeJobService.Refusal.class, () -> create(service, "DISABLE", uid(1)));
+
+        assertEquals("PROTECTED_SITES_NOT_READABLE", refusal.body().get("error"));
     }
 
     private static RuleChangeJobApi.JobRequest leaveOut() {
@@ -156,15 +171,16 @@ class ProtectedSiteJobTest {
             }
 
             @Override
-            public boolean save(List<String> locations, List<String> extraNetworks, int revision, String reason,
-                    String actor) {
+            public boolean save(List<String> extraNetworks, int revision, String reason, String actor) {
                 throw new UnsupportedOperationException();
             }
         };
         var snapshot = snapshot();
         return RuleChangeJobService.withProtectedSites(jobs, index, () -> Map.of("p1", "DELIVERED"),
-                id -> Optional.of(snapshot), new TopologyNamePseudonymizer(new byte[32]), () -> null, repository,
-                () -> List.of(ProtectedSitesTest.network("192.0.2.0/24", "Site-B", false, false)));
+                id -> Optional.of(snapshot), new TopologyNamePseudonymizer(new byte[32]), () -> null, () -> {
+                    if (unreadable) throw new IllegalStateException("no network list");
+                    return siteRows;
+                }, repository);
     }
 
     private static PolicyRuleIndexRepository.Rule indexed(int n, String action) {

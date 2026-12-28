@@ -17,11 +17,8 @@ import com.securityexpert.nexus.ui2.policy.PolicySnapshot;
 /** The match rule of protected sites. Documentation addresses and invented location names only. */
 class ProtectedSitesTest {
 
-    private static final ProtectedSites SITES = ProtectedSites.of(List.of("  site-b "), List.of("203.0.113.0/25"),
-            List.of(network("192.0.2.0/24", "Site-B", false, false),
-                    network("198.51.100.0/24", "Site-A", false, false),
-                    network("198.51.100.0/25", "Site-B", true, false),
-                    network("198.51.100.128/25", "Site-B", false, true)));
+    private static final ProtectedSites SITES =
+            ProtectedSites.of(List.of(network("192.0.2.0/24", " Site-B ", false, false)), List.of("203.0.113.0/25"));
 
     private final Map<String, PolicySnapshot.PolicyObject> objects = new LinkedHashMap<>();
 
@@ -43,7 +40,7 @@ class ProtectedSitesTest {
         assertTrue(matches(object("wide", "address", "ip-netmask: 192.0.0.0/16"), null).isEmpty());
         assertTrue(matches(object("any", "any"), null).isEmpty());
         assertTrue(matches(object("other", "address", "ipv4-address: 198.51.100.5"), null).isEmpty(),
-                "Site-A is not protected; the Site-B rows there are disabled or missing");
+                "no protected network holds it");
         object("h", "address", "ipv4-address: 192.0.2.10");
         var rule = rule(new PolicySnapshot.Cell(List.of("h"), true), new PolicySnapshot.Cell(List.of(), false));
         assertTrue(on().matches(rule).isEmpty());
@@ -78,10 +75,8 @@ class ProtectedSitesTest {
     }
 
     @Test
-    void nothingStoredProtectsNothing() {
-        assertTrue(ProtectedSites.of(List.of(), List.of(), List.of()).isEmpty());
-        assertTrue(ProtectedSites.of(List.of("Site-C"), List.of(), List.of(network("192.0.2.0/24", "Site-B", false, false)))
-                .isEmpty());
+    void noSiteNetworkAndNoExtraNetworkProtectsNothing() {
+        assertTrue(ProtectedSites.of(List.of(), List.of()).isEmpty());
     }
 
     private String object(String id, String type, String... values) {
