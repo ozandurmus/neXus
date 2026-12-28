@@ -199,3 +199,4 @@
 474	q-20261224-2100-G2975-D250-rule-writing-order-and-storage	2026-12-27T22:50:00	u-8040b9763e
 475	q-20261224-2100-G2982-D257-rule-writing-review-fixes	2026-12-28T01:05:36	u-8040b9763e
 476	20261224-2100-G2996-D271-reads-that-scan-whole-tables	2026-12-28T08:34:21	u-8040b9763e
+477	q-20261224-2100-G2998-D273-audit-log-keeps-only-the-differences-of-device-reads	2026-12-28T09:36:38	u-8040b9763e
