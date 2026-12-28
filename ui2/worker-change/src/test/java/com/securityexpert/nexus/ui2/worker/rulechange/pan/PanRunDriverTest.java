@@ -690,12 +690,13 @@ class PanRunDriverTest {
         int sent = panorama.requests().size();
         List<ChangeLedger.Row> rows = records.rows(job.jobId());
         BatchStatus batch = records.batch(job.jobId(), 1);
-        records.leftExecuting.add(new LeftExecuting(engine, 1, records.job(job.jobId()), false));
+        records.leftExecuting.add(new LeftExecuting(engine, 1, records.job(job.jobId()), false,
+                records.reason(job.jobId()), records.takeBackRun(engine)));
 
         executor().settleLeftExecuting();
         executor().settleLeftExecuting();
 
-        assertEquals("COMPLETED WAITING_FOR_PERSON", records.ended.get(engine));
+        assertEquals("COMPLETED WAITING_FOR_PERSON:" + records.reason(job.jobId()), records.ended.get(engine));
         assertEquals(List.of(), records.leftExecuting());
         assertEquals(sent, panorama.requests().size(), "no request to the manager");
         assertEquals(JobStatus.WAITING_FOR_PERSON, records.job(job.jobId()));
@@ -722,6 +723,8 @@ class PanRunDriverTest {
                 assertAsBefore(prepared.before(), was.name(), scenario.name());
             }
             assertEquals(commits, count(RuleChangeRequestKind.PAN_COMMIT), "a take back commits nothing");
+            assertEquals(JobState.COMPLETED, leases.state, scenario.name());
+            assertEquals("TAKEN_BACK", leases.reason, scenario.name());
             assertEquals(Optional.empty(), panorama.configLockHolder(DG));
         }
     }
@@ -757,6 +760,9 @@ class PanRunDriverTest {
         assertEquals("MOVE_REFUSED", records.reasons.get(records.reasons.size() - 1));
         assertEquals(JobStatus.WAITING_FOR_PERSON, records.job("job-1"));
         statuses(prepared.job(), RuleStatus.WRITTEN, RuleStatus.WRITTEN);
+        // A take back that stopped before its end is not completed, though the job waits for a person.
+        assertEquals(JobState.FAILED, leases.state);
+        assertEquals("STOPPED:MOVE_REFUSED", leases.reason);
     }
 
     @Test

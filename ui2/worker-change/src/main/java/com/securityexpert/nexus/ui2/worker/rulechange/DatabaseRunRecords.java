@@ -334,7 +334,8 @@ public final class DatabaseRunRecords implements ApprovedJobs, ChangeLedger, Rul
     @Override
     public List<LeftExecuting> leftExecuting() {
         return runs.leftExecuting().stream().map(left -> new LeftExecuting(left.engineJobId(), left.leaseEpoch(),
-                JobStatus.valueOf(left.jobState()), "COMPARE".equals(left.kind()))).toList();
+                JobStatus.valueOf(left.jobState()), "COMPARE".equals(left.kind()), left.reason(),
+                "TAKE_BACK".equals(left.kind()))).toList();
     }
 
     @Override
@@ -345,6 +346,16 @@ public final class DatabaseRunRecords implements ApprovedJobs, ChangeLedger, Rul
     @Override
     public JobStatus job(String jobId) {
         return JobStatus.valueOf(runs.job(jobId).orElseThrow().state());
+    }
+
+    @Override
+    public String reason(String jobId) {
+        return runs.job(jobId).orElseThrow().stateReason();
+    }
+
+    @Override
+    public boolean takeBackRun(String engineJobId) {
+        return runs.decisionOfEngineJob(engineJobId).map("TAKE_BACK"::equals).orElse(false);
     }
 
     @Override

@@ -4,7 +4,7 @@
 **Signature:** `job:rule_change_cp|STOPPED`
 **Occurrences:** 3 (jobs, last 7 days), detected 2026-12-28 22:51.
 **Debt item:** `tdb_recurring_a8caca8eba48`, **P2**, `technical_debt` / `java_debt`.
-**No fix is implemented** (PO 2026-12-18). No code, command, timeout, gate row or migration changed.
+**Option A implemented** (PO 2026-12-29: "Evet, yap"); old rows are not rewritten. No command, timeout, gate row or migration changed.
 
 ## 1. Cause
 
