@@ -51,6 +51,12 @@ public final class PanRuleRef {
     private static final Pattern CLI_KEYWORD = Pattern.compile("[a-z][a-z0-9-]*");
     private static final Pattern CLI_RULEBASE = Pattern.compile("(pre|post)-rulebase");
     private static final Pattern SHARED_RULE = Pattern.compile("^/config/shared" + RULEBASE);
+    /** Any path inside one device group's entry: the group's own entry, or anything below it. */
+    private static final Pattern DEVICE_GROUP_TREE = Pattern.compile(
+            "^/config/devices/entry\\[@name='localhost\\.localdomain'\\]/device-group/entry\\[@name=" + QUOTED + "\\](?:/.*)?");
+    private static final Pattern SHARED_TREE = Pattern.compile("^/config/shared(?:/.*)?");
+    private static final Pattern TEMPLATE_TREE = Pattern.compile(
+            "^/config/devices/entry\\[@name='localhost\\.localdomain'\\]/template(?:-stack)?(?:/.*)?");
     /** Marker {@code PanLogRedactor} writes in place of a redacted value; a reference built from one would be a guess. */
     private static final String REDACTED = PanLogRedactor.REDACTED;
 
@@ -65,6 +71,33 @@ public final class PanRuleRef {
             OTHER_OBJECT = "OTHER_OBJECT", UNMATCHED = "UNMATCHED";
 
     private PanRuleRef() {}
+
+    /** Why a change entry names no single device group; a closed list of fixed words. */
+    enum Unnamed { NO_PATH, OTHER_FORM, SHARED, TEMPLATE }
+
+    /** The device group a change lies in, or why none is named: exactly one of the two is set. */
+    record DeviceGroup(String name, Unnamed unnamed) {
+        static DeviceGroup named(String name) { return new DeviceGroup(name, null); }
+        static DeviceGroup unnamed(Unnamed reason) { return new DeviceGroup(null, reason); }
+    }
+
+    /**
+     * The device group of a config-log entry's {@code full-path}, read only in the XPath form the records show (design
+     * section 15): under the Panorama device entry, {@code device-group/entry[@name=...]}, complete up to the closing
+     * bracket. The CLI form in {@code path} is not read here. Anything else names no group; a path cut inside the name, a
+     * redacted name or any other root is {@code OTHER_FORM}, never a guess.
+     */
+    static DeviceGroup deviceGroup(String fullPath) {
+        if (fullPath == null || fullPath.isEmpty()) return DeviceGroup.unnamed(Unnamed.NO_PATH);
+        Matcher group = DEVICE_GROUP_TREE.matcher(fullPath);
+        if (group.matches()) {
+            String name = group.group(1) != null ? group.group(1) : group.group(2);
+            return name.contains(REDACTED) ? DeviceGroup.unnamed(Unnamed.OTHER_FORM) : DeviceGroup.named(name);
+        }
+        if (SHARED_TREE.matcher(fullPath).matches()) return DeviceGroup.unnamed(Unnamed.SHARED);
+        if (TEMPLATE_TREE.matcher(fullPath).matches()) return DeviceGroup.unnamed(Unnamed.TEMPLATE);
+        return DeviceGroup.unnamed(Unnamed.OTHER_FORM);
+    }
 
     /**
      * What kind of path a change entry carries: a device-group rule entry, a shared rule entry, something below a rule entry

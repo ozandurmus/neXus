@@ -1,5 +1,5 @@
 # Project queue (generated — do not edit; run: py tools/delivery/project_queue.py render)
-Build: NXS-LOCAL-0427 · Track: PCP.x · Generated: 2026-12-27T21:52:52Z
+Build: NXS-LOCAL-0427 · Track: PCP.x · Generated: 2026-12-28T11:45:03Z
 
 ## Now
 - NXS-LOCAL-0427 — Policy Insights for Palo Alto in the read-only list and detail, ASA/FortiGate lookup and hygiene oracle tests, zone matrix evaluator oracle, Reports CLI parity, Script Execution repository PostgreSQL proof, aiview sweeps, log detection root cause G980 (automated_validated)
@@ -10,6 +10,7 @@ Build: NXS-LOCAL-0427 · Track: PCP.x · Generated: 2026-12-27T21:52:52Z
 - P1/in_progress aiview_masking_leak_audit — Masking leak audit: compare aiview responses against the..
 - P1/in_progress asa_fortigate_policy_model — ASA and FortiGate policy model for lookup and hygiene
 - P1/in_progress failover_controlled_execution__fortigate_execution — FortiGate (FGCP a-p) failover execution: reset-uptime with
+- P1/in_progress path_analysis_phase_b__p2_baseline_measurement — Path P2: baseline measurement against Tufin
 - P1/in_progress policy_collection_gaps — Policy collection gaps: CP gateway objects (D-1), PAN App-
 - P1/in_progress policy_rule_decisions — Policy insights: one decision per rule (what to do, why, h
 - P1/in_progress rule_change_jobs — Operations: rule change jobs (disable and delete a list of
@@ -32,7 +33,6 @@ Build: NXS-LOCAL-0427 · Track: PCP.x · Generated: 2026-12-27T21:52:52Z
 - P1/planned log_detection_engine_design_open_questions
 - P1/planned log_detection_p1_shadow_validation
 - P1/planned path_analysis_phase_b__p1_tufin_oracle_access
-- P1/planned path_analysis_phase_b__p2_baseline_measurement
 - P1/planned path_analysis_phase_b__p3_semantics_freeze_registry
 - P1/planned policy_change_event_trigger
 - P1/planned policy_change_event_trigger__cp_pilot
@@ -102,7 +102,6 @@ Build: NXS-LOCAL-0427 · Track: PCP.x · Generated: 2026-12-27T21:52:52Z
 - P2/planned tdb_recurring_a84ea83af236
 - P2/planned tdb_recurring_d5322c9e3922
 - P2/planned tdb_recurring_d8bcdbf1af5d
-- P2/planned topology_network_map_drawing
 - P2/planned ubi_base_glibc_fix_pending
 - P2/planned zone_matrix_attention_severity_po
 - P2/planned zone_matrix_step_7_remaining
