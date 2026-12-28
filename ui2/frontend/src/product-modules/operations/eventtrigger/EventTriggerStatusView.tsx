@@ -26,7 +26,7 @@ import { EventTriggerPilotCard } from "./EventTriggerPilotCard";
 import { EventTriggerReceiverCard } from "./EventTriggerReceiverCard";
 import { EventTriggerSilenceCard } from "./EventTriggerSilenceCard";
 import { EventTriggerRetentionCards } from "./EventTriggerRetentionCard";
-import { EnrollSourceDialog, RemoveSourceDialog } from "./EventTriggerSourceDialogs";
+import { BindSourceDialog, EnrollSourceDialog, RemoveSourceDialog } from "./EventTriggerSourceDialogs";
 import { EventTriggerStatusPanel } from "./EventTriggerStatusPanel";
 import { describeEventsStored, describeScope, NOT_REPORTED } from "./eventTriggerPilotModel";
 import {
@@ -172,7 +172,19 @@ function EventsStoredCell({ value }: { readonly value: unknown }) {
   );
 }
 
-/** The debounce scope of one source: its state word, the due times and the server note (it says that this build starts no collection). */
+/** The newest read an event of the source started: its job state and age. Nothing is printed when none is reported. */
+function TriggeredReadLine({ trigger, now }: { readonly trigger: EventTriggerStatusSourceRow["trigger"]; readonly now?: Date }) {
+  const read = trigger?.latestRead;
+  if (!read) return null;
+  return (
+    <Stack direction="row" spacing={0.5} useFlexGap flexWrap="wrap" alignItems="center" data-testid="source-triggered-read">
+      <Typography sx={{ ...TYPE.label, color: m3.onSurfaceVar }}>{`Last read started by an event: ${read.state}`}</Typography>
+      <Timestamp at={read.submittedAt} now={now} />
+    </Stack>
+  );
+}
+
+/** The debounce scope of one source: its state word, the due times, why nothing was started and the server note. */
 function ScopeCell({ scope, now }: { readonly scope: EventTriggerStatusSourceRow["scope"]; readonly now?: Date }) {
   const meta = describeScope(scope);
   if (meta === null) {
@@ -192,11 +204,13 @@ function ScopeCell({ scope, now }: { readonly scope: EventTriggerStatusSourceRow
 function SourcesCard({ data, now, onChanged }: { readonly data: EventTriggerStatus; readonly now?: Date; readonly onChanged?: () => void }) {
   const [enrolling, setEnrolling] = useState(false);
   const [removing, setRemoving] = useState<string | null>(null);
+  const [binding, setBinding] = useState<EventTriggerStatusSourceRow | null>(null);
   const mayWrite = data.receiver?.mayWrite === true;
   const enrollButton = mayWrite ? <M3Button emphasis="tonal" onClick={() => setEnrolling(true)}>Enroll source</M3Button> : null;
   const dialogs = (
     <>
-      {enrolling ? <EnrollSourceDialog onClose={() => setEnrolling(false)} onChanged={() => { setEnrolling(false); onChanged?.(); }} /> : null}
+      {binding !== null ? <BindSourceDialog sourceId={binding.sourceRef} binding={binding.trigger?.binding ?? null} managers={data.managerOptions ?? []} onClose={() => setBinding(null)} onChanged={() => { setBinding(null); onChanged?.(); }} /> : null}
+      {enrolling ? <EnrollSourceDialog managers={data.managerOptions ?? []} onClose={() => setEnrolling(false)} onChanged={() => { setEnrolling(false); onChanged?.(); }} /> : null}
       {removing !== null ? <RemoveSourceDialog sourceId={removing} onClose={() => setRemoving(null)} onChanged={() => { setRemoving(null); onChanged?.(); }} /> : null}
     </>
   );
@@ -299,10 +313,13 @@ function SourcesCard({ data, now, onChanged }: { readonly data: EventTriggerStat
                     <TableCell><OutcomeWindowCell outcomes={row.outcomeWindow} fallbackDays={data.degradedLookbackDays} now={now} /></TableCell>
                     <TableCell><CountsCell counts={row.countsSinceStart} /></TableCell>
                     <TableCell><EventsStoredCell value={row.eventsStoredTotal24h} /></TableCell>
-                    <TableCell><ScopeCell scope={row.scope} now={now} /></TableCell>
+                    <TableCell><ScopeCell scope={row.scope} now={now} /><TriggeredReadLine trigger={row.trigger} now={now} /></TableCell>
                     {mayWrite ? (
                       <TableCell>
                         <M3Button emphasis="text" onClick={() => setRemoving(row.sourceRef)}>{`Remove ${row.sourceRef}`}</M3Button>
+                        {row.vendor === "CHECK_POINT" && row.trigger ? (
+                          <M3Button emphasis="text" onClick={() => setBinding(row)}>{`Set server ${row.sourceRef}`}</M3Button>
+                        ) : null}
                       </TableCell>
                     ) : null}
                   </TableRow>

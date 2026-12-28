@@ -351,6 +351,12 @@ class AuditCoverageCompletenessTest {
                     + "receive time), written once per event by the receiver path as a system actor and removed after 90 days; no "
                     + "tier-1 or tier-2 text column exists (no address, label, host name or line), and an audit row per event would "
                     + "only copy what the table already holds"),
+            Map.entry("policy_publish_session", "V479: one row per source and Check Point session uid (publish time, change count and two "
+                    + "flags), written by the receiver path as a system actor; no operator input and no name or text column; removed with "
+                    + "the event retention"),
+            Map.entry("policy_publish_change", "V479: one change of a session (opaque uids, closed words, frame time, keyed hash), "
+                    + "written by the receiver path as a system actor, insert and retention delete only; no tier-1 or tier-2 text column, "
+                    + "and an audit row per frame would only copy what the table already holds"),
             Map.entry("event_trigger_scope", "V323: per-source debounce scope (dirty flag, due times, last event id), moved only by the "
                     + "pure scope state machine under a row lock in the transaction that stores the event; derived evidence written as "
                     + "a system actor, no operator input and no text column; the enrolment and the kill switch it follows are audited "

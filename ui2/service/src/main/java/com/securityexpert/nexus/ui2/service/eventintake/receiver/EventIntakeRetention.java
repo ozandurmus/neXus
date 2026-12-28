@@ -32,8 +32,11 @@ public class EventIntakeRetention {
     static final String TAG = "[EVENT_INTAKE_RETENTION]";
     private static final System.Logger LOG = System.getLogger(EventIntakeRetention.class.getName());
 
-    /** One pass: events removed, idle scopes removed, tables whose work failed (retried next pass). */
-    public record Pass(int events, int scopes, int failures) {
+    /**
+     * One pass: events removed, idle scopes removed, publish sessions removed (their changes go with them), steps that failed
+     * (retried next pass).
+     */
+    public record Pass(int events, int scopes, int publishSessions, int failures) {
     }
 
     private final EventIntakeEventStore store;
@@ -111,7 +114,27 @@ public class EventIntakeRetention {
             failures++;
             failureClasses.add(failure.getClass().getSimpleName());
         }
-        String line = TAG + " pass: " + events + " event row(s) and " + scopes + " idle scope(s) older than "
+        int sessions = 0;
+        try {
+            // The changes first, so a session row goes only when it holds none.
+            for (int batch = 0; batch < MAX_BATCHES; batch++) {
+                if (store.deletePublishChangesBefore(cutoff, BATCH) < BATCH) {
+                    break;
+                }
+            }
+            for (int batch = 0; batch < MAX_BATCHES; batch++) {
+                int removed = store.deletePublishSessionsBefore(cutoff, BATCH);
+                sessions += removed;
+                if (removed < BATCH) {
+                    break;
+                }
+            }
+        } catch (RuntimeException failure) {
+            failures++;
+            failureClasses.add(failure.getClass().getSimpleName());
+        }
+        String line = TAG + " pass: " + events + " event row(s), " + sessions + " publish session(s) and " + scopes
+                + " idle scope(s) older than "
                 + days + " days removed";
         if (failures == 0) {
             LOG.log(System.Logger.Level.INFO, line);
@@ -119,6 +142,6 @@ public class EventIntakeRetention {
             LOG.log(System.Logger.Level.WARNING, line + "; " + failures + " table(s) failed (" + String.join(", ", failureClasses)
                     + "), retried next pass");
         }
-        return new Pass(events, scopes, failures);
+        return new Pass(events, scopes, sessions, failures);
     }
 }

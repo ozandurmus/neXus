@@ -40,7 +40,43 @@ public final class SyslogEventParseResult {
         CONFIG_COMMITTED,
         PANORAMA_PUSHED,
         MANAGER_INSTALLED,
-        HEARTBEAT
+        HEARTBEAT,
+        /** A Check Point session was published ({@code PO_DECISION_RECORD_2026_12_28_POLICY_READ_AT_PUBLISH.md}). */
+        POLICY_PUBLISHED,
+        /** One object change of a Check Point session; stored with its session, never as an event row. */
+        POLICY_CHANGE
+    }
+
+    /** The operation word of a change frame, from a closed list: a word that was not measured is {@code OTHER}. */
+    public enum ChangeOperation {
+        MODIFY_RULE,
+        OTHER
+    }
+
+    /** The objecttype word of a change frame, from a closed list: a word that was not measured is {@code OTHER}. */
+    public enum ChangeObjectType {
+        ACCESS_CONTROL_RULE,
+        OTHER
+    }
+
+    /**
+     * What is kept of a publish or a change frame beside the closed words: the opaque session uid and, for a change, the opaque
+     * object uid (both exactly as received) with its two closed words. A publish has no object uid and no change words.
+     */
+    public record SessionFields(String sessionUid, String objectUid, ChangeOperation operation, ChangeObjectType objectType) {
+        public SessionFields {
+            Objects.requireNonNull(sessionUid, "sessionUid");
+            boolean change = objectUid != null;
+            if (change != (operation != null) || change != (objectType != null)) {
+                throw new IllegalArgumentException("a change carries an object uid and both words, a publish none of them");
+            }
+        }
+
+        /** Never includes a uid. */
+        @Override
+        public String toString() {
+            return "SessionFields{operation=" + operation + ", objectType=" + objectType + ", hasObjectUid=" + (objectUid != null) + '}';
+        }
     }
 
     public enum EventOutcome {
@@ -61,6 +97,7 @@ public final class SyslogEventParseResult {
     private final String deviceEventTime;
     private final String vendorDedupeToken;
     private final String failureCode;
+    private final SessionFields session;
 
     private SyslogEventParseResult(
             Disposition disposition,
@@ -74,6 +111,24 @@ public final class SyslogEventParseResult {
             String vendorDedupeToken,
             String failureCode
     ) {
+        this(disposition, header, vendor, eventClass, eventOutcome, opaqueTargetId, opaqueEmitterKey, deviceEventTime,
+                vendorDedupeToken, failureCode, null);
+    }
+
+    private SyslogEventParseResult(
+            Disposition disposition,
+            SyslogFrameHeader header,
+            Vendor vendor,
+            EventClass eventClass,
+            EventOutcome eventOutcome,
+            String opaqueTargetId,
+            String opaqueEmitterKey,
+            String deviceEventTime,
+            String vendorDedupeToken,
+            String failureCode,
+            SessionFields session
+    ) {
+        this.session = session;
         this.disposition = Objects.requireNonNull(disposition, "disposition");
         this.header = header;
         this.vendor = vendor;
@@ -107,6 +162,29 @@ public final class SyslogEventParseResult {
                 deviceEventTime,
                 vendorDedupeToken,
                 null
+        );
+    }
+
+    /** An accepted publish or change frame: no target, no emitter key, and an outcome that stays {@code UNKNOWN}. */
+    public static SyslogEventParseResult acceptedSessionFrame(
+            SyslogFrameHeader header,
+            EventClass eventClass,
+            SessionFields session,
+            String deviceEventTime,
+            String vendorDedupeToken
+    ) {
+        return new SyslogEventParseResult(
+                Disposition.ACCEPTED,
+                Objects.requireNonNull(header, "header"),
+                Vendor.CHECK_POINT,
+                Objects.requireNonNull(eventClass, "eventClass"),
+                EventOutcome.UNKNOWN,
+                null,
+                null,
+                deviceEventTime,
+                vendorDedupeToken,
+                null,
+                Objects.requireNonNull(session, "session")
         );
     }
 
@@ -160,6 +238,11 @@ public final class SyslogEventParseResult {
         return opaqueEmitterKey;
     }
 
+    /** Session fields of a publish or change frame, or {@code null} for every other event. */
+    public SessionFields session() {
+        return session;
+    }
+
     /** Raw device event timestamp string ({@code <= 64} chars, never timezone-converted), or {@code null}. */
     public String deviceEventTime() {
         return deviceEventTime;
@@ -203,14 +286,15 @@ public final class SyslogEventParseResult {
                 && Objects.equals(opaqueEmitterKey, other.opaqueEmitterKey)
                 && Objects.equals(deviceEventTime, other.deviceEventTime)
                 && Objects.equals(vendorDedupeToken, other.vendorDedupeToken)
-                && Objects.equals(failureCode, other.failureCode);
+                && Objects.equals(failureCode, other.failureCode)
+                && Objects.equals(session, other.session);
     }
 
     @Override
     public int hashCode() {
         return Objects.hash(
                 disposition, header, vendor, eventClass, eventOutcome,
-                opaqueTargetId, opaqueEmitterKey, deviceEventTime, vendorDedupeToken, failureCode);
+                opaqueTargetId, opaqueEmitterKey, deviceEventTime, vendorDedupeToken, failureCode, session);
     }
 
     /**
@@ -230,6 +314,7 @@ public final class SyslogEventParseResult {
                 + ", hasDeviceEventTime=" + (deviceEventTime != null)
                 + ", hasVendorDedupeToken=" + (vendorDedupeToken != null)
                 + ", failureCode=" + failureCode
+                + (session == null ? "" : ", session=" + session)
                 + '}';
     }
 }

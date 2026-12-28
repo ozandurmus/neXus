@@ -1,7 +1,10 @@
 package com.securityexpert.nexus.ui2.service.eventintake.syslog;
 
+import com.securityexpert.nexus.ui2.service.eventintake.syslog.SyslogEventParseResult.ChangeObjectType;
+import com.securityexpert.nexus.ui2.service.eventintake.syslog.SyslogEventParseResult.ChangeOperation;
 import com.securityexpert.nexus.ui2.service.eventintake.syslog.SyslogEventParseResult.EventClass;
 import com.securityexpert.nexus.ui2.service.eventintake.syslog.SyslogEventParseResult.EventOutcome;
+import com.securityexpert.nexus.ui2.service.eventintake.syslog.SyslogEventParseResult.SessionFields;
 import com.securityexpert.nexus.ui2.service.eventintake.syslog.SyslogEventParseResult.Vendor;
 
 import java.nio.ByteBuffer;
@@ -9,6 +12,9 @@ import java.nio.CharBuffer;
 import java.nio.charset.CharsetDecoder;
 import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
+import java.time.DateTimeException;
+import java.time.Instant;
+import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
@@ -43,6 +49,9 @@ public final class SyslogEventAllowlistParser {
     public static final int MAX_VENDOR_DEDUPE_TOKEN_LENGTH = 256;
 
     private static final Pattern OPAQUE_TOKEN_PATTERN = Pattern.compile("^[A-Za-z0-9_.:-]{1,128}$");
+    // A Check Point uid or session uid: an opaque token of at most 128 characters, bare or in braces; kept exactly as received.
+    private static final Pattern CP_UID_PATTERN =
+            Pattern.compile("^(?:[A-Za-z0-9_.:-]{1,128}|\\{[A-Za-z0-9_.:-]{1,126}\\})$");
 
     // Cisco ASA syslog message header: %ASA-<severity>-<message_id>:
     private static final Pattern ASA_ANY_PATTERN = Pattern.compile("%ASA-[0-7]-(\\d{6}):");
@@ -105,6 +114,20 @@ public final class SyslogEventAllowlistParser {
             "opaque_emitter_key", "logid", "devid", "dev_oid",
             "cfgtid", "session_id", "date", "time", "status", "result"
     );
+
+    // Publish and the changes of its session (PO 2026-12-28): a separate closed key set. administrator, client_ip,
+    // session_name, domain_name, fieldschanges, logic_changes, advanced_changes and every name are never read.
+    private static final Set<String> CP_SESSION_KEYS = Set.of(
+            "operation", "subject", "objecttype", "uid", "session_uid", "loguid", "time", "device_event_time"
+    );
+    private static final Set<String> CP_SESSION_KEEP_EMPTY_KEYS = Set.of("uid", "session_uid");
+    private static final String CP_PUBLISH_OPERATION = "Publish";
+    private static final String CP_PUBLISH_SUBJECT = "Revision Control";
+    private static final String CP_CHANGE_SUBJECT = "Object Manipulation";
+    // Only the words measured on a real server are named; every other word is stored as OTHER, never as text.
+    private static final Map<String, ChangeOperation> CP_CHANGE_OPERATIONS = Map.of("Modify Rule", ChangeOperation.MODIFY_RULE);
+    private static final Map<String, ChangeObjectType> CP_CHANGE_OBJECT_TYPES =
+            Map.of("Access Control Rule", ChangeObjectType.ACCESS_CONTROL_RULE);
 
     private static final Set<String> LOGID_PROBE_KEYS = Set.of("logid");
     private static final Set<String> PAN_PROBE_KEYS = Set.of("type", "log_type", "cmd");
@@ -667,6 +690,11 @@ public final class SyslogEventAllowlistParser {
         String opNumber = firstNonNull(opNumUnderscore, opNumSpace);
         String opName = fields.get("operation");
 
+        // A named operation that is no install operation may be a publish or a change of a session.
+        if (opNumber == null && opName != null && !CP_ALLOWLISTED_OP_NAMES.contains(opName)) {
+            return extractCheckPointSession(header, sd, body);
+        }
+
         // Number and name must agree. An explicit number that is not allowlisted, a name that is not
         // allowlisted, a number/name pair that disagrees, or an operation without an event class
         // (Uninstall) is dropped; the number is never trusted over a contradicting name.
@@ -732,6 +760,80 @@ public final class SyslogEventAllowlistParser {
         return SyslogEventParseResult.accepted(
                 header, Vendor.CHECK_POINT, EventClass.POLICY_INSTALLED, outcome,
                 targetId, emitterKey, eventTime, dedupeToken);
+    }
+
+    /**
+     * A publish ({@code operation} "Publish" with {@code subject} "Revision Control") or one change of a session
+     * ({@code subject} "Object Manipulation" with {@code session_uid} and {@code uid}). Neither carries a status: the outcome stays
+     * {@code UNKNOWN}. Anything else is not allowlisted.
+     */
+    private static SyslogEventParseResult extractCheckPointSession(SyslogFrameHeader header, String sd, String body) {
+        // Every session key decides something: two different values for one of them fail closed.
+        KvExtraction fields = extractKvFields(sd, body, CP_SESSION_KEYS, false, CP_SESSION_KEYS, CP_SESSION_KEEP_EMPTY_KEYS);
+        if (fields.conflict) {
+            return SyslogEventParseResult.notEvaluable(header, "CONFLICTING_IDENTITY_FIELD");
+        }
+        String operation = fields.get("operation");
+        String subject = fields.get("subject");
+        boolean publish = CP_PUBLISH_OPERATION.equals(operation) && CP_PUBLISH_SUBJECT.equals(subject);
+        boolean change = CP_CHANGE_SUBJECT.equals(subject);
+        if (!publish && !change) {
+            return SyslogEventParseResult.notAllowlisted(header);
+        }
+        String sessionUid = fields.get("session_uid");
+        String objectUid = change ? fields.get("uid") : null;
+        if (change && (sessionUid == null || objectUid == null)) {
+            return SyslogEventParseResult.notAllowlisted(header);
+        }
+        if (sessionUid == null || !CP_UID_PATTERN.matcher(sessionUid).matches()) {
+            return SyslogEventParseResult.notEvaluable(header, "INVALID_SESSION_UID");
+        }
+        if (change && !CP_UID_PATTERN.matcher(objectUid).matches()) {
+            return SyslogEventParseResult.notEvaluable(header, "INVALID_OBJECT_UID");
+        }
+        String logUid = fields.get("loguid");
+        if (!isValidOptionalDedupeToken(logUid)) {
+            return SyslogEventParseResult.unparsable(header, "INVALID_VENDOR_DEDUPE_TOKEN");
+        }
+        String eventTime = resolveEventTime(
+                firstNonNull(fields.get("device_event_time"), fields.get("time")), header.headerTimestamp());
+        if (!isValidOptionalEventTime(eventTime)) {
+            return SyslogEventParseResult.unparsable(header, "INVALID_DEVICE_EVENT_TIME");
+        }
+        SessionFields session = change
+                ? new SessionFields(sessionUid, objectUid,
+                        operation == null ? ChangeOperation.OTHER : CP_CHANGE_OPERATIONS.getOrDefault(operation, ChangeOperation.OTHER),
+                        changeObjectType(fields.get("objecttype")))
+                : new SessionFields(sessionUid, null, null, null);
+        // No loguid: no dedupe token, so the frame is never treated as a duplicate.
+        return SyslogEventParseResult.acceptedSessionFrame(
+                header, change ? EventClass.POLICY_CHANGE : EventClass.POLICY_PUBLISHED, session, eventTime, logUid);
+    }
+
+    private static ChangeObjectType changeObjectType(String word) {
+        return word == null ? ChangeObjectType.OTHER : CP_CHANGE_OBJECT_TYPES.getOrDefault(word, ChangeObjectType.OTHER);
+    }
+
+    /**
+     * The instant of an event time written as an epoch (seconds or milliseconds) or as an ISO time with its offset; {@code null}
+     * for every other form (a time without a zone is not guessed).
+     */
+    public static Instant eventInstant(String eventTime) {
+        if (eventTime == null) {
+            return null;
+        }
+        if (EVENT_TIME_EPOCH_PATTERN.matcher(eventTime).matches()) {
+            return Instant.ofEpochSecond(Long.parseLong(eventTime));
+        }
+        Matcher millis = EVENT_TIME_EPOCH_MILLIS_PATTERN.matcher(eventTime);
+        if (millis.matches()) {
+            return Instant.ofEpochSecond(Long.parseLong(millis.group(1)));
+        }
+        try {
+            return OffsetDateTime.parse(eventTime).toInstant();
+        } catch (DateTimeException notAnInstant) {
+            return null;
+        }
     }
 
     // -------------------------------------------------------------------------
@@ -904,6 +1006,8 @@ public final class SyslogEventAllowlistParser {
 
     private static final class KvExtraction {
         final Map<String, String> values = new HashMap<>();
+        Set<String> conflictKeys = CONFLICT_CHECKED_KEYS;
+        Set<String> keepEmptyKeys = KEEP_EMPTY_KEYS;
         boolean conflict;
         boolean emitterAllowed = true;
 
@@ -918,10 +1022,10 @@ public final class SyslogEventAllowlistParser {
             if ("opaque_emitter_key".equals(key) && !emitterAllowed) {
                 return;
             }
-            if (value.isEmpty() && !KEEP_EMPTY_KEYS.contains(key)) {
+            if (value.isEmpty() && !keepEmptyKeys.contains(key)) {
                 return;
             }
-            if (CONFLICT_CHECKED_KEYS.contains(key)) {
+            if (conflictKeys.contains(key)) {
                 String existing = values.get(key);
                 if (existing != null && !existing.equals(value)) {
                     conflict = true;
@@ -941,7 +1045,14 @@ public final class SyslogEventAllowlistParser {
      */
     private static KvExtraction extractKvFields(
             String sd, String body, Set<String> allowlist, boolean bodyEmitterAllowed) {
+        return extractKvFields(sd, body, allowlist, bodyEmitterAllowed, CONFLICT_CHECKED_KEYS, KEEP_EMPTY_KEYS);
+    }
+
+    private static KvExtraction extractKvFields(String sd, String body, Set<String> allowlist, boolean bodyEmitterAllowed,
+            Set<String> conflictKeys, Set<String> keepEmptyKeys) {
         KvExtraction out = new KvExtraction();
+        out.conflictKeys = conflictKeys;
+        out.keepEmptyKeys = keepEmptyKeys;
         if (sd != null && !sd.isEmpty()) {
             scanStructuredDataBlocks(sd, allowlist, out);
         }

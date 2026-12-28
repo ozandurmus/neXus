@@ -130,3 +130,8 @@ ingress selection (`Q9`), and the Phase 1 Check Point pilot (`Q3`). The underlyi
 [PO_DECISION_RECORD_2026_12_02_EVENT_TRIGGER_DIRECT_UDP_SYSLOG.md](PO_DECISION_RECORD_2026_12_02_EVENT_TRIGGER_DIRECT_UDP_SYSLOG.md)
 (RATIFIED — PO APPROVED 2026-12-02 00:55): Check Point sends audit syslog directly over plain UDP or TCP on an
 operator-set port; no TLS or certificates. All other clauses of this record stand.
+
+**Amendment pointer (2026-12-28, append-only):** the `Q1` event list and the `Q7` phase are amended by
+[PO_DECISION_RECORD_2026_12_28_POLICY_READ_AT_PUBLISH.md](PO_DECISION_RECORD_2026_12_28_POLICY_READ_AT_PUBLISH.md)
+(RATIFIED — PO APPROVED 2026-12-28): a Check Point publish and the change messages of its session are accepted and
+stored; they start nothing yet. All other clauses of this record stand.

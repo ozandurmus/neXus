@@ -75,6 +75,8 @@ class AuditRedactionPolicyTest {
             "rule_change_job.manager_device_id", "rule_change_job.source_job_id", "rule_change_job.state_reason", "rule_change_job.cancel_requested", "rule_change_job.settled_by",
             "rule_change_approval.approval_id", "rule_change_approval.job_id", "rule_change_approval.job_revision", "rule_change_approval.digest", "rule_change_approval.record_digest", "rule_change_approval.typed_count", "rule_change_approval.credential_reference_id", "rule_change_approval.business_hours_confirmed", "rule_change_approval.approved_by", "rule_change_approval.approved_at", "rule_change_approval.expires_at", "rule_change_approval.engine_job_id", "rule_change_approval.used_at", "rule_change_approval.revoked_at",
             "rule_change_decision.decision_id", "rule_change_decision.job_id", "rule_change_decision.engine_job_id", "rule_change_decision.decision", "rule_change_decision.decided_by", "rule_change_decision.decided_at", "rule_change_decision.taken_at",
+            // V478 event source binding: the opaque device id token of the manager and the opaque policy container reference
+            "event_intake_source.manager_device_id", "event_intake_source.manager_domain_ref",
             "rule_change_copy_read.read_id", "rule_change_copy_read.job_id", "rule_change_copy_read.batch_no", "rule_change_copy_read.rule_uid", "rule_change_copy_read.read_by", "rule_change_copy_read.read_at",
             // rule_change_write / rule_change_daily_limit (V474): ids, closed words, digests, counts, gate ids, actors, times.
             "rule_change_job.rehearsal", "rule_change_write.job_id", "rule_change_write.level",
