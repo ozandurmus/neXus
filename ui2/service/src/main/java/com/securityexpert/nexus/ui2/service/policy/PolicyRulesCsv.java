@@ -74,7 +74,7 @@ final class PolicyRulesCsv {
      * @param ruleUids the {@code uuid} of each row's rule, in row order; empty when the rule has none
      * @param cap      the row cap this table was built with
      */
-    record Table(String header, List<List<String>> rows, List<String> ruleUids, boolean capped, boolean cellsCut, int cap) {}
+    record Table(String header, List<List<String>> rows, List<String> ruleUids, List<String> ruleIds, boolean capped, boolean cellsCut, int cap) {}
 
     /**
      * @param body   the list body: {@code metadata}, {@code sections} (each {@code name} and {@code rules}, in file order) and
@@ -121,6 +121,7 @@ final class PolicyRulesCsv {
             + (contents == null ? "" : PolicyRuleContents.HEADER) + (delivery.isEmpty() ? "" : DELIVERY_HEADER);
         List<List<String>> rows = new ArrayList<>();
         List<String> ruleUids = new ArrayList<>();
+        List<String> ruleIds = new ArrayList<>();
         if (body.get("sections") instanceof List<?> sections) for (Object s : sections) {
             if (!(s instanceof Map<?, ?> section) || !(section.get("rules") instanceof List<?> rules)) continue;
             String sectionName = text(section.get("name"));
@@ -129,9 +130,10 @@ final class PolicyRulesCsv {
                 if (!(r instanceof Map<?, ?> rule)) continue;
                 rows.add(row(policy, sectionName, rule, objects, collectedAt, zeroHits, ledger, rulebase, contents, delivery));
                 ruleUids.add(text(rule.get("uuid")));
+                ruleIds.add(text(rule.get("id")));
             }
         }
-        return new Table(header, rows, ruleUids, matched > cap, contents != null && contents.cut(), cap);
+        return new Table(header, rows, ruleUids, ruleIds, matched > cap, contents != null && contents.cut(), cap);
     }
 
     private static List<String> row(String policy, String section, Map<?, ?> rule, Map<String, Map<?, ?>> objects, String collectedAt,

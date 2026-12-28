@@ -418,7 +418,8 @@ public final class PolicyController {
                 return policies.find(id).<ResponseEntity<?>>map(s -> {
                     var table = ledger == null ? policies.rulesTable(s, q, hitFilter, days, sort, order, null, logState, contents)
                         : policies.rulesTable(s, q, hitFilter, days, sort, order, ids -> ledger.rulesForPolicy(id, ids), logState, contents);
-                    var file = PolicyRulesXlsx.workbook(table, PolicyRulesXlsx.networks(s.metadata(), evidence));
+                    var dates = RuleReferenceDates.of(s, () -> policies.ruleHistory(s));
+                    var file = PolicyRulesXlsx.workbook(table, PolicyRulesXlsx.networks(s.metadata(), evidence), dates);
                     var response = ResponseEntity.ok().cacheControl(CacheControl.noStore())
                         .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=\"" + PolicyRulesXlsx.fileName(s.metadata().name()) + "\"")
                         .contentType(MediaType.parseMediaType("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"));

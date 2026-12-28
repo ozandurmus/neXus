@@ -40,7 +40,7 @@ import com.securityexpert.nexus.ui2.service.report.CsvReportRenderer;
 
 /**
  * One policy as an Excel file: the sheet "Rules" holds the cells of {@code rules.csv} ({@link PolicyRulesCsv.Table}) plus
- * "Rule UID"; the sheet "Networks behind" holds the interface networks and the static and connected routes of the policy's
+ * "Rule UID", "Rule created" and "Last changed" ({@link RuleReferenceDates}); the sheet "Networks behind" holds the interface networks and the static and connected routes of the policy's
  * install targets, from their latest stored inventory. The file holds real names and addresses: it has no masked form. Every
  * text cell is a string cell with the CSV's formula guard, never a formula.
  */
@@ -59,6 +59,7 @@ final class PolicyRulesXlsx {
     /** Excel's limit of one cell. */
     private static final int EXCEL_CELL = 32_767;
     private static final String CUT = " (cut)";
+    private static final String UNKNOWN = "UNKNOWN";
     private static final Set<String> NUMERIC = Set.of("Rule number", "Hit count", "Log days with traffic", "Log flows counted",
             "Covered log days", "Log calendar span days");
     private static final Pattern NUMBER = Pattern.compile("[0-9]{1,15}");
@@ -191,7 +192,22 @@ final class PolicyRulesXlsx {
         return order != 0 ? order : Integer.compare(Integer.parseInt(a.substring(left + 1)), Integer.parseInt(b.substring(right + 1)));
     }
 
-    static Result workbook(PolicyRulesCsv.Table table, List<Network> networks) {
+    /** When the rule was created; a date that is not known is UNKNOWN, never guessed. */
+    static String created(RuleReferenceDates.Dates dates) {
+        if (dates == null) return UNKNOWN;
+        if (dates.created() != null) return text(dates.created()) + (dates.createdOrEarlier() ? " or earlier" : "");
+        return dates.changed() != null && dates.changeIsAddition() ? text(dates.changed()) + " (first seen by a collection)" : UNKNOWN;
+    }
+
+    /** The last real change after the creation; empty for none, UNKNOWN when the history that would tell could not be read. */
+    static String lastChanged(RuleReferenceDates.Dates dates) {
+        if (dates == null) return UNKNOWN;
+        if (RuleReferenceDates.CHANGED.equals(dates.kind())) return text(dates.changed());
+        return dates.historyUnreadable() ? UNKNOWN : "";
+    }
+
+    /** @param dates the reference dates by rule id */
+    static Result workbook(PolicyRulesCsv.Table table, List<Network> networks, Map<String, RuleReferenceDates.Dates> dates) {
         SXSSFWorkbook workbook = new SXSSFWorkbook(100);
         try (workbook; ByteArrayOutputStream out = new ByteArrayOutputStream()) {
             CellStyle bold = workbook.createCellStyle();
@@ -201,12 +217,13 @@ final class PolicyRulesXlsx {
 
             List<String> header = new ArrayList<>(Arrays.asList(table.header().split(",")));
             int uid = header.indexOf("Rule name") + 1;
-            header.add(uid, "Rule UID");
+            header.addAll(uid, List.of("Rule UID", "Rule created", "Last changed"));
             SXSSFSheet rules = sheet(workbook, RULES_SHEET, header, bold);
             boolean cut = false;
             for (int i = 0; i < table.rows().size(); i++) {
                 List<String> cells = new ArrayList<>(table.rows().get(i));
-                cells.add(uid, table.ruleUids().get(i));
+                var rule = dates.get(table.ruleIds().get(i));
+                cells.addAll(uid, List.of(table.ruleUids().get(i), created(rule), lastChanged(rule)));
                 cut |= row(rules, i + 1, header, cells);
             }
             rules.setAutoFilter(new CellRangeAddress(0, table.rows().size(), 0, header.size() - 1));
