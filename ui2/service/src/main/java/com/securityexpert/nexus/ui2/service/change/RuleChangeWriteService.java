@@ -1,0 +1,378 @@
+package com.securityexpert.nexus.ui2.service.change;
+
+import java.time.Clock;
+import java.time.Instant;
+import java.time.temporal.ChronoUnit;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Optional;
+import java.util.Set;
+import java.util.UUID;
+import java.util.function.Supplier;
+
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+
+import com.securityexpert.nexus.ui2.persistence.policy.RuleChangeJobRepository;
+import com.securityexpert.nexus.ui2.persistence.rulechange.RuleChangeSettingsRepository;
+import com.securityexpert.nexus.ui2.platform.JobWindowPolicy;
+import com.securityexpert.nexus.ui2.platform.policyedit.EditOrder;
+import com.securityexpert.nexus.ui2.platform.policyedit.NameFormats;
+import com.securityexpert.nexus.ui2.platform.policyedit.RuleWriteJobs;
+import com.securityexpert.nexus.ui2.platform.rulechange.RuleChangeRequestLines;
+import com.securityexpert.nexus.ui2.policy.CpObjectInventory;
+import com.securityexpert.nexus.ui2.policy.PolicySnapshot;
+import com.securityexpert.nexus.ui2.policy.RehearsalProof;
+import com.securityexpert.nexus.ui2.policy.RuleChangeDigest;
+import com.securityexpert.nexus.ui2.policy.RuleComparison;
+import com.securityexpert.nexus.ui2.policy.StoredRuleContent;
+
+/**
+ * The job that writes new rules from a narrowing (docs/design/RULE_CHANGE_JOBS_CONTRACT_V2_2026_12_27.md sections 4 and
+ * 5): plans the order with {@link EditCompiler}, refuses what may never be written and keeps the rest with the request
+ * bodies a run would send. It reads stored data and writes Overwatch's own tables only; no manager is contacted.
+ *
+ * <p>A planned body names what does not exist yet: {@code {"newObject": name}} for an object the run creates first and
+ * {@code {"asOldRule": names}} for the narrowed rule's own cell; the run puts the UIDs there.</p>
+ */
+public final class RuleChangeWriteService implements RuleWriteJobs {
+
+    /** One publish holds at most this many changes (contract V2 section 2). */
+    static final int MAX_CHANGES = 100;
+    private static final String WRITE = "WRITE";
+
+    private final RuleChangeJobRepository jobs;
+    private final RuleChangeSettingsRepository settings;
+    private final Supplier<Map<String, String>> delivery;
+    private final Clock clock;
+    private final ObjectMapper json = new ObjectMapper();
+
+    /** @param delivery by policy id, whether the manager still delivers it */
+    public RuleChangeWriteService(RuleChangeJobRepository jobs, RuleChangeSettingsRepository settings,
+            Supplier<Map<String, String>> delivery, Clock clock) {
+        this.jobs = Objects.requireNonNull(jobs);
+        this.settings = Objects.requireNonNull(settings);
+        this.delivery = Objects.requireNonNull(delivery);
+        this.clock = Objects.requireNonNull(clock);
+    }
+
+    /** The day of the day limit begins at local midnight of the job windows' time zone. */
+    static Instant startOfDay(Instant now) {
+        return now.atZone(JobWindowPolicy.ZONE_ID).toLocalDate().atStartOfDay(JobWindowPolicy.ZONE_ID).toInstant();
+    }
+
+    static String dayLimitText(int limit, int written, int asked) {
+        return "The day limit of " + limit + " new rules would be passed: " + written
+                + " are already written today and this order adds " + asked + ".";
+    }
+
+    @Override
+    public Answer create(EditOrder order, PolicySnapshot snapshot, List<CpObjectInventory> inventories,
+            NameFormats formats, Map<String, String> labels, RuleWriteJobs.Settings asked) {
+        String name = asked.name() == null || asked.name().isBlank()
+                ? "Write rules " + order.origin().requestNumber() : asked.name().strip();
+        if (name.length() > RuleChangeJobService.NAME_MAX || name.indexOf(0) >= 0) {
+            return refused(400, "NAME_REQUIRED", "A job name has at most 120 characters.");
+        }
+        EditPlan plan = EditCompiler.compile(order, snapshot, inventories, formats, labels);
+        if (!plan.refusals().isEmpty()) {
+            return refused(409, "PLAN_REFUSED", "This order cannot be written: " + plan.refusals().get(0).text());
+        }
+        if (plan.rules().isEmpty()) return refused(409, "PLAN_REFUSED", "This order holds no rule to write.");
+        if (plan.rules().stream().anyMatch(rule -> rule.state() == EditPlan.RuleState.CANNOT_TELL
+                || !"INSIDE".equals(rule.notWider().state()))) {
+            return refused(409, "CANNOT_TELL", "A rule of this order cannot be proven (CANNOT_TELL), so it is not written: "
+                    + unproven(plan));
+        }
+        var toWrite = plan.rules().stream().filter(rule -> rule.state() == EditPlan.RuleState.TO_WRITE).toList();
+        var label = plan.labels().stream().findFirst().orElse(null);
+        int changes = plan.newObjects().size() + toWrite.size() + (label != null && label.changed() ? 1 : 0);
+        if (changes > MAX_CHANGES) {
+            return refused(409, "TOO_MANY_CHANGES", "One publish holds at most " + MAX_CHANGES
+                    + " changes and this order has " + changes + ". Choose fewer rules.");
+        }
+        var metadata = snapshot.metadata();
+        Instant now = clock.instant().truncatedTo(ChronoUnit.SECONDS);
+        // The compiler answered for every anchor it planned above, so the rule is there and readable.
+        String anchorUid = plan.rules().get(0).place().anchorUid();
+        if (plan.rules().stream().anyMatch(rule -> !anchorUid.equals(rule.place().anchorUid()))) {
+            return refused(409, "PLAN_REFUSED", "One order narrows one rule.");
+        }
+        PolicySnapshot.Section section = null;
+        PolicySnapshot.Rule anchor = null;
+        for (var candidate : snapshot.sections()) {
+            if (PolicySnapshot.outsideSecurityEvaluation(metadata, candidate)) continue;
+            for (var rule : candidate.rules()) {
+                if (anchorUid.equals(rule.uuid())) {
+                    section = candidate;
+                    anchor = rule;
+                }
+            }
+        }
+        var content = StoredRuleContent.of(snapshot, anchor).orElseThrow();
+        String layer = layer(snapshot, section, plan.rules().get(0).place().layer());
+
+        List<RuleChangeJobRepository.WriteItem> items = new ArrayList<>();
+        Set<String> changeLines = new LinkedHashSet<>();
+        if (label != null) {
+            if (label.changed()) {
+                items.add(item(items, "LABEL", nameOr(label.name(), anchorUid), "W9",
+                        body("layer", layer, "uid", anchorUid, "comments", label.comment()), changeLines));
+            } else {
+                items.add(skipped(items, "LABEL", nameOr(label.name(), anchorUid), "ALREADY_THERE"));
+            }
+        }
+        for (var object : plan.newObjects()) {
+            items.add(item(items, "OBJECT", object.name(), line(object.type()), objectBody(object), changeLines));
+        }
+        for (var rule : plan.rules()) {
+            if (rule.state() != EditPlan.RuleState.TO_WRITE) {
+                items.add(skipped(items, "RULE", nameOr(rule.name(), rule.existing().uid()), "ALREADY_THERE"));
+                continue;
+            }
+            items.add(item(items, "RULE", rule.name(), "W8", ruleBody(layer, rule, content), changeLines));
+        }
+        List<String> requestLines = RuleChangeRequestLines.write(changeLines);
+
+        var write = digestInput(plan, toWrite, metadata, order.origin().requestNumber(), anchorUid, content,
+                labels.values().stream().findFirst().orElse(""), label, changes);
+        Map<String, String> digestSettings = RuleChangeDigest.writeSettings(Boolean.toString(asked.rehearsal()),
+                asked.level());
+        String digest = RuleChangeDigest.write(null, digestSettings, requestLines, write);
+        String planJson = write(Map.of("plan", plan, "settings", digestSettings, "write", write));
+        if (!asked.rehearsal()) {
+            // A real run needs what the rehearsal of this same order showed (contract V2 section 6).
+            List<String> open = openFacts(jobs, metadata.sourceId(), layer, requestLines, planJson);
+            if (!open.isEmpty()) return refused(409, rehearsalCode(open), String.join(" ", open));
+            int limit = settings.dailyRuleLimit(metadata.sourceId());
+            int written = jobs.newRulesWritten(metadata.sourceId(), startOfDay(now));
+            if (written + toWrite.size() > limit) {
+                return refused(409, "DAY_LIMIT", dayLimitText(limit, written, toWrite.size()));
+            }
+        }
+
+        String jobId = UUID.randomUUID().toString();
+        String at = now.toString();
+        var job = new RuleChangeJobRepository.Job(jobId, name, WRITE, "CHECKED", 1, null, null, List.of(), 0, 100, "",
+                "GO_ON", 30, 1, null, digest, 0, plan.rules().size(), 1, "[]", at, at, at, null);
+        var part = new RuleChangeJobRepository.Part(1, metadata.id(), "CP", metadata.sourceId(), metadata.sourceName(),
+                metadata.containerName(), metadata.name(), metadata.collectedAt(), snapshot.ruleComplete(),
+                delivery.get().getOrDefault(metadata.id(), "UNKNOWN"));
+        var header = new RuleChangeJobRepository.WriteHeader(order.origin().requestNumber(), asked.level(), layer,
+                anchorUid, anchor.name(), RuleComparison.digest(content), write.labelText(), changes, requestLines,
+                planJson);
+        jobs.createWrite(job, part, new RuleChangeJobRepository.Write(asked.rehearsal(), header, items), asked.actor());
+
+        Map<String, Object> answer = new LinkedHashMap<>();
+        answer.put("jobId", jobId);
+        answer.put("name", name);
+        answer.put("action", WRITE);
+        answer.put("state", "CHECKED");
+        answer.put("rehearsal", asked.rehearsal());
+        answer.put("ruleCount", plan.rules().size());
+        answer.put("newRules", toWrite.size());
+        answer.put("alreadyThere", plan.rules().size() - toWrite.size());
+        answer.put("newObjects", plan.newObjects().size());
+        answer.put("changes", changes);
+        answer.put("digest", digest);
+        answer.put("requestLines", requestLines);
+        answer.put("items", items.stream().map(i -> {
+            Map<String, Object> row = new LinkedHashMap<>();
+            row.put("seq", i.seq());
+            row.put("kind", i.kind());
+            row.put("name", i.name());
+            row.put("requestLine", i.requestLine());
+            row.put("state", i.state());
+            return row;
+        }).toList());
+        answer.put("warnings", plan.warnings().stream()
+                .map(w -> Map.of("code", w.code(), "subject", w.subject(), "text", w.text())).toList());
+        return new Answer(201, answer);
+    }
+
+    /**
+     * What keeps a real run of the order shut, in words; empty: the rehearsal of the same order proves every fact it
+     * depends on. {@link RehearsalProof#NONE} alone: there is no such rehearsal.
+     */
+    static List<String> openFacts(RuleChangeJobRepository jobs, String managerId, String layer,
+            List<String> requestLines, String planJson) {
+        return ordered(planJson)
+                .flatMap(order -> jobs.rehearsal(managerId, layer, requestLines, planJson)
+                        .map(seen -> RehearsalProof.open(order.write(), seen)))
+                .orElse(List.of(RehearsalProof.NONE));
+    }
+
+    static String rehearsalCode(List<String> open) {
+        return open.equals(List.of(RehearsalProof.NONE)) ? "REHEARSAL_REQUIRED" : "REHEARSAL_FACT_OPEN";
+    }
+
+    static String stepLimitText(int limit, int asked) {
+        return "One job may write at most " + limit + " new rules on this manager (Settings); this order writes "
+                + asked + ".";
+    }
+
+    /** What the approval of a stored write job covers, and whether every rule of its plan was proven inside. */
+    record Ordered(Map<String, String> settings, RuleChangeDigest.Write write, boolean proven) {
+    }
+
+    /** Empty when the stored plan cannot be read. */
+    static Optional<Ordered> ordered(String planJson) {
+        ObjectMapper mapper = new ObjectMapper();
+        try {
+            JsonNode stored = mapper.readTree(planJson);
+            if (!stored.path("write").isObject()) return Optional.empty();
+            var write = mapper.treeToValue(stored.path("write"), RuleChangeDigest.Write.class);
+            if (write == null) return Optional.empty();
+            // The stored JSON does not keep the order of the keys.
+            Map<String, String> settings = RuleChangeDigest.writeSettings(
+                    stored.path("settings").path("rehearsal").asText(), stored.path("settings").path("level").asText());
+            boolean proven = stored.path("plan").path("rules").isArray();
+            for (JsonNode rule : stored.path("plan").path("rules")) {
+                proven &= "INSIDE".equals(rule.path("notWider").path("state").asText());
+            }
+            return Optional.of(new Ordered(settings, write, proven));
+        } catch (JsonProcessingException unreadable) {
+            return Optional.empty();
+        }
+    }
+
+    private static Answer refused(int status, String code, String message) {
+        return new Answer(status, Map.of("code", code, "error", code, "message", message));
+    }
+
+    private static String unproven(EditPlan plan) {
+        return plan.rules().stream()
+                .filter(rule -> rule.state() == EditPlan.RuleState.CANNOT_TELL || !"INSIDE".equals(rule.notWider().state()))
+                .flatMap(rule -> {
+                    var why = java.util.stream.Stream.of(rule.source(), rule.destination(), rule.service())
+                            .flatMap(List::stream).map(EditPlan.Entry::why).filter(Objects::nonNull);
+                    return rule.state() == EditPlan.RuleState.CANNOT_TELL ? why
+                            : java.util.stream.Stream.of(rule.notWider().reason());
+                }).findFirst().orElse("no reason is stored");
+    }
+
+    /** What the approval covers (contract section 5): only what would be written, and what was found standing. */
+    private static RuleChangeDigest.Write digestInput(EditPlan plan, List<EditPlan.RulePlan> toWrite,
+            PolicySnapshot.Metadata metadata, String requestNumber, String anchorUid, RuleComparison.Content content,
+            String labelText, EditPlan.Label label, int changes) {
+        var rules = toWrite.stream().map(rule -> new RuleChangeDigest.NewRule(rule.name(), rule.place().anchorUid(),
+                rule.comment(), tokens(rule.source()), tokens(rule.destination()), tokens(rule.service()), rule.action(),
+                content.log(), content.appliesTo())).toList();
+        List<RuleChangeDigest.WriteObject> objects = new ArrayList<>();
+        plan.newObjects().forEach(o -> objects.add(new RuleChangeDigest.WriteObject(o.type(), o.name(), o.value(), null)));
+        toWrite.stream().flatMap(rule -> java.util.stream.Stream.of(rule.source(), rule.destination(), rule.service()))
+                .flatMap(List::stream).filter(e -> e.state() == EditPlan.EntryState.FOUND).map(EditPlan.Entry::uid)
+                .distinct().forEach(uid -> objects.add(new RuleChangeDigest.WriteObject(null, null, null, uid)));
+        var there = plan.rules().stream().filter(rule -> rule.state() == EditPlan.RuleState.ALREADY_THERE)
+                .map(rule -> rule.existing().uid()).toList();
+        return new RuleChangeDigest.Write(metadata.sourceId(), metadata.containerName(), requestNumber, anchorUid,
+                RuleComparison.digest(content), rules, List.copyOf(objects), labelText,
+                label != null && label.changed() ? label.comment() : null, there, changes);
+    }
+
+    private static List<String> tokens(List<EditPlan.Entry> cell) {
+        return cell.stream().flatMap(entry -> switch (entry.state()) {
+            case FOUND -> java.util.stream.Stream.of("uid:" + entry.uid());
+            case NEW -> java.util.stream.Stream.of("new:" + entry.name());
+            case SAME -> entry.anchorObjects().stream().map(anchorObject -> "same:" + anchorObject);
+            case CANNOT_TELL -> throw new IllegalStateException("an unproven entry is never ordered");
+        }).toList();
+    }
+
+    private static Map<String, Object> ruleBody(String layer, EditPlan.RulePlan rule, RuleComparison.Content content) {
+        return body("layer", layer, "position", Map.of("above", rule.place().anchorUid()), "name", rule.name(),
+                "source", references(rule.source()), "destination", references(rule.destination()),
+                "service", references(rule.service()), "action", content.action(), "track", track(content.log()),
+                "install-on", content.appliesTo(), "enabled", true, "comments", rule.comment());
+    }
+
+    private static List<Object> references(List<EditPlan.Entry> cell) {
+        return cell.stream().map(entry -> (Object) switch (entry.state()) {
+            case FOUND -> entry.uid();
+            case NEW -> Map.of("newObject", entry.name());
+            case SAME -> Map.of("asOldRule", entry.anchorObjects());
+            case CANNOT_TELL -> throw new IllegalStateException("an unproven entry is never ordered");
+        }).toList();
+    }
+
+    /** The stored track words ({@link StoredRuleContent#cpLog}) as the manager's track object. */
+    private static Map<String, Object> track(List<String> log) {
+        Map<String, Object> track = new LinkedHashMap<>();
+        for (String word : log) {
+            int equals = word.indexOf('=');
+            if (equals < 0) {
+                track.put(word, true);
+                continue;
+            }
+            String key = word.substring(0, equals);
+            String value = word.substring(equals + 1);
+            // type and alert are words; the other settings are yes or no.
+            track.put(key, "type".equals(key) || "alert".equals(key) ? value : Boolean.valueOf(value));
+        }
+        return track;
+    }
+
+    private static String line(String type) {
+        return switch (type) {
+            case "host" -> "W3";
+            case "network" -> "W4";
+            case "address-range" -> "W5";
+            case "service-tcp" -> "W6";
+            case "service-udp" -> "W7";
+            default -> throw new IllegalStateException("no request line creates this object type");
+        };
+    }
+
+    /** Field names as they ran on the managers (W3, W4, W6); range and udp are settled in the rehearsal. */
+    private static Map<String, Object> objectBody(EditPlan.NewObject object) {
+        String value = object.value();
+        return switch (object.type()) {
+            case "host" -> body("name", object.name(), "ip-address", value);
+            case "network" -> body("name", object.name(), "subnet", value.substring(0, value.indexOf('/')),
+                    "mask-length", Integer.parseInt(value.substring(value.indexOf('/') + 1)));
+            case "address-range" -> body("name", object.name(), "ip-address-first", value.substring(0, value.indexOf('-')),
+                    "ip-address-last", value.substring(value.indexOf('-') + 1));
+            default -> body("name", object.name(), "port", value, "match-for-any", false);
+        };
+    }
+
+    private static Map<String, Object> body(Object... pairs) {
+        Map<String, Object> body = new LinkedHashMap<>();
+        for (int i = 0; i < pairs.length; i += 2) body.put((String) pairs[i], pairs[i + 1]);
+        return body;
+    }
+
+    private RuleChangeJobRepository.WriteItem item(List<RuleChangeJobRepository.WriteItem> items, String kind, String name,
+            String line, Map<String, Object> body, Set<String> changeLines) {
+        changeLines.add(line);
+        return new RuleChangeJobRepository.WriteItem(items.size() + 1, kind, name, line, write(body), "PLANNED", null);
+    }
+
+    private static RuleChangeJobRepository.WriteItem skipped(List<RuleChangeJobRepository.WriteItem> items, String kind,
+            String name, String note) {
+        return new RuleChangeJobRepository.WriteItem(items.size() + 1, kind, name, null, null, "SKIPPED", note);
+    }
+
+    private static String nameOr(String name, String uid) {
+        return name == null || name.isBlank() ? uid : name;
+    }
+
+    /** The layer's UID when the stored policy knows it, else its name. */
+    private static String layer(PolicySnapshot snapshot, PolicySnapshot.Section section, String name) {
+        return snapshot.metadata().layerEnds().stream().filter(end -> end.sectionIds().contains(section.id()))
+                .map(PolicySnapshot.LayerEnd::layerUid).filter(Objects::nonNull).findFirst().orElse(name);
+    }
+
+    private String write(Object value) {
+        try {
+            return json.writeValueAsString(value);
+        } catch (JsonProcessingException failed) {
+            throw new IllegalStateException(failed);
+        }
+    }
+}

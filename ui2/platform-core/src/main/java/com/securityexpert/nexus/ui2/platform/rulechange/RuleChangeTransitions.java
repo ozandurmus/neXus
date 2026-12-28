@@ -44,6 +44,14 @@ public final class RuleChangeTransitions {
     private RuleChangeTransitions() {
     }
 
+    /**
+     * The state of an item of a write job: the transitions of a rule, and an item found on the manager already (SKIPPED)
+     * that this read proves ({@code ui2_rule_change_write_item_state_guard}, V474).
+     */
+    public static boolean writeItemAllowed(String from, String to) {
+        return "SKIPPED".equals(from) && "PROVEN".equals(to) || allowed(RULE, from, to);
+    }
+
     public static boolean allowed(Map<String, Set<String>> table, String from, String to) {
         return from.equals(to) || table.getOrDefault(from, Set.of()).contains(to);
     }

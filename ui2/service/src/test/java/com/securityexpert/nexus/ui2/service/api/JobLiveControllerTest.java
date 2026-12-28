@@ -20,6 +20,7 @@ import org.springframework.mock.web.MockHttpServletRequest;
 
 import com.securityexpert.nexus.ui2.persistence.jobrecords.JobLiveEventRepository;
 import com.securityexpert.nexus.ui2.platform.RoleToken;
+import com.securityexpert.nexus.ui2.platform.rulechange.RuleChangeLiveLines;
 import com.securityexpert.nexus.ui2.service.privacy.SubnetPreservingIpMasker;
 import com.securityexpert.nexus.ui2.service.privacy.TopologyNamePseudonymizer;
 import com.securityexpert.nexus.ui2.service.security.ActionRegistry;
@@ -74,6 +75,17 @@ class JobLiveControllerTest {
         assertFalse(text.contains("synth-edge-fw-01"), "the device name is masked");
         assertFalse(text.contains("198.51.100.7"), "the address is masked");
         assertTrue(text.contains(pseudonym));
+    }
+
+    @Test
+    void theManagersWarningIsShownToNoMaskedPerson() {
+        String warning = RuleChangeLiveLines.MANAGER_WARNING + "warnings: rule SYNTH-RULE-1 is used by SYNTH-OBJECT-2";
+        when(events.jobState(JOB)).thenReturn(Optional.of("COMPLETED"));
+        when(events.after(JOB, 0, JobLiveController.PAGE + 1)).thenReturn(List.of(note(1, warning)));
+        assertEquals(RuleChangeLiveLines.MANAGER_WARNING + "not shown in the masked view",
+                controller.live(JOB, 0, masked()).getBody().body().lines().get(0).text());
+        assertEquals(warning,
+                controller.live(JOB, 0, new MockHttpServletRequest()).getBody().body().lines().get(0).text());
     }
 
     @Test

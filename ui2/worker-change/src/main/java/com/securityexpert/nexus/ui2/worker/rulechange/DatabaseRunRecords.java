@@ -1,6 +1,7 @@
 package com.securityexpert.nexus.ui2.worker.rulechange;
 
 import java.time.Duration;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -11,18 +12,27 @@ import java.util.Optional;
 import java.util.logging.Logger;
 
 import com.securityexpert.nexus.ui2.persistence.rulechange.RuleChangeCopyStore;
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.securityexpert.nexus.ui2.persistence.rulechange.RuleChangeRunRepository;
+import com.securityexpert.nexus.ui2.persistence.rulechange.RuleChangeSettingsRepository;
+import com.securityexpert.nexus.ui2.platform.rulechange.RuleChangeRequestLine;
 import com.securityexpert.nexus.ui2.platform.rulechange.RuleChangeVendor;
+import com.securityexpert.nexus.ui2.policy.RehearsalProof;
+import com.securityexpert.nexus.ui2.policy.RuleChangeDigest;
 import com.securityexpert.nexus.ui2.worker.rulechange.run.ApprovedJobs;
 import com.securityexpert.nexus.ui2.worker.rulechange.run.ChangeLedger;
 import com.securityexpert.nexus.ui2.worker.rulechange.run.RuleCopies;
 import com.securityexpert.nexus.ui2.worker.rulechange.run.RunStates;
+import com.securityexpert.nexus.ui2.worker.rulechange.run.WriteRecords;
 
-/** The run's four interfaces on the database (V466); every write is committed before the method returns. */
-public final class DatabaseRunRecords implements ApprovedJobs, ChangeLedger, RuleCopies, RunStates {
+/** The run's interfaces on the database (V466, V474); every write is committed before the method returns. */
+public final class DatabaseRunRecords implements ApprovedJobs, ChangeLedger, RuleCopies, RunStates, WriteRecords {
 
     private static final String ACTOR = "system:rule_change";
     private static final Logger LOG = Logger.getLogger(DatabaseRunRecords.class.getName());
+    private static final ObjectMapper JSON = new ObjectMapper();
 
     private final RuleChangeRunRepository runs;
     private final RuleChangeCopyStore copies;
@@ -52,6 +62,16 @@ public final class DatabaseRunRecords implements ApprovedJobs, ChangeLedger, Rul
         boolean comparing = approved.used() && comparable(job.state(), job.stateReason())
                 && runs.decisionOfEngineJob(engineJobId).filter("COMPARE"::equals).isPresent();
         if (!(started || comparing || approved.open() && job.state().equals("APPROVED"))) return Optional.empty();
+        if (job.action().equals(Action.WRITE.name())) {
+            return writeJob(job, approved);
+        }
+        // A delete job with an order is the take back of a write job.
+        if (job.action().equals(Action.DELETE.name())) {
+            var order = runs.writeOrder(job.jobId());
+            if (order.isPresent()) {
+                return takeBackJob(job, approved, order.get());
+            }
+        }
         List<RuleChangeRunRepository.RunRule> rules = runs.rules(job.jobId());
         if (rules.isEmpty() || rules.stream().anyMatch(rule -> rule.contentDigest() == null)
                 || !RuleChangeRunRepository.approvalDigest(job, approved.credentialReferenceId(), rules)
@@ -74,6 +94,135 @@ public final class DatabaseRunRecords implements ApprovedJobs, ChangeLedger, Rul
                 "PAN".equals(rules.get(0).vendor()) ? RuleChangeVendor.PALO_ALTO : RuleChangeVendor.CHECK_POINT,
                 job.managerDeviceId(), approved.credentialReferenceId(), settings,
                 Optional.ofNullable(job.sourceJobId()), approvedBatches));
+    }
+
+    /**
+     * A write job: the order the digest covers is read from the stored plan and the digest is computed again from it, for
+     * the job's record and for the approval. Anything that does not fit gives no job.
+     */
+    private Optional<ApprovedJob> writeJob(RuleChangeRunRepository.RunJob job,
+            RuleChangeRunRepository.Approval approved) {
+        RuleChangeRunRepository.WriteOrder stored = runs.writeOrder(job.jobId()).orElse(null);
+        if (stored == null) {
+            return Optional.empty();
+        }
+        RuleChangeDigest.Write order;
+        Map<String, String> settings;
+        List<RuleChangeRequestLine> lines = new ArrayList<>();
+        try {
+            JsonNode plan = JSON.readTree(stored.planJson());
+            order = JSON.treeToValue(plan.path("write"), RuleChangeDigest.Write.class);
+            // The stored JSON does not keep the order of the keys.
+            settings = RuleChangeDigest.writeSettings(plan.path("settings").path("rehearsal").asText(),
+                    plan.path("settings").path("level").asText());
+            for (String gateId : stored.requestLines()) {
+                lines.add(line(gateId));
+            }
+        } catch (JsonProcessingException | IllegalArgumentException unreadable) {
+            return Optional.empty();
+        }
+        if (order == null || !order.managerId().equals(stored.managerId()) || !order.target().equals(stored.target())
+                || !order.anchorUid().equals(stored.anchorUid())
+                || !settings.get("rehearsal").equals(Boolean.toString(stored.rehearsal()))
+                || !RuleChangeDigest.write(null, settings, stored.requestLines(), order).equals(job.recordDigest())
+                || !RuleChangeDigest.write(approved.credentialReferenceId(), settings, stored.requestLines(), order)
+                        .equals(approved.digest())) {
+            return Optional.empty();
+        }
+        WriteOrder write = new WriteOrder(stored.rehearsal(), stored.layer(), stored.policyName(), stored.anchorName(),
+                lines, order, stored.items().stream()
+                        .map(item -> new WriteItem(item.seq(), item.kind(), item.name())).toList());
+        Settings run = new Settings(Optional.empty(), false, Duration.ofMinutes(job.commitWaitMinutes()),
+                job.stopAfterFailures());
+        return Optional.of(new ApprovedJob(job.jobId(), Action.WRITE, RuleChangeVendor.CHECK_POINT, stored.managerId(),
+                approved.credentialReferenceId(), run, Optional.empty(),
+                List.of(new ApprovedBatch(1, stored.target(), List.of())), Optional.of(write)));
+    }
+
+    /**
+     * A take back: what the digest covers is read from the stored plan and the digest is computed again from it, for the
+     * job's record and for the approval. The items must be the rules of that order.
+     */
+    private Optional<ApprovedJob> takeBackJob(RuleChangeRunRepository.RunJob job,
+            RuleChangeRunRepository.Approval approved, RuleChangeRunRepository.WriteOrder stored) {
+        RuleChangeDigest.TakeBack order;
+        List<RuleChangeRequestLine> lines = new ArrayList<>();
+        try {
+            order = JSON.treeToValue(JSON.readTree(stored.planJson()).path("takeBack"), RuleChangeDigest.TakeBack.class);
+            for (String gateId : stored.requestLines()) {
+                lines.add(line(gateId));
+            }
+        } catch (JsonProcessingException | IllegalArgumentException unreadable) {
+            return Optional.empty();
+        }
+        if (order == null || job.sourceJobId() == null || !order.sourceJobId().equals(job.sourceJobId())
+                || !order.managerId().equals(stored.managerId()) || !order.target().equals(stored.target())
+                || !order.anchorUid().equals(stored.anchorUid())
+                || !stored.items().stream().filter(item -> "RULE".equals(item.kind())).map(item -> item.managerUid())
+                        .toList().equals(order.rules().stream().map(RuleChangeDigest.CreatedRule::uid).toList())
+                || !RuleChangeDigest.takeBack(null, stored.requestLines(), order).equals(job.recordDigest())
+                || !RuleChangeDigest.takeBack(approved.credentialReferenceId(), stored.requestLines(), order)
+                        .equals(approved.digest())) {
+            return Optional.empty();
+        }
+        TakeBackOrder takeBack = new TakeBackOrder(stored.layer(), stored.anchorName(), lines, order, stored.items()
+                .stream().map(item -> new WriteItem(item.seq(), item.kind(), item.name())).toList());
+        Settings run = new Settings(Optional.empty(), false, Duration.ofMinutes(job.commitWaitMinutes()),
+                job.stopAfterFailures());
+        return Optional.of(new ApprovedJob(job.jobId(), Action.TAKE_BACK, RuleChangeVendor.CHECK_POINT,
+                stored.managerId(), approved.credentialReferenceId(), run, Optional.of(job.sourceJobId()),
+                List.of(new ApprovedBatch(1, stored.target(), List.of())), Optional.empty(), Optional.of(takeBack)));
+    }
+
+    private static RuleChangeRequestLine line(String gateId) {
+        return RuleChangeRequestLine.valueOf(gateId.substring("rule_change_".length()).toUpperCase(Locale.ROOT));
+    }
+
+    @Override
+    public void takenBack(String sourceJobId, int seq, String note) {
+        runs.takenBack(sourceJobId, seq, note);
+    }
+
+    @Override
+    public ItemState item(String jobId, int seq) {
+        return runs.writeItems(jobId).stream().filter(item -> item.seq() == seq).findFirst()
+                .map(item -> new ItemState(RuleStatus.valueOf(item.state()), item.note(), item.managerUid()))
+                .orElseThrow(() -> new IllegalStateException("RULE_CHANGE_ITEM: unknown item"));
+    }
+
+    @Override
+    public void setItem(String jobId, int seq, RuleStatus state, String note, String managerUid) {
+        runs.setWriteItem(jobId, seq, state.name(), note, managerUid);
+    }
+
+    @Override
+    public void reused(String jobId, int seq, String note, String managerUid, String usedName) {
+        runs.reuseWriteItem(jobId, seq, note, managerUid, usedName);
+    }
+
+    @Override
+    public void fact(String jobId, String test, String fact, String value) {
+        runs.rehearsalFact(jobId, test, fact, value);
+    }
+
+    @Override
+    public int newRulesSince(String managerId, Instant since) {
+        return runs.newRulesSince(managerId, since);
+    }
+
+    @Override
+    public int dailyLimit(String managerId) {
+        return runs.dailyRuleLimit(managerId).orElse(RuleChangeSettingsRepository.DEFAULT_NEW_RULES_PER_DAY);
+    }
+
+    @Override
+    public int jobLimit(String managerId) {
+        return runs.jobRuleLimit(managerId).orElse(RuleChangeSettingsRepository.DEFAULT_NEW_RULES_PER_JOB);
+    }
+
+    @Override
+    public Optional<RehearsalProof.Rehearsal> rehearsal(String jobId) {
+        return runs.rehearsalOf(jobId);
     }
 
     /** The job states a person may ask to compare in: unclear, or settled after that. */

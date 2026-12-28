@@ -36,6 +36,35 @@ final class CpParsers {
     private CpParsers() {
     }
 
+    /** The fields of a tcp or udp service that say nothing about which traffic it matches, and the port itself. */
+    private static final Set<String> SERVICE_FIELDS = Set.of("uid", "type", "name", "domain", "meta-info", "comments",
+            "color", "icon", "tags", "groups", "read-only", "available-actions", "port", "match-for-any",
+            "session-timeout", "use-default-session-timeout", "override-default-settings",
+            "sync-connections-on-cluster", "aggressive-aging", "keep-connections-open-after-policy-installation",
+            "accept-replies", "delayed-sync-value", "use-delayed-sync", "enable-tcp-resource");
+
+    /**
+     * The first field, by name, that keeps a service from being a plain port: a protocol, a source port or a protocol
+     * signature in any shape but an empty one, or a field this program does not know. Empty: a plain port. Only a field
+     * name of the usual form comes out, never a value.
+     */
+    static Optional<String> notPlain(JsonNode service) {
+        List<String> names = new ArrayList<>();
+        service.fieldNames().forEachRemaining(names::add);
+        return names.stream().sorted().filter(name -> !SERVICE_FIELDS.contains(name) && !unset(name, service.get(name)))
+                .findFirst().map(name -> name.matches("[a-z][a-z0-9-]{0,49}") ? name : "a field with an unusual name");
+    }
+
+    /** A matching field this program knows, holding nothing: no value, an empty word, or a signature that is off. */
+    private static boolean unset(String name, JsonNode value) {
+        boolean signature = "match-by-protocol-signature".equals(name) || "protocol-signature".equals(name);
+        if (!signature && !"protocol".equals(name) && !"source-port".equals(name)) {
+            return false;
+        }
+        return value.isNull() || value.isTextual() && value.asText().isEmpty()
+                || signature && value.isBoolean() && !value.asBoolean();
+    }
+
     /** The UID of a reference written as a string or as an object with {@code uid}; {@code null} otherwise. */
     static String reference(JsonNode node) {
         if (node == null) {
@@ -88,6 +117,12 @@ final class CpParsers {
                 .filter(name -> !canonical(one.path(name), SETS.contains(name))
                         .equals(canonical(other.path(name), SETS.contains(name))))
                 .toList();
+    }
+
+    /** Which of these fields two answers do not agree on, compared as the digest compares them; never their values. */
+    static List<String> differing(JsonNode one, JsonNode other, List<String> names) {
+        return names.stream().filter(name -> !canonical(one.path(name), SETS.contains(name))
+                .equals(canonical(other.path(name), SETS.contains(name)))).toList();
     }
 
     static String contentDigest(ObjectNode rule) {

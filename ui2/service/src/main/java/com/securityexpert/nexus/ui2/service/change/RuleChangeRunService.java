@@ -13,6 +13,10 @@ import java.util.UUID;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+
 import com.securityexpert.nexus.ui2.persistence.policy.RuleChangeJobRepository;
 import com.securityexpert.nexus.ui2.persistence.rulechange.RuleChangeCopyStore;
 import com.securityexpert.nexus.ui2.persistence.rulechange.RuleChangeRunRepository;
@@ -20,7 +24,9 @@ import com.securityexpert.nexus.ui2.persistence.rulechange.RuleChangeSettingsRep
 import com.securityexpert.nexus.ui2.platform.JobWindowPolicy;
 import com.securityexpert.nexus.ui2.platform.rulechange.RuleChangeLock;
 import com.securityexpert.nexus.ui2.platform.rulechange.RuleChangeRefusal;
+import com.securityexpert.nexus.ui2.platform.rulechange.RuleChangeRequestLines;
 import com.securityexpert.nexus.ui2.platform.rulechange.RuleChangeVendor;
+import com.securityexpert.nexus.ui2.policy.RuleChangeDigest;
 import com.securityexpert.nexus.ui2.service.change.RuleChangeJobService.Refusal;
 import com.securityexpert.nexus.ui2.service.privacy.TopologyNamePseudonymizer;
 
@@ -44,6 +50,7 @@ public final class RuleChangeRunService {
     private final TopologyNamePseudonymizer names;
     private final JobWindowPolicy windows;
     private final RuleChangeLock lock;
+    private final ObjectMapper json = new ObjectMapper();
 
     /** @param copies null when the artefact store key is not there; the copy routes then answer 503 */
     public RuleChangeRunService(RuleChangeJobService jobs, RuleChangeJobRepository records, RuleChangeRunRepository runs,
@@ -104,6 +111,8 @@ public final class RuleChangeRunService {
     /** @param credentialReferenceId the account the person has chosen, or null */
     public RuleChangeJobApi.ApprovalPreview preview(String jobId, String credentialReferenceId) {
         var job = job(jobId);
+        if ("WRITE".equals(job.action())) return writePreview(job, credentialReferenceId);
+        if (takeBack(job)) return takeBackPreview(job, credentialReferenceId);
         var plan = runs.plan(job);
         DeleteRule delete = deleteRule(job);
         Instant from = job.startAt() != null && job.startAt().isAfter(windows.now()) ? job.startAt() : windows.now();
@@ -113,7 +122,70 @@ public final class RuleChangeRunService {
                 managers.size() == 1 ? managers.get(0) : null, windows.businessHours().inside(from),
                 delete.reasonCode() != null, delete.reasonCode(), delete.installState(),
                 delete.freeFrom() == null ? null : delete.freeFrom().toString(),
-                (int) plan.stream().filter(rule -> rule.contentDigest() == null).count(), blockers);
+                (int) plan.stream().filter(rule -> rule.contentDigest() == null).count(), blockers,
+                plan.isEmpty() ? List.of() : RuleChangeRequestLines.gateIds(vendor(plan), job.action()), List.of());
+    }
+
+    /** The approval of a job that writes new rules: what it would send and every reason it cannot be approved or run. */
+    private RuleChangeJobApi.ApprovalPreview writePreview(RuleChangeRunRepository.RunJob job, String credentialReferenceId) {
+        var part = records.find(job.jobId()).orElseThrow().parts().get(0);
+        var write = records.findWrite(job.jobId()).orElseThrow();
+        List<String> blockers = new ArrayList<>(blockers(target(part), List.of(part.managerId()), credentialReferenceId));
+        if (!write.rehearsal()) {
+            List<String> open = openFacts(part.managerId(), write);
+            if (!open.isEmpty()) blockers.add(RuleChangeWriteService.rehearsalCode(open));
+            if (stepLimitPassed(part.managerId(), write).isPresent()) blockers.add("STEP_LIMIT");
+            if (dayLimitPassed(part.managerId(), write).isPresent()) blockers.add("DAY_LIMIT");
+        }
+        return new RuleChangeJobApi.ApprovalPreview(job.jobId(), job.state(), job.recordDigest(), job.selectedRules(),
+                part.managerId(), windows.businessHours().inside(windows.now()), false, null, null, null, 0, blockers,
+                write.header().requestLines(), List.of());
+    }
+
+    /** The one target of a job with an order, in the form the switches are asked about. */
+    private static List<RuleChangeRunRepository.RunRule> target(RuleChangeJobRepository.Part part) {
+        return List.of(new RuleChangeRunRepository.RunRule(1, 1, 0, "", "", "", "", part.managerId(), part.target(),
+                part.vendor(), "", null, null, null));
+    }
+
+    /** A delete job with an order is the take back of a write job (V2 section 5). */
+    private boolean takeBack(RuleChangeRunRepository.RunJob job) {
+        return "DELETE".equals(job.action()) && records.findWrite(job.jobId()).isPresent();
+    }
+
+    /** A job with an order instead of a rule list: a write job or its take back. */
+    private boolean ordered(RuleChangeRunRepository.RunJob job) {
+        return "WRITE".equals(job.action()) || takeBack(job);
+    }
+
+    /**
+     * The approval of a take back: a delete without a disable job before it, so a reason is always needed. What the stored
+     * policy says of the old rule is warned of, never refused.
+     */
+    private RuleChangeJobApi.ApprovalPreview takeBackPreview(RuleChangeRunRepository.RunJob job,
+            String credentialReferenceId) {
+        var part = records.find(job.jobId()).orElseThrow().parts().get(0);
+        var write = records.findWrite(job.jobId()).orElseThrow();
+        List<String> blockers = new ArrayList<>(blockers(target(part), List.of(part.managerId()), credentialReferenceId));
+        var order = RuleChangeTakeBack.ordered(write.header().planJson()).orElse(null);
+        if (order == null) blockers.add("CANNOT_BE_COMPARED");
+        else if (!stillCreated(job)) blockers.add("SOURCE_CHANGED");
+        Instant ended = job.sourceJobId() == null ? null : records.find(job.sourceJobId())
+                .map(source -> RuleChangeCheck.instant(source.job().updatedAt())).orElse(null);
+        var warnings = RuleChangeTakeBack.warnings(jobs.policy(part.policyId()), write.header(),
+                order == null ? null : order.writtenComment(), ended);
+        return new RuleChangeJobApi.ApprovalPreview(job.jobId(), job.state(), job.recordDigest(), job.selectedRules(),
+                part.managerId(), windows.businessHours().inside(windows.now()), true, "NO_DISABLE_JOB", null, null, 0,
+                blockers, write.header().requestLines(), warnings);
+    }
+
+    /** Whether every rule this take back would remove is still a proven rule of its write job. */
+    private boolean stillCreated(RuleChangeRunRepository.RunJob job) {
+        var proven = runs.writeItems(job.sourceJobId()).stream()
+                .filter(item -> "RULE".equals(item.kind()) && RuleChangeTakeBack.created(item))
+                .map(RuleChangeRunRepository.WriteItem::seq).collect(Collectors.toSet());
+        return runs.writeItems(job.jobId()).stream().filter(item -> "RULE".equals(item.kind()))
+                .allMatch(item -> proven.contains(item.seq()));
     }
 
     /** The switches and permissions of contract sections 3 and 8 that would stop a run now, read afresh. */
@@ -158,6 +230,8 @@ public final class RuleChangeRunService {
             throw new Refusal(400, "BODY_REQUIRED", null);
         }
         var job = job(jobId);
+        if ("WRITE".equals(job.action())) return approveWrite(job, request, actor);
+        if (takeBack(job)) return approveTakeBack(job, request, actor);
         if (!"CHECKED".equals(job.state())) throw new Refusal(409, "NOT_CHECKED", null);
         if (!request.digest().equals(job.recordDigest())) throw new Refusal(409, "CHANGED_MEANWHILE", null);
         var plan = runs.plan(job);
@@ -192,6 +266,131 @@ public final class RuleChangeRunService {
         return run(jobId, false);
     }
 
+    /**
+     * Contract V2 section 5: the person types the number of rules; the digest covers the order and its request lines. A
+     * job that publishes needs a finished rehearsal on the manager and room in the day limit.
+     */
+    private RuleChangeJobApi.RunView approveWrite(RuleChangeRunRepository.RunJob job,
+            RuleChangeJobApi.ApproveRequest request, String actor) {
+        if (!"CHECKED".equals(job.state())) throw new Refusal(409, "NOT_CHECKED", null);
+        if (!request.digest().equals(job.recordDigest())) throw new Refusal(409, "CHANGED_MEANWHILE", null);
+        var write = records.findWrite(job.jobId()).orElseThrow(() -> new Refusal(404, "JOB_NOT_FOUND", null));
+        var part = records.find(job.jobId()).orElseThrow().parts().get(0);
+        var ordered = RuleChangeWriteService.ordered(write.header().planJson())
+                .orElseThrow(() -> new Refusal(409, "CANNOT_BE_COMPARED", null));
+        if (!ordered.proven()) throw new Refusal(409, "CANNOT_TELL", null);
+        List<String> lines = write.header().requestLines();
+        if (!RuleChangeDigest.write(null, ordered.settings(), lines, ordered.write()).equals(job.recordDigest())) {
+            throw new Refusal(409, "CHANGED_MEANWHILE", null);
+        }
+        if (request.ruleCount() != job.selectedRules()) throw new Refusal(409, "COUNT_DOES_NOT_MATCH", null);
+        if (!settings.accountExists(request.credentialReferenceId())) {
+            throw new Refusal(409, "CREDENTIAL_NOT_FOUND", null);
+        }
+        if (!write.rehearsal()) {
+            requireRealRun(part.managerId(), write);
+            stepLimitPassed(part.managerId(), write).ifPresent(text -> {
+                throw new Refusal(409, "STEP_LIMIT", null, text);
+            });
+        }
+        boolean inside = windows.businessHours().inside(windows.now());
+        boolean confirmed = Boolean.TRUE.equals(request.businessHoursConfirmed());
+        if (inside && !confirmed) throw new Refusal(409, "BUSINESS_HOURS_CONFIRM_REQUIRED", null);
+        var approval = new RuleChangeRunRepository.NewApproval(UUID.randomUUID().toString(),
+                RuleChangeDigest.write(request.credentialReferenceId(), ordered.settings(), lines, ordered.write()),
+                job.selectedRules(), request.credentialReferenceId(), reason(request.reason()), inside && confirmed,
+                UUID.randomUUID().toString());
+        switch (runs.approveWrite(job, approval, part.managerId(), part.target(), actor)) {
+            case CHANGED_MEANWHILE -> throw new Refusal(409, "CHANGED_MEANWHILE", null);
+            case MANAGER_BUSY -> throw new Refusal(409, "MANAGER_BUSY", null);
+            case DONE -> { }
+        }
+        return run(job.jobId(), false);
+    }
+
+    /**
+     * Contract V2 section 5: the typed number of rules and a written reason of 5 to 500 characters; the digest covers
+     * what is removed and the request lines.
+     */
+    private RuleChangeJobApi.RunView approveTakeBack(RuleChangeRunRepository.RunJob job,
+            RuleChangeJobApi.ApproveRequest request, String actor) {
+        if (!"CHECKED".equals(job.state())) throw new Refusal(409, "NOT_CHECKED", null);
+        if (!request.digest().equals(job.recordDigest())) throw new Refusal(409, "CHANGED_MEANWHILE", null);
+        var write = records.findWrite(job.jobId()).orElseThrow(() -> new Refusal(404, "JOB_NOT_FOUND", null));
+        var part = records.find(job.jobId()).orElseThrow().parts().get(0);
+        var order = RuleChangeTakeBack.ordered(write.header().planJson())
+                .orElseThrow(() -> new Refusal(409, "CANNOT_BE_COMPARED", null));
+        List<String> lines = write.header().requestLines();
+        if (!RuleChangeDigest.takeBack(null, lines, order).equals(job.recordDigest())) {
+            throw new Refusal(409, "CHANGED_MEANWHILE", null);
+        }
+        if (request.ruleCount() != job.selectedRules()) throw new Refusal(409, "COUNT_DOES_NOT_MATCH", null);
+        if (!settings.accountExists(request.credentialReferenceId())) {
+            throw new Refusal(409, "CREDENTIAL_NOT_FOUND", null);
+        }
+        String reason = reason(request.reason());
+        if (reason == null) throw new Refusal(409, "REASON_REQUIRED", "reason");
+        if (!stillCreated(job)) {
+            throw new Refusal(409, "SOURCE_CHANGED", null,
+                    "The write job no longer holds these rules as its own. Prepare the take back again.");
+        }
+        boolean inside = windows.businessHours().inside(windows.now());
+        boolean confirmed = Boolean.TRUE.equals(request.businessHoursConfirmed());
+        if (inside && !confirmed) throw new Refusal(409, "BUSINESS_HOURS_CONFIRM_REQUIRED", null);
+        var approval = new RuleChangeRunRepository.NewApproval(UUID.randomUUID().toString(),
+                RuleChangeDigest.takeBack(request.credentialReferenceId(), lines, order), job.selectedRules(),
+                request.credentialReferenceId(), reason, inside && confirmed, UUID.randomUUID().toString());
+        switch (runs.approveWrite(job, approval, part.managerId(), part.target(), actor)) {
+            case CHANGED_MEANWHILE -> throw new Refusal(409, "CHANGED_MEANWHILE", null);
+            case MANAGER_BUSY -> throw new Refusal(409, "MANAGER_BUSY", null);
+            case DONE -> { }
+        }
+        return run(job.jobId(), false);
+    }
+
+    /** A job that publishes needs the proof of a rehearsal of the same order and room in the day limit. */
+    private void requireRealRun(String managerId, RuleChangeJobRepository.Write write) {
+        List<String> open = openFacts(managerId, write);
+        if (!open.isEmpty()) {
+            throw new Refusal(409, RuleChangeWriteService.rehearsalCode(open), null, String.join(" ", open));
+        }
+        dayLimitPassed(managerId, write).ifPresent(text -> {
+            throw new Refusal(409, "DAY_LIMIT", null, text);
+        });
+    }
+
+    private List<String> openFacts(String managerId, RuleChangeJobRepository.Write write) {
+        return RuleChangeWriteService.openFacts(records, managerId, write.header().layer(),
+                write.header().requestLines(), write.header().planJson());
+    }
+
+    /** The words of the largest step the order's new rules would pass; empty when they fit. */
+    private Optional<String> stepLimitPassed(String managerId, RuleChangeJobRepository.Write write) {
+        int limit = settings.jobRuleLimit(managerId);
+        int asked = (int) write.items().stream()
+                .filter(item -> "RULE".equals(item.kind()) && !"ALREADY_THERE".equals(item.note())).count();
+        return asked > limit ? Optional.of(RuleChangeWriteService.stepLimitText(limit, asked)) : Optional.empty();
+    }
+
+    /** The words of a day limit the order's new rules would pass; empty when they fit. */
+    private Optional<String> dayLimitPassed(String managerId, RuleChangeJobRepository.Write write) {
+        int limit = settings.dailyRuleLimit(managerId);
+        int written = records.newRulesWritten(managerId, RuleChangeWriteService.startOfDay(windows.now()));
+        int asked = (int) write.items().stream()
+                .filter(item -> "RULE".equals(item.kind()) && "PLANNED".equals(item.state())).count();
+        return written + asked > limit ? Optional.of(RuleChangeWriteService.dayLimitText(limit, written, asked))
+                : Optional.empty();
+    }
+
+    /** An object name can carry an address, so the masked view gets pseudonyms for objects too. */
+    private RuleChangeJobApi.RuleStateView itemView(RuleChangeRunRepository.WriteItem item, boolean masked) {
+        String namespace = "OBJECT".equals(item.kind()) ? "object" : "rule";
+        return new RuleChangeJobApi.RuleStateView(1, item.seq(), item.managerUid(),
+                masked ? names.maskPolicyName(namespace, item.name()) : item.name(), item.state(), item.note(),
+                item.kind(), masked && item.usedName() != null ? names.maskPolicyName("object", item.usedName())
+                        : item.usedName());
+    }
+
     public RuleChangeJobApi.RunView run(String jobId, boolean masked) {
         var job = job(jobId);
         if (masked && names == null) throw new IllegalStateException("rule change projection unavailable");
@@ -200,14 +399,22 @@ public final class RuleChangeRunService {
         var batches = runs.batches(jobId);
         Map<Integer, Long> sizes = rules.stream()
                 .collect(Collectors.groupingBy(RuleChangeRunRepository.RunRule::batch, Collectors.counting()));
-        Map<String, Integer> states = new LinkedHashMap<>();
-        rules.forEach(rule -> states.merge(rule.state(), 1, Integer::sum));
+        boolean ordered = ordered(job);
         // Names go through the same pseudonyms as the job record view; UIDs and code words are not names.
         var batchViews = batches.stream().map(batch -> new RuleChangeJobApi.BatchView(batch.number(),
                 masked ? names.maskDomainName(batch.target()) : batch.target(), batch.state(),
-                sizes.getOrDefault(batch.number(), 0L).intValue())).toList();
-        var ruleViews = rules.stream().map(rule -> new RuleChangeJobApi.RuleStateView(rule.batch(), rule.lineNo(),
-                rule.uid(), masked ? names.maskPolicyName("rule", rule.name()) : rule.name(), rule.state(), rule.note())).toList();
+                ordered ? job.selectedRules() : sizes.getOrDefault(batch.number(), 0L).intValue()))
+                .toList();
+        // A write job and its take back have no rule list: their label, objects and rules are the items of the order,
+        // with their live state.
+        var ruleViews = ordered
+                ? runs.writeItems(jobId).stream().map(item -> itemView(item, masked)).toList()
+                : rules.stream().map(rule -> new RuleChangeJobApi.RuleStateView(rule.batch(), rule.lineNo(), rule.uid(),
+                        masked ? names.maskPolicyName("rule", rule.name()) : rule.name(), rule.state(), rule.note(),
+                        "RULE", null)).toList();
+        Map<String, Integer> states = new LinkedHashMap<>();
+        ruleViews.stream().filter(view -> "RULE".equals(view.kind()))
+                .forEach(view -> states.merge(view.state(), 1, Integer::sum));
         var engineRuns = runs.engineRuns(jobId);
         var runViews = engineRuns.stream().map(run -> new RuleChangeJobApi.EngineRunView(run.engineJobId(), run.kind(),
                 run.at().toString(), run.active() ? "ACTIVE" : "COMPLETED".equals(run.engineState()) ? "COMPLETED"
@@ -218,7 +425,7 @@ public final class RuleChangeRunService {
                         approval.expiresAt().toString(), approval.used(), approval.revoked()),
                 batchViews, ruleViews, states,
                 (int) runs.requests(jobId).stream().filter(row -> row.outcome() == null).count(),
-                decisions(job, rules, batches, engineRuns), runViews, deleteDay(job, states));
+                offered(job, ordered, rules, batches, engineRuns), runViews, deleteDay(job, states));
     }
 
     /** Null unless a finished disable job holds proven rules. */
@@ -246,6 +453,18 @@ public final class RuleChangeRunService {
         return unfinished ? List.of("COMMIT_AGAIN", "TAKE_BACK") : List.of("CONTINUE");
     }
 
+    /**
+     * What this job offers now. A job that writes new rules, and its take back, have no batch a person could continue,
+     * commit again or take back: the session is gone once a run has ended, so only an unclear one has decisions (compare,
+     * then settle).
+     */
+    private static List<String> offered(RuleChangeRunRepository.RunJob job, boolean ordered,
+            List<RuleChangeRunRepository.RunRule> rules, List<RuleChangeRunRepository.Batch> batches,
+            List<RuleChangeRunRepository.EngineRun> engineRuns) {
+        return ordered && !"UNCLEAR".equals(job.state()) ? List.of()
+                : decisions(job, rules, batches, engineRuns);
+    }
+
     static List<String> decisions(RuleChangeRunRepository.RunJob job, List<RuleChangeRunRepository.RunRule> rules,
             List<RuleChangeRunRepository.Batch> batches, List<RuleChangeRunRepository.EngineRun> engineRuns) {
         if (!"STOPPED".equals(job.state())) return decisions(job.state(), batches, engineRuns);
@@ -259,9 +478,13 @@ public final class RuleChangeRunService {
     public RuleChangeJobApi.RunView decide(String jobId, RuleChangeJobApi.DecisionRequest request, String actor) {
         if (request == null || request.decision() == null) throw new Refusal(400, "BODY_REQUIRED", null);
         var job = job(jobId);
-        if (!decisions(job, runs.rules(jobId), runs.batches(jobId), runs.engineRuns(jobId))
+        boolean ordered = ordered(job);
+        if (!offered(job, ordered, runs.rules(jobId), runs.batches(jobId), runs.engineRuns(jobId))
                 .contains(request.decision())) {
-            throw new Refusal(409, "DECISION_NOT_POSSIBLE", null);
+            throw new Refusal(409, "DECISION_NOT_POSSIBLE", null, ordered
+                    ? ("WRITE".equals(job.action()) ? "A job that writes new rules" : "A take back")
+                            + " can only be compared and settled, and only while it is unclear. Nothing was sent."
+                    : null);
         }
         String reason = reason(request.reason());
         if (!DECISIONS.contains(request.decision())) {
@@ -272,7 +495,9 @@ public final class RuleChangeRunService {
         boolean inside = windows.insideBusinessHours();
         boolean confirmed = Boolean.TRUE.equals(request.businessHoursConfirmed());
         if (inside && !confirmed) throw new Refusal(409, "BUSINESS_HOURS_CONFIRM_REQUIRED", null);
-        if (!runs.decide(job, vendor(runs.rules(jobId)), request.decision(), reason, inside && confirmed, actor)) {
+        // A write job and its take back have no listed rule; they are of Check Point only.
+        RuleChangeVendor vendor = ordered ? RuleChangeVendor.CHECK_POINT : vendor(runs.rules(jobId));
+        if (!runs.decide(job, vendor, request.decision(), reason, inside && confirmed, actor)) {
             throw new Refusal(409, "DECISION_PENDING", null);
         }
         return run(jobId, false);
@@ -287,10 +512,19 @@ public final class RuleChangeRunService {
         return jobs.cancel(jobId, actor);
     }
 
-    /** "Delete these rules", "Enable again" and "Create again": a new job from exactly the PROVEN rules. */
+    /**
+     * "Delete these rules", "Enable again" and "Create again": a new job from exactly the PROVEN rules. For a checked
+     * write job, REHEARSAL or REAL_RUN: the same order as a job of the other kind. For a finished write job, TAKE_BACK: a
+     * job that removes what it created.
+     */
     public RuleChangeJobApi.JobView followUp(String jobId, RuleChangeJobApi.FollowUpRequest request, String actor) {
         if (request == null || request.action() == null) throw new Refusal(400, "BODY_REQUIRED", null);
         var source = job(jobId);
+        if ("WRITE".equals(source.action())
+                && ("REHEARSAL".equals(request.action()) || "REAL_RUN".equals(request.action()))) {
+            return otherKind(jobId, "REHEARSAL".equals(request.action()), actor);
+        }
+        if ("TAKE_BACK".equals(request.action())) return takeBackOf(source, request.name(), actor);
         String needed = switch (request.action()) {
             case "DELETE", "ENABLE" -> "DISABLE";
             case "CREATE" -> "DELETE";
@@ -298,6 +532,10 @@ public final class RuleChangeRunService {
         };
         if (!needed.equals(source.action()) || !("DONE".equals(source.state()) || "STOPPED".equals(source.state()))) {
             throw new Refusal(409, "SOURCE_NOT_FINISHED", null);
+        }
+        if (takeBack(source)) {
+            throw new Refusal(409, "NO_PROVEN_RULE", null,
+                    "Rules a take back removed are not created again from here. Write them again from the narrowing.");
         }
         Map<Integer, String> proven = new LinkedHashMap<>();
         for (var rule : runs.rules(jobId)) {
@@ -326,6 +564,67 @@ public final class RuleChangeRunService {
         records.create(new RuleChangeJobRepository.Stored(made, parts, items), actor);
         runs.deriveFrom(made.jobId(), jobId, actor);
         return jobs.read(made.jobId(), false);
+    }
+
+    /** Contract V2 section 5: a new job from a finished write job; it is approved and run like any other. */
+    private RuleChangeJobApi.JobView takeBackOf(RuleChangeRunRepository.RunJob source, String asked, String actor) {
+        if (!"WRITE".equals(source.action()) || !("DONE".equals(source.state()) || "STOPPED".equals(source.state()))) {
+            throw new Refusal(409, "SOURCE_NOT_FINISHED", null);
+        }
+        var stored = records.find(source.jobId()).orElseThrow(() -> new Refusal(404, "JOB_NOT_FOUND", null));
+        var write = records.findWrite(source.jobId()).orElseThrow(() -> new Refusal(404, "JOB_NOT_FOUND", null));
+        String name;
+        if (asked == null || asked.isBlank()) {
+            name = "Take back: " + stored.job().name();
+            name = name.substring(0, Math.min(name.length(), RuleChangeJobService.NAME_MAX));
+        } else {
+            name = asked.strip();
+            if (name.length() > RuleChangeJobService.NAME_MAX) throw new Refusal(400, "NAME_REQUIRED", "name");
+        }
+        var made = RuleChangeTakeBack.make(stored, write, runs.writeItems(source.jobId()), name,
+                windows.now().truncatedTo(java.time.temporal.ChronoUnit.SECONDS));
+        records.createTakeBack(made.job(), made.part(), made.write(), source.jobId(), made.managerUids(), actor);
+        return jobs.read(made.job().jobId(), false);
+    }
+
+    /**
+     * What a job was ordered as never changes (V474), so choosing rehearsal or real run makes a job of the chosen kind
+     * from the same stored order and cancels the one it replaces. A real run needs a rehearsal on that manager that ended
+     * DONE, and fits the day limit.
+     */
+    private RuleChangeJobApi.JobView otherKind(String jobId, boolean rehearsal, String actor) {
+        var stored = records.find(jobId).orElseThrow(() -> new Refusal(404, "JOB_NOT_FOUND", null));
+        var old = stored.job();
+        if (!"CHECKED".equals(old.state())) throw new Refusal(409, "NOT_CHECKED", null);
+        var write = records.findWrite(jobId).orElseThrow();
+        if (write.rehearsal() == rehearsal) throw new Refusal(409, "ACTION_NOT_SUPPORTED", "action");
+        var part = stored.parts().get(0);
+        Instant now = windows.now().truncatedTo(java.time.temporal.ChronoUnit.SECONDS);
+        if (!rehearsal) requireRealRun(part.managerId(), write);
+        var header = write.header();
+        var digestSettings = RuleChangeDigest.writeSettings(Boolean.toString(rehearsal), header.level());
+        String planJson;
+        String digest;
+        try {
+            var tree = (ObjectNode) json.readTree(header.planJson());
+            digest = RuleChangeDigest.write(null, digestSettings, header.requestLines(),
+                    json.treeToValue(tree.get("write"), RuleChangeDigest.Write.class));
+            tree.set("settings", json.valueToTree(digestSettings));
+            planJson = json.writeValueAsString(tree);
+        } catch (JsonProcessingException failed) {
+            throw new IllegalStateException("stored rule change record not readable", failed);
+        }
+        String at = now.toString();
+        var job = new RuleChangeJobRepository.Job(UUID.randomUUID().toString(), old.name(), old.action(), "CHECKED", 1,
+                null, null, List.of(), old.firstBatch(), old.rulesPerCommit(), old.description(), old.afterBatch(),
+                old.commitWaitMinutes(), old.stopAfterFailures(), null, digest, old.lineCount(), old.selectedRules(),
+                old.partCount(), old.candidatesJson(), at, at, at, null);
+        records.createWrite(job, part, new RuleChangeJobRepository.Write(rehearsal,
+                new RuleChangeJobRepository.WriteHeader(header.requestNumber(), header.level(), header.layer(),
+                        header.anchorUid(), header.anchorName(), header.anchorDigest(), header.labelText(),
+                        header.changeCount(), header.requestLines(), planJson), write.items()), actor);
+        records.cancel(jobId, actor);
+        return jobs.read(job.jobId(), false);
     }
 
     public RuleChangeJobApi.CopyList copies(String jobId) {

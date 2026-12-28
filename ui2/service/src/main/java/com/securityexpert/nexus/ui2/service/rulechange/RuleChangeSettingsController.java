@@ -85,6 +85,11 @@ public final class RuleChangeSettingsController {
             @JsonProperty("allowed") Boolean allowed, @JsonProperty("reason") String reason) {
     }
 
+    /** Either limit or both; the one that is not sent stays. */
+    public record DailyLimitRequest(@JsonProperty("new_rules_per_day") Integer newRulesPerDay,
+            @JsonProperty("new_rules_per_job") Integer newRulesPerJob) {
+    }
+
     public record CertificateRequest(@JsonProperty("entry_id") String entryId,
             @JsonProperty("fingerprint_sha256") String fingerprintSha256) {
     }
@@ -94,6 +99,8 @@ public final class RuleChangeSettingsController {
         var targets = settings.targetPermissions();
         var accounts = settings.accountPermissions();
         var certificates = settings.certificates();
+        var limits = settings.dailyRuleLimits();
+        var jobLimits = settings.jobRuleLimits();
         var declared = declaredNames.findAll();
         var names = hostnames.get();
         // Only a manager that holds rules, or that someone already decided something about, is offered for a permission.
@@ -111,6 +118,10 @@ public final class RuleChangeSettingsController {
                     ? declared.get(manager.deviceId()).name() : name);
             row.put("vendor", manager.vendor().value());
             row.put("reads_paused", settings.managerReadsPaused(manager.deviceId()));
+            row.put("daily_rule_limit", limits.getOrDefault(manager.deviceId(),
+                    RuleChangeSettingsRepository.DEFAULT_NEW_RULES_PER_DAY));
+            row.put("job_rule_limit", jobLimits.getOrDefault(manager.deviceId(),
+                    RuleChangeSettingsRepository.DEFAULT_NEW_RULES_PER_JOB));
             row.put("targets", targets.stream().filter(t -> t.managerDeviceId().equals(manager.deviceId()))
                     .map(t -> Map.<String, Object>of("target_name", t.targetName(), "allowed", t.allowed())).toList());
             row.put("accounts", accounts.stream().filter(a -> a.managerDeviceId().equals(manager.deviceId()))
@@ -220,6 +231,32 @@ public final class RuleChangeSettingsController {
         settings.setAccountPermission(body.credentialReferenceId(), managerId, body.allowed(), reason,
                 actor(request));
         return ResponseEntity.ok(Map.of("allowed", body.allowed()));
+    }
+
+    /** How many new rules a day, and in one job, may be written to this manager. */
+    @PutMapping("/api/v2/rule-change-settings/managers/{managerId}/daily-rule-limit")
+    public ResponseEntity<Map<String, Object>> dailyLimit(@PathVariable("managerId") String managerId,
+            @RequestBody DailyLimitRequest body, HttpServletRequest request) {
+        Integer day = body.newRulesPerDay();
+        Integer job = body.newRulesPerJob();
+        if (day == null && job == null
+                || day != null && (day < 1 || day > RuleChangeSettingsRepository.MAX_NEW_RULES_PER_DAY)
+                || job != null && (job < 1 || job > RuleChangeSettingsRepository.MAX_NEW_RULES_PER_JOB)) {
+            return invalid("LIMIT_OUT_OF_RANGE");
+        }
+        if (settings.manager(managerId).isEmpty()) {
+            return notAManager();
+        }
+        Map<String, Object> stored = new LinkedHashMap<>();
+        if (day != null) {
+            settings.setDailyRuleLimit(managerId, day, actor(request));
+            stored.put("new_rules_per_day", day);
+        }
+        if (job != null) {
+            settings.setJobRuleLimit(managerId, job, actor(request));
+            stored.put("new_rules_per_job", job);
+        }
+        return ResponseEntity.ok(stored);
     }
 
     /** Accepts exactly the certificate that was shown: the entry and its fingerprint. */

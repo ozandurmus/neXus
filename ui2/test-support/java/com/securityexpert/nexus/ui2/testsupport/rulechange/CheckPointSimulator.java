@@ -11,7 +11,8 @@ import java.util.function.Consumer;
 /**
  * A simulated Check Point management server for the rule change jobs: domains with access layers, sections, rules in order
  * and packages; published state and one working copy per session; object locks; publish tasks. It answers C1-C7 of section 7
- * of the contract. A session's changes are seen only by that session until they are published.
+ * of the contract and W1-W10 of section 3 of {@code RULE_CHANGE_JOBS_CONTRACT_V2}. A session's changes, created objects
+ * among them, are seen only by that session until they are published.
  *
  * <p>The answer shapes follow the management API's documented field names; none is taken from a recorded answer of a real
  * manager, so they have to be compared at the first real read.</p>
@@ -61,7 +62,9 @@ public final class CheckPointSimulator extends SimulatedManager {
     private record PolicyPackage(String uid, String name, String domain, List<String> layers) {
     }
 
-    private record Change(int sequence, SessionState session, String layer, String rule, Consumer<List<Entry>> apply) {
+    /** {@code object} is the object a change created, else {@code null}; {@code rule} is then its UID. */
+    private record Change(int sequence, SessionState session, String layer, String rule, Consumer<List<Entry>> apply,
+            Map<String, Object> object) {
     }
 
     private static final class SessionState {
@@ -69,6 +72,8 @@ public final class CheckPointSimulator extends SimulatedManager {
         final String domain;
         final String name;
         final boolean readOnly;
+        /** The session's own identifier: the sign-in and {@code show-sessions} name the session by it. */
+        final String uid = UUID.randomUUID().toString();
         final List<Change> changes = new ArrayList<>();
         final Set<String> locks = new java.util.LinkedHashSet<>();
         boolean loggedIn = true;
@@ -104,6 +109,15 @@ public final class CheckPointSimulator extends SimulatedManager {
     private final Map<String, SessionState> sessions = new LinkedHashMap<>();
     private final Map<String, Task> tasks = new LinkedHashMap<>();
     private final List<SessionState> all = new ArrayList<>();
+    private final Set<String> warned = new java.util.HashSet<>();
+    /** By rule UID, the list its next delete answer carries beside {@code OK}. */
+    private final Map<String, String> warnedDeletes = new LinkedHashMap<>();
+    /** By account, the name {@code show-sessions} reports it under. */
+    private final Map<String, String> reportedAs = new LinkedHashMap<>();
+    /** By rule UID, the fields an answer about that rule leaves out. */
+    private final Map<String, Set<String>> omitted = new LinkedHashMap<>();
+    private boolean sessionsWithoutTotal;
+    private boolean signInWithoutUid;
     private int sequence;
 
     public CheckPointSimulator(CpBehaviour behaviour) {
@@ -128,6 +142,75 @@ public final class CheckPointSimulator extends SimulatedManager {
         String uid = UUID.randomUUID().toString();
         objects.put(uid, map("uid", uid, "name", name, "type", type));
         return uid;
+    }
+
+    public synchronized String host(String name, String address) {
+        String uid = object(name, "host");
+        objects.get(uid).put("ipv4-address", address);
+        return uid;
+    }
+
+    public synchronized String network(String name, String subnet, int maskLength) {
+        String uid = object(name, "network");
+        objects.get(uid).putAll(map("subnet4", subnet, "mask-length4", (long) maskLength));
+        return uid;
+    }
+
+    /** {@code type} is {@code service-tcp} or {@code service-udp}. */
+    public synchronized String service(String name, String type, String port) {
+        String uid = object(name, type);
+        objects.get(uid).putAll(map("port", port, "match-for-any", true));
+        return uid;
+    }
+
+    /** {@code type} is {@code group} or {@code service-group}. */
+    public synchronized String group(String name, String type, String... members) {
+        String uid = object(name, type);
+        objects.get(uid).put("members", List.of(members));
+        return uid;
+    }
+
+    /** Changes one field of a published object, as another person's publish would; {@code members} takes a list of UIDs. */
+    public synchronized void edit(String objectUid, String field, Object value) {
+        objects.get(objectUid).put(field, value);
+    }
+
+    /** The published object of this name, or {@code null}. */
+    public synchronized Map<String, Object> publishedObject(String name) {
+        return objects.values().stream().filter(object -> name.equals(object.get("name"))).findFirst()
+                .map(LinkedHashMap::new).orElse(null);
+    }
+
+    /** {@code show-sessions} names the account's sessions so, as a manager that writes an account its own way would. */
+    public synchronized void reportAccountAs(String account, String reported) {
+        reportedAs.put(account, reported);
+    }
+
+    /** Full answers about this rule leave the field out. */
+    public synchronized void omitFromRule(String ruleUid, String field) {
+        omitted.computeIfAbsent(ruleUid, uid -> new java.util.HashSet<>()).add(field);
+    }
+
+    public synchronized void answerSessionsWithoutTotal() {
+        sessionsWithoutTotal = true;
+    }
+
+    /** The sign-in answer does not name the session. */
+    public synchronized void signInWithoutSessionUid() {
+        signInWithoutUid = true;
+    }
+
+    /** The next creation of an object or a rule of this name is accepted and answered with a warning. */
+    public synchronized void warnCreationOf(String name) {
+        warned.add(name);
+    }
+
+    /**
+     * The next delete of this rule is carried out in the session and answered {@code OK} with one entry in this list:
+     * {@code warnings}, {@code errors} or {@code blocking-errors}.
+     */
+    public synchronized void warnDeleteOf(String ruleUid, String list) {
+        warnedDeletes.put(ruleUid, list);
     }
 
     /** An access layer of a domain; returns its UID. */
@@ -327,7 +410,62 @@ public final class CheckPointSimulator extends SimulatedManager {
                 level(body, "full");
                 return RuleChangeRequestKind.CP_SHOW_TASK;
             }
+            case "show-objects" -> {
+                if (body.containsKey("ip-only")) {
+                    only(body, Set.of("type", "filter", "ip-only", "details-level", "limit"));
+                    level(body, "full");
+                    if (!Boolean.TRUE.equals(body.get("ip-only"))
+                            || !("host".equals(body.get("type")) || "network".equals(body.get("type")))) {
+                        throw new Violation("ip-only is not true, or the type is not host or network");
+                    }
+                } else {
+                    only(body, Set.of("filter", "limit", "offset", "details-level"));
+                    level(body, "standard");
+                    if (!Long.valueOf(0).equals(body.get("offset"))) {
+                        throw new Violation("offset is not 0");
+                    }
+                }
+                limit(body);
+                return RuleChangeRequestKind.CP_SHOW_OBJECTS;
+            }
+            case "show-object" -> {
+                only(body, Set.of("uid", "details-level"));
+                level(body, "full");
+                return RuleChangeRequestKind.CP_SHOW_OBJECT;
+            }
+            case "show-sessions" -> {
+                only(body, Set.of("limit", "details-level"));
+                level(body, "full");
+                limit(body);
+                return RuleChangeRequestKind.CP_SHOW_SESSIONS;
+            }
+            case "add-host" -> {
+                only(body, Set.of("name", "ip-address"));
+                return RuleChangeRequestKind.CP_ADD_HOST;
+            }
+            case "add-network" -> {
+                only(body, Set.of("name", "subnet", "mask-length"));
+                return RuleChangeRequestKind.CP_ADD_NETWORK;
+            }
+            case "add-address-range" -> {
+                only(body, Set.of("name", "ip-address-first", "ip-address-last"));
+                return RuleChangeRequestKind.CP_ADD_RANGE;
+            }
+            case "add-service-tcp", "add-service-udp" -> {
+                only(body, Set.of("name", "port", "match-for-any"));
+                if (!Boolean.FALSE.equals(body.get("match-for-any"))) {
+                    throw new Violation("match-for-any is not false");
+                }
+                return command.endsWith("tcp") ? RuleChangeRequestKind.CP_ADD_TCP : RuleChangeRequestKind.CP_ADD_UDP;
+            }
             case "set-access-rule" -> {
+                if (!body.containsKey("enabled")) {
+                    only(body, Set.of("layer", "uid", "comments"));
+                    if (!(body.get("comments") instanceof String)) {
+                        throw new Violation("comments has another type");
+                    }
+                    return RuleChangeRequestKind.CP_SET_COMMENT;
+                }
                 only(body, Set.of("layer", "uid", "enabled", "comments"));
                 if (!(body.get("enabled") instanceof Boolean enabled) || !(body.get("comments") instanceof String)) {
                     throw new Violation("enabled or comments has another type");
@@ -390,8 +528,19 @@ public final class CheckPointSimulator extends SimulatedManager {
             case CP_SHOW_RULEBASE -> showRulebase(session, body);
             case CP_SHOW_PACKAGE -> showPackage(session, body);
             case CP_SHOW_TASK -> showTask(body);
-            case CP_DISABLE, CP_ENABLE, CP_DELETE -> changeRule(kind, session, body);
+            case CP_DISABLE, CP_ENABLE, CP_DELETE, CP_SET_COMMENT -> changeRule(kind, session, body);
             case CP_ADD -> addRule(session, body);
+            case CP_SHOW_OBJECTS -> showObjects(session, body);
+            case CP_SHOW_OBJECT -> showObject(session, body);
+            case CP_SHOW_SESSIONS -> showSessions(session);
+            case CP_ADD_HOST -> addObject(session, "host", body, map("ipv4-address", body.get("ip-address")));
+            case CP_ADD_NETWORK -> addObject(session, "network", body,
+                    map("subnet4", body.get("subnet"), "mask-length4", body.get("mask-length")));
+            case CP_ADD_RANGE -> addObject(session, "address-range", body,
+                    map("ipv4-address-first", body.get("ip-address-first"), "ipv4-address-last", body.get("ip-address-last")));
+            case CP_ADD_TCP, CP_ADD_UDP -> addObject(session,
+                    kind == RuleChangeRequestKind.CP_ADD_TCP ? "service-tcp" : "service-udp", body,
+                    map("port", body.get("port"), "match-for-any", body.get("match-for-any")));
             case CP_PUBLISH -> publish(session, jobFault);
             case CP_DISCARD -> discard(session);
             default -> throw new Violation("not a Check Point request");
@@ -413,8 +562,12 @@ public final class CheckPointSimulator extends SimulatedManager {
         String sid = UUID.randomUUID().toString().replace("-", "");
         sessions.put(sid, session);
         all.add(session);
-        return ok(map("sid", sid, "uid", UUID.randomUUID().toString(), "session-timeout", 600, "api-server-version", "1.9",
-                "read-only", session.readOnly));
+        Map<String, Object> answer = map("sid", sid, "uid", session.uid, "session-timeout", 600, "api-server-version",
+                "1.9", "read-only", session.readOnly);
+        if (signInWithoutUid) {
+            answer.remove("uid");
+        }
+        return ok(answer);
     }
 
     private Answer logout(String sid, SessionState session) {
@@ -452,12 +605,12 @@ public final class CheckPointSimulator extends SimulatedManager {
         entry.fields.forEach((name, value) -> {
             switch (name) {
                 case "source", "destination", "service", "install-on", "time" -> rule.put(name,
-                        ((List<?>) value).stream().map(uid -> objects.get(String.valueOf(uid))).toList());
-                case "action" -> rule.put(name, objects.get(String.valueOf(value)));
+                        ((List<?>) value).stream().map(uid -> shown(session, String.valueOf(uid))).toList());
+                case "action" -> rule.put(name, shown(session, String.valueOf(value)));
                 case "track" -> {
                     Map<String, Object> track = new LinkedHashMap<>();
                     ((Map<?, ?>) value).forEach((key, one) -> track.put(String.valueOf(key),
-                            "type".equals(key) ? objects.get(String.valueOf(one)) : one));
+                            "type".equals(key) ? shown(session, String.valueOf(one)) : one));
                     rule.put(name, track);
                 }
                 default -> rule.put(name, value);
@@ -480,6 +633,7 @@ public final class CheckPointSimulator extends SimulatedManager {
         rule.putIfAbsent("content-direction", "any");
         rule.putIfAbsent("custom-fields", map("field-1", "", "field-2", "", "field-3", ""));
         rule.putIfAbsent("action-settings", map("enable-identity-captive-portal", false));
+        omitted.getOrDefault(entry.uid, Set.of()).forEach(rule::remove);
         return rule;
     }
 
@@ -502,7 +656,7 @@ public final class CheckPointSimulator extends SimulatedManager {
             entry.fields.forEach((name, value) -> {
                 rule.put(name, value);
                 if (value instanceof List<?> uids) {
-                    uids.forEach(uid -> used.put(String.valueOf(uid), objects.get(String.valueOf(uid))));
+                    uids.forEach(uid -> used.put(String.valueOf(uid), shown(session, String.valueOf(uid))));
                 } else if (value instanceof Map<?, ?> track && "track".equals(name)) {
                     String type = String.valueOf(track.get("type"));
                     used.put(type, objects.get(type));
@@ -559,13 +713,22 @@ public final class CheckPointSimulator extends SimulatedManager {
         }
         if (kind == RuleChangeRequestKind.CP_DELETE) {
             change(session, layer.uid(), uid, rules -> rules.removeIf(entry -> entry.uid.equals(uid)));
-            return ok(map("message", "OK"));
+            Map<String, Object> answer = map("message", "OK");
+            String list = warnedDeletes.remove(uid);
+            if (list != null) {
+                answer.put(list, List.of(map("message", "simulated delete warning")));
+            }
+            return ok(answer);
         }
         String comments = limited(String.valueOf(body.get("comments")));
         if (comments == null) {
             return tooLong();
         }
-        change(session, layer.uid(), uid, edit(uid, map("enabled", body.get("enabled"), "comments", comments)));
+        Map<String, Object> fields = map("comments", comments);
+        if (kind != RuleChangeRequestKind.CP_SET_COMMENT) {
+            fields.put("enabled", body.get("enabled"));
+        }
+        change(session, layer.uid(), uid, edit(uid, fields));
         return ok(full(session, layer, find(view(layer, List.of(session)), uid)));
     }
 
@@ -622,7 +785,7 @@ public final class CheckPointSimulator extends SimulatedManager {
                 }
                 case "source", "destination", "service", "install-on", "time" -> {
                     List<?> wanted = value instanceof List<?> list ? list : List.of(value);
-                    List<String> uids = wanted.stream().map(one -> resolve(String.valueOf(one))).toList();
+                    List<String> uids = wanted.stream().map(one -> resolve(session, String.valueOf(one))).toList();
                     if (uids.contains(null)) {
                         return notFound(value);
                     }
@@ -630,7 +793,7 @@ public final class CheckPointSimulator extends SimulatedManager {
                 }
                 case "action", "track" -> {
                     Object one = value instanceof Map<?, ?> nested ? nested.get("type") : value;
-                    String uid = resolve(String.valueOf(one));
+                    String uid = resolve(session, String.valueOf(one));
                     if (uid == null) {
                         return notFound(one);
                     }
@@ -663,7 +826,84 @@ public final class CheckPointSimulator extends SimulatedManager {
             Entry at = find(rules, neighbour);
             rules.add(at == null ? rules.size() : rules.indexOf(at) + (below ? 1 : 0), entry.copy());
         });
-        return ok(full(session, layer, entry));
+        return ok(warning(body.get("name"), full(session, layer, entry), false));
+    }
+
+    // ---- objects and sessions -----------------------------------------------------------------------------------
+
+    /** Every object the session sees: the published ones and the ones it created and has not published. */
+    private Map<String, Map<String, Object>> visible(SessionState session) {
+        Map<String, Map<String, Object>> seen = new LinkedHashMap<>(objects);
+        session.changes.stream().filter(change -> change.object() != null)
+                .forEach(change -> seen.put(change.rule(), change.object()));
+        return seen;
+    }
+
+    /** As an answer shows an object: the members of a group as objects. */
+    private Map<String, Object> shown(SessionState session, String uid) {
+        Map<String, Object> object = visible(session).get(uid);
+        if (object == null || !(object.get("members") instanceof List<?> members)) {
+            return object;
+        }
+        Map<String, Object> group = new LinkedHashMap<>(object);
+        group.put("members", members.stream().map(member -> visible(session).get(String.valueOf(member))).toList());
+        return group;
+    }
+
+    /** A search by address when {@code ip-only} is set, else by a word the name holds. */
+    private Answer showObjects(SessionState session, Map<String, Object> body) {
+        String filter = String.valueOf(body.get("filter"));
+        boolean byAddress = body.containsKey("ip-only");
+        List<Object> found = visible(session).values().stream()
+                .filter(object -> byAddress
+                        ? object.get("type").equals(body.get("type")) && (filter.equals(object.get("ipv4-address"))
+                                || filter.equals(object.get("subnet4")))
+                        : String.valueOf(object.get("name")).toLowerCase(java.util.Locale.ROOT)
+                                .contains(filter.toLowerCase(java.util.Locale.ROOT)))
+                .map(object -> (Object) object).toList();
+        return ok(map("objects", found, "from", found.isEmpty() ? 0 : 1, "to", found.size(), "total", found.size()));
+    }
+
+    private Answer showObject(SessionState session, Map<String, Object> body) {
+        Map<String, Object> object = shown(session, String.valueOf(body.get("uid")));
+        return object == null ? notFound(body.get("uid")) : ok(map("object", object));
+    }
+
+    private Answer showSessions(SessionState asking) {
+        List<Object> seen = all.stream().filter(session -> session.domain.equals(asking.domain))
+                .map(session -> (Object) map("type", "session", "uid", session.uid, "user-name",
+                        reportedAs.getOrDefault(session.account, session.account), "changes", session.changes.size()))
+                .toList();
+        Map<String, Object> answer = map("objects", seen, "from", 1, "to", seen.size(), "total", seen.size());
+        if (sessionsWithoutTotal) {
+            answer.remove("total");
+        }
+        return ok(answer);
+    }
+
+    /** A name in use is refused; an address another host or network has is answered with a warning. */
+    private Answer addObject(SessionState session, String type, Map<String, Object> body, Map<String, Object> value) {
+        String name = String.valueOf(body.get("name"));
+        Map<String, Map<String, Object>> seen = visible(session);
+        if (seen.values().stream().anyMatch(object -> name.equals(object.get("name")))) {
+            return error(400, "err_validation_failed", "More than one object is named [" + name + "]");
+        }
+        Object address = value.getOrDefault("ipv4-address", value.get("subnet4"));
+        boolean used = address != null && seen.values().stream().anyMatch(object -> type.equals(object.get("type"))
+                && address.equals(object.getOrDefault("ipv4-address", object.get("subnet4"))));
+        String uid = UUID.randomUUID().toString();
+        Map<String, Object> object = map("uid", uid, "name", name, "type", type);
+        object.putAll(value);
+        session.changes.add(new Change(++sequence, session, "", uid, rules -> {
+        }, object));
+        return ok(warning(name, new LinkedHashMap<>(object), used));
+    }
+
+    private Map<String, Object> warning(Object name, Map<String, Object> answer, boolean always) {
+        if (warned.remove(String.valueOf(name)) || always) {
+            answer.put("warnings", List.of(map("message", "simulated warning")));
+        }
+        return answer;
     }
 
     private Answer publish(SessionState session, SimFault jobFault) {
@@ -713,7 +953,13 @@ public final class CheckPointSimulator extends SimulatedManager {
     }
 
     private void carry(SessionState session, List<Change> carried) {
-        carried.forEach(change -> change.apply().accept(layerOf(change.layer()).published()));
+        carried.forEach(change -> {
+            if (change.object() != null) {
+                objects.put(change.rule(), change.object());
+            } else {
+                change.apply().accept(layerOf(change.layer()).published());
+            }
+        });
         session.changes.removeAll(carried);
         if (!session.loggedIn && session.changes.isEmpty()) {
             all.remove(session);
@@ -723,7 +969,7 @@ public final class CheckPointSimulator extends SimulatedManager {
     // ---- small things -------------------------------------------------------------------------------------------
 
     private void change(SessionState session, String layer, String rule, Consumer<List<Entry>> apply) {
-        session.changes.add(new Change(++sequence, session, layer, rule, apply));
+        session.changes.add(new Change(++sequence, session, layer, rule, apply, null));
     }
 
     private static Consumer<List<Entry>> edit(String uid, Map<String, Object> fields) {
@@ -777,6 +1023,15 @@ public final class CheckPointSimulator extends SimulatedManager {
 
     private String uidOf(String name) {
         return resolve(name);
+    }
+
+    private String resolve(SessionState session, String uidOrName) {
+        Map<String, Map<String, Object>> seen = visible(session);
+        if (seen.containsKey(uidOrName)) {
+            return uidOrName;
+        }
+        return seen.values().stream().filter(object -> object.get("name").equals(uidOrName))
+                .map(object -> String.valueOf(object.get("uid"))).findFirst().orElseGet(() -> resolve(uidOrName));
     }
 
     private String resolve(String uidOrName) {
@@ -852,6 +1107,12 @@ public final class CheckPointSimulator extends SimulatedManager {
     private static void only(Map<String, Object> body, Set<String> names) {
         if (!body.keySet().equals(names)) {
             throw new Violation("fields " + body.keySet() + " instead of " + names);
+        }
+    }
+
+    private static void limit(Map<String, Object> body) {
+        if (!Long.valueOf(500).equals(body.get("limit"))) {
+            throw new Violation("limit is not 500");
         }
     }
 

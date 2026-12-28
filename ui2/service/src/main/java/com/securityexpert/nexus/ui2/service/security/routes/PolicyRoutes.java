@@ -84,6 +84,9 @@ public final class PolicyRoutes {
             Map.entry("POST /api/v2/policy/policies/*/rule-tightening/cleanup-run", ActionRegistry.POLICY_PROPOSAL_WRITE),
             // What writing narrower rules would do; read-only, the answer is not stored.
             Map.entry("POST /api/v2/policy/policies/*/rule-tightening/write-preview", ActionRegistry.POLICY_OFFLINE_WRITE),
+            // The job made from that preview: the same upload permission, and the controller also asks for the rule
+            // change job permission (security_admin holds both). Nothing is sent to a manager.
+            Map.entry("POST /api/v2/policy/policies/*/rule-tightening/write-job", ActionRegistry.POLICY_OFFLINE_WRITE),
             // "Ask Splunk for this rule" (PO 2026-12-27): the upload's own action; the controller refuses aiview again.
             Map.entry("GET /api/v2/policy/policies/*/splunk-log", ActionRegistry.POLICY_OFFLINE_WRITE),
             Map.entry("POST /api/v2/policy/policies/*/splunk-log", ActionRegistry.POLICY_OFFLINE_WRITE),

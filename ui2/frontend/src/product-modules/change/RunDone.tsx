@@ -19,7 +19,7 @@ import { StatePanel } from "../../ui-kit/States";
 import { formatStamp } from "../../ui-kit/time";
 import { cardSx } from "./RuleJobParts";
 import { errorText, plural, ruleJobPath } from "./ruleChangeModel";
-import { DONE_WORDS, RULE_STATE_WORDS, counted, explain, noteWords, useSecurityAdmin } from "./runWords";
+import { DONE_WORDS, RULE_STATE_WORDS, counted, explain, isRule, noteWords, rowName, useSecurityAdmin } from "./runWords";
 
 const NAMES_SHOWN = 10;
 
@@ -36,7 +36,7 @@ export function RuleStates({ run }: { readonly run: RuleRunView }) {
     <Box aria-label="Rules not proven" component="ul" sx={{ m: 0, pl: 2.5 }}>
       {[...groups].map(([key, rules]) => (
         <Typography component="li" key={key} sx={{ ...TYPE.body }}>
-          {key} ({plural(rules.length, "rule")}). {rules.slice(0, NAMES_SHOWN).map((r) => r.name ?? r.uid ?? `line ${r.line}`).join(", ")}
+          {key} ({plural(rules.length, rules.every(isRule) ? "rule" : "item")}). {rules.slice(0, NAMES_SHOWN).map(rowName).join(", ")}
           {rules.length > NAMES_SHOWN ? ` +${rules.length - NAMES_SHOWN} more` : ""}
         </Typography>
       ))}

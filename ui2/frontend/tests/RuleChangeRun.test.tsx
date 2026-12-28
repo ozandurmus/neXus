@@ -456,6 +456,19 @@ describe("the settings", () => {
     expect(calls.find((c) => c.path.endsWith("/account-permission"))!.body).toEqual({ credential_reference_id: "c1", allowed: false });
   });
 
+  it("saves the most new rules one job may write on a Check Point manager", async () => {
+    const body = settings();
+    const calls = api({
+      ...read({ ...body, managers: [{ ...body.managers[0], vendor: "check_point", daily_rule_limit: 200, job_rule_limit: 3 }] }),
+      "PUT /api/v2/rule-change-settings/managers/m1/daily-rule-limit": () => ({ body: {} }),
+    });
+    at("/m/change/rule-jobs/settings");
+    expect(await screen.findByText("Most new rules in one job: 3")).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText("Most new rules in one job"), { target: { value: "10" } });
+    await press("Save the job limit");
+    await waitFor(() => expect(calls.find((c) => c.method === "PUT")?.body).toEqual({ new_rules_per_job: 10 }));
+  });
+
   it("counts the managers without a stored policy in one line", async () => {
     api(read(settings({ managers_without_policy: 2 })));
     at("/m/change/rule-jobs/settings");

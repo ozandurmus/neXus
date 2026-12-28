@@ -18,6 +18,7 @@ import org.springframework.web.bind.annotation.RestController;
 import com.securityexpert.nexus.ui2.jobs.JobState;
 import com.securityexpert.nexus.ui2.persistence.TransactionBoundary;
 import com.securityexpert.nexus.ui2.persistence.jobrecords.JobLiveEventRepository;
+import com.securityexpert.nexus.ui2.platform.rulechange.RuleChangeLiveLines;
 import com.securityexpert.nexus.ui2.service.audit.JobLogQueryService;
 import com.securityexpert.nexus.ui2.service.privacy.PrivacyMaskingResponseBodyAdvice;
 import com.securityexpert.nexus.ui2.service.privacy.SubnetPreservingIpMasker;
@@ -35,6 +36,11 @@ import jakarta.servlet.http.HttpServletRequest;
 @RestController
 public final class JobLiveController {
     static final int PAGE = 500;
+    /** The live operations of a rule change job whose target is an object's name. */
+    private static final Set<String> OBJECT_OPERATIONS = Set.of("create the object", "read an object",
+            "look for an object with this address", "look for the name", "an existing object is used",
+            "look for the object to settle the answer", "look for the object the rehearsal found",
+            "prove the new rules against the narrowed rule");
 
     private final JobLiveEventRepository events;
     private final JobLogQueryService jobLog;
@@ -49,7 +55,7 @@ public final class JobLiveController {
         this(new JobLiveEventRepository(tx), jobLog, entitlements, ipMasker, pseudonymizer, Clock.systemUTC());
     }
 
-    JobLiveController(JobLiveEventRepository events, JobLogQueryService jobLog, ModuleEntitlements entitlements,
+    public JobLiveController(JobLiveEventRepository events, JobLogQueryService jobLog, ModuleEntitlements entitlements,
             SubnetPreservingIpMasker ipMasker, TopologyNamePseudonymizer pseudonymizer, Clock clock) {
         this.events = events;
         this.jobLog = jobLog;
@@ -69,10 +75,18 @@ public final class JobLiveController {
         }
         boolean masked = PrivacyMaskingResponseBodyAdvice.isReplayViewer(request);
         var stored = events.after(jobId, Math.max(0, after), PAGE + 1);
+        // A rule change job names rules, objects, layers, domains and accounts in a line's target.
+        boolean ruleChange = masked && events.ruleChangeJob(jobId);
         List<JobLiveResponse.Line> lines = new ArrayList<>();
         for (var line : stored.subList(0, Math.min(PAGE, stored.size()))) {
-            String text = text(line);
-            if (masked) text = pseudonymizer.maskText(ipMasker.maskText(text));
+            String target = ruleChange ? pseudonym(line.operation(), line.target()) : line.target();
+            String text = text(line, target);
+            if (masked) {
+                // The manager's own words may name a rule or an object in a form no pattern finds: they are left out whole.
+                text = text.startsWith(RuleChangeLiveLines.MANAGER_WARNING)
+                        ? RuleChangeLiveLines.MANAGER_WARNING + "not shown in the masked view"
+                        : pseudonymizer.maskText(ipMasker.maskText(text));
+            }
             lines.add(new JobLiveResponse.Line(line.seq(), line.at().toInstant(), line.kind(), text));
         }
         var view = new JobLiveResponse.View(jobId, state.get(), JobState.valueOf(state.get()).isTerminal(),
@@ -80,10 +94,28 @@ public final class JobLiveController {
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(new JobLiveResponse(masked, view));
     }
 
-    private static String text(JobLiveEventRepository.Line line) {
+    /**
+     * The name as a masked person sees it, the same token the job page shows for that kind of name. An operation that is
+     * not listed here counts as naming a rule, so a new step shows no name either.
+     */
+    private String pseudonym(String operation, String target) {
+        if (target == null || target.isBlank()) return target;
+        String step = operation == null ? "" : operation;
+        if (OBJECT_OPERATIONS.contains(step)) return pseudonymizer.maskPolicyName("object", target);
+        if (step.equals("read the rulebase of a layer")) return pseudonymizer.maskPolicyName("section", target);
+        if (step.equals("read the policy package")) return pseudonymizer.maskPolicyName("policy", target);
+        if (step.equals("sign in to Panorama")) return pseudonymizer.maskPolicyName("account", target);
+        if (step.startsWith("sign in to the domain") || step.contains("our session") || step.contains("own session")
+                || step.contains("configuration lock") || step.contains("commit") || step.endsWith("rulebase")) {
+            return pseudonymizer.maskDomainName(target);
+        }
+        return pseudonymizer.maskPolicyName("rule", target);
+    }
+
+    private static String text(JobLiveEventRepository.Line line, String target) {
         return switch (line.kind()) {
             case "sent" -> "→ " + unknown(line.operation())
-                    + (line.target() == null ? "" : "  [" + line.target() + "]");
+                    + (target == null ? "" : "  [" + target + "]");
             case "answer" -> "← " + unknown(line.outcome()) + " · " + unknown(line.operation()) + " · "
                     + (line.bytes() == null ? "size unknown" : line.bytes() + " bytes")
                     + (line.durationMs() == null ? "" : String.format(Locale.ROOT, " · %.1f s", line.durationMs() / 1000.0));

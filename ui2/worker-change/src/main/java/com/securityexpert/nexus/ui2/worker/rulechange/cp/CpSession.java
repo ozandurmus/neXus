@@ -7,10 +7,12 @@ public final class CpSession {
 
     private final String sid;
     private final boolean readOnly;
+    private final String uid;
 
-    CpSession(String sid, boolean readOnly) {
+    CpSession(String sid, boolean readOnly, String uid) {
         this.sid = Objects.requireNonNull(sid, "sid");
         this.readOnly = readOnly;
+        this.uid = uid;
     }
 
     public boolean readOnly() {
@@ -19,6 +21,11 @@ public final class CpSession {
 
     String sid() {
         return sid;
+    }
+
+    /** What the manager calls this session in {@code show-sessions}; {@code null} when the sign-in did not say. */
+    String uid() {
+        return uid;
     }
 
     @Override

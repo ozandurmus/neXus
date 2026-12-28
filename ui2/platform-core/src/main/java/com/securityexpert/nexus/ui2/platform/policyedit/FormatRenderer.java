@@ -81,7 +81,8 @@ public final class FormatRenderer {
         return new Comment(fit(kept.isEmpty() ? word : kept + " " + word, limit), true, limit);
     }
 
-    private static boolean holds(String text, String word) {
+    /** Whether the text holds the word as a word of its own, also at the end of a sentence; case is not folded. */
+    public static boolean holds(String text, String word) {
         return Arrays.stream(BETWEEN_WORDS.split(text))
                 .anyMatch(each -> each.equals(word) || SENTENCE_END.matcher(each).replaceFirst("").equals(word));
     }

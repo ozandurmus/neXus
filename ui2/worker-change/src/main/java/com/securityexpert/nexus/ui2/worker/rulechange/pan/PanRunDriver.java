@@ -63,6 +63,7 @@ public final class PanRunDriver implements VendorDriver {
             case ENABLE -> P6;
             case DELETE -> P7;
             case CREATE -> P8;
+            case WRITE, TAKE_BACK -> throw new IllegalArgumentException("Panorama writes no new rules");
         };
         return List.of(P1, P2, P3, P4, write, P9);
     }

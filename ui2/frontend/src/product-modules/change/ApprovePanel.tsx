@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import Alert from "@mui/material/Alert";
 import Box from "@mui/material/Box";
 import Card from "@mui/material/Card";
 import Checkbox from "@mui/material/Checkbox";
@@ -9,7 +10,7 @@ import TextField from "@mui/material/TextField";
 import Typography from "@mui/material/Typography";
 
 import {
-  approveRuleJob, getRuleApproval, type RuleApprovalPreview, type RuleJobView, type RuleRunView,
+  approveRuleJob, getRuleApproval, type RuleApprovalPreview, type RuleJobView, type RuleJobWrite, type RuleRunView,
 } from "../../modules/change/api";
 import { getRuleSettings, listRuleAccounts, type RuleAccount, type RuleChangeSettings } from "../../modules/platform-shared/api";
 import { m3 } from "../../theme/m3Theme";
@@ -20,6 +21,7 @@ import { formatStamp } from "../../ui-kit/time";
 import { cardSx } from "./RuleJobParts";
 import { RULE_JOBS_PATH, WARNING_WORDS, errorText, plural } from "./ruleChangeModel";
 import { BLOCKER_WORDS, useSecurityAdmin } from "./runWords";
+import { RunKindChoice } from "./WriteJobParts";
 
 interface Readiness {
   readonly preview: RuleApprovalPreview;
@@ -33,10 +35,40 @@ async function readReadiness(jobId: string, account: string): Promise<Readiness>
   return { preview, settings, accounts };
 }
 
+/** What a job that writes new rules will do: all or nothing, one publish. */
+function writePlan(order: RuleJobWrite, managers: string, targets: string): string[] {
+  const there = order.rules.filter((rule) => rule.state === "SKIPPED").length;
+  return [
+    `Overwatch signs in to ${managers} with the account you choose and checks locks and pending changes of ${targets}.`,
+    `It checks again that no new rule is wider than the old one and stores a copy, then writes ${plural(order.changes, "change")}: `
+      + `${plural(order.rules.length - there, "new rule")}, ${plural(order.objects.length, "new object")}`
+      + `${order.label?.changed ? " and the label" : ""}.`
+      + (there ? ` The number you type also counts ${plural(there, "rule")} already there.` : ""),
+    order.rehearsal ? "This is a rehearsal: it then discards everything. Nothing is published."
+      : "It publishes once and reads the rules back to prove them. Nothing is installed on a firewall.",
+    "One refused or warned change discards all of them.",
+    "It starts at once.",
+  ];
+}
+
+/** What the take back of a write job will do: what is still as written goes, all or nothing, one publish. */
+function takeBackPlan(view: RuleJobView, count: number, managers: string, targets: string): string[] {
+  return [
+    `Overwatch signs in to ${managers} with the account you choose and checks locks and pending changes of ${targets}.`,
+    `It reads the ${plural(count, "rule")} again and removes what is still as written`
+      + `${view.takeBack?.comment ? ", after putting the old comment back" : ""}. What changed is left and named.`,
+    "It publishes once and reads the result back to prove it. Nothing is installed on a firewall.",
+    "One refused or warned change discards all of them.",
+    "It starts at once.",
+  ];
+}
+
 /** What will happen, in plain words. */
 function plan(view: RuleJobView, count: number): string[] {
   const managers = [...new Set(view.parts.map((p) => p.manager))].join(", ");
   const targets = [...new Set(view.parts.map((p) => p.target))].join(", ");
+  if (view.write) return writePlan(view.write, managers, targets);
+  if (view.action === "TAKE_BACK") return takeBackPlan(view, count, managers, targets);
   const rules = plural(count, "rule");
   const text = view.settings.description ? ` and writes the text "${view.settings.description}" into each` : "";
   const what = view.action === "DISABLE" ? `turns off ${rules}${text}`
@@ -62,11 +94,18 @@ function deleteWords(preview: RuleApprovalPreview): string {
 }
 
 /** Everything that keeps the button off, in words; empty means it may be pressed. */
-function missing(r: Readiness, account: string, typed: string, reason: string, hours: boolean, admin: boolean): string[] {
+/** The blockers a write job's own sentences say better. */
+const REHEARSAL_BLOCKERS = new Set(["REHEARSAL_REQUIRED", "REHEARSAL_FACT_OPEN"]);
+
+function missing(r: Readiness, account: string, typed: string, reason: string, hours: boolean, admin: boolean,
+  openFacts: readonly string[]): string[] {
   const { preview, accounts } = r;
   const out: string[] = [];
   if (!admin) out.push("Only a security administrator can approve.");
-  for (const blocker of preview.blockers ?? []) out.push(BLOCKER_WORDS[blocker] ?? blocker);
+  for (const blocker of preview.blockers ?? []) {
+    if (REHEARSAL_BLOCKERS.has(blocker) && openFacts.length) out.push(...openFacts);
+    else out.push(BLOCKER_WORDS[blocker] ?? blocker);
+  }
   if (!preview.ruleCount) out.push("No rule is selected.");
   if (preview.rulesWithoutDigest > 0) out.push(`${plural(preview.rulesWithoutDigest, "rule")} cannot be compared with the manager. Collect the policy again and prepare a new job.`);
   if (!preview.managerId) out.push("A job holds the rules of one manager only. Prepare one job per manager.");
@@ -116,7 +155,7 @@ export function ApprovePanel({ view, onApproved }: { readonly view: RuleJobView;
   if (!ready) return <Card sx={cardSx}>{heading}<CircularProgress aria-label="Checking switches and permissions" /></Card>;
 
   const { preview, settings, accounts } = ready;
-  const why = missing(ready, account, typed, reason, hours, admin);
+  const why = missing(ready, account, typed, reason, hours, admin, view.write?.realRunBlockedBy ?? []);
   const manager = settings.managers?.find((m) => m.device_id === preview.managerId);
   const noCertificate = manager && !manager.certificates.some((c) => c.status === "ACTIVE" || c.status === "PENDING");
   const included = Object.entries(view.warnings).filter(([key, n]) => n > 0 && view.tickedClasses.includes(key as keyof typeof WARNING_WORDS));
@@ -143,13 +182,20 @@ export function ApprovePanel({ view, onApproved }: { readonly view: RuleJobView;
       <Box component="ol" sx={{ m: 0, pl: 2.5 }}>
         {plan(view, preview.ruleCount).map((line) => <Typography component="li" key={line} sx={{ ...TYPE.body }}>{line}</Typography>)}
       </Box>
-      <Typography sx={{ ...TYPE.label, color: m3.onSurfaceVar }}>
+      {view.action !== "WRITE" && view.action !== "TAKE_BACK" ? <Typography sx={{ ...TYPE.label, color: m3.onSurfaceVar }}>
         Commit wait at most {view.settings.commitWaitMinutes} minutes. It stops after {view.settings.stopAfterFailures} failed rules in a row.
         A commit that fails keeps our lock and waits for you.
-      </Typography>
+      </Typography> : null}
       {view.action === "DELETE" ? <Typography role="alert" sx={{ ...TYPE.body }}>
         {preview.reasonRequired ? deleteWords(preview) : "The disable is proven on the firewalls for more than 7 days."}
       </Typography> : null}
+      {view.action === "TAKE_BACK" && preview.warnings?.length ? (
+        <Alert severity="warning">
+          <Box component="ul" aria-label="Warnings" sx={{ m: 0, pl: 2.5 }}>
+            {preview.warnings.map((warning) => <li key={warning.code}>{warning.text}</li>)}
+          </Box>
+        </Alert>
+      ) : null}
       {included.map(([key, n]) => (
         <Typography key={key} sx={{ ...TYPE.body }}>Warning: {plural(n, "rule")} of the kind "{WARNING_WORDS[key as keyof typeof WARNING_WORDS].title}" are included.</Typography>
       ))}
@@ -159,13 +205,14 @@ export function ApprovePanel({ view, onApproved }: { readonly view: RuleJobView;
         the certificate in Settings; after you accept it, prepare a new job.
       </Typography> : null}
 
+      {view.write ? <RunKindChoice view={view} order={view.write} /> : null}
       <TextField select size="small" label="Account on the manager" value={account} sx={{ maxWidth: 420 }}
         onChange={(e) => setAccount(e.target.value)}>
         {accounts.map((a) => (
           <MenuItem key={a.credential_reference_id} value={a.credential_reference_id}>{a.name}{a.allowed ? "" : " (not permitted)"}</MenuItem>
         ))}
       </TextField>
-      {preview.reasonRequired ? <TextField size="small" label="Reason for an early delete" value={reason} multiline
+      {preview.reasonRequired ? <TextField size="small" label={view.action === "TAKE_BACK" ? "Reason for taking back" : "Reason for an early delete"} value={reason} multiline
         inputProps={{ maxLength: 500 }} onChange={(e) => setReason(e.target.value)} /> : null}
       {preview.businessHoursConfirmRequired ? <FormControlLabel
         control={<Checkbox size="small" checked={hours} onChange={(e) => setHours(e.target.checked)} />}

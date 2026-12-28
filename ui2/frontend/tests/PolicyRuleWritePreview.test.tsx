@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { ThemeProvider } from "@mui/material/styles";
 import { m3Theme } from "../src/theme/m3Theme";
 import { PolicyRuleTightening } from "../src/product-modules/policy/PolicyRuleTightening";
-import { proofOf } from "../src/product-modules/policy/PolicyRuleWritePreview";
+import { proofOf, whyNotWritable } from "../src/product-modules/policy/PolicyRuleWritePreview";
 import type { RuleTighteningResult, RuleWriteEntry, RuleWritePreview, RuleWriteRule } from "../src/auth/adminApi";
 
 const LEVELS_SHA = "b".repeat(64);
@@ -25,18 +25,20 @@ const planned = (name: string, over: Partial<RuleWriteRule> = {}): RuleWriteRule
   service: [{ state: "SAME", anchorObjects: ["low-ports"] }], place: { number: 470, name: "wide-rule" }, ...over });
 const preview = (rules: RuleWriteRule[] = [planned("RULE-A"), planned("RULE-B")], over: Partial<RuleWritePreview["plan"]> = {}): RuleWritePreview => ({
   vendor: "CP", policy: { id: "p1", name: "POL-ALPHA" }, layer: "Network", dataTime: "2026-10-09T12:00:00Z", level: "PRACTICAL",
-  anchor: { uid: "uid-old", number: 470, name: "wide-rule" },
+  anchor: { uid: "uid-old", number: 470, name: "wide-rule" }, writing: { available: true },
   plan: { rules, labels: [{ anchorUid: "uid-old", comment: "old text TO-NARROW", changed: true }],
     newObjects: [{ name: "H_192.0.2.10", type: "host", value: "192.0.2.10" }], warnings: [], refusals: [], ...over },
 });
 
 type Sent = { url: string; mapping: Record<string, string> };
-function mount(vendor: string | undefined, reply: unknown = preview(), status = 200, analysis = result) {
+const MADE = { status: 201, body: { jobId: "job-9" } as unknown };
+function mount(vendor: string | undefined, reply: unknown = preview(), status = 200, analysis = result, made = MADE) {
   const sent: Sent[] = [];
   vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
     if (String(url).includes("/offline-analyses?")) return new Response(JSON.stringify({ analyses: [], canManage: true }), { status: 200 });
     if (!(init?.body instanceof FormData)) return new Response("{}", { status: 200 });
     sent.push({ url: String(url), mapping: JSON.parse(String(init.body.get("mapping"))) });
+    if (String(url).endsWith("/write-job")) return new Response(JSON.stringify(made.body), { status: made.status });
     return String(url).endsWith("/write-preview") ? new Response(JSON.stringify(reply), { status }) : new Response(JSON.stringify(analysis), { status: 200 });
   }));
   render(<ThemeProvider theme={m3Theme}><PolicyRuleTightening policy="p1" ruleId="r1" vendor={vendor} /></ThemeProvider>);
@@ -69,7 +71,10 @@ async function show(dialog: HTMLElement, number = "OCO123456") {
   fireEvent.click(within(dialog).getByRole("button", { name: "Show the preview" }));
 }
 const table = (dialog: HTMLElement) => within(dialog).findByRole("table", { name: "Rules to write" });
-afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
+afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); window.history.replaceState(null, "", "/"); });
+const proven = () => preview([planned("RULE-A", { notWider: "INSIDE" }), planned("RULE-B", { notWider: "INSIDE" })]);
+const writeButton = (dialog: HTMLElement, rules = 2) =>
+  within(dialog).getByRole("button", { name: `Write ${rules} rules` }) as HTMLButtonElement;
 
 describe("Write these rules", { timeout: 20_000 }, () => {
   it("sends the ticked rules of the shown level with the same mapping and the levels digest", async () => {
@@ -98,7 +103,7 @@ describe("Write these rules", { timeout: 20_000 }, () => {
     expect(sent[1].mapping).toMatchObject({ level: "EXACT", positions: "1,2" });
   });
 
-  it("shows every entry, the old rule, the new objects and a switched-off button, and never says proven", async () => {
+  it("shows every entry, the old rule and the new objects, and never says proven", async () => {
     mount("CP");
     await analyse();
     const dialog = await open();
@@ -117,9 +122,53 @@ describe("Write these rules", { timeout: 20_000 }, () => {
     expect(within(dialog).getByRole("table", { name: "New objects" }).textContent).toContain("host192.0.2.10");
     expect(dialog.textContent).toContain("It stays enabled below the new rules.");
     expect(dialog.textContent).toContain("The rules would be published, not installed.");
-    expect(dialog.textContent).toContain("Writing is not switched on yet.");
-    expect((within(dialog).getByRole("button", { name: "Write 2 rules" }) as HTMLButtonElement).disabled).toBe(true);
+    expect(dialog.textContent).toContain("A rule of this plan cannot be proven.");
+    expect(writeButton(dialog).disabled).toBe(true);
     expect(within(dialog).queryByRole("list", { name: "Look first" })).toBeNull();
+  });
+
+  it("makes the job from the same upload and opens its page", async () => {
+    const sent = mount("CP", proven());
+    await analyse();
+    const dialog = await open();
+    expect(dialog.textContent).toContain("Show the preview first.");
+    await show(dialog);
+    await table(dialog);
+    expect(dialog.textContent).toContain("Nothing is written to the manager yet");
+    await waitFor(() => expect(writeButton(dialog)).toBeEnabled());
+    fireEvent.click(writeButton(dialog));
+    await waitFor(() => expect(window.location.pathname).toBe("/m/change/rule-jobs/job-9"));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(sent[2].url).toContain("/api/v2/policy/policies/p1/rule-tightening/write-job");
+    // What was previewed is what is ordered; nothing chooses a real run here.
+    expect(sent[2].mapping).toEqual(sent[1].mapping);
+    expect(sent[2].mapping.rehearsal).toBeUndefined();
+  });
+
+  it("says the server's reason when the job is not made", async () => {
+    mount("CP", proven(), 200, result, { status: 409, body: { code: "TOO_MANY_CHANGES", message: "One publish holds at most 100 changes and this order has 120." } });
+    await analyse();
+    const dialog = await open();
+    await show(dialog);
+    await table(dialog);
+    await waitFor(() => expect(writeButton(dialog)).toBeEnabled());
+    fireEvent.click(writeButton(dialog));
+    expect(await within(dialog).findByText(/this order has 120/)).toBeTruthy();
+    expect(window.location.pathname).toBe("/");
+  });
+
+  it("keeps the button off, with the reason, for a refusal, no permission and another vendor", () => {
+    expect(whyNotWritable(null)).toEqual(["Show the preview first."]);
+    expect(whyNotWritable(proven())).toEqual([]);
+    expect(whyNotWritable({ ...proven(), writing: { available: false, reason: "NOT_PERMITTED" } }).join(" ")).toContain("Your role may not make a rule change job.");
+    expect(whyNotWritable({ ...proven(), writing: undefined }).join(" ")).toContain("did not say");
+    expect(whyNotWritable({ ...proven(), vendor: "PAN" })).toEqual(["Writing rules is prepared for Check Point only."]);
+    const refused = proven();
+    refused.plan.refusals.push({ code: "NAME_TAKEN", text: "The name is taken." });
+    expect(whyNotWritable(refused)).toEqual(["The plan has a refusal; see Look first."]);
+    expect(whyNotWritable(preview([planned("a", { notWider: "WIDER" })]))).toEqual(["The plan has a refusal; see Look first."]);
+    expect(whyNotWritable(preview([planned("a", { notWider: "INSIDE", state: "CANNOT_TELL" })]))).toEqual(["A rule of this plan cannot be proven."]);
+    expect(whyNotWritable(preview([planned("a", { notWider: "INSIDE", state: "ALREADY_THERE" })]))).toEqual(["There is no new rule to write."]);
   });
 
   it("puts refusals and warnings first, says each proof in words and opens long cells", async () => {

@@ -76,6 +76,13 @@ class AuditRedactionPolicyTest {
             "rule_change_approval.approval_id", "rule_change_approval.job_id", "rule_change_approval.job_revision", "rule_change_approval.digest", "rule_change_approval.record_digest", "rule_change_approval.typed_count", "rule_change_approval.credential_reference_id", "rule_change_approval.business_hours_confirmed", "rule_change_approval.approved_by", "rule_change_approval.approved_at", "rule_change_approval.expires_at", "rule_change_approval.engine_job_id", "rule_change_approval.used_at", "rule_change_approval.revoked_at",
             "rule_change_decision.decision_id", "rule_change_decision.job_id", "rule_change_decision.engine_job_id", "rule_change_decision.decision", "rule_change_decision.decided_by", "rule_change_decision.decided_at", "rule_change_decision.taken_at",
             "rule_change_copy_read.read_id", "rule_change_copy_read.job_id", "rule_change_copy_read.batch_no", "rule_change_copy_read.rule_uid", "rule_change_copy_read.read_by", "rule_change_copy_read.read_at",
+            // rule_change_write / rule_change_daily_limit (V474): ids, closed words, digests, counts, gate ids, actors, times.
+            "rule_change_job.rehearsal", "rule_change_write.job_id", "rule_change_write.level",
+            "rule_change_write.anchor_uid", "rule_change_write.anchor_digest", "rule_change_write.change_count",
+            "rule_change_write.request_lines", "rule_change_write.created_at", "rule_change_write.created_by",
+            "rule_change_daily_limit.manager_device_id", "rule_change_daily_limit.new_rules_per_day",
+            "rule_change_daily_limit.changed_by", "rule_change_daily_limit.changed_at",
+            "rule_change_daily_limit.new_rules_per_job",
             // rule_change_* (V462): ids, switch words, the actor fingerprint, times and the certificate fingerprint; the
             // reasons, the target name and the certificate names are tier-2 redacted
             "rule_change_vendor_switch.changed_at", "rule_change_vendor_switch.changed_by",
@@ -1177,6 +1184,9 @@ class AuditRedactionPolicyTest {
             "static_route_preview.command_plan_json", 2, "static_route_preview.inverse_plan_json", 2,
             // V188 (decea8d5): the transient matcher plan of an (unaudited) validation hop.
             "path_validation_hop.plan", 2,
+            // V474: the order of a write job: typed text, rule and layer names, object names and addresses.
+            "rule_change_write.request_number", 2, "rule_change_write.layer", 2,
+            "rule_change_write.anchor_name", 2, "rule_change_write.label_text", 2, "rule_change_write.plan", 2,
             // V463 rule change jobs: the job name and description text are free text, candidates carry estate names.
             "rule_change_job.name", 2, "rule_change_job.description_text", 2, "rule_change_job.candidates", 2,
             // V466: operator free text of the run.

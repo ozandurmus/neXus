@@ -164,6 +164,57 @@ class AiviewMaskingLeakAuditTest {
         }
     }
 
+    /** The live lines of a rule change job carry rule, object, layer, domain and account names in their target. */
+    @Test
+    void theLiveLinesOfARuleChangeJobCarryNoNameOfTheEstate() throws Exception {
+        var s = Seeds.generate();
+        String rule = "allow-" + s.user() + "-app";
+        String object = "srv-" + s.user() + "_" + s.ip();
+        String layer = "layer-" + s.serial();
+        String domain = "domain-" + s.host();
+        String account = "svc-" + s.user();
+        List<List<String>> spoken = List.of(List.of("read the narrowed rule", rule),
+                List.of("check the lock of the narrowed rule", rule), List.of("disable the rule", rule),
+                List.of("compare with what the job wanted and what it was", rule),
+                List.of("create the object", object), List.of("read an object", object),
+                List.of("look for the name", object), List.of("an existing object is used", object),
+                List.of("prove the new rules against the narrowed rule", object),
+                List.of("read the rulebase of a layer", layer), List.of("read the policy package", layer),
+                List.of("publish the changes of our session", domain), List.of("sign in to the domain", domain),
+                List.of("sign in to Panorama", account), List.of("a step added later", rule));
+        List<com.securityexpert.nexus.ui2.persistence.jobrecords.JobLiveEventRepository.Line> lines =
+                new ArrayList<>();
+        var at = java.time.OffsetDateTime.parse("2026-12-28T10:00:00Z");
+        for (var one : spoken) {
+            lines.add(new com.securityexpert.nexus.ui2.persistence.jobrecords.JobLiveEventRepository.Line(
+                    lines.size() + 1, at, "sent", one.get(0), one.get(1), null, null, null, null));
+            lines.add(new com.securityexpert.nexus.ui2.persistence.jobrecords.JobLiveEventRepository.Line(
+                    lines.size() + 1, at, "answer", one.get(0), one.get(1), "accepted", null, 5L, null));
+        }
+        var events = org.mockito.Mockito.mock(
+                com.securityexpert.nexus.ui2.persistence.jobrecords.JobLiveEventRepository.class);
+        String job = "00000000-0000-4000-8000-000000000009";
+        org.mockito.Mockito.when(events.jobState(job)).thenReturn(java.util.Optional.of("EXECUTING"));
+        org.mockito.Mockito.when(events.ruleChangeJob(job)).thenReturn(true);
+        org.mockito.Mockito.when(events.after(org.mockito.ArgumentMatchers.eq(job),
+                org.mockito.ArgumentMatchers.anyLong(), org.mockito.ArgumentMatchers.anyInt())).thenReturn(lines);
+        var controller = new com.securityexpert.nexus.ui2.service.api.JobLiveController(events, null, null,
+                new com.securityexpert.nexus.ui2.service.privacy.SubnetPreservingIpMasker(KEY),
+                new com.securityexpert.nexus.ui2.service.privacy.TopologyNamePseudonymizer(KEY),
+                java.time.Clock.systemUTC());
+        var viewer = new org.springframework.mock.web.MockHttpServletRequest();
+        viewer.setAttribute(GateChainInterceptor.IS_REPLAY_VIEWER_ATTRIBUTE, true);
+
+        String masked = json(controller.live(job, 0, viewer).getBody());
+        String unmasked = json(controller.live(job, 0, new org.springframework.mock.web.MockHttpServletRequest())
+                .getBody());
+
+        for (String name : List.of(rule, object, layer, domain, account)) {
+            org.assertj.core.api.Assertions.assertThat(masked).doesNotContain(name);
+            org.assertj.core.api.Assertions.assertThat(unmasked).contains(name);
+        }
+    }
+
     @Test
     void freeTextNamingARegisteredDeviceIsMaskedOnAColdProcess() throws Exception {
         var s = Seeds.generate();

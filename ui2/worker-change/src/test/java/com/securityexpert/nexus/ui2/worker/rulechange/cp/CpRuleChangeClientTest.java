@@ -170,7 +170,7 @@ class CpRuleChangeClientTest {
                 .filter(row -> row.key().equals(key) && !row.gateId().startsWith("rule_change_")).toList();
         Duration bound = TestTimeouts.scaled(Duration.ofSeconds(10));
         CpRuleChangeClient client = client(repository, DOMAIN, new CpRuleChangeClient.Timeouts(bound, bound, bound));
-        CpSession session = new CpSession("not-a-session", false);
+        CpSession session = new CpSession("not-a-session", false, null);
         CpStoredRule copy = CpStoredRule.parse("{\"uid\":\"u\",\"layer\":\"" + layer
                 + "\",\"source\":[],\"destination\":[],\"service\":[],\"action\":\"a\",\"enabled\":true}").orElseThrow();
         List<CpResult<?>> all = List.of(

@@ -69,6 +69,7 @@ class EstatePrincipalColumnSchemaTest {
                 "rule_change_job.cancelled_by", "rule_change_export.exported_by",
                 "rule_change_job.settled_by", "rule_change_approval.approved_by", "rule_change_decision.decided_by",
                 "rule_change_copy_read.read_by",
+                "rule_change_write.created_by", "rule_change_daily_limit.changed_by",
                 "access_path_comparison.created_by", "tufin_rule_query_run.requested_by", "tufin_rule_saved_query.updated_by", "generic_device_check_request.requested_by", "topology_source_read_run.requested_by",
                 "rule_change_vendor_switch.changed_by", "rule_change_target_permission.changed_by",
                 "rule_change_account_permission.changed_by", "rule_change_manager_certificate.authorized_by",

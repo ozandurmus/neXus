@@ -8,7 +8,8 @@ import Typography from "@mui/material/Typography";
 
 import { navigateTo } from "../../app-shell/urlParams";
 import {
-  acceptRuleCertificate, getRuleSettings, listRuleAccounts, setRuleAccount, setRuleSwitch, setRuleTarget, type RuleAccount,
+  acceptRuleCertificate, getRuleSettings, listRuleAccounts, setRuleAccount, setRuleDailyLimit, setRuleJobLimit, setRuleSwitch, setRuleTarget,
+  type RuleAccount,
   type RuleChangeSettings, type RuleManagerSettings,
 } from "../../modules/platform-shared/api";
 import { m3, MONO } from "../../theme/m3Theme";
@@ -72,6 +73,12 @@ function Manager({ manager, admin, busy, save, version }: {
   const [open, setOpen] = useState(false);
   const [target, setTarget] = useState("");
   const [failure, setFailure] = useState<string | null>(null);
+  const [limit, setLimit] = useState<string | null>(null);
+  const typedLimit = Number(limit ?? manager.daily_rule_limit);
+  const limitUsable = Number.isInteger(typedLimit) && typedLimit >= 1 && typedLimit <= 10000;
+  const [jobLimit, setJobLimit] = useState<string | null>(null);
+  const typedJobLimit = Number(jobLimit ?? manager.job_rule_limit);
+  const jobLimitUsable = Number.isInteger(typedJobLimit) && typedJobLimit >= 1 && typedJobLimit <= 100;
   useEffect(() => {
     if (open) listRuleAccounts(manager.device_id).then((l) => setAccounts(l.accounts ?? []), (e) => setFailure(errorText(e)));
   }, [open, manager.device_id, version]);
@@ -114,6 +121,33 @@ function Manager({ manager, admin, busy, save, version }: {
             inputProps={{ maxLength: 255 }} onChange={(e) => setTarget(e.target.value)} />
           <M3Button emphasis="outlined" disabled={busy || !target.trim()}
             onClick={() => save(() => setRuleTarget(manager.device_id, target, true))}>Permit writing</M3Button>
+        </Box>
+      ) : null}
+
+      {manager.daily_rule_limit !== undefined && vendorName(manager.vendor) === "Check Point" ? (
+        <Box sx={row}>
+          <Typography sx={{ ...TYPE.body, minWidth: 260 }}>New rules a day: {manager.daily_rule_limit}</Typography>
+          {admin ? (
+            <>
+              <TextField size="small" type="number" label="New rules a day" value={limit ?? String(manager.daily_rule_limit)}
+                inputProps={{ min: 1, max: 10000 }} onChange={(e) => setLimit(e.target.value)} />
+              <M3Button emphasis="outlined" disabled={busy || !limitUsable || typedLimit === manager.daily_rule_limit}
+                onClick={() => save(() => setRuleDailyLimit(manager.device_id, typedLimit))}>Save the limit</M3Button>
+            </>
+          ) : null}
+        </Box>
+      ) : null}
+      {manager.job_rule_limit !== undefined && vendorName(manager.vendor) === "Check Point" ? (
+        <Box sx={row}>
+          <Typography sx={{ ...TYPE.body, minWidth: 260 }}>Most new rules in one job: {manager.job_rule_limit}</Typography>
+          {admin ? (
+            <>
+              <TextField size="small" type="number" label="Most new rules in one job" value={jobLimit ?? String(manager.job_rule_limit)}
+                inputProps={{ min: 1, max: 100 }} onChange={(e) => setJobLimit(e.target.value)} />
+              <M3Button emphasis="outlined" disabled={busy || !jobLimitUsable || typedJobLimit === manager.job_rule_limit}
+                onClick={() => save(() => setRuleJobLimit(manager.device_id, typedJobLimit))}>Save the job limit</M3Button>
+            </>
+          ) : null}
         </Box>
       ) : null}
 
