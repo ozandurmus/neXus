@@ -42,13 +42,24 @@ test(
 
       const nav = page.getByRole("navigation", { name: "Primary" });
       if (await nav.isVisible()) {
+        // The rail folds to icons between 1100 and 1365 px (the default viewport is 1280 px), so an entry has an
+        // accessible name but no text there: assert the name, which holds folded and open.
+        let entries = nav;
         if (canonicalPath.startsWith("/admin/")) {
           const adminToggle = nav.getByRole("button", { name: "Administration" });
-          if ((await adminToggle.getAttribute("aria-expanded")) === "false") {
+          if ((await adminToggle.getAttribute("aria-haspopup")) === "menu") {
+            // Folded: Administration is a flyout menu outside the rail; the rail button only marks that it holds the page.
+            await expect(nav.locator('[aria-current="page"]')).toHaveCount(0);
+            await expect(adminToggle).toHaveAttribute("aria-current", "true");
+            await adminToggle.click();
+            entries = page.getByRole("menu", { name: "Administration" });
+          } else if ((await adminToggle.getAttribute("aria-expanded")) === "false") {
             await adminToggle.click();
           }
         }
-        await expect(nav.locator('[aria-current="page"]')).toHaveText(expectedRailLabel);
+        const current = entries.locator('[aria-current="page"]');
+        await expect(current).toHaveCount(1);
+        await expect(current).toHaveAccessibleName(expectedRailLabel);
       }
     }
   },
