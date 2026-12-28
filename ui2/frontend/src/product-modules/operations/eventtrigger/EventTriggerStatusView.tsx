@@ -23,6 +23,7 @@ import { EventTriggerKillSwitchControls } from "./EventTriggerKillSwitchControls
 import { EventTriggerLimitsCard } from "./EventTriggerLimitsCard";
 import { EventTriggerTimingCard } from "./EventTriggerTimingCard";
 import { EventTriggerPilotCard } from "./EventTriggerPilotCard";
+import { EventTriggerSilentTrialCard } from "./EventTriggerSilentTrialCard";
 import { EventTriggerReceiverCard } from "./EventTriggerReceiverCard";
 import { EventTriggerSilenceCard } from "./EventTriggerSilenceCard";
 import { EventTriggerRetentionCards } from "./EventTriggerRetentionCard";
@@ -465,6 +466,7 @@ export function EventTriggerStatusBody({ data, now, onChanged }: {
           <EventTriggerPilotCard now={now} />
           <TrafficCard traffic={data.traffic} now={now} />
           <DecisionOutcomesCard outcomes={data.decisionOutcomes} now={now} />
+          <EventTriggerSilentTrialCard trial={data.silentTrial} />
           <Typography sx={{ ...TYPE.body, color: m3.onSurfaceVar }} data-testid="event-trigger-fallback">{data.fallbackMessage}</Typography>
         </Stack>
       }

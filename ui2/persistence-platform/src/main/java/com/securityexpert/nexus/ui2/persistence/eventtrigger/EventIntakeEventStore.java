@@ -145,6 +145,11 @@ public interface EventIntakeEventStore {
     /** Removes at most {@code limit} sessions last heard of before {@code cutoff} that hold no change row; returns how many. */
     int deletePublishSessionsBefore(Instant cutoff, int limit);
 
+    /** Removes at most {@code limit} publish trial results of publishes before {@code cutoff}; returns how many. */
+    default int deletePublishTrialsBefore(Instant cutoff, int limit) {
+        return 0;
+    }
+
     /** The stored summary per source id that has events or a scope. Throws when the database cannot be read. */
     Map<String, SourceSummary> summaries(Instant now);
 

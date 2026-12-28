@@ -1,5 +1,6 @@
 package com.securityexpert.nexus.ui2.service.eventtrigger;
 
+import com.securityexpert.nexus.ui2.persistence.policy.PolicyPublishTrialRepository;
 import com.securityexpert.nexus.ui2.service.eventtrigger.EventTriggerKillSwitchSummarizer.Summary;
 import com.securityexpert.nexus.ui2.service.eventtrigger.EventTriggerOperatorProjection.Projection;
 import java.time.Instant;
@@ -25,6 +26,7 @@ import java.util.Map;
  * @param degradedLookbackLimitedByRetention the stored lookback is longer than the counter retention that is kept, so the read
  *                              was cut to {@code degradedLookbackDays}; the screen says "lookback limited by counter retention"
  * @param degradedLookbackSettingUnreadable the stored setting could not be read and the shipped 7 days apply
+ * @param silentTrial           counts of the silent publish trial, the same masked and unmasked; {@code null} = not known
  */
 public record EventTriggerStatusResponse(
         boolean masked,
@@ -44,7 +46,8 @@ public record EventTriggerStatusResponse(
         int degradedLookbackDays,
         boolean degradedLookbackLimitedByRetention,
         boolean degradedLookbackSettingUnreadable,
-        List<EventTriggerStatusSource.ManagerOption> managerOptions) {
+        List<EventTriggerStatusSource.ManagerOption> managerOptions,
+        PolicyPublishTrialRepository.Summary silentTrial) {
 
     public EventTriggerStatusResponse {
         sources = sources == null ? List.of() : List.copyOf(sources);
@@ -59,7 +62,7 @@ public record EventTriggerStatusResponse(
             DecisionOutcomes decisionOutcomes) {
         this(masked, generatedAt, killSwitch, sourceStatusAvailable, eventSourceConfigured, emptyStateMessage,
                 fallbackMessage, sources, sourcesMore, projection, unitsMore, traffic, receiver, decisionOutcomes, 7, false, false,
-                List.of());
+                List.of(), null);
     }
 
     /** Without decision counts (not measured). */
@@ -68,7 +71,7 @@ public record EventTriggerStatusResponse(
             boolean eventSourceConfigured, String emptyStateMessage, String fallbackMessage, List<SourceRow> sources,
             int sourcesMore, Projection projection, int unitsMore, Traffic traffic, Receiver receiver) {
         this(masked, generatedAt, killSwitch, sourceStatusAvailable, eventSourceConfigured, emptyStateMessage,
-                fallbackMessage, sources, sourcesMore, projection, unitsMore, traffic, receiver, null, 7, false, false, List.of());
+                fallbackMessage, sources, sourcesMore, projection, unitsMore, traffic, receiver, null, 7, false, false, List.of(), null);
     }
 
     /**

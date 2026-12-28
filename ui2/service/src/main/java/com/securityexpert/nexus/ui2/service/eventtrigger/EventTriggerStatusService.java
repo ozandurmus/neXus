@@ -1,5 +1,6 @@
 package com.securityexpert.nexus.ui2.service.eventtrigger;
 
+import com.securityexpert.nexus.ui2.persistence.policy.PolicyPublishTrialRepository;
 import com.securityexpert.nexus.ui2.platform.eventtrigger.EventSilenceDays;
 import com.securityexpert.nexus.ui2.service.eventtrigger.EventTriggerKillSwitch.SettingsSnapshot;
 import com.securityexpert.nexus.ui2.service.eventtrigger.EventTriggerKillSwitchSummarizer.Summary;
@@ -265,7 +266,18 @@ public final class EventTriggerStatusService {
                 lookback.days(),
                 lookback.limitedByRetention(),
                 lookback.settingUnreadable(),
-                mayWrite && !masked ? managerOptionsNow() : List.of());
+                mayWrite && !masked ? managerOptionsNow() : List.of(),
+                silentTrialNow());
+    }
+
+    private PolicyPublishTrialRepository.Summary silentTrialNow() {
+        try {
+            return source.silentTrial();
+        } catch (RuntimeException unreadable) {
+            LOG.log(Level.WARNING, "[EVENT_TRIGGER_STATUS] silent trial counts unreadable ("
+                    + unreadable.getClass().getSimpleName() + "); reporting not known");
+            return null;
+        }
     }
 
     private Map<String, EventTriggerStatusSource.TriggerFacts> triggerFactsNow() {

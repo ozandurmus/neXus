@@ -21,6 +21,7 @@ import com.securityexpert.nexus.ui2.persistence.eventtrigger.JooqEventIntakeRece
 import com.securityexpert.nexus.ui2.persistence.eventtrigger.JooqEventTriggerSettingsRepository;
 import com.securityexpert.nexus.ui2.persistence.eventtrigger.JooqEventTriggerTimingRepository;
 import com.securityexpert.nexus.ui2.persistence.policy.PolicyEventTriggerRepository;
+import com.securityexpert.nexus.ui2.persistence.policy.PolicyPublishTrialRepository;
 import com.securityexpert.nexus.ui2.platform.eventtrigger.EventTriggerTiming;
 import com.securityexpert.nexus.ui2.service.eventintake.receiver.DirectSyslogReceiver.IntakeSink;
 import com.securityexpert.nexus.ui2.service.eventintake.receiver.DirectSyslogReceiverRuntime;
@@ -157,12 +158,15 @@ public class EventIntakeReceiverConfiguration {
     public EventTriggerStatusSource directSyslogEventTriggerStatusSource(
             EventIntakeReceiverService service, ObjectProvider<Clock> clock, ObjectProvider<EventIntakeEventStore> events,
             ObjectProvider<EventIntakeCounterStore> counters, ObjectProvider<EventTriggerSilenceSettingsService> silence,
-            ObjectProvider<PolicyEventTriggerRepository> policies, ObjectProvider<DeviceRepository> devices) {
+            ObjectProvider<PolicyEventTriggerRepository> policies, ObjectProvider<DeviceRepository> devices,
+            ObjectProvider<PolicyPublishTrialRepository> trials) {
         // The DEGRADED lookback is the operator setting (V389); without the settings service the shipped 7 days apply.
         EventTriggerSilenceSettingsService settings = silence.getIfAvailable();
         var source = new DirectSyslogEventTriggerStatusSource(
                 service, clock.getIfAvailable(Clock::systemUTC), events.getIfAvailable(), counters.getIfAvailable(),
                 settings == null ? () -> EffectiveDegradedLookback.SHIPPED : settings::effectiveDegradedLookback);
+        PolicyPublishTrialRepository trial = trials.getIfAvailable();
+        if (trial != null) source.withSilentTrial(trial::summary);
         PolicyEventTriggerRepository repository = policies.getIfAvailable();
         if (repository == null) return source;
         DeviceRepository names = devices.getIfAvailable();

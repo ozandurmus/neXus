@@ -161,3 +161,4 @@ rule_change_rehearsal_fact	policy	OWNED	service	V474; granted through the module
 device_inventory_change	devices	OWNED	service,inventory,worker_general	V477; granted by its own migration; written in the transaction that stores a device read
 policy_publish_session	platform-shared	OWNED	service	V479; granted through the module grant function; written by the syslog receiver in the service
 policy_publish_change	platform-shared	OWNED	service	V479; granted through the module grant function; written by the syslog receiver in the service
+policy_publish_trial	platform-shared	OWNED	service	V480; granted through the module grant function; written by the publish trial runner in the service

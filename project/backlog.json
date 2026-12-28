@@ -1133,6 +1133,15 @@
       "priority": "P2",
       "target": "",
       "note": ""
+    },
+    {
+      "id": "tdb_recurring_4c102c597ebe",
+      "category": "technical_debt",
+      "title": "TDB-P1: Palo Alto rule change jobs stop before the lock: the Panorama change-summary answer is read against an assumed shape that a real manager does not match (link to the 3 jobs not yet confirmed from live data)",
+      "status": "planned",
+      "priority": "P1",
+      "target": "",
+      "note": ""
     }
   ]
 }
