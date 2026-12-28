@@ -176,6 +176,34 @@ class PanRunDriverTest {
         }
     }
 
+    // ---- the change summary as plain text -------------------------------------------------------------------------
+
+    @Test
+    void aBlankTextChangeSummaryStopsTheRunBeforeTheLock() {
+        restartSimulator(textSummary());
+
+        run(job("job-1", Action.DISABLE, "rule-b"));
+
+        assertEquals("NO_CLEAR_ANSWER_TO_A_READ", records.reasons.get(records.reasons.size() - 1));
+        assertEquals(List.of(), changingRequests());
+    }
+
+    @Test
+    void aTextChangeSummaryThatListsTheGroupStopsTheRunBeforeTheLock() {
+        restartSimulator(textSummary());
+        panorama.administrator("other-admin").set(DG, PanoramaSimulator.PRE, "rule-e", "<action>deny</action>");
+
+        run(job("job-1", Action.DISABLE, "rule-b"));
+
+        assertEquals("DEVICE_GROUP_PENDING_CHANGES", records.reasons.get(records.reasons.size() - 1));
+        assertEquals(List.of(), changingRequests());
+    }
+
+    private static PanBehaviour textSummary() {
+        return new PanBehaviour(BEHAVIOUR.lockStops(), BEHAVIOUR.commitCarries(), BEHAVIOUR.recreatedUuid(),
+                PanBehaviour.ChangeSummary.DEVICE_GROUPS_AS_TEXT, BEHAVIOUR.candidateMarks(), 1024);
+    }
+
     // ---- what is skipped ------------------------------------------------------------------------------------------
 
     @Test

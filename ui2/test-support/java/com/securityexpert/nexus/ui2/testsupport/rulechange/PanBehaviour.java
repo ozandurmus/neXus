@@ -10,7 +10,8 @@ import java.util.List;
  * @param lockStops        what our configuration lock on a device group stops
  * @param commitCarries    what a partial commit for our account and one device group takes with it
  * @param recreatedUuid    the UUID of a rule set again after its deletion (P8)
- * @param changeSummary    whether {@code show config list change-summary} names the administrators
+ * @param changeSummary    the shape of {@code show config list change-summary}: elements, with or without the
+ *                         administrators, or the plain text a real Panorama answered (2026-12-28), which names none
  * @param candidateMarks   whether changed entries of the candidate carry {@code admin}, {@code dirtyId} and {@code time}
  * @param descriptionLimit longest rule description Panorama accepts
  */
@@ -30,7 +31,7 @@ public record PanBehaviour(LockStops lockStops, CommitCarries commitCarries, Rec
     }
 
     public enum ChangeSummary {
-        DEVICE_GROUPS_ONLY, DEVICE_GROUPS_AND_ADMINISTRATORS
+        DEVICE_GROUPS_ONLY, DEVICE_GROUPS_AND_ADMINISTRATORS, DEVICE_GROUPS_AS_TEXT
     }
 
     public enum CandidateMarks {
