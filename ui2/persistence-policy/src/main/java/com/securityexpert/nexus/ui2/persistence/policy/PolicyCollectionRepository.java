@@ -360,6 +360,12 @@ public class PolicyCollectionRepository {
         if (!request.jobId().isEmpty() && tx.inTransaction(db -> !db.fetch(
                 "select job_id from cp_policy_domain_run where job_id={0} and source_id={1} and domain_ref={2}",
                 request.jobId(), request.sourceId(), domain).isEmpty())) return true;
+        // A stamp made since this job was submitted is its own (one job per source at a time): the job was put back before
+        // it read the domain, so its stamp must not throttle it when it starts again.
+        if (request.throttledAutomatic() && !request.jobId().isEmpty() && tx.inTransaction(db -> !db.fetch(
+                "select j.job_id from jobs j join policy_collection_domain d on d.attempted_at >= j.submitted_at "
+                    + "where j.job_id={0} and d.source_id={1} and d.domain_ref={2}",
+                request.jobId(), request.sourceId(), domain).isEmpty())) return true;
         return beginDomain(request.sourceId(), domain, request.throttledAutomatic());
     }
     public Optional<DomainRun> domainForRequest(Request request, String domain) {

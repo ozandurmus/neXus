@@ -39,6 +39,10 @@ public final class PolicyCollectionJobExecutor {
             java.util.function.Function<String, com.securityexpert.nexus.ui2.worker.transcript.JobLiveRecorder.Sink> sinks) {
         liveEvents = sinks; return this;
     }
+    private java.util.function.BooleanSupplier releaseStop =
+        com.securityexpert.nexus.ui2.worker.transport.EndpointRuntime::stoppedByRelease;
+    /** Tests only: whether a wait met by the running read comes from a release. */
+    PolicyCollectionJobExecutor withReleaseStop(java.util.function.BooleanSupplier stop) { releaseStop = stop; return this; }
     private final ObjectMapper json = new ObjectMapper();
 
     public PolicyCollectionJobExecutor(JobLeaseRepository leases, JobStepAttemptRepository attempts,
@@ -179,8 +183,9 @@ public final class PolicyCollectionJobExecutor {
                     : panorama.backfillConfigLog(run.get(), request.get().withLease(epoch), lease);
                 return finish(jobId, epoch, attempt, null, reason, !reason.isEmpty());
             } catch (Exception incomplete) {
-                com.securityexpert.nexus.ui2.worker.transport.EndpointRuntime.rethrow(incomplete);
-                String reason = PolicyCollectionTrace.reason(incomplete);
+                boolean stoppedAgain = stoppedByASecondRelease(jobId, epoch, incomplete);
+                if (!stoppedAgain) com.securityexpert.nexus.ui2.worker.transport.EndpointRuntime.rethrow(incomplete);
+                String reason = stoppedAgain ? secondReleaseReason() : PolicyCollectionTrace.reason(incomplete);
                 if (reason.endsWith(": LEASE_LOST")) return new JobOutcome.ZombieStopped();
                 return finish(jobId, epoch, attempt, null, reason, true);
             }
@@ -224,8 +229,10 @@ public final class PolicyCollectionJobExecutor {
             if (!drop.isEmpty()) return finish(jobId, epoch, attempt, latest[0], reason.isEmpty() ? drop : drop + "; " + reason, true);
             return finish(jobId, epoch, attempt, latest[0], reason, false);
         } catch (Exception incomplete) {
-            com.securityexpert.nexus.ui2.worker.transport.EndpointRuntime.rethrow(incomplete);
-            String reason = PolicyCollectionTrace.reason(incomplete);
+            // A wait leaves here and the claim loop puts the job back; a second release ends it instead.
+            boolean stoppedAgain = stoppedByASecondRelease(jobId, epoch, incomplete);
+            if (!stoppedAgain) com.securityexpert.nexus.ui2.worker.transport.EndpointRuntime.rethrow(incomplete);
+            String reason = stoppedAgain ? secondReleaseReason() : PolicyCollectionTrace.reason(incomplete);
             if (reason.endsWith(": LEASE_LOST")) return new JobOutcome.ZombieStopped();
             try { recordRun(jobId, epoch, request.get(), run.get().vendor(), runStarted); }
             catch (RuntimeException unrecorded) {
@@ -239,7 +246,7 @@ public final class PolicyCollectionJobExecutor {
             }
             if (!held.isEmpty()) com.securityexpert.nexus.ui2.worker.transcript.JobTranscriptScope.add("job", "note",
                 "POLICY_RULE_DROP_HELD_NOT_PUBLISHED packages=" + held.size());
-            return finish(jobId, epoch, attempt, latest[0], reason, PolicyCollectionTrace.fatal(incomplete));
+            return finish(jobId, epoch, attempt, latest[0], reason, stoppedAgain || PolicyCollectionTrace.fatal(incomplete));
         }
     }
 
@@ -289,6 +296,27 @@ public final class PolicyCollectionJobExecutor {
 
     static final int RUN_RECORD_STEP = -10_000;
     static final int REJECT_RECORD_STEP = -20_000;
+    static final int RELEASE_REQUEUE_STEP = -30_000;
+
+    /**
+     * A release puts a running read back into the queue once: the first stop writes a ledgered step row and answers false,
+     * a later stop of the same job (any lease epoch) answers true. A wait for a busy endpoint is not a release.
+     */
+    private boolean stoppedByASecondRelease(String jobId, long epoch, Throwable error) {
+        while (error != null && !(error instanceof com.securityexpert.nexus.ui2.worker.transport.EndpointRuntime.AdmissionWait))
+            error = error.getCause();
+        if (error == null || !releaseStop.getAsBoolean()) return false;
+        if (!attempts.findByJobAndStep(jobId, RELEASE_REQUEUE_STEP).isEmpty()) return true;
+        step(jobId, epoch, RELEASE_REQUEUE_STEP, "POLICY_RELEASE_REQUEUE", null);
+        return false;
+    }
+
+    /** An existing closed reason code (INTERRUPTED), so the screens and the masked view keep their words. */
+    private static String secondReleaseReason() {
+        String reason = PolicyCollectionTrace.formatFailure(null, null, "stopped-by-a-second-release", "INTERRUPTED");
+        com.securityexpert.nexus.ui2.worker.transcript.JobTranscriptScope.add("job", "note", reason);
+        return reason;
+    }
 
     /**
      * Durable per-run record for judging the changed-only trial, as ledgered step rows (no schema change):

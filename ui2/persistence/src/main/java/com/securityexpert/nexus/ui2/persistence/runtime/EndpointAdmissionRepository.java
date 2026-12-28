@@ -145,6 +145,14 @@ public final class EndpointAdmissionRepository {
         return transaction("endpoint_owner_check", db -> validOwner(db, owner, true));
     }
 
+    /** Whether a release is draining the module of this job or its effective owner: the predicate the claim statement uses. */
+    public boolean drainRequested(Owner owner) {
+        return transaction("endpoint_owner_check", db -> !db.fetch("select j.job_id from jobs j "
+            + "join module_runtime_control m on m.module=ui2_job_module(j.capability_id) "
+            + "join module_runtime_control r on r.module=m.effective_owner "
+            + "where j.job_id={0} and (m.drain_requested or r.drain_requested)", owner.jobId()).isEmpty());
+    }
+
     /**
      * Resume grace after a defer (V263): thirty minutes past the later of the admitted window's end and now, never more
      * than two hours past the admitted window's end (PO 2026-11-23: a scheduled backup admitted in the backup window
@@ -158,14 +166,15 @@ public final class EndpointAdmissionRepository {
 
     /**
      * Returns a claimed job that crossed no mutation boundary to REQUESTED (drain yield or admission contention) without
-     * consuming retry budget; it stays claimable after its window closes for the bounded resume grace.
+     * consuming retry budget; it stays claimable after its window closes for the bounded resume grace. A job whose
+     * cancellation was requested is never put back: it stays where it is and the claim loop ends it CANCELLED.
      */
     public void defer(String job, long epoch) {
         transaction("admission_wait", db -> {
             int deferred = db.execute("update jobs set state='REQUESTED',admission_not_before=now()+interval '10 seconds',admission_deferrals=admission_deferrals+1,"
                 + "resume_eligible_until=" + RESUME_ELIGIBLE_UNTIL_SQL + ","
                 + "lease_worker_id=null,lease_expires_at=null where job_id={0} and lease_epoch={1} "
-                + "and state in ('CLAIMED','EXECUTING') and not exists(select 1 from job_step_attempt a "
+                + "and state in ('CLAIMED','EXECUTING') and not cancel_requested and not exists(select 1 from job_step_attempt a "
                 + "where a.job_id=jobs.job_id and a.lease_epoch=jobs.lease_epoch and a.mutation_boundary_crossed)", job, epoch);
             if (deferred == 1) {
                 db.execute("update discovery_run set state='REQUESTED',started_at=null where run_id=(select target_ref from jobs "

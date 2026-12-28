@@ -11,6 +11,8 @@ import com.securityexpert.nexus.ui2.persistence.runtime.EndpointAdmissionReposit
 /** Admission surrounds transports, never commands or credential resolution as an alternative path. */
 public final class EndpointRuntime implements AutoCloseable {
     private static volatile EndpointAdmissionRepository repository;
+    /** Set once, by a stopping policy worker whose running read did not finish inside the drain window. */
+    private static volatile boolean releaseStopping;
     private static final ThreadLocal<EndpointRuntime> ACTIVE = new ThreadLocal<>();
     private static final ScheduledExecutorService HEARTBEATS = Executors.newSingleThreadScheduledExecutor(r -> {
         Thread thread = new Thread(r, "endpoint-heartbeat"); thread.setDaemon(true); return thread;
@@ -36,7 +38,7 @@ public final class EndpointRuntime implements AutoCloseable {
     private EndpointRuntime(Owner owner) { this.owner = owner; previous = ACTIVE.get(); ACTIVE.set(this); }
     public static void install(EndpointAdmissionRepository value) { repository = Objects.requireNonNull(value); }
     /** Tests only: undo {@link #install} so a mocked repository never leaks into another test in the same JVM. */
-    static void uninstallForTest() { repository = null; }
+    static void uninstallForTest() { repository = null; releaseStopping = false; }
     public static EndpointRuntime open(Owner owner) { return new EndpointRuntime(owner); }
     public static EndpointRuntime current() { return ACTIVE.get(); }
     public static AutoCloseable attach(EndpointRuntime scope) {
@@ -53,7 +55,21 @@ public final class EndpointRuntime implements AutoCloseable {
     }
     public static void checkCommand() {
         var scope = ACTIVE.get();
-        if (scope != null && "POLICY".equals(scope.owner.purpose()) && !repository.openingAllowed(scope.owner)) throw new AdmissionWait();
+        if (scope != null && "POLICY".equals(scope.owner.purpose())
+                && (releaseStopping || !repository.openingAllowed(scope.owner))) throw new AdmissionWait();
+    }
+    /** From here on every policy command of this stopping process meets {@link AdmissionWait}, so its read is put back. */
+    public static void stopPolicyReadsForRelease() { releaseStopping = true; }
+    /**
+     * Whether the current job's {@link AdmissionWait} comes from a release (this process is stopping, or the job's module
+     * or its owner is draining) and not from a busy endpoint. Unreadable counts as not a release.
+     */
+    public static boolean stoppedByRelease() {
+        var scope = ACTIVE.get();
+        if (releaseStopping) return true;
+        if (scope == null || repository == null || scope.owner.jobId() == null) return false;
+        try { return repository.drainRequested(scope.owner); }
+        catch (IllegalStateException unavailable) { return false; }
     }
     /**
      * Read-only purposes whose multi-unit jobs yield to a deploy drain at a unit boundary (deploy-freeze Phase 1,

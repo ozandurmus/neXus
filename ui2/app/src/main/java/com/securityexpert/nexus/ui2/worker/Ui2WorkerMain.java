@@ -1065,7 +1065,8 @@ public final class Ui2WorkerMain {
             health.markDraining();
             loop.requestStop();
             executor.shutdown();
-            try { executor.awaitTermination(drainSeconds, java.util.concurrent.TimeUnit.SECONDS); }
+            try { awaitPolicyRead(executor, drainSeconds, POLICY_PUT_BACK_SECONDS,
+                    com.securityexpert.nexus.ui2.worker.transport.EndpointRuntime::stopPolicyReadsForRelease); }
             catch (InterruptedException interrupted) { Thread.currentThread().interrupt(); }
             finally {
                 heartbeat.shutdownNow();
@@ -1073,6 +1074,20 @@ public final class Ui2WorkerMain {
                 finally { pool.close(); }
             }
         }, "policy-drain"));
+    }
+
+    /** Added to the 840 s drain window, this stays inside the policy pod's 900 s grace period. */
+    static final long POLICY_PUT_BACK_SECONDS = 30;
+
+    /**
+     * A stopping policy worker lets its running read finish inside the drain window; a read still running then is told to
+     * stop at its next command, so the claim loop puts it back into the queue instead of losing it with the process.
+     */
+    static void awaitPolicyRead(java.util.concurrent.ExecutorService claims, long drainSeconds, long putBackSeconds,
+            Runnable stopReads) throws InterruptedException {
+        if (claims.awaitTermination(drainSeconds, java.util.concurrent.TimeUnit.SECONDS)) return;
+        stopReads.run();
+        claims.awaitTermination(putBackSeconds, java.util.concurrent.TimeUnit.SECONDS);
     }
 
     private static com.securityexpert.nexus.ui2.worker.backup.BackupClaimAuthorization backupClaimAuthorization(
