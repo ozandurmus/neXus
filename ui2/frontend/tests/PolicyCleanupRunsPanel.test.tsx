@@ -4,6 +4,7 @@ import { ThemeProvider } from "@mui/material/styles";
 import { m3Theme } from "../src/theme/m3Theme";
 import { PolicyCleanupRunsPanel } from "../src/product-modules/policy/PolicyCleanupRunsPanel";
 import { SCHEDULE_EXTENSION_NOTICE } from "../src/product-modules/policy/policyInsightActions";
+import { ItemReason } from "../src/product-modules/policy/PolicySavedProposals";
 
 const RUN = "aaaaaaaa-2222-4333-8444-555555555555";
 const header = { runId: RUN, flow: "UNUSED", runState: "OPEN", thresholdDays: 90, waitDays: 7, createdAt: "2026-12-01T10:00:00Z", createdBy: "USR-1" };
@@ -417,6 +418,29 @@ it("shows withheld values of a masked view", async () => {
   const table = await screen.findByRole("table", { name: "Planned rules" });
   expect(within(table).getAllByText(hidden)).toHaveLength(2);
   expect(screen.getByText("Reason given: reason present")).toBeInTheDocument();
+});
+
+it("shows a long planned list short, with its count, until asked for", async () => {
+  const source = Array.from({ length: 300 }, (_, i) => i < 150 ? `192.0.2.${i}/32` : `198.51.100.${i - 150}/32`);
+  mount(uploaded({ phase: "WAITING_OBSERVATION", uploadedPlan: { ...uploadedPlan,
+    plannedRules: [{ position: 1, source, destination: ["203.0.113.10/32"], service: ["tcp/443"] }] } }));
+  await open();
+  const table = await screen.findByRole("table", { name: "Planned rules" });
+  expect(table).toHaveTextContent("192.0.2.11/32");
+  expect(table).not.toHaveTextContent("192.0.2.12/32");
+  fireEvent.click(within(table).getByRole("button", { name: "Show all 300 source of planned rule 1" }));
+  expect(table).toHaveTextContent("198.51.100.149/32");
+  fireEvent.click(within(table).getByRole("button", { name: "Show fewer source of planned rule 1" }));
+  expect(table).not.toHaveTextContent("192.0.2.12/32");
+});
+
+it("shows a narrowing plan in a saved proposal short until asked for, and a reason whole", () => {
+  const plan = `Rule 1: source ${"192.0.2.10, ".repeat(300)}192.0.2.99; destination 203.0.113.10; service tcp/443`;
+  const { container } = render(<><ItemReason text="Synthetic reason for the test" /><ItemReason text={plan} /></>);
+  expect(container).toHaveTextContent("Synthetic reason for the test");
+  expect(container).not.toHaveTextContent("192.0.2.99");
+  fireEvent.click(screen.getByRole("button", { name: /^Show all .* characters$/ }));
+  expect(container).toHaveTextContent("192.0.2.99");
 });
 
 it("opens the run it is asked to show", async () => {

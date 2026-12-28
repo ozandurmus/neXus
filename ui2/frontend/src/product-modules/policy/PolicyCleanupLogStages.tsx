@@ -20,6 +20,7 @@ import {
   type CleanupPlannedRule, type CleanupRunAnswer, type CleanupRunDetail, type CleanupUploadedPlan,
 } from "./policyCleanupRunApi";
 import { UNOBSERVED_COMBINATIONS_WARNING } from "./policyInsightActions";
+import { Entries } from "./PolicyRuleTable";
 import { logDaysWords, reasonWords } from "./PolicyRuleTightening";
 
 export const isLogFlow = (flow: CleanupFlow) => flow === "LOG_FINDINGS" || flow === "NARROWING";
@@ -179,8 +180,10 @@ function PlannedRules({ rules }: { readonly rules: CleanupPlannedRule[] }) {
           {rules.map((r) => (
             <TableRow key={r.position}>
               <TableCell>{r.position}</TableCell>
-              {[r.source, r.destination, r.service].map((cell, i) => (
-                <TableCell key={i} sx={{ overflowWrap: "anywhere", verticalAlign: "top" }}>{listWords(cell ?? [])}</TableCell>
+              {([["source", r.source], ["destination", r.destination], ["service", r.service]] as const).map(([word, cell]) => (
+                <TableCell key={word} sx={{ overflowWrap: "anywhere", verticalAlign: "top" }}>
+                  {cell?.length ? <Entries values={cell} label={`${word} of planned rule ${r.position}`} /> : "-"}
+                </TableCell>
               ))}
             </TableRow>
           ))}
