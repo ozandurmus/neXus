@@ -199,9 +199,9 @@ final class PolicyRulesXlsx {
         return dates.changed() != null && dates.changeIsAddition() ? text(dates.changed()) + " (first seen by a collection)" : UNKNOWN;
     }
 
-    /** The last real change after the creation; empty for none, UNKNOWN when the history that would tell could not be read. */
+    /** The last real change after the creation; empty for none, UNKNOWN when no date is known or the history that would tell could not be read. */
     static String lastChanged(RuleReferenceDates.Dates dates) {
-        if (dates == null) return UNKNOWN;
+        if (dates == null || dates.at() == null) return UNKNOWN;
         if (RuleReferenceDates.CHANGED.equals(dates.kind())) return text(dates.changed());
         return dates.historyUnreadable() ? UNKNOWN : "";
     }

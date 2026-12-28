@@ -130,7 +130,7 @@ class PolicyRulesXlsxTest {
         assertEquals(List.of("2026-05-02T12:30:00Z (first seen by a collection)", ""), cells(dates(null, false, CHANGED, true, false)));
         assertEquals(List.of("UNKNOWN", "2026-05-02T12:30:00Z"), cells(dates(null, false, CHANGED, false, false)));
         assertEquals(List.of("2026-03-01T10:00:00Z", "UNKNOWN"), cells(dates(CREATED, false, null, false, true)));
-        assertEquals(List.of("UNKNOWN", ""), cells(RuleReferenceDates.Dates.UNKNOWN));
+        assertEquals(List.of("UNKNOWN", "UNKNOWN"), cells(dates(null, false, null, false, false)));
         assertEquals(List.of("UNKNOWN", "UNKNOWN"), cells(null));
     }
 
