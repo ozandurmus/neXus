@@ -8,6 +8,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.locks.ReentrantLock;
@@ -83,6 +84,7 @@ public final class TopologyService {
     private final InterfaceNameSource interfaceNames;
     private final SwitchTopologySource switches;
     private final FabricTopologySource fabrics;
+    private final Set<String> passiveSiteNameParts;
     private final SecureRandom random = new SecureRandom();
     private final ReentrantLock rebuildLock = new ReentrantLock();
     private final AtomicReference<TopologyGraph> current = new AtomicReference<>();
@@ -111,6 +113,13 @@ public final class TopologyService {
     public TopologyService(DeviceRepository devices, DeviceInventoryRepository inventory, TopologyRepository repository,
             Clock clock, ManagementVsSource managementVs, InterfaceNameSource interfaceNames,
             SwitchTopologySource switches, FabricTopologySource fabrics) {
+        this(devices, inventory, repository, clock, managementVs, interfaceNames, switches, fabrics, Set.of());
+    }
+
+    public TopologyService(DeviceRepository devices, DeviceInventoryRepository inventory, TopologyRepository repository,
+            Clock clock, ManagementVsSource managementVs, InterfaceNameSource interfaceNames,
+            SwitchTopologySource switches, FabricTopologySource fabrics, Set<String> passiveSiteNameParts) {
+        this.passiveSiteNameParts = Set.copyOf(passiveSiteNameParts);
         this.fabrics = Objects.requireNonNull(fabrics, "fabrics");
         this.switches = Objects.requireNonNull(switches, "switches");
         this.managementVs = Objects.requireNonNull(managementVs, "managementVs");
@@ -166,7 +175,8 @@ public final class TopologyService {
             TopologyGraph graph = TopologyBuilder.build(new TopologyInput(snapshotId, builtAt, facts,
                     repository.listOverrides(), salt, loadManagementVs(builtAt),
                     candidates.stream().anyMatch(d -> TopologyInput.VENDOR_CISCO_ASA.equals(d.vendorHint()))
-                            ? loadInterfaceNames() : Map.of(), switchFacts, fabricFacts));
+                            ? loadInterfaceNames() : Map.of(), switchFacts, fabricFacts))
+                    .withPassiveSite(passiveSiteNameParts);
             long millis = (System.nanoTime() - started) / 1_000_000;
             var header = new TopologyRepository.SnapshotHeader(snapshotId, builtAt, actorFingerprint,
                     graph.fingerprints(), graph.counts(), 0, millis);

@@ -215,6 +215,47 @@ class PathEngineFabricTest {
     }
 
     @Test
+    void aRedirectAddressHeldByBothSitesLeadsToTheMainFirewallAndSaysSo() {
+        List<String> both = new ArrayList<>(serviceFirewalls());
+        both.add(serviceFirewall("dev-j06", "FW-BRAVO-02-ODM"));
+        TopologyGraph g = graph(both, redirecting("192.0.2.10")).withPassiveSite(Set.of("odm"));
+        PathResult r = run(g, WEB_TO_APP);
+        PathResult.Branch branch = r.branches().get(0);
+        assertEquals(List.of("dev-apic", "dev-b02", "dev-apic"), devices(g, branch), branch.termination());
+        assertTrue(branch.hops().get(0).caveats().contains(PASSIVE_SITE_HOLDER_LEFT_OUT));
+        assertTrue(r.caveats().contains(PASSIVE_SITE_HOLDER_LEFT_OUT));
+        assertEquals(ALLOWED, r.verdict());
+        assertFalse(r.plain());
+        assertTrue(r.executiveSummary().headline().startsWith("Assuming the passive site carries no traffic: "));
+        assertEquals(PathReasons.SYMMETRIC, branch.returnPath().status());
+    }
+
+    @Test
+    void twoMainFirewallsBesideAPassiveOneStayAmbiguousAndAPassiveOneAloneIsUsed() {
+        List<String> three = new ArrayList<>(serviceFirewalls());
+        three.add(serviceFirewall("dev-j06", "FW-JULIET-06"));
+        three.add(serviceFirewall("dev-z09", "FW-ZULU-09-ODM"));
+        PathResult ambiguous = run(graph(three, redirecting("192.0.2.10")).withPassiveSite(Set.of("odm")), WEB_TO_APP);
+        assertEquals(FABRIC_REDIRECT_BINDING_AMBIGUOUS, ambiguous.branches().get(0).termination());
+        assertEquals(UNKNOWN, ambiguous.verdict());
+
+        TopologyGraph alone = graph(List.of(serviceFirewall("dev-b02", "FW-BRAVO-02-ODM")), redirecting("192.0.2.10"));
+        PathResult only = run(alone.withPassiveSite(Set.of("odm")), WEB_TO_APP);
+        assertFalse(only.caveats().contains(PASSIVE_SITE_HOLDER_LEFT_OUT));
+        assertEquals(PathResultView.body(run(alone, WEB_TO_APP)), PathResultView.body(only));
+    }
+
+    @Test
+    void withNoNamePartsARedirectHeldByBothSitesAnswersAsBefore() {
+        List<String> both = new ArrayList<>(serviceFirewalls());
+        both.add(serviceFirewall("dev-j06", "FW-BRAVO-02-ODM"));
+        TopologyGraph g = graph(both, redirecting("192.0.2.10"));
+        PathResult off = run(g.withPassiveSite(Set.of()), WEB_TO_APP);
+        assertEquals(FABRIC_REDIRECT_BINDING_AMBIGUOUS, off.branches().get(0).termination());
+        assertEquals(PathResultView.body(run(g, WEB_TO_APP)), PathResultView.body(off));
+    }
+
+    @Test
     void whatIsNotModelledEndsTheWalkWithItsOwnReason() {
         assertEquals(FABRIC_REDIRECT_DIRECTION_UNPROVEN, ending(redirecting("192.0.2.10"),
                 PathQuery.of("192.0.2.100", "192.0.2.70", "tcp", 443)));

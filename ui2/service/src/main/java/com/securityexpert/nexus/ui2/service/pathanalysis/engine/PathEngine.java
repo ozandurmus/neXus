@@ -92,6 +92,10 @@ import com.securityexpert.nexus.ui2.service.report.Freshness;
  * destination on evidence that is complete and fresh, the fabric is set aside and the answer carries the assumption. Any
  * other stop of the fabric keeps it: unknown is not absence. The return walk starts by the same rule.</p>
  *
+ * <p><b>The passive site carries no traffic</b> (PO 2026-12-28). Where one address, or the source segment, is held by
+ * units of both sites, those of the passive site are left out before the rules above run, and the hop or answer carries
+ * {@code PASSIVE_SITE_HOLDER_LEFT_OUT}. A walk that is or has been on a passive unit is not changed.</p>
+ *
  * <p><b>Bounds.</b> Hop limit, loop detection on (unit, packet), a work budget counting unit visits forward and back.
  * Bad data never throws: an unexpected failure is {@code UNKNOWN (ENGINE_DATA_ERROR)} with no detail, so no value can
  * leak through an exception message.</p>
@@ -120,6 +124,10 @@ public final class PathEngine {
     // ---- steps: what one route does with a packet at one unit --------------------------------------------------------
 
     private sealed interface Step {
+        /** A holder of the next hop was left out because it stands at the passive site. */
+        default boolean passiveLeftOut() {
+            return false;
+        }
     }
 
     private record Deliver(Attachment on) implements Step {
@@ -128,13 +136,20 @@ public final class PathEngine {
     private record Exit(Optional<Attachment> via) implements Step {
     }
 
-    private record Forward(Node next, Optional<Attachment> egress, Optional<Attachment> ingress) implements Step {
+    private record Forward(Node next, Optional<Attachment> egress, Optional<Attachment> ingress, boolean passiveLeftOut)
+            implements Step {
+        Forward(Node next, Optional<Attachment> egress, Optional<Attachment> ingress) {
+            this(next, egress, ingress, false);
+        }
     }
 
     private record Drop() implements Step {
     }
 
-    private record Stop(String reason, Optional<Attachment> egress) implements Step {
+    private record Stop(String reason, Optional<Attachment> egress, boolean passiveLeftOut) implements Step {
+        Stop(String reason, Optional<Attachment> egress) {
+            this(reason, egress, false);
+        }
     }
 
     /** One hop record with the step its route takes; {@code redirected} when a fabric redirect chose the step. */
@@ -185,6 +200,10 @@ public final class PathEngine {
         private boolean truncated;
         /** Equally specific unjoined source segments: every candidate is traced, a verdict only when they all agree. */
         private boolean candidatesMustAgree;
+        /** A candidate for the start was left out because it stands at the passive site. */
+        private boolean ingressPassiveLeftOut;
+        /** The same for the return walk of the branch being judged. */
+        private boolean replyPassiveLeftOut;
         /** Forward hops that a redirect left, by hop instance. */
         private final Map<Hop, Detour> detours = new java.util.IdentityHashMap<>();
 
@@ -282,10 +301,11 @@ public final class PathEngine {
                 found.sort(Comparator.comparing((Start st) -> st.node().nodeId()));
                 List<Start> aside = fabricsWithoutRoute(found);
                 found.removeAll(aside);
+                ingressPassiveLeftOut = leaveOutPassive(found, st -> st.node().nodeId());
                 List<SetAside> setAside = aside.stream().map(st -> setAside(st.node(), st.ingress())).toList();
                 List<IngressCandidate> candidates = found.stream().map(st -> candidate(st.node(), st.ingress())).toList();
                 // With a fabric set aside, only the segments of what remains can still be in doubt.
-                boolean unjoined = aside.isEmpty() ? longest.size() > 1
+                boolean unjoined = aside.isEmpty() && !ingressPassiveLeftOut ? longest.size() > 1
                         : found.stream().map(st -> st.ingress().orElseThrow().segmentId()).distinct().count() > 1;
                 if (unjoined) {
                     // Equally specific segments that were never joined (duplicate private prefix, design §4): which one
@@ -314,7 +334,7 @@ public final class PathEngine {
                 Optional<Attachment> via = Optional.empty();
                 boolean exits = false;
                 for (InventoryRoute route : lookup.routes()) {
-                    if (step(node, route, source) instanceof Exit exit) {
+                    if (step(node, route, source, false) instanceof Exit exit) {
                         exits = true;
                         via = exit.via();
                         break;
@@ -330,6 +350,7 @@ public final class PathEngine {
                 found.add(new Start(node, via));
             }
             found.sort(Comparator.comparing((Start st) -> st.node().nodeId()));
+            ingressPassiveLeftOut = leaveOutPassive(found, st -> st.node().nodeId());
             List<IngressCandidate> candidates = found.stream().map(st -> candidate(st.node(), st.ingress())).toList();
             if (found.isEmpty()) {
                 return new Ingress(INFERRED, INGRESS_NOT_FOUND, List.of());
@@ -339,6 +360,14 @@ public final class PathEngine {
             }
             starts.addAll(found);
             return new Ingress(INFERRED, "RESOLVED", candidates);
+        }
+
+        /** Candidates of both sites: the passive ones are removed; candidates of one site only stay as they are. */
+        private <T> boolean leaveOutPassive(List<T> found, Function<T, String> nodeId) {
+            if (found.stream().allMatch(c -> graph.passiveSite(nodeId.apply(c)))) {
+                return false;
+            }
+            return found.removeIf(c -> graph.passiveSite(nodeId.apply(c)));
         }
 
         private static IngressCandidate candidate(Node node, Optional<Attachment> on) {
@@ -364,7 +393,7 @@ public final class PathEngine {
             }
             Tuple tuple = new Tuple(query.source(), query.destination(), query.protocol(), query.destinationPort());
             return found.stream().filter(st -> provenNoRoute(st.node(), host(tuple.destination()))
-                    && evaluate(st.node(), st.ingress(), tuple, 1, false, false).stream()
+                    && evaluate(st.node(), st.ingress(), tuple, 1, false, false, false).stream()
                             .allMatch(c -> c.step() instanceof Stop stop && NO_ROUTE.equals(stop.reason()))).toList();
         }
 
@@ -398,7 +427,10 @@ public final class PathEngine {
             if (prefix.visited().contains(visit)) {
                 return List.of(new Finished(prefix.hops(), ROUTING_LOOP, Optional.empty()));
             }
-            List<Choice> choices = evaluate(node, ingress, tuple, prefix.hops().size() + 1, prefix.tainted(), redirected);
+            boolean passivePath = graph.passiveSite(node.nodeId())
+                    || prefix.hops().stream().anyMatch(h -> graph.passiveSite(h.nodeId()));
+            List<Choice> choices = evaluate(node, ingress, tuple, prefix.hops().size() + 1, prefix.tainted(), redirected,
+                    passivePath);
             if (choices.size() > limits.ecmpPerHop()) {
                 truncated = true;
                 choices = choices.subList(0, limits.ecmpPerHop());
@@ -431,7 +463,7 @@ public final class PathEngine {
 
         /** The hop evaluation of one unit, one choice per forwarding route (at least one choice). */
         private List<Choice> evaluate(Node node, Optional<Attachment> ingress, Tuple tuple, int index, boolean tainted,
-                boolean redirected) {
+                boolean redirected, boolean passivePath) {
             List<String> nodeReasons = new ArrayList<>(), caveats = new ArrayList<>(), notes = new ArrayList<>();
             if (node.flags().contains(NodeFlag.ACTIVE_MEMBER_UNPROVEN)) {
                 nodeReasons.add(ACTIVE_MEMBER_UNPROVEN);
@@ -456,7 +488,7 @@ public final class PathEngine {
             }
             if (node.kind().routingOnly()) {
                 Context routing = new Context(node, ingress, tuple, index, tainted, nodeReasons, caveats, notes,
-                        Optional.empty(), null);
+                        Optional.empty(), null, passivePath);
                 return node.kind() == NodeKind.FABRIC_VRF ? fabric(routing, redirected) : routed(routing);
             }
             boolean checkPoint = TopologyInput.VENDOR_CHECK_POINT.equals(node.vendor());
@@ -474,7 +506,8 @@ public final class PathEngine {
             bound.flatMap(HopPolicySource.Bound::tie).ifPresent(notes::add);
             if (bound.flatMap(HopPolicySource.Bound::installedOfSeveral).isPresent()) notes.add(PathReasons.POLICY_INSTALLED_ONE_OF_SEVERAL);
             if (bound.map(HopPolicySource.Bound::notDelivered).orElse(false)) caveats.add(PathReasons.POLICY_NOT_DELIVERED_BY_MANAGER);
-            Context ctx = new Context(node, ingress, tuple, index, tainted, nodeReasons, caveats, notes, bound, unboundReason);
+            Context ctx = new Context(node, ingress, tuple, index, tainted, nodeReasons, caveats, notes, bound, unboundReason,
+                    passivePath);
 
             if (bound.isPresent() && paloAlto) {
                 return paloAlto(ctx, ingressZone.orElse(null));
@@ -668,7 +701,11 @@ public final class PathEngine {
         }
 
         private List<Choice> stopped(Context ctx, String reason) {
-            Step stop = new Stop(reason, Optional.empty());
+            return stopped(ctx, reason, false);
+        }
+
+        private List<Choice> stopped(Context ctx, String reason, boolean passiveLeftOut) {
+            Step stop = new Stop(reason, Optional.empty(), passiveLeftOut);
             return List.of(new Choice(routingHop(ctx, Optional.empty(), stop, List.of(), false), stop));
         }
 
@@ -678,13 +715,19 @@ public final class PathEngine {
             Set<Attachment> consumerSide = new LinkedHashSet<>();
             Set<Attachment> providerSide = new LinkedHashSet<>();
             Set<String> taints = new TreeSet<>();
+            boolean leftOut = false;
             for (FabricRedirect.Binding binding : bindings) {
                 taints.addAll(binding.taints());
                 for (boolean consumer : new boolean[] {true, false}) {
                     for (String address : consumer ? binding.consumer() : binding.provider()) {
                         List<Attachment> holders = firewallsHolding(address);
                         if (holders.isEmpty()) {
-                            return stopped(ctx, FABRIC_REDIRECT_BINDING_MISSING);
+                            return stopped(ctx, FABRIC_REDIRECT_BINDING_MISSING, leftOut);
+                        }
+                        List<Attachment> beside = holders.stream().filter(a -> !graph.passiveSite(a.nodeId())).toList();
+                        if (!ctx.passivePath() && !beside.isEmpty() && beside.size() < holders.size()) {
+                            holders = beside;
+                            leftOut = true;
                         }
                         holders.forEach(a -> targets.add(a.nodeId()));
                         (consumer ? consumerSide : providerSide).add(holders.get(0));
@@ -692,19 +735,31 @@ public final class PathEngine {
                 }
             }
             if (targets.size() != 1 || consumerSide.size() != 1) {
-                return stopped(ctx, FABRIC_REDIRECT_BINDING_AMBIGUOUS);
+                return stopped(ctx, FABRIC_REDIRECT_BINDING_AMBIGUOUS, leftOut);
             }
             Node target = nodes.get(targets.iterator().next());
             Attachment in = consumerSide.iterator().next();
-            Optional<Attachment> egress = attachmentOn(ctx.node().nodeId(), in.segmentId(), Optional.empty(), Optional.empty());
-            Step step = new Forward(target, egress, Optional.of(in));
+            Optional<Attachment> egress = toward(ctx, in);
+            Step step = new Forward(target, egress, Optional.of(in), leftOut);
             Hop hop = routingHop(ctx, Optional.empty(), step, List.copyOf(taints), false);
             Optional<Attachment> back = providerSide.size() == 1 ? Optional.of(providerSide.iterator().next())
                     : Optional.empty();
             detours.put(hop, new Detour(target,
-                    back.flatMap(a -> attachmentOn(ctx.node().nodeId(), a.segmentId(), Optional.empty(), Optional.empty())),
+                    back.flatMap(a -> toward(ctx, a)),
                     back));
             return List.of(new Choice(hop, step, true));
+        }
+
+        /** The fabric's own attachment toward a firewall's: on the same segment, or on the one only a passive unit split. */
+        private Optional<Attachment> toward(Context ctx, Attachment device) {
+            String fabric = ctx.node().nodeId();
+            Optional<Attachment> same = attachmentOn(fabric, device.segmentId(), Optional.empty(), Optional.empty());
+            if (same.isPresent() || ctx.passivePath()) {
+                return same;
+            }
+            return graph.pathNeighbours(device.segmentId(), device.nodeId()).stream()
+                    .filter(n -> n.nodeId().equals(fabric)).findFirst()
+                    .flatMap(n -> attachmentOn(fabric, n.segmentId(), Optional.empty(), Optional.empty()));
         }
 
         private List<Attachment> firewallsHolding(String address) {
@@ -733,7 +788,7 @@ public final class PathEngine {
                 return out;
             }
             for (InventoryRoute route : lookup.routes()) {
-                Step step = step(node, route, destination);
+                Step step = step(node, route, destination, ctx.passivePath());
                 out.add(new Choice(routingHop(ctx, Optional.of(route), step, lookup.taints(), lookup.ecmp()), step));
             }
             return out;
@@ -751,6 +806,9 @@ public final class PathEngine {
                 notes.add(EXIT_VIA_DEFAULT_ROUTE);
             }
             List<String> caveats = new ArrayList<>(ctx.caveats());
+            if (step.passiveLeftOut()) {
+                caveats.add(PASSIVE_SITE_HOLDER_LEFT_OUT);
+            }
             boolean fabric = node.kind() == NodeKind.FABRIC_VRF;
             Optional<PathResult.RoutingUnit> unit = routingUnit(node);
             boolean old = unit.filter(u -> u.evidenceAt().plus(Freshness.STALE_AFTER).isBefore(computedAt)).isPresent();
@@ -819,7 +877,7 @@ public final class PathEngine {
 
         private record Context(Node node, Optional<Attachment> ingress, Tuple tuple, int index, boolean tainted,
                 List<String> nodeReasons, List<String> caveats, List<String> notes,
-                Optional<HopPolicySource.Bound> bound, String unboundReason) {
+                Optional<HopPolicySource.Bound> bound, String unboundReason, boolean passivePath) {
         }
 
         private List<Choice> choices(Context ctx, HopPolicyEvaluator.Hop hop, String failure, Tuple out,
@@ -832,7 +890,7 @@ public final class PathEngine {
                 return choices;
             }
             for (InventoryRoute route : routes) {
-                Step step = step(node, route, host(out.destination()));
+                Step step = step(node, route, host(out.destination()), ctx.passivePath());
                 choices.add(new Choice(hop(ctx, hop, failure, out, Optional.of(route), step, taints, ecmp), step));
             }
             return choices;
@@ -845,6 +903,9 @@ public final class PathEngine {
             boolean stale = ctx.bound().map(HopPolicySource.Bound::stale).orElse(false);
             List<String> reasons = new ArrayList<>();
             List<String> caveats = new ArrayList<>(ctx.caveats());
+            if (step.passiveLeftOut()) {
+                caveats.add(PASSIVE_SITE_HOLDER_LEFT_OUT);
+            }
             List<String> notes = new ArrayList<>(ctx.notes());
             String policyVerdict = UNKNOWN;
             String policyReason = failure != null ? failure : POLICY_BINDING_UNPROVEN;
@@ -948,7 +1009,7 @@ public final class PathEngine {
         // ---- routing helpers -----------------------------------------------------------------------------------------
 
         /** What forwarding on {@code route} does with a packet to {@code destination} at {@code node}. Pure. */
-        private Step step(Node node, InventoryRoute route, long destination) {
+        private Step step(Node node, InventoryRoute route, long destination, boolean passivePath) {
             Optional<String> kind = route.nextHopKind();
             if (node.kind() == NodeKind.FABRIC_VRF) {
                 // What the fabric knows of and cannot forward: each ends the walk, never at a default route by guess.
@@ -996,22 +1057,30 @@ public final class PathEngine {
                 return new Stop(NEXT_HOP_KIND_UNKNOWN, Optional.empty());
             }
             String hopText = address.get().hostText();
-            TopologyGraph.NextHop resolved = graph.resolveNextHop(node.nodeId(), route.interfaceName(), hopText);
-            return switch (resolved) {
+            // A walk that is on the passive site keeps every holder; otherwise the passive ones give way (PO 2026-12-28).
+            TopologyGraph.PathNextHop resolved = passivePath
+                    ? new TopologyGraph.PathNextHop(graph.resolveNextHop(node.nodeId(), route.interfaceName(), hopText), false,
+                            Optional.empty())
+                    : graph.resolvePathNextHop(node.nodeId(), route.interfaceName(), hopText);
+            boolean leftOut = resolved.passiveLeftOut();
+            return switch (resolved.hop()) {
                 case TopologyGraph.NextHop.ToNode to -> {
                     Node next = nodes.get(to.nodeId());
-                    Optional<Attachment> egress = attachmentOn(node.nodeId(), to.segmentId(), route.interfaceName(), Optional.empty());
+                    Optional<Attachment> egress = attachmentOn(node.nodeId(), resolved.from().orElse(to.segmentId()),
+                            route.interfaceName(), Optional.empty());
                     if (next == null || next.kind() == NodeKind.CLOUD) {
                         yield new Exit(egress);
                     }
-                    yield new Forward(next, egress, attachmentOn(next.nodeId(), to.segmentId(), Optional.empty(), Optional.of(hopText)));
+                    yield new Forward(next, egress, attachmentOn(next.nodeId(), to.segmentId(), Optional.empty(), Optional.of(hopText)),
+                            leftOut);
                 }
                 case TopologyGraph.NextHop.ToCloud to ->
                     new Exit(attachmentOn(node.nodeId(), to.segmentId(), route.interfaceName(), Optional.empty()));
                 case TopologyGraph.NextHop.Unheld unheld ->
                     new Exit(attachmentOn(node.nodeId(), unheld.segmentId(), route.interfaceName(), Optional.empty()));
                 case TopologyGraph.NextHop.Ambiguous amb ->
-                    new Stop(NEXT_HOP_AMBIGUOUS, attachmentOn(node.nodeId(), amb.segmentId(), route.interfaceName(), Optional.empty()));
+                    new Stop(NEXT_HOP_AMBIGUOUS, attachmentOn(node.nodeId(), amb.segmentId(), route.interfaceName(), Optional.empty()),
+                            leftOut);
                 case TopologyGraph.NextHop.Unreachable u -> new Stop(NEXT_HOP_UNREACHABLE, Optional.empty());
             };
         }
@@ -1039,7 +1108,7 @@ public final class PathEngine {
         }
 
         private Optional<String> egressZone(Node node, InventoryRoute route, long destination) {
-            Optional<Attachment> via = egressOf(step(node, route, destination));
+            Optional<Attachment> via = egressOf(step(node, route, destination, false));
             Optional<String> zone = via.flatMap(Attachment::zone);
             return zone.isPresent() ? zone : route.interfaceName().flatMap(i -> zoneOf(node, i));
         }
@@ -1187,7 +1256,11 @@ public final class PathEngine {
                 case DELIVERED -> {
                     verdict = anyUnknown || routingOnly ? UNKNOWN : ALLOWED;
                     reason = anyUnknown ? UNKNOWN_HOP : routingOnly ? NO_FIREWALL_ON_PATH : ALL_HOPS_ALLOWED;
+                    replyPassiveLeftOut = false;
                     returnPath = returnPath(f);
+                    if (replyPassiveLeftOut) {
+                        caveats.add(PASSIVE_SITE_HOLDER_LEFT_OUT);
+                    }
                     if (!returnPath.setAside().isEmpty()) {
                         caveats.add(RETURN_FABRIC_WITHOUT_ROUTE_SET_ASIDE);
                     }
@@ -1252,16 +1325,22 @@ public final class PathEngine {
             Set<String> seen = new HashSet<>();
             List<Attachment> from = attachmentsOn(delivered.segmentId()).stream()
                     .filter(a -> !cloud(a.nodeId()) && !standby(a.segmentId(), a.nodeId()) && seen.add(a.nodeId())).toList();
-            // The same rule as for the start: a fabric with no route back is not where the reply starts beside a firewall.
+            // The same rules as for the start: a fabric with no route back is not where the reply starts beside a firewall.
             // One that redirected on the way there sends the reply to its service device, so it has somewhere to send it.
             boolean besideFirewall = from.stream().anyMatch(a -> firewall(nodes.get(a.nodeId())));
+            List<Attachment> starts = new ArrayList<>(from);
             List<SetAside> setAside = new ArrayList<>();
             for (Attachment a : from) {
                 Node node = nodes.get(a.nodeId());
                 if (besideFirewall && !back.containsKey(a.nodeId()) && provenNoRoute(node, host(last.source()))) {
                     setAside.add(setAside(node, Optional.of(a)));
-                    continue;
+                    starts.remove(a);
                 }
+            }
+            if (forwardAt.keySet().stream().noneMatch(graph::passiveSite)) {
+                replyPassiveLeftOut |= leaveOutPassive(starts, Attachment::nodeId);
+            }
+            for (Attachment a : starts) {
                 if (started[0]++ >= limits.maxBranches()) {
                     break;
                 }
@@ -1346,7 +1425,11 @@ public final class PathEngine {
                     break;
                 }
                 InventoryRoute route = routes.get(i);
-                Step step = step(node, route, target);
+                boolean passivePath = graph.passiveSite(node.nodeId())
+                        || hops.stream().anyMatch(x -> graph.passiveSite(x.nodeId()))
+                        || forwardAt.keySet().stream().anyMatch(graph::passiveSite);
+                Step step = step(node, route, target, passivePath);
+                replyPassiveLeftOut |= step.passiveLeftOut();
                 List<ReturnHop> h = new ArrayList<>(hops);
                 h.add(new ReturnHop(hops.size() + 1, node.nodeId(), src, dst, reversed,
                         Optional.of(new RouteUsed(route.routeId(), route.destination(), route.nextHop(), route.interfaceName(),
@@ -1446,6 +1529,9 @@ public final class PathEngine {
             if (!ingress.setAside().isEmpty()) {
                 caveats.add(INGRESS_FABRIC_WITHOUT_ROUTE_SET_ASIDE);
             }
+            if (ingressPassiveLeftOut) {
+                caveats.add(PASSIVE_SITE_HOLDER_LEFT_OUT);
+            }
             if (unitAddress(query.source())) {
                 caveats.add(SOURCE_IS_UNIT_ADDRESS);
             }
@@ -1493,11 +1579,16 @@ public final class PathEngine {
         };
     }
 
-    /** The words before a decided headline that rests on a set-aside fabric; template text, no name or address. */
+    /** The words before a decided headline that rests on an assumption; template text, no name or address. */
     private static String assumption(String verdict, List<String> caveats) {
         if (UNKNOWN.equals(verdict)) {
             return "";
         }
+        String passive = caveats.contains(PASSIVE_SITE_HOLDER_LEFT_OUT) ? "Assuming the passive site carries no traffic: " : "";
+        return passive + fabricAssumption(caveats);
+    }
+
+    private static String fabricAssumption(List<String> caveats) {
         if (caveats.contains(INGRESS_FABRIC_WITHOUT_ROUTE_SET_ASIDE)) {
             return "Assuming the path starts at the firewall, not at an ACI fabric without a route: ";
         }

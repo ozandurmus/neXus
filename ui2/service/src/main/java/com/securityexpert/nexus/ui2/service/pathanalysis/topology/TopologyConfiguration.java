@@ -64,15 +64,20 @@ public class TopologyConfiguration {
                 : FabricTopologySource.NONE;
     }
 
+    /**
+     * {@code passive-site-name-parts} (PO record 2026-12-28): a unit whose every member's name has one of these as a
+     * whole part stands at the passive site and is left out beside another holder of an address. Empty switches it off.
+     */
     @Bean
     public TopologyService topologyService(DeviceRepository deviceRepository,
             DeviceInventoryRepository deviceInventoryRepository, TopologyRepository topologyRepository,
             ManagementVsSource managementVsSource,
             org.springframework.beans.factory.ObjectProvider<InterfaceNameSource> interfaceNameSource,
-            SwitchTopologySource switchTopologySource, FabricTopologySource fabricTopologySource) {
+            SwitchTopologySource switchTopologySource, FabricTopologySource fabricTopologySource,
+            @Value("${ui2.topology.passive-site-name-parts:odm}") String passiveSiteNameParts) {
         return new TopologyService(deviceRepository, deviceInventoryRepository, topologyRepository, Clock.systemUTC(),
                 managementVsSource, interfaceNameSource.getIfAvailable(() -> InterfaceNameSource.NONE),
-                switchTopologySource, fabricTopologySource);
+                switchTopologySource, fabricTopologySource, PassiveSite.nameParts(passiveSiteNameParts));
     }
 
     /**

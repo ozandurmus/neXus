@@ -38,6 +38,10 @@ ui2:
   scheduling:
     enabled: ${UI2_SCHEDULING_ENABLED:true}
   topology:
+    # Name parts that mark a unit of the passive site (PO_DECISION_RECORD_2026_12_28_PASSIVE_SITE_IN_PATHS.md), comma
+    # separated. Where an address is held by both sites, paths leave the passive holders out. Empty switches it off (empty
+    # it at a failover to the passive site).
+    passive-site-name-parts: ${UI2_TOPOLOGY_PASSIVE_SITE_NAME_PARTS:odm}
     # Cisco switches and routers as routing nodes in the path engine (PATH_ANALYSIS_DESIGN_AMENDMENT_2026_12_24_SWITCH_NODES.md, DRAFT).
     # OFF until the Product Owner accepts it on a measured result; off leaves topology and paths unchanged.
     switch-nodes:

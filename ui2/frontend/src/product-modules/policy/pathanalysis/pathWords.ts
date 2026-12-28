@@ -48,6 +48,9 @@ export const VERDICT_SENTENCE: Readonly<Record<string, string>> = {
   ALLOWED_TO_EDGE: "Allowed by every unit up to the edge of the known topology. What happens beyond the edge is not evaluated: this is not a delivery claim.",
 };
 
+/** A statement of the Product Owner, not evidence (2026-12-28); no unit is named. */
+const PASSIVE_SITE_ASSUMPTION = "Assumption: the passive site's firewall also holds this address; it is taken as carrying no traffic.";
+
 const WORDS: Readonly<Record<string, string>> = {
   // ---- overall and branch reasons
   ALL_HOPS_ALLOWED: "Every unit on the path allows this traffic.",
@@ -68,6 +71,7 @@ const WORDS: Readonly<Record<string, string>> = {
   RESOLVED_FABRIC_WITHOUT_ROUTE_SET_ASIDE: "The start is chosen: an ACI fabric holding the source network has no route to the destination and was set aside.",
   INGRESS_FABRIC_WITHOUT_ROUTE_SET_ASIDE: "Assumption: an ACI fabric also holds the source network and has no route to the destination, so it was set aside and the path starts at the firewall.",
   RETURN_FABRIC_WITHOUT_ROUTE_SET_ASIDE: "Assumption: an ACI fabric also holds the destination network and has no route back to the source, so it was set aside and the reply starts at the firewall.",
+  PASSIVE_SITE_HOLDER_LEFT_OUT: PASSIVE_SITE_ASSUMPTION,
   // ---- terminations
   DELIVERED: "The packet reaches the destination segment.",
   EXITS_KNOWN_TOPOLOGY: "The path leaves the known topology (a cloud or an unmanaged next hop); nothing beyond is evaluated.",
@@ -245,15 +249,17 @@ export const ASSUMPTION_PILL = "Decided with an assumption";
 
 /**
  * The assumption an answer rests on, one sentence per set-aside fabric with the fabric named as the device list names it
- * (masked for a masked session by the server). Empty when nothing was set aside.
+ * (masked for a masked session by the server), and one for holders of the passive site that were left out. Empty when
+ * nothing was set aside.
  */
-export function assumptionLines(result: Pick<PathResult, "ingress" | "branches">): string[] {
+export function assumptionLines(result: Pick<PathResult, "ingress" | "branches"> & Partial<Pick<PathResult, "caveats">>): string[] {
   const named = (a: PathSetAside) => `ACI fabric ${a.hostname ?? a.node_id}${a.routing_context ? ` (VRF ${a.routing_context})` : ""}`;
   const start = (result.ingress.set_aside ?? []).map((a) =>
     `Assumption: ${named(a)} also holds the source network and has no route to the destination; it was set aside and the path starts at the firewall.`);
   const reply = result.branches.flatMap((b) => b.return_path?.set_aside ?? []).map((a) =>
     `Assumption: ${named(a)} also holds the destination network and has no route back to the source; it was set aside and the reply starts at the firewall.`);
-  return [...new Set([...start, ...reply])];
+  const passive = result.caveats?.includes("PASSIVE_SITE_HOLDER_LEFT_OUT") ? [PASSIVE_SITE_ASSUMPTION] : [];
+  return [...new Set([...passive, ...start, ...reply])];
 }
 
 export function branchEndCode(branch: Pick<PathBranch, "termination" | "verdict" | "verdict_reason">): string {

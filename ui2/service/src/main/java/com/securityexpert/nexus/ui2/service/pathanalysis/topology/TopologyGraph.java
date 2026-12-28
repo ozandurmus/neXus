@@ -3,6 +3,7 @@ package com.securityexpert.nexus.ui2.service.pathanalysis.topology;
 import java.time.Instant;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -37,6 +38,14 @@ public final class TopologyGraph {
     private final Set<SegmentNode> standbyGateways;
     private final Map<String, FabricModel.VrfPolicy> fabricPolicies;
     private final Map<String, List<MemberAddress>> memberAddresses;
+    private final Map<SegmentAddress, List<Claim>> disputedClaims;
+    /** Units of the passive site (PO record 2026-12-28); read by the path engine only, never by the drawing. */
+    private final Set<String> passiveNodes;
+    /** Disputed addresses that are not disputed once the passive units are left out, with the unit that holds each. */
+    private final Map<SegmentAddress, String> settledWithoutPassive;
+    private final List<HeldApart> heldApart;
+    /** (segment, unit) to the (segment, unit) pairs a path also reaches it from, once passive duplicates are set aside. */
+    private final Map<SegmentNode, Set<SegmentNode>> pathNeighbours;
 
     /**
      * A cluster member's own address on one of a unit's interfaces. Not an attachment: a Check Point cluster is reached
@@ -47,6 +56,20 @@ public final class TopologyGraph {
 
     /** A virtual address on a segment that no single switch is proven to hold: a next hop to it stays ambiguous. */
     public record SegmentAddress(String segmentId, String address) {
+    }
+
+    /** One unit's claim on a disputed virtual address, and whether it says it is the active holder. */
+    public record Claim(String nodeId, boolean active) {
+    }
+
+    /**
+     * A fabric VRF that stayed apart from the devices a route corroborates it with because one address would be held
+     * twice, with the segment of each.
+     */
+    public record HeldApart(String fabricNodeId, String fabricSegmentId, Map<String, String> deviceSegments) {
+        public HeldApart {
+            deviceSegments = Map.copyOf(deviceSegments);
+        }
     }
 
     /** A switch on a segment where another switch is the active holder of a virtual address it also speaks for. */
@@ -202,15 +225,21 @@ public final class TopologyGraph {
             Set<SegmentAddress> disputedAddresses, Set<SegmentNode> standbyGateways,
             Map<String, FabricModel.VrfPolicy> fabricPolicies) {
         this(snapshotId, builtAt, nodes, segments, attachments, conflicts, overrides, nextHops, counts, fingerprints,
-                disputedAddresses, standbyGateways, fabricPolicies, Map.of());
+                disputedAddresses, standbyGateways, fabricPolicies, Map.of(), Map.of(), Set.of(), List.of());
     }
 
     private TopologyGraph(String snapshotId, Instant builtAt, List<Node> nodes, List<Segment> segments,
             List<Attachment> attachments, List<Conflict> conflicts, List<OverrideResult> overrides,
             List<NextHopEdge> nextHops, Counts counts, Fingerprints fingerprints,
             Set<SegmentAddress> disputedAddresses, Set<SegmentNode> standbyGateways,
-            Map<String, FabricModel.VrfPolicy> fabricPolicies, Map<String, List<MemberAddress>> memberAddresses) {
+            Map<String, FabricModel.VrfPolicy> fabricPolicies, Map<String, List<MemberAddress>> memberAddresses,
+            Map<SegmentAddress, List<Claim>> disputedClaims, Set<String> passiveNodes, List<HeldApart> heldApart) {
         this.memberAddresses = Map.copyOf(memberAddresses);
+        this.disputedClaims = Map.copyOf(disputedClaims);
+        this.passiveNodes = Set.copyOf(passiveNodes);
+        this.settledWithoutPassive = settled(this.disputedClaims, this.passiveNodes);
+        this.heldApart = List.copyOf(heldApart);
+        this.pathNeighbours = neighbours(this.heldApart, attachments, this.passiveNodes);
         this.fabricPolicies = Map.copyOf(fabricPolicies);
         this.disputedAddresses = Set.copyOf(disputedAddresses);
         this.standbyGateways = Set.copyOf(standbyGateways);
@@ -230,7 +259,83 @@ public final class TopologyGraph {
     /** The same graph with the cluster members' own addresses by node id. */
     public TopologyGraph withMemberAddresses(Map<String, List<MemberAddress>> addresses) {
         return new TopologyGraph(snapshotId, builtAt, nodes, segments, attachments, conflicts, overrides, nextHops, counts,
-                fingerprints, disputedAddresses, standbyGateways, fabricPolicies, addresses);
+                fingerprints, disputedAddresses, standbyGateways, fabricPolicies, addresses, disputedClaims, passiveNodes,
+                heldApart);
+    }
+
+    /** The same graph with who claims each disputed address. */
+    TopologyGraph withDisputedClaims(Map<SegmentAddress, List<Claim>> claims) {
+        return new TopologyGraph(snapshotId, builtAt, nodes, segments, attachments, conflicts, overrides, nextHops, counts,
+                fingerprints, disputedAddresses, standbyGateways, fabricPolicies, memberAddresses, claims, passiveNodes,
+                heldApart);
+    }
+
+    /**
+     * The same graph with the units of the passive site marked by these name parts; empty marks none. Nothing is removed
+     * and nothing that is drawn changes: only {@link #resolvePathNextHop} and the path engine read the mark.
+     */
+    public TopologyGraph withPassiveSite(Set<String> nameParts) {
+        return new TopologyGraph(snapshotId, builtAt, nodes, segments, attachments, conflicts, overrides, nextHops, counts,
+                fingerprints, disputedAddresses, standbyGateways, fabricPolicies, memberAddresses, disputedClaims,
+                PassiveSite.nodesOf(nodes, nameParts), heldApart);
+    }
+
+    /** The same graph with the fabric joins that duplicate addresses refused. */
+    TopologyGraph withHeldApart(List<HeldApart> apart) {
+        return new TopologyGraph(snapshotId, builtAt, nodes, segments, attachments, conflicts, overrides, nextHops, counts,
+                fingerprints, disputedAddresses, standbyGateways, fabricPolicies, memberAddresses, disputedClaims,
+                passiveNodes, apart);
+    }
+
+    /** The unit on another segment that a path reaches from this one because only a passive unit kept them apart. */
+    public Set<SegmentNode> pathNeighbours(String segmentId, String nodeId) {
+        return pathNeighbours.getOrDefault(new SegmentNode(segmentId, nodeId), Set.of());
+    }
+
+    /** A fabric stayed apart only because of passive units when the others alone hold every address once. */
+    private static Map<SegmentNode, Set<SegmentNode>> neighbours(List<HeldApart> apart, List<Attachment> attachments,
+            Set<String> passive) {
+        Map<SegmentNode, Set<SegmentNode>> out = new LinkedHashMap<>();
+        for (HeldApart held : apart) {
+            Map<String, String> main = held.deviceSegments().entrySet().stream()
+                    .filter(e -> !passive.contains(e.getKey()))
+                    .collect(Collectors.toMap(Map.Entry::getKey, Map.Entry::getValue));
+            Set<String> together = new TreeSet<>(main.values());
+            together.add(held.fabricSegmentId());
+            Map<String, String> holder = new LinkedHashMap<>();
+            boolean once = attachments.stream()
+                    .filter(a -> together.contains(a.segmentId()) && !passive.contains(a.nodeId()))
+                    .allMatch(a -> a.address().flatMap(Ipv4Prefix::parseHost)
+                            .map(h -> a.nodeId().equals(holder.computeIfAbsent(h.hostText(), k -> a.nodeId())))
+                            .orElse(true));
+            if (!once) {
+                continue;
+            }
+            SegmentNode fabric = new SegmentNode(held.fabricSegmentId(), held.fabricNodeId());
+            main.forEach((nodeId, segmentId) -> {
+                SegmentNode device = new SegmentNode(segmentId, nodeId);
+                out.computeIfAbsent(fabric, k -> new LinkedHashSet<>()).add(device);
+                out.computeIfAbsent(device, k -> new LinkedHashSet<>()).add(fabric);
+            });
+        }
+        return out;
+    }
+
+    public boolean passiveSite(String nodeId) {
+        return passiveNodes.contains(nodeId);
+    }
+
+    /** An address is disputed only because of a passive unit when the others alone name exactly one active holder. */
+    private static Map<SegmentAddress, String> settled(Map<SegmentAddress, List<Claim>> claims, Set<String> passive) {
+        Map<SegmentAddress, String> settled = new LinkedHashMap<>();
+        claims.forEach((address, claimants) -> {
+            Set<String> active = claimants.stream().filter(c -> c.active() && !passive.contains(c.nodeId()))
+                    .map(Claim::nodeId).collect(Collectors.toSet());
+            if (active.size() == 1 && claimants.stream().anyMatch(c -> passive.contains(c.nodeId()))) {
+                settled.put(address, active.iterator().next());
+            }
+        });
+        return Map.copyOf(settled);
     }
 
     public List<MemberAddress> memberAddresses(String nodeId) {
@@ -308,5 +413,22 @@ public final class TopologyGraph {
      */
     public NextHop resolveNextHop(String nodeId, Optional<String> egressInterface, String nextHopAddress) {
         return resolver.resolve(nodeId, egressInterface, nextHopAddress);
+    }
+
+    /**
+     * A next hop as the path walk takes it, and whether a unit of the passive site was left out to get there.
+     * {@code from} is the leaving unit's own segment when the next unit stands on another one (see
+     * {@link #pathNeighbours}).
+     */
+    public record PathNextHop(NextHop hop, boolean passiveLeftOut, Optional<String> from) {
+    }
+
+    /**
+     * {@link #resolveNextHop} for a path on the main site (PO record 2026-12-28): where the address is held by several
+     * units and at least one is not of the passive site, the passive ones are left out before today's rules.
+     */
+    public PathNextHop resolvePathNextHop(String nodeId, Optional<String> egressInterface, String nextHopAddress) {
+        return resolver.resolve(nodeId, egressInterface, nextHopAddress, passiveNodes, settledWithoutPassive,
+                pathNeighbours);
     }
 }

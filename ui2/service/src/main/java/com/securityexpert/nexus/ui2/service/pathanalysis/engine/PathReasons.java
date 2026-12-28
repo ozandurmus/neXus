@@ -165,6 +165,11 @@ public final class PathReasons {
     /** The same assumption for the reply: a fabric on the destination network with no route back was set aside. */
     public static final String RETURN_FABRIC_WITHOUT_ROUTE_SET_ASIDE = "RETURN_FABRIC_WITHOUT_ROUTE_SET_ASIDE";
     /**
+     * An address is held by both sites and the holders at the passive site were left out (PO 2026-12-28): the Product
+     * Owner's statement that the passive site carries no traffic, never evidence.
+     */
+    public static final String PASSIVE_SITE_HOLDER_LEFT_OUT = "PASSIVE_SITE_HOLDER_LEFT_OUT";
+    /**
      * The query source is an address an enrolled unit holds itself: traffic the unit originates is not transit traffic,
      * and the rules that govern it (implied rules, management-plane handling) are not modelled. The result traces a
      * packet entering on that segment.
