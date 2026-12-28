@@ -36,6 +36,16 @@ import {
 import { PolicyReportButtons } from "./PolicyReportButtons";
 import { MergeShapeView } from "./MergeShapeView";
 
+/** A typed reason has at most 2000 characters; only the plan of a narrowing is longer, and it is shown short until asked for. */
+export function ItemReason({ text }: { readonly text: string }) {
+  const [all, setAll] = useState(false);
+  if (text.length <= 2000) return <>{text}</>;
+  return <>{all ? text : `${text.slice(0, 500)} … `}{" "}
+    <Button size="small" sx={{ p: 0, minWidth: 0, verticalAlign: "baseline" }} aria-expanded={all} onClick={() => setAll(!all)}>
+      {all ? "Show fewer" : `Show all ${text.length.toLocaleString("en-US")} characters`}
+    </Button></>;
+}
+
 const MAX_INLINE_PROPOSAL_ITEMS = 10;
 const MAX_INLINE_DRIFT_ITEMS = 5;
 
@@ -706,7 +716,7 @@ export function PolicySavedProposalsList({
                               </Box>
                             )}
                             {item.decisionReason && (
-                              <span>· Reason: {formatProposalFreeText(item.decisionReason, masked)}</span>
+                              <span>· Reason: <ItemReason text={formatProposalFreeText(item.decisionReason, masked)} /></span>
                             )}
                             {item.optionKind === "MERGE_RULES" && (
                               <Box sx={{ flexBasis: "100%" }}><MergeShapeView shape={item.mergeShape} /></Box>
@@ -1092,7 +1102,7 @@ export function PolicySavedProposalsDrawer({
                         <Box component="span" sx={{ fontWeight: 600, whiteSpace: "nowrap" }}>
                           #{i.number > 0 ? i.number : "?"} {i.ruleName}
                         </Box>
-                        {i.decisionReason ? ` · Reason: ${formatProposalFreeText(i.decisionReason, masked)}` : ""}
+                        {i.decisionReason ? <> · Reason: <ItemReason text={formatProposalFreeText(i.decisionReason, masked)} /></> : ""}
                         {i.policyWarnings.length > 0 ? ` · Warnings: ${i.policyWarnings.join(", ")}` : ""}
                       </Box>
                     ))}
