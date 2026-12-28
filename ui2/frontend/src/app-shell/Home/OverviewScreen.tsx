@@ -38,6 +38,7 @@ import { jobTypeLabel } from "../../ui-kit/presenters";
 import { groupClusters, haReadinessItems, readinessCounts, readinessFreshness } from "../../shared-domain/haReadinessSummary";
 import { freshnessOf, type FleetFreshness, type FreshnessLevel } from "../../ui-kit/freshness";
 import { StaleEvidenceBanner } from "../../ui-kit/StaleEvidenceBanner";
+import { ruleChangeReasonWords } from "../../ui-kit/ruleChangeWords";
 import { evidencedShares, primaryFrameworksFirst } from "./executiveHome";
 
 export { relativeAge } from "../../ui-kit/time";
@@ -233,7 +234,7 @@ function FailedJobsCard({ total, reasons, rows, allHref, latest = true }: {
             <Link key={r.reason} href={q({ screen: "operations", tab: "jobs", state: "FAILED", since_hours: "24", q: reasonSearch(r.reason) })}
               underline="none" sx={{ color: "inherit", display: "block", mb: 1.25 }}>
               <Box sx={{ display: "flex", justifyContent: "space-between", gap: 1, alignItems: "baseline" }}>
-                <Typography sx={{ fontSize: 12.5, color: m3.onSurface, fontFamily: MONO, overflowWrap: "anywhere" }}>{r.reason}</Typography>
+                <Typography sx={{ fontSize: 12.5, color: m3.onSurface, fontFamily: MONO, overflowWrap: "anywhere" }}>{ruleChangeReasonWords(r.reason) ?? r.reason}</Typography>
                 <Typography sx={{ fontSize: 15, fontWeight: 700, color: m3.onSurface }}>{r.count}</Typography>
               </Box>
               <Box sx={{ height: 5, borderRadius: "3px", bgcolor: m3.sc, my: 0.5 }}>
@@ -254,7 +255,7 @@ function FailedJobsCard({ total, reasons, rows, allHref, latest = true }: {
                     <Typography sx={{ fontSize: 12.5, fontWeight: 600 }}>{r.label ?? (r.device_id ? r.device_id.slice(0, 8) : "no device")} <Box component="span" title={r.job_type} sx={{ fontWeight: 400, color: m3.onSurfaceVar }}>· {jobTypeLabel(r.job_type)}</Box></Typography>
                     <Typography sx={{ fontSize: 12 }}><Ts at={r.finished_at} seconds={false} /></Typography>
                   </Box>
-                  <Typography noWrap title={r.terminal_reason ?? ""} sx={{ fontSize: 11.5, color: m3.onSurfaceVar }}>{r.terminal_reason ?? "—"}</Typography>
+                  <Typography noWrap title={r.terminal_reason ?? ""} sx={{ fontSize: 11.5, color: m3.onSurfaceVar }}>{r.terminal_reason ? ruleChangeReasonWords(r.terminal_reason) ?? r.terminal_reason : "—"}</Typography>
                 </Link>
               ))}
             </>

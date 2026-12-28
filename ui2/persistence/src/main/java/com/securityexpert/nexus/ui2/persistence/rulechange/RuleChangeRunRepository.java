@@ -71,7 +71,7 @@ public final class RuleChangeRunRepository {
      * One engine job of a rule change job. {@code kind}: {@code RUN} for an approval, else the decision word.
      * {@code engineState}: the engine job's state, null when it is gone.
      */
-    public record LeftEngineJob(String engineJobId, long leaseEpoch, String kind, String jobState) {
+    public record LeftEngineJob(String engineJobId, long leaseEpoch, String kind, String jobState, String reason) {
     }
 
     public record EngineRun(String engineJobId, String kind, Instant at, String engineState) {
@@ -213,7 +213,7 @@ public final class RuleChangeRunRepository {
      * state; {@code kind} is {@code RUN} or the decision. A cancel request is the reconciler's to close.
      */
     public List<LeftEngineJob> leftExecuting() {
-        return transactions.inTransaction(db -> db.fetch("select j.job_id as engine_job_id, j.lease_epoch, r.kind, c.state "
+        return transactions.inTransaction(db -> db.fetch("select j.job_id as engine_job_id, j.lease_epoch, r.kind, c.state, c.state_reason "
                 + "from jobs j join ("
                 + "select engine_job_id, job_id, 'RUN' as kind from rule_change_approval "
                 + "union all select engine_job_id, job_id, decision from rule_change_decision) r "
@@ -221,7 +221,8 @@ public final class RuleChangeRunRepository {
                 + "where j.state = 'EXECUTING' and j.lease_expires_at < now() and not j.cancel_requested "
                 + "and j.capability_id in ('rule_change_pan', 'rule_change_cp') order by j.job_id")
                 .map(row -> new LeftEngineJob(row.get("engine_job_id", String.class), row.get("lease_epoch", Long.class),
-                        row.get("kind", String.class), row.get("state", String.class))));
+                        row.get("kind", String.class), row.get("state", String.class),
+                        row.get("state_reason", String.class))));
     }
 
     /**
