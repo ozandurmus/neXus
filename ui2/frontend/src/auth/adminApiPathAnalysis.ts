@@ -107,6 +107,8 @@ export interface PathHop {
   readonly rule_time_as_of?: string | null;
   readonly policy_stale: boolean;
   readonly policy_collected_at: string | null;
+  /** Only where the installed one of several assigned policies was used: when the management's list saying so was read. */
+  readonly policy_installed_list_collected_at?: string;
   readonly own_verdict: string;
   readonly verdict: string;
   readonly verdict_reason: string;

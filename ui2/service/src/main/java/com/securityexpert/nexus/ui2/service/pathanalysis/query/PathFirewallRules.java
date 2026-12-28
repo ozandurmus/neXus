@@ -18,8 +18,9 @@ import com.securityexpert.nexus.ui2.service.pathanalysis.topology.TopologyInput;
 /**
  * The vendor rule UIDs (Palo Alto: rule names, see {@code TufinFirewallTie}) of the policy a topology unit is bound to, read only and by the same target relation a path query
  * binds hops with ({@link PathPolicyBinder}): the path check needs the UID behind the rule id a hop reports. A unit that no
- * stored policy, or more than one, names as a target has no rules here; a Check Point virtual system is tied by its name
- * ({@link VirtualSystemTie}). NAT rules are left out.
+ * stored policy names as a target has no rules here, nor one that several name unless the installed one is known
+ * ({@link InstalledPolicy}); a Check Point virtual system is tied by its name ({@link VirtualSystemTie}). NAT rules are
+ * left out.
  */
 public final class PathFirewallRules {
 
@@ -34,7 +35,8 @@ public final class PathFirewallRules {
         List<PolicySnapshot.Metadata> metadata = new ArrayList<>(catalog.catalog());
         Map<String, Map<String, String>> byPolicy = new HashMap<>();
         Supplier<Optional<VirtualSystemTie.Estate>> virtualSystems = once();
-        return node -> policyId(node, metadata, virtualSystems)
+        InstalledPolicy.Lists lists = InstalledPolicy.onceEach(catalog);
+        return node -> policyId(node, metadata, virtualSystems, lists)
                 .map(id -> byPolicy.computeIfAbsent(id, this::rules)).orElse(Map.of());
     }
 
@@ -48,7 +50,8 @@ public final class PathFirewallRules {
         List<PolicySnapshot.Metadata> metadata = new ArrayList<>(catalog.catalog());
         Map<String, Identifiers> byPolicy = new HashMap<>();
         Supplier<Optional<VirtualSystemTie.Estate>> virtualSystems = once();
-        return node -> policyId(node, metadata, virtualSystems)
+        InstalledPolicy.Lists lists = InstalledPolicy.onceEach(catalog);
+        return node -> policyId(node, metadata, virtualSystems, lists)
                 .map(id -> byPolicy.computeIfAbsent(id, this::identifiers)).orElse(Identifiers.NONE);
     }
 
@@ -78,13 +81,13 @@ public final class PathFirewallRules {
     }
 
     private static Optional<String> policyId(TopologyGraph.Node node, List<PolicySnapshot.Metadata> metadata,
-            Supplier<Optional<VirtualSystemTie.Estate>> virtualSystems) {
+            Supplier<Optional<VirtualSystemTie.Estate>> virtualSystems, InstalledPolicy.Lists lists) {
         String vendor = TopologyInput.VENDOR_CHECK_POINT.equals(node.vendor()) ? "CP"
                 : TopologyInput.VENDOR_PALO_ALTO.equals(node.vendor()) ? "PAN"
                 : TopologyInput.VENDOR_CISCO_ASA.equals(node.vendor()) ? "ASA"
                 : TopologyInput.VENDOR_FORTINET.equals(node.vendor()) ? "FGT" : null;
         if (VirtualSystemTie.isVirtualSystem(node)) {
-            return virtualSystems.get().map(estate -> VirtualSystemTie.tie(node, metadata, estate))
+            return virtualSystems.get().map(estate -> VirtualSystemTie.tie(node, metadata, estate, lists))
                     .filter(VirtualSystemTie.Tied.class::isInstance)
                     .map(tied -> ((VirtualSystemTie.Tied) tied).policyId());
         }
@@ -94,14 +97,18 @@ public final class PathFirewallRules {
         }
         List<String> devices = node.activeMemberDeviceId().map(List::of)
                 .orElseGet(() -> node.members().stream().map(TopologyGraph.Member::deviceId).toList());
-        Set<String> found = new LinkedHashSet<>();
+        Set<PolicySnapshot.Metadata> found = new LinkedHashSet<>();
+        List<PolicySnapshot.Target> matched = new ArrayList<>();
         for (PolicySnapshot.Metadata m : metadata) {
-            if (vendor.equals(m.vendor()) && m.targets().stream()
-                    .anyMatch(t -> devices.contains(t.deviceId()) && context.get().equals(t.context()))) {
-                found.add(m.id());
+            for (PolicySnapshot.Target t : m.targets()) {
+                if (vendor.equals(m.vendor()) && devices.contains(t.deviceId()) && context.get().equals(t.context())) {
+                    found.add(m);
+                    matched.add(t);
+                }
             }
         }
-        return found.size() == 1 ? Optional.of(found.iterator().next()) : Optional.empty();
+        return found.size() == 1 ? Optional.of(found.iterator().next().id())
+                : InstalledPolicy.among(List.copyOf(found), matched, lists).map(InstalledPolicy.Chosen::policyId);
     }
 
     private Map<String, String> rules(String policyId) {

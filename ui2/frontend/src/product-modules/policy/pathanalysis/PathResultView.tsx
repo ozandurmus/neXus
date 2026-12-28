@@ -331,6 +331,7 @@ export function HopCard({
         <Fact label="Context">
           {hop.context}{hop.routing_context ? ` · ${hop.routing_context}` : ""}
           {hop.policy_collected_at ? <> · policy collected <Timestamp at={hop.policy_collected_at} age /></> : null}
+          {hop.policy_installed_list_collected_at ? <> · installed policy list read <Timestamp at={hop.policy_installed_list_collected_at} age /></> : null}
           {hop.evidence_collected_at ? <> · routes read <Timestamp at={hop.evidence_collected_at} age /></> : null}
         </Fact>
       </Box>

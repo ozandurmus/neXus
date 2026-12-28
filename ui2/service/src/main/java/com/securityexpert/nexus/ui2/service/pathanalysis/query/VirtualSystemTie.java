@@ -1,7 +1,9 @@
 package com.securityexpert.nexus.ui2.service.pathanalysis.query;
 
+import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Optional;
 import java.util.Set;
 import java.util.function.Function;
 import java.util.regex.Pattern;
@@ -17,7 +19,8 @@ import com.securityexpert.nexus.ui2.service.pathanalysis.topology.TopologyInput;
  * How a Check Point virtual system is tied to its policy (PO 2026-12-26): by the exact name its gateways report for it
  * ({@link VirtualSystemLookup}: the members of exactly one cluster or standalone gateway, one VSID; no pattern match, no
  * case or space change). The same two tests serve Source reach ({@link #mayBeVirtualSystem}, {@link #carries}) and the
- * path analysis policy binding ({@link #tie}); there is no second rule.
+ * path analysis policy binding ({@link #tie}); there is no second rule. Where several policies have a target of the name,
+ * the tie takes the one installed ({@link InstalledPolicy}, PO 2026-12-28).
  */
 public final class VirtualSystemTie {
 
@@ -35,8 +38,12 @@ public final class VirtualSystemTie {
     public sealed interface Answer permits Tied, Refused {
     }
 
-    /** The one target of the one policy that carries the virtual system's name; its own device id and context. */
-    public record Tied(String policyId, String deviceId, String context) implements Answer {
+    /**
+     * The one target of the one policy that carries the virtual system's name; its own device id and context.
+     * {@code installed}: several policies carry it and this is the installed one.
+     */
+    public record Tied(String policyId, String deviceId, String context, Optional<InstalledPolicy.Chosen> installed)
+            implements Answer {
     }
 
     /** {@code reason} is a fixed-vocabulary code of {@link PathReasons}. */
@@ -65,7 +72,8 @@ public final class VirtualSystemTie {
     }
 
     /** The policy target of a virtual system unit ({@link #isVirtualSystem}), found by the unit's reported name. */
-    static Answer tie(TopologyGraph.Node node, List<PolicySnapshot.Metadata> metadata, Estate estate) {
+    static Answer tie(TopologyGraph.Node node, List<PolicySnapshot.Metadata> metadata, Estate estate,
+            InstalledPolicy.Lists lists) {
         List<String> members = node.members().stream().map(TopologyGraph.Member::deviceId).toList();
         Set<String> names = estate.virtualSystems().namesReportedBy(members, node.context());
         if (names.isEmpty()) {
@@ -81,21 +89,30 @@ public final class VirtualSystemTie {
             return new Refused(PathReasons.VIRTUAL_SYSTEM_NAME_NOT_ONE);
         }
         Set<Tied> found = new LinkedHashSet<>();
+        Set<PolicySnapshot.Metadata> policies = new LinkedHashSet<>();
+        List<PolicySnapshot.Target> targets = new ArrayList<>();
         for (PolicySnapshot.Metadata policy : metadata) {
             for (PolicySnapshot.Target target : policy.targets()) {
                 InventoryRun run = target.deviceId() == null ? null : estate.latestRun().apply(target.deviceId());
                 if (name.equals(target.name()) && mayBeVirtualSystem(policy.vendor(), run, target)) {
-                    found.add(new Tied(policy.id(), target.deviceId(), target.context() == null ? "" : target.context()));
+                    found.add(new Tied(policy.id(), target.deviceId(), target.context() == null ? "" : target.context(),
+                            Optional.empty()));
+                    policies.add(policy);
+                    targets.add(target);
                 }
             }
         }
         if (found.isEmpty()) {
             return new Refused(PathReasons.VIRTUAL_SYSTEM_NOT_A_POLICY_TARGET);
         }
-        if (found.size() > 1) {
+        Optional<InstalledPolicy.Chosen> installed = InstalledPolicy.among(List.copyOf(policies), targets, lists);
+        // Two targets of the installed policy itself stay ambiguous.
+        List<Tied> left = found.stream()
+                .filter(t -> installed.map(chosen -> chosen.policyId().equals(t.policyId())).orElse(true)).toList();
+        if (left.size() != 1) {
             return new Refused(PathReasons.POLICY_BINDING_AMBIGUOUS);
         }
-        Tied only = found.iterator().next();
+        Tied only = new Tied(left.get(0).policyId(), left.get(0).deviceId(), left.get(0).context(), installed);
         return only.deviceId() == null ? new Refused(PathReasons.POLICY_BINDING_UNPROVEN) : only;
     }
 }

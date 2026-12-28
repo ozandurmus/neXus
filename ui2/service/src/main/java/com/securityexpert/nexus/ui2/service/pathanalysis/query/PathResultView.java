@@ -178,6 +178,8 @@ public final class PathResultView {
         m.put("rule_time_expiring_horizon_days", h.skippedExpired().map(k -> k.expiringHorizonDays()).orElse(null));
         m.put("policy_stale", h.policyStale());
         m.put("policy_collected_at", h.policyCollectedAt().map(Object::toString).orElse(null));
+        // Only a hop bound by the list of installed policies carries the key, so every other body is unchanged.
+        h.installedListCollectedAt().ifPresent(at -> m.put("policy_installed_list_collected_at", at.toString()));
         m.put("own_verdict", h.ownVerdict());
         m.put("verdict", h.verdict());
         m.put("verdict_reason", h.reason());

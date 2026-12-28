@@ -28,13 +28,21 @@ public interface HopPolicySource {
      * @param stale the snapshot is older than the freshness rule allows, or the manager reports it out of sync: the
      *              hop is {@code UNKNOWN (STALE_OR_OUT_OF_SYNC_POLICY)} and the last-known evaluation is context only
      * @param tie   how the policy was tied when not by device and context: a note code the hop shows
+     * @param installedOfSeveral several policies are assigned and this is the one reported installed
      */
     record Bound(HopPolicyEvaluator.Prepared prepared, Optional<Instant> collectedAt, boolean stale, Optional<String> tie,
-            boolean notDelivered) implements HopPolicy {
+            boolean notDelivered, Optional<InstalledOfSeveral> installedOfSeveral) implements HopPolicy {
         public Bound {
             Objects.requireNonNull(prepared, "prepared");
             collectedAt = collectedAt == null ? Optional.empty() : collectedAt;
             tie = tie == null ? Optional.empty() : tie;
+            installedOfSeveral = installedOfSeveral == null ? Optional.empty() : installedOfSeveral;
+        }
+
+        /** The only assigned policy. */
+        public Bound(HopPolicyEvaluator.Prepared prepared, Optional<Instant> collectedAt, boolean stale, Optional<String> tie,
+                boolean notDelivered) {
+            this(prepared, collectedAt, stale, tie, notDelivered, Optional.empty());
         }
 
         /** Delivered by its manager (or not known to be withdrawn). */
@@ -45,6 +53,13 @@ public interface HopPolicySource {
         /** Tied by device and context. */
         public Bound(HopPolicyEvaluator.Prepared prepared, Optional<Instant> collectedAt, boolean stale) {
             this(prepared, collectedAt, stale, Optional.empty());
+        }
+    }
+
+    /** The installed one of several assigned policies was used; {@code listCollectedAt}: when the list saying so was read. */
+    record InstalledOfSeveral(Optional<Instant> listCollectedAt) {
+        public InstalledOfSeveral {
+            listCollectedAt = listCollectedAt == null ? Optional.empty() : listCollectedAt;
         }
     }
 

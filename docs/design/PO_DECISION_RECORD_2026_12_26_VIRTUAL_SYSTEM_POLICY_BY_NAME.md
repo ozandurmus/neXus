@@ -39,3 +39,35 @@ unchanged.
 
 No device command, no new stored evidence, no setting. A Check Point VSID is still never compared with the
 virtual-system reference a policy target carries.
+
+## 2026-12-28 -- of a policy and its copy, the installed one counts
+
+**RATIFIED -- PO APPROVED 2026-12-28** (chat). It amends the rule above and the physical-unit binding of section 5.
+
+Question (verbatim): "Kopya politikada \"yüklü\" görüneni esas alayım mı?" ("When there is a copy, shall I take the
+policy that is shown as installed?"). Answer (verbatim): "Yüklü görüneni al tabiki. Clone'lerle uğraşmıyoruz." ("Of
+course take the installed one. We do not bother with clones.")
+
+Measured on the live product, 2026-12-28 (counts only): all 21 readable paths stopped at one virtual firewall with
+`POLICY_BINDING_AMBIGUOUS`; 13 firewall names are a target of a policy and of its copy; for all 13 the management's
+stored list says which policy is installed.
+
+### Rule
+
+It applies only when more than one policy matches a unit and all are Check Point policies of the same management source
+and domain, for a virtual system (tie by name) and for a physical unit (device and context) alike.
+
+- The firewall's object is found in the stored `gateways-and-servers` list of that source and domain by exact equality:
+  the uid of the inventory link, else the exact name. The name is used only on a completely read list, because a partial
+  one cannot exclude a second object of that name. No word in a policy or firewall name decides anything.
+- The policy that object names with `installed == true` is bound, when it is exactly one of the candidates and, for a
+  virtual system, it has exactly one target of the name.
+- Otherwise the hop stays `POLICY_BINDING_AMBIGUOUS`: no stored list, no object or two objects, `installed` false or
+  absent, a policy name that is none of the candidates, two installed policies.
+- One policy with two targets stays ambiguous. One matching policy is bound as before, without reading the list.
+
+The hop carries the note `POLICY_INSTALLED_ONE_OF_SEVERAL` and the time the list was read. The list is read at most
+once per query and only when needed. The rules read behind a path unit (`PathFirewallRules`) follow the same rule.
+
+Not covered: Source reach uses the two tests of the virtual system tie and not the tie itself, so it still sees both
+policies on such a unit and names no single one. No device command, no new stored evidence, no setting.

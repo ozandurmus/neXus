@@ -58,6 +58,15 @@ public final class InMemoryPathPolicyCatalog implements PathPolicyCatalog {
         return Optional.of(estate);
     }
 
+    /** The stored gateway lists by {@code source/domain}; each read is counted. */
+    public final Map<String, GatewayList> gatewayLists = new HashMap<>();
+
+    @Override
+    public Optional<GatewayList> gatewayList(String sourceId, String containerId) {
+        reads.add("gatewayList:" + sourceId + "/" + containerId);
+        return Optional.ofNullable(gatewayLists.get(sourceId + "/" + containerId));
+    }
+
     @Override
     public Optional<String> panSerial(String deviceId) {
         reads.add("serial:" + deviceId);

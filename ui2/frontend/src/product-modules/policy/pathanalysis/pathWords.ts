@@ -143,6 +143,7 @@ const WORDS: Readonly<Record<string, string>> = {
   VIRTUAL_SYSTEM_NAME_NOT_ONE: "The virtual system name is reported by unrelated gateways or with two VSIDs, or this unit's members report different names.",
   VIRTUAL_SYSTEM_NOT_A_POLICY_TARGET: "No stored policy has a target of this virtual system's name.",
   POLICY_TIED_BY_VIRTUAL_SYSTEM_NAME: "Policy tied by the virtual system's name.",
+  POLICY_INSTALLED_ONE_OF_SEVERAL: "Several policies are assigned to this firewall; the one the management reports as installed was used.",
   POLICY_SOURCE_FAILED: "The stored policy for this unit could not be read.",
   POLICY_EVALUATION_FAILED: "The rule evaluation failed on this unit.",
   STALE_OR_OUT_OF_SYNC_POLICY: "The stored policy is stale or out of sync with the gateway; the last-known rule is context only, not a verdict.",

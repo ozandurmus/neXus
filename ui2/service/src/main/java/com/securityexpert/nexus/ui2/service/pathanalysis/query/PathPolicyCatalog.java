@@ -4,6 +4,8 @@ import java.util.List;
 import java.util.Optional;
 
 import com.securityexpert.nexus.ui2.persistence.policy.PolicyCollectionRepository;
+import com.securityexpert.nexus.ui2.persistence.policy.PolicySnapshotRepository;
+import com.securityexpert.nexus.ui2.policy.CpObjectInventory;
 import com.securityexpert.nexus.ui2.policy.PolicySnapshot;
 import com.securityexpert.nexus.ui2.service.policy.ClusterMemberBounds;
 import com.securityexpert.nexus.ui2.policy.PolicySnapshot.PolicyObject;
@@ -51,6 +53,18 @@ public interface PathPolicyCatalog {
      * catalog holds no inventory, so no policy is tied by name.
      */
     default Optional<VirtualSystemTie.Estate> virtualSystems() {
+        return Optional.empty();
+    }
+
+    /** The stored {@code gateways-and-servers} list of one domain and the inventory links of its objects. */
+    record GatewayList(CpObjectInventory inventory, List<PolicySnapshotRepository.InventoryLink> links) {
+    }
+
+    /**
+     * The management's stored list of one Check Point source and domain, read only when a query meets a firewall that
+     * several policies name. Empty: no list is held, so none of them is chosen.
+     */
+    default Optional<GatewayList> gatewayList(String sourceId, String containerId) {
         return Optional.empty();
     }
 

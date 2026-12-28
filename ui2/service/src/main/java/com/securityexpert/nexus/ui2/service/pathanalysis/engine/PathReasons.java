@@ -121,6 +121,8 @@ public final class PathReasons {
     public static final String VIRTUAL_SYSTEM_NOT_A_POLICY_TARGET = "VIRTUAL_SYSTEM_NOT_A_POLICY_TARGET";
     /** Note: the hop's policy was tied by the virtual system's reported name, not by device and context. */
     public static final String POLICY_TIED_BY_VIRTUAL_SYSTEM_NAME = "POLICY_TIED_BY_VIRTUAL_SYSTEM_NAME";
+    /** Note: several policies are assigned to the unit; the one the management reports as installed was used. */
+    public static final String POLICY_INSTALLED_ONE_OF_SEVERAL = "POLICY_INSTALLED_ONE_OF_SEVERAL";
     /** Caveat: the hop's stored policy is bound to the unit but its manager no longer delivers it. Never changes a verdict. */
     public static final String POLICY_NOT_DELIVERED_BY_MANAGER = "POLICY_NOT_DELIVERED_BY_MANAGER";
     public static final String POLICY_SOURCE_FAILED = "POLICY_SOURCE_FAILED";
