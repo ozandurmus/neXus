@@ -8,13 +8,19 @@ import java.util.Set;
 import java.util.function.Function;
 
 import org.w3c.dom.Element;
+import org.w3c.dom.Node;
 
 /**
  * The parsers of the successful answers. Each takes the {@code response} element and throws {@link PanXml.Unreadable} for
- * any shape it does not know, so an unknown answer is never read as "nothing there". The lock lists and the change summary
- * are not confirmed by a recorded answer of a real Panorama (contract section 10 item 4).
+ * any shape it does not know, so an unknown answer is never read as "nothing there". The lock lists are not confirmed by a
+ * recorded answer of a real Panorama (contract section 10 item 4). Of the change summary, the plain-text form with pending
+ * changes is recorded (2026-12-28); the element form and the answer with nothing pending are not.
  */
 final class PanAnswers {
+
+    private static final String DEVICE_GROUPS = "Device groups:";
+    private static final Set<String> SUMMARY_HEADINGS = Set.of(DEVICE_GROUPS, "Shared configuration",
+            "Device and network configuration", "Other configuration");
 
     private PanAnswers() {
     }
@@ -38,7 +44,12 @@ final class PanAnswers {
     }
 
     static PanChangeSummary changeSummary(Element response) {
-        Element summary = element(result(response), "summary");
+        Element result = result(response);
+        if (PanXml.children(result).isEmpty()) {
+            return textSummary(result.getTextContent());
+        }
+        requireNoText(result);
+        Element summary = element(result, "summary");
         List<String> groups = new ArrayList<>();
         List<String> administrators = null;
         for (Element child : PanXml.children(summary)) {
@@ -55,6 +66,45 @@ final class PanAnswers {
             administrators = List.of();
         }
         return new PanChangeSummary(groups, Optional.ofNullable(administrators));
+    }
+
+    /**
+     * The summary as plain text: {@code Device groups:} with one name per line up to a blank line, and headings for the
+     * other places with pending changes. It names no administrator, so only a blank answer says that nobody has any.
+     */
+    private static PanChangeSummary textSummary(String text) {
+        List<String> groups = new ArrayList<>();
+        Set<String> headings = new HashSet<>();
+        boolean inGroups = false;
+        for (String raw : text.split("\\R")) {
+            String line = raw.strip();
+            if (line.isEmpty()) {
+                inGroups = false;
+            } else if (SUMMARY_HEADINGS.contains(line)) {
+                // A heading inside the name list is a layout we do not know.
+                if (inGroups || !headings.add(line)) {
+                    throw new PanXml.Unreadable();
+                }
+                inGroups = DEVICE_GROUPS.equals(line);
+            } else if (inGroups) {
+                groups.add(line);
+            } else {
+                throw new PanXml.Unreadable();
+            }
+        }
+        if (headings.contains(DEVICE_GROUPS) && groups.isEmpty()) {
+            throw new PanXml.Unreadable();
+        }
+        return new PanChangeSummary(groups, headings.isEmpty() ? Optional.of(List.of()) : Optional.empty());
+    }
+
+    private static void requireNoText(Element parent) {
+        for (Node node = parent.getFirstChild(); node != null; node = node.getNextSibling()) {
+            if ((node.getNodeType() == Node.TEXT_NODE || node.getNodeType() == Node.CDATA_SECTION_NODE)
+                    && !node.getNodeValue().isBlank()) {
+                throw new PanXml.Unreadable();
+            }
+        }
     }
 
     static List<PanLock> locks(Element response, String list) {

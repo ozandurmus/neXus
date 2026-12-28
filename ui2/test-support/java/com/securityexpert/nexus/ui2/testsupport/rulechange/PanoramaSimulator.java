@@ -532,6 +532,9 @@ public final class PanoramaSimulator extends SimulatedManager {
     }
 
     private Answer changeSummary() {
+        if (behaviour.changeSummary() == PanBehaviour.ChangeSummary.DEVICE_GROUPS_AS_TEXT) {
+            return success(textSummary());
+        }
         if (pending.isEmpty()) {
             return success("<summary/>");
         }
@@ -546,6 +549,17 @@ public final class PanoramaSimulator extends SimulatedManager {
             out.append("</admins>");
         }
         return success(out.append("</summary>").toString());
+    }
+
+    /** The recorded layout; with nothing pending a blank result, which is not recorded. */
+    private String textSummary() {
+        if (pending.isEmpty()) {
+            return "";
+        }
+        StringBuilder out = new StringBuilder("\n\nDevice groups:\n");
+        pending.stream().map(Change::group).distinct().forEach(group -> out.append(SimXml.escape(group)).append('\n'));
+        return out.append("\nShared configuration\n\nDevice and network configuration\n\nOther configuration\n")
+                .toString();
     }
 
     private Answer locks(String list, Map<String, Lock> locks) {
