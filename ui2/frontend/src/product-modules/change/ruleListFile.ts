@@ -2,7 +2,8 @@
  * A rule list from a file: `.txt` (one rule per line), `.csv` or `.xlsx` (the column named like the present scripts'
  * "Rule UID" or "Rule Name", else the first column). Read in the browser; the file is not uploaded.
  */
-export const MAX_FILE_BYTES = 5 * 1024 * 1024;
+/** Far above what a list of the most rules a job can hold needs as a sheet or a CSV with more columns. */
+export const MAX_FILE_BYTES = 20 * 1024 * 1024;
 const RULE_COLUMNS = ["ruleuid", "ruleuuid", "rulename"];
 const normalized = (header: string) => header.toLowerCase().replace(/[^a-z0-9]/g, "");
 
@@ -137,7 +138,7 @@ function readBytes(file: Blob): Promise<Uint8Array> {
 export async function readRuleList(file: File): Promise<string[]> {
   const name = file.name.toLowerCase();
   if (!/\.(txt|csv|xlsx)$/.test(name)) throw new Error("Choose a .txt, .csv or .xlsx file.");
-  if (file.size > MAX_FILE_BYTES) throw new Error("The file is larger than 5 MB.");
+  if (file.size > MAX_FILE_BYTES) throw new Error("The file is larger than 20 MB.");
   let lines: string[];
   try {
     const bytes = await readBytes(file);

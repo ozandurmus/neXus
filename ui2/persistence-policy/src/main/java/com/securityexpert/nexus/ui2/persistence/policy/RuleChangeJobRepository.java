@@ -13,6 +13,7 @@ import org.jooq.Record;
 import com.securityexpert.nexus.ui2.persistence.rulechange.RuleChangeRunRepository;
 import com.securityexpert.nexus.ui2.policy.RehearsalProof;
 import com.securityexpert.nexus.ui2.persistence.AuditedTransactionBoundary;
+import com.securityexpert.nexus.ui2.persistence.ChunkedInsert;
 import com.securityexpert.nexus.ui2.persistence.TransactionBoundary;
 
 /**
@@ -62,6 +63,10 @@ public final class RuleChangeJobRepository {
 
     public record Write(boolean rehearsal, WriteHeader header, List<WriteItem> items) {
     }
+
+    /** The casts of the columns of an item row: only the detail is not text, number or truth value. */
+    private static final List<String> ITEM_CASTS = java.util.stream.Stream
+            .concat(java.util.Collections.nCopies(17, "").stream(), java.util.stream.Stream.of("::jsonb")).toList();
 
     private final TransactionBoundary transactions;
     private final AuditedTransactionBoundary audited;
@@ -302,13 +307,11 @@ public final class RuleChangeJobRepository {
                     + "{8}::timestamptz, {9}, {10})", jobId, part.partNo(), part.policyId(), part.vendor(), part.managerId(),
                     part.managerName(), part.target(), part.policyName(), part.collectedAt(), part.complete(), part.delivery());
         }
-        for (Item item : items) {
-            db.execute("insert into rule_change_item(job_id, line_no, input_text, kind, result, reason, duplicate_of, part_no, "
-                    + "uid, name, layer_uid, layer, rulebase, position, content_digest, warning_classes, ticked, detail) values "
-                    + "({0}, {1}, {2}, {3}, {4}, {5}, {6}, {7}, {8}, {9}, {10}, {11}, {12}, {13}, {14}, {15}, {16}, {17}::jsonb)",
-                    jobId, item.lineNo(), item.inputText(), item.kind(), item.result(), item.reason(), item.duplicateOf(),
-                    item.partNo(), item.uid(), item.name(), item.layerUid(), item.layer(), item.rulebase(), item.position(),
-                    item.contentDigest(), String.join(",", item.warningClasses()), item.ticked(), item.detailJson());
-        }
+        ChunkedInsert.insert(db, "insert into rule_change_item(job_id, line_no, input_text, kind, result, reason, "
+                + "duplicate_of, part_no, uid, name, layer_uid, layer, rulebase, position, content_digest, warning_classes, "
+                + "ticked, detail)", ITEM_CASTS, items.stream().map(item -> new Object[] {jobId, item.lineNo(), item.inputText(),
+                        item.kind(), item.result(), item.reason(), item.duplicateOf(), item.partNo(), item.uid(), item.name(),
+                        item.layerUid(), item.layer(), item.rulebase(), item.position(), item.contentDigest(),
+                        String.join(",", item.warningClasses()), item.ticked(), item.detailJson()}).toList());
     }
 }

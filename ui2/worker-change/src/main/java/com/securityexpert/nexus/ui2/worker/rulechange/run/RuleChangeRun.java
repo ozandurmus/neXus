@@ -74,7 +74,8 @@ public final class RuleChangeRun implements RuleChangeRunExecutor {
             reject(claimed, RuleChangeRefusal.RULE_CHANGE_RUN_NOT_BUILT.name());
             return;
         }
-        JobLiveRecorder recorder = new JobLiveRecorder(live.apply(claimed.jobId()));
+        JobLiveRecorder recorder = JobLiveRecorder.forItems(live.apply(claimed.jobId()),
+                job.batches().stream().mapToInt(batch -> batch.rules().size()).sum());
         RunFrame frame = new RunFrame(job, gate, ledger, states, copies, recorder, leaseLost,
                 () -> leases.cancellationRequested(claimed.jobId(), claimed.leaseEpoch())
                         || leases.cancelledByRequest(claimed.jobId(), claimed.leaseEpoch())

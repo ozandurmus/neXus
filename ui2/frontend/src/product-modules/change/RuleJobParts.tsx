@@ -3,6 +3,7 @@
  * further parts beside them (design section 4).
  */
 import { useState } from "react";
+import Alert from "@mui/material/Alert";
 import Box from "@mui/material/Box";
 import Card from "@mui/material/Card";
 import Checkbox from "@mui/material/Checkbox";
@@ -21,7 +22,7 @@ import { RADIUS, TYPE } from "../../theme/tokens";
 import { DataTable, type DataColumn } from "../../ui-kit/DataTable";
 import { KpiCard, KpiRow } from "../../ui-kit/KpiCard";
 import { formatStamp } from "../../ui-kit/time";
-import { RESULT_WORDS, WARNING_WORDS, cellText, estimateLines, plural, resultText } from "./ruleChangeModel";
+import { RESULT_WORDS, WARNING_WORDS, WARN_LINES, cellText, estimateLines, largeJobWords, plural, resultText } from "./ruleChangeModel";
 
 export const cardSx = {
   bgcolor: m3.scLowest, boxShadow: "none", border: `1px solid ${m3.outlineVar}`, borderRadius: `${RADIUS.card}px`,
@@ -134,6 +135,19 @@ function where(view: RuleJobView, item: RuleJobItem): string {
   const place = item.position !== null ? ` #${item.position}` : "";
   const also = item.alsoInPolicies.length ? `, also in ${item.alsoInPolicies.length} more` : "";
   return `${part.policy}${layer}${place}${also}`;
+}
+
+/** A warning, never a refusal: the person goes on (PO 2026-12-28). */
+export function LargeJobWarning({ count }: { readonly count: number }) {
+  if (count <= WARN_LINES) return null;
+  return (
+    <Alert severity="warning" data-testid="large-job-warning">
+      <Typography sx={{ ...TYPE.body, fontWeight: 700 }}>{count} rules is a large job. You can go on.</Typography>
+      <Box component="ul" sx={{ m: 0, pl: 2.5 }}>
+        {largeJobWords(count).map((line) => <Typography component="li" key={line} sx={{ ...TYPE.body }}>{line}</Typography>)}
+      </Box>
+    </Alert>
+  );
 }
 
 const ROWS = 100;

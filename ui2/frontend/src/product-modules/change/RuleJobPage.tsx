@@ -20,15 +20,17 @@ import { TakeBackOrder, TakeBackResult } from "./TakeBackParts";
 import { WriteOrder, WriteResult } from "./WriteJobParts";
 import { MOVING_STATES, RUN_STATES, explain } from "./runWords";
 import { CheckFigures, CheckTable, EstimateCard, PolicyChoice, StepBar, WarningTicks, cardSx } from "./RuleJobParts";
-import { ACTION_WORDS, RULE_JOBS_PATH, errorText, isRefused, stateWord } from "./ruleChangeModel";
+import { ACTION_WORDS, RULE_JOBS_PATH, WARN_LINES, errorText, isRefused, stateWord } from "./ruleChangeModel";
 
 const RUN_POLL_MS = 2000;
+/** The answer holds every rule, so a large job is asked less often. */
+const LARGE_RUN_POLL_MS = 10_000;
 /** A state that moves by itself, or an engine job still at work (the comparison of an unclear job). */
 const mayMove = (run: RuleRunView) => MOVING_STATES.includes(run.state) || (run.runs ?? []).some((r) => r.status === "ACTIVE");
 
 /**
- * The run of a job that was approved, asked again every two seconds while it can still move. A reload of the page asks the
- * same job again, so nothing is lost with the browser.
+ * The run of a job that was approved, asked again every two seconds (a large job: every ten) while it can still move. A
+ * reload of the page asks the same job again, so nothing is lost with the browser.
  */
 function useRun(jobId: string, wanted: boolean) {
   const [run, setRun] = useState<RuleRunView | null>(null);
@@ -39,6 +41,7 @@ function useRun(jobId: string, wanted: boolean) {
     if (!wanted) return;
     let closed = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
+    let large = false;
     const ask = async () => {
       let again = true;
       try {
@@ -47,13 +50,14 @@ function useRun(jobId: string, wanted: boolean) {
         if (Array.isArray(next?.rules)) {
           setRun(next);
           again = mayMove(next);
+          large = next.rules.length > WARN_LINES;
         }
         setLost(null);
       } catch (error) {
         if (closed) return;
         setLost(errorText(error));
       }
-      if (again) timer = setTimeout(() => void ask(), RUN_POLL_MS);
+      if (again) timer = setTimeout(() => void ask(), large ? LARGE_RUN_POLL_MS : RUN_POLL_MS);
     };
     void ask();
     return () => { closed = true; if (timer) clearTimeout(timer); };

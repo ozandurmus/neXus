@@ -130,6 +130,14 @@ describe("approve", () => {
     expect(calls.find((c) => c.path.endsWith("/approve"))!.body).toEqual({ digest: "d1", ruleCount: 3, credentialReferenceId: "c1", businessHoursConfirmed: false });
   });
 
+  it("warns about a large job on the approval page and still takes the typed number", async () => {
+    api(routes(view(), { [`${JOB}/approval`]: () => ({ body: preview({ ruleCount: 20000 }) }) }));
+    at("/m/change/rule-jobs/job-1");
+    expect(await screen.findByTestId("large-job-warning")).toHaveTextContent("20000 rules is a large job. You can go on.");
+    fireEvent.change(count(), { target: { value: "20000" } });
+    await waitFor(() => expect(start()).toBeEnabled());
+  });
+
   it("says why it is off from the server's list: lock, switch, target, account and certificate", async () => {
     api(routes(view(), {
       [`${JOB}/approval`]: () => ({ body: preview({ blockers: ["RULE_CHANGE_LOCKED", "VENDOR_SWITCH_OFF", "TARGET_NOT_PERMITTED", "NO_PERMITTED_ACCOUNT", "MANAGER_CERTIFICATE_NOT_ACCEPTED"] }) }),

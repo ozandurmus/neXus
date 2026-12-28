@@ -195,7 +195,10 @@ public final class RuleChangeRunService {
         if (!lock.enabled()) blockers.add(RuleChangeRefusal.RULE_CHANGE_LOCKED.name());
         if (plan.isEmpty()) return blockers;
         if (!settings.vendorEnabled(vendor(plan))) blockers.add(RuleChangeRefusal.VENDOR_SWITCH_OFF.name());
-        if (plan.stream().anyMatch(rule -> !settings.targetAllowed(rule.managerId(), rule.target()))) {
+        // Asked once per target, not once per rule: a list of many thousands has a handful of targets.
+        Map<List<String>, RuleChangeRunRepository.RunRule> targets = new LinkedHashMap<>();
+        plan.forEach(rule -> targets.putIfAbsent(java.util.Arrays.asList(rule.managerId(), rule.target()), rule));
+        if (targets.values().stream().anyMatch(rule -> !settings.targetAllowed(rule.managerId(), rule.target()))) {
             blockers.add(RuleChangeRefusal.TARGET_NOT_PERMITTED.name());
         }
         if (managers.size() != 1) return blockers;
@@ -424,7 +427,7 @@ public final class RuleChangeRunService {
                 approval == null ? null : new RuleChangeJobApi.ApprovalView(approval.approvedAt().toString(),
                         approval.expiresAt().toString(), approval.used(), approval.revoked()),
                 batchViews, ruleViews, states,
-                (int) runs.requests(jobId).stream().filter(row -> row.outcome() == null).count(),
+                runs.unanswered(jobId),
                 offered(job, ordered, rules, batches, engineRuns), runViews, deleteDay(job, states));
     }
 

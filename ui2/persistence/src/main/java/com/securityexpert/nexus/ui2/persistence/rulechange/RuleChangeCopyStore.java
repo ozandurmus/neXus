@@ -80,8 +80,18 @@ public final class RuleChangeCopyStore {
                 cipher.wrapKey(key), cipher.keyId()));
     }
 
+    /** One batch; the sets of the other batches are neither read nor decrypted. */
     public Optional<Stored> read(String jobId, int batch) {
-        return batches(jobId).stream().filter(set -> set.batch() == batch).map(BatchSet::stored).findFirst();
+        return transactions.inTransaction(db -> db.fetch("select ciphertext, wrapped_key from rule_change_copy "
+                + "where job_id = {0} and batch_no = {1}", jobId, batch).stream().findFirst()
+                .map(row -> open(row.get("ciphertext", byte[].class), row.get("wrapped_key", byte[].class))));
+    }
+
+    /** The batches that have a stored set, in order, without reading a set. */
+    public List<Integer> batchNumbers(String jobId) {
+        return transactions.inTransaction(db -> db.fetch(
+                "select batch_no from rule_change_copy where job_id = {0} order by batch_no", jobId)
+                .map(row -> row.get("batch_no", Integer.class)));
     }
 
     public List<BatchSet> batches(String jobId) {
