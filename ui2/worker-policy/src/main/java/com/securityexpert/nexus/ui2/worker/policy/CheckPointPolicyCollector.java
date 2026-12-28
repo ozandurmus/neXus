@@ -165,7 +165,8 @@ public final class CheckPointPolicyCollector {
 
     long cleanupTimeoutSeconds() { return readTimeout.toSeconds() + 150; }
 
-    static int configuredMaxSessions() {
+    /** The one reading of the setting: the reader's maximum, and the admission limit of a Check Point policy job. */
+    public static int configuredMaxSessions() {
         return Integer.parseInt(System.getProperty("ui2.policy.cp.max-sessions",
             OverwatchEnv.getOrDefault("UI2_POLICY_CP_MAX_SESSIONS", "4")));
     }

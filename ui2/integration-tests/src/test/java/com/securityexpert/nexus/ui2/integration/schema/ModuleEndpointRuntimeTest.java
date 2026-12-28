@@ -70,6 +70,68 @@ class ModuleEndpointRuntimeTest {
         }
     }
 
+    @Test void parallelPolicyAdmissionFollowsTheNumberOfTheCheckPointRead() throws Exception {
+        try (var fixture = Ui2PostgresFixture.createAndMigrate("module_policy_sessions")) {
+            var tx = new JooqTransactionBoundary(DSL.using(fixture.appDataSource(), SQLDialect.POSTGRES));
+            var jobs = new JooqJobRecordDao(tx, JobWindowTestPolicy.PERMISSIVE);
+            jobs.insertRequestedIfAbsentForRun("cp-read", "cp-read-key", "cp_policy_collect", "synthetic-run", "read",
+                "cp_policy_collect", "synthetic-actor", "fixture").orElseThrow();
+            long epoch = new JooqJobLeaseDao(tx, JobWindowTestPolicy.PERMISSIVE)
+                .claimNext("general-pod", List.of("cp_policy_collect"), Duration.ofMinutes(10)).orElseThrow().leaseEpoch();
+            var repository = new EndpointAdmissionRepository(tx);
+            long generation = new ModuleRuntimeRepository(tx).generation("cp-read", epoch);
+            String endpoint = "manager.example.invalid:22";
+            var byDefault = policyOwner(epoch, generation, "POLICY", true, 4);
+
+            var held = admit(repository, "default", endpoint, byDefault, 4);
+            assertTrue(repository.acquire("default-5", endpoint, "session-5", byDefault).isEmpty());
+            // The setting can never lower the limit of four or raise it above eight.
+            repository.withdraw("default-5");
+            assertTrue(repository.acquire("low-5", endpoint, "session-5", policyOwner(epoch, generation, "POLICY", true, 1)).isEmpty());
+            repository.withdraw("low-5");
+
+            // A refused ticket stands before every later one until it is withdrawn.
+            assertTrue(repository.acquire("abandoned", endpoint, "session-5", byDefault).isEmpty());
+            assertTrue(repository.releaseClosed(held.remove(0)));
+            assertTrue(repository.acquire("reconnect", endpoint, "session-6", byDefault).isEmpty());
+            repository.withdraw("abandoned");
+            held.add(repository.acquire("reconnect", endpoint, "session-6", byDefault).orElseThrow());
+            repository.withdraw(held.get(0).requestId()); // A granted ticket is not removed by a withdrawal.
+            assertTrue(repository.releaseClosed(held.remove(0)));
+            held.forEach(permit -> assertTrue(repository.releaseClosed(permit)));
+
+            var eight = policyOwner(epoch, generation, "POLICY", true, 8);
+            var parallel = admit(repository, "eight", endpoint, eight, 8);
+            assertTrue(repository.acquire("eight-9", endpoint, "session-9", eight).isEmpty());
+            repository.withdraw("eight-9");
+            assertTrue(repository.acquire("above-9", endpoint, "session-9", policyOwner(epoch, generation, "POLICY", true, 64)).isEmpty());
+            repository.withdraw("above-9");
+            // Another purpose on the same endpoint is still refused.
+            assertTrue(repository.acquire("other", endpoint, "session-10",
+                policyOwner(epoch, generation, "CONFIGURATION", false, 8)).isEmpty());
+            repository.withdraw("other");
+            parallel.forEach(permit -> assertTrue(repository.releaseClosed(permit)));
+
+            // A policy read that is not Check Point carries no number and still stops at four.
+            var other = new Owner("cp-read", epoch, null, 0, "general", "general-pod", generation, "POLICY", true);
+            var four = admit(repository, "not-check-point", endpoint, other, 4);
+            assertTrue(repository.acquire("not-check-point-5", endpoint, "session-5", other).isEmpty());
+            four.forEach(permit -> assertTrue(repository.releaseClosed(permit)));
+        }
+    }
+
+    private static Owner policyOwner(long epoch, long generation, String purpose, boolean parallel, int sessions) {
+        return new Owner("cp-read", epoch, null, 0, "general", "general-pod", generation, purpose, parallel, sessions);
+    }
+
+    private static List<EndpointAdmissionRepository.Permit> admit(EndpointAdmissionRepository repository, String name,
+            String endpoint, Owner owner, int count) {
+        var permits = new ArrayList<EndpointAdmissionRepository.Permit>();
+        for (int i = 1; i <= count; i++)
+            permits.add(repository.acquire(name + "-" + i, endpoint, "session-" + i, owner).orElseThrow());
+        return permits;
+    }
+
     @Test void drainAndClaimSerializeAndTheApplicationCannotChangeFallbackOwnership() throws Exception {
         try (var fixture = Ui2PostgresFixture.createAndMigrate("module_drain")) {
             var tx = new JooqTransactionBoundary(DSL.using(fixture.appDataSource(), SQLDialect.POSTGRES));
