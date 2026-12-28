@@ -191,6 +191,15 @@ public final class JooqEventIntakeEventRepository implements EventIntakeEventSto
     }
 
     @Override
+    public int deletePublishTrialsBefore(Instant cutoff, int limit) {
+        Objects.requireNonNull(cutoff, "cutoff");
+        return transactions.inTransaction(dsl -> dsl.execute(
+                "delete from policy_publish_trial where trial_id in (select trial_id from policy_publish_trial "
+                        + "where last_published_at < {0}::timestamptz order by last_published_at limit {1})",
+                cutoff.atOffset(ZoneOffset.UTC), limit));
+    }
+
+    @Override
     public int deletePublishSessionsBefore(Instant cutoff, int limit) {
         Objects.requireNonNull(cutoff, "cutoff");
         return transactions.inTransaction(dsl -> dsl.execute(

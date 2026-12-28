@@ -1,5 +1,6 @@
 package com.securityexpert.nexus.ui2.service.eventtrigger;
 
+import com.securityexpert.nexus.ui2.persistence.policy.PolicyPublishTrialRepository;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -106,6 +107,18 @@ public final class DirectSyslogEventTriggerStatusSource implements EventTriggerS
     public DirectSyslogEventTriggerStatusSource withPolicyFacts(PolicyEventTriggerFacts facts) {
         this.policyFacts = facts;
         return this;
+    }
+
+    private Supplier<PolicyPublishTrialRepository.Summary> silentTrial;
+
+    public DirectSyslogEventTriggerStatusSource withSilentTrial(Supplier<PolicyPublishTrialRepository.Summary> summary) {
+        this.silentTrial = summary;
+        return this;
+    }
+
+    @Override
+    public PolicyPublishTrialRepository.Summary silentTrial() {
+        return silentTrial == null ? null : silentTrial.get();
     }
 
     @Override

@@ -2,6 +2,7 @@ package com.securityexpert.nexus.ui2.service.eventtrigger;
 
 import com.securityexpert.nexus.ui2.service.eventtrigger.EventTriggerOperatorProjection.UnitActivity;
 import com.securityexpert.nexus.ui2.service.eventtrigger.binding.EventSourceProfile.Transport;
+import com.securityexpert.nexus.ui2.persistence.policy.PolicyPublishTrialRepository;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
@@ -42,6 +43,14 @@ public interface EventTriggerStatusSource {
      * never "not bound" or "no read".
      */
     default Map<String, TriggerFacts> triggerFacts() {
+        return null;
+    }
+
+    /**
+     * Counts of the silent publish trial (PO 2026-12-28): numbers and closed reason words only, no id. {@code null} (the
+     * default) = it cannot be read, which is UNKNOWN and never zero.
+     */
+    default PolicyPublishTrialRepository.Summary silentTrial() {
         return null;
     }
 
