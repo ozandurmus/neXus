@@ -423,7 +423,7 @@ class RuleTighteningPracticalTest {
         assertEquals("SCANNING_SOURCE", finding.get("kind")); assertEquals(true, finding.get("applied")); assertEquals("LEFT_OUT", finding.get("effect"));
         assertEquals(List.of("192.0.2.1"), finding.get("values"));
         // The relation also seen on day 6 and the one to another server every day stay.
-        assertEquals(49, finding.get("distinctFlows")); assertEquals(49 * 20L, finding.get("flowCount")); assertEquals(1, finding.get("daysSeen"));
+        assertEquals(49L, finding.get("distinctFlows")); assertEquals(49 * 20L, finding.get("flowCount")); assertEquals(1, finding.get("daysSeen"));
         assertEquals("2026-01-05", finding.get("scanDay")); assertEquals(51, finding.get("scanDestinations")); assertEquals(2, finding.get("scanPorts"));
         assertEquals(49, answer.get("leftOutFlows"));
         assertTrue(answer.get("rules").toString().contains("203.0.113.10"));
