@@ -1,14 +1,18 @@
 package com.securityexpert.nexus.ui2.worker;
 
 import java.time.Instant;
+import java.util.Arrays;
+import java.util.List;
 import java.util.Objects;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
 
+import com.securityexpert.nexus.ui2.jobs.JobState;
 import com.securityexpert.nexus.ui2.platform.JobWindowPolicy;
 
 /**
- * One hourly cycle of the two policy chunk collectors (V262, PO 2026-11-23: outside the job windows).
+ * One hourly cycle of the policy storage cleanup: first the checkpoints of ended jobs (PO 2026-12-28), so the generations
+ * they named can be stamped, then the two policy chunk collectors (V262, PO 2026-11-23: outside the job windows).
  *
  * <p>The cycle holds back only at the start of each job slot, for the configured window but never more than
  * {@link #MAX_HELD_BACK_MINUTES}. The configured window alone cannot be the test: with
@@ -27,14 +31,16 @@ final class PolicyChunkGcCycle implements Runnable {
 
     private final JobWindowPolicy window;
     private final TaskAdmission admission;
+    private final Runnable checkpoints;
     private final Runnable checkPoint;
     private final Runnable paloAlto;
     private final Consumer<String> info;
 
-    PolicyChunkGcCycle(JobWindowPolicy window, TaskAdmission admission, Runnable checkPoint, Runnable paloAlto,
-            Consumer<String> info) {
+    PolicyChunkGcCycle(JobWindowPolicy window, TaskAdmission admission, Runnable checkpoints, Runnable checkPoint,
+            Runnable paloAlto, Consumer<String> info) {
         this.window = Objects.requireNonNull(window, "window");
         this.admission = Objects.requireNonNull(admission, "admission");
+        this.checkpoints = Objects.requireNonNull(checkpoints, "checkpoints");
         this.checkPoint = Objects.requireNonNull(checkPoint, "checkPoint");
         this.paloAlto = Objects.requireNonNull(paloAlto, "paloAlto");
         this.info = Objects.requireNonNull(info, "info");
@@ -47,8 +53,17 @@ final class PolicyChunkGcCycle implements Runnable {
                     + " minutes) is left to device jobs");
             return;
         }
+        admitted("[POLICY_CHECKPOINT_CLEANUP]", "PolicyUnitCheckpointCleanup.runOnce", checkpoints);
         admitted("[POLICY_CHUNK_GC]", "PolicyChunkGarbageCollector.runOnce", checkPoint);
         admitted("[PAN_POLICY_CHUNK_GC]", "PanPolicyChunkGarbageCollector.runOnce", paloAlto);
+    }
+
+    /** The job states that are final: terminal with no further transition, so OUTCOME_UNKNOWN is not one of them. */
+    static List<String> endedJobStates() {
+        return Arrays.stream(JobState.values())
+                .filter(state -> state.isTerminal() && Arrays.stream(JobState.values()).noneMatch(state::canTransitionTo))
+                .map(JobState::name)
+                .toList();
     }
 
     static boolean heldBack(JobWindowPolicy window, Instant at) {
