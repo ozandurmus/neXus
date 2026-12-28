@@ -26,12 +26,9 @@ const COMMENT_WORDS: Readonly<Record<string, string>> = {
   PLANNED: "not put back yet", INTENT: "being put back", WRITTEN: "put back, not yet proven", PROVEN: "put back and proven",
   TAKEN_BACK: "not put back: the change was discarded", SKIPPED: "left as it is", REFUSED: "refused", UNCLEAR: "unclear",
 };
-/** Said here only: the delete and disable pages keep their own words for the same code. */
-const LEFT_WORDS: Readonly<Record<string, string>> = { LOCKED_BY_ANOTHER_SESSION: "another session holds a lock on it" };
-
 /** The note says why something was left or failed; a proven or discarded state says it all by itself. */
 function stateWords(words: Readonly<Record<string, string>>, state: string, note: string | null): string {
-  const why = note && ["SKIPPED", "REFUSED", "UNCLEAR"].includes(state) ? `: ${LEFT_WORDS[note] ?? noteWords(note)}` : "";
+  const why = note && ["SKIPPED", "REFUSED", "UNCLEAR"].includes(state) ? `: ${noteWords(note)}` : "";
   return `${words[state] ?? state}${why}`;
 }
 

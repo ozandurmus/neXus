@@ -304,7 +304,7 @@ class CpTakeBackRunTest extends CpWriteFixture {
     @ValueSource(strings = { "warnings", "errors", "blocking-errors" })
     void aWarnedDeleteDiscardsEverything(String list) {
         ApprovedJob job = takeBack(written());
-        manager.warnDeleteOf(created(8), list);
+        manager.warnChangeOf(created(8), list);
 
         assertEquals(JobStatus.STOPPED, run(job));
 

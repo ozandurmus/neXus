@@ -521,12 +521,14 @@ public final class CpRunDriver implements VendorDriver {
                 case DISABLE -> {
                     step = Step.RULE_DISABLE;
                     operation = "disable the rule";
-                    request = () -> changed(client.disableRule(session, layer, uid, wantedText(copy)));
+                    request = () -> changed(client.disableRule(session, layer, uid, wantedText(copy)),
+                            warnings);
                 }
                 case ENABLE -> {
                     step = Step.RULE_ENABLE;
                     operation = "enable the rule";
-                    request = () -> changed(client.enableRule(session, layer, uid, wantedText(copy)));
+                    request = () -> changed(client.enableRule(session, layer, uid, wantedText(copy)),
+                            warnings);
                 }
                 case DELETE -> {
                     step = Step.RULE_DELETE;
@@ -551,7 +553,7 @@ public final class CpRunDriver implements VendorDriver {
                                 : "NO_NEIGHBOUR_TO_PLACE_IT_BY");
                         return false;
                     }
-                    request = () -> changed(client.addRule(session, layer, position.get(), stored.get()));
+                    request = () -> changed(client.addRule(session, layer, position.get(), stored.get()), warnings);
                 }
             }
             Reply<Optional<CpRule>> reply = frame.change(key(batch, uid, step), operation, copy.ruleName(), request,
@@ -602,8 +604,8 @@ public final class CpRunDriver implements VendorDriver {
         }
 
         /**
-         * A warned delete is refused like any rule, but its removal stands in our unpublished session and one change of a
-         * session cannot be undone alone: the session is discarded and nothing of it is published.
+         * A warned change is refused like any rule, but it stands in our unpublished session and one change of a session
+         * cannot be undone alone: the session is discarded and nothing of it is published.
          */
         private void warned(ApprovedBatch batch, RuleCopies.RuleCopy copy, List<String> warnings) {
             unpublished.put(copy.ruleUid(), copy);
@@ -936,12 +938,16 @@ public final class CpRunDriver implements VendorDriver {
         };
     }
 
-    private static Reply<Optional<CpRule>> changed(CpResult<CpRule> result) {
+    /** The rule of a change's answer; what the same answer said against the change goes into {@code warnings}. */
+    private static Reply<Optional<CpRule>> changed(CpResult<CpRuleChangeClient.Changed> result, List<String> warnings) {
         return switch (reply(result)) {
-            case Reply.Accepted<CpRule> accepted -> new Reply.Accepted<>(Optional.of(accepted.value()));
-            case Reply.Refused<CpRule> refused -> new Reply.Refused<>(refused.code());
-            case Reply.Unclear<CpRule> unclear -> new Reply.Unclear<>(unclear.reason());
-            case Reply.NotSent<CpRule> notSent -> new Reply.NotSent<>(notSent.reason());
+            case Reply.Accepted<CpRuleChangeClient.Changed> accepted -> {
+                warnings.addAll(accepted.value().warnings());
+                yield new Reply.Accepted<>(Optional.of(accepted.value().rule()));
+            }
+            case Reply.Refused<CpRuleChangeClient.Changed> refused -> new Reply.Refused<>(refused.code());
+            case Reply.Unclear<CpRuleChangeClient.Changed> unclear -> new Reply.Unclear<>(unclear.reason());
+            case Reply.NotSent<CpRuleChangeClient.Changed> notSent -> new Reply.NotSent<>(notSent.reason());
         };
     }
 
