@@ -25,6 +25,7 @@ answer sits under the verdict's `related` key, so a reader that does not know it
             knows, any error here; the switch file
             $NEXUS_OPS_STATE/RELATED_TESTS_OFF (default ~/Codo/ops-scripts); and while the nightly full run on main is older
             than 48 hours or its last two finished runs were both not green (a missing answer is not green).
+            Not wide: an added or modified architecture-tests test resource that no non-test Java source outside it names.
 """
 from __future__ import annotations
 
@@ -42,6 +43,7 @@ import pretest_scope  # noqa: E402
 
 SWITCH_FILE = "RELATED_TESTS_OFF"
 ARCHITECTURE = "architecture-tests"
+ARCHITECTURE_RESOURCES = "ui2/%s/src/test/resources/" % ARCHITECTURE
 INTEGRATION = "integration-tests"
 NOT_UNIT_MODULES = (INTEGRATION, "worker")
 # A module whose selection reaches this share of its test classes runs whole (a superset, and a shorter command).
@@ -571,7 +573,8 @@ def classify(statuses: dict[str, str], repo: Path, module_map, sources: Sources,
                 out["project"] = True
             if kind == "compile":
                 out["compile_integration"] = True
-            if path.startswith("ui2/") and "/src/test/resources/" in path:
+            if path.startswith("ui2/") and "/src/test/resources/" in path \
+                    and not architecture_resource(path, status, sources):
                 raise Wide("changed resource read by name: %s" % path)
             out["literal"].add(name)
             continue
@@ -585,6 +588,16 @@ def classify(statuses: dict[str, str], repo: Path, module_map, sources: Sources,
     if changed_property:
         raise Wide("changed configuration property: %s" % changed_property)
     return out
+
+
+def architecture_resource(path: str, status: str, sources: Sources) -> bool:
+    """True for an added or modified test resource of the architecture tests (its suite always runs whole) whose file and
+    folder names appear in no non-test Java source outside that module."""
+    if status not in ("A", "M") or not path.startswith(ARCHITECTURE_RESOURCES):
+        return False
+    wanted = path[len(ARCHITECTURE_RESOURCES):].split("/")
+    return not any(name in entry[3] for source, entry in sources.files.items()
+                   if entry[0] != ARCHITECTURE and not sources.is_test(source) for name in wanted)
 
 
 def loaded_by_text(repo: Path, sources: Sources) -> str:
