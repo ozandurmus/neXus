@@ -469,9 +469,10 @@ public final class PolicyController {
     }
     @GetMapping("/api/v2/policy/devices")
     public ResponseEntity<?> catalog() {
-        var catalog = policies.catalog();
+        var local = policies.localSnapshots();
+        var catalog = policies.catalog(local);
         var devices = catalog.stream().flatMap(p -> p.targets().stream()).distinct().toList();
-        var views = policies.catalogViews();
+        var views = policies.catalogViews(local);
         // after the views: reading the catalog is what tells the counting which snapshot versions are current
         var distinctRules = policies.distinctRules();
         return ok(new PolicyResponse(Map.of("policies", views, "distinctRules", distinctRules,

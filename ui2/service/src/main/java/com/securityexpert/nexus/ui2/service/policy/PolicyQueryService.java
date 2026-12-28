@@ -938,9 +938,12 @@ public final class PolicyQueryService {
         return matching;
     }
 
-    public List<Metadata> catalog() {
+    /** The policies derived from stored device configurations; a request that needs them twice reads them once. */
+    List<PolicySnapshot> localSnapshots() { return local == null ? List.of() : local.snapshots(); }
+    public List<Metadata> catalog() { return catalog(localSnapshots()); }
+    List<Metadata> catalog(List<PolicySnapshot> localSnapshots) {
         var catalog = new ArrayList<>(repository.catalog().stream().map(json -> read(json, Metadata.class)).toList());
-        if (local != null) local.snapshots().forEach(snapshot -> catalog.add(snapshot.metadata()));
+        localSnapshots.forEach(snapshot -> catalog.add(snapshot.metadata()));
         var hostnames = sourceHostnames();
         return hostnames == null ? catalog : new ArrayList<>(catalog.stream().map(m -> canonical(m, hostnames)).toList());
     }
@@ -951,7 +954,8 @@ public final class PolicyQueryService {
     public List<Metadata> storedCatalog() {
         return repository.catalog().stream().map(json -> read(json, Metadata.class)).toList();
     }
-    public List<Map<String, Object>> catalogViews() {
+    public List<Map<String, Object>> catalogViews() { return catalogViews(localSnapshots()); }
+    List<Map<String, Object>> catalogViews(List<PolicySnapshot> localSnapshots) {
         var hostnames = sourceHostnames();
         var entries = repository.catalogEntries();
         var deliveries = repository.delivery();
@@ -962,7 +966,7 @@ public final class PolicyQueryService {
             if (entry.counts() != null) putRuleCounts(view, entry.counts());
             return view;
         }).toList());
-        if (local != null) local.snapshots().forEach(snapshot -> {
+        localSnapshots.forEach(snapshot -> {
             var view = metadata(canonical(snapshot.metadata(), hostnames), Optional.empty());
             view.put("ruleCount", snapshot.sections().stream().mapToInt(s -> s.rules().size()).sum());
             putRuleCounts(view, snapshot.ruleCounts());
