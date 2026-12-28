@@ -135,6 +135,8 @@ public final class PlatformRoutes {
             Map.entry("PUT /api/v2/event-trigger/receiver", ActionRegistry.EVENT_TRIGGER_RECEIVER_SET),
             Map.entry("POST /api/v2/event-trigger/sources", ActionRegistry.EVENT_TRIGGER_SOURCE_ADD),
             Map.entry("POST /api/v2/event-trigger/sources/*/remove", ActionRegistry.EVENT_TRIGGER_SOURCE_REMOVE),
+            // The binding of an enrolled source (which manager its events re-read): the enrollment's own action.
+            Map.entry("POST /api/v2/event-trigger/sources/*/binding", ActionRegistry.EVENT_TRIGGER_SOURCE_ADD),
             Map.entry("PUT /api/v2/event-trigger/kill-switch", ActionRegistry.EVENT_TRIGGER_KILL_SWITCH_SET),
             // How long the durable syslog events and idle scopes are kept (PO rule 2026-12-02): the read is the status route's action
             // (aiview masked); the write is security_admin only, audited, never aiview.

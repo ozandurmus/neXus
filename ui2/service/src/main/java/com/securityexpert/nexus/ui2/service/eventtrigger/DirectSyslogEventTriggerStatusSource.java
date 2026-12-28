@@ -66,6 +66,7 @@ public final class DirectSyslogEventTriggerStatusSource implements EventTriggerS
     private final EventIntakeEventStore events;
     private final EventIntakeCounterStore counterStore;
     private final Supplier<EffectiveDegradedLookback> degradedLookback;
+    private PolicyEventTriggerFacts policyFacts;
 
     /** A status source with no durable event store: the durable keys are not reported. */
     public DirectSyslogEventTriggerStatusSource(EventIntakeReceiverService service, Clock clock) {
@@ -99,6 +100,22 @@ public final class DirectSyslogEventTriggerStatusSource implements EventTriggerS
         this.clock = Objects.requireNonNull(clock, "clock");
         this.events = events;
         this.counterStore = counterStore;
+    }
+
+    /** Adds the policy side (binding, stored reason, newest triggered read); without it those are not known. */
+    public DirectSyslogEventTriggerStatusSource withPolicyFacts(PolicyEventTriggerFacts facts) {
+        this.policyFacts = facts;
+        return this;
+    }
+
+    @Override
+    public Map<String, TriggerFacts> triggerFacts() {
+        return policyFacts == null ? null : policyFacts.facts(service.readSources());
+    }
+
+    @Override
+    public List<ManagerOption> managerOptions() {
+        return policyFacts == null ? List.of() : policyFacts.managers();
     }
 
     @Override

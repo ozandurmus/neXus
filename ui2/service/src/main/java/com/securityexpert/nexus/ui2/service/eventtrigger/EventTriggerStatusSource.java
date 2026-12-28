@@ -37,6 +37,41 @@ public interface EventTriggerStatusSource {
         return null;
     }
 
+    /**
+     * What the policy side holds per enrolled source id. {@code null} (the default) = it cannot be read, which is UNKNOWN and
+     * never "not bound" or "no read".
+     */
+    default Map<String, TriggerFacts> triggerFacts() {
+        return null;
+    }
+
+    /** The management servers a source may be bound to; empty when none is enrolled or they cannot be read. */
+    default List<ManagerOption> managerOptions() {
+        return List.of();
+    }
+
+    /**
+     * @param binding      the manager (and domain) the source's events re-read; {@code null} = not bound
+     * @param submitReason closed word: why the last change started no read; {@code null} = none stored
+     * @param latestRead   the newest read an event of the source started; {@code null} = none yet
+     */
+    record TriggerFacts(Binding binding, String submitReason, TriggeredRead latestRead) {
+    }
+
+    /** {@code domainRef} null = the whole manager (changed domains only); a name is null when it is no longer listed. */
+    record Binding(String managerDeviceId, String managerName, String domainRef, String domainName) {
+    }
+
+    /** One event-triggered job: its id, its job state word and when it was made. */
+    record TriggeredRead(String jobId, String state, Instant submittedAt) {
+    }
+
+    record ManagerOption(String managerDeviceId, String name, List<DomainOption> domains) {
+    }
+
+    record DomainOption(String domainRef, String name) {
+    }
+
     /** No event source configured, nothing tracked, no counters. */
     static EventTriggerStatusSource none() {
         return new EventTriggerStatusSource() {

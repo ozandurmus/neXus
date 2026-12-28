@@ -41,6 +41,7 @@ class DurableDirectSyslogIntakeSinkTest {
 
     private static final class FakeStore implements EventIntakeEventStore {
         final List<EventRecord> events = new ArrayList<>();
+        final List<ChangeRecord> changes = new ArrayList<>();
         final List<KillSwitchState> switches = new ArrayList<>();
         boolean duplicate;
         RuntimeException failure;
@@ -53,6 +54,30 @@ class DurableDirectSyslogIntakeSinkTest {
             events.add(event);
             switches.add(killSwitch);
             return duplicate ? Stored.duplicateEvent() : new Stored(false, java.util.UUID.randomUUID(), TriggerOutcome.DEBOUNCING);
+        }
+
+        @Override
+        public Stored recordChange(ChangeRecord change) {
+            if (failure != null) {
+                throw failure;
+            }
+            changes.add(change);
+            return duplicate ? Stored.duplicateEvent() : new Stored(false, null, null);
+        }
+
+        @Override
+        public java.util.Optional<PublishSession> publishSession(String sourceId, String sessionUid) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public int deletePublishChangesBefore(Instant cutoff, int limit) {
+            return 0;
+        }
+
+        @Override
+        public int deletePublishSessionsBefore(Instant cutoff, int limit) {
+            return 0;
         }
 
         @Override

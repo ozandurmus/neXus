@@ -18,6 +18,7 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
@@ -54,8 +55,9 @@ public final class EventTriggerStatusService {
             "The scheduled collection at 00:00, 06:00, 12:00 and 18:00 (Europe/Istanbul) remains the fallback: "
                     + "an event only starts an earlier collection and never replaces a scheduled one.";
 
-    /** Said with every scope: the scope only remembers a running debounce, it starts no collection. */
-    public static final String SCOPE_NOTE = "no collection is started by this build";
+    /** Said with every scope: when a remembered change starts a read. */
+    public static final String SCOPE_NOTE =
+            "a change starts a read only while every switch is on and the source names its management server";
 
     private static final String SOURCE_TOKEN_KIND = "EVSRC";
 
@@ -220,9 +222,11 @@ public final class EventTriggerStatusService {
 
         EffectiveLivenessWindows windows = windowsNow();
         EffectiveDegradedLookback lookback = lookbackNow();
+        Map<String, EventTriggerStatusSource.TriggerFacts> facts = triggerFactsNow();
         List<SourceRow> sourceRows = new ArrayList<>(sources.size());
         for (SourceStatus status : sources) {
-            sourceRows.add(toSourceRow(status, now, masked, windows, lookback));
+            sourceRows.add(toSourceRow(status, now, masked, windows, lookback,
+                    facts == null ? null : facts.get(status.sourceId())));
         }
         sourceRows.sort(Comparator.comparing(SourceRow::livenessHealthy)
                 .thenComparing(SourceRow::sourceRef));
@@ -260,7 +264,28 @@ public final class EventTriggerStatusService {
                 decisionOutcomes(now),
                 lookback.days(),
                 lookback.limitedByRetention(),
-                lookback.settingUnreadable());
+                lookback.settingUnreadable(),
+                mayWrite && !masked ? managerOptionsNow() : List.of());
+    }
+
+    private Map<String, EventTriggerStatusSource.TriggerFacts> triggerFactsNow() {
+        try {
+            return source.triggerFacts();
+        } catch (RuntimeException unreadable) {
+            LOG.log(Level.WARNING, "[EVENT_TRIGGER_STATUS] trigger facts unreadable ("
+                    + unreadable.getClass().getSimpleName() + "); reporting not known");
+            return null;
+        }
+    }
+
+    private List<EventTriggerStatusSource.ManagerOption> managerOptionsNow() {
+        try {
+            return nullToEmpty(source.managerOptions());
+        } catch (RuntimeException unreadable) {
+            LOG.log(Level.WARNING, "[EVENT_TRIGGER_STATUS] manager list unreadable ("
+                    + unreadable.getClass().getSimpleName() + ")");
+            return List.of();
+        }
     }
 
     private static Set<String> enrolledIds(List<SourceStatus> sources) {
@@ -316,7 +341,9 @@ public final class EventTriggerStatusService {
         try {
             for (SourceStatus status : nullToEmpty(source.sources())) {
                 if (status.sourceId().equals(sourceId)) {
-                    return Optional.of(toSourceRow(status, clock.instant(), masked, windowsNow(), lookbackNow()));
+                    var facts = triggerFactsNow();
+                    return Optional.of(toSourceRow(status, clock.instant(), masked, windowsNow(), lookbackNow(),
+                            facts == null ? null : facts.get(sourceId)));
                 }
             }
         } catch (RuntimeException unreadable) {
@@ -339,7 +366,7 @@ public final class EventTriggerStatusService {
     static final String IDENTITY_ONLY_FRAMES = "Frames that did not match the enrolled vendor or could not be evaluated";
 
     private SourceRow toSourceRow(SourceStatus status, Instant now, boolean masked, EffectiveLivenessWindows windows,
-            EffectiveDegradedLookback lookback) {
+            EffectiveDegradedLookback lookback, EventTriggerStatusSource.TriggerFacts facts) {
         String liveness = EventSourceLiveness.derive(status, now, windows.windows());
         return new SourceRow(
                 sourceRef(status.sourceId(), masked),
@@ -352,12 +379,25 @@ public final class EventTriggerStatusService {
                 maskLabel(status.domainLabel(), masked),
                 status.countsSinceStart(),
                 status.durable() == null ? null : status.durable().eventsStored24h(),
-                toScope(status.durable()),
+                toScope(status.durable(), facts == null ? null : facts.submitReason()),
                 withLookbackNote(
                         EventSourceLiveness.windowNote(status, now, windows.windows(), windows.settingUnreadable()), liveness, lookback,
                         status.outcomeWindow()),
                 status.outcomeWindow(),
-                status.lastReceivedAt());
+                status.lastReceivedAt(),
+                facts == null ? null : new EventTriggerStatusResponse.Trigger(projected(facts.binding(), masked), facts.latestRead()));
+    }
+
+    private EventTriggerStatusSource.Binding projected(EventTriggerStatusSource.Binding binding, boolean masked) {
+        if (binding == null || !masked) {
+            return binding;
+        }
+        return new EventTriggerStatusSource.Binding(
+                pseudonymizer.maskPayloadToken("MGR", binding.managerDeviceId()),
+                binding.managerName() == null ? null
+                        : pseudonymizer.maskDeviceName(binding.managerName(), null, binding.managerDeviceId()),
+                binding.domainRef() == null ? null : pseudonymizer.maskPayloadToken("DOMREF", binding.domainRef()),
+                binding.domainName() == null ? null : pseudonymizer.maskDomainName(binding.domainName()));
     }
 
     /**
@@ -421,7 +461,7 @@ public final class EventTriggerStatusService {
     }
 
     /** The scope word of a source: UNKNOWN (with its reason) when the durable store was not readable, never IDLE. */
-    private static EventTriggerStatusResponse.Scope toScope(EventTriggerStatusSource.DurableEvidence durable) {
+    private static EventTriggerStatusResponse.Scope toScope(EventTriggerStatusSource.DurableEvidence durable, String submitReason) {
         if (durable == null) {
             return null;
         }
@@ -430,7 +470,7 @@ public final class EventTriggerStatusService {
                     "UNKNOWN", null, null, SCOPE_NOTE, durable.unknownReason() == null ? "STORE_UNREADABLE" : durable.unknownReason());
         }
         EventTriggerStatusSource.ScopeView scope = durable.scope();
-        return new EventTriggerStatusResponse.Scope(scope.state(), scope.triggerDueAt(), scope.maxDueAt(), SCOPE_NOTE, null);
+        return new EventTriggerStatusResponse.Scope(scope.state(), scope.triggerDueAt(), scope.maxDueAt(), SCOPE_NOTE, submitReason);
     }
 
     private String maskLabel(String label, boolean masked) {

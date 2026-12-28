@@ -15,6 +15,9 @@ import com.securityexpert.nexus.ui2.persistence.TransactionBoundary;
 /** jOOQ-backed {@link JobRecordDao}. */
 public final class JooqJobRecordDao implements JobRecordDao {
 
+    /** The actor of an event-triggered job; V291's check accepts no other one on a job with the claim exemption. */
+    public static final String EVENT_TRIGGER_ACTOR = "system:event-trigger";
+
     private final JobWindowPolicy windows;
     private final TransactionBoundary transactionBoundary;
     private final AuditedTransactionBoundary auditedTransactionBoundary;
@@ -90,6 +93,25 @@ public final class JooqJobRecordDao implements JobRecordDao {
             created.ifPresent(id -> ManualAdmissionRecord.record(dsl, id, actorFingerprint, windows));
             return created;
         });
+    }
+
+    /**
+     * The one insert of an event-triggered Check Point policy read (PO 2026-11-26 Q6 safeguard 1; V291): the dedicated claim
+     * column instead of a job window, so no window is asked for here. The database's own check holds the actor, the
+     * capability and every trigger column together; the claim statement holds the job to the kill switch and the backup
+     * blackout. Never {@code window_bypass_role}. Empty when a job with this idempotency key already exists.
+     */
+    public Optional<String> insertEventTriggeredPolicyRead(String jobId, String idempotencyKey, String targetRunId,
+            String eventId, String eventSourceId, Instant submittedAt, String actionId) {
+        return auditedTransactionBoundary.inTransaction(EVENT_TRIGGER_ACTOR, actionId, dsl -> dsl.fetch(
+                "insert into jobs(job_id, job_type, capability_id, target_ref, target_kind, submitted_by_actor_fingerprint, "
+                        + "submitted_at, idempotency_key, action_class, state, trigger_window_exemption, trigger_event_id, "
+                        + "trigger_vendor, trigger_event_source_id) "
+                        + "values ({0}, 'cp_policy_collect', 'cp_policy_collect', {1}, 'discovery_run', {2}, {3}, {4}, 'read', "
+                        + "'REQUESTED', 'EVENT_TRIGGERED_POLICY', {5}::uuid, 'CHECK_POINT', {6}) "
+                        + "on conflict (idempotency_key) do nothing returning job_id",
+                jobId, targetRunId, EVENT_TRIGGER_ACTOR, Timestamp.from(submittedAt), idempotencyKey, eventId, eventSourceId)
+                .stream().findFirst().map(r -> r.get("job_id", String.class)));
     }
 
     @Override

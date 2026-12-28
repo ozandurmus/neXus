@@ -358,6 +358,9 @@ be stored under the new marker; a restarted job keeps its decision; no hit count
    permission for automatic reads.**
 5. Is it enough that an event starts a read on install, not on publish? **Recommendation: yes; the scheduled read brings
    published but not installed changes.**
+   **Correction, 2026-12-28:** this recommendation is withdrawn. The Product Owner decided that a **publish** shall lead to
+   the read of the changed policy (`PO_DECISION_RECORD_2026_12_28_POLICY_READ_AT_PUBLISH.md`), and the publish and change
+   messages of the pilot server were measured there. This document stays `DRAFT`.
 6. May Panorama be read automatically between the six-hour reads, without the firewalls? **Recommendation: yes, at most once in 10
    minutes and 6 times an hour.**
 7. May the existing "changed only" read of Panorama stop asking the firewalls for hit counts, which then keep their older time?

@@ -8,6 +8,7 @@ import java.time.ZoneOffset;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.UUID;
 import java.util.function.Supplier;
 
@@ -106,6 +107,15 @@ public final class JooqEventIntakeEventRepository implements EventIntakeEventSto
             // Another pod stored the same key in the same UTC day between the check and the insert; nothing else changes.
             return Stored.duplicateEvent();
         }
+        if (PUBLISHED_EVENT_CLASS.equals(event.eventClass()) && event.sessionUid() != null) {
+            // The publish joins its session, which its changes may have opened already or may open later.
+            dsl.execute("insert into policy_publish_session (event_source_id, session_uid, first_seen_at, last_seen_at, published_at) "
+                    + "values ({0}, {1}, {2}::timestamptz, {2}::timestamptz, {2}::timestamptz) "
+                    + "on conflict (event_source_id, session_uid) do update set "
+                    + "published_at = coalesce(policy_publish_session.published_at, excluded.published_at), "
+                    + "last_seen_at = greatest(policy_publish_session.last_seen_at, excluded.last_seen_at)",
+                    event.sourceId(), event.sessionUid(), at);
+        }
         if (next != null) {
             dsl.execute(
                     "update event_trigger_scope set dirty = {0}, first_event_at = {1}::timestamptz, last_event_at = {2}::timestamptz, "
@@ -116,6 +126,79 @@ public final class JooqEventIntakeEventRepository implements EventIntakeEventSto
                     SCOPE_KIND_EVENT_SOURCE, event.sourceId());
         }
         return new Stored(false, eventId, outcome);
+    }
+
+    @Override
+    public Stored recordChange(ChangeRecord change) {
+        Objects.requireNonNull(change, "change");
+        return transactions.inTransaction(dsl -> storeChange(dsl, change));
+    }
+
+    private static Stored storeChange(DSLContext dsl, ChangeRecord change) {
+        OffsetDateTime at = time(change.receivedAt());
+        // The session row is the lock: one session's duplicate check, cap and counter never race.
+        dsl.execute("insert into policy_publish_session (event_source_id, session_uid, first_seen_at, last_seen_at) "
+                + "values ({0}, {1}, {2}::timestamptz, {2}::timestamptz) on conflict do nothing",
+                change.sourceId(), change.sessionUid(), at);
+        Record session = dsl.fetchOne("select change_count from policy_publish_session where event_source_id = {0} "
+                + "and session_uid = {1} for update", change.sourceId(), change.sessionUid());
+        if (change.dedupeKey() != null && dsl.fetchOptional(
+                "select 1 from policy_publish_change where event_source_id = {0} and dedupe_key = {1}",
+                change.sourceId(), change.dedupeKey()).isPresent()) {
+            return Stored.duplicateEvent();
+        }
+        boolean full = session.get("change_count", Integer.class) >= MAX_CHANGES_PER_SESSION;
+        boolean other = "OTHER".equals(change.operation()) || "OTHER".equals(change.objectType());
+        int inserted = 0;
+        if (!full) {
+            inserted = dsl.execute("insert into policy_publish_change (change_id, event_source_id, session_uid, object_uid, "
+                    + "operation, object_type, event_time, dedupe_key, received_at) "
+                    + "values ({0}, {1}, {2}, {3}, {4}, {5}, {6}::timestamptz, {7}, {8}::timestamptz) on conflict do nothing",
+                    UUID.randomUUID(), change.sourceId(), change.sessionUid(), change.objectUid(), change.operation(),
+                    change.objectType(), time(change.eventTime()), change.dedupeKey(), at);
+            if (inserted == 0) {
+                // The same log uid under another session, stored by another pod after the check above.
+                return Stored.duplicateEvent();
+            }
+        }
+        dsl.execute("update policy_publish_session set change_count = change_count + {0}, other_seen = other_seen or {1}, "
+                + "too_many = too_many or {2}, last_seen_at = greatest(last_seen_at, {3}::timestamptz) "
+                + "where event_source_id = {4} and session_uid = {5}",
+                inserted, other, full, at, change.sourceId(), change.sessionUid());
+        return new Stored(false, null, null);
+    }
+
+    @Override
+    public Optional<PublishSession> publishSession(String sourceId, String sessionUid) {
+        Objects.requireNonNull(sourceId, "sourceId");
+        Objects.requireNonNull(sessionUid, "sessionUid");
+        return transactions.inTransaction(dsl -> dsl.fetchOptional(
+                "select published_at, change_count, other_seen, too_many from policy_publish_session "
+                        + "where event_source_id = {0} and session_uid = {1}", sourceId, sessionUid)
+                .map(r -> new PublishSession(instant(r, "published_at"), r.get("change_count", Integer.class),
+                        Boolean.TRUE.equals(r.get("other_seen", Boolean.class)),
+                        Boolean.TRUE.equals(r.get("too_many", Boolean.class)))));
+    }
+
+    @Override
+    public int deletePublishChangesBefore(Instant cutoff, int limit) {
+        Objects.requireNonNull(cutoff, "cutoff");
+        return transactions.inTransaction(dsl -> dsl.execute(
+                "delete from policy_publish_change where change_id in (select c.change_id from policy_publish_session s "
+                        + "join policy_publish_change c on c.event_source_id = s.event_source_id and c.session_uid = s.session_uid "
+                        + "where s.last_seen_at < {0}::timestamptz limit {1})",
+                cutoff.atOffset(ZoneOffset.UTC), limit));
+    }
+
+    @Override
+    public int deletePublishSessionsBefore(Instant cutoff, int limit) {
+        Objects.requireNonNull(cutoff, "cutoff");
+        return transactions.inTransaction(dsl -> dsl.execute(
+                "delete from policy_publish_session where (event_source_id, session_uid) in (select s.event_source_id, s.session_uid "
+                        + "from policy_publish_session s where s.last_seen_at < {0}::timestamptz and not exists (select 1 from "
+                        + "policy_publish_change c where c.event_source_id = s.event_source_id and c.session_uid = s.session_uid) "
+                        + "order by s.last_seen_at limit {1})",
+                cutoff.atOffset(ZoneOffset.UTC), limit));
     }
 
     private EventTriggerTiming timingInForce() {
@@ -158,8 +241,8 @@ public final class JooqEventIntakeEventRepository implements EventIntakeEventSto
                             instant(r, "trigger_due_at"), instant(r, "max_due_at"), r.get("defer_reason", String.class))));
             Map<String, SourceSummary> summaries = new LinkedHashMap<>();
             dsl.fetch("select event_source_id, count(*) filter (where received_at >= {0}::timestamptz) as stored_24h, "
-                            + "max(received_at) as newest from policy_change_event group by event_source_id",
-                    now.minus(Duration.ofHours(24)).atOffset(ZoneOffset.UTC))
+                            + "max(received_at) as newest from policy_change_event where event_class <> {1} group by event_source_id",
+                    now.minus(Duration.ofHours(24)).atOffset(ZoneOffset.UTC), PUBLISHED_EVENT_CLASS)
                     .forEach(r -> {
                         String sourceId = r.get("event_source_id", String.class);
                         summaries.put(sourceId, new SourceSummary(sourceId, r.get("stored_24h", Long.class),

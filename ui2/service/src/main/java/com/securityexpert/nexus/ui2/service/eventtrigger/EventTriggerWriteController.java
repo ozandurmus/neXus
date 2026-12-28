@@ -51,6 +51,10 @@ public final class EventTriggerWriteController {
             Map.entry("SOURCE_ID_DUPLICATE", "A source with this id is already enrolled."),
             Map.entry("SOURCE_ADDRESS_DUPLICATE", "A source with this address is already enrolled."),
             Map.entry("SOURCE_NOT_FOUND", "No such source is enrolled."),
+            Map.entry("BINDING_NEEDS_CHECK_POINT_SOURCE", "Only a Check Point source can name a management server."),
+            Map.entry("DOMAIN_NEEDS_MANAGER", "A domain can only be named together with its management server."),
+            Map.entry("MANAGER_UNKNOWN", "The management server is not an enrolled Check Point manager of the policy sources."),
+            Map.entry("MANAGER_DOMAIN_UNKNOWN", "No policy of that domain is stored for this management server."),
             Map.entry("UNKNOWN_SETTING", "No kill-switch setting exists for this level and key."),
             Map.entry("STORE_UNAVAILABLE", "The setting store is unavailable; nothing was changed."));
 
@@ -87,17 +91,35 @@ public final class EventTriggerWriteController {
             HttpServletRequest request) {
         if (!guard.mayWrite(request, ActionRegistry.EVENT_TRIGGER_SOURCE_ADD)) return notPermitted();
         if (body == null || !textOrAbsent(body.get("sourceId")) || !textOrAbsent(body.get("sourceAddress"))
-                || !textOrAbsent(body.get("vendor")) || !textOrAbsent(body.get("domainLabel")) || !textOrAbsent(body.get("reason"))) {
+                || !textOrAbsent(body.get("vendor")) || !textOrAbsent(body.get("domainLabel")) || !textOrAbsent(body.get("reason"))
+                || !textOrAbsent(body.get("managerId")) || !textOrAbsent(body.get("managerDomainRef"))) {
             return error(HttpStatus.BAD_REQUEST, BODY_INVALID);
         }
         String sourceId = (String) body.get("sourceId");
         Result<EventIntakeReceiverService.StoredSource> result = receivers.addSource(EventTriggerWriteGuard.actor(request),
                 sourceId, (String) body.get("vendor"), (String) body.get("sourceAddress"), (String) body.get("domainLabel"),
-                (String) body.get("reason"));
+                (String) body.get("reason"), (String) body.get("managerId"), (String) body.get("managerDomainRef"));
         if (!result.ok()) return refused(result.refusal());
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("source", status.sourceRow(sourceId, false).orElse(null));
         return ok(HttpStatus.CREATED, out);
+    }
+
+    /** Sets or clears (no {@code managerId}) the management server, and optionally its domain, that a source's events re-read. */
+    @PostMapping("/api/v2/event-trigger/sources/{sourceId}/binding")
+    public ResponseEntity<Map<String, Object>> bindSource(@PathVariable String sourceId,
+            @RequestBody(required = false) Map<String, Object> body, HttpServletRequest request) {
+        if (!guard.mayWrite(request, ActionRegistry.EVENT_TRIGGER_SOURCE_ADD)) return notPermitted();
+        if (body == null || !textOrAbsent(body.get("managerId")) || !textOrAbsent(body.get("managerDomainRef"))
+                || !textOrAbsent(body.get("reason"))) {
+            return error(HttpStatus.BAD_REQUEST, BODY_INVALID);
+        }
+        Result<Boolean> result = receivers.bindSource(EventTriggerWriteGuard.actor(request), sourceId,
+                (String) body.get("managerId"), (String) body.get("managerDomainRef"), (String) body.get("reason"));
+        if (!result.ok()) return refused(result.refusal());
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("bound", result.value());
+        return ok(HttpStatus.OK, out);
     }
 
     @PostMapping("/api/v2/event-trigger/sources/{sourceId}/remove")

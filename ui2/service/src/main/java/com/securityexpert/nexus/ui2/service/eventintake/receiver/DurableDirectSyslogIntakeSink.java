@@ -4,10 +4,13 @@ import java.util.Objects;
 import java.util.function.Supplier;
 
 import com.securityexpert.nexus.ui2.persistence.eventtrigger.EventIntakeEventStore;
+import com.securityexpert.nexus.ui2.persistence.eventtrigger.EventIntakeEventStore.ChangeRecord;
 import com.securityexpert.nexus.ui2.persistence.eventtrigger.EventIntakeEventStore.EventRecord;
 import com.securityexpert.nexus.ui2.persistence.eventtrigger.EventIntakeEventStore.Stored;
 import com.securityexpert.nexus.ui2.platform.eventtrigger.EventTriggerScopeStateMachine.KillSwitchState;
 import com.securityexpert.nexus.ui2.service.eventintake.receiver.DirectSyslogReceiver.IntakeSink;
+import com.securityexpert.nexus.ui2.service.eventintake.syslog.SyslogEventParseResult.EventClass;
+import com.securityexpert.nexus.ui2.service.eventintake.syslog.SyslogEventParseResult.SessionFields;
 import com.securityexpert.nexus.ui2.service.eventtrigger.EventTriggerKillSwitch;
 import com.securityexpert.nexus.ui2.service.eventtrigger.EventTriggerKillSwitch.Checkpoint;
 import com.securityexpert.nexus.ui2.service.eventtrigger.EventTriggerKillSwitch.SettingsSnapshot;
@@ -22,6 +25,10 @@ import com.securityexpert.nexus.ui2.service.eventtrigger.EventTriggerKillSwitch.
  * status view and the submission checkpoints use: a switch that is OFF, missing or unreadable records the event as
  * {@code NOT_TRIGGERED_KILL_SWITCH} and never marks a scope dirty. Nothing here submits a job, starts a collection or touches
  * a device.</p>
+ *
+ * <p>A publish is an event row of class {@code POLICY_PUBLISHED} that joins its session; a change frame is stored with its
+ * session only ({@code PO_DECISION_RECORD_2026_12_28_POLICY_READ_AT_PUBLISH.md}). Neither ever touches a scope, whatever the
+ * switches say.</p>
  *
  * <p>A store failure is thrown as it came: the receiver counts it as {@code RECORD_FAILED} and logs the exception class only.
  * The sink itself never logs and never holds an address, a label or a line.</p>
@@ -41,6 +48,19 @@ public final class DurableDirectSyslogIntakeSink implements IntakeSink {
     @Override
     public RecordResult record(DirectSyslogIntakeRecord intakeRecord) {
         Objects.requireNonNull(intakeRecord, "intakeRecord");
+        SessionFields session = intakeRecord.session();
+        if (intakeRecord.eventClass() == EventClass.POLICY_CHANGE) {
+            Stored change = store.recordChange(new ChangeRecord(
+                    intakeRecord.sourceId(),
+                    session.sessionUid(),
+                    session.objectUid(),
+                    session.operation().name(),
+                    session.objectType().name(),
+                    intakeRecord.eventTime(),
+                    intakeRecord.dedupeKey(),
+                    intakeRecord.receivedAt()));
+            return change.duplicate() ? RecordResult.DUPLICATE : RecordResult.RECORDED;
+        }
         KillSwitchState killSwitch = killSwitchFor(intakeRecord);
         Stored stored = store.record(new EventRecord(
                 intakeRecord.sourceId(),
@@ -48,7 +68,8 @@ public final class DurableDirectSyslogIntakeSink implements IntakeSink {
                 intakeRecord.eventClass().name(),
                 intakeRecord.eventOutcome().name(),
                 intakeRecord.dedupeKey(),
-                intakeRecord.receivedAt()), killSwitch);
+                intakeRecord.receivedAt(),
+                session == null ? null : session.sessionUid()), killSwitch);
         return stored.duplicate() ? RecordResult.DUPLICATE : RecordResult.RECORDED;
     }
 

@@ -58,6 +58,10 @@ public final class EventIntakeReceiverService {
         DOMAIN_LABEL_INVALID,
         SOURCE_ID_DUPLICATE,
         SOURCE_ADDRESS_DUPLICATE,
+        BINDING_NEEDS_CHECK_POINT_SOURCE,
+        DOMAIN_NEEDS_MANAGER,
+        MANAGER_UNKNOWN,
+        MANAGER_DOMAIN_UNKNOWN,
         SOURCE_NOT_FOUND,
         STORE_UNAVAILABLE
     }
@@ -66,12 +70,26 @@ public final class EventIntakeReceiverService {
     public record StoredListener(String transport, Integer port) {
     }
 
-    /** One enrolled source as the service reads it. */
-    public record StoredSource(String sourceId, String vendor, InetAddress sourceAddress, String domainLabel) {
+    /** One enrolled source as the service reads it; the binding is null when the source is not bound. */
+    public record StoredSource(String sourceId, String vendor, InetAddress sourceAddress, String domainLabel,
+            String managerDeviceId, String managerDomainRef) {
+        public StoredSource(String sourceId, String vendor, InetAddress sourceAddress, String domainLabel) {
+            this(sourceId, vendor, sourceAddress, domainLabel, null, null);
+        }
+
         @Override
         public String toString() {
             return "StoredSource[sourceId=" + sourceId + "]";
         }
+    }
+
+    /**
+     * Whether a binding names something that exists: an enrolled Check Point manager of the policy sources and, when given,
+     * one of its stored domains. {@code null} = it does.
+     */
+    @FunctionalInterface
+    public interface BindingCheck {
+        Refusal check(String managerDeviceId, String managerDomainRef);
     }
 
     /** Exactly one of {@code value} and {@code refusal} is set; {@code warnings} are closed words that never block. */
@@ -91,10 +109,17 @@ public final class EventIntakeReceiverService {
 
     private final EventIntakeReceiverStore store;
     private final DirectSyslogReceiverRuntime runtime;
+    private final BindingCheck bindings;
     /** Whether the newest {@link #sync()} read the store; before the first one the live state is not known. */
     private volatile boolean lastSyncRead;
 
     public EventIntakeReceiverService(EventIntakeReceiverStore store, DirectSyslogReceiverRuntime runtime) {
+        // Without a check no manager is known, so every binding is refused.
+        this(store, runtime, (manager, domain) -> Refusal.MANAGER_UNKNOWN);
+    }
+
+    public EventIntakeReceiverService(EventIntakeReceiverStore store, DirectSyslogReceiverRuntime runtime, BindingCheck bindings) {
+        this.bindings = Objects.requireNonNull(bindings, "bindings");
         this.store = Objects.requireNonNull(store, "store");
         this.runtime = Objects.requireNonNull(runtime, "runtime");
     }
@@ -140,7 +165,8 @@ public final class EventIntakeReceiverService {
         List<StoredSource> sources = new ArrayList<>(rows.size());
         for (SourceRow row : rows) {
             try {
-                sources.add(new StoredSource(row.sourceId(), row.vendor(), InetAddress.getByName(row.sourceAddress()), row.domainLabel()));
+                sources.add(new StoredSource(row.sourceId(), row.vendor(), InetAddress.getByName(row.sourceAddress()), row.domainLabel(),
+                        row.managerDeviceId(), row.managerDomainRef()));
             } catch (UnknownHostException | RuntimeException unreadable) {
                 // A stored address that cannot be read is skipped (the receiver then refuses that sender as unknown): fail closed.
                 LOG.log(Level.WARNING, "[EVENT_INTAKE_RECEIVER] a stored source address is unreadable; source skipped");
@@ -194,6 +220,12 @@ public final class EventIntakeReceiverService {
      */
     public Result<StoredSource> addSource(String actorFingerprint, String sourceId, String vendorInput, String sourceAddress,
             String domainLabel, String reasonInput) {
+        return addSource(actorFingerprint, sourceId, vendorInput, sourceAddress, domainLabel, reasonInput, null, null);
+    }
+
+    /** As above, with the source's binding (blank = not bound). */
+    public Result<StoredSource> addSource(String actorFingerprint, String sourceId, String vendorInput, String sourceAddress,
+            String domainLabel, String reasonInput, String managerInput, String managerDomainInput) {
         Refusal reasonRefusal = reasonRefusal(reasonInput);
         if (reasonRefusal != null) return Result.refused(reasonRefusal);
         SourceVendor vendor = vendorInput == null || vendorInput.isBlank()
@@ -218,11 +250,19 @@ public final class EventIntakeReceiverService {
         if (label != null && (label.length() > EnrolledSyslogSource.MAX_DOMAIN_LABEL_LENGTH || hasControlCharacter(label))) {
             return Result.refused(Refusal.DOMAIN_LABEL_INVALID);
         }
+        String manager = blankToNull(managerInput);
+        String managerDomain = blankToNull(managerDomainInput);
         try {
-            SourceRow row = store.addSource(actorFingerprint, candidate.sourceId(), vendor.name(), address.getHostAddress(), label,
-                    reasonInput.strip());
+            Refusal bindingRefusal = bindingRefusal(vendor.name(), manager, managerDomain);
+            if (bindingRefusal != null) return Result.refused(bindingRefusal);
+            SourceRow row = manager == null
+                    ? store.addSource(actorFingerprint, candidate.sourceId(), vendor.name(), address.getHostAddress(), label,
+                            reasonInput.strip())
+                    : store.addSource(actorFingerprint, candidate.sourceId(), vendor.name(), address.getHostAddress(), label,
+                            reasonInput.strip(), manager, managerDomain);
             sync();
-            return new Result<>(new StoredSource(row.sourceId(), row.vendor(), address, row.domainLabel()), null, List.of());
+            return new Result<>(new StoredSource(row.sourceId(), row.vendor(), address, row.domainLabel(), row.managerDeviceId(),
+                    row.managerDomainRef()), null, List.of());
         } catch (DuplicateSourceException duplicate) {
             return Result.refused(duplicate.kind() == DuplicateSourceException.Kind.SOURCE_ID
                     ? Refusal.SOURCE_ID_DUPLICATE : Refusal.SOURCE_ADDRESS_DUPLICATE);
@@ -230,6 +270,42 @@ public final class EventIntakeReceiverService {
             LOG.log(Level.WARNING, "[EVENT_INTAKE_RECEIVER] source enrollment failed ({0})", failed.getClass().getSimpleName());
             return Result.refused(Refusal.STORE_UNAVAILABLE);
         }
+    }
+
+    /**
+     * Sets the binding of one enrolled source, or clears it with a blank manager. The value is the binding afterwards
+     * ({@code false} = not bound). The kill-switch rows are not touched.
+     */
+    public Result<Boolean> bindSource(String actorFingerprint, String sourceId, String managerInput, String managerDomainInput,
+            String reasonInput) {
+        Refusal reasonRefusal = reasonRefusal(reasonInput);
+        if (reasonRefusal != null) return Result.refused(reasonRefusal);
+        if (sourceId == null || sourceId.isBlank()) return Result.refused(Refusal.SOURCE_NOT_FOUND);
+        String manager = blankToNull(managerInput);
+        String managerDomain = blankToNull(managerDomainInput);
+        try {
+            Optional<SourceRow> existing = store.readSources().stream().filter(row -> row.sourceId().equals(sourceId)).findFirst();
+            if (existing.isEmpty()) return Result.refused(Refusal.SOURCE_NOT_FOUND);
+            Refusal bindingRefusal = bindingRefusal(existing.get().vendor(), manager, managerDomain);
+            if (bindingRefusal != null) return Result.refused(bindingRefusal);
+            if (store.bindSource(actorFingerprint, sourceId, manager, managerDomain, reasonInput.strip()).isEmpty()) {
+                return Result.refused(Refusal.SOURCE_NOT_FOUND);
+            }
+            return new Result<>(manager != null, null, List.of());
+        } catch (RuntimeException failed) {
+            LOG.log(Level.WARNING, "[EVENT_INTAKE_RECEIVER] source binding failed ({0})", failed.getClass().getSimpleName());
+            return Result.refused(Refusal.STORE_UNAVAILABLE);
+        }
+    }
+
+    private Refusal bindingRefusal(String vendor, String manager, String managerDomain) {
+        if (manager == null) return managerDomain == null ? null : Refusal.DOMAIN_NEEDS_MANAGER;
+        if (!SourceVendor.CHECK_POINT.name().equals(vendor)) return Refusal.BINDING_NEEDS_CHECK_POINT_SOURCE;
+        return bindings.check(manager, managerDomain);
+    }
+
+    private static String blankToNull(String value) {
+        return value == null || value.isBlank() ? null : value.strip();
     }
 
     /** Removes one enrolled source and applies the new source list to the live receiver at once. */
