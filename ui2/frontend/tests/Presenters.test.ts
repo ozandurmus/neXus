@@ -399,3 +399,20 @@ describe("object-list reads", () => {
       .toEqual({ outcome: "Partial · 20 object types read, 2 not read", reason: null });
   });
 });
+
+describe("the end of a rule change job's engine job", () => {
+  it("says a known code in the rule change job's words, and shows an unknown code", () => {
+    expect(readinessReasonLabel("STOPPED:MANAGER_WARNED")).toContain("answered a change with a warning");
+    expect(readinessReasonLabel("STOPPED:PLAN_CHANGED")).toContain("no longer as the plan saw them");
+    expect(readinessReasonLabel("STOPPED:SOME_NEW_CODE")).toBe("SOME_NEW_CODE");
+  });
+
+  it("leaves an old row as it came", () => expect(readinessReasonLabel("STOPPED")).toBe("STOPPED"));
+
+  it("shows a full take back as the outcome of a completed job, and nothing for another completed end", () => {
+    expect(resultWords({ state: "COMPLETED", outcome: "COMPLETED", terminal_reason: "TAKEN_BACK" }))
+      .toEqual({ outcome: "Taken back", reason: null });
+    expect(resultWords({ state: "COMPLETED", outcome: "COMPLETED", terminal_reason: "DONE:PUBLISHED" }))
+      .toEqual({ outcome: null, reason: null });
+  });
+});

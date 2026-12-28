@@ -1142,15 +1142,6 @@
       "priority": "P1",
       "target": "",
       "note": ""
-    },
-    {
-      "id": "tdb_recurring_a8caca8eba48",
-      "category": "technical_debt",
-      "title": "TDB-P2: stopped rule change jobs record only the end state as engine reason, so different causes and a successful take back look like one recurring failure",
-      "status": "planned",
-      "priority": "P2",
-      "target": "docs/design/ROOT_CAUSE_RECURRING_a8caca8eba48_2026_12_28.md",
-      "note": ""
     }
   ]
 }

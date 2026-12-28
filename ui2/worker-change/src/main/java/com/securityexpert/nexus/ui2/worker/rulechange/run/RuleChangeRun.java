@@ -9,6 +9,7 @@ import java.util.Set;
 import java.util.function.BooleanSupplier;
 import java.util.function.Function;
 import java.util.logging.Logger;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
 import com.securityexpert.nexus.ui2.jobs.JobState;
@@ -34,6 +35,9 @@ public final class RuleChangeRun implements RuleChangeRunExecutor {
     static final String ACTION_ID = "rule_change_run";
     private static final String ACTOR = "system:worker";
     private static final Logger LOG = Logger.getLogger(RuleChangeRun.class.getName());
+    private static final Pattern CODE_WORD = Pattern.compile("[A-Z][A-Z0-9_]*");
+    /** The codes with which a take back run waits without having begun to take anything back. */
+    private static final Set<String> NOTHING_BEGUN = Set.of("NOTHING_TO_TAKE_BACK", "NO_DECISION");
 
     private final JobLeaseRepository leases;
     private final RuleChangeRequestGate gate;
@@ -103,7 +107,7 @@ public final class RuleChangeRun implements RuleChangeRunExecutor {
         } catch (RunFrame.Abandoned lost) {
             return;
         }
-        finish(claimed, states.job(job.jobId()));
+        finish(claimed, job, states.job(job.jobId()));
     }
 
     /**
@@ -135,17 +139,18 @@ public final class RuleChangeRun implements RuleChangeRunExecutor {
     @Override
     public void settleLeftExecuting() {
         for (RunStates.LeftExecuting left : states.leftExecuting()) {
-            JobState end = switch (left.job()) {
-                case DONE, WAITING_FOR_PERSON -> JobState.COMPLETED;
-                case UNCLEAR -> JobState.OUTCOME_UNKNOWN;
-                case STOPPED, CANCELLED -> JobState.FAILED;
+            Ending end = switch (left.job()) {
+                case DONE, WAITING_FOR_PERSON, UNCLEAR, STOPPED, CANCELLED ->
+                        ending(left.job(), left.reason(), left.takeBack());
                 case DRAFT, CHECKED, APPROVED, RUNNING -> null;
             };
             if (end == null) {
                 continue;
             }
-            states.endLeftExecuting(left, (left.comparison() ? JobState.FAILED : end).name(),
-                    left.comparison() ? "COMPARE_END_NOT_STORED" : left.job().name());
+            // An executing engine job is ended as failed, not as cancelled, as before.
+            boolean failed = left.comparison() || end.state() == JobState.CANCELLED;
+            states.endLeftExecuting(left, (failed ? JobState.FAILED : end.state()).name(),
+                    left.comparison() ? "COMPARE_END_NOT_STORED" : end.reason());
         }
     }
 
@@ -401,21 +406,45 @@ public final class RuleChangeRun implements RuleChangeRunExecutor {
                 ACTION_ID, reason);
     }
 
-    private void finish(ClaimedJob claimed, RunStates.JobStatus status) {
-        if (status == RunStates.JobStatus.CANCELLED) {
+    private void finish(ClaimedJob claimed, ApprovedJobs.ApprovedJob job, RunStates.JobStatus status) {
+        Ending end = ending(status, states.reason(job.jobId()), states.takeBackRun(claimed.jobId()));
+        if (end.state() == JobState.CANCELLED) {
             leases.transitionState(claimed.jobId(), claimed.leaseEpoch(), JobState.CLAIMED, JobState.CANCELLED, ACTOR,
-                    ACTION_ID, status.name());
+                    ACTION_ID, end.reason());
             return;
         }
-        JobState end = switch (status) {
-            case DONE, WAITING_FOR_PERSON -> JobState.COMPLETED;
-            case UNCLEAR, RUNNING -> JobState.OUTCOME_UNKNOWN;
-            default -> JobState.FAILED;
-        };
         if (leases.transitionState(claimed.jobId(), claimed.leaseEpoch(), JobState.CLAIMED, JobState.EXECUTING, ACTOR,
                 ACTION_ID)) {
-            leases.transitionState(claimed.jobId(), claimed.leaseEpoch(), JobState.EXECUTING, end, ACTOR, ACTION_ID,
-                    status.name());
+            leases.transitionState(claimed.jobId(), claimed.leaseEpoch(), JobState.EXECUTING, end.state(), ACTOR,
+                    ACTION_ID, end.reason());
         }
+    }
+
+    /** How an engine job ends. */
+    private record Ending(JobState state, String reason) {
+    }
+
+    /**
+     * The engine job's end for the rule change job's stored state and code: the reason says why, as
+     * {@code <state>:<code>}. A take back that took everything back is completed; one a person asked for that stopped
+     * before its end is not, also where the rule change job waits for a person. An unclear end stays as it was.
+     */
+    private static Ending ending(RunStates.JobStatus status, String code, boolean takeBack) {
+        return switch (status) {
+            case DONE -> new Ending(JobState.COMPLETED, why(status.name(), code));
+            case WAITING_FOR_PERSON -> takeBack && !NOTHING_BEGUN.contains(String.valueOf(code))
+                    ? new Ending(JobState.FAILED, why(RunStates.JobStatus.STOPPED.name(), code))
+                    : new Ending(JobState.COMPLETED, why(status.name(), code));
+            case STOPPED -> "TAKEN_BACK".equals(code) ? new Ending(JobState.COMPLETED, code)
+                    : new Ending(JobState.FAILED, why(status.name(), code));
+            case CANCELLED -> new Ending(JobState.CANCELLED, why(status.name(), code));
+            case UNCLEAR, RUNNING -> new Ending(JobState.OUTCOME_UNKNOWN, status.name());
+            case DRAFT, CHECKED, APPROVED -> new Ending(JobState.FAILED, status.name());
+        };
+    }
+
+    /** Only a code word goes behind the state: never a manager's text or a name. */
+    private static String why(String state, String code) {
+        return code != null && CODE_WORD.matcher(code).matches() ? state + ":" + code : state;
     }
 }

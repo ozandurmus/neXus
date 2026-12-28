@@ -18,6 +18,8 @@ public final class EngineLeases implements JobLeaseRepository {
     public String claimable;
     public String cancelledJob;
     public volatile int heartbeats;
+    /** The terminal reason of the last transition that had one. */
+    public volatile String reason;
     /** The process dies before the second engine state change of a run's end. */
     public boolean diesBeforeTheEnd;
 
@@ -59,6 +61,16 @@ public final class EngineLeases implements JobLeaseRepository {
         }
         state = to;
         return true;
+    }
+
+    @Override
+    public boolean transitionState(String jobId, long leaseEpoch, JobState expectedFrom, JobState to,
+            String actorFingerprint, String actionId, String terminalReason) {
+        boolean moved = transitionState(jobId, leaseEpoch, expectedFrom, to, actorFingerprint, actionId);
+        if (moved) {
+            reason = terminalReason;
+        }
+        return moved;
     }
 
     @Override

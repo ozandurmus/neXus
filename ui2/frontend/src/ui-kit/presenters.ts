@@ -13,6 +13,7 @@ import { PRODUCT_NAME } from "../brand/product";
 import { DISPLAY_TZ, formatDuration, formatStamp } from "./time";
 import type { Tone } from "./tone";
 import { FAILOVER_CHECK_STOP_WORDS, isClosedStopCode, unlistedStopWords } from "./failoverStopWords";
+import { ruleChangeReasonWords } from "./ruleChangeWords";
 
 /** A presented value: the plain label, and the raw identifier it came from (null when the raw value is the label). */
 export interface PresentedValue {
@@ -547,7 +548,7 @@ export function panKeygenWords(code: string | null | undefined): string | null {
 export function readinessReasonLabel(code: string | null | undefined): string {
   const value = (code ?? "").trim();
   if (!value) return "UNKNOWN";
-  const question = loginQuestionWords(value) ?? panKeygenWords(value);
+  const question = loginQuestionWords(value) ?? panKeygenWords(value) ?? ruleChangeReasonWords(value);
   if (question) return question;
   // A job reason may carry the code behind its own prefix (`connect_failed: <code>`).
   // The confirm job also appends its duration: ` (after <n>ms)`.
@@ -591,6 +592,7 @@ export function runStopLabel(code: string | null | undefined): string {
  * collected. Anything else on a completed job (`COMPLETED`, `completed in 8038ms`) says nothing and stays hidden.
  */
 const COMPLETED_REASON_OUTCOMES: Readonly<Record<string, string>> = {
+  TAKEN_BACK: "Taken back",
   READY: "Ready", NOT_READY: "Not ready", UNKNOWN: "UNKNOWN", PASS: "Pass", FAIL: "Fail",
   SYSTEM_LOG_COLLECTED: "Collected", SYSTEM_LOG_UNSUPPORTED_PLATFORM: "Platform not supported", OUTPUT_RECORDED: "Output recorded",
 };
