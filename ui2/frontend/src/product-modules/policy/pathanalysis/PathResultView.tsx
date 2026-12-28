@@ -405,7 +405,7 @@ function SkippedExpired({ hop }: { readonly hop: PathHop }) {
 function SecurityText({ security, stale, ruleTimeAsOf }: { readonly security: PathSecurity | null; readonly stale: boolean; readonly ruleTimeAsOf: string | null }) {
   if (!security) return <Muted>Not evaluated</Muted>;
   const rule = security.deciding_rule;
-  const withheld = ruleWithheld(security.security_verdict, rule);
+  const withheld = ruleWithheld(security.security_verdict, rule, security.security_reason);
   return (
     <Stack spacing={0.25}>
       <Box component="span">

@@ -25,6 +25,7 @@ const COVERED_PHRASES = [
   "multiple ordered layers not evaluated",
   "ordered layer results",
   "earlier rule could match",
+  "every rule that could match allows",
   "partial query coverage",
   "analysis budget",
   "snapshot collection incomplete",
@@ -51,21 +52,22 @@ const COVERED_PHRASES = [
   "access-role or identity constraint",
   "gateway object address list not marked complete",
 ];
-// Proven defaults, denials and read layer settings: the only entries whose sentence may say a verdict word.
+// Proven defaults, denials, read layer settings and "every possible rule allows": the only entries whose sentence may say a verdict word.
 const VERDICT_WORD_OK = new Set([
   "no rule matched; implicit deny of the access list",
   "no access list applies; higher to lower security level is allowed by default",
   "no rule matched; the end of the layer drops it",
   "no rule matched; the end of the layer accepts it",
   "no rule matched; implicit deny",
+  "every rule that could match allows",
 ]);
 
 afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
 describe("Policy lookup reason words", () => {
-  it("caps the table at 44 entries and gives each a non-empty sentence of at least 8 words", () => {
+  it("caps the table at 45 entries and gives each a non-empty sentence of at least 8 words", () => {
     const keys = Object.keys(LOOKUP_REASON_WORDS);
-    expect(keys.length).toBeLessThanOrEqual(44);
+    expect(keys.length).toBeLessThanOrEqual(45);
     for (const key of keys) {
       expect(key.trim(), key).not.toBe("");
       const sentence = LOOKUP_REASON_WORDS[key];

@@ -59,7 +59,7 @@ public final class PolicyLookupController {
             // Schedules are judged on the unmasked joined objects (only the decision to skip uses them); the result carries rule rows only.
             var bounds = policies.memberBounds(snapshot.get());
             result = PolicyLookup.evaluate(masked ? searchable(snapshot.get()) : snapshot.get(), query, 250000, Instant.now(), policies.scheduleObjects(snapshot.get()), policies.horizon(),
-                masked ? masked(bounds) : bounds);
+                masked ? masked(bounds) : bounds, PolicyLookup.Reading.EVERY_POSSIBLE_RULE);
             // The verdict is the stored rules' verdict; it says so when the manager no longer delivers them.
             result.body().putAll(policies.deliveryFields(snapshot.get().metadata()));
         } finally { permit.close(); }
