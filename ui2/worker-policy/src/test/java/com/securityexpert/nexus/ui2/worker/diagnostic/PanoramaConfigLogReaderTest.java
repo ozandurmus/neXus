@@ -332,6 +332,40 @@ class PanoramaConfigLogReaderTest {
         assertNull(PanoramaConfigLogReader.containerRef(SOURCE, "/device-group/entry[@name='<redacted>']"));
     }
 
+    // ---- lane 6: the device groups a change touched, from full-path, used by no read ------------------------------------
+
+    @Test void aReadFromTheCursorToTheEndNamesTheChangedGroupsAndCountsThem() {
+        when(evidence.cursor(SOURCE)).thenReturn(Optional.of(new Cursor(ts(5), List.of("5"))));
+        answers.add(ENQUEUED);
+        answers.add(fin(List.of(vendorEntry(ts(6), "6", "device-group  Synthetic DG address  obj-1", PATH_PREFIX + "/address/entry[@name='obj-1']"))));
+        var result = run(reader(trial(), signed, OPEN, null));
+        assertEquals(java.util.Set.of(PolicySnapshot.ref(SOURCE, "device-group", "Synthetic DG")), result.changedGroups().groupRefs());
+        assertTrue(result.changedGroups().determined());
+        assertTrue(result.note().contains("deviceGroups named=1 unnamed={NO_PATH=0, OTHER_FORM=0, SHARED=0, TEMPLATE=0} distinct=1"), result.note());
+        assertFalse(result.note().contains("Synthetic DG"), result.note());
+    }
+
+    @Test void aFirstReadOrAFailedReadDoesNotSayWhichGroupsChanged() {
+        when(evidence.cursor(SOURCE)).thenReturn(Optional.empty());
+        answers.add(ENQUEUED);
+        answers.add(fin(List.of(vendorEntry(ts(1), "1", "x", PATH_PREFIX))));
+        assertEquals(PanChangedGroups.Reason.FIRST_READ, run(reader(trial(), signed, OPEN, null)).changedGroups().reason());
+        answers.add("<response status=\"error\" code=\"7\"><msg>x</msg></response>");
+        assertEquals(PanChangedGroups.Reason.NOT_READ, run(reader(trial(), signed, OPEN, null)).changedGroups().reason());
+        assertEquals(PanChangedGroups.Reason.NOT_READ, run(reader(PolicyCompletenessSettings.OFF, signed, OPEN, null)).changedGroups().reason());
+    }
+
+    @Test void aReadThatLeavesABacklogDoesNotSayWhichGroupsChanged() {
+        when(evidence.cursor(SOURCE)).thenReturn(Optional.of(new Cursor(ts(5), List.of())));
+        answers.add(ENQUEUED);
+        List<String> page = new ArrayList<>();
+        for (int i = 1; i <= PanoramaConfigLogReader.PAGE_SIZE; i++) page.add(entry(ts(5), String.valueOf(i), "a", PATH_PREFIX, "edit"));
+        answers.add(fin(page));
+        var result = run(reader(trial(), signed, OPEN, null));
+        assertEquals("BACKLOG", result.outcome());
+        assertEquals(PanChangedGroups.Reason.LOG_UNFINISHED, result.changedGroups().reason());
+    }
+
     // ---- root cause of 2026-12-16: a config-log edit names a FIELD of the rule, never the rule entry itself -----------------
 
     private static final String DG_PATH = "/config/devices/entry[@name='localhost.localdomain']/device-group/entry[@name='Synthetic DG']";
