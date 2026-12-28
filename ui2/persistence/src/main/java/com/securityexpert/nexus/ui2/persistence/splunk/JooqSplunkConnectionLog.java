@@ -12,8 +12,10 @@ import com.securityexpert.nexus.ui2.persistence.TransactionBoundary;
 public final class JooqSplunkConnectionLog implements SplunkConnectionLog {
 
     private static final String PREFIX = "splunk_event_";
-    private static final String LATEST = "select action_id, occurred_at from audit_log "
-            + "where table_name = 'splunk_setting' and row_pk = 'splunk' and action_id like {0} order by audit_id desc limit 1";
+    // "audit_id + 0": a plain "order by audit_id desc limit 1" lets the planner walk the primary key backwards, which reads the
+    // whole audit log when no row matches. This form reads the settings row's own entries through (table_name, row_pk).
+    public static final String LATEST = "select action_id, occurred_at from audit_log "
+            + "where table_name = 'splunk_setting' and row_pk = 'splunk' and action_id like {0} order by audit_id + 0 desc limit 1";
 
     private final TransactionBoundary transactions;
     private final AuditedTransactionBoundary audited;
