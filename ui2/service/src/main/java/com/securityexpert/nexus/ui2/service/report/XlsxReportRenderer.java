@@ -5,6 +5,7 @@ import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Optional;
@@ -32,6 +33,8 @@ public final class XlsxReportRenderer implements ReportRenderer {
 
     private static final Instant FIXED_TIME = Instant.parse("2000-01-01T00:00:00Z");
     private static final long FIXED_ZIP_TIME = FIXED_TIME.toEpochMilli();
+    /** Under Excel's limit of 32,767 characters per cell, with room for the formula guard. */
+    private static final int CELL_CHARS = 32_000;
 
     @Override
     public ReportFormat format() {
@@ -92,11 +95,12 @@ public final class XlsxReportRenderer implements ReportRenderer {
                     put(sheet, tr, bold, t.columns().stream().map(ReportDocument.Column::label).toArray(String[]::new));
                     if (t.rows().isEmpty()) put(sheet, tr, null, ReportRenderer.show(t.emptyText()));
                     for (List<ReportDocument.Cell> row : t.rows()) {
-                        put(sheet, tr, null, row.stream().map(c -> ReportRenderer.show(c.text())).toArray(String[]::new));
+                        String[] values = row.stream().map(c -> ReportRenderer.show(c.text())).toArray(String[]::new);
+                        for (String[] line : continued(values)) put(sheet, tr, null, line);
                     }
                     widths(sheet, t);
                     if (!t.rows().isEmpty()) {
-                        sheet.setAutoFilter(new CellRangeAddress(1, t.rows().size() + 1, 0, t.columns().size() - 1));
+                        sheet.setAutoFilter(new CellRangeAddress(1, tr[0] - 1, 0, t.columns().size() - 1));
                     }
                     sheet.createFreezePane(0, 2);
                 }
@@ -119,6 +123,23 @@ public final class XlsxReportRenderer implements ReportRenderer {
         ByteArrayOutputStream raw = new ByteArrayOutputStream();
         wb.write(raw);
         return repack(raw.toByteArray());
+    }
+
+    /** One row, or several when a text is longer than an Excel cell holds: the rest follows below, nothing is cut. */
+    private static List<String[]> continued(String[] values) {
+        int lines = 1;
+        for (String value : values) lines = Math.max(lines, (value.length() + CELL_CHARS - 1) / CELL_CHARS);
+        if (lines == 1) return List.<String[]>of(values);
+        List<String[]> out = new ArrayList<>(lines);
+        for (int i = 0; i < lines; i++) {
+            String[] line = new String[values.length];
+            for (int c = 0; c < values.length; c++) {
+                int from = Math.min(values[c].length(), i * CELL_CHARS);
+                line[c] = values[c].substring(from, Math.min(values[c].length(), from + CELL_CHARS));
+            }
+            out.add(line);
+        }
+        return out;
     }
 
     static void put(XSSFSheet sheet, int[] row, CellStyle style, String... values) {

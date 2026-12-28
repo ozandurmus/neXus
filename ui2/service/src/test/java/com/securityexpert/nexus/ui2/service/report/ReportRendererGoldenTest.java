@@ -134,4 +134,21 @@ class ReportRendererGoldenTest {
         for (var cell : row) out.add(cell.getStringCellValue());
         return out;
     }
+
+    @Test
+    void xlsxContinuesATextLongerThanACellBelowAndNeverCutsIt() throws Exception {
+        String plan = "192.0.2.10, ".repeat(6_000) + "192.0.2.99";
+        var table = new ReportDocument.Table("t", "Plan", ReportBuilder.columns("n", "Rule #", "p", "Planned rule"),
+                List.of(List.of(Cell.text("1"), Cell.text(plan))), "none");
+        var doc = new ReportDocument("RPT-03", "Plan", "Operations", "q", Instant.parse("2026-11-05T09:00:00Z"), "RAW",
+                Map.of(), List.of(), List.of(), List.of(new ReportDocument.Section("s", "S", List.of(), List.of(),
+                        List.of(table), List.of())));
+        try (XSSFWorkbook wb = new XSSFWorkbook(new ByteArrayInputStream(new XlsxReportRenderer().render(doc)))) {
+            var sheet = wb.getSheet("Plan");
+            StringBuilder read = new StringBuilder();
+            for (int i = 2; i <= sheet.getLastRowNum(); i++) read.append(sheet.getRow(i).getCell(1).getStringCellValue());
+            assertEquals(plan, read.toString());
+            assertEquals(4, sheet.getLastRowNum());
+        }
+    }
 }
