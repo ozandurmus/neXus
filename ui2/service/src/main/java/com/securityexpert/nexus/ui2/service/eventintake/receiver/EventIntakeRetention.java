@@ -14,7 +14,7 @@ import com.securityexpert.nexus.ui2.persistence.eventtrigger.EventIntakeEventSto
 /**
  * Retention of the durable direct-syslog evidence (design {@code POLICY_CHANGE_EVENT_TRIGGER_DESIGN_2026_11_26.md} section 4.1:
  * 90 days is the ceiling). Once an hour it removes the events received more than the effective number of days ago and the idle
- * scopes (not dirty) whose newest event is older than that. A dirty scope is never removed: it is a debounce still waiting.
+ * scopes (not dirty) whose newest event is older than that, plus the publish sessions, changes and trial results of that age. A dirty scope is never removed: it is a debounce still waiting.
  *
  * <p>The number of days is a security_admin setting (PO 2026-12-02: retention days are settings), 2 to {@value #EVENT_RETENTION_DAYS},
  * read from {@link EventIntakeRetentionSettingsService}; {@value #EVENT_RETENTION_DAYS} stays the named default and ceiling and is
@@ -126,6 +126,16 @@ public class EventIntakeRetention {
                 int removed = store.deletePublishSessionsBefore(cutoff, BATCH);
                 sessions += removed;
                 if (removed < BATCH) {
+                    break;
+                }
+            }
+        } catch (RuntimeException failure) {
+            failures++;
+            failureClasses.add(failure.getClass().getSimpleName());
+        }
+        try {
+            for (int batch = 0; batch < MAX_BATCHES; batch++) {
+                if (store.deletePublishTrialsBefore(cutoff, BATCH) < BATCH) {
                     break;
                 }
             }

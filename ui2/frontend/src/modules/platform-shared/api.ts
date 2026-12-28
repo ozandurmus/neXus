@@ -1689,6 +1689,22 @@ export interface EventTriggerDecisionOutcomes {
   readonly last24h: Readonly<Record<string, number>>;
 }
 
+/** Counts of the silent publish trial over the retained results; no id. */
+export interface EventTriggerSilentTrial {
+  readonly judged: number;
+  readonly wouldRead: number;
+  /** Results by the closed word why they are not determined. */
+  readonly notDetermined: Readonly<Record<string, number>>;
+  readonly waitingForRead: number;
+  readonly match: number;
+  readonly missed: number;
+  readonly extra: number;
+  /** Results that could not be compared, by closed word. */
+  readonly notEvaluable: Readonly<Record<string, number>>;
+  readonly uidFound: number;
+  readonly uidNotFound: number;
+}
+
 export interface EventTriggerStatus {
   readonly masked: boolean;
   readonly generatedAt: string;
@@ -1728,6 +1744,8 @@ export interface EventTriggerStatus {
   readonly degradedLookbackLimitedByRetention?: boolean;
   /** True when the setting could not be read and the shipped 7 days apply. */
   readonly degradedLookbackSettingUnreadable?: boolean;
+  /** Absent (older server) or `null`: the silent trial counts are not known (never zero). */
+  readonly silentTrial?: EventTriggerSilentTrial | null;
 }
 
 export const getEventTriggerStatus = () => call<EventTriggerStatus>("/api/v2/event-trigger/status", "GET");
