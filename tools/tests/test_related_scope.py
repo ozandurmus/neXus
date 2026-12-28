@@ -179,6 +179,99 @@ def test_a_module_that_is_nearly_all_selected_runs_whole_and_nested_classes_are_
     assert {nested, nested + "$*"} <= set(selection["test_filters"][":service:test"])
 
 
+# ---- ui2/test-support: compiled into every module's test sources -------------------------------------------------------
+
+def support(name):
+    return "ui2/test-support/java/com/securityexpert/nexus/ui2/testsupport/%s.java" % name
+
+
+def support_class(name, body=""):
+    return main_class("testsupport", name, body)
+
+
+def support_tree(repo):
+    """Sim <- Manager (test-support) <- Calls (module helper) <- CallsTest; committed and tagged as the base."""
+    repo.write(support("Sim"), support_class("Sim"))
+    repo.write(support("Manager"), support_class("Manager", "Sim sim;"))
+    repo.write(support("Other"), support_class("Other"))
+    uses = ["testsupport.Sim"], ["testsupport.Manager"], ["testsupport.Other"]
+    repo.write(jpath("service", "test", "core.ChangedTest"), java_test("core", "ChangedTest", "Sim s;", uses[0]))
+    repo.write(jpath("engine", "test", "engine.Engine0Test"), java_test("engine", "Engine0Test", "Manager m;", uses[1]))
+    repo.write(jpath("service", "test", "core.Calls"),
+               "package %score;\nimport %stestsupport.Manager;\nclass Calls { Manager m; }\n" % ((BASE_PACKAGE,) * 2))
+    repo.write(jpath("service", "test", "core.UserTest"), java_test("core", "UserTest", "Calls c;"))
+    repo.write(jpath("service", "test", "core.OtherTest"), java_test("core", "OtherTest", "Other o;", uses[2]))
+    repo.commit()
+    repo.git("tag", "-f", "base")
+
+
+def changed_sim(repo, **kwargs):
+    repo.write(support("Sim"), support_class("Sim", "int a;"))
+    repo.commit()
+    return repo.select(scope="full", tasks=(), **kwargs)
+
+
+def test_a_changed_support_class_selects_the_tests_of_every_module_that_reach_it(repo):
+    support_tree(repo)
+    selection = changed_sim(repo, frontend=False)
+    assert names(selection) == sorted(["ChangedTest", "UserTest"] + ALWAYS)       # through Manager, then through Calls
+    assert names(selection, ":engine:test") == ["Engine0Test"]                     # OtherTest and Engine1Test do not reach it
+    assert ":integration-tests:testClasses" in selection["compile"]                # it compiles the directory too
+    assert ":engine:testClasses" in selection["compile"]
+
+
+def test_a_support_change_does_not_widen_the_frontend(repo):
+    support_tree(repo)
+    repo.write("ui2/frontend/src/Panel.tsx", "export const Panel = 2;\n")
+    selection = changed_sim(repo)
+    assert selection["vitest_related"] == [] and "tests/Panel.test.tsx" in selection["vitest_files"]
+    assert "tests/Other.test.tsx" not in selection["vitest_files"]
+
+
+@pytest.mark.parametrize("path,text,why", [
+    (support("package-info"), "package x;\n", "package-level"),
+    ("ui2/test-support/java/com/securityexpert/nexus/ui2/testsupport/data.json", "{}\n", "no related rule knows"),
+    ("ui2/test-support/README.md", "x\n", "no related rule knows"),
+    (support("Unused"), "package x;\nclass Unused {}\n", "no test names"),
+    (support("Sim"), "class Sim { @Test void works() {} }\n", "holds tests"),
+    (support("Sim"), "@Generated class Sim {}\n", "generated code"),
+])
+def test_a_support_change_whose_reach_cannot_be_determined_is_wide(repo, path, text, why):
+    support_tree(repo)
+    repo.write(path, text)
+    repo.commit()
+    with pytest.raises(related_scope.Wide, match=why):
+        repo.select()
+
+
+@pytest.mark.parametrize("path,text", [
+    (jpath("service", "test", "core.Loader"), 'class Loader { String n = "%stestsupport.Sim"; }\n' % BASE_PACKAGE),
+    ("ui2/service/src/test/resources/META-INF/services/a.Spi", BASE_PACKAGE + "testsupport.Sim\n"),
+])
+def test_a_support_class_named_in_a_string_or_a_service_file_is_wide(repo, path, text):
+    support_tree(repo)
+    repo.write(path, text)
+    repo.commit()
+    repo.git("tag", "-f", "base")
+    with pytest.raises(related_scope.Wide, match="reflection or a service loader"):
+        changed_sim(repo)
+
+
+def test_a_deleted_or_renamed_support_class_is_wide(repo):
+    support_tree(repo)
+    (repo.root / support("Other")).rename(repo.root / support("Renamed"))
+    repo.commit()
+    with pytest.raises(related_scope.Wide, match="deleted or renamed shared test class"):
+        repo.select()
+
+
+def test_a_support_class_used_by_more_tests_than_the_limit_is_wide(repo, monkeypatch):
+    support_tree(repo)
+    monkeypatch.setattr(related_scope, "MAX_TEST_CLASSES", 2)
+    with pytest.raises(related_scope.Wide, match="used by more than 2"):
+        changed_sim(repo)
+
+
 # ---- frontend ---------------------------------------------------------------------------------------------------------
 
 def test_the_frontend_gets_the_related_test_files_the_sweeps_and_the_readers_by_name(repo):
