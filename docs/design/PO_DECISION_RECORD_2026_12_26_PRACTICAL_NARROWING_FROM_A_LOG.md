@@ -133,3 +133,13 @@ levels, as for any switched-off finding. The exact proposal is not changed.
 A `SCANNING_SOURCE` finding carries three more optional keys about its busiest scan day (most destinations and ports together, the
 earliest on a tie): `scanDay` (date), `scanDestinations` and `scanPorts` (integers). The screen asks per source whether to give these
 accesses; the switch on means left out.
+
+## Amendment 2026-12-29: larger networks in Fewest rules
+
+PROPOSED by the peer seat (fg609), awaiting the Product Owner's answer at hand-over. First written on 2026-12-27 and not
+delivered then; the person of the co-PO seat asked for it again on 2026-12-29.
+
+In (a) of the 2026-12-27 amendment the written network may be up to /16 instead of /24, the same bound as the
+changing-addresses step. Reason: branch networks in IPAM are mostly /21 and /22, so with /24 no network was written and a rule
+kept thousands of single source addresses, over the list limit. The networks still come from IPAM only. Everything else in (a)
+and (b) is unchanged.
