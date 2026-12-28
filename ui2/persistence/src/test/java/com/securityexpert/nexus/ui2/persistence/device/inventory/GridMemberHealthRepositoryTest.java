@@ -35,6 +35,12 @@ class GridMemberHealthRepositoryTest {
         return health == null ? base : base.withHealth(health);
     }
 
+    /** V477: the recorder asks for the device's earlier run; these mocks have none. */
+    private static MockResult[] noRows() {
+        return new MockResult[] { new MockResult(0, DSL.using(SQLDialect.POSTGRES).newResult(
+                DSL.field("run_id", String.class), DSL.field("not_collected", String.class))) };
+    }
+
     @Test
     void recordRunWritesTheHealthColumnsAndLeavesThemNullWithoutAHealthRead() {
         List<String> sql = new ArrayList<>();
@@ -44,7 +50,8 @@ class GridMemberHealthRepositoryTest {
                 sql.add(ctx.sql());
                 bindings.add(ctx.bindings());
             }
-            return new MockResult[] { new MockResult(1, null) };
+            return ctx.sql().startsWith("select run_id, not_collected from device_inventory_run") ? noRows()
+                    : new MockResult[] { new MockResult(1, null) };
         }), SQLDialect.POSTGRES);
         var repository = new JooqDeviceInventoryRepository(new JooqTransactionBoundary(dsl));
         var withHealth = member("m-1", "MD-BRAVO-02", new GridMember.Health("ERROR", 1, 2, Optional.of("2026-11-24T10:12:23"),

@@ -241,6 +241,22 @@ class AuditRedactionPolicyTest {
             "device_configuration_run.raw_hash", "device_configuration_run.read_kind",
             "device_configuration_run.run_id", "device_configuration_run.vendor",
             "device_configuration_run.withheld_line_count",
+            // device_inventory_change (V477): ids, the time, closed words, the source tables' unredacted values and counts
+            "device_inventory_change.change_id", "device_inventory_change.run_id",
+            "device_inventory_change.previous_run_id", "device_inventory_change.device_id",
+            "device_inventory_change.recorded_at", "device_inventory_change.kind", "device_inventory_change.change",
+            "device_inventory_change.protocol", "device_inventory_change.is_active", "device_inventory_change.is_ecmp",
+            "device_inventory_change.metric", "device_inventory_change.next_hop_kind",
+            "device_inventory_change.interface_kind", "device_inventory_change.state",
+            "device_inventory_change.vlan_id", "device_inventory_change.evidence_grade",
+            "device_inventory_change.family", "device_inventory_change.role",
+            "device_inventory_change.previous_protocol", "device_inventory_change.previous_is_active",
+            "device_inventory_change.previous_is_ecmp", "device_inventory_change.previous_metric",
+            "device_inventory_change.previous_next_hop_kind", "device_inventory_change.previous_interface_kind",
+            "device_inventory_change.previous_state", "device_inventory_change.previous_vlan_id",
+            "device_inventory_change.previous_evidence_grade", "device_inventory_change.previous_family",
+            "device_inventory_change.previous_role", "device_inventory_change.route_count",
+            "device_inventory_change.interface_count", "device_inventory_change.ip_count",
             // device_interface
             "device_interface.interface_id", "device_interface.kind", "device_interface.run_id",
             "device_interface.state", "device_interface.vlan_id",
@@ -835,6 +851,8 @@ class AuditRedactionPolicyTest {
 
     /** Register entries exempt from the name heuristic, each by decision. */
     private static final Set<String> NAME_HEURISTIC_EXEMPT = Set.of(
+            // V477: the same closed enum as device_interface.evidence_grade, copied to the difference row.
+            "device_inventory_change.evidence_grade", "device_inventory_change.previous_evidence_grade",
             // An opaque role name, not a bearer token (C3 §3.2).
             "role_bindings.role_token",
             // A risk classification produced by the command gate, not output.
@@ -1216,6 +1234,16 @@ class AuditRedactionPolicyTest {
             "script_version.wrapped_data_key", 1,
             // V435: the reason given with a backup request, operator free text.
             "backup_job_authorization.reason", 2,
+            // V477 device read differences: the redactions of the three source tables.
+            "device_inventory_change.context", 2, "device_inventory_change.destination", 2,
+            "device_inventory_change.next_hop", 2, "device_inventory_change.name", 2,
+            "device_inventory_change.address", 2, "device_inventory_change.interface", 2,
+            "device_inventory_change.route_table", 2, "device_inventory_change.parent", 2,
+            "device_inventory_change.mac_address", 2, "device_inventory_change.zone", 2,
+            "device_inventory_change.routing_context", 2, "device_inventory_change.previous_interface", 2,
+            "device_inventory_change.previous_route_table", 2, "device_inventory_change.previous_parent", 2,
+            "device_inventory_change.previous_mac_address", 2, "device_inventory_change.previous_zone", 2,
+            "device_inventory_change.previous_routing_context", 2,
             // V471 Splunk connection: the server address, the account name, the credential reference and the actor.
             "splunk_setting.host", 2, "splunk_setting.user_name", 2, "splunk_setting.credential_reference_id", 2,
             "splunk_setting.updated_by", 2);
