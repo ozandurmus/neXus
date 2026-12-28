@@ -356,10 +356,11 @@ public final class CpRunDriver implements VendorDriver {
                     .forEach(b -> b.rules().forEach(r -> listed.add(r.uid())));
             Set<String> leaving = action == ApprovedJobs.Action.DELETE || action == ApprovedJobs.Action.CREATE
                     ? listed : Set.of();
+            Map<String, CpRulebase> read = new HashMap<>();
             Map<String, CpRulebase> layers = new LinkedHashMap<>();
             for (ApprovedRule rule : batch.rules()) {
                 if (!layers.containsKey(rule.rulebase())) {
-                    layers.put(rule.rulebase(), layer(signed, rule.rulebase()));
+                    layers.put(rule.rulebase(), layer(signed, rule.rulebase(), read));
                 }
             }
             List<RuleCopies.RuleCopy> selected = new ArrayList<>();
@@ -414,8 +415,14 @@ public final class CpRunDriver implements VendorDriver {
             return selected;
         }
 
-        /** The layer still belongs to its package, and all its rules in their order. */
-        private CpRulebase layer(Signed signed, String layerUid) {
+        /**
+         * The layer still belongs to its package, and all its rules in their order. A layer the package does not list is an
+         * inline layer: it belongs to the package when exactly one rule of the package's own (ordered) layers opens it.
+         * Only one level: an inline layer opened from another inline layer is not found this way and stops the run.
+         *
+         * @param read the rulebases this batch has read already, by layer UID
+         */
+        private CpRulebase layer(Signed signed, String layerUid, Map<String, CpRulebase> read) {
             List<String> names = signed.packages().apply(layerUid);
             if (names.isEmpty()) {
                 throw RunStop.stopped("PACKAGE_NOT_KNOWN");
@@ -425,15 +432,48 @@ public final class CpRunDriver implements VendorDriver {
                 throw RunStop.stopped("LAYER_IN_SEVERAL_PACKAGES");
             }
             String name = names.get(0);
-            Reply<CpPackage> read = frame.read("read the policy package", name,
+            Reply<CpPackage> answer = frame.read("read the policy package", name,
                     () -> reply(signed.client().showPackage(signed.session(), name)));
-            if (read instanceof Reply.Refused<CpPackage> refused && NOT_FOUND.equals(refused.code())) {
+            if (answer instanceof Reply.Refused<CpPackage> refused && NOT_FOUND.equals(refused.code())) {
                 throw RunStop.stopped("PACKAGE_NOT_ON_MANAGER");
             }
-            CpPackage policyPackage = need(read);
+            CpPackage policyPackage = need(answer);
             if (!policyPackage.holdsLayer(layerUid)) {
+                provenInline(signed, policyPackage, layerUid, read);
+            }
+            CpRulebase rulebase = read.get(layerUid);
+            if (rulebase == null) {
+                rulebase = rulebase(signed, layerUid);
+                read.put(layerUid, rulebase);
+            }
+            return rulebase;
+        }
+
+        /** Stops the run unless exactly one rule of the package's ordered layers opens {@code inlineUid}. */
+        private void provenInline(Signed signed, CpPackage policyPackage, String inlineUid, Map<String, CpRulebase> read) {
+            List<String> callers = new ArrayList<>();
+            for (CpPackage.Layer ordered : policyPackage.accessLayers()) {
+                CpRulebase rulebase = read.get(ordered.uid());
+                if (rulebase == null) {
+                    rulebase = rulebase(signed, ordered.uid());
+                    read.put(ordered.uid(), rulebase);
+                }
+                rulebase.rules().stream().filter(row -> inlineUid.equals(row.inlineLayerUid()))
+                        .forEach(row -> callers.add(row.uid()));
+            }
+            // Neither listed by the package nor opened from one of its layers: not a layer of this package.
+            if (callers.isEmpty()) {
                 throw RunStop.stopped("LAYER_NOT_IN_PACKAGE");
             }
+            // Opened from more than one place: a change of one of its rules would act in each; none is picked.
+            if (callers.size() > 1) {
+                throw RunStop.stopped("INLINE_LAYER_CALLER_SEVERAL");
+            }
+            frame.note("the inline layer is opened by one rule of the policy package");
+        }
+
+        /** Every page of one layer's rulebase, which must fit together. */
+        private CpRulebase rulebase(Signed signed, String layerUid) {
             List<CpRulebasePage> pages = new ArrayList<>();
             int offset = 0;
             while (true) {

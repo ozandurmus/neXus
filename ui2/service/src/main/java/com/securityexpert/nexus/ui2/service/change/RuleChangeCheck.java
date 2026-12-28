@@ -27,8 +27,8 @@ import com.securityexpert.nexus.ui2.policy.StoredRuleContent;
 /**
  * The check of a rule change job (design sections 3 to 5): each pasted line against the stored policies, with a result word
  * and warning classes (RULE_CHANGE_JOBS_DESIGN_2026_12_26.md section 4). It reads stored policies only. Rules the contract
- * leaves out (section 1: shared, NAT and default rules, the global domain, deleting a rule that opens an inline layer) are
- * OUT_OF_SCOPE; every other risk is a warning the person may tick.
+ * leaves out (section 1: shared, NAT and default rules, the global domain, deleting a rule that opens an inline layer, a
+ * rule of an inline layer that is opened from another inline layer) are OUT_OF_SCOPE; every other risk is a warning the person may tick.
  */
 final class RuleChangeCheck {
 
@@ -151,10 +151,13 @@ final class RuleChangeCheck {
                 continue;
             }
             PolicySnapshot.Rule rule = located.rule();
-            // The run proves a layer by the policy package that lists it, and a package does not list its inline layers:
-            // such a job would be approved and then stop. The line says so here instead.
-            if ("CP".equals(match.vendor()) && located.section().parentRuleId() != null) {
-                items.add(unpinned(line.line(), text, kind, OUT_OF_SCOPE, "CP_INLINE_LAYER_RULE", null));
+            // The run proves a layer by the policy package that lists it; a package does not list its inline layers, so
+            // the run proves an inline layer by the one rule of the package's ordered layers that opens it. That proof
+            // has one level only: a rule whose inline layer is opened from another inline layer, or whose opening rule
+            // the stored policy does not hold, would be approved and then stop. The line says so here instead.
+            String inlineRefusal = "CP".equals(match.vendor()) ? inlineRefusal(snapshot, located.section()) : null;
+            if (inlineRefusal != null) {
+                items.add(unpinned(line.line(), text, kind, OUT_OF_SCOPE, inlineRefusal, null));
                 continue;
             }
             boolean inline = opensInlineLayer(snapshot, rule);
@@ -216,6 +219,19 @@ final class RuleChangeCheck {
             }
         }
         return null;
+    }
+
+    /**
+     * Null for a rule of an ordered layer or of an inline layer opened from an ordered layer; else why the run could not
+     * prove its layer.
+     */
+    private static String inlineRefusal(PolicySnapshot snapshot, PolicySnapshot.Section section) {
+        if (section.parentRuleId() == null) return null;
+        PolicySnapshot.Section caller = snapshot.sections().stream()
+                .filter(s -> s.rules().stream().anyMatch(r -> section.parentRuleId().equals(r.id())))
+                .findFirst().orElse(null);
+        if (caller == null) return "CP_INLINE_LAYER_RULE";
+        return caller.parentRuleId() == null ? null : "CP_NESTED_INLINE_LAYER_RULE";
     }
 
     private static boolean opensInlineLayer(PolicySnapshot snapshot, PolicySnapshot.Rule rule) {

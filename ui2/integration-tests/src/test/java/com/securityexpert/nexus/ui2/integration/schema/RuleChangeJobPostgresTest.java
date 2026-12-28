@@ -99,14 +99,24 @@ class RuleChangeJobPostgresTest {
             }
             assertTrue(masked.contains("uid-web"));
 
-            // A rule inside an inline layer is named in the check, before any approval: the run could not change it.
+            // A rule inside an inline layer opened from the package's own layer is changed like any rule: the run proves
+            // the inline layer by the one rule that opens it (2026-12-28).
             var inner = service.create(new RuleChangeJobApi.JobRequest("synthetic-inline", "DISABLE",
                     List.of("uid-inner"), null, null, null), ACTOR);
-            assertEquals("DRAFT", inner.state());
-            assertEquals(0, inner.selectedRules());
+            assertEquals("CHECKED", inner.state());
+            assertEquals(1, inner.selectedRules());
             var item = inner.items().get(0);
-            assertEquals(List.of("uid-inner", "OUT_OF_SCOPE", "CP_INLINE_LAYER_RULE"),
-                    List.of(item.text(), item.result(), item.reason()));
+            assertEquals(List.of("uid-inner", "WILL_CHANGE"), List.of(item.text(), item.result()));
+            assertEquals(null, item.reason());
+
+            // One level only: a rule of an inline layer opened from another inline layer is named before any approval.
+            var deep = service.create(new RuleChangeJobApi.JobRequest("synthetic-nested", "DISABLE",
+                    List.of("uid-deep"), null, null, null), ACTOR);
+            assertEquals("DRAFT", deep.state());
+            assertEquals(0, deep.selectedRules());
+            var nested = deep.items().get(0);
+            assertEquals(List.of("uid-deep", "OUT_OF_SCOPE", "CP_NESTED_INLINE_LAYER_RULE"),
+                    List.of(nested.text(), nested.result(), nested.reason()));
 
             assertEquals("CANCELLED", service.cancel(job.jobId(), ACTOR).state());
             var cancelled = assertThrows(RuntimeException.class,
@@ -151,7 +161,7 @@ class RuleChangeJobPostgresTest {
 
     /**
      * One Check Point package: two allow rules, a blocking rule with recent traffic, an inline-layer caller with one rule
-     * inside, a disabled rule.
+     * and a caller of a second, nested inline layer inside, a disabled rule.
      */
     static void storePolicy(Ui2PostgresFixture fixture) throws Exception {
         String metadata = "{\"id\":\"cp-1\",\"sourceId\":\"mgr\",\"sourceName\":\"manager-one\",\"vendor\":\"CP\","
@@ -166,7 +176,11 @@ class RuleChangeJobPostgresTest {
         String snapshot = "{\"metadata\":" + metadata + ",\"sections\":[{\"id\":\"s1\",\"name\":\"Network\","
                 + "\"source\":\"CP access layer\",\"rules\":[" + rules + "]},{\"id\":\"s2\",\"name\":\"Inner\","
                 + "\"source\":\"CP access layer\",\"parentRuleId\":\"uid-caller\",\"rules\":["
-                + rule("uid-inner", "inner-web", true, "Accept", "{}", "null") + "]}],\"objects\":{"
+                + rule("uid-inner", "inner-web", true, "Accept", "{}", "null") + ","
+                + rule("uid-inner-caller", "to-deeper", true, "Inner Layer", "{\"inline-layer\":[\"deeper\"]}", "null")
+                + "]},{\"id\":\"s3\",\"name\":\"Deeper\",\"source\":\"CP access layer\","
+                + "\"parentRuleId\":\"uid-inner-caller\",\"rules\":["
+                + rule("uid-deep", "deep-web", true, "Accept", "{}", "null") + "]}],\"objects\":{"
                 + object("o1", "object-host", "host", "RESOLVED") + ","
                 + object("o2", "Policy Targets", "unresolved", "UNSUPPORTED") + ","
                 + object("o3", "ANY", "any", "RESOLVED") + "},\"failures\":[]}";

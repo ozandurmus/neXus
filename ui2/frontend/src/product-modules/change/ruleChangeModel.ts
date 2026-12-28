@@ -29,7 +29,8 @@ export const RESULT_WORDS: Readonly<Record<string, string>> = {
 const REASON_WORDS: Readonly<Record<string, string>> = {
   NOT_IN_CHOSEN_POLICY: "not in the chosen policy", OWNER_POLICY_NOT_STORED: "the policy that owns it is not stored",
   RULE_NOT_IN_STORED_POLICY: "not in the stored policy", INLINE_LAYER_CALLER_DELETE: "it opens an inline layer",
-  CP_INLINE_LAYER_RULE: "it is in an inline layer",
+  CP_INLINE_LAYER_RULE: "it is in an inline layer whose opening rule is not in the stored policy",
+  CP_NESTED_INLINE_LAYER_RULE: "it is in an inline layer inside another inline layer",
   PAN_SHARED_RULE: "shared rule", CP_GLOBAL_DOMAIN: "global domain rule", NAT_OR_DEFAULT_RULE: "NAT or default rule",
 };
 

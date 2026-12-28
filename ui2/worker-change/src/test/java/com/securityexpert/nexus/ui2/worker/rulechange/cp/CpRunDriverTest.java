@@ -94,6 +94,8 @@ class CpRunDriverTest {
     private final List<String> notes = new ArrayList<>();
     /** What the job's records say: the packages a layer's rules were listed under. */
     private List<String> packageNames = List.of("Standard");
+    /** The inline layer of a test that has one. */
+    private String innerLayer;
 
     @BeforeEach
     void start() {
@@ -362,6 +364,132 @@ class CpRunDriverTest {
         assertEquals(reason, lastReason());
         assertEquals(List.of(), changing());
         assertEquals(List.of(true, true, true, true, true), enabled());
+    }
+
+    // ---- a rule inside an inline layer -----------------------------------------------------------------------------
+
+    @Test
+    void aRuleInAnInlineLayerIsDisabledAndEnabledAgainAfterTheOneRuleThatOpensItProvesTheLayer() {
+        List<String> inner = inlineLayer(2);
+        ApprovedJob disable = innerJob("job-1", Action.DISABLE, Optional.empty(), inner.get(1));
+
+        assertEquals(JobStatus.DONE, run(disable));
+
+        assertEquals(List.of(true, false, true), innerEnabled());
+        assertEquals("Disabled by job-1", manager.running(innerLayer).get(1).comments());
+        assertEquals(List.of(true, true, true, true, true), enabled(), "the ordered layer is not touched");
+        statuses(disable, RuleStatus.PROVEN);
+        assertEquals(List.of(innerLayer), changing().stream()
+                .filter(r -> r.kind() == RuleChangeRequestKind.CP_DISABLE).map(r -> r.params().get("layer")).toList());
+        assertEquals(List.of(layer, innerLayer), manager.requests().stream()
+                .filter(r -> r.kind() == RuleChangeRequestKind.CP_SHOW_RULEBASE).map(r -> r.params().get("uid"))
+                .distinct().toList(), "the package's own layer first, then the inline layer");
+        assertEquals(1, count(RuleChangeRequestKind.CP_SHOW_PACKAGE));
+        assertEquals(1, count(RuleChangeRequestKind.CP_PUBLISH));
+
+        ApprovedJob enable = innerJob("job-2", Action.ENABLE, Optional.of("job-1"), inner.get(1));
+        assertEquals(JobStatus.DONE, run(enable));
+        assertEquals(List.of(true, true, true), innerEnabled());
+        assertEquals("", manager.running(innerLayer).get(1).comments());
+    }
+
+    @Test
+    void aRuleInAnInlineLayerIsDeletedAndCreatedAgainInItsPlace() {
+        List<String> inner = inlineLayer(2);
+        run(innerJob("job-1", Action.DISABLE, Optional.empty(), inner.get(1)));
+        List<CheckPointSimulator.Rule> before = manager.running(innerLayer);
+        ApprovedJob delete = innerJob("job-2", Action.DELETE, Optional.of("job-1"), inner.get(1));
+
+        assertEquals(JobStatus.DONE, run(delete));
+        assertEquals(List.of("inner-a", "inner-c"), manager.running(innerLayer).stream()
+                .map(CheckPointSimulator.Rule::name).toList());
+        assertEquals(List.of(innerLayer), changing().stream()
+                .filter(r -> r.kind() == RuleChangeRequestKind.CP_DELETE).map(r -> r.params().get("layer")).toList());
+
+        ApprovedJob create = new ApprovedJob("job-3", Action.CREATE, RuleChangeVendor.CHECK_POINT, "manager-1",
+                "credential-1", delete.settings(), Optional.of("job-2"), delete.batches());
+        assertEquals(JobStatus.DONE, run(create));
+        assertEquals(before.stream().map(CpRunDriverTest::content).toList(),
+                manager.running(innerLayer).stream().map(CpRunDriverTest::content).toList());
+        statuses(create, RuleStatus.PROVEN);
+    }
+
+    @Test
+    void anInlineLayerNoRuleOfThePackageOpensStopsBeforeAnyChange() {
+        List<String> inner = inlineLayer(-1);
+
+        assertEquals(JobStatus.STOPPED, run(innerJob("job-1", Action.DISABLE, Optional.empty(), inner.get(0))));
+
+        assertEquals("LAYER_NOT_IN_PACKAGE", lastReason());
+        assertEquals(List.of(), changing());
+        assertEquals(List.of(true, true, true), innerEnabled());
+    }
+
+    @Test
+    void anInlineLayerOpenedByTwoRulesOfThePackageStopsBeforeAnyChange() {
+        List<String> inner = inlineLayer(2);
+        manager.inlineLayer(layer, rules.get(3), innerLayer);
+
+        assertEquals(JobStatus.STOPPED, run(innerJob("job-1", Action.DISABLE, Optional.empty(), inner.get(0))));
+
+        assertEquals("INLINE_LAYER_CALLER_SEVERAL", lastReason());
+        assertEquals(List.of(), changing());
+        assertEquals(List.of(true, true, true), innerEnabled());
+    }
+
+    @Test
+    void anInlineLayerOpenedFromAnotherInlineLayerStopsBeforeAnyChange() {
+        List<String> inner = inlineLayer(2);
+        String nested = manager.layer(DOMAIN, "Nested");
+        String deep = manager.rule(nested, null, "deep-a");
+        manager.inlineLayer(innerLayer, inner.get(0), nested);
+        ApprovedJob job = new ApprovedJob("job-1", Action.DISABLE, RuleChangeVendor.CHECK_POINT, "manager-1",
+                "credential-1", new Settings(Optional.of("Disabled by job-1"), false,
+                        TestTimeouts.scaled(Duration.ofSeconds(60)), 5),
+                Optional.empty(), List.of(new ApprovedBatch(1, DOMAIN, List.of(approval(DOMAIN, nested, deep, "deep-a")))));
+
+        assertEquals(JobStatus.STOPPED, run(job));
+
+        assertEquals("LAYER_NOT_IN_PACKAGE", lastReason());
+        assertEquals(List.of(), changing());
+        assertTrue(manager.running(nested).get(0).enabled());
+    }
+
+    @Test
+    void theRuleThatOpensAnInlineLayerIsNeverDeleted() {
+        inlineLayer(2);
+        ApprovedJob delete = job("job-1", Action.DELETE, 2);
+
+        assertEquals(JobStatus.DONE, run(delete));
+
+        statuses(delete, RuleStatus.SKIPPED);
+        assertEquals("OPENS_AN_INLINE_LAYER", records.note("job-1", 1, rules.get(2)));
+        assertEquals(0, count(RuleChangeRequestKind.CP_DELETE));
+        assertEquals(List.of("rule-a", "rule-b", "rule-c", "rule-d", "rule-e"), names());
+    }
+
+    /** An inline layer of three rules, opened by the rule at {@code callerIndex} of the package's layer (none if negative). */
+    private List<String> inlineLayer(int callerIndex) {
+        innerLayer = manager.layer(DOMAIN, "Inner");
+        List<String> inner = Stream.of("inner-a", "inner-b", "inner-c")
+                .map(name -> manager.rule(innerLayer, "Inner servers", name)).toList();
+        if (callerIndex >= 0) {
+            manager.inlineLayer(layer, rules.get(callerIndex), innerLayer);
+        }
+        return inner;
+    }
+
+    private ApprovedJob innerJob(String jobId, Action action, Optional<String> source, String ruleUid) {
+        String name = manager.running(innerLayer).stream().filter(r -> r.uid().equals(ruleUid)).findFirst()
+                .map(CheckPointSimulator.Rule::name).orElseThrow();
+        return new ApprovedJob(jobId, action, RuleChangeVendor.CHECK_POINT, "manager-1", "credential-1",
+                new Settings(action == Action.DISABLE ? Optional.of("Disabled by " + jobId) : Optional.empty(), false,
+                        TestTimeouts.scaled(Duration.ofSeconds(60)), 5),
+                source, List.of(new ApprovedBatch(1, DOMAIN, List.of(approval(DOMAIN, innerLayer, ruleUid, name)))));
+    }
+
+    private List<Boolean> innerEnabled() {
+        return manager.running(innerLayer).stream().map(CheckPointSimulator.Rule::enabled).toList();
     }
 
     // ---- an engine job a dead process left behind -----------------------------------------------------------------
