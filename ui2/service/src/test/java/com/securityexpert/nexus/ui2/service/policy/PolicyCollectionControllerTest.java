@@ -73,6 +73,28 @@ class PolicyCollectionControllerTest {
                 .andExpect(status().isBadRequest()).andExpect(jsonPath("$.error").value("INVALID_COLLECTION_MODE"));
         verifyNoInteractions(collections);
     }
+    @Test void objectListsAreAskedForTheirDomainAndEveryRefusalHasItsOwnCode() throws Exception {
+        var collections = mock(PolicyCollectionService.class);
+        var mvc = MockMvcBuilders.standaloneSetup(new PolicyCollectionController(collections, mock(RbacEvaluator.class))).build();
+        when(collections.collectObjectLists("source-1", "domain-1", "synthetic-actor")).thenReturn(Optional.of("job-1"));
+        when(collections.collectObjectLists("source-1", "", "synthetic-actor"))
+            .thenThrow(new PolicyCollectionService.ObjectListsRefused("OBJECT_LISTS_DOMAIN_REQUIRED"));
+        when(collections.collectObjectLists("source-busy", "domain-1", "synthetic-actor")).thenReturn(Optional.empty());
+        record Case(String source, String body, int status, String field, String value) {}
+        for (var c : List.of(
+                new Case("source-1", "{\"mode\":\"OBJECTS\",\"domainRef\":\"domain-1\"}", 202, "$.jobId", "job-1"),
+                new Case("source-1", "{\"mode\":\"OBJECTS\"}", 400, "$.error", "OBJECT_LISTS_DOMAIN_REQUIRED"),
+                new Case("source-1", "{\"mode\":\"OBJECTS\",\"domainRef\":\"domain-1\",\"policyId\":\"policy-1\"}", 400,
+                    "$.error", "OBJECT_LISTS_NO_POLICY_ID"),
+                new Case("source-busy", "{\"mode\":\"OBJECTS\",\"domainRef\":\"domain-1\"}", 409, "$.error", "POLICY_SOURCE_BUSY_OR_INELIGIBLE")))
+            mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders
+                    .post("/api/v2/policy/sources/" + c.source() + "/collect")
+                    .contentType(org.springframework.http.MediaType.APPLICATION_JSON).content(c.body())
+                    .requestAttr(GateChainInterceptor.ACTOR_FINGERPRINT_ATTRIBUTE, "synthetic-actor"))
+                .andExpect(status().is(c.status())).andExpect(jsonPath(c.field()).value(c.value()));
+        verify(collections, never()).collect(anyString(), anyString(), anyString(), any());
+        verify(collections, never()).collectPolicy(anyString(), anyString(), anyString(), anyString(), any());
+    }
     @Test void aNamedPolicyIsReadAloneAndAForeignOneIsRefusedWithItsOwnError() throws Exception {
         var collections = mock(PolicyCollectionService.class);
         var mvc = MockMvcBuilders.standaloneSetup(new PolicyCollectionController(collections, mock(RbacEvaluator.class))).build();

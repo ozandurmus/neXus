@@ -218,8 +218,8 @@ public final class OfflineAnalysisController {
         return fromNarrowing(id, request, mapping -> { }, made -> {
             var snapshot = made.snapshot();
             var metadata = snapshot.metadata();
-            var plan = planner.plan(made.ordered().order(), snapshot, made.inventories(policies), made.stored().names(),
-                    made.labels());
+            var inventories = made.inventories(policies);
+            var plan = planner.plan(made.ordered().order(), snapshot, inventories, made.stored().names(), made.labels());
             var anchor = new LinkedHashMap<String, Object>();
             anchor.put("uid", made.ordered().anchor().uuid());
             anchor.put("number", made.ordered().anchor().number());
@@ -233,6 +233,7 @@ public final class OfflineAnalysisController {
             body.put("anchor", anchor);
             body.put("plan", plan);
             body.put("writing", writing(request, metadata.vendor()));
+            if ("CP".equals(metadata.vendor())) body.put("objectLists", objectLists(request, metadata, inventories));
             return ok(body);
         });
     }
@@ -268,6 +269,40 @@ public final class OfflineAnalysisController {
     private Map<String, Object> writing(HttpServletRequest request, String vendor) {
         if (!"CP".equals(vendor)) return Map.of("available", false, "reason", "NOT_CHECK_POINT");
         return mayMakeRuleJob(request) ? Map.of("available", true) : Map.of("available", false, "reason", "NOT_PERMITTED");
+    }
+    /** The list types the plan chooses existing objects from. */
+    private static final List<String> PLAN_OBJECT_TYPES =
+            List.of("hosts", "networks", "address-ranges", "services-tcp", "services-udp");
+    /**
+     * The age of the policy domain's stored lists, for the preview's hint: the oldest read of the types the plan uses, and
+     * no value when one of them was never read whole. {@code canRefresh}: this person may start a policy read.
+     */
+    private Map<String, Object> objectLists(HttpServletRequest request,
+            com.securityexpert.nexus.ui2.policy.PolicySnapshot.Metadata metadata,
+            List<com.securityexpert.nexus.ui2.policy.CpObjectInventory> inventories) {
+        var answer = new LinkedHashMap<String, Object>();
+        answer.put("sourceId", metadata.sourceId());
+        answer.put("domainRef", metadata.containerId());
+        answer.put("readAt", objectListsReadAt(metadata.containerId(), inventories));
+        String actor = actor(request);
+        answer.put("canRefresh", actor != null && !PrivacyMaskingResponseBodyAdvice.isReplayViewer(request)
+                && rbac.evaluateAny(actor, ActionRegistry.POLICY_COLLECT_ROLES, Instant.now()).outcome() == AuthzOutcome.PERMITTED);
+        return answer;
+    }
+    static String objectListsReadAt(String domain, List<com.securityexpert.nexus.ui2.policy.CpObjectInventory> inventories) {
+        Instant oldest = null;
+        for (String type : PLAN_OBJECT_TYPES) {
+            var parts = inventories.stream().filter(i -> i.containerId().equals(domain) && i.type().equals(type)).toList();
+            if (parts.isEmpty()) return null;
+            for (var part : parts) {
+                if (!"RESOLVED".equals(part.status())) return null;
+                Instant at;
+                try { at = Instant.parse(part.collectedAt()); }
+                catch (RuntimeException unreadable) { return null; }
+                if (oldest == null || at.isBefore(oldest)) oldest = at;
+            }
+        }
+        return oldest.toString();
     }
     private static String layerOf(com.securityexpert.nexus.ui2.policy.PolicySnapshot snapshot,
             com.securityexpert.nexus.ui2.policy.PolicySnapshot.Rule anchor) {

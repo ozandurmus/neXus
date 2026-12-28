@@ -388,3 +388,14 @@ describe("failoverRefusalLabel", () => {
     expect(failoverRefusalLabel(undefined)).toBeNull();
   });
 });
+
+describe("object-list reads", () => {
+  it("is named, says how many types were read and is never shown as whole with an unread type", () => {
+    expect(jobTypeLabel("cp_policy_object_lists")).toBe("Object lists");
+    expect(completedReasonOutcome("OBJECT_LISTS_READ typesRead=22 typesUnread=0")).toBe("22 object types read");
+    expect(completedReasonOutcome("OBJECT_LISTS_PARTIAL typesRead=20 typesUnread=2; host_key_mismatch_warned: x"))
+      .toBe("Partial · 20 object types read, 2 not read");
+    expect(resultWords({ state: "COMPLETED", outcome: null, terminal_reason: "OBJECT_LISTS_PARTIAL typesRead=20 typesUnread=2" }))
+      .toEqual({ outcome: "Partial · 20 object types read, 2 not read", reason: null });
+  });
+});

@@ -1148,14 +1148,15 @@ export type PolicyCollectionSource = { sourceId: string; sourceName: string; ven
 export const listPolicySources = () => call<{ sources: PolicyCollectionSource[]; canCollect: boolean; canCancel?: boolean }>("/api/v2/policy/sources", "GET");
 
 /** The one-time Panorama config-log re-read (server mode CONFIG_LOG_BACKFILL) has no UI: the orchestrator starts it under a one-time authorization. */
-export type PolicyCollectionMode = "CHANGED_ONLY" | "FULL";
+/** `OBJECTS` is not a policy read: the object lists of one Check Point domain alone (`domainRef` required). */
+export type PolicyCollectionMode = "CHANGED_ONLY" | "FULL" | "OBJECTS";
 
 export const collectPolicies = (sourceId: string, domainRef = "", mode: PolicyCollectionMode = "CHANGED_ONLY") => call<{ jobId: string }>(
   `/api/v2/policy/sources/${encodeURIComponent(sourceId)}/collect`, "POST", { domainRef, mode });
 
 export type PolicyUnknownPart = { part: "NAT" | "UNKNOWN"; reasonCode: "VENDOR_NAME_NOT_UNIQUE" | "UNKNOWN"; units: number };
 
-export type PolicyCollectionStatus = { domainsReused?: number; domainsCollected?: number; rulesReused?: number; domains?: { containerId: string; status: "COLLECTING" | "COLLECTED" | "REUSED"; complete?: boolean; rules: number; publishTime?: string; hitsCollectedAt?: string }[]; unknownParts?: PolicyUnknownPart[]; cancelRequested?: boolean; jobId: string; state: string; outcome?: string; reason: string; step: number; total: number; layer?: number; layers?: number; rulesFetched?: number; packagesDone?: number; packagesTotal?: number; domainsDone?: number; domainsTotal?: number; startedAt?: string; lastActivityAt?: string; readTimeoutSeconds?: number; gapUnits?: number; unitFailureCodes?: string[]; collectedAt?: string; hasTranscript?: boolean };
+export type PolicyCollectionStatus = { mode?: "OBJECTS"; typesRead?: number; typesUnread?: number; domainsReused?: number; domainsCollected?: number; rulesReused?: number; domains?: { containerId: string; status: "COLLECTING" | "COLLECTED" | "REUSED"; complete?: boolean; rules: number; publishTime?: string; hitsCollectedAt?: string }[]; unknownParts?: PolicyUnknownPart[]; cancelRequested?: boolean; jobId: string; state: string; outcome?: string; reason: string; step: number; total: number; layer?: number; layers?: number; rulesFetched?: number; packagesDone?: number; packagesTotal?: number; domainsDone?: number; domainsTotal?: number; startedAt?: string; lastActivityAt?: string; readTimeoutSeconds?: number; gapUnits?: number; unitFailureCodes?: string[]; collectedAt?: string; hasTranscript?: boolean };
 
 export const getPolicyCollectionStatus = (id: string) => call<PolicyCollectionStatus>(`/api/v2/policy/collections/${encodeURIComponent(id)}`, "GET");
 
@@ -1376,6 +1377,8 @@ export interface RuleWritePreview {
   vendor: string; policy: { id: string; name: string }; layer: string; dataTime?: string; level: RuleWriteLevel;
   /** Whether this person may make the rule change job; what the plan itself refuses stands in `plan`. */
   writing?: { available: boolean; reason?: string };
+  /** Check Point only: the policy domain's stored object lists. `readAt` null: not every list the plan uses was read whole. */
+  objectLists?: { sourceId: string; domainRef: string; readAt: string | null; canRefresh: boolean };
   anchor: { uid: string; number: number | null; name: string | null };
   plan: {
     rules: RuleWriteRule[]; labels: { anchorUid: string; comment: string; changed: boolean }[];

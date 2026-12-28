@@ -26,7 +26,11 @@ public final class JooqChangeFeedRepository implements ChangeFeedRepository {
     @Override
     public List<JobRow> jobs(Instant from, Instant to, Optional<String> deviceId, int limit) {
         return transactions.inTransaction(dsl -> dsl.fetch(
-                "select job_id, job_type, target_device_id, target_kind, target_ref, submitted_by_actor_fingerprint, state, "
+                "select job_id, "
+                        // An object-list read is listed by its name, never folded with the policy reads.
+                        + "case when job_type = 'cp_policy_collect' and exists (select 1 from policy_collection_request r "
+                        + "where r.job_id = jobs.job_id and r.mode = 'OBJECTS') then 'cp_policy_object_lists' else job_type end as job_type, "
+                        + "target_device_id, target_kind, target_ref, submitted_by_actor_fingerprint, state, "
                         + "outcome, terminal_reason, submitted_at, finished_at from jobs "
                         + "where submitted_at >= {0} and submitted_at < {1} "
                         + "and (cast({2} as text) is null or target_device_id = {2}) "

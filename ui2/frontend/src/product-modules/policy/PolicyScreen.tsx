@@ -566,7 +566,8 @@ export function PolicyScreen({ preview = false }: { preview?: boolean }) {
       setJobs(current => admitted.flatMap(source => {
         const job = source.collection;
         const previous = current.find(item => item.sourceId === source.sourceId);
-        if (!job) return previous ? [previous] : [];
+        // An object-list read is not a policy read: it is shown while it runs and never stays as the source's last one.
+        if (!job) return previous && previous.mode !== "OBJECTS" ? [previous] : [];
         // Preserve a terminal poll over a stale projection of the SAME job only.
         return [{ ...(previous?.jobId === job.jobId && !isRunning(previous) && isRunning(job) ? previous : job), sourceId: source.sourceId }];
       }));
@@ -994,7 +995,7 @@ export function PolicyScreen({ preview = false }: { preview?: boolean }) {
               {vendorLabel(source.vendor)} · {nodes.length} containers
             </Typography>
             {job && <Box sx={{ my: 0.5 }}>
-              {running ? <Chip role="status" size="small" color="primary" sx={{ maxWidth: "100%", height: "auto", "& .MuiChip-label": { whiteSpace: "normal", py: 0.5 } }} label={job.packagesTotal !== undefined ? runningLabel(job, now) : job.layer ? `Collecting · unit ${bounded(job.layer, job.layers ?? 0)}${job.layers ? `/${job.layers}` : ""}, rules fetched ${job.rulesFetched ?? 0}` : `Collecting · ${progress(job.step, job.total, false)}`} />
+              {running ? <Chip role="status" size="small" color="primary" sx={{ maxWidth: "100%", height: "auto", "& .MuiChip-label": { whiteSpace: "normal", py: 0.5 } }} label={job.mode === "OBJECTS" ? "Object lists · reading" : job.packagesTotal !== undefined ? runningLabel(job, now) : job.layer ? `Collecting · unit ${bounded(job.layer, job.layers ?? 0)}${job.layers ? `/${job.layers}` : ""}, rules fetched ${job.rulesFetched ?? 0}` : `Collecting · ${progress(job.step, job.total, false)}`} />
                 : <Typography role="status" variant="caption">{sourceStatusLabel(job, now)}
                   {outcome === "FAILED" && (job.outcome === "PARTIAL" || job.reason.startsWith("PARTIAL_SNAPSHOT")) && " · partial snapshot available"}
                   </Typography>}

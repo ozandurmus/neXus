@@ -13,8 +13,10 @@ public class PolicyCollectionRepository {
     /**
      * {@code CONFIG_LOG_BACKFILL} is not a collection: the one-time re-read of a Panorama's config log (PO 2026-12-16), started
      * only by a security administrator, never automatic, at most once per source (a failed or rejected job does not use it up).
+     * {@code OBJECTS} is not a policy read either (PO 2026-12-28): the object lists of one Check Point domain and nothing else,
+     * started by a person, never automatic.
      */
-    public enum Mode { CHANGED_ONLY, FULL, CONFIG_LOG_BACKFILL }
+    public enum Mode { CHANGED_ONLY, FULL, CONFIG_LOG_BACKFILL, OBJECTS }
     /** Actor of the 00/06/12/18 discovery refresh; its policy jobs are the scheduled automatic runs. */
     public static final String SCHEDULED_REFRESH_ACTOR = "system:discovery-refresh";
     /**
@@ -160,6 +162,7 @@ public class PolicyCollectionRepository {
     public Admission enqueueOrHold(String sourceId, String domainRef, boolean automatic, String actor, Mode mode,
             java.time.Instant holdNow) {
         Objects.requireNonNull(mode);
+        if (mode == Mode.OBJECTS && (automatic || domainRef.isEmpty())) return Admission.REFUSED;
         boolean hold = holdNow != null && automatic && domainRef.isEmpty();
         return new AuditedTransactionBoundary(tx).inTransaction(actor, "policy_collect", db -> {
             db.execute("select pg_advisory_xact_lock(hashtextextended({0}, 0))", "policy:" + sourceId);
@@ -184,7 +187,7 @@ public class PolicyCollectionRepository {
      */
     public Optional<String> enqueuePolicy(String sourceId, String domainRef, String policyId, String actor, Mode mode) {
         Objects.requireNonNull(mode);
-        if (mode == Mode.CONFIG_LOG_BACKFILL || domainRef.isEmpty() || policyId.isEmpty()) return Optional.empty();
+        if (mode == Mode.CONFIG_LOG_BACKFILL || mode == Mode.OBJECTS || domainRef.isEmpty() || policyId.isEmpty()) return Optional.empty();
         return new AuditedTransactionBoundary(tx).inTransaction(actor, "policy_collect", db -> {
             db.execute("select pg_advisory_xact_lock(hashtextextended({0}, 0))", "policy:" + sourceId);
             var self = scopedTo(db);
@@ -199,6 +202,12 @@ public class PolicyCollectionRepository {
     public boolean storedPolicy(String sourceId, String domainRef, String policyId) {
         return tx.inTransaction(db -> !db.fetch("select 1 from policy_snapshot where policy_id = {2} and metadata->>'sourceId' = {0} "
             + "and metadata->>'containerId' = {1} and metadata->>'vendor' = 'CP'", sourceId, domainRef, policyId).isEmpty());
+    }
+
+    /** Whether a Check Point policy of this source and this domain is stored: the object-list read names only such a domain. */
+    public boolean storedDomain(String sourceId, String domainRef) {
+        return tx.inTransaction(db -> !db.fetch("select 1 from policy_snapshot where metadata->>'sourceId' = {0} "
+            + "and metadata->>'containerId' = {1} and metadata->>'vendor' = 'CP' limit 1", sourceId, domainRef).isEmpty());
     }
 
     /** Whether this policy was ever asked to be read alone with hit counts: its stored counts may then be newer than the domain run's. */
@@ -225,6 +234,7 @@ public class PolicyCollectionRepository {
 
     private Optional<String> insertJob(org.jooq.DSLContext db, Source source, String domainRef, String policyId, boolean automatic,
             String actor, Mode mode) {
+        if (mode == Mode.OBJECTS && !"check_point".equals(source.vendor())) return Optional.empty();
         if ("palo_alto".equals(source.vendor()) && !scopedTo(db).beginDomain(source.sourceId(), "", automatic && mode == Mode.CHANGED_ONLY))
             return Optional.empty();
         if (mode == Mode.CONFIG_LOG_BACKFILL && (automatic || !"palo_alto".equals(source.vendor()) || !domainRef.isEmpty()
@@ -579,6 +589,12 @@ public class PolicyCollectionRepository {
         } catch (java.io.IOException invalid) { throw new IllegalStateException("POLICY_CHUNK_INVALID"); }
     }
 
+    /** Whether the stored list of this domain and type was read whole. */
+    public boolean inventoryResolved(String source, String domain, String type) {
+        return tx.inTransaction(db -> !db.fetch("select 1 from cp_policy_object_inventory where source_id = {0} "
+            + "and domain_ref = {1} and object_type = {2} and snapshot->>'status' = 'RESOLVED'", source, domain, type).isEmpty());
+    }
+
     /** Metadata is small; object arrays are streamed into immutable bounded chunks. */
     public void saveInventory(String source, String domain, String type, String at, String snapshot, String actor) {
         PolicyChunkStore.requireBounded(PolicyJsonWrite.bytes(at));
@@ -693,15 +709,19 @@ public class PolicyCollectionRepository {
                 new FirewallEndpoint(r.get("address_ref", String.class), r.get("credential_reference_id", String.class))));
     }
 
-    /** The source's newest read. A one-policy read shows only while it runs: it never becomes the source's or a domain's last read. */
+    /**
+     * The source's newest read. A one-policy read and an object-list read show only while they run: neither ever becomes the
+     * source's or a domain's last read.
+     */
     public Optional<Map<String, Object>> latestStatus(String sourceId) {
         return tx.inTransaction(db -> db.fetch("select p.job_id from policy_collection_request p join jobs j on j.job_id = p.job_id "
-            + "where p.source_id = {0} and (p.policy_id = '' or j.state in ('REQUESTED','CLAIMED','EXECUTING','RECONCILING')) "
+            + "where p.source_id = {0} and ((p.policy_id = '' and p.mode <> 'OBJECTS') "
+            + "or j.state in ('REQUESTED','CLAIMED','EXECUTING','RECONCILING')) "
             + "order by j.submitted_at desc limit 1", sourceId).stream().findFirst()
             .flatMap(r -> new PolicyCollectionRepository(scoped(db)).status(r.get("job_id", String.class))));
     }
     public Optional<Map<String, Object>> status(String jobId) {
-        return tx.inTransaction(db -> db.fetch("select j.state, j.cancel_requested, coalesce(j.terminal_reason, '') as reason, "
+        return tx.inTransaction(db -> db.fetch("select j.state, j.cancel_requested, coalesce(j.terminal_reason, '') as reason, p.mode, "
             + "coalesce(a.step_index, 0) as step, coalesce(substring(a.step_kind from 'POLICY_PROGRESS_([0-9]+)')::int, 0) as total, "
             + "coalesce(split_part(l.step_kind, '_', 3)::int, 0) as layer, "
             + "coalesce(split_part(l.step_kind, '_', 4)::int, 0) as layers, "
@@ -745,6 +765,8 @@ public class PolicyCollectionRepository {
                 List<String> failureCodes = codes == null || codes.isEmpty() ? List.of() : List.of(codes.split(","));
                 view.put("unitFailureCodes", failureCodes);
                 view.put("gapUnits", failureCodes.size());
+                // Named only for the one kind that is not a policy read, so every other status keeps its shape.
+                if (r.field("mode") != null && Mode.OBJECTS.name().equals(r.get("mode", String.class))) view.put("mode", Mode.OBJECTS.name());
                 return view;
             }));
     }
@@ -776,6 +798,14 @@ public class PolicyCollectionRepository {
     public Optional<String> revisionState(String jobId, String containerRef) {
         return tx.inTransaction(db -> db.fetch("select change_state from policy_revision where job_id = {0} and container_ref = {1}",
             jobId, containerRef).stream().findFirst().map(r -> r.get("change_state", String.class)));
+    }
+
+    /**
+     * Ends a job that publishes no snapshot with a result text on either terminal state (the object-list read): the text is
+     * the job's terminal reason, also when it completed.
+     */
+    public boolean finishWithResult(String jobId, long epoch, String actor, String result, boolean failed) {
+        return publish(jobId, epoch, List.of(), actor, result, !failed);
     }
 
     /** Publication and the terminal transition share a row lock and transaction. */

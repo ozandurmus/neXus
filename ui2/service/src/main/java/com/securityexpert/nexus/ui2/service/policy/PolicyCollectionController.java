@@ -47,11 +47,17 @@ public final class PolicyCollectionController {
                         || rbac.evaluateAny(actor(request), Set.of(RoleToken.SECURITY_ADMIN), Instant.now()).outcome() != AuthzOutcome.PERMITTED))
                 return ResponseEntity.status(403).cacheControl(CacheControl.noStore()).body(Map.of("error", "CONFIG_LOG_BACKFILL_SECURITY_ADMIN_ONLY"));
             String domain = body.domainRef() == null ? "" : body.domainRef();
-            var admitted = body.policyId() == null ? collections.collect(id, domain, actor(request), mode)
+            boolean objectLists = mode == com.securityexpert.nexus.ui2.persistence.policy.PolicyCollectionRepository.Mode.OBJECTS;
+            if (objectLists && body.policyId() != null)
+                return ResponseEntity.badRequest().cacheControl(CacheControl.noStore()).body(Map.of("error", "OBJECT_LISTS_NO_POLICY_ID"));
+            var admitted = objectLists ? collections.collectObjectLists(id, domain, actor(request))
+                : body.policyId() == null ? collections.collect(id, domain, actor(request), mode)
                 : collections.collectPolicy(id, domain, body.policyId(), actor(request), mode);
             return admitted.<ResponseEntity<?>>map(job ->
                 ResponseEntity.accepted().cacheControl(CacheControl.noStore()).body(Map.of("jobId", job)))
                 .orElseGet(() -> ResponseEntity.status(409).cacheControl(CacheControl.noStore()).body(Map.of("error", "POLICY_SOURCE_BUSY_OR_INELIGIBLE")));
+        } catch (PolicyCollectionService.ObjectListsRefused refused) {
+            return ResponseEntity.badRequest().cacheControl(CacheControl.noStore()).body(Map.of("error", refused.code()));
         } catch (PolicyCollectionService.UnknownPolicy unknown) {
             return ResponseEntity.badRequest().cacheControl(CacheControl.noStore()).body(Map.of("error", "POLICY_NOT_IN_SOURCE_DOMAIN"));
         } catch (IllegalArgumentException invalid) {

@@ -190,6 +190,8 @@ public final class PolicyCollectionJobExecutor {
                 return finish(jobId, epoch, attempt, null, reason, true);
             }
         }
+        if (request.get().mode() == PolicyCollectionRepository.Mode.OBJECTS)
+            return objectLists(jobId, epoch, attempt, run.get(), request.get().withLease(epoch), lease);
         PolicySnapshotRepository.Stored[] latest = {null};
         // Rule-complete snapshots that dropped sharply against the stored one wait for the run's change evidence.
         Map<String, Held> held = new LinkedHashMap<>();
@@ -248,6 +250,42 @@ public final class PolicyCollectionJobExecutor {
                 "POLICY_RULE_DROP_HELD_NOT_PUBLISHED packages=" + held.size());
             return finish(jobId, epoch, attempt, latest[0], reason, stoppedAgain || PolicyCollectionTrace.fatal(incomplete));
         }
+    }
+
+    /**
+     * The object lists of one Check Point domain (PO 2026-12-28): not a policy read, so no snapshot, revision row, change
+     * signal or run record. The job's reason says how many types were read and how many were not; it fails only when none
+     * was read.
+     */
+    private JobOutcome objectLists(String jobId, long epoch, String attempt, DiscoveryRun run,
+            PolicyCollectionRepository.Request request, java.util.function.BooleanSupplier lease) {
+        try {
+            if (!"check_point".equals(run.vendor()))
+                return finish(jobId, epoch, attempt, null, "OBJECT_LISTS_NOT_CHECK_POINT", true);
+            var result = collector.readObjectLists(run, request, lease);
+            recordGaps(jobId, epoch, result.unread());
+            boolean whole = result.unread().isEmpty(), failed = !whole && result.read() == 0;
+            String summary = (whole ? "OBJECT_LISTS_READ" : failed ? "OBJECT_LISTS_NOT_READ" : "OBJECT_LISTS_PARTIAL")
+                + " typesRead=" + result.read() + " typesUnread=" + result.unread().size();
+            if (!attempts.writeOutcome(attempt, epoch, whole ? "MATCHED" : "EXPECTATION_UNMET", null, whole, null, null, null))
+                return new JobOutcome.ZombieStopped();
+            if (leases.cancellationRequested(jobId, epoch)) return cancelled(jobId, epoch);
+            com.securityexpert.nexus.ui2.worker.transcript.JobTranscriptScope.add("job", "note", summary);
+            if (!repository.finishWithResult(jobId, epoch, ACTOR, summary, failed)) return new JobOutcome.ZombieStopped();
+            return failed ? new JobOutcome.Failed(summary) : new JobOutcome.Completed();
+        } catch (Exception incomplete) {
+            boolean stoppedAgain = stoppedByASecondRelease(jobId, epoch, incomplete);
+            if (!stoppedAgain) com.securityexpert.nexus.ui2.worker.transport.EndpointRuntime.rethrow(incomplete);
+            String reason = stoppedAgain ? secondReleaseReason() : PolicyCollectionTrace.reason(incomplete);
+            if (reason.endsWith(": LEASE_LOST")) return new JobOutcome.ZombieStopped();
+            return finish(jobId, epoch, attempt, null, reason, true);
+        }
+    }
+
+    private JobOutcome cancelled(String jobId, long epoch) {
+        if (!leases.transitionState(jobId, epoch, JobState.EXECUTING, JobState.CANCELLED, ACTOR, "job_cancel_finish", "CANCELLED"))
+            return new JobOutcome.ZombieStopped();
+        return new JobOutcome.Cancelled();
     }
 
     /** A rule-complete snapshot held back by the rule-drop guard: the container whose change evidence decides it. */
@@ -383,11 +421,7 @@ public final class PolicyCollectionJobExecutor {
             String reason, boolean fatal) {
         if (!attempts.writeOutcome(attempt, epoch, reason.isEmpty() ? "MATCHED" : "EXPECTATION_UNMET", null,
                 reason.isEmpty(), null, null, null)) return new JobOutcome.ZombieStopped();
-        if (leases.cancellationRequested(jobId, epoch)) {
-            if (!leases.transitionState(jobId, epoch, JobState.EXECUTING, JobState.CANCELLED, ACTOR, "job_cancel_finish", "CANCELLED"))
-                return new JobOutcome.ZombieStopped();
-            return new JobOutcome.Cancelled();
-        }
+        if (leases.cancellationRequested(jobId, epoch)) return cancelled(jobId, epoch);
         if (!reason.isEmpty() && latest != null && !reason.startsWith("POLICY_RULE_DROP_")) reason = "PARTIAL_SNAPSHOT " + reason;
         if (!reason.isEmpty() && (fatal || latest == null)) {
             if (!repository.publish(jobId, epoch, List.of(), ACTOR, reason)) return new JobOutcome.ZombieStopped();

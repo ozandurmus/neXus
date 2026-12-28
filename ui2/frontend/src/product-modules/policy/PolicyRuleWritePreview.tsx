@@ -1,7 +1,8 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Alert, Box, Button, Dialog, DialogActions, DialogContent, DialogTitle, Table, TableBody, TableCell, TableHead, TableRow, TextField, Typography } from "@mui/material";
-import { createRuleWriteJob, previewRuleWrite, type RuleWriteEntry, type RuleWriteLevel, type RuleWritePreview, type RuleWriteRule } from "../../auth/adminApi";
+import { collectPolicies, createRuleWriteJob, getPolicyCollectionStatus, previewRuleWrite, type PolicyCollectionStatus, type RuleWriteEntry, type RuleWriteLevel, type RuleWritePreview, type RuleWriteRule } from "../../auth/adminApi";
 import { navigateTo } from "../../app-shell/urlParams";
+import { JobButton } from "../../app-shell/JobWindow";
 import { formatStamp, relativeAge } from "../../ui-kit/time";
 import { m3 } from "../../theme/m3Theme";
 import { isPolicyBusy, POLICY_BUSY_MESSAGE } from "./policyBusy";
@@ -160,6 +161,44 @@ function Preview({ preview }: { readonly preview: RuleWritePreview }) {
   </>;
 }
 
+type ObjectLists = NonNullable<RuleWritePreview["objectLists"]>;
+/** The read that was started from this dialog: still running (with its job once it is known), or how it ended. */
+type Refresh = { readonly running: true; readonly jobId?: string } | { readonly running: false; readonly words: string; readonly whole: boolean };
+const POLL_MS = 3000;
+const RUNNING_STATES = ["REQUESTED", "CLAIMED", "EXECUTING", "RECONCILING"];
+
+/** How a finished read ended, in words; `whole` only when every object type was read. */
+export function refreshOutcome(status: PolicyCollectionStatus): { words: string; whole: boolean; some: boolean } {
+  const read = status.typesRead, unread = status.typesUnread;
+  const counted = read === undefined || unread === undefined ? ""
+    : ` ${read} object ${read === 1 ? "type" : "types"} read, ${unread} not read.`;
+  if (status.state !== "COMPLETED") return { words: `The object lists were not refreshed.${counted}`, whole: false, some: false };
+  if (unread === 0 && read !== undefined) return { words: `Object lists refreshed.${counted}`, whole: true, some: true };
+  return { words: `Object lists refreshed only in part.${counted} A list read whole before was kept.`, whole: false, some: true };
+}
+
+function refreshFailureWords(failure: unknown): string {
+  const { status } = failure as { status?: number };
+  if (status === 409) return "The source is busy with another read. Try again when it has finished.";
+  if (status === 403) return "Your role may not start a policy read.";
+  return "The object lists could not be refreshed.";
+}
+
+/** A hint beside the plan: how old the domain's object lists are. It never blocks the job. */
+function ObjectListsLine({ lists, refresh, onRefresh }: {
+  readonly lists: ObjectLists | null; readonly refresh: Refresh | null; readonly onRefresh: () => void;
+}) {
+  return <Box sx={{ mt: 1.5 }}>
+    <Box sx={{ display: "flex", gap: 1.5, flexWrap: "wrap", alignItems: "center" }}>
+      {lists && <Typography variant="body2" sx={muted}>Object lists of this domain last read: {lists.readAt
+        ? `${formatStamp(lists.readAt)} (${relativeAge(lists.readAt)})` : "UNKNOWN"}</Typography>}
+      {lists?.canRefresh && <JobButton size="small" variant="text" disabled={refresh?.running === true} onClick={onRefresh}>Refresh object lists</JobButton>}
+    </Box>
+    {refresh?.running && <Typography role="status" variant="body2">Refreshing the object lists… you can leave this dialog open.</Typography>}
+    {refresh && !refresh.running && <Alert severity={refresh.whole ? "success" : "warning"} sx={{ mt: 0.5 }}>{refresh.words}</Alert>}
+  </Box>;
+}
+
 export interface WriteChoice {
   readonly policy: string; readonly ruleId: string; readonly file: File; readonly mapping: Record<string, string>;
   readonly level: RuleWriteLevel; readonly positions: readonly number[]; readonly total: number;
@@ -171,6 +210,8 @@ function WriteDialog({ choice, onClose }: { readonly choice: WriteChoice; readon
   const [number, setNumber] = useState(""), [busy, setBusy] = useState(false), [error, setError] = useState("");
   const [preview, setPreview] = useState<RuleWritePreview | null>(null);
   const [making, setMaking] = useState(false), [refused, setRefused] = useState("");
+  const [lists, setLists] = useState<ObjectLists | null>(null), [refresh, setRefresh] = useState<Refresh | null>(null);
+  const [again, setAgain] = useState(false);
   const asking = useRef(false);
   const fits = NUMBER.test(number);
   const show = async () => {
@@ -179,10 +220,44 @@ function WriteDialog({ choice, onClose }: { readonly choice: WriteChoice; readon
     setBusy(true); setError(""); setRefused(""); setPreview(null);
     try {
       const answer = await previewRuleWrite(policy, ruleId, file, mapping, { level, positions, requestNumber: number, resultSha256 });
-      if (readable(answer)) setPreview(answer); else setError("The answer could not be read.");
+      if (readable(answer)) { setPreview(answer); setLists(answer.objectLists ?? null); } else setError("The answer could not be read.");
     } catch (failure) { setError(failureWords(failure)); }
     finally { asking.current = false; setBusy(false); }
   };
+  const refreshLists = async () => {
+    if (!lists || refresh?.running) return;
+    setRefresh({ running: true });
+    try {
+      const { jobId } = await collectPolicies(lists.sourceId, lists.domainRef, "OBJECTS");
+      setRefresh({ running: true, jobId });
+    } catch (failure) { setRefresh({ running: false, whole: false, words: refreshFailureWords(failure) }); }
+  };
+  const refreshJob = refresh?.running ? refresh.jobId : undefined;
+  useEffect(() => {
+    if (!refreshJob) return;
+    let active = true, timer: number | undefined;
+    const poll = async () => {
+      try {
+        const status = await getPolicyCollectionStatus(refreshJob);
+        if (!active) return;
+        if (!RUNNING_STATES.includes(status.state)) {
+          const { words, whole, some } = refreshOutcome(status);
+          setRefresh({ running: false, words, whole });
+          if (some) setAgain(true);
+          return;
+        }
+      } catch { /* The job goes on; the next look may answer. */ }
+      if (active) timer = window.setTimeout(() => void poll(), POLL_MS);
+    };
+    timer = window.setTimeout(() => void poll(), POLL_MS);
+    return () => { active = false; window.clearTimeout(timer); };
+  }, [refreshJob]);
+  // The lists changed: the plan that stands here was made with the old ones, so it is asked for again.
+  useEffect(() => {
+    if (!again || busy || making) return;
+    setAgain(false);
+    if (preview) void show();
+  }, [again, busy, making]); // eslint-disable-line react-hooks/exhaustive-deps
   const why = whyNotWritable(preview);
   const write = async () => {
     if (asking.current || why.length > 0) return;
@@ -211,6 +286,7 @@ function WriteDialog({ choice, onClose }: { readonly choice: WriteChoice; readon
       </Box>
       {busy && <Typography role="status" variant="body2" sx={{ mt: 1 }}>Preparing… the file is uploaded and calculated again, which may take several minutes.</Typography>}
       {error && <Alert severity="error" sx={{ mt: 1 }}>{error}</Alert>}
+      {(preview?.objectLists || refresh) && <ObjectListsLine lists={lists} refresh={refresh} onRefresh={() => void refreshLists()} />}
       {preview && <Preview preview={preview} />}
       {making && <Typography role="status" variant="body2" sx={{ mt: 1 }}>Making the job… the file is uploaded and calculated again, which may take several minutes.</Typography>}
       {refused && <Alert severity="error" sx={{ mt: 1 }}>{refused}</Alert>}
