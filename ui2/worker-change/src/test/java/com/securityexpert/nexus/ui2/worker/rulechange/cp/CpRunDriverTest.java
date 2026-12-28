@@ -27,6 +27,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.MethodSource;
 
@@ -457,6 +458,7 @@ class CpRunDriverTest {
         assertEquals(JobStatus.STOPPED, run(innerJob("job-1", Action.DISABLE, Optional.empty(), inner.get(0))));
 
         assertEquals("LAYER_NOT_IN_PACKAGE", lastReason());
+        assertEquals("STOPPED:LAYER_NOT_IN_PACKAGE", leases.reason);
         assertEquals(List.of(), changing());
         assertEquals(List.of(true, true, true), innerEnabled());
     }
@@ -469,6 +471,8 @@ class CpRunDriverTest {
         assertEquals(JobStatus.STOPPED, run(innerJob("job-1", Action.DISABLE, Optional.empty(), inner.get(0))));
 
         assertEquals("INLINE_LAYER_CALLER_SEVERAL", lastReason());
+        assertEquals(JobState.FAILED, leases.state);
+        assertEquals("STOPPED:INLINE_LAYER_CALLER_SEVERAL", leases.reason);
         assertEquals(List.of(), changing());
         assertEquals(List.of(true, true, true), innerEnabled());
     }
@@ -539,11 +543,11 @@ class CpRunDriverTest {
         assertEquals(JobState.EXECUTING, leases.state);
         assertEquals(JobStatus.DONE, records.job("job-1"));
         int sent = manager.requests().size();
-        records.leftExecuting.add(new LeftExecuting("engine-1", 1, records.job("job-1"), false));
+        records.leftExecuting.add(new LeftExecuting("engine-1", 1, records.job("job-1"), false, "DONE", false));
 
         executor().settleLeftExecuting();
 
-        assertEquals("COMPLETED DONE", records.ended.get("engine-1"));
+        assertEquals("COMPLETED DONE:DONE", records.ended.get("engine-1"));
         assertEquals(sent, manager.requests().size());
     }
 
@@ -551,13 +555,13 @@ class CpRunDriverTest {
     @EnumSource(JobStatus.class)
     void onlyAnEndedOrWaitingRuleChangeJobEndsAnEngineJobLeftExecuting(JobStatus status) {
         String expected = switch (status) {
-            case DONE -> "COMPLETED DONE";
+            case DONE -> "COMPLETED DONE:SOME_CODE";
             case UNCLEAR -> "OUTCOME_UNKNOWN UNCLEAR";
-            case STOPPED, CANCELLED -> "FAILED " + status.name();
-            case WAITING_FOR_PERSON -> "COMPLETED WAITING_FOR_PERSON";
+            case STOPPED, CANCELLED -> "FAILED " + status.name() + ":SOME_CODE";
+            case WAITING_FOR_PERSON -> "COMPLETED WAITING_FOR_PERSON:SOME_CODE";
             case DRAFT, CHECKED, APPROVED, RUNNING -> null;
         };
-        records.leftExecuting.add(new LeftExecuting("engine-1", 1, status, false));
+        records.leftExecuting.add(new LeftExecuting("engine-1", 1, status, false, "SOME_CODE", false));
 
         executor().settleLeftExecuting();
 
@@ -565,9 +569,26 @@ class CpRunDriverTest {
         assertEquals(List.of(), manager.requests());
     }
 
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', value = {
+            "STOPPED            | MANAGER_WARNED       | true  | FAILED STOPPED:MANAGER_WARNED",
+            "STOPPED            | PLAN_CHANGED         | false | FAILED STOPPED:PLAN_CHANGED",
+            "STOPPED            | TAKEN_BACK           | true  | COMPLETED TAKEN_BACK",
+            "STOPPED            | not a code word      | false | FAILED STOPPED",
+            "WAITING_FOR_PERSON | CANDIDATE_DIFFERS    | true  | FAILED STOPPED:CANDIDATE_DIFFERS",
+            "WAITING_FOR_PERSON | NOTHING_TO_TAKE_BACK | true  | COMPLETED WAITING_FOR_PERSON:NOTHING_TO_TAKE_BACK",
+            "UNCLEAR            | PUBLISH_UNCLEAR      | true  | OUTCOME_UNKNOWN UNCLEAR"})
+    void anEngineJobSettledLaterSaysWhy(JobStatus status, String code, boolean takeBack, String expected) {
+        records.leftExecuting.add(new LeftExecuting("engine-1", 1, status, false, code, takeBack));
+
+        executor().settleLeftExecuting();
+
+        assertEquals(expected, records.ended.get("engine-1"));
+    }
+
     @Test
     void aComparisonLeftExecutingIsEndedAsFailed() {
-        records.leftExecuting.add(new LeftExecuting("engine-1", 1, JobStatus.UNCLEAR, true));
+        records.leftExecuting.add(new LeftExecuting("engine-1", 1, JobStatus.UNCLEAR, true, "SOME_CODE", false));
 
         executor().settleLeftExecuting();
 
@@ -914,6 +935,9 @@ class CpRunDriverTest {
             assertEquals(decision == Decision.TAKE_BACK ? "TAKEN_BACK" : "BATCH_SESSION_IS_GONE", lastReason());
             assertEquals(changes, changing().size(), "nothing that changes is sent");
             assertEquals(prepared.before(), manager.running(layer));
+            assertEquals(decision == Decision.TAKE_BACK ? JobState.COMPLETED : JobState.OUTCOME_UNKNOWN,
+                    leases.state);
+            assertEquals(decision == Decision.TAKE_BACK ? "TAKEN_BACK" : "UNCLEAR", leases.reason);
         }
     }
 

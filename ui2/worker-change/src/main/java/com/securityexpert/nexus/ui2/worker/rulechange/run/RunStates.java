@@ -30,7 +30,8 @@ public interface RunStates {
      * An engine job of a rule change job that is still {@code EXECUTING} although its lease ran out, with the stored state of
      * the rule change job it ran for. {@code comparison}: it only compared an unclear job with the manager.
      */
-    record LeftExecuting(String engineJobId, long leaseEpoch, JobStatus job, boolean comparison) {
+    record LeftExecuting(String engineJobId, long leaseEpoch, JobStatus job, boolean comparison, String reason,
+            boolean takeBack) {
     }
 
     List<LeftExecuting> leftExecuting();
@@ -42,6 +43,12 @@ public interface RunStates {
     void endLeftExecuting(LeftExecuting left, String endState, String reason);
 
     JobStatus job(String jobId);
+
+    /** The code of the rule change job's stored state, or {@code null}. */
+    String reason(String jobId);
+
+    /** Whether this engine job was enqueued by a person's decision to take back. */
+    boolean takeBackRun(String engineJobId);
 
     /** Atomic compare and set: false, and nothing written, when the job is not in {@code from}. {@code reason} is a code word. */
     boolean moveJob(String jobId, JobStatus from, JobStatus to, String reason);

@@ -29,6 +29,13 @@ class OverviewFailureReasonsTest {
     }
 
     @Test
+    void aRuleChangeEndKeepsItsCodeAndAnOldRowStaysAsItWas() {
+        assertThat(OverviewService.reasonKey("STOPPED:PLAN_CHANGED")).isEqualTo("STOPPED:PLAN_CHANGED");
+        assertThat(OverviewService.reasonKey("STOPPED:MANAGER_WARNED")).isEqualTo("STOPPED:MANAGER_WARNED");
+        assertThat(OverviewService.reasonKey("STOPPED")).isEqualTo("STOPPED");
+    }
+
+    @Test
     void reasonKeyDropsATargetTailAndFoldsNumbers() {
         assertThat(OverviewService.reasonKey("submit_refused: show backup status reported a failed backup for EXAMPLE-FW-01"))
                 .isEqualTo("submit_refused: show backup status reported a failed backup");
