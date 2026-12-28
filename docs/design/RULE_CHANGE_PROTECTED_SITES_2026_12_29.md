@@ -35,12 +35,17 @@ with a complete address list; groups by their members) lies wholly inside one pr
 
 ## Warning
 Each such rule gets `PROTECTED_SITE_NETWORK` in the check, with the matched object, the protected network and its location
-(or "extra network"). It is a warning only: it does not change the result word, does not leave the rule out and needs no
-tick. The replay viewer sees the code without object, network or location.
+(or "extra network"). Like every warning class of a job it makes the rule `NEEDS_A_LOOK` and leaves it unticked, so an
+approval without a further action never disables or deletes it. A person may tick the class to include such rules on
+purpose (a rule with other warnings needs those ticked too); the warning stays. Nothing is refused. The approval panel says
+in one line how many rules of protected sites are not selected or are selected on purpose. The replay viewer sees the code
+without object, network or location.
 
 The settings and the IPAM list are read at each check: a changed list, a changed choice of policy or a new job sees them;
 a job already checked keeps what its check found. A delete job made from a finished disable job is judged again when it is
-made.
+made: a protected rule starts unticked there too, even when it was ticked for the disable, and the warnings accepted in the
+disable job stay ticked so that only this one has to be chosen. Jobs that enable or create rules again carry no such
+warning.
 
 ## Leaving them out
 The job page shows the warning at the top with the number of rules and one button, "Leave out the N rules of protected

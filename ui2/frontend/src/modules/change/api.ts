@@ -53,11 +53,10 @@ export const resolveRuleList = (lines: readonly string[], candidateId?: string) 
 /** TAKE_BACK: the take back of a write job; it is only made from that job. */
 export type RuleJobAction = "DISABLE" | "DELETE" | "ENABLE" | "CREATE" | "WRITE" | "TAKE_BACK";
 export type RuleWarningClass =
-  | "BLOCKING" | "SHARED" | "OPENS_INLINE_LAYER" | "TRAFFIC_SINCE_LIST" | "STILL_ENABLED" | "STATE_NOT_KNOWN";
+  | "BLOCKING" | "SHARED" | "OPENS_INLINE_LAYER" | "TRAFFIC_SINCE_LIST" | "STILL_ENABLED" | "STATE_NOT_KNOWN"
+  | "PROTECTED_SITE_NETWORK";
 
 /** Why a rule carries PROTECTED_SITE_NETWORK; `location` null: an extra network of the settings. */
-export const PROTECTED_SITE_WARNING = "PROTECTED_SITE_NETWORK";
-export type RuleItemWarning = RuleWarningClass | typeof PROTECTED_SITE_WARNING;
 export interface RuleProtectedSite {
   readonly cell: "SOURCE" | "DESTINATION"; readonly object: string; readonly network: string; readonly location: string | null;
 }
@@ -106,7 +105,7 @@ export interface RuleJobItem {
   readonly action: string | null; readonly source: RuleJobCell | null; readonly destination: RuleJobCell | null;
   readonly service: RuleJobCell | null; readonly hits: number | null; readonly lastHit: string | null;
   readonly hitsCollectedAt: string | null; readonly alsoInPolicies: readonly string[];
-  readonly contentDigest: string | null; readonly warnings: readonly RuleItemWarning[]; readonly selected: boolean;
+  readonly contentDigest: string | null; readonly warnings: readonly RuleWarningClass[]; readonly selected: boolean;
   /** Empty or absent when the answer withholds names. */
   readonly protectedSites?: readonly RuleProtectedSite[];
 }

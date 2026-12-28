@@ -204,8 +204,9 @@ public final class RuleChangeJobService {
     }
 
     /**
-     * The items of a job made from an earlier one, judged against the protected sites of now. An item whose stored policy
-     * cannot be read keeps what the earlier job found.
+     * The items of a delete job made from a disable job, judged against the protected sites of now. A rule of a protected
+     * site starts unticked, even when it was ticked for the disable. An item whose stored policy cannot be read keeps what
+     * the earlier job found.
      */
     List<RuleChangeJobRepository.Item> markProtected(List<RuleChangeJobRepository.Part> parts,
             List<RuleChangeJobRepository.Item> items) {
@@ -221,17 +222,47 @@ public final class RuleChangeJobService {
             var part = byNo.get(item.partNo());
             var snapshot = loaded.computeIfAbsent(part.policyId(), policies).orElse(null);
             var matches = check.protectedSites(sites, snapshot, part.target(), item.uid(), item.name());
-            if (matches.isEmpty()) return item;
             List<String> warnings = new ArrayList<>(item.warningClasses());
-            warnings.remove(RuleChangeCheck.PROTECTED_SITE_NETWORK);
-            if (!matches.get().isEmpty()) warnings.add(RuleChangeCheck.PROTECTED_SITE_NETWORK);
-            var detail = read(item.detailJson(), new TypeReference<RuleChangeCheck.Detail>() { })
-                    .withProtectedSites(matches.get());
-            return new RuleChangeJobRepository.Item(item.lineNo(), item.inputText(), item.kind(), item.result(),
+            String detailJson = item.detailJson();
+            if (matches.isPresent()) {
+                warnings.remove(RuleChangeCheck.PROTECTED_SITE_NETWORK);
+                if (!matches.get().isEmpty()) warnings.add(RuleChangeCheck.PROTECTED_SITE_NETWORK);
+                detailJson = write(read(detailJson, new TypeReference<RuleChangeCheck.Detail>() { })
+                        .withProtectedSites(matches.get()));
+            }
+            boolean touched = warnings.contains(RuleChangeCheck.PROTECTED_SITE_NETWORK);
+            String result = touched ? RuleChangeCheck.NEEDS_A_LOOK
+                    : warnings.isEmpty() ? RuleChangeCheck.WILL_CHANGE : item.result();
+            return new RuleChangeJobRepository.Item(item.lineNo(), item.inputText(), item.kind(), result,
                     item.reason(), item.duplicateOf(), item.partNo(), item.uid(), item.name(), item.layerUid(), item.layer(),
-                    item.rulebase(), item.position(), item.contentDigest(), List.copyOf(warnings), item.ticked(),
-                    write(detail));
+                    item.rulebase(), item.position(), item.contentDigest(), List.copyOf(warnings),
+                    item.ticked() && !touched, detailJson);
         }).toList();
+    }
+
+    /**
+     * The warnings a job made from an earlier one counts as ticked. None, unless it holds a rule of a protected site: then
+     * the person has to be able to tick that one, so the warnings accepted in the earlier job stay ticked.
+     */
+    static List<String> carriedTicks(List<RuleChangeJobRepository.Item> items) {
+        if (items.stream().noneMatch(i -> i.warningClasses().contains(RuleChangeCheck.PROTECTED_SITE_NETWORK))) {
+            return List.of();
+        }
+        return RuleChangeCheck.WARNING_CLASSES.stream()
+                .filter(c -> !RuleChangeCheck.PROTECTED_SITE_NETWORK.equals(c)
+                        && items.stream().anyMatch(i -> i.warningClasses().contains(c)))
+                .toList();
+    }
+
+    static List<RuleChangeJobRepository.Item> withoutProtected(List<RuleChangeJobRepository.Item> items) {
+        return items.stream().map(item -> !item.warningClasses().contains(RuleChangeCheck.PROTECTED_SITE_NETWORK) ? item
+                : new RuleChangeJobRepository.Item(item.lineNo(), item.inputText(), item.kind(), item.result(),
+                        item.reason(), item.duplicateOf(), item.partNo(), item.uid(), item.name(), item.layerUid(),
+                        item.layer(), item.rulebase(), item.position(), item.contentDigest(),
+                        item.warningClasses().stream()
+                                .filter(w -> !RuleChangeCheck.PROTECTED_SITE_NETWORK.equals(w)).toList(),
+                        item.ticked(), item.detailJson()))
+                .toList();
     }
 
     /** Ticking a class selects the rules whose every warning class is ticked; nothing else changes. */
@@ -336,8 +367,7 @@ public final class RuleChangeJobService {
 
     static boolean selected(String result, List<String> warnings, List<String> ticked) {
         return RuleChangeCheck.WILL_CHANGE.equals(result)
-                || RuleChangeCheck.NEEDS_A_LOOK.equals(result) && warnings.stream()
-                        .allMatch(w -> RuleChangeCheck.PROTECTED_SITE_NETWORK.equals(w) || ticked.contains(w));
+                || RuleChangeCheck.NEEDS_A_LOOK.equals(result) && ticked.containsAll(warnings);
     }
 
     private static RuleChangeJobRepository.Item withTick(RuleChangeJobRepository.Item i, boolean ticked) {

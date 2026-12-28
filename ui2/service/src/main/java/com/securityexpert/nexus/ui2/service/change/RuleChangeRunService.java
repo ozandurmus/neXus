@@ -565,8 +565,10 @@ public final class RuleChangeRunService {
                 old.description(), old.afterBatch(), old.commitWaitMinutes(), old.stopAfterFailures(), null, "",
                 items.size(), 0, parts.size(), old.candidatesJson(), now, now, now, null);
         // A delete is as final as it gets: the protected sites of now are warned about, not those of the disable job.
-        if ("DELETE".equals(request.action())) items = jobs.markProtected(parts, items);
-        var made = RuleChangeJobService.with(draft, List.of(), parts, items);
+        // Enabling or creating again takes nothing from a protected site, so it carries no such warning.
+        items = "DELETE".equals(request.action()) ? jobs.markProtected(parts, items)
+                : RuleChangeJobService.withoutProtected(items);
+        var made = RuleChangeJobService.with(draft, RuleChangeJobService.carriedTicks(items), parts, items);
         records.create(new RuleChangeJobRepository.Stored(made, parts, items), actor);
         runs.deriveFrom(made.jobId(), jobId, actor);
         return jobs.read(made.jobId(), false);

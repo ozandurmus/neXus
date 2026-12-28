@@ -33,22 +33,34 @@ class ProtectedSiteJobTest {
             new ProtectedSiteSettingsRepository.Stored(List.of("Site-B"), List.of(), 1, "standby", "person", null));
 
     @Test
-    void aProtectedRuleIsWarnedAboutAndStaysSelected() {
+    void aProtectedRuleStartsUnticked() {
         var job = create(service(), "DISABLE", uid(1), uid(2), uid(1));
 
         var protectedRule = job.items().get(0);
         assertEquals(List.of(WARNING), protectedRule.warnings());
-        assertEquals("WILL_CHANGE", protectedRule.result());
-        assertTrue(protectedRule.selected(), "a warning, never a limit");
+        assertEquals("NEEDS_A_LOOK", protectedRule.result());
+        assertTrue(!protectedRule.selected(), "approving without action never changes it");
         assertEquals(List.of(new RuleChangeJobApi.ProtectedSiteView("DESTINATION", "standby-host", "192.0.2.0/24",
                 "Site-B")), protectedRule.protectedSites());
         assertEquals(List.of(), job.items().get(1).warnings(), "any does not count");
         assertEquals(Integer.valueOf(1), job.warnings().get(WARNING));
-        assertEquals(2, job.selectedRules());
+        assertEquals(1, job.selectedRules());
     }
 
     @Test
-    void anotherWarningStillNeedsItsTickAndNotTheProtectedOne() {
+    void thePersonMayTickProtectedRulesOnPurpose() {
+        var service = service();
+        var job = create(service, "DISABLE", uid(1), uid(2));
+
+        var ticked = service.tick(job.jobId(), new RuleChangeJobApi.TickRequest(WARNING, true), "person");
+
+        assertTrue(ticked.items().get(0).selected());
+        assertEquals(2, ticked.selectedRules());
+        assertEquals(List.of(WARNING), ticked.items().get(0).warnings(), "the warning stays");
+    }
+
+    @Test
+    void aProtectedRuleWithAnotherWarningNeedsBothTicks() {
         var service = service();
         var job = create(service, "DELETE", uid(3));
 
@@ -56,6 +68,8 @@ class ProtectedSiteJobTest {
         assertTrue(job.items().get(0).warnings().contains(WARNING));
         var ticked = service.tick(job.jobId(), new RuleChangeJobApi.TickRequest("BLOCKING", true), "person");
         ticked = service.tick(job.jobId(), new RuleChangeJobApi.TickRequest("STILL_ENABLED", true), "person");
+        assertTrue(!ticked.items().get(0).selected());
+        ticked = service.tick(job.jobId(), new RuleChangeJobApi.TickRequest(WARNING, true), "person");
         assertTrue(ticked.items().get(0).selected());
     }
 
@@ -69,7 +83,7 @@ class ProtectedSiteJobTest {
         assertEquals(List.of(uid(2)), smaller.items().stream().map(RuleChangeJobApi.ItemView::uid).toList());
         assertEquals(1, smaller.lineCount());
         assertEquals(1, smaller.selectedRules());
-        assertTrue(!smaller.digest().equals(job.digest()));
+        assertEquals(job.digest(), smaller.digest(), "the digest covers the selected rules, which did not change");
     }
 
     @Test
@@ -105,6 +119,9 @@ class ProtectedSiteJobTest {
         var marked = service.markProtected(kept.get().parts(), kept.get().items());
 
         assertEquals(List.of(WARNING), marked.get(0).warningClasses());
+        assertEquals("NEEDS_A_LOOK", marked.get(0).result());
+        assertTrue(!marked.get(0).ticked(), "ticked for the disable, unticked for the delete");
+        assertEquals(List.of(), RuleChangeJobService.withoutProtected(marked).get(0).warningClasses());
     }
 
     private static RuleChangeJobApi.JobRequest leaveOut() {

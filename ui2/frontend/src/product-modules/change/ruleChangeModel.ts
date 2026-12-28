@@ -1,10 +1,7 @@
 /** Rule changes: the words and the small calculations of the screens (design RULE_CHANGE_JOBS_DESIGN_2026_12_26.md). */
 import type { ApiError } from "../../auth/apiClient";
 import { RULE_JOB_MAX_LINES, RULE_JOB_WARN_LINES } from "../../contracts/ruleJobHandover";
-import {
-  PROTECTED_SITE_WARNING, type RuleItemWarning, type RuleJobCell, type RuleJobEstimate, type RuleJobItem, type RuleProtectedSite,
-  type RuleWarningClass,
-} from "../../modules/change/api";
+import type { RuleJobCell, RuleJobEstimate, RuleJobItem, RuleProtectedSite, RuleWarningClass } from "../../modules/change/api";
 
 export const MAX_LINES = RULE_JOB_MAX_LINES;
 export const WARN_LINES = RULE_JOB_WARN_LINES;
@@ -42,22 +39,28 @@ export function resultText(item: RuleJobItem): string {
   const word = RESULT_WORDS[item.result] ?? item.result;
   if (item.result === "DUPLICATE_LINE" && item.duplicateOf !== null) return `Same as line ${item.duplicateOf}`;
   const why = item.reason ? REASON_WORDS[item.reason] ?? item.reason : "";
-  const warnings = item.warnings.filter(isTickable).map((w) => WARNING_WORDS[w]?.title ?? w).join(", ");
-  const protectedSite = item.warnings.includes(PROTECTED_SITE_WARNING) ? ". Protected site network" : "";
+  const warnings = item.warnings.map((w) => WARNING_WORDS[w]?.title ?? w).join(", ");
   const detail = why || (item.result === "NEEDS_A_LOOK" ? warnings
     : item.result === "CANNOT_BE_COMPARED" ? "what the stored policy holds cannot be compared with the manager, so it is never changed" : "");
   const tick = item.result === "NEEDS_A_LOOK" && item.selected ? " (included)" : "";
-  return `${word}${detail ? `: ${detail}` : ""}${tick}${protectedSite}`;
+  return `${word}${detail ? `: ${detail}` : ""}${tick}`;
 }
-
-/** A warning that leaves a rule out until ticked. The protected site warning is not one: it has its own action. */
-export const isTickable = (warning: RuleItemWarning): warning is RuleWarningClass => warning !== PROTECTED_SITE_WARNING;
 
 /** The rules of a job that "Leave out" takes away: those that would be changed or could be ticked. */
 export const protectedRules = (items: readonly RuleJobItem[]) => items.filter((i) => i.partNo !== null
-  && i.warnings.includes(PROTECTED_SITE_WARNING) && (i.result === "WILL_CHANGE" || i.result === "NEEDS_A_LOOK"));
+  && i.warnings.includes("PROTECTED_SITE_NETWORK") && (i.result === "WILL_CHANGE" || i.result === "NEEDS_A_LOOK"));
 
 export const leaveOutLabel = (count: number) => `Leave out the ${count} ${count === 1 ? "rule" : "rules"} of protected sites`;
+
+/** The approval panel's one line about rules of protected sites; null when the job holds none. */
+export function protectedApprovalLine(items: readonly RuleJobItem[]): string | null {
+  const rules = protectedRules(items);
+  const selected = rules.filter((i) => i.selected).length;
+  const left = rules.length - selected;
+  const words = (n: number, how: string) => `${n} ${n === 1 ? "rule" : "rules"} of protected sites ${n === 1 ? "is" : "are"} ${how}`;
+  const parts = [selected ? words(selected, "selected on purpose") : "", left ? words(left, "not selected") : ""].filter(Boolean);
+  return parts.length ? `Warning: ${parts.join("; ")}.` : null;
+}
 
 export const protectedSiteText = (site: RuleProtectedSite) =>
   `${site.cell === "SOURCE" ? "source" : "destination"} ${site.object} is in ${site.network} (${site.location ?? "extra network"})`;
@@ -69,6 +72,7 @@ export const WARNING_WORDS: Readonly<Record<RuleWarningClass, { readonly title: 
   TRAFFIC_SINCE_LIST: { title: "Traffic since the list", sentence: "Traffic has matched these rules since the list was made, and that traffic may stop." },
   STILL_ENABLED: { title: "Still enabled", sentence: "These rules are still enabled, so deleting them takes effect without having been tried by disabling first." },
   STATE_NOT_KNOWN: { title: "State not known", sentence: "The stored policy does not say whether these rules are enabled; check them on the manager." },
+  PROTECTED_SITE_NETWORK: { title: "Protected site network", sentence: "These rules hold a network of a protected site. A standby site has no hits while it is passive, and its rules are still needed." },
 };
 
 /** `count` objects and at most the names that came; a capped or withheld list says so. */

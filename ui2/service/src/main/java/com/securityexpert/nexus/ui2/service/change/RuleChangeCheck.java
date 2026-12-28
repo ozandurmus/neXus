@@ -35,13 +35,10 @@ final class RuleChangeCheck {
 
     static final String BLOCKING = "BLOCKING", SHARED = "SHARED", OPENS_INLINE_LAYER = "OPENS_INLINE_LAYER",
             TRAFFIC_SINCE_LIST = "TRAFFIC_SINCE_LIST", STILL_ENABLED = "STILL_ENABLED", STATE_NOT_KNOWN = "STATE_NOT_KNOWN";
-    static final List<String> WARNING_CLASSES = List.of(BLOCKING, SHARED, OPENS_INLINE_LAYER, TRAFFIC_SINCE_LIST,
-            STILL_ENABLED, STATE_NOT_KNOWN);
-    /**
-     * The rule touches a protected site ({@link ProtectedSites}). It is not one of {@link #WARNING_CLASSES}: it neither
-     * leaves a rule out nor needs a tick; the person leaves such rules out with one action.
-     */
+    /** The rule touches a protected site ({@link ProtectedSites}); like every warning it stays unticked until ticked. */
     static final String PROTECTED_SITE_NETWORK = "PROTECTED_SITE_NETWORK";
+    static final List<String> WARNING_CLASSES = List.of(BLOCKING, SHARED, OPENS_INLINE_LAYER, TRAFFIC_SINCE_LIST,
+            STILL_ENABLED, STATE_NOT_KNOWN, PROTECTED_SITE_NETWORK);
 
     static final String WILL_CHANGE = "WILL_CHANGE", ALREADY_DISABLED = "ALREADY_DISABLED", NEEDS_A_LOOK = "NEEDS_A_LOOK",
             NOT_FOUND = "NOT_FOUND", FOUND_IN_SEVERAL = "FOUND_IN_SEVERAL", NUMBER_NEEDS_POLICY = "NUMBER_NEEDS_POLICY",
@@ -196,8 +193,6 @@ final class RuleChangeCheck {
                 continue;
             }
             List<String> warnings = warnings(action, rule, inline, shared(match, holders), listMade);
-            // The result word does not count the protected site: such a rule stays in the job until it is left out.
-            boolean plain = warnings.isEmpty();
             List<ProtectedSites.Match> touched = protectedIn
                     .computeIfAbsent(place.policyId(), id -> protectedSites.new OfPolicy(snapshot)).matches(rule);
             if (!touched.isEmpty()) {
@@ -209,7 +204,7 @@ final class RuleChangeCheck {
             String contentDigest = StoredRuleContent.of(snapshot, rule).map(RuleComparison::digest).orElse(null);
             String result = contentDigest == null ? CANNOT_BE_COMPARED
                     : "DISABLE".equals(action) && Boolean.FALSE.equals(rule.enabled()) ? ALREADY_DISABLED
-                    : plain ? WILL_CHANGE : NEEDS_A_LOOK;
+                    : warnings.isEmpty() ? WILL_CHANGE : NEEDS_A_LOOK;
             Part part = parts.computeIfAbsent(place.policyId(), id -> new Part(parts.size() + 1, id, match.vendor(),
                     match.managerId(), match.manager(), match.container(), place.policy(), place.collectedAt(),
                     Boolean.TRUE.equals(place.complete()), place.delivery()));

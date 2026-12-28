@@ -1,7 +1,7 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { RuleChangeScreen } from "../src/product-modules/change/manifest";
-import { protectedRules, resultText } from "../src/product-modules/change/ruleChangeModel";
+import { protectedApprovalLine, protectedRules, resultText } from "../src/product-modules/change/ruleChangeModel";
 import type { RuleJobItem, RuleJobView } from "../src/modules/change/api";
 import { SessionContext, type SessionInfo } from "../src/auth/SessionContext";
 
@@ -47,7 +47,7 @@ function item(over: Partial<RuleJobItem>): RuleJobItem {
 }
 
 const standby = item({
-  line: 2, name: "rule-standby", uid: "u-2", warnings: ["PROTECTED_SITE_NETWORK"],
+  line: 2, name: "rule-standby", uid: "u-2", result: "NEEDS_A_LOOK", selected: false, warnings: ["PROTECTED_SITE_NETWORK"],
   protectedSites: [{ cell: "DESTINATION", object: "standby-host", network: "192.0.2.0/24", location: "Site-B" }],
 });
 
@@ -56,7 +56,8 @@ function view(items: RuleJobItem[]): RuleJobView {
     jobId: "job-1", name: "Cleanup one", action: "DISABLE", state: "CHECKED", digest: "x", createdAt: "2026-12-26T10:00:00Z",
     updatedAt: "2026-12-26T10:00:00Z", checkedAt: "2026-12-26T10:00:00Z", cancelledAt: null, listMadeAt: null, chosenCandidateId: null,
     settings: { firstBatch: 10, rulesPerCommit: 500, description: "", afterBatch: "GO_ON", commitWaitMinutes: 30, stopAfterFailures: 5, startAt: null },
-    tickedClasses: [], lineCount: items.length, selectedRules: items.length, results: { WILL_CHANGE: items.length },
+    tickedClasses: [], lineCount: items.length, selectedRules: items.filter((i) => i.selected).length,
+    results: { WILL_CHANGE: items.filter((i) => i.result === "WILL_CHANGE").length, NEEDS_A_LOOK: items.filter((i) => i.result === "NEEDS_A_LOOK").length },
     warnings: { PROTECTED_SITE_NETWORK: items.filter((i) => i.warnings.length).length }, trafficSinceListEvaluated: false,
     trafficNotKnown: 0, parts: [], items, candidates: [],
     estimate: { paloAltoRules: 1, paloAltoCommits: 1, paloAltoMinSeconds: 86, paloAltoMaxSeconds: 338, checkPointRules: 0, checkPoint: null },
@@ -67,7 +68,10 @@ describe("the protected site warning", () => {
   it("counts the rules that can be left out and words them", () => {
     expect(protectedRules([item({}), standby, item({ line: 3, result: "ALREADY_DISABLED", warnings: ["PROTECTED_SITE_NETWORK"] })]))
       .toEqual([standby]);
-    expect(resultText(standby)).toBe("Will be changed. Protected site network");
+    expect(resultText(standby)).toBe("Needs a look: Protected site network");
+    expect(protectedApprovalLine([item({}), standby])).toBe("Warning: 1 rule of protected sites is not selected.");
+    expect(protectedApprovalLine([{ ...standby, selected: true }])).toBe("Warning: 1 rule of protected sites is selected on purpose.");
+    expect(protectedApprovalLine([item({})])).toBeNull();
   });
 
   it("stands at the top of the job and leaves the rules out with one button", async () => {
