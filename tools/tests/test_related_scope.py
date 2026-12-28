@@ -36,6 +36,7 @@ paths:
 test_scopes:
   - {prefix: project/, kind: bookkeeping}
   - {prefix: tools/, kind: tools}
+  - {prefix: ui2/architecture-tests/, kind: architecture}
 """
 NOW = dt.datetime(2026, 12, 26, 12, 0, tzinfo=dt.timezone.utc)
 
@@ -570,6 +571,68 @@ def test_a_deleted_class_is_followed_only_when_nothing_mentions_it_any_more(repo
     repo.commit()
     selected = names(repo.select())
     assert {"UserTest", "FarTest"} <= set(selected) and "ThirdTest" not in selected     # User changed now: Far is one step
+
+
+# ---- a test resource of the architecture tests -------------------------------------------------------------------------
+
+TABLE = "ui2/architecture-tests/src/test/resources/module-role-grants/table-ownership.tsv"
+
+
+def table_tree(repo):
+    repo.write(TABLE, "a\n")
+    repo.commit()
+    repo.git("tag", "-f", "base")
+
+
+def test_an_architecture_resource_with_a_migration_and_a_class_is_related(repo):
+    table_tree(repo)
+    repo.write(TABLE, "a\nb\n")
+    repo.write("ui2/service/src/main/resources/db/migration/V7__x.sql", "-- table-ownership.tsv\nselect 1;\n")
+    repo.write(jpath("service", "main", "core.Changed"), main_class("core", "Changed", "int a;"))
+    repo.commit()
+    selection = repo.select()
+    assert ":architecture-tests:test" in selection["tasks"]
+    assert ":architecture-tests:test" not in selection["test_filters"]
+    assert {"ChangedTest", "StoreMigrationTest"} <= set(names(selection))
+
+
+@pytest.mark.parametrize("path", [TABLE, "ui2/architecture-tests/src/test/resources/new.allowlist"])
+def test_an_architecture_resource_changed_alone_is_related(repo, path):
+    table_tree(repo)
+    repo.write(path, "b\n")
+    repo.write(jpath("service", "test", "core.OtherTest"),
+               java_test("core", "OtherTest", 'read("x/%s");' % path.rsplit("/", 1)[1]))
+    repo.commit()
+    selection = repo.select(tasks=[":architecture-tests:test"])
+    assert selection["tasks"] == [":architecture-tests:test"] and not selection["test_filters"]
+    repo.git("tag", "-f", "base")
+    repo.write(path, "c\n")
+    repo.commit()
+    selection = repo.select()                                       # a unit test of another module that names it runs
+    assert "OtherTest" in names(selection) and ":architecture-tests:test" in selection["tasks"]
+    assert ":architecture-tests:test" not in selection["test_filters"]
+
+
+def test_a_deleted_architecture_resource_is_wide(repo):
+    table_tree(repo)
+    (repo.root / TABLE).unlink()
+    repo.commit()
+    with pytest.raises(related_scope.Wide, match="resource read by name"):
+        repo.select()
+
+
+@pytest.mark.parametrize("path,text", [
+    (jpath("service", "main", "core.Reader"), main_class("core", "Reader", 'String f = "table-ownership.tsv";')),
+    (jpath("engine", "main", "engine.Reader"), main_class("engine", "Reader", 'String d = "module-role-grants";')),
+    (jpath("service", "test", "core.Helper"), main_class("core", "Helper", 'String d = "module-role-grants";')),
+])
+def test_an_architecture_resource_named_by_a_non_test_source_outside_the_module_is_wide(repo, path, text):
+    repo.write(path, text)
+    table_tree(repo)
+    repo.write(TABLE, "b\n")
+    repo.commit()
+    with pytest.raises(related_scope.Wide, match="resource read by name"):
+        repo.select()
 
 
 # ---- the switch file and the nightly ----------------------------------------------------------------------------------
