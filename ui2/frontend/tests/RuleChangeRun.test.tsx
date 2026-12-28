@@ -391,6 +391,14 @@ describe("the finish", () => {
     expect(start()).toBeDisabled();
   });
 
+  it("words a rule that another session holds locked, never the code", async () => {
+    running("DONE", { reason: "", rules: [rule(1, "PROVEN"), rule(2, "SKIPPED", "LOCKED_BY_ANOTHER_SESSION")] });
+    at("/m/change/rule-jobs/job-1");
+    const card = await screen.findByTestId("run-done");
+    expect(card).toHaveTextContent("Skipped: another session holds a lock on it (1 rule). rule-2");
+    expect(card).not.toHaveTextContent("LOCKED_BY_ANOTHER_SESSION");
+  });
+
   it("enables again after a disable and creates again after a delete", async () => {
     const calls = running("DONE", done, {}, follow);
     const first = at("/m/change/rule-jobs/job-1");

@@ -37,6 +37,7 @@ import com.securityexpert.nexus.ui2.capability.SignOffState;
 import com.securityexpert.nexus.ui2.jobs.JobState;
 import com.securityexpert.nexus.ui2.jobs.lease.ClaimedJob;
 import com.securityexpert.nexus.ui2.persistence.rulechange.RuleChangeSettingsRepository.Acceptance;
+import com.securityexpert.nexus.ui2.platform.rulechange.RuleChangeLiveLines;
 import com.securityexpert.nexus.ui2.platform.rulechange.RuleChangeLock;
 import com.securityexpert.nexus.ui2.platform.rulechange.RuleChangeRequestLine;
 import com.securityexpert.nexus.ui2.platform.rulechange.RuleChangeVendor;
@@ -89,6 +90,8 @@ class CpRunDriverTest {
     private String account = ACCOUNT;
     private String pinned;
     private int engineJobs;
+    /** The text of every note of the live view. */
+    private final List<String> notes = new ArrayList<>();
     /** What the job's records say: the packages a layer's rules were listed under. */
     private List<String> packageNames = List.of("Standard");
 
@@ -490,7 +493,7 @@ class CpRunDriverTest {
     @ValueSource(strings = { "warnings", "errors", "blocking-errors" })
     void aWarnedDeleteRefusesThatRuleAndPublishesNothing(String list) {
         ApprovedJob job = job("job-1", Action.DELETE, 1, 2);
-        manager.warnDeleteOf(rules.get(2), list);
+        manager.warnChangeOf(rules.get(2), list);
 
         assertEquals(JobStatus.STOPPED, run(job));
 
@@ -499,6 +502,34 @@ class CpRunDriverTest {
         assertEquals(0, count(RuleChangeRequestKind.CP_PUBLISH));
         assertEquals(List.of("rule-a", "rule-b", "rule-c", "rule-d", "rule-e"), names());
         assertEquals(manager.running(layer), manager.candidate(layer));
+    }
+
+    /** Disable, enable again, delete and create again: the second rule's change is accepted with a complaint. */
+    @ParameterizedTest
+    @EnumSource(value = Scenario.class, names = {"DISABLE", "ENABLE", "DELETE", "CREATE"})
+    void aWarnedChangeOfAnyKindIsRefusedDiscardedAndNeverPublished(Scenario scenario) {
+        Prepared prepared = prepared(scenario);
+        RuleChangeRequestKind kind = write(scenario);
+        int already = (int) count(kind);
+        long publishes = count(RuleChangeRequestKind.CP_PUBLISH);
+        if (scenario == Scenario.CREATE) {
+            manager.warnCreationOf("rule-c");
+        } else {
+            manager.warnChangeOf(rules.get(2), "warnings");
+        }
+
+        execute(prepared.engine());
+
+        assertEquals(JobStatus.STOPPED, records.job("job-1"));
+        assertEquals("MANAGER_WARNED", lastReason());
+        statuses(prepared.job(), RuleStatus.TAKEN_BACK, RuleStatus.REFUSED);
+        assertEquals(already + 2, count(kind));
+        assertEquals(publishes, count(RuleChangeRequestKind.CP_PUBLISH));
+        assertEquals(1, count(RuleChangeRequestKind.CP_DISCARD));
+        assertEquals(prepared.before(), manager.running(layer));
+        assertEquals(prepared.before(), manager.candidate(layer));
+        String warning = scenario == Scenario.CREATE ? "simulated warning" : "simulated change warning";
+        assertTrue(notes.contains(RuleChangeLiveLines.MANAGER_WARNING + "warnings: " + warning), notes.toString());
     }
 
     // ---- lost answers ---------------------------------------------------------------------------------------------
@@ -939,6 +970,9 @@ class CpRunDriverTest {
                 account, PASSWORD.toCharArray(), layerUid -> packageNames);
         return new RuleChangeRun(leases, gate(gates, () -> vendorOn), records, records, records, records,
                 List.of(new CpRunDriver(connector)), id -> event -> {
+                    if (event.detail() != null) {
+                        notes.add(event.detail());
+                    }
                 }, new RunFrame.Pace(Duration.ofMillis(20), Duration.ofMillis(200)));
     }
 

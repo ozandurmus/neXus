@@ -51,6 +51,7 @@ const NOTE_WORDS: Readonly<Record<string, string>> = {
   COMMENT_CHANGED: "the comment changed since the write", DISABLED: "it was disabled since the write",
   CONTENT_CHANGED: "it changed since the write", OLD_RULE_GONE: "the narrowed rule is gone",
   REMOVED_BY_TAKE_BACK: "removed by a take back",
+  LOCKED_BY_ANOTHER_SESSION: "another session holds a lock on it",
 };
 
 /** What one engine job of a rule change job was for. */

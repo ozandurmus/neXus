@@ -83,6 +83,22 @@ public final class CpRuleChangeClient {
         }
     }
 
+    /**
+     * The rule a disable, an enable or an add answered with. {@code warnings}: what the same answer said against itself,
+     * in the manager's words; a change that carries any is not a success.
+     */
+    public record Changed(CpRule rule, List<String> warnings) {
+        public Changed {
+            warnings = List.copyOf(warnings);
+        }
+
+        /** The manager's words may hold names: never in a log or an exception. */
+        @Override
+        public String toString() {
+            return "Changed[warnings=" + warnings.size() + "]";
+        }
+    }
+
     private final RuleChangeRequestGate gate;
     private final ManagerCertificateTrust trust;
     private final RuleChangeRequestGate.Scope scope;
@@ -206,20 +222,21 @@ public final class CpRuleChangeClient {
     // ---- C3, C4, C5, C6 -----------------------------------------------------------------------------------------
 
     /** The answer carries the rule as it now stands: the caller compares the comment, which a manager may have cut. */
-    public CpResult<CpRule> disableRule(CpSession session, String layerUid, String ruleUid, String comments) {
+    public CpResult<Changed> disableRule(CpSession session, String layerUid, String ruleUid, String comments) {
         return setRule(RuleChangeRequestLine.C3, session, layerUid, ruleUid, false, comments);
     }
 
-    public CpResult<CpRule> enableRule(CpSession session, String layerUid, String ruleUid, String oldComments) {
+    public CpResult<Changed> enableRule(CpSession session, String layerUid, String ruleUid, String oldComments) {
         return setRule(RuleChangeRequestLine.C4, session, layerUid, ruleUid, true, oldComments);
     }
 
-    private CpResult<CpRule> setRule(RuleChangeRequestLine line, CpSession session, String layerUid, String ruleUid,
+    private CpResult<Changed> setRule(RuleChangeRequestLine line, CpSession session, String layerUid, String ruleUid,
             boolean enabled, String comments) {
         ObjectNode body = body().put("layer", layerUid).put("uid", ruleUid).put("enabled", enabled)
                 .put("comments", Objects.requireNonNull(comments, "comments"));
         return send(line, "set-access-rule", body, session, timeouts.change(), answer -> CpParsers.rule(answer)
-                .filter(rule -> isThe(rule, layerUid, ruleUid) && rule.enabled() == enabled));
+                .filter(rule -> isThe(rule, layerUid, ruleUid) && rule.enabled() == enabled)
+                .map(rule -> new Changed(rule, complaints(answer))));
     }
 
     public CpResult<Done> deleteRule(CpSession session, String layerUid, String ruleUid) {
@@ -232,7 +249,7 @@ public final class CpRuleChangeClient {
      * Creates the stored rule again; the manager gives it a new UID. A copy with a field this program does not know, or
      * without one it needs, or of another layer, is refused here and nothing is sent.
      */
-    public CpResult<CpRule> addRule(CpSession session, String layerUid, CpPosition position, CpStoredRule stored) {
+    public CpResult<Changed> addRule(CpSession session, String layerUid, CpPosition position, CpStoredRule stored) {
         if (!layerUid.equals(stored.layerUid())) {
             return new CpResult.Refused<>("STORED_OTHER_LAYER", "the copy is of another layer", false);
         }
@@ -251,7 +268,8 @@ public final class CpRuleChangeClient {
                 position.neighbourUid());
         body.setAll(fields.get());
         return send(RuleChangeRequestLine.C6, "add-access-rule", body, session, timeouts.change(),
-                answer -> CpParsers.rule(answer).filter(rule -> rule.layerUid().equals(layerUid)));
+                answer -> CpParsers.rule(answer).filter(rule -> rule.layerUid().equals(layerUid))
+                        .map(rule -> new Changed(rule, complaints(answer))));
     }
 
     // ---- C7 -----------------------------------------------------------------------------------------------------

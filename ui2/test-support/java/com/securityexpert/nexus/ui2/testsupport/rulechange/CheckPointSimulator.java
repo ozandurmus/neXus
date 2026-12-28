@@ -111,7 +111,7 @@ public final class CheckPointSimulator extends SimulatedManager {
     private final List<SessionState> all = new ArrayList<>();
     private final Set<String> warned = new java.util.HashSet<>();
     /** By rule UID, the list its next delete answer carries beside {@code OK}. */
-    private final Map<String, String> warnedDeletes = new LinkedHashMap<>();
+    private final Map<String, String> warnedChanges = new LinkedHashMap<>();
     /** By account, the name {@code show-sessions} reports it under. */
     private final Map<String, String> reportedAs = new LinkedHashMap<>();
     /** By rule UID, the fields an answer about that rule leaves out. */
@@ -206,11 +206,11 @@ public final class CheckPointSimulator extends SimulatedManager {
     }
 
     /**
-     * The next delete of this rule is carried out in the session and answered {@code OK} with one entry in this list:
-     * {@code warnings}, {@code errors} or {@code blocking-errors}.
+     * The next disable, enable or delete of this rule is carried out in the session and answered as accepted with one
+     * entry in this list: {@code warnings}, {@code errors} or {@code blocking-errors}.
      */
-    public synchronized void warnDeleteOf(String ruleUid, String list) {
-        warnedDeletes.put(ruleUid, list);
+    public synchronized void warnChangeOf(String ruleUid, String list) {
+        warnedChanges.put(ruleUid, list);
     }
 
     /** An access layer of a domain; returns its UID. */
@@ -713,12 +713,7 @@ public final class CheckPointSimulator extends SimulatedManager {
         }
         if (kind == RuleChangeRequestKind.CP_DELETE) {
             change(session, layer.uid(), uid, rules -> rules.removeIf(entry -> entry.uid.equals(uid)));
-            Map<String, Object> answer = map("message", "OK");
-            String list = warnedDeletes.remove(uid);
-            if (list != null) {
-                answer.put(list, List.of(map("message", "simulated delete warning")));
-            }
-            return ok(answer);
+            return ok(warnedChange(uid, map("message", "OK")));
         }
         String comments = limited(String.valueOf(body.get("comments")));
         if (comments == null) {
@@ -729,7 +724,16 @@ public final class CheckPointSimulator extends SimulatedManager {
             fields.put("enabled", body.get("enabled"));
         }
         change(session, layer.uid(), uid, edit(uid, fields));
-        return ok(full(session, layer, find(view(layer, List.of(session)), uid)));
+        Map<String, Object> answer = full(session, layer, find(view(layer, List.of(session)), uid));
+        return ok(kind == RuleChangeRequestKind.CP_SET_COMMENT ? answer : warnedChange(uid, answer));
+    }
+
+    private Map<String, Object> warnedChange(String uid, Map<String, Object> answer) {
+        String list = warnedChanges.remove(uid);
+        if (list != null) {
+            answer.put(list, List.of(map("message", "simulated change warning")));
+        }
+        return answer;
     }
 
     /**
