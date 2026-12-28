@@ -470,7 +470,7 @@ class PanoramaSimulatorTest {
 
     @Test
     void everyVariantOfTheUnmeasuredBehaviourStarts() {
-        assertEquals(32, PanBehaviour.everyVariant(64).size());
+        assertEquals(48, PanBehaviour.everyVariant(64).size());
         for (PanBehaviour variant : PanBehaviour.everyVariant(64)) {
             try (PanoramaSimulator other = new PanoramaSimulator(variant)) {
                 assertTrue(other.requests().isEmpty());
