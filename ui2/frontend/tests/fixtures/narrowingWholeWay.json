@@ -1,0 +1,800 @@
+{
+  "analyses": {
+    "analyses": [],
+    "canManage": true
+  },
+  "tighten": {
+    "status": "PROVISIONAL_RECOMMENDATION",
+    "reasons": [],
+    "ruleId": "rule-wide",
+    "limitations": [],
+    "distinctFlows": 6,
+    "proposedRules": [
+      {
+        "position": 1,
+        "source": [
+          "198.51.100.11",
+          "198.51.100.13",
+          "198.51.100.15"
+        ],
+        "destination": [
+          "192.0.2.10"
+        ],
+        "service": [
+          "tcp/443"
+        ],
+        "distinctFlows": 3,
+        "flowCount": 1500,
+        "daysSeen": 7,
+        "firstSeen": "2026-10-01T10:00:00Z",
+        "lastSeen": "2026-10-07T10:00:00Z"
+      },
+      {
+        "position": 2,
+        "source": [
+          "198.51.100.21",
+          "198.51.100.23"
+        ],
+        "destination": [
+          "192.0.2.20"
+        ],
+        "service": [
+          "tcp/22"
+        ],
+        "distinctFlows": 2,
+        "flowCount": 1000,
+        "daysSeen": 7,
+        "firstSeen": "2026-10-01T10:00:00Z",
+        "lastSeen": "2026-10-07T10:00:00Z"
+      },
+      {
+        "position": 3,
+        "source": [
+          "198.51.100.31"
+        ],
+        "destination": [
+          "192.0.2.30"
+        ],
+        "service": [
+          "udp/53"
+        ],
+        "distinctFlows": 1,
+        "flowCount": 500,
+        "daysSeen": 7,
+        "firstSeen": "2026-10-01T10:00:00Z",
+        "lastSeen": "2026-10-07T10:00:00Z"
+      }
+    ],
+    "practical": {
+      "findings": [],
+      "rules": [
+        {
+          "position": 1,
+          "source": [
+            "198.51.100.11",
+            "198.51.100.13",
+            "198.51.100.15"
+          ],
+          "destination": [
+            "192.0.2.10"
+          ],
+          "service": [
+            "tcp/443"
+          ],
+          "distinctFlows": 3,
+          "flowCount": 1500,
+          "daysSeen": 7,
+          "firstSeen": "2026-10-01T10:00:00Z",
+          "lastSeen": "2026-10-07T10:00:00Z",
+          "unobservedCombinations": "0"
+        },
+        {
+          "position": 2,
+          "source": [
+            "198.51.100.21",
+            "198.51.100.23"
+          ],
+          "destination": [
+            "192.0.2.20"
+          ],
+          "service": [
+            "tcp/22"
+          ],
+          "distinctFlows": 2,
+          "flowCount": 1000,
+          "daysSeen": 7,
+          "firstSeen": "2026-10-01T10:00:00Z",
+          "lastSeen": "2026-10-07T10:00:00Z",
+          "unobservedCombinations": "0"
+        },
+        {
+          "position": 3,
+          "source": [
+            "198.51.100.31"
+          ],
+          "destination": [
+            "192.0.2.30"
+          ],
+          "service": [
+            "udp/53"
+          ],
+          "distinctFlows": 1,
+          "flowCount": 500,
+          "daysSeen": 7,
+          "firstSeen": "2026-10-01T10:00:00Z",
+          "lastSeen": "2026-10-07T10:00:00Z",
+          "unobservedCombinations": "0"
+        }
+      ],
+      "rulesExact": 3,
+      "rulesPractical": 3,
+      "coveredFlows": 6,
+      "coveredCount": 3000,
+      "leftOutFlows": 0,
+      "leftOutCount": 0,
+      "unobservedCombinations": "0",
+      "replay": null,
+      "reasons": []
+    },
+    "levelsSha256": "synthetic-levels",
+    "resultSha256": "synthetic-result",
+    "collectedAt": "2026-10-09T12:00:00Z",
+    "canSendToCleanup": false
+  },
+  "preview": {
+    "vendor": "CP",
+    "policy": {
+      "id": "p1",
+      "name": "POL-ALPHA"
+    },
+    "layer": "Network",
+    "dataTime": "2026-10-09T12:00:00Z",
+    "level": "EXACT",
+    "anchor": {
+      "uid": "11111111-0000-4000-8000-000000000001",
+      "number": 7,
+      "name": "wide-rule"
+    },
+    "writing": {
+      "available": true
+    },
+    "plan": {
+      "policyCollectedAt": "2026-10-09T12:00:00Z",
+      "objectsCollectedAt": "2026-10-09T12:00:00Z",
+      "rules": [
+        {
+          "state": "TO_WRITE",
+          "name": "OCO-11111111-1",
+          "comment": "OCO123456",
+          "action": "Accept",
+          "track": [
+            "type=Log"
+          ],
+          "installOn": [
+            "Policy Targets"
+          ],
+          "source": [
+            {
+              "state": "NEW",
+              "type": "host",
+              "value": "198.51.100.11",
+              "name": "H_198.51.100.11",
+              "uid": null,
+              "others": [],
+              "anchorObjects": [],
+              "why": null
+            },
+            {
+              "state": "NEW",
+              "type": "host",
+              "value": "198.51.100.13",
+              "name": "H_198.51.100.13",
+              "uid": null,
+              "others": [],
+              "anchorObjects": [],
+              "why": null
+            },
+            {
+              "state": "NEW",
+              "type": "host",
+              "value": "198.51.100.15",
+              "name": "H_198.51.100.15",
+              "uid": null,
+              "others": [],
+              "anchorObjects": [],
+              "why": null
+            }
+          ],
+          "destination": [
+            {
+              "state": "FOUND",
+              "type": "host",
+              "value": "192.0.2.10",
+              "name": "OBJ-SERVER-01",
+              "uid": "uid-OBJ-SERVER-01",
+              "others": [],
+              "anchorObjects": [],
+              "why": null
+            }
+          ],
+          "service": [
+            {
+              "state": "FOUND",
+              "type": "service-tcp",
+              "value": "443",
+              "name": "OBJ-HTTPS-01",
+              "uid": "uid-OBJ-HTTPS-01",
+              "others": [],
+              "anchorObjects": [],
+              "why": null
+            }
+          ],
+          "place": {
+            "anchorUid": "11111111-0000-4000-8000-000000000001",
+            "number": 7,
+            "name": "wide-rule",
+            "layer": "Network"
+          },
+          "existing": null,
+          "notWider": {
+            "state": "INSIDE",
+            "cell": null,
+            "reason": "Every part of the new rule is inside the old rule.",
+            "verdict": "INSIDE"
+          }
+        },
+        {
+          "state": "TO_WRITE",
+          "name": "OCO-11111111-2",
+          "comment": "OCO123456",
+          "action": "Accept",
+          "track": [
+            "type=Log"
+          ],
+          "installOn": [
+            "Policy Targets"
+          ],
+          "source": [
+            {
+              "state": "NEW",
+              "type": "host",
+              "value": "198.51.100.21",
+              "name": "H_198.51.100.21",
+              "uid": null,
+              "others": [],
+              "anchorObjects": [],
+              "why": null
+            },
+            {
+              "state": "NEW",
+              "type": "host",
+              "value": "198.51.100.23",
+              "name": "H_198.51.100.23",
+              "uid": null,
+              "others": [],
+              "anchorObjects": [],
+              "why": null
+            }
+          ],
+          "destination": [
+            {
+              "state": "NEW",
+              "type": "host",
+              "value": "192.0.2.20",
+              "name": "H_192.0.2.20",
+              "uid": null,
+              "others": [],
+              "anchorObjects": [],
+              "why": null
+            }
+          ],
+          "service": [
+            {
+              "state": "NEW",
+              "type": "service-tcp",
+              "value": "22",
+              "name": "TCP22",
+              "uid": null,
+              "others": [],
+              "anchorObjects": [],
+              "why": null
+            }
+          ],
+          "place": {
+            "anchorUid": "11111111-0000-4000-8000-000000000001",
+            "number": 7,
+            "name": "wide-rule",
+            "layer": "Network"
+          },
+          "existing": null,
+          "notWider": {
+            "state": "INSIDE",
+            "cell": null,
+            "reason": "Every part of the new rule is inside the old rule.",
+            "verdict": "INSIDE"
+          }
+        },
+        {
+          "state": "TO_WRITE",
+          "name": "OCO-11111111-3",
+          "comment": "OCO123456",
+          "action": "Accept",
+          "track": [
+            "type=Log"
+          ],
+          "installOn": [
+            "Policy Targets"
+          ],
+          "source": [
+            {
+              "state": "NEW",
+              "type": "host",
+              "value": "198.51.100.31",
+              "name": "H_198.51.100.31",
+              "uid": null,
+              "others": [],
+              "anchorObjects": [],
+              "why": null
+            }
+          ],
+          "destination": [
+            {
+              "state": "NEW",
+              "type": "host",
+              "value": "192.0.2.30",
+              "name": "H_192.0.2.30",
+              "uid": null,
+              "others": [],
+              "anchorObjects": [],
+              "why": null
+            }
+          ],
+          "service": [
+            {
+              "state": "FOUND",
+              "type": "service-udp",
+              "value": "53",
+              "name": "svc-dns",
+              "uid": "uid-svc-dns",
+              "others": [],
+              "anchorObjects": [],
+              "why": null
+            }
+          ],
+          "place": {
+            "anchorUid": "11111111-0000-4000-8000-000000000001",
+            "number": 7,
+            "name": "wide-rule",
+            "layer": "Network"
+          },
+          "existing": null,
+          "notWider": {
+            "state": "INSIDE",
+            "cell": null,
+            "reason": "Every part of the new rule is inside the old rule.",
+            "verdict": "INSIDE"
+          }
+        }
+      ],
+      "labels": [
+        {
+          "anchorUid": "11111111-0000-4000-8000-000000000001",
+          "number": 7,
+          "name": "wide-rule",
+          "comment": "old text TO-NARROW",
+          "changed": true
+        }
+      ],
+      "newObjects": [
+        {
+          "name": "H_198.51.100.11",
+          "type": "host",
+          "value": "198.51.100.11"
+        },
+        {
+          "name": "H_198.51.100.13",
+          "type": "host",
+          "value": "198.51.100.13"
+        },
+        {
+          "name": "H_198.51.100.15",
+          "type": "host",
+          "value": "198.51.100.15"
+        },
+        {
+          "name": "H_198.51.100.21",
+          "type": "host",
+          "value": "198.51.100.21"
+        },
+        {
+          "name": "H_198.51.100.23",
+          "type": "host",
+          "value": "198.51.100.23"
+        },
+        {
+          "name": "H_198.51.100.31",
+          "type": "host",
+          "value": "198.51.100.31"
+        },
+        {
+          "name": "H_192.0.2.20",
+          "type": "host",
+          "value": "192.0.2.20"
+        },
+        {
+          "name": "H_192.0.2.30",
+          "type": "host",
+          "value": "192.0.2.30"
+        },
+        {
+          "name": "TCP22",
+          "type": "service-tcp",
+          "value": "22"
+        }
+      ],
+      "warnings": [
+        {
+          "code": "SERVICE_SETTINGS_NOT_COMPARED",
+          "subject": "services",
+          "text": "An existing service is chosen by protocol and port; its other settings are not stored."
+        }
+      ],
+      "refusals": [],
+      "notWider": {
+        "state": "INSIDE",
+        "inside": 3,
+        "wider": 0,
+        "cannotTell": 0
+      }
+    }
+  },
+  "made": {
+    "jobId": "job-1",
+    "name": "Write rules OCO123456",
+    "action": "WRITE",
+    "state": "CHECKED",
+    "rehearsal": true,
+    "ruleCount": 3,
+    "newRules": 3,
+    "alreadyThere": 0,
+    "newObjects": 9,
+    "changes": 13
+  },
+  "job": {
+    "jobId": "job-1",
+    "name": "Write rules OCO123456",
+    "action": "WRITE",
+    "state": "CHECKED",
+    "digest": "synthetic-digest",
+    "createdAt": "2026-10-09T12:00:00Z",
+    "updatedAt": "2026-10-09T12:00:00Z",
+    "checkedAt": "2026-10-09T12:00:00Z",
+    "cancelledAt": null,
+    "listMadeAt": null,
+    "chosenCandidateId": null,
+    "settings": {
+      "firstBatch": 0,
+      "rulesPerCommit": 100,
+      "description": "",
+      "afterBatch": "GO_ON",
+      "commitWaitMinutes": 30,
+      "stopAfterFailures": 1,
+      "startAt": null
+    },
+    "tickedClasses": [],
+    "lineCount": 0,
+    "selectedRules": 3,
+    "results": {},
+    "warnings": {},
+    "trafficSinceListEvaluated": false,
+    "trafficNotKnown": 0,
+    "parts": [
+      {
+        "partNo": 1,
+        "policyId": "p1",
+        "vendor": "CP",
+        "managerId": "mgr-1",
+        "manager": "MGR-ALPHA",
+        "target": "DOM-ALPHA",
+        "policy": "POL-ALPHA",
+        "collectedAt": "2026-10-09T12:00:00Z",
+        "complete": true,
+        "delivery": "DELIVERED",
+        "rules": 3,
+        "selectedRules": 3
+      }
+    ],
+    "items": [],
+    "candidates": [],
+    "estimate": {
+      "paloAltoRules": 0,
+      "paloAltoCommits": 0,
+      "paloAltoMinSeconds": 0,
+      "paloAltoMaxSeconds": 0,
+      "checkPointRules": 0,
+      "checkPoint": null
+    },
+    "write": {
+      "rehearsal": true,
+      "realRunAllowed": false,
+      "realRunBlockedBy": [
+        "A rehearsal of this same order that ended Done in the last 7 days is needed before a real run."
+      ],
+      "requestNumber": "OCO123456",
+      "layer": "Network",
+      "anchorNumber": 7,
+      "anchorName": "wide-rule",
+      "changes": 13,
+      "rules": [
+        {
+          "name": "OCO-11111111-1",
+          "comment": "OCO123456",
+          "action": "Accept",
+          "source": {
+            "count": 3,
+            "entries": [
+              {
+                "name": "H_198.51.100.11",
+                "exists": false
+              },
+              {
+                "name": "H_198.51.100.13",
+                "exists": false
+              },
+              {
+                "name": "H_198.51.100.15",
+                "exists": false
+              }
+            ]
+          },
+          "destination": {
+            "count": 1,
+            "entries": [
+              {
+                "name": "OBJ-SERVER-01",
+                "exists": true
+              }
+            ]
+          },
+          "service": {
+            "count": 1,
+            "entries": [
+              {
+                "name": "OBJ-HTTPS-01",
+                "exists": true
+              }
+            ]
+          },
+          "state": "PLANNED",
+          "note": null
+        },
+        {
+          "name": "OCO-11111111-2",
+          "comment": "OCO123456",
+          "action": "Accept",
+          "source": {
+            "count": 2,
+            "entries": [
+              {
+                "name": "H_198.51.100.21",
+                "exists": false
+              },
+              {
+                "name": "H_198.51.100.23",
+                "exists": false
+              }
+            ]
+          },
+          "destination": {
+            "count": 1,
+            "entries": [
+              {
+                "name": "H_192.0.2.20",
+                "exists": false
+              }
+            ]
+          },
+          "service": {
+            "count": 1,
+            "entries": [
+              {
+                "name": "TCP22",
+                "exists": false
+              }
+            ]
+          },
+          "state": "PLANNED",
+          "note": null
+        },
+        {
+          "name": "OCO-11111111-3",
+          "comment": "OCO123456",
+          "action": "Accept",
+          "source": {
+            "count": 1,
+            "entries": [
+              {
+                "name": "H_198.51.100.31",
+                "exists": false
+              }
+            ]
+          },
+          "destination": {
+            "count": 1,
+            "entries": [
+              {
+                "name": "H_192.0.2.30",
+                "exists": false
+              }
+            ]
+          },
+          "service": {
+            "count": 1,
+            "entries": [
+              {
+                "name": "svc-dns",
+                "exists": true
+              }
+            ]
+          },
+          "state": "PLANNED",
+          "note": null
+        }
+      ],
+      "objects": [
+        {
+          "name": "H_198.51.100.11",
+          "type": "host",
+          "value": "198.51.100.11",
+          "state": "PLANNED",
+          "note": null,
+          "usedName": null
+        },
+        {
+          "name": "H_198.51.100.13",
+          "type": "host",
+          "value": "198.51.100.13",
+          "state": "PLANNED",
+          "note": null,
+          "usedName": null
+        },
+        {
+          "name": "H_198.51.100.15",
+          "type": "host",
+          "value": "198.51.100.15",
+          "state": "PLANNED",
+          "note": null,
+          "usedName": null
+        },
+        {
+          "name": "H_198.51.100.21",
+          "type": "host",
+          "value": "198.51.100.21",
+          "state": "PLANNED",
+          "note": null,
+          "usedName": null
+        },
+        {
+          "name": "H_198.51.100.23",
+          "type": "host",
+          "value": "198.51.100.23",
+          "state": "PLANNED",
+          "note": null,
+          "usedName": null
+        },
+        {
+          "name": "H_198.51.100.31",
+          "type": "host",
+          "value": "198.51.100.31",
+          "state": "PLANNED",
+          "note": null,
+          "usedName": null
+        },
+        {
+          "name": "H_192.0.2.20",
+          "type": "host",
+          "value": "192.0.2.20",
+          "state": "PLANNED",
+          "note": null,
+          "usedName": null
+        },
+        {
+          "name": "H_192.0.2.30",
+          "type": "host",
+          "value": "192.0.2.30",
+          "state": "PLANNED",
+          "note": null,
+          "usedName": null
+        },
+        {
+          "name": "TCP22",
+          "type": "service-tcp",
+          "value": "22",
+          "state": "PLANNED",
+          "note": null,
+          "usedName": null
+        }
+      ],
+      "label": {
+        "comment": "old text TO-NARROW",
+        "changed": true,
+        "state": "PLANNED",
+        "note": null
+      },
+      "warnings": [
+        {
+          "code": "SERVICE_SETTINGS_NOT_COMPARED",
+          "text": "An existing service is chosen by protocol and port; its other settings are not stored."
+        }
+      ]
+    },
+    "takeBack": null
+  },
+  "run": {
+    "jobId": "job-1",
+    "state": "CHECKED",
+    "reason": null,
+    "engineJobId": null,
+    "approval": null,
+    "batches": [],
+    "rules": [],
+    "ruleStates": {},
+    "unansweredRequests": 0,
+    "decisions": [],
+    "runs": [],
+    "deleteDay": null
+  },
+  "approval": {
+    "jobId": "job-1",
+    "state": "CHECKED",
+    "digest": "synthetic-digest",
+    "ruleCount": 3,
+    "managerId": "mgr-1",
+    "businessHoursConfirmRequired": false,
+    "reasonRequired": false,
+    "reasonCode": null,
+    "installState": null,
+    "freeFrom": null,
+    "rulesWithoutDigest": 0,
+    "blockers": [],
+    "requestLines": [
+      "rule_change_c1"
+    ],
+    "warnings": []
+  },
+  "settings": {
+    "lock_enabled": true,
+    "vendors": [
+      {
+        "vendor": "check_point",
+        "enabled": true,
+        "reason": "synthetic",
+        "changed_at": "2026-10-09T12:00:00Z"
+      }
+    ],
+    "managers": [
+      {
+        "device_id": "mgr-1",
+        "name": "MGR-ALPHA",
+        "vendor": "check_point",
+        "reads_paused": false,
+        "daily_rule_limit": 200,
+        "job_rule_limit": 3,
+        "targets": [],
+        "accounts": [],
+        "certificates": []
+      }
+    ],
+    "managers_without_policy": 0
+  },
+  "accounts": {
+    "accounts": [
+      {
+        "credential_reference_id": "account-1",
+        "name": "change account",
+        "kind": "password",
+        "allowed": true
+      }
+    ]
+  }
+}
