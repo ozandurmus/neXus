@@ -9,7 +9,19 @@ import org.jooq.DSLContext;
 /** Short DB transactions only; capacity is shared across processes and purposes. */
 public final class EndpointAdmissionRepository {
     public record Owner(String jobId, long jobEpoch, String operationRef, long operationEpoch,
-            String role, String instance, long generation, String purpose, boolean parallelPolicy) {}
+            String role, String instance, long generation, String purpose, boolean parallelPolicy, int policySessions) {
+        /**
+         * {@code policySessions}: how many sessions a parallel policy owner may be granted, per endpoint and across the
+         * fleet. Four, or the configured maximum of the Check Point policy read, never above eight (decision record
+         * 2026-10-02, amendment 2026-12-28).
+         */
+        public Owner { policySessions = Math.max(4, Math.min(8, policySessions)); }
+        /** Every other owner: the limit of four. */
+        public Owner(String jobId, long jobEpoch, String operationRef, long operationEpoch,
+                String role, String instance, long generation, String purpose, boolean parallelPolicy) {
+            this(jobId, jobEpoch, operationRef, operationEpoch, role, instance, generation, purpose, parallelPolicy, 4);
+        }
+    }
     public record Permit(String requestId, String token, long epoch) {}
     private final AuditedTransactionBoundary transactions;
     public EndpointAdmissionRepository(TransactionBoundary boundary) {
@@ -50,7 +62,7 @@ public final class EndpointAdmissionRepository {
             long occupied = db.fetchOne("select count(*) from endpoint_admission where endpoint_ref={0} and state in ('LEASED','QUARANTINED')", endpoint).get(0, Long.class);
             long incompatible = db.fetchOne("select count(*) from endpoint_admission where endpoint_ref={0} and state in ('LEASED','QUARANTINED') and not parallel_policy", endpoint).get(0, Long.class);
             long fleetPolicy = db.fetchOne("select count(*) from endpoint_admission where parallel_policy and state in ('LEASED','QUARANTINED')").get(0, Long.class);
-            if ((!parallel && occupied > 0) || (parallel && (incompatible > 0 || occupied >= 4 || fleetPolicy >= 4)))
+            if ((!parallel && occupied > 0) || (parallel && (incompatible > 0 || occupied >= owner.policySessions() || fleetPolicy >= owner.policySessions())))
                 return Optional.empty();
             if ("FAILOVER_EXECUTION".equals(owner.purpose()) && !db.fetch("select request_id from endpoint_admission "
                 + "where purpose_class='FAILOVER_EXECUTION' and state in ('LEASED','QUARANTINED') "
@@ -62,6 +74,18 @@ public final class EndpointAdmissionRepository {
                 + "admission_wait_ms=admission_wait_ms+(select greatest(0,extract(epoch from (now()-requested_at))*1000)::bigint "
                 + "from endpoint_admission where request_id={0}) where module={1}", ticket, owner.role());
             return granted == 1 ? Optional.of(new Permit(ticket, row.get("lease_token", String.class), row.get("permit_epoch", Long.class))) : Optional.empty();
+        });
+    }
+    /**
+     * Removes a ticket that was never granted. Only for a caller that carries on without that session: left in the queue
+     * it would stand before the caller's own later sessions on the endpoint until it expires. A job that is put back
+     * keeps its ticket, and so its place.
+     */
+    public void withdraw(String ticket) {
+        transaction("endpoint_admission", db -> {
+            lock(db);
+            db.execute("delete from endpoint_admission where request_id={0} and state='WAITING'", ticket);
+            return null;
         });
     }
     private static boolean validOwner(DSLContext db, Owner owner, boolean opening) {

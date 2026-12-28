@@ -16,11 +16,12 @@ import com.securityexpert.nexus.ui2.policy.PolicySnapshot;
 import com.securityexpert.nexus.ui2.worker.JobCancellationScope;
 import com.securityexpert.nexus.ui2.worker.discovery.cp.MgmtCliCommands;
 import com.securityexpert.nexus.ui2.worker.transcript.JobTranscriptScope;
+import com.securityexpert.nexus.ui2.worker.transport.EndpointRuntime;
 import com.securityexpert.nexus.ui2.worker.transport.ssh.PersistedManagementEndpointTrustResolver;
 import static com.securityexpert.nexus.ui2.policy.PolicySnapshot.*;
 import static com.securityexpert.nexus.ui2.worker.policy.CheckPointPolicyCollector.*;
 
-/** One coordinator owns assembly/publication; each executor thread owns one trusted SSH session. */
+/** One coordinator owns assembly/publication; a trusted SSH session carries one read at a time. */
 final class CpPolicyParallelCollection {
     private final CheckPointPolicyCollector collector;
     private final CpDomainReuse reuse;
@@ -35,8 +36,10 @@ final class CpPolicyParallelCollection {
     private final BooleanSupplier lease, cancelled = JobCancellationScope.requested();
     private final Consumer<PolicySnapshot> publish;
     private final Consumer<CollectionFailure> domainFailure;
-    private final ThreadLocal<TransportSession> session = new ThreadLocal<>();
+    /** Open sessions no read is using. Any thread takes one, so a new one is opened only when all are busy. */
+    private final Queue<TransportSession> idle = new ConcurrentLinkedQueue<>();
     private final Set<TransportSession> sessions = ConcurrentHashMap.newKeySet();
+    private final java.util.concurrent.atomic.AtomicInteger connecting = new java.util.concurrent.atomic.AtomicInteger();
     private final java.util.concurrent.atomic.AtomicBoolean closeFailed = new java.util.concurrent.atomic.AtomicBoolean();
     private final ThreadPoolExecutor pool;
     private final CompletionService<Result> completions;
@@ -58,7 +61,7 @@ final class CpPolicyParallelCollection {
         this.request = request; this.deadline = deadline; this.lease = lease; this.publish = publish; this.domainFailure = domainFailure;
         safety = new Safety(maximum);
         inventory = CpInventoryObjects.enabled() ? new CpInventoryObjects(repository, request.sourceId()) : null;
-        // A thread opens its own session, so sessions above four are only opened once the limit first goes above four.
+        // Never more reads at once than the limit, so sessions above four are only opened once it first goes above four.
         int threads = Math.min(maximum, Safety.BASE);
         pool = new ThreadPoolExecutor(threads, threads, 0, TimeUnit.MILLISECONDS, new LinkedBlockingQueue<>(),
             worker -> new Thread(worker, "cp-policy-page"));
@@ -106,6 +109,12 @@ final class CpPolicyParallelCollection {
                 if (active == 0) break;
                 Result result = completions.take().get(); active--;
                 Work work = result.work;
+                if (result.error instanceof EndpointRuntime.AdmissionWait) {
+                    // Only a refused session above four comes back as a result; every other refusal has ended the read.
+                    safety.notAdmitted();
+                    pending.addFirst(work);
+                    continue;
+                }
                 if (work.inventory != null) work.inventory.elapsed = clock.getAsLong() - work.inventory.started;
                 if (work.layer != null && stale(work)) {
                     if (result.error != null && PolicyCollectionTrace.fatal(result.error)) throw result.error;
@@ -219,35 +228,48 @@ final class CpPolicyParallelCollection {
     private Result execute(Work work, int allowed) {
         long started = clock.getAsLong();
         if (work.inventory != null && work.inventory.started == null) work.inventory.started = started;
+        TransportSession owned = null;
         try {
             if (closeFailed.get()) throw PolicyCollectionTrace.failure("SESSION_CLEANUP_FAILED");
             collector.checkActive(deadline, lease);
-            if (session.get() == null) {
+            owned = idle.poll();
+            if (owned == null) {
                 PolicyCollectionTrace.step("connect", request.sourceId());
                 long remaining = deadline - clock.getAsLong();
                 if (remaining <= 0) throw PolicyCollectionTrace.failure("JOB_DEADLINE");
                 PolicyCollectionTrace.sent();
                 long connectStarted = System.nanoTime();
-                ConnectResult connected = JobTranscriptScope.withoutRecording(() -> collector.transport.connect(
-                    new ConnectionTarget(run.managementAddress(), com.securityexpert.nexus.ui2.persistence.runtime.EndpointAddress.host(run.managementAddress()), com.securityexpert.nexus.ui2.persistence.runtime.EndpointAddress.port(run.managementAddress(), 22)),
-                    new ConnectSpec(run.credentialReferenceId(), PersistedManagementEndpointTrustResolver.scopeRef(com.securityexpert.nexus.ui2.persistence.runtime.EndpointAddress.host(run.managementAddress()), com.securityexpert.nexus.ui2.persistence.runtime.EndpointAddress.port(run.managementAddress(), 22)), Optional.empty()),
-                    Duration.ofNanos(Math.min(Duration.ofSeconds(30).toNanos(), remaining))));
-                PolicyCollectionTrace.connected(connectStarted, connected.getClass().getSimpleName());
-                if (!(connected instanceof ConnectResult.Authenticated authenticated))
-                    throw PolicyCollectionTrace.failure(connected.getClass().getSimpleName());
-                session.set(authenticated.session()); sessions.add(authenticated.session());
+                int asked = sessions.size() + connecting.incrementAndGet();
+                try {
+                    ConnectResult connected = JobTranscriptScope.withoutRecording(() -> collector.transport.connect(
+                        new ConnectionTarget(run.managementAddress(), com.securityexpert.nexus.ui2.persistence.runtime.EndpointAddress.host(run.managementAddress()), com.securityexpert.nexus.ui2.persistence.runtime.EndpointAddress.port(run.managementAddress(), 22)),
+                        new ConnectSpec(run.credentialReferenceId(), PersistedManagementEndpointTrustResolver.scopeRef(com.securityexpert.nexus.ui2.persistence.runtime.EndpointAddress.host(run.managementAddress()), com.securityexpert.nexus.ui2.persistence.runtime.EndpointAddress.port(run.managementAddress(), 22)), Optional.empty()),
+                        Duration.ofNanos(Math.min(Duration.ofSeconds(30).toNanos(), remaining))));
+                    PolicyCollectionTrace.connected(connectStarted, connected.getClass().getSimpleName());
+                    if (!(connected instanceof ConnectResult.Authenticated authenticated))
+                        throw PolicyCollectionTrace.failure(connected.getClass().getSimpleName());
+                    owned = authenticated.session(); sessions.add(owned);
+                } catch (EndpointRuntime.AdmissionWait refused) {
+                    // Above four: asked for as a fifth or later session, or four were open by the time it was refused.
+                    boolean aboveFour = asked > Safety.BASE || sessions.size() >= Safety.BASE;
+                    if (!aboveFour || EndpointRuntime.stoppedByRelease()) throw refused;
+                    EndpointRuntime.checkPublication();
+                    EndpointRuntime.withdraw(refused);
+                    return new Result(work, null, refused, clock.getAsLong() - started, -1, -1, allowed);
+                } finally { connecting.decrementAndGet(); }
             }
             // The page time starts here: opening a session is not part of it.
             long sentAt = clock.getAsLong();
-            JsonNode page = collector.read(session.get(), work.command, work.gate, deadline, lease,
+            JsonNode page = collector.read(owned, work.command, work.gate, deadline, lease,
                 work.layer == null ? -1 : work.layer.total, work.layer == null ? "ABSENT" : work.layer.domainType);
             long received = clock.getAsLong();
+            idle.add(owned);
             return new Result(work, page, null, received - started, PolicyCollectionTrace.lastCompletedBytes(), received - sentAt, allowed);
         } catch (RuntimeException error) {
             com.securityexpert.nexus.ui2.worker.transport.EndpointRuntime.rethrow(error);
             try {
                 // The next read may follow on a fresh session; an unhealthy shell must not carry the retried page or any sibling read.
-                closeSession();
+                release(owned);
             } catch (RuntimeException closing) {
                 com.securityexpert.nexus.ui2.worker.transport.EndpointRuntime.rethrow(closing);
                 error = closing;
@@ -255,11 +277,6 @@ final class CpPolicyParallelCollection {
             if (closeFailed.get()) error = PolicyCollectionTrace.failure("SESSION_CLEANUP_FAILED");
             return new Result(work, null, error, clock.getAsLong() - started, -1, -1, allowed);
         }
-    }
-
-    private void closeSession() {
-        TransportSession owned = session.get(); session.remove();
-        release(owned);
     }
 
     private void release(TransportSession owned) {
@@ -624,6 +641,8 @@ final class CpPolicyParallelCollection {
             change(next, "RAMP");
         }
         void pressure() { streak = 0; heldAtBase = true; change(Math.max(1, limit / 2), "PRESSURE"); }
+        /** A session above four was not admitted: at most four for the rest of the run. */
+        void notAdmitted() { streak = 0; heldAtBase = true; change(Math.min(limit, BASE), "SESSION_NOT_ADMITTED"); }
         private void measure(long pageNanos, int allowed) {
             if (allowed == BASE) atBase.add(pageNanos);
             if (allowed <= BASE) return;

@@ -487,10 +487,12 @@ public final class WorkerClaimLoop {
         String purpose = purposeOf(capability);
         String ownerRole = workerId.startsWith("policy-") ? "policy"
             : workerId.startsWith("backup-") ? "backup" : "general";
+        boolean checkPointPolicy = capability.equals("cp_policy_collect");
         return com.securityexpert.nexus.ui2.worker.transport.EndpointRuntime.open(
             new com.securityexpert.nexus.ui2.persistence.runtime.EndpointAdmissionRepository.Owner(
                 claim.jobId(), claim.leaseEpoch(), null, 0, ownerRole,
-                workerId, moduleRuntime.generation(claim.jobId(), claim.leaseEpoch()), purpose, capability.equals("cp_policy_collect")));
+                workerId, moduleRuntime.generation(claim.jobId(), claim.leaseEpoch()), purpose, checkPointPolicy,
+                checkPointPolicy ? com.securityexpert.nexus.ui2.worker.policy.CheckPointPolicyCollector.configuredMaxSessions() : 4));
     }
 
     /**

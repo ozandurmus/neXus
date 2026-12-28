@@ -15,10 +15,13 @@ import com.securityexpert.nexus.ui2.capability.*;
 import com.securityexpert.nexus.ui2.jobs.transport.*;
 import com.securityexpert.nexus.ui2.persistence.discovery.*;
 import com.securityexpert.nexus.ui2.persistence.policy.*;
+import com.securityexpert.nexus.ui2.persistence.runtime.EndpointAdmissionRepository;
 import com.securityexpert.nexus.ui2.policy.PolicySnapshot;
 import com.securityexpert.nexus.ui2.worker.JobCancellationScope;
 import com.securityexpert.nexus.ui2.worker.discovery.cp.MgmtCliCommands;
 import com.securityexpert.nexus.ui2.worker.transcript.*;
+import com.securityexpert.nexus.ui2.worker.transport.EndpointRuntime;
+import com.securityexpert.nexus.ui2.worker.transport.InstalledAdmission;
 
 @ScaledTimeout(60) // a hang guard; 15 s timed out on the 2-core CI runner (2026-11-04)
 class CpPolicyParallelCollectionTest {
@@ -866,5 +869,71 @@ class CpPolicyParallelCollectionTest {
         }
         assertEquals(8, peak.get()); assertEquals(8, opened.size()); assertEquals(opened, closed); assertTrue(busy.isEmpty());
         assertTrue(reads.stream().filter(c -> c.contains("show-access-rulebase")).noneMatch(c -> offset(c) >= 2800));
+    }
+
+    /** Eight by the setting, and an admission that grants only {@code granted} sessions, as a busy fleet would. */
+    private CheckPointPolicyCollector admittingOnly(int granted, AtomicInteger refusals) {
+        var fourOpen = new CountDownLatch(Math.min(4, granted));
+        var refused = new CountDownLatch(1);
+        var collector = withHits(8, command -> {
+            if (!command.contains("show-access-rulebase")) return answer(command);
+            int offset = offset(command);
+            if (granted >= 4 && offset >= 500 && offset < 900) { fourOpen.countDown(); await(fourOpen); }
+            // Holding these reads keeps every granted session busy, so the next read has to ask for one more.
+            if (offset >= (granted >= 4 ? 2000 : 300)) await(refused);
+            return large(command, 100);
+        });
+        var asked = new AtomicInteger();
+        doAnswer(call -> {
+            if (asked.incrementAndGet() > granted) {
+                refusals.incrementAndGet(); refused.countDown();
+                throw new EndpointRuntime.AdmissionWait();
+            }
+            String id = "synthetic-session-" + sequence.incrementAndGet();
+            TransportSession session = () -> id; opened.add(session);
+            return new ConnectResult.Authenticated(session);
+        }).when(transport).connect(any(), any(), any());
+        return collector;
+    }
+
+    @Test void aRefusedFifthSessionGoesBackToFourAndReadsEveryPageOnce() throws Exception {
+        var serial = withHits(1, command -> large(command, 100)).collect(run, request, () -> true).get(0);
+        reset(transport); opened.clear(); closed.clear(); reads.clear(); peak.set(0);
+        var refusals = new AtomicInteger();
+        var collector = admittingOnly(4, refusals);
+        var snapshots = new ArrayList<PolicySnapshot>();
+        String log = transcript(() -> snapshots.addAll(collector.collect(run, request, () -> true)));
+        var snapshot = snapshots.get(0);
+        assertTrue(refusals.get() >= 1 && refusals.get() <= 4, () -> "refusals=" + refusals.get());
+        assertTrue(log.contains("policy concurrency=4 previous=8 reason=SESSION_NOT_ADMITTED"), log);
+        assertFalse(log.contains("previous=4 reason=SESSION_NOT_ADMITTED"), log);
+        var pages = reads.stream().filter(c -> c.contains("show-access-rulebase")).map(c -> offset(c)).sorted().toList();
+        assertEquals(java.util.stream.IntStream.range(0, 40).mapToObj(i -> i * 100).toList(), pages);
+        assertEquals(serial.sections(), snapshot.sections()); assertEquals(serial.objects(), snapshot.objects());
+        assertEquals(serial.failures(), snapshot.failures()); assertTrue(snapshot.failures().isEmpty());
+        assertEquals(4, opened.size()); cleanup();
+    }
+
+    @Test void aRefusalAtFourOrBelowStillEndsTheRead() {
+        for (int granted : List.of(0, 2)) {
+            reset(transport); opened.clear(); closed.clear(); reads.clear(); peak.set(0);
+            var refusals = new AtomicInteger();
+            var collector = admittingOnly(granted, refusals);
+            assertThrows(EndpointRuntime.AdmissionWait.class, () -> collector.collect(run, request, () -> true));
+            assertTrue(refusals.get() >= 1); assertEquals(granted, opened.size()); cleanup();
+        }
+    }
+
+    @Test void aRefusalByAReleaseStillEndsTheRead() {
+        var admission = mock(EndpointAdmissionRepository.class);
+        when(admission.openingAllowed(any())).thenReturn(true);
+        when(admission.drainRequested(any())).thenReturn(true);
+        var refusals = new AtomicInteger();
+        var collector = admittingOnly(4, refusals);
+        try (var installed = new InstalledAdmission(admission, new EndpointAdmissionRepository.Owner(
+                "job-1", 1, null, 0, "policy", "policy-test", 1, "POLICY", true, 8))) {
+            assertThrows(EndpointRuntime.AdmissionWait.class, () -> collector.collect(run, request, () -> true));
+        }
+        assertTrue(refusals.get() >= 1); assertEquals(4, opened.size()); assertEquals(opened, closed);
     }
 }

@@ -48,7 +48,15 @@ public final class EndpointRuntime implements AutoCloseable {
     }
     public static Owner owner() { return ACTIVE.get() == null ? null : ACTIVE.get().owner; }
     public static final class AdmissionWait extends IllegalStateException {
-        public AdmissionWait() { super("ADMISSION_WAIT"); }
+        private final String ticket;
+        public AdmissionWait() { this(null); }
+        private AdmissionWait(String ticket) { super("ADMISSION_WAIT"); this.ticket = ticket; }
+    }
+    /** For a caller that carries on without the refused session: its place in the queue is given up. */
+    public static void withdraw(AdmissionWait refused) {
+        if (repository == null || refused.ticket == null) return;
+        try { repository.withdraw(refused.ticket); }
+        catch (IllegalStateException unavailable) { /* The ticket expires by itself after sixty seconds. */ }
     }
     public static final class LeaseLost extends IllegalStateException {
         public LeaseLost() { super("ENDPOINT_LEASE_LOST"); }
@@ -164,7 +172,7 @@ public final class EndpointRuntime implements AutoCloseable {
         } while (System.nanoTime() < deadline);
         System.getLogger(EndpointRuntime.class.getName()).log(System.Logger.Level.WARNING,
             "ADMISSION_WAIT role={0} purpose={1}", owner.role(), owner.purpose());
-        throw new AdmissionWait();
+        throw new AdmissionWait(ticket);
     }
     public static void closeHttpClients() {
         var scope = ACTIVE.get();
