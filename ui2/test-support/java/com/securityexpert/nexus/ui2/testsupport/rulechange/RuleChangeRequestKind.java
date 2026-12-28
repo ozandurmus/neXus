@@ -1,8 +1,8 @@
 package com.securityexpert.nexus.ui2.testsupport.rulechange;
 
 /**
- * The requests of section 7 of {@code docs/design/RULE_CHANGE_JOBS_CONTRACT_2026_12_26.md}; the simulators answer these and
- * nothing else. {@link #line()} is the contract's line. {@link #changes()} is true for the lines the contract puts in
+ * The requests of section 7 of {@code docs/design/RULE_CHANGE_JOBS_CONTRACT_2026_12_26.md} and of section 3 of
+ * {@code RULE_CHANGE_JOBS_CONTRACT_V2}; the simulators answer these and nothing else. {@link #line()} is the contract's line. {@link #changes()} is true for the lines the contract puts in
  * {@code CLASS_3_CONFIGURATION_WRITE} apart from sign-in and sign-out: locks, rule writes, commit, publish and discard.
  */
 public enum RuleChangeRequestKind {
@@ -35,7 +35,16 @@ public enum RuleChangeRequestKind {
     CP_DELETE("C5", true),
     CP_ADD("C6", true),
     CP_PUBLISH("C7", true),
-    CP_DISCARD("C7", true);
+    CP_DISCARD("C7", true),
+    CP_SHOW_OBJECTS("W1", false),
+    CP_SHOW_OBJECT("W2", false),
+    CP_ADD_HOST("W3", true),
+    CP_ADD_NETWORK("W4", true),
+    CP_ADD_RANGE("W5", true),
+    CP_ADD_TCP("W6", true),
+    CP_ADD_UDP("W7", true),
+    CP_SET_COMMENT("W9", true),
+    CP_SHOW_SESSIONS("W10", false);
 
     private final String line;
     private final boolean changes;

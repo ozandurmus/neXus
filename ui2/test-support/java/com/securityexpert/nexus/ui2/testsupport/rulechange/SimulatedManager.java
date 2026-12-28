@@ -61,6 +61,7 @@ public abstract class SimulatedManager implements AutoCloseable {
     private final Map<RuleChangeRequestKind, Integer> seen = new LinkedHashMap<>();
     private final Map<Integer, List<Runnable>> before = new LinkedHashMap<>();
     private final Map<Integer, List<Runnable>> after = new LinkedHashMap<>();
+    private final Map<String, List<Runnable>> beforeKind = new LinkedHashMap<>();
     private volatile SimCertificate certificate = SimCertificate.generate();
     private int counter;
     private int jobLength = 1;
@@ -117,6 +118,11 @@ public abstract class SimulatedManager implements AutoCloseable {
     /** Runs when request {@code requestNumber} has arrived, before it is carried out (a foreign lock or edit). */
     public synchronized void beforeRequest(int requestNumber, Runnable action) {
         before.computeIfAbsent(requestNumber, key -> new ArrayList<>()).add(action);
+    }
+
+    /** Runs when the {@code occurrence}-th request (from 1) of this kind has arrived, before it is carried out. */
+    public synchronized void beforeRequest(RuleChangeRequestKind kind, int occurrence, Runnable action) {
+        beforeKind.computeIfAbsent(kind + "#" + occurrence, key -> new ArrayList<>()).add(action);
     }
 
     /** Runs when request {@code requestNumber} is carried out, before its answer leaves. */
@@ -265,6 +271,7 @@ public abstract class SimulatedManager implements AutoCloseable {
         }
         requests.add(new Request(number, kind, accountOf(http, params), http.path(), http.headers(), http.body(), params));
         int occurrence = seen.merge(kind, 1, Integer::sum);
+        run(beforeKind.remove(kind + "#" + occurrence));
         SimFault fault = faultsByNumber.remove(number);
         SimFault byKind = faultsByKind.remove(kind + "#" + occurrence);
         if (fault == null) {

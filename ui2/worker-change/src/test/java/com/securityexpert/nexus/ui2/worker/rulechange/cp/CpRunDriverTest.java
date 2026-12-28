@@ -25,6 +25,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.MethodSource;
@@ -36,6 +37,7 @@ import com.securityexpert.nexus.ui2.capability.SignOffState;
 import com.securityexpert.nexus.ui2.jobs.JobState;
 import com.securityexpert.nexus.ui2.jobs.lease.ClaimedJob;
 import com.securityexpert.nexus.ui2.persistence.rulechange.RuleChangeSettingsRepository.Acceptance;
+import com.securityexpert.nexus.ui2.platform.rulechange.RuleChangeLiveLines;
 import com.securityexpert.nexus.ui2.platform.rulechange.RuleChangeLock;
 import com.securityexpert.nexus.ui2.platform.rulechange.RuleChangeRequestLine;
 import com.securityexpert.nexus.ui2.platform.rulechange.RuleChangeVendor;
@@ -88,6 +90,8 @@ class CpRunDriverTest {
     private String account = ACCOUNT;
     private String pinned;
     private int engineJobs;
+    /** The text of every note of the live view. */
+    private final List<String> notes = new ArrayList<>();
     /** What the job's records say: the packages a layer's rules were listed under. */
     private List<String> packageNames = List.of("Standard");
 
@@ -195,8 +199,32 @@ class CpRunDriverTest {
         assertEquals(JobStatus.UNCLEAR, records.job("job-1"));
         assertEquals("COMPARE_WANTED_STATE", records.note("job-1", 1, rules.get(1)));
         assertEquals("COMPARE_WANTED_STATE", records.note("job-1", 1, rules.get(2)));
+        statuses(job, RuleStatus.PROVEN, RuleStatus.PROVEN);
         assertEquals(changes, changing().size(), "reads only");
         assertEquals(JobState.COMPLETED, leases.state);
+    }
+
+    @Test
+    void aDisableWithALostEndIsComparedSettledAndEnabledAgainFromWhatWasRead() {
+        ApprovedJob job = job("job-1", Action.DISABLE, 1, 2);
+        manager.fault(RuleChangeRequestKind.CP_PUBLISH, 1, SimFault.lostAfter());
+        assertEquals(JobStatus.UNCLEAR, run(job));
+        records.decide("job-1", com.securityexpert.nexus.ui2.worker.rulechange.run.ApprovedJobs.Decision.COMPARE);
+        execute("engine-1");
+        assertTrue(records.moveJob("job-1", JobStatus.UNCLEAR, JobStatus.STOPPED, "SETTLED"));
+        manager.finishTasks();
+
+        // What the follow-up job is approved with: the digests the comparison recorded, not a new read.
+        List<ApprovedRule> proven = job.batches().get(0).rules().stream().map(rule -> new ApprovedRule(rule.uid(),
+                rule.name(), rule.rulebase(), records.proven.get(rule.uid()))).toList();
+        ApprovedJob enable = new ApprovedJob("job-2", Action.ENABLE, RuleChangeVendor.CHECK_POINT, "manager-1",
+                "credential-1", new Settings(Optional.empty(), false, job.settings().commitWait(), 5),
+                Optional.of("job-1"), List.of(new ApprovedBatch(1, DOMAIN, proven)));
+
+        assertEquals(JobStatus.DONE, run(enable));
+
+        assertEquals(List.of(true, true, true, true, true), enabled());
+        statuses(enable, RuleStatus.PROVEN, RuleStatus.PROVEN);
     }
 
     @Test
@@ -241,6 +269,9 @@ class CpRunDriverTest {
 
         assertEquals("COMPARE_NEITHER", records.note("job-1", 1, rules.get(1)));
         assertEquals("COMPARE_WANTED_STATE", records.note("job-1", 1, rules.get(2)));
+        statuses(job, RuleStatus.UNCLEAR, RuleStatus.PROVEN);
+        assertFalse(records.proven.containsKey(rules.get(1)));
+        assertTrue(records.proven.containsKey(rules.get(2)));
     }
 
     // ---- what is skipped ------------------------------------------------------------------------------------------
@@ -456,6 +487,49 @@ class CpRunDriverTest {
         assertTrue(manager.locked(rules.get(4)), "the other administrator keeps his");
         assertFalse(manager.candidate(layer).get(4).enabled(), "and his unpublished change");
         assertTrue(manager.candidate(layer).get(1).enabled());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = { "warnings", "errors", "blocking-errors" })
+    void aWarnedDeleteRefusesThatRuleAndPublishesNothing(String list) {
+        ApprovedJob job = job("job-1", Action.DELETE, 1, 2);
+        manager.warnChangeOf(rules.get(2), list);
+
+        assertEquals(JobStatus.STOPPED, run(job));
+
+        statuses(job, RuleStatus.TAKEN_BACK, RuleStatus.REFUSED);
+        assertEquals(1, count(RuleChangeRequestKind.CP_DISCARD));
+        assertEquals(0, count(RuleChangeRequestKind.CP_PUBLISH));
+        assertEquals(List.of("rule-a", "rule-b", "rule-c", "rule-d", "rule-e"), names());
+        assertEquals(manager.running(layer), manager.candidate(layer));
+    }
+
+    /** Disable, enable again, delete and create again: the second rule's change is accepted with a complaint. */
+    @ParameterizedTest
+    @EnumSource(value = Scenario.class, names = {"DISABLE", "ENABLE", "DELETE", "CREATE"})
+    void aWarnedChangeOfAnyKindIsRefusedDiscardedAndNeverPublished(Scenario scenario) {
+        Prepared prepared = prepared(scenario);
+        RuleChangeRequestKind kind = write(scenario);
+        int already = (int) count(kind);
+        long publishes = count(RuleChangeRequestKind.CP_PUBLISH);
+        if (scenario == Scenario.CREATE) {
+            manager.warnCreationOf("rule-c");
+        } else {
+            manager.warnChangeOf(rules.get(2), "warnings");
+        }
+
+        execute(prepared.engine());
+
+        assertEquals(JobStatus.STOPPED, records.job("job-1"));
+        assertEquals("MANAGER_WARNED", lastReason());
+        statuses(prepared.job(), RuleStatus.TAKEN_BACK, RuleStatus.REFUSED);
+        assertEquals(already + 2, count(kind));
+        assertEquals(publishes, count(RuleChangeRequestKind.CP_PUBLISH));
+        assertEquals(1, count(RuleChangeRequestKind.CP_DISCARD));
+        assertEquals(prepared.before(), manager.running(layer));
+        assertEquals(prepared.before(), manager.candidate(layer));
+        String warning = scenario == Scenario.CREATE ? "simulated warning" : "simulated change warning";
+        assertTrue(notes.contains(RuleChangeLiveLines.MANAGER_WARNING + "warnings: " + warning), notes.toString());
     }
 
     // ---- lost answers ---------------------------------------------------------------------------------------------
@@ -740,6 +814,7 @@ class CpRunDriverTest {
             case ENABLE -> RuleChangeRequestKind.CP_ENABLE;
             case DELETE -> RuleChangeRequestKind.CP_DELETE;
             case CREATE -> RuleChangeRequestKind.CP_ADD;
+            case WRITE, TAKE_BACK -> throw new IllegalStateException("no scenario of this test writes new rules");
         };
     }
 
@@ -792,6 +867,7 @@ class CpRunDriverTest {
                         case ENABLE -> now.map(CheckPointSimulator.Rule::enabled).orElse(false);
                         case DELETE -> now.isEmpty();
                         case CREATE -> now.isPresent();
+                        case WRITE, TAKE_BACK -> false;
                     }, rule.name() + " proven without proof");
                 }
                 if (state == RuleStatus.TAKEN_BACK && batch.number() == 1) {
@@ -894,6 +970,9 @@ class CpRunDriverTest {
                 account, PASSWORD.toCharArray(), layerUid -> packageNames);
         return new RuleChangeRun(leases, gate(gates, () -> vendorOn), records, records, records, records,
                 List.of(new CpRunDriver(connector)), id -> event -> {
+                    if (event.detail() != null) {
+                        notes.add(event.detail());
+                    }
                 }, new RunFrame.Pace(Duration.ofMillis(20), Duration.ofMillis(200)));
     }
 

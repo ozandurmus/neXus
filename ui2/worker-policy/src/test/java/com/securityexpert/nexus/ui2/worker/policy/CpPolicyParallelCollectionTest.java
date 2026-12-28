@@ -708,9 +708,163 @@ class CpPolicyParallelCollectionTest {
         try {
             System.setProperty("ui2.policy.cp.max-sessions", "1"); assertEquals(1, CheckPointPolicyCollector.configuredMaxSessions());
             assertThrows(IllegalArgumentException.class, () -> new CheckPointPolicyCollector(transport, gates, repository, Duration.ofHours(2), 0));
-            assertThrows(IllegalArgumentException.class, () -> new CheckPointPolicyCollector(transport, gates, repository, Duration.ofHours(2), 5));
+            assertThrows(IllegalArgumentException.class, () -> new CheckPointPolicyCollector(transport, gates, repository, Duration.ofHours(2), 9));
+            assertDoesNotThrow(() -> new CheckPointPolicyCollector(transport, gates, repository, Duration.ofHours(2), 8));
+            System.setProperty("ui2.policy.cp.max-sessions", "8"); assertEquals(8, CheckPointPolicyCollector.configuredMaxSessions());
         } finally {
             if (old == null) System.clearProperty("ui2.policy.cp.max-sessions"); else System.setProperty("ui2.policy.cp.max-sessions", old);
         }
+    }
+
+    private static long seconds(int count) { return Duration.ofSeconds(count).toNanos(); }
+    private static void pages(CpPolicyParallelCollection.Safety safety, int count, int secondsEach, int allowed) {
+        for (int i = 0; i < count; i++) safety.success(seconds(secondsEach), seconds(secondsEach), allowed);
+    }
+    /** Three fast reads bring the limit to four; twelve full pages at four are the baseline of 20 seconds. */
+    private static CpPolicyParallelCollection.Safety atEight() {
+        var safety = new CpPolicyParallelCollection.Safety(8);
+        pages(safety, 3, 20, 2); assertEquals(4, safety.limit);
+        pages(safety, 11, 20, 4); assertEquals(4, safety.limit);
+        pages(safety, 1, 20, 4); assertEquals(8, safety.limit);
+        return safety;
+    }
+    private static String transcript(Runnable work) throws Exception {
+        var transcript = new JobTranscript();
+        try (var scope = JobTranscriptScope.open(transcript)) { work.run(); }
+        var bytes = new ByteArrayOutputStream(); transcript.writeTo(bytes);
+        return bytes.toString(java.nio.charset.StandardCharsets.UTF_8);
+    }
+
+    @Test void aboveFourStartsAtTwoThenFourAndNeedsTheBaselineForEight() throws Exception {
+        String log = transcript(() -> {
+            var safety = new CpPolicyParallelCollection.Safety(8);
+            assertEquals(2, safety.limit);
+            // Pages sent while two were allowed are no baseline.
+            pages(safety, 20, 20, 2); assertEquals(4, safety.limit);
+            for (int i = 0; i < 20; i++) safety.success(1); // reads that are not compared
+            assertEquals(4, safety.limit);
+            pages(safety, 11, 20, 4); assertEquals(4, safety.limit);
+            pages(safety, 1, 20, 4); assertEquals(8, safety.limit);
+            var six = new CpPolicyParallelCollection.Safety(6);
+            pages(six, 3, 20, 2); pages(six, 12, 20, 4); assertEquals(6, six.limit);
+        });
+        assertTrue(log.contains("policy concurrency=4 previous=2 reason=RAMP"));
+        assertTrue(log.contains("policy concurrency=8 previous=4 reason=RAMP"));
+    }
+
+    @Test void slowerPagesAboveFourGoBackToFourForTheRestOfTheRun() throws Exception {
+        String log = transcript(() -> {
+            var safety = atEight();
+            pages(safety, 7, 31, 8); assertEquals(8, safety.limit); // fewer than eight pages are not judged
+            pages(safety, 1, 31, 8); assertEquals(4, safety.limit);
+            pages(safety, 30, 5, 4); assertEquals(4, safety.limit);
+            var steady = atEight();
+            pages(steady, 40, 30, 8); assertEquals(8, steady.limit); // exactly 1.5 times is not slower
+            pages(steady, 3, 59, 8); assertEquals(8, steady.limit); // the median of the last eight, not a few pages
+            pages(steady, 1, 59, 8); assertEquals(4, steady.limit);
+        });
+        assertTrue(log.contains("policy concurrency=4 previous=8 reason=SLOWER_THAN_AT_FOUR medianAtFourMs=20000 medianAboveFourMs=31000"), log);
+    }
+
+    @Test void pressureNeverLetsTheRunGoAboveFourAgain() throws Exception {
+        String log = transcript(() -> {
+            var safety = atEight();
+            safety.pressure(); assertEquals(4, safety.limit);
+            pages(safety, 30, 1, 4); assertEquals(4, safety.limit);
+            safety.pressure(); assertEquals(2, safety.limit);
+            pages(safety, 30, 1, 2); assertEquals(4, safety.limit);
+            var early = new CpPolicyParallelCollection.Safety(8);
+            early.pressure(); assertEquals(1, early.limit);
+            pages(early, 3, 1, 1); pages(early, 30, 1, 4); assertEquals(4, early.limit);
+        });
+        assertTrue(log.contains("policy concurrency=4 previous=8 reason=PRESSURE"));
+    }
+
+    @Test void aMaximumOfFourIgnoresPageTimes() {
+        var safety = new CpPolicyParallelCollection.Safety(4);
+        pages(safety, 3, 1, 2); assertEquals(4, safety.limit);
+        pages(safety, 30, 1, 4); pages(safety, 30, 59, 4); assertEquals(4, safety.limit);
+        safety.pressure(); assertEquals(2, safety.limit);
+        pages(safety, 3, 1, 2); assertEquals(4, safety.limit);
+    }
+
+    @Test void onlyFullAccessPagesWithHitsAreCompared() throws Exception {
+        var json = new com.fasterxml.jackson.databind.ObjectMapper();
+        var full = json.readTree("{\"rulebase\":[" + pageRules(0, 100) + "]}");
+        var nested = json.readTree("{\"rulebase\":[{\"uid\":\"section\",\"rulebase\":[" + pageRules(0, 100) + "]}]}");
+        var brief = json.readTree("{\"rulebase\":[" + pageRules(0, 99) + "]}");
+        assertTrue(CpPolicyParallelCollection.measured(3, full));
+        assertTrue(CpPolicyParallelCollection.measured(3, nested));
+        assertFalse(CpPolicyParallelCollection.measured(3, brief));
+        assertFalse(CpPolicyParallelCollection.measured(1, full)); // no hit counts
+        assertFalse(CpPolicyParallelCollection.measured(2, full)); // NAT
+        assertFalse(CpPolicyParallelCollection.measured(com.securityexpert.nexus.ui2.jobs.policy.CpPolicyGates.NAT_BY_UID, full));
+        assertFalse(CpPolicyParallelCollection.measured(com.securityexpert.nexus.ui2.jobs.policy.CpPolicyGates.OBJECT_BASE, full));
+    }
+
+    private final GateRegistryPort hitGates = key -> GateRegistryFixtureLoader.loadFromStream(
+        getClass().getResourceAsStream("/capabilities/gate_registry_fixture.yaml")).stream().filter(r -> r.key().equals(key)).toList();
+
+    /** A frozen clock: every page takes no time, so only the order of events decides the number of sessions. */
+    private CheckPointPolicyCollector withHits(int maximum, Function<String, ExecResult> answer) {
+        setup(maximum, answer);
+        return new CheckPointPolicyCollector(transport, hitGates, repository, Duration.ofHours(2), maximum, () -> 0L);
+    }
+    private ExecResult large(String command, int pageSize) {
+        if (!command.contains("show-access-rulebase")) return answer(command);
+        int offset = offset(command), to = Math.min(offset + pageSize, 4000);
+        return page("layer", offset, to, 4000, pageRules(offset, to), "");
+    }
+
+    @Test void eightSessionsAreReachedOnlyAfterTheBaselineAndReadTheSameAsOneSession() throws Exception {
+        var serial = withHits(1, command -> large(command, 100)).collect(run, request, () -> true).get(0);
+        reset(transport); opened.clear(); closed.clear(); reads.clear(); peak.set(0);
+        var done = new AtomicInteger();
+        var eight = new CountDownLatch(8);
+        var collector = withHits(8, command -> {
+            if (!command.contains("show-access-rulebase")) return answer(command);
+            assertTrue(command.endsWith(" show-hits true"));
+            if (done.get() < 12) { assertTrue(active.get() <= 4); assertTrue(opened.size() <= 4); }
+            int offset = offset(command);
+            if (offset >= 2000 && offset < 2800) { eight.countDown(); await(eight); }
+            var result = large(command, 100);
+            done.incrementAndGet();
+            return result;
+        });
+        var snapshots = new ArrayList<PolicySnapshot>();
+        String log = transcript(() -> snapshots.addAll(collector.collect(run, request, () -> true)));
+        var parallel = snapshots.get(0);
+        assertEquals(8, peak.get()); assertEquals(8, opened.size()); assertEquals(opened, closed); assertTrue(busy.isEmpty());
+        assertEquals(4000, rules(parallel).size()); assertTrue(parallel.failures().isEmpty());
+        assertEquals(serial.sections(), parallel.sections()); assertEquals(serial.objects(), parallel.objects());
+        assertTrue(log.contains("policy concurrency=8 previous=4 reason=RAMP"));
+        assertTrue(log.contains("policy concurrencySummary highest=8 pages="), log);
+    }
+
+    @Test void shortPagesNeverGiveABaseline() {
+        var collector = withHits(8, command -> large(command, 50));
+        var snapshot = collector.collect(run, request, () -> true).get(0);
+        assertEquals(4000, rules(snapshot).size()); assertTrue(snapshot.failures().isEmpty());
+        assertTrue(peak.get() <= 4, () -> "peak=" + peak.get()); assertTrue(opened.size() <= 4);
+        assertEquals(opened, closed);
+    }
+
+    @Test void cancellationWithEightReadsInFlightClosesAllSessions() {
+        var cancelled = new AtomicBoolean();
+        var eight = new CountDownLatch(8);
+        var cancellationSet = new CountDownLatch(1);
+        var collector = withHits(8, command -> {
+            if (command.contains("show-access-rulebase") && offset(command) >= 2000) {
+                eight.countDown(); await(eight);
+                cancelled.set(true); cancellationSet.countDown(); await(cancellationSet);
+            }
+            return large(command, 100);
+        });
+        try (var scope = new JobCancellationScope(cancelled::get)) {
+            var failure = assertThrows(PolicyCollectionTrace.Failure.class, () -> collector.collect(run, request, () -> true));
+            assertTrue(failure.getMessage().endsWith(": CANCELLED"), failure.getMessage());
+        }
+        assertEquals(8, peak.get()); assertEquals(8, opened.size()); assertEquals(opened, closed); assertTrue(busy.isEmpty());
+        assertTrue(reads.stream().filter(c -> c.contains("show-access-rulebase")).noneMatch(c -> offset(c) >= 2800));
     }
 }

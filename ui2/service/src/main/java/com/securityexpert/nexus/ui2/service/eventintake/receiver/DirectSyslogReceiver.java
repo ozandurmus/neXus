@@ -71,7 +71,11 @@ public final class DirectSyslogReceiver {
         NOT_ALLOWLISTED,
         NOT_EVALUABLE,
         VENDOR_MISMATCH,
-        RECORD_FAILED;
+        RECORD_FAILED,
+        /** A publish of a session, stored; it starts nothing. */
+        PUBLISH_MESSAGE,
+        /** One object change of a session, taken in with its session; it starts nothing. */
+        CHANGE_MESSAGE;
 
         public boolean accepted() {
             return this == ACCEPTED;
@@ -220,7 +224,7 @@ public final class DirectSyslogReceiver {
         }
         synchronized (this) {
             Instant now = clock.instant();
-            if ((outcome == ReceiveOutcome.ACCEPTED || outcome == ReceiveOutcome.DUPLICATE) && pending.dedupeKey != null) {
+            if (outcome != ReceiveOutcome.RECORD_FAILED && pending.dedupeKey != null) {
                 remember(pending.dedupeKey, now);
             }
             return count(source, outcome, now);
@@ -377,8 +381,10 @@ public final class DirectSyslogReceiver {
         if (dedupeKey != null && seenRecently(dedupeKey, now)) {
             return Pending.done(ReceiveOutcome.DUPLICATE);
         }
+        Instant eventTime = parsed.session() == null ? null : SyslogEventAllowlistParser.eventInstant(parsed.deviceEventTime());
         return new Pending(null,
-                new DirectSyslogIntakeRecord(sourceId, source.vendor(), eventClass, eventOutcome, dedupeKey, now),
+                new DirectSyslogIntakeRecord(sourceId, source.vendor(), eventClass, eventOutcome, dedupeKey, now,
+                        parsed.session(), eventTime),
                 dedupeKey);
     }
 
@@ -394,7 +400,15 @@ public final class DirectSyslogReceiver {
         if (result == null) {
             return ReceiveOutcome.RECORD_FAILED;
         }
-        return result == IntakeSink.RecordResult.DUPLICATE ? ReceiveOutcome.DUPLICATE : ReceiveOutcome.ACCEPTED;
+        if (result == IntakeSink.RecordResult.DUPLICATE) {
+            return ReceiveOutcome.DUPLICATE;
+        }
+        // ACCEPTED keeps its meaning (an install, commit or push event); publish and change frames have their own words.
+        return switch (pending.intakeRecord.eventClass()) {
+            case POLICY_PUBLISHED -> ReceiveOutcome.PUBLISH_MESSAGE;
+            case POLICY_CHANGE -> ReceiveOutcome.CHANGE_MESSAGE;
+            default -> ReceiveOutcome.ACCEPTED;
+        };
     }
 
     private boolean seenRecently(String dedupeKey, Instant now) {

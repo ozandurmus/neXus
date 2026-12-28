@@ -385,6 +385,51 @@ public final class PolicyController {
             } catch (IllegalArgumentException invalid) { return error(HttpStatus.BAD_REQUEST); }
         });
     }
+    /** The stored inventory of the Excel file's second sheet; absent only where a test builds the controller without it (the route is then 503). */
+    private volatile PolicyRulesXlsx.Evidence networkEvidence;
+    @org.springframework.beans.factory.annotation.Autowired
+    public void setNetworkEvidence(
+            org.springframework.beans.factory.ObjectProvider<com.securityexpert.nexus.ui2.persistence.device.inventory.DeviceInventoryRepository> inventory,
+            org.springframework.beans.factory.ObjectProvider<com.securityexpert.nexus.ui2.persistence.device.DeviceRepository> devices) {
+        var runs = inventory.getIfAvailable();
+        var repository = devices.getIfAvailable();
+        if (runs != null && repository != null) setNetworkEvidence(new PolicyRulesXlsx.Evidence(runs::findLatestRuns, repository::listAll));
+    }
+    void setNetworkEvidence(PolicyRulesXlsx.Evidence evidence) { this.networkEvidence = evidence; }
+
+    /**
+     * The same rules as {@code rules.csv} (same parameters, validation and cap) as an Excel file with a second sheet of the
+     * networks behind the policy's firewalls. The file holds real names and addresses, so the masked persona is refused.
+     */
+    @GetMapping("/api/v2/policy/policies/{id}/rules.xlsx")
+    public ResponseEntity<?> rulesXlsx(@PathVariable String id, @RequestParam(defaultValue = "") String q,
+            @RequestParam(defaultValue = "") String hitFilter, @RequestParam(name = "days", required = false) Integer requestedDays,
+            @RequestParam(defaultValue = "") String sort, @RequestParam(defaultValue = "") String order,
+            @RequestParam(defaultValue = "") String logState, @RequestParam(defaultValue = "false") boolean contents, HttpServletRequest request) {
+        if (PrivacyMaskingResponseBodyAdvice.isReplayViewer(request))
+            return ResponseEntity.status(HttpStatus.FORBIDDEN).cacheControl(CacheControl.noStore()).body(Map.of("error", "READ_ONLY_PERSONA"));
+        int days = unusedDays(requestedDays);
+        if (!Set.of("", "never", "inactive").contains(hitFilter) || days < 1 || days > 36500 || q.length() > 1000
+                || !PolicyQueryService.validRuleSort(sort, order) || !PolicyQueryService.validLogState(logState)) return error(HttpStatus.BAD_REQUEST);
+        var evidence = networkEvidence;
+        if (evidence == null) return error(HttpStatus.SERVICE_UNAVAILABLE);
+        return heavy.run(() -> {
+            try {
+                return policies.find(id).<ResponseEntity<?>>map(s -> {
+                    var table = ledger == null ? policies.rulesTable(s, q, hitFilter, days, sort, order, null, logState, contents)
+                        : policies.rulesTable(s, q, hitFilter, days, sort, order, ids -> ledger.rulesForPolicy(id, ids), logState, contents);
+                    var dates = RuleReferenceDates.of(s, () -> policies.ruleHistory(s));
+                    var file = PolicyRulesXlsx.workbook(table, PolicyRulesXlsx.networks(s.metadata(), evidence), dates);
+                    var response = ResponseEntity.ok().cacheControl(CacheControl.noStore())
+                        .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=\"" + PolicyRulesXlsx.fileName(s.metadata().name()) + "\"")
+                        .contentType(MediaType.parseMediaType("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"));
+                    if (table.capped()) response.header("X-Rows-Capped", "true");
+                    if (file.cellsCut()) response.header("X-Cells-Cut", "true");
+                    return response.body(file.body());
+                }).orElseGet(() -> error(HttpStatus.NOT_FOUND));
+            } catch (IllegalArgumentException invalid) { return error(HttpStatus.BAD_REQUEST); }
+        });
+    }
     /** One download of all policies at a time: it holds a heavy permit for as long as the client reads. */
     private final java.util.concurrent.Semaphore exportingAll = new java.util.concurrent.Semaphore(1);
 
@@ -424,9 +469,10 @@ public final class PolicyController {
     }
     @GetMapping("/api/v2/policy/devices")
     public ResponseEntity<?> catalog() {
-        var catalog = policies.catalog();
+        var local = policies.localSnapshots();
+        var catalog = policies.catalog(local);
         var devices = catalog.stream().flatMap(p -> p.targets().stream()).distinct().toList();
-        var views = policies.catalogViews();
+        var views = policies.catalogViews(local);
         // after the views: reading the catalog is what tells the counting which snapshot versions are current
         var distinctRules = policies.distinctRules();
         return ok(new PolicyResponse(Map.of("policies", views, "distinctRules", distinctRules,

@@ -25,11 +25,44 @@ class EventIntakeRetentionTest {
         final List<Instant> scopeCutoffs = new ArrayList<>();
         int eventsLeft;
         int scopesLeft;
+        int changesLeft;
+        int sessionsLeft;
+        final List<String> publishCalls = new ArrayList<>();
+
+        private int take(int removed, boolean changes) {
+            publishCalls.add(changes ? "changes" : "sessions");
+            if (changes) {
+                changesLeft -= removed;
+            } else {
+                sessionsLeft -= removed;
+            }
+            return removed;
+        }
         boolean eventsFail;
 
         @Override
         public Stored record(EventRecord event, KillSwitchState killSwitch) {
             throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public Stored recordChange(ChangeRecord change) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public java.util.Optional<PublishSession> publishSession(String sourceId, String sessionUid) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public int deletePublishChangesBefore(Instant cutoff, int limit) {
+            return take(Math.min(limit, changesLeft), true);
+        }
+
+        @Override
+        public int deletePublishSessionsBefore(Instant cutoff, int limit) {
+            return take(Math.min(limit, sessionsLeft), false);
         }
 
         @Override
@@ -59,6 +92,18 @@ class EventIntakeRetentionTest {
 
     private static EventIntakeRetention retention(FakeStore store, boolean enabled) {
         return new EventIntakeRetention(store, Clock.fixed(NOW, ZoneOffset.UTC), enabled);
+    }
+
+    @Test
+    void thePublishSessionsGoWithTheSameCutoffChangesFirst() {
+        FakeStore store = new FakeStore();
+        store.changesLeft = EventIntakeRetention.BATCH + 3;
+        store.sessionsLeft = 2;
+        var pass = retention(store, true).pass();
+        assertEquals(2, pass.publishSessions());
+        assertEquals(0, pass.failures());
+        assertEquals(0, store.changesLeft);
+        assertEquals(java.util.List.of("changes", "changes", "sessions"), store.publishCalls);
     }
 
     @Test

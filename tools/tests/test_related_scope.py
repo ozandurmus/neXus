@@ -36,6 +36,7 @@ paths:
 test_scopes:
   - {prefix: project/, kind: bookkeeping}
   - {prefix: tools/, kind: tools}
+  - {prefix: ui2/architecture-tests/, kind: architecture}
 """
 NOW = dt.datetime(2026, 12, 26, 12, 0, tzinfo=dt.timezone.utc)
 
@@ -140,18 +141,11 @@ def test_the_selection_never_runs_a_module_the_wide_set_leaves_out(repo):
     assert related_scope.select_paths(wide, repo.root, "base")["tasks"] == [":architecture-tests:test"]
 
 
-def test_added_and_changed_tests_run_and_a_changed_test_helper_is_a_shared_fixture(repo):
+def test_added_and_changed_tests_run(repo):
     repo.write(jpath("service", "test", "core.OtherTest"), java_test("core", "OtherTest", "int changed;"))
     repo.write(jpath("service", "test", "core.NewTest"), java_test("core", "NewTest"))
     repo.commit()
     assert names(repo.select()) == sorted(["NewTest", "OtherTest"] + ALWAYS)
-    repo.write(jpath("service", "test", "core.Helper"), "package x;\nclass Helper {}\n")
-    repo.commit()
-    repo.git("tag", "-f", "base")
-    repo.write(jpath("service", "test", "core.Helper"), "package x;\nclass Helper { int a; }\n")
-    repo.commit()
-    with pytest.raises(related_scope.Wide, match="shared test fixture"):
-        repo.select()
 
 
 def test_a_test_that_reads_a_source_by_name_a_migration_and_a_project_change_add_their_tests(repo):
@@ -177,6 +171,218 @@ def test_a_module_that_is_nearly_all_selected_runs_whole_and_nested_classes_are_
     assert ":engine:test" in selection["tasks"] and ":engine:test" not in selection["test_filters"]
     nested = BASE_PACKAGE + "core.NewTest"
     assert {nested, nested + "$*"} <= set(selection["test_filters"][":service:test"])
+
+
+# ---- ui2/test-support: compiled into every module's test sources -------------------------------------------------------
+
+def support(name):
+    return "ui2/test-support/java/com/securityexpert/nexus/ui2/testsupport/%s.java" % name
+
+
+def support_class(name, body=""):
+    return main_class("testsupport", name, body)
+
+
+def support_tree(repo):
+    """Sim <- Manager (test-support) <- Calls (module helper) <- CallsTest; committed and tagged as the base."""
+    repo.write(support("Sim"), support_class("Sim"))
+    repo.write(support("Manager"), support_class("Manager", "Sim sim;"))
+    repo.write(support("Other"), support_class("Other"))
+    uses = ["testsupport.Sim"], ["testsupport.Manager"], ["testsupport.Other"]
+    repo.write(jpath("service", "test", "core.ChangedTest"), java_test("core", "ChangedTest", "Sim s;", uses[0]))
+    repo.write(jpath("engine", "test", "engine.Engine0Test"), java_test("engine", "Engine0Test", "Manager m;", uses[1]))
+    repo.write(jpath("service", "test", "core.Calls"),
+               "package %score;\nimport %stestsupport.Manager;\nclass Calls { Manager m; }\n" % ((BASE_PACKAGE,) * 2))
+    repo.write(jpath("service", "test", "core.UserTest"), java_test("core", "UserTest", "Calls c;"))
+    repo.write(jpath("service", "test", "core.OtherTest"), java_test("core", "OtherTest", "Other o;", uses[2]))
+    repo.commit()
+    repo.git("tag", "-f", "base")
+
+
+def changed_sim(repo, **kwargs):
+    repo.write(support("Sim"), support_class("Sim", "int a;"))
+    repo.commit()
+    return repo.select(scope="full", tasks=(), **kwargs)
+
+
+def test_a_changed_support_class_selects_the_tests_of_every_module_that_reach_it(repo):
+    support_tree(repo)
+    selection = changed_sim(repo, frontend=False)
+    assert names(selection) == sorted(["ChangedTest", "UserTest"] + ALWAYS)       # through Manager, then through Calls
+    assert names(selection, ":engine:test") == ["Engine0Test"]                     # OtherTest and Engine1Test do not reach it
+    assert ":integration-tests:testClasses" in selection["compile"]                # it compiles the directory too
+    assert ":engine:testClasses" in selection["compile"]
+
+
+def test_a_support_change_does_not_widen_the_frontend(repo):
+    support_tree(repo)
+    repo.write("ui2/frontend/src/Panel.tsx", "export const Panel = 2;\n")
+    selection = changed_sim(repo)
+    assert selection["vitest_related"] == [] and "tests/Panel.test.tsx" in selection["vitest_files"]
+    assert "tests/Other.test.tsx" not in selection["vitest_files"]
+
+
+@pytest.mark.parametrize("path,text,why", [
+    (support("package-info"), "package x;\n", "package-level"),
+    ("ui2/test-support/java/com/securityexpert/nexus/ui2/testsupport/data.json", "{}\n", "no related rule knows"),
+    (support("Unused"), "package x;\nclass Unused {}\n", "no test names"),
+    (support("Sim"), "class Sim { @Test void works() {} }\n", "holds tests"),
+    (support("Sim"), "@Generated class Sim {}\n", "generated code"),
+])
+def test_a_support_change_whose_reach_cannot_be_determined_is_wide(repo, path, text, why):
+    support_tree(repo)
+    repo.write(path, text)
+    repo.commit()
+    with pytest.raises(related_scope.Wide, match=why):
+        repo.select()
+
+
+@pytest.mark.parametrize("path,text", [
+    (jpath("service", "test", "core.Loader"), 'class Loader { String n = "%stestsupport.Sim"; }\n' % BASE_PACKAGE),
+    ("ui2/service/src/test/resources/META-INF/services/a.Spi", BASE_PACKAGE + "testsupport.Sim\n"),
+])
+def test_a_support_class_named_in_a_string_or_a_service_file_is_wide(repo, path, text):
+    support_tree(repo)
+    repo.write(path, text)
+    repo.commit()
+    repo.git("tag", "-f", "base")
+    with pytest.raises(related_scope.Wide, match="reflection or a service loader"):
+        changed_sim(repo)
+
+
+def test_a_deleted_or_renamed_support_class_is_wide(repo):
+    support_tree(repo)
+    (repo.root / support("Other")).rename(repo.root / support("Renamed"))
+    repo.commit()
+    with pytest.raises(related_scope.Wide, match="deleted or renamed shared test class"):
+        repo.select()
+
+
+def test_a_support_class_used_by_more_tests_than_the_limit_is_wide(repo, monkeypatch):
+    support_tree(repo)
+    monkeypatch.setattr(related_scope, "MAX_TEST_CLASSES", 2)
+    with pytest.raises(related_scope.Wide, match="used by more than 2"):
+        changed_sim(repo)
+
+
+def test_a_support_readme_adds_only_the_tests_that_name_it(repo):
+    support_tree(repo)
+    repo.write("ui2/test-support/README.md", "x\n")
+    repo.commit()
+    assert names(repo.select(scope="full", tasks=())) == ALWAYS
+    repo.write(jpath("service", "test", "core.OtherTest"), java_test("core", "OtherTest", 'read("test-support/README.md");'))
+    repo.commit()
+    repo.git("tag", "-f", "base")
+    repo.write("ui2/test-support/README.md", "y\n")
+    repo.commit()
+    assert names(repo.select(scope="full", tasks=())) == sorted(["OtherTest"] + ALWAYS)
+
+
+# ---- a module's own test sources: the same walk, over what can see them ------------------------------------------------
+
+def helper(package, name, body="", head=""):
+    return "package %s%s;\n%sclass %s { %s }\n" % (BASE_PACKAGE, package, head, name, body)
+
+
+def helper_tree(repo):
+    """Fix <- Base (abstract) <- DeepTest and Fix <- Wrap <- UserTest in service; engine has a Fix of its own."""
+    repo.write(jpath("service", "test", "core.Fix"), helper("core", "Fix"))
+    repo.write(jpath("service", "test", "core.Wrap"), helper("core", "Wrap", "Fix fix;"))
+    repo.write(jpath("service", "test", "core.Base"), "package %score;\nabstract class Base { Fix fix; }\n" % BASE_PACKAGE)
+    repo.write(jpath("service", "test", "core.UserTest"), java_test("core", "UserTest", "Wrap w;"))
+    repo.write(jpath("service", "test", "deep.DeepTest"),
+               java_test("deep", "DeepTest", head="import %score.Base;\n" % BASE_PACKAGE).replace("{ @Test", "extends Base { @Test"))
+    repo.write(jpath("engine", "test", "core.Fix"), helper("core", "Fix"))
+    repo.write(jpath("engine", "test", "core.EngineUserTest"), java_test("core", "EngineUserTest", "Fix f;"))
+    repo.commit()
+    repo.git("tag", "-f", "base")
+
+
+def changed_fix(repo):
+    repo.write(jpath("service", "test", "core.Fix"), helper("core", "Fix", "int a;"))
+    repo.commit()
+    return repo.select(scope="full", tasks=(), frontend=False)
+
+
+def test_a_changed_module_helper_selects_the_tests_that_reach_it_in_its_module_only(repo):
+    helper_tree(repo)
+    selection = changed_fix(repo)
+    assert names(selection) == sorted(["DeepTest", "UserTest"] + ALWAYS)
+    assert ":engine:test" not in selection["tasks"]                 # its Fix is another class
+
+
+def test_a_test_directory_that_another_build_file_compiles_is_seen_there(repo):
+    repo.write("ui2/engine/build.gradle.kts", 'tasks.compileTestJava { source(fileTree("../legacy/src/test/java") '
+                                              '{ include("**/core/Fix.java", "**/core/LegacyTest.java") }) }\n')
+    repo.write(jpath("legacy", "test", "core.Fix"), helper("core", "Fix"))
+    repo.write(jpath("legacy", "test", "core.LegacyTest"), java_test("core", "LegacyTest", "int a;"))
+    repo.write(jpath("engine", "test", "core.TakerTest"), java_test("core", "TakerTest", "Fix f;"))
+    repo.commit()
+    repo.git("tag", "-f", "base")
+    repo.write(jpath("legacy", "test", "core.Fix"), helper("core", "Fix", "int a;"))
+    repo.write(jpath("legacy", "test", "core.LegacyTest"), java_test("core", "LegacyTest", "int b;"))
+    repo.commit()
+    selection = repo.select(scope="full", tasks=(), frontend=False)
+    assert names(selection, ":engine:test") == ["LegacyTest", "TakerTest"]
+
+
+def test_a_changed_test_that_other_tests_use_selects_them(repo):
+    repo.write(jpath("service", "test", "core.ThirdTest"), java_test("core", "ThirdTest", "OtherTest.sample();"))
+    repo.commit()
+    repo.git("tag", "-f", "base")
+    repo.write(jpath("service", "test", "core.OtherTest"), java_test("core", "OtherTest", "int changed;"))
+    repo.commit()
+    assert names(repo.select()) == sorted(["OtherTest", "ThirdTest"] + ALWAYS)
+
+
+def test_an_architecture_helper_needs_no_walk_because_the_suite_runs_whole(repo):
+    repo.write(jpath("architecture-tests", "test", "architecture.Rules"), helper("architecture", "Rules"))
+    repo.commit()
+    assert repo.select()["tasks"] == [":service:test", ":architecture-tests:test"]
+
+
+@pytest.mark.parametrize("path,text,why", [
+    (jpath("service", "test", "core.package-info"), "package x;\n", "package-level"),
+    (jpath("service", "test", "core.Unused"), helper("core", "Unused"), "no test names"),
+    (jpath("service", "test", "core.Fix"), "@Generated class Fix {}\n", "generated code"),
+    (jpath("service", "testFixtures", "core.Shared"), helper("core", "Shared"), "shared test fixture"),
+])
+def test_a_module_helper_whose_reach_cannot_be_determined_is_wide(repo, path, text, why):
+    helper_tree(repo)
+    repo.write(path, text)
+    repo.commit()
+    with pytest.raises(related_scope.Wide, match=why):
+        repo.select()
+
+
+@pytest.mark.parametrize("path,text", [
+    (jpath("service", "test", "core.Loader"), helper("core", "Loader", 'String n = "%score.Fix";' % BASE_PACKAGE)),
+    (jpath("engine", "test", "core.Loader"), helper("core", "Loader", 'String n = "%score/Wrap";'
+                                                     % BASE_PACKAGE.replace(".", "/"))),
+    ("ui2/service/src/test/resources/META-INF/services/a.Spi", BASE_PACKAGE + "core.Fix\n"),
+])
+def test_a_module_helper_or_its_user_named_in_a_string_or_a_service_file_is_wide(repo, path, text):
+    helper_tree(repo)
+    repo.write(path, text)
+    repo.commit()
+    repo.git("tag", "-f", "base")
+    with pytest.raises(related_scope.Wide, match="reflection or a service loader"):
+        changed_fix(repo)
+
+
+def test_a_deleted_or_renamed_module_helper_is_wide(repo):
+    helper_tree(repo)
+    (repo.root / jpath("engine", "test", "core.Fix")).rename(repo.root / jpath("engine", "test", "core.Renamed"))
+    repo.commit()
+    with pytest.raises(related_scope.Wide, match="deleted or renamed shared test class"):
+        repo.select()
+
+
+def test_a_module_helper_used_by_more_tests_than_the_limit_is_wide(repo, monkeypatch):
+    helper_tree(repo)
+    monkeypatch.setattr(related_scope, "MAX_TEST_CLASSES", 1)
+    with pytest.raises(related_scope.Wide, match="used by more than 1"):
+        changed_fix(repo)
 
 
 # ---- frontend ---------------------------------------------------------------------------------------------------------
@@ -365,6 +571,68 @@ def test_a_deleted_class_is_followed_only_when_nothing_mentions_it_any_more(repo
     repo.commit()
     selected = names(repo.select())
     assert {"UserTest", "FarTest"} <= set(selected) and "ThirdTest" not in selected     # User changed now: Far is one step
+
+
+# ---- a test resource of the architecture tests -------------------------------------------------------------------------
+
+TABLE = "ui2/architecture-tests/src/test/resources/module-role-grants/table-ownership.tsv"
+
+
+def table_tree(repo):
+    repo.write(TABLE, "a\n")
+    repo.commit()
+    repo.git("tag", "-f", "base")
+
+
+def test_an_architecture_resource_with_a_migration_and_a_class_is_related(repo):
+    table_tree(repo)
+    repo.write(TABLE, "a\nb\n")
+    repo.write("ui2/service/src/main/resources/db/migration/V7__x.sql", "-- table-ownership.tsv\nselect 1;\n")
+    repo.write(jpath("service", "main", "core.Changed"), main_class("core", "Changed", "int a;"))
+    repo.commit()
+    selection = repo.select()
+    assert ":architecture-tests:test" in selection["tasks"]
+    assert ":architecture-tests:test" not in selection["test_filters"]
+    assert {"ChangedTest", "StoreMigrationTest"} <= set(names(selection))
+
+
+@pytest.mark.parametrize("path", [TABLE, "ui2/architecture-tests/src/test/resources/new.allowlist"])
+def test_an_architecture_resource_changed_alone_is_related(repo, path):
+    table_tree(repo)
+    repo.write(path, "b\n")
+    repo.write(jpath("service", "test", "core.OtherTest"),
+               java_test("core", "OtherTest", 'read("x/%s");' % path.rsplit("/", 1)[1]))
+    repo.commit()
+    selection = repo.select(tasks=[":architecture-tests:test"])
+    assert selection["tasks"] == [":architecture-tests:test"] and not selection["test_filters"]
+    repo.git("tag", "-f", "base")
+    repo.write(path, "c\n")
+    repo.commit()
+    selection = repo.select()                                       # a unit test of another module that names it runs
+    assert "OtherTest" in names(selection) and ":architecture-tests:test" in selection["tasks"]
+    assert ":architecture-tests:test" not in selection["test_filters"]
+
+
+def test_a_deleted_architecture_resource_is_wide(repo):
+    table_tree(repo)
+    (repo.root / TABLE).unlink()
+    repo.commit()
+    with pytest.raises(related_scope.Wide, match="resource read by name"):
+        repo.select()
+
+
+@pytest.mark.parametrize("path,text", [
+    (jpath("service", "main", "core.Reader"), main_class("core", "Reader", 'String f = "table-ownership.tsv";')),
+    (jpath("engine", "main", "engine.Reader"), main_class("engine", "Reader", 'String d = "module-role-grants";')),
+    (jpath("service", "test", "core.Helper"), main_class("core", "Helper", 'String d = "module-role-grants";')),
+])
+def test_an_architecture_resource_named_by_a_non_test_source_outside_the_module_is_wide(repo, path, text):
+    repo.write(path, text)
+    table_tree(repo)
+    repo.write(TABLE, "b\n")
+    repo.commit()
+    with pytest.raises(related_scope.Wide, match="resource read by name"):
+        repo.select()
 
 
 # ---- the switch file and the nightly ----------------------------------------------------------------------------------

@@ -5,8 +5,10 @@ import java.net.URI;
 import java.net.URISyntaxException;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
@@ -20,7 +22,7 @@ import com.securityexpert.nexus.ui2.persistence.splunk.SplunkSettingsStore;
 
 /**
  * The Splunk integration card: address, user label, token, the Check Point index and source type, on/off, the connection test
- * and the certificate a Security Admin accepts before the token is ever sent. No answer holds the token or the credential
+ * and the certificates a Security Admin accepts before the token is ever sent. No answer holds the token or the credential
  * reference.
  */
 public final class SplunkConnectionService {
@@ -94,8 +96,8 @@ public final class SplunkConnectionService {
             lastTest.put("at", test.at().toString());
         }
         body.put("lastTest", lastTest);
-        Map<String, Object> accepted = null;
-        Map<String, Object> pending = null;
+        List<Map<String, Object>> accepted = new ArrayList<>();
+        List<Map<String, Object>> pending = new ArrayList<>();
         if (stored != null) {
             for (var entry : certificates.entries(stored.host(), stored.port())) {
                 Map<String, Object> row = new LinkedHashMap<>();
@@ -104,12 +106,11 @@ public final class SplunkConnectionService {
                 row.put("subject", entry.certificate().subjectCn());
                 row.put("issuer", entry.certificate().issuerCn());
                 row.put("notAfter", entry.certificate().notAfter().toString());
-                if ("ACTIVE".equals(entry.status())) accepted = row;
-                else pending = row;
+                ("ACTIVE".equals(entry.status()) ? accepted : pending).add(row);
             }
         }
-        body.put("acceptedCertificate", accepted);
-        body.put("pendingCertificate", pending);
+        body.put("acceptedCertificates", accepted);
+        body.put("pendingCertificates", pending);
         return body;
     }
 

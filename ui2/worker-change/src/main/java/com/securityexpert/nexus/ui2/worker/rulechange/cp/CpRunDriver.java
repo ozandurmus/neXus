@@ -24,6 +24,7 @@ import java.util.function.Function;
 import java.util.function.Supplier;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
+import com.securityexpert.nexus.ui2.platform.rulechange.RuleChangeLiveLines;
 import com.securityexpert.nexus.ui2.platform.rulechange.RuleChangeRequestLine;
 import com.securityexpert.nexus.ui2.platform.rulechange.RuleChangeVendor;
 import com.securityexpert.nexus.ui2.worker.rulechange.run.ApprovedJobs;
@@ -38,6 +39,7 @@ import com.securityexpert.nexus.ui2.worker.rulechange.run.RunStates.BatchStatus;
 import com.securityexpert.nexus.ui2.worker.rulechange.run.RunStates.RuleStatus;
 import com.securityexpert.nexus.ui2.worker.rulechange.run.RunStop;
 import com.securityexpert.nexus.ui2.worker.rulechange.run.VendorDriver;
+import com.securityexpert.nexus.ui2.worker.rulechange.run.WriteRecords;
 
 /**
  * The Check Point batch of {@code RULE_CHANGE_JOBS_CONTRACT} 6.2, and its part of 6.3: one domain, one session, one
@@ -52,9 +54,17 @@ public final class CpRunDriver implements VendorDriver {
     private static final String NOT_FOUND = "generic_err_object_not_found";
 
     private final CpConnector connector;
+    /** Absent: this driver runs no job that writes new rules. */
+    private final WriteRecords writes;
 
     public CpRunDriver(CpConnector connector) {
         this.connector = Objects.requireNonNull(connector, "connector");
+        this.writes = null;
+    }
+
+    public CpRunDriver(CpConnector connector, WriteRecords writes) {
+        this.connector = Objects.requireNonNull(connector, "connector");
+        this.writes = Objects.requireNonNull(writes, "writes");
     }
 
     @Override
@@ -69,12 +79,22 @@ public final class CpRunDriver implements VendorDriver {
             case ENABLE -> C4;
             case DELETE -> C5;
             case CREATE -> C6;
+            // The lines of a write job are those of its approval ({@link VendorDriver#lines(ApprovedJobs.ApprovedJob)}).
+            case WRITE -> throw new IllegalArgumentException("a write job names its own lines");
+            case TAKE_BACK -> throw new IllegalArgumentException("a take back names its own lines");
         };
         return List.of(C1, C2, write, C7);
     }
 
     @Override
     public VendorRun open(RunFrame frame) {
+        if (frame.job().write().isPresent() || frame.job().takeBack().isPresent()) {
+            if (writes == null) {
+                throw new IllegalStateException("no records for a job that writes new rules");
+            }
+            return frame.job().write().isPresent() ? new CpWriteRun(connector, writes, frame)
+                    : new CpTakeBackRun(connector, writes, frame);
+        }
         return new Run(frame);
     }
 
@@ -190,8 +210,10 @@ public final class CpRunDriver implements VendorDriver {
             Signed signed = signIn(batch, true, false);
             for (RuleCopies.RuleCopy copy : ordered(copies)) {
                 Compared result = Compared.NOT_READ;
+                Reply<CpRule> seen = null;
                 if (action != ApprovedJobs.Action.CREATE || created.containsKey(copy.ruleUid())) {
                     Reply<CpRule> now = read(signed, copy, false);
+                    seen = now;
                     if (now instanceof Reply.Accepted<CpRule> || notThere(now)) {
                         result = wanted(now, copy) ? Compared.WANTED_STATE
                                 : asCopied(now, copy) ? Compared.EARLIER_STATE : Compared.NEITHER;
@@ -203,7 +225,9 @@ public final class CpRunDriver implements VendorDriver {
                         frame.tell("check the lock of the rule", copy.ruleName(), "locked by another session");
                     }
                 }
-                frame.compared(batch.number(), copy, result);
+                if (frame.compared(batch.number(), copy, result)) {
+                    provenContent(batch, copy, seen);
+                }
             }
             signOut(signed);
         }
@@ -492,22 +516,28 @@ public final class CpRunDriver implements VendorDriver {
             Step step;
             String operation;
             Supplier<Reply<Optional<CpRule>>> request;
+            List<String> warnings = new ArrayList<>();
             switch (action) {
                 case DISABLE -> {
                     step = Step.RULE_DISABLE;
                     operation = "disable the rule";
-                    request = () -> changed(client.disableRule(session, layer, uid, wantedText(copy)));
+                    request = () -> changed(client.disableRule(session, layer, uid, wantedText(copy)),
+                            warnings);
                 }
                 case ENABLE -> {
                     step = Step.RULE_ENABLE;
                     operation = "enable the rule";
-                    request = () -> changed(client.enableRule(session, layer, uid, wantedText(copy)));
+                    request = () -> changed(client.enableRule(session, layer, uid, wantedText(copy)),
+                            warnings);
                 }
                 case DELETE -> {
                     step = Step.RULE_DELETE;
                     operation = "delete the rule";
                     request = () -> switch (reply(client.deleteRule(session, layer, uid))) {
-                        case Reply.Accepted<CpRuleChangeClient.Done> done -> new Reply.Accepted<>(Optional.empty());
+                        case Reply.Accepted<CpRuleChangeClient.Done> done -> {
+                            warnings.addAll(done.value().warnings());
+                            yield new Reply.Accepted<>(Optional.empty());
+                        }
                         case Reply.Refused<CpRuleChangeClient.Done> no -> new Reply.Refused<>(no.code());
                         case Reply.Unclear<CpRuleChangeClient.Done> lost -> new Reply.Unclear<>(lost.reason());
                         case Reply.NotSent<CpRuleChangeClient.Done> not -> new Reply.NotSent<>(not.reason());
@@ -523,13 +553,16 @@ public final class CpRunDriver implements VendorDriver {
                                 : "NO_NEIGHBOUR_TO_PLACE_IT_BY");
                         return false;
                     }
-                    request = () -> changed(client.addRule(session, layer, position.get(), stored.get()));
+                    request = () -> changed(client.addRule(session, layer, position.get(), stored.get()), warnings);
                 }
             }
             Reply<Optional<CpRule>> reply = frame.change(key(batch, uid, step), operation, copy.ruleName(), request,
                     now -> action == ApprovedJobs.Action.CREATE ? now.map(CpRule::uid).orElse("") : "");
             switch (reply) {
                 case Reply.Accepted<Optional<CpRule>> accepted -> {
+                    if (!warnings.isEmpty()) {
+                        warned(batch, copy, warnings);
+                    }
                     written(batch, copy, accepted.value());
                     return true;
                 }
@@ -568,6 +601,19 @@ public final class CpRunDriver implements VendorDriver {
                     throw RunStop.unclear("RULE_WRITE_UNCLEAR");
                 }
             }
+        }
+
+        /**
+         * A warned change is refused like any rule, but it stands in our unpublished session and one change of a session
+         * cannot be undone alone: the session is discarded and nothing of it is published.
+         */
+        private void warned(ApprovedBatch batch, RuleCopies.RuleCopy copy, List<String> warnings) {
+            unpublished.put(copy.ruleUid(), copy);
+            rule(batch, copy.ruleUid(), RuleStatus.REFUSED, "REFUSED_MANAGER_WARNED");
+            frame.tell("change the rule", copy.ruleName(), "refused: MANAGER_WARNED");
+            frame.note(RuleChangeLiveLines.MANAGER_WARNING + String.join("; ", warnings));
+            frame.note("the manager answered with a warning; a warning is never passed over; nothing is published");
+            throw RunStop.stopped("MANAGER_WARNED");
         }
 
         private void written(ApprovedBatch batch, RuleCopies.RuleCopy copy, Optional<CpRule> now) {
@@ -892,20 +938,26 @@ public final class CpRunDriver implements VendorDriver {
         };
     }
 
-    private static Reply<Optional<CpRule>> changed(CpResult<CpRule> result) {
+    /** The rule of a change's answer; what the same answer said against the change goes into {@code warnings}. */
+    private static Reply<Optional<CpRule>> changed(CpResult<CpRuleChangeClient.Changed> result, List<String> warnings) {
         return switch (reply(result)) {
-            case Reply.Accepted<CpRule> accepted -> new Reply.Accepted<>(Optional.of(accepted.value()));
-            case Reply.Refused<CpRule> refused -> new Reply.Refused<>(refused.code());
-            case Reply.Unclear<CpRule> unclear -> new Reply.Unclear<>(unclear.reason());
-            case Reply.NotSent<CpRule> notSent -> new Reply.NotSent<>(notSent.reason());
+            case Reply.Accepted<CpRuleChangeClient.Changed> accepted -> {
+                warnings.addAll(accepted.value().warnings());
+                yield new Reply.Accepted<>(Optional.of(accepted.value().rule()));
+            }
+            case Reply.Refused<CpRuleChangeClient.Changed> refused -> new Reply.Refused<>(refused.code());
+            case Reply.Unclear<CpRuleChangeClient.Changed> unclear -> new Reply.Unclear<>(unclear.reason());
+            case Reply.NotSent<CpRuleChangeClient.Changed> notSent -> new Reply.NotSent<>(notSent.reason());
         };
     }
 
-    private static <T> Reply<T> reply(CpResult<T> result) {
+    static <T> Reply<T> reply(CpResult<T> result) {
         return switch (result) {
             case CpResult.Accepted<T> accepted -> new Reply.Accepted<>(accepted.value());
+            // A refusal of a value also says which field of our request it was, so that a person need not guess.
             case CpResult.Refused<T> refused -> refused.sent()
-                    ? new Reply.Refused<>(refused.code()) : new Reply.NotSent<>(refused.code());
+                    ? new Reply.Refused<>(refused.code().startsWith("generic_err_invalid_parameter")
+                            ? refused.code() + CpStoredRule.namedField(refused.message()) : refused.code()) : new Reply.NotSent<>(refused.code());
             case CpResult.Unclear<T> unclear -> new Reply.Unclear<>(unclear.reason());
         };
     }

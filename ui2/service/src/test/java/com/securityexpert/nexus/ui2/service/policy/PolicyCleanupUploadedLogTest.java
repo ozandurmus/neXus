@@ -717,6 +717,20 @@ class PolicyCleanupUploadedLogTest {
     }
 
     @Test
+    void theEntryLimitOfTheShownResultMustBeSentAgain() {
+        String id = current.metadata().id();
+        String keys = ",\"maxEntries\":\"1\"";
+        var admin = controller(service, RoleToken.SECURITY_ADMIN);
+        String shown = (String) ((PolicyResponse) admin.tighten(id, request(false, keys)).getBody()).body().get("resultSha256");
+        String chosen = ",\"choice\":\"SEVERAL\",\"positions\":\"1,2\",\"reason\":\"" + REASON + "\",\"resultSha256\":\"" + shown + "\"";
+        var without = admin.sendToCleanup(id, request(false, chosen));
+        assertEquals("RESULT_CHANGED", ((Map<?, ?>) without.getBody()).get("code"));
+        assertTrue(choices.stored.isEmpty() && runs.runs.isEmpty());
+        var created = admin.sendToCleanup(id, request(false, chosen + keys));
+        assertEquals(201, created.getStatusCode().value(), String.valueOf(created.getBody()));
+    }
+
+    @Test
     void theRouteNeedsBothPermissionsAndTheSwitch() {
         String id = current.metadata().id();
         String chosen = ",\"choice\":\"SEVERAL\",\"positions\":\"1,2\",\"reason\":\"" + REASON + "\"";

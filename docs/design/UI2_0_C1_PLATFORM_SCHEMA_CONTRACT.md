@@ -884,3 +884,14 @@ together with the detector gap that hides it:
 `tools/tests/test_contract_authority_status.py::_classify` matches the token
 `FROZEN` inside the phrase "NOT frozen" and therefore classifies that document
 as frozen, so no citation of it is currently flagged in either direction.
+
+## Amendment (2026-12-28) — a device read is audited by its differences
+
+PO decision 2026-12-28 (`PO_DECISION_RECORD_2026_12_28_STORAGE_GROWTH.md` section 2). This narrows §3.5 "Mechanism" for
+three tables and one operation only; the clause itself is unchanged for every other table and operation.
+
+For `device_route`, `device_interface` and `device_interface_address`, the INSERT of a device read (actions
+`inventory_completed`, `nxos_switch_read`, `cisco_router_read`) is covered by the difference rows: the same transaction
+writes `device_inventory_change`, whose `AFTER INSERT OR UPDATE OR DELETE` trigger writes one `audit_log` row per
+difference. The INSERT writes its own audit row when the action is another one, when the transaction did not record the
+differences, or without audit context (which fails closed as before). UPDATE and DELETE keep their triggers.

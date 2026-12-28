@@ -5,9 +5,10 @@ import java.util.Locale;
 import com.securityexpert.nexus.ui2.platform.ActionClass;
 
 /**
- * The request lines of {@code RULE_CHANGE_JOBS_CONTRACT} 7, as identifiers only. The request text lives in the two vendor
+ * The request lines of {@code RULE_CHANGE_JOBS_CONTRACT} 7 and of {@code RULE_CHANGE_JOBS_CONTRACT_V2} 3 (W1-W10, the
+ * job that writes new rules on Check Point), as identifiers only. The request text lives in the two vendor
  * clients. A line runs only when the gate registry holds one signed-off row under {@link #gateId()} for it; the 16 rows of
- * the lines the Product Owner approved on 2026-12-26 are written by V469.
+ * the lines the Product Owner approved on 2026-12-26 are written by V469, those approved on 2026-12-27 by V474.
  */
 public enum RuleChangeRequestLine {
     P1(RuleChangeVendor.PALO_ALTO, false),
@@ -25,7 +26,17 @@ public enum RuleChangeRequestLine {
     C4(RuleChangeVendor.CHECK_POINT, true),
     C5(RuleChangeVendor.CHECK_POINT, true),
     C6(RuleChangeVendor.CHECK_POINT, true),
-    C7(RuleChangeVendor.CHECK_POINT, true);
+    C7(RuleChangeVendor.CHECK_POINT, true),
+    W1(RuleChangeVendor.CHECK_POINT, false),
+    W2(RuleChangeVendor.CHECK_POINT, false),
+    W3(RuleChangeVendor.CHECK_POINT, true),
+    W4(RuleChangeVendor.CHECK_POINT, true),
+    W5(RuleChangeVendor.CHECK_POINT, true),
+    W6(RuleChangeVendor.CHECK_POINT, true),
+    W7(RuleChangeVendor.CHECK_POINT, true),
+    W8(RuleChangeVendor.CHECK_POINT, true),
+    W9(RuleChangeVendor.CHECK_POINT, true),
+    W10(RuleChangeVendor.CHECK_POINT, false);
 
     private final RuleChangeVendor vendor;
     private final boolean write;

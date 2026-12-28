@@ -19,13 +19,22 @@ public interface EventIntakeReceiverStore {
     String SOURCE_ADD_ACTION = "event_intake_source_add";
     /** The audit action id of {@link #removeSource}. */
     String SOURCE_REMOVE_ACTION = "event_intake_source_remove";
+    /** The audit action id of {@link #bindSource}. */
+    String SOURCE_BIND_ACTION = "event_intake_source_bind";
 
     /** The stored listener setting; {@code transport} and {@code port} are both null for an explicit "do not listen". */
     record ListenerRow(String transport, Integer port, String reason, String updatedBy, Instant updatedAt) {
     }
 
-    /** One enrolled source. {@code sourceAddress} is the stored host address text; it never leaves the service unmasked for aiview. */
-    record SourceRow(String sourceId, String vendor, String sourceAddress, String domainLabel, String createdBy, Instant createdAt) {
+    /**
+     * One enrolled source. {@code sourceAddress} is the stored host address text; it never leaves the service unmasked for
+     * aiview. {@code managerDeviceId} and {@code managerDomainRef} are the binding (V478), both null when not bound.
+     */
+    record SourceRow(String sourceId, String vendor, String sourceAddress, String domainLabel, String createdBy, Instant createdAt,
+            String managerDeviceId, String managerDomainRef) {
+        public SourceRow(String sourceId, String vendor, String sourceAddress, String domainLabel, String createdBy, Instant createdAt) {
+            this(sourceId, vendor, sourceAddress, domainLabel, createdBy, createdAt, null, null);
+        }
     }
 
     /** Raised by {@link #addSource} when the id or the address is already enrolled. */
@@ -66,6 +75,17 @@ public interface EventIntakeReceiverStore {
      * @throws DuplicateSourceException when the id or the address is already enrolled
      */
     SourceRow addSource(String actorFingerprint, String sourceId, String vendor, String sourceAddress, String domainLabel, String reason);
+
+    /** {@link #addSource(String, String, String, String, String, String)} with the source's binding, in the same transaction. */
+    SourceRow addSource(String actorFingerprint, String sourceId, String vendor, String sourceAddress, String domainLabel,
+            String reason, String managerDeviceId, String managerDomainRef);
+
+    /**
+     * Sets or clears ({@code managerDeviceId} null) the binding of one source; the reason is written to the row, so the audit
+     * log carries it. No kill-switch row changes. Empty when no such source exists.
+     */
+    Optional<SourceRow> bindSource(String actorFingerprint, String sourceId, String managerDeviceId, String managerDomainRef,
+            String reason);
 
     /**
      * Removes one source (the removal reason is written to the row first, so the audit log carries it). Returns false when no

@@ -112,7 +112,7 @@ it("scrolls the content pane as the single scroll container and renders the rule
 });
 function mockFetchWithRulesCsv(csv: Response | (() => Response), result: PolicyPage = page) {
   const fetch = vi.fn(async (input: string, _init?: RequestInit) => {
-    if (input.includes("/rules.csv")) return typeof csv === "function" ? csv() : csv;
+    if (input.includes("/rules.csv") || input.includes("/rules.xlsx")) return typeof csv === "function" ? csv() : csv;
     const body = treeBody(input) ?? (input === "/api/v2/policy/sources" ? { sources: [{ sourceId: metadata.sourceId, sourceName: metadata.sourceName, vendor: metadata.vendor }], canCollect: false } : result);
     return new Response(JSON.stringify(body), { status: 200, headers: { "X-Nexus-Masked": "true" } });
   });
@@ -164,6 +164,21 @@ it("asks for the object contents only when 'names and contents' is chosen", asyn
   expect(String(fetch.mock.calls.find(([url]) => String(url).includes("/rules.csv"))![0])).toContain("&contents=true");
   expect(await screen.findByText(/Some contents cells were too long/)).toBeInTheDocument();
   vi.unstubAllGlobals();
+});
+it("downloads the Excel file for the same query and contents choice, under the server's file name", async () => {
+  const fetch = mockFetchWithRulesCsv(() => new Response("xlsx", { status: 200, headers: { "Content-Disposition": "attachment; filename=\"OBJ-POLICY-rules.xlsx\"" } }));
+  const download = stubDownload(); mount(); await navigate();
+  fireEvent.change(await screen.findByLabelText("Rule query"), { target: { value: "action='accept'" } });
+  await waitFor(() => expect(fetch.mock.calls.some(([url]) => String(url).includes("page=0&q=action%3D'accept'"))).toBe(true));
+  fireEvent.change(await screen.findByLabelText("CSV content"), { target: { value: "contents" } });
+  const button = await screen.findByRole("button", { name: "Export Excel" });
+  await waitFor(() => expect(button).toBeEnabled());
+  fireEvent.click(button);
+  await waitFor(() => expect(download.click).toHaveBeenCalledTimes(1));
+  const call = fetch.mock.calls.find(([url]) => String(url).includes("/rules.xlsx"))!;
+  expect(String(call[0])).toBe(`/api/v2/policy/policies/${metadata.id}/rules.xlsx?q=action%3D'accept'&contents=true`);
+  expect(call[1]).toEqual({ credentials: "include" });
+  expect((download.click.mock.contexts[0] as HTMLAnchorElement).download).toBe("OBJ-POLICY-rules.xlsx");
 });
 /** The smallest whole ZIP: an end record alone. */
 const zipBytes = () => new Uint8Array([0x50, 0x4b, 0x05, 0x06, ...new Array(18).fill(0)]);

@@ -38,6 +38,9 @@ class JooqEstateNameRepositoryTest {
                 String sql = context.sql().toLowerCase(Locale.ROOT);
                 statements.add(sql);
                 if (failOnTable != null && sql.contains(" from " + failOnTable + " ")) throw new SQLException("synthetic read failure");
+                if (sql.contains("grouping sets")) return new MockResult[] {new MockResult(0, DSL.using(SQLDialect.POSTGRES).newResult(
+                        DSL.field(DSL.name("context"), String.class), DSL.field(DSL.name("routing_context"), String.class),
+                        DSL.field(DSL.name("zone"), String.class)))};
                 var result = DSL.using(SQLDialect.POSTGRES).newResult(v);
                 result.add(DSL.using(SQLDialect.POSTGRES).newRecord(v).values("synthetic-name"));
                 return new MockResult[] {new MockResult(1, result)};
@@ -50,9 +53,13 @@ class JooqEstateNameRepositoryTest {
         }
     }
 
+    /** The policy history columns are read through their indexes (V476), the other principal columns directly. */
     private static boolean reads(Capture capture, String table, String column) {
-        return capture.statements.stream().anyMatch(s -> s.equals(
-                "select distinct " + column + " as v from " + table + " where " + column + " is not null"));
+        String expected = table.equals("policy_rule_history")
+                ? (column.equals("changed_by") ? JooqEstateNameRepository.CHANGED_BY_SQL
+                        : JooqEstateNameRepository.BEFORE_CHANGED_BY_SQL)
+                : "select distinct " + column + " as v from " + table + " where " + column + " is not null";
+        return capture.statements.stream().anyMatch(s -> s.equals(expected.toLowerCase(Locale.ROOT)));
     }
 
     @Test
@@ -87,6 +94,18 @@ class JooqEstateNameRepositoryTest {
             issued.add(column);
         }
         assertEquals(issued, JooqEstateNameRepository.userColumns());
+    }
+
+    @Test
+    void userNamesReadOnlyThePrincipalColumnsAndGiveTheUserValuesOfTheFlatRead() {
+        Capture flat = new Capture(null);
+        var users = new JooqEstateNameRepository(flat).flatNames().stream()
+                .filter(n -> n.category() == JooqEstateNameRepository.Category.USER)
+                .map(JooqEstateNameRepository.FlatName::value).toList();
+        Capture only = new Capture(null);
+        assertEquals(users, new JooqEstateNameRepository(only).userNames());
+        assertEquals(JooqEstateNameRepository.userColumns().size(), only.statements.size());
+        assertFalse(only.statements.stream().anyMatch(s -> s.contains("device_interface")));
     }
 
     @Test

@@ -1,13 +1,15 @@
 import { useRef, useState } from "react";
 import { Alert, Box, Button, Dialog, DialogActions, DialogContent, DialogTitle, Table, TableBody, TableCell, TableHead, TableRow, TextField, Typography } from "@mui/material";
-import { previewRuleWrite, type RuleWriteEntry, type RuleWriteLevel, type RuleWritePreview, type RuleWriteRule } from "../../auth/adminApi";
+import { createRuleWriteJob, previewRuleWrite, type RuleWriteEntry, type RuleWriteLevel, type RuleWritePreview, type RuleWriteRule } from "../../auth/adminApi";
+import { navigateTo } from "../../app-shell/urlParams";
 import { formatStamp, relativeAge } from "../../ui-kit/time";
 import { m3 } from "../../theme/m3Theme";
 import { isPolicyBusy, POLICY_BUSY_MESSAGE } from "./policyBusy";
 
 /**
  * "Write these rules": what writing the ticked rules of one narrowing level would do (PO decision 2026-12-27, policy editing engine).
- * A page only: the file is computed again on the server, nothing is stored or sent to a manager, and the write button stays off.
+ * The file is computed again on the server and nothing is sent to a manager. The write button makes the rule change job from the
+ * same upload and opens its page, where a person approves it.
  */
 const LEVEL_NAMES: Readonly<Record<RuleWriteLevel, string>> = { EXACT: "Exact", EXACT_CLEAN: "Exact without noise", PRACTICAL: "Practical", FEWEST: "Fewest rules" };
 const NUMBER = /^[A-Za-z0-9_/.:-]{1,40}$/;
@@ -168,41 +170,88 @@ function WriteDialog({ choice, onClose }: { readonly choice: WriteChoice; readon
   const { policy, ruleId, file, mapping, level, positions, total, resultSha256, collectedAt } = choice;
   const [number, setNumber] = useState(""), [busy, setBusy] = useState(false), [error, setError] = useState("");
   const [preview, setPreview] = useState<RuleWritePreview | null>(null);
+  const [making, setMaking] = useState(false), [refused, setRefused] = useState("");
   const asking = useRef(false);
   const fits = NUMBER.test(number);
   const show = async () => {
     if (asking.current || !fits) return;
     asking.current = true;
-    setBusy(true); setError(""); setPreview(null);
+    setBusy(true); setError(""); setRefused(""); setPreview(null);
     try {
       const answer = await previewRuleWrite(policy, ruleId, file, mapping, { level, positions, requestNumber: number, resultSha256 });
       if (readable(answer)) setPreview(answer); else setError("The answer could not be read.");
     } catch (failure) { setError(failureWords(failure)); }
     finally { asking.current = false; setBusy(false); }
   };
+  const why = whyNotWritable(preview);
+  const write = async () => {
+    if (asking.current || why.length > 0) return;
+    asking.current = true;
+    setMaking(true); setRefused("");
+    try {
+      const made = await createRuleWriteJob(policy, ruleId, file, mapping, { level, positions, requestNumber: number, resultSha256 });
+      if (!made?.jobId) throw new Error("no job id");
+      onClose();
+      navigateTo(`/m/change/rule-jobs/${encodeURIComponent(made.jobId)}`);
+    } catch (failure) { setRefused(writeFailureWords(failure)); setMaking(false); }
+    finally { asking.current = false; }
+  };
   const stored = preview?.dataTime ?? collectedAt;
   const toWrite = preview ? preview.plan.rules.filter(written).length : positions.length;
-  return <Dialog open onClose={() => { if (!busy) onClose(); }} fullWidth maxWidth="xl" aria-labelledby="rule-write-title">
+  return <Dialog open onClose={() => { if (!busy && !making) onClose(); }} fullWidth maxWidth="xl" aria-labelledby="rule-write-title">
     <DialogTitle id="rule-write-title">Preview: rules to write</DialogTitle>
     <DialogContent>
       <Typography variant="body2" sx={muted}>{preview ? `${preview.policy.name} · ` : ""}
         {stored ? `Stored policy of ${formatStamp(stored)} (${relativeAge(stored)})` : "Age of the stored policy: UNKNOWN"} · {LEVEL_NAMES[level]}, {positions.length} of {plural(total, "rule", "rules")} ticked</Typography>
       <Box component="form" sx={{ display: "flex", gap: 1.5, flexWrap: "wrap", alignItems: "flex-start", mt: 1.5 }}
         onSubmit={e => { e.preventDefault(); void show(); }}>
-        <TextField size="small" label="OCO number" required autoFocus disabled={busy} value={number} error={number !== "" && !fits}
-          helperText="1 to 40 letters, digits or _ / . : -" onChange={e => { setNumber(e.target.value); setPreview(null); setError(""); }} />
-        <Button type="submit" size="small" variant="contained" sx={{ mt: 0.5 }} disabled={busy || !fits}>Show the preview</Button>
+        <TextField size="small" label="OCO number" required autoFocus disabled={busy || making} value={number} error={number !== "" && !fits}
+          helperText="1 to 40 letters, digits or _ / . : -" onChange={e => { setNumber(e.target.value); setPreview(null); setError(""); setRefused(""); }} />
+        <Button type="submit" size="small" variant="contained" sx={{ mt: 0.5 }} disabled={busy || making || !fits}>Show the preview</Button>
       </Box>
       {busy && <Typography role="status" variant="body2" sx={{ mt: 1 }}>Preparing… the file is uploaded and calculated again, which may take several minutes.</Typography>}
       {error && <Alert severity="error" sx={{ mt: 1 }}>{error}</Alert>}
       {preview && <Preview preview={preview} />}
+      {making && <Typography role="status" variant="body2" sx={{ mt: 1 }}>Making the job… the file is uploaded and calculated again, which may take several minutes.</Typography>}
+      {refused && <Alert severity="error" sx={{ mt: 1 }}>{refused}</Alert>}
     </DialogContent>
     <DialogActions sx={{ flexWrap: "wrap", gap: 1 }}>
-      <Typography id="rule-write-off" variant="body2" sx={{ ...muted, mr: "auto", pl: 2 }}>Writing is not switched on yet. This page only shows what would be written.</Typography>
-      <Button size="small" disabled={busy} onClick={onClose}>Close</Button>
-      <Button size="small" variant="contained" disabled aria-describedby="rule-write-off">Write {plural(toWrite, "rule", "rules")}</Button>
+      <Typography id="rule-write-why" variant="body2" sx={{ ...muted, mr: "auto", pl: 2 }}>
+        {why.length > 0 ? why.join(" ") : "Nothing is written to the manager yet: this makes a rule change job, which a person approves on its page."}</Typography>
+      <Button size="small" disabled={busy || making} onClick={onClose}>Close</Button>
+      <Button size="small" variant="contained" disabled={busy || making || why.length > 0} aria-describedby="rule-write-why"
+        onClick={() => void write()}>Write {plural(toWrite, "rule", "rules")}</Button>
     </DialogActions>
   </Dialog>;
+}
+
+const NOT_WRITABLE: Readonly<Record<string, string>> = {
+  NOT_CHECK_POINT: "Writing rules is prepared for Check Point only.",
+  NOT_PERMITTED: "Your role may not make a rule change job. Security and operation administrators may.",
+};
+
+/** Why the write button is off, in words; empty means it may be pressed. */
+export function whyNotWritable(preview: RuleWritePreview | null): string[] {
+  if (!preview) return ["Show the preview first."];
+  const { plan, writing } = preview;
+  const out: string[] = [];
+  if (preview.vendor !== "CP") out.push(NOT_WRITABLE.NOT_CHECK_POINT);
+  else if (writing?.available !== true) out.push(NOT_WRITABLE[writing?.reason ?? ""] ?? "The server did not say that these rules may be written.");
+  if (plan.refusals.length > 0 || plan.rules.some(r => proofOf(r).verdict === "WIDER")) out.push("The plan has a refusal; see Look first.");
+  if (plan.rules.some(r => r.state === "CANNOT_TELL" || (proofOf(r).verdict !== "INSIDE" && proofOf(r).verdict !== "WIDER"))) {
+    out.push("A rule of this plan cannot be proven.");
+  }
+  if (out.length === 0 && !plan.rules.some(written)) out.push("There is no new rule to write.");
+  return out;
+}
+
+/** What went wrong with the write button; a refusal of the job carries its reason in words. */
+function writeFailureWords(failure: unknown): string {
+  const { status, body } = failure as { status?: number; body?: { code?: string; message?: string } };
+  if (isPolicyBusy(failure)) return POLICY_BUSY_MESSAGE;
+  if (status === 403) return NOT_WRITABLE.NOT_PERMITTED;
+  if (status === 0) return "The request timed out. Look in Rule changes before you press again: the job may have been made.";
+  return FAILURES[body?.code ?? ""] ?? body?.message ?? "The job was not made. Run the analysis again.";
 }
 
 /** The button beside the export of one level, and its dialog. `choice` is what is ticked now. */

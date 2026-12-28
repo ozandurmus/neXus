@@ -1,9 +1,15 @@
 package com.securityexpert.nexus.ui2.service.policy;
 
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.Callable;
+import java.util.concurrent.CancellationException;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
 import java.util.function.LongSupplier;
+import java.util.function.ToLongFunction;
 
 /**
  * Bounded least-recently-used cache for immutable parsed values, one entry per key.
@@ -13,7 +19,8 @@ import java.util.function.LongSupplier;
  * replaced row can never be answered from the old parse. The bound is a total {@code weight} (callers pass roughly the
  * number of rules and objects), not an entry count: a value heavier than the whole bound is not cached, and the least
  * recently used entries are evicted until the rest fits. An optional time to live bounds the staleness of anything the
- * version does not cover. Every operation is O(1) under one short lock; no computation ever runs under it.
+ * version does not cover. Every operation is O(1) under one short lock; no computation ever runs under it. Callers of
+ * {@link #getOrLoad} that miss on the same key and version at the same time share one load.
  */
 final class VersionedWeightedCache<V> {
     private record Entry<V>(String version, V value, long weight, long expiresAtNanos) {}
@@ -23,6 +30,9 @@ final class VersionedWeightedCache<V> {
     private final LongSupplier nanoClock;
     private long weight;
     private long hits, misses, evictions;
+    private record Flight(String key, String version) {}
+    /** Loads in progress only: each is removed when it ends, so the map is never larger than the number of running loads. */
+    private final Map<Flight, CompletableFuture<V>> flights = new HashMap<>();
 
     /** @param ttlNanos zero or negative means entries never expire by age */
     VersionedWeightedCache(long maxWeight, long ttlNanos, LongSupplier nanoClock) {
@@ -40,6 +50,60 @@ final class VersionedWeightedCache<V> {
         }
         hits++;
         return entry.value();
+    }
+
+    /**
+     * The cached value, or else the result of {@code load}, which runs outside the lock and at most once at a time per key
+     * and version: callers that miss while it runs wait for it and get its value or its failure. A failure is not
+     * remembered, the next call loads again. When the loading thread was interrupted, its failure says nothing about the
+     * value, so a waiting caller loads it itself. A waiter that is interrupted keeps waiting and keeps its interrupt status.
+     */
+    V getOrLoad(String key, String version, Callable<V> load, ToLongFunction<V> weigh) throws Exception {
+        var flight = new Flight(key, version);
+        while (true) {
+            CompletableFuture<V> running;
+            boolean first;
+            synchronized (this) {
+                V cached = get(key, version);
+                if (cached != null) return cached;
+                running = flights.get(flight);
+                first = running == null;
+                if (first) { running = new CompletableFuture<>(); flights.put(flight, running); }
+            }
+            if (first) return run(flight, running, load, weigh);
+            try {
+                return running.join();
+            } catch (CancellationException interruptedLoader) {
+                continue;
+            } catch (CompletionException failed) {
+                if (failed.getCause() instanceof Error error) throw error;
+                if (failed.getCause() instanceof Exception exception) throw exception;
+                throw failed;
+            }
+        }
+    }
+
+    private V run(Flight flight, CompletableFuture<V> running, Callable<V> load, ToLongFunction<V> weigh) throws Exception {
+        try {
+            V value = load.call();
+            synchronized (this) {
+                put(flight.key(), flight.version(), value, weigh.applyAsLong(value));
+                flights.remove(flight);
+            }
+            running.complete(value);
+            return value;
+        } catch (Throwable failed) {
+            synchronized (this) { flights.remove(flight); }
+            if (failed instanceof InterruptedException || Thread.currentThread().isInterrupted()) running.cancel(false);
+            else running.completeExceptionally(failed);
+            throw failed;
+        } finally {
+            // Reached with an open flight only if reporting the failure itself failed: waiters must still be released.
+            if (!running.isDone()) {
+                synchronized (this) { flights.remove(flight); }
+                running.cancel(false);
+            }
+        }
     }
 
     /** Stores the value; returns false (and keeps nothing for the key) when it is heavier than the whole bound. */
@@ -77,5 +141,6 @@ final class VersionedWeightedCache<V> {
     synchronized long hits() { return hits; }
     synchronized long misses() { return misses; }
     synchronized long evictions() { return evictions; }
+    synchronized int loading() { return flights.size(); }
     long maxWeight() { return maxWeight; }
 }

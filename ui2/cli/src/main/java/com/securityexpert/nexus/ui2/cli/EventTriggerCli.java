@@ -27,7 +27,10 @@ final class EventTriggerCli {
     private static final Pattern PORT = Pattern.compile("[0-9]{1,5}");
     private static final String RECEIVER_USAGE = "event-trigger-receiver transport=UDP|TCP|NONE [port=N] reason=<text>";
     private static final String ADD_USAGE = "event-trigger-source-add <sourceId> <address> "
-            + "[vendor=CHECK_POINT|PALO_ALTO|PANORAMA|FORTIGATE|FORTIMANAGER|CISCO_ASA] [domain=<label>] reason=<text>";
+            + "[vendor=CHECK_POINT|PALO_ALTO|PANORAMA|FORTIGATE|FORTIMANAGER|CISCO_ASA] [domain=<label>] "
+            + "[manager=<device id> [manager-domain=<domain ref>]] reason=<text>";
+    private static final String BIND_USAGE = "event-trigger-source-bind <sourceId> manager=<device id>|none "
+            + "[manager-domain=<domain ref>] reason=<text>";
     private static final String REMOVE_USAGE = "event-trigger-source-remove <sourceId> reason=<text>";
     private static final Pattern WHOLE_NUMBER = Pattern.compile("[0-9]{1,9}");
     private static final String[] LIMIT_KEYS = {"per_source_rate_per_sec", "per_source_burst", "global_rate_per_sec", "global_burst"};
@@ -57,7 +60,8 @@ final class EventTriggerCli {
         System.out.println("  event-trigger-timing                           Operations > Event trigger: the timing of event-triggered collection (backup blackout and pre-window guard in minutes, debounce, cooldown, hourly caps): value in force, shipped value, bounds, source");
         System.out.println("  event-trigger-timing-set [blackout_start_minute=N] [blackout_end_minute=N] [guard_start_minute=N] [quiet_debounce_seconds=N] [max_debounce_wait_seconds=N] [unit_cooldown_seconds=N] [unit_hourly_cap=N] [fleet_hourly_cap=N] reason=<text>   security_admin: make the timing stricter (never looser than the shipped values: TIMING_LOOSENING_NEEDS_PO; applies within a minute; audited)");
         System.out.println("  event-trigger-timing-set default reason=<text>   security_admin: write the shipped timing values back (audited)");
-        System.out.println("  event-trigger-source-add <sourceId> <address> [vendor=CHECK_POINT|PALO_ALTO|PANORAMA|FORTIGATE|FORTIMANAGER|CISCO_ASA] [domain=<label>] reason=<text>   security_admin: enroll a sender by its exact address (vendor defaults to CHECK_POINT; audited; its kill-switch row starts OFF)");
+        System.out.println("  event-trigger-source-add <sourceId> <address> [vendor=CHECK_POINT|PALO_ALTO|PANORAMA|FORTIGATE|FORTIMANAGER|CISCO_ASA] [domain=<label>] [manager=<device id> [manager-domain=<domain ref>]] reason=<text>   security_admin: enroll a sender by its exact address (vendor defaults to CHECK_POINT; manager = the Check Point management server whose policy its events re-read; audited; its kill-switch row starts OFF)");
+        System.out.println("  event-trigger-source-bind <sourceId> manager=<device id>|none [manager-domain=<domain ref>] reason=<text>   security_admin: name (or clear) the management server, and optionally its domain, that the source's events re-read (event-trigger-status lists them as managerOptions; audited)");
         System.out.println("  event-trigger-source-remove <sourceId> reason=<text>   security_admin: remove an enrolled source (audited)");
         System.out.println("  event-trigger-kill-switch <GLOBAL|VENDOR|EVENT_SOURCE> <key> <on|off> reason=<text>   security_admin: switch one level of the event-trigger kill switch (audited)");
     }
@@ -82,6 +86,7 @@ final class EventTriggerCli {
             case "event-trigger-timing-set" -> timingSet(args);
             case "event-trigger-source-add" -> sourceAdd(args);
             case "event-trigger-source-remove" -> sourceRemove(args);
+            case "event-trigger-source-bind" -> sourceBind(args);
             case "event-trigger-kill-switch" -> killSwitch(args);
             default -> -1;
         };
@@ -151,14 +156,29 @@ final class EventTriggerCli {
 
     private int sourceAdd(String[] args) throws IOException, InterruptedException {
         if (args.length < 4) throw new IllegalArgumentException("usage: " + ADD_USAGE);
-        Map<String, String> options = options(args, 3, ADD_USAGE, "vendor", "domain");
+        Map<String, String> options = options(args, 3, ADD_USAGE, "vendor", "domain", "manager", "manager-domain");
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("sourceId", NexusSessionCli.opaque(args[1]));
         body.put("sourceAddress", args[2]);
         if (options.get("vendor") != null) body.put("vendor", options.get("vendor"));
         body.put("domainLabel", options.get("domain"));
+        if (options.get("manager") != null) body.put("managerId", options.get("manager"));
+        if (options.get("manager-domain") != null) body.put("managerDomainRef", options.get("manager-domain"));
         body.put("reason", options.get("reason"));
         return NexusSessionCli.print(cli.call("POST", BASE + "/sources", NexusSessionCli.json(body)));
+    }
+
+    private int sourceBind(String[] args) throws IOException, InterruptedException {
+        if (args.length < 4) throw new IllegalArgumentException("usage: " + BIND_USAGE);
+        Map<String, String> options = options(args, 2, BIND_USAGE, "manager", "manager-domain");
+        String manager = options.get("manager");
+        if (manager == null || manager.isEmpty()) throw new IllegalArgumentException("usage: " + BIND_USAGE);
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("managerId", manager.equals("none") ? null : manager);
+        body.put("managerDomainRef", options.get("manager-domain"));
+        body.put("reason", options.get("reason"));
+        return NexusSessionCli.print(cli.call("POST", BASE + "/sources/" + NexusSessionCli.opaque(args[1]) + "/binding",
+                NexusSessionCli.json(body)));
     }
 
     private int sourceRemove(String[] args) throws IOException, InterruptedException {

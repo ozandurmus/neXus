@@ -208,14 +208,13 @@ export function describeScope(scope: EventTriggerStatusScope | null | undefined)
   if (!isRecord(scope)) return null;
   const note = typeof scope.note === "string" && scope.note ? scope.note : null;
   const due = (v: unknown) => (typeof v === "string" && v ? v : null);
-  if (scope.state === "IDLE") return { word: "IDLE", tone: "neutral", triggerDueAt: null, maxDueAt: null, note, reason: null };
+  // Why the store could not be read (UNKNOWN), else why the last change started no read.
+  const reason = typeof scope.reason === "string" && scope.reason ? scope.reason : null;
+  if (scope.state === "IDLE") return { word: "IDLE", tone: "neutral", triggerDueAt: null, maxDueAt: null, note, reason };
   if (scope.state === "DEBOUNCING") {
-    return { word: "DEBOUNCING", tone: "brand", triggerDueAt: due(scope.triggerDueAt), maxDueAt: due(scope.maxDueAt), note, reason: null };
+    return { word: "DEBOUNCING", tone: "brand", triggerDueAt: due(scope.triggerDueAt), maxDueAt: due(scope.maxDueAt), note, reason };
   }
-  return {
-    word: "UNKNOWN", tone: "unknown", triggerDueAt: null, maxDueAt: null, note,
-    reason: typeof scope.reason === "string" && scope.reason ? scope.reason : null,
-  };
+  return { word: "UNKNOWN", tone: "unknown", triggerDueAt: null, maxDueAt: null, note, reason };
 }
 
 // ---------------------------------------------------------------------------------------------------------------

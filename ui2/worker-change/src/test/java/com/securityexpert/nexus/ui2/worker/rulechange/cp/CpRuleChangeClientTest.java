@@ -170,7 +170,7 @@ class CpRuleChangeClientTest {
                 .filter(row -> row.key().equals(key) && !row.gateId().startsWith("rule_change_")).toList();
         Duration bound = TestTimeouts.scaled(Duration.ofSeconds(10));
         CpRuleChangeClient client = client(repository, DOMAIN, new CpRuleChangeClient.Timeouts(bound, bound, bound));
-        CpSession session = new CpSession("not-a-session", false);
+        CpSession session = new CpSession("not-a-session", false, null);
         CpStoredRule copy = CpStoredRule.parse("{\"uid\":\"u\",\"layer\":\"" + layer
                 + "\",\"source\":[],\"destination\":[],\"service\":[],\"action\":\"a\",\"enabled\":true}").orElseThrow();
         List<CpResult<?>> all = List.of(
@@ -247,7 +247,7 @@ class CpRuleChangeClientTest {
         assertEquals(CpLockState.UNLOCKED, before.lock());
 
         String comment = "old words\nDisabled by Overwatch job 1\r\nthird \"line\" \\ end";
-        CpRule written = accepted(client.disableRule(session, layer, first, comment));
+        CpRule written = accepted(client.disableRule(session, layer, first, comment)).rule();
         assertFalse(written.enabled());
         assertEquals(comment, written.comments());
         assertEquals(CpLockState.LOCKED_BY_CURRENT_SESSION, written.lock());
@@ -279,7 +279,7 @@ class CpRuleChangeClientTest {
         CpRuleChangeClient client = client();
         CpSession session = signedIn(client);
         accepted(client.disableRule(session, layer, first, "job"));
-        CpRule enabled = accepted(client.enableRule(session, layer, first, "before the job"));
+        CpRule enabled = accepted(client.enableRule(session, layer, first, "before the job")).rule();
         assertTrue(enabled.enabled());
         assertEquals("before the job", enabled.comments());
     }
@@ -303,13 +303,59 @@ class CpRuleChangeClientTest {
         assertEquals(CpTask.State.SUCCEEDED, untilEnded(client, session, accepted(client.publish(session))).state());
         assertEquals(2, manager.running(layer).size());
 
-        CpRule created = accepted(client.addRule(session, layer, place.restore().orElseThrow(), copy));
+        CpRule created = accepted(client.addRule(session, layer, place.restore().orElseThrow(), copy)).rule();
         assertNotEquals(second, created.uid());
         assertEquals(rule.contentDigest(), created.contentDigest());
         assertEquals(rule.enabled(), created.enabled());
         assertEquals(CpTask.State.SUCCEEDED, untilEnded(client, session, accepted(client.publish(session))).state());
         assertEquals(List.of(first, created.uid(), third),
                 manager.running(layer).stream().map(CheckPointSimulator.Rule::uid).toList());
+    }
+
+    /** The fields of the real manager's answer for one plain rule (2026-12-27), with synthetic objects. */
+    @Test
+    void whatTheManagerPutsInByItselfIsNotSentAndARestrictionIs() {
+        String any = "[{\"uid\":\"any-uid\",\"name\":\"Any\",\"type\":\"CpmiAnyObject\"}]";
+        String plain = "{\"uid\":\"u\",\"name\":\"n\",\"layer\":\"l\",\"enabled\":false,\"comments\":\"c\","
+                + "\"track\":{\"type\":{\"uid\":\"t\",\"name\":\"Log\",\"type\":\"Track\"},\"per-session\":false,"
+                + "\"per-connection\":true,\"accounting\":false,\"enable-firewall-session\":false,\"alert\":\"none\"},"
+                + "\"source\":[{\"uid\":\"s\",\"type\":\"host\"}],\"source-negate\":false,\"destination\":" + any
+                + ",\"destination-negate\":false,\"service\":[{\"uid\":\"p\",\"type\":\"service-tcp\"}],"
+                + "\"service-negate\":false,\"service-resource\":\"\",\"vpn\":" + any + ",\"action\":{\"uid\":\"a\","
+                + "\"name\":\"Accept\",\"type\":\"RulebaseAction\"},\"action-settings\":"
+                + "{\"enable-identity-captive-portal\":false},\"content\":" + any + ",\"content-negate\":false,"
+                + "\"content-direction\":\"any\",\"time\":" + any + ",\"custom-fields\":{\"field-1\":\"\",\"field-2\":\"\","
+                + "\"field-3\":\"\"},\"install-on\":[{\"uid\":\"g\",\"name\":\"Policy Targets\",\"type\":\"Global\"}],"
+                + "\"available-actions\":{\"edit\":\"true\"},\"tags\":[]}";
+        assertEquals("{\"name\":\"n\",\"enabled\":false,\"comments\":\"c\",\"track\":{\"type\":\"Log\"},"
+                + "\"source\":[\"s\"],\"destination\":[\"any-uid\"],\"service\":[\"p\"],\"action\":\"Accept\"}", sent(plain));
+
+        String narrow = plain.replace("\"source-negate\":false", "\"source-negate\":true")
+                .replace("\"time\":" + any, "\"time\":[{\"uid\":\"night\",\"name\":\"Any\",\"type\":\"time\"}]")
+                .replace("\"vpn\":" + any, "\"vpn\":[{\"uid\":\"community\",\"type\":\"vpn-community-star\"}]")
+                .replace("\"g\",\"name\":\"Policy Targets\",\"type\":\"Global\"", "\"g\",\"type\":\"simple-gateway\"")
+                .replace("\"per-connection\":true", "\"per-connection\":false")
+                .replace("\"alert\":\"none\"", "\"alert\":\"mail\"")
+                .replace("\"field-2\":\"\"", "\"field-2\":\"kept\"");
+        assertEquals("{\"name\":\"n\",\"enabled\":false,\"comments\":\"c\",\"track\":{\"type\":\"Log\","
+                + "\"per-connection\":false,\"alert\":\"mail\"},\"source\":[\"s\"],\"source-negate\":true,"
+                + "\"destination\":[\"any-uid\"],\"service\":[\"p\"],\"vpn\":[\"community\"],\"action\":\"Accept\","
+                + "\"time\":[\"night\"],\"custom-fields\":{\"field-1\":\"\",\"field-2\":\"kept\",\"field-3\":\"\"},"
+                + "\"install-on\":[\"g\"]}", sent(narrow));
+    }
+
+    private static String sent(String copy) {
+        CpStoredRule stored = CpStoredRule.parse(copy).orElseThrow();
+        assertEquals(List.of(), stored.unknownFields());
+        return stored.addFields().orElseThrow().toString();
+    }
+
+    @Test
+    void aRefusalGivesOnlyTheNameOfOurOwnField() {
+        assertEquals("_track_type", CpStoredRule.namedField("Invalid parameter for [track.type]. Invalid value [FW-TANGO-04]"));
+        assertEquals("_vpn", CpStoredRule.namedField("Invalid value for 'vpn.1'"));
+        assertEquals("_install_on", CpStoredRule.namedField("Invalid parameter for [install-on]"));
+        assertEquals("", CpStoredRule.namedField("Invalid value [fw-tango] for the time of [track.secret]"));
     }
 
     @Test
@@ -348,7 +394,7 @@ class CpRuleChangeClientTest {
         CpRule caller = accepted(client.showAccessRule(session, layer, third));
         assertEquals(inner, caller.inlineLayer().orElseThrow());
         assertEquals(List.of("inline-layer"), caller.stored().unknownFields());
-        CpRule written = accepted(client.disableRule(session, inner, inside, "job"));
+        CpRule written = accepted(client.disableRule(session, inner, inside, "job")).rule();
         assertEquals(inner, written.layerUid());
         assertFalse(written.enabled());
         assertTrue(written.inlineLayer().isEmpty());
@@ -445,7 +491,7 @@ class CpRuleChangeClientTest {
                     client(rowsOfThisTest(), DOMAIN, new CpRuleChangeClient.Timeouts(bound, bound, change));
             CpSession session = signedIn(client);
             manager.fault(CP_DISABLE, 1, fault);
-            CpResult<CpRule> result = client.disableRule(session, layer, first, "job");
+            CpResult<CpRuleChangeClient.Changed> result = client.disableRule(session, layer, first, "job");
             assertInstanceOf(CpResult.Unclear.class, result, fault.type().name());
             assertEquals(1, count(CP_DISABLE), fault.type().name());
         }
@@ -478,9 +524,9 @@ class CpRuleChangeClientTest {
             manager.close();
             start(new CpBehaviour(behaviour, 40, CpBehaviour.LogoutWithChanges.SESSION_AND_LOCKS_STAY));
             CpRuleChangeClient client = client();
-            CpResult<CpRule> result = client.disableRule(signedIn(client), layer, first, comment);
+            CpResult<CpRuleChangeClient.Changed> result = client.disableRule(signedIn(client), layer, first, comment);
             if (behaviour == CpBehaviour.Comment.LONGER_CUT) {
-                assertEquals(comment.substring(0, 40), accepted(result).comments());
+                assertEquals(comment.substring(0, 40), accepted(result).rule().comments());
             } else {
                 assertTrue(refused(result).sent());
             }

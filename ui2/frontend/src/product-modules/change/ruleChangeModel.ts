@@ -7,7 +7,10 @@ export const MAX_LINES = RULE_JOB_MAX_LINES;
 export const RULE_JOBS_PATH = "/m/change/rule-jobs";
 export const ruleJobPath = (jobId: string) => `${RULE_JOBS_PATH}/${encodeURIComponent(jobId)}`;
 
-export const ACTION_WORDS: Readonly<Record<string, string>> = { DISABLE: "Disable", DELETE: "Delete", ENABLE: "Enable again", CREATE: "Create again" };
+export const ACTION_WORDS: Readonly<Record<string, string>> = {
+  DISABLE: "Disable", DELETE: "Delete", ENABLE: "Enable again", CREATE: "Create again", WRITE: "Write new rules",
+  TAKE_BACK: "Take back",
+};
 
 const STATE_WORDS: Readonly<Record<string, string>> = {
   DRAFT: "Draft: not ready", CHECKED: "Checked", APPROVED: "Approved", RUNNING: "Running",
@@ -104,6 +107,10 @@ const ERRORS: Readonly<Record<string, string>> = {
   CREDENTIAL_AND_ALLOWED_REQUIRED: "Choose an account.", VALIDATION_FAILED: "The server did not take that value.",
   PENDING_CERTIFICATE_CHANGED: "The waiting certificate changed. Reload and compare it again.",
   NOT_A_MANAGEMENT_SERVER: "That manager is no longer registered.",
+  REHEARSAL_REQUIRED: "A rehearsal on this manager has to end Done before a real run.",
+  DAY_LIMIT: "The day limit of new rules for this manager would be passed.",
+  NO_CREATED_RULE: "No rule this job created is left on the manager to take back.",
+  SOURCE_CHANGED: "The write job changed since this take back was made. Make a new take back from the write job.",
 };
 const SETTING_WORDS: Readonly<Record<string, string>> = {
   firstBatch: "First batch: 0 to 50.", rulesPerCommit: "Rules per commit: 1 to 500.", commitWaitMinutes: "Longest wait for a commit: 15 to 60 minutes.",

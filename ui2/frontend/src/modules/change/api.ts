@@ -49,8 +49,9 @@ export const resolveRuleList = (lines: readonly string[], candidateId?: string) 
 // The job records up to the check (docs/design/RULE_CHANGE_JOBS_CONTRACT_2026_12_26.md). The shapes are those of
 // service/change/RuleChangeJobApi.java; nothing here writes to a manager or a device.
 
-/** ENABLE and CREATE are only made by a follow-up of a finished job. */
-export type RuleJobAction = "DISABLE" | "DELETE" | "ENABLE" | "CREATE";
+/** ENABLE and CREATE are only made by a follow-up of a finished job; WRITE only from a narrowing's write preview. */
+/** TAKE_BACK: the take back of a write job; it is only made from that job. */
+export type RuleJobAction = "DISABLE" | "DELETE" | "ENABLE" | "CREATE" | "WRITE" | "TAKE_BACK";
 export type RuleWarningClass =
   | "BLOCKING" | "SHARED" | "OPENS_INLINE_LAYER" | "TRAFFIC_SINCE_LIST" | "STILL_ENABLED" | "STATE_NOT_KNOWN";
 
@@ -119,6 +120,39 @@ export interface RuleJobView {
   readonly warnings: Readonly<Record<string, number>>; readonly trafficSinceListEvaluated: boolean;
   readonly trafficNotKnown: number; readonly parts: readonly RuleJobPart[]; readonly items: readonly RuleJobItem[];
   readonly candidates: readonly RuleJobCandidate[]; readonly estimate: RuleJobEstimate;
+  /** Only for a job that writes new rules, which has no `items`. */
+  readonly write?: RuleJobWrite | null;
+  /** Only for the take back of such a job, which has no `items` either. */
+  readonly takeBack?: RuleJobTakeBack | null;
+}
+
+/** What a take back removes, puts back and leaves. `comment` null: none is put back. */
+export interface RuleJobTakeBack {
+  readonly sourceJobId: string; readonly requestNumber: string; readonly layer: string | null;
+  readonly anchorNumber: number | null; readonly anchorName: string | null;
+  readonly rules: readonly { readonly name: string | null; readonly state: string; readonly note: string | null }[];
+  /** `restored`: the comment before the write; empty when there was none, null when not known. */
+  readonly comment: { readonly restored: string | null; readonly state: string; readonly note: string | null } | null;
+  readonly objects: RuleJobWrite["objects"];
+}
+
+/** One cell of a new rule: `entries` is null when withheld; `exists` false is an object the run creates. */
+export interface RuleWriteJobCell { readonly count: number; readonly entries: readonly { readonly name: string; readonly exists: boolean }[] | null }
+export interface RuleWriteJobRule {
+  readonly name: string | null; readonly comment: string | null; readonly action: string | null;
+  readonly source: RuleWriteJobCell; readonly destination: RuleWriteJobCell; readonly service: RuleWriteJobCell;
+  readonly state: string; readonly note: string | null;
+}
+/** The order of a write job: every new rule goes directly above the narrowed rule. */
+export interface RuleJobWrite {
+  readonly rehearsal: boolean; readonly realRunAllowed: boolean; readonly requestNumber: string; readonly layer: string | null;
+  /** While a real run is not allowed: what keeps it shut, one sentence per open fact. */
+  readonly realRunBlockedBy?: readonly string[];
+  readonly anchorNumber: number | null; readonly anchorName: string | null; readonly changes: number;
+  readonly rules: readonly RuleWriteJobRule[];
+  readonly objects: readonly { readonly name: string; readonly type: string; readonly value: string; readonly state: string; readonly note: string | null; readonly usedName?: string | null }[];
+  readonly label: { readonly comment: string; readonly changed: boolean; readonly state: string; readonly note: string | null } | null;
+  readonly warnings: readonly { readonly code: string; readonly text: string }[];
 }
 
 const JOBS = "/api/v2/change/rule-jobs";
@@ -141,6 +175,8 @@ export interface RuleApprovalPreview {
   readonly managerId: string | null; readonly businessHoursConfirmRequired: boolean; readonly reasonRequired: boolean;
   readonly reasonCode: string | null; readonly installState: string | null; readonly freeFrom: string | null;
   readonly rulesWithoutDigest: number; readonly blockers: readonly string[];
+  /** Of a take back: what the stored policy says of the narrowed rule. Never a refusal. */
+  readonly warnings?: readonly { readonly code: string; readonly text: string }[];
 }
 
 export interface RuleApproveRequest {
@@ -152,6 +188,10 @@ export interface RuleRunBatch { readonly batch: number; readonly target: string;
 export interface RuleRunRule {
   readonly batch: number; readonly line: number; readonly uid: string | null; readonly name: string | null;
   readonly state: string; readonly note: string | null;
+  /** RULE, or OBJECT or LABEL for those items of a job that writes new rules; absent means RULE. */
+  readonly kind?: "RULE" | "OBJECT" | "LABEL";
+  /** The existing object used in place of creating a new one. */
+  readonly usedName?: string | null;
 }
 export interface RuleRunView {
   readonly jobId: string; readonly state: string; readonly reason: string | null; readonly engineJobId: string | null;
@@ -168,7 +208,8 @@ export interface RuleEngineRun {
 export interface RuleDeleteDay { readonly installState: "INSTALLED" | "NOT_PROVEN"; readonly freeFrom: string | null }
 
 export type RuleDecision = "CONTINUE" | "COMMIT_AGAIN" | "TAKE_BACK" | "COMPARE" | "SETTLE_UNCLEAR";
-export type RuleFollowUp = "DELETE" | "ENABLE" | "CREATE";
+/** REHEARSAL and REAL_RUN: a checked write job as a job of the other kind, which replaces it. */
+export type RuleFollowUp = "DELETE" | "ENABLE" | "CREATE" | "REHEARSAL" | "REAL_RUN" | "TAKE_BACK";
 
 export interface RuleCopy {
   readonly batch: number; readonly ruleUid: string; readonly name: string; readonly rulebase: string;

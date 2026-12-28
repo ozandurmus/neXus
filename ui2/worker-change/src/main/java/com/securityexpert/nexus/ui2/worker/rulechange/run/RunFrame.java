@@ -47,6 +47,7 @@ public final class RunFrame {
 
     private volatile RuleChangeRequestGate.Scope scope;
     private ChangeLedger.Key pending;
+    private Runnable intended;
     private Long row;
     private boolean lockHeld;
     private boolean unsettled;
@@ -100,10 +101,16 @@ public final class RunFrame {
     }
 
     /** The result of the comparison, kept as the rule's note; the rule's state stays as it is. */
-    public void compared(int batch, RuleCopies.RuleCopy copy, VendorDriver.Compared result) {
-        states.setRule(job.jobId(), batch, copy.ruleUid(), states.rule(job.jobId(), batch, copy.ruleUid()),
+    public boolean compared(int batch, RuleCopies.RuleCopy copy, VendorDriver.Compared result) {
+        RunStates.RuleStatus was = states.rule(job.jobId(), batch, copy.ruleUid());
+        // Only a change this job may have sent can be proven by a read: a rule never written stays as it is.
+        boolean proven = result == VendorDriver.Compared.WANTED_STATE && (was == RunStates.RuleStatus.INTENT
+                || was == RunStates.RuleStatus.WRITTEN || was == RunStates.RuleStatus.UNCLEAR
+                || was == RunStates.RuleStatus.PROVEN);
+        states.setRule(job.jobId(), batch, copy.ruleUid(), proven ? RunStates.RuleStatus.PROVEN : was,
                 "COMPARE_" + result.name());
         tell("compare the rule with what the job wanted and what it was", copy.ruleName(), result.name());
+        return proven;
     }
 
     boolean cancelled() {
@@ -150,6 +157,21 @@ public final class RunFrame {
             Function<T, String> detail) {
         check();
         return ledgered(key, operation, target, call, detail);
+    }
+
+    /**
+     * A changing request of a job that writes new rules: {@code intent} marks its item right after the ledger row is
+     * written and before the request leaves.
+     */
+    public <T> Reply<T> change(ChangeLedger.Key key, String operation, String target, Supplier<Reply<T>> call,
+            Function<T, String> detail, Runnable intent) {
+        check();
+        intended = Objects.requireNonNull(intent, "intent");
+        try {
+            return ledgered(key, operation, target, call, detail);
+        } finally {
+            intended = null;
+        }
     }
 
     /**
@@ -221,7 +243,9 @@ public final class RunFrame {
         } catch (RuntimeException unwritten) {
             throw RunStop.stopped("LEDGER_ROW_NOT_WRITTEN");
         }
-        if (!pending.ruleUid().isEmpty() && !pending.takeBack()
+        if (intended != null) {
+            intended.run();
+        } else if (!pending.ruleUid().isEmpty() && !pending.takeBack()
                 && states.rule(job.jobId(), pending.batch(), pending.ruleUid()) == RunStates.RuleStatus.PLANNED) {
             states.setRule(job.jobId(), pending.batch(), pending.ruleUid(), RunStates.RuleStatus.INTENT, "");
         }

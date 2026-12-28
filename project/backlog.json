@@ -922,7 +922,7 @@
       "id": "path_analysis_phase_b__p2_baseline_measurement",
       "category": "UI 2.0 (Java product line)",
       "title": "Path P2: baseline measurement against Tufin",
-      "status": "planned",
+      "status": "in_progress",
       "priority": "P1",
       "target": "PATH_ANALYSIS_TUFIN_PARITY_PLAN_DRAFT_2026_12_15.md P2",
       "note": ""
@@ -1027,15 +1027,6 @@
       "note": ""
     },
     {
-      "id": "topology_network_map_drawing",
-      "category": "topology",
-      "title": "Network map drawn from the path topology (switches, load balancers, path exits)",
-      "status": "planned",
-      "priority": "P2",
-      "target": "PO 2026-12-24",
-      "note": ""
-    },
-    {
       "id": "tdb_recurring_a84ea83af236",
       "category": "technical_debt",
       "title": "TDB-P2: Cisco NX-OS switch confirm cannot open TCP to the SSH port from the worker; the job records one code for timeout, refused and no route",
@@ -1129,6 +1120,24 @@
       "id": "tdb_recurring_65e8bf1f0b8c",
       "category": "technical_debt",
       "title": "TDB-P1: pan_system_log_collect gets no API key, no HTTPS connection to the firewall within 30s (same transport cause as tdb_recurring_d55ac86ead71)",
+      "status": "planned",
+      "priority": "P1",
+      "target": "",
+      "note": ""
+    },
+    {
+      "id": "tdb_recurring_d5322c9e3922",
+      "category": "technical_debt",
+      "title": "TDB-P2: Check Point log collection fails the job when a log file ends early during a ranged read (READ_SHORT_READ), instead of deferring the source",
+      "status": "planned",
+      "priority": "P2",
+      "target": "",
+      "note": ""
+    },
+    {
+      "id": "tdb_recurring_4c102c597ebe",
+      "category": "technical_debt",
+      "title": "TDB-P1: Palo Alto rule change jobs stop before the lock: the Panorama change-summary answer is read against an assumed shape that a real manager does not match (link to the 3 jobs not yet confirmed from live data)",
       "status": "planned",
       "priority": "P1",
       "target": "",

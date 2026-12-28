@@ -35,18 +35,27 @@ public final class RuleChangeJobService {
     private static final double WRITE_MIN = 1.3, WRITE_MAX = 1.8;
     private static final int COMMIT_MIN = 85, COMMIT_MAX = 336;
     private static final Set<String> ACTIONS = Set.of("DISABLE", "DELETE");
+    /** How a take back reads in the answers; its stored action is DELETE. */
+    private static final String TAKE_BACK = "TAKE_BACK";
 
     /** A request that cannot be taken: {@code status} and the closed code of the answer. */
     static final class Refusal extends RuntimeException {
         private final int status;
         private final String code;
         private final String field;
+        private final String message;
 
         Refusal(int status, String code, String field) {
+            this(status, code, field, null);
+        }
+
+        /** @param message the reason in a plain sentence, or null */
+        Refusal(int status, String code, String field, String message) {
             super(code);
             this.status = status;
             this.code = code;
             this.field = field;
+            this.message = message;
         }
 
         int status() {
@@ -54,12 +63,14 @@ public final class RuleChangeJobService {
         }
 
         Map<String, String> body() {
+            if (message != null) return Map.of("error", code, "message", message);
             return field == null ? Map.of("error", code) : Map.of("error", code, "field", field);
         }
     }
 
     private final RuleChangeJobRepository jobs;
     private final RuleChangeCheck check;
+    private final Function<String, Optional<PolicySnapshot>> policies;
     private final TopologyNamePseudonymizer names;
     private final Supplier<Map<String, String>> hostnames;
     private final ObjectMapper json = new ObjectMapper();
@@ -78,17 +89,22 @@ public final class RuleChangeJobService {
         this.hostnames = Objects.requireNonNull(hostnames);
         this.jobs = Objects.requireNonNull(jobs);
         this.check = new RuleChangeCheck(index, delivery, policies);
+        this.policies = policies;
         this.names = names;
     }
 
     public RuleChangeJobApi.JobList list(boolean masked) {
         RuleChangeJobView view = view(masked);
-        var listed = jobs.list(LISTED).stream().map(view::summary).toList();
+        var stored = jobs.list(LISTED);
+        Set<String> takeBacks = stored.stream().anyMatch(job -> "DELETE".equals(job.action()))
+                ? jobs.takeBackJobIds() : Set.of();
+        var listed = stored.stream()
+                .map(job -> view.summary(job, takeBacks.contains(job.jobId()) ? TAKE_BACK : job.action())).toList();
         return new RuleChangeJobApi.JobList(listed, Math.max(0, jobs.count() - listed.size()));
     }
 
     public RuleChangeJobApi.JobView read(String jobId, boolean masked) {
-        return render(stored(jobId), view(masked));
+        return render(any(jobId), view(masked));
     }
 
     public RuleChangeJobApi.JobView create(RuleChangeJobApi.JobRequest request, String actor) {
@@ -151,10 +167,11 @@ public final class RuleChangeJobService {
         return read(jobId, false);
     }
 
+    /** A job that writes new rules can be cancelled too. */
     public RuleChangeJobApi.JobView cancel(String jobId, String actor) {
-        open(jobId);
+        if ("CANCELLED".equals(any(jobId).job().state())) throw new Refusal(409, "JOB_CANCELLED", null);
         if (!jobs.cancel(jobId, actor)) throw new Refusal(409, "CHANGED_MEANWHILE", null);
-        return read(jobId, false);
+        return render(any(jobId), view(false));
     }
 
     /** The selected rules as a workbook; the export is recorded before the bytes leave. */
@@ -269,16 +286,50 @@ public final class RuleChangeJobService {
             if (item.partNo() != null && detail.hits() == null && detail.lastHit() == null) notKnown++;
             items.add(view.item(item, detail, item.partNo() == null ? null : vendors.get(item.partNo())));
         }
+        var order = "WRITE".equals(job.action()) ? writeView(stored, view) : null;
+        var takeBack = "DELETE".equals(job.action()) ? takeBackView(job.jobId(), view) : null;
+        boolean ordered = order != null || takeBack != null;
         var parts = stored.parts().stream().map(p -> {
+            if (ordered) return view.part(p, job.selectedRules(), job.selectedRules());
             var of = stored.items().stream().filter(i -> Objects.equals(i.partNo(), p.partNo())).toList();
             return view.part(p, of.size(), (int) of.stream().filter(RuleChangeJobRepository.Item::ticked).count());
         }).toList();
         var candidates = read(job.candidatesJson(), new TypeReference<List<RuleChangeJobApi.CandidateView>>() { })
                 .stream().map(view::candidate).toList();
-        return new RuleChangeJobApi.JobView(job.jobId(), view.jobName(job.name()), job.action(), job.state(), job.digest(),
+        return new RuleChangeJobApi.JobView(job.jobId(), view.jobName(job.name()),
+                takeBack == null ? job.action() : TAKE_BACK, job.state(), job.digest(),
                 job.createdAt(), job.updatedAt(), job.checkedAt(), job.cancelledAt(), job.listMadeAt(),
                 job.chosenCandidateId(), view.settings(job), job.tickedClasses(), job.lineCount(), job.selectedRules(),
-                results, warnings, job.listMadeAt() != null, notKnown, parts, items, candidates, estimate(stored));
+                results, warnings, job.listMadeAt() != null, notKnown, parts, items, candidates, estimate(stored), order,
+                takeBack);
+    }
+
+    private RuleChangeJobApi.WriteView writeView(RuleChangeJobRepository.Stored stored, RuleChangeJobView view) {
+        var order = jobs.findWrite(stored.job().jobId())
+                .orElseThrow(() -> new IllegalStateException("stored rule change record not readable"));
+        return view.write(order, plan(order), RuleChangeWriteService.openFacts(jobs, stored.parts().get(0).managerId(),
+                order.header().layer(), order.header().requestLines(), order.header().planJson()));
+    }
+
+    /** Null when the job is a delete over a list. The write job's plan says what the items are. */
+    private RuleChangeJobApi.TakeBackView takeBackView(String jobId, RuleChangeJobView view) {
+        var order = jobs.findWrite(jobId).orElse(null);
+        if (order == null) return null;
+        var covered = RuleChangeTakeBack.ordered(order.header().planJson())
+                .orElseThrow(() -> new IllegalStateException("stored rule change record not readable"));
+        EditPlan plan = jobs.findWrite(covered.sourceJobId()).map(this::plan).orElse(null);
+        String written = covered.writtenComment();
+        String restored = written == null ? null
+                : RuleChangeTakeBack.commentBefore(written, order.header().labelText()).orElse(null);
+        return view.takeBack(order, covered.sourceJobId(), plan, restored);
+    }
+
+    private EditPlan plan(RuleChangeJobRepository.Write order) {
+        try {
+            return json.treeToValue(json.readTree(order.header().planJson()).get("plan"), EditPlan.class);
+        } catch (JsonProcessingException failed) {
+            throw new IllegalStateException("stored rule change record not readable", failed);
+        }
     }
 
     /** Commits are per policy; the first, small batch is taken once, from the first Palo Alto policy. */
@@ -305,7 +356,29 @@ public final class RuleChangeJobService {
                 checkPoint > 0 ? "NOT_MEASURED_YET" : null);
     }
 
+    /**
+     * A job over a list of rules. A job that writes new rules and its take back hold none, and none of these routes may
+     * rewrite them.
+     */
     private RuleChangeJobRepository.Stored stored(String jobId) {
+        var stored = any(jobId);
+        if ("WRITE".equals(stored.job().action()) || takeBack(jobId, stored.job().action())) {
+            throw new Refusal(409, "WRITE_JOB", null);
+        }
+        return stored;
+    }
+
+    /** A delete job with an order is the take back of a write job (V2 section 5). */
+    private boolean takeBack(String jobId, String action) {
+        return "DELETE".equals(action) && jobs.findWrite(jobId).isPresent();
+    }
+
+    /** The stored policy as the policy screens read it; empty when it cannot be read. */
+    Optional<PolicySnapshot> policy(String policyId) {
+        return policies.apply(policyId);
+    }
+
+    private RuleChangeJobRepository.Stored any(String jobId) {
         if (jobId == null || jobId.length() != 36) throw new Refusal(404, "JOB_NOT_FOUND", null);
         return jobs.find(jobId).orElseThrow(() -> new Refusal(404, "JOB_NOT_FOUND", null));
     }

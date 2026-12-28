@@ -24,7 +24,30 @@ public final class IpInventorySearch {
             order by i.device_id, c.context, i.collected_at desc, i.run_id desc
         )
         """.formatted(GenericDevices.SQL_VENDORS);
-    public static final String ROUTES = LATEST + """
+    /**
+     * {@link #LATEST} for the (device, context) pairs an address search can hit, without reading every stored route and
+     * interface (2026-12-28). The newest matching run of a pair is the only one that can be its latest run; it is, when no
+     * newer run of the device holds the context at all. The sub-selects are scalar so that PostgreSQL keeps them as index
+     * probes and never hashes a whole table for them.
+     */
+    private static final String LATEST_OF_MATCHES = """
+        with latest as (
+            select p.device_id, p.context, p.run_id from (
+                select distinct on (i.device_id, c.context) i.device_id, c.context, i.run_id, i.collected_at
+                from (%s) c join device_inventory_run i on i.run_id = c.run_id
+                where i.device_id not in (select device_id from devices where vendor_hint in %s)
+                order by i.device_id, c.context, i.collected_at desc, i.run_id desc
+            ) p
+            where (select n.run_id from device_inventory_run n
+                where n.device_id = p.device_id and (n.collected_at, n.run_id) > (p.collected_at, p.run_id)
+                    and coalesce((select 1 from device_route x where x.run_id = n.run_id and x.context = p.context limit 1),
+                        (select 1 from device_interface y where y.run_id = n.run_id and y.context = p.context limit 1)) = 1
+                limit 1) is null
+        )
+        """;
+    public static final String ROUTES = LATEST_OF_MATCHES.formatted("""
+        select distinct run_id, context from device_route where network(search_inet(destination)) && network({0}::inet)""",
+            GenericDevices.SQL_VENDORS) + """
         , matching as (
             select r.*, network(search_inet(r.destination)) as destination_network,
                 masklen(network(search_inet(r.destination))) = 0 as default_fallback, l.device_id,
@@ -41,7 +64,9 @@ public final class IpInventorySearch {
         select p.*, (select count(*) from hits) as total from (select 1) sentinel left join page p on true
         order by masklen(p.destination_network) desc, p.device_id, p.context, coalesce(p.route_table, ''), p.route_id
         """;
-    public static final String INTERFACES = LATEST + """
+    public static final String INTERFACES = LATEST_OF_MATCHES.formatted("""
+        select distinct i.run_id, i.context from device_interface_address a join device_interface i using (interface_id)
+        where network(search_inet(a.address)) && network({0}::inet)""", GenericDevices.SQL_VENDORS) + """
         , hits as (
             select a.address_id, a.address, i.name as interface, i.context, l.device_id
             from device_interface_address a join device_interface i using (interface_id)

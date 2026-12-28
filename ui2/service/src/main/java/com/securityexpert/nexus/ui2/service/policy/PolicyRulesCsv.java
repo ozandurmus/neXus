@@ -68,6 +68,15 @@ final class PolicyRulesCsv {
     static String cappedLine(int cap) { return "capped at " + cap + " rules; narrow the query"; }
 
     /**
+     * The cells of the file before any format is applied, shared by the CSV and the Excel file ({@link PolicyRulesXlsx}).
+     *
+     * @param header   the comma separated column names (no name holds a comma)
+     * @param ruleUids the {@code uuid} of each row's rule, in row order; empty when the rule has none
+     * @param cap      the row cap this table was built with
+     */
+    record Table(String header, List<List<String>> rows, List<String> ruleUids, List<String> ruleIds, boolean capped, boolean cellsCut, int cap) {}
+
+    /**
      * @param body   the list body: {@code metadata}, {@code sections} (each {@code name} and {@code rules}, in file order) and
      *               {@code objects}; already masked for a masked caller
      * @param matched how many rules matched the query (the rows written never exceed {@code cap})
@@ -87,6 +96,20 @@ final class PolicyRulesCsv {
     /** @param contents {@code null} for the names-only file; else the resolver of the three contents columns. */
     static Result render(Map<String, Object> body, int matched, int cap, Map<String, RouRuleLedgerView.RuleLedger> ledger,
             PolicyRuleContents contents) {
+        var table = table(body, matched, cap, ledger, contents);
+        return new Result(csv(table), table.capped(), table.cellsCut());
+    }
+
+    /** The CSV bytes of a table. */
+    static byte[] csv(Table table) {
+        StringBuilder csv = new StringBuilder(table.header()).append("\r\n");
+        for (List<String> fields : table.rows()) csv.append(fields.stream().map(PolicyQueryService::csvCell).collect(Collectors.joining(","))).append("\r\n");
+        if (table.capped()) csv.append(PolicyQueryService.csvCell(cappedLine(table.cap()))).append("\r\n");
+        return csv.toString().getBytes(StandardCharsets.UTF_8);
+    }
+
+    static Table table(Map<String, Object> body, int matched, int cap, Map<String, RouRuleLedgerView.RuleLedger> ledger,
+            PolicyRuleContents contents) {
         Map<?, ?> metadata = body.get("metadata") instanceof Map<?, ?> m ? m : Map.of();
         String policy = text(metadata.get("name")), collectedAt = text(metadata.get("collectedAt"));
         String zeroHits = PolicyZeroHits.sentence(metadata.get(PolicyZeroHits.FIELD));
@@ -94,23 +117,26 @@ final class PolicyRulesCsv {
         String delivery = text(metadata.get("deliveryNote"));
         Map<String, Map<?, ?>> objects = new HashMap<>();
         if (body.get("objects") instanceof List<?> list) for (Object o : list) if (o instanceof Map<?, ?> m && m.get("id") != null) objects.put(String.valueOf(m.get("id")), m);
-        StringBuilder csv = new StringBuilder(HEADER + (ledger == null ? "" : LEDGER_HEADER) + RULEBASE_HEADER + SCHEDULE_HEADER
-            + (contents == null ? "" : PolicyRuleContents.HEADER) + (delivery.isEmpty() ? "" : DELIVERY_HEADER) + "\r\n");
+        String header = HEADER + (ledger == null ? "" : LEDGER_HEADER) + RULEBASE_HEADER + SCHEDULE_HEADER
+            + (contents == null ? "" : PolicyRuleContents.HEADER) + (delivery.isEmpty() ? "" : DELIVERY_HEADER);
+        List<List<String>> rows = new ArrayList<>();
+        List<String> ruleUids = new ArrayList<>();
+        List<String> ruleIds = new ArrayList<>();
         if (body.get("sections") instanceof List<?> sections) for (Object s : sections) {
             if (!(s instanceof Map<?, ?> section) || !(section.get("rules") instanceof List<?> rules)) continue;
             String sectionName = text(section.get("name"));
             String rulebase = text(section.get("rulebase")).isEmpty() ? "UNKNOWN" : text(section.get("rulebase"));
             for (Object r : rules) {
                 if (!(r instanceof Map<?, ?> rule)) continue;
-                row(csv, policy, sectionName, rule, objects, collectedAt, zeroHits, ledger, rulebase, contents, delivery);
+                rows.add(row(policy, sectionName, rule, objects, collectedAt, zeroHits, ledger, rulebase, contents, delivery));
+                ruleUids.add(text(rule.get("uuid")));
+                ruleIds.add(text(rule.get("id")));
             }
         }
-        boolean capped = matched > cap;
-        if (capped) csv.append(PolicyQueryService.csvCell(cappedLine(cap))).append("\r\n");
-        return new Result(csv.toString().getBytes(StandardCharsets.UTF_8), capped, contents != null && contents.cut());
+        return new Table(header, rows, ruleUids, ruleIds, matched > cap, contents != null && contents.cut(), cap);
     }
 
-    private static void row(StringBuilder csv, String policy, String section, Map<?, ?> rule, Map<String, Map<?, ?>> objects, String collectedAt,
+    private static List<String> row(String policy, String section, Map<?, ?> rule, Map<String, Map<?, ?>> objects, String collectedAt,
             String zeroHits, Map<String, RouRuleLedgerView.RuleLedger> ledger, String rulebase, PolicyRuleContents contents,
             String delivery) {
         Map<?, ?> extras = rule.get("extras") instanceof Map<?, ?> m ? m : Map.of();
@@ -128,7 +154,7 @@ final class PolicyRulesCsv {
         fields.addAll(Arrays.asList(scheduleCells(rule)));
         if (contents != null) for (String column : List.of("source", "destination", "service")) fields.add(contents.cell(rule.get(column)));
         if (!delivery.isEmpty()) fields.add(delivery);
-        csv.append(fields.stream().map(PolicyQueryService::csvCell).collect(Collectors.joining(","))).append("\r\n");
+        return fields.stream().map(PolicyRulesCsv::text).toList();
     }
 
     /**

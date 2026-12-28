@@ -1,5 +1,6 @@
 package com.securityexpert.nexus.ui2.service.eventtrigger;
 
+import com.securityexpert.nexus.ui2.persistence.policy.PolicyPublishTrialRepository;
 import com.securityexpert.nexus.ui2.service.eventtrigger.EventTriggerKillSwitchSummarizer.Summary;
 import com.securityexpert.nexus.ui2.service.eventtrigger.EventTriggerOperatorProjection.Projection;
 import java.time.Instant;
@@ -25,6 +26,7 @@ import java.util.Map;
  * @param degradedLookbackLimitedByRetention the stored lookback is longer than the counter retention that is kept, so the read
  *                              was cut to {@code degradedLookbackDays}; the screen says "lookback limited by counter retention"
  * @param degradedLookbackSettingUnreadable the stored setting could not be read and the shipped 7 days apply
+ * @param silentTrial           counts of the silent publish trial, the same masked and unmasked; {@code null} = not known
  */
 public record EventTriggerStatusResponse(
         boolean masked,
@@ -43,10 +45,13 @@ public record EventTriggerStatusResponse(
         DecisionOutcomes decisionOutcomes,
         int degradedLookbackDays,
         boolean degradedLookbackLimitedByRetention,
-        boolean degradedLookbackSettingUnreadable) {
+        boolean degradedLookbackSettingUnreadable,
+        List<EventTriggerStatusSource.ManagerOption> managerOptions,
+        PolicyPublishTrialRepository.Summary silentTrial) {
 
     public EventTriggerStatusResponse {
         sources = sources == null ? List.of() : List.copyOf(sources);
+        managerOptions = managerOptions == null ? List.of() : List.copyOf(managerOptions);
     }
 
     /** With the shipped 7-day DEGRADED lookback (a caller that predates V389). */
@@ -56,7 +61,8 @@ public record EventTriggerStatusResponse(
             int sourcesMore, Projection projection, int unitsMore, Traffic traffic, Receiver receiver,
             DecisionOutcomes decisionOutcomes) {
         this(masked, generatedAt, killSwitch, sourceStatusAvailable, eventSourceConfigured, emptyStateMessage,
-                fallbackMessage, sources, sourcesMore, projection, unitsMore, traffic, receiver, decisionOutcomes, 7, false, false);
+                fallbackMessage, sources, sourcesMore, projection, unitsMore, traffic, receiver, decisionOutcomes, 7, false, false,
+                List.of(), null);
     }
 
     /** Without decision counts (not measured). */
@@ -65,7 +71,7 @@ public record EventTriggerStatusResponse(
             boolean eventSourceConfigured, String emptyStateMessage, String fallbackMessage, List<SourceRow> sources,
             int sourcesMore, Projection projection, int unitsMore, Traffic traffic, Receiver receiver) {
         this(masked, generatedAt, killSwitch, sourceStatusAvailable, eventSourceConfigured, emptyStateMessage,
-                fallbackMessage, sources, sourcesMore, projection, unitsMore, traffic, receiver, null, 7, false, false);
+                fallbackMessage, sources, sourcesMore, projection, unitsMore, traffic, receiver, null, 7, false, false, List.of(), null);
     }
 
     /**
@@ -103,7 +109,28 @@ public record EventTriggerStatusResponse(
             Scope scope,
             String livenessWindowNote,
             EventTriggerStatusSource.OutcomeWindow outcomeWindow,
-            Instant lastReceivedAt) {
+            Instant lastReceivedAt,
+            Trigger trigger) {
+
+        /** A source row whose policy side is not known. */
+        public SourceRow(
+                String sourceRef,
+                String vendor,
+                String transport,
+                String livenessState,
+                boolean livenessHealthy,
+                Instant lastEventAt,
+                Instant lastHeartbeatAt,
+                String domainLabel,
+                Map<String, Long> countsSinceStart,
+                Long eventsStoredTotal24h,
+                Scope scope,
+                String livenessWindowNote,
+                EventTriggerStatusSource.OutcomeWindow outcomeWindow,
+                Instant lastReceivedAt) {
+            this(sourceRef, vendor, transport, livenessState, livenessHealthy, lastEventAt, lastHeartbeatAt, domainLabel,
+                    countsSinceStart, eventsStoredTotal24h, scope, livenessWindowNote, outcomeWindow, lastReceivedAt, null);
+        }
 
         /** A source row without a received-frame time. */
         public SourceRow(
@@ -176,8 +203,17 @@ public record EventTriggerStatusResponse(
     }
 
     /**
+     * The policy side of one source: what its events re-read ({@code binding} null = not bound) and the newest read one of them
+     * started ({@code latestRead} null = none). Names and references are projected for the masked view; {@code null} on the row
+     * = not known.
+     */
+    public record Trigger(EventTriggerStatusSource.Binding binding, EventTriggerStatusSource.TriggeredRead latestRead) {
+    }
+
+    /**
      * The per-source debounce scope read from the durable store. {@code state} is IDLE, DEBOUNCING or UNKNOWN; {@code reason} is a
-     * closed word set only with UNKNOWN (the store could not be read). {@code note} always says that this build starts no collection.
+     * closed word: why the store could not be read (UNKNOWN), else why the last change started no read, else null. {@code note}
+     * says when a scope starts a read.
      */
     public record Scope(String state, Instant triggerDueAt, Instant maxDueAt, String note, String reason) {
     }

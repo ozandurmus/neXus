@@ -22,6 +22,8 @@ export const OUTCOME_WORD_SENTENCES: Readonly<Record<string, string>> = {
   NOT_EVALUABLE: "an accepted operation whose event could not be evaluated",
   VENDOR_MISMATCH: "of another vendor or source kind than the one enrolled",
   RECORD_FAILED: "refused by the store when the event was recorded",
+  PUBLISH_MESSAGE: "publish messages of a management session (noted; they start no collection)",
+  CHANGE_MESSAGE: "change messages of a management session (noted; they start no collection)",
 };
 
 export const UNKNOWN_OUTCOME_SENTENCE = "unknown outcome word";

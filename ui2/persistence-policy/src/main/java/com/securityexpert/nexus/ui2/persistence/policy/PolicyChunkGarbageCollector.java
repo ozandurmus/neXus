@@ -97,6 +97,9 @@ public final class PolicyChunkGarbageCollector {
         if (cleared > 0 || stamped > 0 || deleted > 0)
             LOG.log(System.Logger.Level.INFO, "[POLICY_CHUNK_GC] cleared={0} stamped={1} deleted={2} batches={3}",
                     cleared, stamped, deleted, batches);
+        else
+            LOG.log(System.Logger.Level.INFO,
+                    "[POLICY_CHUNK_GC] nothing to do: no stamp to clear, no generation to stamp, none stamped longer ago than the safety age");
         return new Result(false, cleared, stamped, deleted, batches);
     }
 

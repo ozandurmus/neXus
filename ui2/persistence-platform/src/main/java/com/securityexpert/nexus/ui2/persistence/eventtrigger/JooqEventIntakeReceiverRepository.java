@@ -19,7 +19,8 @@ import com.securityexpert.nexus.ui2.persistence.TransactionBoundary;
 public final class JooqEventIntakeReceiverRepository implements EventIntakeReceiverStore {
 
     private static final String LISTENER_COLUMNS = "transport, port, reason, updated_by, updated_at";
-    private static final String SOURCE_COLUMNS = "source_id, vendor, host(source_address) as source_address, domain_label, created_by, created_at";
+    private static final String SOURCE_COLUMNS = "source_id, vendor, host(source_address) as source_address, domain_label, created_by, created_at, "
+            + "manager_device_id, manager_domain_ref";
     private static final String SEEDED_OFF_REASON = "Seeded OFF at source enrollment: fail-closed default";
     private static final String REMOVED_OFF_REASON = "Switched OFF at source removal: fail-closed default";
     private static final String SOURCE_PK_CONSTRAINT = "event_intake_source_pkey";
@@ -62,6 +63,12 @@ public final class JooqEventIntakeReceiverRepository implements EventIntakeRecei
     @Override
     public SourceRow addSource(String actorFingerprint, String sourceId, String vendor, String sourceAddress, String domainLabel,
             String reason) {
+        return addSource(actorFingerprint, sourceId, vendor, sourceAddress, domainLabel, reason, null, null);
+    }
+
+    @Override
+    public SourceRow addSource(String actorFingerprint, String sourceId, String vendor, String sourceAddress, String domainLabel,
+            String reason, String managerDeviceId, String managerDomainRef) {
         Objects.requireNonNull(sourceId, "sourceId");
         Objects.requireNonNull(vendor, "vendor");
         Objects.requireNonNull(sourceAddress, "sourceAddress");
@@ -75,9 +82,10 @@ public final class JooqEventIntakeReceiverRepository implements EventIntakeRecei
                     throw new DuplicateSourceException(DuplicateSourceException.Kind.SOURCE_ADDRESS);
                 }
                 SourceRow created = source(dsl.fetchOne(
-                        "insert into event_intake_source (source_id, vendor, source_address, domain_label, reason, created_by, created_at) "
-                                + "values ({0}, {1}, {2}::inet, {3}, {4}, {5}, now()) returning " + SOURCE_COLUMNS,
-                        sourceId, vendor, sourceAddress, domainLabel, reason, actorFingerprint));
+                        "insert into event_intake_source (source_id, vendor, source_address, domain_label, reason, created_by, created_at, "
+                                + "manager_device_id, manager_domain_ref) "
+                                + "values ({0}, {1}, {2}::inet, {3}, {4}, {5}, now(), {6}, {7}) returning " + SOURCE_COLUMNS,
+                        sourceId, vendor, sourceAddress, domainLabel, reason, actorFingerprint, managerDeviceId, managerDomainRef));
                 // An enrollment always starts OFF (PO record 2026-12-02 control 8): a row left behind by an earlier enrollment of
                 // the same id is turned OFF too, so a re-enrolled source never resumes a previous ON state. Nothing here sets ON.
                 dsl.execute("insert into event_trigger_settings (level, setting_key, enabled, reason, updated_by, updated_at) "
@@ -97,6 +105,17 @@ public final class JooqEventIntakeReceiverRepository implements EventIntakeRecei
             }
             throw raced;
         }
+    }
+
+    @Override
+    public Optional<SourceRow> bindSource(String actorFingerprint, String sourceId, String managerDeviceId, String managerDomainRef,
+            String reason) {
+        Objects.requireNonNull(sourceId, "sourceId");
+        Objects.requireNonNull(reason, "reason");
+        return audited.inTransaction(actorFingerprint, SOURCE_BIND_ACTION, dsl -> dsl.fetchOptional(
+                "update event_intake_source set manager_device_id = {0}, manager_domain_ref = {1}, reason = {2} "
+                        + "where source_id = {3} returning " + SOURCE_COLUMNS,
+                managerDeviceId, managerDomainRef, reason, sourceId).map(JooqEventIntakeReceiverRepository::source));
     }
 
     @Override
@@ -127,6 +146,7 @@ public final class JooqEventIntakeReceiverRepository implements EventIntakeRecei
         OffsetDateTime createdAt = r.get("created_at", OffsetDateTime.class);
         return new SourceRow(r.get("source_id", String.class), r.get("vendor", String.class),
                 r.get("source_address", String.class), r.get("domain_label", String.class),
-                r.get("created_by", String.class), createdAt == null ? null : createdAt.toInstant());
+                r.get("created_by", String.class), createdAt == null ? null : createdAt.toInstant(),
+                r.get("manager_device_id", String.class), r.get("manager_domain_ref", String.class));
     }
 }

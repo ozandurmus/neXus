@@ -39,7 +39,12 @@ public final class AuditPresentationAllowlist {
                     "first_batch", "rules_per_commit", "after_batch", "commit_wait_minutes", "stop_after_failures", "start_at",
                     "digest", "line_count", "selected_rules", "part_count", "created_at", "created_by", "updated_at",
                     "updated_by", "checked_at", "cancelled_at", "cancelled_by", "manager_device_id", "source_job_id",
-                    "state_reason", "cancel_requested", "settled_by")),
+                    "state_reason", "cancel_requested", "settled_by", "rehearsal")),
+            Map.entry("rule_change_write", Set.of(
+                    "job_id", "level", "anchor_uid", "anchor_digest", "change_count", "request_lines", "created_at",
+                    "created_by")),
+            Map.entry("rule_change_daily_limit", Set.of(
+                    "manager_device_id", "new_rules_per_day", "new_rules_per_job", "changed_by", "changed_at")),
             Map.entry("rule_change_approval", Set.of(
                     "approval_id", "job_id", "job_revision", "digest", "record_digest", "typed_count", "credential_reference_id", "business_hours_confirmed", "approved_by", "approved_at", "expires_at", "engine_job_id", "used_at", "revoked_at")),
             Map.entry("rule_change_decision", Set.of(
@@ -121,6 +126,14 @@ public final class AuditPresentationAllowlist {
                     "evidence_grade", "interface_id", "kind", "run_id", "state", "vlan_id")),
             Map.entry("device_interface_address", Set.of(
                     "address_id", "family", "interface_id", "role")),
+            // V477: ids, the time, closed words, the source tables' unredacted values and counts.
+            Map.entry("device_inventory_change", Set.of(
+                    "change", "change_id", "device_id", "evidence_grade", "family", "interface_count",
+                    "interface_kind", "ip_count", "is_active", "is_ecmp", "kind", "metric", "next_hop_kind",
+                    "previous_evidence_grade", "previous_family", "previous_interface_kind", "previous_is_active",
+                    "previous_is_ecmp", "previous_metric", "previous_next_hop_kind", "previous_protocol",
+                    "previous_role", "previous_run_id", "previous_state", "previous_vlan_id", "protocol",
+                    "recorded_at", "role", "route_count", "run_id", "state", "vlan_id")),
             Map.entry("device_inventory_ha", Set.of(
                     "cluster_mode", "ha_id", "role", "run_id", "source")),
             Map.entry("device_inventory_run", Set.of(
@@ -194,7 +207,7 @@ public final class AuditPresentationAllowlist {
                     "source_document_pointer", "timeout_s", "transport_kind",
                     "unsupported_behavior_ref", "vendor")),
             Map.entry("https_endpoint_cert_trust", Set.of(
-                    "authorized_at", "first_seen_at", "management_port", "not_after", "status",
+                    "authorized_at", "first_seen_at", "management_port", "not_after", "one_of_several", "status",
                     "trust_entry_id")),
             Map.entry("job_reconciliation", Set.of(
                     "job_id", "reconciled_outcome", "recorded_at", "recorded_by")),

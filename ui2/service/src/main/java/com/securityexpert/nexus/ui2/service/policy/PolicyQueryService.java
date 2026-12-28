@@ -938,9 +938,12 @@ public final class PolicyQueryService {
         return matching;
     }
 
-    public List<Metadata> catalog() {
+    /** The policies derived from stored device configurations; a request that needs them twice reads them once. */
+    List<PolicySnapshot> localSnapshots() { return local == null ? List.of() : local.snapshots(); }
+    public List<Metadata> catalog() { return catalog(localSnapshots()); }
+    List<Metadata> catalog(List<PolicySnapshot> localSnapshots) {
         var catalog = new ArrayList<>(repository.catalog().stream().map(json -> read(json, Metadata.class)).toList());
-        if (local != null) local.snapshots().forEach(snapshot -> catalog.add(snapshot.metadata()));
+        localSnapshots.forEach(snapshot -> catalog.add(snapshot.metadata()));
         var hostnames = sourceHostnames();
         return hostnames == null ? catalog : new ArrayList<>(catalog.stream().map(m -> canonical(m, hostnames)).toList());
     }
@@ -951,7 +954,8 @@ public final class PolicyQueryService {
     public List<Metadata> storedCatalog() {
         return repository.catalog().stream().map(json -> read(json, Metadata.class)).toList();
     }
-    public List<Map<String, Object>> catalogViews() {
+    public List<Map<String, Object>> catalogViews() { return catalogViews(localSnapshots()); }
+    List<Map<String, Object>> catalogViews(List<PolicySnapshot> localSnapshots) {
         var hostnames = sourceHostnames();
         var entries = repository.catalogEntries();
         var deliveries = repository.delivery();
@@ -962,7 +966,7 @@ public final class PolicyQueryService {
             if (entry.counts() != null) putRuleCounts(view, entry.counts());
             return view;
         }).toList());
-        if (local != null) local.snapshots().forEach(snapshot -> {
+        localSnapshots.forEach(snapshot -> {
             var view = metadata(canonical(snapshot.metadata(), hostnames), Optional.empty());
             view.put("ruleCount", snapshot.sections().stream().mapToInt(s -> s.rules().size()).sum());
             putRuleCounts(view, snapshot.ruleCounts());
@@ -2767,11 +2771,24 @@ public final class PolicyQueryService {
         int horizonDays() { return (int) horizon.toDays(); }
     }
     /**
+     * The unmasked cells of the rules file, for the Excel export ({@link PolicyRulesXlsx}): the same rules, order, cap and cell
+     * values as {@link #rulesCsv}. There is no masked form; the route refuses a masked caller.
+     */
+    PolicyRulesCsv.Table rulesTable(PolicySnapshot snapshot, String query, String hitFilter, int days, String sort, String order,
+            java.util.function.Function<List<String>, List<RouRuleLedgerView.RuleLedger>> ledger, String logState, boolean contents) {
+        return rulesRows(snapshot, query, false, hitFilter, days, sort, order, ledger, logState, contents, null);
+    }
+    private RulesCsv rulesCsv(PolicySnapshot snapshot, String query, boolean masked, String hitFilter, int days, String sort, String order,
+            java.util.function.Function<List<String>, List<RouRuleLedgerView.RuleLedger>> ledger, String logState, boolean contents, Reading given) {
+        var table = rulesRows(snapshot, query, masked, hitFilter, days, sort, order, ledger, logState, contents, given);
+        return new RulesCsv(PolicyRulesCsv.csv(table), table.capped(), table.cellsCut());
+    }
+    /**
      * The hygiene analysis (shadowing and the rest) runs only for a sorted file; an unsorted one reads the joined objects
      * and the horizon directly, the same values the analysis would carry. {@code given} supplies them for the download of
      * all policies, which reads each domain's inventory once.
      */
-    private RulesCsv rulesCsv(PolicySnapshot snapshot, String query, boolean masked, String hitFilter, int days, String sort, String order,
+    private PolicyRulesCsv.Table rulesRows(PolicySnapshot snapshot, String query, boolean masked, String hitFilter, int days, String sort, String order,
             java.util.function.Function<List<String>, List<RouRuleLedgerView.RuleLedger>> ledger, String logState, boolean contents, Reading given) {
         if (!validRuleSort(sort, order)) throw new IllegalArgumentException("Invalid rule sort");
         if (!validLogState(logState)) throw new IllegalArgumentException("Invalid log state");
@@ -2847,8 +2864,7 @@ public final class PolicyQueryService {
             }
         }
         var resolver = contents ? new PolicyRuleContents(snapshot.objects(), searchable.objects(), masked) : null;
-        var csv = PolicyRulesCsv.render(projected, matching.size(), cap, entries, resolver);
-        return new RulesCsv(csv.body(), csv.capped(), csv.cellsCut());
+        return PolicyRulesCsv.table(projected, matching.size(), cap, entries, resolver);
     }
     static String csvCell(Object value) {
         String text = value == null ? "" : String.valueOf(value);

@@ -896,23 +896,28 @@ public final class Ui2WorkerMain {
             }
         }, 300, 3600, java.util.concurrent.TimeUnit.SECONDS);
 
-        // V262 (PO 2026-11-23): unreferenced policy chunk generations, hourly, outside the job windows, on its own
-        // thread so its paced batches never hold back the job reconciler. UI2_POLICY_CHUNK_GC=off stops it.
+        // V262 (PO 2026-11-23): unreferenced policy chunk generations, hourly, outside the start of each job slot
+        // (PolicyChunkGcCycle), on its own thread so its paced batches never hold back the job reconciler. UI2_POLICY_CHUNK_GC=off stops it.
+        // PO 2026-12-28: the same cycle first removes the checkpoints of jobs that ended more than 7 days ago.
         if (!"off".equalsIgnoreCase(OverwatchEnv.getOrDefault("UI2_POLICY_CHUNK_GC", "on"))) {
             var chunkGc = new com.securityexpert.nexus.ui2.persistence.policy.PolicyChunkGarbageCollector(transactionBoundary,
                     policyChunkGcSettings());
             var panChunkGc = new com.securityexpert.nexus.ui2.persistence.policy.PanPolicyChunkGarbageCollector(transactionBoundary,
                     policyChunkGcSettings());
+            var checkpointCleanup = new com.securityexpert.nexus.ui2.persistence.policy.PolicyUnitCheckpointCleanup(
+                    transactionBoundary, policyChunkGcSettings(), PolicyChunkGcCycle.endedJobStates());
             var chunkGcExecutor = java.util.concurrent.Executors.newSingleThreadScheduledExecutor(r -> {
                 Thread t = new Thread(r, "policy-chunk-gc");
                 t.setDaemon(true);
                 return t;
             });
+            var chunkGcCycle = new PolicyChunkGcCycle(com.securityexpert.nexus.ui2.platform.JobWindowPolicy.SYSTEM,
+                    (task, action) -> moduleRuntime.runTask(role, instance, task, action), checkpointCleanup::runOnce,
+                    chunkGc::runOnce, panChunkGc::runOnce,
+                    message -> System.getLogger(Ui2WorkerMain.class.getName()).log(System.Logger.Level.INFO, message));
             chunkGcExecutor.scheduleWithFixedDelay(() -> {
                 try {
-                    if (com.securityexpert.nexus.ui2.platform.JobWindowPolicy.SYSTEM.isOpen()) return;
-                    moduleRuntime.runTask(role, instance, "PolicyChunkGarbageCollector.runOnce", chunkGc::runOnce);
-                    moduleRuntime.runTask(role, instance, "PanPolicyChunkGarbageCollector.runOnce", panChunkGc::runOnce);
+                    chunkGcCycle.run();
                 } catch (Throwable t) {
                     System.getLogger(Ui2WorkerMain.class.getName())
                             .log(System.Logger.Level.WARNING, "Policy chunk collection error: " + t.getClass().getSimpleName());
@@ -1065,7 +1070,8 @@ public final class Ui2WorkerMain {
             health.markDraining();
             loop.requestStop();
             executor.shutdown();
-            try { executor.awaitTermination(drainSeconds, java.util.concurrent.TimeUnit.SECONDS); }
+            try { awaitPolicyRead(executor, drainSeconds, POLICY_PUT_BACK_SECONDS,
+                    com.securityexpert.nexus.ui2.worker.transport.EndpointRuntime::stopPolicyReadsForRelease); }
             catch (InterruptedException interrupted) { Thread.currentThread().interrupt(); }
             finally {
                 heartbeat.shutdownNow();
@@ -1073,6 +1079,20 @@ public final class Ui2WorkerMain {
                 finally { pool.close(); }
             }
         }, "policy-drain"));
+    }
+
+    /** Added to the 840 s drain window, this stays inside the policy pod's 900 s grace period. */
+    static final long POLICY_PUT_BACK_SECONDS = 30;
+
+    /**
+     * A stopping policy worker lets its running read finish inside the drain window; a read still running then is told to
+     * stop at its next command, so the claim loop puts it back into the queue instead of losing it with the process.
+     */
+    static void awaitPolicyRead(java.util.concurrent.ExecutorService claims, long drainSeconds, long putBackSeconds,
+            Runnable stopReads) throws InterruptedException {
+        if (claims.awaitTermination(drainSeconds, java.util.concurrent.TimeUnit.SECONDS)) return;
+        stopReads.run();
+        claims.awaitTermination(putBackSeconds, java.util.concurrent.TimeUnit.SECONDS);
     }
 
     private static com.securityexpert.nexus.ui2.worker.backup.BackupClaimAuthorization backupClaimAuthorization(

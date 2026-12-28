@@ -54,3 +54,4 @@ its LIKE (0 of 1112 live pairs differ).
   (estimated 30-50 ms). It is a command-eligibility gate, so it is left as it is.
 - `failover_run` keeps every readiness run (about 154 per unit); retention would keep the run-history reads flat.
 - The e2e latency allowlist entry for the change feed (expires 2026-12-14) can go once the deployed feed is measured.
+- Measured 2026-12-28 07:00 on the live product (masked role; 7 days, kinds=USER, actor=unknown, limit=200): change feed 342 ms first call, 168-182 ms for the next five (10,437 rule revisions, 256 log chunks, 868 configuration runs in the 7 days); first call after a service restart not measured. The allowlist entry is removed.

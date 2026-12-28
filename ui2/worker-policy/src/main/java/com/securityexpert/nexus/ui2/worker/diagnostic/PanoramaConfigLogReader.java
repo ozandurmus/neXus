@@ -59,6 +59,8 @@ import com.securityexpert.nexus.ui2.worker.transcript.JobTranscriptScope;
  *       (or {@code masked:<length>} when a composition passes no key, which the policy pod no longer does), a shape-checked command class and result class, an
  *       HMAC of the path, the opaque device-group ref when the path names one, and the redaction count.
  *       {@code before-/after-change-detail}, names and raw text are never stored.</li>
+ *   <li><b>Device groups touched.</b> A read also answers {@link PanChangedGroups} from the {@code full-path} of its own
+ *       entries, and counts them in the run note. Nothing is stored for it and no read depends on it.</li>
  * </ul>
  *
  * <p><b>UNKNOWN (plan section 8), not resolved here:</b> the Panorama config-log field content for device-group changes.
@@ -94,11 +96,15 @@ public final class PanoramaConfigLogReader {
     private static final Pattern ADMIN_NAME = Pattern.compile("[^\\p{Cntrl}]{1,128}");
     private static final Comparator<String> SEQNO_ORDER = Comparator.comparing(java.math.BigInteger::new);
 
-    /** @param outcome OFF, COLLECTED, NO_NEW_DATA, BACKLOG or UNKNOWN; {@code reason} is a fixed code for UNKNOWN. */
+    /**
+     * @param outcome OFF, COLLECTED, NO_NEW_DATA, BACKLOG or UNKNOWN; {@code reason} is a fixed code for UNKNOWN.
+     * @param changedGroups the device groups the changes of this read touched, or NOT_DETERMINED; used by no read yet
+     */
     public record Result(String outcome, String reason, int pages, int entries, int stored, long resultBytes, long enqueueToFinMs,
-            PanConfigLogShapes.Counts shapes) {
-        static Result off() { return new Result("OFF", null, 0, 0, 0, 0, 0, PanConfigLogShapes.Counts.NONE); }
-        static Result unknown(String reason, int pages, long bytes, long ms) { return new Result("UNKNOWN", reason, pages, 0, 0, bytes, ms, PanConfigLogShapes.Counts.NONE); }
+            PanConfigLogShapes.Counts shapes, PanChangedGroups changedGroups) {
+        private static final PanChangedGroups NOT_READ = PanChangedGroups.notDetermined(PanChangedGroups.Reason.NOT_READ);
+        static Result off() { return new Result("OFF", null, 0, 0, 0, 0, 0, PanConfigLogShapes.Counts.NONE, NOT_READ); }
+        static Result unknown(String reason, int pages, long bytes, long ms) { return new Result("UNKNOWN", reason, pages, 0, 0, bytes, ms, PanConfigLogShapes.Counts.NONE, NOT_READ); }
         /** The safe telemetry of plan section 6 (P-2: entries, resultBytes, enqueueToFinMs, pages), plus counts-only shapes (never a name). */
         public String note() {
             return "PAN_CONFIG_LOG outcome=" + outcome + (reason == null ? "" : " reason=" + reason) + " entries=" + entries
@@ -195,7 +201,11 @@ public final class PanoramaConfigLogReader {
             throw new Unknown("EVIDENCE_NOT_STORED");
         }
         String outcome = backlog ? "BACKLOG" : fresh.isEmpty() ? "NO_NEW_DATA" : "COLLECTED";
-        return new Result(outcome, null, pages[0], fresh.size(), storedRows, bytes[0], latency[0], PanConfigLogShapes.of(fresh));
+        // Only a read that went from a stored cursor to the end of the log can say which groups changed.
+        PanChangedGroups changed = stored.isEmpty() ? PanChangedGroups.notDetermined(PanChangedGroups.Reason.FIRST_READ)
+                : backlog ? PanChangedGroups.notDetermined(PanChangedGroups.Reason.LOG_UNFINISHED)
+                : PanChangedGroups.of(sourceId, fresh);
+        return new Result(outcome, null, pages[0], fresh.size(), storedRows, bytes[0], latency[0], PanConfigLogShapes.of(fresh), changed);
     }
 
     /** @param cursor the new cursor when the read moved it; @param backlog more entries remain than the page bound allowed */
@@ -269,7 +279,7 @@ public final class PanoramaConfigLogReader {
     public Result backfill(String sourceId, String jobId, Instant jobStart, ApiTarget target, char[] key, BooleanSupplier lease,
             String sinceDeviceTime) {
         if (!settings.panConfigLogTargets(sourceId)) return Result.off();
-        if (!settings.panConfigLogBackfillApproved()) return new Result("OFF", "BACKFILL_NOT_APPROVED", 0, 0, 0, 0, 0, PanConfigLogShapes.Counts.NONE);
+        if (!settings.panConfigLogBackfillApproved()) return new Result("OFF", "BACKFILL_NOT_APPROVED", 0, 0, 0, 0, 0, PanConfigLogShapes.Counts.NONE, Result.NOT_READ);
         if (!windows.isOpen(jobStart)) return Result.unknown("OUTSIDE_JOB_WINDOW", 0, 0, 0);
         if (!PolicyCompletenessGates.panConfigLogEnabled(gates)) return Result.unknown("POLICY_GATE_UNAVAILABLE", 0, 0, 0);
         if (sinceDeviceTime == null || !PolicyCompletenessGates.PAN_TIMESTAMP.matcher(sinceDeviceTime).matches())
@@ -294,7 +304,7 @@ public final class PanoramaConfigLogReader {
                 for (PanLogPage.Entry entry : page) if (oldest[0] == null || entry.receiveTime().compareTo(oldest[0]) < 0) oldest[0] = entry.receiveTime();
             }, target, new String(key), lease, bytes, latency, pages);
             Result result = new Result(forward.backlog() ? "BACKLOG" : counted[0] == 0 ? "NO_NEW_DATA" : "COLLECTED", null, pages[0], counted[0],
-                    counted[1], bytes[0], latency[0], PanConfigLogShapes.Counts.NONE);
+                    counted[1], bytes[0], latency[0], PanConfigLogShapes.Counts.NONE, Result.NOT_READ);
             JobTranscriptScope.add("job", "note", "PAN_CONFIG_LOG_BACKFILL " + result.note() + " withRuleRef=" + counted[2]
                     + (oldest[0] == null ? "" : " oldestEntryDate=" + oldest[0].substring(0, 10)));
             return result;

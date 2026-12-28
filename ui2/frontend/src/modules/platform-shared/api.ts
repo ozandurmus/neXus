@@ -1609,6 +1609,28 @@ export interface EventTriggerStatusSourceRow {
   readonly scope?: EventTriggerStatusScope | null;
   /** The liveness window in use with the age of its evidence ("No heartbeat for 20 min, window 15 min"); absent or null = no window applies to this source. */
   readonly livenessWindowNote?: string | null;
+  /** What the source's events re-read and the newest read one of them started; absent or `null` = not known. */
+  readonly trigger?: EventTriggerSourceTrigger | null;
+}
+
+export interface EventTriggerSourceTrigger {
+  /** `null` = the source is not bound to a management server, so its events start nothing. */
+  readonly binding: {
+    readonly managerDeviceId: string;
+    readonly managerName: string | null;
+    /** `null` = the whole manager (changed domains only). */
+    readonly domainRef: string | null;
+    readonly domainName: string | null;
+  } | null;
+  /** `null` = no event of this source has started a read. */
+  readonly latestRead: { readonly jobId: string; readonly state: string; readonly submittedAt: string | null } | null;
+}
+
+/** A management server a Check Point source may be bound to, with the domains a policy is stored for. */
+export interface EventTriggerManagerOption {
+  readonly managerDeviceId: string;
+  readonly name: string;
+  readonly domains: readonly { readonly domainRef: string; readonly name: string | null }[];
 }
 
 export interface EventTriggerStatusOutcomeWindow {
@@ -1626,7 +1648,7 @@ export interface EventTriggerStatusScope {
   readonly state: "IDLE" | "DEBOUNCING" | "UNKNOWN";
   readonly triggerDueAt: string | null;
   readonly maxDueAt: string | null;
-  /** Always says that this build starts no collection. */
+  /** Says when a remembered change starts a read. */
   readonly note: string;
   readonly reason: string | null;
 }
@@ -1667,6 +1689,22 @@ export interface EventTriggerDecisionOutcomes {
   readonly last24h: Readonly<Record<string, number>>;
 }
 
+/** Counts of the silent publish trial over the retained results; no id. */
+export interface EventTriggerSilentTrial {
+  readonly judged: number;
+  readonly wouldRead: number;
+  /** Results by the closed word why they are not determined. */
+  readonly notDetermined: Readonly<Record<string, number>>;
+  readonly waitingForRead: number;
+  readonly match: number;
+  readonly missed: number;
+  readonly extra: number;
+  /** Results that could not be compared, by closed word. */
+  readonly notEvaluable: Readonly<Record<string, number>>;
+  readonly uidFound: number;
+  readonly uidNotFound: number;
+}
+
 export interface EventTriggerStatus {
   readonly masked: boolean;
   readonly generatedAt: string;
@@ -1698,12 +1736,16 @@ export interface EventTriggerStatus {
   readonly receiver?: EventTriggerReceiver | null;
   /** Absent or `null`: decision counts are not measured (never zero). */
   readonly decisionOutcomes?: EventTriggerDecisionOutcomes | null;
+  /** Sent only to a session that may change the sources; absent or empty otherwise. */
+  readonly managerOptions?: readonly EventTriggerManagerOption[];
   /** The DEGRADED lookback in days the stored receiver counters were read with (operator setting); absent on an older server. */
   readonly degradedLookbackDays?: number;
   /** True when the counter retention cut the lookback: the screen says "lookback limited by counter retention". */
   readonly degradedLookbackLimitedByRetention?: boolean;
   /** True when the setting could not be read and the shipped 7 days apply. */
   readonly degradedLookbackSettingUnreadable?: boolean;
+  /** Absent (older server) or `null`: the silent trial counts are not known (never zero). */
+  readonly silentTrial?: EventTriggerSilentTrial | null;
 }
 
 export const getEventTriggerStatus = () => call<EventTriggerStatus>("/api/v2/event-trigger/status", "GET");
@@ -1723,6 +1765,9 @@ export interface EventTriggerSourcePost {
   readonly vendor?: string;
   readonly sourceAddress: string;
   readonly domainLabel: string | null;
+  /** The management server whose policy the source's events re-read, and optionally one of its domains. */
+  readonly managerId?: string;
+  readonly managerDomainRef?: string;
   readonly reason: string;
 }
 
@@ -1852,6 +1897,8 @@ export const putEventTriggerReceiver = (body: EventTriggerReceiverPut) =>
   call<{ readonly receiver: EventTriggerReceiver }>("/api/v2/event-trigger/receiver", "PUT", body);
 export const postEventTriggerSource = (body: EventTriggerSourcePost) =>
   call<{ readonly source: EventTriggerStatusSourceRow }>("/api/v2/event-trigger/sources", "POST", body);
+export const postEventTriggerSourceBinding = (sourceId: string, body: { readonly managerId: string | null; readonly managerDomainRef: string | null; readonly reason: string }) =>
+  call<{ readonly bound: boolean }>(`/api/v2/event-trigger/sources/${encodeURIComponent(sourceId)}/binding`, "POST", body);
 export const removeEventTriggerSource = (sourceId: string, reason: string) =>
   call<{ readonly removed: true }>(`/api/v2/event-trigger/sources/${encodeURIComponent(sourceId)}/remove`, "POST", { reason });
 export const putEventTriggerKillSwitch = (body: EventTriggerKillSwitchPut) =>
@@ -2061,6 +2108,10 @@ export interface RuleManagerSettings {
   readonly targets: readonly { readonly target_name: string; readonly allowed: boolean }[];
   readonly accounts: readonly { readonly credential_reference_id: string; readonly allowed: boolean }[];
   readonly certificates: readonly RuleCertificate[];
+  /** How many new rules may be written on this manager in one day. */
+  readonly daily_rule_limit?: number;
+  /** How many new rules one job may write on this manager. */
+  readonly job_rule_limit?: number;
 }
 export interface RuleChangeSettings {
   readonly lock_enabled: boolean;
@@ -2085,6 +2136,10 @@ export const setRuleTarget = (managerId: string, targetName: string, allowed: bo
   call<unknown>(`${ruleManager(managerId)}/target-permission`, "PUT", { target_name: targetName, allowed });
 export const setRuleAccount = (managerId: string, credentialReferenceId: string, allowed: boolean) =>
   call<unknown>(`${ruleManager(managerId)}/account-permission`, "PUT", { credential_reference_id: credentialReferenceId, allowed });
+export const setRuleDailyLimit = (managerId: string, newRulesPerDay: number) =>
+  call<unknown>(`${ruleManager(managerId)}/daily-rule-limit`, "PUT", { new_rules_per_day: newRulesPerDay });
+export const setRuleJobLimit = (managerId: string, newRulesPerJob: number) =>
+  call<unknown>(`${ruleManager(managerId)}/daily-rule-limit`, "PUT", { new_rules_per_job: newRulesPerJob });
 export const acceptRuleCertificate = (managerId: string, entryId: string, fingerprint: string) =>
   call<unknown>(`${ruleManager(managerId)}/certificate/accept`, "POST", { entry_id: entryId, fingerprint_sha256: fingerprint });
 

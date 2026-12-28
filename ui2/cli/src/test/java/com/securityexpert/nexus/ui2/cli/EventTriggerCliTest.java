@@ -75,6 +75,14 @@ class EventTriggerCliTest {
 
             assertEquals(0, cli.run(new String[] {"event-trigger-source-add", "pan-src-1", "192.0.2.30", "vendor=PALO_ALTO", "reason=pilot", "firewall"}));
             assertEquals("{\"sourceId\":\"pan-src-1\",\"sourceAddress\":\"192.0.2.30\",\"vendor\":\"PALO_ALTO\",\"domainLabel\":null,\"reason\":\"pilot firewall\"}", bodies.get(8));
+
+            assertEquals(0, cli.run(new String[] {"event-trigger-source-add", "cp-src-3", "192.0.2.31", "manager=mds-1", "manager-domain=dom-1", "reason=bound", "source"}));
+            assertEquals("{\"sourceId\":\"cp-src-3\",\"sourceAddress\":\"192.0.2.31\",\"domainLabel\":null,\"managerId\":\"mds-1\",\"managerDomainRef\":\"dom-1\",\"reason\":\"bound source\"}", bodies.get(9));
+            assertEquals(0, cli.run(new String[] {"event-trigger-source-bind", "cp-src-3", "manager=mds-1", "reason=whole", "manager"}));
+            assertEquals("POST /api/v2/event-trigger/sources/cp-src-3/binding", calls.get(10));
+            assertEquals("{\"managerId\":\"mds-1\",\"managerDomainRef\":null,\"reason\":\"whole manager\"}", bodies.get(10));
+            assertEquals(0, cli.run(new String[] {"event-trigger-source-bind", "cp-src-3", "manager=none", "reason=unbound"}));
+            assertEquals("{\"managerId\":null,\"managerDomainRef\":null,\"reason\":\"unbound\"}", bodies.get(11));
         } finally {
             System.setOut(original);
             server.stop(0);

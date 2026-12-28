@@ -49,6 +49,44 @@ class PolicyMappersTest {
         var partial = storedRule("\"type\":\"log-01\"");
         assertTrue(StoredRuleContent.of(partial.snapshot(), partial.rule()).isEmpty(), "a setting that was not given is never equal");
     }
+    /** The changed-uid calculation finds rules and objects in the form this mapper stores them. */
+    @Test void aStoredCheckPointPolicyIsFoundByTheUidsOfAChange() throws Exception {
+        var json = new ObjectMapper();
+        String page = """
+            {"uid":"layer-01","name":"Synthetic access","from":1,"to":1,"total":1,
+             "objects-dictionary":[{"uid":"any-1","type":"CpmiAnyObject","name":"Any"},{"uid":"accept-01","type":"RulebaseAction","name":"Accept"},
+               {"uid":"log-01","type":"Track","name":"Log"},{"uid":"targets-01","type":"Global","name":"Policy Targets"},
+               {"uid":"group-01","type":"group","name":"g","members":["host-01"]},{"uid":"host-01","type":"host","name":"h"}],
+             "rulebase":[{"uid":"%s","type":"access-rule","rule-number":1,"enabled":true,"source":["%s"],"destination":["any-1"],
+               "service":["any-1"],"action":"accept-01","track":{"type":"log-01"},"install-on":["targets-01"],"time":["any-1"]}]}
+            """;
+        var nat = json.readTree("""
+            {"objects-dictionary":[{"uid":"host-02","type":"host","name":"h2"}],
+             "rulebase":[{"uid":"nat-001","type":"nat-rule","rule-number":1,"enabled":true,"original-source":"host-02",
+               "original-destination":"any-1","original-service":"any-1","method":"hide"}]}
+            """);
+        var domain = new ArrayList<com.securityexpert.nexus.ui2.persistence.policy.CpChangedPolicies.StoredPolicy>();
+        for (var policy : List.of(List.of("policy-1", "rule-001", "group-01"), List.of("policy-2", "rule-002", "any-1"))) {
+            var metadata = new Metadata(policy.get(0), "manager-1", "Synthetic manager", "CP", "container-1", "Synthetic container",
+                    "Synthetic policy", "2026-10-01T12:00:00Z", "", List.of());
+            var snapshot = new CheckPointPolicyMapper().map(metadata,
+                    List.of(json.readTree(page.formatted(policy.get(1), policy.get(2)))),
+                    policy.get(0).equals("policy-1") ? List.of(nat) : List.of(), null);
+            String document = json.writeValueAsString(snapshot);
+            domain.add(new com.securityexpert.nexus.ui2.persistence.policy.CpChangedPolicies.StoredPolicy(policy.get(0),
+                    () -> Optional.of(document)));
+        }
+        var kinds = Map.of("rule-001", "RULE", "nat-001", "RULE", "host-01", "OBJECT", "group-01", "OBJECT", "host-02", "OBJECT");
+        for (var change : kinds.entrySet()) {
+            var session = new com.securityexpert.nexus.ui2.persistence.policy.CpChangedPolicies.Session(List.of(
+                    new com.securityexpert.nexus.ui2.persistence.policy.CpChangedPolicies.Change(
+                            com.securityexpert.nexus.ui2.persistence.policy.CpChangedPolicies.Operation.MODIFY,
+                            com.securityexpert.nexus.ui2.persistence.policy.CpChangedPolicies.ObjectKind.valueOf(change.getValue()),
+                            change.getKey())), false);
+            assertEquals(new com.securityexpert.nexus.ui2.persistence.policy.CpChangedPolicies.Read(List.of("policy-1")),
+                    com.securityexpert.nexus.ui2.persistence.policy.CpChangedPolicies.calculate(session, domain), change.getKey());
+        }
+    }
     private record Stored(PolicySnapshot snapshot, Rule rule) { }
     private Stored storedRule(String track) throws Exception {
         var page = new ObjectMapper().readTree("""

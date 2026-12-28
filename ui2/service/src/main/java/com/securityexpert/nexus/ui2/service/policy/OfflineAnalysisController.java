@@ -34,6 +34,10 @@ public final class OfflineAnalysisController {
     private com.securityexpert.nexus.ui2.platform.policyedit.EditPlanner planner;
     @org.springframework.beans.factory.annotation.Autowired
     void setEditPlanner(com.securityexpert.nexus.ui2.platform.policyedit.EditPlanner planner) { this.planner = planner; }
+    /** Makes the job from a preview; null in the tests that need none. */
+    private com.securityexpert.nexus.ui2.platform.policyedit.RuleWriteJobs ruleWriteJobs;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setRuleWriteJobs(com.securityexpert.nexus.ui2.platform.policyedit.RuleWriteJobs jobs) { this.ruleWriteJobs = jobs; }
     /** The stored name formats and label text; the defaults in the code while nothing is stored. */
     private java.util.function.Supplier<com.securityexpert.nexus.ui2.platform.policyedit.EditFormats> formats =
             () -> com.securityexpert.nexus.ui2.platform.policyedit.EditFormats.DEFAULTS;
@@ -146,7 +150,7 @@ public final class OfflineAnalysisController {
         }, sent -> {
             if (sent.result() == null) return refuse(new PolicyProposalService.Refusal(400, "PRACTICAL_NOT_SENDABLE",
                     "Only the exact proposal can be sent into a cleanup run."));
-            // A newer policy, another file or another maxRules gives other rules: a position would then name another rule.
+            // A newer policy, another file, maxRules or maxEntries gives other rules: a position would then name another rule.
             if (!PolicyCleanupUploadedLog.resultDigest(snapshot.get(), sent.result()).equals(sent.resultSha256())) {
                 return refuse(new PolicyProposalService.Refusal(409, "RESULT_CHANGED",
                         "The result differs from the one the rules were chosen from. Run the analysis again."));
@@ -158,13 +162,25 @@ public final class OfflineAnalysisController {
             return ResponseEntity.status(201).cacheControl(CacheControl.noStore()).body(new PolicyResponse(answer.body()));
         });
     }
+    /** The chosen rules of one narrowing as an order, with the stored policy it was computed on and the stored formats. */
+    private record FromNarrowing(com.securityexpert.nexus.ui2.policy.PolicySnapshot snapshot,
+            RuleTighteningWritePreview.Request chosen, RuleTighteningWritePreview.Ordered ordered,
+            com.securityexpert.nexus.ui2.platform.policyedit.EditFormats stored) {
+        List<com.securityexpert.nexus.ui2.policy.CpObjectInventory> inventories(PolicyQueryService policies) {
+            return policies.objectInventories(snapshot.metadata().sourceId(), snapshot.metadata().containerId());
+        }
+        Map<String, String> labels() {
+            return Map.of(RuleTighteningWritePreview.LABEL_KEY, stored.labelText());
+        }
+    }
+
     /**
-     * What writing the chosen rules of one level would do to the stored policy. The narrowing is computed again from the file, so
-     * no rule, name or place comes from the client. Nothing is stored, no job is made and nothing is sent to a manager. The answer
-     * holds addresses and object names, so it goes only to the roles that may upload a log, never to a masked view.
+     * Computes the narrowing again from the file and builds the order of the chosen rules, for the preview and for the job
+     * made from it. {@code own} takes the caller's own keys out of the mapping before the analysis reads it.
      */
-    @PostMapping(path = "/api/v2/policy/policies/{id}/rule-tightening/write-preview", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
-    public ResponseEntity<?> writePreview(@PathVariable String id, HttpServletRequest request) {
+    private ResponseEntity<?> fromNarrowing(String id, HttpServletRequest request,
+            java.util.function.Consumer<Map<String, String>> own,
+            java.util.function.Function<FromNarrowing, ResponseEntity<?>> then) {
         record Again(Map<String, Object> result, RuleTighteningWritePreview.Read read, String levelsSha256) {}
         var snapshot = new java.util.concurrent.atomic.AtomicReference<com.securityexpert.nexus.ui2.policy.PolicySnapshot>();
         return guardedUpload(request, () -> {
@@ -172,6 +188,7 @@ public final class OfflineAnalysisController {
             if (found.isEmpty()) return error(404, "POLICY_NOT_FOUND");
             snapshot.set(found.get()); return null;
         }, (mapping, filename, csv) -> {
+            own.accept(mapping);
             var read = RuleTighteningWritePreview.take(mapping, java.time.LocalDate.now());
             if (read.refusal() != null) return new Again(null, read, null);
             var off = RuleTighteningWritePreview.switchedOff(mapping);
@@ -187,26 +204,70 @@ public final class OfflineAnalysisController {
             }
             var ordered = RuleTighteningWritePreview.order(snapshot.get(), again.result(), chosen);
             if (ordered.refusal() != null) return refuse(ordered.refusal());
-            var metadata = snapshot.get().metadata();
-            var stored = formats.get();
-            var plan = planner.plan(ordered.order(), snapshot.get(),
-                    policies.objectInventories(metadata.sourceId(), metadata.containerId()),
-                    stored.names(), Map.of(RuleTighteningWritePreview.LABEL_KEY, stored.labelText()));
+            return then.apply(new FromNarrowing(snapshot.get(), chosen, ordered, formats.get()));
+        });
+    }
+
+    /**
+     * What writing the chosen rules of one level would do to the stored policy. The narrowing is computed again from the file, so
+     * no rule, name or place comes from the client. Nothing is stored, no job is made and nothing is sent to a manager. The answer
+     * holds addresses and object names, so it goes only to the roles that may upload a log, never to a masked view.
+     */
+    @PostMapping(path = "/api/v2/policy/policies/{id}/rule-tightening/write-preview", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    public ResponseEntity<?> writePreview(@PathVariable String id, HttpServletRequest request) {
+        return fromNarrowing(id, request, mapping -> { }, made -> {
+            var snapshot = made.snapshot();
+            var metadata = snapshot.metadata();
+            var plan = planner.plan(made.ordered().order(), snapshot, made.inventories(policies), made.stored().names(),
+                    made.labels());
             var anchor = new LinkedHashMap<String, Object>();
-            anchor.put("uid", ordered.anchor().uuid());
-            anchor.put("number", ordered.anchor().number());
-            anchor.put("name", ordered.anchor().name());
+            anchor.put("uid", made.ordered().anchor().uuid());
+            anchor.put("number", made.ordered().anchor().number());
+            anchor.put("name", made.ordered().anchor().name());
             var body = new LinkedHashMap<String, Object>();
             body.put("vendor", metadata.vendor());
             body.put("policy", Map.of("id", metadata.id(), "name", metadata.name()));
-            body.put("layer", layerOf(snapshot.get(), ordered.anchor()));
+            body.put("layer", layerOf(snapshot, made.ordered().anchor()));
             body.put("dataTime", metadata.collectedAt());
-            body.put("level", chosen.level());
+            body.put("level", made.chosen().level());
             body.put("anchor", anchor);
             body.put("plan", plan);
-            body.put("writing", Map.of("available", false, "reason", "WRITING_NOT_SWITCHED_ON"));
+            body.put("writing", writing(request, metadata.vendor()));
             return ok(body);
         });
+    }
+
+    /**
+     * The same upload as the preview, kept as a rule change job (RULE_CHANGE_JOBS_CONTRACT_V2 sections 4 and 5): {@code name}
+     * and {@code rehearsal} (true unless "false") come on top of the preview's keys. Needs the rule change job permission
+     * as well. Nothing is sent to a manager.
+     */
+    @PostMapping(path = "/api/v2/policy/policies/{id}/rule-tightening/write-job", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    public ResponseEntity<?> writeJob(@PathVariable String id, HttpServletRequest request) {
+        String actor = actor(request);
+        if (!mayMakeRuleJob(request)) return error(403, "ADMIN_REQUIRED");
+        var own = new java.util.HashMap<String, String>();
+        return fromNarrowing(id, request, mapping -> {
+            for (String key : List.of("name", "rehearsal")) own.put(key, mapping.remove(key));
+        }, made -> {
+            var answer = ruleWriteJobs.create(made.ordered().order(), made.snapshot(), made.inventories(policies),
+                    made.stored().names(), made.labels(),
+                    new com.securityexpert.nexus.ui2.platform.policyedit.RuleWriteJobs.Settings(own.get("name"),
+                            made.chosen().level(), !"false".equals(own.get("rehearsal")), actor));
+            return ResponseEntity.status(answer.status()).cacheControl(CacheControl.noStore())
+                    .body(answer.status() == 201 ? new PolicyResponse(answer.body()) : answer.body());
+        });
+    }
+    private boolean mayMakeRuleJob(HttpServletRequest request) {
+        String actor = actor(request);
+        return ruleWriteJobs != null && actor != null && !PrivacyMaskingResponseBodyAdvice.isReplayViewer(request)
+                && rbac.evaluateAny(actor, actions.find(ActionRegistry.CHANGE_RULE_JOB_WRITE).orElseThrow().requiredRoleTokens(),
+                        Instant.now()).outcome() == AuthzOutcome.PERMITTED;
+    }
+    /** Whether this person may make the job from this preview; what the plan itself refuses stands in the plan. */
+    private Map<String, Object> writing(HttpServletRequest request, String vendor) {
+        if (!"CP".equals(vendor)) return Map.of("available", false, "reason", "NOT_CHECK_POINT");
+        return mayMakeRuleJob(request) ? Map.of("available", true) : Map.of("available", false, "reason", "NOT_PERMITTED");
     }
     private static String layerOf(com.securityexpert.nexus.ui2.policy.PolicySnapshot snapshot,
             com.securityexpert.nexus.ui2.policy.PolicySnapshot.Rule anchor) {
@@ -217,12 +278,17 @@ public final class OfflineAnalysisController {
     private static Map<String, Object> tightening(com.securityexpert.nexus.ui2.policy.PolicySnapshot snapshot, InputStream csv,
             Map<String, String> mapping, RuleTighteningPractical.Facts facts) throws IOException {
         var practical = RuleTighteningPractical.take(mapping, facts);
-        String ruleId = mapping.remove("ruleId"), maxRules = mapping.remove("maxRules");
+        String ruleId = mapping.remove("ruleId"), maxRules = mapping.remove("maxRules"), maxEntries = mapping.remove("maxEntries");
         var limits = RuleTightening.Limits.DEFAULT;
         if (maxRules != null) {
             if (!maxRules.matches("[1-9][0-9]{0,2}") || Integer.parseInt(maxRules) > RuleTightening.Limits.MOST_RULES)
                 throw new IllegalArgumentException("CSV_MAPPING: maxRules must be between 1 and " + RuleTightening.Limits.MOST_RULES);
             limits = limits.withMaxRules(Integer.parseInt(maxRules));
+        }
+        if (maxEntries != null) {
+            if (!maxEntries.matches("[1-9][0-9]{0,3}") || Integer.parseInt(maxEntries) > RuleTightening.Limits.MOST_ENTRIES)
+                throw new IllegalArgumentException("CSV_MAPPING: maxEntries must be between 1 and " + RuleTightening.Limits.MOST_ENTRIES);
+            limits = limits.withMaxEntries(Integer.parseInt(maxEntries));
         }
         return RuleTighteningAnalysis.analyze(snapshot, csv, mapping, ruleId, limits, practical);
     }

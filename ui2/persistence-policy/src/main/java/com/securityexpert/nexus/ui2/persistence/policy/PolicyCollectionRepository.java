@@ -36,10 +36,17 @@ public class PolicyCollectionRepository {
      * window by construction, so the six-hour allowance for other automatic requests does not apply to it.
      * policyId: empty for a domain or source read; else the one stored Check Point policy of {@code domainRef} this manual
      * request reads alone. Such a read moves nothing of its domain (no run row, no allowance stamp, no revision row).
+     * eventTriggered: a read started by a received policy change (actor {@code system:event-trigger}). It is automatic, but
+     * neither scheduled (its domains may all be reused by their published session) nor held to the six-hour allowance (its
+     * own caps are applied when it is submitted), else it would read nothing.
      */
     public record Request(String sourceId, String domainRef, boolean automatic, Mode mode, String jobId, long epoch, boolean scheduled,
-            String policyId) {
+            String policyId, boolean eventTriggered) {
         public Request { policyId = policyId == null ? "" : policyId; }
+        public Request(String sourceId, String domainRef, boolean automatic, Mode mode, String jobId, long epoch, boolean scheduled,
+                String policyId) {
+            this(sourceId, domainRef, automatic, mode, jobId, epoch, scheduled, policyId, false);
+        }
         public Request(String sourceId, String domainRef, boolean automatic) {
             this(sourceId, domainRef, automatic, Mode.CHANGED_ONLY, "", 0);
         }
@@ -50,8 +57,10 @@ public class PolicyCollectionRepository {
             this(sourceId, domainRef, automatic, mode, jobId, epoch, scheduled, "");
         }
         public boolean onePolicy() { return !policyId.isEmpty(); }
-        public boolean throttledAutomatic() { return automatic && mode == Mode.CHANGED_ONLY && !scheduled; }
-        public Request withLease(long epoch) { return new Request(sourceId, domainRef, automatic, mode, jobId, epoch, scheduled, policyId); }
+        public boolean throttledAutomatic() { return automatic && mode == Mode.CHANGED_ONLY && !scheduled && !eventTriggered; }
+        public Request withLease(long epoch) {
+            return new Request(sourceId, domainRef, automatic, mode, jobId, epoch, scheduled, policyId, eventTriggered);
+        }
     }
     public record DomainRun(boolean complete, String signalJson, String snapshotsJson) {}
     public record FirewallEndpoint(String address, String credentialReferenceId) {}
@@ -102,12 +111,16 @@ public class PolicyCollectionRepository {
     public Optional<Request> request(String jobId) {
         // The job targets its discovery run; a run started by the scheduled refresh makes the automatic request scheduled.
         return tx.inTransaction(db -> db.fetch("select p.source_id, p.domain_ref, p.policy_id, p.automatic, p.mode, "
-                + "coalesce(p.automatic and r.requested_by_actor_fingerprint = {1}, false) as scheduled "
+                + "coalesce(j.submitted_by_actor_fingerprint = {2}, false) as event_triggered, "
+                // An event-triggered job targets the source's newest run, which may be a scheduled one; it is still not scheduled.
+                + "coalesce(p.automatic and r.requested_by_actor_fingerprint = {1} "
+                + "and j.submitted_by_actor_fingerprint <> {2}, false) as scheduled "
                 + "from policy_collection_request p left join jobs j on j.job_id = p.job_id and j.target_kind = 'discovery_run' "
-                + "left join discovery_run r on r.run_id = j.target_ref where p.job_id = {0}", jobId, SCHEDULED_REFRESH_ACTOR)
+                + "left join discovery_run r on r.run_id = j.target_ref where p.job_id = {0}", jobId, SCHEDULED_REFRESH_ACTOR,
+                JooqJobRecordDao.EVENT_TRIGGER_ACTOR)
             .stream().findFirst().map(r -> new Request(r.get("source_id", String.class), r.get("domain_ref", String.class), r.get("automatic", Boolean.class),
                 Mode.valueOf(r.get("mode", String.class)), jobId, 0, Boolean.TRUE.equals(r.get("scheduled", Boolean.class)),
-                r.get("policy_id", String.class))));
+                r.get("policy_id", String.class), Boolean.TRUE.equals(r.get("event_triggered", Boolean.class)))));
     }
 
     /** Serialize admission per MDS, including requests against different discovery runs. */
@@ -359,6 +372,12 @@ public class PolicyCollectionRepository {
         if (request.onePolicy()) return true; // Neither throttled nor stamped: the domain's last read does not move.
         if (!request.jobId().isEmpty() && tx.inTransaction(db -> !db.fetch(
                 "select job_id from cp_policy_domain_run where job_id={0} and source_id={1} and domain_ref={2}",
+                request.jobId(), request.sourceId(), domain).isEmpty())) return true;
+        // A stamp made since this job was submitted is its own (one job per source at a time): the job was put back before
+        // it read the domain, so its stamp must not throttle it when it starts again.
+        if (request.throttledAutomatic() && !request.jobId().isEmpty() && tx.inTransaction(db -> !db.fetch(
+                "select j.job_id from jobs j join policy_collection_domain d on d.attempted_at >= j.submitted_at "
+                    + "where j.job_id={0} and d.source_id={1} and d.domain_ref={2}",
                 request.jobId(), request.sourceId(), domain).isEmpty())) return true;
         return beginDomain(request.sourceId(), domain, request.throttledAutomatic());
     }

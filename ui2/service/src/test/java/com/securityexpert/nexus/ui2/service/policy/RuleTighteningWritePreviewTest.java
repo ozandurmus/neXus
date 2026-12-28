@@ -142,7 +142,7 @@ class RuleTighteningWritePreviewTest {
             assertEquals(AT, body.get("dataTime"));
             assertEquals(level, body.get("level"));
             assertEquals(RULE_UID, ((Map<?, ?>) body.get("anchor")).get("uid"));
-            assertEquals(Map.of("available", false, "reason", "WRITING_NOT_SWITCHED_ON"), body.get("writing"));
+            assertEquals(Map.of("available", false, "reason", "NOT_PERMITTED"), body.get("writing"));
             var plan = (Map<?, ?>) body.get("plan");
             assertEquals(List.of(), plan.get("refusals"), level);
             var rule = (Map<?, ?>) ((List<?>) plan.get("rules")).get(0);
@@ -157,6 +157,14 @@ class RuleTighteningWritePreviewTest {
             assertEquals("old text TO-NARROW", ((Map<?, ?>) ((List<?>) plan.get("labels")).get(0)).get("comment"));
         }
         verifyNoInteractions(analyses);
+    }
+
+    @Test
+    void thePreviewSaysWhetherThisPersonMayMakeTheJob() {
+        String digest = analysed();
+        controller.setRuleWriteJobs((order, stored, inventories, names, labels, settings) -> null);
+        var response = preview(mapping("EXACT", "1", "OCO123456", digest, ""), ROWS);
+        assertEquals(Map.of("available", true), body(response).get("writing"));
     }
 
     @Test
@@ -212,6 +220,34 @@ class RuleTighteningWritePreviewTest {
         var plan = (Map<?, ?>) body(response).get("plan");
         assertEquals(List.of(), plan.get("rules"));
         assertEquals("END_NOT_YET", ((Map<?, ?>) ((List<?>) plan.get("refusals")).get(0)).get("code"));
+    }
+
+    @Test
+    void theSameUploadMakesAJobWhichIsARehearsalUnlessToldOtherwise() {
+        String digest = analysed();
+        var made = new ArrayList<com.securityexpert.nexus.ui2.platform.policyedit.RuleWriteJobs.Settings>();
+        controller.setRuleWriteJobs((order, stored, inventories, names, labels, settings) -> {
+            made.add(settings);
+            return new com.securityexpert.nexus.ui2.platform.policyedit.RuleWriteJobs.Answer(201,
+                    Map.of("rules", order.operations().size()));
+        });
+
+        var response = controller.writeJob("p1", request(false, mapping("EXACT", "1", "OCO123456", digest, ""), ROWS));
+        assertEquals(201, response.getStatusCode().value(), String.valueOf(response.getBody()));
+        assertEquals("no-store", response.getHeaders().getCacheControl());
+        controller.writeJob("p1", request(false, mapping("EXACT", "1", "OCO123456", digest,
+                ",\"rehearsal\":\"false\",\"name\":\"first\""), ROWS));
+
+        assertEquals(List.of("EXACT", "EXACT"), made.stream().map(m -> m.level()).toList());
+        assertEquals(List.of(true, false), made.stream().map(m -> m.rehearsal()).toList());
+        assertNull(made.get(0).name());
+        assertEquals("first", made.get(1).name());
+
+        String mapping = mapping("EXACT", "1", "OCO123456", digest, "");
+        assertEquals(403, controller.writeJob("p1", request(true, mapping, ROWS)).getStatusCode().value());
+        decide(AuthzOutcome.DENIED);
+        assertEquals(403, controller.writeJob("p1", request(false, mapping, ROWS)).getStatusCode().value());
+        assertEquals(2, made.size());
     }
 
     @Test

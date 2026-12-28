@@ -75,7 +75,16 @@ class AuditRedactionPolicyTest {
             "rule_change_job.manager_device_id", "rule_change_job.source_job_id", "rule_change_job.state_reason", "rule_change_job.cancel_requested", "rule_change_job.settled_by",
             "rule_change_approval.approval_id", "rule_change_approval.job_id", "rule_change_approval.job_revision", "rule_change_approval.digest", "rule_change_approval.record_digest", "rule_change_approval.typed_count", "rule_change_approval.credential_reference_id", "rule_change_approval.business_hours_confirmed", "rule_change_approval.approved_by", "rule_change_approval.approved_at", "rule_change_approval.expires_at", "rule_change_approval.engine_job_id", "rule_change_approval.used_at", "rule_change_approval.revoked_at",
             "rule_change_decision.decision_id", "rule_change_decision.job_id", "rule_change_decision.engine_job_id", "rule_change_decision.decision", "rule_change_decision.decided_by", "rule_change_decision.decided_at", "rule_change_decision.taken_at",
+            // V478 event source binding: the opaque device id token of the manager and the opaque policy container reference
+            "event_intake_source.manager_device_id", "event_intake_source.manager_domain_ref",
             "rule_change_copy_read.read_id", "rule_change_copy_read.job_id", "rule_change_copy_read.batch_no", "rule_change_copy_read.rule_uid", "rule_change_copy_read.read_by", "rule_change_copy_read.read_at",
+            // rule_change_write / rule_change_daily_limit (V474): ids, closed words, digests, counts, gate ids, actors, times.
+            "rule_change_job.rehearsal", "rule_change_write.job_id", "rule_change_write.level",
+            "rule_change_write.anchor_uid", "rule_change_write.anchor_digest", "rule_change_write.change_count",
+            "rule_change_write.request_lines", "rule_change_write.created_at", "rule_change_write.created_by",
+            "rule_change_daily_limit.manager_device_id", "rule_change_daily_limit.new_rules_per_day",
+            "rule_change_daily_limit.changed_by", "rule_change_daily_limit.changed_at",
+            "rule_change_daily_limit.new_rules_per_job",
             // rule_change_* (V462): ids, switch words, the actor fingerprint, times and the certificate fingerprint; the
             // reasons, the target name and the certificate names are tier-2 redacted
             "rule_change_vendor_switch.changed_at", "rule_change_vendor_switch.changed_by",
@@ -234,6 +243,22 @@ class AuditRedactionPolicyTest {
             "device_configuration_run.raw_hash", "device_configuration_run.read_kind",
             "device_configuration_run.run_id", "device_configuration_run.vendor",
             "device_configuration_run.withheld_line_count",
+            // device_inventory_change (V477): ids, the time, closed words, the source tables' unredacted values and counts
+            "device_inventory_change.change_id", "device_inventory_change.run_id",
+            "device_inventory_change.previous_run_id", "device_inventory_change.device_id",
+            "device_inventory_change.recorded_at", "device_inventory_change.kind", "device_inventory_change.change",
+            "device_inventory_change.protocol", "device_inventory_change.is_active", "device_inventory_change.is_ecmp",
+            "device_inventory_change.metric", "device_inventory_change.next_hop_kind",
+            "device_inventory_change.interface_kind", "device_inventory_change.state",
+            "device_inventory_change.vlan_id", "device_inventory_change.evidence_grade",
+            "device_inventory_change.family", "device_inventory_change.role",
+            "device_inventory_change.previous_protocol", "device_inventory_change.previous_is_active",
+            "device_inventory_change.previous_is_ecmp", "device_inventory_change.previous_metric",
+            "device_inventory_change.previous_next_hop_kind", "device_inventory_change.previous_interface_kind",
+            "device_inventory_change.previous_state", "device_inventory_change.previous_vlan_id",
+            "device_inventory_change.previous_evidence_grade", "device_inventory_change.previous_family",
+            "device_inventory_change.previous_role", "device_inventory_change.route_count",
+            "device_inventory_change.interface_count", "device_inventory_change.ip_count",
             // device_interface
             "device_interface.interface_id", "device_interface.kind", "device_interface.run_id",
             "device_interface.state", "device_interface.vlan_id",
@@ -362,6 +387,7 @@ class AuditRedactionPolicyTest {
             // https_endpoint_cert_trust
             "https_endpoint_cert_trust.authorized_at", "https_endpoint_cert_trust.first_seen_at",
             "https_endpoint_cert_trust.management_port", "https_endpoint_cert_trust.not_after",
+            "https_endpoint_cert_trust.one_of_several",
             "https_endpoint_cert_trust.status", "https_endpoint_cert_trust.trust_entry_id",
             // job_reconciliation
             "job_reconciliation.job_id", "job_reconciliation.reconciled_outcome",
@@ -827,6 +853,8 @@ class AuditRedactionPolicyTest {
 
     /** Register entries exempt from the name heuristic, each by decision. */
     private static final Set<String> NAME_HEURISTIC_EXEMPT = Set.of(
+            // V477: the same closed enum as device_interface.evidence_grade, copied to the difference row.
+            "device_inventory_change.evidence_grade", "device_inventory_change.previous_evidence_grade",
             // An opaque role name, not a bearer token (C3 §3.2).
             "role_bindings.role_token",
             // A risk classification produced by the command gate, not output.
@@ -1176,6 +1204,9 @@ class AuditRedactionPolicyTest {
             "static_route_preview.command_plan_json", 2, "static_route_preview.inverse_plan_json", 2,
             // V188 (decea8d5): the transient matcher plan of an (unaudited) validation hop.
             "path_validation_hop.plan", 2,
+            // V474: the order of a write job: typed text, rule and layer names, object names and addresses.
+            "rule_change_write.request_number", 2, "rule_change_write.layer", 2,
+            "rule_change_write.anchor_name", 2, "rule_change_write.label_text", 2, "rule_change_write.plan", 2,
             // V463 rule change jobs: the job name and description text are free text, candidates carry estate names.
             "rule_change_job.name", 2, "rule_change_job.description_text", 2, "rule_change_job.candidates", 2,
             // V466: operator free text of the run.
@@ -1205,6 +1236,16 @@ class AuditRedactionPolicyTest {
             "script_version.wrapped_data_key", 1,
             // V435: the reason given with a backup request, operator free text.
             "backup_job_authorization.reason", 2,
+            // V477 device read differences: the redactions of the three source tables.
+            "device_inventory_change.context", 2, "device_inventory_change.destination", 2,
+            "device_inventory_change.next_hop", 2, "device_inventory_change.name", 2,
+            "device_inventory_change.address", 2, "device_inventory_change.interface", 2,
+            "device_inventory_change.route_table", 2, "device_inventory_change.parent", 2,
+            "device_inventory_change.mac_address", 2, "device_inventory_change.zone", 2,
+            "device_inventory_change.routing_context", 2, "device_inventory_change.previous_interface", 2,
+            "device_inventory_change.previous_route_table", 2, "device_inventory_change.previous_parent", 2,
+            "device_inventory_change.previous_mac_address", 2, "device_inventory_change.previous_zone", 2,
+            "device_inventory_change.previous_routing_context", 2,
             // V471 Splunk connection: the server address, the account name, the credential reference and the actor.
             "splunk_setting.host", 2, "splunk_setting.user_name", 2, "splunk_setting.credential_reference_id", 2,
             "splunk_setting.updated_by", 2);

@@ -14,7 +14,7 @@ import { formatStamp } from "../../ui-kit/time";
 import { LiveJobLog } from "../../shared-domain/LiveJobWindow";
 import { cardSx } from "./RuleJobParts";
 import { duration } from "./ruleChangeModel";
-import { BATCH_WORDS, SESSION_WORDS, counted, handled } from "./runWords";
+import { BATCH_WORDS, SESSION_WORDS, counted, handled, isRule } from "./runWords";
 
 /** From the measured commit figures; the current commit counts as fully left. */
 export function timeLeft(run: RuleRunView, estimate: RuleJobEstimate): string {
@@ -38,7 +38,7 @@ function headline(run: RuleRunView): string {
 }
 
 export function RunWatch({ view, run, canExport }: { readonly view: RuleJobView; readonly run: RuleRunView; readonly canExport: boolean }) {
-  const total = run.rules.length;
+  const total = run.rules.filter(isRule).length;
   const done = handled(run.rules);
   const current = run.batches.find((b) => b.state !== "DONE");
   const managers = [...new Set(view.parts.map((p) => p.manager))].join(", ");

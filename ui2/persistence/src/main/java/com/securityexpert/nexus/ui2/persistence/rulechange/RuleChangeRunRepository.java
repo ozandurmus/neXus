@@ -4,10 +4,12 @@ import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 
 import org.jooq.DSLContext;
@@ -17,6 +19,7 @@ import com.securityexpert.nexus.ui2.persistence.AuditedTransactionBoundary;
 import com.securityexpert.nexus.ui2.persistence.TransactionBoundary;
 import com.securityexpert.nexus.ui2.platform.rulechange.RuleChangeRequestLines;
 import com.securityexpert.nexus.ui2.platform.rulechange.RuleChangeVendor;
+import com.securityexpert.nexus.ui2.policy.RehearsalProof;
 import com.securityexpert.nexus.ui2.policy.RuleChangeDigest;
 
 /**
@@ -294,6 +297,195 @@ public final class RuleChangeRunRepository {
                 .map(Request::completedAt).filter(Objects::nonNull).reduce((first, second) -> second);
     }
 
+    // ---- a job that writes new rules (V474) ----------------------------------------------------------------------
+
+    /** One label, object or rule of a write job. */
+    public record WriteItem(int seq, String kind, String name, String state, String note, String managerUid,
+            String requestLine, String usedName) {
+        @Override
+        public String toString() {
+            return "WriteItem[" + seq + " " + kind + " " + state + "]";
+        }
+    }
+
+    /**
+     * The order of a write job with its one policy. {@code requestLines} are gate ids; {@code planJson} holds what the
+     * approval digest covers.
+     */
+    public record WriteOrder(boolean rehearsal, String layer, String anchorUid, String anchorName,
+            List<String> requestLines, String planJson, String managerId, String target, String policyName,
+            List<WriteItem> items) {
+        @Override
+        public String toString() {
+            return "WriteOrder[items=" + items.size() + "]";
+        }
+    }
+
+    public Optional<WriteOrder> writeOrder(String jobId) {
+        return transactions.inTransaction(db -> db.fetch("select j.rehearsal, w.layer, w.anchor_uid, w.anchor_name, "
+                + "w.request_lines, w.plan::text as plan, p.manager_id, p.target, p.policy_name from rule_change_write w "
+                + "join rule_change_job j on j.job_id = w.job_id join rule_change_part p on p.job_id = w.job_id "
+                + "where w.job_id = {0} and p.vendor = 'CP' order by p.part_no limit 1", jobId).stream().findFirst()
+                .map(row -> new WriteOrder(Boolean.TRUE.equals(row.get("rehearsal", Boolean.class)),
+                        row.get("layer", String.class), row.get("anchor_uid", String.class),
+                        row.get("anchor_name", String.class),
+                        List.of(row.get("request_lines", String.class).split(",")), row.get("plan", String.class),
+                        row.get("manager_id", String.class), row.get("target", String.class),
+                        row.get("policy_name", String.class), writeItems(db, jobId))));
+    }
+
+    public List<WriteItem> writeItems(String jobId) {
+        return transactions.inTransaction(db -> writeItems(db, jobId));
+    }
+
+    private static List<WriteItem> writeItems(DSLContext db, String jobId) {
+        return db.fetch("select seq, kind, name, state, note, manager_uid, request_line, used_name from rule_change_write_item "
+                + "where job_id = {0} order by seq", jobId)
+                .map(row -> new WriteItem(row.get("seq", Integer.class), row.get("kind", String.class),
+                        row.get("name", String.class), row.get("state", String.class), row.get("note", String.class),
+                        row.get("manager_uid", String.class), row.get("request_line", String.class),
+                        row.get("used_name", String.class)));
+    }
+
+    /** {@code managerUid} null keeps the stored one. */
+    public void setWriteItem(String jobId, int seq, String state, String note, String managerUid) {
+        int updated = transactions.inTransaction(db -> db.execute("update rule_change_write_item set state = {0}, "
+                + "note = {1}, manager_uid = coalesce({2}::text, manager_uid), updated_at = now() where job_id = {3} "
+                + "and seq = {4}", state, code(note), managerUid, jobId, seq));
+        if (updated != 1) {
+            throw new IllegalStateException("RULE_CHANGE_ITEM: unknown item");
+        }
+    }
+
+    /** A planned new object is not created: the existing one with this UID and name holds exactly its value. */
+    public void reuseWriteItem(String jobId, int seq, String note, String managerUid, String usedName) {
+        int updated = transactions.inTransaction(db -> db.execute("update rule_change_write_item set state = 'SKIPPED', "
+                + "note = {0}, manager_uid = {1}, used_name = {2}, updated_at = now() where job_id = {3} and seq = {4}",
+                code(note), managerUid, usedName, jobId, seq));
+        if (updated != 1) {
+            throw new IllegalStateException("RULE_CHANGE_ITEM: unknown item");
+        }
+    }
+
+    /**
+     * A proven item of a write job that its take back removed. The time of the item stays: a rule taken back still counts
+     * against the day limit of the day it was written.
+     */
+    public void takenBack(String sourceJobId, int seq, String note) {
+        transactions.inTransaction(db -> db.execute("update rule_change_write_item set state = 'TAKEN_BACK', "
+                + "note = {0} where job_id = {1} and seq = {2} and state = 'PROVEN'", code(note), sourceJobId, seq));
+    }
+
+    /** What a rehearsal showed; the first record of a test and fact stays. */
+    public void rehearsalFact(String jobId, String test, String fact, String value) {
+        transactions.inTransaction(db -> db.execute("insert into rule_change_rehearsal_fact(job_id, test, fact, value) "
+                + "values ({0}, {1}, {2}, {3}) on conflict do nothing", jobId, test, fact, value));
+    }
+
+    /**
+     * The new rules that count against a manager's day limit since {@code since}: every rule of a real write whose state
+     * says a request was begun for it, also one taken back later; a rule found there already does not count.
+     */
+    public int newRulesSince(String managerId, Instant since) {
+        return transactions.inTransaction(db -> db.fetchOne("select count(*)::int as n from rule_change_write_item i "
+                + "join rule_change_job j on j.job_id = i.job_id join rule_change_part p on p.job_id = i.job_id "
+                + "where i.kind = 'RULE' and j.action = 'WRITE' and not j.rehearsal and p.manager_id = {0} "
+                + "and i.state in ('INTENT', 'WRITTEN', 'UNCLEAR', 'PROVEN', 'TAKEN_BACK') "
+                + "and i.note is distinct from 'ALREADY_THERE' and i.updated_at >= {1}::timestamptz", managerId,
+                since.toString()).get("n", Integer.class));
+    }
+
+    /** Empty: no limit was set for the manager. */
+    public Optional<Integer> dailyRuleLimit(String managerId) {
+        return transactions.inTransaction(db -> db.fetch("select new_rules_per_day from rule_change_daily_limit "
+                + "where manager_device_id = {0}", managerId).stream().findFirst()
+                .map(row -> row.get("new_rules_per_day", Integer.class)));
+    }
+
+    /** Empty: no limit was set for the manager. */
+    public Optional<Integer> jobRuleLimit(String managerId) {
+        return transactions.inTransaction(db -> db.fetch("select new_rules_per_job from rule_change_daily_limit "
+                + "where manager_device_id = {0}", managerId).stream().findFirst()
+                .map(row -> row.get("new_rules_per_job", Integer.class)));
+    }
+
+    /** {@link #rehearsal} of the order the job itself holds. */
+    public Optional<RehearsalProof.Rehearsal> rehearsalOf(String jobId) {
+        return transactions.inTransaction(db -> db.fetch("select p.manager_id, w.layer, w.request_lines, "
+                + "w.plan::text as plan from rule_change_write w join rule_change_part p on p.job_id = w.job_id "
+                + "where w.job_id = {0} and p.vendor = 'CP' order by p.part_no limit 1", jobId).stream().findFirst()
+                .flatMap(row -> rehearsal(db, row.get("manager_id", String.class), row.get("layer", String.class),
+                        row.get("request_lines", String.class), row.get("plan", String.class))));
+    }
+
+    /**
+     * What the newest rehearsal of the same order on the manager showed, when it ended {@code DONE} with nothing
+     * published in the last {@link RehearsalProof#DAYS} days; empty: none. The same order: the same layer, request lines,
+     * level and everything the approval digest covers of the write; only the rehearsal setting differs.
+     *
+     * @param requestLines the gate ids as stored, comma separated
+     */
+    public static Optional<RehearsalProof.Rehearsal> rehearsal(DSLContext db, String managerId, String layer,
+            String requestLines, String planJson) {
+        return db.fetch("select j.job_id from rule_change_job j join rule_change_write w on w.job_id = j.job_id "
+                + "where j.action = 'WRITE' and j.rehearsal and j.state = 'DONE' "
+                + "and j.state_reason = 'REHEARSAL_NOT_PUBLISHED' and j.manager_device_id = {0} "
+                + "and j.updated_at >= now() - make_interval(days => {1}) and w.layer = {2} and w.request_lines = {3} "
+                + "and w.plan -> 'write' = cast({4} as jsonb) -> 'write' "
+                + "and w.plan -> 'settings' ->> 'level' = cast({4} as jsonb) -> 'settings' ->> 'level' "
+                + "order by j.updated_at desc limit 1", managerId, RehearsalProof.DAYS, layer, requestLines, planJson)
+                .stream().findFirst().map(found -> {
+                    String job = found.get("job_id", String.class);
+                    Map<String, String> facts = new LinkedHashMap<>();
+                    db.fetch("select test, fact, value from rule_change_rehearsal_fact where job_id = {0}", job)
+                            .forEach(row -> facts.put(row.get("test", String.class) + " " + row.get("fact", String.class),
+                                    row.get("value", String.class)));
+                    Set<String> reused = new LinkedHashSet<>(db.fetch("select name from rule_change_write_item "
+                            + "where job_id = {0} and kind = 'OBJECT' and state = 'SKIPPED' and note like 'REUSED%'", job)
+                            .map(row -> row.get("name", String.class)));
+                    return new RehearsalProof.Rehearsal(facts, reused);
+                });
+    }
+
+    /** Stores the approval of a write job, its one batch and the run, all or nothing ({@link #approve}). */
+    public Approved approveWrite(RunJob job, NewApproval approval, String managerDeviceId, String target, String actor) {
+        lapse(managerDeviceId, actor);
+        try {
+            return audited.inTransaction(actor, "rule_change_job_approve", db -> {
+                if (db.fetch("select 1 from rule_change_job where job_id = {0} and revision = {1} and state = 'CHECKED' "
+                        + "for update", job.jobId(), job.revision()).isEmpty()) {
+                    return Approved.CHANGED_MEANWHILE;
+                }
+                db.execute("delete from rule_change_batch where job_id = {0}", job.jobId());
+                insertApproval(db, job, approval, actor);
+                db.execute("insert into rule_change_batch(job_id, batch_no, target_name) values ({0}, 1, {1})",
+                        job.jobId(), target);
+                enqueue(db, approval.engineJobId(), RuleChangeVendor.CHECK_POINT, job.jobId(), actor, job.startAt(),
+                        approval.businessHoursConfirmed());
+                markApproved(db, job.jobId(), managerDeviceId, actor);
+                return Approved.DONE;
+            });
+        } catch (RuntimeException e) {
+            if (mentions(e, "uq_rule_change_job_one_per_manager")) return Approved.MANAGER_BUSY;
+            throw e;
+        }
+    }
+
+    private static void insertApproval(DSLContext db, RunJob job, NewApproval approval, String actor) {
+        db.execute("insert into rule_change_approval(approval_id, job_id, job_revision, digest, record_digest, "
+                + "typed_count, credential_reference_id, reason, business_hours_confirmed, approved_by, "
+                + "expires_at, engine_job_id) values ({0}, {1}, {2}, {3}, {4}, {5}, {6}, {7}, {8}, {9}, "
+                + "now() + interval '24 hours', {10})", approval.approvalId(), job.jobId(), job.revision(),
+                approval.digest(), job.recordDigest(), approval.typedCount(), approval.credentialReferenceId(),
+                approval.reason(), approval.businessHoursConfirmed(), actor, approval.engineJobId());
+    }
+
+    private static void markApproved(DSLContext db, String jobId, String manager, String actor) {
+        db.execute("update rule_change_job set state = 'APPROVED', state_reason = 'APPROVED', "
+                + "manager_device_id = {0}, cancel_requested = false, updated_at = now(), updated_by = {1} "
+                + "where job_id = {2}", manager, actor, jobId);
+    }
+
     // ---- what a person decides -----------------------------------------------------------------------------------
 
     /**
@@ -313,12 +505,7 @@ public final class RuleChangeRunRepository {
                 }
                 db.execute("delete from rule_change_rule where job_id = {0}", job.jobId());
                 db.execute("delete from rule_change_batch where job_id = {0}", job.jobId());
-                db.execute("insert into rule_change_approval(approval_id, job_id, job_revision, digest, record_digest, "
-                        + "typed_count, credential_reference_id, reason, business_hours_confirmed, approved_by, "
-                        + "expires_at, engine_job_id) values ({0}, {1}, {2}, {3}, {4}, {5}, {6}, {7}, {8}, {9}, "
-                        + "now() + interval '24 hours', {10})", approval.approvalId(), job.jobId(), job.revision(),
-                        approval.digest(), job.recordDigest(), approval.typedCount(), approval.credentialReferenceId(),
-                        approval.reason(), approval.businessHoursConfirmed(), actor, approval.engineJobId());
+                insertApproval(db, job, approval, actor);
                 for (RunRule rule : rules) {
                     if (rule.seq() == 1) {
                         db.execute("insert into rule_change_batch(job_id, batch_no, target_name) values ({0}, {1}, {2})",
@@ -330,9 +517,7 @@ public final class RuleChangeRunRepository {
                 }
                 enqueue(db, approval.engineJobId(), vendor, job.jobId(), actor, job.startAt(),
                         approval.businessHoursConfirmed());
-                db.execute("update rule_change_job set state = 'APPROVED', state_reason = 'APPROVED', "
-                        + "manager_device_id = {0}, cancel_requested = false, updated_at = now(), updated_by = {1} "
-                        + "where job_id = {2}", manager, actor, job.jobId());
+                markApproved(db, job.jobId(), manager, actor);
                 return Approved.DONE;
             });
         } catch (RuntimeException e) {
@@ -379,7 +564,7 @@ public final class RuleChangeRunRepository {
     }
 
     /**
-     * A decision for a waiting job, or the comparison of an unclear one. It also ends an earlier request to cancel, which
+     * A decision for a waiting job, or the comparison of an unclear or a settled one. It also ends an earlier request to cancel, which
      * would otherwise stop the decided run before its first request.
      *
      * @return false when the job is not in that state or a decision is already on its way
@@ -388,9 +573,11 @@ public final class RuleChangeRunRepository {
             boolean businessHoursConfirmed, String actor) {
         String engineJobId = UUID.randomUUID().toString();
         return audited.inTransaction(actor, "rule_change_job_decide", db -> {
-            String state = "COMPARE".equals(decision) ? "UNCLEAR" : "WAITING_FOR_PERSON";
-            if (db.fetch("select 1 from rule_change_job where job_id = {0} and state = {1} for update",
-                    job.jobId(), state).isEmpty()
+            String where = "COMPARE".equals(decision)
+                    ? "(state = 'UNCLEAR' or state = 'STOPPED' and state_reason = 'SETTLED')"
+                    : "state = 'WAITING_FOR_PERSON'";
+            if (db.fetch("select 1 from rule_change_job where job_id = {0} and " + where + " for update",
+                    job.jobId()).isEmpty()
                     || !db.fetch("select 1 from rule_change_decision d join jobs j on j.job_id = d.engine_job_id "
                             + "where d.job_id = {0} and d.taken_at is null and j.state in ('REQUESTED', 'CLAIMED', "
                             + "'EXECUTING')", job.jobId()).isEmpty()) {

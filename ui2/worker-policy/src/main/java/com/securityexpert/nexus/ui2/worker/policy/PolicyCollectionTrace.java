@@ -104,8 +104,11 @@ final class PolicyCollectionTrace implements AutoCloseable {
         for (String line : lines)
             System.getLogger(PolicyCollectionTrace.class.getName()).log(System.Logger.Level.INFO, "[CP_GATEWAY_FIELDS] " + line);
     }
-    static void concurrency(int previous, int current) {
-        String counts = "policy concurrency=" + current + " previous=" + previous;
+    static void concurrency(int previous, int current, String reason) {
+        sessionCounts("policy concurrency=" + current + " previous=" + previous + " reason=" + reason);
+    }
+    /** Counts and durations only: numbers of sessions and pages, median page times. */
+    static void sessionCounts(String counts) {
         JobTranscriptScope.add("job", "note", counts);
         JobLiveScope.record(live -> live.note(counts));
         System.getLogger(PolicyCollectionTrace.class.getName()).log(System.Logger.Level.INFO, counts);

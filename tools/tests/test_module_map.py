@@ -180,6 +180,30 @@ def test_a_module_map_change_runs_the_full_suite_and_adds_no_target():
     assert sa.deploy_plan(["ui2/MODULE_MAP.yaml"])["no_runtime"] is True
 
 
+# ui2/test-support/ is compiled by test source sets only (TestSupportIsTestOnlyFenceTest): it reaches no workload.
+TEST_SUPPORT = "ui2/test-support/java/" + J + "testsupport/TestTimeouts.java"
+
+
+def test_a_test_support_only_change_deploys_no_target():
+    plan = sa.deploy_plan([TEST_SUPPORT, "ui2/test-support/README.md"])
+    assert not plan["all"] and plan["targets"] == () and plan["no_runtime"] is True
+
+
+def test_test_support_with_one_service_path_deploys_that_paths_targets_only():
+    plan = sa.deploy_plan([TEST_SUPPORT, SERVICE_POLICY])
+    assert not plan["all"] and plan["targets"] == ("service",) and plan["no_runtime"] is False
+
+
+@pytest.mark.parametrize("unknown", ["ui2/newmodule/src/A.java", "ui2/test-supportx/java/A.java"])
+def test_test_support_does_not_narrow_an_unknown_path(unknown):
+    plan = sa.deploy_plan([TEST_SUPPORT, unknown])
+    assert plan["all"] and plan["targets"] == MAP.all_targets
+
+
+def test_a_test_support_change_still_runs_the_full_suite():
+    assert ps.scope_for([TEST_SUPPORT], ROOT)["scope"] == "full"
+
+
 # ------------------------------------------------------------------------- path sets -> modules, tests, targets
 
 def test_a_policy_only_change_selects_policy_tests_and_rolls_policy_only():
@@ -229,12 +253,12 @@ def test_per_rule_targets_script_runner_cli_sanitizer_and_packet_analysis():
 
 
 def test_test_sources_docs_and_baked_project_files():
-    # Test-only paths, docs and tooling are no-runtime (PO 2026-12-05); an e2e spec is mapped with no target, so it
-    # still counts as a runtime path that reaches no workload (the service is rolled alone then).
+    # Test-only paths, docs and tooling are no-runtime (PO 2026-12-05); an e2e spec is mapped with no target but is in
+    # the e2e runner image, so the plan is marked e2e_only (that image is built, no workload is rolled).
     assert sa.deploy_plan([WORKER_POLICY_TEST, "ui2/frontend/tests/PolicyScreen.test.tsx",
                            "ui2/frontend/e2e/policy.spec.ts", "CURRENT_STATE.md", "project/QUEUE.md"]) == {
         "all": False, "targets": (), "modules": ["platform-shared"], "no_runtime": False,
-        "why": "modules platform-shared reach no workload"}
+        "why": "modules platform-shared reach no workload", "e2e_only": True}
     assert sa.deploy_plan(["project/backlog.json", "docs/design/X.md"])["targets"] == ("service",)
     assert sa.deploy_plan(["project/archive/build_history_2026.json"])["targets"] == ("service",)
 
@@ -373,8 +397,9 @@ def test_select_deploy_targets_fails_closed(monkeypatch):
     monkeypatch.setattr(sa, "_plan_since", lambda commit, target: nothing_since(commit))
     assert sa.select_deploy_targets(sa.deploy_plan([WORKER_POLICY]), NEW) == {
         "all": False, "targets": ("policy",), "why": "modules policy reach policy"}
-    spec_only = sa.select_deploy_targets(sa.deploy_plan(["ui2/frontend/e2e/policy.spec.ts"]), NEW)
-    assert spec_only["targets"] == ("service",) and "no workload reached" in spec_only["why"]
+    # A test helper outside e2e is in no image either, but is not the runner's: the service is rolled alone, as before.
+    helper_only = sa.select_deploy_targets(sa.deploy_plan(["ui2/frontend/tests/setup.ts"]), NEW)
+    assert helper_only["targets"] == ("service",) and "no workload reached" in helper_only["why"]
     # PO 2026-12-05: a change with no runtime path rolls nothing and does not even probe the host.
     monkeypatch.setattr(sa, "_module_state", lambda: pytest.fail("no probe for a no-runtime plan"))
     tests_only = sa.select_deploy_targets(sa.deploy_plan([WORKER_POLICY_TEST]), NEW)

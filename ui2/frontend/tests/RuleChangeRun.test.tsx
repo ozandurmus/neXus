@@ -271,6 +271,29 @@ describe("after a decision", () => {
     expect(calls.find((c) => c.path.endsWith("/decisions"))!.body).toMatchObject({ decision: "COMPARE" });
   });
 
+  it("compares a settled job again and then offers to enable what was proven", async () => {
+    const earlier = { engineJobId: "engine-3", kind: "COMPARE", at: "2026-12-26T12:00:00Z", status: "COMPLETED" } as const;
+    let compared = false;
+    const settled = () => run(compared
+      ? { state: "STOPPED", reason: "SETTLED", runs: [session1, earlier], decisions: [], rules: [rule(1, "PROVEN", "COMPARE_WANTED_STATE")] }
+      : { state: "STOPPED", reason: "SETTLED", runs: [session1, earlier], decisions: ["COMPARE"], rules: [rule(1, "UNCLEAR", "NO_CLEAR_ANSWER")] });
+    const calls = api(routes(view({ state: "STOPPED" }), {
+      [`${JOB}/run`]: () => ({ body: settled() }),
+      "POST /api/v2/change/rule-jobs/job-1/decisions": () => { compared = true; return { body: settled() }; },
+    }));
+    at("/m/change/rule-jobs/job-1");
+    expect(await screen.findByTestId("run-decisions")).toHaveTextContent("1 rule of this job may have been changed and is not proven");
+    expect(screen.queryByRole("button", { name: "Enable again" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Settle" })).not.toBeInTheDocument();
+    await press("Compare with the manager");
+    await press("Yes, compare");
+    expect(await screen.findByRole("button", { name: "Enable again" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Delete these rules" })).toBeInTheDocument();
+    expect(screen.getByTestId("run-done")).toHaveTextContent("Stopped: 1 rule disabled and proven");
+    expect(screen.queryByTestId("run-decisions")).not.toBeInTheDocument();
+    expect(calls.find((c) => c.path.endsWith("/decisions"))!.body).toEqual({ decision: "COMPARE", businessHoursConfirmed: false });
+  });
+
   it("says from which day a finished disable job may be deleted without a reason", async () => {
     running("DONE", { reason: "", rules: [rule(1, "PROVEN")], deleteDay: { installState: "INSTALLED", freeFrom: "2027-01-02T10:00:00Z" } });
     const first = at("/m/change/rule-jobs/job-1", "persona");
@@ -368,6 +391,14 @@ describe("the finish", () => {
     expect(start()).toBeDisabled();
   });
 
+  it("words a rule that another session holds locked, never the code", async () => {
+    running("DONE", { reason: "", rules: [rule(1, "PROVEN"), rule(2, "SKIPPED", "LOCKED_BY_ANOTHER_SESSION")] });
+    at("/m/change/rule-jobs/job-1");
+    const card = await screen.findByTestId("run-done");
+    expect(card).toHaveTextContent("Skipped: another session holds a lock on it (1 rule). rule-2");
+    expect(card).not.toHaveTextContent("LOCKED_BY_ANOTHER_SESSION");
+  });
+
   it("enables again after a disable and creates again after a delete", async () => {
     const calls = running("DONE", done, {}, follow);
     const first = at("/m/change/rule-jobs/job-1");
@@ -431,6 +462,19 @@ describe("the settings", () => {
     expect(calls.find((c) => c.path.endsWith("/certificate/accept"))!.body).toEqual({ entry_id: "e1", fingerprint_sha256: "ab".repeat(32) });
     expect(calls.find((c) => c.path.endsWith("/target-permission"))!.body).toEqual({ target_name: "DG-TANGO-01", allowed: false });
     expect(calls.find((c) => c.path.endsWith("/account-permission"))!.body).toEqual({ credential_reference_id: "c1", allowed: false });
+  });
+
+  it("saves the most new rules one job may write on a Check Point manager", async () => {
+    const body = settings();
+    const calls = api({
+      ...read({ ...body, managers: [{ ...body.managers[0], vendor: "check_point", daily_rule_limit: 200, job_rule_limit: 3 }] }),
+      "PUT /api/v2/rule-change-settings/managers/m1/daily-rule-limit": () => ({ body: {} }),
+    });
+    at("/m/change/rule-jobs/settings");
+    expect(await screen.findByText("Most new rules in one job: 3")).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText("Most new rules in one job"), { target: { value: "10" } });
+    await press("Save the job limit");
+    await waitFor(() => expect(calls.find((c) => c.method === "PUT")?.body).toEqual({ new_rules_per_job: 10 }));
   });
 
   it("counts the managers without a stored policy in one line", async () => {

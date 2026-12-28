@@ -133,7 +133,13 @@ class AuditCoverageCompletenessTest {
             // V444 the mapping per VRF and tenant, with a second-site target: row by row
             Map.entry("ipam_vrf_tenant_mapping", Set.of("tr_audit_ipam_vrf_tenant_mapping")),
             // V471 the Splunk connection: every save and every connection event on the one row
-            Map.entry("splunk_setting", Set.of("tr_audit_splunk_setting")));
+            Map.entry("splunk_setting", Set.of("tr_audit_splunk_setting")),
+            // V477: a device read's INSERT is covered by its device_inventory_change rows (V13 triggers disabled);
+            // every other INSERT and every UPDATE and DELETE is audited as before
+            Map.entry("device_route", Set.of("trg_audit_device_route_insert", "trg_audit_device_route_change")),
+            Map.entry("device_interface", Set.of("trg_audit_device_interface_insert", "trg_audit_device_interface_change")),
+            Map.entry("device_interface_address",
+                    Set.of("trg_audit_device_interface_address_insert", "trg_audit_device_interface_address_change")));
 
     /**
      * Tables that are not operator- or configuration-mutation-bearing, each
@@ -229,6 +235,10 @@ class AuditCoverageCompletenessTest {
                     + "the jobs row is audited"),
             Map.entry("policy_rule_index", "V460: search rows derived from policy_snapshot by its trigger, never operator-written; "
                     + "the jobs row is audited"),
+            Map.entry("rule_change_write_item", "V474: the label, objects and rules of a write job, written only in the same "
+                    + "audited transaction as their rule_change_job and rule_change_write rows"),
+            Map.entry("rule_change_rehearsal_fact", "V474: typed facts of a rehearsal (closed words and numbers), written once "
+                    + "by the run; its approval and job state are audited"),
             Map.entry("rule_change_batch", "V466: batch states of an approved job; the approval and the job state are audited"),
             Map.entry("rule_change_rule", "V466: rule states of an approved job; the approval and the job state are audited"),
             Map.entry("rule_change_request", "V466: the change ledger itself: append-only, completed once, never removed (database trigger)"),
@@ -341,6 +351,15 @@ class AuditCoverageCompletenessTest {
                     + "receive time), written once per event by the receiver path as a system actor and removed after 90 days; no "
                     + "tier-1 or tier-2 text column exists (no address, label, host name or line), and an audit row per event would "
                     + "only copy what the table already holds"),
+            Map.entry("policy_publish_session", "V479: one row per source and Check Point session uid (publish time, change count and two "
+                    + "flags), written by the receiver path as a system actor; no operator input and no name or text column; removed with "
+                    + "the event retention"),
+            Map.entry("policy_publish_change", "V479: one change of a session (opaque uids, closed words, frame time, keyed hash), "
+                    + "written by the receiver path as a system actor, insert and retention delete only; no tier-1 or tier-2 text column, "
+                    + "and an audit row per frame would only copy what the table already holds"),
+            Map.entry("policy_publish_trial", "V480: one result of the silent publish trial (opaque ids, closed words, counts, times "
+                    + "and content digests), written by a service runner as a system actor; no operator input and no name column; "
+                    + "removed with the event retention"),
             Map.entry("event_trigger_scope", "V323: per-source debounce scope (dirty flag, due times, last event id), moved only by the "
                     + "pure scope state machine under a row lock in the transaction that stores the event; derived evidence written as "
                     + "a system actor, no operator input and no text column; the enrolment and the kill switch it follows are audited "

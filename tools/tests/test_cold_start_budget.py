@@ -24,7 +24,8 @@ _CEILINGS = {
     # +29 words: the 2026-11-18 static route writes amendment (PO decision record, RATIFIED), kept to a pointer.
     # +215 words: the 2026-12-23 "Product Owner exceptions" section and its masking-law sentence (PO decision record).
     # +48: "Work from current sources" (PO 2026-12-24).
-    # +54 words: the 2026-12-26 rule disable and delete amendment (PO decision record, RATIFIED), kept to a pointer.
+    # +54 words: the 2026-12-26 rule disable and delete amendment, replaced on 2026-12-27 by the rule writing amendment
+    # (PO decision record, RATIFIED), kept to a pointer; the ceiling is unchanged.
     "AGENTS.md": 4708,
     "AI_START_HERE.md": 2250,
     "CURRENT_STATE.md": 1050,

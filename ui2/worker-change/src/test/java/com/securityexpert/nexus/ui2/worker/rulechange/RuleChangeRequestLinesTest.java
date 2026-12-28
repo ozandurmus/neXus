@@ -21,6 +21,10 @@ class RuleChangeRequestLinesTest {
         List<VendorDriver> drivers = List.of(new CpRunDriver((job, domain) -> null), new PanRunDriver((job, switchedOn) -> null));
         for (VendorDriver driver : drivers) {
             for (ApprovedJobs.Action action : ApprovedJobs.Action.values()) {
+                // A write job and its take back name their own lines in their approval.
+                if (action == ApprovedJobs.Action.WRITE || action == ApprovedJobs.Action.TAKE_BACK) {
+                    continue;
+                }
                 assertEquals(driver.lines(action).stream().map(RuleChangeRequestLine::gateId).toList(),
                         RuleChangeRequestLines.gateIds(driver.vendor(), action.name()));
             }

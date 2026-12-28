@@ -2,6 +2,7 @@ package com.securityexpert.nexus.ui2.service.eventtrigger;
 
 import com.securityexpert.nexus.ui2.service.eventtrigger.EventTriggerOperatorProjection.UnitActivity;
 import com.securityexpert.nexus.ui2.service.eventtrigger.binding.EventSourceProfile.Transport;
+import com.securityexpert.nexus.ui2.persistence.policy.PolicyPublishTrialRepository;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
@@ -35,6 +36,49 @@ public interface EventTriggerStatusSource {
      */
     default ReceiverState receiver() {
         return null;
+    }
+
+    /**
+     * What the policy side holds per enrolled source id. {@code null} (the default) = it cannot be read, which is UNKNOWN and
+     * never "not bound" or "no read".
+     */
+    default Map<String, TriggerFacts> triggerFacts() {
+        return null;
+    }
+
+    /**
+     * Counts of the silent publish trial (PO 2026-12-28): numbers and closed reason words only, no id. {@code null} (the
+     * default) = it cannot be read, which is UNKNOWN and never zero.
+     */
+    default PolicyPublishTrialRepository.Summary silentTrial() {
+        return null;
+    }
+
+    /** The management servers a source may be bound to; empty when none is enrolled or they cannot be read. */
+    default List<ManagerOption> managerOptions() {
+        return List.of();
+    }
+
+    /**
+     * @param binding      the manager (and domain) the source's events re-read; {@code null} = not bound
+     * @param submitReason closed word: why the last change started no read; {@code null} = none stored
+     * @param latestRead   the newest read an event of the source started; {@code null} = none yet
+     */
+    record TriggerFacts(Binding binding, String submitReason, TriggeredRead latestRead) {
+    }
+
+    /** {@code domainRef} null = the whole manager (changed domains only); a name is null when it is no longer listed. */
+    record Binding(String managerDeviceId, String managerName, String domainRef, String domainName) {
+    }
+
+    /** One event-triggered job: its id, its job state word and when it was made. */
+    record TriggeredRead(String jobId, String state, Instant submittedAt) {
+    }
+
+    record ManagerOption(String managerDeviceId, String name, List<DomainOption> domains) {
+    }
+
+    record DomainOption(String domainRef, String name) {
     }
 
     /** No event source configured, nothing tracked, no counters. */

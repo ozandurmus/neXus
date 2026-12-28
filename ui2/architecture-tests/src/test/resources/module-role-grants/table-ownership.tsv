@@ -154,3 +154,11 @@ rule_change_target_permission	platform-shared	OWNED	service	V462; granted by its
 rule_change_vendor_switch	platform-shared	OWNED	service	V462; granted by its own migration; ui2_change reads it through ui2_apply_change_role_grants
 policy_edit_format_settings	platform-shared	OWNED	service	V470; granted through the grant functions; written by the policy editing formats page; ui2_change reads it through ui2_apply_change_role_grants
 splunk_setting	platform-shared	OWNED	service	V471; granted through the module grant function; only the service asks Splunk
+rule_change_write	policy	OWNED	service	V474; granted through the module grant function; the order of a job that writes new rules
+rule_change_write_item	policy	OWNED	service	V474; granted through the module grant function; its label, objects and rules
+rule_change_daily_limit	platform-shared	OWNED	service	V474; granted through the module grant function; new rules a day per manager
+rule_change_rehearsal_fact	policy	OWNED	service	V474; granted through the module grant function; what a rehearsal showed, written by ui2_change only, read by the service
+device_inventory_change	devices	OWNED	service,inventory,worker_general	V477; granted by its own migration; written in the transaction that stores a device read
+policy_publish_session	platform-shared	OWNED	service	V479; granted through the module grant function; written by the syslog receiver in the service
+policy_publish_change	platform-shared	OWNED	service	V479; granted through the module grant function; written by the syslog receiver in the service
+policy_publish_trial	platform-shared	OWNED	service	V480; granted through the module grant function; written by the publish trial runner in the service

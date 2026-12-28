@@ -61,6 +61,46 @@ describe("Narrow this rule from a log", () => {
       mapping: { source: "src", destination: "dst", port: "dport", protocol: "proto", rule: "rule", time: "time", practical: "true", ruleId: "r1" } }]);
   });
 
+  const entriesField = () => screen.getByRole("spinbutton", { name: "Most entries in one list" }) as HTMLInputElement;
+  const findButton = () => screen.getByRole("button", { name: "Find narrower rules" }) as HTMLButtonElement;
+  const HINT = 'You can raise "Most entries in one list" up to 1000 and analyse again.';
+  const tooLong = () => answer({ status: "MANUAL_REVIEW_REQUIRED", reasons: ["RULE_EXPANSION_LIMIT_EXCEEDED"], rulesNeeded: 1, proposedRules: undefined, singleRule: undefined });
+
+  it("offers 200 entries in one list, sends another choice and refuses one outside 1 to 1000", async () => {
+    const sent = mount(tooLong());
+    const confirm = await upload();
+    await waitFor(() => expect(confirm).toBeEnabled());
+    fireEvent.click(confirm);
+    expect(entriesField().value).toBe("200");
+    expect(entriesField().min).toBe("1");
+    expect(entriesField().max).toBe("1000");
+    for (const bad of ["1001", "0", "", "1.5"]) {
+      fireEvent.change(entriesField(), { target: { value: bad } });
+      expect(findButton().disabled).toBe(true);
+    }
+    fireEvent.change(entriesField(), { target: { value: "900" } });
+    fireEvent.click(findButton());
+    expect(await screen.findByText(HINT)).toBeTruthy();
+    expect(sent[0].mapping).toMatchObject({ maxEntries: "900" });
+  });
+
+  it("says the entry limit can be raised only while it is below 1000", async () => {
+    mount(tooLong());
+    await analyse();
+    expect(await screen.findByText(HINT)).toBeTruthy();
+    fireEvent.change(entriesField(), { target: { value: "1000" } });
+    fireEvent.click(findButton());
+    await screen.findByRole("region", { name: "Narrower rules" });
+    await waitFor(() => expect(screen.queryByText(HINT)).toBeNull());
+  });
+
+  it("does not offer longer lists when more rules are needed than the most", async () => {
+    mount(answer({ status: "MANUAL_REVIEW_REQUIRED", reasons: ["RULE_EXPANSION_LIMIT_EXCEEDED"], rulesNeeded: 6854, proposedRules: undefined, singleRule: undefined }));
+    await analyse();
+    await screen.findByRole("region", { name: "Narrower rules" });
+    expect(screen.queryByText(HINT)).toBeNull();
+  });
+
   it("shows one rule that would open unobserved access, with its cost, and does not let it be chosen", async () => {
     mount(answer());
     await analyse();

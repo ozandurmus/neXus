@@ -217,6 +217,71 @@ class RuleChangeRunPostgresTest {
         }
     }
 
+    @Test
+    void aSettledDisableJobIsComparedAgainAndOffersOnlyWhatWasProven() throws Exception {
+        try (var fixture = Ui2PostgresFixture.createAndMigrate("rule_change_settled")) {
+            RuleChangeJobPostgresTest.storePolicy(fixture);
+            TransactionBoundary app = new JooqTransactionBoundary(DSL.using(fixture.appDataSource(), SQLDialect.POSTGRES));
+            TransactionBoundary change = changeLogin(fixture);
+            var records = new RuleChangeJobRepository(app);
+            var runs = new RuleChangeRunRepository(app);
+            var snapshots = new PolicySnapshotRepository(app);
+            var names = new TopologyNamePseudonymizer(new byte[32]);
+            var jobs = new RuleChangeJobService(records, new PolicyRuleIndexRepository(app),
+                    () -> snapshots.delivery().entrySet().stream()
+                            .collect(Collectors.toMap(Map.Entry::getKey, e -> e.getValue().status())),
+                    id -> snapshots.find(id).map(RuleChangeJobPostgresTest::parse), names);
+            var copies = new RuleChangeCopyStore(app, ArtefactStoreCipher.fromBase64Key(
+                    Base64.getEncoder().encodeToString(random(32))));
+            var night = service(jobs, records, runs, app, copies, names, NIGHT);
+            var run = new RuleChangeRunRepository(change);
+            String credential = credential(fixture);
+            var job = jobs.create(request("lost end", "uid-web", "uid-db"), ACTOR);
+            String id = job.jobId();
+            night.approve(id, approve(job, 2, credential), ACTOR);
+            assertTrue(run.moveJob(id, "APPROVED", "RUNNING", "STARTED", RUNNER));
+            for (var rule : run.rules(id)) {
+                run.setBatch(id, rule.batch(), "WRITING");
+                run.setRule(id, rule.batch(), rule.uid(), "UNCLEAR", "NO_CLEAR_ANSWER");
+                run.setBatch(id, rule.batch(), "UNCLEAR");
+            }
+            assertTrue(run.moveJob(id, "RUNNING", "UNCLEAR", "STOPPED", RUNNER));
+
+            // A comparison without a result (as before this change), then settled: nothing is proven or offered.
+            night.decide(id, new RuleChangeJobApi.DecisionRequest("COMPARE", null, false), ACTOR);
+            endEngineJob(fixture, decisionEngineJob(fixture, id));
+            assertEquals("COMPARE", run.takeDecision(id, RUNNER).orElseThrow());
+            assertEquals("STOPPED", night.decide(id,
+                    new RuleChangeJobApi.DecisionRequest("SETTLE_UNCLEAR", "compared on the manager", false), ACTOR)
+                    .state());
+            refused("NO_PROVEN_RULE", () -> night.followUp(id,
+                    new RuleChangeJobApi.FollowUpRequest("ENABLE", "again"), ACTOR));
+            assertEquals(List.of("COMPARE"), night.run(id, false).decisions());
+
+            // The second comparison: the job stays stopped and does not hold its manager.
+            var comparing = night.decide(id, new RuleChangeJobApi.DecisionRequest("COMPARE", null, false), ACTOR);
+            assertEquals("STOPPED", comparing.state());
+            assertEquals(List.of(), comparing.decisions());
+            var other = jobs.create(request("other", "uid-web"), ACTOR);
+            assertEquals("APPROVED", night.approve(other.jobId(), approve(other, 1, credential), ACTOR).state());
+            assertEquals("COMPARE", run.takeDecision(id, RUNNER).orElseThrow());
+
+            // What the change program writes for one rule seen as wanted and one that differs.
+            var found = run.rules(id);
+            run.setRule(id, found.get(0).batch(), found.get(0).uid(), "PROVEN", "COMPARE_WANTED_STATE");
+            run.provenDigest(id, found.get(0).batch(), found.get(0).uid(), "e".repeat(64));
+            run.setRule(id, found.get(1).batch(), found.get(1).uid(), "UNCLEAR", "COMPARE_NEITHER");
+            endEngineJob(fixture, comparing.engineJobId());
+            assertEquals("STOPPED", run.job(id).orElseThrow().state());
+
+            var enable = night.followUp(id, new RuleChangeJobApi.FollowUpRequest("ENABLE", "again"), ACTOR);
+            assertEquals(1, enable.selectedRules(), "the rule that differs is not offered");
+            // No commit is recorded, so a delete of what the comparison proved still needs a reason.
+            var delete = night.followUp(id, new RuleChangeJobApi.FollowUpRequest("DELETE", "delete"), ACTOR);
+            assertEquals("NOT_PROVEN_ON_FIREWALL", night.preview(delete.jobId(), null).reasonCode());
+        }
+    }
+
     private static void blockersAreTheServersOwnReading(TransactionBoundary app, RuleChangeRunService service,
             RuleChangeJobService jobs, String id, String credential) {
         // Nothing is switched on or permitted yet; the manager of the synthetic policy is not registered.

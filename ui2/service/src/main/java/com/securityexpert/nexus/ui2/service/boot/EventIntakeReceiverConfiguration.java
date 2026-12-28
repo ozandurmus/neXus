@@ -1,6 +1,7 @@
 package com.securityexpert.nexus.ui2.service.boot;
 
 import java.time.Clock;
+import java.util.Optional;
 import java.util.function.Supplier;
 
 import org.springframework.beans.factory.ObjectProvider;
@@ -8,6 +9,7 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
 import com.securityexpert.nexus.ui2.persistence.TransactionBoundary;
+import com.securityexpert.nexus.ui2.persistence.device.DeviceRepository;
 import com.securityexpert.nexus.ui2.persistence.eventtrigger.EventIntakeCounterStore;
 import com.securityexpert.nexus.ui2.persistence.eventtrigger.EventIntakeEventStore;
 import com.securityexpert.nexus.ui2.persistence.eventtrigger.EventIntakeLimitStore;
@@ -18,6 +20,8 @@ import com.securityexpert.nexus.ui2.persistence.eventtrigger.JooqEventIntakeLimi
 import com.securityexpert.nexus.ui2.persistence.eventtrigger.JooqEventIntakeReceiverRepository;
 import com.securityexpert.nexus.ui2.persistence.eventtrigger.JooqEventTriggerSettingsRepository;
 import com.securityexpert.nexus.ui2.persistence.eventtrigger.JooqEventTriggerTimingRepository;
+import com.securityexpert.nexus.ui2.persistence.policy.PolicyEventTriggerRepository;
+import com.securityexpert.nexus.ui2.persistence.policy.PolicyPublishTrialRepository;
 import com.securityexpert.nexus.ui2.platform.eventtrigger.EventTriggerTiming;
 import com.securityexpert.nexus.ui2.service.eventintake.receiver.DirectSyslogReceiver.IntakeSink;
 import com.securityexpert.nexus.ui2.service.eventintake.receiver.DirectSyslogReceiverRuntime;
@@ -33,6 +37,8 @@ import com.securityexpert.nexus.ui2.service.eventtrigger.EventTriggerSettingsSer
 import com.securityexpert.nexus.ui2.service.eventtrigger.EventTriggerTimingService;
 import com.securityexpert.nexus.ui2.service.eventtrigger.EventTriggerStatusSource;
 import com.securityexpert.nexus.ui2.service.eventtrigger.EventTriggerWriteGuard;
+import com.securityexpert.nexus.ui2.service.eventtrigger.PolicyEventTriggerFacts;
+import com.securityexpert.nexus.ui2.service.policy.PolicySources;
 import com.securityexpert.nexus.ui2.service.privacy.HmacKeyProvider;
 import com.securityexpert.nexus.ui2.service.security.ActionRegistry;
 import com.securityexpert.nexus.ui2.service.security.RbacEvaluator;
@@ -112,9 +118,22 @@ public class EventIntakeReceiverConfiguration {
         return DirectSyslogReceiverRuntime.create(clock.getIfAvailable(Clock::systemUTC), installationKey, sink, null);
     }
 
+    /**
+     * A source can be bound only to an enrolled Check Point manager of the policy sources and to a domain a policy of it is
+     * stored for; without the policy side every binding is refused.
+     */
     @Bean
-    public EventIntakeReceiverService eventIntakeReceiverService(EventIntakeReceiverStore store, DirectSyslogReceiverRuntime runtime) {
-        return new EventIntakeReceiverService(store, runtime);
+    public EventIntakeReceiverService eventIntakeReceiverService(EventIntakeReceiverStore store, DirectSyslogReceiverRuntime runtime,
+            ObjectProvider<PolicyEventTriggerRepository> policies) {
+        PolicyEventTriggerRepository repository = policies.getIfAvailable();
+        return repository == null ? new EventIntakeReceiverService(store, runtime)
+                : new EventIntakeReceiverService(store, runtime, (managerId, domainRef) -> {
+                    var manager = repository.managers().stream().filter(m -> m.deviceId().equals(managerId)).findFirst()
+                            .orElse(null);
+                    if (manager == null) return EventIntakeReceiverService.Refusal.MANAGER_UNKNOWN;
+                    return domainRef == null || manager.domains().stream().anyMatch(d -> d.domainRef().equals(domainRef))
+                            ? null : EventIntakeReceiverService.Refusal.MANAGER_DOMAIN_UNKNOWN;
+                });
     }
 
     @Bean
@@ -138,12 +157,21 @@ public class EventIntakeReceiverConfiguration {
     @Bean
     public EventTriggerStatusSource directSyslogEventTriggerStatusSource(
             EventIntakeReceiverService service, ObjectProvider<Clock> clock, ObjectProvider<EventIntakeEventStore> events,
-            ObjectProvider<EventIntakeCounterStore> counters, ObjectProvider<EventTriggerSilenceSettingsService> silence) {
+            ObjectProvider<EventIntakeCounterStore> counters, ObjectProvider<EventTriggerSilenceSettingsService> silence,
+            ObjectProvider<PolicyEventTriggerRepository> policies, ObjectProvider<DeviceRepository> devices,
+            ObjectProvider<PolicyPublishTrialRepository> trials) {
         // The DEGRADED lookback is the operator setting (V389); without the settings service the shipped 7 days apply.
         EventTriggerSilenceSettingsService settings = silence.getIfAvailable();
-        return new DirectSyslogEventTriggerStatusSource(
+        var source = new DirectSyslogEventTriggerStatusSource(
                 service, clock.getIfAvailable(Clock::systemUTC), events.getIfAvailable(), counters.getIfAvailable(),
                 settings == null ? () -> EffectiveDegradedLookback.SHIPPED : settings::effectiveDegradedLookback);
+        PolicyPublishTrialRepository trial = trials.getIfAvailable();
+        if (trial != null) source.withSilentTrial(trial::summary);
+        PolicyEventTriggerRepository repository = policies.getIfAvailable();
+        if (repository == null) return source;
+        DeviceRepository names = devices.getIfAvailable();
+        return source.withPolicyFacts(new PolicyEventTriggerFacts(repository, deviceId -> PolicySources.displayName(
+                names == null ? Optional.empty() : names.findSummary(deviceId).flatMap(d -> d.observedHostname()))));
     }
 
     @Bean

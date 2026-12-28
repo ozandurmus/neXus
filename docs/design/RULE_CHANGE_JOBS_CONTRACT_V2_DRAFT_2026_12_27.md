@@ -2,12 +2,8 @@
 
 ## Status
 
-`DRAFT -- DO NOT FREEZE`
-
-It authorizes no request, gate row, schema, build or write, and changes no frozen document.
-`RULE_CHANGE_JOBS_CONTRACT_2026_12_26.md` (FROZEN, "the contract") stays the only authority for rule change jobs. Sources:
-the two decision records of 2026-12-26 and 2026-12-27; the Fable architecture V2 and its review, and the vendor facts (all
-DRAFT, orientation only); the code of `ui2/worker-change`, `platform/policyedit` and `service/change/EditCompiler`.
+`SUPERSEDED` -- historical only, 2026-12-27. The frozen text is `RULE_CHANGE_JOBS_CONTRACT_V2_2026_12_27.md`. This draft
+authorizes nothing; its proposals and open points are kept as they were written.
 
 ## 1. What stays and what changes
 

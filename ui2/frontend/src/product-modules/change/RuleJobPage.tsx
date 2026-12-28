@@ -16,6 +16,8 @@ import { ApprovePanel } from "./ApprovePanel";
 import { RunDecisions } from "./RunDecisions";
 import { RunDone } from "./RunDone";
 import { RunWatch } from "./RunWatch";
+import { TakeBackOrder, TakeBackResult } from "./TakeBackParts";
+import { WriteOrder, WriteResult } from "./WriteJobParts";
 import { MOVING_STATES, RUN_STATES, explain } from "./runWords";
 import { CheckFigures, CheckTable, EstimateCard, PolicyChoice, StepBar, WarningTicks, cardSx } from "./RuleJobParts";
 import { ACTION_WORDS, RULE_JOBS_PATH, errorText, isRefused, stateWord } from "./ruleChangeModel";
@@ -82,6 +84,11 @@ export function RuleJobPage({ jobId, canPrepare }: { readonly jobId: string; rea
   useEffect(() => {
     if (runState && view && runState !== view.state) getRuleJob(jobId).then(setView, () => undefined);
   }, [runState]); // eslint-disable-line react-hooks/exhaustive-deps
+  // The label, objects and rules of a write job and of its take back change state inside one job state, so the record is
+  // read with every answer.
+  useEffect(() => {
+    if ((view?.action === "WRITE" || view?.action === "TAKE_BACK") && run && mayMove(run)) getRuleJob(jobId).then(setView, () => undefined);
+  }, [run]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const act = async (work: () => Promise<RuleJobView>) => {
     setBusy(true);
@@ -121,11 +128,19 @@ export function RuleJobPage({ jobId, canPrepare }: { readonly jobId: string; rea
   const [cancelWord, confirmWord] = state === "RUNNING" ? ["Stop the job", "Yes, stop before the next request"] : ["Cancel job", "Yes, cancel this job"];
   // A job made from an earlier one carries its rules with their warnings already accepted: ticking would choose anew.
   const carried = view.items.some((i) => i.selected && i.warnings.some((w) => !view.tickedClasses.includes(w)));
-  const list = !started || listShown;
+  // A job that writes new rules holds an order instead of a checked list.
+  const write = view.action === "WRITE";
+  const order = view.write ?? null;
+  // The take back of such a job holds its own order; it is never shown as a delete over a list.
+  const takeBack = view.action === "TAKE_BACK";
+  const list = !write && !takeBack && (!started || listShown);
+  const kind = write ? (order ? order.rehearsal ? "Rehearsal" : "Real run" : "Kind of run UNKNOWN")
+    : takeBack ? "Publishes once"
+    : `${view.settings.rulesPerCommit} rules per commit or publish`;
   return (
     <ScreenRoot screenType="list">
       <ScreenHeader title={view.name}
-        subtitle={`${ACTION_WORDS[view.action] ?? view.action} · ${stateWord(state)} · ${view.settings.rulesPerCommit} rules per commit or publish`}
+        subtitle={`${ACTION_WORDS[view.action] ?? view.action} · ${stateWord(state)} · ${kind}`}
         actions={<>
           {back}
           {cancellable ? (
@@ -146,11 +161,17 @@ export function RuleJobPage({ jobId, canPrepare }: { readonly jobId: string; rea
       {started && run ? (
         <>
           {state === "WAITING_FOR_PERSON" || state === "UNCLEAR" ? <RunDecisions jobId={jobId} run={run} onRun={setRun} /> : null}
-          {state === "DONE" || state === "STOPPED" || state === "CANCELLED" ? <RunDone view={view} run={run} canPrepare={canPrepare} /> : null}
+          {state === "DONE" || state === "STOPPED" || state === "CANCELLED"
+            ? takeBack ? <TakeBackResult run={run} />
+            : write ? (order ? <WriteResult view={view} order={order} run={run} canPrepare={canPrepare} /> : null)
+            : <RunDone view={view} run={run} canPrepare={canPrepare} />
+            : null}
+          {state === "STOPPED" && (run.decisions.includes("COMPARE") || (run.runs ?? []).some((r) => r.kind === "COMPARE" && r.status === "ACTIVE"))
+            ? <RunDecisions jobId={jobId} run={run} onRun={setRun} /> : null}
           <RunWatch view={view} run={run} canExport={canPrepare} />
-          <Box>
+          {!write && !takeBack ? <Box>
             <M3Button emphasis="text" onClick={() => setListShown((v) => !v)}>{listShown ? "Hide the checked list" : "Show the checked list"}</M3Button>
-          </Box>
+          </Box> : null}
         </>
       ) : null}
 
@@ -169,6 +190,10 @@ export function RuleJobPage({ jobId, canPrepare }: { readonly jobId: string; rea
         {carried ? <Typography sx={{ ...TYPE.body }}>This job holds exactly the rules the earlier job proved, with the warnings accepted there.</Typography>
           : <WarningTicks view={view} disabled={!editable || busy} onTick={(warning, ticked) => void act(() => tickRuleJob(jobId, warning, ticked))} />}
       </> : null}
+      {write ? (order ? <WriteOrder order={order} />
+        : <StatePanel variant="error" title="The order of this job could not be read" action={<M3Button emphasis="outlined" onClick={load}>Retry</M3Button>} />) : null}
+      {takeBack ? (view.takeBack ? <TakeBackOrder order={view.takeBack} />
+        : <StatePanel variant="error" title="The order of this job could not be read" action={<M3Button emphasis="outlined" onClick={load}>Retry</M3Button>} />) : null}
       {state === "CHECKED" && canPrepare ? <ApprovePanel view={view} onApproved={(next) => { setRun(next); load(); }} /> : null}
       {list ? <>
         <CheckTable view={view} />

@@ -6,12 +6,14 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 
+import org.jooq.DSLContext;
+
 import com.securityexpert.nexus.ui2.persistence.TransactionBoundary;
 
 /**
  * Read-only source of the estate names the masked system-log view adds to its dictionary ({@code logmask-v5},
  * docs/design/LOG_MASKING_RISK_MEASUREMENT_2026_11_10.md §5): administrator names from policy history and the principals Overwatch stores (local logins, failover requesters and
- * approvers; see {@code FLAT}), virtual-system,
+ * approvers; see {@code USERS}), virtual-system,
  * zone and installed-policy names from the device tables, MDS domain and server names, the Check Point object
  * inventory, and the stored policy snapshots.
  *
@@ -46,8 +48,9 @@ public final class JooqEstateNameRepository {
             + "|| '|' || pg_column_size(snapshot)::text";
 
     /**
-     * The flat name columns, one {@code select distinct <column> as v from <table> where <column> is not null} each. The
-     * whole read is one transaction: a query that fails fails {@link #flatNames()} as a whole, never a partial list.
+     * The principal columns, each declared as {@code select distinct <column> as v from <table> where <column> is not null}
+     * ({@link #executed} may run an equivalent statement). The whole read is one transaction: a query that fails fails
+     * {@link #flatNames()} or {@link #userNames()} as a whole, never a partial list.
      *
      * <p><b>USER: the principals Overwatch itself stores</b> (aiview free-text masking, PO 2026-11-30: a person named in
      * a failover reason, message or check text is masked when Overwatch stored that person as a principal). A column is
@@ -127,7 +130,7 @@ public final class JooqEstateNameRepository {
      * stays visible: the documented residual. A short name that is no generic word (three letters, for example
      * {@code ops}) is masked wherever it appears as a word.</p>
      */
-    private static final String[][] FLAT = {
+    private static final String[][] USERS = {
         {"USER", "select distinct changed_by as v from policy_rule_history where changed_by is not null"},
         {"USER", "select distinct before_changed_by as v from policy_rule_history where before_changed_by is not null"},
         {"USER", "select distinct local_identity_name as v from local_credentials where local_identity_name is not null"},
@@ -144,25 +147,52 @@ public final class JooqEstateNameRepository {
         {"USER", "select distinct requester_id as v from failover_schedules where requester_id is not null"},
         {"USER", "select distinct approver_id as v from failover_schedules where approver_id is not null"},
         {"USER", "select distinct cancelled_by as v from failover_schedules where cancelled_by is not null"},
-        {"VSYS", "select distinct context as v from device_interface where context is not null"},
-        {"VSYS", "select distinct routing_context as v from device_interface where routing_context is not null"},
-        {"ZONE", "select distinct zone as v from device_interface where zone is not null"},
+    };
+
+    /** The name columns that are not principals; read after the interface names. */
+    private static final String[][] ESTATE = {
         {"POLICY", "select distinct policy_name as v from device_policy_install where policy_name is not null"},
         {"DOMAIN", "select distinct domain_name as v from cp_domain_server_placement where domain_name is not null"},
         {"HOST", "select distinct server_name as v from cp_domain_server_placement where server_name is not null"},
         {"HOST", "select distinct multi_domain_server as v from cp_domain_server_placement where multi_domain_server is not null"},
     };
 
+    /**
+     * The three interface name columns in one pass over {@code device_interface} (2026-12-28: one {@code select distinct} per
+     * column read the whole table three times). Each output row carries the distinct value of one column, the others are null.
+     */
+    public static final String INTERFACE_NAMES_SQL = "select context, routing_context, zone from device_interface "
+            + "group by grouping sets ((context), (routing_context), (zone))";
+
+    /**
+     * The distinct values of one indexed {@code policy_rule_history} column, one index probe per distinct value (V476)
+     * instead of a read of every history row.
+     */
+    private static String eachDistinct(String column) {
+        String next = "select " + column + " from policy_rule_history where " + column;
+        return "with recursive t(v) as ((" + next + " is not null order by " + column + " limit 1) union all "
+                + "select (" + next + " > t.v order by " + column + " limit 1) from t where t.v is not null) "
+                + "select v from t where v is not null";
+    }
+
+    public static final String CHANGED_BY_SQL = eachDistinct("changed_by");
+    public static final String BEFORE_CHANGED_BY_SQL = eachDistinct("before_changed_by");
+
+    private static String executed(String declared) {
+        if (declared.startsWith("select distinct changed_by as v from policy_rule_history ")) return CHANGED_BY_SQL;
+        if (declared.startsWith("select distinct before_changed_by as v from policy_rule_history ")) return BEFORE_CHANGED_BY_SQL;
+        return declared;
+    }
+
     private static final java.util.regex.Pattern FLAT_COLUMN = java.util.regex.Pattern.compile(
             "^select distinct (\\w+) as v from (\\w+) where \\1 is not null$");
 
-    /** The {@code table.column} of every USER query of {@code FLAT} (the principal columns read; used by the schema test). */
+    /** The {@code table.column} of every principal column read (used by the schema test). */
     public static java.util.Set<String> userColumns() {
         java.util.Set<String> out = new java.util.TreeSet<>();
-        for (String[] q : FLAT) {
-            if (!"USER".equals(q[0])) continue;
+        for (String[] q : USERS) {
             java.util.regex.Matcher m = FLAT_COLUMN.matcher(q[1]);
-            if (!m.matches()) throw new IllegalStateException("FLAT row has an unexpected shape");
+            if (!m.matches()) throw new IllegalStateException("principal row has an unexpected shape");
             out.add(m.group(2) + "." + m.group(1));
         }
         return java.util.Collections.unmodifiableSet(out);
@@ -178,12 +208,48 @@ public final class JooqEstateNameRepository {
     public List<FlatName> flatNames() {
         return transactions.inTransaction(db -> {
             List<FlatName> out = new ArrayList<>();
-            for (String[] q : FLAT) {
-                Category category = Category.valueOf(q[0]);
-                db.fetch(q[1]).forEach(row -> out.add(new FlatName(category, row.get("v", String.class))));
-            }
+            read(db, USERS, out);
+            readInterfaceNames(db, out);
+            read(db, ESTATE, out);
             return out;
         });
+    }
+
+    /**
+     * The USER values of {@link #flatNames()} alone, without reading any other name column (2026-12-28: the free-text
+     * masking dictionary rebuilds every 30 seconds and needs only these).
+     */
+    public List<String> userNames() {
+        return transactions.inTransaction(db -> {
+            List<FlatName> out = new ArrayList<>();
+            read(db, USERS, out);
+            return out.stream().map(FlatName::value).toList();
+        });
+    }
+
+    private static void read(DSLContext db, String[][] rows, List<FlatName> out) {
+        for (String[] q : rows) {
+            Category category = Category.valueOf(q[0]);
+            db.fetch(executed(q[1])).forEach(row -> out.add(new FlatName(category, row.get("v", String.class))));
+        }
+    }
+
+    private static void readInterfaceNames(DSLContext db, List<FlatName> out) {
+        List<FlatName> contexts = new ArrayList<>();
+        List<FlatName> routing = new ArrayList<>();
+        List<FlatName> zones = new ArrayList<>();
+        db.fetch(INTERFACE_NAMES_SQL).forEach(row -> {
+            add(contexts, Category.VSYS, row.get("context", String.class));
+            add(routing, Category.VSYS, row.get("routing_context", String.class));
+            add(zones, Category.ZONE, row.get("zone", String.class));
+        });
+        out.addAll(contexts);
+        out.addAll(routing);
+        out.addAll(zones);
+    }
+
+    private static void add(List<FlatName> out, Category category, String value) {
+        if (value != null) out.add(new FlatName(category, value));
     }
 
     /** The Check Point object inventory documents (small rows: one per source, domain and object type). */

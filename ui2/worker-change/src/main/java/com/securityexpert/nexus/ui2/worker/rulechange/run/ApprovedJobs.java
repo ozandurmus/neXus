@@ -5,7 +5,9 @@ import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
 
+import com.securityexpert.nexus.ui2.platform.rulechange.RuleChangeRequestLine;
 import com.securityexpert.nexus.ui2.platform.rulechange.RuleChangeVendor;
+import com.securityexpert.nexus.ui2.policy.RuleChangeDigest;
 
 /**
  * The approved job as the job records give it. The implementation answers only for a job whose approval is valid
@@ -16,7 +18,75 @@ import com.securityexpert.nexus.ui2.platform.rulechange.RuleChangeVendor;
 public interface ApprovedJobs {
 
     enum Action {
-        DISABLE, ENABLE, DELETE, CREATE
+        DISABLE, ENABLE, DELETE, CREATE,
+        /** Writes new rules from a narrowing (contract V2); the job's order is in {@link ApprovedJob#write()}. */
+        WRITE,
+        /**
+         * Removes what a finished write job created (contract V2 section 5); the order is in
+         * {@link ApprovedJob#takeBack()}. The job's record says {@code DELETE}.
+         */
+        TAKE_BACK
+    }
+
+    /** The reasons a write job ends {@code DONE} with (contract V2 section 4). */
+    String REHEARSAL_DONE = "REHEARSAL_NOT_PUBLISHED";
+    String ALREADY_THERE = "ALREADY_THERE";
+    String PUBLISHED = "PUBLISHED_NOT_INSTALLED";
+
+    /** One label, object or rule of a write job, in run order; {@code kind} is {@code LABEL}, {@code OBJECT} or {@code RULE}. */
+    record WriteItem(int seq, String kind, String name) {
+        @Override
+        public String toString() {
+            return "WriteItem[" + seq + " " + kind + "]";
+        }
+    }
+
+    /**
+     * What a write job was approved to do. {@code order} is what the approval digest covers: every request is built from it
+     * and from the narrowed rule as read, from nothing else.
+     *
+     * @param rehearsal     everything up to the publish, then discard
+     * @param layer         the access layer of the narrowed rule, its UID when the stored policy knew it, else its name
+     * @param policyPackage the policy package the layer was listed in
+     * @param requestLines  the lines the approval covers
+     */
+    record WriteOrder(boolean rehearsal, String layer, String policyPackage, String anchorName,
+            List<RuleChangeRequestLine> requestLines, RuleChangeDigest.Write order, List<WriteItem> items) {
+        public WriteOrder {
+            Objects.requireNonNull(layer, "layer");
+            Objects.requireNonNull(policyPackage, "policyPackage");
+            Objects.requireNonNull(order, "order");
+            requestLines = List.copyOf(requestLines);
+            items = List.copyOf(items);
+        }
+
+        @Override
+        public String toString() {
+            return "WriteOrder[rehearsal=" + rehearsal + ", items=" + items.size() + "]";
+        }
+    }
+
+    /**
+     * What a take back of a write job was approved to do. An item keeps the number it has in the source job.
+     *
+     * @param layer        the access layer of the old rule as the write job ordered it
+     * @param requestLines the lines the approval covers
+     * @param order        what the approval digest covers: the rules to remove and the comment the source job wrote
+     * @param items        the comment when the source job wrote one, the rules to remove and the objects that stay
+     */
+    record TakeBackOrder(String layer, String anchorName, List<RuleChangeRequestLine> requestLines,
+            RuleChangeDigest.TakeBack order, List<WriteItem> items) {
+        public TakeBackOrder {
+            Objects.requireNonNull(layer, "layer");
+            Objects.requireNonNull(order, "order");
+            requestLines = List.copyOf(requestLines);
+            items = List.copyOf(items);
+        }
+
+        @Override
+        public String toString() {
+            return "TakeBackOrder[items=" + items.size() + "]";
+        }
     }
 
     /** What a person decided for a job that waits for one. */
@@ -70,15 +140,44 @@ public interface ApprovedJobs {
 
     /**
      * @param jobId       the rule change job (not the job engine's id)
-     * @param sourceJobId the job whose rule copies an enable-again or create-again restores
+     * @param sourceJobId the job whose rule copies an enable-again or create-again restores, or a take back removes
+     * @param write       present exactly for {@link Action#WRITE}; such a job has one batch and no listed rule
+     * @param takeBack    present exactly for {@link Action#TAKE_BACK}; the same holds
      */
     record ApprovedJob(String jobId, Action action, RuleChangeVendor vendor, String managerDeviceId,
-            String credentialReferenceId, Settings settings, Optional<String> sourceJobId, List<ApprovedBatch> batches) {
+            String credentialReferenceId, Settings settings, Optional<String> sourceJobId, List<ApprovedBatch> batches,
+            Optional<WriteOrder> write, Optional<TakeBackOrder> takeBack) {
         public ApprovedJob {
             Objects.requireNonNull(jobId, "jobId");
             Objects.requireNonNull(action, "action");
             Objects.requireNonNull(vendor, "vendor");
             batches = List.copyOf(batches);
+            if (write.isPresent() != (action == Action.WRITE)) {
+                throw new IllegalArgumentException("only a write job has a write order");
+            }
+            if (takeBack.isPresent() != (action == Action.TAKE_BACK) || takeBack.isPresent() && sourceJobId.isEmpty()) {
+                throw new IllegalArgumentException("only a take back has a take back order and it names its source");
+            }
+        }
+
+        public ApprovedJob(String jobId, Action action, RuleChangeVendor vendor, String managerDeviceId,
+                String credentialReferenceId, Settings settings, Optional<String> sourceJobId,
+                List<ApprovedBatch> batches, Optional<WriteOrder> write) {
+            this(jobId, action, vendor, managerDeviceId, credentialReferenceId, settings, sourceJobId, batches, write,
+                    Optional.empty());
+        }
+
+        public ApprovedJob(String jobId, Action action, RuleChangeVendor vendor, String managerDeviceId,
+                String credentialReferenceId, Settings settings, Optional<String> sourceJobId,
+                List<ApprovedBatch> batches) {
+            this(jobId, action, vendor, managerDeviceId, credentialReferenceId, settings, sourceJobId, batches,
+                    Optional.empty(), Optional.empty());
+        }
+
+        /** The rules of a job that has an order instead of a rule list; empty for a job with a rule list. */
+        public Optional<Integer> orderedRules() {
+            return write.map(order -> order.order().rules().size())
+                    .or(() -> takeBack.map(order -> order.order().rules().size()));
         }
 
         @Override

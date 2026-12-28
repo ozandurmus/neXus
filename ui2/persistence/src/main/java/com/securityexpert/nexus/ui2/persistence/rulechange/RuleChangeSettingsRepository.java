@@ -3,9 +3,11 @@ package com.securityexpert.nexus.ui2.persistence.rulechange;
 import java.sql.Timestamp;
 import java.time.Instant;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.stream.Collectors;
 
 import org.jooq.DSLContext;
 import org.jooq.Record;
@@ -21,6 +23,13 @@ import com.securityexpert.nexus.ui2.platform.rulechange.RuleChangeVendor;
 public final class RuleChangeSettingsRepository {
 
     public enum Acceptance { ACCEPTED, NOT_ACCEPTED, CHANGED }
+
+    /** New rules a day per manager while nothing is stored (PO decision 2026-12-27). */
+    public static final int DEFAULT_NEW_RULES_PER_DAY = 200;
+    public static final int MAX_NEW_RULES_PER_DAY = 10_000;
+    /** New rules one real run may write while nothing is stored; never above the changes one publish may hold. */
+    public static final int DEFAULT_NEW_RULES_PER_JOB = 3;
+    public static final int MAX_NEW_RULES_PER_JOB = 100;
 
     public record VendorSwitch(RuleChangeVendor vendor, boolean enabled, String reason, String changedBy,
             Instant changedAt) {
@@ -83,6 +92,46 @@ public final class RuleChangeSettingsRepository {
                         + "VALUES (?, ?, ?, ?, now()) ON CONFLICT (vendor) DO UPDATE SET enabled = excluded.enabled, "
                         + "reason = excluded.reason, changed_by = excluded.changed_by, changed_at = excluded.changed_at",
                 vendor.value(), enabled, reason, actor));
+    }
+
+    /** The stored day limits of V474 by manager; a manager without one has {@link #DEFAULT_NEW_RULES_PER_DAY}. */
+    public Map<String, Integer> dailyRuleLimits() {
+        return transactions.inTransaction(dsl -> dsl.fetch("SELECT manager_device_id, new_rules_per_day "
+                + "FROM rule_change_daily_limit").stream().collect(Collectors.toMap(
+                        row -> row.get("manager_device_id", String.class),
+                        row -> row.get("new_rules_per_day", Integer.class))));
+    }
+
+    public int dailyRuleLimit(String managerDeviceId) {
+        return dailyRuleLimits().getOrDefault(managerDeviceId, DEFAULT_NEW_RULES_PER_DAY);
+    }
+
+    public void setDailyRuleLimit(String managerDeviceId, int newRulesPerDay, String actor) {
+        audited.inTransaction(actor, "rule_change_daily_limit", dsl -> dsl.execute(
+                "INSERT INTO rule_change_daily_limit (manager_device_id, new_rules_per_day, changed_by, changed_at) "
+                        + "VALUES (?, ?, ?, now()) ON CONFLICT (manager_device_id) DO UPDATE SET "
+                        + "new_rules_per_day = excluded.new_rules_per_day, changed_by = excluded.changed_by, "
+                        + "changed_at = excluded.changed_at", managerDeviceId, newRulesPerDay, actor));
+    }
+
+    public Map<String, Integer> jobRuleLimits() {
+        return transactions.inTransaction(dsl -> dsl.fetch("SELECT manager_device_id, new_rules_per_job "
+                + "FROM rule_change_daily_limit").stream().collect(Collectors.toMap(
+                        row -> row.get("manager_device_id", String.class),
+                        row -> row.get("new_rules_per_job", Integer.class))));
+    }
+
+    public int jobRuleLimit(String managerDeviceId) {
+        return jobRuleLimits().getOrDefault(managerDeviceId, DEFAULT_NEW_RULES_PER_JOB);
+    }
+
+    public void setJobRuleLimit(String managerDeviceId, int newRulesPerJob, String actor) {
+        audited.inTransaction(actor, "rule_change_job_limit", dsl -> dsl.execute(
+                "INSERT INTO rule_change_daily_limit (manager_device_id, new_rules_per_day, new_rules_per_job, "
+                        + "changed_by, changed_at) VALUES (?, ?, ?, ?, now()) ON CONFLICT (manager_device_id) "
+                        + "DO UPDATE SET new_rules_per_job = excluded.new_rules_per_job, "
+                        + "changed_by = excluded.changed_by, changed_at = excluded.changed_at",
+                managerDeviceId, DEFAULT_NEW_RULES_PER_DAY, newRulesPerJob, actor));
     }
 
     public boolean targetAllowed(String managerDeviceId, String targetName) {

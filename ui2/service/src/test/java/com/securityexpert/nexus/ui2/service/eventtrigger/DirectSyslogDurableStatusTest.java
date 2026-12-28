@@ -46,6 +46,26 @@ class DirectSyslogDurableStatusTest {
         }
 
         @Override
+        public Stored recordChange(ChangeRecord change) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public java.util.Optional<PublishSession> publishSession(String sourceId, String sessionUid) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public int deletePublishChangesBefore(Instant cutoff, int limit) {
+            return 0;
+        }
+
+        @Override
+        public int deletePublishSessionsBefore(Instant cutoff, int limit) {
+            return 0;
+        }
+
+        @Override
         public Map<String, SourceSummary> summaries(Instant now) {
             if (failure != null) {
                 throw failure;

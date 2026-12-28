@@ -8,7 +8,7 @@ import { M3Button } from "../../ui-kit/M3Widgets";
 import { ScreenHeader, ScreenRoot } from "../../ui-kit/ScreenLayout";
 import { StatePanel } from "../../ui-kit/States";
 import { Timestamp } from "../../ui-kit/Timestamp";
-import { ACTION_WORDS, RULE_JOBS_PATH, errorText, isRefused, ruleJobPath, stateWord } from "./ruleChangeModel";
+import { ACTION_WORDS, RULE_JOBS_PATH, errorText, isRefused, plural, ruleJobPath, stateWord } from "./ruleChangeModel";
 
 const PAGE = 50;
 
@@ -16,7 +16,7 @@ const COLUMNS: ReadonlyArray<DataColumn<RuleJobSummary>> = [
   { key: "name", header: "Name", render: (j) => <a href={ruleJobPath(j.jobId)}>{j.name}</a>, title: (j) => j.name },
   { key: "action", header: "Action", width: 90, render: (j) => ACTION_WORDS[j.action] ?? j.action },
   { key: "policies", header: "Policies", width: 90, render: (j) => j.partCount },
-  { key: "rules", header: "Rules selected", width: 150, render: (j) => `${j.selectedRules} of ${j.lineCount} lines` },
+  { key: "rules", header: "Rules selected", width: 150, render: (j) => (j.action === "WRITE" || j.action === "TAKE_BACK" ? plural(j.selectedRules, "rule") : `${j.selectedRules} of ${j.lineCount} lines`) },
   { key: "state", header: "State", width: 160, render: (j) => stateWord(j.state) },
   { key: "created", header: "Prepared", width: 210, render: (j) => <Timestamp at={j.createdAt} compact /> },
 ];

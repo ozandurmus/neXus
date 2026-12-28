@@ -19,7 +19,7 @@ const NOW = new Date("2026-12-12T10:20:00Z");
 /** The closed `ReceiveOutcome` words of the receiver (DirectSyslogReceiver.ReceiveOutcome), pinned here. */
 const WORDS = [
   "ACCEPTED", "DUPLICATE", "OVERSIZE", "UNKNOWN_SOURCE", "RATE_LIMITED_SOURCE", "RATE_LIMITED_GLOBAL", "QUEUE_FULL", "FLOOD_FUSE",
-  "CONNECTION_LIMIT", "FRAMING_ERROR", "UNPARSABLE", "NOT_ALLOWLISTED", "NOT_EVALUABLE", "VENDOR_MISMATCH", "RECORD_FAILED",
+  "CONNECTION_LIMIT", "FRAMING_ERROR", "UNPARSABLE", "NOT_ALLOWLISTED", "NOT_EVALUABLE", "VENDOR_MISMATCH", "RECORD_FAILED", "PUBLISH_MESSAGE", "CHANGE_MESSAGE",
 ] as const;
 
 function zeros(over: Record<string, number> = {}): Record<string, number> {
