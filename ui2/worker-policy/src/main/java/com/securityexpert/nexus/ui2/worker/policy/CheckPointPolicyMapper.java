@@ -26,6 +26,9 @@ public final class CheckPointPolicyMapper {
         // the resolver reject every ordinary service object that carries it.
         "source-port", "exp");
 
+    /** The native types whose content is their member list. */
+    private static final Set<String> MEMBER_TYPES = Set.of("group", "service-group");
+
     /**
      * PO decision D-1 (2026-11-14, A0 amendment section G1): the management addresses of a gateway-class object, read
      * from the stored {@code show-gateways-and-servers} inventory (CpObjectInventoryParser#gatewayAddresses) and carried
@@ -85,9 +88,15 @@ public final class CheckPointPolicyMapper {
      */
     public PolicySnapshot map(Metadata metadata, List<JsonNode> pages, List<JsonNode> natPages, InventoryLookup inventory) {
         Sources dictionary = new Sources(inventory, metadata.collectedAt());
-        for (JsonNode page : java.util.stream.Stream.concat(pages.stream(), natPages.stream()).toList()) for (JsonNode object : page.path("objects-dictionary")) {
+        for (JsonNode page : pages) for (JsonNode object : page.path("objects-dictionary")) {
             String uid = object.path("uid").asText();
             if (!uid.isEmpty()) dictionary.dictionary.put(uid, object);
+        }
+        // The NAT rulebase is read with fewer details than the access rulebase (its group objects carry no members), so a
+        // NAT page only adds objects the access pages do not have; it never replaces one of theirs.
+        for (JsonNode page : natPages) for (JsonNode object : page.path("objects-dictionary")) {
+            String uid = object.path("uid").asText();
+            if (!uid.isEmpty()) dictionary.dictionary.putIfAbsent(uid, object);
         }
         Map<String, PolicyObject> objects = new LinkedHashMap<>();
         for (String uid : List.copyOf(dictionary.dictionary.keySet())) object(metadata, uid, dictionary, objects);
@@ -292,7 +301,18 @@ public final class CheckPointPolicyMapper {
         String type = type(nativeType);
         String name = type.equals("any") ? "ANY" : node.path("name").asText(uid);
         objects.put(id, new PolicyObject(id, name, type, List.of(), List.of(), "UNRESOLVED")); // cycle guard
-        List<String> members = texts(node.path("members")).stream().map(member -> object(meta, member, dict, objects, depth + 1)).toList();
+        JsonNode memberList = node.path("members");
+        boolean membersUnknown = false;
+        // A group known only from a short dictionary copy (no members field at all): only the domain inventory can say who
+        // the members are. An inventory entry is from a complete full-detail listing, so one without members is empty.
+        if (inventory == null && !node.has("members") && MEMBER_TYPES.contains(nativeType)) {
+            InventoryObject stored = depth < 32 ? dict.inventory(uid) : null;
+            if (stored != null && nativeType.equals(stored.node().path("type").asText(null))) {
+                memberList = stored.node().path("members");
+                dict.used(stored);
+            } else membersUnknown = true;
+        }
+        List<String> members = texts(memberList).stream().map(member -> object(meta, member, dict, objects, depth + 1)).toList();
         List<String> values = new ArrayList<>();
         if (nativeType.startsWith("service-") && !nativeType.equals("service-group"))
             values.add("protocol: " + nativeType.substring("service-".length()));
@@ -304,7 +324,8 @@ public final class CheckPointPolicyMapper {
         if (nativeType.equals("access-role")) values.addAll(accessRoleNetworks(meta, node.path("networks"), dict, objects, depth));
         if (nativeType.equals("group-with-exclusion")) values.addAll(exclusionOperands(meta, node, dict, objects, depth));
         if (type.equals("gateway")) values.addAll(gatewayAddresses(uid, nativeType, inventory != null ? inventory : dict.inventory(uid), dict));
-        String status = com.securityexpert.nexus.ui2.policy.CpObjectTypes.status(nativeType);
+        // Unknown members must not read as an empty group: every evaluator answers "unknown" for a status that is not RESOLVED.
+        String status = membersUnknown ? "UNRESOLVED" : com.securityexpert.nexus.ui2.policy.CpObjectTypes.status(nativeType);
         // Keep the vendor class of an unmodelled object so the remaining gap can be counted by type (no names, no values).
         if (status.equals("UNSUPPORTED") && type.equals("unresolved"))
             values.add("native-type: " + (nativeType.matches("[A-Za-z][A-Za-z0-9_-]{0,63}") ? nativeType : "UNKNOWN"));
