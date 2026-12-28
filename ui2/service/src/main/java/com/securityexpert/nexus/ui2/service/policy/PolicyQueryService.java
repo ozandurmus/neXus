@@ -313,6 +313,16 @@ public final class PolicyQueryService {
         return out;
     }
 
+    /** The stored {@code gateways-and-servers} list of one domain, from the index the Installation view reads. */
+    public Optional<com.securityexpert.nexus.ui2.policy.CpObjectInventory> gatewayInventory(String source, String domain) {
+        return domainIndex(source, domain).inventories.stream().filter(i -> i.type().equals("gateways-and-servers")).findFirst();
+    }
+
+    /** The inventory links of a domain's firewall objects, as {@link #installations} matches them. */
+    public List<PolicySnapshotRepository.InventoryLink> inventoryLinks(String source, String domain) {
+        return repository.inventoryLinks(source, domain);
+    }
+
     /** New inventories are parsed as bounded item batches; old JSON rows retain compatibility. */
     private void inventoryChunks(String source, String domain, java.util.function.Consumer<com.securityexpert.nexus.ui2.policy.CpObjectInventory> consume) {
         repository.streamInventoryChunks(source, domain, (metadata, reader) -> {

@@ -36,6 +36,10 @@ import com.securityexpert.nexus.ui2.service.policy.HopPolicyEvaluator;
  * a vsys ({@code ''}) is not equated with {@code vsys1} either: that relation is unmeasured. A Cisco ASA is single
  * context (the collector refuses multiple-context units, A0-ASA-19), so only {@code physical} maps, to {@code ''}.</p>
  *
+ * <p>Several Check Point policies of one source and domain that match a unit: the one the management's stored list reports
+ * as installed on it is bound, and the hop says so ({@link InstalledPolicy}, PO 2026-12-28); otherwise the unit is
+ * ambiguous. The list is read at most once per query and only then.</p>
+ *
  * <p>Staleness (§5): a snapshot collected more than {@link #MAX_POLICY_AGE} before the query, with an unreadable
  * collection time, or whose matching target is {@code OUT_OF_SYNC}, is bound {@code stale}: the hop is
  * {@code UNKNOWN (STALE_OR_OUT_OF_SYNC_POLICY)} and the last-known evaluation is context only.</p>
@@ -75,6 +79,7 @@ public final class PathPolicyBinder {
         final Duration horizon = catalog.expiringHorizon();
         // One per query: the cluster members' inventory is read at most once, and only when a bound policy needs it.
         final ClusterMemberBounds cluster = catalog.clusterBounds(now);
+        final InstalledPolicy.Lists lists = InstalledPolicy.onceEach(catalog);
         return new HopPolicySource() {
             private List<PolicySnapshot.Metadata> metadata;
             private Optional<VirtualSystemTie.Estate> estate;
@@ -84,7 +89,7 @@ public final class PathPolicyBinder {
                 if (metadata == null) {
                     metadata = List.copyOf(catalog.catalog());
                 }
-                return bind(node, metadata, now, horizon, cluster, () -> {
+                return bind(node, metadata, now, horizon, cluster, lists, () -> {
                     if (estate == null) {
                         estate = catalog.virtualSystems();
                     }
@@ -109,7 +114,8 @@ public final class PathPolicyBinder {
     }
 
     private HopPolicySource.HopPolicy bind(TopologyGraph.Node node, List<PolicySnapshot.Metadata> metadata, Instant now, Duration horizon,
-            ClusterMemberBounds cluster, Supplier<Optional<VirtualSystemTie.Estate>> virtualSystems) {
+            ClusterMemberBounds cluster, InstalledPolicy.Lists lists,
+            Supplier<Optional<VirtualSystemTie.Estate>> virtualSystems) {
         if (node.kind() == TopologyGraph.NodeKind.CLOUD || node.activeMemberDeviceId().isEmpty()) {
             return new HopPolicySource.Unbound(PathReasons.POLICY_BINDING_UNPROVEN);
         }
@@ -124,12 +130,13 @@ public final class PathPolicyBinder {
         final String deviceId;
         final String context;
         Optional<String> tie = Optional.empty();
+        Optional<InstalledPolicy.Chosen> installed = Optional.empty();
         if (VirtualSystemTie.isVirtualSystem(node)) {
             Optional<VirtualSystemTie.Estate> estate = virtualSystems.get();
             if (estate.isEmpty()) {
                 return new HopPolicySource.Unbound(PathReasons.POLICY_CONTEXT_UNPROVEN);
             }
-            VirtualSystemTie.Answer answer = VirtualSystemTie.tie(node, metadata, estate.get());
+            VirtualSystemTie.Answer answer = VirtualSystemTie.tie(node, metadata, estate.get(), lists);
             if (answer instanceof VirtualSystemTie.Refused refused) {
                 return new HopPolicySource.Unbound(refused.reason());
             }
@@ -137,6 +144,7 @@ public final class PathPolicyBinder {
             policyId = tied.policyId();
             deviceId = tied.deviceId();
             context = tied.context();
+            installed = tied.installed();
             tie = Optional.of(PathReasons.POLICY_TIED_BY_VIRTUAL_SYSTEM_NAME);
         } else {
             Optional<String> mapped = policyContext(node.vendor(), node.context());
@@ -155,9 +163,20 @@ public final class PathPolicyBinder {
                 return new HopPolicySource.Unbound(PathReasons.POLICY_BINDING_UNPROVEN);
             }
             if (candidates.size() > 1) {
-                return new HopPolicySource.Unbound(PathReasons.POLICY_BINDING_AMBIGUOUS);
+                List<PolicySnapshot.Target> matched = new ArrayList<>();
+                for (PolicySnapshot.Metadata m : candidates) {
+                    for (PolicySnapshot.Target t : m.targets()) {
+                        if (deviceId.equals(t.deviceId()) && context.equals(t.context())) {
+                            matched.add(t);
+                        }
+                    }
+                }
+                installed = InstalledPolicy.among(candidates, matched, lists);
+                if (installed.isEmpty()) {
+                    return new HopPolicySource.Unbound(PathReasons.POLICY_BINDING_AMBIGUOUS);
+                }
             }
-            policyId = candidates.get(0).id();
+            policyId = installed.map(InstalledPolicy.Chosen::policyId).orElseGet(() -> candidates.get(0).id());
         }
         Optional<PolicySnapshot> found = catalog.find(policyId);
         if (found.isEmpty() || !policyVendor.equals(found.get().metadata().vendor())
@@ -176,7 +195,8 @@ public final class PathPolicyBinder {
                         && "OUT_OF_SYNC".equals(t.syncStatus()));
         boolean stale = outOfSync || collectedAt.isEmpty() || collectedAt.get().plus(MAX_POLICY_AGE).isBefore(now);
         return new HopPolicySource.Bound(prepare(policyId, snapshot, device, binding, now, horizon, cluster.of(snapshot)), collectedAt, stale, tie,
-                catalog.notDelivered(policyId));
+                catalog.notDelivered(policyId),
+                installed.map(chosen -> new HopPolicySource.InstalledOfSeveral(chosen.listCollectedAt())));
     }
 
     private static boolean targets(PolicySnapshot.Metadata m, String deviceId, String context) {

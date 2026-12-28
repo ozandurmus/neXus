@@ -118,8 +118,10 @@ public record PathResult(PathQuery query, String topologySnapshotId, Instant com
             Optional<Security> postNatSecurity, boolean policyStale, Optional<Instant> policyCollectedAt,
             String ownVerdict, String verdict, String reason, List<String> reasons, List<String> caveats,
             List<String> notes, Set<String> flags, Optional<HopPolicyEvaluator.ExpiredSkip> skippedExpired,
-            Optional<RoutingUnit> routingUnit, Optional<FabricContracts> fabricContracts) {
+            Optional<RoutingUnit> routingUnit, Optional<FabricContracts> fabricContracts,
+            Optional<Instant> installedListCollectedAt) {
         public Hop {
+            installedListCollectedAt = installedListCollectedAt == null ? Optional.empty() : installedListCollectedAt;
             fabricContracts = fabricContracts == null ? Optional.empty() : fabricContracts;
             skippedExpired = skippedExpired == null ? Optional.empty() : skippedExpired;
             routingUnit = routingUnit == null ? Optional.empty() : routingUnit;
@@ -127,6 +129,20 @@ public record PathResult(PathQuery query, String topologySnapshotId, Instant com
             caveats = List.copyOf(caveats);
             notes = List.copyOf(notes);
             flags = Set.copyOf(flags);
+        }
+
+        /** A hop whose policy was not chosen by the list of installed policies. */
+        public Hop(int index, String nodeId, String nodeKind, String vendor, String context,
+                Optional<String> routingTable, Optional<String> deviceId, Endpoint ingress, Endpoint egress,
+                Tuple packetIn, Tuple packetOut, Optional<RouteUsed> route, Optional<NatApplied> nat,
+                Optional<Security> security, Optional<Security> postNatSecurity, boolean policyStale,
+                Optional<Instant> policyCollectedAt, String ownVerdict, String verdict, String reason,
+                List<String> reasons, List<String> caveats, List<String> notes, Set<String> flags,
+                Optional<HopPolicyEvaluator.ExpiredSkip> skippedExpired, Optional<RoutingUnit> routingUnit,
+                Optional<FabricContracts> fabricContracts) {
+            this(index, nodeId, nodeKind, vendor, context, routingTable, deviceId, ingress, egress, packetIn, packetOut,
+                    route, nat, security, postNatSecurity, policyStale, policyCollectedAt, ownVerdict, verdict, reason,
+                    reasons, caveats, notes, flags, skippedExpired, routingUnit, fabricContracts, Optional.empty());
         }
 
         /** A hop with no contract question: every hop but a fabric one with contract evaluation on. */
@@ -145,7 +161,8 @@ public record PathResult(PathQuery query, String topologySnapshotId, Instant com
         Hop withFabricContracts(FabricContracts answer, List<String> answeredCaveats) {
             return new Hop(index, nodeId, nodeKind, vendor, context, routingTable, deviceId, ingress, egress, packetIn,
                     packetOut, route, nat, security, postNatSecurity, policyStale, policyCollectedAt, ownVerdict, verdict,
-                    reason, reasons, answeredCaveats, notes, flags, skippedExpired, routingUnit, Optional.of(answer));
+                    reason, reasons, answeredCaveats, notes, flags, skippedExpired, routingUnit, Optional.of(answer),
+                    installedListCollectedAt);
         }
     }
 

@@ -472,6 +472,7 @@ public final class PathEngine {
             }
             Optional<String> ingressZone = ingress.flatMap(Attachment::zone);
             bound.flatMap(HopPolicySource.Bound::tie).ifPresent(notes::add);
+            if (bound.flatMap(HopPolicySource.Bound::installedOfSeveral).isPresent()) notes.add(PathReasons.POLICY_INSTALLED_ONE_OF_SEVERAL);
             if (bound.map(HopPolicySource.Bound::notDelivered).orElse(false)) caveats.add(PathReasons.POLICY_NOT_DELIVERED_BY_MANAGER);
             Context ctx = new Context(node, ingress, tuple, index, tainted, nodeReasons, caveats, notes, bound, unboundReason);
 
@@ -918,7 +919,8 @@ public final class PathEngine {
                     node.activeMemberDeviceId(), ingressEnd, egressEnd, ctx.tuple(), out, used, nat, pre, post, stale,
                     ctx.bound().flatMap(HopPolicySource.Bound::collectedAt), own, verdict, reason, dedupe(reasons),
                     dedupe(caveats), dedupe(notes), flags, Optional.ofNullable(hop).map(HopPolicyEvaluator.Hop::skippedExpired),
-                    Optional.empty());
+                    Optional.empty(), Optional.empty(), ctx.bound().flatMap(HopPolicySource.Bound::installedOfSeveral)
+                            .flatMap(HopPolicySource.InstalledOfSeveral::listCollectedAt));
         }
 
         private static Security security(HopPolicyEvaluator.Verdict v) {

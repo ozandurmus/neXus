@@ -23,7 +23,7 @@ import com.securityexpert.nexus.ui2.service.policy.PolicyQueryService;
  * parse cache and single-flight load, so a path query never re-parses an unchanged snapshot), bindings from V185
  * {@code policy_target_binding}, serials from {@link PolicyFirewallNames} (the exact serial relation the Policy screen
  * uses: a serial shared by two devices proves neither), virtual system names from the Check Point gateways' latest
- * inventory run headers.
+ * inventory run headers, the installed policy of a firewall from the stored {@code gateways-and-servers} list.
  */
 public final class StoredPathPolicyCatalog implements PathPolicyCatalog {
 
@@ -56,6 +56,12 @@ public final class StoredPathPolicyCatalog implements PathPolicyCatalog {
     @Override
     public boolean notDelivered(String policyId) {
         return policies.notDelivered(policyId);
+    }
+
+    @Override
+    public Optional<GatewayList> gatewayList(String sourceId, String containerId) {
+        return policies.gatewayInventory(sourceId, containerId)
+                .map(list -> new GatewayList(list, policies.inventoryLinks(sourceId, containerId)));
     }
 
     @Override
