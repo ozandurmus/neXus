@@ -180,7 +180,9 @@ class RuleTighteningWritePreviewTest {
         var body = body(response);
         assertEquals("PAN", body.get("vendor"));
         assertEquals("Pre rules", body.get("layer"));
-        assertEquals(Map.of("available", false, "reason", "PAN_NOT_SWITCHED_ON"), body.get("writing"));
+        var writing = (Map<?, ?>) body.get("writing");
+        assertEquals(false, writing.get("available"));
+        assertEquals("PAN_NOT_SWITCHED_ON", writing.get("reason"));
         var plan = (Map<?, ?>) body.get("plan");
         assertEquals(List.of(), plan.get("refusals"));
         var rule = (Map<?, ?>) ((List<?>) plan.get("rules")).get(0);

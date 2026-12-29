@@ -18,7 +18,7 @@ import { RunDecisions } from "./RunDecisions";
 import { RunDone } from "./RunDone";
 import { RunWatch } from "./RunWatch";
 import { TakeBackOrder, TakeBackResult } from "./TakeBackParts";
-import { WriteOrder, WriteResult } from "./WriteJobParts";
+import { WriteOrder, WriteResult, isPaloAlto } from "./WriteJobParts";
 import { MOVING_STATES, RUN_STATES, explain } from "./runWords";
 import { CheckFigures, CheckTable, EstimateCard, PolicyChoice, ProtectedSiteWarning, StepBar, WarningTicks, cardSx } from "./RuleJobParts";
 import { ACTION_WORDS, RULE_JOBS_PATH, WARN_LINES, errorText, isRefused, stateWord } from "./ruleChangeModel";
@@ -198,7 +198,7 @@ export function RuleJobPage({ jobId, canPrepare }: { readonly jobId: string; rea
         {carried ? <Typography sx={{ ...TYPE.body }}>This job holds exactly the rules the earlier job proved, with the warnings accepted there.</Typography>
           : <WarningTicks view={view} disabled={!editable || busy} onTick={(warning, ticked) => void act(() => tickRuleJob(jobId, warning, ticked))} />}
       </> : null}
-      {write ? (order ? <WriteOrder order={order} />
+      {write ? (order ? <WriteOrder order={order} paloAlto={isPaloAlto(view)} />
         : <StatePanel variant="error" title="The order of this job could not be read" action={<M3Button emphasis="outlined" onClick={load}>Retry</M3Button>} />) : null}
       {takeBack ? (view.takeBack ? <TakeBackOrder order={view.takeBack} />
         : <StatePanel variant="error" title="The order of this job could not be read" action={<M3Button emphasis="outlined" onClick={load}>Retry</M3Button>} />) : null}

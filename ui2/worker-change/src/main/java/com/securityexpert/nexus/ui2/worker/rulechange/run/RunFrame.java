@@ -185,12 +185,20 @@ public final class RunFrame {
         gate.switchesRefusal(scope).ifPresent(refusal -> {
             throw RunStop.stopped(refusal.name());
         });
-        // A vendor client that asks {@link #switchedOn} itself lets this one request through a cancellation too.
+        return cleaning(() -> ledgered(key, operation, target, call, detail));
+    }
+
+    /**
+     * Runs the removal of what only this job made, with its reads and its proof: a vendor client that asks
+     * {@link #switchedOn} itself lets these requests through a cancellation too. Every switch still stops them.
+     */
+    public <T> T cleaning(Supplier<T> removal) {
+        boolean was = cleaning;
         cleaning = true;
         try {
-            return ledgered(key, operation, target, call, detail);
+            return removal.get();
         } finally {
-            cleaning = false;
+            cleaning = was;
         }
     }
 

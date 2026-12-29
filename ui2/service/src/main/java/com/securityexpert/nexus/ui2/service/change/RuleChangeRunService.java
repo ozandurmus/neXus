@@ -27,6 +27,7 @@ import com.securityexpert.nexus.ui2.platform.rulechange.RuleChangeLeftLock;
 import com.securityexpert.nexus.ui2.platform.rulechange.RuleChangeLock;
 import com.securityexpert.nexus.ui2.platform.rulechange.RuleChangeRefusal;
 import com.securityexpert.nexus.ui2.platform.rulechange.RuleChangeRequestLines;
+import com.securityexpert.nexus.ui2.platform.rulechange.PanRuleWriting;
 import com.securityexpert.nexus.ui2.platform.rulechange.RuleChangeVendor;
 import com.securityexpert.nexus.ui2.policy.RuleChangeDigest;
 import com.securityexpert.nexus.ui2.service.change.RuleChangeJobService.Refusal;
@@ -299,6 +300,7 @@ public final class RuleChangeRunService {
             throw new Refusal(409, "CREDENTIAL_NOT_FOUND", null);
         }
         if (!write.rehearsal()) {
+            requireSwitchedOn(part);
             requireRealRun(part.managerId(), write);
             stepLimitPassed(part.managerId(), write).ifPresent(text -> {
                 throw new Refusal(409, "STEP_LIMIT", null, text);
@@ -357,6 +359,13 @@ public final class RuleChangeRunService {
             case DONE -> { }
         }
         return run(job.jobId(), false);
+    }
+
+    /** The real run of a Palo Alto order is built and switched off; only its rehearsal can be made and approved. */
+    private static void requireSwitchedOn(RuleChangeJobRepository.Part part) {
+        if ("PAN".equals(part.vendor()) && !PanRuleWriting.REAL_RUN_SWITCHED_ON) {
+            throw new Refusal(409, PanRuleWriting.REAL_RUN_OFF_CODE, null, PanRuleWriting.REAL_RUN_OFF_WORDS);
+        }
     }
 
     /** A job that publishes needs the proof of a rehearsal of the same order and room in the day limit. */
@@ -471,7 +480,9 @@ public final class RuleChangeRunService {
     /** An ended Palo Alto job whose ledger holds an accepted lock add with no accepted removal after it. */
     private boolean lockMayStand(RuleChangeRunRepository.RunJob job, List<RuleChangeRunRepository.RunRule> rules,
             List<RuleChangeRunRepository.Batch> batches) {
-        if (!ENDED.contains(job.state()) || rules.isEmpty() || vendor(rules) != RuleChangeVendor.PALO_ALTO) {
+        boolean ordered = rules.isEmpty() && ordered(job);
+        if (!ENDED.contains(job.state()) || rules.isEmpty() && !ordered
+                || vendorOf(job, ordered, rules) != RuleChangeVendor.PALO_ALTO) {
             return false;
         }
         return !RuleChangeLeftLock.batches(batches.stream().collect(Collectors.toMap(
@@ -559,8 +570,8 @@ public final class RuleChangeRunService {
         boolean inside = windows.insideBusinessHours();
         boolean confirmed = Boolean.TRUE.equals(request.businessHoursConfirmed());
         if (inside && !confirmed) throw new Refusal(409, "BUSINESS_HOURS_CONFIRM_REQUIRED", null);
-        // A write job and its take back have no listed rule; they are of Check Point only.
-        RuleChangeVendor vendor = ordered ? RuleChangeVendor.CHECK_POINT : vendor(runs.rules(jobId));
+        // A write job and its take back have no listed rule; their vendor is their policy's.
+        RuleChangeVendor vendor = vendorOf(job, ordered, runs.rules(jobId));
         if (!runs.decide(job, vendor, request.decision(), reason, inside && confirmed, actor)) {
             throw new Refusal(409, "DECISION_PENDING", null);
         }
@@ -665,6 +676,10 @@ public final class RuleChangeRunService {
         }
         var stored = records.find(source.jobId()).orElseThrow(() -> new Refusal(404, "JOB_NOT_FOUND", null));
         var write = records.findWrite(source.jobId()).orElseThrow(() -> new Refusal(404, "JOB_NOT_FOUND", null));
+        if ("PAN".equals(stored.parts().get(0).vendor())) {
+            throw new Refusal(409, "ACTION_NOT_SUPPORTED", null,
+                    "A take back after a commit is not built for Palo Alto.");
+        }
         String name;
         if (asked == null || asked.isBlank()) {
             name = "Take back: " + stored.job().name();
@@ -692,7 +707,10 @@ public final class RuleChangeRunService {
         if (write.rehearsal() == rehearsal) throw new Refusal(409, "ACTION_NOT_SUPPORTED", "action");
         var part = stored.parts().get(0);
         Instant now = windows.now().truncatedTo(java.time.temporal.ChronoUnit.SECONDS);
-        if (!rehearsal) requireRealRun(part.managerId(), write);
+        if (!rehearsal) {
+            requireSwitchedOn(part);
+            requireRealRun(part.managerId(), write);
+        }
         var header = write.header();
         var digestSettings = RuleChangeDigest.writeSettings(Boolean.toString(rehearsal), header.level());
         String planJson;
@@ -764,6 +782,13 @@ public final class RuleChangeRunService {
     private RuleChangeRunRepository.RunJob job(String jobId) {
         if (jobId == null || jobId.length() != 36) throw new Refusal(404, "JOB_NOT_FOUND", null);
         return runs.job(jobId).orElseThrow(() -> new Refusal(404, "JOB_NOT_FOUND", null));
+    }
+
+    private RuleChangeVendor vendorOf(RuleChangeRunRepository.RunJob job, boolean ordered,
+            List<RuleChangeRunRepository.RunRule> rules) {
+        if (!ordered) return vendor(rules);
+        return "PAN".equals(records.find(job.jobId()).orElseThrow().parts().get(0).vendor())
+                ? RuleChangeVendor.PALO_ALTO : RuleChangeVendor.CHECK_POINT;
     }
 
     private static RuleChangeVendor vendor(List<RuleChangeRunRepository.RunRule> rules) {

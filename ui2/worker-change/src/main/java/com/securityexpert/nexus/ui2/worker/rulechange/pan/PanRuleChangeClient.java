@@ -20,14 +20,17 @@ import java.util.Arrays;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.function.Function;
+import java.util.function.Supplier;
 
 import javax.net.ssl.SSLContext;
 import javax.net.ssl.SSLParameters;
@@ -46,8 +49,9 @@ import com.securityexpert.nexus.ui2.worker.transport.https.CertificatePinningTru
 import com.securityexpert.nexus.ui2.worker.transport.https.HttpsDeviceClient;
 
 /**
- * The closed Panorama client of the rule change jobs ({@code RULE_CHANGE_JOBS_CONTRACT} section 7, lines P1-P9). One method
- * per request and no other way to send anything: no method takes a command, a path or XML.
+ * The closed Panorama client of the rule change jobs ({@code RULE_CHANGE_JOBS_CONTRACT} section 7, lines P1-P10, and
+ * {@code RULE_WRITING_PALO_ALTO_REQUESTS} sections 3 to 5, lines Q1-Q5, A1-A7, V1 and V2). One method per request and no
+ * other way to send anything: no method takes a command, a path or XML.
  *
  * <p>Before every request the switches are asked and the line's gate row is looked up (the read of a commit job asks only
  * for the gate row: a sent commit is followed to its end). The API key goes in the header {@code X-PAN-KEY}; no redirect is
@@ -96,6 +100,7 @@ public final class PanRuleChangeClient {
     private final Pause pause;
     private volatile Consumer<String> journal = sha256 -> {
     };
+    private final Map<PanRequestLine, String> shapes = new ConcurrentHashMap<>();
 
     /**
      * @param switchedOn every switch of contract section 3 for this run, read afresh at each call
@@ -122,6 +127,14 @@ public final class PanRuleChangeClient {
      */
     public void journal(Consumer<String> beforeChange) {
         this.journal = Objects.requireNonNull(beforeChange, "beforeChange");
+    }
+
+    /**
+     * The element names of the last answer to this line, and no value of it: what the session log of a rule writing job
+     * says about a line that is still to be proven.
+     */
+    String answerShape(PanRequestLine line) {
+        return shapes.getOrDefault(line, "no answer was read");
     }
 
     // ---- P1 -----------------------------------------------------------------------------------------------------
@@ -303,7 +316,7 @@ public final class PanRuleChangeClient {
                 "<commit><partial><admin><member>" + PanXml.escape(session.account())
                         + "</member></admin><device-group><member>" + PanXml.escape(deviceGroup)
                         + "</member></device-group></partial></commit>");
-        return commit(PanRequestLine.P9, session, form);
+        return job(PanRequestLine.P9, session, form);
     }
 
     // ---- P10 ----------------------------------------------------------------------------------------------------
@@ -313,10 +326,11 @@ public final class PanRuleChangeClient {
      * decision sends it. Nothing goes to a firewall: that is {@code action=all}, which this client cannot build.
      */
     public PanResult<PanJobId> commitEverything(PanSession session) {
-        return commit(PanRequestLine.P10, session, new Form().add("type", "commit").add("cmd", "<commit></commit>"));
+        return job(PanRequestLine.P10, session, new Form().add("type", "commit").add("cmd", "<commit></commit>"));
     }
 
-    private PanResult<PanJobId> commit(PanRequestLine line, PanSession session, Form form) {
+    /** A request that starts a job: success without a job number is not clear. */
+    private PanResult<PanJobId> job(PanRequestLine line, PanSession session, Form form) {
         PanResult<Optional<PanJobId>> sent = send(line, session, form, times.change(),
                 response -> {
                     accepted(response);
@@ -331,6 +345,118 @@ public final class PanRuleChangeClient {
             case PanResult.Unclear<Optional<PanJobId>> unclear -> new PanResult.Unclear<>(unclear.reason());
             case PanResult.NotSent<Optional<PanJobId>> notSent -> new PanResult.NotSent<>(notSent.reason());
         };
+    }
+
+    // ---- Q1-Q5 (request list section 3) -------------------------------------------------------------------------
+
+    /** Each device group of the manager with its parent's name, empty for a group at the top. */
+    public PanResult<Map<String, String>> deviceGroupHierarchy(PanSession session) {
+        return send(PanRequestLine.Q1, session,
+                new Form().add("type", "op").add("cmd", "<show><dg-hierarchy></dg-hierarchy></show>"), times.read(),
+                PanAnswers::deviceGroupHierarchy, null);
+    }
+
+    /**
+     * The whole container of one kind in one scope.
+     *
+     * @param deviceGroup empty: the Shared scope
+     */
+    public PanResult<List<PanObject>> readObjects(PanSession session, PanObjectKind kind, Optional<String> deviceGroup,
+            View view) {
+        Optional<String> path = container(kind, deviceGroup);
+        if (path.isEmpty()) {
+            return unsendable();
+        }
+        Form form = config(view.action, path.get());
+        if (view == View.CANDIDATE) {
+            return send(kind.line(), session, form, times.read(),
+                    response -> PanAnswers.candidateObjects(response, kind.node()), null);
+        }
+        AtomicReference<String> message = new AtomicReference<>("");
+        PanResult<List<PanObject>> result = send(kind.line(), session, form, times.read(),
+                response -> PanAnswers.objects(response, kind.node()), message);
+        return result instanceof PanResult.Refused<List<PanObject>> && PanAnswers.noSuchNode(message.get())
+                ? new PanResult.Accepted<>(List.of()) : result;
+    }
+
+    // ---- A1-A7 (request list sections 4 and 5.1) ----------------------------------------------------------------
+
+    /** A host or network object in the device group; {@code netmask} is {@code a.b.c.d/length}. */
+    public PanResult<Void> createAddress(PanSession session, String deviceGroup, String name, String netmask) {
+        return createObject(PanRequestLine.A1, session, PanObjectKind.ADDRESS, deviceGroup, name,
+                () -> PanObject.netmaskElement(netmask));
+    }
+
+    /** An address range object in the device group; {@code range} is {@code a.b.c.d-e.f.g.h}. */
+    public PanResult<Void> createRange(PanSession session, String deviceGroup, String name, String range) {
+        return createObject(PanRequestLine.A2, session, PanObjectKind.ADDRESS, deviceGroup, name,
+                () -> PanObject.rangeElement(range));
+    }
+
+    /** A tcp or udp service object in the device group; {@code port} is a port or {@code first-last}. */
+    public PanResult<Void> createService(PanSession session, String deviceGroup, String name, boolean udp, String port) {
+        return createObject(PanRequestLine.A3, session, PanObjectKind.SERVICE, deviceGroup, name,
+                () -> PanObject.serviceElement(udp, port));
+    }
+
+    /** One new rule at whatever place the manager puts it; {@link #moveAbove} puts it to its own. */
+    public PanResult<Void> createNewRule(PanSession session, PanRulebase rulebase, PanNewRule rule) {
+        Optional<String> path = entry(new PanRuleRef(rulebase, rule.name()));
+        if (path.isEmpty()) {
+            return unsendable();
+        }
+        return change(PanRequestLine.A4, session, config("set", path.get()).add("element", rule.content()));
+    }
+
+    /** Moves a new rule directly above {@code narrowed}, which is in the same rulebase. */
+    public PanResult<Void> moveAbove(PanSession session, PanRuleRef rule, String narrowed) {
+        Optional<String> path = entry(rule);
+        if (path.isEmpty() || !plain(narrowed)) {
+            return unsendable();
+        }
+        return change(PanRequestLine.A5, session,
+                config("move", path.get()).add("where", "before").add("dst", narrowed));
+    }
+
+    /** Writes the description of the narrowed rule, the label included. */
+    public PanResult<Void> writeDescription(PanSession session, PanRuleRef rule, String text) {
+        return setDescription(PanRequestLine.A6, session, rule, text);
+    }
+
+    /** Takes the label back: the description the rule had. A rule that had none gets {@link #removeDescription}. */
+    public PanResult<Void> restoreDescription(PanSession session, PanRuleRef rule, String oldText) {
+        return setDescription(PanRequestLine.P6, session, rule, oldText);
+    }
+
+    public PanResult<Void> deleteAddress(PanSession session, String deviceGroup, String name) {
+        return deleteObject(session, PanObjectKind.ADDRESS, deviceGroup, name);
+    }
+
+    public PanResult<Void> deleteService(PanSession session, String deviceGroup, String name) {
+        return deleteObject(session, PanObjectKind.SERVICE, deviceGroup, name);
+    }
+
+    // ---- V1, V2 (request list sections 5.1 and 5.3) -------------------------------------------------------------
+
+    /** Drops every uncommitted change of the signed-in account in one device group, and nothing of anybody else. */
+    public PanResult<Void> revertPartial(PanSession session, String deviceGroup) {
+        if (!plain(deviceGroup) || !PanXml.sendable(session.account())) {
+            return unsendable();
+        }
+        Form form = new Form().add("type", "op").add("cmd",
+                "<revert><config><partial><admin><member>" + PanXml.escape(session.account())
+                        + "</member></admin><device-group><member>" + PanXml.escape(deviceGroup)
+                        + "</member></device-group><no-template/><no-template-stack/><no-log-collector-group/>"
+                        + "<no-log-collector/><device-and-network>excluded</device-and-network></partial></config>"
+                        + "</revert>");
+        return change(PanRequestLine.V1, session, form);
+    }
+
+    /** Asks the manager to validate; it changes nothing. The job is followed with {@link #jobStatus}. */
+    public PanResult<PanJobId> validatePartial(PanSession session) {
+        Form form = new Form().add("type", "op").add("cmd",
+                "<validate><partial><device-and-network>excluded</device-and-network></partial></validate>");
+        return job(PanRequestLine.V2, session, form);
     }
 
     // ---- request text -------------------------------------------------------------------------------------------
@@ -370,6 +496,57 @@ public final class PanRuleChangeClient {
 
     private static Form config(String action, String xpath) {
         return new Form().add("type", "config").add("action", action).add("xpath", xpath);
+    }
+
+    private static Optional<String> container(PanObjectKind kind, Optional<String> deviceGroup) {
+        if (deviceGroup.isEmpty()) {
+            return Optional.of("/config/shared/" + kind.node());
+        }
+        String group = deviceGroup.get();
+        if (!plain(group)) {
+            return Optional.empty();
+        }
+        return PanXml.xpathLiteral(group).map(literal -> DEVICE_GROUPS + literal + "]/" + kind.node());
+    }
+
+    /** The entry of an object of the device group; only a name this job can have given. */
+    private static Optional<String> object(PanObjectKind kind, String deviceGroup, String name) {
+        if (name == null || !PanObject.NAME.matcher(name).matches()) {
+            return Optional.empty();
+        }
+        return container(kind, Optional.of(deviceGroup)).map(path -> path + "/entry[@name='" + name + "']");
+    }
+
+    private PanResult<Void> createObject(PanRequestLine line, PanSession session, PanObjectKind kind,
+            String deviceGroup, String name, Supplier<String> element) {
+        Optional<String> path = object(kind, deviceGroup, name);
+        String value;
+        try {
+            value = element.get();
+        } catch (IllegalArgumentException notAValue) {
+            return unsendable();
+        }
+        if (path.isEmpty()) {
+            return unsendable();
+        }
+        return change(line, session, config("set", path.get()).add("element", value));
+    }
+
+    private PanResult<Void> deleteObject(PanSession session, PanObjectKind kind, String deviceGroup, String name) {
+        Optional<String> path = object(kind, deviceGroup, name);
+        if (path.isEmpty()) {
+            return unsendable();
+        }
+        return change(PanRequestLine.A7, session, config("delete", path.get()));
+    }
+
+    private PanResult<Void> setDescription(PanRequestLine line, PanSession session, PanRuleRef rule, String text) {
+        Optional<String> path = entry(rule);
+        if (path.isEmpty() || text == null || text.isEmpty() || !PanXml.sendable(text)) {
+            return unsendable();
+        }
+        return change(line, session, config("set", path.get())
+                .add("element", "<description>" + PanXml.escape(text) + "</description>"));
     }
 
     private PanResult<Void> setState(PanRequestLine line, PanSession session, PanRuleRef rule, String disabled,
@@ -429,7 +606,7 @@ public final class PanRuleChangeClient {
             if (line.actionClass() == ActionClass.CLASS_3_CONFIGURATION_WRITE) {
                 journal.accept(sha256(body));
             }
-            return exchange(key, body, timeout, parser, errorMessage);
+            return exchange(line, key, body, timeout, parser, errorMessage);
         } finally {
             Arrays.fill(body, (byte) 0);
         }
@@ -461,7 +638,7 @@ public final class PanRuleChangeClient {
         }
     }
 
-    private <T> PanResult<T> exchange(String key, byte[] body, Duration timeout, Function<Element, T> parser,
+    private <T> PanResult<T> exchange(PanRequestLine line, String key, byte[] body, Duration timeout, Function<Element, T> parser,
             AtomicReference<String> errorMessage) {
         AtomicReference<NotSentReason> certificateRefusal = new AtomicReference<>();
         long started = System.nanoTime();
@@ -499,6 +676,7 @@ public final class PanRuleChangeClient {
                         client.shutdownNow();
                         return new PanResult.Unclear<>(UnclearReason.ANSWER_TOO_LARGE);
                     }
+                    note(line, answer);
                     return read(response.statusCode(), answer, parser, errorMessage);
                 } finally {
                     deadline.complete(null);
@@ -539,6 +717,14 @@ public final class PanRuleChangeClient {
                 throw new CertificateException("certificate not accepted");
             }
         });
+    }
+
+    private void note(PanRequestLine line, byte[] answer) {
+        try {
+            shapes.put(line, PanAnswerShape.elements(PanXml.parse(answer)));
+        } catch (PanXml.Unreadable notXml) {
+            shapes.put(line, "not a readable XML answer");
+        }
     }
 
     /** Only the manager's own error envelope is a refusal; a server failure or any other shape is unclear. */

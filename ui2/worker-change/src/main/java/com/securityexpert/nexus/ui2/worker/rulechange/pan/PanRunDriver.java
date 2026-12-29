@@ -31,6 +31,7 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 import com.securityexpert.nexus.ui2.platform.rulechange.RuleChangeLiveLines;
+import com.securityexpert.nexus.ui2.platform.rulechange.PanRuleWriting;
 import com.securityexpert.nexus.ui2.platform.rulechange.RuleChangeRequestLine;
 import com.securityexpert.nexus.ui2.platform.rulechange.RuleChangeVendor;
 import com.securityexpert.nexus.ui2.worker.rulechange.run.ApprovedJobs;
@@ -45,10 +46,13 @@ import com.securityexpert.nexus.ui2.worker.rulechange.run.RunStates.BatchStatus;
 import com.securityexpert.nexus.ui2.worker.rulechange.run.RunStates.RuleStatus;
 import com.securityexpert.nexus.ui2.worker.rulechange.run.RunStop;
 import com.securityexpert.nexus.ui2.worker.rulechange.run.VendorDriver;
+import com.securityexpert.nexus.ui2.worker.rulechange.run.WriteRecords;
 
 /**
  * The Panorama batch of {@code RULE_CHANGE_JOBS_CONTRACT} 6.1, and its part of 6.3. A changing request is sent once; an
  * unclear answer is settled by a read. Before the first write a stop removes our lock again; after it the lock stays.
+ *
+ * <p>The job that writes new rules is another run ({@link PanWriteRun}); it takes the lock and leaves it as this one does.</p>
  *
  * <p>A listed lock is ours by its holder and the job's text; its place is compared only when it can be read (contract 6.1,
  * amendment of 2026-12-29 about the lock).</p>
@@ -67,9 +71,22 @@ public final class PanRunDriver implements VendorDriver {
     private static final int HOLDERS_NAMED = 5;
 
     private final PanConnector connector;
+    /** The records of a job that writes new rules; null: this driver opens no such job. */
+    private final WriteRecords records;
+    private final boolean realRunSwitchedOn;
 
     public PanRunDriver(PanConnector connector) {
+        this(connector, null);
+    }
+
+    public PanRunDriver(PanConnector connector, WriteRecords records) {
+        this(connector, records, PanRuleWriting.REAL_RUN_SWITCHED_ON);
+    }
+
+    PanRunDriver(PanConnector connector, WriteRecords records, boolean realRunSwitchedOn) {
         this.connector = Objects.requireNonNull(connector, "connector");
+        this.records = records;
+        this.realRunSwitchedOn = realRunSwitchedOn;
     }
 
     @Override
@@ -84,14 +101,21 @@ public final class PanRunDriver implements VendorDriver {
             case ENABLE -> P6;
             case DELETE -> P7;
             case CREATE -> P8;
-            case WRITE, TAKE_BACK -> throw new IllegalArgumentException("Panorama writes no new rules");
+            case WRITE, TAKE_BACK -> throw new IllegalArgumentException(
+                    "a job that writes new rules has its lines in its order");
         };
         return List.of(P1, P2, P3, P4, write, P9);
     }
 
     @Override
     public VendorRun open(RunFrame frame) {
-        return new Run(frame);
+        if (frame.job().action() != ApprovedJobs.Action.WRITE) {
+            return new Run(frame);
+        }
+        if (records == null) {
+            throw new IllegalStateException("this driver has no records for a job that writes new rules");
+        }
+        return new PanWriteRun(new Run(frame), frame, records, realRunSwitchedOn);
     }
 
     private enum Commit {
@@ -102,7 +126,7 @@ public final class PanRunDriver implements VendorDriver {
     private record Standing(boolean commit, String holder) {
     }
 
-    private final class Run implements VendorRun {
+    final class Run implements VendorRun {
 
         private final RunFrame frame;
         private final ApprovedJobs.ApprovedJob job;
@@ -124,6 +148,32 @@ public final class PanRunDriver implements VendorDriver {
             this.lockText = "Overwatch rule change job " + jobId;
         }
 
+        /** The client of the sign-in, for {@link PanWriteRun}. */
+        PanRuleChangeClient client() {
+            return client;
+        }
+
+        PanSession session() {
+            return session;
+        }
+
+        /** Whether the lock of the batch under way was accepted or listed. */
+        boolean lockSet() {
+            return lockSet;
+        }
+
+        /** Before the lock of a batch: nothing is held yet. */
+        void newBatch() {
+            lockSet = false;
+            lockRecognised = false;
+        }
+
+        /** The next sign-in is a new one, as the proof after a commit needs. */
+        void signInAgain() {
+            session = null;
+            signIn();
+        }
+
         // ---- 6.1 ------------------------------------------------------------------------------------------------
 
         @Override
@@ -132,8 +182,7 @@ public final class PanRunDriver implements VendorDriver {
             signIn();
             checkBeforeLock(group);
             status(batch, BatchStatus.WRITING);
-            lockSet = false;
-            lockRecognised = false;
+            newBatch();
             List<RuleCopies.RuleCopy> written;
             try {
                 written = writeUnderLock(batch);
@@ -414,7 +463,7 @@ public final class PanRunDriver implements VendorDriver {
 
         // ---- steps ----------------------------------------------------------------------------------------------
 
-        private void signIn() {
+        void signIn() {
             if (session != null) {
                 return;
             }
@@ -547,7 +596,7 @@ public final class PanRunDriver implements VendorDriver {
         }
 
         /** Step 2. */
-        private void lock(ApprovedBatch batch) {
+        void lock(ApprovedBatch batch) {
             String group = batch.targetName();
             Reply<Void> reply = frame.change(key(batch, "", Step.LOCK_ADD, false), "add the configuration lock", group,
                     () -> reply(client.addConfigLock(session, group, lockText)), ignored -> "");
@@ -1048,7 +1097,7 @@ public final class PanRunDriver implements VendorDriver {
 
         // ---- the lock -------------------------------------------------------------------------------------------
 
-        private List<PanLock> locks(String group, boolean commit) {
+        List<PanLock> locks(String group, boolean commit) {
             return need(commit
                     ? frame.read("ask for commit locks", "",
                             () -> shaped("commit lock list", client.commitLocks(session)))
@@ -1064,7 +1113,7 @@ public final class PanRunDriver implements VendorDriver {
                     ? Optional.of(now.value().stream().anyMatch(this::ofThisJob)) : Optional.empty();
         }
 
-        private static boolean covers(PanLock lock, String group) {
+        static boolean covers(PanLock lock, String group) {
             return lock.location().map(String::strip).map(at -> at.equals(group) || "shared".equalsIgnoreCase(at)
                     || groupOfPath(at).equals(Optional.of(group))).orElse(true);
         }
@@ -1075,7 +1124,7 @@ public final class PanRunDriver implements VendorDriver {
                     && lock.comment().map(String::strip).equals(Optional.of(lockText));
         }
 
-        private boolean own(PanLock lock, String group) {
+        boolean own(PanLock lock, String group) {
             return ofThisJob(lock) && !lock.location().map(at -> elsewhere(at.strip(), group)).orElse(false);
         }
 
@@ -1117,7 +1166,7 @@ public final class PanRunDriver implements VendorDriver {
         }
 
         /** Removes our lock and nobody else's; a removal without a clear answer is never sent again. */
-        private void releaseOwnLock(ApprovedBatch batch) {
+        void releaseOwnLock(ApprovedBatch batch) {
             String group = batch.targetName();
             if (!ownLockListed(group)) {
                 frame.lockHeld(false);
@@ -1148,12 +1197,26 @@ public final class PanRunDriver implements VendorDriver {
          * shows the lock, and the run stops. Accepted, nothing on the manager is in doubt and the job ends stopped; not
          * accepted, it is unclear and a lock may stand. What could not be sent leaves the stop as it was.
          */
-        private RunStop abandonLock(ApprovedBatch batch, RunStop stop) {
+        RunStop abandonLock(ApprovedBatch batch, RunStop stop) {
+            Optional<Boolean> gone = removeLockOnce(batch);
+            if (gone.isEmpty()) {
+                return stop;
+            }
+            if (!gone.get()) {
+                return RunStop.unclear("UNLOCK_UNCLEAR");
+            }
+            frame.note("our lock is removed and no rule of this batch was changed");
+            return RunStop.stopped("OUR_LOCK_NOT_LISTED".equals(stop.reason()) ? "LOCK_NOT_LISTED_REMOVED"
+                    : stop.reason());
+        }
+
+        /** Sends the removal of our lock once, also in a cancelled run. Empty: nothing was sent, a lock may stand. */
+        Optional<Boolean> removeLockOnce(ApprovedBatch batch) {
             String group = batch.targetName();
             ChangeLedger.Key key = key(batch, "", Step.LOCK_REMOVE, false);
             if (frame.rows(batch.number()).stream()
                     .anyMatch(r -> r.key().step() == Step.LOCK_REMOVE && r.key().round() == key.round())) {
-                return stop;
+                return Optional.empty();
             }
             Reply<Void> reply;
             try {
@@ -1161,11 +1224,11 @@ public final class PanRunDriver implements VendorDriver {
                         () -> reply(client.removeConfigLock(session, group)), ignored -> "");
             } catch (RunStop unsent) {
                 frame.note("the removal of our lock was not sent (" + unsent.reason() + "): a lock may stand");
-                return stop;
+                return Optional.empty();
             }
             if (reply instanceof Reply.NotSent<Void> notSent) {
                 frame.note("the removal of our lock was not sent (" + notSent.reason() + "): a lock may stand");
-                return stop;
+                return Optional.empty();
             }
             // A read may only speak against an accepted removal, or prove an unanswered one for a lock it showed before.
             // A cancelled run sends the removal and no read after it.
@@ -1175,13 +1238,12 @@ public final class PanRunDriver implements VendorDriver {
             if (!gone) {
                 frame.lockHeld(true);
                 frame.note("the removal of our lock is not proven: a lock may stand on the device group");
-                return RunStop.unclear("UNLOCK_UNCLEAR");
+                return Optional.of(false);
             }
+            lockSet = false;
             frame.lockHeld(false);
             frame.settled();
-            frame.note("our lock is removed and no rule of this batch was changed");
-            return RunStop.stopped("OUR_LOCK_NOT_LISTED".equals(stop.reason()) ? "LOCK_NOT_LISTED_REMOVED"
-                    : stop.reason());
+            return Optional.of(true);
         }
 
         // ---- small things ---------------------------------------------------------------------------------------
@@ -1272,7 +1334,7 @@ public final class PanRunDriver implements VendorDriver {
         return rows.stream().anyMatch(r -> r.key().step() == step && unanswered(r));
     }
 
-    private static <T> T need(Reply<T> reply) {
+    static <T> T need(Reply<T> reply) {
         return switch (reply) {
             case Reply.Accepted<T> accepted -> accepted.value();
             case Reply.Refused<T> refused -> throw RunStop.stopped("REQUEST_REFUSED_" + refused.code());
@@ -1285,7 +1347,7 @@ public final class PanRunDriver implements VendorDriver {
      * For the reads whose answer is not all recorded: an unreadable one says its shape in the window line and the server log,
      * never its content.
      */
-    private static <T> Reply<T> shaped(String what, PanResult<T> result) {
+    static <T> Reply<T> shaped(String what, PanResult<T> result) {
         if (result instanceof PanResult.Unclear<T> unclear
                 && unclear.reason() == PanResult.UnclearReason.UNREADABLE_ANSWER) {
             String shape = unclear.shape().isEmpty() ? "not a readable XML answer of the manager" : unclear.shape();
@@ -1295,7 +1357,7 @@ public final class PanRunDriver implements VendorDriver {
         return reply(result);
     }
 
-    private static <T> Reply<T> reply(PanResult<T> result) {
+    static <T> Reply<T> reply(PanResult<T> result) {
         return switch (result) {
             case PanResult.Accepted<T> accepted -> new Reply.Accepted<>(accepted.value());
             case PanResult.Refused<T> refused -> new Reply.Refused<>(refused.code());

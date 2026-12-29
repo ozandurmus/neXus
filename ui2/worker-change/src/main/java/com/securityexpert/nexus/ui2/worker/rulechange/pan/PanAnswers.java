@@ -1,9 +1,12 @@
 package com.securityexpert.nexus.ui2.worker.rulechange.pan;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.function.Function;
@@ -208,6 +211,45 @@ final class PanAnswers {
             found.add(rule);
         }
         return List.copyOf(found);
+    }
+
+    /** The nested {@code dg} entries of the hierarchy as child to parent, empty for a group at the top. */
+    static Map<String, String> deviceGroupHierarchy(Element response) {
+        Element tree = element(result(response), "dg-hierarchy");
+        Map<String, String> parents = new LinkedHashMap<>();
+        hierarchy(tree, "", parents, 0);
+        return Collections.unmodifiableMap(parents);
+    }
+
+    private static void hierarchy(Element holder, String parent, Map<String, String> parents, int depth) {
+        for (Element child : PanXml.children(holder)) {
+            String name = child.getAttribute("name");
+            if (!"dg".equals(child.getTagName()) || name.isEmpty() || depth > 16 || parents.put(name, parent) != null) {
+                throw new PanXml.Unreadable();
+            }
+            hierarchy(child, name, parents, depth + 1);
+        }
+    }
+
+    /** The entries of one object container; {@code node} is the container's element name. */
+    static List<PanObject> objects(Element response, String node) {
+        Element result = result(response);
+        Element container = element(result, node);
+        List<PanObject> found = new ArrayList<>();
+        Set<String> names = new HashSet<>();
+        for (Element entry : PanXml.children(container)) {
+            String name = entry.getAttribute("name");
+            if (!"entry".equals(entry.getTagName()) || name.isEmpty() || !names.add(name)) {
+                throw new PanXml.Unreadable();
+            }
+            found.add(new PanObject(name, PanXml.canonicalContent(entry)));
+        }
+        return List.copyOf(found);
+    }
+
+    /** The candidate's container: a container that is not there is answered like a rule that is not there. */
+    static List<PanObject> candidateObjects(Element response, String node) {
+        return noSuchCandidateNode(response) ? List.of() : objects(response, node);
     }
 
     /** The candidate's whole rulebase: a section that is not there is answered like a rule that is not there. */

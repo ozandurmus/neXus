@@ -1,0 +1,437 @@
+package com.securityexpert.nexus.ui2.worker.rulechange.pan;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Optional;
+
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+
+import com.securityexpert.nexus.ui2.capability.GateRegistryPort;
+import com.securityexpert.nexus.ui2.capability.GateRow;
+import com.securityexpert.nexus.ui2.capability.SignOffState;
+import com.securityexpert.nexus.ui2.jobs.JobState;
+import com.securityexpert.nexus.ui2.jobs.lease.ClaimedJob;
+import com.securityexpert.nexus.ui2.persistence.https.HttpsCertificateTrustRepository.Acceptance;
+import com.securityexpert.nexus.ui2.platform.rulechange.RuleChangeLock;
+import com.securityexpert.nexus.ui2.platform.rulechange.RuleChangeRequestLine;
+import com.securityexpert.nexus.ui2.platform.rulechange.RuleChangeRequestLines;
+import com.securityexpert.nexus.ui2.platform.rulechange.RuleChangeVendor;
+import com.securityexpert.nexus.ui2.policy.RuleChangeDigest;
+import com.securityexpert.nexus.ui2.testsupport.TestTimeouts;
+import com.securityexpert.nexus.ui2.testsupport.rulechange.PanBehaviour;
+import com.securityexpert.nexus.ui2.testsupport.rulechange.PanoramaSimulator;
+import com.securityexpert.nexus.ui2.testsupport.rulechange.RuleChangeRequestKind;
+import com.securityexpert.nexus.ui2.testsupport.rulechange.SimFault;
+import com.securityexpert.nexus.ui2.worker.rulechange.EngineLeases;
+import com.securityexpert.nexus.ui2.worker.rulechange.InMemoryRunRecords;
+import com.securityexpert.nexus.ui2.worker.rulechange.RuleChangeRequestGate;
+import com.securityexpert.nexus.ui2.worker.rulechange.run.ApprovedJobs.Action;
+import com.securityexpert.nexus.ui2.worker.rulechange.run.ApprovedJobs.ApprovedBatch;
+import com.securityexpert.nexus.ui2.worker.rulechange.run.ApprovedJobs.ApprovedJob;
+import com.securityexpert.nexus.ui2.worker.rulechange.run.ApprovedJobs.Settings;
+import com.securityexpert.nexus.ui2.worker.rulechange.run.ApprovedJobs.WriteItem;
+import com.securityexpert.nexus.ui2.worker.rulechange.run.ApprovedJobs.WriteOrder;
+import com.securityexpert.nexus.ui2.worker.rulechange.run.RuleChangeRun;
+import com.securityexpert.nexus.ui2.worker.rulechange.run.RunFrame;
+import com.securityexpert.nexus.ui2.worker.rulechange.run.RunStates.JobStatus;
+import com.securityexpert.nexus.ui2.worker.rulechange.run.RunStates.RuleStatus;
+import com.securityexpert.nexus.ui2.worker.transcript.JobLiveRecorder;
+
+/**
+ * The rehearsal of a Palo Alto write job against the Panorama simulator
+ * (docs/design/RULE_WRITING_PALO_ALTO_REQUESTS_2026_12_27.md section 5), and the real run that stays switched off.
+ */
+class PanWriteRunTest {
+
+    private static final String ACCOUNT = "svc-change";
+    private static final String PASSWORD = "p-" + "w-1";
+    private static final String PARENT = "DG-ROMEO";
+    private static final String DG = "DG-TANGO";
+    private static final String CHILD = "DG-SIERRA";
+    private static final String OLD = "rule-wide";
+    private static final String OLD_TEXT = "old text";
+    private static final String LABEL = "old text TO-NARROW";
+    private static final String NUMBER = "OCO123456";
+    private static final PanBehaviour BEHAVIOUR = new PanBehaviour(PanBehaviour.LockStops.OTHER_ACCOUNTS_EDITS,
+            PanBehaviour.CommitCarries.OWN_CHANGES_ONLY, PanBehaviour.RecreatedUuid.NEW,
+            PanBehaviour.ChangeSummary.DEVICE_GROUPS_AND_ADMINISTRATORS, PanBehaviour.CandidateMarks.CHANGE_ATTRIBUTES,
+            1024);
+
+    private PanoramaSimulator panorama;
+    private InMemoryRunRecords records;
+    private EngineLeases leases;
+    private final List<JobLiveRecorder.Event> live = new ArrayList<>();
+    private String anchorUid;
+    private String pinned;
+    private int engineJobs;
+
+    @BeforeEach
+    void start() {
+        panorama = new PanoramaSimulator(BEHAVIOUR);
+        panorama.account(ACCOUNT, PASSWORD, true);
+        panorama.account("other-admin", PASSWORD, true);
+        panorama.deviceGroup(PARENT);
+        panorama.deviceGroup(DG, PARENT);
+        panorama.deviceGroup(CHILD, DG);
+        panorama.object(PanoramaSimulator.SHARED, "address", "OBJ-SERVER-01", "<ip-netmask>198.51.100.10/32</ip-netmask>");
+        panorama.object(PanoramaSimulator.SHARED, "service", "SVC-LOW",
+                "<protocol><tcp><port>1-1023</port></tcp></protocol>");
+        panorama.object(PARENT, "service", "SVC-DNS", "<protocol><udp><port>53</port></udp></protocol>");
+        panorama.object(DG, "address", "NET-WIDE", "<ip-netmask>192.0.2.0/24</ip-netmask>");
+        panorama.object(DG, "address-group", "GRP-SOURCES", "<static><member>NET-WIDE</member></static>");
+        panorama.rule(DG, PanoramaSimulator.PRE, "rule-above");
+        anchorUid = panorama.rule(DG, PanoramaSimulator.PRE, OLD, "<to><member>zone-b</member></to>"
+                + "<from><member>zone-a</member></from><source><member>GRP-SOURCES</member></source>"
+                + "<destination><member>OBJ-SERVER-01</member></destination><application><member>any</member></application>"
+                + "<service><member>SVC-LOW</member><member>SVC-DNS</member></service><action>allow</action>"
+                + "<description>" + OLD_TEXT + "</description>");
+        panorama.rule(DG, PanoramaSimulator.PRE, "rule-below");
+        records = new InMemoryRunRecords();
+        leases = new EngineLeases();
+        pinned = panorama.certificate().fingerprintSha256();
+        live.clear();
+    }
+
+    @AfterEach
+    void noRequestOutsideTheList() {
+        panorama.close();
+    }
+
+    // ---- the rehearsal --------------------------------------------------------------------------------------------
+
+    @Test
+    void aRehearsalWritesReadsBackTakesEverythingBackAndReleasesItsLockWithoutACommit() {
+        List<PanoramaSimulator.Rule> before = panorama.candidate(DG, PanoramaSimulator.PRE);
+        ApprovedJob job = job("job-1", true, order());
+
+        assertEquals(JobStatus.DONE, run(job), () -> records.reasons + " " + window());
+
+        assertEquals("REHEARSAL_NOT_PUBLISHED", records.reasons.get(records.reasons.size() - 1));
+        asBefore(before);
+        assertEquals(Optional.empty(), panorama.configLockHolder(DG));
+        assertEquals(0, count(RuleChangeRequestKind.PAN_COMMIT));
+        assertEquals(3, count(RuleChangeRequestKind.PAN_ADD_ADDRESS) + count(RuleChangeRequestKind.PAN_ADD_RANGE)
+                + count(RuleChangeRequestKind.PAN_ADD_SERVICE), "host, range and service");
+        assertEquals(2, count(RuleChangeRequestKind.PAN_CREATE));
+        assertEquals(2, count(RuleChangeRequestKind.PAN_MOVE));
+        assertEquals(3, count(RuleChangeRequestKind.PAN_DELETE_OBJECT));
+        assertEquals(2, count(RuleChangeRequestKind.PAN_DELETE));
+        assertEquals(1, count(RuleChangeRequestKind.PAN_REVERT), "the account was still named after the deletes");
+        assertEquals(1, count(RuleChangeRequestKind.PAN_VALIDATE));
+        assertEquals(0, panorama.pendingChanges(ACCOUNT));
+        for (int seq = 1; seq <= 6; seq++) {
+            assertEquals(RuleStatus.TAKEN_BACK, records.item("job-1", seq).state(), "item " + seq);
+        }
+        for (String fact : List.of("T1 PENDING_AND_LOCKS_READ", "T2 OBJECT_CONTAINERS_READ", "T3 LOCK_LISTED",
+                "T4 OBJECT_READ_BACK_SAME", "T5 RULE_READ_BACK_SAME", "T5 PLACED_ABOVE", "T6 LABEL_READ_BACK_SAME",
+                "T7 TAKE_BACK_PROVEN", "T10 VALIDATE_OK")) {
+            assertEquals("YES", records.facts.get("job-1 " + fact), fact);
+        }
+        assertEquals("NO", records.facts.get("job-1 T8 ACCOUNT_CLEAR_AFTER_DELETE"));
+        String window = window();
+        for (String line : List.of("P1", "P2", "P3", "P4", "P6", "P7", "Q1", "Q2", "Q3", "Q4", "Q5", "A1", "A2", "A3",
+                "A4", "A5", "A6", "A7", "V1", "V2")) {
+            assertTrue(window.contains(line + " (to be proven) sent: "), line);
+        }
+        assertFalse(window.contains("P9 (to be proven)"), "the commit is never sent");
+    }
+
+    @Test
+    void theSessionLogSaysElementNamesAndNoValue() {
+        assertEquals(JobStatus.DONE, run(job("job-1", true, order())));
+
+        List<String> said = live.stream().map(JobLiveRecorder.Event::detail)
+                .filter(text -> text != null && text.contains("to be proven")).toList();
+        assertFalse(said.isEmpty());
+        said.forEach(text -> {
+            for (String value : List.of("192.0.2", "198.51.100", "OBJ-SERVER", "NET-WIDE", "H_", "RULE-A", OLD_TEXT,
+                    ACCOUNT, DG)) {
+                assertFalse(text.contains(value), value + " in: " + text);
+            }
+        });
+    }
+
+    @Test
+    void aWarnedValidationTakesEverythingBack() {
+        panorama.validationWarns("something to look at");
+
+        takenBackAndStopped("VALIDATE_WARNED");
+        assertEquals("NO", records.facts.get("job-1 T10 VALIDATE_OK"));
+    }
+
+    @Test
+    void aFailedValidationTakesEverythingBack() {
+        panorama.validationFails();
+
+        takenBackAndStopped("VALIDATE_FAILED");
+    }
+
+    @Test
+    void aRefusedCreationTakesEverythingBack() {
+        panorama.fault(RuleChangeRequestKind.PAN_CREATE, 2, SimFault.errorCode("12", "refused"));
+
+        takenBackAndStopped("REFUSED_12");
+    }
+
+    @Test
+    void aLostAnswerOfACreationIsSettledByOneReadAndTheRunGoesOn() {
+        panorama.fault(RuleChangeRequestKind.PAN_ADD_ADDRESS, 1, SimFault.lostAfter());
+
+        assertEquals(JobStatus.DONE, run(job("job-1", true, order())), () -> records.reasons + " " + window());
+
+        assertEquals(1, count(RuleChangeRequestKind.PAN_ADD_ADDRESS), "never sent again");
+        assertEquals(Optional.empty(), panorama.configLockHolder(DG));
+    }
+
+    @Test
+    void aTakeBackThatIsNotProvenEndsUnclearWithTheLockStanding() {
+        panorama.fault(RuleChangeRequestKind.PAN_REVERT, 1, SimFault.errorCode("12", "refused"));
+
+        assertEquals(JobStatus.UNCLEAR, run(job("job-1", true, order())));
+
+        assertEquals("TAKE_BACK_NOT_PROVEN", records.reasons.get(records.reasons.size() - 1));
+        assertEquals(Optional.of(ACCOUNT), panorama.configLockHolder(DG));
+        assertEquals("NO", records.facts.get("job-1 T7 TAKE_BACK_PROVEN"));
+    }
+
+    @Test
+    void aRuleThatIsNotWhatTheJobWroteIsLeftAndNamed() {
+        panorama.beforeRequest(RuleChangeRequestKind.PAN_VALIDATE, 1, () -> panorama.administrator(ACCOUNT)
+                .set(DG, PanoramaSimulator.PRE, "RULE-A", "<action>deny</action>"));
+
+        assertEquals(JobStatus.DONE, run(job("job-1", true, order())), () -> records.reasons + " " + window());
+
+        // The partial revert removes what is left of this account in the group, so the candidate is as before.
+        assertTrue(window().contains("left: differs from what the job wrote"), window());
+        assertEquals(1, count(RuleChangeRequestKind.PAN_DELETE));
+    }
+
+    // ---- stops before the first change ----------------------------------------------------------------------------
+
+    @Test
+    void uncommittedWorkInTheDeviceGroupStopsBeforeAnythingIsWritten() {
+        panorama.administrator("other-admin").set(DG, PanoramaSimulator.PRE, "rule-below", "<action>deny</action>");
+
+        nothingWritten("DEVICE_GROUP_PENDING_CHANGES", job("job-1", true, order()));
+        assertEquals(0, count(RuleChangeRequestKind.PAN_LOCK_ADD));
+    }
+
+    @Test
+    void aForeignLockStopsBeforeOurLock() {
+        panorama.administrator("other-admin").lock(DG);
+
+        nothingWritten("CONFIG_LOCKED", job("job-1", true, order()));
+        assertEquals(0, count(RuleChangeRequestKind.PAN_LOCK_ADD));
+    }
+
+    @Test
+    void anObjectAChildGroupDefinesOtherwiseStopsWithTheLockRemoved() {
+        ApprovedJob job = job("job-1", true, order());
+        panorama.object(CHILD, "address", "OBJ-SERVER-01", "<ip-netmask>198.51.100.99/32</ip-netmask>");
+
+        nothingWritten("OBJECT_CHANGED", job);
+    }
+
+    @Test
+    void aNameInUseStopsWithTheLockRemoved() {
+        ApprovedJob job = job("job-1", true, order());
+        panorama.object(PARENT, "address", "H_192.0.2.10", "<ip-netmask>192.0.2.10/32</ip-netmask>");
+
+        nothingWritten("NAME_TAKEN", job);
+    }
+
+    @Test
+    void aChangedHierarchyStopsWithTheLockRemoved() {
+        ApprovedJob job = job("job-1", true, order());
+        panorama.deviceGroup("DG-NOVEMBER", DG);
+
+        nothingWritten("HIERARCHY_CHANGED", job);
+    }
+
+    @Test
+    void aRuleThatWouldBeWiderIsNeverWritten() {
+        nothingWritten("WOULD_BE_WIDER_SOURCE", job("job-1", true, order("203.0.113.10")));
+    }
+
+    // ---- the real run ---------------------------------------------------------------------------------------------
+
+    @Test
+    void theRealRunIsSwitchedOffAndSendsNothing() {
+        assertEquals(JobStatus.STOPPED, run(job("job-1", false, order())));
+
+        assertEquals("PAN_REAL_RUN_OFF", records.reasons.get(records.reasons.size() - 1));
+        assertEquals(List.of(), panorama.kinds());
+    }
+
+    @Test
+    void theSwitchedOnRunWouldCommitOnceAfterItsRehearsalAndProveWhatRuns() {
+        records.rehearsed.add("manager-1");
+        for (String fact : List.of("T1 PENDING_AND_LOCKS_READ", "T2 OBJECT_CONTAINERS_READ", "T3 LOCK_LISTED",
+                "T4 OBJECT_READ_BACK_SAME", "T5 RULE_READ_BACK_SAME", "T5 PLACED_ABOVE", "T6 LABEL_READ_BACK_SAME",
+                "T7 TAKE_BACK_PROVEN", "T10 VALIDATE_OK")) {
+            records.rehearsalFacts.put(fact, "YES");
+        }
+
+        ApprovedJob job = job("job-1", false, order());
+        records.approve("engine-on", job);
+        leases.state = JobState.CLAIMED;
+        executor(true).execute(new ClaimedJob("engine-on", 1), () -> false);
+
+        assertEquals(JobStatus.DONE, records.job("job-1"), () -> records.reasons + " " + window());
+        assertEquals(1, count(RuleChangeRequestKind.PAN_COMMIT));
+        assertEquals(List.of("rule-above", "RULE-A", "RULE-B", OLD, "rule-below"), panorama
+                .running(DG, PanoramaSimulator.PRE).stream().map(PanoramaSimulator.Rule::name).toList());
+        assertEquals(LABEL, panorama.running(DG, PanoramaSimulator.PRE).get(3).text("description"));
+        assertEquals(Optional.empty(), panorama.configLockHolder(DG));
+    }
+
+    // ---- what a test sets up --------------------------------------------------------------------------------------
+
+    private void takenBackAndStopped(String reason) {
+        List<PanoramaSimulator.Rule> before = panorama.candidate(DG, PanoramaSimulator.PRE);
+
+        assertEquals(JobStatus.STOPPED, run(job("job-1", true, order())), () -> records.reasons + " " + window());
+
+        assertEquals(reason, records.reasons.get(records.reasons.size() - 1));
+        asBefore(before);
+        assertEquals(Optional.empty(), panorama.configLockHolder(DG));
+        assertEquals(0, count(RuleChangeRequestKind.PAN_COMMIT));
+    }
+
+    private void asBefore(List<PanoramaSimulator.Rule> before) {
+        assertEquals(before, panorama.candidate(DG, PanoramaSimulator.PRE));
+        assertEquals(Map.of("NET-WIDE", "<ip-netmask>192.0.2.0/24</ip-netmask>"),
+                panorama.candidateObjects(DG, "address"));
+        assertEquals(Map.of(), panorama.candidateObjects(DG, "service"));
+    }
+
+    private void nothingWritten(String reason, ApprovedJob job) {
+        assertEquals(JobStatus.STOPPED, run(job), () -> records.reasons + " " + window());
+
+        assertEquals(reason, records.reasons.get(records.reasons.size() - 1));
+        assertEquals(Optional.empty(), panorama.configLockHolder(DG).filter(ACCOUNT::equals));
+        assertEquals(0, count(RuleChangeRequestKind.PAN_CREATE) + count(RuleChangeRequestKind.PAN_ADD_ADDRESS)
+                + count(RuleChangeRequestKind.PAN_SET_DESCRIPTION));
+    }
+
+    private record Order(RuleChangeDigest.Write write, List<WriteItem> items) {
+    }
+
+    private Order order() {
+        return order("192.0.2.10");
+    }
+
+    /** Two rules: a new host to the shared server on a new tcp port, and a new range on the parent's udp service. */
+    private Order order(String host) {
+        var reused = List.of(
+                new RuleChangeDigest.WriteObject("host", "OBJ-SERVER-01", "198.51.100.10", "uid-server"),
+                new RuleChangeDigest.WriteObject("service-udp", "SVC-DNS", "53", "uid-dns"));
+        var created = List.of(
+                new RuleChangeDigest.WriteObject("host", "H_" + host, host, null),
+                new RuleChangeDigest.WriteObject("address-range", "R_192.0.2.20-30", "192.0.2.20-192.0.2.30", null),
+                new RuleChangeDigest.WriteObject("service-tcp", "TCP_443", "443", null));
+        var rules = List.of(
+                new RuleChangeDigest.NewRule("RULE-A", anchorUid, NUMBER, List.of("new:H_" + host),
+                        List.of("uid:uid-server"), List.of("new:TCP_443"), "allow", List.of(), List.of()),
+                new RuleChangeDigest.NewRule("RULE-B", anchorUid, NUMBER, List.of("new:R_192.0.2.20-30"),
+                        List.of("same:OBJ-SERVER-01"), List.of("uid:uid-dns"), "allow", List.of(), List.of()));
+        List<RuleChangeDigest.WriteObject> objects = new ArrayList<>(created);
+        objects.addAll(reused);
+        PanoramaSimulator.Rule anchor = panorama.candidate(DG, PanoramaSimulator.PRE).get(1);
+        var write = new RuleChangeDigest.Write("manager-1", DG, NUMBER, anchorUid,
+                PanRule.fromStoredCopy(anchor.xml(), 0).comparisonDigest().orElseThrow(), rules, objects, "TO-NARROW",
+                LABEL, List.of(), 6, RuleChangeDigest.scopes(List.of(PARENT, DG), List.of(CHILD)));
+        List<WriteItem> items = new ArrayList<>();
+        items.add(new WriteItem(1, "LABEL", OLD));
+        created.forEach(object -> items.add(new WriteItem(items.size() + 1, "OBJECT", object.name())));
+        rules.forEach(rule -> items.add(new WriteItem(items.size() + 1, "RULE", rule.name())));
+        return new Order(write, items);
+    }
+
+    private ApprovedJob job(String id, boolean rehearsal, Order order) {
+        List<RuleChangeRequestLine> lines = RuleChangeRequestLines
+                .panWrite(List.of("A1", "A2", "A3", "A4", "A6"), rehearsal).stream()
+                .map(gateId -> RuleChangeRequestLine
+                        .valueOf(gateId.substring("rule_change_".length()).toUpperCase(Locale.ROOT)))
+                .toList();
+        return new ApprovedJob(id, Action.WRITE, RuleChangeVendor.PALO_ALTO, "manager-1", "credential-1",
+                new Settings(Optional.empty(), false, TestTimeouts.scaled(Duration.ofSeconds(60)), 5), Optional.empty(),
+                List.of(new ApprovedBatch(1, DG, List.of())),
+                Optional.of(new WriteOrder(rehearsal, "Pre rules", "policy-tango", OLD, lines, order.write(),
+                        order.items())));
+    }
+
+    private JobStatus run(ApprovedJob job) {
+        String engine = "engine-" + ++engineJobs;
+        records.approve(engine, job);
+        leases.state = JobState.CLAIMED;
+        leases.cancelled = false;
+        executor(false).execute(new ClaimedJob(engine, 1), () -> leases.cancelled);
+        return records.job(job.jobId());
+    }
+
+    private RuleChangeRun executor(boolean switchedOn) {
+        GateRegistryPort gates = key -> java.util.Arrays.stream(RuleChangeRequestLine.values())
+                .filter(line -> line.vendor() == RuleChangeVendor.PALO_ALTO)
+                .filter(line -> PanRequestLine.valueOf(line.name()).gateKey().equals(key))
+                .map(line -> new GateRow(line.gateId(), "palo_alto", "panorama", "not_applicable", "PAN_XML_API",
+                        line.gateId(), line.actionClass(), SignOffState.SIGNED_OFF, 60, "none", "none", "none", "none",
+                        "none", List.of(), "test"))
+                .toList();
+        RuleChangeRequestGate gate = new RuleChangeRequestGate(new RuleChangeLock(true),
+                new RuleChangeRequestGate.Switches() {
+                    @Override
+                    public boolean vendorEnabled(RuleChangeVendor vendor) {
+                        return true;
+                    }
+
+                    @Override
+                    public boolean managerReadsPaused(String managerDeviceId) {
+                        return false;
+                    }
+
+                    @Override
+                    public boolean targetAllowed(String managerDeviceId, String targetName) {
+                        return true;
+                    }
+
+                    @Override
+                    public boolean accountAllowed(String credentialReferenceId, String managerDeviceId) {
+                        return true;
+                    }
+                }, gates);
+        Duration bound = TestTimeouts.scaled(Duration.ofSeconds(30));
+        PanConnector connector = (job, on) -> new PanConnector.Connection(
+                new PanRuleChangeClient(panorama.host(), panorama.port(), gates, on,
+                        certificate -> pinned.equals(certificate.fingerprintSha256()) ? Acceptance.ACCEPTED
+                                : Acceptance.CHANGED,
+                        new PanRuleChangeClient.Times(bound, bound, bound, List.of()), time -> {
+                        }),
+                ACCOUNT, PASSWORD.toCharArray());
+        return new RuleChangeRun(leases, gate, records, records, records, records,
+                List.of(new PanRunDriver(connector, records, switchedOn)), id -> event -> {
+                    synchronized (live) {
+                        live.add(event);
+                    }
+                }, new RunFrame.Pace(Duration.ofMillis(20), Duration.ofMillis(200)));
+    }
+
+    private long count(RuleChangeRequestKind kind) {
+        return panorama.kinds().stream().filter(kind::equals).count();
+    }
+
+    private String window() {
+        synchronized (live) {
+            return String.join("\n", live.stream().map(Object::toString).toList());
+        }
+    }
+}

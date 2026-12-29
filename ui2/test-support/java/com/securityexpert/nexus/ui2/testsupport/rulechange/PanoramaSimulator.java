@@ -18,7 +18,9 @@ import org.w3c.dom.Element;
 
 /**
  * A simulated Panorama for the rule change jobs: candidate and running rulebases of device groups, rule order, UUIDs,
- * configuration and commit locks, pending changes per account and commit jobs. It answers P1-P9 of section 7 of the contract.
+ * configuration and commit locks, pending changes per account and commit jobs. It answers P1-P10 of section 7 of the
+ * contract and the requests of the rule writing list: the device group tree, the object containers of Shared and of the
+ * device groups, object creates and deletes, the partial revert and the partial validate.
  *
  * <p>The answer shapes follow the PAN-OS XML API's envelope; the bodies of the lock lists and of the change summary are not
  * confirmed by any recorded answer of a real Panorama and have to be compared at the first real read.</p>
@@ -62,6 +64,21 @@ public final class PanoramaSimulator extends SimulatedManager {
             "<show><config-locks/></show>", RuleChangeRequestKind.PAN_CONFIG_LOCKS,
             "<show><commit-locks/></show>", RuleChangeRequestKind.PAN_COMMIT_LOCKS);
     private static final Set<String> RULE_PARTS = Set.of("from", "to", "source", "destination", "action");
+    private static final Pattern OBJECT_XPATH = Pattern.compile(
+            "(?:/config/shared|/config/devices/entry\\[@name='localhost\\.localdomain'\\]/device-group/entry\\[@name="
+                    + RULE_NAME + "\\])/(address|address-group|service|service-group)(?:/entry\\[@name='([^']*)'\\])?");
+    private static final Map<String, RuleChangeRequestKind> CONTAINERS = Map.of(
+            "address", RuleChangeRequestKind.PAN_ADDRESSES, "address-group", RuleChangeRequestKind.PAN_ADDRESS_GROUPS,
+            "service", RuleChangeRequestKind.PAN_SERVICES, "service-group", RuleChangeRequestKind.PAN_SERVICE_GROUPS);
+    private static final String HIERARCHY = "<show><dg-hierarchy></dg-hierarchy></show>";
+    private static final String REVERT_HEAD = "<revert><config><partial><admin><member>";
+    private static final String REVERT_TAIL = "</member></device-group><no-template/><no-template-stack/>"
+            + "<no-log-collector-group/><no-log-collector/><device-and-network>excluded</device-and-network></partial>"
+            + "</config></revert>";
+    private static final String VALIDATE =
+            "<validate><partial><device-and-network>excluded</device-and-network></partial></validate>";
+    /** The scope of the objects every device group sees; no device group has this name. */
+    public static final String SHARED = "";
 
     private record Account(String password, boolean write) {
     }
@@ -98,6 +115,8 @@ public final class PanoramaSimulator extends SimulatedManager {
         final String account;
         final List<Change> carried;
         final SimFault fault;
+        /** A validation reads the candidate and carries nothing. */
+        boolean validation;
         int remaining;
         boolean finished;
         String result = "PEND";
@@ -121,6 +140,9 @@ public final class PanoramaSimulator extends SimulatedManager {
     private final Map<String, List<Entry>> candidate = new LinkedHashMap<>();
     private final Map<String, List<Entry>> running = new LinkedHashMap<>();
     private final Set<String> groups = new LinkedHashSet<>();
+    private final Map<String, String> parents = new LinkedHashMap<>();
+    private String validationWarning = "";
+    private boolean validationFails;
     private final Map<String, Lock> configLocks = new LinkedHashMap<>();
     private final Map<String, Lock> commitLocks = new LinkedHashMap<>();
     private final Map<Integer, Job> jobs = new LinkedHashMap<>();
@@ -140,6 +162,15 @@ public final class PanoramaSimulator extends SimulatedManager {
     }
 
     public synchronized void deviceGroup(String group) {
+        deviceGroup(group, "");
+    }
+
+    /** @param parent the device group above; empty for a group at the top */
+    public synchronized void deviceGroup(String group, String parent) {
+        if (!parent.isEmpty() && !groups.contains(parent)) {
+            throw new IllegalArgumentException("no such device group: " + parent);
+        }
+        parents.put(group, parent);
         groups.add(group);
         for (String rulebase : List.of(PRE, POST)) {
             candidate.put(group + "/" + rulebase, new ArrayList<>());
@@ -160,6 +191,34 @@ public final class PanoramaSimulator extends SimulatedManager {
         list(running, group, rulebase).add(entry);
         list(candidate, group, rulebase).add(entry.copy());
         return entry.uuid;
+    }
+
+    /**
+     * A committed object. {@code scope} is a device group or {@link #SHARED}; {@code container} is {@code address},
+     * {@code address-group}, {@code service} or {@code service-group}; {@code fields} is the XML inside the entry.
+     */
+    public synchronized void object(String scope, String container, String name, String fields) {
+        Entry entry = new Entry(name, "", parseFields(fields));
+        objects(running, scope, container).add(entry);
+        objects(candidate, scope, container).add(entry.copy());
+    }
+
+    /** The candidate's objects of one container, by name. */
+    public synchronized Map<String, String> candidateObjects(String scope, String container) {
+        Map<String, String> found = new LinkedHashMap<>();
+        objects(candidate, scope, container).forEach(entry -> found.put(entry.name,
+                String.join("", entry.fields.values())));
+        return found;
+    }
+
+    /** From now on a validation ends with this warning line. */
+    public synchronized void validationWarns(String line) {
+        validationWarning = line;
+    }
+
+    /** From now on a validation ends without OK. */
+    public synchronized void validationFails() {
+        validationFails = true;
     }
 
     /**
@@ -232,6 +291,16 @@ public final class PanoramaSimulator extends SimulatedManager {
         public boolean set(String group, String rulebase, String rule, String fields) {
             synchronized (PanoramaSimulator.this) {
                 return mayEdit(name, group) && edit(name, group, rulebase, rule, parseFields(fields));
+            }
+        }
+
+        public boolean addObject(String group, String container, String object, String fields) {
+            synchronized (PanoramaSimulator.this) {
+                if (!mayEdit(name, group)) {
+                    return false;
+                }
+                createObject(name, group, container, object, parseFields(fields));
+                return true;
             }
         }
 
@@ -367,6 +436,16 @@ public final class PanoramaSimulator extends SimulatedManager {
         if (JOB_CMD.matcher(cmd).matches()) {
             return RuleChangeRequestKind.PAN_JOB;
         }
+        if (cmd.equals(HIERARCHY)) {
+            return RuleChangeRequestKind.PAN_HIERARCHY;
+        }
+        if (cmd.equals(VALIDATE)) {
+            return RuleChangeRequestKind.PAN_VALIDATE;
+        }
+        if (cmd.startsWith(REVERT_HEAD) && cmd.endsWith(REVERT_TAIL)) {
+            SimXml.parse(cmd);
+            return RuleChangeRequestKind.PAN_REVERT;
+        }
         RuleChangeRequestKind kind = OP_READS.get(cmd);
         if (kind == null) {
             throw new Violation("command " + cmd);
@@ -374,7 +453,47 @@ public final class PanoramaSimulator extends SimulatedManager {
         return kind;
     }
 
+    private RuleChangeRequestKind classifyObject(Matcher xpath, Map<String, Object> form) {
+        boolean shared = text(form, "xpath").startsWith("/config/shared/");
+        String container = xpath.group(3);
+        String name = xpath.group(4);
+        String action = text(form, "action");
+        if ("get".equals(action) || "show".equals(action)) {
+            only(form, "type", "action", "xpath");
+            if (name != null) {
+                throw new Violation(action + " of one object");
+            }
+            return CONTAINERS.get(container);
+        }
+        if (shared || name == null || !Set.of("address", "service").contains(container)) {
+            throw new Violation(action + " on " + container + " of " + (shared ? "Shared" : "a device group"));
+        }
+        if ("delete".equals(action)) {
+            only(form, "type", "action", "xpath");
+            return RuleChangeRequestKind.PAN_DELETE_OBJECT;
+        }
+        if (!"set".equals(action)) {
+            throw new Violation("action " + action);
+        }
+        only(form, "type", "action", "xpath", "element");
+        Set<String> fields = parseFields(text(form, "element")).keySet();
+        if ("service".equals(container) && fields.equals(Set.of("protocol"))) {
+            return RuleChangeRequestKind.PAN_ADD_SERVICE;
+        }
+        if ("address".equals(container) && fields.equals(Set.of("ip-netmask"))) {
+            return RuleChangeRequestKind.PAN_ADD_ADDRESS;
+        }
+        if ("address".equals(container) && fields.equals(Set.of("ip-range"))) {
+            return RuleChangeRequestKind.PAN_ADD_RANGE;
+        }
+        throw new Violation("set of " + fields + " on " + container);
+    }
+
     private RuleChangeRequestKind classifyConfig(Map<String, Object> form) {
+        Matcher object = OBJECT_XPATH.matcher(text(form, "xpath"));
+        if (object.matches()) {
+            return classifyObject(object, form);
+        }
         Matcher xpath = XPATH.matcher(text(form, "xpath"));
         if (!xpath.matches()) {
             throw new Violation("path " + text(form, "xpath"));
@@ -407,6 +526,9 @@ public final class PanoramaSimulator extends SimulatedManager {
             case "set" -> {
                 only(form, "type", "action", "xpath", "element");
                 Map<String, String> fields = parseFields(text(form, "element"));
+                if (Set.of("description").equals(fields.keySet())) {
+                    return RuleChangeRequestKind.PAN_SET_DESCRIPTION;
+                }
                 if (Set.of("disabled", "description").containsAll(fields.keySet())) {
                     if ("<disabled>yes</disabled>".equals(fields.get("disabled"))) {
                         return RuleChangeRequestKind.PAN_DISABLE;
@@ -469,7 +591,11 @@ public final class PanoramaSimulator extends SimulatedManager {
             case PAN_LOCK_ADD, PAN_LOCK_REMOVE -> lock(kind, account, text(form, "vsys"), text(form, "cmd"));
             case PAN_COMMIT -> commit(account, text(form, "cmd"), jobFault);
             case PAN_COMMIT_ALL -> commitEverything(account, jobFault);
-            default -> config(kind, account, form);
+            case PAN_HIERARCHY -> hierarchy();
+            case PAN_VALIDATE -> validate(account, jobFault);
+            case PAN_REVERT -> revert(account, text(form, "cmd"));
+            default -> OBJECT_XPATH.matcher(text(form, "xpath")).matches() ? objectConfig(kind, account, form)
+                    : config(kind, account, form);
         };
     }
 
@@ -495,7 +621,7 @@ public final class PanoramaSimulator extends SimulatedManager {
             return error("14", "Operation not possible: " + group + " is locked by " + configLocks.get(group).account());
         }
         boolean done = switch (kind) {
-            case PAN_DISABLE, PAN_ENABLE, PAN_CREATE -> {
+            case PAN_DISABLE, PAN_ENABLE, PAN_SET_DESCRIPTION, PAN_CREATE -> {
                 Map<String, String> fields = parseFields(text(form, "element"));
                 String description = fields.get("description");
                 if (description != null && SimXml.parse(description).getTextContent().length() > behaviour.descriptionLimit()) {
@@ -523,6 +649,125 @@ public final class PanoramaSimulator extends SimulatedManager {
         return done ? new Answer(200, "application/xml",
                 "<response status=\"success\" code=\"20\"><msg>command succeeded</msg></response>")
                 : error("12", "Invalid command: the object is missing or a value is refused");
+    }
+
+    private Answer objectConfig(RuleChangeRequestKind kind, String account, Map<String, Object> form) {
+        Matcher xpath = OBJECT_XPATH.matcher(text(form, "xpath"));
+        if (!xpath.matches()) {
+            throw new Violation("path");
+        }
+        boolean shared = text(form, "xpath").startsWith("/config/shared/");
+        String scope = shared ? SHARED : either(xpath, 1);
+        String container = xpath.group(3);
+        String name = xpath.group(4);
+        boolean candidateView = "get".equals(form.get("action"));
+        if (!shared && !groups.contains(scope)) {
+            return candidateView ? missingCandidateNode() : error("7", "No such node");
+        }
+        if (name == null) {
+            List<Entry> entries = objects(candidateView ? candidate : running, scope, container);
+            if (entries.isEmpty()) {
+                return candidateView ? missingCandidateNode() : error("7", "No such node");
+            }
+            boolean marks = candidateView
+                    && behaviour.candidateMarks() == PanBehaviour.CandidateMarks.CHANGE_ATTRIBUTES;
+            StringBuilder all = new StringBuilder("<" + container + ">");
+            entries.forEach(entry -> all.append(renderObject(entry, scope, container, marks)));
+            return success("total-count=\"1\" count=\"1\"", all.append("</").append(container).append('>').toString());
+        }
+        if (!mayEdit(account, scope)) {
+            return error("14", "Operation not possible: " + scope + " is locked by " + configLocks.get(scope).account());
+        }
+        List<Entry> entries = objects(candidate, scope, container);
+        Entry there = find(entries, name);
+        if (kind == RuleChangeRequestKind.PAN_DELETE_OBJECT) {
+            if (there == null) {
+                return error("7", "Object doesn't exist");
+            }
+            if (referenced(name)) {
+                return error("10", name + " cannot be deleted because of references");
+            }
+            change(account, scope, container, name, ChangeType.DELETE, Set.of(),
+                    rules -> rules.removeIf(other -> other.name.equals(name)));
+        } else if (there == null) {
+            createObject(account, scope, container, name, parseFields(text(form, "element")));
+        } else {
+            // A real set on an existing object changes it.
+            edit(account, scope, container, name, parseFields(text(form, "element")));
+        }
+        return new Answer(200, "application/xml",
+                "<response status=\"success\" code=\"20\"><msg>command succeeded</msg></response>");
+    }
+
+    private void createObject(String account, String group, String container, String name, Map<String, String> fields) {
+        objects(candidate, group, container);
+        objects(running, group, container);
+        create(account, group, container, name, "", fields);
+    }
+
+    /** Whether a rule or a group of any candidate names the object. */
+    private boolean referenced(String name) {
+        String member = "<member>" + SimXml.escape(name) + "</member>";
+        return candidate.values().stream().flatMap(List::stream)
+                .anyMatch(entry -> entry.fields.values().stream().anyMatch(field -> field.contains(member)));
+    }
+
+    private String renderObject(Entry entry, String scope, String container, boolean marks) {
+        String mark = "";
+        for (Change change : pending) {
+            if (marks && change.group().equals(scope) && change.rulebase().equals(container)
+                    && change.rule().equals(entry.name)) {
+                mark = " admin=\"" + SimXml.escape(change.account()) + "\" dirtyId=\"" + change.sequence()
+                        + "\" time=\"2026/12/26 10:00:00\"";
+            }
+        }
+        return "<entry name=\"" + SimXml.escape(entry.name) + "\"" + mark + ">" + String.join("", entry.fields.values())
+                + "</entry>";
+    }
+
+    private Answer hierarchy() {
+        StringBuilder out = new StringBuilder("<dg-hierarchy>");
+        children("", out);
+        return success(out.append("</dg-hierarchy>").toString());
+    }
+
+    private void children(String parent, StringBuilder out) {
+        parents.forEach((group, above) -> {
+            if (above.equals(parent)) {
+                out.append("<dg name=\"").append(SimXml.escape(group)).append("\">");
+                children(group, out);
+                out.append("</dg>");
+            }
+        });
+    }
+
+    private Answer validate(String account, SimFault jobFault) {
+        int id = jobs.size() + 1;
+        Job job = new Job(account, List.of(), jobFault, jobLength());
+        job.validation = true;
+        jobs.put(id, job);
+        return new Answer(200, "application/xml", "<response status=\"success\" code=\"19\"><result><msg><line>"
+                + "Validate job enqueued with jobid " + id + "</line></msg><job>" + id + "</job></result></response>");
+    }
+
+    /** Every uncommitted change of the account in the device group goes; what others changed stays. */
+    private Answer revert(String account, String cmd) {
+        if (!cmd.startsWith(REVERT_HEAD + SimXml.escape(account) + "</member></admin>")) {
+            throw new Violation("a revert for another account");
+        }
+        String group = SimXml.parse(cmd).getElementsByTagName("device-group").item(0).getTextContent();
+        if (!mayEdit(account, group)) {
+            return error("14", "Operation not possible: " + group + " is locked");
+        }
+        pending = new ArrayList<>(pending.stream()
+                .filter(change -> !(change.group().equals(group) && change.account().equals(account))).toList());
+        candidate.keySet().stream().filter(key -> key.startsWith(group + "/")).toList().forEach(key -> {
+            List<Entry> rebuilt = new ArrayList<>(running.getOrDefault(key, List.of()).stream().map(Entry::copy).toList());
+            pending.stream().filter(change -> key.equals(change.group() + "/" + change.rulebase()))
+                    .forEach(change -> change.apply().accept(rebuilt));
+            candidate.put(key, rebuilt);
+        });
+        return success("<msg><line>Config reverted</line></msg>");
     }
 
     private Answer read(List<Entry> rules, String rule, String group, String rulebase, boolean marked) {
@@ -718,6 +963,12 @@ public final class PanoramaSimulator extends SimulatedManager {
             job.line = "Commit failed";
             return;
         }
+        if (job.validation) {
+            job.result = validationFails ? "FAIL" : "OK";
+            job.line = validationFails ? "Validation failed" : "Configuration is valid";
+            job.warning = validationWarning;
+            return;
+        }
         job.result = "OK";
         job.line = "Configuration committed successfully";
         if (type == SimFault.Type.JOB_PARTLY) {
@@ -730,7 +981,9 @@ public final class PanoramaSimulator extends SimulatedManager {
 
     private void carry(List<Change> carried) {
         for (Change change : carried) {
-            change.apply().accept(list(running, change.group(), change.rulebase()));
+            change.apply().accept(change.rulebase().equals(PRE) || change.rulebase().equals(POST)
+                    ? list(running, change.group(), change.rulebase())
+                    : objects(running, change.group(), change.rulebase()));
         }
         List<Change> left = new ArrayList<>(pending);
         left.removeAll(carried);
@@ -746,12 +999,14 @@ public final class PanoramaSimulator extends SimulatedManager {
 
     private void change(String account, String group, String rulebase, String rule, ChangeType type, Set<String> fields,
             Consumer<List<Entry>> apply) {
-        apply.accept(list(candidate, group, rulebase));
+        apply.accept(rulebase.equals(PRE) || rulebase.equals(POST) ? list(candidate, group, rulebase)
+                : objects(candidate, group, rulebase));
         pending.add(new Change(++sequence, account, group, rulebase, rule, type, fields, apply));
     }
 
+    /** {@code rulebase} is pre, post or the name of an object container. */
     private boolean edit(String account, String group, String rulebase, String rule, Map<String, String> fields) {
-        if (find(list(candidate, group, rulebase), rule) == null) {
+        if (find(candidate.getOrDefault(group + "/" + rulebase, List.of()), rule) == null) {
             return false;
         }
         change(account, group, rulebase, rule, ChangeType.EDIT, fields.keySet(), rules -> {
@@ -875,6 +1130,10 @@ public final class PanoramaSimulator extends SimulatedManager {
 
     private static Entry find(List<Entry> rules, String name) {
         return rules.stream().filter(entry -> entry.name.equals(name)).findFirst().orElse(null);
+    }
+
+    private static List<Entry> objects(Map<String, List<Entry>> view, String scope, String container) {
+        return view.computeIfAbsent(scope + "/" + container, key -> new ArrayList<>());
     }
 
     private static List<Entry> list(Map<String, List<Entry>> view, String group, String rulebase) {

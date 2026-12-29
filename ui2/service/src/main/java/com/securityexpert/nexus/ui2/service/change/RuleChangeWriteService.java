@@ -17,13 +17,16 @@ import java.util.function.Supplier;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 
 import com.securityexpert.nexus.ui2.persistence.policy.RuleChangeJobRepository;
 import com.securityexpert.nexus.ui2.persistence.rulechange.RuleChangeSettingsRepository;
 import com.securityexpert.nexus.ui2.platform.JobWindowPolicy;
 import com.securityexpert.nexus.ui2.platform.policyedit.EditOrder;
 import com.securityexpert.nexus.ui2.platform.policyedit.NameFormats;
+import com.securityexpert.nexus.ui2.platform.policyedit.PanoramaObjects;
 import com.securityexpert.nexus.ui2.platform.policyedit.RuleWriteJobs;
+import com.securityexpert.nexus.ui2.platform.rulechange.PanRuleWriting;
 import com.securityexpert.nexus.ui2.platform.rulechange.RuleChangeRequestLines;
 import com.securityexpert.nexus.ui2.policy.CpObjectInventory;
 import com.securityexpert.nexus.ui2.policy.PolicySnapshot;
@@ -74,16 +77,50 @@ public final class RuleChangeWriteService implements RuleWriteJobs {
     @Override
     public Answer create(EditOrder order, PolicySnapshot snapshot, List<CpObjectInventory> inventories,
             NameFormats formats, Map<String, String> labels, RuleWriteJobs.Settings asked) {
-        // Palo Alto is planned for the preview only; its requests are not approved. No job, ledger or engine row is made.
+        // A Panorama policy has its own planner and requests: createPanorama. No job, ledger or engine row is made here.
         if ("PAN".equals(snapshot.metadata().vendor())) {
             return refused(409, "PAN_WRITING_OFF", "Writing to Palo Alto is not switched on yet.");
         }
+        String name = name(order, asked);
+        if (name == null) return nameRefused();
+        EditPlan plan = EditCompiler.compile(order, snapshot, inventories, formats, labels);
+        return keep(order, snapshot, plan, null, labels, asked, name);
+    }
+
+    @Override
+    public Answer createPanorama(EditOrder order, PolicySnapshot snapshot, PanoramaObjects objects, NameFormats formats,
+            Map<String, String> labels, RuleWriteJobs.Settings asked) {
+        if (!"PAN".equals(snapshot.metadata().vendor())) {
+            return refused(409, "PLAN_REFUSED", "This order is made for a Palo Alto policy only.");
+        }
+        if (!asked.rehearsal() && !PanRuleWriting.REAL_RUN_SWITCHED_ON) {
+            return refused(409, PanRuleWriting.REAL_RUN_OFF_CODE, PanRuleWriting.REAL_RUN_OFF_WORDS);
+        }
+        String name = name(order, asked);
+        if (name == null) return nameRefused();
+        EditPlan plan = PanEditCompiler.compile(order, snapshot, objects, formats, labels);
+        return keep(order, snapshot, plan, objects, labels, asked, name);
+    }
+
+    /** Null when the job's name is not usable. */
+    private static String name(EditOrder order, RuleWriteJobs.Settings asked) {
         String name = asked.name() == null || asked.name().isBlank()
                 ? "Write rules " + order.origin().requestNumber() : asked.name().strip();
-        if (name.length() > RuleChangeJobService.NAME_MAX || name.indexOf(0) >= 0) {
-            return refused(400, "NAME_REQUIRED", "A job name has at most 120 characters.");
-        }
-        EditPlan plan = EditCompiler.compile(order, snapshot, inventories, formats, labels);
+        return name.length() > RuleChangeJobService.NAME_MAX || name.indexOf(0) >= 0 ? null : name;
+    }
+
+    private static Answer nameRefused() {
+        return refused(400, "NAME_REQUIRED", "A job name has at most 120 characters.");
+    }
+
+    /**
+     * Keeps a plan as a job, the same way for both vendors.
+     *
+     * @param panorama the manager's stored objects for a Palo Alto plan; null for a Check Point one
+     */
+    private Answer keep(EditOrder order, PolicySnapshot snapshot, EditPlan plan, PanoramaObjects panorama,
+            Map<String, String> labels, RuleWriteJobs.Settings asked, String name) {
+        boolean paloAlto = panorama != null;
         if (!plan.refusals().isEmpty()) {
             return refused(409, "PLAN_REFUSED", "This order cannot be written: " + plan.refusals().get(0).text());
         }
@@ -119,36 +156,44 @@ public final class RuleChangeWriteService implements RuleWriteJobs {
             }
         }
         var content = StoredRuleContent.of(snapshot, anchor).orElseThrow();
-        String layer = layer(snapshot, section, plan.rules().get(0).place().layer());
+        // On Panorama the layer is the pre or the post rulebase of the device group.
+        String layer = paloAlto ? plan.rules().get(0).place().layer()
+                : layer(snapshot, section, plan.rules().get(0).place().layer());
 
         List<RuleChangeJobRepository.WriteItem> items = new ArrayList<>();
         Set<String> changeLines = new LinkedHashSet<>();
         if (label != null) {
             if (label.changed()) {
-                items.add(item(items, "LABEL", nameOr(label.name(), anchorUid), "W9",
+                items.add(item(items, "LABEL", nameOr(label.name(), anchorUid), paloAlto ? "A6" : "W9",
                         body("layer", layer, "uid", anchorUid, "comments", label.comment()), changeLines));
             } else {
                 items.add(skipped(items, "LABEL", nameOr(label.name(), anchorUid), "ALREADY_THERE"));
             }
         }
         for (var object : plan.newObjects()) {
-            items.add(item(items, "OBJECT", object.name(), line(object.type()), objectBody(object), changeLines));
+            items.add(item(items, "OBJECT", object.name(), paloAlto ? panLine(object.type()) : line(object.type()),
+                    objectBody(object), changeLines));
         }
         for (var rule : plan.rules()) {
             if (rule.state() != EditPlan.RuleState.TO_WRITE) {
                 items.add(skipped(items, "RULE", nameOr(rule.name(), rule.existing().uid()), "ALREADY_THERE"));
                 continue;
             }
-            items.add(item(items, "RULE", rule.name(), "W8", ruleBody(layer, rule, content), changeLines));
+            items.add(item(items, "RULE", rule.name(), paloAlto ? "A4" : "W8", ruleBody(layer, rule, content),
+                    changeLines));
         }
-        List<String> requestLines = RuleChangeRequestLines.write(changeLines);
+        List<String> requestLines = paloAlto ? RuleChangeRequestLines.panWrite(changeLines, asked.rehearsal())
+                : RuleChangeRequestLines.write(changeLines);
 
         var write = digestInput(plan, toWrite, metadata, order.origin().requestNumber(), anchorUid, content,
-                labels.values().stream().findFirst().orElse(""), label, changes);
+                labels.values().stream().findFirst().orElse(""), label, changes, panorama);
         Map<String, String> digestSettings = RuleChangeDigest.writeSettings(Boolean.toString(asked.rehearsal()),
                 asked.level());
         String digest = RuleChangeDigest.write(null, digestSettings, requestLines, write);
-        String planJson = write(Map.of("plan", plan, "settings", digestSettings, "write", write));
+        ObjectNode stored = json.valueToTree(write);
+        // Check Point's stored order has no scopes: a rehearsal made before this field still matches its real run.
+        if (write.scopes().isEmpty()) stored.remove("scopes");
+        String planJson = write(Map.of("plan", plan, "settings", digestSettings, "write", stored));
         if (!asked.rehearsal()) {
             // A real run needs what the rehearsal of this same order showed (contract V2 section 6).
             List<String> open = openFacts(jobs, metadata.sourceId(), layer, requestLines, planJson);
@@ -164,9 +209,9 @@ public final class RuleChangeWriteService implements RuleWriteJobs {
         String at = now.toString();
         var job = new RuleChangeJobRepository.Job(jobId, name, WRITE, "CHECKED", 1, null, null, List.of(), 0, 100, "",
                 "GO_ON", 30, 1, null, digest, 0, plan.rules().size(), 1, "[]", at, at, at, null);
-        var part = new RuleChangeJobRepository.Part(1, metadata.id(), "CP", metadata.sourceId(), metadata.sourceName(),
-                metadata.containerName(), metadata.name(), metadata.collectedAt(), snapshot.ruleComplete(),
-                delivery.get().getOrDefault(metadata.id(), "UNKNOWN"));
+        var part = new RuleChangeJobRepository.Part(1, metadata.id(), paloAlto ? "PAN" : "CP", metadata.sourceId(),
+                metadata.sourceName(), metadata.containerName(), metadata.name(), metadata.collectedAt(),
+                snapshot.ruleComplete(), delivery.get().getOrDefault(metadata.id(), "UNKNOWN"));
         var header = new RuleChangeJobRepository.WriteHeader(order.origin().requestNumber(), asked.level(), layer,
                 anchorUid, anchor.name(), RuleComparison.digest(content), write.labelText(), changes, requestLines,
                 planJson);
@@ -263,20 +308,30 @@ public final class RuleChangeWriteService implements RuleWriteJobs {
     /** What the approval covers (contract section 5): only what would be written, and what was found standing. */
     private static RuleChangeDigest.Write digestInput(EditPlan plan, List<EditPlan.RulePlan> toWrite,
             PolicySnapshot.Metadata metadata, String requestNumber, String anchorUid, RuleComparison.Content content,
-            String labelText, EditPlan.Label label, int changes) {
+            String labelText, EditPlan.Label label, int changes, PanoramaObjects panorama) {
         var rules = toWrite.stream().map(rule -> new RuleChangeDigest.NewRule(rule.name(), rule.place().anchorUid(),
                 rule.comment(), tokens(rule.source()), tokens(rule.destination()), tokens(rule.service()), rule.action(),
                 content.log(), content.appliesTo())).toList();
         List<RuleChangeDigest.WriteObject> objects = new ArrayList<>();
         plan.newObjects().forEach(o -> objects.add(new RuleChangeDigest.WriteObject(o.type(), o.name(), o.value(), null)));
+        Map<String, EditPlan.Entry> reused = new LinkedHashMap<>();
         toWrite.stream().flatMap(rule -> java.util.stream.Stream.of(rule.source(), rule.destination(), rule.service()))
-                .flatMap(List::stream).filter(e -> e.state() == EditPlan.EntryState.FOUND).map(EditPlan.Entry::uid)
-                .distinct().forEach(uid -> objects.add(new RuleChangeDigest.WriteObject(null, null, null, uid)));
+                .flatMap(List::stream).filter(e -> e.state() == EditPlan.EntryState.FOUND)
+                .forEach(e -> reused.putIfAbsent(e.uid(), e));
+        // Panorama names an object by its name, so the order carries what the name has to hold; Check Point by its UID.
+        reused.forEach((uid, entry) -> objects.add(panorama == null
+                ? new RuleChangeDigest.WriteObject(null, null, null, uid)
+                : new RuleChangeDigest.WriteObject(entry.type(), entry.name(), entry.value(), uid)));
         var there = plan.rules().stream().filter(rule -> rule.state() == EditPlan.RuleState.ALREADY_THERE)
                 .map(rule -> rule.existing().uid()).toList();
+        // The device groups the plan read: a change of the hierarchy since then stops the run.
+        List<String> scopes = panorama == null ? List.of() : RuleChangeDigest.scopes(
+                panorama.line(metadata.containerId()).orElseThrow().stream().filter(scope -> !scope.shared())
+                        .map(PanoramaObjects.Scope::name).toList(),
+                panorama.below(metadata.containerId()).stream().map(PanoramaObjects.Scope::name).toList());
         return new RuleChangeDigest.Write(metadata.sourceId(), metadata.containerName(), requestNumber, anchorUid,
                 RuleComparison.digest(content), rules, List.copyOf(objects), labelText,
-                label != null && label.changed() ? label.comment() : null, there, changes);
+                label != null && label.changed() ? label.comment() : null, there, changes, scopes);
     }
 
     private static List<String> tokens(List<EditPlan.Entry> cell) {
@@ -328,6 +383,15 @@ public final class RuleChangeWriteService implements RuleWriteJobs {
             case "address-range" -> "W5";
             case "service-tcp" -> "W6";
             case "service-udp" -> "W7";
+            default -> throw new IllegalStateException("no request line creates this object type");
+        };
+    }
+
+    private static String panLine(String type) {
+        return switch (type) {
+            case "host", "network" -> "A1";
+            case "address-range" -> "A2";
+            case "service-tcp", "service-udp" -> "A3";
             default -> throw new IllegalStateException("no request line creates this object type");
         };
     }

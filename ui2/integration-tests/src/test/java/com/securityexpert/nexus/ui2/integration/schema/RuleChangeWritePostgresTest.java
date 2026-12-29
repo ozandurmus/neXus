@@ -37,6 +37,7 @@ import com.securityexpert.nexus.ui2.persistence.rulechange.RuleChangeRunReposito
 import com.securityexpert.nexus.ui2.persistence.rulechange.RuleChangeSettingsRepository;
 import com.securityexpert.nexus.ui2.platform.JobWindowPolicy;
 import com.securityexpert.nexus.ui2.platform.rulechange.RuleChangeLock;
+import com.securityexpert.nexus.ui2.platform.rulechange.RuleChangeRequestLines;
 import com.securityexpert.nexus.ui2.policy.RuleChangeDigest;
 import com.securityexpert.nexus.ui2.service.change.RuleChangeJobApi;
 import com.securityexpert.nexus.ui2.service.change.RuleChangeJobService;
@@ -281,6 +282,64 @@ class RuleChangeWritePostgresTest {
                 assertEquals(1L, Ui2Rows.count(db, "select count(*) from rule_change_rehearsal_fact "
                         + "where value = 'LOCKED_BY_OTHER_SESSION'"));
             }
+        }
+    }
+
+    /** V494: a Panorama write job is stored, approved for the Palo Alto queue and keeps its own ledger steps. */
+    @Test
+    void aPanoramaRehearsalIsStoredQueuedForPaloAltoAndKeepsItsSteps() throws Exception {
+        try (var fixture = Ui2PostgresFixture.createAndMigrate("rule_change_write_pan")) {
+            TransactionBoundary app = new JooqTransactionBoundary(DSL.using(fixture.appDataSource(), SQLDialect.POSTGRES));
+            var records = new RuleChangeJobRepository(app);
+            var jobs = new RuleChangeJobService(records, new PolicyRuleIndexRepository(app), Map::of,
+                    id -> java.util.Optional.empty(), new TopologyNamePseudonymizer(new byte[32]));
+            var service = new RuleChangeRunService(jobs, records, new RuleChangeRunRepository(app),
+                    new RuleChangeSettingsRepository(app), null, packages -> List.of(), null,
+                    new JobWindowPolicy(Clock.systemUTC(), 360), new RuleChangeLock(true));
+            String credential = credential(fixture);
+
+            var write = new RuleChangeDigest.Write("mgr-pan", "DG-TANGO", "OCO123456", "uid-anchor", "b".repeat(64),
+                    List.of(new RuleChangeDigest.NewRule("OCO-1", "uid-anchor", "OCO123456", List.of("new:H_192.0.2.10"),
+                            List.of("same:net"), List.of("same:https"), "allow", List.of(), List.of())),
+                    List.of(new RuleChangeDigest.WriteObject("host", "H_192.0.2.10", "192.0.2.10", null)), "OCO123456",
+                    null, List.of(), 2, RuleChangeDigest.scopes(List.of("DG-TANGO"), List.of()));
+            var order = new LinkedHashMap<String, String>();
+            order.put("rehearsal", "true");
+            order.put("level", "EXACT");
+            var lines = RuleChangeRequestLines.panWrite(List.of("A1", "A4", "A6"), true);
+            String plan = new ObjectMapper().writeValueAsString(Map.of("settings", order, "write", write,
+                    "plan", Map.of("rules", List.of(Map.of("notWider", Map.of("state", "INSIDE"))))));
+            String digest = RuleChangeDigest.write(null, order, lines, write);
+            String id = UUID.randomUUID().toString();
+            String at = Instant.now().truncatedTo(ChronoUnit.SECONDS).toString();
+            records.createWrite(new RuleChangeJobRepository.Job(id, "Write rules OCO123456", "WRITE", "CHECKED", 1, null,
+                    null, List.of(), 0, 100, "", "GO_ON", 30, 1, null, digest, 0, 1, 1, "[]", at, at, at, null),
+                    new RuleChangeJobRepository.Part(1, "policy-pan", "PAN", "mgr-pan", "manager", "DG-TANGO",
+                            "DG-TANGO", at, true, "UNKNOWN"),
+                    new RuleChangeJobRepository.Write(true, new RuleChangeJobRepository.WriteHeader("OCO123456",
+                            "EXACT", "Pre rules", "uid-anchor", "wide-rule", "b".repeat(64), "OCO123456", 3, lines,
+                            plan), List.of(
+                                    new RuleChangeJobRepository.WriteItem(1, "LABEL", "wide-rule", "A6", "{}",
+                                            "PLANNED", null),
+                                    new RuleChangeJobRepository.WriteItem(2, "OBJECT", "H_192.0.2.10", "A1", "{}",
+                                            "PLANNED", null),
+                                    new RuleChangeJobRepository.WriteItem(3, "RULE", "OCO-1", "A4", "{}", "PLANNED",
+                                            null))),
+                    ACTOR);
+
+            var approved = service.approve(id,
+                    new RuleChangeJobApi.ApproveRequest(digest, 1, credential, true, null), ACTOR);
+
+            assertEquals("APPROVED", approved.state());
+            var change = new RuleChangeRunRepository(changeLogin(fixture));
+            assertEquals("PAN", change.writeOrder(id).orElseThrow().vendor());
+            assertTrue(change.moveJob(id, "APPROVED", "RUNNING", "STARTED", "system:rule_change"));
+            change.setBatch(id, 1, "WRITING");
+            for (String step : List.of("OBJECT_CREATE", "OBJECT_DELETE", "VALIDATE", "REVERT")) {
+                assertTrue(change.intent(id, 1, "item-" + step, step, false, 0, "c".repeat(64)) > 0, step);
+            }
+            assertTrue(change.moveJob(id, "RUNNING", "DONE", "REHEARSAL_NOT_PUBLISHED", "system:rule_change"));
+            assertTrue(change.rehearsalOf(id).isPresent());
         }
     }
 

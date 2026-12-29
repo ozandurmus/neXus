@@ -33,6 +33,9 @@ function stateWords(state: string, note: string | null, usedName?: string | null
   return `${RULE_STATE_WORDS[state] ?? state}${note ? `: ${noteWords(note)}` : ""}`;
 }
 
+/** A Panorama change is committed and pushed where a Check Point change is published and installed. */
+export const isPaloAlto = (view: RuleJobView) => view.parts.some((part) => part.vendor === "PAN");
+
 const oldRule = (order: RuleJobWrite) => order.anchorNumber ? `rule ${order.anchorNumber}` : `rule ${order.anchorName ?? "UNKNOWN"}`;
 
 function EntryCell({ cell, label }: { readonly cell: RuleWriteJobCell; readonly label: string }) {
@@ -53,20 +56,22 @@ const Heads = ({ names }: { readonly names: readonly string[] }) =>
   <TableHead><TableRow>{names.map((name) => <TableCell key={name}>{name}</TableCell>)}</TableRow></TableHead>;
 
 /** The order as it is stored: the new rules with their place and cells, the new objects and the label. */
-export function WriteOrder({ order }: { readonly order: RuleJobWrite }) {
+export function WriteOrder({ order, paloAlto }: { readonly order: RuleJobWrite; readonly paloAlto?: boolean }) {
   const there = order.rules.filter((rule) => rule.state === "SKIPPED").length;
   const old = oldRule(order);
   return (
     <Card sx={cardSx} data-testid="write-order">
       <Typography component="h3" sx={{ ...TYPE.section }}>What this job writes</Typography>
       <Typography sx={{ ...TYPE.body }}>
-        {order.rehearsal ? <><strong>Rehearsal.</strong> The job checks every step on the manager and discards before the publish. Nothing is published.</>
-          : <><strong>Real run.</strong> The change is published, not installed.</>}
+        {order.rehearsal ? <><strong>Rehearsal.</strong> {paloAlto
+          ? "The job writes to the candidate configuration of the device group, reads it back, takes everything back and releases its lock. Nothing is committed."
+          : "The job checks every step on the manager and discards before the publish. Nothing is published."}</>
+          : <><strong>Real run.</strong> {paloAlto ? "The change is committed on Panorama, not pushed." : "The change is published, not installed."}</>}
       </Typography>
       <Typography sx={{ ...TYPE.body }}>
         Request {order.requestNumber}: {plural(order.rules.length - there, "new rule")} above {old}
         {order.layer ? ` in layer ${order.layer}` : ""}, {plural(order.objects.length, "new object")}
-        {there ? `, ${plural(there, "rule")} already there` : ""}. {plural(order.changes, "change")} in one publish.
+        {there ? `, ${plural(there, "rule")} already there` : ""}. {plural(order.changes, "change")} in one {paloAlto ? "commit" : "publish"}.
       </Typography>
       {order.warnings.length > 0 ? (
         <Alert severity="warning">
@@ -143,8 +148,8 @@ export function WriteResult({ view, order, run, canPrepare }: {
   const nothingWritten = run.reason === "ALREADY_THERE" || (skipped > 0 && skipped === run.rules.filter(isRule).length);
   const line = run.state === "DONE"
     ? nothingWritten ? "Nothing was written: the new rules were already there."
-      : order.rehearsal ? "Rehearsal done: nothing was published."
-      : proven > 0 ? "Published, not installed."
+      : order.rehearsal ? `Rehearsal done: nothing was ${isPaloAlto(view) ? "committed" : "published"}.`
+      : proven > 0 ? isPaloAlto(view) ? "Committed, not pushed." : "Published, not installed."
       : taken > 0 ? "The new rules of this job were taken back."
       : "No new rule is proven as written. Look at the manager."
     : run.state === "STOPPED" ? `Stopped. ${stopped.happened} ${stopped.next}` : "Cancelled.";
@@ -155,7 +160,7 @@ export function WriteResult({ view, order, run, canPrepare }: {
       {!order.realRunAllowed && ((order.rehearsal && run.state === "DONE") || run.reason === "REHEARSAL_FACT_OPEN")
         ? <><Typography sx={{ ...TYPE.body }}>A real run of this order is not open:</Typography><OpenFacts order={order} /></> : null}
       {!order.rehearsal && !nothingWritten && proven > 0 ? <Typography sx={{ ...TYPE.body }}>
-        {plural(proven, "new rule")} proven{skipped ? `, ${plural(skipped, "rule")} skipped` : ""}. A person installs the policy.
+        {plural(proven, "new rule")} proven{skipped ? `, ${plural(skipped, "rule")} skipped` : ""}. A person {isPaloAlto(view) ? "pushes" : "installs"} the policy.
       </Typography> : null}
       {taken > 0 ? <Typography sx={{ ...TYPE.body }}>{plural(taken, "new rule")} taken back by a later job.</Typography> : null}
       {takeBack && canPrepare ? <TakeBackButton view={view} /> : null}
@@ -171,6 +176,7 @@ export function RunKindChoice({ view, order }: { readonly view: RuleJobView; rea
   const [busy, setBusy] = useState(false);
   const [refused, setRefused] = useState<string | null>(null);
   const locked = order.rehearsal && !order.realRunAllowed;
+  const paloAlto = isPaloAlto(view);
   const choose = async (kind: "REHEARSAL" | "REAL_RUN") => {
     setBusy(true);
     setRefused(null);
@@ -186,8 +192,8 @@ export function RunKindChoice({ view, order }: { readonly view: RuleJobView; rea
     <Box>
       <RadioGroup row aria-label="Rehearsal or real run" name="run-kind" value={order.rehearsal ? "REHEARSAL" : "REAL_RUN"}
         onChange={(e) => void choose(e.target.value as "REHEARSAL" | "REAL_RUN")}>
-        <FormControlLabel value="REHEARSAL" disabled={busy} control={<Radio size="small" />} label="Rehearsal (nothing is published)" />
-        <FormControlLabel value="REAL_RUN" disabled={busy || locked} control={<Radio size="small" />} label="Real run (published, not installed)" />
+        <FormControlLabel value="REHEARSAL" disabled={busy} control={<Radio size="small" />} label={`Rehearsal (nothing is ${paloAlto ? "committed" : "published"})`} />
+        <FormControlLabel value="REAL_RUN" disabled={busy || locked} control={<Radio size="small" />} label={`Real run (${paloAlto ? "committed, not pushed" : "published, not installed"})`} />
       </RadioGroup>
       <Typography sx={{ ...TYPE.label, color: m3.onSurfaceVar }}>
         {locked ? "Only the rehearsal can be chosen." : "Choosing the other one makes a new job from the same order and cancels this one."}

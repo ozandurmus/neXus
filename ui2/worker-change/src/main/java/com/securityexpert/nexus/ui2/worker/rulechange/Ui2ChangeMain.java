@@ -148,7 +148,7 @@ public final class Ui2ChangeMain {
                 settings, gates, gate, runs::packagesOfLayers);
         JobLiveEventRepository live = new JobLiveEventRepository(boundary);
         return new RuleChangeRun(leases, gate, records, records, records, records,
-                List.of(new PanRunDriver(connector), new CpRunDriver(connector, records)),
+                List.of(new PanRunDriver(connector, records), new CpRunDriver(connector, records)),
                 jobId -> JobLiveRecorder.sink(live, jobId), RunFrame.Pace.CONTRACT);
     }
 

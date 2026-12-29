@@ -332,11 +332,19 @@ public final class RuleChangeRunRepository {
 
     /**
      * The order of a write job with its one policy. {@code requestLines} are gate ids; {@code planJson} holds what the
-     * approval digest covers.
+     * approval digest covers. {@code vendor} is the policy's: {@code CP} or {@code PAN}.
      */
     public record WriteOrder(boolean rehearsal, String layer, String anchorUid, String anchorName,
             List<String> requestLines, String planJson, String managerId, String target, String policyName,
-            List<WriteItem> items) {
+            List<WriteItem> items, String vendor) {
+        /** A Check Point order. */
+        public WriteOrder(boolean rehearsal, String layer, String anchorUid, String anchorName,
+                List<String> requestLines, String planJson, String managerId, String target, String policyName,
+                List<WriteItem> items) {
+            this(rehearsal, layer, anchorUid, anchorName, requestLines, planJson, managerId, target, policyName, items,
+                    "CP");
+        }
+
         @Override
         public String toString() {
             return "WriteOrder[items=" + items.size() + "]";
@@ -345,15 +353,16 @@ public final class RuleChangeRunRepository {
 
     public Optional<WriteOrder> writeOrder(String jobId) {
         return transactions.inTransaction(db -> db.fetch("select j.rehearsal, w.layer, w.anchor_uid, w.anchor_name, "
-                + "w.request_lines, w.plan::text as plan, p.manager_id, p.target, p.policy_name from rule_change_write w "
+                + "w.request_lines, w.plan::text as plan, p.manager_id, p.target, p.policy_name, p.vendor "
+                + "from rule_change_write w "
                 + "join rule_change_job j on j.job_id = w.job_id join rule_change_part p on p.job_id = w.job_id "
-                + "where w.job_id = {0} and p.vendor = 'CP' order by p.part_no limit 1", jobId).stream().findFirst()
+                + "where w.job_id = {0} order by p.part_no limit 1", jobId).stream().findFirst()
                 .map(row -> new WriteOrder(Boolean.TRUE.equals(row.get("rehearsal", Boolean.class)),
                         row.get("layer", String.class), row.get("anchor_uid", String.class),
                         row.get("anchor_name", String.class),
                         List.of(row.get("request_lines", String.class).split(",")), row.get("plan", String.class),
                         row.get("manager_id", String.class), row.get("target", String.class),
-                        row.get("policy_name", String.class), writeItems(db, jobId))));
+                        row.get("policy_name", String.class), writeItems(db, jobId), row.get("vendor", String.class))));
     }
 
     public List<WriteItem> writeItems(String jobId) {
@@ -435,7 +444,7 @@ public final class RuleChangeRunRepository {
     public Optional<RehearsalProof.Rehearsal> rehearsalOf(String jobId) {
         return transactions.inTransaction(db -> db.fetch("select p.manager_id, w.layer, w.request_lines, "
                 + "w.plan::text as plan from rule_change_write w join rule_change_part p on p.job_id = w.job_id "
-                + "where w.job_id = {0} and p.vendor = 'CP' order by p.part_no limit 1", jobId).stream().findFirst()
+                + "where w.job_id = {0} order by p.part_no limit 1", jobId).stream().findFirst()
                 .flatMap(row -> rehearsal(db, row.get("manager_id", String.class), row.get("layer", String.class),
                         row.get("request_lines", String.class), row.get("plan", String.class))));
     }
@@ -452,7 +461,9 @@ public final class RuleChangeRunRepository {
         return db.fetch("select j.job_id from rule_change_job j join rule_change_write w on w.job_id = j.job_id "
                 + "where j.action = 'WRITE' and j.rehearsal and j.state = 'DONE' "
                 + "and j.state_reason = 'REHEARSAL_NOT_PUBLISHED' and j.manager_device_id = {0} "
-                + "and j.updated_at >= now() - make_interval(days => {1}) and w.layer = {2} and w.request_lines = {3} "
+                + "and j.updated_at >= now() - make_interval(days => {1}) and w.layer = {2} "
+                // A Palo Alto rehearsal holds the real run's lines without its last one, the commit.
+                + "and (w.request_lines = {3} or w.request_lines || ',rule_change_p9' = {3}) "
                 + "and w.plan -> 'write' = cast({4} as jsonb) -> 'write' "
                 + "and w.plan -> 'settings' ->> 'level' = cast({4} as jsonb) -> 'settings' ->> 'level' "
                 + "order by j.updated_at desc limit 1", managerId, RehearsalProof.DAYS, layer, requestLines, planJson)
@@ -482,7 +493,11 @@ public final class RuleChangeRunRepository {
                 insertApproval(db, job, approval, actor);
                 db.execute("insert into rule_change_batch(job_id, batch_no, target_name) values ({0}, 1, {1})",
                         job.jobId(), target);
-                enqueue(db, approval.engineJobId(), RuleChangeVendor.CHECK_POINT, job.jobId(), actor, job.startAt(),
+                // The program that runs the order is the one of the vendor of its one policy.
+                RuleChangeVendor vendor = db.fetch("select 1 from rule_change_part where job_id = {0} "
+                        + "and vendor = 'PAN'", job.jobId()).isEmpty()
+                        ? RuleChangeVendor.CHECK_POINT : RuleChangeVendor.PALO_ALTO;
+                enqueue(db, approval.engineJobId(), vendor, job.jobId(), actor, job.startAt(),
                         approval.businessHoursConfirmed());
                 markApproved(db, job.jobId(), managerDeviceId, actor);
                 return Approved.DONE;

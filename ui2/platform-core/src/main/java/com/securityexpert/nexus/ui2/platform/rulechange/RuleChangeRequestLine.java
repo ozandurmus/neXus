@@ -6,9 +6,11 @@ import com.securityexpert.nexus.ui2.platform.ActionClass;
 
 /**
  * The request lines of {@code RULE_CHANGE_JOBS_CONTRACT} 7 and of {@code RULE_CHANGE_JOBS_CONTRACT_V2} 3 (W1-W10, the
- * job that writes new rules on Check Point), as identifiers only. The request text lives in the two vendor
+ * job that writes new rules on Check Point) and of {@code RULE_WRITING_PALO_ALTO_REQUESTS} (Q1-Q5, A1-A7, V1, V2, the job
+ * that writes new rules on Panorama), as identifiers only. The request text lives in the two vendor
  * clients. A line runs only when the gate registry holds one signed-off row under {@link #gateId()} for it; the 16 rows of
- * the lines the Product Owner approved on 2026-12-26 are written by V469, those approved on 2026-12-27 by V474, P10 by V493.
+ * the lines the Product Owner approved on 2026-12-26 are written by V469, those approved on 2026-12-27 by V474, those
+ * approved on 2026-12-29 by V492, and P10 by V493.
  */
 public enum RuleChangeRequestLine {
     P1(RuleChangeVendor.PALO_ALTO, false),
@@ -38,7 +40,21 @@ public enum RuleChangeRequestLine {
     W7(RuleChangeVendor.CHECK_POINT, true),
     W8(RuleChangeVendor.CHECK_POINT, true),
     W9(RuleChangeVendor.CHECK_POINT, true),
-    W10(RuleChangeVendor.CHECK_POINT, false);
+    W10(RuleChangeVendor.CHECK_POINT, false),
+    Q1(RuleChangeVendor.PALO_ALTO, false),
+    Q2(RuleChangeVendor.PALO_ALTO, false),
+    Q3(RuleChangeVendor.PALO_ALTO, false),
+    Q4(RuleChangeVendor.PALO_ALTO, false),
+    Q5(RuleChangeVendor.PALO_ALTO, false),
+    A1(RuleChangeVendor.PALO_ALTO, true),
+    A2(RuleChangeVendor.PALO_ALTO, true),
+    A3(RuleChangeVendor.PALO_ALTO, true),
+    A4(RuleChangeVendor.PALO_ALTO, true),
+    A5(RuleChangeVendor.PALO_ALTO, true),
+    A6(RuleChangeVendor.PALO_ALTO, true),
+    A7(RuleChangeVendor.PALO_ALTO, true),
+    V1(RuleChangeVendor.PALO_ALTO, true),
+    V2(RuleChangeVendor.PALO_ALTO, true);
 
     private final RuleChangeVendor vendor;
     private final boolean write;

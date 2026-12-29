@@ -22,6 +22,7 @@ import com.securityexpert.nexus.ui2.persistence.policy.PolicyRuleIndexRepository
 import com.securityexpert.nexus.ui2.persistence.ipam.IpamNetworkRepository;
 import com.securityexpert.nexus.ui2.persistence.policy.RuleChangeJobRepository;
 import com.securityexpert.nexus.ui2.persistence.rulechange.ProtectedSiteSettingsRepository;
+import com.securityexpert.nexus.ui2.platform.rulechange.PanRuleWriting;
 import com.securityexpert.nexus.ui2.policy.PolicySnapshot;
 import com.securityexpert.nexus.ui2.policy.RuleChangeDigest;
 import com.securityexpert.nexus.ui2.service.privacy.TopologyNamePseudonymizer;
@@ -432,8 +433,13 @@ public final class RuleChangeJobService {
     private RuleChangeJobApi.WriteView writeView(RuleChangeJobRepository.Stored stored, RuleChangeJobView view) {
         var order = jobs.findWrite(stored.job().jobId())
                 .orElseThrow(() -> new IllegalStateException("stored rule change record not readable"));
-        return view.write(order, plan(order), RuleChangeWriteService.openFacts(jobs, stored.parts().get(0).managerId(),
-                order.header().layer(), order.header().requestLines(), order.header().planJson()));
+        var part = stored.parts().get(0);
+        // While the Palo Alto real run is off, that is what keeps it shut, not a fact of a rehearsal.
+        List<String> open = "PAN".equals(part.vendor()) && !PanRuleWriting.REAL_RUN_SWITCHED_ON
+                ? List.of(PanRuleWriting.REAL_RUN_OFF_WORDS)
+                : RuleChangeWriteService.openFacts(jobs, part.managerId(), order.header().layer(),
+                        order.header().requestLines(), order.header().planJson());
+        return view.write(order, plan(order), open);
     }
 
     /** Null when the job is a delete over a list. The write job's plan says what the items are. */

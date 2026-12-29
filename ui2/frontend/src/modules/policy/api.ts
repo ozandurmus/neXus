@@ -1376,7 +1376,8 @@ export interface RuleWriteNotice { code: string; text: string }
 export interface RuleWritePreview {
   vendor: string; policy: { id: string; name: string }; layer: string; dataTime?: string; level: RuleWriteLevel;
   /** Whether this person may make the rule change job; what the plan itself refuses stands in `plan`. */
-  writing?: { available: boolean; reason?: string };
+  /** `rehearsal`: Palo Alto, where only a rehearsal job can be made and this person may make it. */
+  writing?: { available: boolean; reason?: string; rehearsal?: boolean };
   /** Check Point only: the policy domain's stored object lists. `readAt` null: not every list the plan uses was read whole. */
   objectLists?: { sourceId: string; domainRef: string; readAt: string | null; canRefresh: boolean };
   anchor: { uid: string; number: number | null; name: string | null };
