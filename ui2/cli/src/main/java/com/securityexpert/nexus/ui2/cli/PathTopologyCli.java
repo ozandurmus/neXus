@@ -337,7 +337,46 @@ final class PathTopologyCli {
             more(lines, rows.size());
             notRecorded(lines, old);
         }
+        if (summary.get("startProblems") instanceof Map<?, ?> starts && count(starts.get("pairs")) > 0) {
+            lines.add("Start not found: " + count(starts.get("pairs")) + " pairs have no start or several.");
+            lines.add("pairs | source network | why | what the network map says | possible starts (none is chosen)");
+            List<Map<?, ?>> rows = rows(starts.get("rows"));
+            rows.stream().limit(TABLE_ROWS).forEach(row -> lines.add(count(row.get("pairs")) + " | "
+                    + said(row.get("sourceNetwork"), "unknown")
+                    + (Boolean.TRUE.equals(row.get("networkKnown")) ? "" : " (one address, no network known)") + " | "
+                    + startWords(String.valueOf(row.get("cause"))) + " | " + mapWords(row.get("mapReasons")) + " | "
+                    + candidateWords(rows(row.get("candidates")))));
+            more(lines, rows.size());
+            notRecorded(lines, starts);
+        }
         return lines;
+    }
+
+    private static String startWords(String cause) {
+        return switch (cause) {
+            case "NOT_IN_A_STORED_NETWORK" -> "in no stored network";
+            case "NETWORK_ON_NO_UNIT" -> "in a network that hangs on no unit";
+            case "SEVERAL_NETWORKS" -> "in several networks";
+            case "SEVERAL_UNITS_BEHIND" -> "behind several units";
+            case "CAUSE_NOT_SAID" -> "no start found, cause cannot be said";
+            default -> cause;
+        };
+    }
+
+    private static String mapWords(Object reasons) {
+        return reasons instanceof List<?> list && !list.isEmpty()
+                ? list.stream().map(String::valueOf).collect(java.util.stream.Collectors.joining(", ")) : "-";
+    }
+
+    private static String candidateWords(List<Map<?, ?>> units) {
+        if (units.isEmpty()) {
+            return "-";
+        }
+        String said = units.stream().limit(TABLE_ROWS)
+                .map(u -> u.get("kind") + " " + said(u.get("name"), said(u.get("deviceId"), "name not read")) + " (context "
+                        + said(u.get("context"), "-") + ")")
+                .collect(java.util.stream.Collectors.joining("; "));
+        return units.size() > TABLE_ROWS ? said + "; +" + (units.size() - TABLE_ROWS) + " more" : said;
     }
 
     private static String knownWords(Map<?, ?> row) {

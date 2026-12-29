@@ -7,7 +7,7 @@ import java.util.List;
 
 import org.junit.jupiter.api.Test;
 
-/** The two plain tables of a path comparison's summary. Synthetic names and documentation addresses only. */
+/** The plain tables of a path comparison's summary. Synthetic names and documentation addresses only. */
 class PathNextReadLinesTest {
 
     @Test
@@ -31,6 +31,27 @@ class PathNextReadLinesTest {
                 + "(cisco_nxos, not read: NO_INVENTORY_READ)"), lines.toString());
         assertTrue(lines.contains("1 | FIREWALL FW-TANGO-04 | policy-synthetic | older than the limit | "
                 + "2026-11-04T05:00:00Z | 25.0 h | 24.0 h"), lines.toString());
+        assertTrue(lines.stream().anyMatch(l -> l.startsWith("1 pairs are not in this table")), lines.toString());
+    }
+
+    @Test
+    void theStartProblemsBecomeAPlainTable() {
+        String body = """
+                {"summary":{"startProblems":{"pairs":4,"pairsNotRecorded":1,"rows":[
+                  {"sourceNetwork":"198.51.100.0/26","networkKnown":true,"cause":"SEVERAL_UNITS_BEHIND","mapReasons":[],
+                   "candidates":[{"kind":"FIREWALL","name":"FW-TANGO-04","deviceId":"dev-t04","context":"physical"},
+                                 {"kind":"SWITCH","name":null,"deviceId":"dev-sw","context":"VRF-A"}],"pairs":2},
+                  {"sourceNetwork":"192.0.2.77","networkKnown":false,"cause":"NOT_IN_A_STORED_NETWORK",
+                   "mapReasons":["TUNNEL_WITHOUT_ADDRESS"],"candidates":[],"pairs":1}]}}}
+                """;
+
+        List<String> lines = PathTopologyCli.nextReadLines(body);
+
+        assertTrue(lines.contains("Start not found: 4 pairs have no start or several."), lines.toString());
+        assertTrue(lines.contains("2 | 198.51.100.0/26 | behind several units | - | FIREWALL FW-TANGO-04 (context "
+                + "physical); SWITCH dev-sw (context VRF-A)"), lines.toString());
+        assertTrue(lines.contains("1 | 192.0.2.77 (one address, no network known) | in no stored network | "
+                + "TUNNEL_WITHOUT_ADDRESS | -"), lines.toString());
         assertTrue(lines.stream().anyMatch(l -> l.startsWith("1 pairs are not in this table")), lines.toString());
     }
 

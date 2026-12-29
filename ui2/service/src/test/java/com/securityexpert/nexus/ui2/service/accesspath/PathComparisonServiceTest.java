@@ -259,6 +259,41 @@ class PathComparisonServiceTest {
     }
 
     @Test
+    void pairsThatNeverStartedAreGroupedBySourceNetworkAndCause() {
+        String unknown = "192.0.2.77";
+        stored("DONE", List.of(pair(1, CLIENT, SERVER, "OPEN_ROUTE", route(T04, B02), bothPermit()),
+                pair(2, CLIENT, SERVER, "BLOCKED", route(T04, B02), bothPermit()),
+                pair(3, unknown, SERVER, "OPEN_ROUTE", route(T04, B02), bothPermit())));
+        PathComparisonService service = service(request -> new PathQueryService.Computed(unknown.equals(request.source())
+                ? PathCheckFixtures.path(graph, request.source(), request.destination())
+                : ambiguousStart(request.source(), request.destination()), Map.of()), Optional.of(graph));
+        Map<String, Object> body = service.compare("operator", RUN, false);
+
+        assertEquals((Object) 3, at(body, "summary", "startProblems", "pairs"));
+        assertEquals((Object) 0, at(body, "summary", "startProblems", "pairsNotRecorded"));
+        List<Map<String, Object>> rows = at(body, "summary", "startProblems", "rows");
+        assertEquals(2, rows.size());
+        // The made up answer is ambiguous while the graph holds one attached network for the client.
+        assertEquals("198.51.100.0/26", rows.get(0).get("sourceNetwork"));
+        assertEquals("SEVERAL_NETWORKS", rows.get(0).get("cause"));
+        assertEquals((Object) 2, rows.get(0).get("pairs"));
+        List<Map<String, Object>> candidates = at(rows.get(0), "candidates");
+        assertEquals(List.of("dev-t04", "dev-apic"), candidates.stream().map(c -> c.get("deviceId")).toList());
+        assertEquals("physical", candidates.get(0).get("context"));
+        assertEquals("NOT_IN_A_STORED_NETWORK", rows.get(1).get("cause"));
+        assertEquals(unknown, rows.get(1).get("sourceNetwork"));
+        assertEquals((Object) false, rows.get(1).get("networkKnown"));
+
+        String masked = json(at(service.comparison(store.comparisons(1).get(0).comparisonId(), true),
+                "summary", "startProblems"));
+        for (String raw : List.of("198.51.100.0/26", unknown, HOST_T04, HOST_FABRIC)) {
+            assertFalse(masked.contains(raw), raw);
+        }
+        assertTrue(store.saved.values().stream().flatMap(List::stream)
+                .allMatch(p -> p.startCandidates() == null || !p.startCandidates().contains(CLIENT)), "no address is stored");
+    }
+
+    @Test
     void aWalkStoppingAtASwitchNamesTheSwitchAndNoFirewall() {
         stored("DONE", List.of(pair(1, CLIENT, SERVER, "OPEN_ROUTE", route(T04, B02), bothPermit())));
         PathComparisonService service = service(request -> {

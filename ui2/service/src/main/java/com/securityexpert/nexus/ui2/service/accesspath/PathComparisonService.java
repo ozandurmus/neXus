@@ -5,6 +5,7 @@ import java.time.Instant;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Comparator;
 import java.util.Deque;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -14,6 +15,7 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.TreeMap;
+import java.util.TreeSet;
 import java.util.function.Function;
 import java.util.function.Predicate;
 import java.util.function.Supplier;
@@ -160,6 +162,7 @@ public final class PathComparisonService {
         Map<String, Object> summary = summary(outcomes);
         summary.put("whatToReadNext", whatToReadNext(outcomes, masked));
         summary.put("oldPolicies", oldPolicies(outcomes, comparison.createdAt(), masked));
+        summary.put("startProblems", startProblems(pairs, masked));
         body.put("summary", summary);
         body.put("changes", store.previous(comparisonId).map(p -> changes(p, pairs, masked)).orElse(null));
         body.put("pairs", pairs.stream().map(p -> pairRow(p, masked)).toList());
@@ -376,6 +379,64 @@ public final class PathComparisonService {
                 }).toList();
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("pairs", stale.size());
+        out.put("pairsNotRecorded", notRecorded);
+        out.put("rows", rows);
+        return out;
+    }
+
+    /** A source network and why its pairs had no start or several. {@code network}: the address itself when none is known. */
+    private record StartKey(String network, boolean known, String cause) {
+    }
+
+    private static final class StartGroup {
+        private final Set<String> mapReasons = new TreeSet<>();
+        private final Set<PathComparator.UnitRef> candidates = new LinkedHashSet<>();
+        private int pairs;
+    }
+
+    /**
+     * The pairs that never started, by source network and cause, most pairs first. The candidates of an ambiguous start are
+     * every unit any of the group's pairs could start at; none is preferred.
+     */
+    private Map<String, Object> startProblems(List<StoredPair> pairs, boolean masked) {
+        List<StoredPair> open = pairs.stream()
+                .filter(p -> PathReasons.AMBIGUOUS_INGRESS.equals(p.outcome().reason())
+                        || PathReasons.INGRESS_NOT_FOUND.equals(p.outcome().reason()))
+                .toList();
+        Map<StartKey, StartGroup> groups = new LinkedHashMap<>();
+        int notRecorded = 0;
+        for (StoredPair pair : open) {
+            var facts = PathComparator.startFacts(pair.outcome());
+            if (facts.isEmpty()) {
+                notRecorded++;
+                continue;
+            }
+            Integer length = facts.get().prefixLength();
+            String network = length == null ? pair.sourceIp() : Ipv4Prefix.parseHost(pair.sourceIp())
+                    .map(h -> new Ipv4Prefix(h.host(), length).toString()).orElse(pair.sourceIp());
+            StartGroup group = groups.computeIfAbsent(new StartKey(network, length != null, facts.get().cause()),
+                    k -> new StartGroup());
+            group.mapReasons.addAll(facts.get().mapReasons());
+            PathComparator.startCandidates(pair.outcome()).stream().map(PathComparator.StartCandidate::unit)
+                    .filter(Objects::nonNull).forEach(group.candidates::add);
+            group.pairs++;
+        }
+        List<Map<String, Object>> rows = groups.entrySet().stream()
+                .sorted(Comparator.comparingInt((Map.Entry<StartKey, StartGroup> e) -> e.getValue().pairs).reversed())
+                .map(e -> {
+                    StartKey key = e.getKey();
+                    Map<String, Object> row = new LinkedHashMap<>();
+                    row.put("sourceNetwork", !masked ? key.network()
+                            : key.known() ? masking.network(key.network()) : masking.address(key.network()));
+                    row.put("networkKnown", key.known());
+                    row.put("cause", key.cause());
+                    row.put("mapReasons", List.copyOf(e.getValue().mapReasons));
+                    row.put("candidates", e.getValue().candidates.stream().map(c -> unit(c, masked)).toList());
+                    row.put("pairs", e.getValue().pairs);
+                    return row;
+                }).toList();
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("pairs", open.size());
         out.put("pairsNotRecorded", notRecorded);
         out.put("rows", rows);
         return out;
