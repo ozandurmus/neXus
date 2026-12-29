@@ -97,6 +97,8 @@ new connection, not at each request; a pin withdrawn by a `security_admin` durin
 This is a security setting (contract section 8, the client's design note), so it is the Product Owner's decision. Gain: one TCP
 and TLS handshake per request; on a Check Point job of about 200 requests, roughly 20-60 seconds at 100-300 ms per handshake.
 
+Built for Check Point on branch `peer/fg609/cp-one-connection` (not for Palo Alto): the requests of one client share one connection, and before each request on a kept connection the stored acceptance of the certificate its handshake showed is asked again, so nothing is sent without it. A release waits for the Product Owner's decision.
+
 **S4, Palo Alto: one lock for consecutive batches of the same device group.** Keep our lock between two batches of the same group
 instead of removing and adding it, with the checks of step 1 read once. Change: the text of 6.1 (the lock is per batch today).
 Gain: about 10 requests per further batch; small next to the commits, so recommended last.

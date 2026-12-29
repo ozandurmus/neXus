@@ -88,6 +88,7 @@ abstract class CpWriteFixture {
 
     void world(CpBehaviour behaviour) {
         manager = new CheckPointSimulator(behaviour);
+        manager.keepConnections();
         manager.account(ACCOUNT, PASSWORD, true);
         manager.account("other-admin", PASSWORD, true);
         layer = manager.layer(DOMAIN, "Network");

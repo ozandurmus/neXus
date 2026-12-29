@@ -7,6 +7,7 @@ import java.security.cert.CertificateException;
 import java.security.cert.X509Certificate;
 import java.util.HexFormat;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.concurrent.atomic.AtomicReference;
 
 import javax.naming.InvalidNameException;
@@ -44,33 +45,62 @@ public final class ManagerCertificateTrust {
         this.pins = Objects.requireNonNull(pins, "pins");
     }
 
-    /** One connection's TLS configuration and, after a refused handshake, why. */
-    public record Connection(SSLContext context, AtomicReference<RuleChangeRefusal> refusal) {
+    /**
+     * One connection's TLS configuration; after an accepted handshake, the certificate it showed; after a refused one,
+     * why.
+     */
+    public record Connection(SSLContext context, AtomicReference<RuleChangeRefusal> refusal,
+            AtomicReference<Certificate> shown) {
+        @Override
+        public String toString() {
+            return "Connection[redacted]";
+        }
     }
 
     public Connection forManager(String managerDeviceId) {
         Objects.requireNonNull(managerDeviceId, "managerDeviceId");
         AtomicReference<RuleChangeRefusal> refusal = new AtomicReference<>();
+        AtomicReference<Certificate> shown = new AtomicReference<>();
         try {
             SSLContext context = SSLContext.getInstance("TLS");
-            context.init(null, new TrustManager[] {pinnedManager(managerDeviceId, refusal)}, null);
-            return new Connection(context, refusal);
+            context.init(null, new TrustManager[] {new Pinned(managerDeviceId, refusal, shown)}, null);
+            return new Connection(context, refusal, shown);
         } catch (GeneralSecurityException e) {
             throw new IllegalStateException("could not build the TLS configuration", e);
         }
     }
 
+    /**
+     * The stored acceptance asked again for the certificate a kept connection showed at its handshake, before another
+     * request goes out on it. Empty: still accepted. What the question throws is left to the caller, who sends nothing.
+     */
+    public Optional<RuleChangeRefusal> askAgain(String managerDeviceId, Certificate shown) {
+        return refusalOf(pins.observe(managerDeviceId, shown, ACTOR));
+    }
+
+    private static Optional<RuleChangeRefusal> refusalOf(Acceptance acceptance) {
+        if (acceptance == Acceptance.ACCEPTED) {
+            return Optional.empty();
+        }
+        return Optional.of(acceptance == Acceptance.CHANGED ? RuleChangeRefusal.MANAGER_CERTIFICATE_CHANGED
+                : RuleChangeRefusal.MANAGER_CERTIFICATE_NOT_ACCEPTED);
+    }
+
     X509ExtendedTrustManager pinnedManager(String managerDeviceId, AtomicReference<RuleChangeRefusal> refusal) {
-        return new Pinned(managerDeviceId, refusal);
+        return new Pinned(managerDeviceId, refusal, new AtomicReference<>());
     }
 
     private final class Pinned extends X509ExtendedTrustManager {
         private final String managerDeviceId;
         private final AtomicReference<RuleChangeRefusal> refusal;
 
-        private Pinned(String managerDeviceId, AtomicReference<RuleChangeRefusal> refusal) {
+        private final AtomicReference<Certificate> shown;
+
+        private Pinned(String managerDeviceId, AtomicReference<RuleChangeRefusal> refusal,
+                AtomicReference<Certificate> shown) {
             this.managerDeviceId = managerDeviceId;
             this.refusal = refusal;
+            this.shown = shown;
         }
 
         @Override
@@ -79,23 +109,26 @@ public final class ManagerCertificateTrust {
                 throw new CertificateException("missing certificate");
             }
             Acceptance acceptance;
+            Certificate certificate;
             try {
                 X509Certificate leaf = chain[0];
-                acceptance = pins.observe(managerDeviceId, new Certificate(HexFormat.of().formatHex(
+                certificate = new Certificate(HexFormat.of().formatHex(
                         MessageDigest.getInstance("SHA-256").digest(leaf.getEncoded())),
                         cn(leaf.getSubjectX500Principal()), cn(leaf.getIssuerX500Principal()),
-                        leaf.getNotAfter().toInstant()), ACTOR);
+                        leaf.getNotAfter().toInstant());
+                acceptance = pins.observe(managerDeviceId, certificate, ACTOR);
             } catch (CertificateException e) {
                 throw e;
             } catch (Exception e) {
                 // A database or parsing failure refuses, without certificate or endpoint material in the message.
                 throw new CertificateException("certificate trust unavailable");
             }
-            if (acceptance != Acceptance.ACCEPTED) {
-                refusal.set(acceptance == Acceptance.CHANGED ? RuleChangeRefusal.MANAGER_CERTIFICATE_CHANGED
-                        : RuleChangeRefusal.MANAGER_CERTIFICATE_NOT_ACCEPTED);
+            Optional<RuleChangeRefusal> refused = refusalOf(acceptance);
+            if (refused.isPresent()) {
+                refusal.set(refused.get());
                 throw new CertificateException("certificate not accepted");
             }
+            shown.set(certificate);
         }
 
         @Override

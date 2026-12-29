@@ -16,6 +16,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import javax.net.ssl.SSLSocket;
 
@@ -26,7 +27,9 @@ import javax.net.ssl.SSLSocket;
  * the test took the violations itself ({@link #takeViolations()}).
  *
  * <p>The state lives here and not in the connection: a client that dies and comes back finds it unchanged. Every answer
- * closes its connection, so each request makes its own handshake and a changed certificate is seen at once.</p>
+ * closes its connection, so each request makes its own handshake and a changed certificate is seen at once. After
+ * {@link #keepConnections()} a connection stays open for further requests until the client ends it, a request gets no
+ * answer, or the certificate changes: an answer after that change closes it.</p>
  */
 public abstract class SimulatedManager implements AutoCloseable {
 
@@ -63,6 +66,8 @@ public abstract class SimulatedManager implements AutoCloseable {
     private final Map<Integer, List<Runnable>> after = new LinkedHashMap<>();
     private final Map<String, List<Runnable>> beforeKind = new LinkedHashMap<>();
     private volatile SimCertificate certificate = SimCertificate.generate();
+    private volatile boolean keepConnections;
+    private final AtomicInteger accepted = new AtomicInteger();
     private int counter;
     private int jobLength = 1;
 
@@ -96,6 +101,21 @@ public abstract class SimulatedManager implements AutoCloseable {
     /** From the next handshake on, another certificate is shown on the same port. */
     public void presentOtherCertificate() {
         certificate = SimCertificate.generate();
+    }
+
+    /** As a real manager: a connection serves further requests. */
+    public void keepConnections() {
+        keepConnections = true;
+    }
+
+    /** How many connections were opened to this simulator, from its start. */
+    public int connectionsOpened() {
+        return accepted.get();
+    }
+
+    /** How many connections are open now; one the client closed leaves this shortly after. */
+    public int connectionsOpen() {
+        return open.size();
     }
 
     public synchronized void fault(int requestNumber, SimFault fault) {
@@ -207,6 +227,7 @@ public abstract class SimulatedManager implements AutoCloseable {
         while (!server.isClosed()) {
             try {
                 Socket plain = server.accept();
+                accepted.incrementAndGet();
                 open.add(plain);
                 Thread connection = new Thread(() -> serve(plain), "rule-change-simulator-connection");
                 connection.setDaemon(true);
@@ -223,25 +244,30 @@ public abstract class SimulatedManager implements AutoCloseable {
         try (Socket raw = plain;
                 SSLSocket socket = (SSLSocket) shown.serverContext().getSocketFactory().createSocket(raw, null, true)) {
             socket.setSoTimeout(30_000);
-            Http http = read(socket.getInputStream());
-            if (http == null) {
-                return;
-            }
-            Outcome outcome = carryOut(http);
-            if (outcome.delayMillis() > 0) {
-                Thread.sleep(outcome.delayMillis());
-            }
-            Answer answer = outcome.answer();
-            if (answer == null) {
-                return;
-            }
-            byte[] body = answer.body().getBytes(StandardCharsets.UTF_8);
-            String top = "HTTP/1.1 " + answer.status() + " Simulated\r\nContent-Type: " + answer.contentType()
-                    + "\r\nConnection: close\r\nContent-Length: " + body.length + "\r\n\r\n";
-            OutputStream out = socket.getOutputStream();
-            out.write(top.getBytes(StandardCharsets.ISO_8859_1));
-            out.write(body);
-            out.flush();
+            boolean kept;
+            do {
+                Http http = read(socket.getInputStream());
+                if (http == null) {
+                    return;
+                }
+                Outcome outcome = carryOut(http);
+                if (outcome.delayMillis() > 0) {
+                    Thread.sleep(outcome.delayMillis());
+                }
+                Answer answer = outcome.answer();
+                if (answer == null) {
+                    return;
+                }
+                kept = keepConnections && shown == certificate;
+                byte[] body = answer.body().getBytes(StandardCharsets.UTF_8);
+                String top = "HTTP/1.1 " + answer.status() + " Simulated\r\nContent-Type: " + answer.contentType()
+                        + "\r\nConnection: " + (kept ? "keep-alive" : "close") + "\r\nContent-Length: " + body.length
+                        + "\r\n\r\n";
+                OutputStream out = socket.getOutputStream();
+                out.write(top.getBytes(StandardCharsets.ISO_8859_1));
+                out.write(body);
+                out.flush();
+            } while (kept);
         } catch (IOException refusedOrGone) {
             // A refused handshake records nothing: that is what certificate tests look at.
         } catch (InterruptedException closing) {
