@@ -34,8 +34,8 @@ final class RuleTighteningWritePreview {
     private static final String EXACT = "EXACT", PRACTICAL = "PRACTICAL";
     private static final List<String> LEVELS = List.of(EXACT, RuleTighteningPractical.EXACT_CLEAN, PRACTICAL,
             RuleTighteningPractical.FEWEST);
-    /** One comment operation goes with the rules, so one less than the order holds. */
-    private static final Pattern POSITIONS = Pattern.compile("[1-9][0-9]{0,2}(,[1-9][0-9]{0,2}){0,498}");
+    /** No number of chosen rules is refused; the possessive repeat keeps a long list off the stack. */
+    private static final Pattern POSITIONS = Pattern.compile("[1-9][0-9]{0,5}(?:,[1-9][0-9]{0,5})*+");
     private static final Pattern REQUEST_NUMBER = Pattern.compile("[A-Za-z0-9_/.:-]{1,40}");
     private static final Pattern DATE = Pattern.compile("[0-9]{4}-[0-9]{2}-[0-9]{2}");
 

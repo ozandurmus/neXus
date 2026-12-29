@@ -71,6 +71,14 @@ public interface PathPolicyCatalog {
     /** The recorded serial of an enrolled Palo Alto firewall, only when it is unique both ways; empty = UNKNOWN. */
     Optional<String> panSerial(String deviceId);
 
+    /**
+     * When a completed collection last confirmed the stored policy unchanged without reading it again; empty when nothing
+     * confirms it. Used by the staleness rule only: the snapshot's collection time stays the time of the read.
+     */
+    default Optional<java.time.Instant> confirmedUnchanged(String policyId) {
+        return Optional.empty();
+    }
+
     /** Whether the policy's manager no longer delivers it (a caveat on the hop, never a verdict). */
     default boolean notDelivered(String policyId) {
         return false;

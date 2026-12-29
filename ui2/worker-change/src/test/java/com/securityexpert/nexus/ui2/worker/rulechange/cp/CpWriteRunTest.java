@@ -142,7 +142,7 @@ class CpWriteRunTest extends CpWriteFixture {
 
     /** What changes on the manager or in the records after the approval, and the reason the job stops with. */
     private enum Before {
-        NO_REHEARSAL("REHEARSAL_REQUIRED"), DAY_LIMIT("DAY_LIMIT"),
+        NO_REHEARSAL("REHEARSAL_REQUIRED"),
         EARLIER_SESSION("EARLIER_SESSION_HOLDS_CHANGES"), LOCKED("LOCKED_BY_ANOTHER_SESSION"),
         CHANGED_RULE("OLD_RULE_CHANGED"), OTHER_RULE_ABOVE("PLAN_CHANGED"), NAME_TAKEN("NAME_TAKEN"),
         WIDER("WOULD_BE_WIDER_SOURCE"), NO_GATE_ROW("GATE_ROW_MISSING");
@@ -165,7 +165,6 @@ class CpWriteRunTest extends CpWriteFixture {
         ApprovedJob job = job("job-1", false, plan);
         switch (stop) {
             case NO_REHEARSAL -> records.rehearsed.clear();
-            case DAY_LIMIT -> records.dayLimit = 1;
             case EARLIER_SESSION -> manager.administrator(ACCOUNT, DOMAIN).set(layer, above, true, "left behind");
             case LOCKED -> assertTrue(manager.administrator("other-admin", DOMAIN).lock(anchor));
             case CHANGED_RULE -> manager.references(layer, anchor, "service", https);
@@ -389,18 +388,20 @@ class CpWriteRunTest extends CpWriteFixture {
         assertTrue(changing().isEmpty(), changing().toString());
     }
 
+    /** No refusal by a number: above the day number and the job number the real run warns and publishes. */
     @Test
-    void moreNewRulesThanOneJobMayWriteStopTheRealRunAndNotTheRehearsal() {
+    void theDayNumberAndTheJobNumberWarnAndTheRealRunGoesOn() {
         records.rehearsed.add(MANAGER);
+        records.dayLimit = 1;
         records.jobLimit = 1;
-        ApprovedJob real = job("job-1", false, plan());
 
-        assertEquals(JobStatus.STOPPED, run(real));
+        assertEquals(JobStatus.DONE, run(job("job-1", false, plan())));
 
-        assertEquals("STEP_LIMIT", lastReason());
-        assertTrue(changing().isEmpty(), changing().toString());
-
-        assertEquals(JobStatus.DONE, run(job("job-2", true, plan())));
+        assertEquals(ApprovedJobs.PUBLISHED, lastReason());
+        assertEquals(1, count(RuleChangeRequestKind.CP_PUBLISH));
+        String window = String.join("\n", said);
+        assertTrue(window.contains("the day number of 1 new rules is passed"), window);
+        assertTrue(window.contains("the number of 1 new rules one job writes on this manager is passed"), window);
     }
 
     // ---- shapes that are not understood ---------------------------------------------------------------------------

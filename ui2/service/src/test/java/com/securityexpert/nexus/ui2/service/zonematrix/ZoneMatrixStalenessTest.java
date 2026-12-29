@@ -50,6 +50,22 @@ class ZoneMatrixStalenessTest {
     }
 
     @Test
+    void aSnapshotConfirmedUnchangedWithinTheThresholdIsCurrentAndKeepsTheAgeOfTheRead() {
+        String read = NOW.minus(Duration.ofHours(30)).toString();
+        PolicyStaleness s = assess(new PolicyInput("POL-ALPHA", read, RunState.COMPLETE, "ver-1", "ver-1",
+                NOW.minus(Duration.ofHours(24))));
+        assertEquals(Verdict.CURRENT, s.verdict());
+        assertEquals(Duration.ofHours(30), s.snapshotAge());
+
+        PolicyStaleness old = assess(new PolicyInput("POL-ALPHA", read, RunState.COMPLETE, "ver-1", "ver-1",
+                NOW.minus(Duration.ofHours(24)).minusSeconds(1)));
+        assertEquals(List.of(Reason.SNAPSHOT_OLDER_THAN_THRESHOLD), old.reasons());
+
+        PolicyStaleness unreadable = assess(new PolicyInput("POL-ALPHA", "yesterday", RunState.COMPLETE, "ver-1", "ver-1", NOW));
+        assertEquals(List.of(Reason.SNAPSHOT_TIME_UNKNOWN), unreadable.reasons());
+    }
+
+    @Test
     void zm35_snapshotOlderThan24hIsStale() {
         PolicyStaleness s = assess(input(NOW.minus(Duration.ofHours(30)).toString(), RunState.COMPLETE, "ver-1", "ver-1"));
         assertEquals(Verdict.STALE, s.verdict());

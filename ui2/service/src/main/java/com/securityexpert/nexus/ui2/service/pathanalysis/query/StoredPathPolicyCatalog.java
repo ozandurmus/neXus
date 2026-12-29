@@ -59,6 +59,11 @@ public final class StoredPathPolicyCatalog implements PathPolicyCatalog {
     }
 
     @Override
+    public Optional<java.time.Instant> confirmedUnchanged(String policyId) {
+        return policies.confirmedUnchanged(policyId);
+    }
+
+    @Override
     public Optional<GatewayList> gatewayList(String sourceId, String containerId) {
         return policies.gatewayInventory(sourceId, containerId)
                 .map(list -> new GatewayList(list, policies.inventoryLinks(sourceId, containerId)));

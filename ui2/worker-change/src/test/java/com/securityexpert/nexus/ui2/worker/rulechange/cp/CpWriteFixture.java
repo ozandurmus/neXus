@@ -77,6 +77,7 @@ abstract class CpWriteFixture {
     String alternative;
     String dns;
     final Set<RuleChangeRequestLine> missingRows = new LinkedHashSet<>();
+    final List<String> said = java.util.Collections.synchronizedList(new ArrayList<>());
     volatile boolean vendorOn = true;
     String pinned;
     int engineJobs;
@@ -225,8 +226,8 @@ abstract class CpWriteFixture {
         CpConnector connector = (job, domain) -> new CpConnector.Connection(client(gates, () -> vendorOn), ACCOUNT,
                 PASSWORD.toCharArray(), layerUid -> List.of("Standard"));
         return new RuleChangeRun(leases, gate(gates, () -> vendorOn), records, records, records, records,
-                List.of(new CpRunDriver(connector, records)), id -> event -> {
-                }, new RunFrame.Pace(Duration.ofMillis(20), Duration.ofMillis(200)));
+                List.of(new CpRunDriver(connector, records)), id -> event -> said.add(event.toString()),
+                new RunFrame.Pace(Duration.ofMillis(20), Duration.ofMillis(200)));
     }
 
     JobStatus run(ApprovedJob job) {

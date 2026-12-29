@@ -25,6 +25,7 @@ import com.securityexpert.nexus.ui2.platform.policyedit.PanoramaObjects;
 import com.securityexpert.nexus.ui2.platform.policyedit.ResolvedObject;
 import com.securityexpert.nexus.ui2.platform.rulechange.RuleChangeVendor;
 import com.securityexpert.nexus.ui2.policy.PanScopeItem;
+import com.securityexpert.nexus.ui2.policy.PanoramaPolicyMapper;
 import com.securityexpert.nexus.ui2.policy.PolicySnapshot;
 import com.securityexpert.nexus.ui2.policy.RuleComparison;
 import com.securityexpert.nexus.ui2.policy.StoredRuleContent;
@@ -121,6 +122,7 @@ final class PanEditCompiler {
         if (!snapshot.ruleComplete()) {
             warn("POLICY_NOT_COMPLETE", "policy", "A part of the stored policy could not be collected.");
         }
+        EditCompiler.largeOrder(order).ifPresent(warnings::add);
         snapshot.sections().forEach(section -> section.rules().forEach(rule -> ruleNames.add(rule.name())));
         Map<String, Anchor> anchors = new HashMap<>();
         Map<String, Integer> numbers = new HashMap<>();
@@ -719,7 +721,11 @@ final class PanEditCompiler {
             var object = snapshot.objects().get(reference);
             if (object == null) return false;
             var holders = definitions(object.name(), families);
-            var values = holders.stream().map(definition -> valueOf(definition.item())).distinct().toList();
+            // A predefined service that no scope holds counts as the fixed list says (amendment of 2026-12-29).
+            var values = holders.isEmpty() && families == SERVICE_NAMES
+                    ? PanoramaPolicyMapper.predefinedServiceTcpPorts(object.name()).map(ports -> "tcp:" + ports)
+                            .stream().toList()
+                    : holders.stream().map(definition -> valueOf(definition.item())).distinct().toList();
             if (values.size() != 1 || values.get(0) == null) return false;
             has.add(values.get(0));
         }

@@ -107,10 +107,9 @@ class EditOrderTest {
     }
 
     @Test
-    void operationCountIsBounded() {
+    void anOrderNeedsAnOperationAndNoNumberRefusesALargeOne() {
         refused(EditRefusal.NO_OPERATIONS, () -> order(List.of()));
-        order(new ArrayList<>(Collections.nCopies(500, add(PLACE))));
-        refused(EditRefusal.TOO_MANY_OPERATIONS, () -> order(new ArrayList<>(Collections.nCopies(501, add(PLACE)))));
+        order(new ArrayList<>(Collections.nCopies(501, add(PLACE))));
     }
 
     @Test

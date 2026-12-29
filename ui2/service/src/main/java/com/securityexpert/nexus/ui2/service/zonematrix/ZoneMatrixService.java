@@ -52,6 +52,10 @@ public final class ZoneMatrixService {
     public interface InventoryPolicyCatalog extends PolicyCatalog {
         /** The bounds for one evaluation of this snapshot. */
         Map<String, ClusterMemberBounds.Bound> memberBounds(PolicySnapshot snapshot);
+        /** By policy id: when a completed collection last confirmed a stored policy unchanged; for staleness only. */
+        default Map<String, java.time.Instant> confirmedUnchanged() {
+            return Map.of();
+        }
     }
     /** The catalog's cluster bounds; none when it has no inventory. */
     static Map<String, ClusterMemberBounds.Bound> memberBounds(PolicyCatalog catalog, PolicySnapshot snapshot) {

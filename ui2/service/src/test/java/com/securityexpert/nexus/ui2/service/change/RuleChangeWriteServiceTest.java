@@ -44,6 +44,7 @@ import com.securityexpert.nexus.ui2.platform.policyedit.NameFormats;
 import com.securityexpert.nexus.ui2.platform.policyedit.Place;
 import com.securityexpert.nexus.ui2.platform.policyedit.RuleWriteJobs;
 import com.securityexpert.nexus.ui2.platform.rulechange.RuleChangeLock;
+import com.securityexpert.nexus.ui2.policy.PanRehearsalFacts;
 import com.securityexpert.nexus.ui2.policy.CpObjectInventory;
 import com.securityexpert.nexus.ui2.policy.PolicySnapshot;
 import com.securityexpert.nexus.ui2.policy.RehearsalProof;
@@ -323,23 +324,23 @@ class RuleChangeWriteServiceTest {
         nothingStored();
     }
 
+    /** No refusal by a number: above the day number a publishing job is kept and warned of. */
     @Test
-    void theDayLimitRefusesAPublishingJobAndNotARehearsal() {
+    void theDayNumberWarnsAPublishingJobAndRefusesNothing() {
         when(settings.dailyRuleLimit(SOURCE)).thenReturn(3);
         // 2026-12-27 begins at 21:00 UTC of the day before (GMT+3).
         when(jobs.newRulesWritten(SOURCE, Instant.parse("2026-12-26T21:00:00Z"))).thenReturn(3);
 
-        var refused = create(false, add(CLIENT, SERVER, HTTPS));
+        var answer = create(false, add(CLIENT, SERVER, HTTPS));
 
-        assertEquals("DAY_LIMIT", refused.body().get("code"));
-        assertEquals("The day limit of 3 new rules would be passed: 3 are already written today and this order adds 1.",
-                refused.body().get("message"));
-        nothingStored();
-        assertEquals(201, create(true, add(CLIENT, SERVER, HTTPS)).status());
+        assertEquals(201, answer.status(), answer.body()::toString);
+        assertEquals(List.of(new RuleChangeJobApi.WriteWarning("DAY_LIMIT", "This order passes the day number of 3 new "
+                + "rules: 3 are already written today and this order adds 1. This is a warning; you decide.")),
+                warnings(answer, "DAY_LIMIT"));
     }
 
     @Test
-    void moreThanOneHundredChangesDoNotFitOnePublish() {
+    void moreThanOneHundredChangesInOnePublishOnlyWarn() {
         var operations = new ArrayList<EditOperation>();
         for (int i = 1; i <= 60; i++) {
             operations.add(add(new CellTerm.Address("198.51.100." + i), SERVER, HTTPS));
@@ -347,8 +348,12 @@ class RuleChangeWriteServiceTest {
 
         var answer = create(true, operations.toArray(EditOperation[]::new));
 
-        assertEquals("TOO_MANY_CHANGES", answer.body().get("code"), answer.body()::toString);
-        nothingStored();
+        assertEquals(201, answer.status(), answer.body()::toString);
+        int changes = stored().write().header().changeCount();
+        assertTrue(changes > 100, () -> String.valueOf(changes));
+        assertEquals(List.of(new RuleChangeJobApi.WriteWarning("TOO_MANY_CHANGES", "This order holds " + changes
+                + " changes in one publish. A publish of more than 100 changes has not been proven. This is a warning; "
+                + "you decide.")), warnings(answer, "TOO_MANY_CHANGES"));
     }
 
     @Test
@@ -384,18 +389,60 @@ class RuleChangeWriteServiceTest {
     }
 
     @Test
-    void anOrderWithMoreNewRulesThanOneJobMayWriteIsNotApprovedAsARealRun() {
-        create(false, add(CLIENT, SERVER, HTTPS), add(new CellTerm.Address("198.51.100.11"), SERVER, HTTPS));
+    void anOrderWithMoreNewRulesThanOneJobWritesIsWarnedOfAndApprovedAsARealRun() {
+        when(settings.jobRuleLimit(SOURCE)).thenReturn(1);
+        var answer = create(false, add(CLIENT, SERVER, HTTPS),
+                add(new CellTerm.Address("198.51.100.11"), SERVER, HTTPS));
+        assertEquals(201, answer.status(), answer.body()::toString);
         var stored = stored();
         assertEquals(2, stored.job().selectedRules());
-        var run = running(stored, mock(RuleChangeRunRepository.class), "CHECKED");
+        var runs = mock(RuleChangeRunRepository.class);
+        var run = running(stored, runs, "CHECKED");
         when(settings.accountExists("cred-1")).thenReturn(true);
-        when(settings.jobRuleLimit(SOURCE)).thenReturn(1);
+        when(runs.approveWrite(any(), any(), any(), any(), eq("person")))
+                .thenReturn(RuleChangeRunRepository.Approved.DONE);
+        var words = new RuleChangeJobApi.WriteWarning("STEP_LIMIT", "This order writes 2 new rules, more than the 1 "
+                + "new rules one job writes on this manager (Settings). This is a warning; you decide.");
 
-        assertTrue(run.preview(stored.job().jobId(), null).blockers().contains("STEP_LIMIT"));
-        var refused = assertThrows(RuleChangeJobService.Refusal.class, () -> run.approve(stored.job().jobId(),
-                new RuleChangeJobApi.ApproveRequest(stored.job().digest(), 1, "cred-1", true, null), "person"));
-        assertEquals("STEP_LIMIT", refused.getMessage());
+        var preview = run.preview(stored.job().jobId(), null);
+
+        assertEquals(List.of(words), warnings(answer, "STEP_LIMIT"));
+        assertEquals(List.of(words), preview.warnings());
+        assertFalse(preview.blockers().contains("STEP_LIMIT"), preview.blockers()::toString);
+        run.approve(stored.job().jobId(), new RuleChangeJobApi.ApproveRequest(stored.job().digest(),
+                stored.job().selectedRules(), "cred-1", true, null), "person");
+        verify(runs).approveWrite(any(), any(), any(), any(), eq("person"));
+    }
+
+    /** The job page of a Panorama order: each thing its rehearsal has to show, proven or open. */
+    @Test
+    void theJobPageOfAPanoramaOrderListsWhatItsRehearsalProvedAndWhatIsOpen() {
+        var panorama = new PanFixture();
+        var snapshot = panorama.snapshot();
+        String digest = StoredRuleContent.of(snapshot, PanFixture.anchor(snapshot)).map(RuleComparison::digest)
+                .orElseThrow();
+        var order = new EditOrder(PanFixture.SOURCE, snapshot.metadata().containerId(), EditOrder.Basis.NARROWING,
+                new EditOrder.Origin("order-1", REQUEST, "person", Optional.empty()),
+                List.of(new EditOperation.AddRule(new Place(PanFixture.ANCHOR, digest), List.of(CLIENT), List.of(SERVER),
+                        List.of(HTTPS), Optional.empty())));
+        var answer = service.createPanorama(order, snapshot, panorama.objects(), NameFormats.DEFAULTS, Map.of(),
+                new RuleWriteJobs.Settings(null, "EXACT", true, "person"));
+        assertEquals(201, answer.status(), answer.body()::toString);
+        var stored = stored();
+        String id = stored.job().jobId();
+        var needed = PanRehearsalFacts.needed(RuleChangeWriteService.ordered(stored.write().header().planJson())
+                .orElseThrow().write());
+
+        var before = reading(stored).read(id, false).write().rehearsalFacts();
+        when(jobs.rehearsalFacts(id)).thenReturn(Map.of(PanRehearsalFacts.SIGN_IN.key(), "YES",
+                PanRehearsalFacts.VALIDATED.key(), "NO"));
+        var after = reading(stored).read(id, false).write().rehearsalFacts();
+
+        assertEquals(needed.stream().map(PanRehearsalFacts.Fact::words).toList(),
+                before.stream().map(RuleChangeJobApi.RehearsalFact::words).toList());
+        assertTrue(before.stream().noneMatch(RuleChangeJobApi.RehearsalFact::proven), before::toString);
+        assertEquals(List.of(PanRehearsalFacts.SIGN_IN.words()), after.stream()
+                .filter(RuleChangeJobApi.RehearsalFact::proven).map(RuleChangeJobApi.RehearsalFact::words).toList());
     }
 
     @Test
@@ -471,7 +518,7 @@ class RuleChangeWriteServiceTest {
     }
 
     @Test
-    void theApprovalOfARealRunNamesTheMissingRehearsalAndTheDayLimit() {
+    void theApprovalOfARealRunNamesTheMissingRehearsalAndWarnsOfTheDayNumber() {
         create(false, add(CLIENT, SERVER, HTTPS));
         var stored = stored();
         var runs = mock(RuleChangeRunRepository.class);
@@ -482,8 +529,10 @@ class RuleChangeWriteServiceTest {
 
         var preview = run.preview(stored.job().jobId(), null);
 
-        assertTrue(preview.blockers().containsAll(List.of("REHEARSAL_REQUIRED", "DAY_LIMIT")),
-                preview.blockers()::toString);
+        assertTrue(preview.blockers().contains("REHEARSAL_REQUIRED"), preview.blockers()::toString);
+        assertFalse(preview.blockers().contains("DAY_LIMIT"), preview.blockers()::toString);
+        assertEquals(List.of("DAY_LIMIT"),
+                preview.warnings().stream().map(RuleChangeJobApi.WriteWarning::code).toList());
         assertFalse(preview.blockers().contains("RULE_CHANGE_RUN_NOT_BUILT"), preview.blockers()::toString);
         assertEquals(stored.write().header().requestLines(), preview.requestLines());
     }
@@ -679,10 +728,17 @@ class RuleChangeWriteServiceTest {
     private RuleChangeRunService running(Stored stored, RuleChangeRunRepository runs, String state) {
         String id = stored.job().jobId();
         when(runs.job(id)).thenReturn(Optional.of(new RuleChangeRunRepository.RunJob(id, "WRITE", state, 1,
-                stored.job().digest(), 0, 100, "", "GO_ON", 30, 1, null, 1, SOURCE, null, false, null)));
+                stored.job().digest(), 0, 100, "", "GO_ON", 30, 1, null, stored.job().selectedRules(), SOURCE, null,
+                false, null)));
         return new RuleChangeRunService(reading(stored), jobs, runs, settings, null, packages -> List.of(),
                 new TopologyNamePseudonymizer(new byte[32]), new JobWindowPolicy(Clock.fixed(NOW, ZoneOffset.UTC), 360),
                 new RuleChangeLock(true));
+    }
+
+    private static List<RuleChangeJobApi.WriteWarning> warnings(RuleWriteJobs.Answer answer, String code) {
+        return ((List<?>) answer.body().get("warnings")).stream().map(warning -> (Map<?, ?>) warning)
+                .filter(warning -> code.equals(warning.get("code")))
+                .map(warning -> new RuleChangeJobApi.WriteWarning(code, (String) warning.get("text"))).toList();
     }
 
     private void holds(Stored stored) {

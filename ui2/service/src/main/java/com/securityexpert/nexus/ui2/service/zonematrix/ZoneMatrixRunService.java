@@ -619,6 +619,9 @@ public final class ZoneMatrixRunService implements AutoCloseable {
             @Override public Map<String, ClusterMemberBounds.Bound> memberBounds(PolicySnapshot snapshot) {
                 return policies.memberBounds(snapshot);
             }
+            @Override public Map<String, Instant> confirmedUnchanged() {
+                return policies.confirmedUnchanged();
+            }
         };
     }
 
@@ -867,6 +870,9 @@ public final class ZoneMatrixRunService implements AutoCloseable {
         Map<HaSlot, HaPolicyPairing.Result> haBySlot = haPairingBySlot();
         Map<String, Boolean> currentByPolicy = new HashMap<>();
         List<PendingHeadlineTally> pendingTally = new ArrayList<>();
+        // A policy a completed collection confirmed unchanged is as current as that confirmation.
+        Map<String, Instant> confirmed = catalog instanceof ZoneMatrixService.InventoryPolicyCatalog inventory
+                ? inventory.confirmedUnchanged() : Map.of();
 
         for (Map<String, Object> item : evaluableItems) {
             String policyId = str(item.get("id")).strip();
@@ -880,7 +886,8 @@ public final class ZoneMatrixRunService implements AutoCloseable {
             String citedVersionId = latestComplete == null ? null : latestComplete.versionId();
 
             PolicyStaleness staleness = ZoneMatrixStaleness.assess(
-                    new PolicyInput(policyId, collectedAt, lastRunState, citedVersionId, activeVersionId),
+                    new PolicyInput(policyId, collectedAt, lastRunState, citedVersionId, activeVersionId,
+                            confirmed.get(policyId)),
                     now,
                     threshold);
 

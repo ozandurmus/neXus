@@ -125,6 +125,40 @@ class PathPolicyBinderTest {
     }
 
     @Test
+    void aPolicyConfirmedUnchangedWithinTheLimitIsNotStaleAndAnOlderConfirmationDoesNotHelp() {
+        var cp = PathGoldenAccess.cpChain("dev-t04"); // read 2026-11-04T05:00:00Z
+        var t04 = node(TopologyInput.VENDOR_CHECK_POINT, "physical", "dev-t04");
+        Instant later = Instant.parse("2026-11-08T08:00:00Z");
+        var catalog = new InMemoryPathPolicyCatalog().add(cp);
+        assertTrue(((HopPolicySource.Bound) bind(catalog, t04, later)).stale(), "nothing confirmed it");
+
+        catalog.confirmed.put(cp.metadata().id(), later.minus(PathPolicyBinder.MAX_POLICY_AGE));
+        var confirmed = (HopPolicySource.Bound) bind(catalog, t04, later);
+        assertFalse(confirmed.stale(), "confirmed exactly 24 h ago is still current");
+        assertEquals(Optional.of(Instant.parse("2026-11-04T05:00:00Z")), confirmed.collectedAt(),
+                "the hop still states when the policy was read");
+
+        catalog.confirmed.put(cp.metadata().id(), later.minus(PathPolicyBinder.MAX_POLICY_AGE).minusSeconds(1));
+        assertTrue(((HopPolicySource.Bound) bind(catalog, t04, later)).stale(), "an old confirmation is old");
+    }
+
+    @Test
+    void aConfirmationRepairsNeitherAnOutOfSyncTargetNorAnUnreadableCollectionTime() {
+        var cp = PathGoldenAccess.cpChain("dev-t04");
+        var t04 = node(TopologyInput.VENDOR_CHECK_POINT, "physical", "dev-t04");
+        var unreadable = new InMemoryPathPolicyCatalog().add(with(cp, cp.metadata().id(), "yesterday", cp.metadata().targets()));
+        unreadable.confirmed.put(cp.metadata().id(), NOW);
+        assertTrue(((HopPolicySource.Bound) bind(unreadable, t04, NOW)).stale());
+
+        var pan = PathGoldenAccess.panHttpsOnlyWithSourceNat("dev-b02");
+        var outOfSync = new InMemoryPathPolicyCatalog().add(with(pan, pan.metadata().id(), pan.metadata().collectedAt(),
+                List.of(new PolicySnapshot.Target("dev-b02", "FW-BRAVO-02", "vsys1", "OUT_OF_SYNC"))));
+        outOfSync.confirmed.put(pan.metadata().id(), NOW);
+        assertTrue(((HopPolicySource.Bound) bind(outOfSync, node(TopologyInput.VENDOR_PALO_ALTO, "vsys1", "dev-b02"), NOW))
+                .stale());
+    }
+
+    @Test
     void checkPointReadsItsBindingsAndPaloAltoItsSerialAndThePreparedViewIsReused() {
         var cp = PathGoldenAccess.cpChain("dev-t04");
         var catalog = new InMemoryPathPolicyCatalog().add(cp).add(PathGoldenAccess.panHttpsOnlyWithSourceNat("dev-b02"));

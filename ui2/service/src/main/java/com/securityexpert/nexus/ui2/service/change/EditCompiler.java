@@ -9,6 +9,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
 
 import com.securityexpert.nexus.ui2.platform.policyedit.CellTerm;
@@ -94,10 +95,19 @@ final class EditCompiler {
                 List.of(new EditPlan.Notice(code, subject, text)), EditContainment.total(List.of()));
     }
 
+    /** No refusal by a number (PO 2026-12-28): a large order is warned of. */
+    static Optional<EditPlan.Notice> largeOrder(EditOrder order) {
+        int operations = order.operations().size();
+        return operations <= EditOrder.LARGE_ORDER_OPERATIONS ? Optional.empty()
+                : Optional.of(new EditPlan.Notice("LARGE_ORDER", "operations", "This order holds " + operations
+                        + " operations, more than " + EditOrder.LARGE_ORDER_OPERATIONS + ". This is a warning; you decide."));
+    }
+
     private EditPlan run(EditOrder order, Map<String, String> labels) {
         if (!snapshot.ruleComplete()) {
             warn("POLICY_NOT_COMPLETE", "policy", "A part of the stored policy could not be collected.");
         }
+        largeOrder(order).ifPresent(warnings::add);
         Map<String, Anchor> anchors = new HashMap<>();
         Map<String, Integer> numbers = new HashMap<>();
         Set<String> withRule = new HashSet<>();

@@ -20,6 +20,14 @@ public final class InMemoryPathPolicyCatalog implements PathPolicyCatalog {
     /** The stored expiring horizon this catalog reports (the 14-day default until a test sets one); reading it is not counted in {@link #reads}. */
     public java.time.Duration expiringHorizon = com.securityexpert.nexus.ui2.policy.PolicySchedule.DEFAULT_EXPIRING_HORIZON;
 
+    /** When a completed collection last confirmed a policy unchanged, by policy id; none until a test sets one. */
+    public final Map<String, java.time.Instant> confirmed = new HashMap<>();
+
+    @Override
+    public Optional<java.time.Instant> confirmedUnchanged(String policyId) {
+        return Optional.ofNullable(confirmed.get(policyId));
+    }
+
     public InMemoryPathPolicyCatalog add(PolicySnapshot snapshot) {
         snapshots.put(snapshot.metadata().id(), snapshot);
         return this;
