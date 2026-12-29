@@ -29,6 +29,7 @@ const REASONS: Readonly<Record<string, Explanation>> = {
   RUNNING_DIFFERS: { happened: "The running rules differ from what was expected.", next: "Compare the running rules on the manager, then settle the job." },
   UNLOCK_UNCLEAR: { happened: "Our lock may still be on the device group.", next: "Look at the locks on the manager and remove ours if it is there, then settle the job." },
   OUR_LOCK_NOT_LISTED: { happened: "Our lock was not listed after it was set.", next: "Look at the locks on the manager." },
+  LOCK_NOT_LISTED_REMOVED: { happened: "Our lock was not listed after it was set, so no rule was changed. The manager accepted the removal of the lock.", next: "Read the line about the listed locks in the window below, then prepare a new job." },
   RUN_FAILED: { happened: "The run failed inside Overwatch.", next: "Compare the rules on the manager and tell the Overwatch team." },
   SETTLED: { happened: "A security administrator settled this job after an unclear result.", next: "Prepare a new job for any rule that is still to be changed." },
   PACKAGE_NOT_KNOWN: { happened: "The job does not say which policy package holds the rules. Nothing was changed.", next: "Prepare a new job with the policy chosen." },
