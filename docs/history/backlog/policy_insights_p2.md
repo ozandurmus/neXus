@@ -29,3 +29,5 @@ I5 merges now run in the cached Check Point proposal after the move pass; the ro
 2026-12-16 (target pointer cleanup for GOV.ORCH.9 budget; full earlier target string preserved verbatim): I1-I7 engines, proposal route fd923900, Palo Alto engines a9d144ed, I5 merges in proposals b37c1119, proposal panel cd90f522, Check Point time-object join 012c3cd1, Palo Alto differential and scale tests b911aa07, Palo Alto /insights list and detail 94e11e87 (service side; frontend wording open); automated only.
 
 2026-12-24 backlog truth: waits for device access. The next step on record is the PO-present real-environment run (S2).
+
+2026-12-29 backlog truth audit: BUILT on main (PolicyUnionCover, PolicyPartialShadow, PolicyReorder with PolicyReorderTest and PolicyUnionCoverPanDifferentialTest; commits fd923900, a9d144ed). Nothing in code. No real-environment review of proposed moves is recorded. See docs/reference/BACKLOG_TRUTH_AUDIT_2026_12_29.md.

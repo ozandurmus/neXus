@@ -9,3 +9,5 @@ Done when: T1 vendor-semantics document FROZEN; topology-source registry merged 
 2026-12-16 (PO confirmation D4, docs/design/PO_DECISION_RECORD_2026_12_16_S7_HITCOUNT_AND_ACCOUNTS.md): the PO confirmed that the dedicated F5 BIG-IP (role Auditor, all partitions) and Cisco APIC (security domain all, role read-all, read privilege) accounts are provisioned in the section 6 roles of docs/design/TOPOLOGY_SOURCES_T1_VENDOR_SEMANTICS_DRAFT_2026_12_16.md. Citrix ADC confirmation and T3 exact-request gate/measurement remain open.
 
 2026-12-24 backlog truth: waits for device access. T3 measurement answers and the Citrix account confirmation.
+
+2026-12-29 backlog truth audit: PARTLY. Missing: The vendor-semantics document is still DRAFT and the TS-1 architecture test does not exist. On main: TopologySourceRepository, TopologySourceStorageTest, NetscalerReadTest. See docs/reference/BACKLOG_TRUTH_AUDIT_2026_12_29.md.

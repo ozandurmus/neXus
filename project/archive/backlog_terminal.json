@@ -1089,6 +1089,32 @@
       "priority": "P1",
       "target": "docs/design/PO_DECISION_RECORD_2026_12_26_RULE_DECISIONS.md",
       "note": ""
+    },
+    {
+      "category": "engineering",
+      "priority": "P2",
+      "id": "policy_insights_p2",
+      "title": "Policy Insights phase P2: G1 engine, union cover (I3), partial shadow (I4), safe reorder (I5, I7) and reorder-only proposal; Check Point then Palo Alto",
+      "status": "automated_validated",
+      "target": ""
+    },
+    {
+      "id": "script_run_launcher_stdout_race",
+      "category": "CI",
+      "title": "Script-run launcher stdout capture race: investigation not confirmed",
+      "status": "automated_validated",
+      "priority": "P3",
+      "target": "docs/reviews/SCRIPT_RUN_LAUNCHER_RACE_2026_11_22.md",
+      "note": ""
+    },
+    {
+      "id": "tdb_recurring_20aba4cb9a2d",
+      "category": "technical_debt",
+      "title": "TDB-P1: router command trial ends AUTH_FAILED with no password sent; a second TCP connection right after the port test is closed by the router and labelled as a refused login",
+      "status": "automated_validated",
+      "priority": "P1",
+      "target": "",
+      "note": ""
     }
   ]
 }

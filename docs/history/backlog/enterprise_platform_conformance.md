@@ -13,3 +13,5 @@ Target (full): Only if a move to the corporate platform is decided
 2026-11-14 backlog truth: still open (P3, size L). Today: Parked on purpose; nothing to do now. Evidence: PO_DECISION_RECORD_2026_11_10_ENTERPRISE_STACK_ALIGNMENT phases 1-4 stay parked until phase 1 starts
 
 2026-12-24 backlog truth: waits for PO decision. Parked until the PO starts enterprise phase 1.
+
+2026-12-29 backlog truth audit: PARTLY. Missing: Build and delivery platform port and the other listed items are parked. On main: SamlLoginController; deploy/ui2/openshift/60-route.yaml. See docs/reference/BACKLOG_TRUTH_AUDIT_2026_12_29.md.

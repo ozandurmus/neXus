@@ -9,3 +9,5 @@ A0-FG-19 modelled in PolicyLookup (automated validation only, not real-environme
 2026-12-18 (target pointer cleanup for GOV.ORCH.9 budget; full earlier target string preserved verbatim): A0-FG-18 and A0-FG-20 fixed in b2aec1f5; A0-FG-11 and A0-FG-19 still not modelled
 
 2026-12-24 backlog truth: waits for PO decision. A0-FG-11 and A0-FG-19 wait for the contract owner or the PO.
+
+2026-12-29 backlog truth audit: A0-FG-18, 19 and 20 are handled on main (b2aec1f5, f5c738d5a0), so the title is out of date; only the A0-FG-11 "differing result" clause waits for the contract owner. See docs/reference/BACKLOG_TRUTH_AUDIT_2026_12_29.md.

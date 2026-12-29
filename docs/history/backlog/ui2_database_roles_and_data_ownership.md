@@ -23,3 +23,5 @@ Design frozen 2026-12-09 (PO approved); next = step 6: create the eleven NOLOGIN
 2026-12-18 (target pointer cleanup for GOV.ORCH.9 budget; full earlier target string preserved verbatim): PO_DECISION_RECORD_2026_09_13D section 3...; Step 0 on main: definer triggers, views, worker secret items (V261, 594c811e); no workload switched.
 
 2026-12-24 backlog truth: waits for PO decision. PO approval to create the NOLOGIN roles live (step 6); module role wiring follows.
+
+2026-12-29 backlog truth audit: PARTLY. Missing: Service, policy, backup and worker pods still use the shared database secret. On main: commit 594c811e; DatabaseRoleGrantMatrixIntegrationTest; own logins for three pods. See docs/reference/BACKLOG_TRUTH_AUDIT_2026_12_29.md.

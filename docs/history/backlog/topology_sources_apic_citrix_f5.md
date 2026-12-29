@@ -14,3 +14,5 @@ F5 exact-literal gate proposal drafted (DRAFT), awaiting PO approval
 2026-12-24: switch, APIC and NetScaler regular reads approved (PO_DECISION_RECORD_2026_12_24_NETWORK_AND_LOAD_BALANCER_REGULAR_READS.md). F5 measured state: port 443 accepts a connection and never answers a TLS or HTTP request, port 22 answers with an SSH banner; the F5 team has to look at the web service.
 
 2026-12-28: APIC and Citrix ADC are read daily (06:00). The F5 is read only by hand (last 2026-12-26), because decision D-1 of PO_DECISION_RECORD_2026_12_25_F5_REGULAR_READ.md asks for real-environment validation before a scheduled run. S8 to S10 (pools, source address pools) have no validated parser until one unit with pools is measured.
+
+2026-12-29 backlog truth audit: PARTLY. Missing: Lane 2 of the load balancer hop contract (Citrix forwarding modes, route distance and state) is not parsed or stored; F5 pool parsers and scheduled F5 read are open. On main: commits 1a75d0de47, 555f111a17; LoadBalancerForwarding.java, PathEngineLoadBalancerTest. See docs/reference/BACKLOG_TRUTH_AUDIT_2026_12_29.md.

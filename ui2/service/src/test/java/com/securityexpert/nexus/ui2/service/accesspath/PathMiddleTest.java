@@ -1445,4 +1445,157 @@ class PathMiddleTest {
         assertEquals(1, found.unreadLinksCut());
     }
 
+    // ------------------------------------------------------------------ one address, two devices: the firewalls' site
+
+    private static List<PathMiddle.Site> located(String... blockThenSite) {
+        List<PathMiddle.Site> out = new ArrayList<>();
+        for (int i = 0; i < blockThenSite.length; i += 2) {
+            out.add(new PathMiddle.Site(Ipv4Prefix.parse(blockThenSite[i]).orElseThrow(), blockThenSite[i + 1]));
+        }
+        return out;
+    }
+
+    /** The inside network is in Alpha, so the firewall is; the outside network has no location of its own. */
+    private static final List<PathMiddle.Site> TWO_PLACES = located("192.0.2.0/24", "Alpha", "198.18.1.0/24", "Alpha",
+            "198.18.2.0/24", "Bravo");
+
+    private void twoHolders(MiddleReadSource.Held... second) {
+        reads.clear();
+        reads.add(readSwitch("dev-s1", "SW-TANGO-01", held(OUT + "/24"), held("198.18.1.1/24")));
+        List<MiddleReadSource.Held> addresses = new ArrayList<>(List.of(held(OUT + "/24")));
+        addresses.addAll(List.of(second));
+        reads.add(readSwitch("dev-s2", "SW-TANGO-02", addresses.toArray(MiddleReadSource.Held[]::new)));
+    }
+
+    @Test
+    void ofTwoDevicesThatHoldOneAddressTheOneInTheFirewallsSiteHoldsItWhenTheOtherIsElsewhere() {
+        firewall("a", "cl-a", 11, usual());
+        twoHolders(held("198.18.2.1/24"));
+        var found = middle(List.of(), TWO_PLACES);
+
+        assertEquals(List.of("SW-TANGO-01"), holder(found, OUT).members());
+        assertEquals(PathMiddle.DEVICE_READ, holder(found, OUT).evidence());
+        assertEquals(List.of(), found.unheld());
+        assertFalse(found.leftOut().containsKey("two_read_devices"));
+    }
+
+    @Test
+    void anAddressStaysUnheldWhereTheSitesDoNotRuleAllButOneOut() {
+        firewall("a", "cl-a", 11, usual());
+        // The second is nowhere known: it cannot be ruled out.
+        twoHolders();
+        assertEquals(1, middle(List.of(), TWO_PLACES).unheld().size());
+        // Both are in the firewall's site.
+        twoHolders(held("198.18.1.2/24"));
+        assertEquals(1, middle(List.of(), TWO_PLACES).unheld().size());
+        // The firewall's site is not known.
+        twoHolders(held("198.18.2.1/24"));
+        var unsited = middle(List.of(), located("198.18.1.0/24", "Alpha", "198.18.2.0/24", "Bravo"));
+        assertEquals(1, unsited.unheld().size());
+        // The network has one location of its own: both hold an address in it.
+        var oneNetwork = middle(List.of(), located("192.0.2.0/24", "Alpha", "198.18.1.0/24", "Alpha", "198.18.2.0/24",
+                "Bravo", "198.51.100.0/24", "Alpha"));
+        assertEquals(1, oneNetwork.unheld().size());
+        assertEquals(List.of(), oneNetwork.gateways());
+        assertEquals(1, oneNetwork.leftOut().get("two_read_devices"));
+    }
+
+    @Test
+    void oneAddressInTwoSitesIsHeldByEachSitesOwnDevice() {
+        segments.add(segment("p-a", "198.18.0.0/24"));
+        segments.add(segment("p-b", "198.18.0.0/24"));
+        unit("a", "check_point", "cl-a", List.of(route("0.0.0.0/0", "198.18.0.1")));
+        attach("a", "p-a", "eth1", "198.18.0.11", "cluster_virtual");
+        attach("a", "ts-in", "eth2", "192.0.2.11", "cluster_virtual");
+        unit("b", "check_point", "cl-b", List.of(route("0.0.0.0/0", "198.18.0.1")));
+        attach("b", "p-b", "eth1", "198.18.0.12", "cluster_virtual");
+        attach("b", "ts-out", "eth2", "198.51.100.12", "cluster_virtual");
+        var sites = located("192.0.2.0/24", "Alpha", "198.51.100.0/24", "Bravo", "198.18.1.0/24", "Alpha",
+                "198.18.2.0/24", "Bravo");
+        reads.add(readSwitch("dev-s1", "SW-TANGO-01", held("198.18.0.1/24"), held("198.18.1.1/24")));
+        reads.add(readSwitch("dev-s2", "SW-TANGO-02", held("198.18.0.1/24"), held("198.18.2.1/24")));
+        var found = middle(List.of(), sites);
+
+        assertEquals(List.of(), found.unheld());
+        assertEquals(Map.of("SW-TANGO-01", Set.of("a"), "SW-TANGO-02", Set.of("b")),
+                gatewaysAt(found, "198.18.0.1").stream()
+                        .collect(Collectors.toMap(g -> deviceName(found, g), g -> units(found, g))));
+    }
+
+    // ------------------------------------------------------------------ a standby copy is not a second place
+
+    private void originalAndSingle(String singleHost) {
+        segments.add(segment("p-a", "198.18.0.0/24"));
+        segments.add(segment("p-s", "198.18.0.0/24"));
+        unit("a", "check_point", "cl-a", List.of());
+        attach("a", "p-a", "eth1", "198.18.0.11", "cluster_virtual");
+        attach("a", "ts-in", "eth2", "192.0.2.11", "cluster_virtual");
+        unit("s", "check_point", null, List.of());
+        attach("s", "p-s", "eth1", "198.18.0." + singleHost, "member");
+        attach("s", "ts-in", "eth2", "192.0.2." + singleHost, "member");
+        reads.add(balancer("dev-f5", "LB-TANGO-01", List.of(), 0, self("198.18.0.100/24", false)));
+    }
+
+    @Test
+    void theSegmentOfAStandbyCopyDoesNotMakeANetworkAmbiguous() {
+        originalAndSingle("11");
+        var found = middle(List.of());
+
+        assertEquals(1, found.standbyCopies().size());
+        assertEquals(List.of("p-a"), found.networksOf().stream().map(PathMiddle.NetworkOf::networkId).toList());
+        assertEquals(List.of(new PathMiddle.Coverage("load_balancer", 1, 1, Map.of())), found.coverage());
+    }
+
+    @Test
+    void theSegmentOfAnotherFirewallStillMakesTheNetworkAmbiguous() {
+        originalAndSingle("12");
+        var found = middle(List.of());
+
+        assertEquals(List.of(), found.standbyCopies());
+        assertEquals(List.of(), found.networksOf());
+        assertEquals(List.of(new PathMiddle.Coverage("load_balancer", 1, 0, Map.of("AMBIGUOUS_NETWORK", 1))),
+                found.coverage());
+    }
+
+    // ------------------------------------------------------------------ a default gateway on a network not stood in
+
+    /** The balancer stands inside; its other network is in two places, and only the firewalls there say which. */
+    private PathMiddle.Result standingWithGateway(String secondHost, String gateway, boolean defaultRoute) {
+        firewall("c", "cl-c", 13, usual());
+        segments.add(segment("p-a", "198.18.0.0/24"));
+        segments.add(segment("p-b", "198.18.0.0/24"));
+        unit("a", "check_point", "cl-a", List.of());
+        attach("a", "p-a", "eth1", "198.18.0.11", "cluster_virtual");
+        unit("b", "check_point", "cl-b", List.of());
+        attach("b", "p-b", "eth1", "198.18.0." + secondHost, "cluster_virtual");
+        reads.add(balancer("dev-f5", "LB-TANGO-01", List.of(to(gateway, defaultRoute)), 0,
+                self("192.0.2.50/24", false), self("198.18.0.100/24", false)));
+        return middle(List.of());
+    }
+
+    @Test
+    void aStandingLoadBalancerIsLinkedToTheFirewallThatHoldsItsDefaultGatewayElsewhere() {
+        var found = standingWithGateway("12", "198.18.0.11", true);
+
+        assertEquals(List.of("ts-in"), found.networksOf().stream().map(PathMiddle.NetworkOf::networkId).toList());
+        assertEquals(List.of(new PathMiddle.NextHopOf("md-1", "198.18.0.11", "a", true)), found.nextHops());
+        assertEquals(List.of(new PathMiddle.Link("md-1", "a", 0)), found.links());
+        assertEquals(Map.of("load_balancer", 1), found.linked());
+    }
+
+    @Test
+    void aDefaultGatewayThatTwoFirewallsHoldInTwoPlacesLinksNothing() {
+        var found = standingWithGateway("11", "198.18.0.11", true);
+
+        assertEquals(List.of(new PathMiddle.NextHopOf("md-1", "198.18.0.11", null, true)), found.nextHops());
+        assertEquals(List.of(), found.links());
+    }
+
+    @Test
+    void aNextHopThatIsNoDefaultRouteIsNotLookedForOnANetworkNotStoodIn() {
+        var found = standingWithGateway("12", "198.18.0.11", false);
+
+        assertEquals(List.of(new PathMiddle.NextHopOf("md-1", "198.18.0.11", null, false)), found.nextHops());
+        assertEquals(List.of(), found.links());
+    }
 }
