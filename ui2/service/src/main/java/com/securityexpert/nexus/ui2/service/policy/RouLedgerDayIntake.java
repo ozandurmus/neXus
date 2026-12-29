@@ -361,13 +361,25 @@ public class RouLedgerDayIntake {
             CoverageRecompute recompute = coverage;
             if (recompute != null) {
                 try { recompute.recomputeDay(uploader, policyId, day); recomputed = true; }
-                catch (RuntimeException failure) { LOG.log(System.Logger.Level.WARNING, "[ROU_LEDGER_INTAKE] coverage recompute failed (" + failure.getClass().getSimpleName() + ")"); }
+                catch (RuntimeException failure) {
+                    LOG.log(System.Logger.Level.WARNING, "[ROU_LEDGER_INTAKE] coverage recompute failed (" + failure.getClass().getSimpleName() + ")");
+                    clearCoverage(uploader, policyId, day);
+                }
             }
         }
         boolean keepsId = outcome == UploadOutcome.ACCEPTED || outcome == UploadOutcome.SUPERSEDED || outcome == UploadOutcome.ALREADY_INGESTED;
         return new Result(Outcome.valueOf(outcome.name()), keepsId ? stored.uploadId() : null, day, rows, attributed, unattributable, notInSnapshot, 0,
             Map.copyOf(invalid), gateways.size(), covered.unresolvedValues(), covered.notEnrolledValues(), facts, recomputed, outcome.name(),
             valueSets != null && (outcome == UploadOutcome.ACCEPTED || outcome == UploadOutcome.SUPERSEDED));
+    }
+
+    /**
+     * A day whose words could not be recomputed has no word at all (not computed), never one that rested on the uploads as they were before:
+     * a superseded or a further file changed them. The stored upload is untouched.
+     */
+    private void clearCoverage(String actor, String scope, LocalDate day) {
+        try { repository.replaceCoverage(actor, scope, day, List.of()); }
+        catch (RuntimeException failure) { LOG.log(System.Logger.Level.WARNING, "[ROU_LEDGER_INTAKE] coverage clear failed (" + failure.getClass().getSimpleName() + ")"); }
     }
 
     /**

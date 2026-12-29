@@ -157,7 +157,9 @@ final class InMemoryRouLedger implements RouLedgerRepository {
     }
     @Override public List<GatewayAlias> aliases(String scope) { return aliases.stream().filter(a -> a.scope().equals(scope)).toList(); }
 
-    @Override public void replaceCoverage(String actor, String scope, LocalDate day, List<CoverageRow> rows) { throw new UnsupportedOperationException(); }
+    /** The scope@day of every replaceCoverage call, with the number of rows written. */
+    final List<String> coverageReplaced = new ArrayList<>();
+    @Override public void replaceCoverage(String actor, String scope, LocalDate day, List<CoverageRow> rows) { coverageReplaced.add(scope + "@" + day + ":" + rows.size()); }
     @Override public List<CoverageRow> coverage(String scope, String ruleKey) { throw new UnsupportedOperationException(); }
     /** Coverage seeded by a test, per scope; the summary folds it the way the database read does. */
     final Map<String, List<CoverageRow>> seededCoverage = new LinkedHashMap<>();

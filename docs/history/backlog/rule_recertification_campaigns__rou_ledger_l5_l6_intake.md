@@ -10,3 +10,5 @@ Several files of one day (PO 2026-12-02, lane G1568): a day export larger than o
 2026-12-24 backlog truth: waits for nobody (can be developed now). Found open on 2026-12-24: tests name ROU-L2..L9, but RouCoverageService.recomputeDay has no production caller (no CoverageRecompute bean, setCoverageRecompute is never set), so uploaded days get no coverage words outside tests.
 
 2026-12-29 backlog truth audit: PARTLY. Missing: Nothing in production calls `setCoverageRecompute`, so uploaded days get no coverage words. On main: RouLedgerDayIntake, RouCoverageService, RouCoverageServiceTest. See docs/reference/BACKLOG_TRUTH_AUDIT_2026_12_29.md.
+
+2026-12-29 coverage recompute wired into production (day intake and upload delete); ROU-L4, L5, L8, L9 tested through the booted service. A failed recompute leaves the day with no word. Open: days uploaded before this change get words only when the day is uploaded again with changed content, superseded or a file of it deleted (an identical file answers ALREADY_INGESTED); Check Point log track values are not yet recorded, so logged Check Point rules read LOG_UNKNOWN. Waits for real-environment validation.

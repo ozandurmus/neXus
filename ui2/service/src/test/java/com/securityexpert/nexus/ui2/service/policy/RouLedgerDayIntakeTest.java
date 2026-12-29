@@ -346,6 +346,8 @@ class RouLedgerDayIntakeTest {
         var result = ingest(standardDay(D1, 5, 3));
         assertEquals(Outcome.ACCEPTED, result.outcome()); assertFalse(result.coverageRecomputed()); assertTrue(result.identityFactsRecorded());
         assertEquals(1, ledger.uploads.size());
+        // Not computed: the day is left with no word, never with one that rested on the uploads as they were before.
+        assertEquals(List.of(POLICY + "@" + D1 + ":0"), ledger.coverageReplaced);
     }
 
     // ---- ROU-L6: the rule key is the stable identity
