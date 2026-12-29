@@ -109,11 +109,7 @@ public final class PanRunDriver implements VendorDriver {
             lock(batch);
             Map<PanRulebase.Position, List<PanRule>> candidate = readAll(group, PanRuleChangeClient.View.CANDIDATE);
             Map<PanRulebase.Position, List<PanRule>> running = readAll(group, PanRuleChangeClient.View.RUNNING);
-            for (PanRulebase.Position position : PanRulebase.Position.values()) {
-                if (!PanRuleState.seen(candidate.get(position)).equals(PanRuleState.seen(running.get(position)))) {
-                    throw abandonLock(batch, "DEVICE_GROUP_PENDING_CHANGES");
-                }
-            }
+            sayPending(candidate, running);
             List<RuleCopies.RuleCopy> selected = select(batch, candidate);
             if (selected.isEmpty()) {
                 frame.note("no rule of this batch is left to change");
@@ -170,7 +166,7 @@ public final class PanRunDriver implements VendorDriver {
                 List<RuleCopies.RuleCopy> back = inState(batch, stored.get().copies(), RuleStatus.TAKEN_BACK);
                 Map<PanRulebase.Position, List<PanRule>> candidate =
                         readAll(batch.targetName(), PanRuleChangeClient.View.CANDIDATE);
-                if (!proves(stored.get(), candidate, back, true, false)) {
+                if (!proves(stored.get(), candidate, back, true)) {
                     throw RunStop.stopped("CANDIDATE_DIFFERS");
                 }
                 frame.note("the candidate is as it was before the batch");
@@ -239,10 +235,10 @@ public final class PanRunDriver implements VendorDriver {
                 ChangeLedger.Outcome outcome = commit.get().outcome().orElse(ChangeLedger.Outcome.UNCLEAR);
                 if (outcome == ChangeLedger.Outcome.ACCEPTED) {
                     Commit end = follow(group, new PanJobId(commit.get().detail()));
-                    committed = end == Commit.SUCCEEDED && proveRunning(batch, stored.get(), written);
+                    committed = end == Commit.SUCCEEDED && proveRunning(batch, stored.get(), written, candidate);
                     proven &= end == Commit.FAILED || committed;
                 } else if (outcome == ChangeLedger.Outcome.UNCLEAR) {
-                    committed = proveRunning(batch, stored.get(), written);
+                    committed = proveRunning(batch, stored.get(), written, candidate);
                     proven &= committed;
                 }
             }
@@ -309,27 +305,37 @@ public final class PanRunDriver implements VendorDriver {
             }
         }
 
-        /** Step 1. */
+        /**
+         * Step 1. Pending changes are read and noted and stop nothing: somebody always has uncommitted work on a manager
+         * ({@code PO_DECISION_RECORD_2026_12_29_PAN_PENDING_WORK_DOES_NOT_STOP}).
+         */
         private void checkBeforeLock(String group) {
-            boolean pending = need(frame.read("ask for pending changes", "",
-                    () -> reply(client.pendingChanges(session))));
-            frame.note("the manager says pending changes: " + (pending ? "yes" : "no"));
-            PanChangeSummary summary = need(frame.read("ask which device groups have pending changes", "",
-                    () -> shaped("change summary", client.changeSummary(session, pending))));
-            if (summary.deviceGroups().contains(group)) {
-                throw RunStop.stopped("DEVICE_GROUP_PENDING_CHANGES");
+            Reply<Boolean> pending = frame.read("ask for pending changes", "",
+                    () -> reply(client.pendingChanges(session)));
+            if (pending instanceof Reply.NotSent<Boolean> notSent) {
+                throw RunStop.stopped(notSent.reason());
             }
-            if (summary.administrators().map(names -> names.contains(session.account())).orElse(false)) {
-                throw RunStop.stopped("OWN_PENDING_CHANGES");
-            }
-            if (pending && summary.administrators().isEmpty()) {
-                throw RunStop.stopped("PENDING_CHANGES_OF_UNKNOWN_ADMINISTRATOR");
-            }
+            frame.note("the manager says pending changes: " + (pending instanceof Reply.Accepted<Boolean> answer
+                    ? answer.value() ? "yes" : "no" : "unknown"));
             if (locks(group, true).stream().anyMatch(lock -> covers(lock, group))) {
                 throw RunStop.stopped("COMMIT_LOCKED");
             }
             if (locks(group, false).stream().anyMatch(lock -> covers(lock, group))) {
                 throw RunStop.stopped("CONFIG_LOCKED");
+            }
+        }
+
+        /** Step 3: what of the group is not committed, in counts only. It stops nothing. */
+        private void sayPending(Map<PanRulebase.Position, List<PanRule>> candidate,
+                Map<PanRulebase.Position, List<PanRule>> running) {
+            PanRuleState.Differences open = Arrays.stream(PanRulebase.Position.values())
+                    .map(p -> PanRuleState.differences(PanRuleState.seen(running.get(p)),
+                            PanRuleState.seen(candidate.get(p))))
+                    .reduce(new PanRuleState.Differences(0, 0, 0, 0), PanRuleState.Differences::plus);
+            if (open.total() > 0) {
+                frame.note("not committed in this device group before the job: " + open.changed() + " rules changed, "
+                        + open.added() + " added, " + open.removed() + " removed, " + open.moved()
+                        + " moved; uncommitted work of this job's account in this group goes along with the commit");
             }
         }
 
@@ -601,7 +607,8 @@ public final class PanRunDriver implements VendorDriver {
         private void commitAndProve(ApprovedBatch batch, RuleCopies.Stored stored, List<RuleCopies.RuleCopy> written) {
             String group = batch.targetName();
             status(batch, BatchStatus.PROVING_CANDIDATE);
-            if (!proves(stored, readAll(group, PanRuleChangeClient.View.CANDIDATE), written, false, false)) {
+            Map<PanRulebase.Position, List<PanRule>> candidate = readAll(group, PanRuleChangeClient.View.CANDIDATE);
+            if (!proves(stored, candidate, written, false)) {
                 throw RunStop.stopped("CANDIDATE_DIFFERS");
             }
             frame.note("candidate proven: " + written.size() + " rules as wanted, nothing else differs");
@@ -625,7 +632,7 @@ public final class PanRunDriver implements VendorDriver {
                     throw RunStop.unclear("COMMIT_END_NOT_SEEN");
                 }
                 case SUCCEEDED -> {
-                    if (!proveRunning(batch, stored, written)) {
+                    if (!proveRunning(batch, stored, written, candidate)) {
                         throw RunStop.unclear("RUNNING_DIFFERS");
                     }
                 }
@@ -662,9 +669,13 @@ public final class PanRunDriver implements VendorDriver {
             }
         }
 
-        /** Step 7: each rule the running configuration proves is PROVEN, every other one UNCLEAR. */
+        /**
+         * Step 7: each rule the running configuration proves is PROVEN, every other one UNCLEAR.
+         *
+         * @param candidate the candidate that holds the job's writes
+         */
         private boolean proveRunning(ApprovedBatch batch, RuleCopies.Stored stored,
-                List<RuleCopies.RuleCopy> written) {
+                List<RuleCopies.RuleCopy> written, Map<PanRulebase.Position, List<PanRule>> candidate) {
             status(batch, BatchStatus.PROVING_RUNNING);
             Map<PanRulebase.Position, List<PanRule>> running = new LinkedHashMap<>();
             for (PanRulebase.Position position : PanRulebase.Position.values()) {
@@ -688,9 +699,23 @@ public final class PanRunDriver implements VendorDriver {
                 }
                 all &= done;
             }
-            boolean rest = proves(stored, running, written, false, true);
+            boolean rest = true;
+            boolean openBefore = false;
+            int wentAlong = 0;
+            for (RuleCopies.Baseline baseline : stored.baselines()) {
+                PanRulebase.Position position = position(baseline.rulebase());
+                Optional<Integer> others = PanRuleState.runningRest(action, running.get(position), baseline,
+                        candidate.get(position), written.stream()
+                                .filter(c -> c.rulebase().equals(baseline.rulebase())).toList());
+                rest &= others.isPresent();
+                wentAlong += others.orElse(0);
+                openBefore |= !baseline.candidate().equals(baseline.running());
+            }
             frame.note(all && rest ? "running configuration proven for " + written.size() + " rules"
                     : "the running configuration is not as expected");
+            if (all && rest && (openBefore || wentAlong > 0)) {
+                frame.note("other rules that went along with the commit: " + wentAlong);
+            }
             return all && rest;
         }
 
@@ -704,21 +729,18 @@ public final class PanRunDriver implements VendorDriver {
         }
 
         /**
-         * The wanted state of the changed rules (not asked of the running view, which {@link #proveRunning} asks rule by
-         * rule) and an unchanged rest, in both rulebases.
+         * The candidate proof: the wanted state of the changed rules and, in both rulebases, everything else as it was in
+         * the candidate before the first write.
          */
         private boolean proves(RuleCopies.Stored stored, Map<PanRulebase.Position, List<PanRule>> now,
-                List<RuleCopies.RuleCopy> changed, boolean takeBack, boolean running) {
+                List<RuleCopies.RuleCopy> changed, boolean takeBack) {
             for (RuleCopies.Baseline baseline : stored.baselines()) {
                 List<PanRule> rules = now.get(position(baseline.rulebase()));
                 List<RuleCopies.RuleCopy> here = changed.stream()
                         .filter(c -> c.rulebase().equals(baseline.rulebase())).toList();
-                if (!running && !here.stream().allMatch(copy -> PanRuleState.done(action, takeBack,
-                        PanRuleState.find(rules, copy.ruleName()), copy, wantedText(copy, takeBack)))) {
-                    return false;
-                }
-                if (!PanRuleState.restUnchanged(action, takeBack, rules,
-                        running ? baseline.running() : baseline.candidate(), here)) {
+                if (!here.stream().allMatch(copy -> PanRuleState.done(action, takeBack,
+                        PanRuleState.find(rules, copy.ruleName()), copy, wantedText(copy, takeBack)))
+                        || !PanRuleState.restUnchanged(action, takeBack, rules, baseline.candidate(), here)) {
                     return false;
                 }
             }

@@ -26,13 +26,15 @@ final class PolicyChunkStore {
         try (var parser = mapper.getFactory().createParser(value)) {
             if (parser.nextToken() != com.fasterxml.jackson.core.JsonToken.START_OBJECT)
                 throw new IllegalStateException("POLICY_INVENTORY_INVALID");
+            boolean objectsSeen = false;
             while (parser.nextToken() != com.fasterxml.jackson.core.JsonToken.END_OBJECT) {
                 if (parser.currentToken() != com.fasterxml.jackson.core.JsonToken.FIELD_NAME)
                     throw new IllegalStateException("POLICY_INVENTORY_INVALID");
                 String field = parser.currentName(); parser.nextToken();
                 if (field.equals("objects")) {
-                    if (parser.currentToken() != com.fasterxml.jackson.core.JsonToken.START_ARRAY)
+                    if (objectsSeen || parser.currentToken() != com.fasterxml.jackson.core.JsonToken.START_ARRAY)
                         throw new IllegalStateException("POLICY_INVENTORY_INVALID");
+                    objectsSeen = true;
                     parser.skipChildren();
                 }
                 else metadata.set(field, mapper.readTree(parser));
@@ -54,6 +56,7 @@ final class PolicyChunkStore {
 
     Manifest write(String source, String domain, String type, String kind, String value, String actor) {
         for (String parameter : new String[]{source, domain, type, kind, actor}) requireBounded(PolicyJsonWrite.bytes(parameter));
+        requireWellFormed(value);
         String generation = UUID.randomUUID().toString();
         int ordinal = 0;
         for (int start = 0; start < value.length();) {
@@ -72,6 +75,12 @@ final class PolicyChunkStore {
             start = end;
         }
         return new Manifest(generation, ordinal);
+    }
+
+    /** UTF-8 has no form for an unpaired surrogate: it would be stored as '?' and read back as different text. */
+    private static void requireWellFormed(String value) {
+        if (value.codePoints().anyMatch(point -> point >= Character.MIN_SURROGATE && point <= Character.MAX_SURROGATE))
+            throw new IllegalStateException("POLICY_CHUNK_INVALID");
     }
 
     Reader reader(String source, String domain, String type, String kind, Manifest manifest) {

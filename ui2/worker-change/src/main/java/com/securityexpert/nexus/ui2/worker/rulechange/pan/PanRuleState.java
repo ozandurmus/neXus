@@ -4,10 +4,13 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.stream.Collectors;
@@ -146,6 +149,233 @@ final class PanRuleState {
         }
         order.removeAll(names);
         return was.equals(order) && changed.stream().allMatch(copy -> between(now, copy));
+    }
+
+    /** How one rulebase differs from an earlier one, by rule name. A rule that changed and moved counts as changed. */
+    record Differences(int changed, int added, int removed, int moved) {
+        int total() {
+            return changed + added + removed + moved;
+        }
+
+        Differences plus(Differences other) {
+            return new Differences(changed + other.changed, added + other.added, removed + other.removed,
+                    moved + other.moved);
+        }
+    }
+
+    static Differences differences(List<RuleCopies.Seen> from, List<RuleCopies.Seen> to) {
+        Map<String, RuleCopies.Seen> was = byName(from);
+        Map<String, RuleCopies.Seen> is = byName(to);
+        // Only rules that are the same in both say what moved.
+        Set<String> unmoved = new HashSet<>(commonOrder(
+                from.stream().filter(rule -> rule.equals(is.get(rule.name()))).toList(), to));
+        int changed = 0;
+        int added = 0;
+        int moved = 0;
+        for (RuleCopies.Seen rule : to) {
+            RuleCopies.Seen old = was.get(rule.name());
+            if (old == null) {
+                added++;
+            } else if (!old.equals(rule)) {
+                changed++;
+            } else if (!unmoved.contains(rule.name())) {
+                moved++;
+            }
+        }
+        int removed = (int) from.stream().filter(rule -> !is.containsKey(rule.name())).count();
+        return new Differences(changed, added, removed, moved);
+    }
+
+    /**
+     * The proof of the running rulebase after the commit, when others may have work that was not committed before the job
+     * ({@code PO_DECISION_RECORD_2026_12_29_PAN_PENDING_WORK_DOES_NOT_STOP}). The changed rules themselves are asked rule by
+     * rule with {@link #done}. Everything else has to be explained by the running or by the candidate rulebase as they were
+     * before the job's first write: each rule's text is the one of either, a rule both held is still there, and each rule
+     * stands where either had it. A part of the earlier work may go along with the commit; nothing else may differ. A rule
+     * the job created is in neither, so it has to stand next to the neighbour the proven candidate shows.
+     *
+     * @param candidate the candidate after the writes
+     * @return how many other rules differ from the running rulebase before the job, that is, went along with the commit;
+     *         empty when something differs that neither earlier view explains
+     */
+    static Optional<Integer> runningRest(ApprovedJobs.Action action, List<PanRule> now, RuleCopies.Baseline baseline,
+            List<PanRule> candidate, List<RuleCopies.RuleCopy> written) {
+        Set<String> ours = written.stream().map(RuleCopies.RuleCopy::ruleName).collect(Collectors.toSet());
+        Set<String> gone = removes(action, false) ? ours : Set.of();
+        Set<String> created = adds(action, false) ? ours : Set.of();
+        List<RuleCopies.Seen> running = without(baseline.running(), gone);
+        List<RuleCopies.Seen> approved = without(baseline.candidate(), gone);
+        List<RuleCopies.Seen> is = seen(now);
+
+        Map<String, RuleCopies.Seen> was = byName(running);
+        Map<String, RuleCopies.Seen> pending = byName(approved);
+        Map<String, RuleCopies.Seen> present = byName(is);
+        if (present.size() != is.size()
+                || was.keySet().stream().anyMatch(name -> pending.containsKey(name) && !present.containsKey(name))) {
+            return Optional.empty();
+        }
+        for (RuleCopies.Seen rule : is) {
+            if (!ours.contains(rule.name()) && !rule.equals(was.get(rule.name()))
+                    && !rule.equals(pending.get(rule.name()))) {
+                return Optional.empty();
+            }
+        }
+        if (!created.isEmpty() && !besideNeighbours(names(seen(candidate)), names(is), created)) {
+            return Optional.empty();
+        }
+        if (!placed(without(running, created), without(approved, created), names(without(is, created)))) {
+            return Optional.empty();
+        }
+        return Optional.of(differences(without(running, ours), without(is, ours)).total());
+    }
+
+    /** Whether each rule of {@code is} stands where one of the two earlier views had it. */
+    private static boolean placed(List<RuleCopies.Seen> running, List<RuleCopies.Seen> approved, List<String> is) {
+        // The anchors are the rules that no pending work moved; every other rule stands in a gap between two of them.
+        List<String> anchors = commonOrder(running, approved);
+        Set<String> anchored = new HashSet<>(anchors);
+        if (!is.stream().filter(anchored::contains).toList().equals(anchors)) {
+            return false;
+        }
+        List<Places> earlier = List.of(Places.of(names(running), anchored), Places.of(names(approved), anchored));
+        Places here = Places.of(is, anchored);
+        Map<Integer, List<String>> gaps = new LinkedHashMap<>();
+        for (String name : is) {
+            if (anchored.contains(name)) {
+                continue;
+            }
+            int gap = here.gap().get(name);
+            if (earlier.stream().noneMatch(view -> view.in(name, gap))) {
+                return false;
+            }
+            gaps.computeIfAbsent(gap, ignored -> new ArrayList<>()).add(name);
+        }
+        for (List<String> gap : gaps.values()) {
+            for (int first = 0; first < gap.size(); first++) {
+                for (int second = first + 1; second < gap.size(); second++) {
+                    String above = gap.get(first);
+                    String below = gap.get(second);
+                    if (earlier.stream().anyMatch(view -> view.holds(above, below))
+                            && earlier.stream().noneMatch(view -> view.ordered(above, below))) {
+                        return false;
+                    }
+                }
+            }
+        }
+        return true;
+    }
+
+    /**
+     * A created rule was moved next to one rule, so in {@code is} the nearest rule above it or the nearest below it is the
+     * one of the candidate, counted over the rules that are there. The created rules keep their order.
+     */
+    private static boolean besideNeighbours(List<String> candidate, List<String> is, Set<String> created) {
+        Set<String> there = new HashSet<>(is);
+        List<String> proven = candidate.stream().filter(there::contains).toList();
+        if (!is.stream().filter(created::contains).toList()
+                .equals(proven.stream().filter(created::contains).toList())) {
+            return false;
+        }
+        Map<String, String> above = nearest(proven, created);
+        Map<String, String> below = nearest(proven.reversed(), created);
+        Map<String, String> aboveNow = nearest(is, created);
+        Map<String, String> belowNow = nearest(is.reversed(), created);
+        return is.stream().filter(created::contains)
+                .allMatch(name -> Objects.equals(above.get(name), aboveNow.get(name))
+                        || Objects.equals(below.get(name), belowNow.get(name)));
+    }
+
+    /** For each created rule, the last rule before it that the job did not create; no entry when there is none. */
+    private static Map<String, String> nearest(List<String> order, Set<String> created) {
+        Map<String, String> nearest = new HashMap<>();
+        String last = null;
+        for (String name : order) {
+            if (!created.contains(name)) {
+                last = name;
+            } else if (last != null) {
+                nearest.put(name, last);
+            }
+        }
+        return nearest;
+    }
+
+    /** Where each rule of one view stands: its index, and how many anchors are above it. */
+    private record Places(Map<String, Integer> index, Map<String, Integer> gap) {
+        static Places of(List<String> order, Set<String> anchored) {
+            Map<String, Integer> index = new HashMap<>();
+            Map<String, Integer> gap = new HashMap<>();
+            int above = 0;
+            for (String name : order) {
+                index.put(name, index.size());
+                gap.put(name, above);
+                if (anchored.contains(name)) {
+                    above++;
+                }
+            }
+            return new Places(index, gap);
+        }
+
+        boolean in(String name, int at) {
+            return Integer.valueOf(at).equals(gap.get(name));
+        }
+
+        boolean holds(String first, String second) {
+            return index.containsKey(first) && index.containsKey(second);
+        }
+
+        boolean ordered(String first, String second) {
+            return holds(first, second) && index.get(first) < index.get(second);
+        }
+    }
+
+    /** The longest run of names that both views hold in the same order (names are unique in a rulebase). */
+    private static List<String> commonOrder(List<RuleCopies.Seen> from, List<RuleCopies.Seen> to) {
+        Map<String, Integer> at = new HashMap<>();
+        for (RuleCopies.Seen rule : to) {
+            at.put(rule.name(), at.size());
+        }
+        List<String> common = names(from).stream().filter(at::containsKey).toList();
+        // The longest increasing run of the places in "to".
+        int[] ends = new int[common.size()];
+        int[] previous = new int[common.size()];
+        int length = 0;
+        for (int i = 0; i < common.size(); i++) {
+            int place = at.get(common.get(i));
+            int low = 0;
+            int high = length;
+            while (low < high) {
+                int middle = (low + high) >>> 1;
+                if (at.get(common.get(ends[middle])) < place) {
+                    low = middle + 1;
+                } else {
+                    high = middle;
+                }
+            }
+            previous[i] = low == 0 ? -1 : ends[low - 1];
+            ends[low] = i;
+            if (low == length) {
+                length++;
+            }
+        }
+        String[] run = new String[length];
+        for (int i = length == 0 ? -1 : ends[length - 1], left = length; i >= 0; i = previous[i]) {
+            run[--left] = common.get(i);
+        }
+        return List.of(run);
+    }
+
+    private static List<String> names(List<RuleCopies.Seen> rules) {
+        return rules.stream().map(RuleCopies.Seen::name).toList();
+    }
+
+    private static Map<String, RuleCopies.Seen> byName(List<RuleCopies.Seen> rules) {
+        Map<String, RuleCopies.Seen> byName = new HashMap<>();
+        rules.forEach(rule -> byName.put(rule.name(), rule));
+        return byName;
+    }
+
+    private static List<RuleCopies.Seen> without(List<RuleCopies.Seen> rules, Set<String> names) {
+        return rules.stream().filter(rule -> !names.contains(rule.name())).toList();
     }
 
     /** Whether the rule stands between the staying neighbours its copy names. */

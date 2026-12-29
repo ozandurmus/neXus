@@ -28,7 +28,7 @@ group from one without rules, so only that refusal keeps a create again from wri
 | Lost answer before the change | `anAnswerLostBeforeAnyRuleWriteStaysUnclearAndKeepsTheLock` (every write, take back included); lock and unlock: `aLostAnswerOnTheLockOrItsRemovalIsSettledByReadingTheLocks`; commit: `aLostAnswerToTheCommitIsUnclearAndKeepsTheLock` | `anAnswerLostBeforeAnyRuleWriteStaysUnclearAndOurSessionIsDiscarded`; publish: `aPublishWithoutAClearEndStopsEveryFollowingDomain`; discard: `aDiscardWithoutAnAnswerIsUnclearAndNeverSentAgain` |
 | Lost answer after the change | `anAnswerLostAfterAnyRuleWriteIsSettledByAReadAndNeverSentAgain`, `aMoveProvenByAReadLeavesNothingUnsettled`; lock, unlock and commit: as above | `anAnswerLostAfterAnyRuleWriteIsProvenByAReadWhereAReadCan` (a create cannot: its UID is in the answer only); publish and discard: as above |
 | Crash at every ledger row | `aCrashAtAnyLedgerRowSendsNothingAgainAndClaimsNothingUnproven` (four actions, two batches, commit again, four take backs) | `aCrashAtAnyLedgerRowSendsNothingAgainAndClaimsNothingUnproven` (four actions, failed publish with discard, two domains) |
-| Foreign lock | `aForeignLockOrPendingChangeStopsBeforeAnyWriteAndLeavesNoLockOfOurs`, `aForeignLockThatAppearsAfterOursRemovesOursAgainAndChangesNoRule` | `aLockedAChangedAndAReplacedRuleAreSkippedByName`, `aLockThatAppearsBetweenOurReadAndOurWriteIsARefusalOfThatRuleOnly` |
+| Foreign lock | `aForeignLockStopsBeforeAnyWriteAndLeavesNoLockOfOurs`, `aForeignLockThatAppearsAfterOursRemovesOursAgainAndChangesNoRule` | `aLockedAChangedAndAReplacedRuleAreSkippedByName`, `aLockThatAppearsBetweenOurReadAndOurWriteIsARefusalOfThatRuleOnly` |
 | Foreign change during the lock | `aForeignChangeOrMoveDuringTheRunStopsBeforeTheCommit` | `aRuleChangedWhileTheJobHoldsOtherRulesIsSkipped` |
 | Name now owned by another UUID | `aNameNowOwnedByAnotherUuidAndAChangedRuleAreSkippedByName`, `aCreateAgainOfANameThatAnotherRuleNowHasIsSkipped`, third case of `aForeignChangeOrMoveDuringTheRunStopsBeforeTheCommit` (see open item 1) | `aLockedAChangedAndAReplacedRuleAreSkippedByName` (rules are found by UID) |
 | Failed commit / publish | `aFailedCommitWaitsForAPersonAndCommitAgainFinishes` | `aFailedPublishIsDiscardedAndProvenGone` |
@@ -41,6 +41,14 @@ group from one without rules, so only that refusal keeps a create again from wri
 | Delete of a rule that was enabled again | `aRuleThatWasEnabledAgainIsNotDeleted`, `aRuleEnabledAgainByOurOwnJobIsNotDeletedByTheFollowUpOfItsDisable` | `aRuleThatWasEnabledAgainIsNotDeleted` |
 
 No point is missing.
+
+2026-12-29 (`PO_DECISION_RECORD_2026_12_29_PAN_PENDING_WORK_DOES_NOT_STOP.md`, `PanRunDriverTest`): uncommitted work in
+another device group, in the same group and of the job's own account stops no action (`aJobEndsDoneBesideUncommittedWork`);
+a running rulebase that neither view before the job explains is `RUNNING_DIFFERS`
+(`aDifferenceInRunningThatNeitherEarlierViewExplainsIsNeverProven`); a take back keeps the work of others
+(`takeBackBesideUncommittedWorkOfOthersKeepsItAndLeavesTheCandidateAsBefore`). The "pending change" half of the foreign lock
+row no longer applies to Palo Alto; its test is now `aForeignLockStopsBeforeAnyWriteAndLeavesNoLockOfOurs`. Simulator only:
+what a real partial commit takes of others' work stays unmeasured (section 10 point 4).
 
 ## Measured on the real manager
 

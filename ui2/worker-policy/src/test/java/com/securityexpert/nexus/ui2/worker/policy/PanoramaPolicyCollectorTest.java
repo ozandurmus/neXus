@@ -846,4 +846,175 @@ class PanoramaPolicyCollectorTest {
         assertTrue(sent.stream().noneMatch(s -> "config".equals(s.type())));
     }
 
+    // ------------------------------------------------------------------------------------------------------------
+    // One sign-in per firewall and run: the key is shared by the virtual systems of that firewall and wiped at the end.
+
+    private static final String PARENT = "Synthetic parent", CHILD = "Synthetic child";
+
+    /** Answers each request by its kind; a member is "serial/vsys" and serial synthetic-member-0N is device-N. */
+    private final class Fleet {
+        final Map<String, List<String>> groups = new LinkedHashMap<>(Map.of(PARENT, List.of()));
+        final List<String> signIns = new ArrayList<>(), hitReads = new ArrayList<>();
+        final List<char[]> keys = new ArrayList<>();
+        final Deque<String> refs = new ArrayDeque<>();
+        /** Hit reads (by vsys) answered with a refused key, and whether the refusal is an HTTP status or a PAN code. */
+        final Set<String> refused = new HashSet<>();
+        int refusedStatus = 403;
+        boolean failFirstSignIn;
+
+        Fleet(List<String> parent, List<String> child) { groups.put(PARENT, parent); groups.put(CHILD, child); }
+
+        PanoramaPolicyCollector collector() throws Exception {
+            var config = responses();
+            GateRegistryPort signed = key -> gates.findByCanonicalKey(key).stream().map(r -> r.gateId().equals("pan_policy_rule_hit_count")
+                    ? new GateRow(r.gateId(), r.vendor(), r.platformRoleScope(), r.shellContext(), r.transportKind(), r.canonicalCommandKey(),
+                        r.actionClass(), SignOffState.SIGNED_OFF, r.timeoutS(), r.retryRule(), r.maxFrequency(), r.sessionReuseRule(),
+                        r.unsupportedBehaviorRef(), r.secretOutputRisk(), r.safeTelemetryFields(), r.sourceDocumentPointer()) : r).toList();
+            StringBuilder listed = new StringBuilder("<devicegroups>");
+            for (String group : List.of(PARENT, CHILD)) {
+                listed.append("<entry name='").append(group).append("'><devices>");
+                Map<String, List<String>> bySerial = new LinkedHashMap<>();
+                for (String member : groups.get(group))
+                    bySerial.computeIfAbsent(member.split("/")[0], k -> new ArrayList<>()).add(member.split("/")[1]);
+                bySerial.forEach((serial, contexts) -> {
+                    listed.append("<entry name='").append(serial).append("'><vsys>");
+                    contexts.forEach(c -> listed.append("<entry name='").append(c).append("'/>"));
+                    listed.append("</vsys></entry>");
+                });
+                listed.append("</devices></entry>");
+            }
+            listed.append("</devicegroups>");
+            reset(repository);
+            when(repository.panTargets(anyString(), anyString(), anyString(), anyString(), anyString())).thenAnswer(call -> {
+                String serial = call.getArgument(2), context = call.getArgument(3);
+                return List.of(new PolicySnapshot.Target("device-" + serial.substring(serial.length() - 1), "FW-TANGO-04", context, "UNKNOWN"));
+            });
+            when(repository.panFirewall(anyString())).thenAnswer(call -> Optional.of(new PolicyCollectionRepository.FirewallEndpoint(
+                    "192.0.2." + (20 + Integer.parseInt(((String) call.getArgument(0)).substring("device-".length()))),
+                    refs.isEmpty() ? "synthetic-ref" : refs.poll())));
+            when(repository.beginDomain(anyString(), anyString(), anyBoolean())).thenReturn(true);
+            var transport = mock(DeviceTransport.class);
+            var panoramaKey = new java.util.concurrent.atomic.AtomicBoolean();
+            doAnswer(call -> {
+                var target = (ApiTarget) call.getArgument(0);
+                XmlApiSpec spec = call.getArgument(1);
+                String cmd = spec.formParams().getOrDefault("cmd", ""), xpath = spec.formParams().get("xpath");
+                int status = 200;
+                String reply;
+                if ("keygen".equals(spec.type())) {
+                    if (!panoramaKey.compareAndSet(false, true)) signIns.add(target.baseUrl());
+                    reply = failFirstSignIn && signIns.size() == 1 ? "<response status='error' code='403'/>" : success("<key>synthetic-key</key>");
+                } else if (cmd.startsWith("<show><rule-hit-count>")) {
+                    var name = java.util.regex.Pattern.compile("<vsys-name><entry name='([^']+)'").matcher(cmd);
+                    assertTrue(name.find());
+                    String vsys = name.group(1);
+                    hitReads.add(target.baseUrl() + " " + vsys);
+                    if (refused.contains(vsys)) status = refusedStatus;
+                    reply = refused.contains(vsys) ? "<response status='error' code='403'/>"
+                            : success("<rule-hit-count><vsys><entry name='" + vsys + "'><rule-base><entry name='security'><rules>"
+                                + "<entry name='Synthetic child pre'><hit-count>5</hit-count><last-hit-timestamp>100</last-hit-timestamp></entry>"
+                                + "</rules></entry></rule-base></entry></vsys></rule-hit-count>");
+                } else if (xpath != null) {
+                    reply = "/config/shared".equals(xpath) ? config.get(3) : config.get(xpath.contains(PARENT) ? 4 : 5);
+                } else reply = cmd.contains("devicegroups") ? success(listed.toString()) : config.get(2);
+                @SuppressWarnings("unchecked") var handler = (XmlApiStreamHandler<Element>) call.getArgument(3);
+                return new XmlApiStreamOutcome.Completed<>(status, handler.handle(new ByteArrayInputStream(reply.getBytes(StandardCharsets.UTF_8))));
+            }).when(transport).xmlApiCallStreaming(any(), any(), any(), any());
+            var collector = new PanoramaPolicyCollector(transport, signed,
+                    ref -> new PanCredentialMaterial("synthetic-user", "synthetic-password".toCharArray()), repository);
+            collector.firewallKeyIssued = keys::add;
+            return collector;
+        }
+
+        void assertKeysWiped(int issued) {
+            assertEquals(issued, keys.size());
+            for (char[] key : keys) assertArrayEquals(new char[key.length], key);
+        }
+    }
+
+    private static final String ONE = "synthetic-member-01/", TWO = "synthetic-member-02/";
+
+    private static PolicySnapshot.HitCounts childPreHits(List<PolicySnapshot> snapshots) {
+        return snapshots.stream().filter(s -> s.metadata().containerName().equals(CHILD))
+                .flatMap(s -> s.sections().stream()).flatMap(s -> s.rules().stream())
+                .filter(r -> r.uuid().equals("uuid-03")).findFirst().orElseThrow().hitCounts();
+    }
+
+    @Test void threeVirtualSystemsOfOneFirewallShareOneSignIn() throws Exception {
+        var fleet = new Fleet(List.of(), List.of(ONE + "vsys1", ONE + "vsys2", ONE + "vsys3"));
+        var snapshots = fleet.collector().collect(run, scope, () -> true);
+        assertEquals(List.of("192.0.2.21"), fleet.signIns);
+        assertEquals(List.of("192.0.2.21 vsys1", "192.0.2.21 vsys2", "192.0.2.21 vsys3"), fleet.hitReads);
+        assertEquals(15L, childPreHits(snapshots).hits());
+        assertEquals(3, childPreHits(snapshots).firewalls().size());
+        fleet.assertKeysWiped(1);
+    }
+
+    @Test void everyFirewallSignsInOnItsOwn() throws Exception {
+        var fleet = new Fleet(List.of(), List.of(ONE + "vsys1", TWO + "vsys1"));
+        var snapshots = fleet.collector().collect(run, scope, () -> true);
+        assertEquals(List.of("192.0.2.21", "192.0.2.22"), fleet.signIns);
+        assertEquals(10L, childPreHits(snapshots).hits());
+        fleet.assertKeysWiped(2);
+    }
+
+    @Test void deviceGroupsThatShareAFirewallShareItsSignIn() throws Exception {
+        var fleet = new Fleet(List.of(ONE + "vsys1"), List.of(ONE + "vsys2"));
+        fleet.collector().collect(run, scope, () -> true);
+        assertEquals(List.of("192.0.2.21"), fleet.signIns);
+        assertEquals(2, fleet.hitReads.size());
+        fleet.assertKeysWiped(1);
+    }
+
+    @Test void aDifferentCredentialReferenceSignsInOnItsOwn() throws Exception {
+        var fleet = new Fleet(List.of(), List.of(ONE + "vsys1", ONE + "vsys2"));
+        fleet.refs.addAll(List.of("synthetic-ref-a", "synthetic-ref-b"));
+        fleet.collector().collect(run, scope, () -> true);
+        assertEquals(2, fleet.signIns.size());
+        fleet.assertKeysWiped(2);
+    }
+
+    @Test void aRefusedKeyIsDroppedWithoutARepeatAndTheNextVirtualSystemSignsInAnew() throws Exception {
+        for (int status : new int[] {403, 200}) {
+            var fleet = new Fleet(List.of(), List.of(ONE + "vsys1", ONE + "vsys2", ONE + "vsys3"));
+            fleet.refused.add("vsys2");
+            fleet.refusedStatus = status;
+            var snapshots = fleet.collector().collect(run, scope, () -> true);
+            assertEquals(2, fleet.signIns.size(), "status " + status);
+            assertEquals(3, fleet.hitReads.size(), "status " + status);
+            assertNull(childPreHits(snapshots).hits());
+            assertEquals(2, childPreHits(snapshots).firewalls().size());
+            fleet.assertKeysWiped(2);
+        }
+    }
+
+    @Test void aFailedSignInIsNotRememberedForTheNextVirtualSystem() throws Exception {
+        var fleet = new Fleet(List.of(), List.of(ONE + "vsys1", ONE + "vsys2", ONE + "vsys3"));
+        fleet.failFirstSignIn = true;
+        fleet.collector().collect(run, scope, () -> true);
+        assertEquals(2, fleet.signIns.size());
+        assertEquals(2, fleet.hitReads.size());
+        fleet.assertKeysWiped(1);
+    }
+
+    @Test void firewallKeysAreWipedWhenTheRunFails() throws Exception {
+        var fleet = new Fleet(List.of(ONE + "vsys1"), List.of(TWO + "vsys1"));
+        var collector = fleet.collector();
+        var published = new AtomicInteger();
+        assertThrows(UnsupportedOperationException.class, () -> collector.collect(run, scope, () -> true, snapshot -> {
+            if (published.incrementAndGet() == 2) throw new UnsupportedOperationException("synthetic publish failure");
+        }));
+        fleet.assertKeysWiped(2);
+    }
+
+    @Test void firewallKeysAreWipedWhenTheRunIsCancelled() throws Exception {
+        var fleet = new Fleet(List.of(), List.of(ONE + "vsys1", ONE + "vsys2"));
+        var collector = fleet.collector();
+        try (var cancellation = new com.securityexpert.nexus.ui2.worker.JobCancellationScope(() -> !fleet.hitReads.isEmpty())) {
+            var error = assertThrows(IllegalStateException.class, () -> collector.collect(run, scope, () -> true));
+            assertTrue(error.getMessage().endsWith("CANCELLED"), error.getMessage());
+        }
+        assertEquals(1, fleet.hitReads.size());
+        fleet.assertKeysWiped(1);
+    }
 }

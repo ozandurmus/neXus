@@ -176,4 +176,15 @@ class PolicyChunkStoreTest {
             new PolicyChunkStore.Manifest(manifest.generation(), manifest.count() + 1)));
         assertEquals("POLICY_CHUNK_MISSING", failure.getMessage());
     }
+    @Test void anUnpairedSurrogateIsRefusedRatherThanStoredAsDifferentText() {
+        var failure = assertThrows(IllegalStateException.class, () -> new PolicyChunkStore(tx).write(
+            "source-1", "domain-1", "hosts", "INVENTORY", "a\ud800b", "synthetic-actor"));
+        assertEquals("POLICY_CHUNK_INVALID", failure.getMessage());
+        assertTrue(statements.isEmpty());
+    }
+    @Test void aSecondObjectsArrayIsNotAValidInventory() {
+        var failure = assertThrows(IllegalStateException.class,
+            () -> PolicyChunkStore.inventoryMetadata("{\"objects\":[],\"objects\":[1]}"));
+        assertEquals("POLICY_INVENTORY_INVALID", failure.getMessage());
+    }
 }
