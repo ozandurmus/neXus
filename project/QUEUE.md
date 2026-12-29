@@ -1,5 +1,5 @@
 # Project queue (generated — do not edit; run: py tools/delivery/project_queue.py render)
-Build: NXS-LOCAL-0427 · Track: PCP.x · Generated: 2026-12-29T06:36:49Z
+Build: NXS-LOCAL-0427 · Track: PCP.x · Generated: 2026-12-29T10:47:26Z
 
 ## Now
 - NXS-LOCAL-0427 — Policy Insights for Palo Alto in the read-only list and detail, ASA/FortiGate lookup and hygiene oracle tests, zone matrix evaluator oracle, Reports CLI parity, Script Execution repository PostgreSQL proof, aiview sweeps, log detection root cause G980 (automated_validated)
@@ -12,7 +12,6 @@ Build: NXS-LOCAL-0427 · Track: PCP.x · Generated: 2026-12-29T06:36:49Z
 - P1/in_progress failover_controlled_execution__fortigate_execution — FortiGate (FGCP a-p) failover execution: reset-uptime with
 - P1/in_progress path_analysis_phase_b__p2_baseline_measurement — Path P2: baseline measurement against Tufin
 - P1/in_progress policy_collection_gaps — Policy collection gaps: CP gateway objects (D-1), PAN App-
-- P1/in_progress policy_rule_decisions — Policy insights: one decision per rule (what to do, why, h
 - P1/in_progress rule_change_jobs — Operations: rule change jobs (disable and delete a list of
 - P1/in_progress rule_recertification_campaigns — Rule recertification and cleanup campaigns
 - P1/in_progress script_execution_module — Script Execution: operator scripts (.sh/.py/.jar or...
@@ -45,7 +44,6 @@ Build: NXS-LOCAL-0427 · Track: PCP.x · Generated: 2026-12-29T06:36:49Z
 - P1/planned policy_editing_engine
 - P1/planned policy_insights_cleanup__s13_w1_trialed_script_promotion
 - P1/planned policy_insights_p3__cp_retention_read_measurement
-- P1/planned policy_insights_p3__i10_cp_caveat_ui
 - P1/planned recertification_council
 - P1/planned recertification_council__convene
 - P1/planned rule_recertification_campaigns__bank_q6_q16
@@ -56,7 +54,6 @@ Build: NXS-LOCAL-0427 · Track: PCP.x · Generated: 2026-12-29T06:36:49Z
 - P1/planned rule_recertification_campaigns__rou_ledger_l5_l6_intake
 - P1/planned rule_recertification_campaigns__rou_ledger_l5_s2_collapse_values
 - P1/planned script_execution_module__real_env_run
-- P1/planned splunk_rule_log_query
 - P1/planned system_log_template_census_run
 - P1/planned tdb_recurring_20aba4cb9a2d
 - P1/planned tdb_recurring_4c102c597ebe

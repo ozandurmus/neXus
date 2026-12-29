@@ -68,3 +68,5 @@ Open for the PO: whether Rule.comment (ASA ACL remark lines, joined into the rul
 2026-12-18 (target pointer cleanup for GOV.ORCH.9 budget; full earlier target string preserved verbatim): ACI decision 2026-11-14; hygiene pins a845e91c and 77fcb654; lookup and hygiene shadow oracle and scale tests 94e11e87 (automated only); real-env checklist DRAFT d7386ead, not run
 
 2026-12-24 backlog truth: waits for PO decision. Open children are PO answers and the PO real-environment checklist.
+
+2026-12-29 PolicyBlockerSplitOracleTest (seeds 20261129, 4217; 320 snapshots each, CP, PAN, ASA, FGT): the blocker split conserves blocker and blocked-rule counts, is independent of map order, keeps closed vocabulary, changes no page field outside blockers.split, and no planted marker or hostile type token reaches the masked page; no production defect fixed. Automated validation only.
