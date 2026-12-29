@@ -22,7 +22,8 @@ public interface PathComparisonStore {
      * {@code stopDeviceId}, {@code stopContext} and {@code stopNodeKind} name the last unit of an Overwatch walk that did not
      * decide. {@code startCandidates}: for a pair with an ambiguous start, the candidates and where each one's branches end,
      * as JSON of closed codes and opaque ids. The same JSON names, marked {@code setAside}, a fabric without a route that
-     * the answer did not take as a start. {@code null} when there is neither.
+     * the answer did not take as a start. One more entry may keep, for a stopped pair, a digest of the next hop and the
+     * old policies that made it stale (again no address and no name). {@code null} when there is none of these.
      */
     record PairOutcome(int pairNo, String outcome, String reason, String pathLevel, String pathReason, String ruleLevel,
             String ruleReason, String verdictLevel, String overwatchVerdict, String tufinVerdict, boolean overwatchDecided,

@@ -1,15 +1,18 @@
 package com.securityexpert.nexus.ui2.service.accesspath;
 
+import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Deque;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import java.util.TreeMap;
 import java.util.function.Function;
 import java.util.function.Predicate;
@@ -25,6 +28,7 @@ import com.securityexpert.nexus.ui2.persistence.accesspath.PathComparisonStore.S
 import com.securityexpert.nexus.ui2.service.pathanalysis.engine.PathReasons;
 import com.securityexpert.nexus.ui2.service.pathanalysis.query.PathFirewallRules;
 import com.securityexpert.nexus.ui2.service.pathanalysis.query.PathQueryService;
+import com.securityexpert.nexus.ui2.service.pathanalysis.topology.Ipv4Prefix;
 import com.securityexpert.nexus.ui2.service.pathanalysis.topology.TopologyGraph;
 import com.securityexpert.nexus.ui2.service.privacy.SubnetPreservingIpMasker;
 import com.securityexpert.nexus.ui2.service.privacy.TopologyNamePseudonymizer;
@@ -46,11 +50,13 @@ public final class PathComparisonService {
     private final Supplier<Optional<TopologyGraph>> topology;
     private final PathFirewallRules rules;
     private final Function<String, Optional<String>> hostnames;
+    private final Function<Set<String>, Map<String, List<NextHopKnowledge.Holder>>> holders;
     private final AccessPathMasking masking;
 
     public PathComparisonService(AccessPathStore runs, PathComparisonStore store,
             Function<PathQueryService.Request, PathQueryService.Outcome> query, Supplier<Optional<TopologyGraph>> topology,
-            PathFirewallRules rules, Function<String, Optional<String>> hostnames, TopologyNamePseudonymizer names,
+            PathFirewallRules rules, Function<String, Optional<String>> hostnames,
+            Function<Set<String>, Map<String, List<NextHopKnowledge.Holder>>> holders, TopologyNamePseudonymizer names,
             SubnetPreservingIpMasker ips) {
         this.runs = Objects.requireNonNull(runs, "runs");
         this.store = Objects.requireNonNull(store, "store");
@@ -58,6 +64,7 @@ public final class PathComparisonService {
         this.topology = Objects.requireNonNull(topology, "topology");
         this.rules = Objects.requireNonNull(rules, "rules");
         this.hostnames = Objects.requireNonNull(hostnames, "hostnames");
+        this.holders = Objects.requireNonNull(holders, "holders");
         this.masking = new AccessPathMasking(names, ips);
     }
 
@@ -107,6 +114,7 @@ public final class PathComparisonService {
                 "The network topology is not built yet."));
         Map<String, PathComparator.Firewall> firewalls = PathComparator.firewalls(graph, policyRules);
         PathComparator.Correlation correlation = PathComparator.correlate(pairs, firewalls.values());
+        Function<TopologyGraph.Node, Optional<PathFirewallRules.BoundPolicy>> policies = rules.boundForRun();
         Instant newest = firewalls.values().stream().map(PathComparator.Firewall::routesAt).filter(Objects::nonNull)
                 .max(Instant::compareTo).orElse(null);
         List<PairOutcome> outcomes = new ArrayList<>();
@@ -135,7 +143,7 @@ public final class PathComparisonService {
                 outcomes.add(PathComparator.notEvaluable(pair, PathComparator.TOPOLOGY_CHANGED));
                 continue;
             }
-            outcomes.add(PathComparator.compare(pair, found.result(), graph, firewalls, correlation, newest));
+            outcomes.add(PathComparator.compare(pair, found.result(), graph, firewalls, correlation, newest, policies));
         }
         return new Computed(outcomes, changed);
     }
@@ -148,7 +156,11 @@ public final class PathComparisonService {
         List<StoredPair> pairs = store.pairs(comparisonId);
         Map<String, Object> body = head(comparison);
         body.put("notCompared", NOT_COMPARED);
-        body.put("summary", summary(pairs.stream().map(StoredPair::outcome).toList()));
+        List<PairOutcome> outcomes = pairs.stream().map(StoredPair::outcome).toList();
+        Map<String, Object> summary = summary(outcomes);
+        summary.put("whatToReadNext", whatToReadNext(outcomes, masked));
+        summary.put("oldPolicies", oldPolicies(outcomes, comparison.createdAt(), masked));
+        body.put("summary", summary);
         body.put("changes", store.previous(comparisonId).map(p -> changes(p, pairs, masked)).orElse(null));
         body.put("pairs", pairs.stream().map(p -> pairRow(p, masked)).toList());
         return body;
@@ -244,6 +256,128 @@ public final class PathComparisonService {
         pairs.stream().filter(p -> PathComparator.NOT_EVALUABLE.equals(outcome.apply(p)) && reason.apply(p) != null)
                 .forEach(p -> open.merge(reason.apply(p), 1, Integer::sum));
         out.put("notEvaluableReasons", open);
+        return out;
+    }
+
+    // ------------------------------------------------------------------ what keeps the pairs undecided
+
+    private record NextKey(PathComparator.UnitRef unit, String address) {
+    }
+
+    /**
+     * The pairs that stopped before an unread next hop, by the last unit and that address, most pairs first. A pair of a
+     * comparison made before the next hop was kept is counted in {@code pairsNotRecorded}, never guessed.
+     */
+    private Map<String, Object> whatToReadNext(List<PairOutcome> pairs, boolean masked) {
+        List<PairOutcome> stopped = pairs.stream().filter(p -> "YES".equals(p.stopNextUnread())).toList();
+        TopologyGraph graph = stopped.isEmpty() ? null : topology.get().orElse(null);
+        Map<NextKey, Integer> groups = new LinkedHashMap<>();
+        int notRecorded = 0;
+        for (PairOutcome pair : stopped) {
+            var facts = PathComparator.stopFacts(pair).filter(f -> f.stopFacts().nextHopRef() != null);
+            if (facts.isEmpty()) {
+                notRecorded++;
+                continue;
+            }
+            PathComparator.UnitRef unit = facts.get().unit();
+            groups.merge(new NextKey(unit, address(graph, unit, facts.get().stopFacts().nextHopRef())), 1, Integer::sum);
+        }
+        Set<String> addresses = new LinkedHashSet<>();
+        groups.keySet().stream().map(NextKey::address).filter(Objects::nonNull).forEach(addresses::add);
+        Map<String, List<NextHopKnowledge.Holder>> held = addresses.isEmpty() ? Map.of() : holders.apply(addresses);
+        List<Map<String, Object>> rows = new ArrayList<>();
+        int behindUnread = 0;
+        for (var group : groups.entrySet().stream()
+                .sorted(Map.Entry.<NextKey, Integer>comparingByValue().reversed()).toList()) {
+            String address = group.getKey().address();
+            List<NextHopKnowledge.Holder> at = address == null ? List.of() : held.getOrDefault(address, List.of());
+            List<Map<String, Object>> devices = at.stream().map(h -> holder(h, graph, masked)).toList();
+            String known = address == null ? "ADDRESS_NOT_IN_STORED_ROUTES"
+                    : at.size() > 1 ? "SEVERAL_DEVICES"
+                    : at.size() == 1 ? "DEVICE"
+                    : inKnownNetwork(graph, address) ? "KNOWN_NETWORK_NO_DEVICE" : "NOTHING_KNOWN";
+            if (!devices.isEmpty() && devices.stream().noneMatch(d -> Boolean.TRUE.equals(d.get("routesRead")))) {
+                behindUnread += group.getValue();
+            }
+            Map<String, Object> row = new LinkedHashMap<>();
+            row.put("lastNode", unit(group.getKey().unit(), masked));
+            row.put("nextHop", address == null || !masked ? address : masking.address(address));
+            row.put("known", known);
+            row.put("devices", devices);
+            row.put("pairs", group.getValue());
+            rows.add(row);
+        }
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("pairs", stopped.size());
+        out.put("pairsNotRecorded", notRecorded);
+        out.put("pairsBehindAnUnreadDevice", behindUnread);
+        out.put("rows", rows);
+        return out;
+    }
+
+    private Map<String, Object> holder(NextHopKnowledge.Holder holder, TopologyGraph graph, boolean masked) {
+        boolean read = graph != null && graph.nodes().stream().anyMatch(n -> !n.routes().isEmpty()
+                && n.members().stream().anyMatch(m -> m.deviceId().equals(holder.deviceId())));
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("deviceId", holder.deviceId());
+        out.put("name", name(holder.deviceId(), masked));
+        out.put("vendor", holder.vendor());
+        out.put("routesRead", read);
+        out.put("notReadReason", read ? null : holder.notReadReason());
+        out.put("lastJobReason", read ? null : holder.lastJobReason());
+        return out;
+    }
+
+    /** The next hop among the routes the snapshot holds for this unit now, else {@code null}. */
+    private static String address(TopologyGraph graph, PathComparator.UnitRef unit, String ref) {
+        if (graph == null || unit == null || unit.deviceId() == null) return null;
+        return graph.nodes().stream()
+                .filter(n -> Objects.equals(n.context(), unit.context())
+                        && n.members().stream().anyMatch(m -> m.deviceId().equals(unit.deviceId())))
+                .flatMap(n -> n.routes().stream()).flatMap(r -> r.nextHop().stream())
+                .filter(hop -> PathComparator.addressRef(hop).equals(ref)).findFirst().orElse(null);
+    }
+
+    private static boolean inKnownNetwork(TopologyGraph graph, String address) {
+        return graph != null && Ipv4Prefix.parseHost(address).map(host -> graph.segments().stream()
+                .anyMatch(s -> s.network().filter(n -> n.contains(host.host())).isPresent())).orElse(false);
+    }
+
+    private record PolicyKey(PathComparator.UnitRef unit, String policyId, String collectedAt, long limitSeconds,
+            String cause) {
+    }
+
+    /** The bound policies that made pairs stale, most pairs first; the age is the one at the comparison. */
+    private Map<String, Object> oldPolicies(List<PairOutcome> pairs, Instant comparedAt, boolean masked) {
+        List<PairOutcome> stale = pairs.stream()
+                .filter(p -> PathReasons.STALE_OR_OUT_OF_SYNC_POLICY.equals(p.reason())).toList();
+        Map<PolicyKey, Integer> groups = new LinkedHashMap<>();
+        int notRecorded = 0;
+        for (PairOutcome pair : stale) {
+            List<PathComparator.StalePolicy> found = PathComparator.stopFacts(pair)
+                    .map(f -> f.stopFacts().stalePolicies()).orElse(List.of());
+            if (found.isEmpty()) notRecorded++;
+            found.stream().map(s -> new PolicyKey(s.unit(), s.policyId(), s.collectedAt(), s.limitSeconds(), s.cause()))
+                    .distinct().forEach(key -> groups.merge(key, 1, Integer::sum));
+        }
+        List<Map<String, Object>> rows = groups.entrySet().stream()
+                .sorted(Map.Entry.<PolicyKey, Integer>comparingByValue().reversed()).map(group -> {
+                    PolicyKey key = group.getKey();
+                    Map<String, Object> row = new LinkedHashMap<>();
+                    row.put("unit", unit(key.unit(), masked));
+                    row.put("policyId", key.policyId());
+                    row.put("cause", key.cause());
+                    row.put("collectedAt", key.collectedAt());
+                    row.put("ageSeconds", key.collectedAt() == null || comparedAt == null ? null
+                            : Duration.between(Instant.parse(key.collectedAt()), comparedAt).toSeconds());
+                    row.put("limitSeconds", key.limitSeconds());
+                    row.put("pairs", group.getValue());
+                    return row;
+                }).toList();
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("pairs", stale.size());
+        out.put("pairsNotRecorded", notRecorded);
+        out.put("rows", rows);
         return out;
     }
 

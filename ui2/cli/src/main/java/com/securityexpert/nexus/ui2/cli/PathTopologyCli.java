@@ -193,6 +193,7 @@ final class PathTopologyCli {
                 }
                 if (exit == 0 && command.name().equals("path-comparison")) {
                     assumptionLines(new String(response.body(), StandardCharsets.UTF_8)).forEach(System.err::println);
+                    nextReadLines(new String(response.body(), StandardCharsets.UTF_8)).forEach(System.err::println);
                 }
                 yield exit;
             }
@@ -281,6 +282,103 @@ final class PathTopologyCli {
                     + "decided after setting aside an ACI fabric without a route (see each pair's assumption).");
         }
         return List.copyOf(lines);
+    }
+
+    static final int TABLE_ROWS = 50;
+
+    /**
+     * The two lists of a path comparison's summary as plain tables: the next hops that keep pairs undecided and the old
+     * policies that do. The values are the server's own (masked for aiview). An answer without the lists gives no line.
+     */
+    static List<String> nextReadLines(String body) {
+        Object answer;
+        try {
+            answer = MiniJson.parse(body.strip());
+        } catch (IllegalArgumentException notJson) {
+            return List.of();
+        }
+        if (!(answer instanceof Map<?, ?> map) || !(map.get("summary") instanceof Map<?, ?> summary)) {
+            return List.of();
+        }
+        List<String> lines = new ArrayList<>();
+        if (summary.get("whatToReadNext") instanceof Map<?, ?> next && count(next.get("pairs")) > 0) {
+            lines.add("What to read next: " + count(next.get("pairs")) + " pairs stopped before an unread next hop.");
+            lines.add("Reading the routes of these devices would let Overwatch continue "
+                    + count(next.get("pairsBehindAnUnreadDevice")) + " pairs (a pair may then stop at the next hop).");
+            lines.add("pairs | last node | context | next hop | what the inventory knows");
+            List<Map<?, ?>> rows = rows(next.get("rows"));
+            rows.stream().limit(TABLE_ROWS).forEach(row -> {
+                Map<?, ?> node = row.get("lastNode") instanceof Map<?, ?> found ? found : Map.of();
+                lines.add(count(row.get("pairs")) + " | " + node.get("kind") + " " + said(node.get("name"), "name not read")
+                        + " | " + said(node.get("context"), "-") + " | "
+                        + said(row.get("nextHop"), "not in the routes held now") + " | " + knownWords(row));
+            });
+            more(lines, rows.size());
+            notRecorded(lines, next);
+        }
+        if (summary.get("oldPolicies") instanceof Map<?, ?> old && count(old.get("pairs")) > 0) {
+            lines.add("Old policies: " + count(old.get("pairs")) + " pairs are undecided because a bound policy is old or "
+                    + "out of sync.");
+            lines.add("pairs | unit | policy | why | collected | age at the comparison | limit");
+            List<Map<?, ?>> rows = rows(old.get("rows"));
+            rows.stream().limit(TABLE_ROWS).forEach(row -> {
+                Map<?, ?> unit = row.get("unit") instanceof Map<?, ?> found ? found : Map.of();
+                String why = switch (String.valueOf(row.get("cause"))) {
+                    case "OLDER_THAN_LIMIT" -> "older than the limit";
+                    case "MANAGER_OUT_OF_SYNC" -> "manager reports out of sync";
+                    case "COLLECTION_TIME_UNREADABLE" -> "collection time unreadable";
+                    default -> String.valueOf(row.get("cause"));
+                };
+                lines.add(count(row.get("pairs")) + " | " + unit.get("kind") + " " + said(unit.get("name"), "name not read")
+                        + " | " + said(row.get("policyId"), "not identified") + " | " + why + " | "
+                        + said(row.get("collectedAt"), "unknown") + " | " + hours(row.get("ageSeconds")) + " | "
+                        + hours(row.get("limitSeconds")));
+            });
+            more(lines, rows.size());
+            notRecorded(lines, old);
+        }
+        return lines;
+    }
+
+    private static String knownWords(Map<?, ?> row) {
+        String devices = rows(row.get("devices")).stream().map(d -> said(d.get("name"), String.valueOf(d.get("deviceId")))
+                + " (" + d.get("vendor") + ", " + (Boolean.TRUE.equals(d.get("routesRead")) ? "routes are read"
+                        : "not read: " + d.get("notReadReason")
+                                + (d.get("lastJobReason") == null ? "" : ", last job " + d.get("lastJobReason")))
+                + ")").collect(java.util.stream.Collectors.joining("; "));
+        return switch (String.valueOf(row.get("known"))) {
+            case "DEVICE" -> "device " + devices;
+            case "SEVERAL_DEVICES" -> "several devices hold this address: " + devices;
+            case "KNOWN_NETWORK_NO_DEVICE" -> "inside a known network, no device";
+            case "NOTHING_KNOWN" -> "nothing known";
+            default -> "cannot be said; run the comparison again";
+        };
+    }
+
+    private static void more(List<String> lines, int rows) {
+        if (rows > TABLE_ROWS) {
+            lines.add("+" + (rows - TABLE_ROWS) + " more rows");
+        }
+    }
+
+    private static void notRecorded(List<String> lines, Map<?, ?> list) {
+        if (count(list.get("pairsNotRecorded")) > 0) {
+            lines.add(count(list.get("pairsNotRecorded")) + " pairs are not in this table: the comparison was made before "
+                    + "this was kept, or the detail is not known. Run the comparison again.");
+        }
+    }
+
+    private static long count(Object value) {
+        return value instanceof Number number ? number.longValue() : 0;
+    }
+
+    private static String said(Object value, String otherwise) {
+        return value == null ? otherwise : String.valueOf(value);
+    }
+
+    private static String hours(Object seconds) {
+        return seconds instanceof Number number
+                ? String.format(java.util.Locale.ROOT, "%.1f h", number.longValue() / 3600.0) : "unknown";
     }
 
     private static String fabricName(Map<?, ?> fabric) {

@@ -2,10 +2,14 @@ package com.securityexpert.nexus.ui2.service.accesspath;
 
 import java.io.IOException;
 import java.io.UncheckedIOException;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -24,6 +28,8 @@ import com.securityexpert.nexus.ui2.persistence.accesspath.AccessPathStore;
 import com.securityexpert.nexus.ui2.persistence.accesspath.PathComparisonStore.PairOutcome;
 import com.securityexpert.nexus.ui2.service.pathanalysis.engine.PathReasons;
 import com.securityexpert.nexus.ui2.service.pathanalysis.engine.PathResult;
+import com.securityexpert.nexus.ui2.service.pathanalysis.query.PathFirewallRules;
+import com.securityexpert.nexus.ui2.service.pathanalysis.query.PathPolicyBinder;
 import com.securityexpert.nexus.ui2.service.pathanalysis.topology.TopologyGraph;
 import com.securityexpert.nexus.ui2.service.pathanalysis.topology.TopologyInput;
 
@@ -278,9 +284,11 @@ final class PathComparator {
     /**
      * {@code byNode}: the firewalls of the snapshot the result was computed on; {@code newestEvidence}: the newest inventory
      * read of the whole estate, used when the walk has no hop. {@code graph}: the snapshot itself, for the start candidates.
+     * {@code policies}: the policy a node is bound to, to say which old policy kept a pair undecided.
      */
     static PairOutcome compare(AccessPathStore.Pair pair, PathResult result, TopologyGraph graph,
-            Map<String, Firewall> byNode, Correlation correlation, Instant newestEvidence) {
+            Map<String, Firewall> byNode, Correlation correlation, Instant newestEvidence,
+            Function<TopologyGraph.Node, Optional<PathFirewallRules.BoundPolicy>> policies) {
         TufinAnswer answer = answer(pair.detailJson());
         Tufin tufin = tufin(pair, answer);
         boolean ours = PathReasons.ALLOWED.equals(result.verdict()) || PathReasons.DENIED.equals(result.verdict());
@@ -322,12 +330,15 @@ final class PathComparator {
         return new PairOutcome(pair.pairNo(), outcome, reason, path.outcome(), path.reason(), rule.outcome(), rule.reason(),
                 verdict.outcome(), result.verdict(), pair.verdict(), ours, theirs, stop.deviceId(), stop.context(),
                 stop.nextUnread(), old, pair.excludedUserRules() > 0, stop.kind(),
-                startJson(ambiguous ? candidates(result, graph, byNode) : List.of(), setAside(result, graph)));
+                startJson(ambiguous ? candidates(result, graph, byNode) : List.of(), setAside(result, graph),
+                        stopFacts(reason, stop, result, graph, byNode, policies)));
     }
 
-    private static String startJson(List<StartCandidate> ambiguous, List<StartCandidate> setAside) {
+    private static String startJson(List<StartCandidate> ambiguous, List<StartCandidate> setAside,
+            Optional<StartCandidate> facts) {
         List<StartCandidate> all = new ArrayList<>(ambiguous);
         all.addAll(setAside);
+        facts.ifPresent(all::add);
         return all.isEmpty() ? null : json(all);
     }
 
@@ -338,7 +349,7 @@ final class PathComparator {
         Map<String, StartCandidate> out = new LinkedHashMap<>();
         for (PathResult.SetAside fabric : found) {
             out.put(fabric.nodeId(), new StartCandidate(fabric.nodeId(), new UnitRef(FABRIC, fabric.unit().deviceId(),
-                    graph.node(fabric.nodeId()).map(TopologyGraph.Node::context).orElse(null)), List.of(), true));
+                    graph.node(fabric.nodeId()).map(TopologyGraph.Node::context).orElse(null)), List.of(), true, null));
         }
         return List.copyOf(out.values());
     }
@@ -505,8 +516,9 @@ final class PathComparator {
     static final String NOT_TRACED = "NOT_TRACED";
 
     /** {@code nextUnread}: {@code YES} when the route goes on to an address no enrolled and read device holds. */
-    private record Stop(String reason, String deviceId, String context, String kind, String nextUnread) {
-        private static final Stop NONE = new Stop(null, null, null, null, null);
+    private record Stop(String reason, String deviceId, String context, String kind, String nextUnread, UnitRef unit,
+            String nextHop) {
+        private static final Stop NONE = new Stop(null, null, null, null, null, null, null);
     }
 
     /** A unit of the snapshot by what is stored of it: its kind and opaque device id, never a name. */
@@ -522,7 +534,60 @@ final class PathComparator {
      * when true, so a comparison without the assumption is stored as before.
      */
     record StartCandidate(String nodeId, UnitRef unit, List<BranchEnd> ends,
-            @JsonInclude(JsonInclude.Include.NON_DEFAULT) boolean setAside) {
+            @JsonInclude(JsonInclude.Include.NON_DEFAULT) boolean setAside,
+            @JsonInclude(JsonInclude.Include.NON_NULL) StopFacts stopFacts) {
+    }
+
+    /**
+     * What the two lists of the summary need of a pair and no column holds; kept as one entry of the stored JSON that is
+     * neither a start candidate nor a set-aside fabric. Closed codes and opaque ids only: {@code nextHopRef} is a digest
+     * that names an address only where the stored routes of the unit still hold it. {@code null}: not a stop before an
+     * unread next hop.
+     */
+    record StopFacts(String nextHopRef, List<StalePolicy> stalePolicies) {
+    }
+
+    /** {@code policyId} and {@code collectedAt} are {@code null} when not known; {@code limitSeconds}: the limit in force. */
+    record StalePolicy(UnitRef unit, String policyId, String collectedAt, long limitSeconds, String cause) {
+    }
+
+    static final String OLDER_THAN_LIMIT = "OLDER_THAN_LIMIT";
+    static final String MANAGER_OUT_OF_SYNC = "MANAGER_OUT_OF_SYNC";
+    static final String COLLECTION_TIME_UNREADABLE = "COLLECTION_TIME_UNREADABLE";
+    static final String POLICY_NOT_IDENTIFIED = "POLICY_NOT_IDENTIFIED";
+
+    static String addressRef(String address) {
+        try {
+            return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256")
+                    .digest(("next-hop|" + address).getBytes(StandardCharsets.UTF_8)));
+        } catch (NoSuchAlgorithmException impossible) {
+            throw new IllegalStateException(impossible);
+        }
+    }
+
+    private static Optional<StartCandidate> stopFacts(String reason, Stop stop, PathResult result, TopologyGraph graph,
+            Map<String, Firewall> byNode, Function<TopologyGraph.Node, Optional<PathFirewallRules.BoundPolicy>> policies) {
+        String ref = "YES".equals(stop.nextUnread()) && stop.nextHop() != null ? addressRef(stop.nextHop()) : null;
+        Map<String, StalePolicy> stale = new LinkedHashMap<>();
+        if (PathReasons.STALE_OR_OUT_OF_SYNC_POLICY.equals(reason)) {
+            result.branches().stream().flatMap(b -> b.hops().stream()).filter(PathResult.Hop::policyStale)
+                    .forEach(hop -> stale.computeIfAbsent(hop.nodeId(), id -> stalePolicy(hop, graph, byNode, policies)));
+        }
+        if (ref == null && stale.isEmpty()) return Optional.empty();
+        return Optional.of(new StartCandidate("", stop.unit(), List.of(), false,
+                new StopFacts(ref, List.copyOf(stale.values()))));
+    }
+
+    private static StalePolicy stalePolicy(PathResult.Hop hop, TopologyGraph graph, Map<String, Firewall> byNode,
+            Function<TopologyGraph.Node, Optional<PathFirewallRules.BoundPolicy>> policies) {
+        Firewall firewall = byNode.get(hop.nodeId());
+        UnitRef unit = firewall != null ? new UnitRef(FIREWALL, firewall.deviceId(), firewall.context()) : unit(hop);
+        Optional<PathFirewallRules.BoundPolicy> bound = graph.node(hop.nodeId()).flatMap(policies);
+        Instant collected = hop.policyCollectedAt().orElse(null);
+        String cause = bound.map(PathFirewallRules.BoundPolicy::outOfSync).orElse(false) ? MANAGER_OUT_OF_SYNC
+                : collected == null ? COLLECTION_TIME_UNREADABLE : OLDER_THAN_LIMIT;
+        return new StalePolicy(unit, bound.map(PathFirewallRules.BoundPolicy::policyId).orElse(null),
+                collected == null ? null : collected.toString(), PathPolicyBinder.MAX_POLICY_AGE.toSeconds(), cause);
     }
 
     private static Stop stop(PathResult result, Map<String, Firewall> byNode) {
@@ -533,14 +598,17 @@ final class PathComparator {
                 .filter(b -> PathReasons.EXITS_KNOWN_TOPOLOGY.equals(b.termination())).findFirst()
                 .orElse(open.isEmpty() ? null : open.get(0));
         if (branch == null || branch.hops().isEmpty()) {
-            return new Stop(result.reason(), null, null, null, "NOT_KNOWN");
+            return new Stop(result.reason(), null, null, null, "NOT_KNOWN", null, null);
         }
         BranchEnd end = end(branch, byNode);
+        String nextHop = branch.hops().get(branch.hops().size() - 1).route().flatMap(PathResult.RouteUsed::nextHop)
+                .orElse(null);
         if (LOAD_BALANCER.equals(end.at().kind())) {
             // The stored stop-node kinds (V454) have no load balancer: it is not named rather than called something else.
-            return new Stop(end.reason(), null, null, null, end.nextHopIsUnreadDevice());
+            return new Stop(end.reason(), null, null, null, end.nextHopIsUnreadDevice(), end.at(), nextHop);
         }
-        return new Stop(end.reason(), end.at().deviceId(), end.at().context(), end.at().kind(), end.nextHopIsUnreadDevice());
+        return new Stop(end.reason(), end.at().deviceId(), end.at().context(), end.at().kind(), end.nextHopIsUnreadDevice(),
+                end.at(), nextHop);
     }
 
     private static BranchEnd end(PathResult.Branch branch, Map<String, Firewall> byNode) {
@@ -592,7 +660,7 @@ final class PathComparator {
                     : own.isEmpty() ? graph.node(candidate.nodeId()).map(n -> new UnitRef(kind(n.kind().name()),
                             n.activeMemberDeviceId().orElse(null), n.context())).orElse(null)
                     : unit(own.get(0).hops().get(0));
-            out.add(new StartCandidate(candidate.nodeId(), unit, List.copyOf(ends), false));
+            out.add(new StartCandidate(candidate.nodeId(), unit, List.copyOf(ends), false, null));
         }
         return out;
     }
@@ -607,12 +675,17 @@ final class PathComparator {
 
     /** The start candidates of a pair; empty when the start was not ambiguous. */
     static List<StartCandidate> startCandidates(PairOutcome pair) {
-        return stored(pair).stream().filter(c -> !c.setAside()).toList();
+        return stored(pair).stream().filter(c -> !c.setAside() && c.stopFacts() == null).toList();
     }
 
     /** The fabrics a pair's answer set aside; empty when it rests on no such assumption. */
     static List<StartCandidate> setAsideFabrics(PairOutcome pair) {
         return stored(pair).stream().filter(StartCandidate::setAside).toList();
+    }
+
+    /** The kept facts of a stopped pair; empty for a comparison made before they were kept. */
+    static Optional<StartCandidate> stopFacts(PairOutcome pair) {
+        return stored(pair).stream().filter(c -> c.stopFacts() != null).findFirst();
     }
 
     private static List<StartCandidate> stored(PairOutcome pair) {
