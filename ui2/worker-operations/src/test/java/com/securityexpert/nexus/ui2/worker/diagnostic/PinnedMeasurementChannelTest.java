@@ -14,7 +14,6 @@ import static org.mockito.Mockito.when;
 import java.io.ByteArrayOutputStream;
 import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Path;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -35,7 +34,6 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.io.TempDir;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.securityexpert.nexus.ui2.capability.GateRegistryFixtureLoader;
@@ -96,9 +94,9 @@ class PinnedMeasurementChannelTest {
     private Level level;
 
     @BeforeAll
-    static void certificates(@TempDir Path directory) throws Exception {
-        first = LoopbackTlsStub.certificate(directory);
-        second = LoopbackTlsStub.certificate(directory);
+    static void certificates() throws Exception {
+        first = LoopbackTlsStub.certificate(0);
+        second = LoopbackTlsStub.certificate(1);
     }
 
     @AfterAll

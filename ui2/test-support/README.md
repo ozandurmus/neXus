@@ -9,6 +9,8 @@ It is test code only: a ship treats a change here as reaching no workload. `Test
 - `TestTimeouts.scaled(Duration)`: a fixed test time bound multiplied by `-Dui2.test.timeScale` (default 1). Use it for
   every `assertTimeout` / `assertTimeoutPreemptively`.
 - `@ScaledTimeout(value, unit)`: drop-in for JUnit's `@Timeout`, scaled the same way.
+- `TestCertificate.of(dname, san, number)`: a self-signed certificate for an in-process TLS server, made by `keytool` once per
+  test JVM. Use it instead of starting `keytool` in a test.
 - `TestTimeBoundsFenceTest` (architecture-tests) refuses a raw `@Timeout` or an unscaled `assertTimeout` in any test.
 
 The factor comes from `-Pui2.test.timeScale=N`, else `UI2_TEST_TIME_SCALE`, else 4 inside the ui2-test pod
