@@ -74,6 +74,12 @@ public final class RuleChangeWriteService implements RuleWriteJobs {
                 + " are already written today and this order adds " + asked + ".";
     }
 
+    /** On Panorama the day number warns and the person decides (PO 2026-12-28: no refusal by a number). */
+    static String dayWarningText(int limit, int written, int asked) {
+        return "This order passes the day number of " + limit + " new rules: " + written
+                + " are already written today and this order adds " + asked + ". This is a warning; you decide.";
+    }
+
     @Override
     public Answer create(EditOrder order, PolicySnapshot snapshot, List<CpObjectInventory> inventories,
             NameFormats formats, Map<String, String> labels, RuleWriteJobs.Settings asked) {
@@ -194,14 +200,20 @@ public final class RuleChangeWriteService implements RuleWriteJobs {
         // Check Point's stored order has no scopes: a rehearsal made before this field still matches its real run.
         if (write.scopes().isEmpty()) stored.remove("scopes");
         String planJson = write(Map.of("plan", plan, "settings", digestSettings, "write", stored));
+        List<Map<String, String>> warnings = new ArrayList<>(plan.warnings().stream()
+                .map(w -> Map.of("code", w.code(), "subject", w.subject(), "text", w.text())).toList());
         if (!asked.rehearsal()) {
             // A real run needs what the rehearsal of this same order showed (contract V2 section 6).
             List<String> open = openFacts(jobs, metadata.sourceId(), layer, requestLines, planJson);
             if (!open.isEmpty()) return refused(409, rehearsalCode(open), String.join(" ", open));
+        }
+        if (paloAlto || !asked.rehearsal()) {
             int limit = settings.dailyRuleLimit(metadata.sourceId());
             int written = jobs.newRulesWritten(metadata.sourceId(), startOfDay(now));
             if (written + toWrite.size() > limit) {
-                return refused(409, "DAY_LIMIT", dayLimitText(limit, written, toWrite.size()));
+                if (!paloAlto) return refused(409, "DAY_LIMIT", dayLimitText(limit, written, toWrite.size()));
+                warnings.add(Map.of("code", "DAY_LIMIT", "subject", "",
+                        "text", dayWarningText(limit, written, toWrite.size())));
             }
         }
 
@@ -239,8 +251,7 @@ public final class RuleChangeWriteService implements RuleWriteJobs {
             row.put("state", i.state());
             return row;
         }).toList());
-        answer.put("warnings", plan.warnings().stream()
-                .map(w -> Map.of("code", w.code(), "subject", w.subject(), "text", w.text())).toList());
+        answer.put("warnings", warnings);
         return new Answer(201, answer);
     }
 

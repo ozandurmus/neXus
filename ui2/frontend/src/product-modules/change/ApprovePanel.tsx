@@ -195,7 +195,7 @@ export function ApprovePanel({ view, onApproved }: { readonly view: RuleJobView;
       {view.action === "DELETE" ? <Typography role="alert" sx={{ ...TYPE.body }}>
         {preview.reasonRequired ? deleteWords(preview) : "The disable is proven on the firewalls for more than 7 days."}
       </Typography> : null}
-      {view.action === "TAKE_BACK" && preview.warnings?.length ? (
+      {preview.warnings?.length ? (
         <Alert severity="warning">
           <Box component="ul" aria-label="Warnings" sx={{ m: 0, pl: 2.5 }}>
             {preview.warnings.map((warning) => <li key={warning.code}>{warning.text}</li>)}

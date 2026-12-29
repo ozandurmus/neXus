@@ -54,8 +54,9 @@ public final class RuleChangeRequestLines {
 
     /**
      * The lines one job that writes new rules on Panorama can send, no others, as their gate ids (request list sections 3
-     * to 5): sign-in, the reads, the lock, the change lines this job holds with what takes each of them back, the revert
-     * and the validation; the partial commit only when it is not a rehearsal.
+     * to 5): sign-in, the reads, the lock, the change lines this job holds with what takes each of them back and the
+     * validation; the partial commit only when it is not a rehearsal. The revert (V1) is never sent
+     * ({@code PO_DECISION_RECORD_2026_12_29_PAN_PENDING_WORK_DOES_NOT_STOP}).
      *
      * @param changes the change lines of the job's label, objects and rules
      */
@@ -67,7 +68,7 @@ public final class RuleChangeRequestLines {
         if (changes.contains("A4")) lines.addAll(List.of("A4", "A5", "P7"));
         if (changes.contains("A6")) lines.addAll(List.of("A6", "P6"));
         if (!objects.isEmpty()) lines.add("A7");
-        lines.addAll(List.of("V1", "V2"));
+        lines.add("V2");
         if (!rehearsal) lines.add("P9");
         return lines.stream().map(line -> "rule_change_" + line.toLowerCase(Locale.ROOT)).toList();
     }

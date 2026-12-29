@@ -199,7 +199,8 @@ public final class RuleChangeJobApi {
      * {@code reasonCode}: why a reason is needed, else null: NO_DISABLE_JOB, WITHIN_7_DAYS or NOT_PROVEN_ON_FIREWALL.
      * {@code installState}: of the source disable job, else null: INSTALLED or NOT_PROVEN. {@code freeFrom}: from when
      * no reason is needed (null while not proven). {@code blockers}: the words that would refuse the run now.
-     * {@code warnings}: of a take back, what is known of the old rule; never a refusal.
+     * {@code warnings}: of a take back, what is known of the old rule; of a Panorama write job, the day number of new
+     * rules it passes; never a refusal.
      */
     public record ApprovalPreview(String jobId, String state, String digest, int ruleCount, String managerId,
             boolean businessHoursConfirmRequired, boolean reasonRequired, String reasonCode, String installState,

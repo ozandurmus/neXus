@@ -204,6 +204,42 @@ class RuleChangeWriteServiceTest {
                 "what is read back is what was approved");
     }
 
+    /** No refusal by a number: above the day number a Palo Alto job is kept, warned of before approval and approved. */
+    @Test
+    void aPaloAltoPlanAboveTheDayNumberWarnsAndCanBeApproved() {
+        var panorama = new PanFixture();
+        var snapshot = panorama.snapshot();
+        var rule = PanFixture.anchor(snapshot);
+        String digest = StoredRuleContent.of(snapshot, rule).map(RuleComparison::digest).orElseThrow();
+        var order = new EditOrder(PanFixture.SOURCE, snapshot.metadata().containerId(), EditOrder.Basis.NARROWING,
+                new EditOrder.Origin("order-1", REQUEST, "person", Optional.empty()),
+                List.of(new EditOperation.AddRule(new Place(PanFixture.ANCHOR, digest), List.of(CLIENT), List.of(SERVER),
+                        List.of(HTTPS), Optional.empty())));
+        when(settings.dailyRuleLimit(PanFixture.SOURCE)).thenReturn(200);
+        when(jobs.newRulesWritten(eq(PanFixture.SOURCE), any())).thenReturn(200);
+        String words = "This order passes the day number of 200 new rules: 200 are already written today and this order "
+                + "adds 1. This is a warning; you decide.";
+
+        var answer = service.createPanorama(order, snapshot, panorama.objects(), NameFormats.DEFAULTS, Map.of(),
+                new RuleWriteJobs.Settings(null, "EXACT", true, "person"));
+
+        assertEquals(201, answer.status(), answer.body()::toString);
+        assertTrue(answer.body().get("warnings").toString().contains(words), answer.body()::toString);
+        var stored = stored();
+        var runs = mock(RuleChangeRunRepository.class);
+        var run = running(stored, runs, "CHECKED");
+        var preview = run.preview(stored.job().jobId(), null);
+        assertEquals(List.of(new RuleChangeJobApi.WriteWarning("DAY_LIMIT", words)), preview.warnings());
+        assertFalse(preview.blockers().contains("DAY_LIMIT"), preview.blockers()::toString);
+
+        when(settings.accountExists("cred-1")).thenReturn(true);
+        when(runs.approveWrite(any(), any(), any(), any(), eq("person")))
+                .thenReturn(RuleChangeRunRepository.Approved.DONE);
+        run.approve(stored.job().jobId(), new RuleChangeJobApi.ApproveRequest(stored.job().digest(),
+                stored.job().selectedRules(), "cred-1", true, null), "person");
+        verify(runs).approveWrite(any(), any(), any(), any(), eq("person"));
+    }
+
     /** Golden: the Check Point plan and what its job approves are what they were before Palo Alto was planned. */
     @Test
     void theCheckPointPlanAndItsDigestStayByteForByte() throws JsonProcessingException {

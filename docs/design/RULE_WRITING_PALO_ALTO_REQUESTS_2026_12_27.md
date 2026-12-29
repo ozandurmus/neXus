@@ -2,7 +2,8 @@
 
 ## Status
 
-`FROZEN -- PO APPROVED 2026-12-29`, for exactly the lines of section 8 and no other.
+`FROZEN -- PO APPROVED 2026-12-29`, for exactly the lines of section 8 and no other. Amended 2026-12-29 (sections 5.2
+and 10: uncommitted work and the day number); where the amendment differs from the older text, the amendment counts.
 
 Authority: `AGENTS.md`, amendment of 2026-12-27 (rule writing); `PO_DECISION_RECORD_2026_12_29_PAN_RULE_WRITING_REQUESTS.md`
 (RATIFIED). Until then it was a draft; the request texts are those the Product Owner approved, unchanged.
@@ -150,6 +151,26 @@ A lost answer during take back is settled by a read. Anything unread or differen
 
 ### 5.2 The rehearsal (decision e): no commit
 
+**Amendment 2026-12-29 (uncommitted work).** "The decision PAN_PENDING_WORK_DOES_NOT_STOP also holds for writing new rules:
+pending changes do not stop the job, V1 (revert) is never sent, taking back deletes only what this job wrote and puts the
+label back, and the proof is made against the candidate configuration read at the start of the job."
+(`PO_DECISION_RECORD_2026_12_29_PAN_PENDING_WORK_DOES_NOT_STOP.md`; his words on writing rules are quoted in the brief of
+this change: "Abi sorun yok sende x bir kullanıcı gibi kural yazıyosun. Başka kullanıcının yaptığı iş de gidebilir. Burada
+engellememeli bizi.") It changes this section, 5.1, 5.3 and the steps below as follows:
+
+- Step 1: `check pending-changes` is read and noted and stops nothing; an unclear answer is noted as unknown. The change
+  summary is not asked. Commit and configuration locks still stop the job. The session window says that uncommitted work is
+  on the manager.
+- Step 3: a candidate that differs from the running configuration does not stop the job; the window says it in counts.
+- Take back (5.1, step 6): P6, P7, A7. V1 is not part of the job's request list. It is proven when both rulebases and the
+  group's object containers of the candidate equal what was read before the first write; candidate against running and the
+  change summary are not asked. What differs from what the job wrote is left, named, and the job ends `UNCLEAR`.
+- 5.3, after the commit: the proof of section 3 point 3 of the decision record. New rules, label and new objects run as
+  written; every other rule and object has the text the running or the candidate configuration had before the job, what
+  both held is still there, and each rule stands where one of the two had it.
+
+The text below is the approved text as it was.
+
 1. P1. P2: no pending change of our account or in the group, no commit or config lock.
 2. P4 add. P2: ours is listed.
 3. Q1, Q2-Q5, P3 (both views). Plan and containment proof on the live values. Stored copy.
@@ -285,7 +306,7 @@ both are settled in the rehearsal: V1 only when our account is still listed afte
 
 ## 10. Decisions that stand side by side
 
-Not reconciled here. Each needs the Product Owner's word before the part of the driver it touches is built.
+Both were answered on 2026-12-29; see the amendment at the end of this section. The two points are kept as they were asked.
 
 1. **New rules a day.**
    - 2026-12-27, decision f: "At most 200 new rules a day per manager, changeable in the settings." The Check Point contract, section
@@ -302,3 +323,12 @@ Not reconciled here. Each needs the Product Owner's word before the part of the 
      running rulebase does not stop the job, and "The candidate is never reverted". It amends section 6.1 of the contract, which
      is the run of disable, enable again, delete and create again.
    - Open: whether that decision also holds for writing new rules, and then what replaces the stop, the proof and V1.
+
+### Amendment 2026-12-29: both points answered
+
+1. **New rules a day.** For writing new rules on Panorama, 200 (the setting) is a warning figure, not a refusal: the Product
+   Owner and his deputy decided on 2026-12-28 that a rule job is never refused by a number; the product warns and the
+   person decides. The warning is shown before approval and at the start of a real run. The Check Point path is not changed
+   by this document.
+2. **Uncommitted work on Panorama.** The decision holds for writing new rules; section 5.2 has the sentence and what it
+   replaces.
