@@ -64,6 +64,9 @@ Trace uses the data only after the load-balancer semantics freeze (TS step T1) a
   `LB_PAIR_SYNC_NOT_READ`; differing virtual servers make it `UNKNOWN`. This departs from 2026-11-14 Q6 (X-3, D-4).
 - Identity and HA reads would be a separate, unmeasured proposal; this contract proposes no literal for them.
 
+**Amendment 2026-12-29** (path calculation, `LOAD_BALANCER_PATH_HOP_CONTRACT_2026_12_29.md`): a candidate pair may be
+answered together under section 1.1 of the load balancer contract. It is still never stored or shown as a proven pair.
+
 ## 4. The regular read set
 
 ### 4.1 Literals, in issue order
@@ -141,6 +144,15 @@ aiview: section 4 of the approving record.
 - S5 is configured routes; S6 is the device's own static and dynamic table [V5]. Both are kept, each with its grade; a
   disagreement is shown, not resolved. Connected networks come from S4.
 - `ip-forward` [V1] makes the virtual server `FORWARDING`. Member and server state is not read into storage.
+
+**Amendment 2026-12-29** (S7 parse scope, `LOAD_BALANCER_PATH_HOP_CONTRACT_2026_12_29.md`,
+`PO_DECISION_RECORD_2026_12_29_LOAD_BALANCER_PATH_STOP.md`): the word `any` as address, port, protocol or mask is stored as
+"any", distinct from unknown. An absent `source` is every sender. Absent `source-address-translation` is `none` (documented
+default; not with the older `snat` / `snatpool` forms) and absent `policies` is "no policy" (omission rule only, no default
+is stated); this replaces, for these two, the `UNKNOWN` above and in section 7. A property outside the closed list of modelled
+and harmless names is stored as "unmodelled setting: yes", without its name. A type word the answer names sets the kind.
+Counts of servers by kind and by absent setting are kept as numbers with the run's S7 request (V483). Command, session,
+timeout and frequency are unchanged.
 
 ## 6. Storage and masking
 

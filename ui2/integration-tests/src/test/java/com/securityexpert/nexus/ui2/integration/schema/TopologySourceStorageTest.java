@@ -209,6 +209,9 @@ class TopologySourceStorageTest {
                                 snatPool, "unknown", "unknown"),
                         new TopologyRow.F5VirtualServer(forwarding, "FORWARDING", null, null, null, null, null, null,
                                 "unknown", "unknown", "unknown", null, null, "unknown", "UNKNOWN", null, "yes", "no"),
+                        new TopologyRow.F5VirtualServer(seal(Namespace.VIRTUAL_SERVER, "synthetic-f5-any"), "OTHER", 0,
+                                null, null, null, "ANY", null, "yes", "no", "no", "disabled", null, "no", "none", null,
+                                "no", "no", "yes", "yes", "yes", "yes", "yes"),
                         new TopologyRow.Binding(vs.key(), "SERVICE_GROUP", pool.key())),
                 ok(Request.S8, at,
                         new TopologyRow.F5Pool(pool, "yes"),
@@ -478,6 +481,16 @@ class TopologySourceStorageTest {
         for (String unread : List.of("td", "address", "port", "source_network", "vlan_mode", "vlan_keys", "snat_pool_key")) {
             assertEquals(null, forwarding.get(unread), unread);
         }
+        // A row in the old shape keeps the new words unknown: nothing is guessed for it.
+        for (String added : List.of("address_any", "port_any", "mask_any", "source_any", "unmodelled_setting")) {
+            assertEquals(null, server.get(added), added);
+        }
+        var anyServer = read.rows("ts_virtual_server").get(2);
+        for (String added : List.of("address_any", "port_any", "mask_any", "source_any", "unmodelled_setting")) {
+            assertEquals("yes", anyServer.get(added), added);
+        }
+        assertEquals("ANY", anyServer.get("service_type"));
+        assertEquals(null, anyServer.get("port"));
         assertEquals(List.of(server.get("server_key")), ofRequest(read, "ts_binding", "S7", "server_key"));
         assertEquals(List.of(server.get("snat_pool_key")), ofRequest(read, "ts_binding", "S9", "server_key"));
         assertEquals(List.of("yes"), ofRequest(read, "ts_backend_group", "S8", "allow_snat"));
@@ -499,6 +512,21 @@ class TopologySourceStorageTest {
                 assertEquals(0, Ui2Rows.count(db, "select count(*) from " + table + " t where to_jsonb(t)::text like "
                         + "'%synthetic-%'"), table + " holds no raw name");
             }
+        }
+    }
+
+    @Test
+    void theCountsOfAnAnswerAreKeptAsNumbersWithItsRequest() throws SQLException {
+        String f5 = device("f5_bigip");
+        run(f5, SourceKind.F5_BIGIP, AT, List.of(new RequestResult(Request.S7, Outcome.OK, 2, AT, List.of(),
+                Map.of("kind_forwarding", 2, "absent_ip_protocol", 1))));
+        String runId = repository.latestRun(f5).orElseThrow().runId();
+        try (var db = fixture.migrateConnection()) {
+            assertEquals(1, Ui2Rows.count(db, "select count(*) from topology_source_read_request where run_id = '" + runId
+                    + "' and request_id = 'S7' and (setting_counts ->> 'kind_forwarding')::int = 2 "
+                    + "and (setting_counts ->> 'absent_ip_protocol')::int = 1"));
+            assertEquals(0, Ui2Rows.count(db, "select count(*) from topology_source_read_request where run_id = '" + runId
+                    + "' and request_id <> 'S7' and setting_counts is not null"));
         }
     }
 

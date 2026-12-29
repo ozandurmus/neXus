@@ -485,6 +485,22 @@ class F5SourceJobExecutorTest {
         assertTrue(columns(Request.S4).contains("192.0.2.10/24"), columns(Request.S4));
         assertTrue(columns(Request.S5).contains("198.51.100.0/24"), columns(Request.S5));
         assertFalse(storage.results.get(Request.S7).rows().isEmpty());
+        // Numbers by kind and by absent setting go with the S7 record: the one server lists no policies and no source.
+        var counts = storage.results.get(Request.S7).settingCounts();
+        assertEquals(1, counts.get("kind_unknown"));
+        assertEquals(0, counts.get("kind_forwarding"));
+        assertEquals(1, counts.get("absent_policies"));
+        assertEquals(1, counts.get("absent_source"));
+        assertEquals(0, counts.get("absent_source_address_translation"));
+        assertEquals(0, counts.get("absent_ip_protocol"));
+        assertEquals(0, counts.get("unmodelled"));
+        assertEquals(0, counts.get("forwarding_absent_policies"));
+        var server = storage.results.get(Request.S7).rows().get(0).columns();
+        assertEquals("yes", server.get("source_any"));
+        assertEquals("no", server.get("policies_present"));
+        assertEquals("no", server.get("unmodelled_setting"));
+        // This answer writes the destination with a folder prefix, which is not read: unknown, not "not any".
+        assertEquals("unknown", server.get("port_any"));
         for (Request request : Request.values()) {
             if (request.kind() != TopologySourceRepository.SourceKind.F5_BIGIP) continue;
             for (String name : List.of("TANGO", "ROMEO", "SIERRA", "tango", "romeo", "sierra", "Common", "FW-TANGO-04")) {
