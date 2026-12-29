@@ -217,8 +217,8 @@ describe("ended schedule row", () => {
   });
 
   it("parses only what it can prove", () => {
-    expect(parseEndedSchedules(hygiene({ ended: 2, expiring: 1, asOf: "2026-12-08T03:00:00Z" }))).toEqual({ ended: 2, asOf: "2026-12-08T03:00:00Z" });
-    expect(parseEndedSchedules(hygiene({ ended: -1, expiring: 1 }))).toEqual({ ended: null, asOf: null });
+    expect(parseEndedSchedules(hygiene({ ended: 2, expiring: 1, asOf: "2026-12-08T03:00:00Z" }))).toEqual({ ended: 2, expiring: 1, horizonDays: null, asOf: "2026-12-08T03:00:00Z" });
+    expect(parseEndedSchedules(hygiene({ ended: -1, expiring: 1 }))).toEqual({ ended: null, expiring: null, horizonDays: null, asOf: null });
     expect(parseEndedSchedules({ containers: "x" })).toBeNull();
   });
 });

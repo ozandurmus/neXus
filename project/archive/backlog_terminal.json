@@ -1053,6 +1053,15 @@
       "priority": "P4",
       "target": "docs/design/ROOT_CAUSE_RECURRING_LEDGER_OBJECT_USAGE_TEST_2026_12_27.md",
       "note": ""
+    },
+    {
+      "id": "overview_attention__policy_schedule_expiring",
+      "category": "ui2",
+      "title": "Home attention row for rules whose stored schedule ends within the expiring horizon - done when Home shows it from the stored fleet hygiene summary and says UNKNOWN when the split is missing",
+      "status": "done",
+      "priority": "P1",
+      "target": "OVERVIEW_ATTENTION_LIST_DESIGN rule 27; PO priority 3",
+      "note": ""
     }
   ]
 }

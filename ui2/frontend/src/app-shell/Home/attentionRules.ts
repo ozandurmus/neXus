@@ -95,7 +95,7 @@ export type RuleKey =
   | "ha-not-ready" | "backup-missing" | "advisory-exploited" | "compliance-critical" | "advisory-critical-high"
   | "backup-stale" | "failed-jobs" | "not-read" | "license-expired" | "license-30" | "license-60" | "read-ageing"
   | "live-patch-missing" | "ha-unknown" | "change-unknown-actor" | "zone-matrix-violations"
-  | "failover-incident-open" | "policy-schedule-ended" | "policy-gateway-coverage" | "log-findings-open" | "log-pipeline-blind"
+  | "failover-incident-open" | "policy-schedule-ended" | "policy-schedule-expiring" | "policy-gateway-coverage" | "log-findings-open" | "log-pipeline-blind"
   | "script-runs-runner" | "script-runs" | "automatic-reads-off" | "event-feed-dead" | "log-coverage-unknown" | "log-collection-refused";
 
 export type SourceKey = "overview" | "failover" | "lifecycle" | "changes" | "compliance" | "zonematrix" | "incidents" | "schedules" | "logfindings" | "logpipeline" | "scriptruns" | "eventfeed";
@@ -160,6 +160,9 @@ export const RULES: Readonly<Record<RuleKey, RuleSpec>> = {
   // default awaiting the Product Owner. Read from the pipeline answer rule 21 reads (its `collection` section, no new request), in every
   // pipeline state; `logCollectionRefusedRows` sets the target like rule 21: the pipeline panel for a session that can open Administration.
   "log-collection-refused": { rank: 26, severity: "serious", module: "operations", plane: null, href: LOG_PIPELINE_ADMIN_HREF, linkLabel: LOG_PIPELINE_ADMIN_LABEL },
+  // Rules whose stored schedule ends within the expiring horizon (rule 27): Watch, an engineering default awaiting the Product Owner.
+  // Read from the same stored hygiene summary as rule 18 (the `schedules` source, no new request); never summed into rule 18's count.
+  "policy-schedule-expiring": { rank: 27, severity: "warning", module: "policy", plane: PLANE_POLICY, href: q({ screen: "policy", tab: "insights" }), linkLabel: "Open Policy insights" },
 };
 
 /** One UNKNOWN row per source that could not be read; same shape as a rule, ranked by source. */
@@ -301,6 +304,7 @@ const CHECK_NAME: Readonly<Record<RuleKey, string>> = {
   "live-patch-missing": "Check Point devices without a Live Patch package", "ha-unknown": "HA clusters with UNKNOWN readiness",
   "change-unknown-actor": "changes without a known actor", "zone-matrix-violations": "rules that violate the zone matrix",
   "failover-incident-open": "open failover incidents", "policy-schedule-ended": "rules whose schedule has ended",
+  "policy-schedule-expiring": "rules whose schedule ends within the expiring horizon",
   "policy-gateway-coverage": "enrolled Cisco ASA / FortiGate gateways missing from the policy counts",
   "log-findings-open": "devices with an open CRITICAL or ATTENTION log finding",
   "log-pipeline-blind": "log chunks the detection indexer could not read, and an indexer that has stopped",
@@ -732,12 +736,27 @@ function incidentRows(incidents: readonly IncidentAttention[]): AttentionRow[] {
 
 const SCHEDULE_SCOPE = "Counts rules whose stored schedule was evaluated and has ended; Cisco ASA and FortiGate rules whose schedule is not evaluated are not in this count";
 
+const SCHEDULE_EXPIRING_SCOPE = "Counts rules whose stored schedule was evaluated and ends within the expiring horizon, not rules whose schedule has already ended; Cisco ASA and FortiGate rules whose schedule is not evaluated are not in this count";
+
 /** The ended-schedule row (design note rule 18): the server's `expiredDetailTotals.ended`, "as of" its oldest analysis instant; none ended, no row. */
 function endedScheduleRows(s: EndedScheduleAttention): AttentionRow[] {
   if (s.ended === null || s.ended === 0) return [];
   const asOf = s.asOf && time(s.asOf) !== null ? s.asOf : null;
   return [row("policy-schedule-ended", [], `${plural(s.ended, "rule has", "rules have")} a schedule that has ended (as of ${asOf ? formatStamp(asOf) : "UNKNOWN"})`,
     asOf, "analysed", { count: s.ended, detail: SCHEDULE_SCOPE })];
+}
+
+/**
+ * The expiring-schedule row (design note rule 27): the server's `expiredDetailTotals.expiring`, rules whose stored schedule ends
+ * within the horizon the analysis ran with. The horizon is the installation's setting as the server sent it, never a constant here;
+ * without it (or with 0) the row says "the stored expiring horizon". "As of" is the server's own instant. None, or not claimed: no row.
+ */
+function expiringScheduleRows(s: EndedScheduleAttention): AttentionRow[] {
+  if (s.expiring === null || s.expiring === 0) return [];
+  const asOf = s.asOf && time(s.asOf) !== null ? s.asOf : null;
+  const within = s.horizonDays !== null && s.horizonDays > 0 ? `the next ${plural(s.horizonDays, "day", "days")}` : "the stored expiring horizon";
+  return [row("policy-schedule-expiring", [], `${plural(s.expiring, "rule has", "rules have")} a schedule that ends within ${within} (as of ${asOf ? formatStamp(asOf) : "UNKNOWN"})`,
+    asOf, "analysed", { count: s.expiring, detail: SCHEDULE_EXPIRING_SCOPE })];
 }
 
 /**
@@ -1080,7 +1099,9 @@ export function buildAttention(
       } else {
         // A summary without the split is not a zero: no row, and the status line says the split is not available.
         if (schedules.ended === null) notes.push("the schedule split is not available, so rules whose schedule has ended are not counted");
+        else if (schedules.expiring === null) notes.push("the schedule split carries no count of rules ending soon, so rules whose schedule ends within the expiring horizon are not counted");
         rows.push(...guarded(["policy-schedule-ended"], () => endedScheduleRows(schedules)));
+        rows.push(...guarded(["policy-schedule-expiring"], () => expiringScheduleRows(schedules)));
         // The same body's gateway coverage (rule 19): absent or malformed is not a zero and not a row, only a status note.
         const coverage = parseGatewayCoverage(read.value);
         if (coverage.state === "read") rows.push(...guarded(["policy-gateway-coverage"], () => gatewayCoverageRows(coverage)));
