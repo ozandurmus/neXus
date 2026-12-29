@@ -13,8 +13,8 @@ The protected sites (IPAM location names) are the existing setting `policy_sched
 chosen on the policy schedule settings screen and already read by the rule decisions. Rule change jobs read the same
 choice, so sites are chosen in one place only.
 
-Rule change jobs add one list of their own, one stored row (table `protected_site_settings`, migration number to be
-reserved: `docs/design/drafts/protected_site_settings.sql.draft`):
+Rule change jobs add one list of their own, one stored row (table `protected_site_settings`, migration
+`V486__protected_site_settings.sql`):
 
 - `extra_networks`: IPv4 networks protected in addition, at most 2000, stored as `a.b.c.d/len` with host bits cleared; an
   address alone is a /32; /0 is refused.

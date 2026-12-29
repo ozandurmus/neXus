@@ -1,23 +1,8 @@
--- barrier-release: V<number> adds one new table and replaces ui2_apply_module_role_grants with the same grants plus those of that table; an older image keeps working on this schema.
--- V<number> -- extra protected networks of rule change jobs (docs/design/RULE_CHANGE_PROTECTED_SITES_2026_12_29.md). One
+-- barrier-release: V486 adds one new table and replaces ui2_apply_module_role_grants with the same grants plus those of that table; an older image keeps working on this schema.
+-- V486 -- extra protected networks of rule change jobs (docs/design/RULE_CHANGE_PROTECTED_SITES_2026_12_29.md). One
 -- stored list of IPv4 networks; no row means none. The protected locations are V465's policy_schedule_settings.protected_sites.
 -- No gate row, no device command. Every statement is repeatable.
---
--- DRAFT: number to be reserved. Not a migration yet; the feature does not work before it is one. When the number is known:
---   1. Move this file to ui2/service/src/main/resources/db/migration/V<number>__protected_site_settings.sql and replace
---      every V<number> in it. Remove this block.
---   2. ui2_apply_module_role_grants below is the copy of V480 plus one row. If a later migration redefines it, copy that
---      newest definition instead and add the row ('protected_site_settings', 'service', 'SELECT, INSERT, UPDATE').
---   3. In the same commit (these fail without the table, so they are not in the branch yet):
---      - ui2/architecture-tests/src/test/resources/module-role-grants/table-ownership.tsv, one tab-separated row:
---        protected_site_settings  platform-shared  OWNED  service  V<number>; written by the rule change settings page
---      - ui2/service/.../service/audit/AuditPresentationAllowlist.java:
---        Map.entry("protected_site_settings", Set.of("changed_at", "changed_by", "revision", "settings_id"))
---      - ui2/integration-tests/.../schema/AuditRedactionPolicyTest.java, next to policy_edit_format_settings:
---        "protected_site_settings.settings_id", "protected_site_settings.revision",
---        "protected_site_settings.changed_by", "protected_site_settings.changed_at"
---        (check EstatePrincipalColumnSchemaTest too: it lists policy_edit_format_settings)
-SELECT set_config('app.actor_fingerprint', 'migration:V<number>_protected_sites', true);
+SELECT set_config('app.actor_fingerprint', 'migration:V486_protected_sites', true);
 SELECT set_config('app.action_id', 'protected_sites_migration', true);
 
 CREATE TABLE IF NOT EXISTS protected_site_settings (
@@ -36,8 +21,8 @@ CREATE TRIGGER trg_audit_protected_site_settings AFTER INSERT OR UPDATE OR DELET
     FOR EACH ROW EXECUTE FUNCTION fn_audit_capture('settings_id');
 
 INSERT INTO audit_redaction_policy (table_name, column_name, tier, reason) VALUES
-    ('protected_site_settings', 'extra_networks', 2, 'V<number>: operator network list'),
-    ('protected_site_settings', 'reason', 2, 'V<number>: operator typed reason')
+    ('protected_site_settings', 'extra_networks', 2, 'V486: operator network list'),
+    ('protected_site_settings', 'reason', 2, 'V486: operator typed reason')
 ON CONFLICT (table_name, column_name) DO NOTHING;
 
 GRANT SELECT, INSERT, UPDATE ON protected_site_settings TO ui2_app;
