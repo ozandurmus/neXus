@@ -1381,6 +1381,8 @@ export interface RuleWritePreview {
   objectLists?: { sourceId: string; domainRef: string; readAt: string | null; canRefresh: boolean };
   anchor: { uid: string; number: number | null; name: string | null };
   plan: {
+    /** The oldest stored object list the plan read; shown for Palo Alto, which has no `objectLists`. */
+    objectsCollectedAt?: string | null;
     rules: RuleWriteRule[]; labels: { anchorUid: string; comment: string; changed: boolean }[];
     newObjects: { name: string; type: string; value: string }[]; warnings: RuleWriteNotice[]; refusals: RuleWriteNotice[];
   };

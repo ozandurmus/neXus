@@ -101,7 +101,7 @@ final class PathComparator {
         Map<String, Firewall> byKey = new LinkedHashMap<>();
         Map<String, String> keyByNode = new LinkedHashMap<>();
         for (TopologyGraph.Node node : graph.nodes()) {
-            // A switch or fabric is not a firewall: it has no policy, and Tufin's route lists firewalls only.
+            // A switch, fabric or load balancer is not a firewall: it has no policy, and Tufin's route lists firewalls only.
             if (node.kind() == TopologyGraph.NodeKind.CLOUD || node.kind().routingOnly()
                     || node.members().isEmpty()) continue;
             List<String> members = node.members().stream().map(TopologyGraph.Member::deviceId).sorted().toList();

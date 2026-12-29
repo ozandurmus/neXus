@@ -74,6 +74,10 @@ public final class RuleChangeWriteService implements RuleWriteJobs {
     @Override
     public Answer create(EditOrder order, PolicySnapshot snapshot, List<CpObjectInventory> inventories,
             NameFormats formats, Map<String, String> labels, RuleWriteJobs.Settings asked) {
+        // Palo Alto is planned for the preview only; its requests are not approved. No job, ledger or engine row is made.
+        if ("PAN".equals(snapshot.metadata().vendor())) {
+            return refused(409, "PAN_WRITING_OFF", "Writing to Palo Alto is not switched on yet.");
+        }
         String name = asked.name() == null || asked.name().isBlank()
                 ? "Write rules " + order.origin().requestNumber() : asked.name().strip();
         if (name.length() > RuleChangeJobService.NAME_MAX || name.indexOf(0) >= 0) {

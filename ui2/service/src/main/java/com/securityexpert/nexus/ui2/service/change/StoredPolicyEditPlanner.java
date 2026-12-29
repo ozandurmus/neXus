@@ -10,10 +10,11 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.securityexpert.nexus.ui2.platform.policyedit.EditOrder;
 import com.securityexpert.nexus.ui2.platform.policyedit.EditPlanner;
 import com.securityexpert.nexus.ui2.platform.policyedit.NameFormats;
+import com.securityexpert.nexus.ui2.platform.policyedit.PanoramaObjects;
 import com.securityexpert.nexus.ui2.policy.CpObjectInventory;
 import com.securityexpert.nexus.ui2.policy.PolicySnapshot;
 
-/** {@link EditCompiler} behind {@link EditPlanner}. */
+/** {@link EditCompiler} and {@link PanEditCompiler} behind {@link EditPlanner}. */
 @Component
 public final class StoredPolicyEditPlanner implements EditPlanner {
 
@@ -22,7 +23,16 @@ public final class StoredPolicyEditPlanner implements EditPlanner {
     @Override
     public Map<String, Object> plan(EditOrder order, PolicySnapshot snapshot, List<CpObjectInventory> inventories,
             NameFormats formats, Map<String, String> labels) {
-        return JSON.convertValue(EditCompiler.compile(order, snapshot, inventories, formats, labels),
-                new TypeReference<Map<String, Object>>() { });
+        return plain(EditCompiler.compile(order, snapshot, inventories, formats, labels));
+    }
+
+    @Override
+    public Map<String, Object> planPanorama(EditOrder order, PolicySnapshot snapshot, PanoramaObjects objects,
+            NameFormats formats, Map<String, String> labels) {
+        return plain(PanEditCompiler.compile(order, snapshot, objects, formats, labels));
+    }
+
+    private static Map<String, Object> plain(EditPlan plan) {
+        return JSON.convertValue(plan, new TypeReference<Map<String, Object>>() { });
     }
 }

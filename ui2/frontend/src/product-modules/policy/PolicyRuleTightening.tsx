@@ -304,7 +304,8 @@ function Result({ analysed, target, busy, view, onView, onLeaveOut, onApply }: {
   const exported = ticking ? positions.length : rules.length;
   const tick = (position: number, on: boolean) => setUnticked(prev => { const next = new Set(prev); if (on) next.delete(position); else next.add(position); return next; });
   // Writing is prepared for Check Point; an answer without the digest of its levels cannot be previewed.
-  const writable = target.vendor === "CP" && !!result.levelsSha256;
+  // Palo Alto has the preview only: the dialog says that writing is not switched on.
+  const writable = (target.vendor === "CP" || target.vendor === "PAN") && !!result.levelsSha256;
   const writeRules = isPractical ? practical?.rules ?? [] : level ? level.rules : several;
   const skipped: ReadonlySet<number> = isExactView ? unticked : notWritten[shownView] ?? new Set();
   const writePositions = writeRules.map((_r, i) => i + 1).filter(p => !skipped.has(p));
@@ -315,12 +316,12 @@ function Result({ analysed, target, busy, view, onView, onLeaveOut, onApply }: {
     onAll: () => skip(new Set(writePositions.length === writeRules.length ? writePositions : [])),
   } : undefined;
   const writeChoice: WriteChoice = {
-    policy: target.policy, ruleId: target.ruleId, file: analysed.file,
+    policy: target.policy, ruleId: target.ruleId, vendor: target.vendor, file: analysed.file,
     mapping: { ...analysed.mapping, practical: "true", ...(analysed.off.length ? { practicalOff: analysed.off.join(",") } : {}) },
     level: isPractical ? "PRACTICAL" : level ? level.id as "EXACT_CLEAN" | "FEWEST" : "EXACT",
     positions: writePositions, total: writeRules.length, resultSha256: result.levelsSha256 ?? "", collectedAt: result.collectedAt,
   };
-  const otherVendor = target.vendor !== "CP" && <Typography variant="caption" display="block" sx={{ mt: 0.5, color: m3.onSurfaceVar }}>Writing rules is prepared for Check Point first.</Typography>;
+  const otherVendor = target.vendor !== "CP" && target.vendor !== "PAN" && <Typography variant="caption" display="block" sx={{ mt: 0.5, color: m3.onSurfaceVar }}>Writing rules is prepared for Check Point first.</Typography>;
   const writeButton = (disabled: boolean) => writable ? <WriteRulesButton key={shownView} choice={writeChoice} disabled={disabled} /> : otherVendor;
   const available = narrowing?.options.filter(o => o.available) ?? [];
   const leftOut = replies?.leftOut === true || gaps.includes("UNANSWERED_LEFT_OUT");

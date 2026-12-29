@@ -31,7 +31,7 @@ import { MONO, m3 } from "../../../theme/m3Theme";
 import { LABEL_UPPER, RADIUS, TYPE } from "../../../theme/tokens";
 import { HopDeviceBadge } from "./PathValidationPanel";
 import { hopValidation, verifiedBranchId, type ValidationHopView } from "./pathValidationWords";
-import { branchEndCode, explain, verdictTone, verdictWord } from "./pathWords";
+import { branchEndCode, explain, explainFor, loadBalancerNodes, verdictTone, verdictWord } from "./pathWords";
 import type { PathVerification } from "./usePathValidation";
 
 /** Cap on extra attached neighbour segments shown when "Show neighbours" is enabled. */
@@ -553,7 +553,8 @@ export function buildPathDiagramModel(
       }
       const codes = branchUnknownReasons(branch, result);
       const primaryCode = codes[0] ?? "UNKNOWN_HOP";
-      const explanations = codes.map((c) => explain(c));
+      const balancer = loadBalancerNodes([branch]).size > 0;
+      const explanations = codes.map((c) => explainFor(c, balancer));
       const reasonText = [...new Set(explanations)].join(" ");
       const unknownNodeId = `path-unknown-${branch.branch_id}`;
       nodes.push({

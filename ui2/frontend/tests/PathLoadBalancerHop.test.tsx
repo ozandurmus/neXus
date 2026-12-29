@@ -3,9 +3,9 @@ import { describe, expect, it } from "vitest";
 import { ThemeProvider } from "@mui/material/styles";
 import { m3Theme } from "../src/theme/m3Theme";
 import { UnitBadge, unitName } from "../src/product-modules/policy/pathanalysis/HopUnit";
-import { explain } from "../src/product-modules/policy/pathanalysis/pathWords";
+import { explain, explainFor, loadBalancerNodes, LOAD_BALANCER_RETURN_UNPROVEN } from "../src/product-modules/policy/pathanalysis/pathWords";
 import { countsLine, gapLines } from "../src/product-modules/policy/networkmap/NetworkMapPanel";
-import type { TopologyMapResponse } from "../src/auth/adminApi";
+import type { PathBranch, TopologyMapResponse } from "../src/auth/adminApi";
 
 const MAP: TopologyMapResponse = {
   status: "BUILT",
@@ -36,6 +36,28 @@ describe("load balancer hops and counts", () => {
       expect(explain(code)).not.toContain(code);
       expect(explain(code).toLowerCase()).not.toContain("switch");
     }
+  });
+
+  it("has plain words for every reason and caveat of the hop rules", () => {
+    for (const code of [
+      "LB_VIRTUAL_SERVER_NOT_EVALUATED", "LB_ROUTED_TRAFFIC_SEMANTICS_UNKNOWN", "LB_VS_MATCH_AMBIGUOUS",
+      "LB_DISABLED_VS_PRECEDENCE", "LB_PROGRAMMABLE_LOGIC", "LB_SOURCE_TRANSLATION_UNKNOWN", "LB_FILTERS_NOT_READ",
+      "LB_STANDALONE_SNAT_NOT_READ", "LB_ROUTED_SOURCE_FROM_GLOBAL_SETTING", "LB_RNAT_PBR_ACL_NOT_READ",
+      "LB_PAIR_DIFFERS", "LB_PAIR_SYNC_NOT_READ",
+    ]) {
+      expect(explain(code)).not.toBe(code);
+      expect(explain(code).toLowerCase()).not.toContain("switch ");
+    }
+  });
+
+  it("changes shared words only for a load balancer", () => {
+    expect(explainFor("ROUTING_ONLY", true)).toContain("This load balancer passes");
+    expect(explainFor("ROUTING_ONLY", false)).toBe(explain("ROUTING_ONLY"));
+    expect(explainFor("NO_FIREWALL_ON_PATH", true)).toContain("load balancers");
+    expect(explainFor("NO_FIREWALL_ON_PATH", false)).toBe(explain("NO_FIREWALL_ON_PATH"));
+    expect(explain("RETURN_PATH_UNPROVEN")).not.toBe(LOAD_BALANCER_RETURN_UNPROVEN);
+    const branch = { hops: [{ node_kind: "CLUSTER_UNIT", node_id: "tn-1" }, { node_kind: "LOAD_BALANCER", node_id: "tn-2" }] };
+    expect([...loadBalancerNodes([branch as unknown as PathBranch])]).toEqual(["tn-2"]);
   });
 
   it("says nothing about load balancers when the map does not count them", () => {

@@ -2241,6 +2241,23 @@ public final class PolicyQueryService {
     }
     private static PanObjectInsights.Refs unreadableRefs() { return new PanObjectInsights.Refs(null, false, Set.of()); }
     /**
+     * The stored object definitions the Palo Alto write plan reads, scope by scope; null when they cannot be read at all, which
+     * the plan refuses in words.
+     */
+    public com.securityexpert.nexus.ui2.platform.policyedit.PanoramaObjects panoramaPlanObjects(PolicySnapshot snapshot) {
+        var meta = snapshot.metadata();
+        if (panInventory == null || PanSnapshotHydrator.degraded(snapshot)) return null;
+        try {
+            var nodes = panInventory.sourceScopes(meta.sourceId());
+            boolean whole = new com.securityexpert.nexus.ui2.persistence.policy.PolicyCollectionRepository(transactionsForSearch)
+                    .latestStatus(meta.sourceId()).map(PanPlanObjects::readWhole).orElse(false);
+            return PanPlanObjects.of(nodes, meta.containerId(), hydrator::items, whole);
+        } catch (RuntimeException unavailable) {
+            PAN_LOG.warn("Palo Alto object inventory could not be read for a write preview ({})", unavailable.getClass().getSimpleName());
+            return null;
+        }
+    }
+    /**
      * The object scopes a cleanup run can be started on from one package (design 2026-12-18 sections 7.1 and 12.2): its Check
      * Point domain, or the Palo Alto scopes of its chain, Shared first. Empty when the inventory is not stored or not readable.
      */

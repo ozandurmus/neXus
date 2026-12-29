@@ -12,6 +12,7 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import java.time.Clock;
@@ -28,6 +29,9 @@ import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.ObjectMapper;
+
 import com.securityexpert.nexus.ui2.persistence.policy.PolicyRuleIndexRepository;
 import com.securityexpert.nexus.ui2.persistence.policy.RuleChangeJobRepository;
 import com.securityexpert.nexus.ui2.persistence.rulechange.RuleChangeRunRepository;
@@ -43,6 +47,7 @@ import com.securityexpert.nexus.ui2.platform.rulechange.RuleChangeLock;
 import com.securityexpert.nexus.ui2.policy.CpObjectInventory;
 import com.securityexpert.nexus.ui2.policy.PolicySnapshot;
 import com.securityexpert.nexus.ui2.policy.RehearsalProof;
+import com.securityexpert.nexus.ui2.policy.RuleChangeDigest;
 import com.securityexpert.nexus.ui2.policy.RuleComparison;
 import com.securityexpert.nexus.ui2.policy.StoredRuleContent;
 import com.securityexpert.nexus.ui2.service.privacy.TopologyNamePseudonymizer;
@@ -128,6 +133,76 @@ class RuleChangeWriteServiceTest {
         assertEquals(1, stored.job().selectedRules());
         assertEquals(64, stored.job().digest().length());
         assertEquals("DELIVERED", stored.part().delivery());
+    }
+
+    /** Writing to Palo Alto is not switched on: the service itself refuses, whoever calls it. */
+    @Test
+    void noJobIsMadeForAPaloAltoPolicy() {
+        var panorama = new PanFixture();
+        var snapshot = panorama.snapshot();
+        var rule = PanFixture.anchor(snapshot);
+        String digest = StoredRuleContent.of(snapshot, rule).map(RuleComparison::digest).orElseThrow();
+        var order = new EditOrder(PanFixture.SOURCE, snapshot.metadata().containerId(), EditOrder.Basis.NARROWING,
+                new EditOrder.Origin("order-1", REQUEST, "person", Optional.empty()),
+                List.of(new EditOperation.AddRule(new Place(PanFixture.ANCHOR, digest), List.of(CLIENT), List.of(SERVER),
+                        List.of(HTTPS), Optional.empty())));
+
+        for (boolean rehearsal : List.of(true, false)) {
+            var answer = service.create(order, snapshot, lists(), NameFormats.DEFAULTS, Map.of(),
+                    new RuleWriteJobs.Settings(null, "EXACT", rehearsal, "person"));
+
+            assertEquals(409, answer.status(), answer.body()::toString);
+            assertEquals("PAN_WRITING_OFF", answer.body().get("code"));
+            assertEquals("Writing to Palo Alto is not switched on yet.", answer.body().get("message"));
+        }
+        verifyNoInteractions(jobs, settings);
+    }
+
+    /** Golden: the Check Point plan and what its job approves are what they were before Palo Alto was planned. */
+    @Test
+    void theCheckPointPlanAndItsDigestStayByteForByte() throws JsonProcessingException {
+        var plan = new StoredPolicyEditPlanner().plan(order(add(CLIENT, SERVER, HTTPS), label()), snapshot(), lists(),
+                NameFormats.DEFAULTS, Map.of("narrowed", "TO-NARROW"));
+        String golden = """
+                {"policyCollectedAt":"2026-12-27T06:00:00Z","objectsCollectedAt":"2026-12-27T05:00:00Z",
+                "rules":[{"state":"TO_WRITE","name":"OCO-11111111-1","comment":"OCO123456","action":"Accept",
+                "track":["type=Log","accounting=false","alert=false","per-connection=false","per-session=false"],
+                "installOn":["Policy Targets"],
+                "source":[{"state":"NEW","type":"host","value":"198.51.100.10","name":"H_198.51.100.10","uid":null,
+                "others":[],"anchorObjects":[],"why":null}],
+                "destination":[{"state":"NEW","type":"host","value":"192.0.2.10","name":"H_192.0.2.10","uid":null,
+                "others":[],"anchorObjects":[],"why":null}],
+                "service":[{"state":"NEW","type":"service-tcp","value":"443","name":"TCP443","uid":null,
+                "others":[],"anchorObjects":[],"why":null}],
+                "place":{"anchorUid":"11111111-0000-4000-8000-000000000001","number":7,"name":"wide-rule","layer":"Network"},
+                "existing":null,
+                "notWider":{"state":"INSIDE","cell":null,"reason":"Every part of the new rule is inside the old rule.",
+                "verdict":"INSIDE"}}],
+                "labels":[{"anchorUid":"11111111-0000-4000-8000-000000000001","number":7,"name":"wide-rule",
+                "comment":"old text TO-NARROW","changed":true}],
+                "newObjects":[{"name":"H_198.51.100.10","type":"host","value":"198.51.100.10"},
+                {"name":"H_192.0.2.10","type":"host","value":"192.0.2.10"},
+                {"name":"TCP443","type":"service-tcp","value":"443"}],
+                "warnings":[],"refusals":[],
+                "notWider":{"state":"INSIDE","inside":1,"wider":0,"cannotTell":0}}
+                """.replace("\n", "");
+        assertEquals(golden, new ObjectMapper().writeValueAsString(plan));
+
+        create(false, add(CLIENT, SERVER, HTTPS), label());
+        var write = new RuleChangeDigest.Write(SOURCE, "domain-one", REQUEST, ANCHOR, anchorDigest(),
+                List.of(new RuleChangeDigest.NewRule("OCO-11111111-1", ANCHOR, REQUEST, List.of("new:H_198.51.100.10"),
+                        List.of("new:H_192.0.2.10"), List.of("new:TCP443"), "Accept",
+                        List.of("type=Log", "accounting=false", "alert=false", "per-connection=false",
+                                "per-session=false"),
+                        List.of("Policy Targets"))),
+                List.of(new RuleChangeDigest.WriteObject("host", "H_198.51.100.10", "198.51.100.10", null),
+                        new RuleChangeDigest.WriteObject("host", "H_192.0.2.10", "192.0.2.10", null),
+                        new RuleChangeDigest.WriteObject("service-tcp", "TCP443", "443", null)),
+                "TO-NARROW", "old text TO-NARROW", List.of(), 5);
+        assertEquals(RuleChangeDigest.write(null, RuleChangeDigest.writeSettings("false", "EXACT"),
+                List.of("rule_change_c1", "rule_change_c2", "rule_change_c7", "rule_change_w10", "rule_change_w2",
+                        "rule_change_w1", "rule_change_w3", "rule_change_w6", "rule_change_w8", "rule_change_w9"),
+                write), stored().job().digest());
     }
 
     @Test

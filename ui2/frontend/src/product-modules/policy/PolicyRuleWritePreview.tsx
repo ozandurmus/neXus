@@ -10,10 +10,12 @@ import { isPolicyBusy, POLICY_BUSY_MESSAGE } from "./policyBusy";
 /**
  * "Write these rules": what writing the ticked rules of one narrowing level would do (PO decision 2026-12-27, policy editing engine).
  * The file is computed again on the server and nothing is sent to a manager. The write button makes the rule change job from the
- * same upload and opens its page, where a person approves it.
+ * same upload and opens its page, where a person approves it. For Palo Alto the page is the preview only: writing is not switched on.
  */
 const LEVEL_NAMES: Readonly<Record<RuleWriteLevel, string>> = { EXACT: "Exact", EXACT_CLEAN: "Exact without noise", PRACTICAL: "Practical", FEWEST: "Fewest rules" };
 const NUMBER = /^[A-Za-z0-9_/.:-]{1,40}$/;
+/** What stands in place of the write button for Palo Alto. */
+const PAN_OFF = "Writing to Palo Alto is not switched on yet.";
 /** How many entries a cell, and how many new objects, are shown before they are opened. */
 const FIRST_ENTRIES = 5, FIRST_OBJECTS = 20;
 
@@ -155,7 +157,10 @@ function Preview({ preview }: { readonly preview: RuleWritePreview }) {
       <Box>
         <Typography variant="subtitle2">What happens to {old}</Typography>
         <Typography variant="body2">It stays enabled below the new rules. You disable it later, when its hits have stopped.</Typography>
-        <Typography variant="body2" sx={{ mt: 1 }}>The rules would be published, not installed. Installation is done by a person.</Typography>
+        {preview.vendor === "PAN" ? <>
+          <Typography variant="body2" sx={{ mt: 1 }}>Zones, user, application, category, profile, log setting, tags, group tag and target are copied from {old} to each new rule.</Typography>
+          <Typography variant="body2" sx={{ mt: 1 }}>The rules would be committed on Panorama, not pushed. A push is done by a person.</Typography>
+        </> : <Typography variant="body2" sx={{ mt: 1 }}>The rules would be published, not installed. Installation is done by a person.</Typography>}
       </Box>
     </Box>
   </>;
@@ -200,7 +205,7 @@ function ObjectListsLine({ lists, refresh, onRefresh }: {
 }
 
 export interface WriteChoice {
-  readonly policy: string; readonly ruleId: string; readonly file: File; readonly mapping: Record<string, string>;
+  readonly policy: string; readonly ruleId: string; readonly vendor?: string; readonly file: File; readonly mapping: Record<string, string>;
   readonly level: RuleWriteLevel; readonly positions: readonly number[]; readonly total: number;
   readonly resultSha256: string; readonly collectedAt?: string;
 }
@@ -272,11 +277,13 @@ function WriteDialog({ choice, onClose }: { readonly choice: WriteChoice; readon
     finally { asking.current = false; }
   };
   const stored = preview?.dataTime ?? collectedAt;
+  const paloAlto = choice.vendor === "PAN" || preview?.vendor === "PAN";
+  const objectsAt = paloAlto && preview ? preview.plan.objectsCollectedAt : undefined;
   const toWrite = preview ? preview.plan.rules.filter(written).length : positions.length;
   return <Dialog open onClose={() => { if (!busy && !making) onClose(); }} fullWidth maxWidth="xl" aria-labelledby="rule-write-title">
     <DialogTitle id="rule-write-title">Preview: rules to write</DialogTitle>
     <DialogContent>
-      <Typography variant="body2" sx={muted}>{preview ? `${preview.policy.name} · ` : ""}
+      <Typography variant="body2" sx={muted}>{preview ? `${preview.policy.name} · ` : ""}{paloAlto && preview?.layer ? `${preview.layer} · ` : ""}
         {stored ? `Stored policy of ${formatStamp(stored)} (${relativeAge(stored)})` : "Age of the stored policy: UNKNOWN"} · {LEVEL_NAMES[level]}, {positions.length} of {plural(total, "rule", "rules")} ticked</Typography>
       <Box component="form" sx={{ display: "flex", gap: 1.5, flexWrap: "wrap", alignItems: "flex-start", mt: 1.5 }}
         onSubmit={e => { e.preventDefault(); void show(); }}>
@@ -286,6 +293,7 @@ function WriteDialog({ choice, onClose }: { readonly choice: WriteChoice; readon
       </Box>
       {busy && <Typography role="status" variant="body2" sx={{ mt: 1 }}>Preparing… the file is uploaded and calculated again, which may take several minutes.</Typography>}
       {error && <Alert severity="error" sx={{ mt: 1 }}>{error}</Alert>}
+      {objectsAt && <Typography variant="body2" sx={{ ...muted, mt: 1.5 }}>Oldest stored object list of Shared and the device groups used: {formatStamp(objectsAt)} ({relativeAge(objectsAt)})</Typography>}
       {(preview?.objectLists || refresh) && <ObjectListsLine lists={lists} refresh={refresh} onRefresh={() => void refreshLists()} />}
       {preview && <Preview preview={preview} />}
       {making && <Typography role="status" variant="body2" sx={{ mt: 1 }}>Making the job… the file is uploaded and calculated again, which may take several minutes.</Typography>}
@@ -293,10 +301,10 @@ function WriteDialog({ choice, onClose }: { readonly choice: WriteChoice; readon
     </DialogContent>
     <DialogActions sx={{ flexWrap: "wrap", gap: 1 }}>
       <Typography id="rule-write-why" variant="body2" sx={{ ...muted, mr: "auto", pl: 2 }}>
-        {why.length > 0 ? why.join(" ") : "Nothing is written to the manager yet: this makes a rule change job, which a person approves on its page."}</Typography>
+        {paloAlto ? PAN_OFF : why.length > 0 ? why.join(" ") : "Nothing is written to the manager yet: this makes a rule change job, which a person approves on its page."}</Typography>
       <Button size="small" disabled={busy || making} onClick={onClose}>Close</Button>
-      <Button size="small" variant="contained" disabled={busy || making || why.length > 0} aria-describedby="rule-write-why"
-        onClick={() => void write()}>Write {plural(toWrite, "rule", "rules")}</Button>
+      {!paloAlto && <Button size="small" variant="contained" disabled={busy || making || why.length > 0} aria-describedby="rule-write-why"
+        onClick={() => void write()}>Write {plural(toWrite, "rule", "rules")}</Button>}
     </DialogActions>
   </Dialog>;
 }
@@ -309,6 +317,7 @@ const NOT_WRITABLE: Readonly<Record<string, string>> = {
 /** Why the write button is off, in words; empty means it may be pressed. */
 export function whyNotWritable(preview: RuleWritePreview | null): string[] {
   if (!preview) return ["Show the preview first."];
+  if (preview.vendor === "PAN") return [PAN_OFF];
   const { plan, writing } = preview;
   const out: string[] = [];
   if (preview.vendor !== "CP") out.push(NOT_WRITABLE.NOT_CHECK_POINT);
