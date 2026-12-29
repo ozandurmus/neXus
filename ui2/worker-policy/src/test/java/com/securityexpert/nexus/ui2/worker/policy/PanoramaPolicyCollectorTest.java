@@ -854,8 +854,17 @@ class PanoramaPolicyCollectorTest {
     /** Answers each request by its kind; a member is "serial/vsys" and serial synthetic-member-0N is device-N. */
     private final class Fleet {
         final Map<String, List<String>> groups = new LinkedHashMap<>(Map.of(PARENT, List.of()));
-        final List<String> signIns = new ArrayList<>(), hitReads = new ArrayList<>();
-        final List<char[]> keys = new ArrayList<>();
+        final List<String> signIns = new java.util.concurrent.CopyOnWriteArrayList<>(), hitReads = new java.util.concurrent.CopyOnWriteArrayList<>();
+        final List<char[]> keys = new java.util.concurrent.CopyOnWriteArrayList<>();
+        /** Every request in the order it was sent: "address kind". */
+        final List<String> requests = new java.util.concurrent.CopyOnWriteArrayList<>();
+        final Set<String> requestThreads = java.util.concurrent.ConcurrentHashMap.newKeySet();
+        /** Firewall addresses whose sign-in fails. */
+        final Set<String> unreachable = new HashSet<>();
+        final AtomicInteger inFlight = new AtomicInteger(), mostInFlight = new AtomicInteger(), mostPerAddress = new AtomicInteger();
+        final Map<String, AtomicInteger> perAddress = new java.util.concurrent.ConcurrentHashMap<>();
+        /** When set, this many firewall sign-ins must be in flight together before any of them answers. */
+        java.util.concurrent.CyclicBarrier signInsTogether;
         final Deque<String> refs = new ArrayDeque<>();
         /** Hit reads (by vsys) answered with a refused key, and whether the refusal is an HTTP status or a PAN code. */
         final Set<String> refused = new HashSet<>();
@@ -901,9 +910,19 @@ class PanoramaPolicyCollectorTest {
                 String cmd = spec.formParams().getOrDefault("cmd", ""), xpath = spec.formParams().get("xpath");
                 int status = 200;
                 String reply;
+                boolean firewall = !"192.0.2.10".equals(target.baseUrl());
+                requests.add(target.baseUrl() + " " + ("keygen".equals(spec.type()) ? "keygen" : cmd.startsWith("<show><rule-hit-count>") ? "hits" : "intent"));
+                requestThreads.add(Thread.currentThread().getName());
+                var here = perAddress.computeIfAbsent(target.baseUrl(), unused -> new AtomicInteger());
+                mostPerAddress.accumulateAndGet(here.incrementAndGet(), Math::max);
+                mostInFlight.accumulateAndGet(inFlight.incrementAndGet(), Math::max);
+                try {
+                if (firewall && "keygen".equals(spec.type()) && signInsTogether != null)
+                    signInsTogether.await(30, java.util.concurrent.TimeUnit.SECONDS);
                 if ("keygen".equals(spec.type())) {
                     if (!panoramaKey.compareAndSet(false, true)) signIns.add(target.baseUrl());
-                    reply = failFirstSignIn && signIns.size() == 1 ? "<response status='error' code='403'/>" : success("<key>synthetic-key</key>");
+                    reply = failFirstSignIn && signIns.size() == 1 || unreachable.contains(target.baseUrl())
+                            ? "<response status='error' code='403'/>" : success("<key>synthetic-key</key>");
                 } else if (cmd.startsWith("<show><rule-hit-count>")) {
                     var name = java.util.regex.Pattern.compile("<vsys-name><entry name='([^']+)'").matcher(cmd);
                     assertTrue(name.find());
@@ -919,6 +938,10 @@ class PanoramaPolicyCollectorTest {
                 } else reply = cmd.contains("devicegroups") ? success(listed.toString()) : config.get(2);
                 @SuppressWarnings("unchecked") var handler = (XmlApiStreamHandler<Element>) call.getArgument(3);
                 return new XmlApiStreamOutcome.Completed<>(status, handler.handle(new ByteArrayInputStream(reply.getBytes(StandardCharsets.UTF_8))));
+                } finally {
+                    inFlight.decrementAndGet();
+                    here.decrementAndGet();
+                }
             }).when(transport).xmlApiCallStreaming(any(), any(), any(), any());
             var collector = new PanoramaPolicyCollector(transport, signed,
                     ref -> new PanCredentialMaterial("synthetic-user", "synthetic-password".toCharArray()), repository);
@@ -953,7 +976,7 @@ class PanoramaPolicyCollectorTest {
     @Test void everyFirewallSignsInOnItsOwn() throws Exception {
         var fleet = new Fleet(List.of(), List.of(ONE + "vsys1", TWO + "vsys1"));
         var snapshots = fleet.collector().collect(run, scope, () -> true);
-        assertEquals(List.of("192.0.2.21", "192.0.2.22"), fleet.signIns);
+        assertEquals(List.of("192.0.2.21", "192.0.2.22"), fleet.signIns.stream().sorted().toList());
         assertEquals(10L, childPreHits(snapshots).hits());
         fleet.assertKeysWiped(2);
     }
@@ -1016,5 +1039,138 @@ class PanoramaPolicyCollectorTest {
         }
         assertEquals(1, fleet.hitReads.size());
         fleet.assertKeysWiped(1);
+    }
+
+    // ------------------------------------------------------------------------------------------------------------
+    // Four firewalls at a time (PO 2026-12-29): the firewalls of a device group side by side, one request each.
+
+    /** Eight firewalls with two virtual systems each, all in one device group. */
+    private Fleet eightFirewalls() {
+        List<String> members = new ArrayList<>();
+        for (int firewall = 1; firewall <= 8; firewall++)
+            for (int vsys = 1; vsys <= 2; vsys++) members.add("synthetic-member-0" + firewall + "/vsys" + vsys);
+        return new Fleet(List.of(), members);
+    }
+
+    private record Run(List<String> snapshots, List<String> failures, List<String> transcript) {}
+
+    /** One run with a throttled virtual system, a refused key and an unreachable firewall; times are blanked. */
+    private Run mixedRun(Fleet fleet, int atOnce) throws Exception {
+        var collector = fleet.collector().withHitFirewallsAtOnce(atOnce);
+        fleet.unreachable.add("192.0.2.23");
+        fleet.refused.add("vsys2");
+        when(repository.beginDomain(anyString(), anyString(), anyBoolean())).thenAnswer(call -> !"device-5".equals(call.getArgument(0)));
+        var transcript = new com.securityexpert.nexus.ui2.worker.transcript.JobTranscript();
+        List<PolicySnapshot> snapshots;
+        try (var recording = com.securityexpert.nexus.ui2.worker.transcript.JobTranscriptScope.open(transcript)) {
+            snapshots = collector.collect(run, scope, () -> true);
+        }
+        var bytes = new ByteArrayOutputStream();
+        transcript.writeTo(bytes);
+        var json = new com.fasterxml.jackson.databind.ObjectMapper();
+        List<String> lines = new ArrayList<>();
+        long sequence = 0;
+        for (String line : bytes.toString(StandardCharsets.UTF_8).split("\n")) {
+            var entry = json.readTree(line);
+            assertEquals(++sequence, entry.path("seq").asLong());
+            lines.add(entry.path("kind").asText() + " " + entry.path("text").asText().replaceAll("durationMs=\\d+", "durationMs=N"));
+        }
+        List<String> published = new ArrayList<>();
+        for (var snapshot : snapshots)
+            published.add(json.writeValueAsString(snapshot).replaceAll("\\d{4}-\\d\\d-\\d\\dT\\d\\d:\\d\\d:\\d\\d(\\.\\d+)?Z", "TIME"));
+        List<String> failures = snapshots.get(0).failures().stream().map(f -> f.layerRef() + " " + f.reason()).toList();
+        return new Run(published, failures, lines);
+    }
+
+    @Test void fourFirewallsAreAskedAtATimeAndNeverOneTwice() throws Exception {
+        var fleet = eightFirewalls();
+        var collector = fleet.collector();
+        fleet.signInsTogether = new java.util.concurrent.CyclicBarrier(4);
+        var snapshots = collector.collect(run, scope, () -> true);
+        assertEquals(4, fleet.mostInFlight.get());
+        assertEquals(1, fleet.mostPerAddress.get());
+        assertEquals(8, fleet.signIns.size());
+        assertEquals(16, fleet.hitReads.size());
+        for (int firewall = 1; firewall <= 8; firewall++) {
+            String address = "192.0.2." + (20 + firewall);
+            assertEquals(List.of(address + " keygen", address + " hits", address + " hits"),
+                    fleet.requests.stream().filter(r -> r.startsWith(address + " ")).toList());
+            assertEquals(List.of(address + " vsys1", address + " vsys2"),
+                    fleet.hitReads.stream().filter(r -> r.startsWith(address + " ")).toList());
+        }
+        assertEquals(80L, childPreHits(snapshots).hits());
+        assertEquals(16, childPreHits(snapshots).firewalls().size());
+        fleet.assertKeysWiped(8);
+    }
+
+    @Test void snapshotsFailuresAndNotesAreTheSameAsOneFirewallAtATime() throws Exception {
+        Run oneByOne = mixedRun(eightFirewalls(), 1);
+        var fleet = eightFirewalls();
+        Run sideBySide = mixedRun(fleet, 4);
+        assertTrue(fleet.requestThreads.size() > 1, "the firewalls were not read by reader threads");
+        assertEquals(oneByOne.failures(), sideBySide.failures());
+        assertEquals(2, oneByOne.failures().stream().filter(f -> f.endsWith("THROTTLED")).count());
+        assertTrue(oneByOne.transcript().contains("note POLICY_HITS_UNAVAILABLE"));
+        assertEquals(oneByOne.transcript(), sideBySide.transcript());
+        assertEquals(oneByOne.snapshots(), sideBySide.snapshots());
+        assertEquals(1, fleet.mostPerAddress.get());
+    }
+
+    @Test void aFailingFirewallDoesNotStopTheOthers() throws Exception {
+        var fleet = eightFirewalls();
+        var collector = fleet.collector();
+        fleet.unreachable.add("192.0.2.21");
+        var snapshots = collector.collect(run, scope, () -> true);
+        assertEquals(14, fleet.hitReads.size());
+        assertNull(childPreHits(snapshots).hits());
+        assertEquals(14, childPreHits(snapshots).firewalls().size());
+        fleet.assertKeysWiped(7);
+    }
+
+    @Test void aCancelOrALostLeaseStopsEveryReaderAndWipesTheKeys() throws Exception {
+        for (String stop : List.of("CANCELLED", "LEASE_LOST")) {
+            var fleet = eightFirewalls();
+            var collector = fleet.collector();
+            fleet.signInsTogether = new java.util.concurrent.CyclicBarrier(4);
+            boolean cancel = stop.equals("CANCELLED");
+            try (var cancellation = new com.securityexpert.nexus.ui2.worker.JobCancellationScope(() -> cancel && !fleet.hitReads.isEmpty())) {
+                var error = assertThrows(IllegalStateException.class,
+                        () -> collector.collect(run, scope, () -> cancel || fleet.hitReads.isEmpty()));
+                assertTrue(error.getMessage().endsWith(stop), error.getMessage());
+            }
+            assertEquals(0, fleet.inFlight.get(), "no request is left running");
+            assertEquals(4, fleet.signIns.size(), stop);
+            assertTrue(fleet.hitReads.size() >= 1 && fleet.hitReads.size() <= 4, stop + " " + fleet.hitReads);
+            fleet.assertKeysWiped(4);
+        }
+    }
+
+    @Test void theSettingOneKeepsTodaysRequestOrderOnTheJobThread() throws Exception {
+        var fleet = eightFirewalls();
+        fleet.collector().withHitFirewallsAtOnce(1).collect(run, scope, () -> true);
+        List<String> expected = new ArrayList<>(List.of("192.0.2.10 keygen"));
+        for (int read = 0; read < 5; read++) expected.add("192.0.2.10 intent");
+        for (int firewall = 1; firewall <= 8; firewall++) {
+            String address = "192.0.2." + (20 + firewall);
+            expected.addAll(List.of(address + " keygen", address + " hits", address + " hits"));
+        }
+        assertEquals(expected, fleet.requests);
+        assertEquals(Set.of(Thread.currentThread().getName()), fleet.requestThreads);
+    }
+
+    @Test void theSettingIsKeptBetweenOneAndFour() throws Exception {
+        assertEquals(4, PanoramaPolicyCollector.hitFirewalls("9"));
+        assertEquals(1, PanoramaPolicyCollector.hitFirewalls("0"));
+        assertEquals(1, PanoramaPolicyCollector.hitFirewalls("-3"));
+        assertEquals(2, PanoramaPolicyCollector.hitFirewalls(" 2 "));
+        assertEquals(4, PanoramaPolicyCollector.hitFirewalls("many"));
+        var nine = eightFirewalls();
+        var collector = nine.collector().withHitFirewallsAtOnce(9);
+        nine.signInsTogether = new java.util.concurrent.CyclicBarrier(4);
+        collector.collect(run, scope, () -> true);
+        assertEquals(4, nine.mostInFlight.get());
+        var none = eightFirewalls();
+        none.collector().withHitFirewallsAtOnce(0).collect(run, scope, () -> true);
+        assertEquals(1, none.mostInFlight.get());
     }
 }

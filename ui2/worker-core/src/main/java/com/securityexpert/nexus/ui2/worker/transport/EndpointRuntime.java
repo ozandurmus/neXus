@@ -21,7 +21,9 @@ public final class EndpointRuntime implements AutoCloseable {
     private final Owner owner;
     private final java.util.concurrent.atomic.AtomicInteger sessionSequence = new java.util.concurrent.atomic.AtomicInteger();
     private final Map<String, Lease> reserved = new ConcurrentHashMap<>();
-    private final Map<String, Lease> http = new HashMap<>();
+    private final Map<String, Lease> http = new ConcurrentHashMap<>();
+    /** One lock per endpoint: threads of one job share its lease, and a wait for one endpoint holds up no other. */
+    private final Map<String, Object> httpLocks = new ConcurrentHashMap<>();
     private final List<Lease> leases = Collections.synchronizedList(new ArrayList<>());
     private EndpointAdmissionRepository.TaskPermit fleet;
     private ScheduledFuture<?> fleetHeartbeat;
@@ -34,7 +36,8 @@ public final class EndpointRuntime implements AutoCloseable {
             catch (RuntimeException unavailable) { fleetLost = true; }
         }, 10, 10, TimeUnit.SECONDS);
     }
-    private final Set<java.net.http.HttpClient> clients = ConcurrentHashMap.newKeySet();
+    /** Each open client with the thread that registered it: a finished call closes its own clients only. */
+    private final Map<java.net.http.HttpClient, Thread> clients = new ConcurrentHashMap<>();
     private EndpointRuntime(Owner owner) { this.owner = owner; previous = ACTIVE.get(); ACTIVE.set(this); }
     public static void install(EndpointAdmissionRepository value) { repository = Objects.requireNonNull(value); }
     /** Tests only: undo {@link #install} so a mocked repository never leaks into another test in the same JVM. */
@@ -150,12 +153,15 @@ public final class EndpointRuntime implements AutoCloseable {
         if (scope.fleetLost) throw new LeaseLost();
         checkCommand();
         String key = EndpointAddress.keyHost(host, port);
-        Lease lease = scope.http.computeIfAbsent(key, unused -> {
-            return scope.take(key);
-        });
+        Lease lease;
+        synchronized (scope.httpLocks.computeIfAbsent(key, unused -> new Object())) {
+            // Not computeIfAbsent: taking a lease can wait, and it would hold the map's own lock meanwhile.
+            lease = scope.http.get(key);
+            if (lease == null) scope.http.put(key, lease = scope.take(key));
+        }
         try {
-            lease.check(); scope.clients.add(client);
-            lease.onLoss(() -> scope.clients.forEach(java.net.http.HttpClient::shutdownNow));
+            lease.check(); scope.clients.put(client, Thread.currentThread());
+            lease.onLoss(() -> scope.clients.keySet().forEach(java.net.http.HttpClient::shutdownNow));
         } catch (RuntimeException denied) { client.close(); throw denied; }
     }
     private Lease acquire(String key) {
@@ -177,8 +183,11 @@ public final class EndpointRuntime implements AutoCloseable {
     public static void closeHttpClients() {
         var scope = ACTIVE.get();
         if (scope == null) return;
-        scope.clients.forEach(java.net.http.HttpClient::close);
-        scope.clients.clear();
+        for (var opened : scope.clients.entrySet()) {
+            if (opened.getValue() != Thread.currentThread()) continue;
+            opened.getKey().close();
+            scope.clients.remove(opened.getKey());
+        }
     }
     public static final class Lease {
         private final Permit permit;
@@ -222,7 +231,7 @@ public final class EndpointRuntime implements AutoCloseable {
         RuntimeException failure = null;
         boolean httpClosed = true;
         try {
-            for (var client : clients) {
+            for (var client : clients.keySet()) {
                 try { client.close(); }
                 catch (RuntimeException notClosed) { httpClosed = false; failure = notClosed; }
             }

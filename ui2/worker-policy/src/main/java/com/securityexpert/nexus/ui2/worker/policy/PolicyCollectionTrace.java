@@ -55,6 +55,9 @@ final class PolicyCollectionTrace implements AutoCloseable {
     private final BiConsumer<Integer, Integer> progress;
     private final java.util.function.Consumer<Measurement> measured;
     private String step = "preflight", target;
+    private Position stepped;
+    /** The step and target a failure message of this thread names. */
+    record Position(String step, String target) {}
     private int lastCompletedBytes = -1;
     private final java.util.concurrent.atomic.AtomicInteger count;
     private int total;
@@ -174,10 +177,29 @@ final class PolicyCollectionTrace implements AutoCloseable {
     static void plan(int total) { var trace = ACTIVE.get(); if (trace != null) trace.total = total; }
     static void step(String step, String target) {
         var trace = ACTIVE.get();
-        if (trace != null) { trace.step = step; trace.target = target; trace.progress.accept(trace.count.incrementAndGet(), trace.total); }
+        if (trace != null) {
+            trace.step = step; trace.target = target; trace.stepped = new Position(step, target);
+            trace.progress.accept(trace.count.incrementAndGet(), trace.total);
+        }
         String request = step + " target=" + target;
         JobTranscriptScope.add("job", "request", request);
         System.getLogger(PolicyCollectionTrace.class.getName()).log(System.Logger.Level.INFO, request);
+    }
+    static Position position() {
+        var trace = ACTIVE.get();
+        return trace == null ? null : new Position(trace.step, trace.target);
+    }
+    /** The last step this thread made itself since the previous call, or null: a reader hands it back to its job thread. */
+    static Position takeStep() {
+        var trace = ACTIVE.get();
+        if (trace == null) return null;
+        var made = trace.stepped;
+        trace.stepped = null;
+        return made;
+    }
+    static void resume(Position position) {
+        var trace = ACTIVE.get();
+        if (trace != null && position != null) { trace.step = position.step(); trace.target = position.target(); }
     }
     static void domainDecision(String container, String decision, int packagesReused, int packagesRead) {
         var trace = ACTIVE.get();

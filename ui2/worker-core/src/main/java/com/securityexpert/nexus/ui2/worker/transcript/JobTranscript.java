@@ -29,20 +29,44 @@ public final class JobTranscript {
     public synchronized void add(String channel, String kind, String text) {
         if (truncated) return;
         try {
-            byte[] line = line(new Entry(lines.size() + 1L, Instant.now().toString(),
+            keep(new Entry(lines.size() + 1L, Instant.now().toString(),
                     (System.nanoTime() - started) / 1_000_000, channel, kind, redactText(text)));
-            if (bytes + line.length + 256 > LIMIT) {
-                truncated = true;
-                byte[] note = line(new Entry(lines.size() + 1L, Instant.now().toString(),
-                        (System.nanoTime() - started) / 1_000_000, channel, "note", "transcript truncated at 64 MB"));
-                lines.add(note);
-                bytes += note.length;
-            } else {
-                lines.add(line);
-                bytes += line.length;
+        } catch (IOException e) {
+            throw new IllegalStateException("transcript encoding failed", e);
+        }
+    }
+
+    /**
+     * Appends what a reader thread recorded in a transcript of its own, so the job's transcript has one fixed order
+     * however the reads overlapped. Each entry keeps its time; it is numbered again here.
+     */
+    public synchronized void append(JobTranscript other) {
+        List<byte[]> recorded;
+        synchronized (other) { recorded = List.copyOf(other.lines); }
+        long offsetMs = (other.started - started) / 1_000_000;
+        try {
+            for (byte[] line : recorded) {
+                if (truncated) return;
+                Entry entry = JSON.readValue(line, Entry.class);
+                keep(new Entry(lines.size() + 1L, entry.at(), entry.elapsedMs() + offsetMs, entry.channel(), entry.kind(),
+                        entry.text()));
             }
         } catch (IOException e) {
             throw new IllegalStateException("transcript encoding failed", e);
+        }
+    }
+
+    private void keep(Entry entry) throws IOException {
+        byte[] line = line(entry);
+        if (bytes + line.length + 256 > LIMIT) {
+            truncated = true;
+            byte[] note = line(new Entry(entry.seq(), entry.at(), entry.elapsedMs(), entry.channel(), "note",
+                    "transcript truncated at 64 MB"));
+            lines.add(note);
+            bytes += note.length;
+        } else {
+            lines.add(line);
+            bytes += line.length;
         }
     }
 

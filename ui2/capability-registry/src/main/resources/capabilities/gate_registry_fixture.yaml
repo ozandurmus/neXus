@@ -3695,7 +3695,7 @@ gates:
     timeout_s: 60
     retry_rule: "none"
     max_frequency: "manual policy request; automatic at most once per firewall and VSYS per 6 hours"
-    session_reuse_rule: "existing authenticated transport and member credential; serial"
+    session_reuse_rule: "existing authenticated transport and member credential; serial per firewall; at most 4 firewalls at a time (PO 2026-12-29)"
     unsupported_behavior_ref: "UNKNOWN; retain policy without hit metrics"
     secret_output_risk: "sensitive rule identities; parse in memory; no raw retention"
     safe_telemetry_fields: ["outcome", "ruleCount"]

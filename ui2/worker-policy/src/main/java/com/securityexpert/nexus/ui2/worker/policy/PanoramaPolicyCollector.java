@@ -22,11 +22,18 @@ import static com.securityexpert.nexus.ui2.policy.PolicySnapshot.*;
 import com.securityexpert.nexus.ui2.worker.discovery.pan.PanoramaApiRoutes;
 import com.securityexpert.nexus.ui2.worker.transport.xmlapi.PanCredentialResolver;
 
-/** Serial Panorama intent reads; complete independent DGs survive a failed sibling. */
+/**
+ * Serial Panorama intent reads; complete independent DGs survive a failed sibling. Only the rule hit counts of a device
+ * group's firewalls are read side by side, at most {@value #MAX_HIT_FIREWALLS} different firewalls at a time (PO
+ * 2026-12-29); one firewall is never asked twice at once.
+ */
 public final class PanoramaPolicyCollector {
     private static final com.fasterxml.jackson.databind.ObjectMapper SNAPSHOTS = new com.fasterxml.jackson.databind.ObjectMapper();
     static final int MAX_GROUPS = 200;
     private static final Duration TIMEOUT = Duration.ofSeconds(60);
+    static final String HIT_FIREWALLS_ENV = "UI2_POLICY_PAN_HIT_FIREWALLS_AT_ONCE";
+    static final int MAX_HIT_FIREWALLS = 4;
+    private int hitFirewallsAtOnce = hitFirewalls(OverwatchEnv.getOrDefault(HIT_FIREWALLS_ENV, "4"));
     static final long MAX_RESPONSE_BYTES = 128L * 1024 * 1024;
     private final Duration jobTimeout;
     private final java.util.function.LongSupplier clock;
@@ -48,6 +55,15 @@ public final class PanoramaPolicyCollector {
      */
     public PanoramaPolicyCollector withInventory(PanPolicyInventoryRepository repository) {
         this.inventory = repository; return this;
+    }
+    /** 1 to {@value #MAX_HIT_FIREWALLS}, clamped; a value that is no number gives the default. */
+    static int hitFirewalls(String setting) {
+        try { return Math.max(1, Math.min(MAX_HIT_FIREWALLS, Integer.parseInt(setting.strip()))); }
+        catch (NumberFormatException unreadable) { return MAX_HIT_FIREWALLS; }
+    }
+    /** Overrides {@value #HIT_FIREWALLS_ENV}; 1 reads every firewall one after the other on the job's own thread. */
+    PanoramaPolicyCollector withHitFirewallsAtOnce(int firewalls) {
+        this.hitFirewallsAtOnce = hitFirewalls(Integer.toString(firewalls)); return this;
     }
     /** What one firewall API key belongs to; a different address or credential reference signs in on its own. */
     private record FirewallLogin(String deviceId, String address, String credentialReferenceId) {}
@@ -167,7 +183,7 @@ public final class PanoramaPolicyCollector {
         }
         char[] key = null;
         // One sign-in per firewall for this run only; every array is wiped in the outer finally.
-        Map<FirewallLogin, char[]> firewallKeys = new HashMap<>();
+        Map<FirewallLogin, char[]> firewallKeys = new ConcurrentHashMap<>();
         var timer = Executors.newSingleThreadScheduledExecutor();
         PolicyCollectionTrace.timeout(TIMEOUT);
         long deadline = clock.getAsLong() + jobTimeout.toNanos();
@@ -595,65 +611,151 @@ public final class PanoramaPolicyCollector {
     /** The answers by which a firewall refuses a key (PAN code 403, or HTTP 401/403). */
     private static final Set<String> REFUSED_KEY = Set.of("HTTP_401", "HTTP_403", "API_ERROR_403");
 
+    /** One firewall and virtual system of a device group: what to read and, after the read, what it gave. */
+    private static final class HitRead {
+        final Target member;
+        final String memberRef;
+        Map<String, FirewallHits> cached, parsed;
+        boolean throttled;
+        // Filled by a reader thread only; the job thread takes them over in member order.
+        final long[] bytes = {0};
+        com.securityexpert.nexus.ui2.worker.transcript.JobTranscript notes;
+        PolicyCollectionTrace.Position position;
+        Throwable fatal;
+        HitRead(Target member, String memberRef) { this.member = member; this.memberRef = memberRef; }
+    }
+
     private PolicySnapshot collectHits(PolicySnapshot snapshot, ScheduledExecutorService timer, long deadline,
             long[] bytes, BooleanSupplier lease, Map<String, Map<String, FirewallHits>> cache, Map<FirewallLogin, char[]> keys,
             boolean automatic, List<CollectionFailure> failures) {
         if (!PolicyHitGates.enabled(gates, false)) return snapshot;
-        List<Map<String, FirewallHits>> members = new ArrayList<>();
+        List<HitRead> reads = new ArrayList<>();
         Set<String> seen = new HashSet<>();
         for (Target member : snapshot.metadata().targets()) {
             String memberRef = ref(member.deviceId(), member.context());
             if (!seen.add(memberRef)) continue;
-            if (cache.containsKey(memberRef)) { members.add(cache.get(memberRef)); continue; }
-            cache.put(memberRef, Map.of()); // Failed members are not retried for sibling DGs.
-            FirewallLogin login = null;
-            com.securityexpert.nexus.ui2.worker.transport.xmlapi.PanCredentialMaterial credential = null;
-            try {
-                // No implicit default VSYS, address/name joins, or manager credential fallback.
-                hitRequest(member.context(), new char[0]);
-                var endpoint = repository.panFirewall(member.deviceId());
-                if (endpoint.isEmpty()) continue;
-                checkHitRead(lease);
-                if (!repository.beginDomain(member.deviceId(), ref("rule-hit-count", member.context()), automatic)) {
-                    failures.add(new CollectionFailure(memberRef, "THROTTLED"));
-                    continue;
-                }
-                login = new FirewallLogin(member.deviceId(), endpoint.get().address(), endpoint.get().credentialReferenceId());
-                var target = new ApiTarget(member.deviceId(), endpoint.get().address());
-                char[] key = keys.get(login);
-                if (key == null) {
-                    credential = credentials.resolve(endpoint.get().credentialReferenceId());
-                    if (credential == null || credential.username() == null || credential.username().isBlank() || credential.password() == null)
-                        continue;
-                    checkHitRead(lease);
-                    var auth = read(target, PanoramaApiRoutes.keyGeneration(credential.username(), credential.password()), timer, deadline, bytes);
-                    // The password is not needed past its sign-in.
-                    Arrays.fill(credential.password(), '\0');
-                    key = PolicyXml.firstRelativeText(auth, "result/key").filter(k -> !k.isBlank()).orElseThrow(PanoramaPolicyCollector::failure).toCharArray();
-                    keys.put(login, key);
-                    firewallKeyIssued.accept(key);
-                }
-                checkHitRead(lease);
-                var response = read(target, hitRequest(member.context(), key), timer, deadline, bytes);
-                var parsed = PolicyHitCounts.pan(response, member, Instant.now().toString());
-                cache.put(memberRef, parsed);
-                members.add(parsed);
-            } catch (RuntimeException unavailable) {
-            com.securityexpert.nexus.ui2.worker.transport.EndpointRuntime.rethrow(unavailable);
-                String reason = PolicyCollectionTrace.reason(unavailable);
-                if (Set.of("CANCELLED", "LEASE_LOST", "JOB_DEADLINE", "POLICY_GATE_UNAVAILABLE", "INTERRUPTED")
-                        .stream().anyMatch(code -> reason.endsWith(": " + code))) throw unavailable;
-                // A refused key is dropped, not repeated; the next virtual system of this firewall signs in anew.
-                if (login != null && REFUSED_KEY.stream().anyMatch(code -> reason.endsWith(": " + code))) {
-                    char[] refused = keys.remove(login);
-                    if (refused != null) Arrays.fill(refused, '\0');
-                }
-                com.securityexpert.nexus.ui2.worker.transcript.JobTranscriptScope.add("job", "note", "POLICY_HITS_UNAVAILABLE");
-            } finally {
-                if (credential != null && credential.password() != null) Arrays.fill(credential.password(), '\0');
-            }
+            HitRead read = new HitRead(member, memberRef);
+            read.cached = cache.get(memberRef);
+            if (read.cached == null) cache.put(memberRef, Map.of()); // Failed members are not retried for sibling DGs.
+            reads.add(read);
+        }
+        readHits(reads.stream().filter(read -> read.cached == null).toList(), timer, deadline, bytes, lease, keys, automatic);
+        List<Map<String, FirewallHits>> members = new ArrayList<>();
+        for (HitRead read : reads) {
+            if (read.cached != null) { members.add(read.cached); continue; }
+            if (read.throttled) failures.add(new CollectionFailure(read.memberRef, "THROTTLED"));
+            if (read.parsed != null) { cache.put(read.memberRef, read.parsed); members.add(read.parsed); }
         }
         return PolicyHitCounts.aggregate(snapshot, members);
+    }
+
+    /**
+     * Reads the members, grouped by firewall: the virtual systems of one firewall stay one after the other in their order,
+     * and at most {@link #hitFirewallsAtOnce} firewalls are asked at the same time. With one firewall, or the setting 1,
+     * everything runs on the job's own thread. Otherwise each read records its transcript apart and it is appended here in
+     * member order, so nothing that is kept depends on which firewall answered first. No thread outlives this call.
+     */
+    private void readHits(List<HitRead> reads, ScheduledExecutorService timer, long deadline, long[] bytes,
+            BooleanSupplier lease, Map<FirewallLogin, char[]> keys, boolean automatic) {
+        Map<String, List<HitRead>> firewalls = new LinkedHashMap<>();
+        reads.forEach(read -> firewalls.computeIfAbsent(read.member.deviceId(), unused -> new ArrayList<>()).add(read));
+        int atOnce = Math.min(hitFirewallsAtOnce, firewalls.size());
+        if (atOnce <= 1) {
+            for (HitRead read : reads) readHit(read, timer, deadline, bytes, lease, keys, automatic);
+            return;
+        }
+        var transcript = com.securityexpert.nexus.ui2.worker.transcript.JobTranscriptScope.current();
+        var here = PolicyCollectionTrace.position();
+        var stop = new java.util.concurrent.atomic.AtomicBoolean();
+        List<Future<Object>> lanes = new ArrayList<>();
+        // close() waits for every reader; an interrupt of the job thread also interrupts them and is kept.
+        try (var pool = Executors.newFixedThreadPool(atOnce)) {
+            for (List<HitRead> firewall : firewalls.values())
+                lanes.add(pool.submit(PolicyCollectionTrace.worker(() -> {
+                    for (HitRead read : firewall) {
+                        if (stop.get()) break;
+                        if (transcript != null) read.notes = new com.securityexpert.nexus.ui2.worker.transcript.JobTranscript();
+                        PolicyCollectionTrace.resume(here);
+                        try { recordingInto(read.notes, () -> readHit(read, timer, deadline, read.bytes, lease, keys, automatic)); }
+                        catch (RuntimeException | Error fatal) { read.fatal = fatal; stop.set(true); }
+                        read.position = PolicyCollectionTrace.takeStep();
+                    }
+                    return null;
+                })));
+        }
+        for (HitRead read : reads) {
+            bytes[0] += read.bytes[0];
+            if (read.notes != null) transcript.append(read.notes);
+            PolicyCollectionTrace.resume(read.position);
+        }
+        for (HitRead read : reads) {
+            if (read.fatal instanceof RuntimeException fatal) throw fatal;
+            if (read.fatal instanceof Error fatal) throw fatal;
+        }
+        if (Thread.currentThread().isInterrupted()) throw PolicyCollectionTrace.failure("INTERRUPTED");
+        // A lane that ended outside its own reads must not pass as "no counts".
+        for (var lane : lanes) if (lane.state() != Future.State.SUCCESS) throw PolicyCollectionTrace.failure("HIT_READER_FAILED");
+    }
+
+    /** Runs the operation with this thread's transcript lines going to {@code notes}; unchanged when there is none. */
+    private static void recordingInto(com.securityexpert.nexus.ui2.worker.transcript.JobTranscript notes, Runnable operation) {
+        if (notes == null) { operation.run(); return; }
+        com.securityexpert.nexus.ui2.worker.transcript.JobTranscriptScope.withoutRecording(() -> {
+            try (var scope = com.securityexpert.nexus.ui2.worker.transcript.JobTranscriptScope.open(notes)) {
+                operation.run();
+            }
+            return null;
+        });
+    }
+
+    /** One member's hit counts. Only what ends the whole run is thrown; anything else leaves the member without counts. */
+    private void readHit(HitRead read, ScheduledExecutorService timer, long deadline, long[] bytes, BooleanSupplier lease,
+            Map<FirewallLogin, char[]> keys, boolean automatic) {
+        Target member = read.member;
+        FirewallLogin login = null;
+        com.securityexpert.nexus.ui2.worker.transport.xmlapi.PanCredentialMaterial credential = null;
+        try {
+            // No implicit default VSYS, address/name joins, or manager credential fallback.
+            hitRequest(member.context(), new char[0]);
+            var endpoint = repository.panFirewall(member.deviceId());
+            if (endpoint.isEmpty()) return;
+            checkHitRead(lease);
+            if (!repository.beginDomain(member.deviceId(), ref("rule-hit-count", member.context()), automatic)) {
+                read.throttled = true;
+                return;
+            }
+            login = new FirewallLogin(member.deviceId(), endpoint.get().address(), endpoint.get().credentialReferenceId());
+            var target = new ApiTarget(member.deviceId(), endpoint.get().address());
+            char[] key = keys.get(login);
+            if (key == null) {
+                credential = credentials.resolve(endpoint.get().credentialReferenceId());
+                if (credential == null || credential.username() == null || credential.username().isBlank() || credential.password() == null)
+                    return;
+                checkHitRead(lease);
+                var auth = read(target, PanoramaApiRoutes.keyGeneration(credential.username(), credential.password()), timer, deadline, bytes);
+                // The password is not needed past its sign-in.
+                Arrays.fill(credential.password(), '\0');
+                key = PolicyXml.firstRelativeText(auth, "result/key").filter(k -> !k.isBlank()).orElseThrow(PanoramaPolicyCollector::failure).toCharArray();
+                keys.put(login, key);
+                firewallKeyIssued.accept(key);
+            }
+            checkHitRead(lease);
+            var response = read(target, hitRequest(member.context(), key), timer, deadline, bytes);
+            read.parsed = PolicyHitCounts.pan(response, member, Instant.now().toString());
+        } catch (RuntimeException unavailable) {
+            com.securityexpert.nexus.ui2.worker.transport.EndpointRuntime.rethrow(unavailable);
+            String reason = PolicyCollectionTrace.reason(unavailable);
+            if (Set.of("CANCELLED", "LEASE_LOST", "JOB_DEADLINE", "POLICY_GATE_UNAVAILABLE", "INTERRUPTED")
+                    .stream().anyMatch(code -> reason.endsWith(": " + code))) throw unavailable;
+            // A refused key is dropped, not repeated; the next virtual system of this firewall signs in anew.
+            if (login != null && REFUSED_KEY.stream().anyMatch(code -> reason.endsWith(": " + code))) {
+                char[] refused = keys.remove(login);
+                if (refused != null) Arrays.fill(refused, '\0');
+            }
+            com.securityexpert.nexus.ui2.worker.transcript.JobTranscriptScope.add("job", "note", "POLICY_HITS_UNAVAILABLE");
+        } finally {
+            if (credential != null && credential.password() != null) Arrays.fill(credential.password(), '\0');
+        }
     }
     private static PolicySnapshot checkpoint(String value) {
         try { return SNAPSHOTS.readValue(value, PolicySnapshot.class); }
