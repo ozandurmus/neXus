@@ -44,7 +44,8 @@ final class PanAnswerShape {
         return text ? "mixed: " + elements(holder) + "; " + text(direct.toString()) : elements(holder);
     }
 
-    private static String elements(Element holder) {
+    /** The element names below {@code holder}, names only. */
+    static String elements(Element holder) {
         Set<String> tags = new LinkedHashSet<>();
         Set<String> others = new LinkedHashSet<>();
         org.w3c.dom.NodeList below = holder.getElementsByTagName("*");
@@ -52,7 +53,7 @@ final class PanAnswerShape {
             String tag = ((Element) below.item(i)).getTagName();
             (TAG.matcher(tag).matches() ? tags : others).add(tag);
         }
-        return "elements: " + shown(List.copyOf(tags))
+        return "elements: " + (tags.isEmpty() ? "none" : shown(List.copyOf(tags)))
                 + (others.isEmpty() ? "" : ", " + others.size() + " other element names");
     }
 

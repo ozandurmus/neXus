@@ -52,6 +52,7 @@ public final class RunFrame {
     private boolean lockHeld;
     private boolean unsettled;
     private boolean settling;
+    private volatile boolean cleaning;
     private int round;
 
     RunFrame(ApprovedJobs.ApprovedJob job, RuleChangeRequestGate gate, ChangeLedger ledger, RunStates states,
@@ -95,7 +96,7 @@ public final class RunFrame {
     /** Every switch of contract section 3, the lease and a cancellation, read afresh. */
     public boolean switchedOn() {
         if (cancelled.getAsBoolean()) {
-            return settling && gate.switchesRefusal(scope).isEmpty();
+            return (settling || cleaning) && gate.switchesRefusal(scope).isEmpty();
         }
         return !leaseLost.getAsBoolean() && gate.switchesRefusal(scope).isEmpty();
     }
@@ -184,7 +185,13 @@ public final class RunFrame {
         gate.switchesRefusal(scope).ifPresent(refusal -> {
             throw RunStop.stopped(refusal.name());
         });
-        return ledgered(key, operation, target, call, detail);
+        // A vendor client that asks {@link #switchedOn} itself lets this one request through a cancellation too.
+        cleaning = true;
+        try {
+            return ledgered(key, operation, target, call, detail);
+        } finally {
+            cleaning = false;
+        }
     }
 
     private <T> Reply<T> ledgered(ChangeLedger.Key key, String operation, String target, Supplier<Reply<T>> call,
