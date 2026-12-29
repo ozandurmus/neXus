@@ -22,6 +22,7 @@ import { errorText, plural, ruleJobPath } from "./ruleChangeModel";
 import { DONE_WORDS, RULE_STATE_WORDS, counted, explain, isRule, noteWords, rowName, useSecurityAdmin } from "./runWords";
 
 const NAMES_SHOWN = 10;
+const UIDS_SHOWN = 50;
 
 /** Every rule that is not proven and not simply waiting, grouped by state and reason. */
 export function RuleStates({ run }: { readonly run: RuleRunView }) {
@@ -47,10 +48,51 @@ export function RuleStates({ run }: { readonly run: RuleRunView }) {
   );
 }
 
-const report = (run: RuleRunView) => toCsv([
-  ["batch", "line", "rule", "uid", "state", "reason"],
-  ...run.rules.map((r) => [r.batch, r.line, r.name, r.uid, RULE_STATE_WORDS[r.state] ?? r.state, r.note ? noteWords(r.note) : ""]),
-]);
+/** A rule that is not proven has no new UID to hand on; a proven one without it says so. */
+const newUid = (rule: RuleRunRule) => (rule.state === "PROVEN" ? rule.createdUid || "UNKNOWN" : "");
+
+const report = (run: RuleRunView, action: string) => {
+  const created = action === "CREATE";
+  return toCsv([
+    ["batch", "line", "rule", "uid", "state", "reason", ...(created ? ["new uid"] : [])],
+    ...run.rules.map((r) => [r.batch, r.line, r.name, r.uid, RULE_STATE_WORDS[r.state] ?? r.state, r.note ? noteWords(r.note) : "",
+      ...(created ? [newUid(r)] : [])]),
+  ]);
+};
+
+/** Creating a rule again gives it a new UID, so a later job needs the new ones. */
+function NewUids({ rules, canCopy }: { readonly rules: readonly RuleRunRule[]; readonly canCopy: boolean }) {
+  const known = rules.flatMap((r) => (r.createdUid ? [r.createdUid] : []));
+  const cell = { ...TYPE.body, textAlign: "left", verticalAlign: "top", py: 0.25, pr: 2 } as const;
+  const uid = { ...cell, fontFamily: MONO, fontSize: 12, userSelect: "text", overflowWrap: "anywhere" } as const;
+  return (
+    <Box aria-label="New rule UIDs" component="section" sx={{ display: "flex", flexDirection: "column", gap: 1, alignItems: "flex-start" }}>
+      <Typography component="h4" sx={{ ...TYPE.section }}>New rule UIDs</Typography>
+      <Typography sx={{ ...TYPE.body }}>
+        The manager gave these rules new UIDs. The old ones no longer exist, and Overwatch finds the new ones only after the
+        policy is read again.
+      </Typography>
+      <Box component="table" sx={{ borderCollapse: "collapse", maxWidth: "100%" }}>
+        <thead>
+          <tr>{["Rule", "Old UID", "New UID"].map((head) => <Box component="th" key={head} sx={cell}>{head}</Box>)}</tr>
+        </thead>
+        <tbody>
+          {rules.slice(0, UIDS_SHOWN).map((rule) => (
+            <tr key={`${rule.batch}-${rule.line}`}>
+              <Box component="td" sx={cell}>{rowName(rule)}</Box>
+              <Box component="td" sx={uid}>{rule.uid ?? "UNKNOWN"}</Box>
+              <Box component="td" sx={uid}>{newUid(rule)}</Box>
+            </tr>
+          ))}
+        </tbody>
+      </Box>
+      {rules.length > UIDS_SHOWN ? <Typography sx={{ ...TYPE.label }}>+{rules.length - UIDS_SHOWN} more in the report</Typography> : null}
+      {canCopy && known.length > 0 ? (
+        <M3Button emphasis="outlined" onClick={() => { void navigator.clipboard?.writeText(known.join("\n")); }}>Copy new UIDs</M3Button>
+      ) : null}
+    </Box>
+  );
+}
 
 function Copies({ jobId }: { readonly jobId: string }) {
   const [copies, setCopies] = useState<readonly RuleCopy[] | null>(null);
@@ -93,6 +135,7 @@ export function RunDone({ view, run, canPrepare }: { readonly view: RuleJobView;
   const proven = counted(run, "PROVEN");
   const word = DONE_WORDS[view.action] ?? "changed";
   const words = run.state === "DONE" ? null : explain(run.reason);
+  const created = view.action === "CREATE" ? run.rules.filter((rule) => isRule(rule) && rule.state === "PROVEN") : [];
 
   const next = async (action: RuleFollowUp, label: string) => {
     setBusy(true);
@@ -123,9 +166,10 @@ export function RunDone({ view, run, canPrepare }: { readonly view: RuleJobView;
       </KpiRow>
       <RuleStates run={run} />
       {run.deleteDay ? <Typography sx={{ ...TYPE.body }}>{deleteDayWords(run.deleteDay)}</Typography> : null}
+      {created.length > 0 ? <NewUids rules={created} canCopy={canPrepare} /> : null}
       {canPrepare ? <>
         <Box sx={{ display: "flex", gap: 1, flexWrap: "wrap", alignItems: "center" }}>
-          <M3Button emphasis="outlined" onClick={() => downloadText("rule-change-report.csv", report(run))}>Download report</M3Button>
+          <M3Button emphasis="outlined" onClick={() => downloadText("rule-change-report.csv", report(run, view.action))}>Download report</M3Button>
           {view.action === "DISABLE" && proven > 0 && run.state !== "CANCELLED" ? <>
             <M3Button emphasis="outlined" disabled={busy} onClick={() => void next("ENABLE", "Enable again")}>Enable again</M3Button>
             <M3Button emphasis="filled" disabled={busy} onClick={() => void next("DELETE", "Delete")}>Delete these rules</M3Button>
