@@ -2143,6 +2143,18 @@ export const setRuleJobLimit = (managerId: string, newRulesPerJob: number) =>
 export const acceptRuleCertificate = (managerId: string, entryId: string, fingerprint: string) =>
   call<unknown>(`${ruleManager(managerId)}/certificate/accept`, "POST", { entry_id: entryId, fingerprint_sha256: fingerprint });
 
+// ---- Protected sites of rule change jobs (ProtectedSiteSettingsController.java) ----
+export interface ProtectedSiteSettings {
+  readonly revision: number; readonly extra_networks: readonly string[];
+  readonly reason: string | null; readonly changed_by: string | null; readonly changed_at: string | null;
+  /** The protected sites of the policy schedule settings, shown only; null when they could not be read. */
+  readonly locations: readonly string[] | null; readonly locations_readable: boolean;
+}
+const PROTECTED_SITES = `${RULE_SETTINGS}/protected-sites`;
+export const getProtectedSites = () => call<ProtectedSiteSettings>(PROTECTED_SITES, "GET");
+export const saveProtectedSites = (extraNetworks: readonly string[], revision: number, reason: string) =>
+  call<ProtectedSiteSettings>(PROTECTED_SITES, "PUT", { extra_networks: extraNetworks, revision, reason });
+
 // ---- Policy editing formats (V470): settings only, nothing is written to a manager ----
 export type PolicyLabelKind = "WORD" | "RULE_NAME" | "TAG";
 export type PolicyLabelEntry = { readonly kind: PolicyLabelKind; readonly text: string };

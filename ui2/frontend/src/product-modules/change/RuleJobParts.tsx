@@ -22,7 +22,10 @@ import { RADIUS, TYPE } from "../../theme/tokens";
 import { DataTable, type DataColumn } from "../../ui-kit/DataTable";
 import { KpiCard, KpiRow } from "../../ui-kit/KpiCard";
 import { formatStamp } from "../../ui-kit/time";
-import { RESULT_WORDS, WARNING_WORDS, WARN_LINES, cellText, estimateLines, largeJobWords, plural, resultText } from "./ruleChangeModel";
+import {
+  RESULT_WORDS, WARNING_WORDS, WARN_LINES, cellText, estimateLines, largeJobWords, leaveOutLabel, plural, protectedRules, protectedSiteText, resultText,
+} from "./ruleChangeModel";
+import { M3Button } from "../../ui-kit/M3Widgets";
 
 export const cardSx = {
   bgcolor: m3.scLowest, boxShadow: "none", border: `1px solid ${m3.outlineVar}`, borderRadius: `${RADIUS.card}px`,
@@ -99,6 +102,37 @@ export function WarningTicks({ view, disabled, onTick }: {
         </Box>
       ))}
     </Card>
+  );
+}
+
+const PROTECTED_SHOWN = 10;
+
+/** Rules of protected sites stay in the job unless the person leaves them out; nothing is refused. */
+export function ProtectedSiteWarning({ view, canLeaveOut, disabled, onLeaveOut }: {
+  readonly view: RuleJobView; readonly canLeaveOut: boolean; readonly disabled: boolean; readonly onLeaveOut: () => void;
+}) {
+  const rules = protectedRules(view.items);
+  if (rules.length === 0) return null;
+  return (
+    <Alert severity="warning" data-testid="protected-site-warning">
+      <Typography sx={{ ...TYPE.body, fontWeight: 700 }}>
+        {plural(rules.length, "rule")} of protected sites. A standby site has no hits while it is passive, and its rules are still needed.
+      </Typography>
+      <Box component="ul" sx={{ m: 0, pl: 2.5 }}>
+        {rules.slice(0, PROTECTED_SHOWN).map((item) => (
+          <Typography component="li" key={item.line} sx={{ ...TYPE.body }}>
+            Line {item.line}, {item.name || item.uid || "Withheld"}
+            {item.protectedSites?.length ? `: ${item.protectedSites.map(protectedSiteText).join("; ")}` : ""}
+          </Typography>
+        ))}
+      </Box>
+      {rules.length > PROTECTED_SHOWN ? <Typography sx={{ ...TYPE.label }}>+{rules.length - PROTECTED_SHOWN} more</Typography> : null}
+      {canLeaveOut ? (
+        <M3Button emphasis="outlined" disabled={disabled} onClick={onLeaveOut}>
+          {leaveOutLabel(rules.length)}
+        </M3Button>
+      ) : null}
+    </Alert>
   );
 }
 

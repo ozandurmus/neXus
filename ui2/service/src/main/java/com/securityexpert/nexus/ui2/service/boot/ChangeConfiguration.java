@@ -16,6 +16,7 @@ import com.securityexpert.nexus.ui2.persistence.device.DeviceRepository;
 import com.securityexpert.nexus.ui2.persistence.policy.PolicyRuleIndexRepository;
 import com.securityexpert.nexus.ui2.persistence.policy.PolicySnapshotRepository;
 import com.securityexpert.nexus.ui2.persistence.policy.RuleChangeJobRepository;
+import com.securityexpert.nexus.ui2.persistence.rulechange.JooqProtectedSiteSettingsRepository;
 import com.securityexpert.nexus.ui2.persistence.rulechange.RuleChangeCopyStore;
 import com.securityexpert.nexus.ui2.persistence.rulechange.RuleChangeRunRepository;
 import com.securityexpert.nexus.ui2.persistence.rulechange.RuleChangeSettingsRepository;
@@ -29,6 +30,7 @@ import com.securityexpert.nexus.ui2.service.change.RuleChangeWriteService;
 import com.securityexpert.nexus.ui2.service.policy.PolicyInstallMonitoringService;
 import com.securityexpert.nexus.ui2.service.change.RuleListService;
 import com.securityexpert.nexus.ui2.service.policy.PolicyQueryService;
+import com.securityexpert.nexus.ui2.service.policy.ProtectedSitesService;
 import com.securityexpert.nexus.ui2.service.privacy.TopologyNamePseudonymizer;
 import com.securityexpert.nexus.ui2.platform.rulechange.RuleChangeLock;
 
@@ -47,12 +49,14 @@ public class ChangeConfiguration {
     @Bean
     public RuleChangeJobService ruleChangeJobService(TransactionBoundary transactionBoundary,
             ObjectProvider<PolicyQueryService> policies, ObjectProvider<TopologyNamePseudonymizer> names,
-            ObjectProvider<DeviceRepository> devices) {
-        return new RuleChangeJobService(new RuleChangeJobRepository(transactionBoundary),
+            ObjectProvider<DeviceRepository> devices, ObjectProvider<ProtectedSitesService> sites) {
+        return RuleChangeJobService.withProtectedSites(new RuleChangeJobRepository(transactionBoundary),
                 new PolicyRuleIndexRepository(transactionBoundary), delivery(transactionBoundary), id -> {
                     var query = policies.getIfAvailable();
                     return query == null ? Optional.empty() : query.find(id);
-                }, names.getIfAvailable(), hostnames(devices));
+                }, names.getIfAvailable(), hostnames(devices),
+                () -> sites.getObject().networksForRuleChanges(),
+                new JooqProtectedSiteSettingsRepository(transactionBoundary));
     }
 
     /** The job made from a narrowing's preview; the Policy screens reach it through the platform interface. */

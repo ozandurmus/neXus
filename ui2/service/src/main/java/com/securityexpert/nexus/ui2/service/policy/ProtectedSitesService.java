@@ -6,8 +6,10 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.TreeMap;
 import java.util.function.Supplier;
+import java.util.stream.Collectors;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
@@ -53,6 +55,23 @@ public class ProtectedSitesService {
         ProtectedSites sites = ProtectedSites.of(now.protecting(), names);
         built = new Built(now, List.copyOf(names), sites);
         return sites;
+    }
+
+    /**
+     * For rule change jobs: the network rows of the chosen locations that protect there, test networks included
+     * ({@link ProtectedSites#protects(IpamNetworkRepository.Network, boolean)}). Empty when no location is chosen; a
+     * failing read throws.
+     */
+    public List<IpamNetworkRepository.Network> networksForRuleChanges() {
+        Set<String> wanted = chosen.get().stream().map(String::strip).filter(name -> !name.isEmpty())
+                .collect(Collectors.toSet());
+        if (wanted.isEmpty()) return List.of();
+        IpamNetworkRepository networks = ipam.get();
+        if (networks == null) throw new IllegalStateException("no network list");
+        return networks.all().stream().filter(network -> {
+            String location = network.row().attributes().location();
+            return location != null && wanted.contains(location.strip()) && ProtectedSites.protects(network, true);
+        }).toList();
     }
 
     /**

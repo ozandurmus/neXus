@@ -55,6 +55,8 @@ public final class AuditPresentationAllowlist {
                     "export_id", "job_id", "digest", "rule_count", "exported_at", "exported_by")),
             Map.entry("policy_edit_format_settings", Set.of(
                     "changed_at", "changed_by", "revision", "settings_id")),
+            Map.entry("protected_site_settings", Set.of(
+                    "changed_at", "changed_by", "revision", "settings_id")),
             Map.entry("rule_change_vendor_switch", Set.of(
                     "changed_at", "changed_by", "enabled", "vendor")),
             Map.entry("rule_change_target_permission", Set.of(

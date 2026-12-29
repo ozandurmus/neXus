@@ -102,6 +102,9 @@ class AuditRedactionPolicyTest {
             // policy_edit_format_settings (V470): the fixed key, the version, who and when.
             "policy_edit_format_settings.settings_id", "policy_edit_format_settings.revision",
             "policy_edit_format_settings.changed_by", "policy_edit_format_settings.changed_at",
+            // protected_site_settings (V486): the fixed key, the version, who and when.
+            "protected_site_settings.settings_id", "protected_site_settings.revision",
+            "protected_site_settings.changed_by", "protected_site_settings.changed_at",
             // splunk_setting (V471): the fixed key, port, switch, the plain index and source type names and when.
             "splunk_setting.setting_id", "splunk_setting.port", "splunk_setting.enabled", "splunk_setting.cp_index",
             "splunk_setting.cp_source_type", "splunk_setting.updated_at",
@@ -1226,6 +1229,8 @@ class AuditRedactionPolicyTest {
             "policy_edit_format_settings.passed_over", 2,
             "policy_edit_format_settings.not_existing_access", 2,
             "policy_edit_format_settings.reason", 2,
+            // V486: the operator network list and typed reason of the protected sites.
+            "protected_site_settings.extra_networks", 2, "protected_site_settings.reason", 2,
             // V203 (4805eb19): operator free text, as failover_approval.reason.
             "scheduled_job_family.reason", 2,
             // V251 / V258: operator-declared egress targets and credential reference ids, secret-scan locations, wrapped keys, inline output tail.

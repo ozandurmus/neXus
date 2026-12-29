@@ -19,7 +19,7 @@ import { RunWatch } from "./RunWatch";
 import { TakeBackOrder, TakeBackResult } from "./TakeBackParts";
 import { WriteOrder, WriteResult } from "./WriteJobParts";
 import { MOVING_STATES, RUN_STATES, explain } from "./runWords";
-import { CheckFigures, CheckTable, EstimateCard, PolicyChoice, StepBar, WarningTicks, cardSx } from "./RuleJobParts";
+import { CheckFigures, CheckTable, EstimateCard, PolicyChoice, ProtectedSiteWarning, StepBar, WarningTicks, cardSx } from "./RuleJobParts";
 import { ACTION_WORDS, RULE_JOBS_PATH, WARN_LINES, errorText, isRefused, stateWord } from "./ruleChangeModel";
 
 const RUN_POLL_MS = 2000;
@@ -190,6 +190,8 @@ export function RuleJobPage({ jobId, canPrepare }: { readonly jobId: string; rea
       ) : null}
 
       {list ? <>
+        <ProtectedSiteWarning view={view} canLeaveOut={editable && !started} disabled={busy}
+          onLeaveOut={() => void act(() => changeRuleJob(jobId, { leaveOutProtected: true }))} />
         <CheckFigures view={view} />
         {carried ? <Typography sx={{ ...TYPE.body }}>This job holds exactly the rules the earlier job proved, with the warnings accepted there.</Typography>
           : <WarningTicks view={view} disabled={!editable || busy} onTick={(warning, ticked) => void act(() => tickRuleJob(jobId, warning, ticked))} />}
