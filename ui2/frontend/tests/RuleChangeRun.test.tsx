@@ -420,6 +420,59 @@ describe("the finish", () => {
     expect(screen.queryByRole("button", { name: "Delete these rules" })).not.toBeInTheDocument();
   });
 
+  const oldUid = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
+  const newUid = (n: number) => `00000000-0000-4000-9000-${String(n).padStart(12, "0")}`;
+  const createdRule = (line: number, createdUid: string | null, state = "PROVEN"): RuleRunRule =>
+    ({ ...rule(line, state), uid: oldUid(line), createdUid });
+
+  /** The text of the downloaded report. */
+  async function downloaded(): Promise<string> {
+    const made = vi.fn<(blob: Blob) => string>(() => "blob:report");
+    Object.assign(URL, { createObjectURL: made, revokeObjectURL: () => {} });
+    const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+    await press("Download report");
+    click.mockRestore();
+    const reader = new FileReader();
+    return new Promise((resolve) => {
+      reader.onload = () => resolve(String(reader.result));
+      reader.readAsText(made.mock.calls[0]![0]);
+    });
+  }
+
+  it("shows old and new UID after a create, copies only the known new ones and reports them", async () => {
+    const writeText = vi.fn(async (_text: string) => {});
+    Object.assign(navigator, { clipboard: { writeText } });
+    running("DONE", { reason: "", rules: [createdRule(1, newUid(1)), createdRule(2, null), createdRule(3, newUid(3)), createdRule(4, null, "SKIPPED")] }, { action: "CREATE" });
+    at("/m/change/rule-jobs/job-1");
+    const section = await screen.findByRole("region", { name: "New rule UIDs" });
+    expect(section).toHaveTextContent("only after the policy is read again");
+    const rows = within(section).getAllByRole("row").slice(1).map((row) => within(row).getAllByRole("cell").map((c) => c.textContent));
+    expect(rows).toEqual([["rule-1", oldUid(1), newUid(1)], ["rule-2", oldUid(2), "UNKNOWN"], ["rule-3", oldUid(3), newUid(3)]]);
+    await press("Copy new UIDs");
+    expect(writeText).toHaveBeenCalledWith(`${newUid(1)}\n${newUid(3)}`);
+    const csv = (await downloaded()).split("\r\n");
+    expect(csv[0]).toBe("batch,line,rule,uid,state,reason,new uid");
+    expect(csv[1]).toContain(newUid(1));
+    expect(csv[2]!.endsWith(",UNKNOWN")).toBe(true);
+    expect(csv[4]!.endsWith(",")).toBe(true);
+  });
+
+  it("shows at most 50 new UIDs and says how many more the report holds", async () => {
+    running("DONE", { reason: "", rules: Array.from({ length: 52 }, (_, i) => createdRule(i + 1, newUid(i + 1))) }, { action: "CREATE" });
+    at("/m/change/rule-jobs/job-1");
+    const section = await screen.findByRole("region", { name: "New rule UIDs" });
+    expect(within(section).getAllByRole("row")).toHaveLength(51);
+    expect(section).toHaveTextContent("+2 more in the report");
+  });
+
+  it("has no new UID section and no new report column for another action", async () => {
+    running("DONE", done);
+    at("/m/change/rule-jobs/job-1");
+    await screen.findByTestId("run-done");
+    expect(screen.queryByRole("region", { name: "New rule UIDs" })).not.toBeInTheDocument();
+    expect((await downloaded()).split("\r\n")[0]).toBe("batch,line,rule,uid,state,reason");
+  });
+
   it("reads a stored copy only on request", async () => {
     const calls = running("DONE", done, {}, {
       [`${JOB}/copies`]: () => ({ body: { copies: [{ batch: 1, ruleUid: "u-1", name: "rule-1", rulebase: "PRE", storedAt: "2026-12-26T10:00:00Z", expiresAt: "2027-12-26T10:00:00Z" }] } }),

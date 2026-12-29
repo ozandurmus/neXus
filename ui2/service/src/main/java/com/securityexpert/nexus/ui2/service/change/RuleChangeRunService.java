@@ -3,6 +3,7 @@ package com.securityexpert.nexus.ui2.service.change;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -391,7 +392,19 @@ public final class RuleChangeRunService {
         return new RuleChangeJobApi.RuleStateView(1, item.seq(), item.managerUid(),
                 masked ? names.maskPolicyName(namespace, item.name()) : item.name(), item.state(), item.note(),
                 item.kind(), masked && item.usedName() != null ? names.maskPolicyName("object", item.usedName())
-                        : item.usedName());
+                        : item.usedName(), null);
+    }
+
+    /**
+     * Old UID to new UID of the rules a create job added: the answer of each accepted create request, the last one
+     * winning, as the change program reads it.
+     */
+    private static Map<String, String> createdUids(List<RuleChangeRunRepository.Request> requests) {
+        Map<String, String> created = new HashMap<>();
+        requests.stream().filter(row -> "RULE_CREATE".equals(row.step()) && "ACCEPTED".equals(row.outcome()))
+                .forEach(row -> created.put(row.ruleUid(), row.detail()));
+        created.values().removeIf(uid -> uid == null || uid.isBlank());
+        return created;
     }
 
     public RuleChangeJobApi.RunView run(String jobId, boolean masked) {
@@ -408,13 +421,15 @@ public final class RuleChangeRunService {
                 masked ? names.maskDomainName(batch.target()) : batch.target(), batch.state(),
                 ordered ? job.selectedRules() : sizes.getOrDefault(batch.number(), 0L).intValue()))
                 .toList();
+        // A UID is not a name, so the masked view gets the new one as it gets the old one.
+        Map<String, String> created = "CREATE".equals(job.action()) ? createdUids(runs.requests(jobId)) : new HashMap<>();
         // A write job and its take back have no rule list: their label, objects and rules are the items of the order,
         // with their live state.
         var ruleViews = ordered
                 ? runs.writeItems(jobId).stream().map(item -> itemView(item, masked)).toList()
                 : rules.stream().map(rule -> new RuleChangeJobApi.RuleStateView(rule.batch(), rule.lineNo(), rule.uid(),
                         masked ? names.maskPolicyName("rule", rule.name()) : rule.name(), rule.state(), rule.note(),
-                        "RULE", null)).toList();
+                        "RULE", null, created.get(rule.uid()))).toList();
         Map<String, Integer> states = new LinkedHashMap<>();
         ruleViews.stream().filter(view -> "RULE".equals(view.kind()))
                 .forEach(view -> states.merge(view.state(), 1, Integer::sum));
