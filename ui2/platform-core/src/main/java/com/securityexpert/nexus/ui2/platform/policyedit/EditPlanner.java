@@ -19,4 +19,11 @@ public interface EditPlanner {
      */
     Map<String, Object> plan(EditOrder order, PolicySnapshot snapshot, List<CpObjectInventory> inventories,
             NameFormats formats, Map<String, String> labels);
+
+    /**
+     * The same plan for a rule of a Panorama device group, in the same shape. It only plans: writing to Palo Alto is not
+     * switched on.
+     */
+    Map<String, Object> planPanorama(EditOrder order, PolicySnapshot snapshot, PanoramaObjects objects,
+            NameFormats formats, Map<String, String> labels);
 }

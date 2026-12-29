@@ -99,9 +99,19 @@ const WORDS: Readonly<Record<string, string>> = {
   SWITCH_NAT_PRESENT: "NAT is enabled on this switch and is not evaluated.",
   // ---- load balancer hops
   LB_RULES_NOT_EVALUATED: "The load balancer's rules are not evaluated yet: what it does with this traffic is not known.",
-  LB_PAIR_DIFFERS: "The two load balancers of this pair would not handle this traffic alike.",
-  LB_PAIR_SYNC_NOT_READ: "Whether this load balancer is in step with a partner unit is not read.",
-  TOPOLOGY_SOURCE_STALE: "This load balancer was read more than 24 hours ago.",
+  LB_VIRTUAL_SERVER_NOT_EVALUATED: "The destination is a virtual address of this load balancer; what stands behind it is not evaluated yet. Check the virtual server's members on the load balancer and run the path to a member's address.",
+  LB_ROUTED_TRAFFIC_SEMANTICS_UNKNOWN: "No virtual server or setting proves what this load balancer does with traffic it only routes. Check on the load balancer whether it forwards this traffic.",
+  LB_VS_MATCH_AMBIGUOUS: "A virtual server or service takes, or may take, this traffic, and which one wins is not decided. Check which one matches this address and port on the load balancer.",
+  LB_DISABLED_VS_PRECEDENCE: "A disabled virtual server covers, or may cover, this traffic: it may still win and reject it. Check that virtual server on the load balancer.",
+  LB_PROGRAMMABLE_LOGIC: "A matching virtual server has an iRule, a policy or a setting that is not modelled, or whether it has one is not known. Check that virtual server on the load balancer.",
+  LB_SOURCE_TRANSLATION_UNKNOWN: "It is not proven that the sender address stays the same after this load balancer. Check its SNAT and NAT settings: what follows may see another sender.",
+  LB_FILTERS_NOT_READ: "This load balancer's packet filter, firewall module, protection profiles and limits are not read: they may still drop the traffic. Check them if the traffic does not arrive.",
+  LB_STANDALONE_SNAT_NOT_READ: "Separate SNAT and NAT objects of this load balancer are not read. No firewall follows, so a changed sender changes no firewall answer; check them if the server sees another sender.",
+  LB_ROUTED_SOURCE_FROM_GLOBAL_SETTING: "That the sender stays the client is read from the global 'use source IP' setting: a reading of the vendor's pages, not a quotation. Confirm which sender the server sees.",
+  LB_RNAT_PBR_ACL_NOT_READ: "RNAT, policy routes, access lists, source NAT (srcnat) and partitions are not read: each could change the result. Check them on the load balancer.",
+  LB_PAIR_DIFFERS: "The two load balancers of this pair would not handle this traffic alike, so the pair gets no answer. Compare their virtual servers, settings and routes.",
+  LB_PAIR_SYNC_NOT_READ: "Whether this load balancer is in step with a partner unit is not read. Check its synchronisation state if the answer matters.",
+  TOPOLOGY_SOURCE_STALE: "This load balancer was read more than 24 hours ago. Read it again before acting on the answer.",
   CONFIG_DERIVED: "Routes come from the load balancer's configuration, not from its route table.",
   LB_CONFIG_DERIVED_ROUTES: "Routes come from the load balancer's configuration, not from its route table.",
   // ---- ACI fabric hops
@@ -244,6 +254,25 @@ const WORDS: Readonly<Record<string, string>> = {
 /** The one-line meaning of a code; a code the table does not know is written as it is. */
 export function explain(code: string): string {
   return WORDS[code] ?? code;
+}
+
+/** Where a shared code's words name a switch, or need the load balancer's own case. */
+const LOAD_BALANCER_WORDS: Readonly<Record<string, string>> = {
+  ROUTING_ONLY: "This load balancer passes this traffic on by its routes: it neither allows nor denies; the firewalls on the way decide.",
+  NO_FIREWALL_ON_PATH: "Only load balancers, switches, routers or fabric VRFs are on this branch: nothing on it decides whether the traffic is allowed.",
+};
+
+/** The reply's way through a load balancer, said only where the walk itself could not prove it there. */
+export const LOAD_BALANCER_RETURN_UNPROVEN = "The return way is not proven: whether a reply follows the load balancer's routes or goes back where the packet came from is not read, and its routes do not prove the same way back. Check the reply's way on the load balancer.";
+
+/** {@link explain} for a code of a load balancer hop, or of a path that has one. */
+export function explainFor(code: string, loadBalancer: boolean): string {
+  return (loadBalancer ? LOAD_BALANCER_WORDS[code] : undefined) ?? explain(code);
+}
+
+/** The node ids of the load balancer hops of these branches. */
+export function loadBalancerNodes(branches: readonly PathBranch[]): ReadonlySet<string> {
+  return new Set(branches.flatMap((b) => b.hops).filter((h) => h.node_kind === "LOAD_BALANCER").map((h) => h.node_id));
 }
 
 /**

@@ -25,7 +25,7 @@ import { FabricContracts } from "./FabricContracts";
 import { UnitBadge, unitName } from "./HopUnit";
 import { HopDeviceBadge, HopDeviceCheck, PathValidationPanel } from "./PathValidationPanel";
 import { hopValidation, verifiedBranchId, type ValidationHopView } from "./pathValidationWords";
-import { ASSUMPTION_PILL, TIME_LIMITED_VERDICT_SENTENCE, VERDICT_SENTENCE, assumptionLines, branchEndCode, decidingRuleScheduleConditional, dependsOn, explain, pathRuleTimeLine, ruleLabel, ruleWithheld, skippedExpiredNote, verdictTone, verdictWord } from "./pathWords";
+import { ASSUMPTION_PILL, TIME_LIMITED_VERDICT_SENTENCE, VERDICT_SENTENCE, assumptionLines, branchEndCode, decidingRuleScheduleConditional, dependsOn, explain, explainFor, LOAD_BALANCER_RETURN_UNPROVEN, loadBalancerNodes, pathRuleTimeLine, ruleLabel, ruleWithheld, skippedExpiredNote, verdictTone, verdictWord } from "./pathWords";
 import type { PathVerification } from "./usePathValidation";
 
 export {
@@ -154,7 +154,8 @@ function VerdictCard({ result, now }: { readonly result: PathResult; readonly no
   const notices = [...new Set([...result.warnings, ...result.caveats])];
   const assumptions = assumptionLines(result);
   const assumed = assumptions.length > 0 && result.verdict !== "UNKNOWN";
-  const headlineReason = result.verdict_reason && result.verdict_reason !== "ALL_HOPS_ALLOWED" ? explain(result.verdict_reason) : null;
+  const balancer = loadBalancerNodes(result.branches).size > 0;
+  const headlineReason = result.verdict_reason && result.verdict_reason !== "ALL_HOPS_ALLOWED" ? explainFor(result.verdict_reason, balancer) : null;
   return (
     <Card data-testid="path-verdict" data-verdict={result.verdict} role="status"
       sx={{ border: `1px solid ${m3.outlineVar}`, boxShadow: "none", borderRadius: `${RADIUS.card}px`, p: 2.5, bgcolor: m3.scLowest }}>
@@ -189,7 +190,7 @@ function VerdictCard({ result, now }: { readonly result: PathResult; readonly no
             {summary.unknown_hops.map((ref) => <HopPointer key={`u-${ref.branch_id}-${ref.hop_index}`} label="UNKNOWN at" result={result} branchId={ref.branch_id} hopIndex={ref.hop_index} />)}
           </Stack>
         )}
-        {notices.length > 0 && <CodeList title="Warnings and caveats" codes={notices} tone={asymmetric ? "warn" : "attn"} testId="path-notices" />}
+        {notices.length > 0 && <CodeList title="Warnings and caveats" codes={notices} tone={asymmetric ? "warn" : "attn"} testId="path-notices" loadBalancer={balancer} />}
         <Typography variant="body2" sx={{ color: m3.onSurfaceVar }}>
           Query {result.query.src} → {result.query.dst} · {result.query.protocol}/{result.query.port}
           {result.query.ingress_node_id ? ` · from ${result.query.ingress_node_id}${result.query.ingress_interface_name ? ` ${result.query.ingress_interface_name}` : ""}` : ""}
@@ -211,7 +212,7 @@ function HopPointer({ label, result, branchId, hopIndex }: { readonly label: str
     <Typography variant="body1" sx={{ color: m3.onSurface }}>
       <Box component="span" sx={{ fontWeight: 600 }}>{label} hop {hopIndex}{where}</Box>
       {hop ? <> on <Box component="span" sx={{ fontFamily: MONO, fontSize: TYPE.mono.fontSize }}>{hop.node_id}</Box></> : null}
-      {hop ? ` · ${explain(hop.verdict_reason)}` : null}
+      {hop ? ` · ${explainFor(hop.verdict_reason, hop.node_kind === "LOAD_BALANCER")}` : null}
       {rule && hop?.verdict !== "UNKNOWN" ? ` · rule ${ruleLabel(rule)}` : null}
     </Typography>
   );
@@ -233,13 +234,14 @@ function BranchColumn({
   const notices = [...new Set([...branch.warnings, ...branch.caveats])];
   const ret = branch.return_path;
   const asymmetric = ret.return_status === "ASYMMETRIC";
+  const balancer = loadBalancerNodes([branch]).size > 0;
   return (
     <Stack spacing={1.5} component="section" aria-label={`Branch ${branch.branch_id}`} data-testid={`path-branch-${branch.branch_id}`} sx={{ minWidth: 0 }}>
       {(multi || branch.verdict !== result.verdict) && (
         <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap>
           <Typography component="h4" sx={{ ...TYPE.section, m: 0 }}>{multi ? `Branch ${branch.branch_id}` : "Path"}</Typography>
           <StatusPill tone={verdictTone(branch.verdict)} word={verdictWord(branch.verdict)} dense fact="branch-verdict" />
-          <Typography variant="body2" sx={{ color: m3.onSurfaceVar }}>{explain(branchEndCode(branch))}</Typography>
+          <Typography variant="body2" sx={{ color: m3.onSurfaceVar }}>{explainFor(branchEndCode(branch), balancer)}</Typography>
         </Stack>
       )}
       {asymmetric && (
@@ -248,7 +250,7 @@ function BranchColumn({
           <Typography variant="body2">{explain("ASYMMETRIC_RETURN")} {explain("OUT_OF_STATE_DROP_LIKELY")} The forward verdict is not claimed as ALLOWED.</Typography>
         </Box>
       )}
-      {notices.length > 0 && <CodeList title="Branch notes" codes={notices} tone="attn" testId={`branch-notices-${branch.branch_id}`} />}
+      {notices.length > 0 && <CodeList title="Branch notes" codes={notices} tone="attn" testId={`branch-notices-${branch.branch_id}`} loadBalancer={balancer} />}
       <Stack spacing={1} component="ol" sx={{ listStyle: "none", m: 0, p: 0 }} aria-label={`Hops of branch ${branch.branch_id}`}>
         {branch.hops.map((hop) => (
           <HopCard key={hop.hop_index} hop={hop} branch={branch} blocking={branch.blocking_hop_index === hop.hop_index}
@@ -257,7 +259,7 @@ function BranchColumn({
         ))}
       </Stack>
       <Typography variant="body2" sx={{ color: m3.onSurfaceVar }}>
-        End of branch: {explain(branchEndCode(branch))}
+        End of branch: {explainFor(branchEndCode(branch), balancer)}
       </Typography>
       <ReturnPath branch={branch} />
     </Stack>
@@ -278,6 +280,7 @@ export function HopCard({
   readonly device?: ValidationHopView;
 }) {
   const upstream = dependsOn(branch, hop);
+  const balancer = hop.node_kind === "LOAD_BALANCER";
   const stale = hop.policy_stale || hop.reasons.includes("STALE_OR_OUT_OF_SYNC_POLICY");
   const codes = [...new Set([...hop.reasons.filter((r) => r !== hop.verdict_reason || hop.verdict === "UNKNOWN"), ...hop.caveats, ...hop.notes, ...hop.flags])];
   const sideColor = HOP_VERDICT_SIDE[hop.verdict] ?? m3.outline;
@@ -343,9 +346,9 @@ export function HopCard({
       <FabricContracts hop={hop} />
       <SkippedExpired hop={hop} />
       <Typography variant="body1" data-testid={`hop-${hop.hop_index}-reason`} sx={{ color: m3.onSurface }}>
-        {explain(hop.verdict_reason)}
+        {explainFor(hop.verdict_reason, balancer)}
       </Typography>
-      {codes.length > 0 && <CodeList codes={codes} tone="neutral" dense testId={`hop-${hop.hop_index}-codes`} />}
+      {codes.length > 0 && <CodeList codes={codes} tone="neutral" dense testId={`hop-${hop.hop_index}-codes`} loadBalancer={balancer} />}
       <HopDeviceCheck view={device} hopIndex={hop.hop_index} />
     </Card>
   );
@@ -355,13 +358,15 @@ function ReturnPath({ branch }: { readonly branch: PathBranch }) {
   const [open, setOpen] = useState(false);
   const ret = branch.return_path;
   const hops = ret.branches.flatMap((b) => b.hops);
+  const balancers = loadBalancerNodes([branch]);
+  const unprovenThere = hops.some((h) => balancers.has(h.node_id) && h.reasons.includes("RETURN_PATH_UNPROVEN"));
   const tone = ret.return_status === "SYMMETRIC" ? "ok" : ret.return_status === "ASYMMETRIC" ? "warn" : ret.return_status === "INCOMPLETE" ? "attn" : "neutral";
   return (
     <Box data-testid={`return-path-${branch.branch_id}`} sx={{ border: `1px dashed ${m3.outlineVar}`, borderRadius: `${RADIUS.card}px`, p: 1.5 }}>
       <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap>
         <Typography variant="body1" sx={{ fontWeight: 600 }}>Return path</Typography>
         <StatusPill tone={tone} word={`Return ${ret.return_status.toLowerCase().replace(/_/g, " ")}`} dense fact="return-status" />
-        <Typography variant="body2" sx={{ color: m3.onSurfaceVar }}>{explain(ret.return_reason)}</Typography>
+        <Typography variant="body2" sx={{ color: m3.onSurfaceVar }}>{unprovenThere && ret.return_reason === "RETURN_PATH_UNPROVEN" ? LOAD_BALANCER_RETURN_UNPROVEN : explainFor(ret.return_reason, balancers.size > 0)}</Typography>
         {hops.length > 0 && (
           <Box sx={{ ml: "auto" }}>
             <M3Button emphasis="text" onClick={() => setOpen((v) => !v)}>{open ? "Hide return hops" : `Show return hops · ${hops.length}`}</M3Button>
@@ -370,21 +375,21 @@ function ReturnPath({ branch }: { readonly branch: PathBranch }) {
       </Stack>
       <Collapse in={open} unmountOnExit>
         <Stack spacing={1} component="ol" sx={{ listStyle: "none", m: 0, mt: 1.5, p: 0 }} aria-label={`Return hops of branch ${branch.branch_id}`}>
-          {ret.branches.map((rb, i) => rb.hops.map((hop) => <ReturnHopRow key={`${i}-${hop.hop_index}`} hop={hop} />))}
+          {ret.branches.map((rb, i) => rb.hops.map((hop) => <ReturnHopRow key={`${i}-${hop.hop_index}`} hop={hop} balancer={balancers.has(hop.node_id)} />))}
         </Stack>
       </Collapse>
     </Box>
   );
 }
 
-function ReturnHopRow({ hop }: { readonly hop: PathReturnHop }) {
+function ReturnHopRow({ hop, balancer }: { readonly hop: PathReturnHop; readonly balancer: boolean }) {
   return (
     <Box component="li" sx={{ display: "grid", gap: 1.5, gridTemplateColumns: "28px repeat(auto-fit, minmax(180px, 1fr))", alignItems: "start", p: 1, borderRadius: `${RADIUS.pill}px`, bgcolor: m3.scLow }}>
       <Box component="span" sx={{ width: 24, height: 24, borderRadius: "12px", display: "grid", placeItems: "center", border: `1px solid ${m3.outline}`, fontSize: 12, fontWeight: 700 }} aria-label={`Return hop ${hop.hop_index}`}>{hop.hop_index}</Box>
       <Typography component="span" sx={{ fontFamily: MONO, fontSize: TYPE.mono.fontSize, overflowWrap: "anywhere" }}>{unitName(hop)}</Typography>
       <Typography component="span" variant="body2">{hop.src} → {hop.dst}{hop.reverse_translated ? " · reverse-translated" : ""}</Typography>
       <Typography component="span" variant="body2"><RouteText route={hop.route} /> · out <EndpointText e={hop.egress} /></Typography>
-      {hop.reasons.length > 0 && <Typography component="span" variant="body2" sx={{ color: m3.onSurfaceVar }}>{hop.reasons.map(explain).join(" ")}</Typography>}
+      {hop.reasons.length > 0 && <Typography component="span" variant="body2" sx={{ color: m3.onSurfaceVar }}>{hop.reasons.map((r) => balancer && r === "RETURN_PATH_UNPROVEN" ? LOAD_BALANCER_RETURN_UNPROVEN : explainFor(r, balancer)).join(" ")}</Typography>}
     </Box>
   );
 }
@@ -494,7 +499,7 @@ function Muted({ children }: { readonly children: ReactNode }) {
 }
 
 /** Codes with their one-line meaning; the code stays visible in mono so the engineer can quote it. */
-function CodeList({ title, codes, tone, dense = false, testId }: { readonly title?: string; readonly codes: readonly string[]; readonly tone: "warn" | "attn" | "neutral"; readonly dense?: boolean; readonly testId?: string }) {
+function CodeList({ title, codes, tone, dense = false, testId, loadBalancer = false }: { readonly title?: string; readonly codes: readonly string[]; readonly tone: "warn" | "attn" | "neutral"; readonly dense?: boolean; readonly testId?: string; readonly loadBalancer?: boolean }) {
   const ink = tone === "warn" ? m3.onWarningContainer : tone === "attn" ? m3.onAttentionContainer : m3.onSurface;
   const bg = tone === "warn" ? m3.warningContainer : tone === "attn" ? m3.attentionContainer : m3.scLow;
   return (
@@ -504,7 +509,7 @@ function CodeList({ title, codes, tone, dense = false, testId }: { readonly titl
         {codes.map((code) => (
           <Typography component="li" key={code} variant="body2" data-code={code}>
             <Box component="span" sx={{ fontFamily: MONO, fontSize: TYPE.mono.fontSize, mr: 1 }}>{code}</Box>
-            {explain(code) !== code ? explain(code) : <Muted>No explanation recorded for this code.</Muted>}
+            {explain(code) !== code ? explainFor(code, loadBalancer) : <Muted>No explanation recorded for this code.</Muted>}
           </Typography>
         ))}
       </Stack>

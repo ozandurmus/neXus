@@ -162,7 +162,8 @@ describe("Write these rules", { timeout: 20_000 }, () => {
     expect(whyNotWritable(proven())).toEqual([]);
     expect(whyNotWritable({ ...proven(), writing: { available: false, reason: "NOT_PERMITTED" } }).join(" ")).toContain("Your role may not make a rule change job.");
     expect(whyNotWritable({ ...proven(), writing: undefined }).join(" ")).toContain("did not say");
-    expect(whyNotWritable({ ...proven(), vendor: "PAN" })).toEqual(["Writing rules is prepared for Check Point only."]);
+    expect(whyNotWritable({ ...proven(), vendor: "FGT" })).toEqual(["Writing rules is prepared for Check Point only."]);
+    expect(whyNotWritable({ ...proven(), vendor: "PAN" })).toEqual(["Writing to Palo Alto is not switched on yet."]);
     const refused = proven();
     refused.plan.refusals.push({ code: "NAME_TAKEN", text: "The name is taken." });
     expect(whyNotWritable(refused)).toEqual(["The plan has a refusal; see Look first."]);
@@ -218,11 +219,45 @@ describe("Write these rules", { timeout: 20_000 }, () => {
   });
 
   it("says that another vendor is not prepared, without button or ticks", async () => {
-    mount("PAN");
+    mount("FGT");
     await analyse();
     expect(screen.getByText("Writing rules is prepared for Check Point first.")).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Write these rules…" })).toBeNull();
     expect(screen.queryByRole("checkbox", { name: /Write/ })).toBeNull();
+  });
+
+  it("shows a Palo Alto plan with one sentence in place of the write button", async () => {
+    const plan = { ...proven(), vendor: "PAN", layer: "Pre rules", policy: { id: "p1", name: "DG-ALPHA" },
+      writing: { available: false, reason: "PAN_NOT_SWITCHED_ON" } };
+    const sent = mount("PAN", { ...plan, plan: { ...plan.plan, objectsCollectedAt: "2026-10-09T11:00:00Z" } });
+    await analyse();
+    const dialog = await open();
+    expect(dialog.textContent).toContain("Writing to Palo Alto is not switched on yet.");
+    await show(dialog);
+    await table(dialog);
+    expect(sent[1].url).toContain("/write-preview");
+    expect(dialog.textContent).toContain("DG-ALPHA · Pre rules · Stored policy of");
+    expect(dialog.textContent).toContain("Oldest stored object list of Shared and the device groups used:");
+    expect(dialog.textContent).toContain("Zones, user, application, category, profile, log setting, tags, group tag and target are copied from rule 470");
+    expect(dialog.textContent).toContain("committed on Panorama, not pushed");
+    expect(dialog.textContent).not.toContain("published, not installed");
+    expect(within(dialog).getByText("Writing to Palo Alto is not switched on yet.")).toBeTruthy();
+    expect(within(dialog).queryByRole("button", { name: /^Write \d+ rules?$/ })).toBeNull();
+  });
+
+  it("leaves the Check Point page as it was", async () => {
+    mount("CP", proven());
+    await analyse();
+    const dialog = await open();
+    await show(dialog);
+    await table(dialog);
+    expect(dialog.textContent).toContain("POL-ALPHA · Stored policy of");
+    expect(dialog.textContent).toContain("The rules would be published, not installed. Installation is done by a person.");
+    expect(dialog.textContent).toContain("Nothing is written to the manager yet: this makes a rule change job, which a person approves on its page.");
+    expect(dialog.textContent).not.toContain("Palo Alto");
+    expect(dialog.textContent).not.toContain("Panorama");
+    expect(dialog.textContent).not.toContain("Oldest stored object list");
+    expect(writeButton(dialog).disabled).toBe(false);
   });
 
   it("reads an unknown proof as not proven and a missing one as not checked", () => {

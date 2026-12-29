@@ -194,6 +194,33 @@ class PathComparatorTest {
     }
 
     @Test
+    void aWalkThatStopsAtALoadBalancerNeverNamesItAsASwitchOrFirewall() {
+        AccessPathStore.Pair pair = pair(1, CLIENT, BEHIND_SWITCH, "BLOCKED", route(T04),
+                List.of(row(T04, T_ALLOW, "PERMITS")));
+        PathResult result = PathCheckFixtures.path(graph, pair.sourceIp(), pair.destinationIp());
+        var balanced = result.branches().stream().map(b -> new PathResult.Branch(b.branchId(), b.verdict(), b.reason(),
+                b.termination(), b.hops().stream().map(h -> new PathResult.Hop(h.index(), "tn-lb-01", "LOAD_BALANCER",
+                        "f5_bigip", h.context(), h.routingTable(), h.deviceId(), h.ingress(), h.egress(), h.packetIn(),
+                        h.packetOut(), h.route(), h.nat(), h.security(), h.postNatSecurity(), h.policyStale(),
+                        h.policyCollectedAt(), h.ownVerdict(), h.verdict(), h.reason(), h.reasons(), h.caveats(),
+                        h.notes(), h.flags(), h.skippedExpired(), h.routingUnit(), h.fabricContracts())).toList(),
+                b.returnPath(), b.caveats(), b.warnings(), b.blockingHopIndex())).toList();
+        var through = new PathResult(result.query(), result.topologySnapshotId(), result.computedAt(), result.verdict(),
+                result.reason(), result.plain(), result.caveats(), result.warnings(), result.ingress(), balanced,
+                result.ecmpTruncated(), result.asymmetric(), result.blockingHop(), result.executiveSummary(),
+                result.limitations());
+
+        PairOutcome o = PathComparator.compare(pair, through, graph, firewalls,
+                PathComparator.correlate(List.of(pair), firewalls.values()), Instant.parse("2026-11-04T06:00:00Z"));
+
+        assertEquals("OVERWATCH_UNDECIDED", o.outcome());
+        assertEquals("EXITS_KNOWN_TOPOLOGY", o.reason());
+        assertNull(o.stopNodeKind(), "the stored kinds have no load balancer: none is better than a wrong one");
+        assertNull(o.stopDeviceId());
+        assertEquals("YES", o.stopNextUnread());
+    }
+
+    @Test
     void eachWayTufinDoesNotDecideIsCountedAsItsOwnReason() {
         Map<AccessPathStore.Pair, String> cases = Map.of(
                 pair(1, CLIENT, SERVER, "UNKNOWN", route(T04, B02), bothPermit()), "TUFIN_VERDICT_UNKNOWN",

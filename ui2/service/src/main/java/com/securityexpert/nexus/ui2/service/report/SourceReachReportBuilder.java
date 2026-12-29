@@ -62,6 +62,7 @@ import com.securityexpert.nexus.ui2.service.ipam.DcNetworkLookup;
 import com.securityexpert.nexus.ui2.service.pathanalysis.query.RouteFollower;
 import com.securityexpert.nexus.ui2.service.pathanalysis.query.TargetContexts;
 import com.securityexpert.nexus.ui2.service.pathanalysis.query.VirtualSystemTie;
+import com.securityexpert.nexus.ui2.service.pathanalysis.engine.PathReasons;
 import com.securityexpert.nexus.ui2.service.pathanalysis.topology.TopologyGraph;
 import com.securityexpert.nexus.ui2.service.pathanalysis.topology.TopologyService;
 import com.securityexpert.nexus.ui2.service.policy.PolicyQueryService;
@@ -309,6 +310,38 @@ public final class SourceReachReportBuilder implements ReportBuilder {
     /** Sources one run takes. */
     public static final int MAX_SOURCES = 20;
     static final int SUMMARY_CAP = 10_000;
+
+    /** The words of the codes only a load balancer hop carries; every other code is written as its own words. */
+    private static final Map<String, String> LOAD_BALANCER_WORDS = Map.ofEntries(
+            Map.entry(PathReasons.LB_VIRTUAL_SERVER_NOT_EVALUATED,
+                    "the destination is a virtual address of the load balancer and what stands behind it is not evaluated: run a member's address"),
+            Map.entry(PathReasons.LB_ROUTED_TRAFFIC_SEMANTICS_UNKNOWN,
+                    "what the load balancer does with traffic it only routes is not proven: check it there"),
+            Map.entry(PathReasons.LB_VS_MATCH_AMBIGUOUS,
+                    "a virtual server or service may take the traffic and which one wins is not decided: check the matching one"),
+            Map.entry(PathReasons.LB_DISABLED_VS_PRECEDENCE,
+                    "a disabled virtual server may still win and reject the traffic: check it"),
+            Map.entry(PathReasons.LB_PROGRAMMABLE_LOGIC,
+                    "a matching virtual server may have an iRule, policy or setting that is not modelled: check it"),
+            Map.entry(PathReasons.LB_SOURCE_TRANSLATION_UNKNOWN,
+                    "the sender address after the load balancer is not proven unchanged: check its SNAT and NAT"),
+            Map.entry(PathReasons.LB_PAIR_DIFFERS,
+                    "the two load balancers of the pair would not handle the traffic alike: compare them"),
+            Map.entry(PathReasons.LB_FILTERS_NOT_READ,
+                    "the load balancer's packet filter, firewall module, profiles and limits are not read"),
+            Map.entry(PathReasons.LB_STANDALONE_SNAT_NOT_READ,
+                    "the load balancer's separate SNAT and NAT objects are not read"),
+            Map.entry(PathReasons.LB_ROUTED_SOURCE_FROM_GLOBAL_SETTING,
+                    "the unchanged sender is read from the global use source IP setting: confirm it at the server"),
+            Map.entry(PathReasons.LB_RNAT_PBR_ACL_NOT_READ,
+                    "RNAT, policy routes, access lists, srcnat and partitions of the load balancer are not read"),
+            Map.entry(PathReasons.LB_PAIR_SYNC_NOT_READ,
+                    "whether the load balancer is in step with a partner unit is not read"),
+            Map.entry(PathReasons.TOPOLOGY_SOURCE_STALE,
+                    "the load balancer was read more than 24 hours ago: read it again"),
+            Map.entry(PathReasons.CONFIG_DERIVED,
+                    "the load balancer's routes come from its configuration"));
+
     static final int MATRIX_CAP = 5_000;
     static final int PORT_CAP = 20_000;
     static final int PAGE_CAP = 2_000;
@@ -1026,7 +1059,8 @@ public final class SourceReachReportBuilder implements ReportBuilder {
         }
         if (graph != null) {
             planes.add(plane("Routes of the walked units", new ArrayList<>(pathWriter.collected.values()),
-                    pathWriter.collected.size(), "firewalls and switches", ctx.now()));
+                    pathWriter.collected.size(), pathWriter.collected.keySet().stream().anyMatch(pathWriter::loadBalancer)
+                            ? "firewalls, switches and load balancers" : "firewalls and switches", ctx.now()));
         }
 
         int noTargets = catalog.size() - firewalls.size();
@@ -1764,6 +1798,12 @@ public final class SourceReachReportBuilder implements ReportBuilder {
             return "physical".equals(node.context()) ? label : label + " (context " + node.context() + ")";
         }
 
+        /** A policy unit of the walk is no node of the topology. */
+        private boolean loadBalancer(String nodeId) {
+            TopologyGraph.Node node = nodes.get(nodeId);
+            return node != null && node.kind() == TopologyGraph.NodeKind.LOAD_BALANCER;
+        }
+
         private String path(RouteFollower.Way way) {
             List<String> units = new ArrayList<>();
             for (var step : way.units()) {
@@ -1774,7 +1814,8 @@ public final class SourceReachReportBuilder implements ReportBuilder {
         }
 
         private static String code(String code) {
-            return code.toLowerCase(java.util.Locale.ROOT).replace('_', ' ');
+            String words = LOAD_BALANCER_WORDS.get(code);
+            return words != null ? words : code.toLowerCase(java.util.Locale.ROOT).replace('_', ' ');
         }
 
         private static String endWords(RouteFollower.Way way) {
@@ -1825,8 +1866,10 @@ public final class SourceReachReportBuilder implements ReportBuilder {
         private String answer(SourceReachPaths.Judged judged) {
             var way = judged.way();
             String at = judged.at() < 0 ? null : unit(way.units().get(judged.at()).nodeId());
-            String unread = way.units().stream().anyMatch(RouteFollower.Unit::routingOnly)
-                    ? "; switch access lists are not read" : "";
+            String unread = (way.units().stream().anyMatch(u -> u.routingOnly() && !loadBalancer(u.nodeId()))
+                    ? "; switch access lists are not read" : "")
+                    + (way.units().stream().anyMatch(u -> loadBalancer(u.nodeId()))
+                            ? "; load balancer filters and access lists are not read" : "");
             return switch (judged.result()) {
                 case WORKS -> "works" + unread;
                 case BLOCKED -> judged.decisions().get(judged.at()).value() == CellValue.BLOCKED

@@ -6,6 +6,7 @@ import static org.mockito.Mockito.*;
 import com.securityexpert.nexus.ui2.policy.PolicySnapshot;
 import com.securityexpert.nexus.ui2.policy.CpObjectInventory;
 import com.securityexpert.nexus.ui2.platform.AuthzOutcome;
+import com.securityexpert.nexus.ui2.service.change.PanFixture;
 import com.securityexpert.nexus.ui2.service.change.StoredPolicyEditPlanner;
 import com.securityexpert.nexus.ui2.service.security.GateChainInterceptor;
 import com.securityexpert.nexus.ui2.service.security.RbacEvaluator;
@@ -156,6 +157,37 @@ class RuleTighteningWritePreviewTest {
             assertTrue(plan.get("newObjects").toString().contains("H_192.0.2.10"), plan.toString());
             assertEquals("old text TO-NARROW", ((Map<?, ?>) ((List<?>) plan.get("labels")).get(0)).get("comment"));
         }
+        verifyNoInteractions(analyses);
+    }
+
+    /** A Palo Alto plan is shown from the stored policy; writing it is answered as not switched on. */
+    @Test
+    void aPaloAltoPolicyGetsThePlanAndNoWriting() {
+        var panorama = new PanFixture();
+        var snapshot = panorama.snapshot();
+        when(policies.find("p1")).thenReturn(Optional.of(snapshot));
+        when(policies.panoramaPlanObjects(any())).thenReturn(panorama.objects());
+        controller.setRuleWriteJobs((order, stored, inventories, names, labels, settings) -> null);
+        String mapping = MAPPING.replace("\"r1\"", "\"" + PanFixture.anchor(snapshot).id() + "\"");
+        var analysed = controller.tighten("p1", request(false, mapping + "}", ROWS));
+        assertEquals(200, analysed.getStatusCode().value(), String.valueOf(analysed.getBody()));
+        String digest = (String) body(analysed).get("levelsSha256");
+
+        var response = preview(mapping + ",\"level\":\"EXACT\",\"positions\":\"1\",\"requestNumber\":\"OCO123456\","
+                + "\"resultSha256\":\"" + digest + "\"}", ROWS);
+
+        assertEquals(200, response.getStatusCode().value(), String.valueOf(response.getBody()));
+        var body = body(response);
+        assertEquals("PAN", body.get("vendor"));
+        assertEquals("Pre rules", body.get("layer"));
+        assertEquals(Map.of("available", false, "reason", "PAN_NOT_SWITCHED_ON"), body.get("writing"));
+        var plan = (Map<?, ?>) body.get("plan");
+        assertEquals(List.of(), plan.get("refusals"));
+        var rule = (Map<?, ?>) ((List<?>) plan.get("rules")).get(0);
+        assertEquals("TO_WRITE", rule.get("state"));
+        assertEquals("INSIDE", ((Map<?, ?>) rule.get("notWider")).get("state"));
+        assertTrue(plan.get("newObjects").toString().contains("H_192.0.2.10"), plan.toString());
+        verify(policies, never()).objectInventories(anyString(), anyString());
         verifyNoInteractions(analyses);
     }
 

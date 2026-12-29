@@ -218,8 +218,12 @@ public final class OfflineAnalysisController {
         return fromNarrowing(id, request, mapping -> { }, made -> {
             var snapshot = made.snapshot();
             var metadata = snapshot.metadata();
-            var inventories = made.inventories(policies);
-            var plan = planner.plan(made.ordered().order(), snapshot, inventories, made.stored().names(), made.labels());
+            boolean paloAlto = "PAN".equals(metadata.vendor());
+            var inventories = paloAlto ? List.<com.securityexpert.nexus.ui2.policy.CpObjectInventory>of() : made.inventories(policies);
+            var plan = paloAlto
+                    ? planner.planPanorama(made.ordered().order(), snapshot, policies.panoramaPlanObjects(snapshot),
+                            made.stored().names(), made.labels())
+                    : planner.plan(made.ordered().order(), snapshot, inventories, made.stored().names(), made.labels());
             var anchor = new LinkedHashMap<String, Object>();
             anchor.put("uid", made.ordered().anchor().uuid());
             anchor.put("number", made.ordered().anchor().number());
@@ -267,6 +271,7 @@ public final class OfflineAnalysisController {
     }
     /** Whether this person may make the job from this preview; what the plan itself refuses stands in the plan. */
     private Map<String, Object> writing(HttpServletRequest request, String vendor) {
+        if ("PAN".equals(vendor)) return Map.of("available", false, "reason", "PAN_NOT_SWITCHED_ON");
         if (!"CP".equals(vendor)) return Map.of("available", false, "reason", "NOT_CHECK_POINT");
         return mayMakeRuleJob(request) ? Map.of("available", true) : Map.of("available", false, "reason", "NOT_PERMITTED");
     }

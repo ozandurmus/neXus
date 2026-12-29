@@ -39,6 +39,7 @@ import com.securityexpert.nexus.ui2.service.ipam.DcNetworkLookup;
 import com.securityexpert.nexus.ui2.service.pathanalysis.query.RouteFollower;
 import com.securityexpert.nexus.ui2.service.pathanalysis.topology.TopologyBuilder;
 import com.securityexpert.nexus.ui2.service.pathanalysis.topology.TopologyGraph;
+import com.securityexpert.nexus.ui2.service.pathanalysis.topology.LoadBalancerFixtures;
 import com.securityexpert.nexus.ui2.service.pathanalysis.topology.TopologyInput;
 import com.securityexpert.nexus.ui2.service.privacy.ReportProjectionMasker;
 import com.securityexpert.nexus.ui2.service.privacy.SubnetPreservingIpMasker;
@@ -151,6 +152,7 @@ class SourceReachReportBuilderTest {
         private boolean routed;
         private DcNetworkLookup dcTable;
         private final List<TopologyInput.SwitchFacts> switches = new ArrayList<>();
+        private final List<TopologyInput.LoadBalancerFacts> balancers = new ArrayList<>();
         /** What the stored Tufin run {@link #TUFIN_RUN} holds; empty: Tufin was not asked. */
         private final List<AccessPathStore.Pair> answers = new ArrayList<>();
 
@@ -166,11 +168,13 @@ class SourceReachReportBuilderTest {
         @Override
         public Optional<TopologyGraph> topology() {
             if (!routed) return Optional.empty();
-            var facts = data.devices.stream().filter(d -> switches.stream().noneMatch(w -> w.deviceId().equals(d.deviceId())))
+            var facts = data.devices.stream().filter(d -> switches.stream().noneMatch(w -> w.deviceId().equals(d.deviceId()))
+                            && balancers.stream().noneMatch(b -> b.deviceId().equals(d.deviceId())))
                     .map(d -> new TopologyInput.DeviceFacts(d.deviceId(), "check_point",
                     d.observedHostname(), d.clusterMemberRef(), Optional.ofNullable(runs.get(d.deviceId())))).toList();
             return Optional.of(TopologyBuilder.build(new TopologyInput("tps-source-reach", ReportFixtures.NOW, facts,
-                    List.of(), new byte[32], List.of(), Map.of(), switches)));
+                    List.of(), new byte[32], List.of(), Map.of(), switches, List.of(),
+                    balancers.isEmpty() ? Optional.empty() : Optional.of(balancers))));
         }
 
         @Override
@@ -247,6 +251,12 @@ class SourceReachReportBuilderTest {
             switches.add(new TopologyInput.SwitchFacts(id, Optional.of(host), ReportFixtures.NOW.minus(Duration.ofHours(2)),
                     List.of(new InventoryContext("default", faces, routes)), sources, List.of(), java.util.Set.of(),
                     "read-" + id));
+            return this;
+        }
+
+        Estate balancing(String id, String vendor, String host, LoadBalancerFixtures.Balancer unit) {
+            data.devices.add(ReportFixtures.device(id, host, vendor, "load_balancer", null, true, null));
+            balancers.addAll(LoadBalancerFixtures.source(unit).load().orElseThrow());
             return this;
         }
 
@@ -1154,6 +1164,49 @@ class SourceReachReportBuilderTest {
         assertEquals("works; switch access lists are not read", only(doc, "answer"));
         assertEquals(ENTRY_FW + ": PASSES; " + SECOND_FW + ": PASSES", only(doc, "decisions"));
         assertTrue(only(doc, "end").startsWith("destination network reached at " + SECOND_FW), only(doc, "end"));
+    }
+
+    /** The two firewalls of the switch test with a load balancer in the switch's place. */
+    private Estate balancedInLine(String vendor, LoadBalancerFixtures.Balancer unit) {
+        return new Estate()
+                .unit("dev-a", ENTRY_FW, List.of("eth1=192.0.2.1/24", "eth2=203.0.113.1/30"),
+                        "198.51.100.0/25 203.0.113.2 eth2")
+                .balancing("dev-lb", vendor, "LB-TANGO-01", unit
+                        .route("198.51.100.0/25", "203.0.113.10").route("192.0.2.0/24", "203.0.113.1"))
+                .unit("dev-b", SECOND_FW, List.of("eth1=203.0.113.10/30", "eth2=198.51.100.1/25"),
+                        "192.0.2.0/24 203.0.113.9 eth1")
+                .add("entry-policy", pathEntry(DB, "443"))
+                .add("second-policy", pathSecond(EDGE, "dev-b", SECOND_FW, "443"));
+    }
+
+    @Test
+    void aLoadBalancerThatPassesThePacketOnIsNamedSoAndSaysWhatIsNotRead() {
+        var unit = LoadBalancerFixtures.Balancer
+                .netscaler("dev-lb", "LB-TANGO-01", ReportFixtures.NOW.minus(Duration.ofHours(2)))
+                .snip("203.0.113.2/30", 0).snip("203.0.113.9/30", 0).modes("yes", "yes");
+
+        ReportDocument doc = balancedInLine("citrix_adc", unit).raw(CLIENT, null);
+
+        assertEquals(ENTRY_FW + " > load balancer LB-TANGO-01 > " + SECOND_FW, only(doc, "path"));
+        assertEquals("works; load balancer filters and access lists are not read", only(doc, "answer"));
+        String end = only(doc, "end");
+        assertTrue(end.contains("RNAT, policy routes, access lists, srcnat and partitions"), end);
+        assertTrue(!end.contains("lb ") && !end.contains("switch"), end);
+    }
+
+    @Test
+    void aLoadBalancerThatIsNotProvenNeverReadsAsWorking() {
+        var unit = LoadBalancerFixtures.Balancer
+                .f5("dev-lb", "LB-TANGO-01", ReportFixtures.NOW.minus(Duration.ofHours(2)))
+                .self("203.0.113.2/30", "yes").self("203.0.113.9/30", "yes")
+                .server(LoadBalancerFixtures.Server.forwarding());
+
+        ReportDocument doc = balancedInLine("f5_bigip", unit).raw(CLIENT, null);
+
+        String answer = only(doc, "answer");
+        assertTrue(answer.startsWith("path not known"), answer);
+        assertTrue(answer.contains("the sender address after the load balancer is not proven unchanged"), answer);
+        assertTrue(!answer.contains("switch"), answer);
     }
 
     @Test

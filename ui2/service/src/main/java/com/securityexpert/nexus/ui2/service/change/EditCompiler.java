@@ -28,7 +28,7 @@ import com.securityexpert.nexus.ui2.policy.StoredRuleContent;
 /**
  * The plan of an edit order on the stored policy (PO_DECISION_RECORD_2026_12_27_POLICY_EDITING_ENGINE section 2): which
  * objects exist and which would be created, the names, the comments and the places. Pure: no database, no network, no
- * write. Check Point only. Every planned rule carries the answer whether it is proven not wider than its anchor
+ * write. Check Point only ({@link PanEditCompiler} plans Palo Alto). Every planned rule carries the answer whether it is proven not wider than its anchor
  * ({@link EditContainment}); a wider one is refused.
  */
 final class EditCompiler {
@@ -387,12 +387,12 @@ final class EditCompiler {
 
     // ---- small ----
 
-    private static boolean wider(EditPlan.Proof proof) {
+    static boolean wider(EditPlan.Proof proof) {
         return Containment.State.WIDER.name().equals(proof.state());
     }
 
     /** By type, then by number; a term given twice is one. */
-    private static List<CellTerm> sorted(List<CellTerm> terms) {
+    static List<CellTerm> sorted(List<CellTerm> terms) {
         if (terms.get(0) instanceof CellTerm.Same) return terms;
         return terms.stream().distinct().sorted(Comparator.comparing((CellTerm t) -> t.word())
                 .thenComparingLong(EditCompiler::first).thenComparingLong(EditCompiler::second)).toList();
