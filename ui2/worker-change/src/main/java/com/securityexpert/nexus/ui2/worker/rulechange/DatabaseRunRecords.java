@@ -402,6 +402,11 @@ public final class DatabaseRunRecords implements ApprovedJobs, ChangeLedger, Rul
         runs.setRule(jobId, batch, ruleUid, status.name(), note);
     }
 
+    @Override
+    public void pendingRules(String jobId, int batch, int count) {
+        runs.setBatchPendingRules(jobId, batch, count);
+    }
+
     /** Logged without a name; the mails are sent by the service from the recorded state (route {@code rule_change}). */
     @Override
     public void notice(String jobId, Notice notice, int rules) {

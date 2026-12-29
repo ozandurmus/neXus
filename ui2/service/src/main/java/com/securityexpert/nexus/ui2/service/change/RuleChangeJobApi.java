@@ -210,8 +210,8 @@ public final class RuleChangeJobApi {
     public record ApprovalView(String approvedAt, String expiresAt, boolean used, boolean revoked) {
     }
 
-    /** {@code decision}: CONTINUE, COMMIT_AGAIN, TAKE_BACK, COMPARE (read only, unclear job) or SETTLE_UNCLEAR (needs
-     * {@code reason}). */
+    /** {@code decision}: CONTINUE, COMMIT_AGAIN, COMMIT_ALL (needs a reason), TAKE_BACK, COMPARE (read only, unclear
+     * job) or SETTLE_UNCLEAR (needs {@code reason}). */
     public record DecisionRequest(String decision, String reason, Boolean businessHoursConfirmed) {
     }
 
@@ -239,11 +239,14 @@ public final class RuleChangeJobApi {
      * {@code reason}: the code word of the last state change. {@code ruleStates}: rules per state word.
      * {@code unansweredRequests}: ledger rows without an answer. {@code decisions}: what may be decided now;
      * SETTLE_UNCLEAR once a comparison has ended. {@code engineJobId}: the newest engine job, {@code runs}: all of them,
-     * oldest first. {@code deleteDay}: only for a finished disable job with proven rules.
+     * oldest first. {@code deleteDay}: only for a finished disable job with proven rules. {@code stateSince}: when the
+     * job's state or code last changed, so since when a running job waits. {@code pendingRuleChanges}: only while a commit
+     * of everything is asked for: the rules of the device group that were not committed before the job; null when unknown.
      */
     public record RunView(String jobId, String state, String reason, String engineJobId, ApprovalView approval,
             List<BatchView> batches, List<RuleStateView> rules, Map<String, Integer> ruleStates, int unansweredRequests,
-            List<String> decisions, List<EngineRunView> runs, DeleteDayView deleteDay, boolean lockMayStand) {
+            List<String> decisions, List<EngineRunView> runs, DeleteDayView deleteDay, boolean lockMayStand,
+            String stateSince, Integer pendingRuleChanges) {
     }
 
     /** {@code kind}: RUN or the decision word. {@code status}: ACTIVE, COMPLETED or ENDED (without completing). */

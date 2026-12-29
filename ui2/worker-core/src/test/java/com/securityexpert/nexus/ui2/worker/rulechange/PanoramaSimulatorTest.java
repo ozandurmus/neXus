@@ -445,7 +445,7 @@ class PanoramaSimulatorTest {
     void everyOtherRequestIsRecordedAsAViolationAndFailsTheTest() {
         signedIn();
         calls.op("<show><devices><all/></devices></show>");
-        calls.pan("type", "commit", "cmd", "<commit></commit>");
+        calls.pan("type", "commit", "action", "all", "cmd", "<commit-all></commit-all>");
         calls.candidate("/config/shared/pre-rulebase/security/rules");
         calls.pan("type", "config", "action", "delete", "xpath", rules(DG));
         calls.pan("type", "config", "action", "get", "xpath", rules(DG), "key", calls.token);

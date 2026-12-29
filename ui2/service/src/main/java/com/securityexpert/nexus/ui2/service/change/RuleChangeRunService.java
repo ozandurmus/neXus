@@ -39,7 +39,10 @@ import com.securityexpert.nexus.ui2.service.privacy.TopologyNamePseudonymizer;
 public final class RuleChangeRunService {
 
     static final Duration DELETE_WAIT = Duration.ofDays(7);
-    private static final Set<String> DECISIONS = Set.of("CONTINUE", "COMMIT_AGAIN", "TAKE_BACK", "COMPARE");
+    private static final Set<String> DECISIONS =
+            Set.of("CONTINUE", "COMMIT_AGAIN", "COMMIT_ALL", "TAKE_BACK", "COMPARE");
+    /** The codes with which a job waits because the manager refused a commit: the commit of everything is offered. */
+    private static final String FULL_COMMIT = "FULL_COMMIT_";
     /** Rule states of a change that may have reached the manager and that a read can still prove. */
     private static final Set<String> UNPROVEN = Set.of("INTENT", "WRITTEN", "UNCLEAR");
     /** The decision to release the configuration lock an ended job left; it is not one of {@link #DECISIONS}' waits. */
@@ -448,7 +451,21 @@ public final class RuleChangeRunService {
                 batchViews, ruleViews, states,
                 runs.unanswered(jobId),
                 offered(job, ordered, rules, batches, engineRuns), runViews, deleteDay(job, states),
-                lockMayStand(job, rules, batches));
+                lockMayStand(job, rules, batches),
+                job.updatedAt() == null ? null : job.updatedAt().toString(), pendingRules(job, batches));
+    }
+
+    /** What the refused commit left to say: how many rules of the device group a commit of everything takes along. */
+    private static Integer pendingRules(RuleChangeRunRepository.RunJob job,
+            List<RuleChangeRunRepository.Batch> batches) {
+        if (!"WAITING_FOR_PERSON".equals(job.state()) || !askedForAll(job)) return null;
+        return batches.stream()
+                .filter(batch -> !"DONE".equals(batch.state()) && !"PLANNED".equals(batch.state()))
+                .map(RuleChangeRunRepository.Batch::pendingRules).filter(Objects::nonNull).findFirst().orElse(null);
+    }
+
+    private static boolean askedForAll(RuleChangeRunRepository.RunJob job) {
+        return job.stateReason() != null && job.stateReason().startsWith(FULL_COMMIT);
     }
 
     /** An ended Palo Alto job whose ledger holds an accepted lock add with no accepted removal after it. */
@@ -503,7 +520,13 @@ public final class RuleChangeRunService {
 
     static List<String> decisions(RuleChangeRunRepository.RunJob job, List<RuleChangeRunRepository.RunRule> rules,
             List<RuleChangeRunRepository.Batch> batches, List<RuleChangeRunRepository.EngineRun> engineRuns) {
-        if (!"STOPPED".equals(job.state())) return decisions(job.state(), batches, engineRuns);
+        if (!"STOPPED".equals(job.state())) {
+            List<String> offered = decisions(job.state(), batches, engineRuns);
+            if (!"WAITING_FOR_PERSON".equals(job.state()) || !askedForAll(job) || !offered.contains("COMMIT_AGAIN")) {
+                return offered;
+            }
+            return List.of("COMMIT_ALL", "COMMIT_AGAIN", "TAKE_BACK");
+        }
         // A settled disable job may be compared again while a change it may have sent is not proven.
         boolean open = "SETTLED".equals(job.stateReason()) && "DISABLE".equals(job.action()) && rules.stream()
                 .anyMatch(rule -> rule.state() != null && UNPROVEN.contains(rule.state()));
@@ -528,6 +551,10 @@ public final class RuleChangeRunService {
             if (reason == null) throw new Refusal(409, "REASON_REQUIRED", "reason");
             if (!runs.settle(jobId, reason, actor)) throw new Refusal(409, "CHANGED_MEANWHILE", null);
             return run(jobId, false);
+        }
+        // What goes along with a commit of everything is other people's work: the person says why.
+        if ("COMMIT_ALL".equals(request.decision()) && reason == null) {
+            throw new Refusal(409, "REASON_REQUIRED", "reason");
         }
         boolean inside = windows.insideBusinessHours();
         boolean confirmed = Boolean.TRUE.equals(request.businessHoursConfirmed());

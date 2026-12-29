@@ -10,6 +10,7 @@ import static com.securityexpert.nexus.ui2.platform.rulechange.RuleChangeRequest
 import static com.securityexpert.nexus.ui2.platform.rulechange.RuleChangeRequestLine.P8;
 import static com.securityexpert.nexus.ui2.platform.rulechange.RuleChangeRequestLine.P9;
 
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
@@ -21,12 +22,15 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Function;
+import java.util.function.Predicate;
 import java.util.function.Supplier;
 import java.util.logging.Logger;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
+import com.securityexpert.nexus.ui2.platform.rulechange.RuleChangeLiveLines;
 import com.securityexpert.nexus.ui2.platform.rulechange.RuleChangeRequestLine;
 import com.securityexpert.nexus.ui2.platform.rulechange.RuleChangeVendor;
 import com.securityexpert.nexus.ui2.worker.rulechange.run.ApprovedJobs;
@@ -48,6 +52,10 @@ import com.securityexpert.nexus.ui2.worker.rulechange.run.VendorDriver;
  *
  * <p>A listed lock is ours by its holder and the job's text; its place is compared only when it can be read (contract 6.1,
  * amendment of 2026-12-29 about the lock).</p>
+ *
+ * <p>A lock that stands in the way is waited for, never removed, inside the job's longest wait for a commit. A refused
+ * commit of our changes only is followed by a commit of everything to Panorama only on a person's decision (contract 6.1,
+ * amendment of 2026-12-29 about waiting and asking). Nothing is ever pushed to a firewall.</p>
  */
 public final class PanRunDriver implements VendorDriver {
 
@@ -55,6 +63,8 @@ public final class PanRunDriver implements VendorDriver {
     /** A place written as a configuration path that names a device group. */
     private static final Pattern GROUP_PATH =
             Pattern.compile("device-group/entry\\[@name=(?:'([^']*)'|\"([^\"]*)\")]");
+    /** The holders of a lock that are named one by one; the rest are counted. */
+    private static final int HOLDERS_NAMED = 5;
 
     private final PanConnector connector;
 
@@ -85,7 +95,11 @@ public final class PanRunDriver implements VendorDriver {
     }
 
     private enum Commit {
-        SUCCEEDED, FAILED, UNKNOWN
+        SUCCEEDED, FAILED, QUEUED, UNKNOWN
+    }
+
+    /** A lock that stands in the way of the job: a commit lock or a configuration lock, and its holder. */
+    private record Standing(boolean commit, String holder) {
     }
 
     private final class Run implements VendorRun {
@@ -138,7 +152,7 @@ public final class PanRunDriver implements VendorDriver {
                 LOG.warning("rule_change_run_failed: " + unexpected.getClass().getSimpleName());
                 throw abandonLock(batch, RunStop.unclear("RUN_FAILED"));
             }
-            commitAndProve(batch, stored(batch), written);
+            commitAndProve(batch, stored(batch), written, false);
         }
 
         /** Steps 2 to 5 up to the last write; the rules that are written, none when none was left or taken. */
@@ -167,6 +181,16 @@ public final class PanRunDriver implements VendorDriver {
 
         @Override
         public void commitAgain(ApprovedBatch batch) {
+            commitStanding(batch, false);
+        }
+
+        @Override
+        public void commitEverything(ApprovedBatch batch) {
+            commitStanding(batch, true);
+        }
+
+        /** A person's decision on a batch that is written and not committed. */
+        private void commitStanding(ApprovedBatch batch, boolean everything) {
             signIn();
             Optional<RuleCopies.Stored> stored = frame.copies().read(jobId, batch.number());
             List<RuleCopies.RuleCopy> written = stored
@@ -177,11 +201,7 @@ public final class PanRunDriver implements VendorDriver {
                 return;
             }
             requireOwnLock(batch, stored.get());
-            if (locks(batch.targetName(), true).stream().anyMatch(lock -> covers(lock, batch.targetName())
-                    && !lock.holder().equals(session.account()))) {
-                throw RunStop.stopped("COMMIT_LOCKED");
-            }
-            commitAndProve(batch, stored.get(), written);
+            commitAndProve(batch, stored.get(), written, everything);
         }
 
         @Override
@@ -410,8 +430,9 @@ public final class PanRunDriver implements VendorDriver {
         }
 
         /**
-         * Step 1. Pending changes are read and noted and stop nothing: somebody always has uncommitted work on a manager
-         * ({@code PO_DECISION_RECORD_2026_12_29_PAN_PENDING_WORK_DOES_NOT_STOP}).
+         * Step 1. Pending changes are read and said and stop nothing: somebody always has uncommitted work on a manager
+         * ({@code PO_DECISION_RECORD_2026_12_29_PAN_PENDING_WORK_DOES_NOT_STOP}). A lock on the device group or on shared
+         * is waited for.
          */
         private void checkBeforeLock(String group) {
             Reply<Boolean> pending = frame.read("ask for pending changes", "",
@@ -421,11 +442,93 @@ public final class PanRunDriver implements VendorDriver {
             }
             frame.note("the manager says pending changes: " + (pending instanceof Reply.Accepted<Boolean> answer
                     ? answer.value() ? "yes" : "no" : "unknown"));
-            if (locks(group, true).stream().anyMatch(lock -> covers(lock, group))) {
-                throw RunStop.stopped("COMMIT_LOCKED");
+            if (pending instanceof Reply.Accepted<Boolean> answer && answer.value()) {
+                frame.warning("the manager holds changes that are not committed. This job commits only the changes of its "
+                        + "own account in the device group: the changes of other administrators do not go with it");
+                frame.jobReason("PENDING_CHANGES_STAY");
             }
-            if (locks(group, false).stream().anyMatch(lock -> covers(lock, group))) {
-                throw RunStop.stopped("CONFIG_LOCKED");
+            waitWhileBlocked(() -> {
+                List<Standing> commit = standing(locks(group, true), true, lock -> covers(lock, group));
+                return commit.isEmpty() ? standing(locks(group, false), false, lock -> covers(lock, group)) : commit;
+            });
+        }
+
+        private static List<Standing> standing(List<PanLock> listed, boolean commit, Predicate<PanLock> blocks) {
+            return listed.stream().filter(blocks).map(lock -> new Standing(commit, lock.holder())).toList();
+        }
+
+        /**
+         * Asks again at a calm interval while a lock stands in the way, at most the job's longest wait for a commit, and
+         * then stops with what blocked it. The job stays {@code RUNNING}; its code says what it waits for and the job's
+         * last change says since when. Nobody's lock is touched here.
+         *
+         * @param look one look at the manager; empty when nothing stands in the way
+         */
+        private void waitWhileBlocked(Supplier<List<Standing>> look) {
+            List<Standing> standing = look.get();
+            if (standing.isEmpty()) {
+                return;
+            }
+            String before = frame.jobReason();
+            long deadline = System.nanoTime() + job.settings().commitWait().toNanos();
+            long interval = frame.pace().line().multipliedBy(3).toNanos();
+            Set<String> named = new HashSet<>();
+            String code = "";
+            RunFrame.Beat beat = null;
+            try {
+                while (!standing.isEmpty()) {
+                    boolean commit = standing.get(0).commit();
+                    String lock = commit ? "commit lock" : "configuration lock";
+                    String waiting = commit ? "WAITING_FOR_COMMIT_LOCK" : "WAITING_FOR_CONFIG_LOCK";
+                    sayHolders(standing, lock, named);
+                    if (!waiting.equals(code)) {
+                        code = waiting;
+                        frame.jobReason(code);
+                        if (beat != null) {
+                            beat.close();
+                        }
+                        beat = frame.beat("waiting until the " + lock + " of another holder is gone, at most "
+                                + job.settings().commitWait().toMinutes() + " minutes");
+                    }
+                    long left = deadline - System.nanoTime();
+                    if (left <= 0) {
+                        throw RunStop.stopped(commit ? "COMMIT_LOCK_STAYED" : "CONFIG_LOCK_STAYED");
+                    }
+                    sleep(Duration.ofNanos(Math.min(interval, left)), "WAIT_INTERRUPTED");
+                    standing = look.get();
+                }
+            } finally {
+                if (beat != null) {
+                    beat.close();
+                }
+            }
+            frame.note("no lock stands in the way any more: the job goes on");
+            frame.jobReason(before == null ? "" : before);
+        }
+
+        /** Each holder once, the name only in the line's typed field, so the masked view masks it. */
+        private void sayHolders(List<Standing> standing, String lock, Set<String> named) {
+            List<String> holders = standing.stream().map(Standing::holder).distinct().toList();
+            for (String holder : holders.stream().limit(HOLDERS_NAMED).toList()) {
+                if (named.add(lock + "\n" + holder)) {
+                    frame.warning(holder.equals(session.account())
+                            ? "a " + lock + " of this job's account that is not this job's stands here: the job waits and "
+                                    + "does not remove it"
+                            : "another administrator holds a " + lock + " here: the job waits and never removes it",
+                            RuleChangeLiveLines.LOCK_HOLDER, holder);
+                }
+            }
+            if (holders.size() > HOLDERS_NAMED && named.add(lock + "\nmore")) {
+                frame.warning("+" + (holders.size() - HOLDERS_NAMED) + " more holders of a " + lock + " here");
+            }
+        }
+
+        private static void sleep(Duration time, String interruptedReason) {
+            try {
+                Thread.sleep(Math.max(1, time.toMillis()));
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+                throw RunStop.stopped(interruptedReason);
             }
         }
 
@@ -473,12 +576,25 @@ public final class PanRunDriver implements VendorDriver {
                         ? "our lock is listed with its place in another form than the device group name"
                         : "our lock is listed without a place") + ": it is taken as ours by account and job text");
             }
-            boolean foreign = configLocks.stream().anyMatch(lock -> covers(lock, group) && !own(lock, group))
-                    || locks(group, true).stream()
-                            .anyMatch(lock -> covers(lock, group) && !lock.holder().equals(session.account()));
-            if (foreign) {
-                throw RunStop.stopped("FOREIGN_LOCK");
-            }
+            // The list read above answers the first look; a look after a wait reads it again and sees that ours stays.
+            AtomicReference<List<PanLock>> read = new AtomicReference<>(configLocks);
+            waitWhileBlocked(() -> {
+                List<PanLock> now = read.getAndSet(null);
+                if (now == null) {
+                    now = locks(group, false);
+                    if (now.stream().noneMatch(lock -> own(lock, group))) {
+                        sayListed(now, group);
+                        throw RunStop.unclear("OUR_LOCK_NOT_LISTED");
+                    }
+                }
+                List<Standing> config = standing(now, false, lock -> covers(lock, group) && !own(lock, group));
+                return config.isEmpty() ? otherCommitLocks(group) : config;
+            });
+        }
+
+        private List<Standing> otherCommitLocks(String group) {
+            return standing(locks(group, true), true,
+                    lock -> covers(lock, group) && !lock.holder().equals(session.account()));
         }
 
         /**
@@ -736,9 +852,14 @@ public final class PanRunDriver implements VendorDriver {
             throw RunStop.stopped(reply instanceof Reply.NotSent<Void> notSent ? notSent.reason() : "MOVE_REFUSED");
         }
 
-        /** Steps 5 (the proof), 6 and 7. */
-        private void commitAndProve(ApprovedBatch batch, RuleCopies.Stored stored, List<RuleCopies.RuleCopy> written) {
+        /**
+         * Steps 5 (the proof), 6 and 7. A commit lock of another holder is waited for first. The commit of everything is
+         * sent only on a person's decision and goes to Panorama only.
+         */
+        private void commitAndProve(ApprovedBatch batch, RuleCopies.Stored stored, List<RuleCopies.RuleCopy> written,
+                boolean everything) {
             String group = batch.targetName();
+            waitWhileBlocked(() -> otherCommitLocks(group));
             status(batch, BatchStatus.PROVING_CANDIDATE);
             Map<PanRulebase.Position, List<PanRule>> candidate = readAll(group, PanRuleChangeClient.View.CANDIDATE);
             if (!proves(stored, candidate, written, false)) {
@@ -746,12 +867,17 @@ public final class PanRunDriver implements VendorDriver {
             }
             frame.note("candidate proven: " + written.size() + " rules as wanted, nothing else differs");
             status(batch, BatchStatus.COMMITTING);
+            if (everything) {
+                frame.warning("committing everything to the manager, as decided: changes of other administrators go "
+                        + "with it; nothing is pushed to a firewall");
+            }
             Reply<PanJobId> reply = frame.change(key(batch, "", Step.COMMIT, false),
-                    "commit our changes of one device group", group,
-                    () -> reply(client.commitPartial(session, group)), PanJobId::value);
+                    everything ? "commit everything to the manager" : "commit our changes of one device group", group,
+                    () -> reply(everything ? client.commitEverything(session) : client.commitPartial(session, group)),
+                    PanJobId::value);
             PanJobId commit = switch (reply) {
                 case Reply.Accepted<PanJobId> accepted -> accepted.value();
-                case Reply.Refused<PanJobId> refused -> throw RunStop.stopped("COMMIT_REFUSED");
+                case Reply.Refused<PanJobId> refused -> throw refusedCommit(batch, stored, everything);
                 case Reply.NotSent<PanJobId> notSent -> throw RunStop.stopped(notSent.reason());
                 case Reply.Unclear<PanJobId> unclear -> {
                     unclear(batch, written);
@@ -760,6 +886,10 @@ public final class PanRunDriver implements VendorDriver {
             };
             switch (follow(group, commit)) {
                 case FAILED -> throw RunStop.stopped("COMMIT_FAILED");
+                case QUEUED -> {
+                    unclear(batch, written);
+                    throw RunStop.unclear("COMMIT_STILL_QUEUED");
+                }
                 case UNKNOWN -> {
                     unclear(batch, written);
                     throw RunStop.unclear("COMMIT_END_NOT_SEEN");
@@ -775,22 +905,58 @@ public final class PanRunDriver implements VendorDriver {
             releaseOwnLock(batch);
         }
 
+        /**
+         * A refused commit of our changes only asks for a person: the commit of everything may solve it, unless another
+         * holder's commit lock stands now. The count is of this device group's security rules only, from the reads taken
+         * before the job's first write.
+         */
+        private RunStop refusedCommit(ApprovedBatch batch, RuleCopies.Stored stored, boolean everything) {
+            if (everything) {
+                return RunStop.stopped("FULL_COMMIT_REFUSED");
+            }
+            if (!otherCommitLocks(batch.targetName()).isEmpty()) {
+                return RunStop.stopped("COMMIT_REFUSED");
+            }
+            int open = stored.baselines().stream()
+                    .mapToInt(baseline -> PanRuleState.differences(baseline.running(), baseline.candidate()).total())
+                    .sum();
+            frame.states().pendingRules(jobId, batch.number(), open);
+            frame.warning("a full commit to the manager is needed, or the changes are taken back. Rules of this device "
+                    + "group not committed before the job, which a full commit takes along: " + open + ". Changes "
+                    + "elsewhere on the manager (other device groups, objects, templates) are not counted and go along too");
+            return RunStop.stopped("FULL_COMMIT_NEEDED");
+        }
+
         /** A commit that was sent is followed to its end, whatever the switches say meanwhile. */
         private Commit follow(String group, PanJobId commit) {
             long deadline = System.nanoTime() + job.settings().commitWait().toNanos();
+            String before = frame.jobReason();
+            boolean queued = false;
             try (RunFrame.Beat beat = frame.beat("commit job " + commit.value() + " is running")) {
                 while (true) {
                     Reply<PanJob> reply = frame.followUp("ask for the commit job", group,
                             () -> reply(client.jobStatus(session, commit)));
-                    if (reply instanceof Reply.Accepted<PanJob> answer && answer.value().finished()) {
+                    if (reply instanceof Reply.Accepted<PanJob> answer) {
                         PanJob end = answer.value();
-                        frame.note("commit job " + commit.value() + " ended " + (end.succeeded() ? "OK" : "without OK")
-                                + " with " + end.details().size() + " detail and " + end.warnings().size()
-                                + " warning lines");
-                        return end.succeeded() ? Commit.SUCCEEDED : Commit.FAILED;
+                        if (queued != end.queued()) {
+                            queued = end.queued();
+                            if (queued) {
+                                frame.warning("another commit is running on the manager: ours is queued behind it");
+                                frame.jobReason("WAITING_FOR_ANOTHER_COMMIT");
+                            } else {
+                                frame.note("our commit is no longer queued");
+                                frame.jobReason(before == null ? "" : before);
+                            }
+                        }
+                        if (end.finished()) {
+                            frame.note("commit job " + commit.value() + " ended "
+                                    + (end.succeeded() ? "OK" : "without OK") + " with " + end.details().size()
+                                    + " detail and " + end.warnings().size() + " warning lines");
+                            return end.succeeded() ? Commit.SUCCEEDED : Commit.FAILED;
+                        }
                     }
                     if (reply instanceof Reply.NotSent<PanJob> || System.nanoTime() - deadline >= 0) {
-                        return Commit.UNKNOWN;
+                        return queued ? Commit.QUEUED : Commit.UNKNOWN;
                     }
                     try {
                         Thread.sleep(frame.pace().poll().toMillis());

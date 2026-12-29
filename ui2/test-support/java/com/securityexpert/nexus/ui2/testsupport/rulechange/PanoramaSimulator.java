@@ -103,6 +103,8 @@ public final class PanoramaSimulator extends SimulatedManager {
         String result = "PEND";
         String line = "";
         String warning = "";
+        /** The ticks this job still waits behind another administrator's commit. */
+        int queued;
 
         Job(String account, List<Change> carried, SimFault fault, int remaining) {
             this.account = account;
@@ -125,6 +127,7 @@ public final class PanoramaSimulator extends SimulatedManager {
     private final Map<String, String> deletedUuids = new LinkedHashMap<>();
     private List<Change> pending = new ArrayList<>();
     private int sequence;
+    private int queueNext;
 
     public PanoramaSimulator(PanBehaviour behaviour) {
         this.behaviour = behaviour;
@@ -273,6 +276,16 @@ public final class PanoramaSimulator extends SimulatedManager {
             }
         }
 
+        /**
+         * A commit of this administrator is running when ours arrives: our next commit job is queued, {@code PEND}, for
+         * that many later requests and then runs.
+         */
+        public void commitRunningFor(int laterRequests) {
+            synchronized (PanoramaSimulator.this) {
+                queueNext = laterRequests;
+            }
+        }
+
         /** A full commit of this administrator's own pending changes. */
         public void commit() {
             synchronized (PanoramaSimulator.this) {
@@ -326,6 +339,13 @@ public final class PanoramaSimulator extends SimulatedManager {
             case "op" -> classifyOp(form);
             case "config" -> classifyConfig(form);
             case "commit" -> {
+                if (!form.containsKey("action")) {
+                    only(form, "type", "cmd");
+                    if (!"<commit></commit>".equals(text(form, "cmd"))) {
+                        throw new Violation("not the commit of everything to the manager");
+                    }
+                    yield RuleChangeRequestKind.PAN_COMMIT_ALL;
+                }
                 only(form, "type", "action", "cmd");
                 if (!"partial".equals(text(form, "action")) || !COMMIT_CMD.matcher(text(form, "cmd")).matches()) {
                     throw new Violation("not the partial commit of one account and one device group");
@@ -448,6 +468,7 @@ public final class PanoramaSimulator extends SimulatedManager {
             case PAN_JOB -> job(text(form, "cmd"));
             case PAN_LOCK_ADD, PAN_LOCK_REMOVE -> lock(kind, account, text(form, "vsys"), text(form, "cmd"));
             case PAN_COMMIT -> commit(account, text(form, "cmd"), jobFault);
+            case PAN_COMMIT_ALL -> commitEverything(account, jobFault);
             default -> config(kind, account, form);
         };
     }
@@ -628,12 +649,29 @@ public final class PanoramaSimulator extends SimulatedManager {
                 .filter(change -> change.account().equals(account)
                         || others && (change.type() == ChangeType.MOVE || change.type() == ChangeType.DELETE))
                 .toList();
+        return enqueue(account, carried, jobFault);
+    }
+
+    /** Everything that is not committed, whoever wrote it, in every device group; it goes to no firewall. */
+    private Answer commitEverything(String account, SimFault jobFault) {
+        for (Lock blocking : commitLocks.values()) {
+            if (!blocking.account().equals(account)) {
+                return error("13", "Another administrator holds the commit lock: " + blocking.account());
+            }
+        }
+        return enqueue(account, List.copyOf(pending), jobFault);
+    }
+
+    private Answer enqueue(String account, List<Change> carried, SimFault jobFault) {
         if (carried.isEmpty()) {
             return new Answer(200, "application/xml",
                     "<response status=\"success\" code=\"19\"><msg>There are no changes to commit.</msg></response>");
         }
         int id = jobs.size() + 1;
-        jobs.put(id, new Job(account, carried, jobFault, jobLength()));
+        Job job = new Job(account, carried, jobFault, jobLength());
+        job.queued = queueNext;
+        queueNext = 0;
+        jobs.put(id, job);
         return new Answer(200, "application/xml", "<response status=\"success\" code=\"19\"><result><msg><line>"
                 + "Commit job enqueued with jobid " + id + "</line></msg><job>" + id + "</job></result></response>");
     }
@@ -645,7 +683,8 @@ public final class PanoramaSimulator extends SimulatedManager {
             return error("7", "job not found");
         }
         return success("<job><id>" + command.group(1) + "</id><user>" + SimXml.escape(job.account) + "</user><type>Commit</type>"
-                + "<status>" + (job.finished ? "FIN" : "ACT") + "</status><result>" + job.result + "</result><progress>"
+                + "<status>" + (job.finished ? "FIN" : job.queued > 0 ? "PEND" : "ACT") + "</status><result>"
+                + job.result + "</result><progress>"
                 + (job.finished ? 100 : 50) + "</progress><details>"
                 + (job.line.isEmpty() ? "" : "<line>" + job.line + "</line>") + "</details><warnings>"
                 + (job.warning.isEmpty() ? "" : "<line>" + job.warning + "</line>") + "</warnings></job>");
@@ -657,7 +696,9 @@ public final class PanoramaSimulator extends SimulatedManager {
             if (job.finished || neverEnds(job)) {
                 continue;
             }
-            if (job.remaining == 0) {
+            if (job.queued > 0) {
+                job.queued--;
+            } else if (job.remaining == 0) {
                 finish(job);
             } else {
                 job.remaining--;

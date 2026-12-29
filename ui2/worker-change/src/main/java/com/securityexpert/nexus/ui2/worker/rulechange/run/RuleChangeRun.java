@@ -253,6 +253,18 @@ public final class RuleChangeRun implements RuleChangeRunExecutor {
                     release(frame, run);
                     forward(frame, run);
                 }
+                case COMMIT_ALL -> {
+                    if (unfinished.isEmpty()) {
+                        end(job, RunStates.JobStatus.WAITING_FOR_PERSON, "BATCH_NOT_FINISHED");
+                        return;
+                    }
+                    frame.target(unfinished.get().targetName());
+                    frame.lockHeld(true);
+                    run.commitEverything(unfinished.get());
+                    done(frame, unfinished.get());
+                    release(frame, run);
+                    forward(frame, run);
+                }
                 case COMPARE -> end(job, RunStates.JobStatus.WAITING_FOR_PERSON, "NOT_UNCLEAR");
                 // The release of a lock is asked for ended jobs only and runs before this switch.
                 case RELEASE_LOCK -> end(job, RunStates.JobStatus.WAITING_FOR_PERSON, "NOT_ENDED");

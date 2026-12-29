@@ -10,6 +10,11 @@ public record PanJob(PanJobId id, String status, String result, List<String> det
         warnings = List.copyOf(warnings);
     }
 
+    /** Waiting behind another commit of the manager; not yet started. */
+    public boolean queued() {
+        return "PEND".equals(status);
+    }
+
     public boolean finished() {
         return "FIN".equals(status);
     }

@@ -50,6 +50,8 @@ public final class InMemoryRunRecords implements ApprovedJobs, ChangeLedger, Rul
     public final List<String> notices = new ArrayList<>();
     public final List<String> reasons = new ArrayList<>();
     private final Map<String, String> jobReasons = new HashMap<>();
+    /** What a refused commit of our changes only left to say, by job and batch. */
+    public final Map<String, Integer> pendingRules = new HashMap<>();
     private final Map<String, Decision> takenDecisions = new HashMap<>();
     private final Set<String> releaseEngineJobs = new HashSet<>();
     /** Whether another job of the manager is running or waiting. */
@@ -239,6 +241,11 @@ public final class InMemoryRunRecords implements ApprovedJobs, ChangeLedger, Rul
     public synchronized void setBatch(String jobId, int batch, BatchStatus status) {
         permitted(RuleChangeTransitions.BATCH, batch(jobId, batch).name(), status.name());
         batchStates.put(jobId + "/" + batch, status);
+    }
+
+    @Override
+    public synchronized void pendingRules(String jobId, int batch, int count) {
+        pendingRules.put(jobId + "/" + batch, count);
     }
 
     @Override

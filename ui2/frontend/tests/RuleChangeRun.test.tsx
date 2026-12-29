@@ -363,6 +363,24 @@ describe("a job that waits or is unclear", () => {
     expect(calls.find((c) => c.path.endsWith("/decisions"))!.body).toEqual({ decision: "TAKE_BACK", businessHoursConfirmed: false });
   });
 
+  it("offers the commit of everything with its count and a reason, or taking the changes back, after a refused commit", async () => {
+    const refused = { reason: "FULL_COMMIT_NEEDED", decisions: ["COMMIT_ALL", "COMMIT_AGAIN", "TAKE_BACK"] as const, rules: written, pendingRuleChanges: 3 };
+    const queued = { engineJobId: "engine-2", kind: "COMMIT_ALL", at: "2026-12-26T11:00:00Z", status: "ACTIVE" } as const;
+    const calls = running("WAITING_FOR_PERSON", refused, {}, { "POST /api/v2/change/rule-jobs/job-1/decisions": () => ({ body: run({ state: "WAITING_FOR_PERSON", ...refused, runs: [queued] }) }) });
+    at("/m/change/rule-jobs/job-1");
+    const card = await screen.findByTestId("run-decisions");
+    expect(card).toHaveTextContent("A full commit to the manager is needed");
+    expect(card).toHaveTextContent("3 rules of this device group that were not committed before the job");
+    expect(screen.getByRole("button", { name: "Stop and take my changes back" })).toBeInTheDocument();
+    await press("Commit everything to the manager");
+    expect(screen.getByRole("button", { name: "Yes, commit everything" })).toBeDisabled();
+    expect(calls.some((c) => c.path.endsWith("/decisions"))).toBe(false);
+    fireEvent.change(screen.getByRole("textbox", { name: "Reason for committing everything" }), { target: { value: "agreed with the team" } });
+    await press("Yes, commit everything");
+    await screen.findByText(/The decision is queued/);
+    expect(calls.find((c) => c.path.endsWith("/decisions"))!.body).toEqual({ decision: "COMMIT_ALL", businessHoursConfirmed: false, reason: "agreed with the team" });
+  });
+
   it("asks for the business hours tick when the server does", async () => {
     let asked = 0;
     const calls = running("WAITING_FOR_PERSON", waiting, {}, {

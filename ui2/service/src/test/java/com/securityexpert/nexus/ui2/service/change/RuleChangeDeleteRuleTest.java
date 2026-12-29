@@ -71,6 +71,22 @@ class RuleChangeDeleteRuleTest {
         assertEquals(List.of(), settled("DELETE", "SETTLED", "UNCLEAR"));
     }
 
+    @Test
+    void aRefusedCommitOffersTheCommitOfEverythingBesideCommitAgainAndTakeBack() {
+        assertEquals(List.of("COMMIT_ALL", "COMMIT_AGAIN", "TAKE_BACK"), waiting("FULL_COMMIT_NEEDED", "STOPPED"));
+        assertEquals(List.of("COMMIT_ALL", "COMMIT_AGAIN", "TAKE_BACK"), waiting("FULL_COMMIT_REFUSED", "STOPPED"));
+        assertEquals(List.of("COMMIT_AGAIN", "TAKE_BACK"), waiting("COMMIT_FAILED", "STOPPED"));
+        // Nothing is left to commit.
+        assertEquals(List.of("CONTINUE"), waiting("FULL_COMMIT_NEEDED", "DONE"));
+    }
+
+    private static List<String> waiting(String reason, String batchState) {
+        var job = new RuleChangeRunRepository.RunJob("job", "DISABLE", "WAITING_FOR_PERSON", 1, "d", 1, 1, "",
+                "GO_ON", 30, 5, null, 1, "manager", null, false, reason);
+        return RuleChangeRunService.decisions(job, List.of(rule(1, "WRITTEN")),
+                List.of(new RuleChangeRunRepository.Batch(1, "DG-TANGO", batchState, 2)), List.of());
+    }
+
     private static List<String> settled(String action, String reason, String ruleState,
             RuleChangeRunRepository.EngineRun... runs) {
         var job = new RuleChangeRunRepository.RunJob("job", action, "STOPPED", 1, "d", 1, 1, "", "GO_ON", 30, 5,

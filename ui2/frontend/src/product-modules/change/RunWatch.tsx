@@ -14,7 +14,10 @@ import { formatStamp } from "../../ui-kit/time";
 import { LiveJobLog } from "../../shared-domain/LiveJobWindow";
 import { cardSx } from "./RuleJobParts";
 import { duration } from "./ruleChangeModel";
-import { BATCH_WORDS, SESSION_WORDS, counted, handled, isRule } from "./runWords";
+import { BATCH_WORDS, SESSION_WORDS, counted, explain, handled, isRule } from "./runWords";
+
+/** Codes of a running job that say what it waits for, or what it found on the manager. */
+const WAITING: readonly string[] = ["WAITING_FOR_COMMIT_LOCK", "WAITING_FOR_CONFIG_LOCK", "WAITING_FOR_ANOTHER_COMMIT"];
 
 /** From the measured commit figures; the current commit counts as fully left. */
 export function timeLeft(run: RuleRunView, estimate: RuleJobEstimate): string {
@@ -51,6 +54,13 @@ export function RunWatch({ view, run, canExport }: { readonly view: RuleJobView;
     <Card sx={cardSx} data-testid="run-watch">
       <Typography component="h3" sx={{ ...TYPE.section }}>Progress</Typography>
       <Typography sx={{ ...TYPE.body }}>{headline(run)}</Typography>
+      {run.state === "RUNNING" && run.reason && WAITING.includes(run.reason) ? (
+        <Typography role="status" sx={{ ...TYPE.body }}>
+          {explain(run.reason).happened}{run.stateSince ? ` Since ${formatStamp(run.stateSince)}.` : ""} {explain(run.reason).next}
+        </Typography>
+      ) : null}
+      {run.state === "RUNNING" && run.reason === "PENDING_CHANGES_STAY"
+        ? <Typography sx={{ ...TYPE.body }}>{explain(run.reason).happened}</Typography> : null}
       <LinearProgress variant="determinate" value={total ? (done / total) * 100 : 0} aria-label="Rules handled" />
       <Typography sx={{ ...TYPE.body }}>
         Rule {done} of {total} handled · {counted(run, "PROVEN")} proven

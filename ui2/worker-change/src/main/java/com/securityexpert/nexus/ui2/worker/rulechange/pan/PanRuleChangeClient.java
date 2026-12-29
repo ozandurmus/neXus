@@ -303,7 +303,21 @@ public final class PanRuleChangeClient {
                 "<commit><partial><admin><member>" + PanXml.escape(session.account())
                         + "</member></admin><device-group><member>" + PanXml.escape(deviceGroup)
                         + "</member></device-group></partial></commit>");
-        PanResult<Optional<PanJobId>> sent = send(PanRequestLine.P9, session, form, times.change(),
+        return commit(PanRequestLine.P9, session, form);
+    }
+
+    // ---- P10 ----------------------------------------------------------------------------------------------------
+
+    /**
+     * The commit of the whole candidate to the manager, pending changes of every administrator included. Only a person's
+     * decision sends it. Nothing goes to a firewall: that is {@code action=all}, which this client cannot build.
+     */
+    public PanResult<PanJobId> commitEverything(PanSession session) {
+        return commit(PanRequestLine.P10, session, new Form().add("type", "commit").add("cmd", "<commit></commit>"));
+    }
+
+    private PanResult<PanJobId> commit(PanRequestLine line, PanSession session, Form form) {
+        PanResult<Optional<PanJobId>> sent = send(line, session, form, times.change(),
                 response -> {
                     accepted(response);
                     boolean named = PanXml.child(response, "result").flatMap(r -> PanXml.child(r, "job")).isPresent();

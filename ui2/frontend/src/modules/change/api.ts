@@ -213,6 +213,10 @@ export interface RuleRunView {
   readonly decisions: readonly RuleDecision[]; readonly runs: readonly RuleEngineRun[]; readonly deleteDay: RuleDeleteDay | null;
   /** An ended Palo Alto job whose ledger holds a lock add with no removal after it. */
   readonly lockMayStand?: boolean;
+  /** When the state or its code last changed: since when a running job waits. */
+  readonly stateSince?: string | null;
+  /** Only while a commit of everything is asked for: rules of the device group not committed before the job. */
+  readonly pendingRuleChanges?: number | null;
 }
 
 /** One engine job of the rule change job, oldest first; `kind` is RUN or the decision word. */
@@ -221,7 +225,7 @@ export interface RuleEngineRun {
 }
 export interface RuleDeleteDay { readonly installState: "INSTALLED" | "NOT_PROVEN"; readonly freeFrom: string | null }
 
-export type RuleDecision = "CONTINUE" | "COMMIT_AGAIN" | "TAKE_BACK" | "COMPARE" | "SETTLE_UNCLEAR" | "RELEASE_LOCK";
+export type RuleDecision = "CONTINUE" | "COMMIT_AGAIN" | "COMMIT_ALL" | "TAKE_BACK" | "COMPARE" | "SETTLE_UNCLEAR" | "RELEASE_LOCK";
 /** REHEARSAL and REAL_RUN: a checked write job as a job of the other kind, which replaces it. */
 export type RuleFollowUp = "DELETE" | "ENABLE" | "CREATE" | "REHEARSAL" | "REAL_RUN" | "TAKE_BACK";
 

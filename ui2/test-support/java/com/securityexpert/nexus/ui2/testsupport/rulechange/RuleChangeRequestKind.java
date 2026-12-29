@@ -24,6 +24,7 @@ public enum RuleChangeRequestKind {
     PAN_CREATE("P8", true),
     PAN_MOVE("P8", true),
     PAN_COMMIT("P9", true),
+    PAN_COMMIT_ALL("P10", true),
     CP_LOGIN("C1", false),
     CP_LOGOUT("C1", false),
     CP_SHOW_RULE("C2", false),
