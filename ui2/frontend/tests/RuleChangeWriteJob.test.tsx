@@ -256,6 +256,27 @@ describe("a job that writes new rules", { timeout: 20_000 }, () => {
     expect(result).toHaveTextContent(openFact);
   });
 
+  it("lists on a Panorama job what the rehearsal has to show, proven and open", async () => {
+    const job = view({}, { rehearsalFacts: [
+      { lines: "P1", words: "The change account can sign in to Panorama", proven: true },
+      { lines: "A4", words: "A new rule reads back as sent", proven: false },
+    ] });
+    api(routes({ ...job, parts: [{ ...job.parts[0], vendor: "PAN" }] }));
+    at("/m/change/rule-jobs/job-1");
+    const card = await screen.findByTestId("write-order");
+    expect(card).toHaveTextContent("Rehearsal facts (1 of 2 proven)");
+    const rows = within(within(card).getByRole("table", { name: "Rehearsal facts" })).getAllByRole("row");
+    expect(rows[1]).toHaveTextContent("P1The change account can sign in to PanoramaProven");
+    expect(rows[2]).toHaveTextContent("A4A new rule reads back as sentOpen");
+  });
+
+  it("shows no rehearsal fact list on a Check Point job", async () => {
+    api(routes(view({}, { rehearsalFacts: [] })));
+    at("/m/change/rule-jobs/job-1");
+    const card = await screen.findByTestId("write-order");
+    expect(within(card).queryByRole("table", { name: "Rehearsal facts" })).toBeNull();
+  });
+
   it("shows counts only when the cells are withheld", async () => {
     api(routes(view({}, { rules: [{ ...order().rules[0], source: { count: 7, entries: null } }] })));
     at("/m/change/rule-jobs/job-1");

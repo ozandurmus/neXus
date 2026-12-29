@@ -63,7 +63,8 @@ final class RuleChangeJobView {
      * The order of a write job. The items were stored in run order: the label, the new objects in the plan's order and the
      * rules in the plan's order, so each takes its state from the item at the same place of its kind.
      */
-    RuleChangeJobApi.WriteView write(RuleChangeJobRepository.Write order, EditPlan plan, List<String> openFacts) {
+    RuleChangeJobApi.WriteView write(RuleChangeJobRepository.Write order, EditPlan plan, List<String> openFacts,
+            List<RuleChangeJobApi.RehearsalFact> rehearsalFacts) {
         var header = order.header();
         var objectItems = order.items().stream().filter(i -> "OBJECT".equals(i.kind())).toList();
         var ruleItems = order.items().stream().filter(i -> "RULE".equals(i.kind())).toList();
@@ -99,7 +100,8 @@ final class RuleChangeJobView {
                 anchor.number(), header.anchorName() == null || header.anchorName().isBlank() ? null
                         : ruleName(header.anchorName()),
                 header.changeCount(), rules, objects, label, plan.warnings().stream()
-                        .map(w -> new RuleChangeJobApi.WriteWarning(w.code(), withheld(w.text()))).toList());
+                        .map(w -> new RuleChangeJobApi.WriteWarning(w.code(), withheld(w.text()))).toList(),
+                rehearsalFacts);
     }
 
     /**

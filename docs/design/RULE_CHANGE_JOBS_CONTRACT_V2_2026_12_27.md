@@ -3,7 +3,7 @@
 ## Status
 
 `FROZEN -- PO APPROVED 2026-12-27`. It supersedes `RULE_CHANGE_JOBS_CONTRACT_V2_DRAFT_2026_12_27.md`.
-Amended 2026-12-28 (how many rules a job holds; the section at the end).
+Amended 2026-12-28 (how many rules a job holds) and 2026-12-29 (numbers warn in rule writing too); the sections at the end.
 
 Authority: `AGENTS.md`, amendment of 2026-12-27; `PO_DECISION_RECORD_2026_12_27_POLICY_EDITING_ENGINE.md`, amendment "rule
 writing" (decisions a-g). `RULE_CHANGE_JOBS_CONTRACT_2026_12_26.md` (FROZEN, "the first contract") stays in force for disable,
@@ -364,3 +364,21 @@ It applies to disable, enable again, delete and create again.
 5. **Unchanged:** every proof of contract section 6, the same rule by UID and unchanged since the list, locks, the stop after refused
    rules in a row, the switches, the approval with the typed number, the business hours tick, rules per commit or publish
    (1 to 500), and every limit on writing new rules. No new request, gate row or role. No install or push.
+
+## Amendment 2026-12-29: numbers warn in rule writing too
+
+The standing decision of the Product Owner and his deputy, 2026-12-28 (translated): "There is no limit ... if you give a
+warning, that is another matter." and "Within the given UID scope you look at whether it can be done or not; you cannot be
+the one who decides." On 2026-12-29: Check Point and Palo Alto are treated the same.
+
+It replaces, for writing new rules, every place above that refuses by a number:
+
+1. **Day limit** (contract 5, section 2): 200, or the setting, is a warning figure. "An order that would pass it is not run"
+   no longer holds.
+2. **The largest step of one job** (section 6; 3 while nothing is stored): a warning figure.
+3. **100 changes in one publish** (section 2, "never above 100"): a warning. A larger order is still not split: it is one
+   publish. Publish time and behaviour above 100 changes stay `UNKNOWN`.
+
+A warning is shown before approval, can be approved, and is written to the run's log when a real run passes the figure.
+Every proof, the rehearsal of the same order, the switches and the approval with the typed number are unchanged. Point 5 of
+the amendment 2026-12-28 ("every limit on writing new rules") is replaced by this.

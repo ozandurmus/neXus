@@ -173,6 +173,17 @@ public final class RuleChangeJobRepository {
                 String.join(",", requestLines), planJson));
     }
 
+    /** What the job's own rehearsal recorded so far, by {@code "T7 TAKE_BACK_PROVEN"}; empty: nothing. */
+    public java.util.Map<String, String> rehearsalFacts(String jobId) {
+        return transactions.inTransaction(db -> {
+            java.util.Map<String, String> facts = new java.util.LinkedHashMap<>();
+            db.fetch("select test, fact, value from rule_change_rehearsal_fact where job_id = {0}", jobId)
+                    .forEach(row -> facts.put(row.get("test", String.class) + " " + row.get("fact", String.class),
+                            row.get("value", String.class)));
+            return facts;
+        });
+    }
+
     /**
      * The new rules that count against a manager's day limit since {@code since}: every rule whose state says a request
      * was begun for it, also one taken back later. A rehearsal publishes nothing and does not count; the rows of a take

@@ -13,12 +13,14 @@ import java.util.regex.Pattern;
 import org.w3c.dom.Element;
 
 import com.securityexpert.nexus.ui2.platform.policyedit.ResolvedObject;
+import com.securityexpert.nexus.ui2.policy.PanoramaPolicyMapper;
 
 /**
  * The objects of Shared, of the device group's parents, of the group and of the groups below it as the manager gave them
  * now, in the candidate and in the running configuration, and what a name of a rule stands for in them (request list
  * section 3, "Name resolution"). A name counts only when every scope that holds it, in both views, holds the same thing;
- * anything else is unknown.
+ * anything else is unknown. A predefined service that no scope holds counts as the product's fixed list says
+ * (request list, amendment of 2026-12-29).
  */
 final class PanLiveObjects {
 
@@ -154,7 +156,11 @@ final class PanLiveObjects {
         }
         List<Definition> found = definitions(name, address);
         if (found.isEmpty()) {
-            return address && LITERAL.matcher(name).matches() ? address(name) : ResolvedObject.UNKNOWN;
+            if (address) {
+                return LITERAL.matcher(name).matches() ? address(name) : ResolvedObject.UNKNOWN;
+            }
+            return PanoramaPolicyMapper.predefinedServiceTcpPorts(name).map(ports -> ports(true, ports))
+                    .orElse(ResolvedObject.UNKNOWN);
         }
         Definition first = found.get(0);
         if (found.stream().noneMatch(Definition::inLine) || !found.stream().allMatch(definition -> definition.bothViews()

@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -25,6 +26,7 @@ import com.securityexpert.nexus.ui2.platform.rulechange.RuleChangeLock;
 import com.securityexpert.nexus.ui2.platform.rulechange.RuleChangeRequestLine;
 import com.securityexpert.nexus.ui2.platform.rulechange.RuleChangeRequestLines;
 import com.securityexpert.nexus.ui2.platform.rulechange.RuleChangeVendor;
+import com.securityexpert.nexus.ui2.policy.PanRehearsalFacts;
 import com.securityexpert.nexus.ui2.policy.RuleChangeDigest;
 import com.securityexpert.nexus.ui2.testsupport.TestTimeouts;
 import com.securityexpert.nexus.ui2.testsupport.rulechange.PanBehaviour;
@@ -76,6 +78,11 @@ class PanWriteRunTest {
 
     @BeforeEach
     void start() {
+        estate("<member>SVC-LOW</member><member>SVC-DNS</member>");
+    }
+
+    /** The synthetic estate; the narrowed rule holds these service members. */
+    private void estate(String services) {
         panorama = new PanoramaSimulator(BEHAVIOUR);
         panorama.account(ACCOUNT, PASSWORD, true);
         panorama.account("other-admin", PASSWORD, true);
@@ -92,7 +99,7 @@ class PanWriteRunTest {
         anchorUid = panorama.rule(DG, PanoramaSimulator.PRE, OLD, "<to><member>zone-b</member></to>"
                 + "<from><member>zone-a</member></from><source><member>GRP-SOURCES</member></source>"
                 + "<destination><member>OBJ-SERVER-01</member></destination><application><member>any</member></application>"
-                + "<service><member>SVC-LOW</member><member>SVC-DNS</member></service><action>allow</action>"
+                + "<service>" + services + "</service><action>allow</action>"
                 + "<description>" + OLD_TEXT + "</description>");
         panorama.rule(DG, PanoramaSimulator.PRE, "rule-below");
         records = new InMemoryRunRecords();
@@ -111,7 +118,8 @@ class PanWriteRunTest {
     @Test
     void aRehearsalWritesReadsBackTakesEverythingBackAndReleasesItsLockWithoutACommit() {
         List<PanoramaSimulator.Rule> before = panorama.candidate(DG, PanoramaSimulator.PRE);
-        ApprovedJob job = job("job-1", true, order());
+        Order order = order();
+        ApprovedJob job = job("job-1", true, order);
 
         assertEquals(JobStatus.DONE, run(job), () -> records.reasons + " " + window());
 
@@ -131,11 +139,11 @@ class PanWriteRunTest {
         for (int seq = 1; seq <= 6; seq++) {
             assertEquals(RuleStatus.TAKEN_BACK, records.item("job-1", seq).state(), "item " + seq);
         }
-        for (String fact : List.of("T1 PENDING_AND_LOCKS_READ", "T2 OBJECT_CONTAINERS_READ", "T3 LOCK_LISTED",
-                "T4 OBJECT_READ_BACK_SAME", "T5 RULE_READ_BACK_SAME", "T5 PLACED_ABOVE", "T6 LABEL_READ_BACK_SAME",
-                "T7 TAKE_BACK_PROVEN", "T10 VALIDATE_OK")) {
-            assertEquals("YES", records.facts.get("job-1 " + fact), fact);
-        }
+        // One rehearsal closes every fact of its order.
+        Map<String, String> facts = new LinkedHashMap<>();
+        records.facts.forEach((key, value) -> facts.put(key.substring("job-1 ".length()), value));
+        assertEquals(18, PanRehearsalFacts.needed(order.write()).size());
+        assertEquals(List.of(), PanRehearsalFacts.open(order.write(), facts));
         String window = window();
         for (String line : List.of("P1", "P2", "P3", "P4", "P6", "P7", "Q1", "Q2", "Q3", "Q4", "Q5", "A1", "A2", "A3",
                 "A4", "A5", "A6", "A7", "V2")) {
@@ -327,6 +335,47 @@ class PanWriteRunTest {
         assertEquals(1, count(RuleChangeRequestKind.PAN_COMMIT));
     }
 
+    @Test
+    void moreNewRulesThanTheJobNumberWarnsAndTheRunGoesOn() {
+        records.jobLimit = 1;
+
+        assertEquals(JobStatus.DONE, runSwitchedOn(rehearsedRealJob()), () -> records.reasons + " " + window());
+
+        assertTrue(window().contains("the number of 1 new rules one job writes on this manager is passed"), window());
+        assertEquals(1, count(RuleChangeRequestKind.PAN_COMMIT));
+    }
+
+    @Test
+    void anOpenFactOfTheRehearsalStopsTheRealRunAndIsSaidInWords() {
+        ApprovedJob job = rehearsedRealJob();
+        records.rehearsalFacts.remove(PanRehearsalFacts.LOCK_REMOVED.key());
+
+        assertEquals(JobStatus.STOPPED, runSwitchedOn(job), () -> records.reasons + " " + window());
+
+        assertEquals("REHEARSAL_FACT_OPEN", records.reasons.get(records.reasons.size() - 1));
+        assertTrue(window().contains("Open fact P4: The configuration lock is removed again"), window());
+        assertEquals(List.of(), panorama.kinds());
+    }
+
+    // ---- predefined services --------------------------------------------------------------------------------------
+
+    @Test
+    void aPredefinedServiceNoScopeHoldsCountsAsTheFixedList() {
+        panorama.close();
+        estate("<member>service-https</member><member>SVC-DNS</member>");
+
+        assertEquals(JobStatus.DONE, run(job("job-1", true, order())), () -> records.reasons + " " + window());
+    }
+
+    @Test
+    void anObjectOfTheSameNameWinsOverThePredefinedService() {
+        panorama.close();
+        estate("<member>service-https</member><member>SVC-DNS</member>");
+        panorama.object(PARENT, "service", "service-https", "<protocol><tcp><port>8443</port></tcp></protocol>");
+
+        nothingWritten("WOULD_BE_WIDER_SERVICE", job("job-1", true, order()));
+    }
+
     // ---- what a test sets up --------------------------------------------------------------------------------------
 
     /** Another administrator's uncommitted work in the group: a changed rule, a new rule and a new object. */
@@ -339,12 +388,9 @@ class PanWriteRunTest {
 
     private ApprovedJob rehearsedRealJob() {
         records.rehearsed.add("manager-1");
-        for (String fact : List.of("T1 PENDING_AND_LOCKS_READ", "T2 OBJECT_CONTAINERS_READ", "T3 LOCK_LISTED",
-                "T4 OBJECT_READ_BACK_SAME", "T5 RULE_READ_BACK_SAME", "T5 PLACED_ABOVE", "T6 LABEL_READ_BACK_SAME",
-                "T7 TAKE_BACK_PROVEN", "T10 VALIDATE_OK")) {
-            records.rehearsalFacts.put(fact, "YES");
-        }
-        return job("job-1", false, order());
+        Order order = order();
+        PanRehearsalFacts.needed(order.write()).forEach(fact -> records.rehearsalFacts.put(fact.key(), "YES"));
+        return job("job-1", false, order);
     }
 
     private JobStatus runSwitchedOn(ApprovedJob job) {

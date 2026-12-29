@@ -66,14 +66,22 @@ public final class ZoneMatrixStaleness {
      * Inputs for one policy. {@code collectedAt} is the stored snapshot time (ISO-8601 instant text, as the snapshot
      * metadata carries it). {@code lastRunState} is {@code null} when the policy never had a run.
      * {@code citedVersionId} is the version of the last {@code COMPLETE} run ({@code null} when none);
-     * {@code activeVersionId} is the active matrix version ({@code null} when none).
+     * {@code activeVersionId} is the active matrix version ({@code null} when none). {@code confirmedAt} is the last time
+     * a completed collection confirmed the stored snapshot unchanged without reading it again ({@code null} when none).
      */
     public record PolicyInput(
             String policyId,
             String collectedAt,
             RunState lastRunState,
             String citedVersionId,
-            String activeVersionId) {}
+            String activeVersionId,
+            Instant confirmedAt) {
+        /** A snapshot nothing confirmed after it was read. */
+        public PolicyInput(String policyId, String collectedAt, RunState lastRunState, String citedVersionId,
+                String activeVersionId) {
+            this(policyId, collectedAt, lastRunState, citedVersionId, activeVersionId, null);
+        }
+    }
 
     /** Assessment of one policy. {@code snapshotAge} is {@code null} when the snapshot time is unknown. */
     public record PolicyStaleness(
@@ -81,9 +89,15 @@ public final class ZoneMatrixStaleness {
             Verdict verdict,
             List<Reason> reasons,
             Duration snapshotAge,
-            StalenessThreshold threshold) {
+            StalenessThreshold threshold,
+            Instant confirmedAt) {
         public PolicyStaleness {
             reasons = List.copyOf(reasons);
+        }
+
+        public PolicyStaleness(String policyId, Verdict verdict, List<Reason> reasons, Duration snapshotAge,
+                StalenessThreshold threshold) {
+            this(policyId, verdict, reasons, snapshotAge, threshold, null);
         }
 
         public boolean isStale() {
@@ -92,8 +106,9 @@ public final class ZoneMatrixStaleness {
     }
 
     /**
-     * Assesses one policy. A snapshot is older than the threshold only when its age is strictly greater (exactly the
-     * threshold is still {@code CURRENT}). A version is active only when both ids are present and equal ({@code equals},
+     * Assesses one policy. A snapshot is older than the threshold only when the time since it was read, or confirmed
+     * unchanged, is strictly greater (exactly the threshold is still {@code CURRENT}); {@code snapshotAge} stays the age of
+     * the read. A confirmation never repairs an unreadable collection time. A version is active only when both ids are present and equal ({@code equals},
      * identity law); a missing cited or active version cannot be shown to be active and gives
      * {@link Reason#VERSION_NOT_ACTIVE}.
      */
@@ -108,7 +123,8 @@ public final class ZoneMatrixStaleness {
             reasons.add(Reason.SNAPSHOT_TIME_UNKNOWN);
         } else {
             age = Duration.between(collected, now);
-            if (age.compareTo(threshold.value()) > 0) {
+            Instant latest = in.confirmedAt() != null && in.confirmedAt().isAfter(collected) ? in.confirmedAt() : collected;
+            if (Duration.between(latest, now).compareTo(threshold.value()) > 0) {
                 reasons.add(Reason.SNAPSHOT_OLDER_THAN_THRESHOLD);
             }
         }
@@ -120,7 +136,7 @@ public final class ZoneMatrixStaleness {
             reasons.add(Reason.VERSION_NOT_ACTIVE);
         }
         return new PolicyStaleness(in.policyId(), reasons.isEmpty() ? Verdict.CURRENT : Verdict.STALE, reasons, age,
-                threshold);
+                threshold, in.confirmedAt());
     }
 
     /** One covered policy for the headline: its staleness and its evaluation coverage ({@code COMPLETE}/{@code INCOMPLETE}). */

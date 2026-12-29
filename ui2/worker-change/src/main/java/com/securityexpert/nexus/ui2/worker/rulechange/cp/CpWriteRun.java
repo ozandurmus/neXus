@@ -172,7 +172,7 @@ final class CpWriteRun implements VendorDriver.VendorRun {
         return doneReason;
     }
 
-    /** What refuses a real run before anything is sent: its rehearsal, the largest step and the day limit. */
+    /** What refuses a real run before anything is sent: its rehearsal. The job number and the day number only warn. */
     private void admitted() {
         if (write.rehearsal()) {
             return;
@@ -187,18 +187,17 @@ final class CpWriteRun implements VendorDriver.VendorRun {
         foundByRehearsal = seen.reusedObjects();
         int step = records.jobLimit(job.managerDeviceId());
         if (order.rules().size() > step) {
-            frame.note("One job may write at most " + step + " new rules on this manager; this order writes "
-                    + order.rules().size() + ".");
-            throw RunStop.stopped("STEP_LIMIT");
+            frame.warning("the number of " + step + " new rules one job writes on this manager is passed: this order "
+                    + "writes " + order.rules().size() + ". This is a warning, the run goes on");
         }
         Instant day = Instant.now().atZone(JobWindowPolicy.ZONE_ID).toLocalDate()
                 .atStartOfDay(JobWindowPolicy.ZONE_ID).toInstant();
         int limit = records.dailyLimit(job.managerDeviceId());
         int written = records.newRulesSince(job.managerDeviceId(), day);
         if (written + order.rules().size() > limit) {
-            frame.note("The day limit of " + limit + " new rules would be passed: " + written
-                    + " are already written today and this order adds " + order.rules().size() + ".");
-            throw RunStop.stopped("DAY_LIMIT");
+            frame.warning("the day number of " + limit + " new rules is passed: " + written
+                    + " are already written today and this order adds " + order.rules().size()
+                    + ". This is a warning, the run goes on");
         }
     }
 

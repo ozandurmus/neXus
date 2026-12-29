@@ -29,6 +29,7 @@ import com.securityexpert.nexus.ui2.platform.policyedit.RuleWriteJobs;
 import com.securityexpert.nexus.ui2.platform.rulechange.PanRuleWriting;
 import com.securityexpert.nexus.ui2.platform.rulechange.RuleChangeRequestLines;
 import com.securityexpert.nexus.ui2.policy.CpObjectInventory;
+import com.securityexpert.nexus.ui2.policy.PanRehearsalFacts;
 import com.securityexpert.nexus.ui2.policy.PolicySnapshot;
 import com.securityexpert.nexus.ui2.policy.RehearsalProof;
 import com.securityexpert.nexus.ui2.policy.RuleChangeDigest;
@@ -38,15 +39,15 @@ import com.securityexpert.nexus.ui2.policy.StoredRuleContent;
 /**
  * The job that writes new rules from a narrowing (docs/design/RULE_CHANGE_JOBS_CONTRACT_V2_2026_12_27.md sections 4 and
  * 5): plans the order with {@link EditCompiler}, refuses what may never be written and keeps the rest with the request
- * bodies a run would send. It reads stored data and writes Overwatch's own tables only; no manager is contacted.
+ * bodies a run would send. No number refuses: the day number, the job number and a large publish are warnings. It reads stored data and writes Overwatch's own tables only; no manager is contacted.
  *
  * <p>A planned body names what does not exist yet: {@code {"newObject": name}} for an object the run creates first and
  * {@code {"asOldRule": names}} for the narrowed rule's own cell; the run puts the UIDs there.</p>
  */
 public final class RuleChangeWriteService implements RuleWriteJobs {
 
-    /** One publish holds at most this many changes (contract V2 section 2). */
-    static final int MAX_CHANGES = 100;
+    /** More changes than this in one publish is warned of: no larger publish has been proven (contract V2 section 6). */
+    static final int LARGE_PUBLISH_CHANGES = 100;
     private static final String WRITE = "WRITE";
 
     private final RuleChangeJobRepository jobs;
@@ -69,16 +70,27 @@ public final class RuleChangeWriteService implements RuleWriteJobs {
         return now.atZone(JobWindowPolicy.ZONE_ID).toLocalDate().atStartOfDay(JobWindowPolicy.ZONE_ID).toInstant();
     }
 
-    static String dayLimitText(int limit, int written, int asked) {
-        return "The day limit of " + limit + " new rules would be passed: " + written
-                + " are already written today and this order adds " + asked + ".";
+    /** The numbers warn and the person decides (PO 2026-12-28: no refusal by a number), on both vendors. */
+    static RuleChangeJobApi.WriteWarning dayWarning(int limit, int written, int asked) {
+        return new RuleChangeJobApi.WriteWarning("DAY_LIMIT", "This order passes the day number of " + limit
+                + " new rules: " + written + " are already written today and this order adds " + asked + DECIDE);
     }
 
-    /** On Panorama the day number warns and the person decides (PO 2026-12-28: no refusal by a number). */
-    static String dayWarningText(int limit, int written, int asked) {
-        return "This order passes the day number of " + limit + " new rules: " + written
-                + " are already written today and this order adds " + asked + ". This is a warning; you decide.";
+    static RuleChangeJobApi.WriteWarning stepWarning(int limit, int asked) {
+        return new RuleChangeJobApi.WriteWarning("STEP_LIMIT", "This order writes " + asked + " new rules, more than "
+                + "the " + limit + " new rules one job writes on this manager (Settings)" + DECIDE);
     }
+
+    /** Empty when the publish is not a large one. */
+    static Optional<RuleChangeJobApi.WriteWarning> sizeWarning(int changes, boolean paloAlto) {
+        if (changes <= LARGE_PUBLISH_CHANGES) return Optional.empty();
+        String one = paloAlto ? "commit" : "publish";
+        return Optional.of(new RuleChangeJobApi.WriteWarning("TOO_MANY_CHANGES", "This order holds " + changes
+                + " changes in one " + one + ". A " + one + " of more than " + LARGE_PUBLISH_CHANGES
+                + " changes has not been proven" + DECIDE));
+    }
+
+    private static final String DECIDE = ". This is a warning; you decide.";
 
     @Override
     public Answer create(EditOrder order, PolicySnapshot snapshot, List<CpObjectInventory> inventories,
@@ -139,10 +151,6 @@ public final class RuleChangeWriteService implements RuleWriteJobs {
         var toWrite = plan.rules().stream().filter(rule -> rule.state() == EditPlan.RuleState.TO_WRITE).toList();
         var label = plan.labels().stream().findFirst().orElse(null);
         int changes = plan.newObjects().size() + toWrite.size() + (label != null && label.changed() ? 1 : 0);
-        if (changes > MAX_CHANGES) {
-            return refused(409, "TOO_MANY_CHANGES", "One publish holds at most " + MAX_CHANGES
-                    + " changes and this order has " + changes + ". Choose fewer rules.");
-        }
         var metadata = snapshot.metadata();
         Instant now = clock.instant().truncatedTo(ChronoUnit.SECONDS);
         // The compiler answered for every anchor it planned above, so the rule is there and readable.
@@ -204,18 +212,19 @@ public final class RuleChangeWriteService implements RuleWriteJobs {
                 .map(w -> Map.of("code", w.code(), "subject", w.subject(), "text", w.text())).toList());
         if (!asked.rehearsal()) {
             // A real run needs what the rehearsal of this same order showed (contract V2 section 6).
-            List<String> open = openFacts(jobs, metadata.sourceId(), layer, requestLines, planJson);
+            List<String> open = openFacts(jobs, paloAlto, metadata.sourceId(), layer, requestLines, planJson);
             if (!open.isEmpty()) return refused(409, rehearsalCode(open), String.join(" ", open));
         }
-        if (paloAlto || !asked.rehearsal()) {
-            int limit = settings.dailyRuleLimit(metadata.sourceId());
-            int written = jobs.newRulesWritten(metadata.sourceId(), startOfDay(now));
-            if (written + toWrite.size() > limit) {
-                if (!paloAlto) return refused(409, "DAY_LIMIT", dayLimitText(limit, written, toWrite.size()));
-                warnings.add(Map.of("code", "DAY_LIMIT", "subject", "",
-                        "text", dayWarningText(limit, written, toWrite.size())));
-            }
+        List<RuleChangeJobApi.WriteWarning> numbers = new ArrayList<>();
+        int limit = settings.dailyRuleLimit(metadata.sourceId());
+        int written = jobs.newRulesWritten(metadata.sourceId(), startOfDay(now));
+        if (written + toWrite.size() > limit) numbers.add(dayWarning(limit, written, toWrite.size()));
+        if (!asked.rehearsal()) {
+            int step = settings.jobRuleLimit(metadata.sourceId());
+            if (toWrite.size() > step) numbers.add(stepWarning(step, toWrite.size()));
         }
+        sizeWarning(changes, paloAlto).ifPresent(numbers::add);
+        numbers.forEach(w -> warnings.add(Map.of("code", w.code(), "subject", "", "text", w.text())));
 
         String jobId = UUID.randomUUID().toString();
         String at = now.toString();
@@ -259,21 +268,17 @@ public final class RuleChangeWriteService implements RuleWriteJobs {
      * What keeps a real run of the order shut, in words; empty: the rehearsal of the same order proves every fact it
      * depends on. {@link RehearsalProof#NONE} alone: there is no such rehearsal.
      */
-    static List<String> openFacts(RuleChangeJobRepository jobs, String managerId, String layer,
+    static List<String> openFacts(RuleChangeJobRepository jobs, boolean paloAlto, String managerId, String layer,
             List<String> requestLines, String planJson) {
         return ordered(planJson)
                 .flatMap(order -> jobs.rehearsal(managerId, layer, requestLines, planJson)
-                        .map(seen -> RehearsalProof.open(order.write(), seen)))
+                        .map(seen -> paloAlto ? PanRehearsalFacts.open(order.write(), seen.facts())
+                                : RehearsalProof.open(order.write(), seen)))
                 .orElse(List.of(RehearsalProof.NONE));
     }
 
     static String rehearsalCode(List<String> open) {
         return open.equals(List.of(RehearsalProof.NONE)) ? "REHEARSAL_REQUIRED" : "REHEARSAL_FACT_OPEN";
-    }
-
-    static String stepLimitText(int limit, int asked) {
-        return "One job may write at most " + limit + " new rules on this manager (Settings); this order writes "
-                + asked + ".";
     }
 
     /** What the approval of a stored write job covers, and whether every rule of its plan was proven inside. */

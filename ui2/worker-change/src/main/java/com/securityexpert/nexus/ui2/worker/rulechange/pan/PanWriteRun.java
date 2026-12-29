@@ -25,6 +25,7 @@ import com.securityexpert.nexus.ui2.platform.policyedit.Containment;
 import com.securityexpert.nexus.ui2.platform.policyedit.ResolvedObject;
 import com.securityexpert.nexus.ui2.platform.rulechange.PanRuleWriting;
 import com.securityexpert.nexus.ui2.platform.rulechange.RuleChangeRequestLine;
+import com.securityexpert.nexus.ui2.policy.PanRehearsalFacts;
 import com.securityexpert.nexus.ui2.policy.RehearsalProof;
 import com.securityexpert.nexus.ui2.policy.RuleChangeDigest;
 import com.securityexpert.nexus.ui2.worker.rulechange.run.ApprovedJobs;
@@ -50,8 +51,8 @@ import com.securityexpert.nexus.ui2.worker.rulechange.run.WriteRecords;
  *
  * <p>Uncommitted work on the manager stops nothing and is never reverted
  * ({@code PO_DECISION_RECORD_2026_12_29_PAN_PENDING_WORK_DOES_NOT_STOP}): taking back removes only what the job wrote, and
- * the proof is made against the candidate configuration read before the first write. A number of new rules a day is a
- * warning, not a refusal.</p>
+ * the proof is made against the candidate configuration read before the first write. A number of new rules, a day or a
+ * job, is a warning, not a refusal.</p>
  *
  * <p>All or nothing: whatever stops the run after a change and before its commit takes back what the job wrote. Before
  * every delete the entry is read and has to be what the job wrote; anything else is left and named. What cannot be taken
@@ -144,6 +145,7 @@ final class PanWriteRun implements VendorDriver.VendorRun {
         admitted();
         shared.signIn();
         seen(RuleChangeRequestLine.P1, "the sign-in of the change account (type=keygen)", true);
+        fact(PanRehearsalFacts.SIGN_IN, true);
         checkPending(group);
         status(BatchStatus.WRITING);
         shared.newBatch();
@@ -151,7 +153,7 @@ final class PanWriteRun implements VendorDriver.VendorRun {
         try {
             shared.lock(batch);
             seen(RuleChangeRequestLine.P4, "config-lock add for the device group with the job's text as comment", true);
-            fact("T3", "LOCK_LISTED", "YES");
+            fact(PanRehearsalFacts.LOCK_LISTED, true);
             before = look(group);
             if (before == null) {
                 release(batch);
@@ -193,35 +195,22 @@ final class PanWriteRun implements VendorDriver.VendorRun {
         return doneReason;
     }
 
-    /** What refuses a real run before anything is sent: its rehearsal and the step. The day number only warns. */
+    /** What refuses a real run before anything is sent: its rehearsal. The job number and the day number only warn. */
     private void admitted() {
         if (write.rehearsal()) {
             return;
         }
         RehearsalProof.Rehearsal seen = records.rehearsal(jobId)
                 .orElseThrow(() -> RunStop.stopped("REHEARSAL_REQUIRED"));
-        List<String> needed = new ArrayList<>(List.of("T1 PENDING_AND_LOCKS_READ", "T2 OBJECT_CONTAINERS_READ",
-                "T3 LOCK_LISTED", "T7 TAKE_BACK_PROVEN", "T10 VALIDATE_OK"));
-        if (!newObjects().isEmpty()) {
-            needed.add("T4 OBJECT_READ_BACK_SAME");
-        }
-        if (!order.rules().isEmpty()) {
-            needed.add("T5 RULE_READ_BACK_SAME");
-            needed.add("T5 PLACED_ABOVE");
-        }
-        if (order.anchorComment() != null) {
-            needed.add("T6 LABEL_READ_BACK_SAME");
-        }
-        List<String> open = needed.stream().filter(key -> !"YES".equals(seen.facts().get(key))).toList();
+        List<String> open = PanRehearsalFacts.open(order, seen.facts());
         if (!open.isEmpty()) {
-            open.forEach(key -> frame.note("Open fact of the rehearsal: " + key));
+            open.forEach(frame::note);
             throw RunStop.stopped("REHEARSAL_FACT_OPEN");
         }
         int step = records.jobLimit(job.managerDeviceId());
         if (order.rules().size() > step) {
-            frame.note("One job may write at most " + step + " new rules on this manager; this order writes "
-                    + order.rules().size() + ".");
-            throw RunStop.stopped("STEP_LIMIT");
+            frame.warning("the number of " + step + " new rules one job writes on this manager is passed: this order "
+                    + "writes " + order.rules().size() + ". This is a warning, the run goes on");
         }
         Instant day = Instant.now().atZone(JobWindowPolicy.ZONE_ID).toLocalDate()
                 .atStartOfDay(JobWindowPolicy.ZONE_ID).toInstant();
@@ -264,7 +253,7 @@ final class PanWriteRun implements VendorDriver.VendorRun {
         if (configLocks.stream().anyMatch(lock -> covers(lock, group))) {
             throw RunStop.stopped("CONFIG_LOCKED");
         }
-        fact("T1", "PENDING_AND_LOCKS_READ", pending instanceof Reply.Accepted<Boolean> ? "YES" : "UNKNOWN");
+        fact(PanRehearsalFacts.PENDING_AND_LOCKS, pending instanceof Reply.Accepted<Boolean> ? "YES" : "UNKNOWN");
     }
 
     // ---- step 3 -------------------------------------------------------------------------------------------------
@@ -288,6 +277,7 @@ final class PanWriteRun implements VendorDriver.VendorRun {
             frame.note("the device group hierarchy is not what the plan read");
             throw RunStop.stopped("HIERARCHY_CHANGED");
         }
+        fact(PanRehearsalFacts.HIERARCHY, true);
         PanLiveObjects live = new PanLiveObjects();
         List<Optional<String>> inLine = new ArrayList<>(List.of(Optional.empty()));
         line.forEach(name -> inLine.add(Optional.of(name)));
@@ -297,10 +287,11 @@ final class PanWriteRun implements VendorDriver.VendorRun {
         for (String child : below) {
             readScope(live, Optional.of(child), false);
         }
-        fact("T2", "OBJECT_CONTAINERS_READ", "YES");
+        fact(PanRehearsalFacts.OBJECTS_READ, true);
 
         Map<PanRulebase.Position, List<PanRule>> candidate = rulebases(group, PanRuleChangeClient.View.CANDIDATE);
         Map<PanRulebase.Position, List<PanRule>> running = rulebases(group, PanRuleChangeClient.View.RUNNING);
+        fact(PanRehearsalFacts.RULEBASES, true);
         Map<PanObjectKind, List<PanObject>> objects = groupObjects(group, PanRuleChangeClient.View.CANDIDATE, false);
         Map<PanObjectKind, List<PanObject>> runningObjects =
                 groupObjects(group, PanRuleChangeClient.View.RUNNING, false);
@@ -697,14 +688,18 @@ final class PanWriteRun implements VendorDriver.VendorRun {
             failed.add("OBJECT_DIFFERS");
         }
         if (!order.rules().isEmpty()) {
-            fact("T5", "RULE_READ_BACK_SAME", rulesSame ? "YES" : "NO");
-            fact("T5", "PLACED_ABOVE", placed ? "YES" : "NO");
+            fact(PanRehearsalFacts.RULE_CREATED, rulesSame);
+            fact(PanRehearsalFacts.RULE_PLACED, placed);
         }
         if (order.anchorComment() != null) {
-            fact("T6", "LABEL_READ_BACK_SAME", label ? "YES" : "NO");
+            fact(PanRehearsalFacts.LABEL_WRITTEN, label);
         }
-        if (!newObjects().isEmpty()) {
-            fact("T4", "OBJECT_READ_BACK_SAME", objectsSame ? "YES" : "NO");
+        for (RuleChangeDigest.WriteObject object : newObjects()) {
+            fact(switch (line(object.type())) {
+                case A1 -> PanRehearsalFacts.ADDRESS_CREATED;
+                case A2 -> PanRehearsalFacts.RANGE_CREATED;
+                default -> PanRehearsalFacts.SERVICE_CREATED;
+            }, objectsSame);
         }
         if (!failed.isEmpty()) {
             frame.note("the proof failed: " + String.join(", ", failed.stream().distinct().toList()));
@@ -723,16 +718,16 @@ final class PanWriteRun implements VendorDriver.VendorRun {
         }
         seen(RuleChangeRequestLine.V2, "validate partial", answer instanceof Reply.Accepted<PanJobId>);
         if (!(answer instanceof Reply.Accepted<PanJobId> started)) {
-            fact("T10", "VALIDATE_OK", "NO");
+            fact(PanRehearsalFacts.VALIDATED, false);
             throw RunStop.stopped(answer instanceof Reply.Refused<PanJobId> ? "VALIDATE_REFUSED" : "VALIDATE_NOT_SEEN");
         }
         Optional<PanJob> end = follow(group, started.value(), "validation");
         if (end.isEmpty()) {
-            fact("T10", "VALIDATE_OK", "NO");
+            fact(PanRehearsalFacts.VALIDATED, false);
             throw RunStop.stopped("VALIDATE_NOT_SEEN");
         }
         boolean ok = end.get().succeeded() && end.get().warnings().isEmpty();
-        fact("T10", "VALIDATE_OK", ok ? "YES" : "NO");
+        fact(PanRehearsalFacts.VALIDATED, ok);
         if (!ok) {
             throw RunStop.stopped(end.get().succeeded() ? "VALIDATE_WARNED" : "VALIDATE_FAILED");
         }
@@ -778,6 +773,7 @@ final class PanWriteRun implements VendorDriver.VendorRun {
             throw RunStop.unclear("UNLOCK_UNCLEAR");
         }
         seen(RuleChangeRequestLine.P4, "config-lock remove for the device group", true);
+        fact(PanRehearsalFacts.LOCK_REMOVED, true);
         doneReason = ApprovedJobs.REHEARSAL_DONE;
         frame.note("rehearsal: everything was taken back and the lock is released; nothing was committed");
         Set<String> notSent = new LinkedHashSet<>(write.requestLines().stream().map(Enum::name).toList());
@@ -823,7 +819,7 @@ final class PanWriteRun implements VendorDriver.VendorRun {
                 }
                 boolean proven = asBefore(before);
                 written(proven ? RuleStatus.TAKEN_BACK : RuleStatus.UNCLEAR, proven ? "DISCARDED" : "NOT_PROVEN_DISCARDED");
-                fact("T7", "TAKE_BACK_PROVEN", proven ? "YES" : "NO");
+                fact(PanRehearsalFacts.TAKEN_BACK, proven);
                 if (proven) {
                     frame.settled();
                     frame.note("the candidate of the device group is as it was read before the job");
@@ -917,6 +913,9 @@ final class PanWriteRun implements VendorDriver.VendorRun {
         boolean rules = sameRulebases(rulebases(before.group(), PanRuleChangeClient.View.CANDIDATE, true),
                 before.rules());
         boolean same = same(groupObjects(before.group(), PanRuleChangeClient.View.CANDIDATE, true), before.objects());
+        takenBack(RuleChangeRequestLine.P6, PanRehearsalFacts.LABEL_RESTORED, rules);
+        takenBack(RuleChangeRequestLine.P7, PanRehearsalFacts.RULES_DELETED, rules);
+        takenBack(RuleChangeRequestLine.A7, PanRehearsalFacts.OBJECTS_DELETED, same);
         if (!rules) {
             frame.note("the rulebases are not as before the job");
         }
@@ -924,6 +923,13 @@ final class PanWriteRun implements VendorDriver.VendorRun {
             frame.note("the object containers are not as before the job");
         }
         return rules && same;
+    }
+
+    /** A fact of a take back line, only when the line was sent: the read after it says what it did. */
+    private void takenBack(RuleChangeRequestLine line, PanRehearsalFacts.Fact fact, boolean asRead) {
+        if (said.stream().anyMatch(key -> key.startsWith(line.name() + " "))) {
+            fact(fact, asRead);
+        }
     }
 
     // ---- section 5.3: the real run, switched off ----------------------------------------------------------------
@@ -1250,10 +1256,14 @@ final class PanWriteRun implements VendorDriver.VendorRun {
         }
     }
 
+    private void fact(PanRehearsalFacts.Fact fact, boolean holds) {
+        fact(fact, holds ? "YES" : "NO");
+    }
+
     /** A code word, only of a rehearsal, once. */
-    private void fact(String test, String fact, String value) {
-        if (write.rehearsal() && facts.add(test + " " + fact)) {
-            records.fact(jobId, test, fact, value);
+    private void fact(PanRehearsalFacts.Fact fact, String value) {
+        if (write.rehearsal() && facts.add(fact.key())) {
+            records.fact(jobId, fact.test(), fact.fact(), value);
         }
     }
 
