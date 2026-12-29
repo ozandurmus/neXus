@@ -102,6 +102,7 @@ class CpRunDriverTest {
     @BeforeEach
     void start() {
         manager = new CheckPointSimulator(BEHAVIOUR);
+        manager.keepConnections();
         manager.account(ACCOUNT, PASSWORD, true);
         manager.account("svc-read", PASSWORD, false);
         manager.account("other-admin", PASSWORD, true);
@@ -958,6 +959,50 @@ class CpRunDriverTest {
         assertEquals(first, manager.requests().size());
     }
 
+    // ---- the connections of a run ---------------------------------------------------------------------------------
+
+    @Test
+    void theConnectionsOfARunEndWithIt() throws InterruptedException {
+        ApprovedJob job = job("job-1", Action.DISABLE, 1, 2);
+        allConnectionsEnd();
+        int opened = manager.connectionsOpened();
+        int sent = manager.requests().size();
+
+        assertEquals(JobStatus.DONE, run(job));
+
+        allConnectionsEnd();
+        assertTrue(manager.connectionsOpened() - opened < manager.requests().size() - sent);
+    }
+
+    @Test
+    void theConnectionsOfARunThatStopsEndWithIt() throws InterruptedException {
+        ApprovedJob job = job("job-1", Action.DISABLE, 1, 2);
+        manager.fault(RuleChangeRequestKind.CP_PUBLISH, 1, SimFault.jobFails());
+
+        assertNotEquals(JobStatus.DONE, run(job));
+
+        allConnectionsEnd();
+    }
+
+    @Test
+    void theConnectionsOfARunThatDiesByAnExceptionEndWithIt() throws InterruptedException {
+        ApprovedJob job = job("job-1", Action.DISABLE, 1, 2);
+        records.killAt(1, InMemoryRunRecords.Kill.AFTER_THE_ROW_BEFORE_THE_REQUEST);
+
+        assertThrows(InMemoryRunRecords.Killed.class, () -> run(job));
+
+        allConnectionsEnd();
+    }
+
+    /** Far shorter than the JDK keeps an idle connection, so only a closed client passes. */
+    private void allConnectionsEnd() throws InterruptedException {
+        long until = System.nanoTime() + Duration.ofSeconds(10).toNanos();
+        while (manager.connectionsOpen() > 0 && System.nanoTime() < until) {
+            Thread.sleep(20);
+        }
+        assertEquals(0, manager.connectionsOpen());
+    }
+
     // ---- a person's decision --------------------------------------------------------------------------------------
 
     /** Check Point locks nothing that waits for a person: take back only compares, commit again never publishes. */
@@ -1148,6 +1193,7 @@ class CpRunDriverTest {
         String digest = client.showAccessRule(session, layerUid, ruleUid).accepted()
                 .flatMap(CpRule::comparisonDigest).orElse("gone");
         client.logout(session);
+        client.close();
         return new ApprovedRule(ruleUid, name, layerUid, digest);
     }
 

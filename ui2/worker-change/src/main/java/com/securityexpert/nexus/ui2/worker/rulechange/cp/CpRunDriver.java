@@ -37,6 +37,7 @@ import com.securityexpert.nexus.ui2.worker.rulechange.run.RuleCopies;
 import com.securityexpert.nexus.ui2.worker.rulechange.run.RunFrame;
 import com.securityexpert.nexus.ui2.worker.rulechange.run.RunStates.BatchStatus;
 import com.securityexpert.nexus.ui2.worker.rulechange.run.RunStates.RuleStatus;
+import com.securityexpert.nexus.ui2.worker.rulechange.run.RunStates;
 import com.securityexpert.nexus.ui2.worker.rulechange.run.RunStop;
 import com.securityexpert.nexus.ui2.worker.rulechange.run.VendorDriver;
 import com.securityexpert.nexus.ui2.worker.rulechange.run.WriteRecords;
@@ -88,6 +89,11 @@ public final class CpRunDriver implements VendorDriver {
 
     @Override
     public VendorRun open(RunFrame frame) {
+        Clients clients = new Clients(connector);
+        return new ClosingRun(run(frame, clients), clients);
+    }
+
+    private VendorRun run(RunFrame frame, CpConnector connector) {
         if (frame.job().write().isPresent() || frame.job().takeBack().isPresent()) {
             if (writes == null) {
                 throw new IllegalStateException("no records for a job that writes new rules");
@@ -95,7 +101,88 @@ public final class CpRunDriver implements VendorDriver {
             return frame.job().write().isPresent() ? new CpWriteRun(connector, writes, frame)
                     : new CpTakeBackRun(connector, writes, frame);
         }
-        return new Run(frame);
+        return new Run(frame, connector);
+    }
+
+    /** The clients one run was given, so that their connections end with it. */
+    private static final class Clients implements CpConnector {
+        private final CpConnector connector;
+        private final List<CpRuleChangeClient> given = new ArrayList<>();
+
+        private Clients(CpConnector connector) {
+            this.connector = connector;
+        }
+
+        @Override
+        public Connection connect(ApprovedJobs.ApprovedJob job, String domain) {
+            Connection connection = connector.connect(job, domain);
+            given.add(connection.client());
+            return connection;
+        }
+
+        private void close() {
+            given.forEach(CpRuleChangeClient::close);
+            given.clear();
+        }
+    }
+
+    /**
+     * Every call of the run frame ends with the connections of its clients closed, also when it stops. No client is kept
+     * from one call to the next.
+     */
+    private record ClosingRun(VendorRun run, Clients clients) implements VendorRun {
+
+        @Override
+        public void run(ApprovedBatch batch) {
+            closing(() -> run.run(batch));
+        }
+
+        @Override
+        public void commitAgain(ApprovedBatch batch) {
+            closing(() -> run.commitAgain(batch));
+        }
+
+        @Override
+        public void takeBack(ApprovedBatch batch) {
+            closing(() -> run.takeBack(batch));
+        }
+
+        @Override
+        public boolean inspect(ApprovedBatch batch) {
+            try {
+                return run.inspect(batch);
+            } finally {
+                clients.close();
+            }
+        }
+
+        @Override
+        public void compare(ApprovedBatch batch) {
+            closing(() -> run.compare(batch));
+        }
+
+        @Override
+        public void releaseLock(ApprovedBatch batch) {
+            closing(() -> run.releaseLock(batch));
+        }
+
+        @Override
+        public String doneReason() {
+            return run.doneReason();
+        }
+
+        @Override
+        public Optional<RunStates.JobStatus> endAfterRestart(boolean proven) {
+            return run.endAfterRestart(proven);
+        }
+
+        private void closing(Runnable call) {
+            try {
+                call.run();
+            } finally {
+                clients.close();
+            }
+        }
     }
 
     /** A signed-in session of one domain and the client that holds it. */
@@ -119,7 +206,10 @@ public final class CpRunDriver implements VendorDriver {
         /** Built by {@link #lastCreated()} on the first rule that needs it. */
         private Map<String, String> lastCreated;
 
-        private Run(RunFrame frame) {
+        private final CpConnector connector;
+
+        private Run(RunFrame frame, CpConnector connector) {
+            this.connector = connector;
             this.frame = frame;
             this.job = frame.job();
             this.action = job.action();

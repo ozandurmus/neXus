@@ -25,6 +25,7 @@ section 7 only. Use one in try-with-resources: any other request is a violation 
 
 - Trust: `certificate().fingerprintSha256()` for the product's pin, `certificate().clientContext()` for a plain client;
   `presentOtherCertificate()` changes it on the same port.
+  `keepConnections()` lets a connection serve further requests; `connectionsOpened()` and `connectionsOpen()` count them.
 - State: `candidate(..)`, `running(..)`, `requests()`, `kinds()`. It does not depend on the client's connection.
 - Faults: `fault(requestNumber, SimFault..)` or `fault(kind, occurrence, SimFault..)`; `unfiredFaults()` shows what never
   happened. Foreign locks and edits: `administrator(..)`, at a given request with `beforeRequest` / `afterRequest`.
