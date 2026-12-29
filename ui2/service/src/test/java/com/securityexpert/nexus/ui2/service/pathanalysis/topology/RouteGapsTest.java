@@ -37,6 +37,12 @@ class RouteGapsTest {
                 Optional.ofNullable(routingContext), Optional.of(InventoryInterface.GRADE_RUNTIME));
     }
 
+    private InventoryInterface tunnel(String name, String... addresses) {
+        var i = own(name, addresses);
+        return new InventoryInterface(i.interfaceId(), i.name(), i.parent(), InventoryInterface.KIND_TUNNEL, i.state(),
+                i.addresses(), i.vlanId(), i.macAddress(), i.zone(), i.routingContext(), i.evidenceGrade());
+    }
+
     private InventoryInterface own(String name, String... addresses) {
         return iface(name, null, InventoryAddress.ROLE_MEMBER, addresses);
     }
@@ -101,6 +107,15 @@ class RouteGapsTest {
                         route("198.51.100.0/24", "192.0.2.254", "eth1", null)),
                 context("2", List.of(own("eth2", "198.51.100.1/24")))));
         without(g, "NO_ROUTE_FOR_CONTEXT", 1);
+    }
+
+    @Test
+    void aContextWithPortsOnlySaysSoInsteadOfACollectionGap() {
+        var g = build(device("01", PAN, null, null,
+                context("physical", List.of(own("ethernet1/1"), tunnel("tunnel"))),
+                context("1", List.of(own("ethernet1/1.10", "192.0.2.1/24")),
+                        route("198.51.100.0/24", "192.0.2.254", "ethernet1/1.10", "default"))));
+        without(g, "NO_ADDRESS_IN_CONTEXT", 1);
     }
 
     @Test
@@ -208,9 +223,34 @@ class RouteGapsTest {
 
     @Test
     void theInterfaceAddressWasNotRead() {
-        var g = build(device("01", CP, null, null, context("physical", List.of(own("eth1", "192.0.2.1/24")),
+        var g = build(device("01", CP, null, null, context("physical",
+                List.of(own("eth1", "192.0.2.1/24"), own("eth9")),
                 route("198.51.100.0/24", "203.0.113.1", "eth9", null))));
         unplaced(g, "INTERFACE_ADDRESS_NOT_READ");
+    }
+
+    @Test
+    void theRoutesInterfaceIsNotInTheRead() {
+        var g = build(device("01", CP, null, null, context("physical", List.of(own("eth1", "192.0.2.1/24")),
+                route("198.51.100.0/24", "203.0.113.1", "eth9", null))));
+        unplaced(g, "INTERFACE_NOT_IN_READ");
+    }
+
+    @Test
+    void aTunnelWithoutAnAddressIsNamedAsSuch() {
+        var g = build(device("01", PAN, null, null, context("vsys1",
+                List.of(own("ethernet1/1", "192.0.2.1/24"), tunnel("tunnel.7")),
+                route("198.51.100.0/24", "203.0.113.1", "tunnel.7", "default"))));
+        unplaced(g, "TUNNEL_WITHOUT_ADDRESS");
+    }
+
+    @Test
+    void theNetworkKnownOnlyFromAConnectedRouteIsNotAttached() {
+        var connected = new InventoryRoute("r-connected", "203.0.113.0/24", Optional.empty(), Optional.of("eth9"),
+                InventoryRoute.PROTOCOL_CONNECTED, Optional.empty());
+        var g = build(device("01", CP, null, null, context("physical", List.of(own("eth1", "192.0.2.1/24")),
+                connected, route("198.51.100.0/24", "203.0.113.1", "eth9", null))));
+        unplaced(g, "NETWORK_ONLY_IN_ROUTE_TABLE");
     }
 
     @Test

@@ -84,6 +84,7 @@ function loadBalancerLines(lb: TopologyLoadBalancerCounts): string[] {
 const NO_ROUTE_REASON_WORDS: Readonly<Record<string, string>> = {
   NO_ROUTE_READ: "no route in any stored read",
   NO_ROUTE_FOR_CONTEXT: "no route read for this context (other contexts have routes)",
+  NO_ADDRESS_IN_CONTEXT: "no route, and no IPv4 address read on any interface of this context",
   ROUTES_IN_OTHER_TABLE: "routes stored only in another routing table",
   ACTIVE_MEMBER_NOT_PROVEN: "active cluster member not proven (routes are stored)",
   ROUTES_ON_OTHER_MEMBER: "routes stored only for the other cluster member",
@@ -95,6 +96,9 @@ const UNPLACED_REASON_WORDS: Readonly<Record<string, string>> = {
   NETWORK_ON_OTHER_CONTEXT: "next hop on a network of another context or virtual router",
   INTERFACE_WITHOUT_VIRTUAL_ROUTER: "next hop on an interface with no virtual router recorded",
   INTERFACE_PREFIX_UNKNOWN: "prefix of the interface address unknown",
+  NETWORK_ONLY_IN_ROUTE_TABLE: "interface address not read; its network is only in the route table",
+  INTERFACE_NOT_IN_READ: "the route's interface is not in this context's interface read",
+  TUNNEL_WITHOUT_ADDRESS: "tunnel interface with no IPv4 address read (a tunnel may have none)",
   INTERFACE_ADDRESS_NOT_READ: "interface address not read",
   NO_ATTACHED_NETWORK: "unit has no attached network",
   NEXT_HOP_OUTSIDE_NETWORKS: "next hop in no connected network of the unit",

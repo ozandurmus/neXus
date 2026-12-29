@@ -600,6 +600,28 @@ class InventoryJobExecutorEndToEndTest {
                         .nextHopKind());
     }
 
+    /** A virtual router whose interfaces belong to no vsys (vsys 0) keeps its routes, under physical. */
+    @Test
+    void paloAltoVirtualRouterWithOnlyUnassignedInterfacesKeepsItsRoutesUnderPhysical() {
+        PanRun r = panRun(typeVersionXml(), Optional.empty(), false,
+                "<response><result><ifnet>"
+                        + "<entry><name>ethernet1/1</name><ip>192.0.2.1/24</ip><vsys>0</vsys><fwd>vr:edge</fwd></entry>"
+                        + "<entry><name>ethernet1/2</name><ip>198.51.100.1/24</ip><vsys>1</vsys><fwd>vr:default</fwd></entry>"
+                        + "</ifnet></result></response>",
+                "<response><result>"
+                        + "<entry><destination>0.0.0.0/0</destination><nexthop>192.0.2.254</nexthop>"
+                        + "<interface>ethernet1/1</interface><virtual-router>edge</virtual-router><flags>A S</flags></entry>"
+                        + "<entry><destination>203.0.113.0/24</destination><nexthop>198.51.100.254</nexthop>"
+                        + "<interface>ethernet1/2</interface><virtual-router>default</virtual-router><flags>A S</flags></entry>"
+                        + "</result></response>");
+        InventoryRun run = r.inventoryRepository().lastRecordedRun;
+        InventoryContext physical = contextNamed(run, InventoryContext.PHYSICAL);
+        assertEquals(1, physical.routes().size());
+        assertEquals("edge", physical.routes().get(0).routeTable().orElseThrow());
+        assertEquals(1, contextNamed(run, "1").routes().size());
+        assertEquals(2, run.contexts().size(), "no context of its own for vsys 0");
+    }
+
     /** PO 2026-10-21 scope update: show interface all switched off -> never sent; interfaces UNKNOWN, routes and HA still read. */
     @Test
     void paloAltoFirewallWithShowInterfaceAllSwitchedOffRecordsItAsNotCollected() {
@@ -695,14 +717,20 @@ class InventoryJobExecutorEndToEndTest {
     }
 
     private static PanRun panRun(String typeVersionAnswer, Optional<String> recordedSerial, boolean strict) {
-        String routeXml = "<response><result>"
-                + "<entry><destination>0.0.0.0/0</destination><nexthop>192.0.2.254</nexthop>"
-                + "<interface>ethernet1/1</interface><virtual-router>default</virtual-router><flags>A S</flags></entry>"
-                + "</result></response>";
+        return panRun(typeVersionAnswer, recordedSerial, strict,
+                "<response><result><ifnet><entry><name>ethernet1/1</name>"
+                        + "<ip>192.0.2.1/24</ip><vsys>1</vsys><fwd>vr:default</fwd><state>up</state></entry></ifnet></result></response>",
+                "<response><result>"
+                        + "<entry><destination>0.0.0.0/0</destination><nexthop>192.0.2.254</nexthop>"
+                        + "<interface>ethernet1/1</interface><virtual-router>default</virtual-router><flags>A S</flags></entry>"
+                        + "</result></response>");
+    }
+
+    private static PanRun panRun(String typeVersionAnswer, Optional<String> recordedSerial, boolean strict,
+            String interfaceXml, String routeXml) {
         Map<String, String> script = new java.util.HashMap<>(Map.of(
                 InventoryReadPlan.PAN_SHOW_HA_STATE, "<response><result><enabled>no</enabled></result></response>",
-                InventoryReadPlan.PAN_SHOW_INTERFACE_ALL, "<response><result><ifnet><entry><name>ethernet1/1</name>"
-                        + "<ip>192.0.2.1/24</ip><vsys>1</vsys><fwd>vr:default</fwd><state>up</state></entry></ifnet></result></response>",
+                InventoryReadPlan.PAN_SHOW_INTERFACE_ALL, interfaceXml,
                 InventoryReadPlan.PAN_SHOW_ROUTING_ROUTE, routeXml));
         if (typeVersionAnswer != null) {
             script.put(InventoryReadPlan.PAN_TYPE_VERSION, typeVersionAnswer);
