@@ -134,6 +134,8 @@ public final class TopologyView {
         counts.put("exits", map.totals().exits() - (map.exits().size() - exits.size()));
         counts.put("units_without_routes", map.unitsWithoutRoutes());
         counts.put("unplaced_routes", map.unplacedRoutes());
+        counts.put("units_without_routes_by_reason", splits(map.unitsWithoutRoutesByReason()));
+        counts.put("unplaced_routes_by_reason", splits(map.unplacedRoutesByReason()));
         counts.put("units_without_collected_at", map.unitsWithoutCollectedAt());
         counts.put("oldest_collected_at", map.oldestCollectedAt().map(Object::toString).orElse(null));
         // Only with the load balancer setting on; off, the body is what it was.
@@ -168,6 +170,18 @@ public final class TopologyView {
         }).toList());
         between.ifPresent(m -> body.put("middle", m.body()));
         return body;
+    }
+
+    /** {@code reason_code} and {@code node_ids} are closed words and opaque ids, which the masked answer passes through. */
+    private static List<Map<String, Object>> splits(List<RouteGaps.Split> splits) {
+        return splits.stream().map(s -> {
+            Map<String, Object> row = new LinkedHashMap<>();
+            row.put("reason_code", s.reason());
+            row.put("count", s.count());
+            row.put("units", s.units());
+            row.put("node_ids", s.nodeIds());
+            return row;
+        }).toList();
     }
 
     private static Map<String, Object> loadBalancerCounts(TopologyGraph.LoadBalancerCounts c) {

@@ -6,7 +6,7 @@ import * as api from "../src/auth/adminApi";
 import type { PathResult, TopologyMapNode, TopologyMapResponse } from "../src/auth/adminApi";
 import * as labelsApi from "../src/modules/platform-shared/labelsApi";
 import { parseTraceIngress, traceFromUnitHref } from "../src/contracts/traceTupleLink";
-import { NetworkMapPanel, countsLine, gapLines } from "../src/product-modules/policy/networkmap/NetworkMapPanel";
+import { NetworkMapPanel, countsLine, detailedGapLines, gapLines } from "../src/product-modules/policy/networkmap/NetworkMapPanel";
 import { NAMED_POINTS, mapEdges, mapNodes } from "../src/product-modules/policy/networkmap/MapCanvas";
 import {
   COLUMN_WIDTH, READABLE_ZOOM, firstViewport, layoutDrawing,
@@ -195,6 +195,34 @@ describe("the drawing model", () => {
 });
 
 describe("the Network map screen", () => {
+  it("lists each total's split by reason under it, and counts no split line as a gap", async () => {
+    const split = (reason_code: string, count: number) => ({ reason_code, count, units: 1, node_ids: ["tn-z"] });
+    const data: TopologyMapResponse = {
+      ...SNAPSHOT,
+      counts: {
+        ...SNAPSHOT.counts!, units_without_routes: 3, unplaced_routes: 2,
+        units_without_routes_by_reason: [split("NO_ROUTE_READ", 2), split("ROUTES_ON_OTHER_MEMBER", 1)],
+        unplaced_routes_by_reason: [split("NEXT_HOP_OUTSIDE_NETWORKS", 1), split("SOMETHING_NEW", 1)],
+      },
+    };
+    expect(detailedGapLines(data)).toEqual([
+      "1 device with no inventory read: its links are UNKNOWN.",
+      "3 units with no route read: where its paths leave is UNKNOWN.",
+      "no route in any stored read: 2",
+      "routes stored only for the other cluster member: 1",
+      "2 routes with a next hop on no attached network: not drawn.",
+      "next hop in no connected network of the unit: 1",
+      "SOMETHING_NEW: 1",
+    ]);
+    expect(gapLines(data)).toHaveLength(3);
+
+    getTopologyMap.mockResolvedValue(data);
+    themed();
+    const counts = await screen.findByTestId("map-counts");
+    expect(counts).toHaveTextContent("3 gaps in what was read");
+    expect(counts.getAttribute("title")).toContain("3 units with no route read: where its paths leave is UNKNOWN.\nno route in any stored read: 2\n");
+  });
+
   it("draws firewalls, a switch and an unread place with its route count", async () => {
     themed();
     expect(await screen.findByTestId("map-node-tn-a")).toHaveTextContent("FW-TANGO-04");

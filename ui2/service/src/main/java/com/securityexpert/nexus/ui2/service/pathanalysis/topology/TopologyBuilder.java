@@ -139,6 +139,7 @@ public final class TopologyBuilder {
         private final Map<TopologyGraph.SegmentAddress, List<TopologyGraph.Claim>> disputedClaims = new LinkedHashMap<>();
         private final List<TopologyGraph.HeldApart> heldApart = new ArrayList<>();
         private final Map<String, List<TopologyGraph.MemberAddress>> memberAddresses = new TreeMap<>();
+        private final Map<String, RouteGaps.Evidence> routeEvidence = new LinkedHashMap<>();
         private final Map<String, PrefixSource> prefixSources = new TreeMap<>();
         /** Address -> whether the management mask equals the device's own prefix, for addresses that have both. */
         private final Map<String, Boolean> managementAgrees = new TreeMap<>();
@@ -241,9 +242,10 @@ public final class TopologyBuilder {
                     conflicts, overrideResults, edges, counts, fingerprints(devices), disputedAddresses, standbyGateways,
                     fabricPolicies).withMemberAddresses(memberAddresses).withDisputedClaims(disputedClaims)
                     .withHeldApart(heldApart);
-            return input.loadBalancers().isEmpty() ? graph
+            TopologyGraph whole = input.loadBalancers().isEmpty() ? graph
                     : graph.withLoadBalancers(new TopologyGraph.LoadBalancers(pairs,
                             loadBalancerCounts(input.loadBalancers().get()), loadBalancerRows));
+            return whole.withRouteEvidence(routeEvidence);
         }
 
         /** Counts only: no address, name or network is written. */
@@ -786,6 +788,8 @@ public final class TopologyBuilder {
             Map<String, Optional<String>> interfaceZones = new LinkedHashMap<>();
             Map<String, Candidate> nodeCandidates = new TreeMap<>();
             Map<String, Integer> managementMasks = checkPoint ? managementMasks(collected, context) : Map.of();
+            Set<String> interfacesWithAddress = new TreeSet<>();
+            Set<String> interfacesPrefixUnknown = new TreeSet<>();
             for (TopologyInput.DeviceFacts d : collected) {
                 Optional<InventoryContext> ctx = contextOf(d, context);
                 if (ctx.isEmpty()) {
@@ -812,6 +816,9 @@ public final class TopologyBuilder {
                             Ipv4Prefix.parseHost(address.address()).ifPresent(h -> memberAddresses
                                     .computeIfAbsent(nodeId, k -> new ArrayList<>())
                                     .add(new TopologyGraph.MemberAddress(iface.name(), h.hostText(), active)));
+                        }
+                        if (InventoryAddress.FAMILY_IPV4.equals(address.family())) {
+                            interfacesWithAddress.add(iface.name());
                         }
                         if (!InventoryAddress.FAMILY_IPV4.equals(address.family()) || !attaches(cluster, checkPoint, address)) {
                             continue;
@@ -840,6 +847,7 @@ public final class TopologyBuilder {
                         }
                         if (prefix.isEmpty()) {
                             prefixSources.put(addressKey, PrefixSource.UNKNOWN);
+                            interfacesPrefixUnknown.add(iface.name());
                             conflict(ConflictKind.ADDRESS_PREFIX_UNKNOWN, Optional.of(d.deviceId()), Optional.empty(),
                                     Optional.of(context), Optional.empty(), Optional.empty(), List.of(nodeId));
                             continue;
@@ -875,6 +883,71 @@ public final class TopologyBuilder {
             nodesByKey.put(nodeKey, node);
             nodesById.put(nodeId, node);
             nodeKeyOf.put(nodeId, nodeKey);
+            routeEvidence.put(nodeId, routeEvidence(cluster, checkPoint, context, table, tableCount, collected,
+                    routingMember, routes, interfacesWithAddress, interfacesPrefixUnknown));
+        }
+
+        /**
+         * What the unit's reads hold that does not reach its node: routes of another member, context or table, and
+         * networks of addresses that are not attached. It only explains the map's counts; nothing is routed by it.
+         */
+        private static RouteGaps.Evidence routeEvidence(boolean cluster, boolean checkPoint, String context,
+                Optional<String> table, int tableCount, List<TopologyInput.DeviceFacts> collected,
+                Optional<TopologyInput.DeviceFacts> routingMember, List<InventoryRoute> routes,
+                Set<String> interfacesWithAddress, Set<String> interfacesPrefixUnknown) {
+            Set<Ipv4Prefix> memberOnly = new TreeSet<>();
+            Set<Ipv4Prefix> otherContext = new TreeSet<>();
+            Set<Ipv4Prefix> noRouter = new TreeSet<>();
+            for (TopologyInput.DeviceFacts d : collected) {
+                for (InventoryContext ctx : d.latestRun().get().contexts()) {
+                    for (InventoryInterface iface : ctx.interfaces()) {
+                        boolean here = ctx.context().equals(context)
+                                && (checkPoint || belongsToTable(iface, table, tableCount));
+                        for (InventoryAddress address : iface.addresses()) {
+                            if (!InventoryAddress.FAMILY_IPV4.equals(address.family())
+                                    || here && attaches(cluster, checkPoint, address)) {
+                                continue;
+                            }
+                            Optional<Ipv4Prefix> network = Ipv4Prefix.parseHost(address.address()).flatMap(h -> h.prefix()
+                                    .or(() -> RouteNetworks.find(ctx, iface.name(), h.hostText())
+                                            .flatMap(f -> Ipv4Prefix.parse(f.cidr()))));
+                            if (network.isEmpty()) {
+                                continue;
+                            }
+                            if (here) {
+                                if (InventoryAddress.ROLE_MEMBER.equals(address.role())) {
+                                    memberOnly.add(network.get());
+                                }
+                            } else if (ctx.context().equals(context) && iface.routingContext().isEmpty()) {
+                                noRouter.add(network.get());
+                            } else {
+                                otherContext.add(network.get());
+                            }
+                        }
+                    }
+                }
+            }
+            return new RouteGaps.Evidence(
+                    routes.isEmpty() ? Optional.of(whyNoRoutes(checkPoint, context, table, collected, routingMember))
+                            : Optional.empty(),
+                    List.copyOf(memberOnly), List.copyOf(otherContext), List.copyOf(noRouter), interfacesWithAddress,
+                    interfacesPrefixUnknown);
+        }
+
+        private static RouteGaps.UnitReason whyNoRoutes(boolean checkPoint, String context, Optional<String> table,
+                List<TopologyInput.DeviceFacts> collected, Optional<TopologyInput.DeviceFacts> routingMember) {
+            boolean aMemberHoldsThem = collected.stream().anyMatch(d -> contextOf(d, context)
+                    .filter(c -> !routesOf(c, table, checkPoint).isEmpty()).isPresent());
+            if (aMemberHoldsThem) {
+                return routingMember.isEmpty() ? RouteGaps.UnitReason.ACTIVE_MEMBER_NOT_PROVEN
+                        : RouteGaps.UnitReason.ROUTES_ON_OTHER_MEMBER;
+            }
+            if (collected.stream().anyMatch(d -> contextOf(d, context).filter(c -> !c.routes().isEmpty()).isPresent())) {
+                return RouteGaps.UnitReason.ROUTES_IN_OTHER_TABLE;
+            }
+            return collected.stream().flatMap(d -> d.latestRun().get().contexts().stream())
+                    .anyMatch(c -> !c.routes().isEmpty()) ? RouteGaps.UnitReason.NO_ROUTE_FOR_CONTEXT
+                            : RouteGaps.UnitReason.NO_ROUTE_READ;
         }
 
         /**
