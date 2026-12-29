@@ -16,6 +16,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.function.Function;
+import java.util.stream.Stream;
 
 import com.securityexpert.nexus.ui2.persistence.device.inventory.InventoryRoute;
 import com.securityexpert.nexus.ui2.service.pathanalysis.engine.PathResult.Branch;
@@ -302,6 +303,7 @@ public final class PathEngine {
                 List<Start> aside = fabricsWithoutRoute(found);
                 found.removeAll(aside);
                 ingressPassiveLeftOut = leaveOutPassive(found, st -> st.node().nodeId());
+                oneStartPerPair(found, st -> st.node().nodeId(), st -> st.ingress().map(Attachment::segmentId));
                 List<SetAside> setAside = aside.stream().map(st -> setAside(st.node(), st.ingress())).toList();
                 List<IngressCandidate> candidates = found.stream().map(st -> candidate(st.node(), st.ingress())).toList();
                 // With a fabric set aside, only the segments of what remains can still be in doubt.
@@ -351,6 +353,7 @@ public final class PathEngine {
             }
             found.sort(Comparator.comparing((Start st) -> st.node().nodeId()));
             ingressPassiveLeftOut = leaveOutPassive(found, st -> st.node().nodeId());
+            oneStartPerPair(found, st -> st.node().nodeId(), st -> st.ingress().map(Attachment::segmentId));
             List<IngressCandidate> candidates = found.stream().map(st -> candidate(st.node(), st.ingress())).toList();
             if (found.isEmpty()) {
                 return new Ingress(INFERRED, INGRESS_NOT_FOUND, List.of());
@@ -368,6 +371,17 @@ public final class PathEngine {
                 return false;
             }
             return found.removeIf(c -> graph.passiveSite(nodeId.apply(c)));
+        }
+
+        /** The two units of a load balancer pair on one network are one start: the hop there answers for both. */
+        private <T> void oneStartPerPair(List<T> found, Function<T, String> nodeId,
+                Function<T, Optional<String>> segmentId) {
+            Set<String> starts = new HashSet<>();
+            found.forEach(c -> starts.add(nodeId.apply(c) + "|" + segmentId.apply(c).orElse("")));
+            found.removeIf(c -> graph.loadBalancerPair(nodeId.apply(c))
+                    .filter(p -> p.otherNodeId().equals(nodeId.apply(c))
+                            && starts.contains(p.leadNodeId() + "|" + segmentId.apply(c).orElse("")))
+                    .isPresent());
         }
 
         private static IngressCandidate candidate(Node node, Optional<Attachment> on) {
@@ -485,6 +499,10 @@ public final class PathEngine {
             }
             if (node.flags().contains(NodeFlag.HA_ROUTE_DRIFT)) {
                 notes.add(HA_ROUTE_DRIFT); // informational only (design §4 amendment 2026-11-04)
+            }
+            if (node.kind() == NodeKind.LOAD_BALANCER) {
+                return loadBalancer(new Context(node, ingress, tuple, index, tainted, nodeReasons, caveats, notes,
+                        Optional.empty(), null, passivePath));
             }
             if (node.kind().routingOnly()) {
                 Context routing = new Context(node, ingress, tuple, index, tainted, nodeReasons, caveats, notes,
@@ -856,7 +874,76 @@ public final class PathEngine {
                     reasons.get(0), dedupe(reasons), dedupe(caveats), dedupe(notes), flags, Optional.empty(), unit);
         }
 
-        /** Switches and fabrics only; the member's collection time is the read time of the oldest class used. */
+        /**
+         * A load balancer (load balancer path hop contract): its rules are not evaluated yet, so the walk ends here
+         * UNKNOWN; it is never allowed or denied. Where a pair is answered together, both units' routes are compared
+         * and both are named.
+         */
+        private List<Choice> loadBalancer(Context ctx) {
+            Node node = ctx.node();
+            long destination = host(ctx.tuple().destination());
+            RouteLookup.Result lookup = RouteLookup.lookup(node, destination);
+            Optional<Node> partner = answeringPartner(ctx);
+            PathResult.RoutingUnit own = routingUnit(node).orElseThrow();
+            Optional<PathResult.RoutingUnit> other = partner.flatMap(Run::routingUnit);
+            List<String> reasons = new ArrayList<>();
+            if (stale(own) || other.filter(this::stale).isPresent()) {
+                reasons.add(PathReasons.TOPOLOGY_SOURCE_STALE);
+            }
+            if (partner.isPresent()) {
+                RouteLookup.Result theirs = RouteLookup.lookup(partner.get(), destination);
+                if (!forwarding(lookup).equals(forwarding(theirs)) || !lookup.taints().equals(theirs.taints())) {
+                    reasons.add(PathReasons.LB_PAIR_DIFFERS);
+                }
+            }
+            reasons.add(PathReasons.LB_RULES_NOT_EVALUATED);
+            reasons.addAll(lookup.taints());
+            List<String> caveats = new ArrayList<>(ctx.caveats());
+            caveats.add(PathReasons.LB_PAIR_SYNC_NOT_READ);
+            if (Stream.concat(Stream.of(node), partner.stream())
+                    .anyMatch(n -> n.flags().contains(NodeFlag.LB_CONFIG_DERIVED_ROUTES))) {
+                caveats.add(PathReasons.CONFIG_DERIVED);
+            }
+            Set<String> flags = new TreeSet<>();
+            node.flags().forEach(f -> flags.add(f.name()));
+            Step stop = new Stop(reasons.get(0), Optional.empty());
+            Optional<PathResult.RoutingUnit> named = Optional.of(
+                    new PathResult.RoutingUnit(own.deviceId(), own.name(), own.evidenceAt(), other));
+            Hop hop = new Hop(ctx.index(), node.nodeId(), node.kind().name(), node.vendor(), node.context(),
+                    node.routingTable(), node.activeMemberDeviceId(), endpoint(ctx.ingress(), Optional.empty(), node),
+                    endpoint(Optional.empty(), Optional.empty(), node), ctx.tuple(), ctx.tuple(), Optional.empty(),
+                    Optional.empty(), Optional.empty(), Optional.empty(), false, Optional.empty(), UNKNOWN, UNKNOWN,
+                    reasons.get(0), dedupe(reasons), dedupe(caveats), dedupe(ctx.notes()), flags, Optional.empty(), named);
+            return List.of(new Choice(hop, stop));
+        }
+
+        /**
+         * The partner that answers with this unit: the packet came to an address both hold, or it starts on a network
+         * both are on. A unit reached at an address of its own answers alone, and so does one whose partner stands at
+         * the other site.
+         */
+        private Optional<Node> answeringPartner(Context ctx) {
+            Node node = ctx.node();
+            var pair = graph.loadBalancerPair(node.nodeId());
+            if (pair.isEmpty() || ctx.ingress().isEmpty()) {
+                return Optional.empty();
+            }
+            Attachment in = ctx.ingress().get();
+            String other = pair.get().leadNodeId().equals(node.nodeId()) ? pair.get().otherNodeId()
+                    : pair.get().leadNodeId();
+            boolean atShared = in.address().flatMap(Ipv4Prefix::parseHost)
+                    .filter(h -> pair.get().sharedAddresses().contains(h.hostText())).isPresent();
+            boolean starting = ctx.index() == 1 && attachmentsOn(in.segmentId()).stream()
+                    .anyMatch(a -> a.nodeId().equals(other));
+            return (atShared || starting) && graph.passiveSite(other) == graph.passiveSite(node.nodeId())
+                    ? Optional.ofNullable(nodes.get(other)) : Optional.empty();
+        }
+
+        private boolean stale(PathResult.RoutingUnit unit) {
+            return unit.evidenceAt().plus(Freshness.STALE_AFTER).isBefore(computedAt);
+        }
+
+        /** Switches, fabrics and load balancers; the member's collection time is the read time of the oldest class used. */
         private static Optional<PathResult.RoutingUnit> routingUnit(Node node) {
             if (!node.kind().routingOnly()) {
                 return Optional.empty();
@@ -1059,7 +1146,8 @@ public final class PathEngine {
             String hopText = address.get().hostText();
             // A walk that is on the passive site keeps every holder; otherwise the passive ones give way (PO 2026-12-28).
             TopologyGraph.PathNextHop resolved = passivePath
-                    ? new TopologyGraph.PathNextHop(graph.resolveNextHop(node.nodeId(), route.interfaceName(), hopText), false,
+                    ? new TopologyGraph.PathNextHop(graph.answeredTogether(
+                            graph.resolveNextHop(node.nodeId(), route.interfaceName(), hopText), hopText), false,
                             Optional.empty())
                     : graph.resolvePathNextHop(node.nodeId(), route.interfaceName(), hopText);
             boolean leftOut = resolved.passiveLeftOut();
@@ -1340,6 +1428,7 @@ public final class PathEngine {
             if (forwardAt.keySet().stream().noneMatch(graph::passiveSite)) {
                 replyPassiveLeftOut |= leaveOutPassive(starts, Attachment::nodeId);
             }
+            oneStartPerPair(starts, Attachment::nodeId, a -> Optional.of(a.segmentId()));
             for (Attachment a : starts) {
                 if (started[0]++ >= limits.maxBranches()) {
                     break;
@@ -1387,6 +1476,14 @@ public final class PathEngine {
             }
             Set<String> nextVisited = new HashSet<>(visited);
             nextVisited.add(visit);
+            if (node.kind() == NodeKind.LOAD_BALANCER) {
+                // Its rules are not evaluated yet: what it does with the reply is not known.
+                List<ReturnHop> h = new ArrayList<>(hops);
+                h.add(new ReturnHop(hops.size() + 1, node.nodeId(), src, dst, reversed, Optional.empty(), Endpoint.NONE,
+                        List.of(PathReasons.LB_RULES_NOT_EVALUATED), routingUnit(node)));
+                out.add(returnBranch(PathReasons.LB_RULES_NOT_EVALUATED, h, forwardUnits));
+                return;
+            }
             long target = host(dst);
             Detour detour = back.get(node.nodeId());
             // The reply takes the service device too, unless it has just come through it.

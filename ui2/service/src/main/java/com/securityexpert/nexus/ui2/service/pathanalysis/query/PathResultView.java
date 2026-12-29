@@ -236,6 +236,12 @@ public final class PathResultView {
             m.put("device_id", u.deviceId());
             u.name().ifPresent(n -> m.put("hostname", n));
             m.put("evidence_collected_at", u.evidenceAt().toString());
+            // A load balancer pair answered together: the hop names both units.
+            u.paired().ifPresent(partner -> {
+                Map<String, Object> other = new LinkedHashMap<>();
+                putRoutingUnit(other, Optional.of(partner));
+                m.put("paired_unit", other);
+            });
         });
     }
 

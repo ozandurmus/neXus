@@ -23,6 +23,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.function.Function;
 import java.util.function.Supplier;
+import java.util.logging.Logger;
 
 import com.securityexpert.nexus.ui2.platform.rulechange.RuleChangeRequestLine;
 import com.securityexpert.nexus.ui2.platform.rulechange.RuleChangeVendor;
@@ -44,6 +45,8 @@ import com.securityexpert.nexus.ui2.worker.rulechange.run.VendorDriver;
  * unclear answer is settled by a read. Before the first write a stop removes our lock again; after it the lock stays.
  */
 public final class PanRunDriver implements VendorDriver {
+
+    private static final Logger LOG = Logger.getLogger(PanRunDriver.class.getName());
 
     private final PanConnector connector;
 
@@ -310,8 +313,9 @@ public final class PanRunDriver implements VendorDriver {
         private void checkBeforeLock(String group) {
             boolean pending = need(frame.read("ask for pending changes", "",
                     () -> reply(client.pendingChanges(session))));
+            frame.note("the manager says pending changes: " + (pending ? "yes" : "no"));
             PanChangeSummary summary = need(frame.read("ask which device groups have pending changes", "",
-                    () -> reply(client.changeSummary(session))));
+                    () -> shaped("change summary", client.changeSummary(session, pending))));
             if (summary.deviceGroups().contains(group)) {
                 throw RunStop.stopped("DEVICE_GROUP_PENDING_CHANGES");
             }
@@ -340,11 +344,14 @@ public final class PanRunDriver implements VendorDriver {
                 case Reply.NotSent<Void> notSent -> throw RunStop.stopped(notSent.reason());
                 case Reply.Unclear<Void> unclear -> frame.lockHeld(true);
             }
-            if (!ownLockListed(group)) {
+            // One read of the configuration locks answers both questions of step 2: ours is listed, no foreign one
+            // covers the group (speed note 2026-12-29; the commit locks are read right after, as before).
+            List<PanLock> configLocks = locks(group, false);
+            if (configLocks.stream().noneMatch(lock -> own(lock, group))) {
                 throw RunStop.unclear("OUR_LOCK_NOT_LISTED");
             }
             frame.settled();
-            boolean foreign = locks(group, false).stream().anyMatch(lock -> covers(lock, group) && !own(lock, group))
+            boolean foreign = configLocks.stream().anyMatch(lock -> covers(lock, group) && !own(lock, group))
                     || locks(group, true).stream()
                             .anyMatch(lock -> covers(lock, group) && !lock.holder().equals(session.account()));
             if (foreign) {
@@ -722,8 +729,10 @@ public final class PanRunDriver implements VendorDriver {
 
         private List<PanLock> locks(String group, boolean commit) {
             return need(commit
-                    ? frame.read("ask for commit locks", "", () -> reply(client.commitLocks(session)))
-                    : frame.read("ask for configuration locks", "", () -> reply(client.configLocks(session))));
+                    ? frame.read("ask for commit locks", "",
+                            () -> shaped("commit lock list", client.commitLocks(session)))
+                    : frame.read("ask for configuration locks", "",
+                            () -> shaped("configuration lock list", client.configLocks(session))));
         }
 
         private static boolean covers(PanLock lock, String group) {
@@ -883,6 +892,20 @@ public final class PanRunDriver implements VendorDriver {
             case Reply.Unclear<T> unclear -> throw RunStop.stopped("NO_CLEAR_ANSWER_TO_A_READ");
             case Reply.NotSent<T> notSent -> throw RunStop.stopped(notSent.reason());
         };
+    }
+
+    /**
+     * For the reads whose answer is not all recorded: an unreadable one says its shape in the window line and the server log,
+     * never its content.
+     */
+    private static <T> Reply<T> shaped(String what, PanResult<T> result) {
+        if (result instanceof PanResult.Unclear<T> unclear
+                && unclear.reason() == PanResult.UnclearReason.UNREADABLE_ANSWER) {
+            String shape = unclear.shape().isEmpty() ? "not a readable XML answer of the manager" : unclear.shape();
+            LOG.warning("Panorama " + what + " not readable, shape: " + shape);
+            return new Reply.Unclear<>(unclear.reason().name() + ", shape: " + shape);
+        }
+        return reply(result);
     }
 
     private static <T> Reply<T> reply(PanResult<T> result) {

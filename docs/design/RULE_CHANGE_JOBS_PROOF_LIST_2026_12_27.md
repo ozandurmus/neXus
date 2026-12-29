@@ -48,6 +48,10 @@ No point is missing.
 `session-description` (`generic_err_invalid_parameter`). The product sends neither with a read-only login, and
 `CheckPointSimulator` refuses them in the same way.
 
+2026-12-29: `show config list change-summary` of a real Panorama has at least one more form than the plain text recorded on
+2026-12-28; which one is not recorded. An unreadable change summary or lock list now says its shape in the job window and the
+server log, never its content.
+
 ## Defects these tests found, fixed (Palo Alto, the move of P8)
 
 1. A lost answer to a move that a read then proved stayed unsettled: any later stop ended `UNCLEAR` instead of waiting.

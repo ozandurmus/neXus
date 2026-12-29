@@ -141,8 +141,8 @@ export function buildSwitchModel(data: TopologyMapResponse, answered: TopologyMi
   const hidden = new Set(copies.flatMap((c) => c.node_ids));
   const grouped = new Map<string, TopologyMapNode[]>();
   for (const node of nodes) {
-    // A switch or router unit that is not drawn as a middle device is never a firewall box.
-    if (hidden.has(node.node_id) || node.node_kind === "ROUTER") continue;
+    // A switch, router or load balancer unit that is not drawn as a middle device is never a firewall box.
+    if (hidden.has(node.node_id) || node.node_kind === "ROUTER" || node.node_kind === "LOAD_BALANCER") continue;
     const key = boxKeyOf(node);
     const list = grouped.get(key);
     if (list) list.push(node); else grouped.set(key, [node]);

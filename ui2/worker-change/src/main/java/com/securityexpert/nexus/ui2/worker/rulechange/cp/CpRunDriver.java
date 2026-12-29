@@ -359,10 +359,12 @@ public final class CpRunDriver implements VendorDriver {
             Set<String> leaving = action == ApprovedJobs.Action.DELETE || action == ApprovedJobs.Action.CREATE
                     ? listed : Set.of();
             Map<String, CpRulebase> read = new HashMap<>();
+            // One read of each policy package serves every layer of it in this batch (speed note 2026-12-29).
+            Map<String, CpPackage> packages = new HashMap<>();
             Map<String, CpRulebase> layers = new LinkedHashMap<>();
             for (ApprovedRule rule : batch.rules()) {
                 if (!layers.containsKey(rule.rulebase())) {
-                    layers.put(rule.rulebase(), layer(signed, rule.rulebase(), read));
+                    layers.put(rule.rulebase(), layer(signed, rule.rulebase(), read, packages));
                 }
             }
             List<RuleCopies.RuleCopy> selected = new ArrayList<>();
@@ -422,9 +424,13 @@ public final class CpRunDriver implements VendorDriver {
          * inline layer: it belongs to the package when exactly one rule of the package's own (ordered) layers opens it.
          * Only one level: an inline layer opened from another inline layer is not found this way and stops the run.
          *
-         * @param read the rulebases this batch has read already, by layer UID
+         * @param read     the rulebases this batch has read already, by layer UID
+         * @param packages the policy packages this batch's session has read already, by name: the same request in the
+         *                 same session moments earlier, so each package is read once however many of its layers the
+         *                 batch touches
          */
-        private CpRulebase layer(Signed signed, String layerUid, Map<String, CpRulebase> read) {
+        private CpRulebase layer(Signed signed, String layerUid, Map<String, CpRulebase> read,
+                Map<String, CpPackage> packages) {
             List<String> names = signed.packages().apply(layerUid);
             if (names.isEmpty()) {
                 throw RunStop.stopped("PACKAGE_NOT_KNOWN");
@@ -434,12 +440,16 @@ public final class CpRunDriver implements VendorDriver {
                 throw RunStop.stopped("LAYER_IN_SEVERAL_PACKAGES");
             }
             String name = names.get(0);
-            Reply<CpPackage> answer = frame.read("read the policy package", name,
-                    () -> reply(signed.client().showPackage(signed.session(), name)));
-            if (answer instanceof Reply.Refused<CpPackage> refused && NOT_FOUND.equals(refused.code())) {
-                throw RunStop.stopped("PACKAGE_NOT_ON_MANAGER");
+            CpPackage policyPackage = packages.get(name);
+            if (policyPackage == null) {
+                Reply<CpPackage> answer = frame.read("read the policy package", name,
+                        () -> reply(signed.client().showPackage(signed.session(), name)));
+                if (answer instanceof Reply.Refused<CpPackage> refused && NOT_FOUND.equals(refused.code())) {
+                    throw RunStop.stopped("PACKAGE_NOT_ON_MANAGER");
+                }
+                policyPackage = need(answer);
+                packages.put(name, policyPackage);
             }
-            CpPackage policyPackage = need(answer);
             if (!policyPackage.holdsLayer(layerUid)) {
                 provenInline(signed, policyPackage, layerUid, read);
             }

@@ -14,10 +14,12 @@ import java.util.ArrayList;
 import java.util.HexFormat;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 import java.util.stream.Stream;
 
@@ -179,13 +181,112 @@ class PanRunDriverTest {
     // ---- the change summary as plain text -------------------------------------------------------------------------
 
     @Test
-    void aBlankTextChangeSummaryStopsTheRunBeforeTheLock() {
+    void aBlankTextChangeSummaryWithNoPendingChangesGoesOn() {
         restartSimulator(textSummary());
+
+        assertEquals(JobStatus.DONE, run(job("job-1", Action.DISABLE, "rule-b")));
+
+        assertTrue(window().contains("the manager says pending changes: no"), window());
+    }
+
+    @Test
+    void anAnswerWithoutAResultWithNoPendingChangesGoesOn() {
+        panorama.answers(RuleChangeRequestKind.PAN_CHANGE_SUMMARY, "");
+
+        assertEquals(JobStatus.DONE, run(job("job-1", Action.DISABLE, "rule-b")));
+    }
+
+    @Test
+    void aBlankChangeSummaryWithPendingChangesStopsTheRunBeforeTheLock() {
+        panorama.administrator("other-admin").set(DG, PanoramaSimulator.PRE, "rule-e", "<action>deny</action>");
+        panorama.answers(RuleChangeRequestKind.PAN_CHANGE_SUMMARY, "<result/>");
 
         run(job("job-1", Action.DISABLE, "rule-b"));
 
         assertEquals("NO_CLEAR_ANSWER_TO_A_READ", records.reasons.get(records.reasons.size() - 1));
+        assertTrue(window().contains("the manager says pending changes: yes"), window());
+        assertTrue(window().contains("UNREADABLE_ANSWER, shape: blank"), window());
         assertEquals(List.of(), changingRequests());
+    }
+
+    @Test
+    void aListUnderTemplatesStopsForTheUnknownAdministrator() {
+        panorama.administrator("other-admin").set(DG, PanoramaSimulator.PRE, "rule-e", "<action>deny</action>");
+        panorama.answers(RuleChangeRequestKind.PAN_CHANGE_SUMMARY, "<result>Templates:\n" + DG + "\n</result>");
+
+        run(job("job-1", Action.DISABLE, "rule-b"));
+
+        assertEquals("PENDING_CHANGES_OF_UNKNOWN_ADMINISTRATOR", records.reasons.get(records.reasons.size() - 1));
+        assertEquals(List.of(), changingRequests());
+    }
+
+    /** The two answers contradict each other: the named groups count as before. */
+    @Test
+    void aSummaryThatNamesChangesAlthoughNothingIsPendingIsTakenAsItReads() {
+        panorama.answers(RuleChangeRequestKind.PAN_CHANGE_SUMMARY, "<result>Device groups:\n" + DG + "\n</result>");
+
+        run(job("job-1", Action.DISABLE, "rule-b"));
+
+        assertEquals("DEVICE_GROUP_PENDING_CHANGES", records.reasons.get(records.reasons.size() - 1));
+        assertEquals(List.of(), changingRequests());
+
+        panorama.answers(RuleChangeRequestKind.PAN_CHANGE_SUMMARY, "<result>Device groups:\nDG-SIERRA\n</result>");
+        assertEquals(JobStatus.DONE, run(job("job-2", Action.DISABLE, "rule-b")));
+    }
+
+    @Test
+    void anUnknownHeadingIsNamedInTheWindowAndLogAndANameIsNot() {
+        panorama.answers(RuleChangeRequestKind.PAN_CHANGE_SUMMARY,
+                "<result>Unknown places:\nDG-SIERRA-SECRET\n</result>");
+        List<String> logged = new ArrayList<>();
+        java.util.logging.Logger log = java.util.logging.Logger.getLogger(PanRunDriver.class.getName());
+        java.util.logging.Handler handler = handler(logged);
+        log.addHandler(handler);
+        try {
+            run(job("job-1", Action.DISABLE, "rule-b"));
+        } finally {
+            log.removeHandler(handler);
+        }
+
+        assertEquals("NO_CLEAR_ANSWER_TO_A_READ", records.reasons.get(records.reasons.size() - 1));
+        for (String said : List.of(window(), String.join("\n", logged))) {
+            assertTrue(said.contains("Unknown places:"), said);
+            assertFalse(said.contains("SECRET"), said);
+        }
+    }
+
+    @Test
+    void aLockListOfAnUnknownShapeStopsTheRunAndSaysItsShape() {
+        panorama.answers(RuleChangeRequestKind.PAN_COMMIT_LOCKS,
+                "<result><commit-locks>DG-SIERRA-SECRET</commit-locks></result>");
+
+        run(job("job-1", Action.DISABLE, "rule-b"));
+
+        assertEquals("NO_CLEAR_ANSWER_TO_A_READ", records.reasons.get(records.reasons.size() - 1));
+        assertTrue(window().contains("UNREADABLE_ANSWER, shape: elements: commit-locks"), window());
+        assertFalse(window().contains("SECRET"), window());
+        assertEquals(List.of(), changingRequests());
+    }
+
+    private String window() {
+        return String.join("\n", live.stream().map(Object::toString).toList());
+    }
+
+    private static java.util.logging.Handler handler(List<String> into) {
+        return new java.util.logging.Handler() {
+            @Override
+            public void publish(java.util.logging.LogRecord record) {
+                into.add(record.getMessage());
+            }
+
+            @Override
+            public void flush() {
+            }
+
+            @Override
+            public void close() {
+            }
+        };
     }
 
     @Test
@@ -690,12 +791,13 @@ class PanRunDriverTest {
         int sent = panorama.requests().size();
         List<ChangeLedger.Row> rows = records.rows(job.jobId());
         BatchStatus batch = records.batch(job.jobId(), 1);
-        records.leftExecuting.add(new LeftExecuting(engine, 1, records.job(job.jobId()), false));
+        records.leftExecuting.add(new LeftExecuting(engine, 1, records.job(job.jobId()), false,
+                records.reason(job.jobId()), records.takeBackRun(engine)));
 
         executor().settleLeftExecuting();
         executor().settleLeftExecuting();
 
-        assertEquals("COMPLETED WAITING_FOR_PERSON", records.ended.get(engine));
+        assertEquals("COMPLETED WAITING_FOR_PERSON:" + records.reason(job.jobId()), records.ended.get(engine));
         assertEquals(List.of(), records.leftExecuting());
         assertEquals(sent, panorama.requests().size(), "no request to the manager");
         assertEquals(JobStatus.WAITING_FOR_PERSON, records.job(job.jobId()));
@@ -722,6 +824,8 @@ class PanRunDriverTest {
                 assertAsBefore(prepared.before(), was.name(), scenario.name());
             }
             assertEquals(commits, count(RuleChangeRequestKind.PAN_COMMIT), "a take back commits nothing");
+            assertEquals(JobState.COMPLETED, leases.state, scenario.name());
+            assertEquals("TAKEN_BACK", leases.reason, scenario.name());
             assertEquals(Optional.empty(), panorama.configLockHolder(DG));
         }
     }
@@ -757,6 +861,9 @@ class PanRunDriverTest {
         assertEquals("MOVE_REFUSED", records.reasons.get(records.reasons.size() - 1));
         assertEquals(JobStatus.WAITING_FOR_PERSON, records.job("job-1"));
         statuses(prepared.job(), RuleStatus.WRITTEN, RuleStatus.WRITTEN);
+        // A take back that stopped before its end is not completed, though the job waits for a person.
+        assertEquals(JobState.FAILED, leases.state);
+        assertEquals("STOPPED:MOVE_REFUSED", leases.reason);
     }
 
     @Test
@@ -900,7 +1007,8 @@ class PanRunDriverTest {
     @Test
     void aCancellationWithEveryRequestAnsweredLeavesTheLockAndWaits() {
         int lock = requestNumberOf(RuleChangeRequestKind.PAN_LOCK_ADD);
-        for (int after : List.of(lock, lock + 7)) {
+        // After the lock, then after the last rulebase read before the first write (one lock read fewer since 2026-12-29).
+        for (int after : List.of(lock, lock + 6)) {
             restartSimulator(BEHAVIOUR);
             ApprovedJob job = job("job-1", Action.DISABLE, "rule-b", "rule-c");
             panorama.afterRequest(after, leases::cancel);
@@ -1221,6 +1329,41 @@ class PanRunDriverTest {
         assertTrue(running().stream().allMatch(PanoramaSimulator.Rule::disabled));
     }
 
+    /**
+     * Speed note 2026-12-29 (RULE_CHANGE_JOBS_SPEED_2026_12_29.md): a disable of 50 rules in one batch sends exactly these
+     * requests. Before that note step 2 read the configuration locks twice, once for our lock and once for a foreign one
+     * (4 in all, 70 requests); one read answers both (3 in all, 69 requests). One write per rule, the whole rulebases read
+     * before and after, the commit job followed: as before.
+     */
+    @Test
+    void aDisableOfFiftyRulesReadsTheConfigurationLocksOnceAfterTheLock() {
+        List<String> names = IntStream.range(0, 50).mapToObj(i -> "speed-" + i).toList();
+        panorama.close();
+        start(BEHAVIOUR, names);
+        ApprovedJob job = job("job-1", Action.DISABLE, names.toArray(String[]::new));
+
+        assertEquals(JobStatus.DONE, run(job));
+
+        Map<RuleChangeRequestKind, Long> sent = panorama.kinds().stream()
+                .filter(kind -> kind != RuleChangeRequestKind.PAN_JOB)
+                .collect(Collectors.groupingBy(kind -> kind, Collectors.counting()));
+        assertEquals(Map.ofEntries(Map.entry(RuleChangeRequestKind.PAN_KEYGEN, 1L),
+                Map.entry(RuleChangeRequestKind.PAN_PENDING_CHANGES, 1L),
+                Map.entry(RuleChangeRequestKind.PAN_CHANGE_SUMMARY, 1L),
+                Map.entry(RuleChangeRequestKind.PAN_CONFIG_LOCKS, 3L),
+                Map.entry(RuleChangeRequestKind.PAN_COMMIT_LOCKS, 2L),
+                Map.entry(RuleChangeRequestKind.PAN_LOCK_ADD, 1L),
+                Map.entry(RuleChangeRequestKind.PAN_RULES_CANDIDATE, 4L),
+                Map.entry(RuleChangeRequestKind.PAN_RULES_RUNNING, 4L),
+                Map.entry(RuleChangeRequestKind.PAN_DISABLE, 50L),
+                Map.entry(RuleChangeRequestKind.PAN_COMMIT, 1L),
+                Map.entry(RuleChangeRequestKind.PAN_LOCK_REMOVE, 1L)), sent);
+        assertEquals(69L, sent.values().stream().mapToLong(Long::longValue).sum(),
+                "70 before the speed note: the configuration locks were read twice after the lock");
+        statuses(job, java.util.Collections.nCopies(50, RuleStatus.PROVEN).toArray(RuleStatus[]::new));
+        assertTrue(running().stream().allMatch(PanoramaSimulator.Rule::disabled));
+    }
+
     @Test
     void namesStandOnlyInTheTargetOfALiveLine() {
         run(job("job-1", Action.DISABLE, "rule-b", "rule-c"));
@@ -1341,9 +1484,12 @@ class PanRunDriverTest {
                 }, new RunFrame.Pace(Duration.ofMillis(20), Duration.ofMillis(200)));
     }
 
-    /** The number of the first rule write of a run that starts now: after sign-in, checks, lock and the four reads. */
+    /**
+     * The number of the first rule write of a run that starts now: after sign-in (1), the checks (4), the lock and its
+     * two lock reads (3) and the four rulebase reads (4).
+     */
     private int firstWriteNumber() {
-        return panorama.requests().size() + 14;
+        return panorama.requests().size() + 13;
     }
 
     private List<PanoramaSimulator.Rule> running() {

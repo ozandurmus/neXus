@@ -97,6 +97,13 @@ const WORDS: Readonly<Record<string, string>> = {
   SWITCH_EVIDENCE_INCOMPLETE: "Some interfaces, routes or HSRP or VRRP groups of this switch or router could not be read.",
   SWITCH_HSRP_NOT_READ: "This switch's HSRP groups are not read, so its virtual addresses are not known.",
   SWITCH_NAT_PRESENT: "NAT is enabled on this switch and is not evaluated.",
+  // ---- load balancer hops
+  LB_RULES_NOT_EVALUATED: "The load balancer's rules are not evaluated yet: what it does with this traffic is not known.",
+  LB_PAIR_DIFFERS: "The two load balancers of this pair would not handle this traffic alike.",
+  LB_PAIR_SYNC_NOT_READ: "Whether this load balancer is in step with a partner unit is not read.",
+  TOPOLOGY_SOURCE_STALE: "This load balancer was read more than 24 hours ago.",
+  CONFIG_DERIVED: "Routes come from the load balancer's configuration, not from its route table.",
+  LB_CONFIG_DERIVED_ROUTES: "Routes come from the load balancer's configuration, not from its route table.",
   // ---- ACI fabric hops
   FABRIC_CONFIG_DERIVED_ROUTING: "Routes are derived from the fabric's configuration on the APIC, not read from its switches.",
   FABRIC_CONTRACTS_NOT_EVALUATED: "The fabric's contracts are not evaluated: they may still drop the traffic.",

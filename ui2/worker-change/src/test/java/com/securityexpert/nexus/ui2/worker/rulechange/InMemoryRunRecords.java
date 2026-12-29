@@ -49,6 +49,8 @@ public final class InMemoryRunRecords implements ApprovedJobs, ChangeLedger, Rul
     private final Map<String, String> ruleNotes = new HashMap<>();
     public final List<String> notices = new ArrayList<>();
     public final List<String> reasons = new ArrayList<>();
+    private final Map<String, String> jobReasons = new HashMap<>();
+    private final Map<String, Decision> takenDecisions = new HashMap<>();
     private int killAt;
     private Kill kill;
     public boolean copiesFail;
@@ -106,7 +108,9 @@ public final class InMemoryRunRecords implements ApprovedJobs, ChangeLedger, Rul
 
     @Override
     public synchronized Optional<Decision> takeDecision(String jobId) {
-        return Optional.ofNullable(decisions.remove(jobId));
+        Optional<Decision> taken = Optional.ofNullable(decisions.remove(jobId));
+        taken.ifPresent(decision -> takenDecisions.put(jobId, decision));
+        return taken;
     }
 
     @Override
@@ -184,6 +188,17 @@ public final class InMemoryRunRecords implements ApprovedJobs, ChangeLedger, Rul
     }
 
     @Override
+    public synchronized String reason(String jobId) {
+        return jobReasons.get(jobId);
+    }
+
+    @Override
+    public synchronized boolean takeBackRun(String engineJobId) {
+        ApprovedJob job = jobs.get(engineJobId);
+        return job != null && takenDecisions.get(job.jobId()) == Decision.TAKE_BACK;
+    }
+
+    @Override
     public synchronized boolean moveJob(String jobId, JobStatus from, JobStatus to, String reason) {
         if (job(jobId) != from) {
             return false;
@@ -191,6 +206,7 @@ public final class InMemoryRunRecords implements ApprovedJobs, ChangeLedger, Rul
         permitted(RuleChangeTransitions.JOB, from.name(), to.name());
         jobStates.put(jobId, to);
         reasons.add(reason);
+        jobReasons.put(jobId, reason);
         return true;
     }
 

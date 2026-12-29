@@ -113,6 +113,7 @@ public final class PanoramaSimulator extends SimulatedManager {
     }
 
     private final PanBehaviour behaviour;
+    private final Map<RuleChangeRequestKind, String> scripted = new LinkedHashMap<>();
     private final Map<String, Account> accounts = new LinkedHashMap<>();
     private final Map<String, String> keys = new LinkedHashMap<>();
     private final Map<String, List<Entry>> candidate = new LinkedHashMap<>();
@@ -156,6 +157,21 @@ public final class PanoramaSimulator extends SimulatedManager {
         list(running, group, rulebase).add(entry);
         list(candidate, group, rulebase).add(entry.copy());
         return entry.uuid;
+    }
+
+    /**
+     * From now on a read of this kind is answered with success and exactly this inside {@code response}: the forms nobody
+     * has recorded, such as a blank result, no result at all, or text under unknown headings.
+     */
+    public synchronized void answers(RuleChangeRequestKind kind, String insideResponse) {
+        if (kind.changes()) {
+            throw new IllegalArgumentException("only a read can be scripted");
+        }
+        scripted.put(kind, insideResponse);
+    }
+
+    private synchronized String scripted(RuleChangeRequestKind kind) {
+        return scripted.get(kind);
     }
 
     // ---- state --------------------------------------------------------------------------------------------------
@@ -418,6 +434,10 @@ public final class PanoramaSimulator extends SimulatedManager {
         if (kind.changes() && !accounts.get(account).write()) {
             return error("16", "Unauthorized request");
         }
+        String scripted = scripted(kind);
+        if (scripted != null) {
+            return new Answer(200, "application/xml", "<response status=\"success\">" + scripted + "</response>");
+        }
         return switch (kind) {
             case PAN_SYSTEM_INFO -> success("<system><hostname>MGR-TANGO-01</hostname><model>Panorama</model>"
                     + "<sw-version>11.1.0</sw-version></system>");
@@ -551,7 +571,7 @@ public final class PanoramaSimulator extends SimulatedManager {
         return success(out.append("</summary>").toString());
     }
 
-    /** The recorded layout; with nothing pending a blank result, which is not recorded. */
+    /** The one recorded layout; with nothing pending a blank result, which is not recorded. */
     private String textSummary() {
         if (pending.isEmpty()) {
             return "";

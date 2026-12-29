@@ -432,11 +432,18 @@ public class OverviewService {
         return out;
     }
 
+    private static final java.util.regex.Pattern RULE_CHANGE_END =
+            java.util.regex.Pattern.compile("(?:STOPPED|DONE|WAITING_FOR_PERSON|CANCELLED):[A-Z][A-Z0-9_]*");
+
     static String reasonKey(String reason) {
         if (reason == null || reason.isBlank()) {
             return "no reason recorded";
         }
         String s = reason.strip();
+        // A rule change job's <state>:<code> is the cause as a whole; kept as stored, so its filter link still finds it.
+        if (RULE_CHANGE_END.matcher(s).matches()) {
+            return s;
+        }
         int colon = s.indexOf(':');
         String code = colon > 0 ? s.substring(0, colon).strip() : s;
         String detail = colon > 0 ? s.substring(colon + 1).strip() : "";

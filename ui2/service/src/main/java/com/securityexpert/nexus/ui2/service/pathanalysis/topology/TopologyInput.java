@@ -28,10 +28,21 @@ import com.securityexpert.nexus.ui2.persistence.device.inventory.InventoryRun;
  *                 is on, and then the graph is unchanged by it
  * @param fabrics ACI fabrics whose APIC was read, one routing-only unit per VRF (ACI-nodes amendment 2026-12-24,
  *                DRAFT); empty unless its own server setting is on
+ * @param loadBalancers every BIG-IP and NetScaler unit with what its stored reads say, entered or not (load balancer path
+ *                      hop contract section 1, DRAFT); {@link Optional#empty} when its server setting is off, and then
+ *                      nothing is said about load balancers
  */
 public record TopologyInput(String snapshotId, Instant builtAt, List<DeviceFacts> devices,
         List<TopologyLinkOverride> overrides, byte[] idSalt, List<ManagementVs> managementVs,
-        Map<String, Map<String, String>> interfaceNames, List<SwitchFacts> switches, List<FabricModel.Facts> fabrics) {
+        Map<String, Map<String, String>> interfaceNames, List<SwitchFacts> switches, List<FabricModel.Facts> fabrics,
+        Optional<List<LoadBalancerFacts>> loadBalancers) {
+
+    public TopologyInput(String snapshotId, Instant builtAt, List<DeviceFacts> devices, List<TopologyLinkOverride> overrides,
+            byte[] idSalt, List<ManagementVs> managementVs, Map<String, Map<String, String>> interfaceNames,
+            List<SwitchFacts> switches, List<FabricModel.Facts> fabrics) {
+        this(snapshotId, builtAt, devices, overrides, idSalt, managementVs, interfaceNames, switches, fabrics,
+                Optional.empty());
+    }
 
     public TopologyInput(String snapshotId, Instant builtAt, List<DeviceFacts> devices, List<TopologyLinkOverride> overrides,
             byte[] idSalt, List<ManagementVs> managementVs, Map<String, Map<String, String>> interfaceNames,
@@ -48,6 +59,14 @@ public record TopologyInput(String snapshotId, Instant builtAt, List<DeviceFacts
     /** Routers enter like switches, only through {@link #switches}. */
     public static final String VENDOR_CISCO_IOSXR = "cisco_iosxr";
     public static final String VENDOR_CISCO_IOS = "cisco_ios";
+
+    /** Load balancers enter only through {@link #loadBalancers}. */
+    public static final String VENDOR_F5_BIGIP = "f5_bigip";
+    public static final String VENDOR_CITRIX_ADC = "citrix_adc";
+
+    public static boolean loadBalancerVendor(String vendor) {
+        return VENDOR_F5_BIGIP.equals(vendor) || VENDOR_CITRIX_ADC.equals(vendor);
+    }
 
     public static boolean routerVendor(String vendor) {
         return VENDOR_CISCO_IOSXR.equals(vendor) || VENDOR_CISCO_IOS.equals(vendor);
@@ -131,6 +150,55 @@ public record TopologyInput(String snapshotId, Instant builtAt, List<DeviceFacts
         }
     }
 
+    /** Why a load balancer is not a node; the names are the words the map's counts use. */
+    public enum LoadBalancerRefusal {
+        /** No class of the unit was ever read completely. */
+        LB_NEVER_READ,
+        /** A class the node needs has no complete read. */
+        LB_CLASS_MISSING,
+        /** Not exactly one partition and route domain (BIG-IP), a cluster address or an unread domain (NetScaler). */
+        LB_CONTEXT_UNPROVEN
+    }
+
+    /**
+     * One routing context of a load balancer.
+     *
+     * @param context             the context label ({@code rd0}, {@code td0}), its connected and read routes, and one
+     *                            interface holding the self or subnet addresses that may be next hops
+     * @param sharedAddresses     the addresses a partner unit would hold too (BIG-IP floating self addresses, every
+     *                            NetScaler subnet address); empty when there is none or when one cannot be judged, and
+     *                            then the unit is answered alone
+     * @param configDerivedRoutes the routes are configuration, not the device's own table
+     */
+    public record LoadBalancerContext(InventoryContext context, Set<String> sharedAddresses, boolean configDerivedRoutes) {
+        public LoadBalancerContext {
+            Objects.requireNonNull(context, "context");
+            sharedAddresses = Set.copyOf(sharedAddresses);
+        }
+    }
+
+    /**
+     * One BIG-IP or NetScaler unit.
+     *
+     * @param name           the name the device list shows; never an identity
+     * @param notEntered     why the unit is not a node; empty: it is one
+     * @param missingClasses the needed classes without a complete read
+     * @param evidenceAt     the oldest read time of the needed classes; empty when the unit is not entered
+     * @param stamp          the identity of the class reads, for the inventory fingerprint; empty when nothing was read
+     */
+    public record LoadBalancerFacts(String deviceId, String vendor, Optional<String> name,
+            Optional<LoadBalancerRefusal> notEntered, List<String> missingClasses, Optional<Instant> evidenceAt, String stamp,
+            List<LoadBalancerContext> contexts) {
+        public LoadBalancerFacts {
+            Objects.requireNonNull(deviceId, "deviceId");
+            Objects.requireNonNull(vendor, "vendor");
+            Objects.requireNonNull(stamp, "stamp");
+            name = name == null ? Optional.empty() : name;
+            missingClasses = List.copyOf(missingClasses);
+            contexts = List.copyOf(contexts);
+        }
+    }
+
     public TopologyInput(String snapshotId, Instant builtAt, List<DeviceFacts> devices, List<TopologyLinkOverride> overrides,
             byte[] idSalt, List<ManagementVs> managementVs, Map<String, Map<String, String>> interfaceNames) {
         this(snapshotId, builtAt, devices, overrides, idSalt, managementVs, interfaceNames, List.of());
@@ -154,6 +222,7 @@ public record TopologyInput(String snapshotId, Instant builtAt, List<DeviceFacts
         managementVs = managementVs == null ? List.of() : List.copyOf(managementVs);
         switches = switches == null ? List.of() : List.copyOf(switches);
         fabrics = fabrics == null ? List.of() : List.copyOf(fabrics);
+        loadBalancers = loadBalancers == null ? Optional.empty() : loadBalancers.map(List::copyOf);
         interfaceNames = interfaceNames == null ? Map.of() : interfaceNames.entrySet().stream()
                 .collect(java.util.stream.Collectors.toUnmodifiableMap(Map.Entry::getKey, e -> Map.copyOf(e.getValue())));
         Objects.requireNonNull(idSalt, "idSalt");

@@ -14,6 +14,7 @@ import java.util.ArrayList;
 import java.util.HexFormat;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
@@ -27,6 +28,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.MethodSource;
 
@@ -312,6 +314,48 @@ class CpRunDriverTest {
         assertEquals(2_000, manager.running(layer).stream().filter(rule -> !rule.enabled()).count());
     }
 
+    /**
+     * Speed note 2026-12-29 (RULE_CHANGE_JOBS_SPEED_2026_12_29.md): a disable of 50 rules in five layers of one policy
+     * package sends exactly these requests. Before that note the package was read once per layer (5); now once (1). Every
+     * per-rule read, write and proof of contract section 6.2 is still there: three reads and one write per rule.
+     */
+    @Test
+    void aDisableOfFiftyRulesInFiveLayersOfOnePackageReadsThePackageOnce() {
+        List<String> layers = IntStream.rangeClosed(1, 5).mapToObj(n -> manager.layer(DOMAIN, "Speed-" + n)).toList();
+        manager.policyPackage(DOMAIN, "Standard", Stream.concat(Stream.of(layer), layers.stream())
+                .toArray(String[]::new));
+        List<ApprovedRule> approved = new ArrayList<>();
+        for (int l = 0; l < layers.size(); l++) {
+            for (int n = 1; n <= 10; n++) {
+                String name = "speed-" + (l + 1) + "-" + n;
+                approved.add(approval(DOMAIN, layers.get(l), manager.rule(layers.get(l), "Servers", name), name));
+            }
+        }
+        ApprovedJob job = new ApprovedJob("job-1", Action.DISABLE, RuleChangeVendor.CHECK_POINT, "manager-1",
+                "credential-1", new Settings(Optional.of("Disabled by job-1"), false,
+                        TestTimeouts.scaled(Duration.ofSeconds(60)), 5),
+                Optional.empty(), List.of(new ApprovedBatch(1, DOMAIN, approved)));
+        int before = manager.requests().size();
+
+        assertEquals(JobStatus.DONE, run(job));
+
+        Map<RuleChangeRequestKind, Long> sent = manager.kinds().subList(before, manager.kinds().size()).stream()
+                .filter(kind -> kind != RuleChangeRequestKind.CP_SHOW_TASK)
+                .collect(Collectors.groupingBy(kind -> kind, Collectors.counting()));
+        assertEquals(Map.of(RuleChangeRequestKind.CP_LOGIN, 2L, RuleChangeRequestKind.CP_LOGOUT, 2L,
+                RuleChangeRequestKind.CP_SHOW_PACKAGE, 1L, RuleChangeRequestKind.CP_SHOW_RULEBASE, 5L,
+                RuleChangeRequestKind.CP_SHOW_RULE, 150L, RuleChangeRequestKind.CP_DISABLE, 50L,
+                RuleChangeRequestKind.CP_PUBLISH, 1L), sent);
+        assertEquals(211L, sent.values().stream().mapToLong(Long::longValue).sum(),
+                "215 before the speed note: one package read per layer");
+        for (ApprovedRule rule : approved) {
+            assertEquals(RuleStatus.PROVEN, records.rule("job-1", 1, rule.uid()), rule.name());
+        }
+        for (String uid : layers) {
+            assertTrue(manager.running(uid).stream().noneMatch(CheckPointSimulator.Rule::enabled));
+        }
+    }
+
     // ---- what is skipped ------------------------------------------------------------------------------------------
 
     @Test
@@ -457,6 +501,7 @@ class CpRunDriverTest {
         assertEquals(JobStatus.STOPPED, run(innerJob("job-1", Action.DISABLE, Optional.empty(), inner.get(0))));
 
         assertEquals("LAYER_NOT_IN_PACKAGE", lastReason());
+        assertEquals("STOPPED:LAYER_NOT_IN_PACKAGE", leases.reason);
         assertEquals(List.of(), changing());
         assertEquals(List.of(true, true, true), innerEnabled());
     }
@@ -469,6 +514,8 @@ class CpRunDriverTest {
         assertEquals(JobStatus.STOPPED, run(innerJob("job-1", Action.DISABLE, Optional.empty(), inner.get(0))));
 
         assertEquals("INLINE_LAYER_CALLER_SEVERAL", lastReason());
+        assertEquals(JobState.FAILED, leases.state);
+        assertEquals("STOPPED:INLINE_LAYER_CALLER_SEVERAL", leases.reason);
         assertEquals(List.of(), changing());
         assertEquals(List.of(true, true, true), innerEnabled());
     }
@@ -539,11 +586,11 @@ class CpRunDriverTest {
         assertEquals(JobState.EXECUTING, leases.state);
         assertEquals(JobStatus.DONE, records.job("job-1"));
         int sent = manager.requests().size();
-        records.leftExecuting.add(new LeftExecuting("engine-1", 1, records.job("job-1"), false));
+        records.leftExecuting.add(new LeftExecuting("engine-1", 1, records.job("job-1"), false, "DONE", false));
 
         executor().settleLeftExecuting();
 
-        assertEquals("COMPLETED DONE", records.ended.get("engine-1"));
+        assertEquals("COMPLETED DONE:DONE", records.ended.get("engine-1"));
         assertEquals(sent, manager.requests().size());
     }
 
@@ -551,13 +598,13 @@ class CpRunDriverTest {
     @EnumSource(JobStatus.class)
     void onlyAnEndedOrWaitingRuleChangeJobEndsAnEngineJobLeftExecuting(JobStatus status) {
         String expected = switch (status) {
-            case DONE -> "COMPLETED DONE";
+            case DONE -> "COMPLETED DONE:SOME_CODE";
             case UNCLEAR -> "OUTCOME_UNKNOWN UNCLEAR";
-            case STOPPED, CANCELLED -> "FAILED " + status.name();
-            case WAITING_FOR_PERSON -> "COMPLETED WAITING_FOR_PERSON";
+            case STOPPED, CANCELLED -> "FAILED " + status.name() + ":SOME_CODE";
+            case WAITING_FOR_PERSON -> "COMPLETED WAITING_FOR_PERSON:SOME_CODE";
             case DRAFT, CHECKED, APPROVED, RUNNING -> null;
         };
-        records.leftExecuting.add(new LeftExecuting("engine-1", 1, status, false));
+        records.leftExecuting.add(new LeftExecuting("engine-1", 1, status, false, "SOME_CODE", false));
 
         executor().settleLeftExecuting();
 
@@ -565,9 +612,26 @@ class CpRunDriverTest {
         assertEquals(List.of(), manager.requests());
     }
 
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', value = {
+            "STOPPED            | MANAGER_WARNED       | true  | FAILED STOPPED:MANAGER_WARNED",
+            "STOPPED            | PLAN_CHANGED         | false | FAILED STOPPED:PLAN_CHANGED",
+            "STOPPED            | TAKEN_BACK           | true  | COMPLETED TAKEN_BACK",
+            "STOPPED            | not a code word      | false | FAILED STOPPED",
+            "WAITING_FOR_PERSON | CANDIDATE_DIFFERS    | true  | FAILED STOPPED:CANDIDATE_DIFFERS",
+            "WAITING_FOR_PERSON | NOTHING_TO_TAKE_BACK | true  | COMPLETED WAITING_FOR_PERSON:NOTHING_TO_TAKE_BACK",
+            "UNCLEAR            | PUBLISH_UNCLEAR      | true  | OUTCOME_UNKNOWN UNCLEAR"})
+    void anEngineJobSettledLaterSaysWhy(JobStatus status, String code, boolean takeBack, String expected) {
+        records.leftExecuting.add(new LeftExecuting("engine-1", 1, status, false, code, takeBack));
+
+        executor().settleLeftExecuting();
+
+        assertEquals(expected, records.ended.get("engine-1"));
+    }
+
     @Test
     void aComparisonLeftExecutingIsEndedAsFailed() {
-        records.leftExecuting.add(new LeftExecuting("engine-1", 1, JobStatus.UNCLEAR, true));
+        records.leftExecuting.add(new LeftExecuting("engine-1", 1, JobStatus.UNCLEAR, true, "SOME_CODE", false));
 
         executor().settleLeftExecuting();
 
@@ -914,6 +978,9 @@ class CpRunDriverTest {
             assertEquals(decision == Decision.TAKE_BACK ? "TAKEN_BACK" : "BATCH_SESSION_IS_GONE", lastReason());
             assertEquals(changes, changing().size(), "nothing that changes is sent");
             assertEquals(prepared.before(), manager.running(layer));
+            assertEquals(decision == Decision.TAKE_BACK ? JobState.COMPLETED : JobState.OUTCOME_UNKNOWN,
+                    leases.state);
+            assertEquals(decision == Decision.TAKE_BACK ? "TAKEN_BACK" : "UNCLEAR", leases.reason);
         }
     }
 
