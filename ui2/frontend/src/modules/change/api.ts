@@ -163,6 +163,8 @@ export interface RuleJobWrite {
   readonly objects: readonly { readonly name: string; readonly type: string; readonly value: string; readonly state: string; readonly note: string | null; readonly usedName?: string | null }[];
   readonly label: { readonly comment: string; readonly changed: boolean; readonly state: string; readonly note: string | null } | null;
   readonly warnings: readonly { readonly code: string; readonly text: string }[];
+  /** Panorama only: what the rehearsal of this order has to show, each line proven or open. */
+  readonly rehearsalFacts?: readonly { readonly lines: string; readonly words: string; readonly proven: boolean }[];
 }
 
 const JOBS = "/api/v2/change/rule-jobs";

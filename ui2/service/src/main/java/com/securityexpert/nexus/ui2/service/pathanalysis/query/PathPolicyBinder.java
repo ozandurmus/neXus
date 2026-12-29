@@ -41,9 +41,11 @@ import com.securityexpert.nexus.ui2.service.policy.PolicyLookup;
  * as installed on it is bound, and the hop says so ({@link InstalledPolicy}, PO 2026-12-28); otherwise the unit is
  * ambiguous. The list is read at most once per query and only then.</p>
  *
- * <p>Staleness (§5): a snapshot collected more than {@link #MAX_POLICY_AGE} before the query, with an unreadable
+ * <p>Staleness (§5): a snapshot last read, or confirmed unchanged by a completed collection
+ * ({@link PathPolicyCatalog#confirmedUnchanged}), more than {@link #MAX_POLICY_AGE} before the query, with an unreadable
  * collection time, or whose matching target is {@code OUT_OF_SYNC}, is bound {@code stale}: the hop is
- * {@code UNKNOWN (STALE_OR_OUT_OF_SYNC_POLICY)} and the last-known evaluation is context only.</p>
+ * {@code UNKNOWN (STALE_OR_OUT_OF_SYNC_POLICY)} and the last-known evaluation is context only. The hop's collection time
+ * stays the time of the read.</p>
  *
  * <p>Prepared per-device rule views are kept in a small bounded cache keyed by policy, device, context, serial and
  * binding rows, valid only while the policy parse cache hands out the same snapshot instance and the stored expiring
@@ -201,7 +203,9 @@ public final class PathPolicyBinder {
         boolean outOfSync = snapshot.metadata().targets().stream()
                 .anyMatch(t -> deviceId.equals(t.deviceId()) && context.equals(t.context())
                         && "OUT_OF_SYNC".equals(t.syncStatus()));
-        boolean stale = outOfSync || collectedAt.isEmpty() || collectedAt.get().plus(MAX_POLICY_AGE).isBefore(now);
+        boolean stale = outOfSync || collectedAt.isEmpty() || collectedAt.get().plus(MAX_POLICY_AGE).isBefore(now)
+                // Read too long ago: current only when a completed collection confirmed it unchanged within the limit.
+                && catalog.confirmedUnchanged(policyId).filter(at -> !at.plus(MAX_POLICY_AGE).isBefore(now)).isEmpty();
         return new HopPolicySource.Bound(prepare(policyId, snapshot, device, binding, now, horizon, cluster.of(snapshot), reading), collectedAt, stale, tie,
                 catalog.notDelivered(policyId),
                 installed.map(chosen -> new HopPolicySource.InstalledOfSeveral(chosen.listCollectedAt())));

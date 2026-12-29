@@ -1391,6 +1391,13 @@ public final class PolicyQueryService {
     public boolean notDelivered(String policyId) {
         return repository.delivery(policyId).map(PolicySnapshotRepository.Delivery::notDelivered).orElse(false);
     }
+    /** By policy id: when a completed collection last confirmed a stored policy unchanged without reading it again. */
+    public Map<String, java.time.Instant> confirmedUnchanged() {
+        return repository.confirmedUnchanged();
+    }
+    public Optional<java.time.Instant> confirmedUnchanged(String policyId) {
+        return repository.confirmedUnchanged(policyId);
+    }
     /** How many stored policies their manager no longer delivers. */
     public long notDeliveredCount() {
         return repository.delivery().values().stream().filter(PolicySnapshotRepository.Delivery::notDelivered).count();

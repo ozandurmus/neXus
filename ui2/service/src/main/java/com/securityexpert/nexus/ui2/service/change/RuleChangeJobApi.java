@@ -184,10 +184,15 @@ public final class RuleChangeJobApi {
      * The order of a job that writes new rules. Every new rule goes directly above the narrowed rule ({@code anchorNumber},
      * {@code anchorName}). {@code rehearsal}: discarded instead of published. {@code realRunAllowed}: a rehearsal of this
      * same order ended DONE and proves every fact it depends on; else {@code realRunBlockedBy} says which is open.
+     * {@code rehearsalFacts}: on Palo Alto, each thing the rehearsal has to show and whether it did; else empty.
      */
     public record WriteView(boolean rehearsal, boolean realRunAllowed, List<String> realRunBlockedBy, String requestNumber, String layer,
             Integer anchorNumber, String anchorName, int changes, List<WriteRule> rules, List<WriteObject> objects,
-            WriteLabel label, List<WriteWarning> warnings) {
+            WriteLabel label, List<WriteWarning> warnings, List<RehearsalFact> rehearsalFacts) {
+    }
+
+    /** One thing a Palo Alto rehearsal has to show: the request lines it proves, in words, and whether it is proven. */
+    public record RehearsalFact(String lines, String words, boolean proven) {
     }
 
     /** {@code digest} and {@code ruleCount}: what the person saw and typed. {@code reason}: 5 to 500 characters. */

@@ -23,6 +23,8 @@ import com.securityexpert.nexus.ui2.persistence.ipam.IpamNetworkRepository;
 import com.securityexpert.nexus.ui2.persistence.policy.RuleChangeJobRepository;
 import com.securityexpert.nexus.ui2.persistence.rulechange.ProtectedSiteSettingsRepository;
 import com.securityexpert.nexus.ui2.platform.rulechange.PanRuleWriting;
+import com.securityexpert.nexus.ui2.policy.PanRehearsalFacts;
+import com.securityexpert.nexus.ui2.policy.RehearsalProof;
 import com.securityexpert.nexus.ui2.policy.PolicySnapshot;
 import com.securityexpert.nexus.ui2.policy.RuleChangeDigest;
 import com.securityexpert.nexus.ui2.service.privacy.TopologyNamePseudonymizer;
@@ -437,9 +439,28 @@ public final class RuleChangeJobService {
         // While the Palo Alto real run is off, that is what keeps it shut, not a fact of a rehearsal.
         List<String> open = "PAN".equals(part.vendor()) && !PanRuleWriting.REAL_RUN_SWITCHED_ON
                 ? List.of(PanRuleWriting.REAL_RUN_OFF_WORDS)
-                : RuleChangeWriteService.openFacts(jobs, part.managerId(), order.header().layer(),
-                        order.header().requestLines(), order.header().planJson());
-        return view.write(order, plan(order), open);
+                : RuleChangeWriteService.openFacts(jobs, "PAN".equals(part.vendor()), part.managerId(),
+                        order.header().layer(), order.header().requestLines(), order.header().planJson());
+        return view.write(order, plan(order), open, "PAN".equals(part.vendor())
+                ? rehearsalFacts(stored.job().jobId(), part.managerId(), order) : List.of());
+    }
+
+    /**
+     * Each thing a Palo Alto rehearsal has to show for this order and whether it did: by this job's own run when it is a
+     * rehearsal that recorded anything, else by the newest finished rehearsal of the same order.
+     */
+    private List<RuleChangeJobApi.RehearsalFact> rehearsalFacts(String jobId, String managerId,
+            RuleChangeJobRepository.Write order) {
+        var ordered = RuleChangeWriteService.ordered(order.header().planJson()).orElse(null);
+        if (ordered == null) return List.of();
+        Map<String, String> own = order.rehearsal() ? jobs.rehearsalFacts(jobId) : Map.of();
+        Map<String, String> seen = !own.isEmpty() ? own
+                : jobs.rehearsal(managerId, order.header().layer(), order.header().requestLines(),
+                        order.header().planJson()).map(RehearsalProof.Rehearsal::facts).orElse(Map.of());
+        return PanRehearsalFacts.needed(ordered.write()).stream()
+                .map(fact -> new RuleChangeJobApi.RehearsalFact(fact.lines(), fact.words(),
+                        "YES".equals(seen.get(fact.key()))))
+                .toList();
     }
 
     /** Null when the job is a delete over a list. The write job's plan says what the items are. */

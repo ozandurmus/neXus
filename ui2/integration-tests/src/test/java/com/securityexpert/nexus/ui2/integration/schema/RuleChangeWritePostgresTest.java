@@ -127,17 +127,26 @@ class RuleChangeWritePostgresTest {
 
             records.cancel(id, ACTOR);
             assertEquals("CANCELLED", records.find(id).orElseThrow().job().state());
+
+            // No refusal by a number (V496): an order of more than 100 changes is stored.
+            String large = UUID.randomUUID().toString();
+            create(records, large, false, 150);
+            assertEquals(150, records.findWrite(large).orElseThrow().header().changeCount());
         }
     }
 
     private static void create(RuleChangeJobRepository records, String id, boolean rehearsal) {
+        create(records, id, rehearsal, 2);
+    }
+
+    private static void create(RuleChangeJobRepository records, String id, boolean rehearsal, int changes) {
         String at = Instant.now().truncatedTo(ChronoUnit.SECONDS).toString();
         var job = new RuleChangeJobRepository.Job(id, "Write rules OCO123456", "WRITE", "CHECKED", 1, null, null, List.of(),
                 0, 100, "", "GO_ON", 30, 1, null, "a".repeat(64), 0, 2, 1, "[]", at, at, at, null);
         var part = new RuleChangeJobRepository.Part(1, "policy-1", "CP", "mgr-1", "manager", "domain-one", "standard", at,
                 true, "UNKNOWN");
         var header = new RuleChangeJobRepository.WriteHeader("OCO123456", "EXACT", "layer-net", "uid-anchor", "wide-rule",
-                "b".repeat(64), "TO-NARROW", 2, List.of("rule_change_c1", "rule_change_w3", "rule_change_w8"),
+                "b".repeat(64), "TO-NARROW", changes, List.of("rule_change_c1", "rule_change_w3", "rule_change_w8"),
                 plan(rehearsal, 1));
         var items = List.of(
                 new RuleChangeJobRepository.WriteItem(1, "OBJECT", "H_192.0.2.10", "W3",

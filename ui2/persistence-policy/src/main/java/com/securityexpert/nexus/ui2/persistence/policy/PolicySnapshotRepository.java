@@ -440,6 +440,43 @@ public final class PolicySnapshotRepository {
         });
         return read == null ? java.util.Map.of() : read;
     }
+    /**
+     * By policy id: the last time a completed collection confirmed a stored Check Point policy unchanged without reading it
+     * again. A changed-only run that finds a domain's published session unchanged republishes the stored snapshot, whose
+     * {@code collected_at} stays the time of the last full read; its domain row ({@code cp_policy_domain_run} REUSED, complete)
+     * is the confirmation. A policy has one only when that row's job ended {@code COMPLETED} and no full read of the domain
+     * ({@code COLLECTED}) began after the stored row's time: such a read would have replaced the row, so one that did not
+     * (the package is gone, or its snapshot was held back) leaves nothing to confirm. A failed or cancelled job, a run that
+     * did not reach the domain and every other vendor (they have no reuse: each collection reads in full) confirm nothing.
+     */
+    public java.util.Map<String, java.time.Instant> confirmedUnchanged() { return confirmedRows(""); }
+    /** As above for one policy; empty when nothing confirms it. */
+    public Optional<java.time.Instant> confirmedUnchanged(String policyId) {
+        return policyId.isEmpty() ? Optional.empty() : Optional.ofNullable(confirmedRows(policyId).get(policyId));
+    }
+    private java.util.Map<String, java.time.Instant> confirmedRows(String policyId) {
+        java.util.Map<String, java.time.Instant> read = transactions.inTransaction(db -> {
+            var out = new java.util.HashMap<String, java.time.Instant>();
+            db.fetch("""
+                select s.policy_id, to_char(max(d.attempted_at) at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') as confirmed
+                from policy_snapshot s
+                join cp_policy_domain_run d on d.source_id = s.metadata->>'sourceId' and d.domain_ref = s.metadata->>'containerId'
+                    and d.status = 'REUSED' and d.complete and d.attempted_at > s.collected_at
+                join jobs j on j.job_id = d.job_id and j.state = 'COMPLETED'
+                where s.metadata->>'vendor' = 'CP' and ({0} = '' or s.policy_id = {0})
+                    and not exists (select 1 from cp_policy_domain_run f where f.source_id = d.source_id
+                        and f.domain_ref = d.domain_ref and f.status = 'COLLECTED' and f.attempted_at > s.collected_at)
+                group by s.policy_id
+                """, policyId).forEach(row -> {
+                    // A row without the answer's column confirms nothing.
+                    if (row.field("confirmed") == null) return;
+                    String at = row.get("confirmed", String.class);
+                    if (at != null) out.put(row.get("policy_id", String.class), java.time.Instant.parse(at));
+                });
+            return out;
+        });
+        return read == null ? java.util.Map.of() : read;
+    }
     /** Rule count of the stored snapshot and whether it has every rule; empty when none is stored. */
     public record RuleFacts(int rules, boolean ruleComplete) {}
     public Optional<RuleFacts> ruleFacts(String policyId) {

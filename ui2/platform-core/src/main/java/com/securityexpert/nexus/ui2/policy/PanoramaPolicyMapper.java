@@ -572,6 +572,11 @@ public final class PanoramaPolicyMapper {
     static final Map<String, List<String>> PREDEFINED_SERVICES = Map.of(
             "service-http", List.of("protocol/tcp/port: 80,8080"),
             "service-https", List.of("protocol/tcp/port: 443"));
+    /** The TCP ports of a predefined service of that list, comma separated; empty for any other name. */
+    public static Optional<String> predefinedServiceTcpPorts(String name) {
+        return Optional.ofNullable(PREDEFINED_SERVICES.get(name))
+                .map(values -> values.get(0).substring("protocol/tcp/port: ".length()));
+    }
     private static String family(String type) {
         return switch (type) {
             case "address-group" -> "address"; case "service-group" -> "service";

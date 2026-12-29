@@ -3,7 +3,8 @@
 ## Status
 
 `FROZEN -- PO APPROVED 2026-12-29`, for exactly the lines of section 8 and no other. Amended 2026-12-29 (sections 5.2
-and 10: uncommitted work and the day number); where the amendment differs from the older text, the amendment counts.
+and 10: uncommitted work and the day number; section 10: predefined services and the other numbers); where the amendment
+differs from the older text, the amendment counts.
 
 Authority: `AGENTS.md`, amendment of 2026-12-27 (rule writing); `PO_DECISION_RECORD_2026_12_29_PAN_RULE_WRITING_REQUESTS.md`
 (RATIFIED). Until then it was a draft; the request texts are those the Product Owner approved, unchanged.
@@ -332,3 +333,21 @@ Both were answered on 2026-12-29; see the amendment at the end of this section. 
    by this document.
 2. **Uncommitted work on Panorama.** The decision holds for writing new rules; section 5.2 has the sentence and what it
    replaces.
+
+### Amendment 2026-12-29: predefined services
+
+The Product Owner approved this sentence on 2026-12-29 ("Evet, onaylıyorum"):
+
+> In a Palo Alto rule writing job, when no object of the same name exists in any scope that was read, `service-http` counts
+> as TCP 80 and 8080 and `service-https` as TCP 443.
+
+The two values are the fixed list the product already holds from the vendor's documentation
+(`PanoramaPolicyMapper.PREDEFINED_SERVICES`, PAN-OS 11.1, "Policy Objects"). An object of the same name read from any scope
+wins over the list. No other predefined name is added and no request line changes.
+
+### Amendment 2026-12-29: numbers warn
+
+The number of new rules one job writes (the setting, 3 while nothing is stored) and more than 100 changes in one commit
+warn before approval and refuse nothing, like the day number (the Product Owner's standing decision, quoted in
+`RULE_CHANGE_JOBS_CONTRACT_V2_2026_12_27`, amendment 2026-12-29). What a rehearsal has to show before a real run is listed
+per request line in `PanRehearsalFacts`; the service, the change program and the job page read the same list.

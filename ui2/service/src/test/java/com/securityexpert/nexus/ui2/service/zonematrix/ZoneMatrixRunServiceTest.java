@@ -539,6 +539,31 @@ class ZoneMatrixRunServiceTest {
     }
 
     @Test
+    void theStoredSummaryCountsNoPolicyAsStaleForAgeWhenACompletedCollectionConfirmedIt() {
+        var m = new Matrix();
+        Map<String, Instant> confirmed = new LinkedHashMap<>();
+        var catalog = new ZoneMatrixService.InventoryPolicyCatalog() {
+            @Override public List<Map<String, Object>> catalogViews() {
+                return List.of(Map.of("id", POLICY, "vendor", "CP", "name", "policy-synthetic",
+                        "collectedAt", NOW.minus(Duration.ofHours(72)).toString()));
+            }
+            @Override public Optional<PolicySnapshot> find(String policyId) { return Optional.empty(); }
+            @Override public Map<String, com.securityexpert.nexus.ui2.service.policy.ClusterMemberBounds.Bound> memberBounds(
+                    PolicySnapshot snapshot) {
+                return Map.of();
+            }
+            @Override public Map<String, Instant> confirmedUnchanged() { return confirmed; }
+        };
+        var service = service(m, new FakeRuns(), catalog, Duration.ofMinutes(5), new DirectExecutor(),
+                ZoneMatrixRunService.newWatchdog());
+        var age = ZoneMatrixStaleness.Reason.SNAPSHOT_OLDER_THAN_THRESHOLD;
+
+        assertTrue(service.storedSummary().policies().get(0).staleness().reasons().contains(age));
+        confirmed.put(POLICY, NOW.minus(Duration.ofHours(1)));
+        assertFalse(service.storedSummary().policies().get(0).staleness().reasons().contains(age));
+    }
+
+    @Test
     void zm39_heapCeilingExceededDuringEvaluationEndsRunFailedWithoutFindings() {
         var m = new Matrix();
         m.snapshots.put(POLICY, snapshot(POLICY));

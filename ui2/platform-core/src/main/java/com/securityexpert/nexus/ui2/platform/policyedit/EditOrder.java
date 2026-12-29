@@ -13,7 +13,7 @@ import java.util.Set;
  */
 public record EditOrder(String managerId, String targetId, Basis basis, Origin origin, List<EditOperation> operations) {
 
-    public static final int MAX_OPERATIONS = 500;
+    public static final int LARGE_ORDER_OPERATIONS = 500;
 
     public enum Basis {
         NARROWING;
@@ -41,9 +41,6 @@ public record EditOrder(String managerId, String targetId, Basis basis, Origin o
         Checks.present(origin, "origin");
         if (operations == null || operations.isEmpty()) {
             throw new EditRefusedException(EditRefusal.NO_OPERATIONS, "operations");
-        }
-        if (operations.size() > MAX_OPERATIONS) {
-            throw new EditRefusedException(EditRefusal.TOO_MANY_OPERATIONS, "operations");
         }
         operations.forEach(operation -> Checks.present(operation, "operations"));
         operations = List.copyOf(operations);

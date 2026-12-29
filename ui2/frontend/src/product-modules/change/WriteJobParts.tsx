@@ -55,6 +55,25 @@ const cellSx = { verticalAlign: "top", overflowWrap: "anywhere" } as const;
 const Heads = ({ names }: { readonly names: readonly string[] }) =>
   <TableHead><TableRow>{names.map((name) => <TableCell key={name}>{name}</TableCell>)}</TableRow></TableHead>;
 
+/** Panorama: what a rehearsal of this order has to show before a real run, each line proven or open. */
+function RehearsalFacts({ facts }: { readonly facts: NonNullable<RuleJobWrite["rehearsalFacts"]> }) {
+  return <>
+    <Typography component="h4" variant="subtitle2">Rehearsal facts ({facts.filter((fact) => fact.proven).length} of {facts.length} proven)</Typography>
+    <Box sx={{ overflow: "auto", maxHeight: 440 }}>
+      <Table size="small" stickyHeader aria-label="Rehearsal facts">
+        <Heads names={["Request line", "What the rehearsal has to show", "State"]} />
+        <TableBody>
+          {facts.map((fact) => (
+            <TableRow key={fact.words}>
+              {[fact.lines, fact.words, fact.proven ? "Proven" : "Open"].map((value, n) => <TableCell key={n} sx={cellSx}>{value}</TableCell>)}
+            </TableRow>
+          ))}
+        </TableBody>
+      </Table>
+    </Box>
+  </>;
+}
+
 /** The order as it is stored: the new rules with their place and cells, the new objects and the label. */
 export function WriteOrder({ order, paloAlto }: { readonly order: RuleJobWrite; readonly paloAlto?: boolean }) {
   const there = order.rules.filter((rule) => rule.state === "SKIPPED").length;
@@ -119,6 +138,7 @@ export function WriteOrder({ order, paloAlto }: { readonly order: RuleJobWrite; 
             : `The label already stands in the comment of ${old}.`}
         </Typography>
       )}
+      {order.rehearsalFacts?.length ? <RehearsalFacts facts={order.rehearsalFacts} /> : null}
     </Card>
   );
 }

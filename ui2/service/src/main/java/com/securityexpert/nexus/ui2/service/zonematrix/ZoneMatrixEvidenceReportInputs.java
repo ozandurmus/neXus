@@ -395,7 +395,8 @@ public final class ZoneMatrixEvidenceReportInputs {
         ZoneMatrixRunRepository.Run complete = p.latestCompleteRun();
         RunState lastRunState = p.latestRun() == null ? null : runState(p.latestRun().state());
         PolicyStaleness staleness = ZoneMatrixStaleness.assess(new PolicyInput(p.policyId(), p.collectedAt(),
-                lastRunState, complete == null ? null : complete.versionId(), activeVersionId), now, threshold);
+                lastRunState, complete == null ? null : complete.versionId(), activeVersionId,
+                p.staleness().confirmedAt()), now, threshold);
         String container = labels.containerName(p.containerName());
         String policy = labels.policyName(p.policyName());
         if (container != null && !container.isBlank()) {
