@@ -25,7 +25,8 @@ public final class SimXml {
     /** The root element; throws {@link IllegalArgumentException} for anything that is not well-formed XML. */
     public static Element parse(String xml) {
         try {
-            DocumentBuilderFactory factory = DocumentBuilderFactory.newInstance();
+            // The JDK's own factory: newInstance() would search the whole test class path for another one on every call.
+            DocumentBuilderFactory factory = DocumentBuilderFactory.newDefaultInstance();
             factory.setFeature("http://apache.org/xml/features/disallow-doctype-decl", true);
             factory.setExpandEntityReferences(false);
             DocumentBuilder builder = factory.newDocumentBuilder();

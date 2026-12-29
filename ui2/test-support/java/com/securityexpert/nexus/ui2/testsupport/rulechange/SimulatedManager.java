@@ -1,5 +1,6 @@
 package com.securityexpert.nexus.ui2.testsupport.rulechange;
 
+import java.io.BufferedInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
@@ -65,7 +66,9 @@ public abstract class SimulatedManager implements AutoCloseable {
     private final Map<Integer, List<Runnable>> before = new LinkedHashMap<>();
     private final Map<Integer, List<Runnable>> after = new LinkedHashMap<>();
     private final Map<String, List<Runnable>> beforeKind = new LinkedHashMap<>();
-    private volatile SimCertificate certificate = SimCertificate.generate();
+    /** A new simulator shows certificate 0; each change takes the next number, so it is never one shown here before. */
+    private int certificateNumber;
+    private volatile SimCertificate certificate = SimCertificate.of(0);
     private volatile boolean keepConnections;
     private final AtomicInteger accepted = new AtomicInteger();
     private int counter;
@@ -99,8 +102,8 @@ public abstract class SimulatedManager implements AutoCloseable {
     }
 
     /** From the next handshake on, another certificate is shown on the same port. */
-    public void presentOtherCertificate() {
-        certificate = SimCertificate.generate();
+    public synchronized void presentOtherCertificate() {
+        certificate = SimCertificate.of(++certificateNumber);
     }
 
     /** As a real manager: a connection serves further requests. */
@@ -244,9 +247,13 @@ public abstract class SimulatedManager implements AutoCloseable {
         try (Socket raw = plain;
                 SSLSocket socket = (SSLSocket) shown.serverContext().getSocketFactory().createSocket(raw, null, true)) {
             socket.setSoTimeout(30_000);
+            // No answer waits for the client's delayed acknowledgement of an earlier packet (some 40 ms a request).
+            raw.setTcpNoDelay(true);
+            // Buffered for the whole connection: the header block is read byte by byte.
+            InputStream in = new BufferedInputStream(socket.getInputStream());
             boolean kept;
             do {
-                Http http = read(socket.getInputStream());
+                Http http = read(in);
                 if (http == null) {
                     return;
                 }
@@ -263,9 +270,12 @@ public abstract class SimulatedManager implements AutoCloseable {
                 String top = "HTTP/1.1 " + answer.status() + " Simulated\r\nContent-Type: " + answer.contentType()
                         + "\r\nConnection: " + (kept ? "keep-alive" : "close") + "\r\nContent-Length: " + body.length
                         + "\r\n\r\n";
+                // Header and body in one write, so a short answer leaves as one TLS record.
+                ByteArrayOutputStream whole = new ByteArrayOutputStream();
+                whole.writeBytes(top.getBytes(StandardCharsets.ISO_8859_1));
+                whole.writeBytes(body);
                 OutputStream out = socket.getOutputStream();
-                out.write(top.getBytes(StandardCharsets.ISO_8859_1));
-                out.write(body);
+                out.write(whole.toByteArray());
                 out.flush();
             } while (kept);
         } catch (IOException refusedOrGone) {
