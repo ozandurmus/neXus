@@ -169,10 +169,13 @@ public record TopologyInput(String snapshotId, Instant builtAt, List<DeviceFacts
      *                            NetScaler subnet address); empty when there is none or when one cannot be judged, and
      *                            then the unit is answered alone
      * @param configDerivedRoutes the routes are configuration, not the device's own table
+     * @param rules               the stored rows the hop rules read
      */
-    public record LoadBalancerContext(InventoryContext context, Set<String> sharedAddresses, boolean configDerivedRoutes) {
+    public record LoadBalancerContext(InventoryContext context, Set<String> sharedAddresses, boolean configDerivedRoutes,
+            LoadBalancerRows rules) {
         public LoadBalancerContext {
             Objects.requireNonNull(context, "context");
+            Objects.requireNonNull(rules, "rules");
             sharedAddresses = Set.copyOf(sharedAddresses);
         }
     }

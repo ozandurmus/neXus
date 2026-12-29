@@ -54,10 +54,16 @@ public final class RuleChangeJobApi {
     /**
      * {@code action}: {@code DISABLE} or {@code DELETE}. {@code lines}: one rule UID, rule name or {@code #number} each.
      * {@code candidateId}: the chosen policy. {@code listMadeAt}: date or UTC instant the list was made; left out, traffic
-     * since the list is not evaluated.
+     * since the list is not evaluated. {@code leaveOutProtected} (only on a change): true takes the rules of protected
+     * sites out of the job and leaves everything else as it is; the other fields are then not read.
      */
     public record JobRequest(String name, String action, List<String> lines, String candidateId, String listMadeAt,
-            SettingsRequest settings) {
+            SettingsRequest settings, Boolean leaveOutProtected) {
+
+        public JobRequest(String name, String action, List<String> lines, String candidateId, String listMadeAt,
+                SettingsRequest settings) {
+            this(name, action, lines, candidateId, listMadeAt, settings, null);
+        }
     }
 
     /** {@code warningClass}: one of the words of {@link JobView#warnings()}; {@code ticked}: its rules join the job. */
@@ -94,7 +100,15 @@ public final class RuleChangeJobApi {
     public record ItemView(int line, String text, String kind, String result, String reason, Integer duplicateOf,
             Integer partNo, String uid, String name, String layer, String rulebase, Integer position, Boolean enabled,
             String action, Cell source, Cell destination, Cell service, Long hits, String lastHit, String hitsCollectedAt,
-            List<String> alsoInPolicies, String contentDigest, List<String> warnings, boolean selected) {
+            List<String> alsoInPolicies, String contentDigest, List<String> warnings, boolean selected,
+            List<ProtectedSiteView> protectedSites) {
+    }
+
+    /**
+     * Why a rule carries PROTECTED_SITE_NETWORK. {@code cell}: SOURCE or DESTINATION. {@code location} null: an extra
+     * network of the settings. Empty for the replay viewer.
+     */
+    public record ProtectedSiteView(String cell, String object, String network, String location) {
     }
 
     /** A policy that holds lines of the list, for the person to choose. */

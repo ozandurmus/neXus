@@ -18,9 +18,9 @@ import com.securityexpert.nexus.ui2.persistence.topology.TopologySourceRepositor
 
 /**
  * {@link LoadBalancerTopologyReads} on PostgreSQL. {@link #classes} is one query over the class records. {@link #read}
- * is, in one transaction, that query plus one query each on {@code ts_address} (two roles), {@code ts_route} (three
- * requests), {@code ts_lb_setting} (rows with a cluster address word) and {@code ts_route_domain}, for all devices at
- * once.
+ * is, in one transaction, that query plus one query each on {@code ts_address} (three roles), {@code ts_route} (three
+ * requests), {@code ts_lb_setting} (the cluster address word and the {@code N15} row), {@code ts_route_domain},
+ * {@code ts_virtual_server} and {@code ts_backend}, for all devices at once.
  */
 public final class JooqLoadBalancerTopologyReads implements LoadBalancerTopologyReads {
 
@@ -53,11 +53,16 @@ public final class JooqLoadBalancerTopologyReads implements LoadBalancerTopology
             String in = "device_id in (" + String.join(",", Collections.nCopies(deviceIds.size(), "?")) + ")";
 
             Map<String, List<OwnAddress>> addresses = new LinkedHashMap<>();
-            for (Record r : db.fetch("select device_id, host(address) as host, masklen(address) as prefix_length, td, floating "
-                    + "from ts_address where role in ('LB_SELF', 'LB_SNIP') and " + in
+            for (Record r : db.fetch("select device_id, host(address) as host, masklen(address) as prefix_length, td, floating, "
+                    + "vlan_key from ts_address where role in ('LB_SELF', 'LB_SNIP') and " + in
                     + " order by device_id, request_id, row_no", ids)) {
                 add(addresses, r, new OwnAddress(r.get("host", String.class), r.get("prefix_length", Integer.class),
-                        r.get("td", Integer.class), r.get("floating", String.class)));
+                        r.get("td", Integer.class), r.get("floating", String.class), r.get("vlan_key", String.class)));
+            }
+            Map<String, List<VirtualAddress>> virtualAddresses = new LinkedHashMap<>();
+            for (Record r : db.fetch("select device_id, host(address) as host, td from ts_address where role = 'LB_VIP' and "
+                    + "address is not null and " + in + " order by device_id, request_id, row_no", ids)) {
+                add(virtualAddresses, r, new VirtualAddress(r.get("host", String.class), r.get("td", Integer.class)));
             }
             Map<String, List<RouteRow>> routes = new LinkedHashMap<>();
             for (Record r : db.fetch("select t.device_id, t.request_id, cast(t.destination as text) as destination, "
@@ -74,6 +79,43 @@ public final class JooqLoadBalancerTopologyReads implements LoadBalancerTopology
                     + "and " + in + " order by device_id, request_id, row_no", ids)) {
                 add(cluster, r, r.get("cluster_address", String.class));
             }
+            Map<String, List<ForwardingSetting>> settings = new LinkedHashMap<>();
+            for (Record r : db.fetch("select device_id, use_source_ip, layer3_mode from ts_lb_setting where request_id = 'N15' "
+                    + "and " + in + " order by device_id, request_id, row_no", ids)) {
+                add(settings, r, new ForwardingSetting(r.get("use_source_ip", String.class),
+                        r.get("layer3_mode", String.class)));
+            }
+            Map<String, List<VirtualServerRow>> servers = new LinkedHashMap<>();
+            for (Record r : db.fetch("select device_id, request_id, kind, td, host(address) as address, "
+                    + "host(ip_pattern) as ip_pattern, host(ip_mask) as ip_mask, address_range, port, service_type, "
+                    + "cast(source_network as text) as source_network, enabled, vlan_mode, vlan_keys, source_translation, "
+                    + "rules_present, policies_present, address_any, port_any, mask_any, source_any, unmodelled_setting "
+                    + "from ts_virtual_server where " + in + " order by device_id, request_id, row_no", ids)) {
+                String[] vlans = r.get("vlan_keys", String[].class);
+                add(servers, r, new VirtualServerRow(Request.valueOf(r.get("request_id", String.class)),
+                        r.get("kind", String.class), r.get("td", Integer.class), r.get("address", String.class),
+                        r.get("ip_pattern", String.class), r.get("ip_mask", String.class),
+                        r.get("address_range", Integer.class), r.get("port", Integer.class),
+                        r.get("service_type", String.class), r.get("source_network", String.class),
+                        r.get("enabled", String.class), r.get("vlan_mode", String.class),
+                        vlans == null ? null : List.of(vlans), r.get("source_translation", String.class),
+                        r.get("rules_present", String.class), r.get("policies_present", String.class),
+                        r.get("address_any", String.class), r.get("port_any", String.class),
+                        r.get("mask_any", String.class), r.get("source_any", String.class),
+                        r.get("unmodelled_setting", String.class)));
+            }
+            // A member without an address takes its server object's; a server object without one leaves it unknown.
+            Map<String, List<ServiceRow>> services = new LinkedHashMap<>();
+            for (Record r : db.fetch("select m.device_id, host(coalesce(m.address, s.address)) as address, m.port, "
+                    + "coalesce(m.td, g.td, s.td) as td, g.service_type from ts_backend m "
+                    + "left join ts_backend_group g on g.device_id = m.device_id and g.group_key = m.group_key "
+                    + "left join ts_backend s on s.device_id = m.device_id and s.entry_kind = 'SERVER' "
+                    + "and s.real_server_key = m.real_server_key where m.entry_kind = 'MEMBER' "
+                    + "and m.request_id in ('N12b', 'N12c') and m." + in
+                    + " order by m.device_id, m.request_id, m.row_no", ids)) {
+                add(services, r, new ServiceRow(r.get("td", Integer.class), r.get("address", String.class),
+                        r.get("port", Integer.class), r.get("service_type", String.class)));
+            }
             Map<String, List<Integer>> domains = new LinkedHashMap<>();
             for (Record r : db.fetch("select device_id, td from ts_route_domain where " + in
                     + " order by device_id, request_id, row_no", ids)) {
@@ -83,7 +125,9 @@ public final class JooqLoadBalancerTopologyReads implements LoadBalancerTopology
             Map<String, Unit> out = new LinkedHashMap<>();
             classes.forEach((deviceId, read) -> out.put(deviceId, new Unit(read,
                     addresses.getOrDefault(deviceId, List.of()), routes.getOrDefault(deviceId, List.of()),
-                    cluster.getOrDefault(deviceId, List.of()), domains.getOrDefault(deviceId, List.of()))));
+                    cluster.getOrDefault(deviceId, List.of()), domains.getOrDefault(deviceId, List.of()),
+                    servers.getOrDefault(deviceId, List.of()), services.getOrDefault(deviceId, List.of()),
+                    virtualAddresses.getOrDefault(deviceId, List.of()), settings.getOrDefault(deviceId, List.of()))));
             return out;
         });
     }

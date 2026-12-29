@@ -149,9 +149,12 @@ public final class TopologyGraph {
             int nextHopAddressesHeldByTwo, int answeredTogether) {
     }
 
-    public record LoadBalancers(List<LoadBalancerPair> pairs, LoadBalancerCounts counts) {
+    /** {@code rows}: by node id, what the hop rules read of each load balancer node. */
+    public record LoadBalancers(List<LoadBalancerPair> pairs, LoadBalancerCounts counts,
+            Map<String, LoadBalancerRows> rows) {
         public LoadBalancers {
             pairs = List.copyOf(pairs);
+            rows = Map.copyOf(rows);
         }
     }
 
@@ -335,6 +338,11 @@ public final class TopologyGraph {
     /** Empty when the load balancer setting is off. */
     public Optional<LoadBalancerCounts> loadBalancerCounts() {
         return loadBalancers.map(LoadBalancers::counts);
+    }
+
+    /** The stored rows of a load balancer node; empty for any other node. */
+    public Optional<LoadBalancerRows> loadBalancerRows(String nodeId) {
+        return loadBalancers.map(l -> l.rows().get(nodeId));
     }
 
     /** The pair a unit is answered together in; empty for every unit that is answered alone. */

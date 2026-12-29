@@ -35,7 +35,8 @@ import com.securityexpert.nexus.ui2.worker.inventory.InventoryRequest;
  * Bounded concurrency of 1 (CURRENT_STATE "concurrency budget stays at 1
  * per vendor") -- this class claims and fully runs one job to completion
  * before ever claiming another, by construction (no thread pool, no
- * concurrent {@link #claimAndExecuteOnce}).
+ * concurrent {@link #claimAndExecuteOnce}). The policy program runs one such
+ * loop per kind of policy read ({@link #policyLoopCapabilities}).
  */
 public final class WorkerClaimLoop {
 
@@ -112,6 +113,22 @@ public final class WorkerClaimLoop {
                 .filter(id -> policyFallback || !List.of("cp_policy_collect", "pan_policy_collect").contains(id))
                 .filter(id -> backupFallback || !BACKUP_CAPABILITY_IDS.contains(id))
                 .toList();
+    }
+    /**
+     * What each claim loop of the policy program takes (PO 2026-12-29). With {@code panOwnQueue} one loop takes only
+     * Check Point reads and the other only Panorama reads: a Panorama read no longer waits behind a Check Point read, and
+     * two reads of one kind never run side by side. Without it, or with nothing to claim (the general fallback): one loop.
+     */
+    public static List<List<String>> policyLoopCapabilities(boolean panOwnQueue, boolean fallback) {
+        List<String> capabilities = claimCapabilities("policy", fallback);
+        if (!panOwnQueue || capabilities.isEmpty()) return List.of(capabilities);
+        return capabilities.stream().map(List::of).toList();
+    }
+    /** Narrows this loop to part of what its role claims; it can never add a job type to it. */
+    public WorkerClaimLoop claimingOnly(List<String> capabilities) {
+        if (!eligibleCapabilityIds.containsAll(capabilities)) throw new IllegalArgumentException("CAPABILITY_OUTSIDE_ROLE");
+        eligibleCapabilityIds = List.copyOf(capabilities);
+        return this;
     }
     public WorkerClaimLoop withRole(String role, boolean policyFallback) {
         eligibleCapabilityIds = claimCapabilities(role, policyFallback);

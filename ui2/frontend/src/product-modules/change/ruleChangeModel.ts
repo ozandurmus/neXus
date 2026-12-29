@@ -1,7 +1,7 @@
 /** Rule changes: the words and the small calculations of the screens (design RULE_CHANGE_JOBS_DESIGN_2026_12_26.md). */
 import type { ApiError } from "../../auth/apiClient";
 import { RULE_JOB_MAX_LINES, RULE_JOB_WARN_LINES } from "../../contracts/ruleJobHandover";
-import type { RuleJobCell, RuleJobEstimate, RuleJobItem, RuleWarningClass } from "../../modules/change/api";
+import type { RuleJobCell, RuleJobEstimate, RuleJobItem, RuleProtectedSite, RuleWarningClass } from "../../modules/change/api";
 
 export const MAX_LINES = RULE_JOB_MAX_LINES;
 export const WARN_LINES = RULE_JOB_WARN_LINES;
@@ -46,6 +46,25 @@ export function resultText(item: RuleJobItem): string {
   return `${word}${detail ? `: ${detail}` : ""}${tick}`;
 }
 
+/** The rules of a job that "Leave out" takes away: those that would be changed or could be ticked. */
+export const protectedRules = (items: readonly RuleJobItem[]) => items.filter((i) => i.partNo !== null
+  && i.warnings.includes("PROTECTED_SITE_NETWORK") && (i.result === "WILL_CHANGE" || i.result === "NEEDS_A_LOOK"));
+
+export const leaveOutLabel = (count: number) => `Leave out the ${count} ${count === 1 ? "rule" : "rules"} of protected sites`;
+
+/** The approval panel's one line about rules of protected sites; null when the job holds none. */
+export function protectedApprovalLine(items: readonly RuleJobItem[]): string | null {
+  const rules = protectedRules(items);
+  const selected = rules.filter((i) => i.selected).length;
+  const left = rules.length - selected;
+  const words = (n: number, how: string) => `${n} ${n === 1 ? "rule" : "rules"} of protected sites ${n === 1 ? "is" : "are"} ${how}`;
+  const parts = [selected ? words(selected, "selected on purpose") : "", left ? words(left, "not selected") : ""].filter(Boolean);
+  return parts.length ? `Warning: ${parts.join("; ")}.` : null;
+}
+
+export const protectedSiteText = (site: RuleProtectedSite) =>
+  `${site.cell === "SOURCE" ? "source" : "destination"} ${site.object} is in ${site.network} (${site.location ?? "extra network"})`;
+
 export const WARNING_WORDS: Readonly<Record<RuleWarningClass, { readonly title: string; readonly sentence: string }>> = {
   BLOCKING: { title: "Blocking rule", sentence: "These rules block or reject traffic, so changing them can let that traffic through." },
   SHARED: { title: "Shared rule", sentence: "These rules are used by several policies, so the change reaches every one of them." },
@@ -53,6 +72,7 @@ export const WARNING_WORDS: Readonly<Record<RuleWarningClass, { readonly title: 
   TRAFFIC_SINCE_LIST: { title: "Traffic since the list", sentence: "Traffic has matched these rules since the list was made, and that traffic may stop." },
   STILL_ENABLED: { title: "Still enabled", sentence: "These rules are still enabled, so deleting them takes effect without having been tried by disabling first." },
   STATE_NOT_KNOWN: { title: "State not known", sentence: "The stored policy does not say whether these rules are enabled; check them on the manager." },
+  PROTECTED_SITE_NETWORK: { title: "Protected site network", sentence: "These rules hold a network of a protected site. A standby site has no hits while it is passive, and its rules are still needed." },
 };
 
 /** `count` objects and at most the names that came; a capped or withheld list says so. */
@@ -99,6 +119,8 @@ const ERRORS: Readonly<Record<string, string>> = {
   ACTION_NOT_SUPPORTED: "Choose Disable or Delete.", TIME_NOT_READABLE: "That date or time cannot be read.",
   JOB_NOT_FOUND: "This job does not exist.", JOB_CANCELLED: "This job is cancelled.",
   CHANGED_MEANWHILE: "Someone else changed this job. Reload the page.",
+  PROTECTED_SITES_NOT_READABLE: "The protected sites could not be read, so the rules were not checked. Try again.",
+  ONLY_PROTECTED_RULES: "Every rule of this job is of a protected site, so nothing would be left. Cancel the job instead.",
   NOT_CHECKED: "This job is not waiting for an approval. Reload the page.",
   NO_RULE_SELECTED: "No rule is selected. Tick a kind of rule or prepare a new job.",
   COUNT_DOES_NOT_MATCH: "The typed number is not the number of rules of this job. Reload and type it again.",

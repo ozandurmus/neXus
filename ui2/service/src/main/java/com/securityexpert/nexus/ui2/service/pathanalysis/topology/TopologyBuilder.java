@@ -146,6 +146,7 @@ public final class TopologyBuilder {
         /** Node id -> what a load balancer unit would share with a partner. */
         private final Map<String, PairKey> pairKeys = new LinkedHashMap<>();
         private List<TopologyGraph.LoadBalancerPair> pairs = List.of();
+        private final Map<String, LoadBalancerRows> loadBalancerRows = new LinkedHashMap<>();
         /** "network|next hop" that exactly two load balancers hold -> whether the two are answered together. */
         private final Map<String, Boolean> heldByTwo = new TreeMap<>();
 
@@ -242,7 +243,7 @@ public final class TopologyBuilder {
                     .withHeldApart(heldApart);
             return input.loadBalancers().isEmpty() ? graph
                     : graph.withLoadBalancers(new TopologyGraph.LoadBalancers(pairs,
-                            loadBalancerCounts(input.loadBalancers().get())));
+                            loadBalancerCounts(input.loadBalancers().get()), loadBalancerRows));
         }
 
         /** Counts only: no address, name or network is written. */
@@ -427,6 +428,7 @@ public final class TopologyBuilder {
                 nodesByKey.put(nodeKey, node);
                 nodesById.put(nodeId, node);
                 nodeKeyOf.put(nodeId, nodeKey);
+                loadBalancerRows.put(nodeId, unit.rules());
                 if (!unit.sharedAddresses().isEmpty()) {
                     pairKeys.put(nodeId, new PairKey(facts.vendor(), context.context(), unit.sharedAddresses(), connected));
                 }

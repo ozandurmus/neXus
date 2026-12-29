@@ -23,8 +23,12 @@ import com.securityexpert.nexus.ui2.persistence.JooqTransactionBoundary;
 import com.securityexpert.nexus.ui2.persistence.topology.JooqLoadBalancerTopologyReads;
 import com.securityexpert.nexus.ui2.persistence.topology.JooqTopologySourceRepository;
 import com.securityexpert.nexus.ui2.persistence.topology.LoadBalancerTopologyReads;
+import com.securityexpert.nexus.ui2.persistence.topology.LoadBalancerTopologyReads.ForwardingSetting;
 import com.securityexpert.nexus.ui2.persistence.topology.LoadBalancerTopologyReads.OwnAddress;
 import com.securityexpert.nexus.ui2.persistence.topology.LoadBalancerTopologyReads.RouteRow;
+import com.securityexpert.nexus.ui2.persistence.topology.LoadBalancerTopologyReads.ServiceRow;
+import com.securityexpert.nexus.ui2.persistence.topology.LoadBalancerTopologyReads.VirtualAddress;
+import com.securityexpert.nexus.ui2.persistence.topology.LoadBalancerTopologyReads.VirtualServerRow;
 import com.securityexpert.nexus.ui2.persistence.topology.TopologyNameSealer;
 import com.securityexpert.nexus.ui2.persistence.topology.TopologyNameSealer.Namespace;
 import com.securityexpert.nexus.ui2.persistence.topology.TopologyRow;
@@ -103,11 +107,21 @@ class LoadBalancerTopologyReadsTest {
                 ok(Request.S6, 1, new TopologyRow.DeviceTableRoute(0, "198.51.100.0/25", "IP", "192.0.2.1")));
 
         String netscaler = device("citrix_adc");
+        var pool = SEALER.seal(Namespace.SERVICE_GROUP, "synthetic-pool").key();
+        var real = SEALER.seal(Namespace.REAL_SERVER, "synthetic-real-server").key();
         run(netscaler, SourceKind.CITRIX_ADC,
                 ok(Request.N5, 2, new TopologyRow.Address("LB_SNIP", null, "192.0.2.12/29", 0, null),
                         new TopologyRow.Address("LB_VIP", null, "192.0.2.13/29", 0, null),
                         new TopologyRow.LbSetting(null, null, null, "no")),
-                ok(Request.N7, 1, new TopologyRow.Route(null, 0, "0.0.0.0/0", "IP", "192.0.2.9", null)));
+                ok(Request.N7, 1, new TopologyRow.Route(null, 0, "0.0.0.0/0", "IP", "192.0.2.9", null)),
+                ok(Request.N9, 1, new TopologyRow.VirtualServer(SEALER.seal(Namespace.VIRTUAL_SERVER, "synthetic-server"),
+                        "LB", 0, "203.0.113.20", null, null, 1, 443, "SSL", null, "yes", "no", "no", "no", "no")),
+                ok(Request.N12b, 2, new TopologyRow.Backend("MEMBER", pool, real, null, 8443, null, null),
+                        new TopologyRow.Backend("MEMBER", pool, null, "203.0.113.31", 80, null, null)),
+                ok(Request.N12a, 1, new TopologyRow.BackendGroup("SERVICE_GROUP",
+                        SEALER.seal(Namespace.SERVICE_GROUP, "synthetic-pool"), 0, "HTTP", null)),
+                ok(Request.N12d, 1, new TopologyRow.Backend("SERVER", null, real, "203.0.113.30", null, 0, "no")),
+                ok(Request.N15, 1, new TopologyRow.LbSetting("yes", "yes", "no", null)));
         String unread = device("f5_bigip");
 
         Map<String, LoadBalancerTopologyReads.Unit> units = reads.read(List.of(f5, netscaler, unread));
@@ -115,7 +129,8 @@ class LoadBalancerTopologyReadsTest {
 
         LoadBalancerTopologyReads.Unit big = units.get(f5);
         assertEquals(1, big.classes().get(Request.S2).objectCount());
-        assertEquals(List.of(new OwnAddress("192.0.2.5", 29, 0, "yes"), new OwnAddress(null, null, null, "unknown")),
+        assertEquals(List.of(new OwnAddress("192.0.2.5", 29, 0, "yes", vlan.hex()),
+                new OwnAddress(null, null, null, "unknown")),
                 big.addresses());
         assertEquals(List.of(new RouteRow(Request.S6, "198.51.100.0/25", "IP", "192.0.2.1", 0)), big.routes(),
                 "with a device table the configured routes are not read");
@@ -125,6 +140,14 @@ class LoadBalancerTopologyReadsTest {
         assertEquals(List.of(new OwnAddress("192.0.2.12", 29, 0, null)), ns.addresses(), "no virtual address");
         assertEquals(List.of(new RouteRow(Request.N7, "0.0.0.0/0", "IP", "192.0.2.9", 0)), ns.routes());
         assertEquals(List.of("no"), ns.clusterAddress());
+        assertEquals(List.of(new VirtualAddress("192.0.2.13", 0)), ns.virtualAddresses());
+        assertEquals(List.of(new ForwardingSetting("yes", "no")), ns.settings());
+        VirtualServerRow vserver = ns.virtualServers().get(0);
+        assertEquals("203.0.113.20", vserver.address());
+        assertEquals(443, vserver.port());
+        assertEquals("SSL", vserver.serviceType());
+        assertEquals(Set.of(new ServiceRow(0, "203.0.113.30", 8443, "HTTP"), new ServiceRow(0, "203.0.113.31", 80, "HTTP")),
+                Set.copyOf(ns.services()), "a member without an address takes its server object's");
 
         assertEquals(big.classes(), reads.classes(List.of(f5)).get(f5));
         assertEquals(Map.of(), reads.classes(List.of(unread)));
