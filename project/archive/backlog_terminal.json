@@ -1062,6 +1062,33 @@
       "priority": "P1",
       "target": "OVERVIEW_ATTENTION_LIST_DESIGN rule 27; PO priority 3",
       "note": ""
+    },
+    {
+      "id": "splunk_rule_log_query",
+      "category": "policy",
+      "title": "Ask Splunk for the traffic of one rule from the Narrow this rule from a log panel (connection card first, then the search; Check Point first)",
+      "status": "automated_validated",
+      "priority": "P1",
+      "target": "",
+      "note": ""
+    },
+    {
+      "id": "policy_insights_p3__i10_cp_caveat_ui",
+      "category": "policy",
+      "title": "S7: CP Unused (I10) silent-zero and retention caveats UI",
+      "status": "automated_validated",
+      "priority": "P1",
+      "target": "",
+      "note": ""
+    },
+    {
+      "id": "policy_rule_decisions",
+      "category": "policy",
+      "title": "Policy insights: one decision per rule (what to do, why, how much it opens)",
+      "status": "automated_validated",
+      "priority": "P1",
+      "target": "docs/design/PO_DECISION_RECORD_2026_12_26_RULE_DECISIONS.md",
+      "note": ""
     }
   ]
 }
