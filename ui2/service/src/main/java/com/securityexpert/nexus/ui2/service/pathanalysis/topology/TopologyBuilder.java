@@ -898,7 +898,19 @@ public final class TopologyBuilder {
             Set<Ipv4Prefix> memberOnly = new TreeSet<>();
             Set<Ipv4Prefix> otherContext = new TreeSet<>();
             Set<Ipv4Prefix> noRouter = new TreeSet<>();
+            Set<String> listed = new TreeSet<>();
+            Set<String> tunnels = new TreeSet<>();
+            Set<String> addressed = new TreeSet<>();
             for (TopologyInput.DeviceFacts d : collected) {
+                contextOf(d, context).ifPresent(c -> c.interfaces().forEach(i -> {
+                    listed.add(i.name());
+                    if (InventoryInterface.KIND_TUNNEL.equals(i.kind())) {
+                        tunnels.add(i.name());
+                    }
+                    if (i.addresses().stream().anyMatch(a -> InventoryAddress.FAMILY_IPV4.equals(a.family()))) {
+                        addressed.add(i.name());
+                    }
+                }));
                 for (InventoryContext ctx : d.latestRun().get().contexts()) {
                     for (InventoryInterface iface : ctx.interfaces()) {
                         boolean here = ctx.context().equals(context)
@@ -928,14 +940,17 @@ public final class TopologyBuilder {
                 }
             }
             return new RouteGaps.Evidence(
-                    routes.isEmpty() ? Optional.of(whyNoRoutes(checkPoint, context, table, collected, routingMember))
-                            : Optional.empty(),
+                    routes.isEmpty() ? Optional.of(whyNoRoutes(checkPoint, context, table, collected, routingMember,
+                            !addressed.isEmpty())) : Optional.empty(),
                     List.copyOf(memberOnly), List.copyOf(otherContext), List.copyOf(noRouter), interfacesWithAddress,
-                    interfacesPrefixUnknown);
+                    interfacesPrefixUnknown, listed,
+                    tunnels.stream().filter(t -> !addressed.contains(t)).collect(java.util.stream.Collectors.toSet()),
+                    connectedNetworks(routes));
         }
 
         private static RouteGaps.UnitReason whyNoRoutes(boolean checkPoint, String context, Optional<String> table,
-                List<TopologyInput.DeviceFacts> collected, Optional<TopologyInput.DeviceFacts> routingMember) {
+                List<TopologyInput.DeviceFacts> collected, Optional<TopologyInput.DeviceFacts> routingMember,
+                boolean contextHasAddress) {
             boolean aMemberHoldsThem = collected.stream().anyMatch(d -> contextOf(d, context)
                     .filter(c -> !routesOf(c, table, checkPoint).isEmpty()).isPresent());
             if (aMemberHoldsThem) {
@@ -945,9 +960,21 @@ public final class TopologyBuilder {
             if (collected.stream().anyMatch(d -> contextOf(d, context).filter(c -> !c.routes().isEmpty()).isPresent())) {
                 return RouteGaps.UnitReason.ROUTES_IN_OTHER_TABLE;
             }
-            return collected.stream().flatMap(d -> d.latestRun().get().contexts().stream())
-                    .anyMatch(c -> !c.routes().isEmpty()) ? RouteGaps.UnitReason.NO_ROUTE_FOR_CONTEXT
-                            : RouteGaps.UnitReason.NO_ROUTE_READ;
+            if (collected.stream().flatMap(d -> d.latestRun().get().contexts().stream()).allMatch(c -> c.routes().isEmpty())) {
+                return RouteGaps.UnitReason.NO_ROUTE_READ;
+            }
+            return contextHasAddress ? RouteGaps.UnitReason.NO_ROUTE_FOR_CONTEXT : RouteGaps.UnitReason.NO_ADDRESS_IN_CONTEXT;
+        }
+
+        private static Map<String, List<Ipv4Prefix>> connectedNetworks(List<InventoryRoute> routes) {
+            Map<String, List<Ipv4Prefix>> out = new TreeMap<>();
+            for (InventoryRoute r : routes) {
+                if (isConnected(r) && r.interfaceName().isPresent()) {
+                    Ipv4Prefix.parse(r.destination()).ifPresent(
+                            p -> out.computeIfAbsent(r.interfaceName().get(), k -> new ArrayList<>()).add(p));
+                }
+            }
+            return out;
         }
 
         /**

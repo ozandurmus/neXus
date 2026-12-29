@@ -737,11 +737,13 @@ public final class InventoryCapabilityExecutor {
 
         // PM-3: a virtual router maps to a vsys through its own interfaces' `fwd` (this
         // virtual router) and `vsys` leaves; a virtual router spanning more than one vsys is
-        // shown under each, one with no interface at all is shown under `physical`.
+        // shown under each, one with no interface in any vsys (none at all, or only unassigned
+        // `vsys` 0 ones, which are stored under `physical`) is shown under `physical`.
         Map<String, java.util.Set<String>> virtualRouterToVsys = new LinkedHashMap<>();
         parsedInterfaces.interfaceNameToVirtualRouter().forEach((interfaceName, virtualRouter) -> {
             String vsys = parsedInterfaces.interfaceNameToVsys().get(interfaceName);
-            if (vsys != null) {
+            // A value that is no vsys ("0") names no context of its own: keyed by it, the routes were never stored.
+            if (isValidPanVsys(vsys)) {
                 virtualRouterToVsys.computeIfAbsent(virtualRouter, key -> new java.util.LinkedHashSet<>()).add(vsys);
             }
         });

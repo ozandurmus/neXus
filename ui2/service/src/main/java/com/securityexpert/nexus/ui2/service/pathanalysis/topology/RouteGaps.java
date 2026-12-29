@@ -26,6 +26,11 @@ public final class RouteGaps {
         NO_ROUTE_READ,
         /** The members' reads hold routes for another context (VSID or vsys), none for this unit's context. */
         NO_ROUTE_FOR_CONTEXT,
+        /**
+         * As above, and no member's read holds an IPv4 address on any interface of this context (physical ports only,
+         * for one), so nothing read says there is anything to route here.
+         */
+        NO_ADDRESS_IN_CONTEXT,
         /** The reads hold routes for this context, none in the routing table this unit is routed by. */
         ROUTES_IN_OTHER_TABLE,
         /** A cluster without exactly one proven active member, while a member's read does hold the routes. */
@@ -47,6 +52,15 @@ public final class RouteGaps {
         INTERFACE_WITHOUT_VIRTUAL_ROUTER,
         /** The route's interface has an address whose prefix could not be determined, so it was not attached. */
         INTERFACE_PREFIX_UNKNOWN,
+        /**
+         * No address was read on the interface the route names, while the unit's own connected route on that interface
+         * covers the next hop: the network is known from the route table only, so nothing is attached.
+         */
+        NETWORK_ONLY_IN_ROUTE_TABLE,
+        /** No member's read of this context lists the interface the route names. */
+        INTERFACE_NOT_IN_READ,
+        /** The route's interface is a tunnel with no IPv4 address read; a tunnel may have none. */
+        TUNNEL_WITHOUT_ADDRESS,
         /** No IPv4 address was read on the interface the route names. */
         INTERFACE_ADDRESS_NOT_READ,
         /** The route names no interface and the unit has no attached network at all. */
@@ -60,16 +74,23 @@ public final class RouteGaps {
      * What the builder saw of one firewall unit, kept for the two questions above.
      *
      * @param withoutRoutes empty when the unit has routes
+     * @param listedInterfaces every interface any member's read lists for the unit's context
+     * @param tunnelsWithoutAddress those of them that are tunnels with no IPv4 address on any member
+     * @param connectedNetworks the unit's own connected routes, by the interface each names
      */
     record Evidence(Optional<UnitReason> withoutRoutes, List<Ipv4Prefix> memberNetworks,
             List<Ipv4Prefix> otherContextNetworks, List<Ipv4Prefix> noRouterNetworks, Set<String> interfacesWithAddress,
-            Set<String> interfacesPrefixUnknown) {
+            Set<String> interfacesPrefixUnknown, Set<String> listedInterfaces, Set<String> tunnelsWithoutAddress,
+            Map<String, List<Ipv4Prefix>> connectedNetworks) {
         Evidence {
             memberNetworks = List.copyOf(memberNetworks);
             otherContextNetworks = List.copyOf(otherContextNetworks);
             noRouterNetworks = List.copyOf(noRouterNetworks);
             interfacesWithAddress = Set.copyOf(interfacesWithAddress);
             interfacesPrefixUnknown = Set.copyOf(interfacesPrefixUnknown);
+            listedInterfaces = Set.copyOf(listedInterfaces);
+            tunnelsWithoutAddress = Set.copyOf(tunnelsWithoutAddress);
+            connectedNetworks = Map.copyOf(connectedNetworks);
         }
     }
 
@@ -146,10 +167,21 @@ public final class RouteGaps {
             return RouteReason.INTERFACE_PREFIX_UNKNOWN;
         }
         if (named.isPresent() && !e.interfacesWithAddress().contains(named.get())) {
-            return RouteReason.INTERFACE_ADDRESS_NOT_READ;
+            return withoutAddress(e, named.get(), address);
         }
         return hasNetwork.apply(nodeId) ? RouteReason.NEXT_HOP_OUTSIDE_NETWORKS
                 : named.isEmpty() ? RouteReason.NO_ATTACHED_NETWORK : RouteReason.UNKNOWN;
+    }
+
+    private static RouteReason withoutAddress(Evidence e, String interfaceName, long nextHop) {
+        if (contains(e.connectedNetworks().getOrDefault(interfaceName, List.of()), nextHop)) {
+            return RouteReason.NETWORK_ONLY_IN_ROUTE_TABLE;
+        }
+        if (!e.listedInterfaces().contains(interfaceName)) {
+            return RouteReason.INTERFACE_NOT_IN_READ;
+        }
+        return e.tunnelsWithoutAddress().contains(interfaceName) ? RouteReason.TUNNEL_WITHOUT_ADDRESS
+                : RouteReason.INTERFACE_ADDRESS_NOT_READ;
     }
 
     private static boolean contains(List<Ipv4Prefix> networks, long address) {
