@@ -244,6 +244,71 @@ public final class PanRunDriver implements VendorDriver {
             releaseOwnLock(batch);
         }
 
+        /**
+         * 6.1, the lock an ended job left: a listed lock of this job is removed once; one the list does not show is removed
+         * once all the same, as the removal takes only the signed-in account's lock of this device group. So it is not sent
+         * while the list shows a lock of that account on the group with another text.
+         */
+        @Override
+        public boolean releaseLeftLock(ApprovedBatch batch) {
+            String group = batch.targetName();
+            signIn();
+            List<PanLock> before = locks(group, false);
+            boolean listed = before.stream().anyMatch(lock -> own(lock, group));
+            if (!listed && before.stream().anyMatch(lock -> otherText(lock) && covers(lock, group))) {
+                frame.note("not released: the list shows a configuration lock of this job's account with another text on "
+                        + "the device group and the removal would take that one away; nothing was sent");
+                return false;
+            }
+            frame.note(listed ? "this job's lock is listed: the removal is sent once"
+                    : "this job's lock is not in the list of configuration locks: the removal is sent once for the device "
+                            + "group without the lock being listed");
+            Reply<Void> reply = frame.change(key(batch, "", Step.LOCK_REMOVE, false), "remove our configuration lock",
+                    group, () -> reply(client.removeConfigLock(session, group)), ignored -> "");
+            if (reply instanceof Reply.NotSent<Void> notSent) {
+                frame.note("not released: the removal was not sent (" + notSent.reason() + "); the lock may still stand");
+                return false;
+            }
+            String answered = switch (reply) {
+                case Reply.Accepted<Void> accepted -> "the manager accepted the removal";
+                case Reply.Refused<Void> refused -> "the manager refused the removal, code " + refused.code();
+                default -> "the removal had no clear answer";
+            };
+            Reply<List<PanLock>> read = frame.followUp("ask for configuration locks", "",
+                    () -> shaped("configuration lock list", client.configLocks(session)));
+            if (!(read instanceof Reply.Accepted<List<PanLock>> after)) {
+                frame.note("unknown: " + answered + " and the lock list could not be read again; look at the manager");
+                return false;
+            }
+            if (after.value().stream().anyMatch(lock -> own(lock, group))) {
+                frame.note("still listed: " + answered + " and this job's lock is still in the list; look at the manager");
+                return false;
+            }
+            if (reply instanceof Reply.Accepted<Void>) {
+                frame.note("released: " + answered + " and the list does not show the lock"
+                        + (listed ? "" : " (it was not listed before the removal either)"));
+                return true;
+            }
+            if (reply instanceof Reply.Refused<Void>) {
+                frame.note("was not there: the list does not show this job's lock and " + answered
+                        + "; if commits are still refused there, look at the manager");
+                return listed;
+            }
+            if (listed) {
+                frame.settled();
+                frame.note("released: " + answered + ", and the list showed the lock before and does not show it now");
+                return true;
+            }
+            frame.note("unknown: " + answered + " and the lock was not listed before; look at the manager");
+            return false;
+        }
+
+        /** A lock of the job's account that carries a text, and not the job's. */
+        private boolean otherText(PanLock lock) {
+            return lock.holder().equals(session.account())
+                    && lock.comment().map(text -> !text.strip().equals(lockText)).orElse(false);
+        }
+
         // ---- 6.3 ------------------------------------------------------------------------------------------------
 
         @Override

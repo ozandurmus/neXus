@@ -282,6 +282,89 @@ class RuleChangeRunPostgresTest {
         }
     }
 
+    @Test
+    void theLockAnEndedJobLeftIsReleasedByOneAuditedDecisionAndOneKindOfLedgerRow() throws Exception {
+        try (var fixture = Ui2PostgresFixture.createAndMigrate("rule_change_release")) {
+            RuleChangeJobPostgresTest.storePolicy(fixture);
+            TransactionBoundary app = new JooqTransactionBoundary(DSL.using(fixture.appDataSource(), SQLDialect.POSTGRES));
+            TransactionBoundary change = changeLogin(fixture);
+            var records = new RuleChangeJobRepository(app);
+            var runs = new RuleChangeRunRepository(app);
+            var snapshots = new PolicySnapshotRepository(app);
+            var names = new TopologyNamePseudonymizer(new byte[32]);
+            var jobs = new RuleChangeJobService(records, new PolicyRuleIndexRepository(app),
+                    () -> snapshots.delivery().entrySet().stream()
+                            .collect(Collectors.toMap(Map.Entry::getKey, e -> e.getValue().status())),
+                    id -> snapshots.find(id).map(RuleChangeJobPostgresTest::parse), names);
+            var copies = new RuleChangeCopyStore(app, ArtefactStoreCipher.fromBase64Key(
+                    Base64.getEncoder().encodeToString(random(32))));
+            var day = service(jobs, records, runs, app, copies, names, DAY);
+            var night = service(jobs, records, runs, app, copies, names, NIGHT);
+            var run = new RuleChangeRunRepository(change);
+            String credential = credential(fixture);
+            var job = jobs.create(request("lock left", "uid-web"), ACTOR);
+            String id = job.jobId();
+            night.approve(id, approve(job, 1, credential), ACTOR);
+            endEngineJob(fixture, night.run(id, false).engineJobId());
+            assertTrue(run.moveJob(id, "APPROVED", "RUNNING", "STARTED", RUNNER));
+            run.complete(run.intent(id, 1, "", "LOCK_ADD", false, 0, "a".repeat(64)), "ACCEPTED", "");
+            var other = jobs.create(request("other", "uid-db"), ACTOR);
+            // The synthetic policy is a Check Point one; the release is Palo Alto's, so this job's part says so.
+            try (Connection db = fixture.adminDatabaseConnection(); Statement st = db.createStatement()) {
+                st.execute("set session_replication_role = replica");
+                assertEquals(1, st.executeUpdate("update rule_change_part set vendor = 'PAN' where job_id = '" + id + "'"));
+            }
+            assertFalse(night.run(id, false).lockMayStand(), "a running job is not ended");
+            var release = new RuleChangeJobApi.DecisionRequest("RELEASE_LOCK", "commits are refused there", false);
+            refused("DECISION_NOT_POSSIBLE", () -> night.decide(id, release, ACTOR));
+            run.setBatch(id, 1, "WRITING");
+            run.setBatch(id, 1, "STOPPED");
+            assertTrue(run.moveJob(id, "RUNNING", "STOPPED", "STOPPED", RUNNER));
+            assertTrue(night.run(id, false).lockMayStand());
+            assertEquals(List.of(), night.run(id, false).decisions(), "the offered decisions stay as they were");
+            // An ended job records no removal unless a person asked for it.
+            assertThrows(RuntimeException.class, () -> run.intent(id, 1, "", "LOCK_REMOVE", false, 1, "b".repeat(64)));
+
+            refused("REASON_REQUIRED", () -> night.decide(id,
+                    new RuleChangeJobApi.DecisionRequest("RELEASE_LOCK", null, false), ACTOR));
+            refused("BUSINESS_HOURS_CONFIRM_REQUIRED", () -> day.decide(id, release, ACTOR));
+            night.approve(other.jobId(), approve(other, 1, credential), ACTOR);
+            endEngineJob(fixture, night.run(other.jobId(), false).engineJobId());
+            assertTrue(run.moveJob(other.jobId(), "APPROVED", "RUNNING", "STARTED", RUNNER));
+            assertTrue(run.anotherJobAtWork(id));
+            refused("MANAGER_BUSY", () -> night.decide(id, release, ACTOR));
+            assertTrue(run.moveJob(other.jobId(), "RUNNING", "STOPPED", "STOPPED", RUNNER));
+            assertFalse(run.anotherJobAtWork(id));
+
+            night.decide(id, release, ACTOR);
+            refused("DECISION_PENDING", () -> night.decide(id, release, ACTOR));
+            assertEquals("STOPPED", run.job(id).orElseThrow().state());
+            String engineJob = decisionEngineJob(fixture, id);
+            assertEquals("RELEASE_LOCK", run.decisionOfEngineJob(engineJob).orElseThrow());
+            var runtime = new ModuleRuntimeRepository(change);
+            String worker = "change-" + UUID.randomUUID();
+            assertTrue(runtime.heartbeat("change", worker));
+            var leases = new JooqJobLeaseDao(change, new JobWindowPolicy(Clock.fixed(NIGHT, ZoneOffset.UTC), 360));
+            assertEquals(engineJob, leases.claimNext(worker, List.of("rule_change_pan"), Duration.ofSeconds(60))
+                    .orElseThrow().jobId());
+            assertEquals("RELEASE_LOCK", run.takeDecision(id, RUNNER).orElseThrow());
+
+            // Nothing but the removal of the lock, and only of a batch whose add was accepted.
+            for (String step : List.of("LOCK_ADD", "RULE_DISABLE", "COMMIT")) {
+                assertThrows(RuntimeException.class, () -> run.intent(id, 1, "", step, false, 1, "c".repeat(64)), step);
+            }
+            assertThrows(RuntimeException.class, () -> run.intent(id, 2, "", "LOCK_REMOVE", false, 1, "c".repeat(64)));
+            run.complete(run.intent(id, 1, "", "LOCK_REMOVE", false, 1, "d".repeat(64)), "ACCEPTED", "");
+
+            assertFalse(night.run(id, false).lockMayStand());
+            refused("DECISION_NOT_POSSIBLE", () -> night.decide(id, release, ACTOR));
+            try (var db = fixture.migrateConnection()) {
+                assertTrue(Ui2Rows.count(db,
+                        "select count(*) from audit_log where action_id = 'rule_change_job_decide'") >= 1L);
+            }
+        }
+    }
+
     private static void blockersAreTheServersOwnReading(TransactionBoundary app, RuleChangeRunService service,
             RuleChangeJobService jobs, String id, String credential) {
         // Nothing is switched on or permitted yet; the manager of the synthetic policy is not registered.

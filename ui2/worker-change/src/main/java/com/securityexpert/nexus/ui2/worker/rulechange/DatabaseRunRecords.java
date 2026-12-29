@@ -79,7 +79,11 @@ public final class DatabaseRunRecords implements ApprovedJobs, ChangeLedger, Rul
         // A comparison a person asked for reads with the approval the run used.
         boolean comparing = approved.used() && comparable(job.state(), job.stateReason())
                 && runs.decisionOfEngineJob(engineJobId).filter("COMPARE"::equals).isPresent();
-        if (!(started || comparing || approved.open() && job.state().equals("APPROVED"))) return Optional.empty();
+        // The release of an ended job's lock signs in with the account of the approval the run used.
+        boolean releasing = approved.used() && ended(job.state()) && releasesLock(engineJobId);
+        if (!(started || comparing || releasing || approved.open() && job.state().equals("APPROVED"))) {
+            return Optional.empty();
+        }
         if (job.action().equals(Action.WRITE.name())) {
             return writeJob(job, approved);
         }
@@ -241,6 +245,20 @@ public final class DatabaseRunRecords implements ApprovedJobs, ChangeLedger, Rul
     @Override
     public Optional<RehearsalProof.Rehearsal> rehearsal(String jobId) {
         return runs.rehearsalOf(jobId);
+    }
+
+    private static boolean ended(String state) {
+        return state.equals("STOPPED") || state.equals("UNCLEAR") || state.equals("CANCELLED");
+    }
+
+    @Override
+    public boolean releasesLock(String engineJobId) {
+        return runs.decisionOfEngineJob(engineJobId).map("RELEASE_LOCK"::equals).orElse(false);
+    }
+
+    @Override
+    public boolean anotherJobAtWork(String jobId) {
+        return runs.anotherJobAtWork(jobId);
     }
 
     /** The job states a person may ask to compare in: unclear, or settled after that. */

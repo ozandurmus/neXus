@@ -54,6 +54,15 @@ public interface VendorDriver {
         /** Before going on: removes a lock of this job that a finished batch left, if no removal is unanswered. */
         void releaseLock(ApprovedJobs.ApprovedBatch batch);
 
+        /**
+         * For an ended job a person asked to release: sends the removal of this job's own lock of the batch's target once
+         * and says what was found. No rule is touched and no job or batch state changes. False when the release is not
+         * proven; a vendor without such a release answers false and sends nothing.
+         */
+        default boolean releaseLeftLock(ApprovedJobs.ApprovedBatch batch) {
+            return false;
+        }
+
         /** The reason a job that ran through ends {@code DONE} with; empty: none. */
         default String doneReason() {
             return "";

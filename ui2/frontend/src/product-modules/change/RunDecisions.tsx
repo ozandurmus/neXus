@@ -19,7 +19,10 @@ import { RuleStates } from "./RunDone";
 import { errorText, plural } from "./ruleChangeModel";
 import { counted, explain, isRule, noteWords, rowName, useSecurityAdmin } from "./runWords";
 
-const CHOICES: Readonly<Record<Exclude<RuleDecision, "SETTLE_UNCLEAR">, { readonly button: string; readonly confirm: string; readonly sentence: string }>> = {
+/** RELEASE_LOCK is never among the offered decisions: it has its own card. */
+type Choice = Exclude<RuleDecision, "SETTLE_UNCLEAR" | "RELEASE_LOCK">;
+
+const CHOICES: Readonly<Record<Choice, { readonly button: string; readonly confirm: string; readonly sentence: string }>> = {
   CONTINUE: { button: "Go on", confirm: "Yes, go on", sentence: "Starts the next batch." },
   COMMIT_AGAIN: { button: "Commit again", confirm: "Yes, commit again", sentence: "Checks the change again and sends a new commit for it." },
   TAKE_BACK: { button: "Take back", confirm: "Yes, take back", sentence: "Undoes what was written and not committed, proves it and removes our lock." },

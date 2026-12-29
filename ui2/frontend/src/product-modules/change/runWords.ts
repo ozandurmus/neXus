@@ -59,6 +59,7 @@ const NOTE_WORDS: Readonly<Record<string, string>> = {
 /** What one engine job of a rule change job was for. */
 export const SESSION_WORDS: Readonly<Record<string, string>> = {
   RUN: "Run as approved", CONTINUE: "Go on", COMMIT_AGAIN: "Commit again", TAKE_BACK: "Take back", COMPARE: "Comparison",
+  RELEASE_LOCK: "Release of this job's lock",
 };
 export const noteWords = (note: string | null) => (note ? NOTE_WORDS[note] ?? note : "no reason recorded");
 

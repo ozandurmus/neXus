@@ -16,6 +16,7 @@ import com.securityexpert.nexus.ui2.jobs.JobState;
 import com.securityexpert.nexus.ui2.jobs.lease.ClaimedJob;
 import com.securityexpert.nexus.ui2.jobs.lease.JobLeaseRepository;
 import com.securityexpert.nexus.ui2.platform.rulechange.RuleChangeJob;
+import com.securityexpert.nexus.ui2.platform.rulechange.RuleChangeLeftLock;
 import com.securityexpert.nexus.ui2.platform.rulechange.RuleChangeRefusal;
 import com.securityexpert.nexus.ui2.platform.rulechange.RuleChangeRequestLine;
 import com.securityexpert.nexus.ui2.platform.rulechange.RuleChangeVendor;
@@ -86,6 +87,10 @@ public final class RuleChangeRun implements RuleChangeRunExecutor {
                         || states.job(job.jobId()) != RunStates.JobStatus.UNCLEAR
                                 && states.cancelRequested(job.jobId()), pace);
         try {
+            if (jobs.releasesLock(claimed.jobId())) {
+                releaseLeftLock(claimed, frame, driver);
+                return;
+            }
             switch (states.job(job.jobId())) {
                 case APPROVED -> {
                     if (!ledger.rows(job.jobId()).isEmpty()) {
@@ -249,6 +254,8 @@ public final class RuleChangeRun implements RuleChangeRunExecutor {
                     forward(frame, run);
                 }
                 case COMPARE -> end(job, RunStates.JobStatus.WAITING_FOR_PERSON, "NOT_UNCLEAR");
+                // The release of a lock is asked for ended jobs only and runs before this switch.
+                case RELEASE_LOCK -> end(job, RunStates.JobStatus.WAITING_FOR_PERSON, "NOT_ENDED");
                 case TAKE_BACK -> {
                     if (unfinished.isEmpty()) {
                         end(job, RunStates.JobStatus.WAITING_FOR_PERSON, "NOTHING_TO_TAKE_BACK");
@@ -294,11 +301,62 @@ public final class RuleChangeRun implements RuleChangeRunExecutor {
                 complete = false;
             }
         }
+        endBeside(claimed, complete, complete ? "COMPARED" : "COMPARE_INCOMPLETE");
+    }
+
+    /**
+     * Contract section 6.1: the release a person asked for of the lock an ended job left. The job and its batches stay as
+     * they are; the ledger gets the removal's row and only the engine job ends. The decision is taken before anything is
+     * sent, so a run claimed again never sends a second removal.
+     */
+    private void releaseLeftLock(ClaimedJob claimed, RunFrame frame, VendorDriver driver) {
+        ApprovedJobs.ApprovedJob job = frame.job();
+        if (!jobs.takeDecision(job.jobId()).equals(Optional.of(ApprovedJobs.Decision.RELEASE_LOCK))) {
+            reject(claimed, "NO_RELEASE_ASKED");
+            return;
+        }
+        frame.note("release of this job's configuration lock: nothing but the removal of that lock is sent, "
+                + "no rule is touched and nothing is committed");
+        List<Integer> left = RuleChangeLeftLock.batches(job.batches().stream().collect(Collectors.toMap(
+                        ApprovedJobs.ApprovedBatch::number, ApprovedJobs.ApprovedBatch::targetName)),
+                ledger.rows(job.jobId()).stream().map(row -> new RuleChangeLeftLock.Entry(row.key().batch(),
+                        row.key().step().name(), row.outcome().map(Enum::name).orElse(null))).toList());
+        boolean released = true;
+        if (left.isEmpty()) {
+            frame.note("the ledger shows no lock of this job that could still stand: nothing was sent");
+        } else if (states.anotherJobAtWork(job.jobId())) {
+            frame.note("not released: another rule change job of this manager is running or waiting and the removal "
+                    + "could take its lock away; nothing was sent");
+            released = false;
+        } else {
+            frame.nextRound();
+            VendorDriver.VendorRun run = driver.open(frame);
+            for (ApprovedJobs.ApprovedBatch batch : job.batches()) {
+                if (!left.contains(batch.number())) {
+                    continue;
+                }
+                frame.target(batch.targetName());
+                try {
+                    released &= run.releaseLeftLock(batch);
+                } catch (RunFrame.Abandoned lost) {
+                    throw lost;
+                } catch (RuntimeException failed) {
+                    // No text of an unexpected cause: it may quote what a manager answered.
+                    frame.note("not released" + (failed instanceof RunStop stop ? ": " + stop.reason() : "")
+                            + "; the lock may still stand");
+                    released = false;
+                }
+            }
+        }
+        endBeside(claimed, released, released ? "LOCK_RELEASE_DONE" : "LOCK_NOT_RELEASED");
+    }
+
+    /** Ends an engine job that ran beside the rule change job and leaves the job's own state as it is. */
+    private void endBeside(ClaimedJob claimed, boolean complete, String reason) {
         if (leases.transitionState(claimed.jobId(), claimed.leaseEpoch(), JobState.CLAIMED, JobState.EXECUTING, ACTOR,
                 ACTION_ID)) {
             leases.transitionState(claimed.jobId(), claimed.leaseEpoch(), JobState.EXECUTING,
-                    complete ? JobState.COMPLETED : JobState.FAILED, ACTOR, ACTION_ID,
-                    complete ? "COMPARED" : "COMPARE_INCOMPLETE");
+                    complete ? JobState.COMPLETED : JobState.FAILED, ACTOR, ACTION_ID, reason);
         }
     }
 
