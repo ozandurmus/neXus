@@ -39,3 +39,26 @@ not shown here as the limit in force.
 - "Known network" means a network of the path topology, not an IPAM record. A device is matched by its management address
   and the interface addresses of its newest inventory read; a device never read is found by its management address only.
 - A server rolled back to the previous version cannot read comparisons made after this change.
+
+## Why a pair did not start (`startProblems`, added 2026-12-29)
+
+A third list and a third table of `path-comparison`, for the pairs whose reason is `INGRESS_NOT_FOUND` or
+`AMBIGUOUS_INGRESS`, grouped by source network and cause, most pairs first. No start is chosen; the start selection,
+verdicts and reason codes are unchanged. No device read, no new command, no migration.
+
+A new comparison keeps per such pair, in the same per-pair JSON, a cause, the map's reason words and the length of the
+network. No address is stored: the network is the pair's own source address cut to that length. Without a known network the
+row is the single source address. The masked view masks both.
+
+| Cause | Meaning | What would resolve it |
+| --- | --- | --- |
+| `NOT_IN_A_STORED_NETWORK` | No read network holds the source and no unit routes to it into an unread side. | A missing read: the device that holds the source network is not enrolled, not read or not in the path topology. With a map reason, a unit routes to it but the route cannot be placed (a known network map gap, next row). |
+| `NETWORK_ON_NO_UNIT` | The reads know the network, but no unit hangs on it. The map reason says why. | A network map gap: `NETWORK_ONLY_IN_ROUTE_TABLE`, `INTERFACE_PREFIX_UNKNOWN` (no address or length read on the interface), `INTERFACE_WITHOUT_VIRTUAL_ROUTER`, `MEMBER_ADDRESS_NOT_ATTACHED` (the cluster address was not read), `NETWORK_ON_OTHER_CONTEXT`, `ONLY_A_CLOUD_ATTACHED` (the device behind it is not read). |
+| `SEVERAL_NETWORKS` | Equally specific networks that were never joined hold the source (duplicate private prefix). | A real ambiguity: only a person knows which one the source sits on. |
+| `SEVERAL_UNITS_BEHIND` | No attached network holds the source, and several units route to it into an unread side. | Read what stands between them (a missing read). If all are read and both still route there, a person settles it. |
+| `CAUSE_NOT_SAID` | The graph does not explain it (for example a source that is not an IPv4 address). | Look at the pair in the path query. |
+
+Candidates are the start units of the group's pairs, each with its context. Limits: the causes are read from the graph of
+the comparison, not from a network record; a unit without any route or address cannot be tied to a source address, so the
+map's per-unit no-route reasons are not repeated here. Comparisons made before this are counted as not recorded, and a
+server rolled back cannot read comparisons made after this change.

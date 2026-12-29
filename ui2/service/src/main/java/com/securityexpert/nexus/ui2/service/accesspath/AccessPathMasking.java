@@ -40,6 +40,11 @@ final class AccessPathMasking {
         return value == null ? null : ips.mask(value);
     }
 
+    /** A network written {@code a.b.c.d/len}: the same pseudonym whatever was masked before. */
+    String network(String cidr) {
+        return cidr == null ? null : ips.maskNetworkWithoutSideEffects(cidr);
+    }
+
     List<String> addresses(List<String> values) {
         return values.stream().map(this::address).toList();
     }

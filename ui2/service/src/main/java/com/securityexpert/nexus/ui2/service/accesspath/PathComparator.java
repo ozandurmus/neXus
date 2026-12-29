@@ -30,6 +30,8 @@ import com.securityexpert.nexus.ui2.service.pathanalysis.engine.PathReasons;
 import com.securityexpert.nexus.ui2.service.pathanalysis.engine.PathResult;
 import com.securityexpert.nexus.ui2.service.pathanalysis.query.PathFirewallRules;
 import com.securityexpert.nexus.ui2.service.pathanalysis.query.PathPolicyBinder;
+import com.securityexpert.nexus.ui2.service.pathanalysis.topology.Ipv4Prefix;
+import com.securityexpert.nexus.ui2.service.pathanalysis.topology.StartGaps;
 import com.securityexpert.nexus.ui2.service.pathanalysis.topology.TopologyGraph;
 import com.securityexpert.nexus.ui2.service.pathanalysis.topology.TopologyInput;
 
@@ -331,14 +333,16 @@ final class PathComparator {
                 verdict.outcome(), result.verdict(), pair.verdict(), ours, theirs, stop.deviceId(), stop.context(),
                 stop.nextUnread(), old, pair.excludedUserRules() > 0, stop.kind(),
                 startJson(ambiguous ? candidates(result, graph, byNode) : List.of(), setAside(result, graph),
-                        stopFacts(reason, stop, result, graph, byNode, policies)));
+                        stopFacts(reason, stop, result, graph, byNode, policies),
+                        startFacts(reason, pair.sourceIp(), graph)));
     }
 
     private static String startJson(List<StartCandidate> ambiguous, List<StartCandidate> setAside,
-            Optional<StartCandidate> facts) {
+            Optional<StartCandidate> facts, Optional<StartCandidate> start) {
         List<StartCandidate> all = new ArrayList<>(ambiguous);
         all.addAll(setAside);
         facts.ifPresent(all::add);
+        start.ifPresent(all::add);
         return all.isEmpty() ? null : json(all);
     }
 
@@ -349,7 +353,7 @@ final class PathComparator {
         Map<String, StartCandidate> out = new LinkedHashMap<>();
         for (PathResult.SetAside fabric : found) {
             out.put(fabric.nodeId(), new StartCandidate(fabric.nodeId(), new UnitRef(FABRIC, fabric.unit().deviceId(),
-                    graph.node(fabric.nodeId()).map(TopologyGraph.Node::context).orElse(null)), List.of(), true, null));
+                    graph.node(fabric.nodeId()).map(TopologyGraph.Node::context).orElse(null)), List.of(), true, null, null));
         }
         return List.copyOf(out.values());
     }
@@ -535,7 +539,44 @@ final class PathComparator {
      */
     record StartCandidate(String nodeId, UnitRef unit, List<BranchEnd> ends,
             @JsonInclude(JsonInclude.Include.NON_DEFAULT) boolean setAside,
-            @JsonInclude(JsonInclude.Include.NON_NULL) StopFacts stopFacts) {
+            @JsonInclude(JsonInclude.Include.NON_NULL) StopFacts stopFacts,
+            @JsonInclude(JsonInclude.Include.NON_NULL) StartFacts startFacts) {
+    }
+
+    /**
+     * Why a pair had no start or several, as the graph of the comparison held it: closed codes and a prefix length, so the
+     * source network is read from the pair's own source address. {@code prefixLength} {@code null}: no network is known.
+     */
+    record StartFacts(String cause, List<String> mapReasons, Integer prefixLength) {
+    }
+
+    static final String NOT_IN_A_STORED_NETWORK = "NOT_IN_A_STORED_NETWORK";
+    static final String NETWORK_ON_NO_UNIT = "NETWORK_ON_NO_UNIT";
+    static final String SEVERAL_NETWORKS = "SEVERAL_NETWORKS";
+    static final String SEVERAL_UNITS_BEHIND = "SEVERAL_UNITS_BEHIND";
+    static final String CAUSE_NOT_SAID = "CAUSE_NOT_SAID";
+
+    private static Optional<StartCandidate> startFacts(String reason, String source, TopologyGraph graph) {
+        boolean notFound = PathReasons.INGRESS_NOT_FOUND.equals(reason);
+        if (!notFound && !PathReasons.AMBIGUOUS_INGRESS.equals(reason)) return Optional.empty();
+        StartFacts facts = Ipv4Prefix.parseHost(source).map(host -> {
+            StartGaps.Found found = StartGaps.of(graph, host.host());
+            if (!notFound) {
+                return found.attached().isPresent() ? facts(SEVERAL_NETWORKS, List.of(), found.attached())
+                        : facts(SEVERAL_UNITS_BEHIND, List.of(), found.routed());
+            }
+            // An attached network holds the source and the engine still found no start: not explained, never guessed.
+            if (found.attached().isPresent()) return facts(CAUSE_NOT_SAID, List.of(), found.attached());
+            Set<String> why = new LinkedHashSet<>(found.unattachedReasons());
+            why.addAll(found.unplacedReasons());
+            return facts(found.unattached().isPresent() ? NETWORK_ON_NO_UNIT : NOT_IN_A_STORED_NETWORK,
+                    List.copyOf(why), found.unattached());
+        }).orElseGet(() -> facts(CAUSE_NOT_SAID, List.of(), Optional.empty()));
+        return Optional.of(new StartCandidate("", null, List.of(), false, null, facts));
+    }
+
+    private static StartFacts facts(String cause, List<String> mapReasons, Optional<Ipv4Prefix> network) {
+        return new StartFacts(cause, mapReasons, network.map(Ipv4Prefix::length).orElse(null));
     }
 
     /**
@@ -575,7 +616,7 @@ final class PathComparator {
         }
         if (ref == null && stale.isEmpty()) return Optional.empty();
         return Optional.of(new StartCandidate("", stop.unit(), List.of(), false,
-                new StopFacts(ref, List.copyOf(stale.values()))));
+                new StopFacts(ref, List.copyOf(stale.values())), null));
     }
 
     private static StalePolicy stalePolicy(PathResult.Hop hop, TopologyGraph graph, Map<String, Firewall> byNode,
@@ -660,7 +701,7 @@ final class PathComparator {
                     : own.isEmpty() ? graph.node(candidate.nodeId()).map(n -> new UnitRef(kind(n.kind().name()),
                             n.activeMemberDeviceId().orElse(null), n.context())).orElse(null)
                     : unit(own.get(0).hops().get(0));
-            out.add(new StartCandidate(candidate.nodeId(), unit, List.copyOf(ends), false, null));
+            out.add(new StartCandidate(candidate.nodeId(), unit, List.copyOf(ends), false, null, null));
         }
         return out;
     }
@@ -675,7 +716,8 @@ final class PathComparator {
 
     /** The start candidates of a pair; empty when the start was not ambiguous. */
     static List<StartCandidate> startCandidates(PairOutcome pair) {
-        return stored(pair).stream().filter(c -> !c.setAside() && c.stopFacts() == null).toList();
+        return stored(pair).stream().filter(c -> !c.setAside() && c.stopFacts() == null && c.startFacts() == null)
+                .toList();
     }
 
     /** The fabrics a pair's answer set aside; empty when it rests on no such assumption. */
@@ -686,6 +728,11 @@ final class PathComparator {
     /** The kept facts of a stopped pair; empty for a comparison made before they were kept. */
     static Optional<StartCandidate> stopFacts(PairOutcome pair) {
         return stored(pair).stream().filter(c -> c.stopFacts() != null).findFirst();
+    }
+
+    /** Why the pair had no start or several; empty for a comparison made before this was kept. */
+    static Optional<StartFacts> startFacts(PairOutcome pair) {
+        return stored(pair).stream().map(StartCandidate::startFacts).filter(Objects::nonNull).findFirst();
     }
 
     private static List<StartCandidate> stored(PairOutcome pair) {
