@@ -158,6 +158,52 @@ class RuleChangeWriteServiceTest {
         verifyNoInteractions(jobs, settings);
     }
 
+    /** Panorama: the plan from a narrowing is kept as a rehearsal job; the real run is refused and nothing is stored. */
+    @Test
+    void aPaloAltoPlanIsKeptAsARehearsalJobOnly() {
+        var panorama = new PanFixture();
+        var snapshot = panorama.snapshot();
+        var rule = PanFixture.anchor(snapshot);
+        String digest = StoredRuleContent.of(snapshot, rule).map(RuleComparison::digest).orElseThrow();
+        var order = new EditOrder(PanFixture.SOURCE, snapshot.metadata().containerId(), EditOrder.Basis.NARROWING,
+                new EditOrder.Origin("order-1", REQUEST, "person", Optional.empty()),
+                List.of(new EditOperation.AddRule(new Place(PanFixture.ANCHOR, digest), List.of(CLIENT), List.of(SERVER),
+                        List.of(HTTPS), Optional.empty()),
+                        new EditOperation.SetComment(PanFixture.ANCHOR, digest, EditOperation.CommentKind.LABEL,
+                                "narrowed")));
+        Map<String, String> labelled = Map.of("narrowed", "TO-NARROW");
+
+        var real = service.createPanorama(order, snapshot, panorama.objects(), NameFormats.DEFAULTS, labelled,
+                new RuleWriteJobs.Settings(null, "EXACT", false, "person"));
+        assertEquals(409, real.status(), real.body()::toString);
+        assertEquals("PAN_REAL_RUN_OFF", real.body().get("code"));
+        nothingStored();
+
+        var answer = service.createPanorama(order, snapshot, panorama.objects(), NameFormats.DEFAULTS, labelled,
+                new RuleWriteJobs.Settings(null, "EXACT", true, "person"));
+
+        assertEquals(201, answer.status(), answer.body()::toString);
+        var stored = stored();
+        assertTrue(stored.write().rehearsal());
+        assertEquals("PAN", stored.part().vendor());
+        List<String> itemLines = stored.write().items().stream()
+                .map(RuleChangeJobRepository.WriteItem::requestLine).toList();
+        assertEquals("A6", itemLines.get(0));
+        assertEquals("A4", itemLines.get(itemLines.size() - 1));
+        assertTrue(Set.of("A1", "A2", "A3").containsAll(itemLines.subList(1, itemLines.size() - 1)),
+                itemLines::toString);
+        List<String> requestLines = stored.write().header().requestLines();
+        assertTrue(requestLines.containsAll(List.of("rule_change_a4", "rule_change_a5", "rule_change_a6")),
+                requestLines::toString);
+        assertFalse(requestLines.contains("rule_change_p9"), "a rehearsal is never approved to commit");
+        var kept = RuleChangeWriteService.ordered(stored.write().header().planJson()).orElseThrow();
+        assertTrue(kept.proven());
+        assertEquals(PanFixture.GROUP, kept.write().target());
+        assertEquals(List.of("line:" + PanFixture.GROUP, "below:" + PanFixture.CHILD), kept.write().scopes());
+        assertEquals(stored.job().digest(), RuleChangeDigest.write(null, kept.settings(), requestLines, kept.write()),
+                "what is read back is what was approved");
+    }
+
     /** Golden: the Check Point plan and what its job approves are what they were before Palo Alto was planned. */
     @Test
     void theCheckPointPlanAndItsDigestStayByteForByte() throws JsonProcessingException {

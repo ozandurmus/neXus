@@ -245,6 +245,36 @@ describe("Write these rules", { timeout: 20_000 }, () => {
     expect(within(dialog).queryByRole("button", { name: /^Write \d+ rules?$/ })).toBeNull();
   });
 
+  it("makes only a rehearsal job for Palo Alto when the server says this person may", async () => {
+    const plan = { ...proven(), vendor: "PAN", layer: "Pre rules", policy: { id: "p1", name: "DG-ALPHA" },
+      writing: { available: false, reason: "PAN_NOT_SWITCHED_ON", rehearsal: true } };
+    const sent = mount("PAN", plan);
+    await analyse();
+    const dialog = await open();
+    await show(dialog);
+    await table(dialog);
+    expect(dialog.textContent).toContain("Writing to Palo Alto is not switched on yet.");
+    expect(dialog.textContent).toContain("commits nothing");
+    expect(within(dialog).queryByRole("button", { name: /^Write \d+ rules?$/ })).toBeNull();
+    const rehearse = within(dialog).getByRole("button", { name: "Make rehearsal job" }) as HTMLButtonElement;
+    await waitFor(() => expect(rehearse).toBeEnabled());
+    fireEvent.click(rehearse);
+    await waitFor(() => expect(window.location.pathname).toBe("/m/change/rule-jobs/job-9"));
+    expect(sent[2].url).toContain("/rule-tightening/write-job");
+    expect(sent[2].mapping.rehearsal).toBeUndefined();
+  });
+
+  it("keeps the rehearsal button off while a rule of the plan is not proven", async () => {
+    const plan = { ...preview(), vendor: "PAN", writing: { available: false, reason: "PAN_NOT_SWITCHED_ON", rehearsal: true } };
+    mount("PAN", plan);
+    await analyse();
+    const dialog = await open();
+    await show(dialog);
+    await table(dialog);
+    expect((within(dialog).getByRole("button", { name: "Make rehearsal job" }) as HTMLButtonElement).disabled).toBe(true);
+    expect(dialog.textContent).toContain("A rule of this plan cannot be proven.");
+  });
+
   it("leaves the Check Point page as it was", async () => {
     mount("CP", proven());
     await analyse();

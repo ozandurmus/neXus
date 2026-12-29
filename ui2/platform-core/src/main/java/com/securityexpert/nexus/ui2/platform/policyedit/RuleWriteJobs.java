@@ -27,4 +27,15 @@ public interface RuleWriteJobs {
 
     Answer create(EditOrder order, PolicySnapshot snapshot, List<CpObjectInventory> inventories, NameFormats formats,
             Map<String, String> labels, Settings settings);
+
+    /**
+     * The same for a policy of a Panorama device group (docs/design/RULE_WRITING_PALO_ALTO_REQUESTS_2026_12_27.md): only
+     * its rehearsal can be made while the real run is switched off. An implementation that writes no Panorama policy
+     * refuses it.
+     */
+    default Answer createPanorama(EditOrder order, PolicySnapshot snapshot, PanoramaObjects objects, NameFormats formats,
+            Map<String, String> labels, Settings settings) {
+        return new Answer(409, Map.of("error", "PAN_WRITING_OFF",
+                "message", "Writing to Palo Alto policies is not available here."));
+    }
 }

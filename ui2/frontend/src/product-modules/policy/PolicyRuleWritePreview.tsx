@@ -10,12 +10,15 @@ import { isPolicyBusy, POLICY_BUSY_MESSAGE } from "./policyBusy";
 /**
  * "Write these rules": what writing the ticked rules of one narrowing level would do (PO decision 2026-12-27, policy editing engine).
  * The file is computed again on the server and nothing is sent to a manager. The write button makes the rule change job from the
- * same upload and opens its page, where a person approves it. For Palo Alto the page is the preview only: writing is not switched on.
+ * same upload and opens its page, where a person approves it. For Palo Alto writing is not switched on: there is no write button,
+ * only the rehearsal job, which commits nothing.
  */
 const LEVEL_NAMES: Readonly<Record<RuleWriteLevel, string>> = { EXACT: "Exact", EXACT_CLEAN: "Exact without noise", PRACTICAL: "Practical", FEWEST: "Fewest rules" };
 const NUMBER = /^[A-Za-z0-9_/.:-]{1,40}$/;
 /** What stands in place of the write button for Palo Alto. */
 const PAN_OFF = "Writing to Palo Alto is not switched on yet.";
+/** What the Palo Alto rehearsal button makes. */
+const PAN_REHEARSAL = "A rehearsal job writes to the candidate configuration, reads it back, takes everything back and commits nothing. A person approves it on its page.";
 /** How many entries a cell, and how many new objects, are shown before they are opened. */
 const FIRST_ENTRIES = 5, FIRST_OBJECTS = 20;
 
@@ -264,8 +267,10 @@ function WriteDialog({ choice, onClose }: { readonly choice: WriteChoice; readon
     if (preview) void show();
   }, [again, busy, making]); // eslint-disable-line react-hooks/exhaustive-deps
   const why = whyNotWritable(preview);
+  const noRehearsal = whyNoRehearsal(preview);
   const write = async () => {
-    if (asking.current || why.length > 0) return;
+    const stops = preview?.vendor === "PAN" ? noRehearsal : why;
+    if (asking.current || stops.length > 0) return;
     asking.current = true;
     setMaking(true); setRefused("");
     try {
@@ -300,9 +305,15 @@ function WriteDialog({ choice, onClose }: { readonly choice: WriteChoice; readon
       {refused && <Alert severity="error" sx={{ mt: 1 }}>{refused}</Alert>}
     </DialogContent>
     <DialogActions sx={{ flexWrap: "wrap", gap: 1 }}>
-      <Typography id="rule-write-why" variant="body2" sx={{ ...muted, mr: "auto", pl: 2 }}>
-        {paloAlto ? PAN_OFF : why.length > 0 ? why.join(" ") : "Nothing is written to the manager yet: this makes a rule change job, which a person approves on its page."}</Typography>
+      <Box sx={{ mr: "auto", pl: 2 }}>
+        <Typography id="rule-write-why" variant="body2" sx={muted}>
+          {paloAlto ? PAN_OFF : why.length > 0 ? why.join(" ") : "Nothing is written to the manager yet: this makes a rule change job, which a person approves on its page."}</Typography>
+        {paloAlto && preview?.writing?.rehearsal === true && <Typography id="rule-rehearsal-why" variant="body2" sx={muted}>
+          {noRehearsal.length > 0 ? noRehearsal.join(" ") : PAN_REHEARSAL}</Typography>}
+      </Box>
       <Button size="small" disabled={busy || making} onClick={onClose}>Close</Button>
+      {paloAlto && preview?.writing?.rehearsal === true && <Button size="small" variant="contained" aria-describedby="rule-rehearsal-why"
+        disabled={busy || making || noRehearsal.length > 0} onClick={() => void write()}>Make rehearsal job</Button>}
       {!paloAlto && <Button size="small" variant="contained" disabled={busy || making || why.length > 0} aria-describedby="rule-write-why"
         onClick={() => void write()}>Write {plural(toWrite, "rule", "rules")}</Button>}
     </DialogActions>
@@ -318,15 +329,28 @@ const NOT_WRITABLE: Readonly<Record<string, string>> = {
 export function whyNotWritable(preview: RuleWritePreview | null): string[] {
   if (!preview) return ["Show the preview first."];
   if (preview.vendor === "PAN") return [PAN_OFF];
-  const { plan, writing } = preview;
+  const { writing } = preview;
   const out: string[] = [];
   if (preview.vendor !== "CP") out.push(NOT_WRITABLE.NOT_CHECK_POINT);
   else if (writing?.available !== true) out.push(NOT_WRITABLE[writing?.reason ?? ""] ?? "The server did not say that these rules may be written.");
+  return [...out, ...planProblems(preview, out.length === 0)];
+}
+
+/** Why the Palo Alto rehearsal button is off, in words; empty means it may be pressed. */
+export function whyNoRehearsal(preview: RuleWritePreview | null): string[] {
+  if (!preview) return ["Show the preview first."];
+  if (preview.vendor !== "PAN" || preview.writing?.rehearsal !== true) return ["The server did not say that a rehearsal job may be made."];
+  return planProblems(preview, true);
+}
+
+/** What of the plan itself keeps a job from being made; an empty plan is said only when nothing else is. */
+function planProblems({ plan }: RuleWritePreview, alone: boolean): string[] {
+  const out: string[] = [];
   if (plan.refusals.length > 0 || plan.rules.some(r => proofOf(r).verdict === "WIDER")) out.push("The plan has a refusal; see Look first.");
   if (plan.rules.some(r => r.state === "CANNOT_TELL" || (proofOf(r).verdict !== "INSIDE" && proofOf(r).verdict !== "WIDER"))) {
     out.push("A rule of this plan cannot be proven.");
   }
-  if (out.length === 0 && !plan.rules.some(written)) out.push("There is no new rule to write.");
+  if (alone && out.length === 0 && !plan.rules.some(written)) out.push("There is no new rule to write.");
   return out;
 }
 

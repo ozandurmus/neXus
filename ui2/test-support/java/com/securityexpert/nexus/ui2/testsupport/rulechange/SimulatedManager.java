@@ -329,7 +329,7 @@ public abstract class SimulatedManager implements AutoCloseable {
         }
         if (fault != null && fault.concernsJob() && kind != RuleChangeRequestKind.PAN_COMMIT
                 && kind != RuleChangeRequestKind.PAN_COMMIT_ALL
-                && kind != RuleChangeRequestKind.CP_PUBLISH) {
+                && kind != RuleChangeRequestKind.PAN_VALIDATE && kind != RuleChangeRequestKind.CP_PUBLISH) {
             violations.add("#" + number + " " + kind + ": a job fault was ordered for a request that starts no job");
         }
         try {

@@ -1,8 +1,10 @@
 package com.securityexpert.nexus.ui2.testsupport.rulechange;
 
 /**
- * The requests of section 7 of {@code docs/design/RULE_CHANGE_JOBS_CONTRACT_2026_12_26.md} and of section 3 of
- * {@code RULE_CHANGE_JOBS_CONTRACT_V2}; the simulators answer these and nothing else. {@link #line()} is the contract's line. {@link #changes()} is true for the lines the contract puts in
+ * The requests of section 7 of {@code docs/design/RULE_CHANGE_JOBS_CONTRACT_2026_12_26.md}, of section 3 of
+ * {@code RULE_CHANGE_JOBS_CONTRACT_V2} and of {@code docs/design/RULE_WRITING_PALO_ALTO_REQUESTS_2026_12_27.md}; the
+ * simulators answer these and nothing else. A new rule (A4) and its move (A5) are the requests of {@code PAN_CREATE} and
+ * {@code PAN_MOVE}. {@link #line()} is the contract's line. {@link #changes()} is true for the lines the contract puts in
  * {@code CLASS_3_CONFIGURATION_WRITE} apart from sign-in and sign-out: locks, rule writes, commit, publish and discard.
  */
 public enum RuleChangeRequestKind {
@@ -25,6 +27,19 @@ public enum RuleChangeRequestKind {
     PAN_MOVE("P8", true),
     PAN_COMMIT("P9", true),
     PAN_COMMIT_ALL("P10", true),
+    PAN_HIERARCHY("Q1", false),
+    PAN_ADDRESSES("Q2", false),
+    PAN_ADDRESS_GROUPS("Q3", false),
+    PAN_SERVICES("Q4", false),
+    PAN_SERVICE_GROUPS("Q5", false),
+    PAN_ADD_ADDRESS("A1", true),
+    PAN_ADD_RANGE("A2", true),
+    PAN_ADD_SERVICE("A3", true),
+    /** A6 and the take back of it (P6) are one request: a set of the description alone. */
+    PAN_SET_DESCRIPTION("A6", true),
+    PAN_DELETE_OBJECT("A7", true),
+    PAN_REVERT("V1", true),
+    PAN_VALIDATE("V2", false),
     CP_LOGIN("C1", false),
     CP_LOGOUT("C1", false),
     CP_SHOW_RULE("C2", false),

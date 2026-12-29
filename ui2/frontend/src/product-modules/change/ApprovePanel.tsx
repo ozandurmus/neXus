@@ -21,7 +21,7 @@ import { formatStamp } from "../../ui-kit/time";
 import { LargeJobWarning, cardSx } from "./RuleJobParts";
 import { RULE_JOBS_PATH, WARNING_WORDS, errorText, plural, protectedApprovalLine } from "./ruleChangeModel";
 import { BLOCKER_WORDS, useSecurityAdmin } from "./runWords";
-import { RunKindChoice } from "./WriteJobParts";
+import { RunKindChoice, isPaloAlto } from "./WriteJobParts";
 
 interface Readiness {
   readonly preview: RuleApprovalPreview;
@@ -36,7 +36,7 @@ async function readReadiness(jobId: string, account: string): Promise<Readiness>
 }
 
 /** What a job that writes new rules will do: all or nothing, one publish. */
-function writePlan(order: RuleJobWrite, managers: string, targets: string): string[] {
+function writePlan(order: RuleJobWrite, managers: string, targets: string, paloAlto: boolean): string[] {
   const there = order.rules.filter((rule) => rule.state === "SKIPPED").length;
   return [
     `Overwatch signs in to ${managers} with the account you choose and checks locks and pending changes of ${targets}.`,
@@ -44,9 +44,11 @@ function writePlan(order: RuleJobWrite, managers: string, targets: string): stri
       + `${plural(order.rules.length - there, "new rule")}, ${plural(order.objects.length, "new object")}`
       + `${order.label?.changed ? " and the label" : ""}.`
       + (there ? ` The number you type also counts ${plural(there, "rule")} already there.` : ""),
-    order.rehearsal ? "This is a rehearsal: it then discards everything. Nothing is published."
+    paloAlto ? order.rehearsal ? "This is a rehearsal: it then takes everything back and releases its lock. Nothing is committed."
+      : "It commits once and reads the rules back to prove them. Nothing is pushed to a firewall."
+      : order.rehearsal ? "This is a rehearsal: it then discards everything. Nothing is published."
       : "It publishes once and reads the rules back to prove them. Nothing is installed on a firewall.",
-    "One refused or warned change discards all of them.",
+    paloAlto ? "One refused or warned change takes all of them back." : "One refused or warned change discards all of them.",
     "It starts at once.",
   ];
 }
@@ -67,7 +69,7 @@ function takeBackPlan(view: RuleJobView, count: number, managers: string, target
 function plan(view: RuleJobView, count: number): string[] {
   const managers = [...new Set(view.parts.map((p) => p.manager))].join(", ");
   const targets = [...new Set(view.parts.map((p) => p.target))].join(", ");
-  if (view.write) return writePlan(view.write, managers, targets);
+  if (view.write) return writePlan(view.write, managers, targets, isPaloAlto(view));
   if (view.action === "TAKE_BACK") return takeBackPlan(view, count, managers, targets);
   const rules = plural(count, "rule");
   const text = view.settings.description ? ` and writes the text "${view.settings.description}" into each` : "";

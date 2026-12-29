@@ -49,6 +49,29 @@ public final class RuleChangeRequestLines {
         return lines.stream().map(line -> "rule_change_" + line.toLowerCase(Locale.ROOT)).toList();
     }
 
+    /** The Panorama lines that create an object or a rule, or write the label (request list section 4). */
+    private static final List<String> PAN_CHANGES = List.of("A1", "A2", "A3", "A4", "A6");
+
+    /**
+     * The lines one job that writes new rules on Panorama can send, no others, as their gate ids (request list sections 3
+     * to 5): sign-in, the reads, the lock, the change lines this job holds with what takes each of them back, the revert
+     * and the validation; the partial commit only when it is not a rehearsal.
+     *
+     * @param changes the change lines of the job's label, objects and rules
+     */
+    public static List<String> panWrite(Collection<String> changes, boolean rehearsal) {
+        if (!PAN_CHANGES.containsAll(changes)) throw new IllegalArgumentException("unknown change line");
+        List<String> lines = new ArrayList<>(List.of("P1", "P2", "P3", "P4", "Q1", "Q2", "Q3", "Q4", "Q5"));
+        List<String> objects = List.of("A1", "A2", "A3").stream().filter(changes::contains).toList();
+        lines.addAll(objects);
+        if (changes.contains("A4")) lines.addAll(List.of("A4", "A5", "P7"));
+        if (changes.contains("A6")) lines.addAll(List.of("A6", "P6"));
+        if (!objects.isEmpty()) lines.add("A7");
+        lines.addAll(List.of("V1", "V2"));
+        if (!rehearsal) lines.add("P9");
+        return lines.stream().map(line -> "rule_change_" + line.toLowerCase(Locale.ROOT)).toList();
+    }
+
     /**
      * The lines the take back of a finished write job can send, no others, as their gate ids: sign-in, reads, the
      * delete of a rule, publish or discard, and the comment of the old rule when it is put back

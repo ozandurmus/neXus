@@ -255,10 +255,13 @@ public final class OfflineAnalysisController {
         return fromNarrowing(id, request, mapping -> {
             for (String key : List.of("name", "rehearsal")) own.put(key, mapping.remove(key));
         }, made -> {
-            var answer = ruleWriteJobs.create(made.ordered().order(), made.snapshot(), made.inventories(policies),
-                    made.stored().names(), made.labels(),
-                    new com.securityexpert.nexus.ui2.platform.policyedit.RuleWriteJobs.Settings(own.get("name"),
-                            made.chosen().level(), !"false".equals(own.get("rehearsal")), actor));
+            var asked = new com.securityexpert.nexus.ui2.platform.policyedit.RuleWriteJobs.Settings(own.get("name"),
+                    made.chosen().level(), !"false".equals(own.get("rehearsal")), actor);
+            var answer = "PAN".equals(made.snapshot().metadata().vendor())
+                    ? ruleWriteJobs.createPanorama(made.ordered().order(), made.snapshot(),
+                            policies.panoramaPlanObjects(made.snapshot()), made.stored().names(), made.labels(), asked)
+                    : ruleWriteJobs.create(made.ordered().order(), made.snapshot(), made.inventories(policies),
+                            made.stored().names(), made.labels(), asked);
             return ResponseEntity.status(answer.status()).cacheControl(CacheControl.noStore())
                     .body(answer.status() == 201 ? new PolicyResponse(answer.body()) : answer.body());
         });
@@ -271,7 +274,10 @@ public final class OfflineAnalysisController {
     }
     /** Whether this person may make the job from this preview; what the plan itself refuses stands in the plan. */
     private Map<String, Object> writing(HttpServletRequest request, String vendor) {
-        if ("PAN".equals(vendor)) return Map.of("available", false, "reason", "PAN_NOT_SWITCHED_ON");
+        // Writing to Palo Alto stays off; a rehearsal job, which commits nothing, can be made from the same preview.
+        if ("PAN".equals(vendor)) {
+            return Map.of("available", false, "reason", "PAN_NOT_SWITCHED_ON", "rehearsal", mayMakeRuleJob(request));
+        }
         if (!"CP".equals(vendor)) return Map.of("available", false, "reason", "NOT_CHECK_POINT");
         return mayMakeRuleJob(request) ? Map.of("available", true) : Map.of("available", false, "reason", "NOT_PERMITTED");
     }

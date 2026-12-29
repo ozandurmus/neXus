@@ -3,6 +3,8 @@ package com.securityexpert.nexus.ui2.policy;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.util.ArrayList;
+import java.util.Collection;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -31,10 +33,35 @@ public final class RuleChangeDigest {
     public record WriteObject(String type, String name, String value, String reusedUid) {
     }
 
-    /** What a job that writes new rules would do. {@code changes}: new objects, new rules and a changed label. */
+    /**
+     * What a job that writes new rules would do. {@code changes}: new objects, new rules and a changed label.
+     * {@code scopes}: on Panorama the device groups the plan read, as {@link #scopes(List, Collection)} writes them;
+     * empty on Check Point.
+     */
     public record Write(String managerId, String target, String requestNumber, String anchorUid, String anchorDigest,
             List<NewRule> rules, List<WriteObject> objects, String labelText, String anchorComment,
-            List<String> alreadyThere, int changes) {
+            List<String> alreadyThere, int changes, List<String> scopes) {
+        public Write {
+            scopes = scopes == null ? List.of() : List.copyOf(scopes);
+        }
+
+        public Write(String managerId, String target, String requestNumber, String anchorUid, String anchorDigest,
+                List<NewRule> rules, List<WriteObject> objects, String labelText, String anchorComment,
+                List<String> alreadyThere, int changes) {
+            this(managerId, target, requestNumber, anchorUid, anchorDigest, rules, objects, labelText, anchorComment,
+                    alreadyThere, changes, List.of());
+        }
+    }
+
+    /**
+     * The device groups of a Panorama plan in one writing: the group's line from the top, the group last, then the groups
+     * below it sorted by name. The plan and the run write them the same way, so a changed hierarchy is seen.
+     */
+    public static List<String> scopes(List<String> line, Collection<String> below) {
+        List<String> scopes = new ArrayList<>();
+        line.forEach(group -> scopes.add("line:" + group));
+        below.stream().sorted().forEach(group -> scopes.add("below:" + group));
+        return List.copyOf(scopes);
     }
 
     /** A rule a write job created, by the UID recorded when it was proven. */
@@ -85,6 +112,10 @@ public final class RuleChangeDigest {
         put(digest, Integer.toString(write.objects().size()));
         for (WriteObject object : write.objects()) {
             put(digest, object.type(), object.name(), object.value(), object.reusedUid());
+        }
+        // Only a Panorama write names scopes; a Check Point digest is what it was.
+        if (!write.scopes().isEmpty()) {
+            list(digest, write.scopes());
         }
         return HexFormat.of().formatHex(digest.digest());
     }
