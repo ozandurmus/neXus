@@ -40,6 +40,35 @@ public final class PathFirewallRules {
                 .map(id -> byPolicy.computeIfAbsent(id, this::rules)).orElse(Map.of());
     }
 
+    /** The policy a node is bound to, and whether its manager reports the node's target out of sync. */
+    public record BoundPolicy(String policyId, boolean outOfSync) {
+    }
+
+    /** For one run: the bound policy of a node, by the same relation as the rules above. */
+    public Function<TopologyGraph.Node, Optional<BoundPolicy>> boundForRun() {
+        List<PolicySnapshot.Metadata> metadata = new ArrayList<>(catalog.catalog());
+        Supplier<Optional<VirtualSystemTie.Estate>> virtualSystems = once();
+        InstalledPolicy.Lists lists = InstalledPolicy.onceEach(catalog);
+        return node -> policyId(node, metadata, virtualSystems, lists)
+                .map(id -> new BoundPolicy(id, outOfSync(node, id, metadata, virtualSystems, lists)));
+    }
+
+    private static boolean outOfSync(TopologyGraph.Node node, String policyId, List<PolicySnapshot.Metadata> metadata,
+            Supplier<Optional<VirtualSystemTie.Estate>> virtualSystems, InstalledPolicy.Lists lists) {
+        Set<List<String>> units = new LinkedHashSet<>();
+        if (VirtualSystemTie.isVirtualSystem(node)) {
+            virtualSystems.get().map(estate -> VirtualSystemTie.tie(node, metadata, estate, lists))
+                    .filter(VirtualSystemTie.Tied.class::isInstance).map(VirtualSystemTie.Tied.class::cast)
+                    .ifPresent(tied -> units.add(List.of(tied.deviceId(), tied.context())));
+        } else {
+            PathPolicyBinder.policyContext(node.vendor(), node.context()).ifPresent(context -> node.activeMemberDeviceId()
+                    .ifPresent(device -> units.add(List.of(device, context))));
+        }
+        return metadata.stream().filter(m -> m.id().equals(policyId)).flatMap(m -> m.targets().stream())
+                .anyMatch(t -> "OUT_OF_SYNC".equals(t.syncStatus()) && units.contains(List.of(
+                        Objects.toString(t.deviceId(), ""), Objects.toString(t.context(), ""))));
+    }
+
     /** The rule UIDs and rule names of one node's policy; empty sets when no single policy is bound to it. */
     public record Identifiers(Set<String> uids, Set<String> names) {
         public static final Identifiers NONE = new Identifiers(Set.of(), Set.of());

@@ -39,7 +39,8 @@ class PathComparatorTest {
     private PairOutcome compare(AccessPathStore.Pair pair) {
         PathResult result = PathCheckFixtures.path(graph, pair.sourceIp(), pair.destinationIp());
         return PathComparator.compare(pair, result, graph, firewalls,
-                PathComparator.correlate(List.of(pair), firewalls.values()), Instant.parse("2026-11-04T06:00:00Z"));
+                PathComparator.correlate(List.of(pair), firewalls.values()), Instant.parse("2026-11-04T06:00:00Z"),
+                node -> java.util.Optional.empty());
     }
 
     private static AccessPathStore.Pair open(String detail, List<AccessPathStore.RuleRow> rules) {
@@ -64,7 +65,8 @@ class PathComparatorTest {
                 result.limitations());
 
         PairOutcome o = PathComparator.compare(pair, byName, graph, firewalls,
-                PathComparator.correlate(List.of(pair), firewalls.values()), Instant.parse("2026-11-04T06:00:00Z"));
+                PathComparator.correlate(List.of(pair), firewalls.values()), Instant.parse("2026-11-04T06:00:00Z"),
+                node -> java.util.Optional.empty());
 
         assertEquals("MATCH", o.outcome());
         assertEquals("ALL_COMPARED_LEVELS_MATCH", o.reason());
@@ -168,7 +170,8 @@ class PathComparatorTest {
         });
         PathResult result = PathCheckFixtures.path(graph, pair.sourceIp(), pair.destinationIp());
         return PathComparator.compare(pair, result, graph, renamed,
-                PathComparator.correlate(List.of(pair), renamed.values()), Instant.parse("2026-11-04T06:00:00Z"));
+                PathComparator.correlate(List.of(pair), renamed.values()), Instant.parse("2026-11-04T06:00:00Z"),
+                node -> java.util.Optional.empty());
     }
 
     @Test
@@ -211,7 +214,8 @@ class PathComparatorTest {
                 result.limitations());
 
         PairOutcome o = PathComparator.compare(pair, through, graph, firewalls,
-                PathComparator.correlate(List.of(pair), firewalls.values()), Instant.parse("2026-11-04T06:00:00Z"));
+                PathComparator.correlate(List.of(pair), firewalls.values()), Instant.parse("2026-11-04T06:00:00Z"),
+                node -> java.util.Optional.empty());
 
         assertEquals("OVERWATCH_UNDECIDED", o.outcome());
         assertEquals("EXITS_KNOWN_TOPOLOGY", o.reason());

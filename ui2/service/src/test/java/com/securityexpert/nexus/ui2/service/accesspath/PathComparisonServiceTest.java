@@ -19,6 +19,7 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
+import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -37,7 +38,10 @@ import com.securityexpert.nexus.ui2.persistence.accesspath.AccessPathStore;
 import com.securityexpert.nexus.ui2.persistence.accesspath.PathComparisonStore;
 import com.securityexpert.nexus.ui2.platform.AuthzOutcome;
 import com.securityexpert.nexus.ui2.service.pathanalysis.query.PathFirewallRules;
+import com.securityexpert.nexus.ui2.service.pathanalysis.engine.PathEngine;
+import com.securityexpert.nexus.ui2.service.pathanalysis.engine.PathQuery;
 import com.securityexpert.nexus.ui2.service.pathanalysis.engine.PathResult;
+import com.securityexpert.nexus.ui2.service.pathanalysis.query.PathPolicyBinder;
 import com.securityexpert.nexus.ui2.service.pathanalysis.query.PathQueryService;
 import com.securityexpert.nexus.ui2.service.pathanalysis.topology.TopologyGraph;
 import com.securityexpert.nexus.ui2.service.privacy.SubnetPreservingIpMasker;
@@ -59,13 +63,14 @@ class PathComparisonServiceTest {
     private final TopologyGraph graph = PathCheckFixtures.graph();
     private final AccessPathStore runs = mock(AccessPathStore.class);
     private final Memory store = new Memory();
+    private Map<String, List<NextHopKnowledge.Holder>> holding = Map.of();
 
     private PathComparisonService service(Function<PathQueryService.Request, PathQueryService.Outcome> query,
             Optional<TopologyGraph> held) {
         Map<String, String> names = Map.of("dev-t04", HOST_T04, "dev-b02", HOST_B02, "dev-sw",
                 HOST_SWITCH, "dev-apic", HOST_FABRIC);
         return new PathComparisonService(runs, store, query, () -> held, new PathFirewallRules(PathCheckFixtures.catalog()),
-                id -> Optional.ofNullable(names.get(id)), new TopologyNamePseudonymizer(new byte[32]),
+                id -> Optional.ofNullable(names.get(id)), addresses -> holding, new TopologyNamePseudonymizer(new byte[32]),
                 new SubnetPreservingIpMasker(new byte[32]));
     }
 
@@ -313,6 +318,72 @@ class PathComparisonServiceTest {
     }
 
     @Test
+    void theSummaryNamesTheNextHopThatKeepsPairsUndecidedAndWhatIsKnownOfIt() {
+        stored("DONE", List.of(pair(1, CLIENT, BEHIND_SWITCH, "OPEN_ROUTE", route(T04), List.of()),
+                pair(2, CLIENT, BEHIND_SWITCH, "BLOCKED", route(T04), List.of())));
+        Map<String, Object> body = service().compare("operator", RUN, false);
+
+        assertEquals((Object) 2, at(body, "summary", "whatToReadNext", "pairs"));
+        assertEquals((Object) 0, at(body, "summary", "whatToReadNext", "pairsNotRecorded"));
+        List<Map<String, Object>> rows = at(body, "summary", "whatToReadNext", "rows");
+        assertEquals(1, rows.size());
+        assertEquals("192.0.2.6", rows.get(0).get("nextHop"));
+        assertEquals("KNOWN_NETWORK_NO_DEVICE", rows.get(0).get("known"));
+        assertEquals("dev-t04", at(rows.get(0), "lastNode", "deviceId"));
+        assertEquals(2, rows.get(0).get("pairs"));
+        List<Map<String, Object>> pairRows = at(body, "pairs");
+        assertNull(pairRows.get(0).get("startCandidates"), "the kept facts are not a start candidate");
+        assertFalse(store.saved.values().iterator().next().get(0).startCandidates().contains("192.0.2.6"),
+                "no address is stored");
+
+        holding = Map.of("192.0.2.6", List.of(new NextHopKnowledge.Holder("dev-sw", "cisco_nxos",
+                "NO_INVENTORY_READ", null)));
+        String id = store.comparisons(1).get(0).comparisonId();
+        Map<String, Object> one = service().comparison(id, false);
+        List<Map<String, Object>> held = at(one, "summary", "whatToReadNext", "rows");
+        assertEquals("DEVICE", held.get(0).get("known"));
+        assertEquals((Object) 2, at(one, "summary", "whatToReadNext", "pairsBehindAnUnreadDevice"));
+        List<Map<String, Object>> devices = at(held.get(0), "devices");
+        assertEquals(HOST_SWITCH, devices.get(0).get("name"));
+        assertEquals("NO_INVENTORY_READ", devices.get(0).get("notReadReason"));
+
+        holding = Map.of("192.0.2.6", List.of(
+                new NextHopKnowledge.Holder("dev-sw", "cisco_nxos", "NO_INVENTORY_READ", null),
+                new NextHopKnowledge.Holder("dev-apic", "cisco_aci", "VENDOR_NOT_IN_PATH_TOPOLOGY", null)));
+        Map<String, Object> masked = service().comparison(id, true);
+        List<Map<String, Object>> several = at(masked, "summary", "whatToReadNext", "rows");
+        assertEquals("SEVERAL_DEVICES", several.get(0).get("known"));
+        String summary = json(at(masked, "summary"));
+        for (String raw : List.of("192.0.2.6", HOST_T04, HOST_SWITCH, HOST_FABRIC)) {
+            assertFalse(summary.contains(raw), raw);
+        }
+    }
+
+    @Test
+    void theSummaryNamesTheOldPolicyThatKeptPairsUndecided() {
+        stored("DONE", List.of(pair(1, CLIENT, SERVER, "OPEN_ROUTE", route(T04, B02), bothPermit())));
+        Instant later = PathCheckFixtures.NOW.plus(Duration.ofDays(2));
+        PathComparisonService service = service(request -> new PathQueryService.Computed(PathEngine.analyze(graph,
+                new PathPolicyBinder(PathCheckFixtures.catalog()).forQuery(later),
+                PathQuery.of(request.source(), request.destination(), "tcp", 443), later), Map.of()), Optional.of(graph));
+        Map<String, Object> body = service.compare("operator", RUN, false);
+
+        assertEquals(Map.of("STALE_OR_OUT_OF_SYNC_POLICY", 1), at(body, "summary", "reasons", "OVERWATCH_UNDECIDED"));
+        assertEquals((Object) 1, at(body, "summary", "oldPolicies", "pairs"));
+        assertEquals((Object) 0, at(body, "summary", "oldPolicies", "pairsNotRecorded"));
+        List<Map<String, Object>> rows = at(body, "summary", "oldPolicies", "rows");
+        Map<String, Object> first = rows.stream()
+                .filter(r -> "policy-synthetic-t04".equals(r.get("policyId"))).findFirst().orElseThrow();
+        assertEquals("OLDER_THAN_LIMIT", first.get("cause"));
+        assertEquals("2026-11-04T05:00:00Z", first.get("collectedAt"));
+        assertEquals(PathPolicyBinder.MAX_POLICY_AGE.toSeconds(), first.get("limitSeconds"));
+        assertEquals("dev-t04", at(first, "unit", "deviceId"));
+        assertEquals(1, first.get("pairs"));
+        String masked = json(at(service.comparison(store.comparisons(1).get(0).comparisonId(), true), "summary"));
+        assertFalse(masked.contains(HOST_T04), masked);
+    }
+
+    @Test
     void anUnfinishedRunAMissingTopologyAndAnUnknownRunAreRefused() {
         stored("RUNNING", baseline("OPEN_ROUTE"));
         assertEquals(409, assertThrows(AccessPathService.Refusal.class, () -> service().compare("operator", RUN, false)).status());
@@ -347,7 +418,7 @@ class PathComparisonServiceTest {
         public String save(String actor, String runId, List<PairOutcome> outcomes) {
             String id = "comparison-" + (made.size() + 1);
             saved.put(id, List.copyOf(outcomes));
-            made.add(0, new Comparison(id, runId, "query-synthetic", Instant.EPOCH.plusSeconds(made.size())));
+            made.add(0, new Comparison(id, runId, "query-synthetic", PathCheckFixtures.NOW.plusSeconds(made.size())));
             return id;
         }
 

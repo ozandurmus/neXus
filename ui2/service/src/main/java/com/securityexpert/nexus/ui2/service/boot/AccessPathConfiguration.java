@@ -24,6 +24,7 @@ import com.securityexpert.nexus.ui2.persistence.topology.JooqTopologySourceRepos
 import com.securityexpert.nexus.ui2.platform.CredentialStoreCipher;
 import com.securityexpert.nexus.ui2.platform.CredentialStorePort;
 import com.securityexpert.nexus.ui2.service.accesspath.AccessPathService;
+import com.securityexpert.nexus.ui2.service.accesspath.NextHopKnowledge;
 import com.securityexpert.nexus.ui2.service.accesspath.PathComparisonService;
 import com.securityexpert.nexus.ui2.service.accesspath.PathMiddleService;
 import com.securityexpert.nexus.ui2.service.accesspath.StoredMiddleReadSource;
@@ -56,10 +57,12 @@ public class AccessPathConfiguration {
     @Bean
     public PathComparisonService pathComparisonService(AccessPathStore store, TransactionBoundary transactionBoundary,
             PathQueryService paths, TopologyService topology, PathFirewallRules pathFirewallRules, DeviceRepository devices,
+            DeviceInventoryRepository inventory,
             ObjectProvider<TopologyNamePseudonymizer> names, ObjectProvider<SubnetPreservingIpMasker> ips) {
         return new PathComparisonService(store, new JooqPathComparisonStore(transactionBoundary),
                 request -> paths.query(request, false), topology::current, pathFirewallRules,
                 deviceId -> devices.findSummary(deviceId).flatMap(DeviceSummaryRecord::observedHostname),
+                new NextHopKnowledge(devices, inventory)::holders,
                 names.getIfAvailable(), ips.getIfAvailable());
     }
 
