@@ -8,6 +8,8 @@ gate row only after the Product Owner approved that line. The approved lines and
 Amended 2026-12-28 (how many rules a job holds; the section at the end).
 Amended 2026-12-29 (Palo Alto: uncommitted work no longer stops a job; section 6.1 step 1, and what step 7 calls unchanged):
 `PO_DECISION_RECORD_2026_12_29_PAN_PENDING_WORK_DOES_NOT_STOP.md`.
+Amended 2026-12-29 (Palo Alto: how the job knows its own configuration lock, and its removal at a stop before the first write;
+section 6.1).
 
 For writing new rules see `RULE_CHANGE_JOBS_CONTRACT_V2_2026_12_27.md` (FROZEN, 2026-12-27). This contract stays FROZEN for
 disable, enable again, delete and create again.
@@ -87,6 +89,30 @@ staying neighbours, old text. No copy, no change. One year; read by `security_ad
 7. P3 running: every rule proven by UUID, the rest unchanged. Then P4 remove, only our own lock.
 8. **Failed commit:** the lock stays, state `WAITING_FOR_PERSON`, one mail. "Commit again" repeats steps 5-7 with a new ledger
    row. "Take back" sends P6 for the written rules (P8 for deleted ones), proves the candidate equals step 3, removes the lock.
+
+**Amendment 2026-12-29, the job's own configuration lock** (Product Owner, after a trial that ended `OUR_LOCK_NOT_LISTED`
+with no removal sent). Steps 2 and 5-8 keep their requests; P4 and P2 are unchanged.
+- **Ours** is a listed lock whose holder is the job's account and whose comment is the job's lock text. Its place is compared
+  only when it can be read: the group's name matches; `shared`, a path that names another group or the name of another group
+  of the job does not. No place, or another form, still counts as ours and the session log says so. A lock of another
+  holder or with another text is never ours. A foreign lock whose place is a path naming the group covers the group.
+- **Not found after the add:** one line in the session log with the number listed, the number of our account, whether a
+  place and a comment were given, and element names. No values.
+- **Every stop after an accepted add and before the first rule change** sends P4 remove once, whether or not the lock is
+  listed, and reads the locks once after it (not on a cancellation). Accepted and no lock of this job listed: the job ends
+  `STOPPED` (a cancelled one `CANCELLED`). Otherwise it is `UNCLEAR` and says that a lock may stand. A switch that is off
+  sends nothing, as before (section 3). This also replaces "a cancellation leaves the lock" for that part of the run.
+- **What Palo Alto's documentation proves** (read 2026-12-29): a Panorama lock is a config or a commit lock with a location
+  `Shared`, `Template` or `Device group`, and an optional comment (Panorama Administrator's Guide, "Manage Locks for
+  Restricting Configuration Changes"). Removing the lock of one device group takes `&vsys=<DG>` (XML API guide, "Run
+  Operational Mode Commands (API)"). The add is shown as `<request><config-lock><add><comment>` without a place, and the
+  list as `<show><config-locks><vsys><VSYS></vsys></config-locks></show>` with the empty answer `<config-locks/>`
+  (pan.dev, "Use Config Lock" for Ansible; what `vsys` stands for there is not said). `<show><commit-locks/></show>` lists
+  commit locks (XML API guide).
+- **`UNKNOWN`:** how the add is scoped to a device group; whether the list without `vsys` holds device group locks; the
+  elements of a listed entry, and where and in which form it names holder, place and comment. So the documents do not show
+  that the add or the list sent here is wrong. The `<vsys>` child in the list is a candidate only: proposed for a later
+  trial if the log line shows an empty list, and it needs the command gate and the Product Owner's yes.
 
 ### 6.2 Check Point batch (one domain)
 1. C1 login with the job's session name; no earlier session is continued. Stop on a pending change of our session.

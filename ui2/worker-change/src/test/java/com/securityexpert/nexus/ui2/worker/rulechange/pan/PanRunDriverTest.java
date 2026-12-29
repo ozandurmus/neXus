@@ -342,6 +342,147 @@ class PanRunDriverTest {
         return rules.stream().map(PanoramaSimulator.Rule::name).toList();
     }
 
+    // ---- our own lock: how it is recognised, and that it is not left behind ----------------------------------------
+
+    private static final String LOCK_TEXT = "Overwatch rule change job job-1";
+
+    private static String groupPath(String group) {
+        return "/config/devices/entry[@name='localhost.localdomain']/device-group/entry[@name='" + group + "']";
+    }
+
+    private static String listedLock(String holder, String place, String comment) {
+        return "<entry name=\"" + holder + "\">" + (place == null ? "" : "<vsys>" + place + "</vsys>")
+                + "<comment>" + comment + "</comment></entry>";
+    }
+
+    /** A fresh manager that answers the configuration lock list, from the accepted add on, with exactly this. */
+    private void listsAfterTheAdd(String inside) {
+        int lock = requestNumberOf(RuleChangeRequestKind.PAN_LOCK_ADD);
+        panorama.afterRequest(lock, () -> panorama.answers(RuleChangeRequestKind.PAN_CONFIG_LOCKS,
+                "<result><config-locks>" + inside + "</config-locks></result>"));
+    }
+
+    private String lastReason() {
+        return records.reasons.get(records.reasons.size() - 1);
+    }
+
+    static Stream<Arguments> ourPlaces() {
+        return Stream.of(Arguments.of("the group", DG, null),
+                Arguments.of("no place", null, "our lock is listed without a place"),
+                Arguments.of("a path", groupPath(DG), "our lock is listed with its place in another form"));
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("ourPlaces")
+    void ourLockIsOursByHolderAndTextAndItsPlaceIsSaidWhenNotTheName(String what, String place, String said) {
+        listsAfterTheAdd(listedLock(ACCOUNT, place, LOCK_TEXT));
+        ApprovedJob job = job("job-1", Action.DISABLE, "rule-b");
+
+        assertEquals(JobStatus.DONE, run(job), () -> records.reasons.toString());
+
+        statuses(job, RuleStatus.PROVEN);
+        assertEquals(1, count(RuleChangeRequestKind.PAN_LOCK_REMOVE));
+        assertEquals(Optional.empty(), panorama.configLockHolder(DG));
+        if (said == null) {
+            assertFalse(window().contains("taken as ours"), window());
+        } else {
+            assertTrue(window().contains(said), window());
+        }
+    }
+
+    @Test
+    void aLockOfAnotherHolderWithOurTextIsNotOursAndOursIsRemoved() {
+        listsAfterTheAdd(listedLock("other-admin", DG, LOCK_TEXT));
+        ApprovedJob job = job("job-1", Action.DISABLE, "rule-b");
+
+        assertEquals(JobStatus.STOPPED, run(job));
+
+        assertEquals("LOCK_NOT_LISTED_REMOVED", lastReason());
+        assertOnlyOurLockWasSent();
+        assertEquals(Optional.empty(), panorama.configLockHolder(DG));
+        assertTrue(window().contains("1 listed, 0 of our account; first entry: place given, this device group, "
+                + "comment given, the job's text, elements: vsys, comment"), window());
+        assertFalse(window().contains("other-admin"), window());
+    }
+
+    @Test
+    void aLockOfOurAccountWithAnotherTextIsNotOurs() {
+        listsAfterTheAdd(listedLock(ACCOUNT, null, "work by hand"));
+
+        assertEquals(JobStatus.STOPPED, run(job("job-1", Action.DISABLE, "rule-b")));
+
+        assertEquals("LOCK_NOT_LISTED_REMOVED", lastReason());
+        assertTrue(window().contains("1 listed, 1 of our account; first entry of our account: no place given, "
+                + "comment given, another text, elements: comment"), window());
+        assertFalse(window().contains("work by hand"), window());
+    }
+
+    @Test
+    void anEmptyListAfterAnAcceptedAddRemovesTheLockAndStops() {
+        listsAfterTheAdd("");
+        ApprovedJob job = job("job-1", Action.DISABLE, "rule-b");
+
+        assertEquals(JobStatus.STOPPED, run(job));
+
+        assertEquals("LOCK_NOT_LISTED_REMOVED", lastReason());
+        assertEquals(BatchStatus.STOPPED, records.batch("job-1", 1));
+        statuses(job, RuleStatus.PLANNED);
+        assertOnlyOurLockWasSent();
+        assertEquals(Optional.empty(), panorama.configLockHolder(DG));
+        assertTrue(window().contains("0 listed, 0 of our account"), window());
+        assertTrue(window().contains("our lock is removed and no rule of this batch was changed"), window());
+    }
+
+    @Test
+    void aRefusedRemovalStaysUnclearAndSaysThatALockMayStand() {
+        listsAfterTheAdd("");
+        panorama.fault(RuleChangeRequestKind.PAN_LOCK_REMOVE, 1, SimFault.errorCode("14", "refused"));
+
+        assertEquals(JobStatus.UNCLEAR, run(job("job-1", Action.DISABLE, "rule-b")));
+
+        assertEquals("UNLOCK_UNCLEAR", lastReason());
+        assertEquals(1, count(RuleChangeRequestKind.PAN_LOCK_REMOVE), "sent once");
+        assertEquals(Optional.of(ACCOUNT), panorama.configLockHolder(DG));
+        assertTrue(window().contains("a lock may stand"), window());
+    }
+
+    @Test
+    void aLockOfThisJobThatIsStillListedElsewhereAfterTheRemovalIsUnclear() {
+        for (String place : List.of("shared", groupPath("DG-SIERRA"))) {
+            listsAfterTheAdd(listedLock(ACCOUNT, place, LOCK_TEXT));
+
+            assertEquals(JobStatus.UNCLEAR, run(job("job-1", Action.DISABLE, "rule-b")), place);
+
+            assertEquals("UNLOCK_UNCLEAR", lastReason(), place);
+            assertOnlyOurLockWasSent();
+        }
+    }
+
+    @Test
+    void anUnreadableListAfterTheAddStillRemovesTheLock() {
+        listsAfterTheAdd("DG-SIERRA-SECRET");
+
+        assertEquals(JobStatus.STOPPED, run(job("job-1", Action.DISABLE, "rule-b")));
+
+        assertEquals("NO_CLEAR_ANSWER_TO_A_READ", lastReason());
+        assertOnlyOurLockWasSent();
+        assertEquals(Optional.empty(), panorama.configLockHolder(DG));
+        assertFalse(window().contains("SECRET"), window());
+    }
+
+    @Test
+    void aSwitchTurnedOffAfterTheAddSendsNoRemovalAndWaits() {
+        int lock = requestNumberOf(RuleChangeRequestKind.PAN_LOCK_ADD);
+        panorama.afterRequest(lock, () -> vendorOn = false);
+
+        assertEquals(JobStatus.WAITING_FOR_PERSON, run(job("job-1", Action.DISABLE, "rule-b")));
+
+        assertEquals("VENDOR_SWITCH_OFF", lastReason());
+        assertEquals(lock, panorama.requests().size(), "nothing after the request under way");
+        assertEquals(Optional.of(ACCOUNT), panorama.configLockHolder(DG));
+        assertTrue(window().contains("a lock may stand"), window());
+    }
+
     // ---- what the window says of an unreadable answer -------------------------------------------------------------
 
     @Test
@@ -1085,7 +1226,7 @@ class PanRunDriverTest {
     }
 
     @Test
-    void aCancellationWithEveryRequestAnsweredLeavesTheLockAndWaits() {
+    void aCancellationBeforeTheFirstWriteRemovesOurLockOnce() {
         int lock = requestNumberOf(RuleChangeRequestKind.PAN_LOCK_ADD);
         // After the lock, then after the last rulebase read before the first write (one lock read fewer since 2026-12-29).
         for (int after : List.of(lock, lock + 6)) {
@@ -1093,11 +1234,12 @@ class PanRunDriverTest {
             ApprovedJob job = job("job-1", Action.DISABLE, "rule-b", "rule-c");
             panorama.afterRequest(after, leases::cancel);
 
-            assertEquals(JobStatus.WAITING_FOR_PERSON, run(job), "cancelled at request " + after);
+            assertEquals(JobStatus.CANCELLED, run(job), "cancelled at request " + after);
 
             assertEquals("CANCELLED", records.reasons.get(records.reasons.size() - 1));
-            assertEquals(after, panorama.requests().size(), "nothing after the request under way");
-            assertEquals(Optional.of(ACCOUNT), panorama.configLockHolder(DG));
+            assertEquals(after + 1, panorama.requests().size(), "only the removal after the request under way");
+            assertEquals(RuleChangeRequestKind.PAN_LOCK_REMOVE, panorama.kinds().get(after));
+            assertEquals(Optional.empty(), panorama.configLockHolder(DG));
         }
     }
 

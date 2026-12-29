@@ -24,6 +24,8 @@ import java.util.Set;
 import java.util.function.Function;
 import java.util.function.Supplier;
 import java.util.logging.Logger;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 import com.securityexpert.nexus.ui2.platform.rulechange.RuleChangeRequestLine;
 import com.securityexpert.nexus.ui2.platform.rulechange.RuleChangeVendor;
@@ -43,10 +45,16 @@ import com.securityexpert.nexus.ui2.worker.rulechange.run.VendorDriver;
 /**
  * The Panorama batch of {@code RULE_CHANGE_JOBS_CONTRACT} 6.1, and its part of 6.3. A changing request is sent once; an
  * unclear answer is settled by a read. Before the first write a stop removes our lock again; after it the lock stays.
+ *
+ * <p>A listed lock is ours by its holder and the job's text; its place is compared only when it can be read (contract 6.1,
+ * amendment of 2026-12-29 about the lock).</p>
  */
 public final class PanRunDriver implements VendorDriver {
 
     private static final Logger LOG = Logger.getLogger(PanRunDriver.class.getName());
+    /** A place written as a configuration path that names a device group. */
+    private static final Pattern GROUP_PATH =
+            Pattern.compile("device-group/entry\\[@name=(?:'([^']*)'|\"([^\"]*)\")]");
 
     private final PanConnector connector;
 
@@ -89,6 +97,10 @@ public final class PanRunDriver implements VendorDriver {
         private final String lockText;
         private PanRuleChangeClient client;
         private PanSession session;
+        /** The lock of the batch under way was accepted, or listed after an unclear answer. */
+        private boolean lockSet;
+        /** The list showed the lock of the batch under way, so a later list can prove that it is gone. */
+        private boolean lockRecognised;
 
         private Run(RunFrame frame) {
             this.frame = frame;
@@ -106,6 +118,32 @@ public final class PanRunDriver implements VendorDriver {
             signIn();
             checkBeforeLock(group);
             status(batch, BatchStatus.WRITING);
+            lockSet = false;
+            lockRecognised = false;
+            List<RuleCopies.RuleCopy> written;
+            try {
+                written = writeUnderLock(batch);
+                if (written.isEmpty()) {
+                    releaseOwnLock(batch);
+                    return;
+                }
+            } catch (RunStop stop) {
+                throw lockSet && nothingWritten(batch) ? abandonLock(batch, stop) : stop;
+            } catch (RuntimeException unexpected) {
+                frame.leaseCheck();
+                if (!lockSet || !nothingWritten(batch)) {
+                    throw unexpected;
+                }
+                // No text of the cause: it may quote what a manager answered.
+                LOG.warning("rule_change_run_failed: " + unexpected.getClass().getSimpleName());
+                throw abandonLock(batch, RunStop.unclear("RUN_FAILED"));
+            }
+            commitAndProve(batch, stored(batch), written);
+        }
+
+        /** Steps 2 to 5 up to the last write; the rules that are written, none when none was left or taken. */
+        private List<RuleCopies.RuleCopy> writeUnderLock(ApprovedBatch batch) {
+            String group = batch.targetName();
             lock(batch);
             Map<PanRulebase.Position, List<PanRule>> candidate = readAll(group, PanRuleChangeClient.View.CANDIDATE);
             Map<PanRulebase.Position, List<PanRule>> running = readAll(group, PanRuleChangeClient.View.RUNNING);
@@ -113,17 +151,18 @@ public final class PanRunDriver implements VendorDriver {
             List<RuleCopies.RuleCopy> selected = select(batch, candidate);
             if (selected.isEmpty()) {
                 frame.note("no rule of this batch is left to change");
-                releaseOwnLock(batch);
-                return;
+                return selected;
             }
             store(batch, selected, candidate, running);
             write(batch, selected, names(candidate));
-            List<RuleCopies.RuleCopy> written = inState(batch, selected, RuleStatus.WRITTEN);
-            if (written.isEmpty()) {
-                releaseOwnLock(batch);
-                return;
-            }
-            commitAndProve(batch, stored(batch), written);
+            return inState(batch, selected, RuleStatus.WRITTEN);
+        }
+
+        /** No rule request of the batch has changed anything, or may have. */
+        private boolean nothingWritten(ApprovedBatch batch) {
+            return batch.rules().stream().map(rule -> frame.states().rule(jobId, batch.number(), rule.uid()))
+                    .noneMatch(status -> status == RuleStatus.INTENT || status == RuleStatus.WRITTEN
+                            || status == RuleStatus.UNCLEAR);
         }
 
         @Override
@@ -345,7 +384,10 @@ public final class PanRunDriver implements VendorDriver {
             Reply<Void> reply = frame.change(key(batch, "", Step.LOCK_ADD, false), "add the configuration lock", group,
                     () -> reply(client.addConfigLock(session, group, lockText)), ignored -> "");
             switch (reply) {
-                case Reply.Accepted<Void> accepted -> frame.lockHeld(true);
+                case Reply.Accepted<Void> accepted -> {
+                    lockSet = true;
+                    frame.lockHeld(true);
+                }
                 case Reply.Refused<Void> refused -> throw RunStop.stopped("LOCK_REFUSED");
                 case Reply.NotSent<Void> notSent -> throw RunStop.stopped(notSent.reason());
                 case Reply.Unclear<Void> unclear -> frame.lockHeld(true);
@@ -353,16 +395,45 @@ public final class PanRunDriver implements VendorDriver {
             // One read of the configuration locks answers both questions of step 2: ours is listed, no foreign one
             // covers the group (speed note 2026-12-29; the commit locks are read right after, as before).
             List<PanLock> configLocks = locks(group, false);
-            if (configLocks.stream().noneMatch(lock -> own(lock, group))) {
+            Optional<PanLock> ours = configLocks.stream().filter(lock -> own(lock, group)).findFirst();
+            if (ours.isEmpty()) {
+                sayListed(configLocks, group);
                 throw RunStop.unclear("OUR_LOCK_NOT_LISTED");
             }
+            lockSet = true;
+            lockRecognised = true;
             frame.settled();
+            if (!ours.get().location().map(at -> at.strip().equals(group)).orElse(false)) {
+                frame.note((ours.get().location().isPresent()
+                        ? "our lock is listed with its place in another form than the device group name"
+                        : "our lock is listed without a place") + ": it is taken as ours by account and job text");
+            }
             boolean foreign = configLocks.stream().anyMatch(lock -> covers(lock, group) && !own(lock, group))
                     || locks(group, true).stream()
                             .anyMatch(lock -> covers(lock, group) && !lock.holder().equals(session.account()));
             if (foreign) {
-                throw abandonLock(batch, "FOREIGN_LOCK");
+                throw RunStop.stopped("FOREIGN_LOCK");
             }
+        }
+
+        /**
+         * One line of what the list held when our lock was not found in it: counts, fixed words and element names, never a
+         * value and never another person's name.
+         */
+        private void sayListed(List<PanLock> listed, String group) {
+            List<PanLock> ofAccount = listed.stream().filter(lock -> lock.holder().equals(session.account())).toList();
+            StringBuilder line = new StringBuilder("our lock is not in the list of configuration locks after the add: ")
+                    .append(listed.size()).append(" listed, ").append(ofAccount.size()).append(" of our account");
+            (ofAccount.isEmpty() ? listed : ofAccount).stream().findFirst().ifPresent(lock -> line
+                    .append(ofAccount.isEmpty() ? "; first entry: " : "; first entry of our account: ")
+                    .append(lock.location().map(at -> at.strip().equals(group) ? "place given, this device group"
+                            : "shared".equalsIgnoreCase(at.strip()) ? "place given, shared"
+                            : "place given, not this device group's name").orElse("no place given"))
+                    .append(lock.comment().map(text -> text.strip().equals(lockText)
+                            ? ", comment given, the job's text" : ", comment given, another text")
+                            .orElse(", no comment given"))
+                    .append(", ").append(lock.elements()));
+            frame.note(line.toString());
         }
 
         /** Step 3, the comparison with the approval, and what step 4 stores of each rule that is left. */
@@ -432,7 +503,7 @@ public final class PanRunDriver implements VendorDriver {
             try {
                 frame.copies().store(jobId, batch.number(), new RuleCopies.Stored(selected, baselines));
             } catch (RuntimeException unstored) {
-                throw abandonLock(batch, "RULE_COPY_NOT_STORED");
+                throw RunStop.stopped("RULE_COPY_NOT_STORED");
             }
             frame.note("copies of " + selected.size() + " rules stored");
         }
@@ -448,9 +519,6 @@ public final class PanRunDriver implements VendorDriver {
                 } else {
                     rule(batch, copy.ruleUid(), RuleStatus.REFUSED, "REFUSED_BY_MANAGER");
                     if (++refusedInARow >= job.settings().failedInRowLimit()) {
-                        if (inState(batch, selected, RuleStatus.WRITTEN).isEmpty()) {
-                            throw abandonLock(batch, "TOO_MANY_REFUSED_IN_A_ROW");
-                        }
                         throw RunStop.stopped("TOO_MANY_REFUSED_IN_A_ROW");
                     }
                 }
@@ -757,13 +825,39 @@ public final class PanRunDriver implements VendorDriver {
                             () -> shaped("configuration lock list", client.configLocks(session))));
         }
 
+        /** Whether a lock of this job is listed anywhere; empty when the list could not be read. */
+        private Optional<Boolean> jobLockListed() {
+            Reply<List<PanLock>> read = frame.followUp("ask for configuration locks", "",
+                    () -> shaped("configuration lock list", client.configLocks(session)));
+            return read instanceof Reply.Accepted<List<PanLock>> now
+                    ? Optional.of(now.value().stream().anyMatch(this::ofThisJob)) : Optional.empty();
+        }
+
         private static boolean covers(PanLock lock, String group) {
-            return lock.location().map(at -> at.equals(group) || "shared".equalsIgnoreCase(at)).orElse(true);
+            return lock.location().map(String::strip).map(at -> at.equals(group) || "shared".equalsIgnoreCase(at)
+                    || groupOfPath(at).equals(Optional.of(group))).orElse(true);
+        }
+
+        /** Ours by holder and text, wherever it is held. A lock of another holder or with another text never is. */
+        private boolean ofThisJob(PanLock lock) {
+            return lock.holder().equals(session.account())
+                    && lock.comment().map(String::strip).equals(Optional.of(lockText));
         }
 
         private boolean own(PanLock lock, String group) {
-            return lock.holder().equals(session.account()) && lock.location().equals(Optional.of(group))
-                    && lock.comment().equals(Optional.of(lockText));
+            return ofThisJob(lock) && !lock.location().map(at -> elsewhere(at.strip(), group)).orElse(false);
+        }
+
+        /**
+         * Whether a place can be read and is not the group: {@code shared}, a path naming another group, or the name of
+         * another group of this job. Any other form says nothing against the holder and the text.
+         */
+        private boolean elsewhere(String place, String group) {
+            if (place.equals(group)) {
+                return false;
+            }
+            return "shared".equalsIgnoreCase(place) || groupOfPath(place).map(named -> !named.equals(group))
+                    .orElseGet(() -> job.batches().stream().anyMatch(b -> b.targetName().equals(place)));
         }
 
         private boolean ownLockListed(String group) {
@@ -818,10 +912,45 @@ public final class PanRunDriver implements VendorDriver {
             }
         }
 
-        /** A stop before the first write: nothing to keep, so our lock goes, and the run stops. */
-        private RunStop abandonLock(ApprovedBatch batch, String reason) {
-            releaseOwnLock(batch);
-            return RunStop.stopped(reason);
+        /**
+         * A stop before the first write: nothing to keep, so the removal of our lock is sent once, whether or not the list
+         * shows the lock, and the run stops. Accepted, nothing on the manager is in doubt and the job ends stopped; not
+         * accepted, it is unclear and a lock may stand. What could not be sent leaves the stop as it was.
+         */
+        private RunStop abandonLock(ApprovedBatch batch, RunStop stop) {
+            String group = batch.targetName();
+            ChangeLedger.Key key = key(batch, "", Step.LOCK_REMOVE, false);
+            if (frame.rows(batch.number()).stream()
+                    .anyMatch(r -> r.key().step() == Step.LOCK_REMOVE && r.key().round() == key.round())) {
+                return stop;
+            }
+            Reply<Void> reply;
+            try {
+                reply = frame.cleanup(key, "remove our configuration lock", group,
+                        () -> reply(client.removeConfigLock(session, group)), ignored -> "");
+            } catch (RunStop unsent) {
+                frame.note("the removal of our lock was not sent (" + unsent.reason() + "): a lock may stand");
+                return stop;
+            }
+            if (reply instanceof Reply.NotSent<Void> notSent) {
+                frame.note("the removal of our lock was not sent (" + notSent.reason() + "): a lock may stand");
+                return stop;
+            }
+            // A read may only speak against an accepted removal, or prove an unanswered one for a lock it showed before.
+            // A cancelled run sends the removal and no read after it.
+            Optional<Boolean> listed = frame.switchedOn() ? jobLockListed() : Optional.empty();
+            boolean gone = reply instanceof Reply.Accepted<Void> && !listed.orElse(false)
+                    || reply instanceof Reply.Unclear<Void> && lockRecognised && listed.equals(Optional.of(false));
+            if (!gone) {
+                frame.lockHeld(true);
+                frame.note("the removal of our lock is not proven: a lock may stand on the device group");
+                return RunStop.unclear("UNLOCK_UNCLEAR");
+            }
+            frame.lockHeld(false);
+            frame.settled();
+            frame.note("our lock is removed and no rule of this batch was changed");
+            return RunStop.stopped("OUR_LOCK_NOT_LISTED".equals(stop.reason()) ? "LOCK_NOT_LISTED_REMOVED"
+                    : stop.reason());
         }
 
         // ---- small things ---------------------------------------------------------------------------------------
@@ -889,6 +1018,11 @@ public final class PanRunDriver implements VendorDriver {
         Set<String> names = new HashSet<>();
         rulebases.forEach((position, rules) -> rules.forEach(r -> names.add(word(position) + "\n" + r.name())));
         return names;
+    }
+
+    private static Optional<String> groupOfPath(String place) {
+        Matcher path = GROUP_PATH.matcher(place);
+        return path.find() ? Optional.of(path.group(1) != null ? path.group(1) : path.group(2)) : Optional.empty();
     }
 
     private static String word(PanRulebase.Position position) {
