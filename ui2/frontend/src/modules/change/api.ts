@@ -202,6 +202,8 @@ export interface RuleRunRule {
   readonly kind?: "RULE" | "OBJECT" | "LABEL";
   /** The existing object used in place of creating a new one. */
   readonly usedName?: string | null;
+  /** Of a CREATE job only: the UID the manager gave the rule it created again; `uid` stays the old one. */
+  readonly createdUid?: string | null;
 }
 export interface RuleRunView {
   readonly jobId: string; readonly state: string; readonly reason: string | null; readonly engineJobId: string | null;

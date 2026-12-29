@@ -227,10 +227,12 @@ public final class RuleChangeJobApi {
 
     /**
      * {@code kind}: RULE, or OBJECT or LABEL for those items of a job that writes new rules. {@code usedName}: the
-     * existing object used in place of a new one, else null.
+     * existing object used in place of a new one, else null. {@code createdUid}: of a CREATE job only, the UID the manager
+     * gave the rule it created again ({@code uid} stays the old, approved one); null when no accepted create answer holds
+     * one, and for every other action.
      */
     public record RuleStateView(int batch, int line, String uid, String name, String state, String note, String kind,
-            String usedName) {
+            String usedName, String createdUid) {
     }
 
     /**

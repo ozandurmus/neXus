@@ -946,15 +946,6 @@
       "note": ""
     },
     {
-      "id": "policy_insights_p3__i10_cp_caveat_ui",
-      "category": "policy",
-      "title": "S7: CP Unused (I10) silent-zero and retention caveats UI",
-      "status": "planned",
-      "priority": "P1",
-      "target": "",
-      "note": ""
-    },
-    {
       "id": "module_independence_phase2_steps_5_to_11",
       "category": "architecture",
       "title": "Module independence phase 2: steps 5-11 (own pods, DB roles, scheduler)",
@@ -1072,15 +1063,6 @@
       "note": ""
     },
     {
-      "id": "policy_rule_decisions",
-      "category": "policy",
-      "title": "Policy insights: one decision per rule (what to do, why, how much it opens)",
-      "status": "in_progress",
-      "priority": "P1",
-      "target": "docs/design/PO_DECISION_RECORD_2026_12_26_RULE_DECISIONS.md",
-      "note": ""
-    },
-    {
       "id": "policy_editing_engine",
       "category": "policy",
       "title": "One policy editing engine: add, extend, disable, delete, end date, comment and name formats; first caller the narrowing result, later the request screen",
@@ -1095,15 +1077,6 @@
       "title": "Separate AI review layer on the data of the rule analysis: what a server does (inventory service, IPAM, monitoring and endpoint products), extra suggestions a person approves",
       "status": "planned",
       "priority": "P3",
-      "target": "",
-      "note": ""
-    },
-    {
-      "id": "splunk_rule_log_query",
-      "category": "policy",
-      "title": "Ask Splunk for the traffic of one rule from the Narrow this rule from a log panel (connection card first, then the search; Check Point first)",
-      "status": "planned",
-      "priority": "P1",
       "target": "",
       "note": ""
     },
@@ -1129,6 +1102,15 @@
       "id": "tdb_recurring_4c102c597ebe",
       "category": "technical_debt",
       "title": "TDB-P1: Palo Alto rule change jobs stop before the lock: the Panorama change-summary answer is read against an assumed shape that a real manager does not match (link to the 3 jobs not yet confirmed from live data)",
+      "status": "planned",
+      "priority": "P1",
+      "target": "",
+      "note": ""
+    },
+    {
+      "id": "tdb_recurring_204184638631",
+      "category": "technical_debt",
+      "title": "TDB-P1: Palo Alto rule change jobs stop before the lock when Panorama holds uncommitted work: the change-summary read answers blank and counts as no clear answer (fix built, waiting to ship; link to the 3 jobs not yet confirmed from live data)",
       "status": "planned",
       "priority": "P1",
       "target": "",
