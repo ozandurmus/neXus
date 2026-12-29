@@ -95,15 +95,20 @@ public sealed interface TopologyRow {
         }
     }
 
-    record Route(Key owner, Integer td, String destination, String nextHopKind, String nextHop, Integer vlanId)
-            implements TopologyRow {
+    /** {@code distance} and {@code state} are read for a Citrix route (N7) only; the shorter constructor leaves them null. */
+    record Route(Key owner, Integer td, String destination, String nextHopKind, String nextHop, Integer vlanId,
+            Integer distance, String state) implements TopologyRow {
+        public Route(Key owner, Integer td, String destination, String nextHopKind, String nextHop, Integer vlanId) {
+            this(owner, td, destination, nextHopKind, nextHop, vlanId, null, null);
+        }
+
         public String table() {
             return "ts_route";
         }
 
         public Map<String, Object> columns() {
             return map("owner_key", hex(owner), "td", td, "destination", destination, "next_hop_kind", nextHopKind,
-                    "next_hop", nextHop, "vlan_id", vlanId);
+                    "next_hop", nextHop, "vlan_id", vlanId, "distance", distance, "route_state", state);
         }
     }
 
@@ -264,14 +269,21 @@ public sealed interface TopologyRow {
         }
     }
 
-    record LbSetting(String useSourceIp, String useSubnetIp, String layer3Mode, String clusterAddress) implements TopologyRow {
+    /** The shorter constructor leaves the Layer 2 mode and MAC-based forwarding words null (the N5 row has none). */
+    record LbSetting(String useSourceIp, String useSubnetIp, String layer3Mode, String clusterAddress, String layer2Mode,
+            String macBasedForwarding) implements TopologyRow {
+        public LbSetting(String useSourceIp, String useSubnetIp, String layer3Mode, String clusterAddress) {
+            this(useSourceIp, useSubnetIp, layer3Mode, clusterAddress, null, null);
+        }
+
         public String table() {
             return "ts_lb_setting";
         }
 
         public Map<String, Object> columns() {
             return map("use_source_ip", useSourceIp, "use_subnet_ip", useSubnetIp, "layer3_mode", layer3Mode,
-                    "cluster_address", clusterAddress);
+                    "cluster_address", clusterAddress, "layer2_mode", layer2Mode,
+                    "mac_based_forwarding", macBasedForwarding);
         }
     }
 

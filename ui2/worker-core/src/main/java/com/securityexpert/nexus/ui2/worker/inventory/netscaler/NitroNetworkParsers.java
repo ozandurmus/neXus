@@ -15,8 +15,9 @@ import com.securityexpert.nexus.ui2.worker.inventory.netscaler.NitroValue.Unknow
 public final class NitroNetworkParsers {
     private NitroNetworkParsers() {}
 
-    /** The global modes a later source-translation reading needs. */
-    public record Modes(NitroValue<Boolean> useSourceIp, NitroValue<Boolean> useSubnetIp, NitroValue<Boolean> layer3) {}
+    /** The global modes a later source-translation and forwarding reading needs. */
+    public record Modes(NitroValue<Boolean> useSourceIp, NitroValue<Boolean> useSubnetIp, NitroValue<Boolean> layer3,
+            NitroValue<Boolean> layer2, NitroValue<Boolean> macBasedForwarding) {}
 
     public enum AddressType { SNIP, VIP, NSIP, GSLB_SITE_IP, HOST_IP, CLIP }
 
@@ -40,14 +41,18 @@ public final class NitroNetworkParsers {
 
     public enum NextHopKind { IP, DISCARD, INTERFACE, UNKNOWN }
 
+    public enum RouteState { UP, DOWN }
+
     /** A configuration-derived route. {@code destination} is {@code network/length}. */
     public record Route(NitroValue<String> destination, NitroValue<Integer> td, NextHopKind nextHopKind,
-            NitroValue<String> nextHop, NitroValue<Integer> vlanId) {}
+            NitroValue<String> nextHop, NitroValue<Integer> vlanId, NitroValue<Integer> distance,
+            NitroValue<RouteState> state) {}
 
     private static final Map<String, AddressType> ADDRESS_TYPES = Map.of("SNIP", AddressType.SNIP, "VIP", AddressType.VIP,
             "NSIP", AddressType.NSIP, "GSLBsiteIP", AddressType.GSLB_SITE_IP, "HostIP", AddressType.HOST_IP,
             "CLIP", AddressType.CLIP);
     private static final Map<String, Boolean> STATES = Map.of("ENABLED", true, "DISABLED", false);
+    private static final Map<String, RouteState> ROUTE_STATES = Map.of("UP", RouteState.UP, "DOWN", RouteState.DOWN);
     private static final Set<AddressType> ATTACHED = Set.of(AddressType.SNIP, AddressType.VIP);
 
     public static NitroRead<Modes> modes(byte[] body) {
@@ -56,7 +61,7 @@ public final class NitroNetworkParsers {
         if (read.value().size() != 1) return NitroRead.notRead(NitroRead.State.MALFORMED);
         JsonNode row = read.value().get(0);
         return NitroRead.of(new Modes(NitroAnswer.flag(row, "usip"), NitroAnswer.flag(row, "usnip"),
-                NitroAnswer.flag(row, "l3")));
+                NitroAnswer.flag(row, "l3"), NitroAnswer.flag(row, "l2"), NitroAnswer.flag(row, "mbf")));
     }
 
     public static NitroRead<List<Nsip>> addresses(byte[] body) {
@@ -164,6 +169,7 @@ public final class NitroNetworkParsers {
                 kind = NextHopKind.INTERFACE;
             }
         }
-        return new Route(destination, td(row), kind, nextHop, vlan);
+        return new Route(destination, td(row), kind, nextHop, vlan, NitroAnswer.number(row, "distance", 0, 255),
+                NitroAnswer.word(row, "state", ROUTE_STATES));
     }
 }
