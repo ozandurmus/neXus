@@ -168,7 +168,7 @@ final class PanAnswers {
             found.add(new PanLock(entry.getAttribute("name"),
                     PanXml.child(entry, "vsys").or(() -> PanXml.child(entry, "loc")).map(Element::getTextContent)
                             .filter(text -> !text.isBlank()),
-                    PanXml.child(entry, "comment").map(Element::getTextContent)));
+                    PanXml.child(entry, "comment").map(Element::getTextContent), PanAnswerShape.elements(entry)));
         }
         if (found.isEmpty() && !locks.getTextContent().isBlank()) {
             throw new PanXml.Unreadable();
