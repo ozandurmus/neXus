@@ -35,9 +35,15 @@ export function parseIncidentsAttention(body: unknown): readonly IncidentAttenti
   return out;
 }
 
-/** What the hygiene summary says about schedules that have ended; `ended` is null when the answer does not claim the split. */
+/**
+ * What the hygiene summary says about schedules that have ended or end soon; `ended` is null when the answer does not claim the split.
+ * `expiring` (rules whose stored schedule ends within the horizon the analysis ran with, rule 27) is null when the answer does not
+ * carry it as a whole non-negative integer; `horizonDays` is that horizon, null when the answer does not say it.
+ */
 export interface EndedScheduleAttention {
   readonly ended: number | null;
+  readonly expiring: number | null;
+  readonly horizonDays: number | null;
   readonly asOf: string | null;
 }
 
@@ -49,11 +55,16 @@ const wholeCount = (n: unknown): n is number => typeof n === "number" && Number.
  * never zero.
  */
 export function parseEndedSchedules(body: unknown): EndedScheduleAttention | null {
-  const b = body as { containers?: unknown; expiredDetailTotals?: { ended?: unknown; asOf?: unknown } | null } | null | undefined;
+  const b = body as { containers?: unknown; expiredDetailTotals?: { ended?: unknown; expiring?: unknown; expiringHorizonDays?: unknown; asOf?: unknown } | null } | null | undefined;
   if (!b || typeof b !== "object" || !Array.isArray(b.containers)) return null;
   const t = b.expiredDetailTotals;
-  if (!t || typeof t !== "object" || !wholeCount(t.ended)) return { ended: null, asOf: null };
-  return { ended: t.ended, asOf: typeof t.asOf === "string" ? t.asOf : null };
+  if (!t || typeof t !== "object" || !wholeCount(t.ended)) return { ended: null, expiring: null, horizonDays: null, asOf: null };
+  return {
+    ended: t.ended,
+    expiring: wholeCount(t.expiring) ? t.expiring : null,
+    horizonDays: wholeCount(t.expiringHorizonDays) ? t.expiringHorizonDays : null,
+    asOf: typeof t.asOf === "string" ? t.asOf : null,
+  };
 }
 
 /** The four integers the hygiene summary carries per local-gateway vendor. */
