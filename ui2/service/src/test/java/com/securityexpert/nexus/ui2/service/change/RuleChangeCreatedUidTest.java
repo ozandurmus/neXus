@@ -27,11 +27,13 @@ import com.securityexpert.nexus.ui2.service.privacy.TopologyNamePseudonymizer;
 /** The run view of a create job hands on the UIDs the manager gave the rules; made-up UIDs only. */
 class RuleChangeCreatedUidTest {
 
+    private static final String JOB = "00000000-0000-4000-a000-000000000001";
+
     private final RuleChangeRunRepository runs = mock(RuleChangeRunRepository.class);
 
     @Test
     void aCreateJobShowsTheNewUidOfTheLastAcceptedAnswer() {
-        when(runs.requests("job-1")).thenReturn(List.of(
+        when(runs.requests(JOB)).thenReturn(List.of(
                 row(1, 1, "RULE_CREATE", "ACCEPTED", newUid(9)),
                 row(2, 1, "RULE_CREATE", "ACCEPTED", newUid(1)),
                 row(3, 1, "RULE_CREATE", "REFUSED", newUid(8)),
@@ -53,13 +55,13 @@ class RuleChangeCreatedUidTest {
         var rules = view("DISABLE", 1, false);
 
         assertNull(rules.get(0).createdUid());
-        verify(runs, never()).requests("job-1");
+        verify(runs, never()).requests(JOB);
     }
 
     private List<RuleChangeJobApi.RuleStateView> view(String action, int size, boolean masked) {
-        when(runs.job("job-1")).thenReturn(Optional.of(new RuleChangeRunRepository.RunJob("job-1", action, "RUNNING", 1,
+        when(runs.job(JOB)).thenReturn(Optional.of(new RuleChangeRunRepository.RunJob(JOB, action, "RUNNING", 1,
                 "d1", 10, 500, "", "GO_ON", 30, 5, null, size, null, null, false, null)));
-        when(runs.rules("job-1")).thenReturn(IntStream.rangeClosed(1, size).mapToObj(n ->
+        when(runs.rules(JOB)).thenReturn(IntStream.rangeClosed(1, size).mapToObj(n ->
                 new RuleChangeRunRepository.RunRule(1, n, n, oldUid(n), "rule-" + n, "access", "Network", "mgr",
                         "DOM-TANGO-01", "CHECK_POINT", "digest", "PROVEN", null, null)).toList());
         var records = mock(RuleChangeJobRepository.class);
@@ -68,11 +70,11 @@ class RuleChangeCreatedUidTest {
                 new TopologyNamePseudonymizer(new byte[32]),
                 new JobWindowPolicy(Clock.fixed(Instant.parse("2026-12-27T06:00:00Z"), ZoneOffset.UTC), 360),
                 new RuleChangeLock(true));
-        return service.run("job-1", masked).rules();
+        return service.run(JOB, masked).rules();
     }
 
     private static RuleChangeRunRepository.Request row(long id, int rule, String step, String outcome, String detail) {
-        return new RuleChangeRunRepository.Request(id, "job-1", 1, oldUid(rule), step, false, 1, "sha", outcome, detail,
+        return new RuleChangeRunRepository.Request(id, JOB, 1, oldUid(rule), step, false, 1, "sha", outcome, detail,
                 null);
     }
 
