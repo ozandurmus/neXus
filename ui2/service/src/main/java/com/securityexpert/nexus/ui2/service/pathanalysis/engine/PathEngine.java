@@ -82,6 +82,12 @@ import com.securityexpert.nexus.ui2.service.report.Freshness;
  * <p><b>Switches</b> ({@code ROUTER} nodes) forward by their routes only: no policy, no deny, no state for the return
  * path check, and a branch crossing no firewall is never allowed.</p>
  *
+ * <p><b>Load balancers</b> ({@code LOAD_BALANCER} nodes, load balancer path hop contract) forward like switches when
+ * {@link LoadBalancerForwarding} passes the packet on and are UNKNOWN otherwise; they never allow or deny, and a
+ * destination that is one of their virtual addresses ends the walk. A pair is answered only when both give the same
+ * result. Unlike a switch they are a unit of the return path check, and their return hop is accepted only when their own
+ * route leads to the device the forward packet came from.</p>
+ *
  * <p><b>ACI fabric VRFs</b> ({@code FABRIC_VRF} nodes) are routing only in the same way. Before their routes, the
  * contracts and service graphs may redirect a packet to a firewall ({@link FabricRedirect}); a branch is redirected once
  * per VRF, and the return walk takes the same detour. With contract evaluation on, every routed entry into a fabric VRF
@@ -205,6 +211,9 @@ public final class PathEngine {
         private boolean ingressPassiveLeftOut;
         /** The same for the return walk of the branch being judged. */
         private boolean replyPassiveLeftOut;
+        /** The forward hops of the branch being judged, and the leads of the load balancer pairs it was answered by. */
+        private List<Hop> forwardPath = List.of();
+        private Set<String> forwardPairs = Set.of();
         /** Forward hops that a redirect left, by hop instance. */
         private final Map<Hop, Detour> detours = new java.util.IdentityHashMap<>();
 
@@ -875,46 +884,111 @@ public final class PathEngine {
         }
 
         /**
-         * A load balancer (load balancer path hop contract): its rules are not evaluated yet, so the walk ends here
-         * UNKNOWN; it is never allowed or denied. Where a pair is answered together, both units' routes are compared
-         * and both are named.
+         * A load balancer (load balancer path hop contract section 2): {@link LoadBalancerForwarding} says whether the
+         * packet is passed on, unchanged, or why that is unknown; it is never allowed or denied, and an unknown hop walks
+         * on by the routes. Where a pair is answered together both units are calculated; where they would route
+         * differently the walk ends, as neither route is the answer.
          */
         private List<Choice> loadBalancer(Context ctx) {
             Node node = ctx.node();
             long destination = host(ctx.tuple().destination());
             RouteLookup.Result lookup = RouteLookup.lookup(node, destination);
             Optional<Node> partner = answeringPartner(ctx);
+            boolean routesDiffer = partner.filter(p -> !sameRoutes(lookup, RouteLookup.lookup(p, destination))).isPresent();
+            List<Choice> out = new ArrayList<>();
+            if (routesDiffer || lookup.routes().isEmpty()) {
+                out.add(loadBalancerChoice(ctx, partner, routesDiffer, lookup, Optional.empty()));
+                return out;
+            }
+            for (InventoryRoute route : lookup.routes()) {
+                Choice choice = loadBalancerChoice(ctx, partner, false, lookup, Optional.of(route));
+                out.add(choice);
+                if (choice.hop().route().isEmpty()) {
+                    break; // the walk ends at this unit whatever the routes say
+                }
+            }
+            return out;
+        }
+
+        private Choice loadBalancerChoice(Context ctx, Optional<Node> partner, boolean routesDiffer,
+                RouteLookup.Result lookup, Optional<InventoryRoute> route) {
+            Node node = ctx.node();
+            long destination = host(ctx.tuple().destination());
+            Step step = route.<Step>map(r -> step(node, r, destination, ctx.passivePath()))
+                    .orElseGet(() -> new Stop(routesDiffer ? PathReasons.LB_PAIR_DIFFERS : NO_ROUTE, Optional.empty()));
+            LoadBalancerForwarding.Next next = step instanceof Deliver ? LoadBalancerForwarding.Next.OWN_NETWORK
+                    : step instanceof Forward || step instanceof Exit ? LoadBalancerForwarding.Next.ANOTHER_DEVICE
+                    : LoadBalancerForwarding.Next.NOWHERE;
+            LoadBalancerForwarding.Outcome outcome = forwardingAt(node, ctx, next);
+            Optional<LoadBalancerForwarding.Outcome> theirs = partner.map(p -> forwardingAt(p, ctx, next));
+            boolean virtual = outcome.virtualAddress() || theirs.map(LoadBalancerForwarding.Outcome::virtualAddress)
+                    .orElse(false);
+            boolean differ = routesDiffer || theirs.filter(t -> !t.equals(outcome)).isPresent();
+            if (virtual) {
+                step = new Stop(PathReasons.LB_VIRTUAL_SERVER_NOT_EVALUATED, Optional.empty());
+                route = Optional.empty();
+            }
+
             PathResult.RoutingUnit own = routingUnit(node).orElseThrow();
             Optional<PathResult.RoutingUnit> other = partner.flatMap(Run::routingUnit);
             List<String> reasons = new ArrayList<>();
             if (stale(own) || other.filter(this::stale).isPresent()) {
                 reasons.add(PathReasons.TOPOLOGY_SOURCE_STALE);
             }
-            if (partner.isPresent()) {
-                RouteLookup.Result theirs = RouteLookup.lookup(partner.get(), destination);
-                if (!forwarding(lookup).equals(forwarding(theirs)) || !lookup.taints().equals(theirs.taints())) {
-                    reasons.add(PathReasons.LB_PAIR_DIFFERS);
-                }
+            reasons.addAll(differ ? List.of(PathReasons.LB_PAIR_DIFFERS) : outcome.reasons());
+            if (step instanceof Stop stop) {
+                reasons.add(stop.reason());
             }
-            reasons.add(PathReasons.LB_RULES_NOT_EVALUATED);
             reasons.addAll(lookup.taints());
+
             List<String> caveats = new ArrayList<>(ctx.caveats());
+            if (step.passiveLeftOut()) {
+                caveats.add(PASSIVE_SITE_HOLDER_LEFT_OUT);
+            }
             caveats.add(PathReasons.LB_PAIR_SYNC_NOT_READ);
             if (Stream.concat(Stream.of(node), partner.stream())
                     .anyMatch(n -> n.flags().contains(NodeFlag.LB_CONFIG_DERIVED_ROUTES))) {
                 caveats.add(PathReasons.CONFIG_DERIVED);
             }
+            // What was passed on by one unit only is not passed on: only the standing caveat of the vendor stays.
+            caveats.addAll(!differ ? outcome.caveats()
+                    : outcome.caveats().stream().filter(PathReasons.LB_FILTERS_NOT_READ::equals).toList());
+
+            List<String> notes = new ArrayList<>(ctx.notes());
+            if (step instanceof Exit
+                    && route.flatMap(r -> Ipv4Prefix.parse(r.destination().strip())).filter(p -> p.length() == 0).isPresent()) {
+                notes.add(EXIT_VIA_DEFAULT_ROUTE);
+            }
+            String verdictOfHop = reasons.isEmpty() ? ROUTING_ONLY : UNKNOWN;
+            if (reasons.isEmpty()) {
+                reasons.add(ROUTING_ONLY);
+            }
+            String verdict = ctx.tainted() && !UNKNOWN.equals(verdictOfHop) ? CONDITIONAL : verdictOfHop;
             Set<String> flags = new TreeSet<>();
             node.flags().forEach(f -> flags.add(f.name()));
-            Step stop = new Stop(reasons.get(0), Optional.empty());
+            Optional<RouteUsed> used = route.map(r -> new RouteUsed(r.routeId(), r.destination(), r.nextHop(),
+                    r.interfaceName(), r.protocol(), r.nextHopKind(), lookup.ecmp()));
             Optional<PathResult.RoutingUnit> named = Optional.of(
                     new PathResult.RoutingUnit(own.deviceId(), own.name(), own.evidenceAt(), other));
             Hop hop = new Hop(ctx.index(), node.nodeId(), node.kind().name(), node.vendor(), node.context(),
                     node.routingTable(), node.activeMemberDeviceId(), endpoint(ctx.ingress(), Optional.empty(), node),
-                    endpoint(Optional.empty(), Optional.empty(), node), ctx.tuple(), ctx.tuple(), Optional.empty(),
-                    Optional.empty(), Optional.empty(), Optional.empty(), false, Optional.empty(), UNKNOWN, UNKNOWN,
-                    reasons.get(0), dedupe(reasons), dedupe(caveats), dedupe(ctx.notes()), flags, Optional.empty(), named);
-            return List.of(new Choice(hop, stop));
+                    endpoint(egressOf(step), route.flatMap(InventoryRoute::interfaceName), node), ctx.tuple(),
+                    ctx.tuple(), used, Optional.empty(), Optional.empty(), Optional.empty(), false, Optional.empty(),
+                    verdictOfHop, verdict, reasons.get(0), dedupe(reasons), dedupe(caveats), dedupe(notes), flags,
+                    Optional.empty(), named);
+            return new Choice(hop, step);
+        }
+
+        /** What one unit's rules say; the partner of a pair is asked with its own rows and its own arrival VLAN. */
+        private LoadBalancerForwarding.Outcome forwardingAt(Node node, Context ctx, LoadBalancerForwarding.Next next) {
+            var rows = graph.loadBalancerRows(node.nodeId()).orElseThrow();
+            Optional<String> arrivedAt = ctx.ingress().flatMap(Attachment::address);
+            return LoadBalancerForwarding.evaluate(rows, ctx.tuple(),
+                    LoadBalancerForwarding.arrivalVlan(rows, arrivedAt), next);
+        }
+
+        private static boolean sameRoutes(RouteLookup.Result mine, RouteLookup.Result theirs) {
+            return forwarding(mine).equals(forwarding(theirs)) && mine.taints().equals(theirs.taints());
         }
 
         /**
@@ -1399,9 +1473,13 @@ public final class PathEngine {
             Set<String> forwardUnits = new TreeSet<>();
             Map<String, Hop> forwardAt = new HashMap<>();
             Map<String, Detour> back = new HashMap<>();
+            forwardPath = f.hops();
+            forwardPairs = f.hops().stream().filter(h -> h.routingUnit().flatMap(PathResult.RoutingUnit::paired).isPresent())
+                    .flatMap(h -> graph.loadBalancerPair(h.nodeId()).stream()).map(TopologyGraph.LoadBalancerPair::leadNodeId)
+                    .collect(java.util.stream.Collectors.toSet());
             for (Hop h : f.hops()) {
-                if (!routingOnly(h.nodeId())) {
-                    forwardUnits.add(stateKey(nodes.get(h.nodeId())));
+                if (keepsState(h.nodeId())) {
+                    forwardUnits.add(unitKey(h.nodeId()));
                 }
                 forwardAt.putIfAbsent(h.nodeId(), h);
                 if (detours.containsKey(h)) {
@@ -1476,14 +1554,6 @@ public final class PathEngine {
             }
             Set<String> nextVisited = new HashSet<>(visited);
             nextVisited.add(visit);
-            if (node.kind() == NodeKind.LOAD_BALANCER) {
-                // Its rules are not evaluated yet: what it does with the reply is not known.
-                List<ReturnHop> h = new ArrayList<>(hops);
-                h.add(new ReturnHop(hops.size() + 1, node.nodeId(), src, dst, reversed, Optional.empty(), Endpoint.NONE,
-                        List.of(PathReasons.LB_RULES_NOT_EVALUATED), routingUnit(node)));
-                out.add(returnBranch(PathReasons.LB_RULES_NOT_EVALUATED, h, forwardUnits));
-                return;
-            }
             long target = host(dst);
             Detour detour = back.get(node.nodeId());
             // The reply takes the service device too, unless it has just come through it.
@@ -1504,6 +1574,10 @@ public final class PathEngine {
                 reasons.add(ACTIVE_MEMBER_UNPROVEN);
             }
             reasons.addAll(lookup.taints());
+            boolean balancer = node.kind() == NodeKind.LOAD_BALANCER;
+            if (balancer && stale(routingUnit(node).orElseThrow())) {
+                reasons.add(PathReasons.TOPOLOGY_SOURCE_STALE);
+            }
             if (lookup.routes().isEmpty()) {
                 List<ReturnHop> h = new ArrayList<>(hops);
                 h.add(new ReturnHop(hops.size() + 1, node.nodeId(), src, dst, reversed, Optional.empty(), Endpoint.NONE, reasons,
@@ -1527,11 +1601,22 @@ public final class PathEngine {
                         || forwardAt.keySet().stream().anyMatch(graph::passiveSite);
                 Step step = step(node, route, target, passivePath);
                 replyPassiveLeftOut |= step.passiveLeftOut();
+                // Whether a reply follows a load balancer's routes or goes back where the packet came from is not known.
+                boolean unproven = balancer && forward != null && !(step instanceof Stop)
+                        && !(leadsBack(step, forward) && partnerRoutesAlike(forward, lookup, target));
+                List<String> hopReasons = new ArrayList<>(reasons);
+                if (unproven) {
+                    hopReasons.add(RETURN_PATH_UNPROVEN);
+                }
                 List<ReturnHop> h = new ArrayList<>(hops);
                 h.add(new ReturnHop(hops.size() + 1, node.nodeId(), src, dst, reversed,
                         Optional.of(new RouteUsed(route.routeId(), route.destination(), route.nextHop(), route.interfaceName(),
                                 route.protocol(), route.nextHopKind(), lookup.ecmp())),
-                        endpoint(egressOf(step), route.interfaceName(), node), reasons, routingUnit(node)));
+                        endpoint(egressOf(step), route.interfaceName(), node), hopReasons, routingUnit(node)));
+                if (unproven) {
+                    out.add(returnBranch(RETURN_PATH_UNPROVEN, h, forwardUnits));
+                    continue;
+                }
                 switch (step) {
                     case Deliver d -> out.add(returnBranch(DELIVERED, h, forwardUnits));
                     case Exit e -> out.add(returnBranch(EXITS_KNOWN_TOPOLOGY, h, forwardUnits));
@@ -1543,10 +1628,48 @@ public final class PathEngine {
             }
         }
 
+        /**
+         * The device the forward packet came from: the hop before this one, or for the first hop the network it arrived
+         * on.
+         */
+        private boolean leadsBack(Step step, Hop forward) {
+            if (forward.index() == 1) {
+                Optional<String> segment = forward.ingress().segmentId();
+                return (step instanceof Deliver || step instanceof Exit) && segment.isPresent()
+                        && egressOf(step).map(Attachment::segmentId).equals(segment);
+            }
+            String previous = forwardPath.get(forward.index() - 2).nodeId();
+            return step instanceof Forward f && (f.next().nodeId().equals(previous) || graph.loadBalancerPair(previous)
+                    .filter(p -> p.leadNodeId().equals(f.next().nodeId()) || p.otherNodeId().equals(f.next().nodeId()))
+                    .isPresent());
+        }
+
+        /** Where the forward hop was answered by a pair, the reply is too: both must route it alike. */
+        private boolean partnerRoutesAlike(Hop forward, RouteLookup.Result lookup, long target) {
+            if (forward.routingUnit().flatMap(PathResult.RoutingUnit::paired).isEmpty()) {
+                return true;
+            }
+            var pair = graph.loadBalancerPair(forward.nodeId()).orElseThrow();
+            String other = pair.leadNodeId().equals(forward.nodeId()) ? pair.otherNodeId() : pair.leadNodeId();
+            return sameRoutes(lookup, RouteLookup.lookup(nodes.get(other), target));
+        }
+
+        /** A switch and a fabric keep no connection state; a load balancer does. */
+        private boolean keepsState(String nodeId) {
+            return !routingOnly(nodeId) || nodes.get(nodeId).kind() == NodeKind.LOAD_BALANCER;
+        }
+
+        /** The two units of a pair that answered the forward packet together are one unit for the reply. */
+        private String unitKey(String nodeId) {
+            return graph.loadBalancerPair(nodeId).map(TopologyGraph.LoadBalancerPair::leadNodeId)
+                    .filter(forwardPairs::contains).map(lead -> "lb:" + lead)
+                    .orElseGet(() -> stateKey(nodes.get(nodeId)));
+        }
+
         private ReturnBranch returnBranch(String termination, List<ReturnHop> hops, Set<String> forwardUnits) {
             Set<String> units = new TreeSet<>();
             // A switch keeps no connection state: it is not a unit of the return path check.
-            hops.stream().filter(h -> !routingOnly(h.nodeId())).forEach(h -> units.add(stateKey(nodes.get(h.nodeId()))));
+            hops.stream().filter(h -> keepsState(h.nodeId())).forEach(h -> units.add(unitKey(h.nodeId())));
             boolean extra = units.stream().anyMatch(u -> !forwardUnits.contains(u));
             boolean tainted = hops.stream().anyMatch(h -> !h.reasons().isEmpty());
             String status;

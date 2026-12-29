@@ -34,9 +34,17 @@ interface ProtectedSites {
 
     /** Whether a row can protect at all, whatever is chosen: active, not a test network, a readable block smaller than /16. */
     static boolean protects(IpamNetworkRepository.Network network) {
+        return protects(network, false);
+    }
+
+    /**
+     * @param testCounts true for rule change jobs: they disable and delete rules, so a test network of a protected site is
+     *                   protected there too. The rule decisions pass false.
+     */
+    static boolean protects(IpamNetworkRepository.Network network, boolean testCounts) {
         String environment = network.effectiveEnvironment();
         if (!IpamNetworkRepository.ACTIVE.equals(network.state())
-                || environment != null && TEST_ENVIRONMENT.equalsIgnoreCase(environment.strip())) return false;
+                || !testCounts && environment != null && TEST_ENVIRONMENT.equalsIgnoreCase(environment.strip())) return false;
         try {
             long[] block = PolicyRuleQuery.interval(network.row().block());
             return block[1] - block[0] + 1 < TOO_LARGE;

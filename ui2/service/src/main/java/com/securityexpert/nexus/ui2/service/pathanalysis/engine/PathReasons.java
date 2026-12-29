@@ -202,8 +202,26 @@ public final class PathReasons {
     public static final String FABRIC_REDIRECT_FROM_APIC_INTENT = "FABRIC_REDIRECT_FROM_APIC_INTENT";
 
     // ---- load balancers (load balancer path hop contract) ----------------------------------------------------------
-    /** The load balancer's own rules (virtual servers, forwarding settings) are not evaluated yet: nothing is decided. */
-    public static final String LB_RULES_NOT_EVALUATED = "LB_RULES_NOT_EVALUATED";
+    /** The destination is a virtual address of the unit; what stands behind it is not evaluated (stage 2). */
+    public static final String LB_VIRTUAL_SERVER_NOT_EVALUATED = "LB_VIRTUAL_SERVER_NOT_EVALUATED";
+    /** No virtual server or setting proves what the unit does with a packet that is only routed through it. */
+    public static final String LB_ROUTED_TRAFFIC_SEMANTICS_UNKNOWN = "LB_ROUTED_TRAFFIC_SEMANTICS_UNKNOWN";
+    /** A virtual server or service takes or may take the packet, and which row wins is not decided. */
+    public static final String LB_VS_MATCH_AMBIGUOUS = "LB_VS_MATCH_AMBIGUOUS";
+    /** A disabled virtual server covers or may cover the packet: it may still win and reject. */
+    public static final String LB_DISABLED_VS_PRECEDENCE = "LB_DISABLED_VS_PRECEDENCE";
+    /** An iRule, policy or unmodelled setting is on such a server, or whether there is one is not known. */
+    public static final String LB_PROGRAMMABLE_LOGIC = "LB_PROGRAMMABLE_LOGIC";
+    /** The sender address after the unit is not proven unchanged. */
+    public static final String LB_SOURCE_TRANSLATION_UNKNOWN = "LB_SOURCE_TRANSLATION_UNKNOWN";
+    /** Caveat on every BIG-IP hop: packet filter, firewall module, protection profiles and limits are not read. */
+    public static final String LB_FILTERS_NOT_READ = "LB_FILTERS_NOT_READ";
+    /** Caveat: separate SNAT and NAT objects are not read; no firewall follows, so the sender no longer matters. */
+    public static final String LB_STANDALONE_SNAT_NOT_READ = "LB_STANDALONE_SNAT_NOT_READ";
+    /** Caveat of rule C2: that the global "use source IP" setting governs routed traffic is a reading, not a quotation. */
+    public static final String LB_ROUTED_SOURCE_FROM_GLOBAL_SETTING = "LB_ROUTED_SOURCE_FROM_GLOBAL_SETTING";
+    /** Caveat of rule C2: RNAT, policy routes, ACLs, {@code srcnat} and partitions are not read. */
+    public static final String LB_RNAT_PBR_ACL_NOT_READ = "LB_RNAT_PBR_ACL_NOT_READ";
     /** The two units of a pair would not answer alike. */
     public static final String LB_PAIR_DIFFERS = "LB_PAIR_DIFFERS";
     /** Caveat on every load balancer hop: that the unit is in step with a partner, registered or not, is not read. */

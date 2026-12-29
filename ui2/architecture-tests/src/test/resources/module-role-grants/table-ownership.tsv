@@ -162,3 +162,4 @@ device_inventory_change	devices	OWNED	service,inventory,worker_general	V477; gra
 policy_publish_session	platform-shared	OWNED	service	V479; granted through the module grant function; written by the syslog receiver in the service
 policy_publish_change	platform-shared	OWNED	service	V479; granted through the module grant function; written by the syslog receiver in the service
 policy_publish_trial	platform-shared	OWNED	service	V480; granted through the module grant function; written by the publish trial runner in the service
+protected_site_settings	platform-shared	OWNED	service	V486; written by the rule change settings page

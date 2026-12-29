@@ -19,7 +19,7 @@ import { M3Button } from "../../ui-kit/M3Widgets";
 import { StatePanel } from "../../ui-kit/States";
 import { formatStamp } from "../../ui-kit/time";
 import { LargeJobWarning, cardSx } from "./RuleJobParts";
-import { RULE_JOBS_PATH, WARNING_WORDS, errorText, plural } from "./ruleChangeModel";
+import { RULE_JOBS_PATH, WARNING_WORDS, errorText, plural, protectedApprovalLine } from "./ruleChangeModel";
 import { BLOCKER_WORDS, useSecurityAdmin } from "./runWords";
 import { RunKindChoice } from "./WriteJobParts";
 
@@ -158,7 +158,10 @@ export function ApprovePanel({ view, onApproved }: { readonly view: RuleJobView;
   const why = missing(ready, account, typed, reason, hours, admin, view.write?.realRunBlockedBy ?? []);
   const manager = settings.managers?.find((m) => m.device_id === preview.managerId);
   const noCertificate = manager && !manager.certificates.some((c) => c.status === "ACTIVE" || c.status === "PENDING");
-  const included = Object.entries(view.warnings).filter(([key, n]) => n > 0 && view.tickedClasses.includes(key as keyof typeof WARNING_WORDS));
+  // Rules of protected sites have their own line, which also says when they are not selected.
+  const included = Object.entries(view.warnings).filter(([key, n]) => n > 0 && key !== "PROTECTED_SITE_NETWORK"
+    && view.tickedClasses.includes(key as keyof typeof WARNING_WORDS));
+  const protectedLine = protectedApprovalLine(view.items);
 
   const approve = async () => {
     setBusy(true);
@@ -200,6 +203,7 @@ export function ApprovePanel({ view, onApproved }: { readonly view: RuleJobView;
       {included.map(([key, n]) => (
         <Typography key={key} sx={{ ...TYPE.body }}>Warning: {plural(n, "rule")} of the kind "{WARNING_WORDS[key as keyof typeof WARNING_WORDS].title}" are included.</Typography>
       ))}
+      {protectedLine ? <Typography data-testid="protected-approval" sx={{ ...TYPE.body }}>{protectedLine}</Typography> : null}
       {view.parts.some((p) => !p.complete) ? <Typography sx={{ ...TYPE.body }}>Warning: a stored policy of this job is incomplete.</Typography> : null}
       {noCertificate ? <Typography sx={{ ...TYPE.body }}>
         Warning: no certificate of this manager has been seen yet. The first start stops before any password is sent and puts

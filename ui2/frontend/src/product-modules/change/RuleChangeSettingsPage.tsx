@@ -18,6 +18,7 @@ import { M3Button } from "../../ui-kit/M3Widgets";
 import { ScreenHeader, ScreenRoot } from "../../ui-kit/ScreenLayout";
 import { StatePanel } from "../../ui-kit/States";
 import { formatStamp } from "../../ui-kit/time";
+import { ProtectedSitesCard } from "./ProtectedSitesCard";
 import { cardSx } from "./RuleJobParts";
 import { RULE_JOBS_PATH, errorText, isRefused } from "./ruleChangeModel";
 import { useSecurityAdmin } from "./runWords";
@@ -202,6 +203,7 @@ export function RuleChangeSettingsPage({ canPrepare }: { readonly canPrepare: bo
           {saveFailure ? <StatePanel variant="error" title="The change was not saved" body={saveFailure} /> : null}
           {!admin ? <Typography sx={{ ...TYPE.body, color: m3.onSurfaceVar }}>Only a security administrator changes these, except turning a switch off.</Typography> : null}
           <Switches settings={settings} admin={admin} busy={busy} save={save} />
+          <ProtectedSitesCard admin={admin} />
           {settings.managers.length === 0 ? <StatePanel variant="empty" titleAs="h3"
               title={settings.managers_without_policy ? "No management server with a stored policy" : "No management server is registered"} />
             : settings.managers.map((m) => <Manager key={m.device_id} manager={m} admin={admin} busy={busy} save={save} version={version} />)}

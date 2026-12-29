@@ -1041,11 +1041,13 @@ public final class Ui2WorkerMain {
         var liveEvents = new com.securityexpert.nexus.ui2.persistence.jobrecords.JobLiveEventRepository(boundary);
         policy.withLiveEvents(jobId -> com.securityexpert.nexus.ui2.worker.transcript.JobLiveRecorder.sink(liveEvents, jobId));
         // Policy composition has no enrollment, backup, inventory, configuration or failover executors.
-        var loop = WorkerClaimLoop.policy(leases, jobs, devices, policy, instance, cpTrust, panTrust, fallback)
-            .withRuntimeAdmission(admission, runtime)
-            .withLiveness(health.register("policy"));
-        var executor = java.util.concurrent.Executors.newSingleThreadExecutor();
-        executor.submit(() -> loop.runUntilInterrupted(Duration.ofSeconds(2)));
+        // PO 2026-12-29: a Panorama read does not wait behind a Check Point read. Both loops are this one instance (one
+        // module owner); each claims, leases and finishes its own job.
+        var loops = policyClaimLoops(panOwnQueue(OverwatchEnv.getOrDefault(POLICY_PAN_OWN_QUEUE_ENV, "true")), fallback,
+            () -> WorkerClaimLoop.policy(leases, jobs, devices, policy, instance, cpTrust, panTrust, fallback)
+                .withRuntimeAdmission(admission, runtime), health);
+        System.getLogger(Ui2WorkerMain.class.getName()).log(System.Logger.Level.INFO, "[POLICY_CLAIM_LOOPS] count=" + loops.size());
+        var executor = runPolicyLoops(loops, Duration.ofSeconds(2));
         var heartbeat = java.util.concurrent.Executors.newSingleThreadScheduledExecutor();
         heartbeat.scheduleWithFixedDelay(() -> {
             try {
@@ -1055,7 +1057,7 @@ public final class Ui2WorkerMain {
                         stats.getThreadsAwaitingConnection(), WorkerDatabasePool.TIMEOUTS.sum(), WorkerDatabasePool.WAIT_NANOS.sum());
                 }
                 if (!health.observeHeartbeat(() -> runtime.heartbeat("policy", instance))) {
-                    health.markDraining(); loop.requestStop(); executor.shutdown(); heartbeat.shutdown();
+                    health.markDraining(); stopPolicyClaims(loops, executor); heartbeat.shutdown();
                 }
             }
             catch (RuntimeException unavailable) {
@@ -1068,8 +1070,7 @@ public final class Ui2WorkerMain {
         health.markStarted();
         Runtime.getRuntime().addShutdownHook(new Thread(() -> {
             health.markDraining();
-            loop.requestStop();
-            executor.shutdown();
+            stopPolicyClaims(loops, executor);
             try { awaitPolicyRead(executor, drainSeconds, POLICY_PUT_BACK_SECONDS,
                     com.securityexpert.nexus.ui2.worker.transport.EndpointRuntime::stopPolicyReadsForRelease); }
             catch (InterruptedException interrupted) { Thread.currentThread().interrupt(); }
@@ -1081,12 +1082,41 @@ public final class Ui2WorkerMain {
         }, "policy-drain"));
     }
 
+    /** Default true; {@code false} gives one claim loop that takes both kinds of policy read, oldest first. */
+    static final String POLICY_PAN_OWN_QUEUE_ENV = "UI2_POLICY_PAN_OWN_QUEUE";
+
+    static boolean panOwnQueue(String setting) {
+        return !"false".equalsIgnoreCase(setting.strip());
+    }
+
+    /** One claim loop per queue, each with its own liveness marker, so a stalled second loop fails {@code /livez}. */
+    static java.util.List<WorkerClaimLoop> policyClaimLoops(boolean panOwnQueue, boolean fallback,
+            java.util.function.Supplier<WorkerClaimLoop> newLoop, com.securityexpert.nexus.ui2.worker.health.WorkerHealth health) {
+        return WorkerClaimLoop.policyLoopCapabilities(panOwnQueue, fallback).stream()
+                .map(capabilities -> newLoop.get().claimingOnly(capabilities)
+                        .withLiveness(health.register("policy-" + String.join("-", capabilities))))
+                .toList();
+    }
+
+    /** One thread per loop: a loop claims and fully runs one job before the next, so a queue never runs two at once. */
+    static java.util.concurrent.ExecutorService runPolicyLoops(java.util.List<WorkerClaimLoop> loops, Duration pollInterval) {
+        var executor = java.util.concurrent.Executors.newFixedThreadPool(loops.size());
+        loops.forEach(loop -> executor.submit(() -> loop.runUntilInterrupted(pollInterval)));
+        return executor;
+    }
+
+    /** SIGTERM or lost module ownership: no loop claims again; a running read finishes or is put back. */
+    static void stopPolicyClaims(java.util.List<WorkerClaimLoop> loops, java.util.concurrent.ExecutorService executor) {
+        loops.forEach(WorkerClaimLoop::requestStop);
+        executor.shutdown();
+    }
+
     /** Added to the 840 s drain window, this stays inside the policy pod's 900 s grace period. */
     static final long POLICY_PUT_BACK_SECONDS = 30;
 
     /**
-     * A stopping policy worker lets its running read finish inside the drain window; a read still running then is told to
-     * stop at its next command, so the claim loop puts it back into the queue instead of losing it with the process.
+     * A stopping policy worker lets its running reads finish inside the drain window; a read still running then is told to
+     * stop at its next command, so its claim loop puts it back into the queue instead of losing it with the process.
      */
     static void awaitPolicyRead(java.util.concurrent.ExecutorService claims, long drainSeconds, long putBackSeconds,
             Runnable stopReads) throws InterruptedException {

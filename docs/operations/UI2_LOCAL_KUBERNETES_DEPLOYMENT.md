@@ -344,6 +344,14 @@ and the stack trace before escaping; non-ASCII text is written as `\uXXXX` escap
 covered, all through the same `Ui2Launcher` `worker` entry: general (`worker`), `worker policy`, `worker backup`, `worker configuration`,
 `worker compliance` and `worker packet_analysis`. Not covered: the `cli` and `advisory-fetch` launcher roles.
 
+## 7c. Policy program: one read of each vendor side by side (UI2_POLICY_PAN_OWN_QUEUE)
+
+Setting of the `ui2-policy` workload, read at process start (PO 2026-12-29). Unset or anything but `false` (the default):
+two claim loops in the one pod, one that takes only Check Point policy reads and one that takes only Panorama policy reads,
+so a Panorama read does not wait for a running Check Point read. Two reads of one vendor never run side by side. `false`:
+one claim loop for both, oldest job first, one read at a time. The start log line `[POLICY_CLAIM_LOOPS] count=` shows which
+is running. Both loops share the pod's database pool and Java heap. `deploy/ui2/57-policy-deployment.yaml` does not set it.
+
 ## 8. Reset the database to empty
 
 The reset is the destruction of the claim, performed entirely through the

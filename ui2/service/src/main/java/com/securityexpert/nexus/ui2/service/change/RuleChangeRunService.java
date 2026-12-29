@@ -548,7 +548,8 @@ public final class RuleChangeRunService {
         }
         if (proven.isEmpty()) throw new Refusal(409, "NO_PROVEN_RULE", null);
         var stored = records.find(jobId).orElseThrow(() -> new Refusal(404, "JOB_NOT_FOUND", null));
-        var items = stored.items().stream().filter(item -> proven.containsKey(item.lineNo())).map(item ->
+        List<RuleChangeJobRepository.Item> items = stored.items().stream()
+                .filter(item -> proven.containsKey(item.lineNo())).map(item ->
                 new RuleChangeJobRepository.Item(item.lineNo(), item.inputText(), item.kind(), item.result(), item.reason(),
                         null, item.partNo(), item.uid(), item.name(), item.layerUid(), item.layer(), item.rulebase(),
                         item.position(), proven.get(item.lineNo()), item.warningClasses(), true, item.detailJson()))
@@ -563,7 +564,11 @@ public final class RuleChangeRunService {
                 old.chosenCandidateId(), old.listMadeAt(), List.of(), old.firstBatch(), old.rulesPerCommit(),
                 old.description(), old.afterBatch(), old.commitWaitMinutes(), old.stopAfterFailures(), null, "",
                 items.size(), 0, parts.size(), old.candidatesJson(), now, now, now, null);
-        var made = RuleChangeJobService.with(draft, List.of(), parts, items);
+        // A delete is as final as it gets: the protected sites of now are warned about, not those of the disable job.
+        // Enabling or creating again takes nothing from a protected site, so it carries no such warning.
+        items = "DELETE".equals(request.action()) ? jobs.markProtected(parts, items)
+                : RuleChangeJobService.withoutProtected(items);
+        var made = RuleChangeJobService.with(draft, RuleChangeJobService.carriedTicks(items), parts, items);
         records.create(new RuleChangeJobRepository.Stored(made, parts, items), actor);
         runs.deriveFrom(made.jobId(), jobId, actor);
         return jobs.read(made.jobId(), false);

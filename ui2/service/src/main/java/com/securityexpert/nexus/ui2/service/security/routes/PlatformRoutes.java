@@ -184,6 +184,10 @@ public final class PlatformRoutes {
                     ActionRegistry.RULE_CHANGE_SETTINGS_READ),
             Map.entry("PUT /api/v2/rule-change-settings/policy-editing-formats",
                     ActionRegistry.RULE_CHANGE_PERMISSION_WRITE),
+            // Protected sites of rule change jobs: read and written by the same roles as the settings around them.
+            Map.entry("GET /api/v2/rule-change-settings/protected-sites", ActionRegistry.RULE_CHANGE_SETTINGS_READ),
+            Map.entry("PUT /api/v2/rule-change-settings/protected-sites",
+                    ActionRegistry.RULE_CHANGE_PERMISSION_WRITE),
             Map.entry("PUT /api/v2/rule-change-settings/vendors/*/on", ActionRegistry.RULE_CHANGE_SWITCH_ON),
             Map.entry("PUT /api/v2/rule-change-settings/vendors/*/off", ActionRegistry.RULE_CHANGE_SWITCH_OFF),
             Map.entry("PUT /api/v2/rule-change-settings/managers/*/target-permission",
