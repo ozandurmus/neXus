@@ -7,6 +7,8 @@ import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.net.http.HttpRequest;
+import java.nio.ByteBuffer;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -14,6 +16,9 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.Flow;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Function;
 
 import org.junit.jupiter.api.AfterEach;
@@ -88,6 +93,10 @@ class CpRuleChangeClientTest {
     private String second;
     private String third;
     private volatile String acceptedFingerprint;
+    private volatile boolean pinQuestionFails;
+    private final AtomicInteger pinQuestions = new AtomicInteger();
+    /** The clock of {@link #clockedClient()}: time passes only where a test says so. */
+    private final AtomicLong nanos = new AtomicLong();
 
     @BeforeEach
     void start() {
@@ -113,8 +122,14 @@ class CpRuleChangeClientTest {
     }
 
     private ManagerCertificateTrust trust() {
-        return new ManagerCertificateTrust((id, shown, actor) -> acceptedFingerprint == null ? Acceptance.NOT_ACCEPTED
-                : acceptedFingerprint.equals(shown.fingerprintSha256()) ? Acceptance.ACCEPTED : Acceptance.CHANGED);
+        return new ManagerCertificateTrust((id, shown, actor) -> {
+            pinQuestions.incrementAndGet();
+            if (pinQuestionFails) {
+                throw new IllegalStateException("no database");
+            }
+            return acceptedFingerprint == null ? Acceptance.NOT_ACCEPTED
+                    : acceptedFingerprint.equals(shown.fingerprintSha256()) ? Acceptance.ACCEPTED : Acceptance.CHANGED;
+        });
     }
 
     private CpRuleChangeClient client(GateRegistryPort gates, String domain, CpRuleChangeClient.Timeouts timeouts) {
@@ -126,6 +141,20 @@ class CpRuleChangeClientTest {
     private CpRuleChangeClient client() {
         Duration bound = TestTimeouts.scaled(Duration.ofSeconds(10));
         return client(rowsOfThisTest(), DOMAIN, new CpRuleChangeClient.Timeouts(bound, bound, bound));
+    }
+
+    /** A client of a manager that keeps connections open, with a clock of this test. */
+    private CpRuleChangeClient clockedClient(Duration change) {
+        manager.keepConnections();
+        var gate = new RuleChangeRequestGate(new RuleChangeLock(true), switches, rowsOfThisTest());
+        var scope = new RuleChangeRequestGate.Scope(RuleChangeVendor.CHECK_POINT, "manager-1", DOMAIN, "cred-1");
+        Duration bound = TestTimeouts.scaled(Duration.ofSeconds(10));
+        return new CpRuleChangeClient(gate, trust(), scope, manager.host(), manager.port(),
+                new CpRuleChangeClient.Timeouts(bound, bound, change), pauses::add, nanos::get);
+    }
+
+    private CpRuleChangeClient clockedClient() {
+        return clockedClient(TestTimeouts.scaled(Duration.ofSeconds(10)));
     }
 
     private static <T> T accepted(CpResult<T> result) {
@@ -224,6 +253,168 @@ class CpRuleChangeClientTest {
         assertEquals("MANAGER_CERTIFICATE_CHANGED", changed.code());
         assertFalse(changed.sent());
         assertEquals(List.of(CP_LOGIN), manager.kinds());
+    }
+
+    // ---- the kept connection ------------------------------------------------------------------------------------
+
+    @Test
+    void theRequestsOfAClientShareOneConnectionAndThePinIsAskedForEach() {
+        try (CpRuleChangeClient client = clockedClient()) {
+            CpSession session = signedIn(client);
+            accepted(client.showAccessRule(session, layer, first));
+            accepted(client.disableRule(session, layer, first, "job"));
+            accepted(client.showAccessRule(session, layer, first));
+            accepted(client.logout(session));
+
+            assertEquals(1, manager.connectionsOpened());
+            assertEquals(5, manager.requests().size());
+            // Once in the handshake and once before each later request.
+            assertEquals(5, pinQuestions.get());
+        }
+    }
+
+    @Test
+    void anotherClientHasAConnectionOfItsOwn() {
+        try (CpRuleChangeClient one = clockedClient(); CpRuleChangeClient other = clockedClient()) {
+            signedIn(one);
+            signedIn(other);
+            assertEquals(2, manager.connectionsOpened());
+        }
+    }
+
+    @Test
+    void aPinWithdrawnOrChangedBetweenTwoRequestsSendsNothing() {
+        try (CpRuleChangeClient client = clockedClient()) {
+            String accepted = acceptedFingerprint;
+            CpSession session = signedIn(client);
+            acceptedFingerprint = null;
+            CpResult.Refused<?> none = refused(client.disableRule(session, layer, first, "note"));
+            assertEquals("MANAGER_CERTIFICATE_NOT_ACCEPTED", none.code());
+            assertFalse(none.sent());
+
+            acceptedFingerprint = accepted;
+            accepted(client.showAccessRule(session, layer, first));
+            assertEquals(2, manager.connectionsOpened(), "the refused connection was dropped");
+
+            acceptedFingerprint = "another";
+            CpResult.Refused<?> changed = refused(client.disableRule(session, layer, first, "note"));
+            assertEquals("MANAGER_CERTIFICATE_CHANGED", changed.code());
+            assertFalse(changed.sent());
+            assertEquals(List.of(CP_LOGIN, CP_SHOW_RULE), manager.kinds());
+        }
+    }
+
+    @Test
+    void aPinQuestionThatFailsSendsNothing() {
+        try (CpRuleChangeClient client = clockedClient()) {
+            CpSession session = signedIn(client);
+            pinQuestionFails = true;
+            CpResult.Refused<?> result = refused(client.disableRule(session, layer, first, "note"));
+            assertEquals("TLS_REFUSED", result.code());
+            assertFalse(result.sent());
+            assertEquals(List.of(CP_LOGIN), manager.kinds());
+
+            // As at a handshake that cannot ask.
+            assertEquals(result.code(), refused(client.showAccessRule(session, layer, first)).code());
+            assertEquals(List.of(CP_LOGIN), manager.kinds());
+        }
+    }
+
+    @Test
+    void aConnectionIdleLongerThanTheLimitIsNotUsedAgain() {
+        try (CpRuleChangeClient client = clockedClient()) {
+            CpSession session = signedIn(client);
+            nanos.addAndGet(CpRuleChangeClient.IDLE_LIMIT.toNanos());
+            accepted(client.showAccessRule(session, layer, first));
+            assertEquals(1, manager.connectionsOpened());
+            nanos.addAndGet(CpRuleChangeClient.IDLE_LIMIT.toNanos() + 1);
+            accepted(client.showAccessRule(session, layer, first));
+            assertEquals(2, manager.connectionsOpened());
+        }
+    }
+
+    @Test
+    void aWriteWhoseKeptConnectionIsClosedIsSentOnceAndTheNextUsesANewOne() {
+        for (SimFault fault : List.of(SimFault.lostBefore(), SimFault.lostAfter())) {
+            manager.close();
+            start();
+            try (CpRuleChangeClient client = clockedClient()) {
+                CpSession session = signedIn(client);
+                manager.fault(CP_DISABLE, 1, fault);
+                CpResult<CpRuleChangeClient.Changed> result = client.disableRule(session, layer, first, "job");
+                assertEquals("ANSWER_LOST", assertInstanceOf(CpResult.Unclear.class, result).reason());
+                assertEquals(1, count(CP_DISABLE), fault.type().name());
+                assertEquals(1, manager.connectionsOpened(), "it was sent on the connection of the sign-in");
+
+                accepted(client.showAccessRule(session, layer, first));
+                assertEquals(2, manager.connectionsOpened());
+                assertEquals(1, count(CP_DISABLE), fault.type().name());
+            }
+        }
+    }
+
+    @Test
+    void afterATimeoutTheNextRequestOpensANewConnection() {
+        try (CpRuleChangeClient client = clockedClient(TestTimeouts.scaled(Duration.ofSeconds(2)))) {
+            CpSession session = signedIn(client);
+            manager.fault(CP_DISABLE, 1, SimFault.slow(TestTimeouts.scaled(Duration.ofSeconds(20))));
+            assertInstanceOf(CpResult.Unclear.class, client.disableRule(session, layer, first, "job"));
+            accepted(client.showAccessRule(session, layer, first));
+            assertEquals(2, manager.connectionsOpened());
+            assertEquals(1, count(CP_DISABLE));
+        }
+    }
+
+    @Test
+    void closingEndsTheConnectionAndALaterRequestOpensAnother() throws InterruptedException {
+        CpRuleChangeClient client = clockedClient();
+        CpSession session = signedIn(client);
+        client.close();
+        client.close();
+        long until = System.nanoTime() + Duration.ofSeconds(10).toNanos();
+        while (manager.connectionsOpen() > 0 && System.nanoTime() < until) {
+            Thread.sleep(20);
+        }
+        assertEquals(0, manager.connectionsOpen());
+        accepted(client.showAccessRule(session, layer, first));
+        assertEquals(2, manager.connectionsOpened());
+        client.close();
+    }
+
+    @Test
+    void aBodyIsReadOnceSoNoRequestCanBeRepeated() {
+        HttpRequest.BodyPublisher body = CpRuleChangeClient.once(HttpRequest.BodyPublishers.ofString("{}"));
+        assertEquals(2, body.contentLength());
+        List<String> first = new ArrayList<>();
+        List<String> again = new ArrayList<>();
+        body.subscribe(listening(first));
+        body.subscribe(listening(again));
+        assertEquals(List.of("next", "complete"), first);
+        assertEquals(List.of("error"), again);
+    }
+
+    private static Flow.Subscriber<ByteBuffer> listening(List<String> heard) {
+        return new Flow.Subscriber<>() {
+            @Override
+            public void onSubscribe(Flow.Subscription subscription) {
+                subscription.request(Long.MAX_VALUE);
+            }
+
+            @Override
+            public void onNext(ByteBuffer item) {
+                heard.add("next");
+            }
+
+            @Override
+            public void onError(Throwable error) {
+                heard.add("error");
+            }
+
+            @Override
+            public void onComplete() {
+                heard.add("complete");
+            }
+        };
     }
 
     @Test

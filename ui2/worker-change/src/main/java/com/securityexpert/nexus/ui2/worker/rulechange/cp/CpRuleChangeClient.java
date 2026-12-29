@@ -19,15 +19,19 @@ import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.Flow;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
 import java.util.function.Function;
+import java.util.function.LongSupplier;
 
 import javax.net.ssl.SSLHandshakeException;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.securityexpert.nexus.ui2.persistence.rulechange.RuleChangeSettingsRepository.Certificate;
 import com.securityexpert.nexus.ui2.platform.rulechange.RuleChangeRefusal;
 import com.securityexpert.nexus.ui2.platform.rulechange.RuleChangeRequestLine;
 import com.securityexpert.nexus.ui2.platform.rulechange.RuleChangeVendor;
@@ -39,19 +43,27 @@ import com.securityexpert.nexus.ui2.worker.rulechange.RuleChangeRequestGate;
  * W1-W10 of {@code RULE_CHANGE_JOBS_CONTRACT_V2} section 3, and nothing else. No request carries {@code ignore-warnings},
  * {@code ignore-errors} or {@code set-if-exists}; there is no install. One instance serves one domain of one manager.
  *
- * <p>Every request passes {@link RuleChangeRequestGate} and goes out on a new connection that completes only against the
+ * <p>Every request passes {@link RuleChangeRequestGate} and goes out on a connection that completes only against the
  * accepted certificate (section 8). No redirect is followed. Nothing is sent twice; the one exception is the sign-in answered
  * "too many logins", repeated after 15, 30 and 60 seconds. Nothing is logged.</p>
+ *
+ * <p>The requests of one instance share one HTTP/1.1 connection. Before each request on a kept connection the stored
+ * acceptance of the certificate its handshake showed is asked again. The connection is dropped after any failure, after
+ * {@link #IDLE_LIMIT} without a request, and by {@link #close()}; the next request opens a new one.</p>
  *
  * <p>After a publish was sent, the reads that follow it to its end (task, new read-only sign-in, rules, sign-out) no longer
  * ask the switches; every change still does.</p>
  */
-public final class CpRuleChangeClient {
+public final class CpRuleChangeClient implements AutoCloseable {
 
     static final List<Duration> SIGN_IN_WAITS =
             List.of(Duration.ofSeconds(15), Duration.ofSeconds(30), Duration.ofSeconds(60));
     static final int PAGE_SIZE = 500;
     private static final int MAX_ANSWER_BYTES = 32 * 1024 * 1024;
+    /** A connection idle for longer is not used again: the manager may be closing it while the next request leaves. */
+    static final Duration IDLE_LIMIT = Duration.ofSeconds(2);
+    /** How long the end of a dropped connection's threads is waited for. */
+    private static final Duration CLOSE_WAIT = Duration.ofSeconds(5);
 
     /** Section 7: sign-in 60 s, read 120 s, change 60 s. */
     record Timeouts(Duration signIn, Duration read, Duration change) {
@@ -106,6 +118,10 @@ public final class CpRuleChangeClient {
     private final int port;
     private final Timeouts timeouts;
     private final Pause pause;
+    private final LongSupplier nanoTime;
+    /** The kept connection, or {@code null}; guarded by this. */
+    private Held held;
+    private long answeredAt;
     private volatile boolean followingPublish;
     private volatile Consumer<String> journal = digest -> {
     };
@@ -117,6 +133,13 @@ public final class CpRuleChangeClient {
 
     CpRuleChangeClient(RuleChangeRequestGate gate, ManagerCertificateTrust trust, RuleChangeRequestGate.Scope scope,
             String host, int port, Timeouts timeouts, Pause pause) {
+        this(gate, trust, scope, host, port, timeouts, pause, System::nanoTime);
+    }
+
+    /** {@code nanoTime}: a monotonic clock for the idle limit. */
+    CpRuleChangeClient(RuleChangeRequestGate gate, ManagerCertificateTrust trust, RuleChangeRequestGate.Scope scope,
+            String host, int port, Timeouts timeouts, Pause pause, LongSupplier nanoTime) {
+        this.nanoTime = Objects.requireNonNull(nanoTime, "nanoTime");
         this.gate = Objects.requireNonNull(gate, "gate");
         this.trust = Objects.requireNonNull(trust, "trust");
         this.scope = Objects.requireNonNull(scope, "scope");
@@ -582,18 +605,35 @@ public final class CpRuleChangeClient {
                 || exchange.body() != null && "err_too_many_requests".equals(exchange.body().path("code").asText(null));
     }
 
-    private Exchange exchange(String command, ObjectNode body, String sid, Duration timeout) {
-        ManagerCertificateTrust.Connection connection = trust.forManager(scope.managerDeviceId());
+    /** One connection: its client and what its handshake showed. */
+    private record Held(HttpClient client, ManagerCertificateTrust.Connection tls) {
+    }
+
+    private synchronized Exchange exchange(String command, ObjectNode body, String sid, Duration timeout) {
         byte[] request = null;
-        // A client of its own: no connection is reused, so the certificate is checked for every request.
-        try (HttpClient client = HttpClient.newBuilder().sslContext(connection.context())
-                .version(HttpClient.Version.HTTP_1_1).followRedirects(HttpClient.Redirect.NEVER)
-                .connectTimeout(min(timeout, Duration.ofSeconds(15))).build()) {
+        ManagerCertificateTrust.Connection tls = null;
+        boolean keep = false;
+        try {
+            if (held != null && nanoTime.getAsLong() - answeredAt > IDLE_LIMIT.toNanos()) {
+                drop();
+            }
+            if (held != null) {
+                Optional<String> refusal = askPinAgain(held.tls());
+                if (refusal.isPresent()) {
+                    return Exchange.none(refusal.get(), false);
+                }
+            } else {
+                held = open();
+            }
+            HttpClient client = held.client();
+            tls = held.tls();
+            // The refusal of an earlier handshake says nothing about this request.
+            tls.refusal().set(null);
             request = CpParsers.JSON.writeValueAsBytes(body);
             URI uri = new URI("https", null, host, port, "/web_api/" + command, null, null);
             HttpRequest.Builder builder = HttpRequest.newBuilder(uri).timeout(timeout)
                     .header("Content-Type", "application/json")
-                    .POST(HttpRequest.BodyPublishers.ofByteArray(request));
+                    .POST(once(HttpRequest.BodyPublishers.ofByteArray(request)));
             if (sid != null) {
                 builder.header("X-chkp-sid", sid);
             }
@@ -613,6 +653,11 @@ public final class CpRuleChangeClient {
                         client.shutdownNow();
                         return Exchange.none("ANSWER_TOO_LARGE", true);
                     }
+                    // Not kept when the deadline has already closed the client, or the manager ends the connection: the
+                    // next one then makes a full handshake of its own.
+                    keep = deadline.complete(null)
+                            && !response.headers().allValues("connection").stream().anyMatch("close"::equalsIgnoreCase);
+                    answeredAt = nanoTime.getAsLong();
                     return new Exchange(response.statusCode(), tree(read), null, true);
                 }
             } finally {
@@ -621,10 +666,10 @@ public final class CpRuleChangeClient {
         } catch (ConnectException | HttpConnectTimeoutException notConnected) {
             return Exchange.none("NOT_CONNECTED", false);
         } catch (SSLHandshakeException handshake) {
-            RuleChangeRefusal pin = connection.refusal().get();
+            RuleChangeRefusal pin = tls.refusal().get();
             return Exchange.none(pin == null ? "TLS_REFUSED" : pin.name(), false);
         } catch (IOException failed) {
-            RuleChangeRefusal pin = connection.refusal().get();
+            RuleChangeRefusal pin = tls == null ? null : tls.refusal().get();
             return pin == null ? Exchange.none("ANSWER_LOST", true) : Exchange.none(pin.name(), false);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
@@ -635,10 +680,81 @@ public final class CpRuleChangeClient {
             // Its text would quote the header value.
             return Exchange.none("REQUEST_NOT_BUILT", false);
         } finally {
+            if (!keep) {
+                drop();
+            }
             if (request != null) {
                 Arrays.fill(request, (byte) 0);
             }
         }
+    }
+
+    /** Why nothing may be sent on the kept connection; empty: its certificate is still accepted. */
+    private Optional<String> askPinAgain(ManagerCertificateTrust.Connection tls) {
+        Certificate shown = tls.shown().get();
+        try {
+            // No certificate would mean a connection nothing was checked for.
+            return shown == null ? Optional.of("TLS_REFUSED")
+                    : trust.askAgain(scope.managerDeviceId(), shown).map(RuleChangeRefusal::name);
+        } catch (RuntimeException unavailable) {
+            // As a handshake that could not ask.
+            return Optional.of("TLS_REFUSED");
+        }
+    }
+
+    private Held open() {
+        ManagerCertificateTrust.Connection tls = trust.forManager(scope.managerDeviceId());
+        Duration connect = min(min(timeouts.signIn(), timeouts.read()),
+                min(timeouts.change(), Duration.ofSeconds(15)));
+        return new Held(HttpClient.newBuilder().sslContext(tls.context()).version(HttpClient.Version.HTTP_1_1)
+                .followRedirects(HttpClient.Redirect.NEVER).connectTimeout(connect).build(), tls);
+    }
+
+    /**
+     * Drops the kept connection; a later request opens a new one. Called when the run is done with this client.
+     * {@code HttpClient.close()} is not used: it waits without a bound for what still runs.
+     */
+    @Override
+    public synchronized void close() {
+        drop();
+    }
+
+    private void drop() {
+        if (held == null) {
+            return;
+        }
+        HttpClient client = held.client();
+        held = null;
+        client.shutdownNow();
+        try {
+            client.awaitTermination(CLOSE_WAIT);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+    }
+
+    /**
+     * A body that can be read once. The JDK client does not repeat a POST unless a system property asks it to; a repeat
+     * then finds no body and fails, so the manager never gets a second whole request.
+     */
+    static HttpRequest.BodyPublisher once(HttpRequest.BodyPublisher body) {
+        AtomicBoolean read = new AtomicBoolean();
+        return HttpRequest.BodyPublishers.fromPublisher(subscriber -> {
+            if (read.compareAndSet(false, true)) {
+                body.subscribe(subscriber);
+                return;
+            }
+            subscriber.onSubscribe(new Flow.Subscription() {
+                @Override
+                public void request(long n) {
+                }
+
+                @Override
+                public void cancel() {
+                }
+            });
+            subscriber.onError(new IOException("a request is not sent twice"));
+        }, body.contentLength());
     }
 
     /** {@code null} when the answer is not one JSON object; the text of a parse error would quote the answer. */
