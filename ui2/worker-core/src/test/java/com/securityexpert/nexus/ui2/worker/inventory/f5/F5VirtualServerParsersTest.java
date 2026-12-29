@@ -4,14 +4,17 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 
+import java.util.EnumSet;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 
 import org.junit.jupiter.api.Test;
 
 import com.securityexpert.nexus.ui2.worker.inventory.f5.F5Read.State;
 import com.securityexpert.nexus.ui2.worker.inventory.f5.F5VirtualServerParsers.Kind;
 import com.securityexpert.nexus.ui2.worker.inventory.f5.F5VirtualServerParsers.Protocol;
+import com.securityexpert.nexus.ui2.worker.inventory.f5.F5VirtualServerParsers.Setting;
 import com.securityexpert.nexus.ui2.worker.inventory.f5.F5VirtualServerParsers.SourceTranslation;
 import com.securityexpert.nexus.ui2.worker.inventory.f5.F5VirtualServerParsers.VirtualServer;
 import com.securityexpert.nexus.ui2.worker.inventory.f5.F5VirtualServerParsers.VlanMode;
@@ -40,6 +43,14 @@ class F5VirtualServerParsersTest {
         return NitroValue.of(Optional.ofNullable(name).map(NitroName::new));
     }
 
+    private static <T> NitroValue<Optional<T>> written(T value) {
+        return NitroValue.of(Optional.of(value));
+    }
+
+    private static <T> NitroValue<Optional<T>> any() {
+        return NitroValue.of(Optional.empty());
+    }
+
     @Test
     void everyPropertyOfAVirtualServerIsRead() {
         VirtualServer server = one("creation-time 2026-01-01:00:00:00", "destination 192.0.2.10:https",
@@ -48,15 +59,15 @@ class F5VirtualServerParsersTest {
                 "source-address-translation {", "    type automap", "}", "translate-address enabled",
                 "translate-port disabled", "vlans {", "    tango-vlan", "}", "vlans-enabled", "vs-index 2");
         assertEquals(new VirtualServer(new NitroName("tango-vs"), Kind.UNKNOWN, NitroValue.of(true),
-                NitroValue.of("192.0.2.10"), NitroValue.of(443), NitroValue.of("255.255.255.255"),
-                NitroValue.of(Protocol.TCP), NitroValue.of("0.0.0.0/0"), NitroValue.of(0), NitroValue.of(VlanMode.ENABLED),
+                written("192.0.2.10"), written(443), written("255.255.255.255"),
+                NitroValue.of(Protocol.TCP), written("0.0.0.0/0"), NitroValue.of(0), NitroValue.of(VlanMode.ENABLED),
                 NitroValue.of(List.of(new NitroName("tango-vlan"))), pool("tango-pool"), NitroValue.of(true),
                 NitroValue.of(true), NitroValue.of(true), NitroValue.of(false), NitroValue.of(SourceTranslation.AUTOMAP),
-                unknown(Unknown.NOT_LISTED)), server);
+                unknown(Unknown.NOT_LISTED), false, Set.of()), server);
     }
 
     @Test
-    void onlyTheFourDocumentedDefaultsStandForAnAbsentProperty() {
+    void onlyTheStatedDefaultsStandForAnAbsentProperty() {
         VirtualServer bare = one("description synthetic");
         assertEquals(NitroValue.of(true), bare.enabled());
         assertEquals(NitroValue.of(VlanMode.DISABLED), bare.vlanMode());
@@ -64,11 +75,103 @@ class F5VirtualServerParsersTest {
         assertEquals(NitroValue.of(false), bare.rules());
 
         assertEquals(Kind.UNKNOWN, bare.kind());
-        for (NitroValue<?> value : List.of(bare.address(), bare.port(), bare.mask(), bare.protocol(), bare.source(),
-                bare.vlans(), bare.policies(), bare.translateAddress(), bare.translatePort(), bare.sourceTranslation(),
-                bare.snatPool())) {
+        for (NitroValue<?> value : List.of(bare.address(), bare.port(), bare.mask(), bare.protocol(), bare.vlans(),
+                bare.translateAddress(), bare.translatePort())) {
             assertEquals(unknown(Unknown.MISSING), value);
         }
+        assertEquals(EnumSet.allOf(Setting.class), bare.absent());
+    }
+
+    @Test
+    void noSourceIsEverySender() {
+        assertEquals(any(), one("description synthetic").source());
+        assertEquals(any(), one("source any").source());
+        assertEquals(written("0.0.0.0/0"), one("source 0.0.0.0/0").source());
+        assertEquals(unknown(Unknown.BAD_VALUE), one("source tango-list").source(), "written, not read: not any");
+        assertEquals(unknown(Unknown.MISSING), one("source").source());
+    }
+
+    @Test
+    void noSourceAddressTranslationIsNone() {
+        VirtualServer bare = one("description synthetic");
+        assertEquals(NitroValue.of(SourceTranslation.NONE), bare.sourceTranslation());
+        assertEquals(unknown(Unknown.NOT_LISTED), bare.snatPool());
+        assertEquals(true, bare.absent().contains(Setting.SOURCE_ADDRESS_TRANSLATION));
+        // The older forms are another way to say a translation: with one of them it is not "none".
+        for (String old : List.of("snat automap", "snatpool tango-snat")) {
+            VirtualServer server = one(old);
+            assertEquals(unknown(Unknown.UNKNOWN_WORD), server.sourceTranslation(), old);
+            assertEquals(true, server.unmodelled(), old);
+        }
+    }
+
+    @Test
+    void noPoliciesIsNoPolicyAttached() {
+        VirtualServer bare = one("description synthetic");
+        assertEquals(NitroValue.of(false), bare.policies());
+        assertEquals(true, bare.absent().contains(Setting.POLICIES));
+        assertEquals(NitroValue.of(true), one("policies {", "    tango-policy { }", "}").policies());
+        assertEquals(unknown(Unknown.WRONG_TYPE), one("policies tango-policy").policies());
+    }
+
+    @Test
+    void theWordAnyIsAValueAndNotUnknown() {
+        VirtualServer server = one("destination any:any", "mask any", "ip-protocol any", "source any");
+        assertEquals(any(), server.address());
+        assertEquals(any(), server.port());
+        assertEquals(any(), server.mask());
+        assertEquals(NitroValue.of(Protocol.ANY), server.protocol());
+        assertEquals(any(), server.source());
+        assertEquals(written(80), one("destination any:http").port());
+        assertEquals(written("2001:db8::10"), one("destination 2001:db8::10.any").address());
+        assertEquals(any(), one("destination 2001:db8::10.any").port());
+
+        VirtualServer other = one("destination 192.0.2.10:tango-service", "mask tango", "ip-protocol gre");
+        assertEquals(unknown(Unknown.UNKNOWN_WORD), other.port());
+        assertEquals(unknown(Unknown.BAD_VALUE), other.mask());
+        assertEquals(unknown(Unknown.UNKNOWN_WORD), other.protocol());
+    }
+
+    @Test
+    void aPropertyOutsideTheClosedListIsAnUnmodelledSetting() {
+        for (String harmless : List.of("description synthetic", "creation-time 2026-01-01:00:00:00", "vs-index 2",
+                "serverssl-use-sni enabled", "source-port preserve", "connection-limit 10", "mirror enabled")) {
+            assertFalse(one("ip-forward", harmless).unmodelled(), harmless);
+        }
+        for (String property : List.of("fw-enforced-policy tango-policy", "security-nat-policy {",
+                "last-hop-pool tango-pool", "transparent-nexthop tango-vlan", "nat64 enabled", "auto-lasthop disabled",
+                "tango-new-setting")) {
+            String[] lines = property.endsWith("{") ? new String[] {property, "}"} : new String[] {property};
+            assertEquals(true, one(lines).unmodelled(), property);
+        }
+    }
+
+    @Test
+    void aKindIsAsFarAsTheAnswerNamesIt() {
+        assertEquals(Kind.FORWARDING, one("ip-forward").kind());
+        for (String type : List.of("l2-forward", "reject", "internal", "dhcp-relay")) {
+            VirtualServer server = one(type);
+            assertEquals(Kind.OTHER, server.kind(), type);
+            assertFalse(server.unmodelled(), type);
+        }
+        assertEquals(Kind.UNKNOWN, one("ip-forward", "reject").kind());
+        assertEquals(Kind.UNKNOWN, one("reject synthetic").kind());
+        assertEquals(Kind.UNKNOWN, one("pool tango-pool").kind(), "an ordinary server is not named");
+    }
+
+    @Test
+    void anAnswerOfTheMeasuredShapeReadsAsAForwardingServerWithoutAnUnmodelledSetting() {
+        // The property names the measurement unit printed (F5 contract section 1), synthetic values.
+        VirtualServer server = one("creation-time 2026-01-01:00:00:00", "destination 0.0.0.0:any", "ip-forward",
+                "last-modified-time 2026-01-01:00:00:00", "mask any", "profiles {", "    fastL4 { }", "}",
+                "serverssl-use-sni disabled", "source 0.0.0.0/0", "translate-address disabled",
+                "translate-port disabled", "vlans {", "    tango-vlan", "}", "vlans-enabled", "vs-index 2");
+        assertEquals(Kind.FORWARDING, server.kind());
+        assertFalse(server.unmodelled());
+        assertEquals(NitroValue.of(SourceTranslation.NONE), server.sourceTranslation());
+        assertEquals(NitroValue.of(false), server.policies());
+        assertEquals(unknown(Unknown.MISSING), server.protocol(), "no default is applied to it");
+        assertEquals(Set.of(Setting.IP_PROTOCOL, Setting.SOURCE_ADDRESS_TRANSLATION, Setting.POLICIES), server.absent());
     }
 
     @Test
@@ -94,6 +197,7 @@ class F5VirtualServerParsersTest {
         assertTranslation("type snat", NitroValue.of(SourceTranslation.SNAT), unknown(Unknown.MISSING));
         assertTranslation("type none", NitroValue.of(SourceTranslation.NONE), unknown(Unknown.NOT_LISTED));
         assertTranslation("pool tango-lsn\n    type lsn", unknown(Unknown.UNKNOWN_WORD), unknown(Unknown.UNKNOWN_WORD));
+        // A block that is listed and names no type is not an absent one.
         assertTranslation("", unknown(Unknown.MISSING), unknown(Unknown.MISSING));
         assertEquals(unknown(Unknown.WRONG_TYPE), one("source-address-translation automap").sourceTranslation());
     }
@@ -108,12 +212,12 @@ class F5VirtualServerParsersTest {
     void destinationsOfBothFamilies() {
         VirtualServer six = one("destination 2001:db8::10.https", "mask ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff",
                 "source ::/0");
-        assertEquals("2001:db8::10", six.address().value());
-        assertEquals(443, six.port().value());
-        assertEquals("ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff", six.mask().value());
-        assertEquals("::/0", six.source().value());
-        assertEquals(8080, one("destination 192.0.2.10:8080").port().value());
-        assertEquals(0, one("destination 192.0.2.10:0").port().value());
+        assertEquals(written("2001:db8::10"), six.address());
+        assertEquals(written(443), six.port());
+        assertEquals(written("ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff"), six.mask());
+        assertEquals(written("::/0"), six.source());
+        assertEquals(written(8080), one("destination 192.0.2.10:8080").port());
+        assertEquals(written(0), one("destination 192.0.2.10:0").port());
 
         for (String destination : List.of("192.0.2.10", "2001:db8::10", "tango-address:80", "/Common/192.0.2.10:80",
                 "::ffff:192.0.2.10")) {
@@ -129,9 +233,9 @@ class F5VirtualServerParsersTest {
 
     @Test
     void anUnknownPortOrProtocolWordStaysUnknown() {
-        for (String word : List.of("tango-service", "any", "HTTPS", "http-alt")) {
-            VirtualServer server = one("destination 192.0.2.10:" + word, "ip-protocol any");
-            assertEquals("192.0.2.10", server.address().value());
+        for (String word : List.of("tango-service", "ANY", "HTTPS", "http-alt")) {
+            VirtualServer server = one("destination 192.0.2.10:" + word, "ip-protocol ANY");
+            assertEquals(written("192.0.2.10"), server.address());
             assertEquals(unknown(Unknown.UNKNOWN_WORD), server.port(), word);
             assertEquals(unknown(Unknown.UNKNOWN_WORD), server.protocol());
         }
@@ -143,9 +247,9 @@ class F5VirtualServerParsersTest {
                 "translate-address disabled", "translate-port disabled", "vlans {", "    tango-vlan", "}",
                 "vlans-enabled");
         assertEquals(Kind.FORWARDING, server.kind());
-        assertEquals("0.0.0.0", server.address().value());
-        assertEquals(unknown(Unknown.UNKNOWN_WORD), server.port());
-        assertEquals(unknown(Unknown.BAD_VALUE), server.mask());
+        assertEquals(written("0.0.0.0"), server.address());
+        assertEquals(any(), server.port());
+        assertEquals(any(), server.mask());
         assertEquals(pool(null), server.pool());
         assertEquals(NitroValue.of(false), server.translateAddress());
     }
@@ -186,7 +290,7 @@ class F5VirtualServerParsersTest {
                 servers.stream().map(VirtualServer::name).toList());
         for (VirtualServer server : servers) {
             assertEquals(unknown(Unknown.AMBIGUOUS), server.routeDomain());
-            assertEquals(80, server.port().value());
+            assertEquals(written(80), server.port());
         }
     }
 

@@ -4,6 +4,7 @@ import java.net.InetAddress;
 import java.net.UnknownHostException;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -17,6 +18,8 @@ import com.securityexpert.nexus.ui2.persistence.topology.TopologyRow;
 import com.securityexpert.nexus.ui2.worker.inventory.f5.F5NetworkParsers.Route;
 import com.securityexpert.nexus.ui2.worker.inventory.f5.F5NetworkParsers.SelfAddress;
 import com.securityexpert.nexus.ui2.worker.inventory.f5.F5SystemParsers.RouteDomain;
+import com.securityexpert.nexus.ui2.worker.inventory.f5.F5VirtualServerParsers.Kind;
+import com.securityexpert.nexus.ui2.worker.inventory.f5.F5VirtualServerParsers.Setting;
 import com.securityexpert.nexus.ui2.worker.inventory.f5.F5VirtualServerParsers.SourceTranslation;
 import com.securityexpert.nexus.ui2.worker.inventory.f5.F5VirtualServerParsers.VirtualServer;
 import com.securityexpert.nexus.ui2.worker.inventory.netscaler.NitroName;
@@ -89,19 +92,59 @@ final class F5TopologyRows {
             Optional<NitroName> pool = server.pool().known() ? server.pool().value() : Optional.empty();
             String poolPresent = !server.pool().known() ? "unknown" : pool.isPresent() ? "yes" : "no";
             SourceTranslation translation = valueOf(server.sourceTranslation());
+            String address = host(written(server.address()));
+            String mask = host(written(server.mask()));
+            Integer port = written(server.port());
+            String source = network(written(server.source()));
             rows.add(new TopologyRow.F5VirtualServer(sealed, server.kind().name(), valueOf(server.routeDomain()),
-                    host(valueOf(server.address())), host(valueOf(server.mask())), valueOf(server.port()),
+                    address, mask, port,
                     server.protocol().known() ? server.protocol().value().name() : null,
-                    network(valueOf(server.source())), yesNo(server.enabled()), yesNo(server.translateAddress()),
-                    yesNo(server.translatePort()),
+                    source, yesNo(server.enabled()), yesNo(server.translateAddress()), yesNo(server.translatePort()),
                     server.vlanMode().known() ? server.vlanMode().value().name().toLowerCase(Locale.ROOT) : "UNKNOWN",
                     keys(Namespace.VLAN, server.vlans()), poolPresent,
                     translation == null ? "UNKNOWN" : translation.name().toLowerCase(Locale.ROOT),
-                    key(Namespace.SNAT_POOL, server.snatPool()), yesNo(server.rules()), yesNo(server.policies())));
+                    key(Namespace.SNAT_POOL, server.snatPool()), yesNo(server.rules()), yesNo(server.policies()),
+                    any(server.address(), address), any(server.port(), port), any(server.mask(), mask),
+                    any(server.source(), source), server.unmodelled() ? "yes" : "no"));
             pool.ifPresent(name -> rows.add(new TopologyRow.Binding(sealed.key(), "SERVICE_GROUP",
                     sealer.seal(Namespace.SERVICE_GROUP, name.identity()).key())));
         }
         return rows;
+    }
+
+    /**
+     * S7 as numbers only, for the run record: the servers of each kind, those with an unmodelled setting and, per counted
+     * property, those whose answer did not list it; the last two again for the forwarding servers alone.
+     */
+    static Map<String, Integer> virtualServerCounts(List<VirtualServer> servers) {
+        Map<String, Integer> counts = new LinkedHashMap<>();
+        for (Kind kind : List.of(Kind.FORWARDING, Kind.OTHER, Kind.UNKNOWN)) {
+            counts.put("kind_" + kind.name().toLowerCase(Locale.ROOT),
+                    (int) servers.stream().filter(s -> s.kind() == kind).count());
+        }
+        count(counts, "", servers);
+        count(counts, "forwarding_", servers.stream().filter(s -> s.kind() == Kind.FORWARDING).toList());
+        return counts;
+    }
+
+    private static void count(Map<String, Integer> counts, String prefix, List<VirtualServer> servers) {
+        counts.put(prefix + "unmodelled", (int) servers.stream().filter(VirtualServer::unmodelled).count());
+        for (Setting setting : Setting.values()) {
+            counts.put(prefix + "absent_" + setting.name().toLowerCase(Locale.ROOT),
+                    (int) servers.stream().filter(s -> s.absent().contains(setting)).count());
+        }
+    }
+
+    /** The value as written; null when it is unknown or the word any. */
+    private static <T> T written(NitroValue<Optional<T>> value) {
+        return value.known() ? value.value().orElse(null) : null;
+    }
+
+    /** A value the database address types would refuse ({@code stored} null) is unknown, not "not any". */
+    private static <T> String any(NitroValue<Optional<T>> value, T stored) {
+        if (!value.known()) return "unknown";
+        if (value.value().isEmpty()) return "yes";
+        return stored != null ? "no" : "unknown";
     }
 
     private Key key(Namespace namespace, NitroValue<NitroName> name) {
