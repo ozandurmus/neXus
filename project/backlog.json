@@ -1081,15 +1081,6 @@
       "note": ""
     },
     {
-      "id": "TDB-P5",
-      "category": "technical_debt",
-      "title": "TDB-P5: rule object usage screen test fails now and then: it waits for a heading that is already there while loading",
-      "status": "planned",
-      "priority": "P4",
-      "target": "docs/design/ROOT_CAUSE_RECURRING_LEDGER_OBJECT_USAGE_TEST_2026_12_27.md",
-      "note": ""
-    },
-    {
       "id": "policy_editing_engine",
       "category": "policy",
       "title": "One policy editing engine: add, extend, disable, delete, end date, comment and name formats; first caller the narrowing result, later the request screen",
