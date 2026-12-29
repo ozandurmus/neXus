@@ -55,7 +55,7 @@ final class NetscalerTopologyRows {
     /** N15. */
     List<TopologyRow> modes(Modes modes) {
         return List.of(new TopologyRow.LbSetting(yesNo(modes.useSourceIp()), yesNo(modes.useSubnetIp()),
-                yesNo(modes.layer3()), null));
+                yesNo(modes.layer3()), null, yesNo(modes.layer2()), yesNo(modes.macBasedForwarding())));
     }
 
     /** N5: the addresses that attach (enabled SNIP and VIP) and whether a cluster address exists. */
@@ -94,7 +94,8 @@ final class NetscalerTopologyRows {
         for (Route route : routes) {
             Integer vlan = valueOf(route.vlanId());
             rows.add(new TopologyRow.Route(null, valueOf(route.td()), network(required(route.destination())),
-                    route.nextHopKind().name(), valueOf(route.nextHop()), vlan == null || vlan == 0 ? null : vlan));
+                    route.nextHopKind().name(), valueOf(route.nextHop()), vlan == null || vlan == 0 ? null : vlan,
+                    valueOf(route.distance()), word(route.state())));
         }
         return rows;
     }

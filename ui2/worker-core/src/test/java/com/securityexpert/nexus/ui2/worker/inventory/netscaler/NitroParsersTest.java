@@ -20,6 +20,7 @@ import com.securityexpert.nexus.ui2.worker.inventory.netscaler.NitroNetworkParse
 import com.securityexpert.nexus.ui2.worker.inventory.netscaler.NitroNetworkParsers.OwnAddresses;
 import com.securityexpert.nexus.ui2.worker.inventory.netscaler.NitroNetworkParsers.Role;
 import com.securityexpert.nexus.ui2.worker.inventory.netscaler.NitroNetworkParsers.Route;
+import com.securityexpert.nexus.ui2.worker.inventory.netscaler.NitroNetworkParsers.RouteState;
 import com.securityexpert.nexus.ui2.worker.inventory.netscaler.NitroRead.State;
 import com.securityexpert.nexus.ui2.worker.inventory.netscaler.NitroValue.Unknown;
 import com.securityexpert.nexus.ui2.worker.inventory.netscaler.NitroVirtualServerParsers.RedirectionMode;
@@ -89,6 +90,8 @@ class NitroParsersTest {
         assertFalse(modes.useSourceIp().value());
         assertTrue(modes.useSubnetIp().value());
         assertTrue(modes.layer3().value());
+        assertFalse(modes.layer2().value());
+        assertFalse(modes.macBasedForwarding().value());
 
         OwnAddresses own = NitroNetworkParsers.ownAddresses(NitroNetworkParsers.addresses(NSIP),
                 NitroNetworkParsers.vlanBindings(VLANS)).value();
@@ -132,6 +135,38 @@ class NitroParsersTest {
         assertEquals("192.0.2.254", routes.get(0).nextHop().value());
         assertEquals(Unknown.MISSING, routes.get(2).td().reason());
         assertEquals(Unknown.BAD_VALUE, routes.get(3).destination().reason());
+    }
+
+    @Test void layer2ModeAndMacBasedForwardingAreNeverAssumedOff() {
+        var on = NitroNetworkParsers.modes(ok("nsmode", "{\"l2\":true,\"mbf\":true}")).value();
+        assertTrue(on.layer2().value());
+        assertTrue(on.macBasedForwarding().value());
+
+        var absent = NitroNetworkParsers.modes(ok("nsmode", "{\"mode\":[\"L3\"],\"l3\":true}")).value();
+        assertEquals(Unknown.MISSING, absent.layer2().reason());
+        assertEquals(Unknown.MISSING, absent.macBasedForwarding().reason());
+
+        var unreadable = NitroNetworkParsers.modes(ok("nsmode", "{\"l2\":\"false\",\"mbf\":0}")).value();
+        assertEquals(Unknown.WRONG_TYPE, unreadable.layer2().reason());
+        assertEquals(Unknown.WRONG_TYPE, unreadable.macBasedForwarding().reason());
+    }
+
+    @Test void routeDistanceAndStateAreReadOrUnknown() {
+        List<Route> routes = NitroNetworkParsers.routes(ok("route", """
+                [{"network":"203.0.113.0","netmask":"255.255.255.0","gateway":"192.0.2.254","distance":1,"state":"UP"},
+                 {"network":"203.0.113.0","netmask":"255.255.255.0","gateway":"192.0.2.253","distance":"10","state":"DOWN"},
+                 {"network":"198.51.100.0","netmask":"255.255.255.0","gateway":"192.0.2.254"},
+                 {"network":"198.51.100.0","netmask":"255.255.255.0","gateway":"192.0.2.254","distance":256,
+                  "state":"up"}]""")).value();
+
+        assertEquals(1, routes.get(0).distance().value());
+        assertEquals(RouteState.UP, routes.get(0).state().value());
+        assertEquals(10, routes.get(1).distance().value());
+        assertEquals(RouteState.DOWN, routes.get(1).state().value());
+        assertEquals(Unknown.MISSING, routes.get(2).distance().reason());
+        assertEquals(Unknown.MISSING, routes.get(2).state().reason());
+        assertEquals(Unknown.BAD_VALUE, routes.get(3).distance().reason());
+        assertEquals(Unknown.UNKNOWN_WORD, routes.get(3).state().reason());
     }
 
     @Test void virtualServersKeepUnknownWordsAsUnknown() {

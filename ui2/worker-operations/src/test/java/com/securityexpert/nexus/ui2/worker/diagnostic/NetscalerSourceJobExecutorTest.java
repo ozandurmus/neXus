@@ -91,7 +91,8 @@ class NetscalerSourceJobExecutorTest {
         answers.put("vlan_nsip_binding", ok("vlan_nsip_binding",
                 "[{'id':'10','ipaddress':'192.0.2.10','netmask':'255.255.255.0'},"
                         + "{'id':'99','ipaddress':'192.0.2.1','netmask':'255.255.255.0'}]"));
-        answers.put("route", ok("route", "[{'network':'203.0.113.7','netmask':'255.255.255.0','gateway':'192.0.2.254','td':'0'}]"));
+        answers.put("route", ok("route", "[{'network':'203.0.113.7','netmask':'255.255.255.0','gateway':'192.0.2.254','td':'0',"
+                + "'distance':1,'state':'UP'}]"));
         answers.put("lbvserver", ok("lbvserver", "[{'name':'VS-TANGO','ipv46':'198.51.100.10','port':443,'servicetype':'SSL',"
                 + "'td':'0','m':'IP','curstate':'UP','listenpolicy':'NONE'}]"));
         answers.put("lbvserver_servicegroup_binding", ok("lbvserver_servicegroup_binding",
@@ -334,6 +335,11 @@ class NetscalerSourceJobExecutorTest {
         var route = first(h.storage, Request.N7, TopologyRow.Route.class);
         assertEquals("203.0.113.0/24", route.destination(), "host bits cleared for the network column");
         assertEquals("192.0.2.254", route.nextHop());
+        assertEquals(1, route.distance());
+        assertEquals("UP", route.state());
+        var modes = first(h.storage, Request.N15, TopologyRow.LbSetting.class);
+        assertEquals("no", modes.layer2Mode());
+        assertEquals("no", modes.macBasedForwarding());
         var server = first(h.storage, Request.N9, TopologyRow.VirtualServer.class);
         assertEquals("yes", server.contentSwitching(), "the content switching default target");
         assertEquals("yes", server.enabled());

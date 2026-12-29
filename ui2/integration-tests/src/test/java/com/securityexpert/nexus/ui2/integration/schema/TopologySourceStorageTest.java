@@ -317,6 +317,38 @@ class TopologySourceStorageTest {
     }
 
     @Test
+    void theForwardingModesAndRouteDistanceAndStateAreWrittenAndReadBack() throws SQLException {
+        String netscaler = device("citrix_adc");
+        run(netscaler, SourceKind.CITRIX_ADC, AT, List.of(
+                ok(Request.N15, AT, new TopologyRow.LbSetting("no", "yes", "yes", null, "yes", "unknown")),
+                ok(Request.N5, AT, new TopologyRow.LbSetting(null, null, null, "no")),
+                ok(Request.N7, AT,
+                        new TopologyRow.Route(null, 0, "192.0.2.0/25", "IP", "192.0.2.1", null, 10, "DOWN"),
+                        new TopologyRow.Route(null, 0, "192.0.2.128/25", "IP", "192.0.2.1", null, null, null))));
+
+        Snapshot read = repository.read(netscaler);
+        assertEquals(List.of("yes"), ofRequest(read, "ts_lb_setting", "N15", "layer2_mode"));
+        assertEquals(List.of("unknown"), ofRequest(read, "ts_lb_setting", "N15", "mac_based_forwarding"));
+        assertEquals(java.util.Arrays.asList((String) null), ofRequest(read, "ts_lb_setting", "N5", "layer2_mode"));
+        assertEquals(java.util.Arrays.asList("10", null), ofRequest(read, "ts_route", "N7", "distance"));
+        assertEquals(java.util.Arrays.asList("DOWN", null), ofRequest(read, "ts_route", "N7", "route_state"));
+
+        // A value outside the closed words or the range is refused.
+        Instant later = AT.plusSeconds(60);
+        for (RequestResult refused : List.of(
+                ok(Request.N15, later, new TopologyRow.LbSetting("no", "yes", "yes", null, "off", "no")),
+                ok(Request.N15, later, new TopologyRow.LbSetting("no", "yes", "yes", null, "no", "off")),
+                ok(Request.N7, later, new TopologyRow.Route(null, 0, "192.0.2.0/25", "IP", "192.0.2.1", null, 256, null)),
+                ok(Request.N7, later, new TopologyRow.Route(null, 0, "192.0.2.0/25", "IP", "192.0.2.1", null, 1,
+                        "payroll")))) {
+            String runId = repository.startRun(ACTOR, netscaler, SourceKind.CITRIX_ADC, later);
+            assertThrows(RuntimeException.class,
+                    () -> repository.finishRun(ACTOR, runId, later, null, List.of(refused)));
+        }
+        assertEquals(read.tables(), repository.read(netscaler).tables());
+    }
+
+    @Test
     void theContractDetailColumnsAreWrittenReadBackAndRefuseFreeText() throws SQLException {
         String apic = device("cisco_apic");
         Sealed tenant = seal(Namespace.TENANT, "synthetic-tenant");
