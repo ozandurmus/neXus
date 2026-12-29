@@ -352,6 +352,15 @@ so a Panorama read does not wait for a running Check Point read. Two reads of on
 one claim loop for both, oldest job first, one read at a time. The start log line `[POLICY_CLAIM_LOOPS] count=` shows which
 is running. Both loops share the pod's database pool and Java heap. `deploy/ui2/57-policy-deployment.yaml` does not set it.
 
+## 7d. Palo Alto rule hit counts: firewalls asked at the same time (UI2_POLICY_PAN_HIT_FIREWALLS_AT_ONCE)
+
+Setting of the `ui2-policy` workload, read at process start (PO 2026-12-29). How many different firewalls of one device
+group a Panorama read may ask for their rule hit counts at the same time: 1 to 4, default 4; a value outside the range is
+clamped and a value that is no number counts as unset. One firewall never gets two requests at once, and everything sent
+to Panorama stays one request after the other. `1` reads the firewalls one after the other. Device groups are still read
+one after the other, so a device group with two firewalls asks two at a time. `deploy/ui2/57-policy-deployment.yaml` does
+not set it.
+
 ## 8. Reset the database to empty
 
 The reset is the destruction of the claim, performed entirely through the
