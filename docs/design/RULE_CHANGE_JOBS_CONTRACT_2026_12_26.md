@@ -6,6 +6,8 @@
 `PO_DECISION_RECORD_2026_12_26_RULE_CHANGE_JOBS.md` (the record). This contract approves no request: a line of section 7 gets a
 gate row only after the Product Owner approved that line. The approved lines and their limits stand in section 3 of the record.
 Amended 2026-12-28 (how many rules a job holds; the section at the end).
+Amended 2026-12-29 (Palo Alto: uncommitted work no longer stops a job; section 6.1 step 1, and what step 7 calls unchanged):
+`PO_DECISION_RECORD_2026_12_29_PAN_PENDING_WORK_DOES_NOT_STOP.md`.
 
 For writing new rules see `RULE_CHANGE_JOBS_CONTRACT_V2_2026_12_27.md` (FROZEN, 2026-12-27). This contract stays FROZEN for
 disable, enable again, delete and create again.
@@ -73,6 +75,9 @@ staying neighbours, old text. No copy, no change. One year; read by `security_ad
 ### 6.1 Palo Alto batch
 1. P1, then P2. Stop if our account has a pending change, the device group has any pending change, or any commit lock or
    configuration lock covers it (a lock of our own account without this job's text counts as foreign).
+   **Amendment 2026-12-29** (`PO_DECISION_RECORD_2026_12_29_PAN_PENDING_WORK_DOES_NOT_STOP.md`): pending changes stop
+   nothing, neither here nor at step 3, and the change summary is not asked for. The lock stops stay. Step 5 is unchanged.
+   At step 7 "the rest unchanged" means: every other rule as the running or the candidate rulebase of step 3 had it.
 2. P4 add, with the job's text. Read the locks again: ours must be listed.
 3. P3 candidate and running, whole rulebase. A rule whose name, UUID or content digest differs from the approval is `SKIPPED`.
 4. Copies. Then per rule ledger, P5 (or P6, P7, P8).

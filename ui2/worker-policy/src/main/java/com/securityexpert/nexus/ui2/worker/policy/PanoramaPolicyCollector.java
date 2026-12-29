@@ -49,6 +49,10 @@ public final class PanoramaPolicyCollector {
     public PanoramaPolicyCollector withInventory(PanPolicyInventoryRepository repository) {
         this.inventory = repository; return this;
     }
+    /** What one firewall API key belongs to; a different address or credential reference signs in on its own. */
+    private record FirewallLogin(String deviceId, String address, String credentialReferenceId) {}
+    /** Test seam: sees each firewall key array so a test can prove it was wiped. Nothing is kept here. */
+    Consumer<char[]> firewallKeyIssued = issued -> {};
     /** A snapshot publisher that also takes the inventory links of the snapshot (empty when it holds a full object map). */
     @FunctionalInterface
     public interface LinkedPublish extends Consumer<PolicySnapshot> {
@@ -162,6 +166,8 @@ public final class PanoramaPolicyCollector {
             throw PolicyCollectionTrace.failure("CREDENTIAL_UNUSABLE");
         }
         char[] key = null;
+        // One sign-in per firewall for this run only; every array is wiped in the outer finally.
+        Map<FirewallLogin, char[]> firewallKeys = new HashMap<>();
         var timer = Executors.newSingleThreadScheduledExecutor();
         PolicyCollectionTrace.timeout(TIMEOUT);
         long deadline = clock.getAsLong() + jobTimeout.toNanos();
@@ -283,7 +289,7 @@ public final class PanoramaPolicyCollector {
                         if (natTrial[0] == null && completeness.panNatHitsTrialFirewall().isPresent())
                             for (Target candidate : snapshot.metadata().targets())
                                 if (natTrial[0] == null && completeness.panNatHitsTargets(candidate.deviceId())) natTrial[0] = candidate;
-                        snapshot = collectHits(snapshot, timer, deadline, bytes, lease, hitCache, scope.throttledAutomatic(), failures);
+                        snapshot = collectHits(snapshot, timer, deadline, bytes, lease, hitCache, firewallKeys, scope.throttledAutomatic(), failures);
                     }
                     if (!lease.getAsBoolean()) throw PolicyCollectionTrace.failure("LEASE_LOST");
                     if (clock.getAsLong() >= deadline) throw PolicyCollectionTrace.failure("JOB_DEADLINE");
@@ -331,6 +337,8 @@ public final class PanoramaPolicyCollector {
             return List.copyOf(failures);
         } finally {
             timer.shutdownNow();
+            firewallKeys.values().forEach(kept -> Arrays.fill(kept, '\0'));
+            firewallKeys.clear();
             if (key != null) Arrays.fill(key, '\0');
             Arrays.fill(credential.password(), '\0');
         }
@@ -584,8 +592,12 @@ public final class PanoramaPolicyCollector {
                 Map.of("cmd", PolicyHitGates.PAN_COMMAND.substring("type=op&cmd=".length()).replace("<VSYS>", escaped)),
                 Map.of(PanoramaApiRoutes.KEY_HEADER_NAME, new String(key)));
     }
+    /** The answers by which a firewall refuses a key (PAN code 403, or HTTP 401/403). */
+    private static final Set<String> REFUSED_KEY = Set.of("HTTP_401", "HTTP_403", "API_ERROR_403");
+
     private PolicySnapshot collectHits(PolicySnapshot snapshot, ScheduledExecutorService timer, long deadline,
-            long[] bytes, BooleanSupplier lease, Map<String, Map<String, FirewallHits>> cache, boolean automatic, List<CollectionFailure> failures) {
+            long[] bytes, BooleanSupplier lease, Map<String, Map<String, FirewallHits>> cache, Map<FirewallLogin, char[]> keys,
+            boolean automatic, List<CollectionFailure> failures) {
         if (!PolicyHitGates.enabled(gates, false)) return snapshot;
         List<Map<String, FirewallHits>> members = new ArrayList<>();
         Set<String> seen = new HashSet<>();
@@ -594,7 +606,7 @@ public final class PanoramaPolicyCollector {
             if (!seen.add(memberRef)) continue;
             if (cache.containsKey(memberRef)) { members.add(cache.get(memberRef)); continue; }
             cache.put(memberRef, Map.of()); // Failed members are not retried for sibling DGs.
-            char[] key = null;
+            FirewallLogin login = null;
             com.securityexpert.nexus.ui2.worker.transport.xmlapi.PanCredentialMaterial credential = null;
             try {
                 // No implicit default VSYS, address/name joins, or manager credential fallback.
@@ -606,13 +618,21 @@ public final class PanoramaPolicyCollector {
                     failures.add(new CollectionFailure(memberRef, "THROTTLED"));
                     continue;
                 }
-                credential = credentials.resolve(endpoint.get().credentialReferenceId());
-                if (credential == null || credential.username() == null || credential.username().isBlank() || credential.password() == null)
-                    continue;
+                login = new FirewallLogin(member.deviceId(), endpoint.get().address(), endpoint.get().credentialReferenceId());
                 var target = new ApiTarget(member.deviceId(), endpoint.get().address());
-                checkHitRead(lease);
-                var auth = read(target, PanoramaApiRoutes.keyGeneration(credential.username(), credential.password()), timer, deadline, bytes);
-                key = PolicyXml.firstRelativeText(auth, "result/key").filter(k -> !k.isBlank()).orElseThrow(PanoramaPolicyCollector::failure).toCharArray();
+                char[] key = keys.get(login);
+                if (key == null) {
+                    credential = credentials.resolve(endpoint.get().credentialReferenceId());
+                    if (credential == null || credential.username() == null || credential.username().isBlank() || credential.password() == null)
+                        continue;
+                    checkHitRead(lease);
+                    var auth = read(target, PanoramaApiRoutes.keyGeneration(credential.username(), credential.password()), timer, deadline, bytes);
+                    // The password is not needed past its sign-in.
+                    Arrays.fill(credential.password(), '\0');
+                    key = PolicyXml.firstRelativeText(auth, "result/key").filter(k -> !k.isBlank()).orElseThrow(PanoramaPolicyCollector::failure).toCharArray();
+                    keys.put(login, key);
+                    firewallKeyIssued.accept(key);
+                }
                 checkHitRead(lease);
                 var response = read(target, hitRequest(member.context(), key), timer, deadline, bytes);
                 var parsed = PolicyHitCounts.pan(response, member, Instant.now().toString());
@@ -623,9 +643,13 @@ public final class PanoramaPolicyCollector {
                 String reason = PolicyCollectionTrace.reason(unavailable);
                 if (Set.of("CANCELLED", "LEASE_LOST", "JOB_DEADLINE", "POLICY_GATE_UNAVAILABLE", "INTERRUPTED")
                         .stream().anyMatch(code -> reason.endsWith(": " + code))) throw unavailable;
+                // A refused key is dropped, not repeated; the next virtual system of this firewall signs in anew.
+                if (login != null && REFUSED_KEY.stream().anyMatch(code -> reason.endsWith(": " + code))) {
+                    char[] refused = keys.remove(login);
+                    if (refused != null) Arrays.fill(refused, '\0');
+                }
                 com.securityexpert.nexus.ui2.worker.transcript.JobTranscriptScope.add("job", "note", "POLICY_HITS_UNAVAILABLE");
             } finally {
-                if (key != null) Arrays.fill(key, '\0');
                 if (credential != null && credential.password() != null) Arrays.fill(credential.password(), '\0');
             }
         }
