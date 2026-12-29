@@ -139,6 +139,21 @@ describe("a job that writes new rules", { timeout: 20_000 }, () => {
     expect(why).toHaveTextContent("The day limit of new rules for this manager would be passed.");
   });
 
+  it("warns of the day number before approval and leaves the button usable", async () => {
+    api(routes(view(), { [`${JOB}/approval`]: () => ({ body: {
+      jobId: "job-1", state: "CHECKED", digest: "d1", ruleCount: 1, managerId: "m1", businessHoursConfirmRequired: false,
+      reasonRequired: false, reasonCode: null, installState: null, freeFrom: null, rulesWithoutDigest: 0,
+      blockers: [], requestLines: [],
+      warnings: [{ code: "DAY_LIMIT", text: "This order passes the day number of 200 new rules." }],
+    } }) }));
+    at("/m/change/rule-jobs/job-1");
+    const panel = await screen.findByTestId("approve-panel");
+    expect(await within(panel).findByRole("list", { name: "Warnings" }))
+      .toHaveTextContent("This order passes the day number of 200 new rules.");
+    fireEvent.change(within(panel).getByLabelText(/Type the number of rules \(1\)/), { target: { value: "1" } });
+    await waitFor(() => expect(within(panel).getByRole("button", { name: "Approve and start" })).toBeEnabled());
+  });
+
   it("reads the states of the objects again while the job runs, and names the existing object used", async () => {
     const approval = { approvedAt: "2026-12-27T10:00:00Z", expiresAt: "2026-12-28T10:00:00Z", used: true, revoked: false };
     let reads = 0;

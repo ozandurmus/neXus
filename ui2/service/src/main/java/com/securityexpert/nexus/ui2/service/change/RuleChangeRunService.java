@@ -140,15 +140,21 @@ public final class RuleChangeRunService {
         var part = records.find(job.jobId()).orElseThrow().parts().get(0);
         var write = records.findWrite(job.jobId()).orElseThrow();
         List<String> blockers = new ArrayList<>(blockers(target(part), List.of(part.managerId()), credentialReferenceId));
+        boolean paloAlto = "PAN".equals(part.vendor());
         if (!write.rehearsal()) {
             List<String> open = openFacts(part.managerId(), write);
             if (!open.isEmpty()) blockers.add(RuleChangeWriteService.rehearsalCode(open));
             if (stepLimitPassed(part.managerId(), write).isPresent()) blockers.add("STEP_LIMIT");
-            if (dayLimitPassed(part.managerId(), write).isPresent()) blockers.add("DAY_LIMIT");
+            if (!paloAlto && dayPassed(part.managerId(), write).isPresent()) blockers.add("DAY_LIMIT");
         }
+        // On Panorama the day number is a warning before approval, on the rehearsal too: it never keeps the button off.
+        List<RuleChangeJobApi.WriteWarning> warnings = !paloAlto ? List.of() : dayPassed(part.managerId(), write)
+                .map(day -> new RuleChangeJobApi.WriteWarning("DAY_LIMIT",
+                        RuleChangeWriteService.dayWarningText(day.limit(), day.written(), day.asked())))
+                .stream().toList();
         return new RuleChangeJobApi.ApprovalPreview(job.jobId(), job.state(), job.recordDigest(), job.selectedRules(),
                 part.managerId(), windows.businessHours().inside(windows.now()), false, null, null, null, 0, blockers,
-                write.header().requestLines(), List.of());
+                write.header().requestLines(), warnings);
     }
 
     /** The one target of a job with an order, in the form the switches are asked about. */
@@ -301,7 +307,7 @@ public final class RuleChangeRunService {
         }
         if (!write.rehearsal()) {
             requireSwitchedOn(part);
-            requireRealRun(part.managerId(), write);
+            requireRealRun(part, write);
             stepLimitPassed(part.managerId(), write).ifPresent(text -> {
                 throw new Refusal(409, "STEP_LIMIT", null, text);
             });
@@ -368,14 +374,19 @@ public final class RuleChangeRunService {
         }
     }
 
-    /** A job that publishes needs the proof of a rehearsal of the same order and room in the day limit. */
-    private void requireRealRun(String managerId, RuleChangeJobRepository.Write write) {
+    /**
+     * A job that publishes needs the proof of a rehearsal of the same order and, on Check Point, room in the day limit.
+     */
+    private void requireRealRun(RuleChangeJobRepository.Part part, RuleChangeJobRepository.Write write) {
+        String managerId = part.managerId();
         List<String> open = openFacts(managerId, write);
         if (!open.isEmpty()) {
             throw new Refusal(409, RuleChangeWriteService.rehearsalCode(open), null, String.join(" ", open));
         }
-        dayLimitPassed(managerId, write).ifPresent(text -> {
-            throw new Refusal(409, "DAY_LIMIT", null, text);
+        if ("PAN".equals(part.vendor())) return;
+        dayPassed(managerId, write).ifPresent(day -> {
+            throw new Refusal(409, "DAY_LIMIT", null,
+                    RuleChangeWriteService.dayLimitText(day.limit(), day.written(), day.asked()));
         });
     }
 
@@ -392,14 +403,17 @@ public final class RuleChangeRunService {
         return asked > limit ? Optional.of(RuleChangeWriteService.stepLimitText(limit, asked)) : Optional.empty();
     }
 
-    /** The words of a day limit the order's new rules would pass; empty when they fit. */
-    private Optional<String> dayLimitPassed(String managerId, RuleChangeJobRepository.Write write) {
+    /** A day number the order's new rules would pass. */
+    private record DayPassed(int limit, int written, int asked) {
+    }
+
+    /** Empty when the order's new rules fit in the day number. */
+    private Optional<DayPassed> dayPassed(String managerId, RuleChangeJobRepository.Write write) {
         int limit = settings.dailyRuleLimit(managerId);
         int written = records.newRulesWritten(managerId, RuleChangeWriteService.startOfDay(windows.now()));
         int asked = (int) write.items().stream()
                 .filter(item -> "RULE".equals(item.kind()) && "PLANNED".equals(item.state())).count();
-        return written + asked > limit ? Optional.of(RuleChangeWriteService.dayLimitText(limit, written, asked))
-                : Optional.empty();
+        return written + asked > limit ? Optional.of(new DayPassed(limit, written, asked)) : Optional.empty();
     }
 
     /** An object name can carry an address, so the masked view gets pseudonyms for objects too. */
@@ -709,7 +723,7 @@ public final class RuleChangeRunService {
         Instant now = windows.now().truncatedTo(java.time.temporal.ChronoUnit.SECONDS);
         if (!rehearsal) {
             requireSwitchedOn(part);
-            requireRealRun(part.managerId(), write);
+            requireRealRun(part, write);
         }
         var header = write.header();
         var digestSettings = RuleChangeDigest.writeSettings(Boolean.toString(rehearsal), header.level());

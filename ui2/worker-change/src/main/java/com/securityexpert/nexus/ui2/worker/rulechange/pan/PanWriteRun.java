@@ -48,6 +48,11 @@ import com.securityexpert.nexus.ui2.worker.rulechange.run.WriteRecords;
  * releases the lock; it never commits. The real run is the same up to the take back and then commits once; it is built and
  * {@linkplain PanRuleWriting switched off}.
  *
+ * <p>Uncommitted work on the manager stops nothing and is never reverted
+ * ({@code PO_DECISION_RECORD_2026_12_29_PAN_PENDING_WORK_DOES_NOT_STOP}): taking back removes only what the job wrote, and
+ * the proof is made against the candidate configuration read before the first write. A number of new rules a day is a
+ * warning, not a refusal.</p>
+ *
  * <p>All or nothing: whatever stops the run after a change and before its commit takes back what the job wrote. Before
  * every delete the entry is read and has to be what the job wrote; anything else is left and named. What cannot be taken
  * back or proven ends {@code UNCLEAR} with the lock standing. A changing request is sent once; a lost answer is settled by
@@ -92,9 +97,10 @@ final class PanWriteRun implements VendorDriver.VendorRun {
         this.jobId = job.jobId();
     }
 
-    /** What the run read before its first change. */
+    /** What the run read before its first change: {@code rules} and {@code objects} are the candidate's. */
     private record Before(String group, PanRulebase rulebase, Map<PanRulebase.Position, List<PanRule>> rules,
-            Map<PanObjectKind, List<PanObject>> objects, PanRule anchor) {
+            Map<PanObjectKind, List<PanObject>> objects, Map<PanRulebase.Position, List<PanRule>> running,
+            Map<PanObjectKind, List<PanObject>> runningObjects, PanRule anchor) {
         List<PanRule> here() {
             return rules.get(rulebase.position());
         }
@@ -187,7 +193,7 @@ final class PanWriteRun implements VendorDriver.VendorRun {
         return doneReason;
     }
 
-    /** What refuses a real run before anything is sent: its rehearsal and the day limit. */
+    /** What refuses a real run before anything is sent: its rehearsal and the step. The day number only warns. */
     private void admitted() {
         if (write.rehearsal()) {
             return;
@@ -222,40 +228,31 @@ final class PanWriteRun implements VendorDriver.VendorRun {
         int limit = records.dailyLimit(job.managerDeviceId());
         int written = records.newRulesSince(job.managerDeviceId(), day);
         if (written + order.rules().size() > limit) {
-            frame.note("The day limit of " + limit + " new rules would be passed: " + written
-                    + " are already written today and this order adds " + order.rules().size() + ".");
-            throw RunStop.stopped("DAY_LIMIT");
+            frame.warning("the day number of " + limit + " new rules is passed: " + written
+                    + " are already written today and this order adds " + order.rules().size()
+                    + ". This is a warning, the run goes on");
         }
     }
 
     // ---- step 1 -------------------------------------------------------------------------------------------------
 
     /**
-     * No pending change of the job's account or in the device group, and no commit or configuration lock that covers the
-     * group, as section 5.2 step 1 of the request list says. A summary that does not say who has the pending changes proves
-     * nothing about our account, so it stops too. Section 10 point 2 of the list asks whether the later decision that
-     * pending work stops no job also holds for writing new rules; until that is answered, the stricter stop stands.
+     * Pending changes are read and said and stop nothing; an unclear answer is said as unknown. No commit or
+     * configuration lock may cover the group, as section 5.2 step 1 of the request list says.
      */
     private void checkPending(String group) {
-        boolean pending = read(RuleChangeRequestLine.P2, "check pending-changes", "ask for pending changes", "",
-                () -> client().pendingChanges(session()));
-        if (pending) {
-            PanChangeSummary summary = need(frame.read("read the list of pending changes", "",
-                    () -> shaped("change summary", client().changeSummary(session(), true))));
-            seen(RuleChangeRequestLine.P2, "show config list change-summary", true);
-            if (summary.deviceGroups().contains(group)) {
-                frame.note("the device group has changes that are not committed");
-                throw RunStop.stopped("DEVICE_GROUP_PENDING_CHANGES");
-            }
-            if (summary.administrators().isEmpty()) {
-                frame.note("there are pending changes and the list does not say whose: our account cannot be ruled out");
-                throw RunStop.stopped("PENDING_CHANGES_OF_UNKNOWN_ADMINISTRATOR");
-            }
-            if (summary.administrators().get().stream().anyMatch(session().account()::equalsIgnoreCase)) {
-                frame.note("the change account has changes that are not committed");
-                throw RunStop.stopped("OWN_PENDING_CHANGES");
-            }
-            frame.note("other administrators have pending changes elsewhere; they are left as they are");
+        Reply<Boolean> pending = frame.read("ask for pending changes", "", () -> reply(client().pendingChanges(session())));
+        if (pending instanceof Reply.NotSent<Boolean> notSent) {
+            throw RunStop.stopped(notSent.reason());
+        }
+        seen(RuleChangeRequestLine.P2, "check pending-changes", pending instanceof Reply.Accepted<Boolean>);
+        if (!(pending instanceof Reply.Accepted<Boolean> answer)) {
+            frame.note("the manager says pending changes: unknown");
+        } else if (answer.value()) {
+            frame.warning("the manager holds changes that are not committed, which may be other administrators' work. "
+                    + "They do not stop this job and are never reverted; taking back removes only what this job wrote");
+        } else {
+            frame.note("the manager says pending changes: no");
         }
         List<PanLock> commitLocks = shared.locks(group, true);
         seen(RuleChangeRequestLine.P2, "show commit-locks", true);
@@ -267,7 +264,7 @@ final class PanWriteRun implements VendorDriver.VendorRun {
         if (configLocks.stream().anyMatch(lock -> covers(lock, group))) {
             throw RunStop.stopped("CONFIG_LOCKED");
         }
-        fact("T1", "PENDING_AND_LOCKS_READ", "YES");
+        fact("T1", "PENDING_AND_LOCKS_READ", pending instanceof Reply.Accepted<Boolean> ? "YES" : "UNKNOWN");
     }
 
     // ---- step 3 -------------------------------------------------------------------------------------------------
@@ -305,12 +302,9 @@ final class PanWriteRun implements VendorDriver.VendorRun {
         Map<PanRulebase.Position, List<PanRule>> candidate = rulebases(group, PanRuleChangeClient.View.CANDIDATE);
         Map<PanRulebase.Position, List<PanRule>> running = rulebases(group, PanRuleChangeClient.View.RUNNING);
         Map<PanObjectKind, List<PanObject>> objects = groupObjects(group, PanRuleChangeClient.View.CANDIDATE, false);
-        boolean committed = sameRulebases(candidate, running)
-                && same(objects, groupObjects(group, PanRuleChangeClient.View.RUNNING, false));
-        if (!committed) {
-            frame.note("the candidate of the device group differs from the running configuration");
-            throw RunStop.stopped("CANDIDATE_DIFFERS_FROM_RUNNING");
-        }
+        Map<PanObjectKind, List<PanObject>> runningObjects =
+                groupObjects(group, PanRuleChangeClient.View.RUNNING, false);
+        sayUncommitted(candidate, running, same(objects, runningObjects));
 
         PanRulebase rulebase = new PanRulebase(group, position(write.layer()));
         Optional<PanRule> anchor = PanRuleState.find(candidate.get(rulebase.position()), write.anchorName());
@@ -339,7 +333,24 @@ final class PanWriteRun implements VendorDriver.VendorRun {
         }
         checkNames(live);
         contained(live, anchor.get());
-        return new Before(group, rulebase, candidate, objects, anchor.get());
+        return new Before(group, rulebase, candidate, objects, running, runningObjects, anchor.get());
+    }
+
+    /** What of the group is not committed, in counts only. It stops nothing. */
+    private void sayUncommitted(Map<PanRulebase.Position, List<PanRule>> candidate,
+            Map<PanRulebase.Position, List<PanRule>> running, boolean sameObjects) {
+        PanRuleState.Differences open = new PanRuleState.Differences(0, 0, 0, 0);
+        for (PanRulebase.Position position : PanRulebase.Position.values()) {
+            open = open.plus(PanRuleState.differences(PanRuleState.seen(running.get(position)),
+                    PanRuleState.seen(candidate.get(position))));
+        }
+        if (open.total() > 0) {
+            frame.note("not committed in this device group before the job: " + open.changed() + " rules changed, "
+                    + open.added() + " added, " + open.removed() + " removed, " + open.moved() + " moved");
+        }
+        if (!sameObjects) {
+            frame.note("the device group holds objects that are not committed");
+        }
     }
 
     private static List<String> below(Map<String, String> parents, String group) {
@@ -793,7 +804,7 @@ final class PanWriteRun implements VendorDriver.VendorRun {
         return shared.abandonLock(batch, stop);
     }
 
-    /** Section 5.1: the label, the new rules, the new objects, the proof and, if our account is still named, V1 once. */
+    /** Section 5.1 as amended: the label, the new rules, the new objects and the proof. Nothing is ever reverted. */
     private boolean takeBack(Before before) {
         return frame.cleaning(() -> {
             try {
@@ -810,22 +821,12 @@ final class PanWriteRun implements VendorDriver.VendorRun {
                         takeBackObject(before, object);
                     }
                 }
-                boolean named = named(before.group());
-                fact("T8", "ACCOUNT_CLEAR_AFTER_DELETE", named ? "NO" : "YES");
-                if (named) {
-                    revert(before.group());
-                    named = named(before.group());
-                }
-                boolean same = asBefore(before);
-                boolean proven = same && !named;
-                if (same && named) {
-                    frame.note("the change account is still named after the take back and the revert");
-                }
+                boolean proven = asBefore(before);
                 written(proven ? RuleStatus.TAKEN_BACK : RuleStatus.UNCLEAR, proven ? "DISCARDED" : "NOT_PROVEN_DISCARDED");
                 fact("T7", "TAKE_BACK_PROVEN", proven ? "YES" : "NO");
                 if (proven) {
                     frame.settled();
-                    frame.note("the candidate is as it was before the job and equals the running configuration");
+                    frame.note("the candidate of the device group is as it was read before the job");
                 }
                 return proven;
             } catch (RunStop stop) {
@@ -911,47 +912,11 @@ final class PanWriteRun implements VendorDriver.VendorRun {
                 () -> client().readRulebase(session(), before.rulebase(), PanRuleChangeClient.View.CANDIDATE));
     }
 
-    /**
-     * Whether pending changes are still ours: the summary names our account, or, where it names nobody, it names this
-     * device group, which only this job could have changed under its lock.
-     */
-    private boolean named(String group) {
-        boolean pending = followUp(RuleChangeRequestLine.P2, "check pending-changes", "ask for pending changes", "",
-                () -> client().pendingChanges(session()));
-        if (!pending) {
-            return false;
-        }
-        PanChangeSummary summary = need(frame.followUp("read the list of pending changes", "",
-                () -> shaped("change summary", client().changeSummary(session(), true))));
-        seen(RuleChangeRequestLine.P2, "show config list change-summary", true);
-        return summary.administrators()
-                .map(names -> names.stream().anyMatch(session().account()::equalsIgnoreCase))
-                .orElseGet(() -> summary.deviceGroups().contains(group));
-    }
-
-    private void revert(String group) {
-        Reply<Void> answer = frame.cleanup(frame.key(BATCH, "", Step.REVERT, true),
-                "revert the change account's changes in this device group", group,
-                () -> reply(client().revertPartial(session(), group)), ignored -> "");
-        if (answer instanceof Reply.NotSent<Void> notSent) {
-            throw RunStop.stopped(notSent.reason());
-        }
-        seen(RuleChangeRequestLine.V1, "revert of the change account in the device group",
-                answer instanceof Reply.Accepted<Void>);
-        fact("T8", "REVERT_SENT", "YES");
-    }
-
-    /** Both rulebases and the group's object containers as before the first change, and candidate equal to running. */
+    /** Both rulebases and the group's object containers of the candidate as read before the first change. */
     private boolean asBefore(Before before) {
-        Map<PanRulebase.Position, List<PanRule>> candidate =
-                rulebases(before.group(), PanRuleChangeClient.View.CANDIDATE, true);
-        Map<PanRulebase.Position, List<PanRule>> running =
-                rulebases(before.group(), PanRuleChangeClient.View.RUNNING, true);
-        boolean rules = sameRulebases(candidate, before.rules()) && sameRulebases(candidate, running);
-        Map<PanObjectKind, List<PanObject>> objects =
-                groupObjects(before.group(), PanRuleChangeClient.View.CANDIDATE, true);
-        boolean same = same(objects, before.objects())
-                && same(objects, groupObjects(before.group(), PanRuleChangeClient.View.RUNNING, true));
+        boolean rules = sameRulebases(rulebases(before.group(), PanRuleChangeClient.View.CANDIDATE, true),
+                before.rules());
+        boolean same = same(groupObjects(before.group(), PanRuleChangeClient.View.CANDIDATE, true), before.objects());
         if (!rules) {
             frame.note("the rulebases are not as before the job");
         }
@@ -981,8 +946,6 @@ final class PanWriteRun implements VendorDriver.VendorRun {
         if (!RuleChangeDigest.scopes(line, below(parents, group)).equals(order.scopes())) {
             throw RunStop.stopped("HIERARCHY_CHANGED");
         }
-        Map<PanObjectKind, List<PanObject>> objects =
-                groupObjects(group, PanRuleChangeClient.View.CANDIDATE, false);
         Map<PanRulebase.Position, List<PanRule>> candidate = rulebases(group, PanRuleChangeClient.View.CANDIDATE);
         Reply<PanJobId> answer = frame.change(frame.key(BATCH, "", Step.COMMIT, false),
                 "commit our changes of one device group", group,
@@ -1009,8 +972,8 @@ final class PanWriteRun implements VendorDriver.VendorRun {
         status(BatchStatus.PROVING_RUNNING);
         try {
             shared.signInAgain();
-            if (!sameRulebases(rulebases(group, PanRuleChangeClient.View.RUNNING, true), candidate)
-                    || !same(groupObjects(group, PanRuleChangeClient.View.RUNNING, true), objects)) {
+            if (!runs(before, candidate, rulebases(group, PanRuleChangeClient.View.RUNNING, true),
+                    groupObjects(group, PanRuleChangeClient.View.RUNNING, true))) {
                 throw notProven("RUNNING_DIFFERS");
             }
             written(RuleStatus.PROVEN, "");
@@ -1020,6 +983,68 @@ final class PanWriteRun implements VendorDriver.VendorRun {
         }
         doneReason = ApprovedJobs.PUBLISHED;
         frame.note("committed and proven in a new session; not pushed");
+    }
+
+    /**
+     * The running configuration after the commit, when others may hold work that was not committed before the job
+     * (decision record PAN pending work, section 3): the new rules, the label and the new objects are as written; every
+     * other rule and object has the text the running or the candidate configuration had before the job, what both held is
+     * still there, and each rule stands where one of the two had it.
+     *
+     * @param candidate the proven candidate right before the commit
+     */
+    private boolean runs(Before before, Map<PanRulebase.Position, List<PanRule>> candidate,
+            Map<PanRulebase.Position, List<PanRule>> running, Map<PanObjectKind, List<PanObject>> objects) {
+        Set<String> created = new LinkedHashSet<>(order.rules().stream().map(RuleChangeDigest.NewRule::name).toList());
+        boolean proven = true;
+        int wentAlong = 0;
+        for (PanRulebase.Position position : PanRulebase.Position.values()) {
+            boolean here = position == before.rulebase().position();
+            String layer = position == PanRulebase.Position.PRE ? "pre" : "post";
+            List<RuleCopies.Seen> was = PanRuleState.seen(before.running().get(position));
+            List<RuleCopies.Seen> pending = PanRuleState.seen(before.rules().get(position));
+            List<RuleCopies.RuleCopy> written = new ArrayList<>();
+            if (here) {
+                List<RuleCopies.Seen> wanted = PanRuleState.seen(candidate.get(position));
+                List<RuleCopies.Seen> is = PanRuleState.seen(running.get(position));
+                proven &= is.containsAll(wanted.stream().filter(rule -> created.contains(rule.name())).toList());
+                created.forEach(name -> written.add(new RuleCopies.RuleCopy(name, name, layer, 0, "", null, null,
+                        null)));
+                if (order.anchorComment() != null) {
+                    // The narrowed rule has to run with the label, whatever it said before.
+                    was = labelled(was, wanted, before.anchor().name());
+                    pending = labelled(pending, wanted, before.anchor().name());
+                }
+            }
+            Optional<Integer> others = PanRuleState.runningRest(ApprovedJobs.Action.CREATE, running.get(position),
+                    new RuleCopies.Baseline(layer, pending, was), candidate.get(position), written);
+            proven &= others.isPresent();
+            wentAlong += others.orElse(0);
+        }
+        for (PanObjectKind kind : PanObjectKind.values()) {
+            Map<String, String> is = contents(objects.get(kind));
+            for (RuleChangeDigest.WriteObject object : newObjects()) {
+                if (kind(object.type()) == kind) {
+                    proven &= holdsSent(objects.get(kind), object.name(), element(object));
+                    is.remove(object.name());
+                }
+            }
+            Map<String, String> was = contents(before.runningObjects().get(kind));
+            Map<String, String> pending = contents(before.objects().get(kind));
+            proven &= is.entrySet().stream().allMatch(entry -> entry.getValue().equals(was.get(entry.getKey()))
+                    || entry.getValue().equals(pending.get(entry.getKey())));
+            proven &= was.keySet().stream().filter(pending::containsKey).allMatch(is::containsKey);
+        }
+        if (proven && wentAlong > 0) {
+            frame.note("other rules that went along with the commit: " + wentAlong);
+        }
+        return proven;
+    }
+
+    private static List<RuleCopies.Seen> labelled(List<RuleCopies.Seen> view, List<RuleCopies.Seen> wanted,
+            String anchor) {
+        Optional<RuleCopies.Seen> now = wanted.stream().filter(rule -> rule.name().equals(anchor)).findFirst();
+        return view.stream().map(rule -> rule.name().equals(anchor) ? now.orElse(rule) : rule).toList();
     }
 
     /** Never committed again and nothing deleted; the lock stays and a person looks. */

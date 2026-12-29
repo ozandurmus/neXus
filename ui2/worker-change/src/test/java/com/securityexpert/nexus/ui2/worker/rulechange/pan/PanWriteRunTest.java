@@ -125,9 +125,9 @@ class PanWriteRunTest {
         assertEquals(2, count(RuleChangeRequestKind.PAN_MOVE));
         assertEquals(3, count(RuleChangeRequestKind.PAN_DELETE_OBJECT));
         assertEquals(2, count(RuleChangeRequestKind.PAN_DELETE));
-        assertEquals(1, count(RuleChangeRequestKind.PAN_REVERT), "the account was still named after the deletes");
+        assertEquals(0, count(RuleChangeRequestKind.PAN_REVERT), "nothing is ever reverted");
+        assertEquals(0, count(RuleChangeRequestKind.PAN_CHANGE_SUMMARY));
         assertEquals(1, count(RuleChangeRequestKind.PAN_VALIDATE));
-        assertEquals(0, panorama.pendingChanges(ACCOUNT));
         for (int seq = 1; seq <= 6; seq++) {
             assertEquals(RuleStatus.TAKEN_BACK, records.item("job-1", seq).state(), "item " + seq);
         }
@@ -136,13 +136,31 @@ class PanWriteRunTest {
                 "T7 TAKE_BACK_PROVEN", "T10 VALIDATE_OK")) {
             assertEquals("YES", records.facts.get("job-1 " + fact), fact);
         }
-        assertEquals("NO", records.facts.get("job-1 T8 ACCOUNT_CLEAR_AFTER_DELETE"));
         String window = window();
         for (String line : List.of("P1", "P2", "P3", "P4", "P6", "P7", "Q1", "Q2", "Q3", "Q4", "Q5", "A1", "A2", "A3",
-                "A4", "A5", "A6", "A7", "V1", "V2")) {
+                "A4", "A5", "A6", "A7", "V2")) {
             assertTrue(window.contains(line + " (to be proven) sent: "), line);
         }
         assertFalse(window.contains("P9 (to be proven)"), "the commit is never sent");
+        assertFalse(window.contains("V1 (to be proven)"), "the revert is never sent");
+    }
+
+    @Test
+    void aRehearsalRunsThroughOtherAdministratorsPendingWorkAndLeavesItAlone() {
+        otherAdministratorWorks();
+        List<PanoramaSimulator.Rule> before = panorama.candidate(DG, PanoramaSimulator.PRE);
+
+        assertEquals(JobStatus.DONE, run(job("job-1", true, order())), () -> records.reasons + " " + window());
+
+        assertEquals("REHEARSAL_NOT_PUBLISHED", records.reasons.get(records.reasons.size() - 1));
+        assertEquals(before, panorama.candidate(DG, PanoramaSimulator.PRE), "their uncommitted rules are still there");
+        assertTrue(panorama.candidateObjects(DG, "address").containsKey("OBJ-THEIRS"));
+        assertTrue(panorama.pendingChanges("other-admin") > 0);
+        assertEquals(0, count(RuleChangeRequestKind.PAN_REVERT));
+        assertEquals(0, count(RuleChangeRequestKind.PAN_COMMIT));
+        assertEquals("YES", records.facts.get("job-1 T7 TAKE_BACK_PROVEN"));
+        assertTrue(window().contains("the manager holds changes that are not committed"), window());
+        assertTrue(window().contains("1 rules changed, 1 added"), window());
     }
 
     @Test
@@ -194,7 +212,7 @@ class PanWriteRunTest {
 
     @Test
     void aTakeBackThatIsNotProvenEndsUnclearWithTheLockStanding() {
-        panorama.fault(RuleChangeRequestKind.PAN_REVERT, 1, SimFault.errorCode("12", "refused"));
+        panorama.fault(RuleChangeRequestKind.PAN_DELETE_OBJECT, 1, SimFault.errorCode("12", "refused"));
 
         assertEquals(JobStatus.UNCLEAR, run(job("job-1", true, order())));
 
@@ -208,22 +226,16 @@ class PanWriteRunTest {
         panorama.beforeRequest(RuleChangeRequestKind.PAN_VALIDATE, 1, () -> panorama.administrator(ACCOUNT)
                 .set(DG, PanoramaSimulator.PRE, "RULE-A", "<action>deny</action>"));
 
-        assertEquals(JobStatus.DONE, run(job("job-1", true, order())), () -> records.reasons + " " + window());
+        assertEquals(JobStatus.UNCLEAR, run(job("job-1", true, order())), () -> records.reasons + " " + window());
 
-        // The partial revert removes what is left of this account in the group, so the candidate is as before.
+        // Nothing is reverted: what differs from what the job wrote stays, is named and keeps the lock.
         assertTrue(window().contains("left: differs from what the job wrote"), window());
         assertEquals(1, count(RuleChangeRequestKind.PAN_DELETE));
+        assertEquals("TAKE_BACK_NOT_PROVEN", records.reasons.get(records.reasons.size() - 1));
+        assertEquals(Optional.of(ACCOUNT), panorama.configLockHolder(DG));
     }
 
     // ---- stops before the first change ----------------------------------------------------------------------------
-
-    @Test
-    void uncommittedWorkInTheDeviceGroupStopsBeforeAnythingIsWritten() {
-        panorama.administrator("other-admin").set(DG, PanoramaSimulator.PRE, "rule-below", "<action>deny</action>");
-
-        nothingWritten("DEVICE_GROUP_PENDING_CHANGES", job("job-1", true, order()));
-        assertEquals(0, count(RuleChangeRequestKind.PAN_LOCK_ADD));
-    }
 
     @Test
     void aForeignLockStopsBeforeOurLock() {
@@ -274,27 +286,77 @@ class PanWriteRunTest {
 
     @Test
     void theSwitchedOnRunWouldCommitOnceAfterItsRehearsalAndProveWhatRuns() {
+        ApprovedJob job = rehearsedRealJob();
+
+        assertEquals(JobStatus.DONE, runSwitchedOn(job), () -> records.reasons + " " + window());
+
+        assertEquals(1, count(RuleChangeRequestKind.PAN_COMMIT));
+        assertEquals(List.of("rule-above", "RULE-A", "RULE-B", OLD, "rule-below"), runningNames());
+        assertEquals(LABEL, panorama.running(DG, PanoramaSimulator.PRE).get(3).text("description"));
+        assertEquals(Optional.empty(), panorama.configLockHolder(DG));
+    }
+
+    @Test
+    void theSwitchedOnRunProvesWhatRunsBesideOtherAdministratorsPendingWork() {
+        otherAdministratorWorks();
+
+        assertEquals(JobStatus.DONE, runSwitchedOn(rehearsedRealJob()), () -> records.reasons + " " + window());
+
+        assertEquals(List.of("rule-above", "RULE-A", "RULE-B", OLD, "rule-below"), runningNames());
+        assertTrue(panorama.pendingChanges("other-admin") > 0, "their work is neither committed nor reverted");
+    }
+
+    @Test
+    void aRunningRuleThatNeitherEarlierViewHoldsIsNotProven() {
+        ApprovedJob job = rehearsedRealJob();
+        panorama.beforeRequest(RuleChangeRequestKind.PAN_COMMIT, 1, () -> panorama.administrator(ACCOUNT)
+                .set(DG, PanoramaSimulator.PRE, "rule-below", "<action>deny</action>"));
+
+        assertEquals(JobStatus.UNCLEAR, runSwitchedOn(job), () -> records.reasons + " " + window());
+
+        assertEquals("RUNNING_DIFFERS", records.reasons.get(records.reasons.size() - 1));
+    }
+
+    @Test
+    void moreNewRulesThanTheDayNumberWarnsAndTheRunGoesOn() {
+        records.dayLimit = 1;
+
+        assertEquals(JobStatus.DONE, runSwitchedOn(rehearsedRealJob()), () -> records.reasons + " " + window());
+
+        assertTrue(window().contains("the day number of 1 new rules is passed"), window());
+        assertEquals(1, count(RuleChangeRequestKind.PAN_COMMIT));
+    }
+
+    // ---- what a test sets up --------------------------------------------------------------------------------------
+
+    /** Another administrator's uncommitted work in the group: a changed rule, a new rule and a new object. */
+    private void otherAdministratorWorks() {
+        var other = panorama.administrator("other-admin");
+        assertTrue(other.set(DG, PanoramaSimulator.PRE, "rule-below", "<action>deny</action>"));
+        assertTrue(other.add(DG, PanoramaSimulator.PRE, "rule-theirs", "<action>deny</action>"));
+        assertTrue(other.addObject(DG, "address", "OBJ-THEIRS", "<ip-netmask>198.51.100.77/32</ip-netmask>"));
+    }
+
+    private ApprovedJob rehearsedRealJob() {
         records.rehearsed.add("manager-1");
         for (String fact : List.of("T1 PENDING_AND_LOCKS_READ", "T2 OBJECT_CONTAINERS_READ", "T3 LOCK_LISTED",
                 "T4 OBJECT_READ_BACK_SAME", "T5 RULE_READ_BACK_SAME", "T5 PLACED_ABOVE", "T6 LABEL_READ_BACK_SAME",
                 "T7 TAKE_BACK_PROVEN", "T10 VALIDATE_OK")) {
             records.rehearsalFacts.put(fact, "YES");
         }
+        return job("job-1", false, order());
+    }
 
-        ApprovedJob job = job("job-1", false, order());
+    private JobStatus runSwitchedOn(ApprovedJob job) {
         records.approve("engine-on", job);
         leases.state = JobState.CLAIMED;
         executor(true).execute(new ClaimedJob("engine-on", 1), () -> false);
-
-        assertEquals(JobStatus.DONE, records.job("job-1"), () -> records.reasons + " " + window());
-        assertEquals(1, count(RuleChangeRequestKind.PAN_COMMIT));
-        assertEquals(List.of("rule-above", "RULE-A", "RULE-B", OLD, "rule-below"), panorama
-                .running(DG, PanoramaSimulator.PRE).stream().map(PanoramaSimulator.Rule::name).toList());
-        assertEquals(LABEL, panorama.running(DG, PanoramaSimulator.PRE).get(3).text("description"));
-        assertEquals(Optional.empty(), panorama.configLockHolder(DG));
+        return records.job(job.jobId());
     }
 
-    // ---- what a test sets up --------------------------------------------------------------------------------------
+    private List<String> runningNames() {
+        return panorama.running(DG, PanoramaSimulator.PRE).stream().map(PanoramaSimulator.Rule::name).toList();
+    }
 
     private void takenBackAndStopped(String reason) {
         List<PanoramaSimulator.Rule> before = panorama.candidate(DG, PanoramaSimulator.PRE);
