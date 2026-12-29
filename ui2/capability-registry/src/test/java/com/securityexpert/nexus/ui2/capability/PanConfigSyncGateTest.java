@@ -39,10 +39,10 @@ class PanConfigSyncGateTest {
         assertEquals(1, stored.size());
         assertEquals("none", stored.get(0).retryRule());
         assertTrue(stored.get(0).sourceDocumentPointer().contains("PO_DECISION_RECORD_2026_10_24_PAN_CONFIG_SYNC.md"));
-        // Every SIGNED_OFF configuration-write row of the fixture: this one, and the rule change lines of V469, V474 and V492, which
+        // Every SIGNED_OFF configuration-write row of the fixture: this one, and the rule change lines of V469, V474, V492 and V493, which
         // GateResolver refuses (PO_DECISION_RECORD_2026_12_26_RULE_CHANGE_JOBS.md).
         assertEquals(Set.of(GateRow.PAN_CONFIG_SYNC_GATE, "rule_change_p4", "rule_change_p5", "rule_change_p6",
-                "rule_change_p7", "rule_change_p8", "rule_change_p9", "rule_change_c3", "rule_change_c4",
+                "rule_change_p7", "rule_change_p8", "rule_change_p9", "rule_change_p10", "rule_change_c3", "rule_change_c4",
                 "rule_change_c5", "rule_change_c6", "rule_change_c7", "rule_change_w3", "rule_change_w4", "rule_change_w5",
                 "rule_change_w6", "rule_change_w7", "rule_change_w8", "rule_change_w9", "rule_change_a1", "rule_change_a2",
                 "rule_change_a3", "rule_change_a4", "rule_change_a5", "rule_change_a6", "rule_change_a7", "rule_change_v1",

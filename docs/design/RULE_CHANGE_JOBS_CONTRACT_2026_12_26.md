@@ -10,6 +10,8 @@ Amended 2026-12-29 (Palo Alto: uncommitted work no longer stops a job; section 6
 `PO_DECISION_RECORD_2026_12_29_PAN_PENDING_WORK_DOES_NOT_STOP.md`.
 Amended 2026-12-29 (Palo Alto: how the job knows its own configuration lock, and its removal at a stop before the first write;
 section 6.1).
+Amended 2026-12-29 (Palo Alto: warn, wait for another holder's lock or commit, ask before a full commit; sections 1, 6.1 and
+7, line P10): `PO_DECISION_RECORD_2026_12_29_PAN_WAIT_AND_COMMIT_EVERYTHING.md`.
 
 For writing new rules see `RULE_CHANGE_JOBS_CONTRACT_V2_2026_12_27.md` (FROZEN, 2026-12-27). This contract stays FROZEN for
 disable, enable again, delete and create again.
@@ -22,6 +24,8 @@ In: disable, enable again, delete, create again of one security rule at a time, 
 a Check Point management domain (access rules), with the partial commit or publish that belongs to it.
 Out, refused in code: install and push; shared, NAT and default rules; whole layers, sections, objects; rules that open an inline
 layer (delete); the global Check Point domain; a full Panorama commit; direct firewalls; scripts and `mgmt_cli -r true`.
+**Amendment 2026-12-29:** a full commit **to Panorama** is in only as P10, on a person's decision after a refused partial
+commit (section 6.1). Without that decision it is still refused; push to firewalls stays out.
 
 ## 2. Who runs it
 
@@ -129,6 +133,21 @@ was settled and the product had no way to take it away).
   log: released, was not there, still listed, not released, or unknown. The job's and its batches' states do not change.
   The decision is taken before anything is sent, so an interrupted release is never sent again by itself.
 
+**Amendment 2026-12-29, warn, wait and ask**
+(`PO_DECISION_RECORD_2026_12_29_PAN_WAIT_AND_COMMIT_EVERYTHING.md`).
+- **Step 1 and step 2 no longer stop at a lock in the way.** The locks are asked again every 30 seconds, at most for the set
+  time of a commit; the job stays `RUNNING` and says what it waits for. Then `STOPPED` with `COMMIT_LOCK_STAYED` or
+  `CONFIG_LOCK_STAYED`; a lock of this job is removed as above. A lock that is not this job's is never removed. This
+  replaces "Stop if ... any commit lock or configuration lock covers it" of step 1 and the stop after step 2.
+- **Before step 5** (also at "Commit again") the commit locks are read once; another holder's is waited for in the same way.
+  After the first write a wait that ends leaves the job `WAITING_FOR_PERSON` with our lock.
+- **Step 6, queued:** a commit job answered `PEND` waits behind another commit and is shown so; still `PEND` at the end of
+  the wait is `UNCLEAR`, `COMMIT_STILL_QUEUED`.
+- **Step 6, refused P9:** the commit locks are read once. Another holder's lock: `COMMIT_REFUSED` as before. Else
+  `WAITING_FOR_PERSON`, `FULL_COMMIT_NEEDED`, with the number of security rules of the device group not committed at step 3.
+  Decisions: P10 ("Commit everything to the manager", reason required, business-hours confirmation, audited), "Commit
+  again", or "Stop and take my changes back" (step 8). P10 is followed and proven as P9; refused: `FULL_COMMIT_REFUSED`.
+
 ### 6.2 Check Point batch (one domain)
 1. C1 login with the job's session name; no earlier session is continued. Stop on a pending change of our session.
 2. C2: the layer still belongs to the package; positions and neighbours of the listed rules. Copies.
@@ -163,6 +182,7 @@ text. Palo Alto: HTTPS POST to `/api/`, key in the header `X-PAN-KEY`. Check Poi
 | P7 | `type=config`, `action=delete`, `xpath=<RULES>/entry[@name='<RULE>']` |
 | P8 | `type=config`, `action=set`, `xpath=<RULES>/entry[@name='<RULE>']`, `element=<stored content>`; then `action=move`, `where=before` or `after`, `dst=<neighbour>` |
 | P9 | `type=commit`, `action=partial`, `cmd=<commit><partial><admin><member><OUR ACCOUNT></member></admin><device-group><member><DG></member></device-group></partial></commit>` |
+| P10 | `type=commit`, `cmd=<commit></commit>`: everything to Panorama, only on the decision of 6.1 (amendment 2026-12-29); never `action=all` |
 | C1 | `login` `{user, password, domain, read-only, continue-last-session: false, session-name, session-description}`; `logout` `{}`. Note 2026-12-27, measured on the real manager in the first trial: a read-only `login` carries only `user`, `password`, `domain` and `read-only` (the refusal named no field; the Product Owner's working script sends exactly these four). `show-access-rule` answers carry `available-actions`, which depends on the asking session: never part of the content digest; empty `tags` and `service-resource` are not a stored field |
 | C2 | `show-access-rule` `{layer, uid, details-level: "full"}`; `show-access-rulebase` `{uid: <LAYER>, limit: 500, offset, details-level: "standard"}`; `show-package` `{name}`; `show-task` `{task-id, details-level: "full"}` |
 | C3 | `set-access-rule` `{layer, uid, enabled: false, comments}` |

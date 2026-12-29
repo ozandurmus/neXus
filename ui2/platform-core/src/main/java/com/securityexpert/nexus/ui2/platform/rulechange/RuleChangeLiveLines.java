@@ -9,6 +9,9 @@ public final class RuleChangeLiveLines {
      */
     public static final String MANAGER_WARNING = "the manager's warning: ";
 
+    /** The operation of a warning whose target is the account that holds a lock. */
+    public static final String LOCK_HOLDER = "lock holder";
+
     private RuleChangeLiveLines() {
     }
 }

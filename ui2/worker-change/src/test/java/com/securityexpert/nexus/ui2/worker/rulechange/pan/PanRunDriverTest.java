@@ -37,6 +37,7 @@ import com.securityexpert.nexus.ui2.jobs.JobState;
 import com.securityexpert.nexus.ui2.jobs.lease.ClaimedJob;
 import com.securityexpert.nexus.ui2.persistence.https.HttpsCertificateTrustRepository.Acceptance;
 import com.securityexpert.nexus.ui2.platform.rulechange.RuleChangeLock;
+import com.securityexpert.nexus.ui2.platform.rulechange.RuleChangeLiveLines;
 import com.securityexpert.nexus.ui2.platform.rulechange.RuleChangeRequestLine;
 import com.securityexpert.nexus.ui2.platform.rulechange.RuleChangeVendor;
 import com.securityexpert.nexus.ui2.testsupport.TestTimeouts;
@@ -305,7 +306,7 @@ class PanRunDriverTest {
             other[0].set(DG, PanoramaSimulator.PRE, "rule-e", "<action>deny</action>");
             ApprovedJob job = job("job-1", Action.DISABLE, "rule-b");
             // Somebody changes and commits after our commit was taken in.
-            panorama.afterRequest(firstWriteNumber() + 3, () -> {
+            panorama.afterRequest(firstWriteNumber() + 4, () -> {
                 change.run();
                 other[0].commit();
             });
@@ -793,16 +794,100 @@ class PanRunDriverTest {
     }
 
     @Test
-    void aForeignLockStopsBeforeAnyWriteAndLeavesNoLockOfOurs() {
+    void aForeignLockThatStaysStopsBeforeAnyWriteAndLeavesNoLockOfOurs() {
         panorama.administrator("other-admin").commitLock(DG);
-        assertEquals(JobStatus.STOPPED, run(job("job-1", Action.DISABLE, "rule-b")));
+        assertEquals(JobStatus.STOPPED, run(job("job-1", Action.DISABLE, Duration.ofSeconds(1), "rule-b")));
+        assertEquals("COMMIT_LOCK_STAYED", records.reasons.get(records.reasons.size() - 1));
+        assertTrue(records.reasons.contains("WAITING_FOR_COMMIT_LOCK"), records.reasons.toString());
         panorama.administrator("other-admin").unlock(DG);
 
         panorama.administrator("other-admin").lock(DG);
-        assertEquals(JobStatus.STOPPED, run(job("job-2", Action.DISABLE, "rule-b")));
+        assertEquals(JobStatus.STOPPED, run(job("job-2", Action.DISABLE, Duration.ofSeconds(1), "rule-b")));
+        assertEquals("CONFIG_LOCK_STAYED", records.reasons.get(records.reasons.size() - 1));
+        assertEquals(Optional.of("other-admin"), panorama.configLockHolder(DG), "their lock is never removed");
         panorama.administrator("other-admin").unlock(DG);
 
         assertEquals(List.of(), changingRequests());
+    }
+
+    // ---- waiting and asking ---------------------------------------------------------------------------------------
+
+    @Test
+    void aForeignCommitLockThatGoesIsWaitedForAndItsHolderStandsOnlyInTheTarget() {
+        panorama.administrator("other-admin").commitLock(DG);
+        panorama.beforeRequest(RuleChangeRequestKind.PAN_COMMIT_LOCKS, 3,
+                () -> panorama.administrator("other-admin").unlock(DG));
+
+        assertEquals(JobStatus.DONE, run(job("job-1", Action.DISABLE, "rule-b")));
+
+        assertTrue(records.reasons.contains("WAITING_FOR_COMMIT_LOCK"), records.reasons.toString());
+        List<JobLiveRecorder.Event> warnings = live.stream()
+                .filter(e -> e.kind() == JobLiveRecorder.Kind.WARNING && "other-admin".equals(e.target())).toList();
+        assertEquals(1, warnings.size(), "each holder once: " + warnings);
+        assertEquals(RuleChangeLiveLines.LOCK_HOLDER, warnings.get(0).operation());
+        assertFalse(warnings.get(0).detail().contains("other-admin"));
+    }
+
+    @Test
+    void aCommitOfAnotherAdministratorThatIsRunningIsWaitedBehind() {
+        panorama.administrator("other-admin").commitRunningFor(6);
+
+        assertEquals(JobStatus.DONE, run(job("job-1", Action.DISABLE, "rule-b")));
+
+        assertTrue(records.reasons.contains("WAITING_FOR_ANOTHER_COMMIT"), records.reasons.toString());
+        assertEquals(1, count(RuleChangeRequestKind.PAN_COMMIT), "our commit is sent once");
+    }
+
+    @Test
+    void aCommitStillQueuedWhenTheWaitEndsIsUnclearAndSaysSo() {
+        panorama.administrator("other-admin").commitRunningFor(100_000);
+        ApprovedJob job = job("job-1", Action.DISABLE, Duration.ofSeconds(1), "rule-b");
+
+        assertEquals(JobStatus.UNCLEAR, run(job));
+
+        assertEquals("COMMIT_STILL_QUEUED", records.reasons.get(records.reasons.size() - 1));
+        statuses(job, RuleStatus.UNCLEAR);
+    }
+
+    @Test
+    void aRefusedPartialCommitAsksAndNothingIsCommittedInFullWithoutTheDecision() {
+        for (Decision decision : List.of(Decision.COMMIT_ALL, Decision.TAKE_BACK)) {
+            restartSimulator(BEHAVIOUR);
+            panorama.administrator("other-admin").set(DG, PanoramaSimulator.PRE, "rule-e", "<action>deny</action>");
+            ApprovedJob job = job("job-1", Action.DISABLE, "rule-b");
+            panorama.fault(RuleChangeRequestKind.PAN_COMMIT, 1, SimFault.errorCode("13", "partial commit refused"));
+
+            assertEquals(JobStatus.WAITING_FOR_PERSON, run(job), decision.name());
+
+            assertEquals("FULL_COMMIT_NEEDED", records.reasons.get(records.reasons.size() - 1));
+            assertEquals(Integer.valueOf(1), records.pendingRules.get("job-1/1"), "their one changed rule");
+            assertEquals(0, count(RuleChangeRequestKind.PAN_COMMIT_ALL), "nothing in full before the decision");
+            assertEquals(Optional.of(ACCOUNT), panorama.configLockHolder(DG));
+
+            records.decide("job-1", decision);
+            boolean all = decision == Decision.COMMIT_ALL;
+            assertEquals(all ? JobStatus.DONE : JobStatus.STOPPED, run(job), decision.name());
+
+            assertEquals(all ? 1 : 0, count(RuleChangeRequestKind.PAN_COMMIT_ALL));
+            assertEquals(all ? 0 : 1, panorama.pendingChanges("other-admin"), "their change");
+            statuses(job, all ? RuleStatus.PROVEN : RuleStatus.TAKEN_BACK);
+            assertEquals(Optional.empty(), panorama.configLockHolder(DG));
+        }
+    }
+
+    @Test
+    void aRefusedCommitOfEverythingWaitsForThePersonAgain() {
+        ApprovedJob job = job("job-1", Action.DISABLE, "rule-b");
+        panorama.fault(RuleChangeRequestKind.PAN_COMMIT, 1, SimFault.errorCode("13", "partial commit refused"));
+        panorama.fault(RuleChangeRequestKind.PAN_COMMIT_ALL, 1, SimFault.errorCode("13", "commit refused"));
+        assertEquals(JobStatus.WAITING_FOR_PERSON, run(job));
+
+        records.decide("job-1", Decision.COMMIT_ALL);
+        assertEquals(JobStatus.WAITING_FOR_PERSON, run(job));
+
+        assertEquals("FULL_COMMIT_REFUSED", records.reasons.get(records.reasons.size() - 1));
+        statuses(job, RuleStatus.WRITTEN);
+        assertEquals(Optional.of(ACCOUNT), panorama.configLockHolder(DG));
     }
 
     @Test
@@ -1120,7 +1205,7 @@ class PanRunDriverTest {
     @Test
     void aCommitThatWasSentIsFollowedToItsEndWithTheSwitchOff() {
         ApprovedJob job = job("job-1", Action.DISABLE, "rule-b");
-        int commit = firstWriteNumber() + 3;
+        int commit = firstWriteNumber() + 4;
         panorama.afterRequest(commit, () -> vendorOn = false);
 
         assertEquals(JobStatus.WAITING_FOR_PERSON, run(job));
@@ -1311,9 +1396,9 @@ class PanRunDriverTest {
         int lock = requestNumberOf(RuleChangeRequestKind.PAN_LOCK_ADD);
         panorama.afterRequest(lock, () -> panorama.administrator("other-admin").commitLock(DG));
 
-        assertEquals(JobStatus.STOPPED, run(job("job-1", Action.DISABLE, "rule-b")));
+        assertEquals(JobStatus.STOPPED, run(job("job-1", Action.DISABLE, Duration.ofSeconds(1), "rule-b")));
 
-        assertEquals("FOREIGN_LOCK", records.reasons.get(records.reasons.size() - 1));
+        assertEquals("COMMIT_LOCK_STAYED", records.reasons.get(records.reasons.size() - 1));
         assertEquals(List.of(RuleChangeRequestKind.PAN_LOCK_ADD, RuleChangeRequestKind.PAN_LOCK_REMOVE),
                 changingRequests().stream().map(SimulatedManager.Request::kind).toList());
         assertEquals(Optional.empty(), panorama.configLockHolder(DG));
@@ -1711,15 +1796,16 @@ class PanRunDriverTest {
         assertEquals(Map.ofEntries(Map.entry(RuleChangeRequestKind.PAN_KEYGEN, 1L),
                 Map.entry(RuleChangeRequestKind.PAN_PENDING_CHANGES, 1L),
                 Map.entry(RuleChangeRequestKind.PAN_CONFIG_LOCKS, 3L),
-                Map.entry(RuleChangeRequestKind.PAN_COMMIT_LOCKS, 2L),
+                Map.entry(RuleChangeRequestKind.PAN_COMMIT_LOCKS, 3L),
                 Map.entry(RuleChangeRequestKind.PAN_LOCK_ADD, 1L),
                 Map.entry(RuleChangeRequestKind.PAN_RULES_CANDIDATE, 4L),
                 Map.entry(RuleChangeRequestKind.PAN_RULES_RUNNING, 4L),
                 Map.entry(RuleChangeRequestKind.PAN_DISABLE, 50L),
                 Map.entry(RuleChangeRequestKind.PAN_COMMIT, 1L),
                 Map.entry(RuleChangeRequestKind.PAN_LOCK_REMOVE, 1L)), sent);
-        assertEquals(68L, sent.values().stream().mapToLong(Long::longValue).sum(),
-                "70 before the speed note; the change summary is not asked since pending work stops nothing");
+        assertEquals(69L, sent.values().stream().mapToLong(Long::longValue).sum(),
+                "70 before the speed note; the change summary is not asked since pending work stops nothing; the commit "
+                        + "locks are asked once more right before the commit");
         statuses(job, java.util.Collections.nCopies(50, RuleStatus.PROVEN).toArray(RuleStatus[]::new));
         assertTrue(running().stream().allMatch(PanoramaSimulator.Rule::disabled));
     }

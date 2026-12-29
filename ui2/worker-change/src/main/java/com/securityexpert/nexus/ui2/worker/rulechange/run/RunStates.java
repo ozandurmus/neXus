@@ -67,6 +67,13 @@ public interface RunStates {
     /** {@code note} is a code word or empty; never a name. */
     void setRule(String jobId, int batch, String ruleUid, RuleStatus status, String note);
 
+    /**
+     * How many rules of the batch's device group others' or earlier uncommitted work changed before the job, as far as the
+     * rulebases read show it: what a person is told before committing everything.
+     */
+    default void pendingRules(String jobId, int batch, int count) {
+    }
+
     /** Best effort: must not throw and must not block the run. */
     void notice(String jobId, Notice notice, int rules);
 

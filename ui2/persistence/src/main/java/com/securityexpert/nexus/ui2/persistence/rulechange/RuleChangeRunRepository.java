@@ -35,7 +35,16 @@ public final class RuleChangeRunRepository {
     public record RunJob(String jobId, String action, String state, int revision, String recordDigest, int firstBatch,
             int rulesPerCommit, String description, String afterBatch, int commitWaitMinutes, int stopAfterFailures,
             Instant startAt, int selectedRules, String managerDeviceId, String sourceJobId, boolean cancelRequested,
-            String stateReason) {
+            String stateReason, Instant updatedAt) {
+        public RunJob(String jobId, String action, String state, int revision, String recordDigest, int firstBatch,
+                int rulesPerCommit, String description, String afterBatch, int commitWaitMinutes, int stopAfterFailures,
+                Instant startAt, int selectedRules, String managerDeviceId, String sourceJobId, boolean cancelRequested,
+                String stateReason) {
+            this(jobId, action, state, revision, recordDigest, firstBatch, rulesPerCommit, description, afterBatch,
+                    commitWaitMinutes, stopAfterFailures, startAt, selectedRules, managerDeviceId, sourceJobId,
+                    cancelRequested, stateReason, null);
+        }
+
         @Override
         public String toString() {
             return "RunJob[" + action + " " + state + "]";
@@ -64,7 +73,11 @@ public final class RuleChangeRunRepository {
             String reason, boolean businessHoursConfirmed, String engineJobId) {
     }
 
-    public record Batch(int number, String target, String state) {
+    /** @param pendingRules null unless the run counted them when the manager refused the commit */
+    public record Batch(int number, String target, String state, Integer pendingRules) {
+        public Batch(int number, String target, String state) {
+            this(number, target, state, null);
+        }
     }
 
     /**
@@ -99,7 +112,7 @@ public final class RuleChangeRunRepository {
     public Optional<RunJob> job(String jobId) {
         return transactions.inTransaction(db -> db.fetch("select job_id, action, state, revision, digest, first_batch, "
                 + "rules_per_commit, description_text, after_batch, commit_wait_minutes, stop_after_failures, start_at, "
-                + "selected_rules, manager_device_id, source_job_id, cancel_requested, state_reason "
+                + "selected_rules, manager_device_id, source_job_id, cancel_requested, state_reason, updated_at "
                 + "from rule_change_job where job_id = {0}", jobId).stream().findFirst()
                 .map(row -> new RunJob(row.get("job_id", String.class), row.get("action", String.class),
                         row.get("state", String.class), row.get("revision", Integer.class),
@@ -110,7 +123,7 @@ public final class RuleChangeRunRepository {
                         row.get("selected_rules", Integer.class), row.get("manager_device_id", String.class),
                         row.get("source_job_id", String.class),
                         Boolean.TRUE.equals(row.get("cancel_requested", Boolean.class)),
-                        row.get("state_reason", String.class))));
+                        row.get("state_reason", String.class), instant(row, "updated_at"))));
     }
 
     private static final String ITEM_COLUMNS = "i.line_no, i.uid, i.name, lower(i.rulebase) as rulebase, "
@@ -271,9 +284,10 @@ public final class RuleChangeRunRepository {
 
     public List<Batch> batches(String jobId) {
         return transactions.inTransaction(db -> db.fetch(
-                "select batch_no, target_name, state from rule_change_batch where job_id = {0} order by batch_no", jobId)
+                "select batch_no, target_name, state, pending_rules from rule_change_batch where job_id = {0} "
+                        + "order by batch_no", jobId)
                 .map(row -> new Batch(row.get("batch_no", Integer.class), row.get("target_name", String.class),
-                        row.get("state", String.class))));
+                        row.get("state", String.class), row.get("pending_rules", Integer.class))));
     }
 
     public Optional<String> ruleState(String jobId, int batch, String ruleUid) {
@@ -666,6 +680,11 @@ public final class RuleChangeRunRepository {
     public void setBatch(String jobId, int batch, String state) {
         transactions.inTransaction(db -> db.execute("update rule_change_batch set state = {0}, updated_at = now() "
                 + "where job_id = {1} and batch_no = {2}", state, jobId, batch));
+    }
+
+    public void setBatchPendingRules(String jobId, int batch, int count) {
+        transactions.inTransaction(db -> db.execute("update rule_change_batch set pending_rules = {0}, updated_at = now() "
+                + "where job_id = {1} and batch_no = {2}", count, jobId, batch));
     }
 
     public void setRule(String jobId, int batch, String ruleUid, String state, String note) {

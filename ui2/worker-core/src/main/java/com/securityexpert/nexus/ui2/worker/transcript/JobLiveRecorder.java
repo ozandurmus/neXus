@@ -107,8 +107,14 @@ public final class JobLiveRecorder {
 
     /** The same warning is written once. */
     public synchronized void warning(String text) {
-        if (warned.size() < MAX_DISTINCT_WARNINGS && warned.add(String.valueOf(text))) {
-            add(new Event(Kind.WARNING, null, null, null, null, null, text));
+        warning(text, null, null);
+    }
+
+    /** A warning that names something: the name goes into {@code target} only, once for each text and name. */
+    public synchronized void warning(String text, String operation, String target) {
+        if (warned.size() < MAX_DISTINCT_WARNINGS && warned.add(target == null ? String.valueOf(text)
+                : text + "\n" + target)) {
+            add(new Event(Kind.WARNING, operation, target, null, null, null, text));
         }
     }
 

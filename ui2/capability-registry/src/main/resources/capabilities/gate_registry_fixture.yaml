@@ -9936,6 +9936,22 @@ gates:
     secret_output_risk: "no password, API key, session id or raw reply is kept or shown (contract section 9); a rule copy is stored encrypted for one year"
     safe_telemetry_fields: ["outcome", "reason"]
     source_document_pointer: "docs/design/PO_DECISION_RECORD_2026_12_26_RULE_CHANGE_JOBS.md line P8 (RATIFIED; approved lines, poll 2026-12-26)"
+  - gate_id: "rule_change_p10"
+    vendor: "palo_alto"
+    platform_role_scope: "panorama"
+    shell_context: "not_applicable"
+    transport_kind: "PAN_XML_API"
+    canonical_command_key: !!str "rule_change_p10"
+    action_class: "configuration-write"
+    sign_off_state: "SIGNED_OFF"
+    timeout_s: 60
+    retry_rule: "none"
+    max_frequency: "sent only by ui2-change, once per decision of a security_admin with a reason, after the manager refused the commit of our changes only; commits the whole candidate to Panorama, changes of other administrators included; install and push stay prohibited"
+    session_reuse_rule: "one request at a time and one job per manager; no redirect followed; the API key of this job's sign-in, in the header only; the request itself is bounded at 60 s; the job then reads the commit job as for P9"
+    unsupported_behavior_ref: "an answer that is lost, late or not understood is settled only by a read; a changing request is never sent twice"
+    secret_output_risk: "no password, API key, session id or raw reply is kept or shown (contract section 9)"
+    safe_telemetry_fields: ["outcome", "reason"]
+    source_document_pointer: "docs/design/PO_DECISION_RECORD_2026_12_29_PAN_WAIT_AND_COMMIT_EVERYTHING.md line P10 (PO 2026-12-29)"
   - gate_id: "rule_change_p9"
     vendor: "palo_alto"
     platform_role_scope: "panorama"

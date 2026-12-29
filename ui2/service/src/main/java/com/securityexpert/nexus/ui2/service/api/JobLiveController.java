@@ -101,6 +101,7 @@ public final class JobLiveController {
     private String pseudonym(String operation, String target) {
         if (target == null || target.isBlank()) return target;
         String step = operation == null ? "" : operation;
+        if (step.equals(RuleChangeLiveLines.LOCK_HOLDER)) return pseudonymizer.maskPolicyName("account", target);
         if (OBJECT_OPERATIONS.contains(step)) return pseudonymizer.maskPolicyName("object", target);
         if (step.equals("read the rulebase of a layer")) return pseudonymizer.maskPolicyName("section", target);
         if (step.equals("read the policy package")) return pseudonymizer.maskPolicyName("policy", target);
@@ -119,7 +120,8 @@ public final class JobLiveController {
             case "answer" -> "← " + unknown(line.outcome()) + " · " + unknown(line.operation()) + " · "
                     + (line.bytes() == null ? "size unknown" : line.bytes() + " bytes")
                     + (line.durationMs() == null ? "" : String.format(Locale.ROOT, " · %.1f s", line.durationMs() / 1000.0));
-            default -> line.detail() == null ? "" : line.detail();
+            // Only a warning that names somebody has a target.
+            default -> (line.detail() == null ? "" : line.detail()) + (target == null ? "" : "  [" + target + "]");
         };
     }
 

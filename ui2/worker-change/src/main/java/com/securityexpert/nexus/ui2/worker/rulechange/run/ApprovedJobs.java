@@ -92,6 +92,8 @@ public interface ApprovedJobs {
     /** What a person decided for a job that waits for one. */
     enum Decision {
         CONTINUE, COMMIT_AGAIN, TAKE_BACK,
+        /** After a refused partial commit of Panorama: commit everything to the manager (contract section 6.1). */
+        COMMIT_ALL,
         /** For an {@code UNCLEAR} job only: read and report, change nothing (contract section 4). */
         COMPARE,
         /** For an ended job: remove the configuration lock it left, and nothing else (contract section 6.1). */

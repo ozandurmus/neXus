@@ -281,8 +281,22 @@ public final class RunFrame {
         live.note(text);
     }
 
-    void warning(String text) {
+    public void warning(String text) {
         live.warning(text);
+    }
+
+    /** A warning about somebody: the name stays in {@code target}, so the masked view can mask it. */
+    public void warning(String text, String operation, String target) {
+        live.warning(text, operation, target);
+    }
+
+    /** The code word the running job's state shows: what it waits for, or what it found. It stays {@code RUNNING}. */
+    public void jobReason(String code) {
+        states.moveJob(job.jobId(), RunStates.JobStatus.RUNNING, RunStates.JobStatus.RUNNING, code);
+    }
+
+    public String jobReason() {
+        return states.reason(job.jobId());
     }
 
     /** Writes a line at once and then every {@link Pace#line()} until closed, also while a read blocks. */

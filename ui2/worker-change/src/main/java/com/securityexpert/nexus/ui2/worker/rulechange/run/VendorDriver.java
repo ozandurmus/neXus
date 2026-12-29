@@ -38,6 +38,14 @@ public interface VendorDriver {
         /** After a failed commit, on a person's decision. */
         void commitAgain(ApprovedJobs.ApprovedBatch batch);
 
+        /**
+         * After the manager refused the commit of our changes only, on a person's decision: the commit of everything to the
+         * manager. A vendor without it stops and sends nothing.
+         */
+        default void commitEverything(ApprovedJobs.ApprovedBatch batch) {
+            throw RunStop.stopped("NOT_OFFERED");
+        }
+
         /** Puts the written rules back and proves it; on a person's decision. */
         void takeBack(ApprovedJobs.ApprovedBatch batch);
 

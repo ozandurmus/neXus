@@ -25,6 +25,7 @@ type Choice = Exclude<RuleDecision, "SETTLE_UNCLEAR" | "RELEASE_LOCK">;
 const CHOICES: Readonly<Record<Choice, { readonly button: string; readonly confirm: string; readonly sentence: string }>> = {
   CONTINUE: { button: "Go on", confirm: "Yes, go on", sentence: "Starts the next batch." },
   COMMIT_AGAIN: { button: "Commit again", confirm: "Yes, commit again", sentence: "Checks the change again and sends a new commit for it." },
+  COMMIT_ALL: { button: "Commit everything to the manager", confirm: "Yes, commit everything", sentence: "Commits everything that is not committed on the manager, the changes of other administrators included. Nothing is pushed to a firewall." },
   TAKE_BACK: { button: "Take back", confirm: "Yes, take back", sentence: "Undoes what was written and not committed, proves it and removes our lock." },
   COMPARE: { button: "Compare with the manager", confirm: "Yes, compare", sentence: "Reads the rules on the manager and says what was found. It changes nothing." },
 };
@@ -70,6 +71,9 @@ export function RunDecisions({ jobId, run, onRun }: { readonly jobId: string; re
   // A settled job: only the comparison is left; what happened to it is told by the finish above.
   const settled = run.state === "STOPPED";
   const words = explain(run.reason);
+  // The manager refused the commit of our changes only: the person chooses between everything and nothing.
+  const askedForAll = run.decisions.includes("COMMIT_ALL");
+  const reasonNeeded = (decision: RuleDecision) => decision === "SETTLE_UNCLEAR" || decision === "COMMIT_ALL";
   const written = counted(run, "WRITTEN") + counted(run, "INTENT");
   const open = counted(run, "UNCLEAR") + written;
   // A write job's label and objects are not rules; the rule counts above never include them.
@@ -79,7 +83,7 @@ export function RunDecisions({ jobId, run, onRun }: { readonly jobId: string; re
     setBusy(true);
     setFailure(null);
     try {
-      const next = await decideRuleJob(jobId, decision, hours, decision === "SETTLE_UNCLEAR" ? reason.trim() : undefined);
+      const next = await decideRuleJob(jobId, decision, hours, reasonNeeded(decision) ? reason.trim() : undefined);
       onRun(next);
     } catch (error) {
       if (((error as ApiError).body as { error?: string } | undefined)?.error === "BUSINESS_HOURS_CONFIRM_REQUIRED") setHoursNeeded(true);
@@ -113,6 +117,12 @@ export function RunDecisions({ jobId, run, onRun }: { readonly jobId: string; re
       ) : (
         <Typography sx={{ ...TYPE.body }}>Stays on the manager: the committed batches. The other rules are unchanged.</Typography>
       )}
+      {askedForAll ? (
+        <Typography sx={{ ...TYPE.body }}>
+          A full commit takes along: {run.pendingRuleChanges == null ? "an unknown number of rules" : plural(run.pendingRuleChanges, "rule")} of this device group that
+          {" "}{run.pendingRuleChanges === 1 ? "was" : "were"} not committed before the job. Changes elsewhere on the manager (other device groups, objects, templates) are not counted and go along too.
+        </Typography>
+      ) : null}
       {settled ? null : <RuleStates run={run} />}
       {unclear || settled ? <Comparison run={run} /> : null}
 
@@ -129,9 +139,13 @@ export function RunDecisions({ jobId, run, onRun }: { readonly jobId: string; re
       ) : null}
       {admin ? run.decisions.filter((d): d is keyof typeof CHOICES => d !== "SETTLE_UNCLEAR").map((d) => (
         <Box key={d} sx={{ display: "flex", gap: 1.5, alignItems: "center", flexWrap: "wrap" }}>
+          {d === "COMMIT_ALL" && asking === d ? (
+            <TextField size="small" fullWidth label="Reason for committing everything" value={reason} inputProps={{ maxLength: 500 }}
+              onChange={(e) => setReason(e.target.value)} />
+          ) : null}
           {asking === d
-            ? <M3Button emphasis="filled" disabled={busy || sent} onClick={() => void decide(d)}>{CHOICES[d].confirm}</M3Button>
-            : <M3Button emphasis="outlined" disabled={busy || sent} onClick={() => setAsking(d)}>{CHOICES[d].button}</M3Button>}
+            ? <M3Button emphasis="filled" disabled={busy || sent || (reasonNeeded(d) && reason.trim().length < 5)} onClick={() => void decide(d)}>{CHOICES[d].confirm}</M3Button>
+            : <M3Button emphasis="outlined" disabled={busy || sent} onClick={() => setAsking(d)}>{d === "TAKE_BACK" && askedForAll ? "Stop and take my changes back" : CHOICES[d].button}</M3Button>}
           <Typography sx={{ ...TYPE.body }}>{CHOICES[d].sentence}</Typography>
         </Box>
       )) : null}

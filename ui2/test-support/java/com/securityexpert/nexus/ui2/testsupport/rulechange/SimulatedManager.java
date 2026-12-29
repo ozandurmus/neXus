@@ -328,6 +328,7 @@ public abstract class SimulatedManager implements AutoCloseable {
             return new Outcome(broken(new Answer(200, "application/octet-stream", "{<broken answer of the simulator")), 0);
         }
         if (fault != null && fault.concernsJob() && kind != RuleChangeRequestKind.PAN_COMMIT
+                && kind != RuleChangeRequestKind.PAN_COMMIT_ALL
                 && kind != RuleChangeRequestKind.CP_PUBLISH) {
             violations.add("#" + number + " " + kind + ": a job fault was ordered for a request that starts no job");
         }

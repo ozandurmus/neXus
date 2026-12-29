@@ -116,6 +116,8 @@ class PanRuleChangeClientTest {
         PanJobId job = accepted(client.commitPartial(session, DG));
         accepted(client.jobStatus(session, job));
         accepted(client.removeConfigLock(session, DG));
+        accepted(client.disableRule(session, rule("rule-c"), Optional.empty()));
+        accepted(client.commitEverything(session));
 
         List<List<String>> sent = new ArrayList<>();
         for (SimulatedManager.Request request : panorama.requests()) {
@@ -151,7 +153,9 @@ class PanRuleChangeClientTest {
                 List.of("type=commit", "action=partial", "cmd=<commit><partial><admin><member>svc-change</member></admin>"
                         + "<device-group><member>DG-TANGO</member></device-group></partial></commit>"),
                 List.of("type=op", "cmd=<show><jobs><id>" + job.value() + "</id></jobs></show>"),
-                List.of("type=op", "vsys=DG-TANGO", "cmd=<request><config-lock><remove/></config-lock></request>")),
+                List.of("type=op", "vsys=DG-TANGO", "cmd=<request><config-lock><remove/></config-lock></request>"),
+                List.of("type=config", "action=set", "xpath=" + c, "element=<disabled>yes</disabled>"),
+                List.of("type=commit", "cmd=<commit></commit>")),
                 sent);
 
         String key = panorama.requests().get(1).headers().get("x-pan-key");
@@ -356,6 +360,7 @@ class PanRuleChangeClientTest {
         calls.put("createRule", () -> client.createRule(session, PRE, stored));
         calls.put("moveRule", () -> client.moveRule(session, rule("rule-a"), PanRuleChangeClient.Where.AFTER, "rule-c"));
         calls.put("commitPartial", () -> client.commitPartial(session, DG));
+        calls.put("commitEverything", () -> client.commitEverything(session));
         return calls;
     }
 
