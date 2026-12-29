@@ -8,12 +8,15 @@ import java.security.GeneralSecurityException;
 import java.security.KeyStore;
 import java.security.MessageDigest;
 import java.security.cert.X509Certificate;
+import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HexFormat;
+import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 import java.util.stream.Stream;
 
+import javax.net.ssl.KeyManager;
 import javax.net.ssl.KeyManagerFactory;
 import javax.net.ssl.SSLContext;
 import javax.net.ssl.TrustManagerFactory;
@@ -21,8 +24,18 @@ import javax.net.ssl.TrustManagerFactory;
 /**
  * A self-signed certificate made at run time by the JDK's keytool (nothing secret-shaped is in the source), valid for
  * {@code 127.0.0.1} and {@code localhost}.
+ *
+ * <p>keytool is a process of its own and by far the slowest part of starting a simulator, so each key is made once per test
+ * JVM, when first asked for, and kept in memory only. Every simulator still gets a server context of its own, so no TLS
+ * session is shared between simulators.</p>
  */
 public final class SimCertificate {
+
+    private record Key(KeyManager[] managers, X509Certificate leaf) {
+    }
+
+    /** The keys this JVM has made so far, by number; guarded by itself. */
+    private static final List<Key> MADE = new ArrayList<>();
 
     private final SSLContext server;
     private final X509Certificate leaf;
@@ -32,7 +45,25 @@ public final class SimCertificate {
         this.leaf = leaf;
     }
 
-    public static SimCertificate generate() {
+    /** The certificate with this number (from 0): another number is another key and another certificate. */
+    static SimCertificate of(int number) {
+        Key key;
+        synchronized (MADE) {
+            while (MADE.size() <= number) {
+                MADE.add(generate());
+            }
+            key = MADE.get(number);
+        }
+        try {
+            SSLContext context = SSLContext.getInstance("TLS");
+            context.init(key.managers(), null, null);
+            return new SimCertificate(context, key.leaf());
+        } catch (GeneralSecurityException e) {
+            throw new IllegalStateException("simulator certificate could not be used", e);
+        }
+    }
+
+    private static Key generate() {
         try {
             Path directory = Files.createTempDirectory("rule-change-sim");
             try {
@@ -50,7 +81,7 @@ public final class SimCertificate {
         }
     }
 
-    private static SimCertificate generateIn(Path directory)
+    private static Key generateIn(Path directory)
             throws IOException, GeneralSecurityException, InterruptedException {
         Path pin = Files.writeString(directory.resolve("store.pin"), UUID.randomUUID().toString());
         Path store = directory.resolve("store.p12");
@@ -70,9 +101,7 @@ public final class SimCertificate {
         }
         KeyManagerFactory managers = KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm());
         managers.init(keys, password);
-        SSLContext context = SSLContext.getInstance("TLS");
-        context.init(managers.getKeyManagers(), null, null);
-        return new SimCertificate(context, (X509Certificate) keys.getCertificate("server"));
+        return new Key(managers.getKeyManagers(), (X509Certificate) keys.getCertificate("server"));
     }
 
     SSLContext serverContext() {

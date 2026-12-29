@@ -598,7 +598,7 @@ public final class CheckPointSimulator extends SimulatedManager {
 
     private Answer showRule(SessionState session, Map<String, Object> body) {
         Layer layer = layerNamed(session, body.get("layer"));
-        Entry entry = layer == null ? null : find(view(layer, List.of(session)), String.valueOf(body.get("uid")));
+        Entry entry = layer == null ? null : seen(layer, session, String.valueOf(body.get("uid")));
         if (entry == null) {
             return notFound(body.get("uid"));
         }
@@ -711,7 +711,7 @@ public final class CheckPointSimulator extends SimulatedManager {
     private Answer changeRule(RuleChangeRequestKind kind, SessionState session, Map<String, Object> body) {
         Layer layer = layerNamed(session, body.get("layer"));
         String uid = String.valueOf(body.get("uid"));
-        if (layer == null || find(view(layer, List.of(session)), uid) == null) {
+        if (layer == null || seen(layer, session, uid) == null) {
             return notFound(uid);
         }
         if (lockedByOther(session, uid)) {
@@ -730,7 +730,7 @@ public final class CheckPointSimulator extends SimulatedManager {
             fields.put("enabled", body.get("enabled"));
         }
         change(session, layer.uid(), uid, edit(uid, fields));
-        Map<String, Object> answer = full(session, layer, find(view(layer, List.of(session)), uid));
+        Map<String, Object> answer = full(session, layer, seen(layer, session, uid));
         return ok(warnedChange(uid, answer));
     }
 
@@ -780,7 +780,7 @@ public final class CheckPointSimulator extends SimulatedManager {
         Map<?, ?> position = (Map<?, ?>) body.get("position");
         boolean below = position.containsKey("below");
         String neighbour = String.valueOf(position.get(below ? "below" : "above"));
-        Entry beside = find(view(layer, List.of(session)), neighbour);
+        Entry beside = seen(layer, session, neighbour);
         if (beside == null) {
             return notFound(neighbour);
         }
@@ -849,14 +849,25 @@ public final class CheckPointSimulator extends SimulatedManager {
         return seen;
     }
 
+    /** The one object of {@link #visible} with this UID or {@code null}, without building that map for each reference. */
+    private Map<String, Object> visible(SessionState session, String uid) {
+        for (int i = session.changes.size() - 1; i >= 0; i--) {
+            Change change = session.changes.get(i);
+            if (change.object() != null && change.rule().equals(uid)) {
+                return change.object();
+            }
+        }
+        return objects.get(uid);
+    }
+
     /** As an answer shows an object: the members of a group as objects. */
     private Map<String, Object> shown(SessionState session, String uid) {
-        Map<String, Object> object = visible(session).get(uid);
+        Map<String, Object> object = visible(session, uid);
         if (object == null || !(object.get("members") instanceof List<?> members)) {
             return object;
         }
         Map<String, Object> group = new LinkedHashMap<>(object);
-        group.put("members", members.stream().map(member -> visible(session).get(String.valueOf(member))).toList());
+        group.put("members", members.stream().map(member -> visible(session, String.valueOf(member))).toList());
         return group;
     }
 
@@ -1001,6 +1012,23 @@ public final class CheckPointSimulator extends SimulatedManager {
         return rules;
     }
 
+    /**
+     * The rule as the session sees it in this layer, or {@code null}: what {@link #view} would hold for this UID. Every change
+     * alters only the rule it names, so the other rules of the layer are not copied or changed to find it.
+     */
+    private Entry seen(Layer layer, SessionState session, String uid) {
+        List<Entry> one = new ArrayList<>(1);
+        Entry published = find(layer.published(), uid);
+        if (published != null) {
+            one.add(published.copy());
+        }
+        session.changes.stream()
+                .filter(change -> change.layer().equals(layer.uid()) && change.rule().equals(uid))
+                .sorted(java.util.Comparator.comparingInt(Change::sequence))
+                .forEach(change -> change.apply().accept(one));
+        return find(one, uid);
+    }
+
     private static boolean holds(SessionState session, String rule) {
         return session.locks.contains(rule) || session.changes.stream().anyMatch(change -> change.rule().equals(rule));
     }
@@ -1037,11 +1065,10 @@ public final class CheckPointSimulator extends SimulatedManager {
     }
 
     private String resolve(SessionState session, String uidOrName) {
-        Map<String, Map<String, Object>> seen = visible(session);
-        if (seen.containsKey(uidOrName)) {
+        if (visible(session, uidOrName) != null) {
             return uidOrName;
         }
-        return seen.values().stream().filter(object -> object.get("name").equals(uidOrName))
+        return visible(session).values().stream().filter(object -> object.get("name").equals(uidOrName))
                 .map(object -> String.valueOf(object.get("uid"))).findFirst().orElseGet(() -> resolve(uidOrName));
     }
 
