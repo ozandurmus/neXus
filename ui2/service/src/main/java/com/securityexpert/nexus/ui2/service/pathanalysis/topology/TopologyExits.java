@@ -2,6 +2,7 @@ package com.securityexpert.nexus.ui2.service.pathanalysis.topology;
 
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -40,10 +41,15 @@ public final class TopologyExits {
      * @param totalRoutes       routes over every row (the denominator of each share)
      * @param unplacedRoutes    routes whose next hop lies on no attached network of its unit: not listed, not counted
      * @param unitsWithoutRoutes routing units with no route read, so their exits are UNKNOWN
+     * @param unitsWithoutRoutesByReason {@code unitsWithoutRoutes} split by {@link RouteGaps.UnitReason}
+     * @param unplacedRoutesByReason {@code unplacedRoutes} split by {@link RouteGaps.RouteReason}
      */
-    public record Result(List<Exit> exits, int totalRoutes, int unplacedRoutes, int unitsWithoutRoutes) {
+    public record Result(List<Exit> exits, int totalRoutes, int unplacedRoutes, int unitsWithoutRoutes,
+            List<RouteGaps.Split> unitsWithoutRoutesByReason, List<RouteGaps.Split> unplacedRoutesByReason) {
         public Result {
             exits = List.copyOf(exits);
+            unitsWithoutRoutesByReason = List.copyOf(unitsWithoutRoutesByReason);
+            unplacedRoutesByReason = List.copyOf(unplacedRoutesByReason);
         }
     }
 
@@ -84,6 +90,11 @@ public final class TopologyExits {
         int total = 0;
         int unplaced = 0;
         int withoutRoutes = 0;
+        var unitReasons = new RouteGaps.Tally<>(RouteGaps.UnitReason.class);
+        var routeReasons = new RouteGaps.Tally<>(RouteGaps.RouteReason.class);
+        Map<String, Boolean> hasNetwork = new HashMap<>();
+        Set<String> withNetwork = new TreeSet<>();
+        g.segments().stream().filter(s -> s.network().isPresent()).forEach(s -> withNetwork.add(s.segmentId()));
         for (TopologyGraph.Node node : g.nodes()) {
             // Counts are about firewalls; a switch or fabric node only holds next hops here.
             if (node.kind() == TopologyGraph.NodeKind.CLOUD || node.kind().routingOnly()) {
@@ -91,6 +102,7 @@ public final class TopologyExits {
             }
             if (node.routes().isEmpty()) {
                 withoutRoutes++;
+                unitReasons.add(RouteGaps.unitReason(g, node.nodeId()), node.nodeId());
                 continue;
             }
             String firewall = node.clusterMemberRef().orElseGet(() -> node.members().stream()
@@ -109,6 +121,9 @@ public final class TopologyExits {
                 } else {
                     if (hop instanceof TopologyGraph.NextHop.Unreachable) {
                         unplaced++;
+                        routeReasons.add(RouteGaps.routeReason(g, node.nodeId(), route,
+                                id -> hasNetwork.computeIfAbsent(id, n -> g.attachmentsOf(n).stream()
+                                        .anyMatch(a -> withNetwork.contains(a.segmentId())))), node.nodeId());
                     }
                     continue;
                 }
@@ -137,7 +152,7 @@ public final class TopologyExits {
                 .thenComparing(e -> !e.defaultRoute())
                 .thenComparingLong(e -> Ipv4Prefix.parseHost(e.address()).orElseThrow().host())
                 .thenComparing(e -> e.network().map(Ipv4Prefix::toString).orElse("")));
-        return new Result(exits, total, unplaced, withoutRoutes);
+        return new Result(exits, total, unplaced, withoutRoutes, unitReasons.splits(), routeReasons.splits());
     }
 
     private static boolean isDefault(InventoryRoute route) {

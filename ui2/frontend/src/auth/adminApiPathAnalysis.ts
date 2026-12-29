@@ -434,10 +434,20 @@ export interface TopologyMapCounts {
   readonly exits: number;
   readonly units_without_routes: number;
   readonly unplaced_routes: number;
+  /** The two totals above split by reason; absent from an older server. */
+  readonly units_without_routes_by_reason?: readonly TopologyReasonCount[];
+  readonly unplaced_routes_by_reason?: readonly TopologyReasonCount[];
   readonly units_without_collected_at: number;
   readonly oldest_collected_at: string | null;
   /** Only when load balancers are part of the map (server setting). */
   readonly load_balancers?: TopologyLoadBalancerCounts;
+}
+/** One reason's share of a total: `count` of it, over `units` units, of which at most 20 are listed in `node_ids`. */
+export interface TopologyReasonCount {
+  readonly reason_code: string;
+  readonly count: number;
+  readonly units: number;
+  readonly node_ids: readonly string[];
 }
 export interface TopologyLoadBalancerCounts {
   readonly entered: number;

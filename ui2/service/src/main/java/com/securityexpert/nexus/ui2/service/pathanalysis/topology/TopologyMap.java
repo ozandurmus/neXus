@@ -37,6 +37,7 @@ public final class TopologyMap {
      */
     public record Result(List<TopologyGraph.Node> units, List<Network> networks, List<TopologyGraph.Attachment> links,
             List<TopologyExits.Exit> exits, Limits totals, int unitsWithoutRoutes, int unplacedRoutes,
+            List<RouteGaps.Split> unitsWithoutRoutesByReason, List<RouteGaps.Split> unplacedRoutesByReason,
             int unitsWithoutCollectedAt, Optional<Instant> oldestCollectedAt) {
     }
 
@@ -95,7 +96,8 @@ public final class TopologyMap {
         allUnits.forEach(n -> oldest(n).ifPresent(at -> readAt.put(n.nodeId(), at)));
         return new Result(units, networks, List.copyOf(links), exits,
                 new Limits(allUnits.size(), totalNetworks, totalLinks, found.exits().size()),
-                found.unitsWithoutRoutes(), found.unplacedRoutes(), allUnits.size() - readAt.size(),
+                found.unitsWithoutRoutes(), found.unplacedRoutes(), found.unitsWithoutRoutesByReason(),
+                found.unplacedRoutesByReason(), allUnits.size() - readAt.size(),
                 readAt.values().stream().min(Comparator.naturalOrder()));
     }
 

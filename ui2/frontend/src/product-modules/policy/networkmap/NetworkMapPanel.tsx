@@ -6,7 +6,9 @@ import Stack from "@mui/material/Stack";
 import TextField from "@mui/material/TextField";
 import Typography from "@mui/material/Typography";
 
-import { getTopologyMap, type TopologyLoadBalancerCounts, type TopologyMapResponse, type TopologyMiddle } from "../../../auth/adminApi";
+import {
+  getTopologyMap, type TopologyLoadBalancerCounts, type TopologyMapResponse, type TopologyMiddle, type TopologyReasonCount,
+} from "../../../auth/adminApi";
 import { LabelFilter, passesLabelFilter, useApprovedLabels, useLabelFilter } from "../../../shared-domain/LabelFilter";
 import { M3Button } from "../../../ui-kit/M3Widgets";
 import { vendorLabel } from "../../../ui-kit/presenters";
@@ -79,14 +81,56 @@ function loadBalancerLines(lb: TopologyLoadBalancerCounts): string[] {
   return lines;
 }
 
+const NO_ROUTE_REASON_WORDS: Readonly<Record<string, string>> = {
+  NO_ROUTE_READ: "no route in any stored read",
+  NO_ROUTE_FOR_CONTEXT: "no route read for this context (other contexts have routes)",
+  ROUTES_IN_OTHER_TABLE: "routes stored only in another routing table",
+  ACTIVE_MEMBER_NOT_PROVEN: "active cluster member not proven (routes are stored)",
+  ROUTES_ON_OTHER_MEMBER: "routes stored only for the other cluster member",
+  UNKNOWN: "reason UNKNOWN",
+};
+const UNPLACED_REASON_WORDS: Readonly<Record<string, string>> = {
+  NEXT_HOP_NOT_IPV4: "next hop is not an IPv4 address",
+  MEMBER_ADDRESS_NOT_ATTACHED: "next hop only on a cluster member's own address, not a virtual address",
+  NETWORK_ON_OTHER_CONTEXT: "next hop on a network of another context or virtual router",
+  INTERFACE_WITHOUT_VIRTUAL_ROUTER: "next hop on an interface with no virtual router recorded",
+  INTERFACE_PREFIX_UNKNOWN: "prefix of the interface address unknown",
+  INTERFACE_ADDRESS_NOT_READ: "interface address not read",
+  NO_ATTACHED_NETWORK: "unit has no attached network",
+  NEXT_HOP_OUTSIDE_NETWORKS: "next hop in no connected network of the unit",
+  UNKNOWN: "reason UNKNOWN",
+};
+
+/** One total split by reason, one plain "reason: n" line each; nothing when the server does not say. */
+function reasonLines(rows: readonly TopologyReasonCount[] | undefined, words: Readonly<Record<string, string>>): string[] {
+  return (rows ?? []).map((r) => `${words[r.reason_code] ?? r.reason_code}: ${r.count}`);
+}
+
+/** The gap lines with each total's split by reason under it. The split lines are parts of a gap, not gaps of their own. */
+export function detailedGapLines(data: TopologyMapResponse): string[] {
+  const c = data.counts;
+  return gapLines(data).flatMap((line) => {
+    if (c?.units_without_routes && line === unitsWithoutRoutesLine(c.units_without_routes)) {
+      return [line, ...reasonLines(c.units_without_routes_by_reason, NO_ROUTE_REASON_WORDS)];
+    }
+    if (c?.unplaced_routes && line === unplacedRoutesLine(c.unplaced_routes)) {
+      return [line, ...reasonLines(c.unplaced_routes_by_reason, UNPLACED_REASON_WORDS)];
+    }
+    return [line];
+  });
+}
+
+const unitsWithoutRoutesLine = (n: number) => `${plural(n, "unit")} with no route read: where its paths leave is UNKNOWN.`;
+const unplacedRoutesLine = (n: number) => `${plural(n, "route")} with a next hop on no attached network: not drawn.`;
+
 /** What the snapshot could not say: each line is an absence, never counted as fine. */
 export function gapLines(data: TopologyMapResponse): string[] {
   const c = data.counts;
   const cut = data.cut;
   const lines: string[] = [];
   if (c?.devices_without_inventory) lines.push(`${plural(c.devices_without_inventory, "device")} with no inventory read: its links are UNKNOWN.`);
-  if (c?.units_without_routes) lines.push(`${plural(c.units_without_routes, "unit")} with no route read: where its paths leave is UNKNOWN.`);
-  if (c?.unplaced_routes) lines.push(`${plural(c.unplaced_routes, "route")} with a next hop on no attached network: not drawn.`);
+  if (c?.units_without_routes) lines.push(unitsWithoutRoutesLine(c.units_without_routes));
+  if (c?.unplaced_routes) lines.push(unplacedRoutesLine(c.unplaced_routes));
   if (c?.units_without_collected_at) lines.push(`${plural(c.units_without_collected_at, "unit")} with an unknown data age.`);
   if (c?.load_balancers) lines.push(...loadBalancerLines(c.load_balancers));
   if (cut && (cut.units || cut.networks || cut.links || cut.exits)) {
@@ -328,7 +372,7 @@ function BuiltMap({ data, reload }: { readonly data: TopologyMapResponse; readon
   const groupOpen = toggled?.key === groupKey ? toggled.open : closed.length > 0 && (foundClosed || filtered);
 
   const filtersOn = vendors.length + typeFilter.length + labelValues.length;
-  const countsFull = [countsLine(data), ...gapLines(data), data.built_at ? `Built ${formatStamp(data.built_at)}` : null].filter(Boolean).join("\n");
+  const countsFull = [countsLine(data), ...detailedGapLines(data), data.built_at ? `Built ${formatStamp(data.built_at)}` : null].filter(Boolean).join("\n");
 
   return (
     <Stack spacing={1} data-testid="network-map">

@@ -48,6 +48,8 @@ public final class TopologyGraph {
     private final Map<SegmentNode, Set<SegmentNode>> pathNeighbours;
     /** Empty when the load balancer setting is off. */
     private final Optional<LoadBalancers> loadBalancers;
+    /** Per firewall unit, what the build saw that explains a missing or unplaced route; read by the map's counts only. */
+    private Map<String, RouteGaps.Evidence> routeEvidence = Map.of();
 
     /**
      * A cluster member's own address on one of a unit's interfaces. Not an attachment: a Check Point cluster is reached
@@ -297,6 +299,19 @@ public final class TopologyGraph {
         this.resolver = new NextHopResolver(this.nodes, this.segments, this.attachments, this.disputedAddresses);
     }
 
+    /** The same graph with the route evidence; set last by the builder, before the graph is handed out. */
+    TopologyGraph withRouteEvidence(Map<String, RouteGaps.Evidence> evidence) {
+        TopologyGraph g = new TopologyGraph(snapshotId, builtAt, nodes, segments, attachments, conflicts, overrides,
+                nextHops, counts, fingerprints, disputedAddresses, standbyGateways, fabricPolicies, memberAddresses,
+                disputedClaims, passiveNodes, heldApart, loadBalancers);
+        g.routeEvidence = Map.copyOf(evidence);
+        return g;
+    }
+
+    Optional<RouteGaps.Evidence> routeEvidence(String nodeId) {
+        return Optional.ofNullable(routeEvidence.get(nodeId));
+    }
+
     /** The same graph with the cluster members' own addresses by node id. */
     public TopologyGraph withMemberAddresses(Map<String, List<MemberAddress>> addresses) {
         return new TopologyGraph(snapshotId, builtAt, nodes, segments, attachments, conflicts, overrides, nextHops, counts,
@@ -316,9 +331,11 @@ public final class TopologyGraph {
      * and nothing that is drawn changes: only {@link #resolvePathNextHop} and the path engine read the mark.
      */
     public TopologyGraph withPassiveSite(Set<String> nameParts) {
-        return new TopologyGraph(snapshotId, builtAt, nodes, segments, attachments, conflicts, overrides, nextHops, counts,
-                fingerprints, disputedAddresses, standbyGateways, fabricPolicies, memberAddresses, disputedClaims,
-                PassiveSite.nodesOf(nodes, nameParts), heldApart, loadBalancers);
+        TopologyGraph marked = new TopologyGraph(snapshotId, builtAt, nodes, segments, attachments, conflicts, overrides,
+                nextHops, counts, fingerprints, disputedAddresses, standbyGateways, fabricPolicies, memberAddresses,
+                disputedClaims, PassiveSite.nodesOf(nodes, nameParts), heldApart, loadBalancers);
+        marked.routeEvidence = routeEvidence;
+        return marked;
     }
 
     /** The same graph with the fabric joins that duplicate addresses refused. */
