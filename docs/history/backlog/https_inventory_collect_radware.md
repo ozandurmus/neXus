@@ -17,3 +17,5 @@ Target (full): docs/design/RADWARE_CYBER_CONTROLLER_BACKUP_API_GATE_ENTRIES.md
 2026-11-14 backlog truth: still open (P3, size M). Today: Controller and DefensePro basic facts work; interfaces and policies of DefensePro still unread. Evidence: Controller+DefensePro-via-list built (6ba0904e, 9f0a5299, validated 09-25); DefensePro interfaces/routes/policy reads never approved/gated
 
 2026-12-24 backlog truth: waits for PO decision. DefensePro reads need gate approval.
+
+2026-12-29 backlog truth audit: PARTLY. Missing: DefensePro interface, route and policy reads are not gated. On main: commits 6ba0904e14, 9f0a52999c; HttpsVendorExecutorTest. See docs/reference/BACKLOG_TRUTH_AUDIT_2026_12_29.md.

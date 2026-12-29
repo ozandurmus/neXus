@@ -130,3 +130,5 @@ Zone Matrix MatrixTab & CellDetail (contract 4.2): added collapsible 'Add the po
 2026-12-18 (target pointer cleanup for GOV.ORCH.9 budget; full earlier target string preserved verbatim): Council 2026-11-13; bank inputs pending; step 6a builder 287515a6, step 7a 0fd6a834, step 7c negated IPv4 cells e4e2e13e, step 7d Check Point ICMP services 4fe67ab8, zone definition gaps V276 9b014152, ZM-01 report V277 b24e3910, ZM-39 heap ceiling V278 9bd3ff31, evaluator oracle b911aa07 (automated only); real-env checklist DRAFT (b855719f)
 
 2026-12-24 backlog truth: waits for bank input. Bank inputs, the exception record amendment and the PO acceptance run.
+
+2026-12-29 backlog truth audit: code is on main; left are the open sub-items. The Evaluate tab still words ASA and FortiGate sources as not evaluated (EvaluateTab.tsx), which is out of date since AFD-3. See docs/reference/BACKLOG_TRUTH_AUDIT_2026_12_29.md.

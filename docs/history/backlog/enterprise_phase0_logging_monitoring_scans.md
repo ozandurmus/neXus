@@ -17,3 +17,5 @@ status: planned · target: ENTERPRISE_STACK_ALIGNMENT 0.1, 0.3-0.6
 2026-11-29 epic split (PO 2026-11-29): not split, on PO hold; no children added.
 
 2026-12-24 backlog truth: waits for PO decision. On PO hold (2026-11-29); the question pack also needs bank input.
+
+2026-12-29 backlog truth audit: PARTLY. Missing: Question pack, trace propagation, one secrets provider, host scan mapping; on PO hold. On main: JsonLogFormatter, CorrelationIdFilter, HealthController; .github/workflows/codeql.yml. See docs/reference/BACKLOG_TRUTH_AUDIT_2026_12_29.md.

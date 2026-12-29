@@ -60,3 +60,5 @@ Open for the PO: real-environment validation of slices 1-3 is the PO's own run (
 2026-12-18 (target pointer cleanup for GOV.ORCH.9 budget; full earlier target string preserved verbatim): PO decision record 2026-09-22 (automation...; Slice 1 (V251, f141bb2b), slice 2 (V258, 084c89d7) and slice 3 run-end notifications (V266, 8420aaf1) on main; create-dialog mail-on-failure and cron checks 77fcb654, notifier PostgreSQL tests 3163afa7; run repository PostgreSQL proof 8de7abf8 and checklist scripts offline proof a5faa4cf (automated only); not real-env validated. Real-env checklist DRAFT (cbc1713c).
 
 2026-12-24 backlog truth: waits for device access. PO real-environment run of slices 1-3; the give-up/alert policy for a failing artefact delete is still undecided.
+
+2026-12-29 backlog truth audit: PARTLY. Missing: PowerShell scripts are refused (no pinned offline package); the real-environment run is open. On main: commits f141bb2b, 084c89d7; ScriptExecutionContractPinsTest. See docs/reference/BACKLOG_TRUTH_AUDIT_2026_12_29.md.

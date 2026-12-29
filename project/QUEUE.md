@@ -1,5 +1,5 @@
 # Project queue (generated — do not edit; run: py tools/delivery/project_queue.py render)
-Build: NXS-LOCAL-0427 · Track: PCP.x · Generated: 2026-12-29T10:57:05Z
+Build: NXS-LOCAL-0427 · Track: PCP.x · Generated: 2026-12-29T13:19:35Z
 
 ## Now
 - NXS-LOCAL-0427 — Policy Insights for Palo Alto in the read-only list and detail, ASA/FortiGate lookup and hygiene oracle tests, zone matrix evaluator oracle, Reports CLI parity, Script Execution repository PostgreSQL proof, aiview sweeps, log detection root cause G980 (automated_validated)
@@ -56,7 +56,6 @@ Build: NXS-LOCAL-0427 · Track: PCP.x · Generated: 2026-12-29T10:57:05Z
 - P1/planned script_execution_module__real_env_run
 - P1/planned system_log_template_census_run
 - P1/planned tdb_recurring_204184638631
-- P1/planned tdb_recurring_20aba4cb9a2d
 - P1/planned tdb_recurring_4c102c597ebe
 - P1/planned tdb_recurring_65e8bf1f0b8c
 - P1/planned tdb_recurring_d55ac86ead71
@@ -69,7 +68,6 @@ Build: NXS-LOCAL-0427 · Track: PCP.x · Generated: 2026-12-29T10:57:05Z
 - P1/planned zone_matrix_delivery__real_env_checklist
 - P1/planned zone_matrix_step_4b2__scale_run
 - P2/in_progress aiview_masked_readonly_admin
-- P2/in_progress policy_insights_p2
 - P2/in_progress static_route_add_delete
 - P2/in_progress ui2_database_roles_and_data_ownership
 - P2/planned analysis_container
@@ -126,7 +124,6 @@ Build: NXS-LOCAL-0427 · Track: PCP.x · Generated: 2026-12-29T10:57:05Z
 - P3/planned preview_golden_database_rollout
 - P3/planned radware_cc_identity_and_defensepro_reads
 - P3/planned scks_relations_integration
-- P3/planned script_run_launcher_stdout_race
 - P3/planned trivy_cache_pvc_enable_attended
 - P3/planned waf_fortiweb_capability_scope_and_measurement
 - P4/planned TDB-P4

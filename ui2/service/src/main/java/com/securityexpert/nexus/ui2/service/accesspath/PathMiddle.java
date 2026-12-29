@@ -45,7 +45,8 @@ import com.securityexpert.nexus.ui2.service.pathanalysis.topology.TopologyInput;
  *   <li>The address a middle device holds is the next hop of the firewall's longest-prefix route, to the pair's
  *       destination ("onward") or back to its source ("return"). Several candidate units must agree on it.</li>
  *   <li>A device read that holds the address wins over records. Switches or routers that hold one gateway group and
- *       virtual address are one device. An address that two unrelated read devices hold has no holder. A device of the
+ *       virtual address are one device. An address that two unrelated read devices hold has no holder, unless exactly one
+ *       of them can be where the firewalls that send to it are ({@code heldBySite}). A device of the
  *       records and a read device are one when the records give the former an address the latter holds, or when both have the same kind and
  *       the same set of member names, their sites do not contradict, and only one read device has that set. Two read
  *       devices are never joined by name, nor is a part of a name set.</li>
@@ -60,8 +61,9 @@ import com.securityexpert.nexus.ui2.service.pathanalysis.topology.TopologyInput;
  *   <li>A standby copy does not answer for a firewall it copies.</li>
  *   <li>A read device also <em>stands in a network</em> ({@code stand}): a network of its own interface or self
  *       addresses that equals or lies in one a firewall hangs on, whether or not anybody sends to it. Where the piece and
- *       site rules leave more than one segment, it is attached to none. Its default next hop links it to what holds that
- *       address. Two load balancers with one floating self address on one network are one object. {@code coverage} counts
+ *       site rules leave more than one segment, it is attached to none; a segment of standby copies only is not another
+ *       one. Its default next hop links it to what holds that
+ *       address (a load balancer also to a firewall on a network it does not stand in, by the rule below). Two load balancers with one floating self address on one network are one object. {@code coverage} counts
  *       every read device as drawn or, with one closed reason, not drawn.</li>
  *   <li>A read load balancer attached to no network of the map is attached to what holds its default next hop on its own
  *       network ({@code byDefaultGateway}): a firewall unit, or a read switch or ACI fabric, which is then drawn. Not
@@ -555,16 +557,49 @@ final class PathMiddle {
         });
     }
 
+    /** A read device and the pieces whose next hop address it holds. */
+    private record Claim(ReadObject object, List<Piece> pieces) {
+    }
+
+    /**
+     * Which of several unrelated devices that hold one address holds it for each piece: the only one that can be where the
+     * firewalls of the piece are, when it is known to be there and every other one is known to be elsewhere. Every piece
+     * must get one, and the pieces of one device must not contradict each other; else nothing is decided. A network the
+     * IPAM puts in one location tells no holder apart, as each of them has an address in it.
+     */
+    private static Optional<List<Claim>> heldBySite(List<Piece> pieces, List<ReadObject> holders,
+            Map<Integer, Map<Long, Set<String>>> blocks) {
+        Map<ReadObject, List<Piece>> out = new LinkedHashMap<>();
+        for (Piece piece : pieces) {
+            if (piece.apart != null || piece.sites.isEmpty()
+                    || piece.segment.network().flatMap(n -> location(blocks, n)).isPresent()) {
+                return Optional.empty();
+            }
+            List<ReadObject> can = holders.stream().filter(o -> compatible(o.sites, piece.sites)).toList();
+            // A device of unknown place cannot be ruled out, and it is no answer by itself either.
+            if (can.size() != 1 || can.get(0).sites.isEmpty()) {
+                return Optional.empty();
+            }
+            out.computeIfAbsent(can.get(0), k -> new ArrayList<>()).add(piece);
+        }
+        if (out.values().stream().anyMatch(of -> of.stream()
+                .anyMatch(a -> of.stream().anyMatch(b -> !compatible(a.sites, b.sites))))) {
+            return Optional.empty();
+        }
+        return Optional.of(out.entrySet().stream().map(e -> new Claim(e.getKey(), e.getValue())).toList());
+    }
+
     /**
      * Gives each piece the read device that holds its address, and returns the devices of the records that the records
      * give such an address, with the read devices concerned: those are one object. A network that pieces are kept apart
      * on, or whose pieces lie in sites that contradict, names no piece the device could be on.
      */
-    private static Map<DeviceDraft, Set<DeviceDraft>> assignReads(Map<Net, List<Piece>> nets, Map<Net, ReadObject> holder,
+    private static Map<DeviceDraft, Set<DeviceDraft>> assignReads(List<Claim> held,
             Map<ReadObject, DeviceDraft> readDrafts, Map<String, DeviceDraft> byHop, Map<String, String> boxOfNode) {
         Map<DeviceDraft, Set<DeviceDraft>> claims = new LinkedHashMap<>();
-        holder.forEach((net, object) -> {
-            List<Piece> fit = nets.get(net).stream()
+        held.forEach(claim -> {
+            ReadObject object = claim.object();
+            List<Piece> fit = claim.pieces().stream()
                     .filter(p -> p.apart == null && compatible(object.sites, p.sites)).toList();
             if (fit.isEmpty() || fit.stream().anyMatch(a -> fit.stream().anyMatch(b -> !compatible(a.sites, b.sites)))) {
                 return;
@@ -656,6 +691,8 @@ final class PathMiddle {
         private final Map<String, TopologyGraph.Segment> segments = new TreeMap<>();
         /** Segment id -> address held on it -> the firewall nodes that hold it. */
         private final Map<String, Map<String, Set<String>>> held = new HashMap<>();
+        /** Segment id -> the firewall nodes that hang on it, with or without an address. */
+        private final Map<String, Set<String>> hanging = new HashMap<>();
 
         private Networks(TopologyGraph graph, Map<String, TopologyGraph.Segment> all) {
             Set<String> firewalls = new TreeSet<>();
@@ -669,6 +706,7 @@ final class PathMiddle {
                     continue;
                 }
                 segments.put(segment.segmentId(), segment);
+                hanging.computeIfAbsent(segment.segmentId(), k -> new TreeSet<>()).add(a.nodeId());
                 Map<String, Set<String>> on = held.computeIfAbsent(segment.segmentId(), k -> new TreeMap<>());
                 Stream.concat(hosts(a.address().stream()).stream(), hosts(graph.memberAddresses(a.nodeId()).stream()
                         .map(TopologyGraph.MemberAddress::address).filter(address -> within(segment, address))).stream())
@@ -687,6 +725,23 @@ final class PathMiddle {
         /** Whether a firewall holds one of these addresses there: then the device's equal network is another one. */
         private boolean holdsOneOf(TopologyGraph.Segment segment, List<MiddleReadSource.Held> addresses) {
             return addresses.stream().anyMatch(h -> held.get(segment.segmentId()).containsKey(h.address().hostText()));
+        }
+
+        /**
+         * Without the segments on which only standby copies of firewalls of another of these segments hang: those are the
+         * same network again, not a second place. All of them when nothing else would be left.
+         */
+        private List<TopologyGraph.Segment> withoutCopyOnly(List<TopologyGraph.Segment> found,
+                Map<String, String> boxOfNode, Map<String, String> copies) {
+            Map<String, Set<String>> boxes = new HashMap<>();
+            found.forEach(s -> hanging.get(s.segmentId()).forEach(node -> boxes
+                    .computeIfAbsent(s.segmentId(), k -> new TreeSet<>()).add(boxOfNode.getOrDefault(node, node))));
+            List<TopologyGraph.Segment> own = found.stream()
+                    .filter(s -> !boxes.get(s.segmentId()).stream().allMatch(box -> copies.containsKey(box)
+                            && found.stream().anyMatch(other -> other != s
+                                    && boxes.get(other.segmentId()).contains(copies.get(box)))))
+                    .toList();
+            return own.isEmpty() ? found : own;
         }
 
         /** The segments of the most specific network that equals or holds this one. */
@@ -817,8 +872,8 @@ final class PathMiddle {
      * device's own address is another network. Several segments left: none.
      */
     private static void stand(List<ReadObject> objects, Networks networks, Map<Net, List<Piece>> nets,
-            Map<ReadObject, DeviceDraft> readDrafts, Map<String, String> siteOfNode,
-            Map<Integer, Map<Long, Set<String>>> blocks) {
+            Map<ReadObject, DeviceDraft> readDrafts, Map<String, String> boxOfNode, Map<String, String> copies,
+            Map<String, String> siteOfNode, Map<Integer, Map<Long, Set<String>>> blocks) {
         Map<DeviceDraft, Set<String>> assigned = new HashMap<>();
         nets.values().forEach(pieces -> pieces.stream().filter(p -> p.read != null)
                 .forEach(p -> assigned.computeIfAbsent(p.read, k -> new TreeSet<>()).add(p.key.segmentId())));
@@ -833,6 +888,7 @@ final class PathMiddle {
                             .filter(c -> compatible(object.sites, networks.firewallSites(c, siteOfNode)))
                             .filter(c -> !networks.holdsOneOf(c, addresses))
                             .toList();
+                    placed = networks.withoutCopyOnly(placed, boxOfNode, copies);
                     if (placed.size() > 1) {
                         object.ambiguous = true;
                         return;
@@ -888,13 +944,7 @@ final class PathMiddle {
             objects.stream().filter(o -> SWITCHING.contains(o.kind))
                     .filter(o -> o.holds(host, network) && compatible(balancer.sites, o.sites))
                     .forEach(devices::add);
-            networks.segments.values().stream()
-                    .filter(segment -> segment.network().equals(network)
-                            && compatible(balancer.sites, networks.firewallSites(segment, siteOfNode))
-                            && !networks.holdsOneOf(segment, ownNetworks(balancer).get(network.get())))
-                    .forEach(segment -> networks.held.get(segment.segmentId()).getOrDefault(address, Set.of())
-                            .forEach(node -> byBox.merge(boxOfNode.get(node), node,
-                                    (a, b) -> a.compareTo(b) <= 0 ? a : b)));
+            firewallsAt(address, network.get(), balancer, networks, boxOfNode, siteOfNode, byBox);
         });
         if (addresses.isEmpty()) {
             return Optional.empty();
@@ -904,6 +954,46 @@ final class PathMiddle {
         return Optional.of(new ByGateway(holders == 1 ? devices.stream().findFirst().orElse(null) : null,
                 holders == 1 ? byBox.values().stream().findFirst().orElse(null) : null, addresses, met,
                 holders == 1 ? null : holders == 0 ? DEFAULT_GATEWAY_NOT_READ : AMBIGUOUS_NETWORK));
+    }
+
+    /**
+     * Adds, by box, the firewall units that hold the address on a segment of the load balancer's own network: by the same
+     * site and own-address rules as for standing there.
+     */
+    private static void firewallsAt(String address, Ipv4Prefix network, ReadObject balancer, Networks networks,
+            Map<String, String> boxOfNode, Map<String, String> siteOfNode, Map<String, String> byBox) {
+        List<MiddleReadSource.Held> own = ownNetworks(balancer).get(network);
+        networks.segments.values().stream()
+                .filter(segment -> segment.network().filter(network::equals).isPresent()
+                        && compatible(balancer.sites, networks.firewallSites(segment, siteOfNode))
+                        && !networks.holdsOneOf(segment, own))
+                .forEach(segment -> networks.held.get(segment.segmentId()).getOrDefault(address, Set.of())
+                        .forEach(node -> byBox.merge(boxOfNode.get(node), node,
+                                (a, b) -> a.compareTo(b) <= 0 ? a : b)));
+    }
+
+    /**
+     * The firewall that holds the default next hop of a load balancer on a network of its own that it does not stand in (a
+     * network found in several places: that address says which), by the rule of {@code byDefaultGateway} for that one
+     * address. A device read that holds it too, or not exactly one firewall: null.
+     */
+    private static String firewallBeyondStands(String address, ReadObject balancer, List<ReadObject> objects,
+            Networks networks, Map<String, String> boxOfNode, Map<String, String> copies,
+            Map<String, String> siteOfNode) {
+        long host = Ipv4Prefix.parseHost(address).orElseThrow().host();
+        if (balancer.stands.stream().anyMatch(s -> s.network().contains(host))) {
+            return null;
+        }
+        Optional<Ipv4Prefix> network = ownNetworks(balancer).keySet().stream().filter(n -> n.contains(host))
+                .max(Comparator.comparingInt(Ipv4Prefix::length));
+        if (network.isEmpty() || objects.stream().anyMatch(o -> o != balancer && o.holds(host, network)
+                && compatible(balancer.sites, o.sites))) {
+            return null;
+        }
+        Map<String, String> byBox = new TreeMap<>();
+        firewallsAt(address, network.get(), balancer, networks, boxOfNode, siteOfNode, byBox);
+        byBox.keySet().removeIf(box -> copies.containsKey(box) && byBox.containsKey(copies.get(box)));
+        return byBox.size() == 1 ? byBox.values().iterator().next() : null;
     }
 
     /**
@@ -1206,7 +1296,7 @@ final class PathMiddle {
 
         // Who holds each address by the devices' own word.
         List<ReadObject> objects = readObjects(reads, blocks);
-        Map<Net, ReadObject> holder = new LinkedHashMap<>();
+        List<Claim> claimed = new ArrayList<>();
         Map<Net, List<ReadObject>> contested = new LinkedHashMap<>();
         nets.forEach((net, pieces) -> {
             if (!net.only().isEmpty()) {
@@ -1216,15 +1306,15 @@ final class PathMiddle {
             Optional<Ipv4Prefix> network = pieces.get(0).segment.network();
             List<ReadObject> of = objects.stream().filter(o -> o.holds(host, network)).toList();
             if (of.size() == 1) {
-                holder.put(net, of.get(0));
+                claimed.add(new Claim(of.get(0), pieces));
             } else if (of.size() > 1) {
-                contested.put(net, of);
+                heldBySite(pieces, of, blocks).ifPresentOrElse(claimed::addAll, () -> contested.put(net, of));
             }
         });
         Map<ReadObject, DeviceDraft> readDrafts = new HashMap<>();
-        merge(assignReads(nets, holder, readDrafts, byHop, boxOfNode), byHop);
+        merge(assignReads(claimed, readDrafts, byHop, boxOfNode), byHop);
         Networks networks = new Networks(graph, segments);
-        stand(objects, networks, nets, readDrafts, siteOfNode, blocks);
+        stand(objects, networks, nets, readDrafts, boxOfNode, copies, siteOfNode, blocks);
         // Load balancers in no network of the map. Before names are joined: a holder drawn for one is then one object
         // with the records' device of its names.
         Set<DeviceDraft> onPieces = new LinkedHashSet<>();
@@ -1488,10 +1578,12 @@ final class PathMiddle {
                         }
                         ByGateway found = byGateway.get(d.read);
                         // What attached it is what holds that address.
-                        String holderId = found != null && found.attached() && found.addresses().contains(address)
+                        String known = found != null && found.attached() && found.addresses().contains(address)
                                 ? found.holder() == null ? found.nodeId() : deviceIds.get(readDrafts.get(found.holder()))
                                 : holderOf(address, d.read, networks, readDrafts, deviceIds, gatewayIds, boxOfNode,
                                         copies);
+                        String holderId = known != null || !hop.getValue() || !LOAD_BALANCER.equals(d.read.kind) ? known
+                                : firewallBeyondStands(address, d.read, objects, networks, boxOfNode, copies, siteOfNode);
                         nextHops.add(new NextHopOf(id, address, holderId, hop.getValue()));
                         if (hop.getValue() && holderId != null && !holderId.equals(id)
                                 && linked.add(new TreeSet<>(List.of(id, holderId)))) {

@@ -40,3 +40,5 @@ Open for the PO: may a cutover segment store IPv6 blocks? Today segment input re
 2026-11-30: past-tense action words and the IPv4-only segment block wording; PO 2026-11-30 15:10 B8, B16; automated validation only
 
 2026-12-24 backlog truth: waits for bank input. Bank inputs, the PO segment run and the 2a amendment freeze.
+
+2026-12-29 backlog truth audit: PARTLY. Missing: Step 2a watch storage, routes and marker attribution (sub-items below) are not built; they wait for the freeze of `docs/design/ACI_CUTOVER_WATCH_AMENDMENT_2026_11_30.md`. On main: commit 3ea02652; V217__cutover_assessment.sql; CutoverAssessmentOracleTest. See docs/reference/BACKLOG_TRUTH_AUDIT_2026_12_29.md.

@@ -13,3 +13,5 @@ Target (full): docs/design/ASTRA_BACKUP_ENGINE_ARCHITECTURE_REVIEW.md; PO decisi
 2026-11-14 backlog truth: still open (P2, size L). Today: Backup vault and device credentials still live in worker/service processes. Evidence: Contract still DRAFT (UI2_BACKUP_PLANE_SEPARATION_CONTRACT.md); no backup deployment in deploy/ui2
 
 2026-12-24 backlog truth: waits for PO decision. Contract is DRAFT with five open decisions; freeze needed.
+
+2026-12-29 backlog truth audit: PARTLY. Missing: No own port or artefact volume and no security re-review (separation contract is DRAFT). On main: deploy/ui2/53-backup-deployment.yaml (own pod). See docs/reference/BACKLOG_TRUTH_AUDIT_2026_12_29.md.

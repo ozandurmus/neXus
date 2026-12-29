@@ -13,3 +13,5 @@ Slice 1 shipped 26330958: UI2_AIVIEW_READONLY_ADMIN switch, default off, three m
 2026-12-18 (target pointer cleanup for GOV.ORCH.9 budget; full earlier target string preserved verbatim): Slice 1 on main behind UI2_AIVIEW_READONLY_ADMIN, default off (26330958).
 
 2026-12-24 backlog truth: waits for PO decision. Slice 1 is behind a default-off switch; the next scope (RBAC grant and its record) is the PO's.
+
+2026-12-29 backlog truth audit: PARTLY. Missing: Principal masking on admin reads, seven admin-area grants and the decision record (design is DRAFT). On main: commit 263309586f; AiviewReadonlyAdminFlagTest (switch off). See docs/reference/BACKLOG_TRUTH_AUDIT_2026_12_29.md.

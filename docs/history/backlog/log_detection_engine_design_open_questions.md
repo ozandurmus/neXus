@@ -18,3 +18,5 @@ Per-device suppression and the cohort suppression scope: shipped, lanes G1430 an
 Findings timeline: shipped, lanes G1155 and G1159 (follows the suppression toggle, 0f5b99cc)
 
 2026-12-24 backlog truth: waits for PO decision. Later phases follow the shadow review.
+
+2026-12-29 backlog truth audit: PARTLY. Missing: Boot-burst detector, HA-role window and segments; the order follows the shadow review. On main: docs/design/LOG_DETECTION_ENGINE_DESIGN_2026_11_24.md; LogDetectionServiceTest. See docs/reference/BACKLOG_TRUTH_AUDIT_2026_12_29.md.
