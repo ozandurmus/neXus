@@ -13,12 +13,10 @@ import java.net.ServerSocket;
 import java.net.Socket;
 import java.net.SocketTimeoutException;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Path;
 import java.time.Duration;
 import java.util.Optional;
 
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.io.TempDir;
 
 import com.securityexpert.nexus.ui2.persistence.diagnostic.GenericDeviceConnectionRepository.Result;
 
@@ -76,8 +74,8 @@ class GenericDeviceProbeTest {
     }
 
     @Test
-    void theHandshakeIsComparedWithThePinAndNoRequestIsSent(@TempDir Path directory) throws Exception {
-        try (LoopbackTlsStub stub = new LoopbackTlsStub(LoopbackTlsStub.certificate(directory), request -> null)) {
+    void theHandshakeIsComparedWithThePinAndNoRequestIsSent() throws Exception {
+        try (LoopbackTlsStub stub = new LoopbackTlsStub(LoopbackTlsStub.certificate(0), request -> null)) {
             var probe = new GenericDeviceProbe();
             var other = probe.tls(stub.host(), stub.port(), Optional.of("0".repeat(64)));
             assertEquals(Result.CERTIFICATE_CHANGED, other.result());

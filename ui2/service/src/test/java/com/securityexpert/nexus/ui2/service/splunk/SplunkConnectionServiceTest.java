@@ -10,13 +10,9 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verifyNoInteractions;
 
 import java.io.IOException;
-import java.io.InputStream;
 import java.net.InetSocketAddress;
 import java.net.ServerSocket;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
-import java.nio.file.Path;
-import java.security.KeyStore;
 import java.security.SecureRandom;
 import java.time.Duration;
 import java.time.Instant;
@@ -28,9 +24,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.CopyOnWriteArrayList;
-import java.util.concurrent.TimeUnit;
 
-import javax.net.ssl.KeyManagerFactory;
 import javax.net.ssl.SSLContext;
 import javax.net.ssl.SSLParameters;
 
@@ -38,7 +32,6 @@ import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.io.TempDir;
 import org.springframework.mock.web.MockHttpServletRequest;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -54,21 +47,20 @@ import com.securityexpert.nexus.ui2.platform.CredentialStorePort.SnmpSettings;
 import com.securityexpert.nexus.ui2.service.security.ActionRegistry;
 import com.securityexpert.nexus.ui2.service.security.GateChainInterceptor;
 import com.securityexpert.nexus.ui2.service.security.RbacEvaluator;
+import com.securityexpert.nexus.ui2.testsupport.TestCertificate;
 import com.sun.net.httpserver.HttpsConfigurator;
 import com.sun.net.httpserver.HttpsParameters;
 import com.sun.net.httpserver.HttpsServer;
 
 /**
  * The Splunk card end to end: the real credential store and the real HTTPS client against a server on the loopback address
- * that speaks TLS 1.2 only; the certificate is made at run time by the JDK's keytool.
+ * that speaks TLS 1.2 only; the certificate is made at run time ({@link TestCertificate}).
  */
 class SplunkConnectionServiceTest {
 
     private static final String HOST = "127.0.0.1";
     private static final String USER = "svc-synthetic";
 
-    @TempDir
-    static Path directory;
     private static HttpsServer server;
     private static String url;
     private static final List<String> REQUESTS = new CopyOnWriteArrayList<>();
@@ -85,22 +77,8 @@ class SplunkConnectionServiceTest {
 
     @BeforeAll
     static void start() throws Exception {
-        Path pin = Files.writeString(directory.resolve("pin"), UUID.randomUUID().toString());
-        Path store = directory.resolve("server.p12");
-        Process keytool = new ProcessBuilder(Path.of(System.getProperty("java.home"), "bin", "keytool").toString(),
-                "-genkeypair", "-alias", "server", "-dname", "CN=FW-TANGO-04", "-keyalg", "RSA", "-keysize", "2048",
-                "-validity", "2", "-storetype", "PKCS12", "-keystore", store.toString(), "-storepass:file", pin.toString())
-                .redirectErrorStream(true).redirectOutput(directory.resolve("keytool.log").toFile()).start();
-        assertTrue(keytool.waitFor(60, TimeUnit.SECONDS) && keytool.exitValue() == 0);
-        char[] secret = Files.readString(pin).toCharArray();
-        KeyStore keys = KeyStore.getInstance("PKCS12");
-        try (InputStream in = Files.newInputStream(store)) {
-            keys.load(in, secret);
-        }
-        KeyManagerFactory managers = KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm());
-        managers.init(keys, secret);
         SSLContext context = SSLContext.getInstance("TLS");
-        context.init(managers.getKeyManagers(), null, null);
+        context.init(TestCertificate.of("CN=FW-TANGO-04", null, 0).keyManagers(), null, null);
         server = HttpsServer.create(new InetSocketAddress(HOST, 0), 0);
         server.setHttpsConfigurator(new HttpsConfigurator(context) {
             @Override public void configure(HttpsParameters parameters) {

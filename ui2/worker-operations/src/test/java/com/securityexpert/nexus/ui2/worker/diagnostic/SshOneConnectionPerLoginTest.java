@@ -72,7 +72,7 @@ class SshOneConnectionPerLoginTest {
         private final List<Socket> open = new CopyOnWriteArrayList<>();
         private final AtomicInteger accepts = new AtomicInteger();
         private volatile boolean closesAtOnce;
-        private long lastAcceptNanos;
+        private volatile long lastAcceptNanos;
 
         Front(int serverPort) throws IOException {
             listening = new ServerSocket(0, 10, InetAddress.getByName("127.0.0.1"));
@@ -117,6 +117,14 @@ class SshOneConnectionPerLoginTest {
             });
             thread.setDaemon(true);
             thread.start();
+        }
+
+        /**
+         * The last login is now longer ago than the front's one second. For a test that goes on to another, independent
+         * login: the same as waiting that long, without the wait.
+         */
+        void forgetTheLastLogin() {
+            lastAcceptNanos = System.nanoTime() - 1_100_000_000L;
         }
 
         int port() {
@@ -183,12 +191,12 @@ class SshOneConnectionPerLoginTest {
     }
 
     @Test
-    void theLoginRunsOnTheOneConnectionThatWasOpened() throws InterruptedException {
+    void theLoginRunsOnTheOneConnectionThatWasOpened() {
         for (var form : BOTH) {
             int before = front.accepts.get();
             assertInstanceOf(ConnectResult.Authenticated.class, connect(form));
             assertEquals(before + 1, front.accepts.get());
-            Thread.sleep(1100); // the front refuses a login that follows another one within a second
+            front.forgetTheLastLogin(); // it refuses a login that follows another one within a second
         }
         assertEquals(2, submissions.get());
     }
@@ -202,7 +210,7 @@ class SshOneConnectionPerLoginTest {
     }
 
     @Test
-    void closedAfterTheKeyExchangeSendsNoPassword() throws InterruptedException {
+    void closedAfterTheKeyExchangeSendsNoPassword() {
         server.addSessionListener(new SessionListener() {
             @Override public void sessionEvent(Session session, Event event) {
                 if (event == Event.KeyEstablished) session.close(true);
@@ -211,7 +219,7 @@ class SshOneConnectionPerLoginTest {
 
         for (var form : BOTH) {
             assertEquals(ClosedConnection.BEFORE_PASSWORD, closed(connect(form)));
-            Thread.sleep(1100);
+            front.forgetTheLastLogin();
         }
         assertEquals(0, submissions.get());
     }
@@ -236,12 +244,12 @@ class SshOneConnectionPerLoginTest {
     }
 
     @Test
-    void aRefusedPasswordStaysARefusedLogin() throws InterruptedException {
+    void aRefusedPasswordStaysARefusedLogin() {
         given = UUID.randomUUID().toString();
 
         assertEquals("AUTH_FAILED",
                 assertInstanceOf(ConnectResult.AuthenticationFailed.class, connect(PASSWORD_LOGIN)).reason());
-        Thread.sleep(1100);
+        front.forgetTheLastLogin();
         assertEquals("AUTH_FAILED offered=password",
                 assertInstanceOf(ConnectResult.AuthenticationFailed.class, connect(ANSWERING_LOGIN)).reason());
         assertEquals(2, submissions.get());
@@ -249,12 +257,12 @@ class SshOneConnectionPerLoginTest {
 
     /** The password left, so the device may have counted it: that stays with the refusals. */
     @Test
-    void closedAfterThePasswordWasSentStaysARefusedLogin() throws InterruptedException {
+    void closedAfterThePasswordWasSentStaysARefusedLogin() {
         closesOnThePassword = true;
 
         for (var form : BOTH) {
             assertInstanceOf(ConnectResult.AuthenticationFailed.class, connect(form));
-            Thread.sleep(1100);
+            front.forgetTheLastLogin();
         }
         assertEquals(2, submissions.get());
     }

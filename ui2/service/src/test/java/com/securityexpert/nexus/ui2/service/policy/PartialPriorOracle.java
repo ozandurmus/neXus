@@ -249,8 +249,7 @@ final class PartialPriorOracle {
                 var out = new BitSet(sa());
                 for (String a : ids) {
                     var d = world.defaults().get(a); var atoms = world.overlap().get(a);
-                    for (int x = atoms.nextSetBit(0); x >= 0; x = atoms.nextSetBit(x + 1))
-                        for (int p = d.nextSetBit(0); p >= 0; p = d.nextSetBit(p + 1)) out.set(x * SERVICE_SIZE + p);
+                    for (int x = atoms.nextSetBit(0); x >= 0; x = atoms.nextSetBit(x + 1)) setPorts(out, x, d);
                 }
                 return out;
             }
@@ -259,8 +258,7 @@ final class PartialPriorOracle {
             // read as identities is every atom.
             BitSet applications = emptyAppAny && app.refs().isEmpty() && !app.negated() ? full(apps.size()) : atoms(app, world);
             var out = new BitSet(sa());
-            for (int a = applications.nextSetBit(0); a >= 0; a = applications.nextSetBit(a + 1))
-                for (int p = ports.nextSetBit(0); p >= 0; p = ports.nextSetBit(p + 1)) out.set(a * SERVICE_SIZE + p);
+            for (int a = applications.nextSetBit(0); a >= 0; a = applications.nextSetBit(a + 1)) setPorts(out, a, ports);
             return out;
         }
         /**
@@ -583,6 +581,15 @@ final class PartialPriorOracle {
                 for (long a = s; a <= e; a++) out.set(b * 256 + (int) (a - BLOCKS.get(b)[0]));
             }
             if (lo <= OUTSIDE && OUTSIDE <= hi) out.set(3 * 256);
+        }
+    }
+    /** Sets the pair (application atom {@code atom}, port) of every port in {@code ports}, one run of ports at a time. */
+    private static void setPorts(BitSet out, int atom, BitSet ports) {
+        int base = atom * SERVICE_SIZE;
+        for (int from = ports.nextSetBit(0); from >= 0; ) {
+            int to = ports.nextClearBit(from);
+            out.set(base + from, base + to);
+            from = ports.nextSetBit(to);
         }
     }
     private static BitSet full(int size) { var b = new BitSet(size); b.set(0, size); return b; }

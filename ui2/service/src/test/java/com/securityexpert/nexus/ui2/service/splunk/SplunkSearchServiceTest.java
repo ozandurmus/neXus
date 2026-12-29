@@ -7,14 +7,10 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verifyNoInteractions;
 
-import java.io.InputStream;
 import java.io.StringWriter;
 import java.net.InetSocketAddress;
 import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
-import java.nio.file.Path;
-import java.security.KeyStore;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
@@ -22,16 +18,13 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.CopyOnWriteArrayList;
-import java.util.concurrent.TimeUnit;
 
-import javax.net.ssl.KeyManagerFactory;
 import javax.net.ssl.SSLContext;
 
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.io.TempDir;
 import org.springframework.mock.web.MockHttpServletRequest;
 
 import com.securityexpert.nexus.ui2.persistence.credential.CredentialAdministration;
@@ -41,20 +34,19 @@ import com.securityexpert.nexus.ui2.platform.CredentialStoreCipher;
 import com.securityexpert.nexus.ui2.service.security.ActionRegistry;
 import com.securityexpert.nexus.ui2.service.security.GateChainInterceptor;
 import com.securityexpert.nexus.ui2.service.security.RbacEvaluator;
+import com.securityexpert.nexus.ui2.testsupport.TestCertificate;
 import com.sun.net.httpserver.HttpsConfigurator;
 import com.sun.net.httpserver.HttpsServer;
 
 /**
  * The search job and its bounds against a server on the loopback address that answers like Splunk's REST interface; the
- * certificate is made at run time by the JDK's keytool. Synthetic data only.
+ * certificate is made at run time ({@link TestCertificate}). Synthetic data only.
  */
 class SplunkSearchServiceTest {
 
     private static final String HOST = "127.0.0.1";
     private static final String SEARCH = "index=checkpoint src=192.0.2.10 | stats count by dest";
 
-    @TempDir
-    static Path directory;
     private static HttpsServer server;
     private static final List<String> REQUESTS = new CopyOnWriteArrayList<>();
     private static final List<String> FORMS = new CopyOnWriteArrayList<>();
@@ -66,22 +58,8 @@ class SplunkSearchServiceTest {
 
     @BeforeAll
     static void start() throws Exception {
-        Path pin = Files.writeString(directory.resolve("pin"), UUID.randomUUID().toString());
-        Path store = directory.resolve("server.p12");
-        Process keytool = new ProcessBuilder(Path.of(System.getProperty("java.home"), "bin", "keytool").toString(),
-                "-genkeypair", "-alias", "server", "-dname", "CN=FW-TANGO-04", "-keyalg", "RSA", "-keysize", "2048",
-                "-validity", "2", "-storetype", "PKCS12", "-keystore", store.toString(), "-storepass:file", pin.toString())
-                .redirectErrorStream(true).redirectOutput(directory.resolve("keytool.log").toFile()).start();
-        assertTrue(keytool.waitFor(60, TimeUnit.SECONDS) && keytool.exitValue() == 0);
-        char[] secret = Files.readString(pin).toCharArray();
-        KeyStore keys = KeyStore.getInstance("PKCS12");
-        try (InputStream in = Files.newInputStream(store)) {
-            keys.load(in, secret);
-        }
-        KeyManagerFactory managers = KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm());
-        managers.init(keys, secret);
         SSLContext context = SSLContext.getInstance("TLS");
-        context.init(managers.getKeyManagers(), null, null);
+        context.init(TestCertificate.of("CN=FW-TANGO-04", null, 0).keyManagers(), null, null);
         server = HttpsServer.create(new InetSocketAddress(HOST, 0), 0);
         server.setHttpsConfigurator(new HttpsConfigurator(context));
         server.createContext("/", exchange -> {

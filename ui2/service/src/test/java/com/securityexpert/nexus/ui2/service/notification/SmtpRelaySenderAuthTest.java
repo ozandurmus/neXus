@@ -8,16 +8,12 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.BufferedReader;
 import java.io.IOException;
-import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.io.OutputStream;
 import java.net.InetAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
-import java.nio.file.Path;
-import java.security.KeyStore;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.List;
@@ -28,7 +24,6 @@ import java.util.logging.Handler;
 import java.util.logging.Level;
 import java.util.logging.LogRecord;
 
-import javax.net.ssl.KeyManagerFactory;
 import javax.net.ssl.SSLContext;
 import javax.net.ssl.SSLSocket;
 import javax.net.ssl.TrustManagerFactory;
@@ -36,7 +31,8 @@ import javax.net.ssl.TrustManagerFactory;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.io.TempDir;
+
+import com.securityexpert.nexus.ui2.testsupport.TestCertificate;
 
 /**
  * SCRIPT_EXECUTION_CONTRACT 3.5: the SMTP relay login (AUTH PLAIN / AUTH LOGIN) against an in-process relay that speaks
@@ -58,25 +54,12 @@ class SmtpRelaySenderAuthTest {
     };
 
     @BeforeAll
-    static void certificate(@TempDir Path dir) throws Exception {
-        Path store = dir.resolve("relay.p12");
-        String password = UUID.randomUUID().toString();
-        Process keytool = new ProcessBuilder(Path.of(System.getProperty("java.home"), "bin", "keytool").toString(),
-                "-genkeypair", "-alias", "relay", "-keyalg", "RSA", "-keysize", "2048", "-dname", "CN=localhost",
-                "-ext", "san=dns:localhost", "-validity", "2", "-storetype", "PKCS12", "-keystore", store.toString(),
-                "-storepass", password).redirectErrorStream(true).start();
-        keytool.getInputStream().readAllBytes();
-        assertEquals(0, keytool.waitFor());
-        KeyStore keys = KeyStore.getInstance("PKCS12");
-        try (InputStream in = Files.newInputStream(store)) {
-            keys.load(in, password.toCharArray());
-        }
-        KeyManagerFactory km = KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm());
-        km.init(keys, password.toCharArray());
+    static void certificate() throws Exception {
+        TestCertificate relay = TestCertificate.of("CN=localhost", "dns:localhost", 0);
         TrustManagerFactory tm = TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm());
-        tm.init(keys);
+        tm.init(relay.trustStore());
         tls = SSLContext.getInstance("TLS");
-        tls.init(km.getKeyManagers(), tm.getTrustManagers(), null);
+        tls.init(relay.keyManagers(), tm.getTrustManagers(), null);
     }
 
     @AfterEach

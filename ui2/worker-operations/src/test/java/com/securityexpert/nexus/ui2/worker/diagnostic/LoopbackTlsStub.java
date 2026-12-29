@@ -8,25 +8,21 @@ import java.net.InetAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
-import java.nio.file.Path;
-import java.security.KeyStore;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.UUID;
 import java.util.concurrent.CopyOnWriteArrayList;
-import java.util.concurrent.TimeUnit;
 import java.util.function.Function;
 
-import javax.net.ssl.KeyManagerFactory;
 import javax.net.ssl.SSLContext;
 import javax.net.ssl.SSLSocket;
 
+import com.securityexpert.nexus.ui2.testsupport.TestCertificate;
+
 /**
  * A TLS server on the loopback address for the measurement channel tests: it records every request it actually reads (line,
- * headers, body) and its certificate can be changed on the same port. Certificates are made at run time by the JDK's keytool;
- * nothing secret-shaped is in the source.
+ * headers, body) and its certificate can be changed on the same port. Certificates come from {@link TestCertificate}; nothing secret-shaped is
+ * in the source.
  */
 final class LoopbackTlsStub implements AutoCloseable {
     record Request(String line, Map<String, String> headers, String body) {
@@ -66,25 +62,10 @@ final class LoopbackTlsStub implements AutoCloseable {
         this.context = certificate;
     }
 
-    /** A new self-signed certificate. */
-    static SSLContext certificate(Path directory) throws Exception {
-        String name = "stub-" + UUID.randomUUID();
-        Path pin = Files.writeString(directory.resolve(name + ".pin"), UUID.randomUUID().toString());
-        Path store = directory.resolve(name + ".p12");
-        Process keytool = new ProcessBuilder(Path.of(System.getProperty("java.home"), "bin", "keytool").toString(),
-                "-genkeypair", "-alias", "server", "-dname", "CN=FW-TANGO-04", "-keyalg", "RSA", "-keysize", "2048",
-                "-validity", "2", "-storetype", "PKCS12", "-keystore", store.toString(), "-storepass:file", pin.toString())
-                .redirectErrorStream(true).redirectOutput(directory.resolve(name + ".log").toFile()).start();
-        if (!keytool.waitFor(60, TimeUnit.SECONDS) || keytool.exitValue() != 0) throw new IllegalStateException("keytool failed");
-        char[] password = Files.readString(pin).toCharArray();
-        KeyStore keys = KeyStore.getInstance("PKCS12");
-        try (InputStream in = Files.newInputStream(store)) {
-            keys.load(in, password);
-        }
-        KeyManagerFactory managers = KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm());
-        managers.init(keys, password);
+    /** A server context with the self-signed certificate of this number: another number is another certificate. */
+    static SSLContext certificate(int number) throws Exception {
         SSLContext context = SSLContext.getInstance("TLSv1.3");
-        context.init(managers.getKeyManagers(), null, null);
+        context.init(TestCertificate.of("CN=FW-TANGO-04", null, number).keyManagers(), null, null);
         return context;
     }
 
