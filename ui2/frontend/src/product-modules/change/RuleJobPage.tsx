@@ -13,6 +13,7 @@ import { M3Button } from "../../ui-kit/M3Widgets";
 import { ScreenHeader, ScreenRoot } from "../../ui-kit/ScreenLayout";
 import { StatePanel } from "../../ui-kit/States";
 import { ApprovePanel } from "./ApprovePanel";
+import { LockRelease } from "./LockRelease";
 import { RunDecisions } from "./RunDecisions";
 import { RunDone } from "./RunDone";
 import { RunWatch } from "./RunWatch";
@@ -172,6 +173,7 @@ export function RuleJobPage({ jobId, canPrepare }: { readonly jobId: string; rea
             : null}
           {state === "STOPPED" && (run.decisions.includes("COMPARE") || (run.runs ?? []).some((r) => r.kind === "COMPARE" && r.status === "ACTIVE"))
             ? <RunDecisions jobId={jobId} run={run} onRun={setRun} /> : null}
+          {run.lockMayStand ? <LockRelease jobId={jobId} run={run} onRun={setRun} /> : null}
           <RunWatch view={view} run={run} canExport={canPrepare} />
           {!write && !takeBack ? <Box>
             <M3Button emphasis="text" onClick={() => setListShown((v) => !v)}>{listShown ? "Hide the checked list" : "Show the checked list"}</M3Button>

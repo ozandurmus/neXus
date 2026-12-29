@@ -51,6 +51,9 @@ public final class InMemoryRunRecords implements ApprovedJobs, ChangeLedger, Rul
     public final List<String> reasons = new ArrayList<>();
     private final Map<String, String> jobReasons = new HashMap<>();
     private final Map<String, Decision> takenDecisions = new HashMap<>();
+    private final Set<String> releaseEngineJobs = new HashSet<>();
+    /** Whether another job of the manager is running or waiting. */
+    public boolean anotherAtWork;
     private int killAt;
     private Kill kill;
     public boolean copiesFail;
@@ -89,6 +92,23 @@ public final class InMemoryRunRecords implements ApprovedJobs, ChangeLedger, Rul
 
     public synchronized void decide(String jobId, Decision decision) {
         decisions.put(jobId, decision);
+    }
+
+    /** The release of an ended job's lock, asked for under this engine job. */
+    public synchronized void askRelease(String engineJobId, ApprovedJob job) {
+        jobs.put(engineJobId, job);
+        releaseEngineJobs.add(engineJobId);
+        decisions.put(job.jobId(), Decision.RELEASE_LOCK);
+    }
+
+    @Override
+    public synchronized boolean releasesLock(String engineJobId) {
+        return releaseEngineJobs.contains(engineJobId);
+    }
+
+    @Override
+    public synchronized boolean anotherJobAtWork(String jobId) {
+        return anotherAtWork;
     }
 
     /** At the {@code row}-th row written from now on. */

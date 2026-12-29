@@ -1165,6 +1165,145 @@ class PanRunDriverTest {
         assertEquals(List.of(false, true, true, false, false), disabled());
     }
 
+    // ---- the release of the lock an ended job left ---------------------------------------------------------------
+
+    /** A job whose own removal never reached the manager: unclear, then settled, its lock still on the device group. */
+    private ApprovedJob endedWithOurLock() {
+        panorama.fault(RuleChangeRequestKind.PAN_LOCK_REMOVE, 1, SimFault.lostBefore());
+        ApprovedJob job = job("job-1", Action.DISABLE, "rule-b");
+        assertEquals(JobStatus.UNCLEAR, run(job));
+        assertTrue(records.moveJob("job-1", JobStatus.UNCLEAR, JobStatus.STOPPED, "SETTLED"));
+        assertEquals(Optional.of(ACCOUNT), panorama.configLockHolder(DG));
+        live.clear();
+        return job;
+    }
+
+    private void release(ApprovedJob job) {
+        records.askRelease("engine-release-" + ++engineJobs, job);
+        execute("engine-release-" + engineJobs);
+        assertEquals(JobStatus.STOPPED, records.job("job-1"), "a release changes no job state");
+    }
+
+    private List<RuleChangeRequestKind> changedSince(int before) {
+        return changingRequests().stream().skip(before).map(SimulatedManager.Request::kind).toList();
+    }
+
+    @Test
+    void aReleaseRemovesOurListedLockOnceAndWritesItsOwnLedgerRow() {
+        ApprovedJob job = endedWithOurLock();
+        int changes = changingRequests().size();
+        int rows = records.rows("job-1").size();
+
+        release(job);
+
+        assertEquals(List.of(RuleChangeRequestKind.PAN_LOCK_REMOVE), changedSince(changes), "no rule and no commit");
+        assertEquals(Optional.empty(), panorama.configLockHolder(DG));
+        ChangeLedger.Row own = records.rows("job-1").get(rows);
+        assertEquals(Step.LOCK_REMOVE, own.key().step());
+        assertEquals(Optional.of(ChangeLedger.Outcome.ACCEPTED), own.outcome());
+        assertEquals(rows + 1, records.rows("job-1").size());
+        assertEquals(JobState.COMPLETED, leases.state);
+        assertTrue(window().contains("released: the manager accepted the removal"), window());
+
+        // Nothing is left on record, so a second one sends nothing.
+        release(job);
+        assertEquals(changes + 1, changingRequests().size());
+        assertTrue(window().contains("the ledger shows no lock of this job"), window());
+    }
+
+    @Test
+    void aReleaseOfALockTheListDoesNotShowSendsTheRemovalOnceAllTheSame() {
+        ApprovedJob job = endedWithOurLock();
+        panorama.answers(RuleChangeRequestKind.PAN_CONFIG_LOCKS, "<result><config-locks></config-locks></result>");
+        int changes = changingRequests().size();
+
+        release(job);
+
+        assertEquals(List.of(RuleChangeRequestKind.PAN_LOCK_REMOVE), changedSince(changes));
+        assertEquals(Optional.empty(), panorama.configLockHolder(DG));
+        assertTrue(window().contains("sent once for the device group without the lock being listed"), window());
+        assertTrue(window().contains("it was not listed before the removal either"), window());
+    }
+
+    @Test
+    void aReleaseOfALockThatIsGoneSaysItWasNotThereAndTouchesNoOtherLock() {
+        ApprovedJob job = endedWithOurLock();
+        panorama.administrator("other-admin").unlock(DG);
+        panorama.administrator("other-admin").lock(DG);
+        int changes = changingRequests().size();
+
+        release(job);
+
+        assertEquals(List.of(RuleChangeRequestKind.PAN_LOCK_REMOVE), changedSince(changes));
+        assertEquals(Optional.of("other-admin"), panorama.configLockHolder(DG));
+        assertTrue(window().contains("was not there"), window());
+        assertEquals(JobState.FAILED, leases.state);
+        assertFalse(window().contains("other-admin"), window());
+    }
+
+    @Test
+    void aReleaseTheManagerRefusesSaysTheLockIsStillListed() {
+        ApprovedJob job = endedWithOurLock();
+        panorama.fault(RuleChangeRequestKind.PAN_LOCK_REMOVE, 2, SimFault.errorCode("14", "refused"));
+
+        release(job);
+
+        assertEquals(Optional.of(ACCOUNT), panorama.configLockHolder(DG));
+        assertTrue(window().contains("still listed: the manager refused the removal, code 14"), window());
+        assertEquals(JobState.FAILED, leases.state);
+    }
+
+    @Test
+    void anAcceptedRemovalAfterWhichTheLockIsStillListedIsNotReleased() {
+        ApprovedJob job = endedWithOurLock();
+        panorama.answers(RuleChangeRequestKind.PAN_CONFIG_LOCKS,
+                "<result><config-locks>" + listedLock(ACCOUNT, DG, LOCK_TEXT) + "</config-locks></result>");
+
+        release(job);
+
+        assertTrue(window().contains("still listed: the manager accepted the removal"), window());
+        assertEquals(JobState.FAILED, leases.state);
+    }
+
+    @Test
+    void aLockOfOurAccountWithAnotherTextIsNotRemoved() {
+        ApprovedJob job = endedWithOurLock();
+        panorama.administrator("other-admin").unlock(DG);
+        panorama.administrator(ACCOUNT).lock(DG);
+        int changes = changingRequests().size();
+
+        release(job);
+
+        assertEquals(changes, changingRequests().size(), "nothing was sent");
+        assertEquals(Optional.of(ACCOUNT), panorama.configLockHolder(DG));
+        assertTrue(window().contains("with another text"), window());
+        assertEquals(JobState.FAILED, leases.state);
+    }
+
+    @Test
+    void aReleaseSendsNothingBesideAnotherJobWithASwitchOffOrWhenClaimedAgain() {
+        ApprovedJob job = endedWithOurLock();
+        int changes = changingRequests().size();
+
+        records.anotherAtWork = true;
+        release(job);
+        assertTrue(window().contains("another rule change job of this manager"), window());
+        records.anotherAtWork = false;
+
+        vendorOn = false;
+        release(job);
+        vendorOn = true;
+        assertEquals(changes, changingRequests().size());
+        assertEquals(JobState.FAILED, leases.state);
+
+        // The decision is taken before anything is sent: the same engine job run again sends nothing.
+        execute("engine-release-" + engineJobs);
+        assertEquals(JobState.REJECTED, leases.state);
+        assertEquals("NO_RELEASE_ASKED", leases.reason);
+        assertEquals(changes, changingRequests().size());
+        assertEquals(Optional.of(ACCOUNT), panorama.configLockHolder(DG));
+    }
+
     // ---- after our lock, lost answers on the other requests -------------------------------------------------------
 
     @Test

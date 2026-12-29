@@ -93,7 +93,9 @@ public interface ApprovedJobs {
     enum Decision {
         CONTINUE, COMMIT_AGAIN, TAKE_BACK,
         /** For an {@code UNCLEAR} job only: read and report, change nothing (contract section 4). */
-        COMPARE
+        COMPARE,
+        /** For an ended job: remove the configuration lock it left, and nothing else (contract section 6.1). */
+        RELEASE_LOCK
     }
 
     /**
@@ -194,6 +196,11 @@ public interface ApprovedJobs {
      * back to checked, so a person reads why and can approve again.
      */
     default void giveBack(String engineJobId) {
+    }
+
+    /** Whether this engine job was enqueued by a person's decision to release the job's lock. */
+    default boolean releasesLock(String engineJobId) {
+        return false;
     }
 
     /**

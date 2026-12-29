@@ -114,6 +114,21 @@ with no removal sent). Steps 2 and 5-8 keep their requests; P4 and P2 are unchan
   that the add or the list sent here is wrong. The `<vsys>` child in the list is a candidate only: proposed for a later
   trial if the log line shows an empty list, and it needs the command gate and the Product Owner's yes.
 
+**Amendment 2026-12-29, release of the lock an ended job left** (Product Owner: a lock stayed on the manager after a job
+was settled and the product had no way to take it away).
+- **When:** an ended Palo Alto job (`STOPPED`, settled included, `UNCLEAR`, `CANCELLED`) whose ledger holds, for one of its
+  device groups, an accepted lock add with no accepted lock removal after it. Its page then says that the lock may still
+  stand and a `security_admin` may release it, with a reason; inside business hours with the confirmation of a comparison.
+  The decision is stored and audited like the other decisions. Not while another job of the manager runs or waits.
+- **What is sent:** the run signs in with the job's account, reads the configuration locks (P2), sends the removal of 6.1
+  (P4) once for the device group and reads the locks once more. No rule request, no commit. A lock of this job that the
+  list does not show is removed the same way, without being listed, and the log says so. Nothing is sent while the list
+  does not show this job's lock and shows one of the same account on the group with another text, since the removal would
+  take that one; an entry without a readable text does not stop it. A lock of another holder is never removed by it.
+- **What is recorded:** its own ledger row (the only one an ended job may write) and one of these lines in the session
+  log: released, was not there, still listed, not released, or unknown. The job's and its batches' states do not change.
+  The decision is taken before anything is sent, so an interrupted release is never sent again by itself.
+
 ### 6.2 Check Point batch (one domain)
 1. C1 login with the job's session name; no earlier session is continued. Stop on a pending change of our session.
 2. C2: the layer still belongs to the package; positions and neighbours of the listed rules. Copies.

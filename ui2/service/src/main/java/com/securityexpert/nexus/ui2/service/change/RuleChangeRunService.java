@@ -23,6 +23,7 @@ import com.securityexpert.nexus.ui2.persistence.rulechange.RuleChangeCopyStore;
 import com.securityexpert.nexus.ui2.persistence.rulechange.RuleChangeRunRepository;
 import com.securityexpert.nexus.ui2.persistence.rulechange.RuleChangeSettingsRepository;
 import com.securityexpert.nexus.ui2.platform.JobWindowPolicy;
+import com.securityexpert.nexus.ui2.platform.rulechange.RuleChangeLeftLock;
 import com.securityexpert.nexus.ui2.platform.rulechange.RuleChangeLock;
 import com.securityexpert.nexus.ui2.platform.rulechange.RuleChangeRefusal;
 import com.securityexpert.nexus.ui2.platform.rulechange.RuleChangeRequestLines;
@@ -41,6 +42,9 @@ public final class RuleChangeRunService {
     private static final Set<String> DECISIONS = Set.of("CONTINUE", "COMMIT_AGAIN", "TAKE_BACK", "COMPARE");
     /** Rule states of a change that may have reached the manager and that a read can still prove. */
     private static final Set<String> UNPROVEN = Set.of("INTENT", "WRITTEN", "UNCLEAR");
+    /** The decision to release the configuration lock an ended job left; it is not one of {@link #DECISIONS}' waits. */
+    private static final String RELEASE_LOCK = "RELEASE_LOCK";
+    private static final Set<String> ENDED = Set.of("STOPPED", "UNCLEAR", "CANCELLED");
 
     private final RuleChangeJobService jobs;
     private final RuleChangeJobRepository records;
@@ -443,7 +447,21 @@ public final class RuleChangeRunService {
                         approval.expiresAt().toString(), approval.used(), approval.revoked()),
                 batchViews, ruleViews, states,
                 runs.unanswered(jobId),
-                offered(job, ordered, rules, batches, engineRuns), runViews, deleteDay(job, states));
+                offered(job, ordered, rules, batches, engineRuns), runViews, deleteDay(job, states),
+                lockMayStand(job, rules, batches));
+    }
+
+    /** An ended Palo Alto job whose ledger holds an accepted lock add with no accepted removal after it. */
+    private boolean lockMayStand(RuleChangeRunRepository.RunJob job, List<RuleChangeRunRepository.RunRule> rules,
+            List<RuleChangeRunRepository.Batch> batches) {
+        if (!ENDED.contains(job.state()) || rules.isEmpty() || vendor(rules) != RuleChangeVendor.PALO_ALTO) {
+            return false;
+        }
+        return !RuleChangeLeftLock.batches(batches.stream().collect(Collectors.toMap(
+                        RuleChangeRunRepository.Batch::number, RuleChangeRunRepository.Batch::target)),
+                runs.requests(job.jobId()).stream()
+                        .map(row -> new RuleChangeLeftLock.Entry(row.batch(), row.step(), row.outcome())).toList())
+                .isEmpty();
     }
 
     /** Null unless a finished disable job holds proven rules. */
@@ -496,6 +514,7 @@ public final class RuleChangeRunService {
     public RuleChangeJobApi.RunView decide(String jobId, RuleChangeJobApi.DecisionRequest request, String actor) {
         if (request == null || request.decision() == null) throw new Refusal(400, "BODY_REQUIRED", null);
         var job = job(jobId);
+        if (RELEASE_LOCK.equals(request.decision())) return releaseLock(job, request, actor);
         boolean ordered = ordered(job);
         if (!offered(job, ordered, runs.rules(jobId), runs.batches(jobId), runs.engineRuns(jobId))
                 .contains(request.decision())) {
@@ -519,6 +538,29 @@ public final class RuleChangeRunService {
             throw new Refusal(409, "DECISION_PENDING", null);
         }
         return run(jobId, false);
+    }
+
+    /**
+     * Contract section 6.1: one run of the change program that removes this job's own lock and nothing else. It is audited
+     * like settling, takes a reason and, inside business hours, the same confirmation as a comparison.
+     */
+    private RuleChangeJobApi.RunView releaseLock(RuleChangeRunRepository.RunJob job,
+            RuleChangeJobApi.DecisionRequest request, String actor) {
+        if (!lockMayStand(job, runs.rules(job.jobId()), runs.batches(job.jobId()))) {
+            throw new Refusal(409, "DECISION_NOT_POSSIBLE", null,
+                    "This job has no configuration lock on record that could still stand. Nothing was sent.");
+        }
+        String reason = reason(request.reason());
+        if (reason == null) throw new Refusal(409, "REASON_REQUIRED", "reason");
+        // The removal takes the account's lock of the device group, so it must not run beside a job that may hold one.
+        if (runs.anotherJobAtWork(job.jobId())) throw new Refusal(409, "MANAGER_BUSY", null);
+        boolean inside = windows.insideBusinessHours();
+        boolean confirmed = Boolean.TRUE.equals(request.businessHoursConfirmed());
+        if (inside && !confirmed) throw new Refusal(409, "BUSINESS_HOURS_CONFIRM_REQUIRED", null);
+        if (!runs.decide(job, RuleChangeVendor.PALO_ALTO, RELEASE_LOCK, reason, inside && confirmed, actor)) {
+            throw new Refusal(409, "DECISION_PENDING", null);
+        }
+        return run(job.jobId(), false);
     }
 
     public RuleChangeJobApi.JobView cancel(String jobId, String actor) {

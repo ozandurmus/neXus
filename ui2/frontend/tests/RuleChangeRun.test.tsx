@@ -302,6 +302,38 @@ describe("after a decision", () => {
     expect(calls.find((c) => c.path.endsWith("/decisions"))!.body).toEqual({ decision: "COMPARE", businessHoursConfirmed: false });
   });
 
+  it("offers a security administrator the release of the lock an ended job may have left, and nothing otherwise", async () => {
+    const ended = { reason: "SETTLED", lockMayStand: true, rules: [rule(1, "PLANNED")] };
+    const queued = { engineJobId: "engine-4", kind: "RELEASE_LOCK", at: "2026-12-26T13:00:00Z", status: "ACTIVE" } as const;
+    let asked = false;
+    const now = () => run({ state: "STOPPED", ...ended, runs: asked ? [queued] : [] });
+    const calls = running("STOPPED", ended, {}, {
+      [`${JOB}/run`]: () => ({ body: now() }),
+      "POST /api/v2/change/rule-jobs/job-1/decisions": () => { asked = true; return { body: now() }; },
+    });
+    const admin = at("/m/change/rule-jobs/job-1");
+    const card = await screen.findByTestId("lock-release");
+    expect(card).toHaveTextContent("This job's lock may still stand on the manager");
+    expect(within(card).getByRole("button", { name: "Release this job's lock" })).toBeDisabled();
+    fireEvent.change(within(card).getByLabelText("Reason for releasing the lock"), { target: { value: "commits are refused" } });
+    await press("Release this job's lock");
+    await waitFor(() => expect(calls.find((c) => c.path.endsWith("/decisions"))?.body)
+      .toEqual({ decision: "RELEASE_LOCK", businessHoursConfirmed: false, reason: "commits are refused" }));
+    expect(await within(card).findByRole("status")).toHaveTextContent("queued or running");
+    admin.unmount();
+
+    running("STOPPED", ended);
+    const other = at("/m/change/rule-jobs/job-1", "operation");
+    expect(await screen.findByTestId("lock-release")).toHaveTextContent("Only a security administrator can release it.");
+    expect(screen.queryByRole("button", { name: "Release this job's lock" })).not.toBeInTheDocument();
+    other.unmount();
+
+    running("STOPPED", { ...ended, lockMayStand: false });
+    at("/m/change/rule-jobs/job-1");
+    expect(await screen.findByTestId("run-watch")).toBeInTheDocument();
+    expect(screen.queryByTestId("lock-release")).not.toBeInTheDocument();
+  });
+
   it("says from which day a finished disable job may be deleted without a reason", async () => {
     running("DONE", { reason: "", rules: [rule(1, "PROVEN")], deleteDay: { installState: "INSTALLED", freeFrom: "2027-01-02T10:00:00Z" } });
     const first = at("/m/change/rule-jobs/job-1", "persona");

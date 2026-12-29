@@ -47,6 +47,11 @@ public interface RunStates {
     /** The code of the rule change job's stored state, or {@code null}. */
     String reason(String jobId);
 
+    /** Whether another job of the same manager is running or waiting, so a lock of its own may stand there. */
+    default boolean anotherJobAtWork(String jobId) {
+        return false;
+    }
+
     /** Whether this engine job was enqueued by a person's decision to take back. */
     boolean takeBackRun(String engineJobId);
 

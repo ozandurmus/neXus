@@ -568,8 +568,15 @@ public final class RuleChangeRunRepository {
                 businessHoursConfirmed ? actor : null, startAt == null ? null : startAt.toString());
     }
 
+    /** Whether another job of the same manager is running or waiting, so a lock of its own may stand there. */
+    public boolean anotherJobAtWork(String jobId) {
+        return transactions.inTransaction(db -> !db.fetch("select 1 from rule_change_job o join rule_change_job j "
+                + "on j.manager_device_id = o.manager_device_id where j.job_id = {0} and o.job_id <> {0} "
+                + "and o.state in ('RUNNING', 'WAITING_FOR_PERSON')", jobId).isEmpty());
+    }
+
     /**
-     * A decision for a waiting job, or the comparison of an unclear or a settled one. It also ends an earlier request to cancel, which
+     * A decision for a waiting job, the comparison of an unclear or a settled one, or the release of an ended job's lock. It also ends an earlier request to cancel, which
      * would otherwise stop the decided run before its first request.
      *
      * @return false when the job is not in that state or a decision is already on its way
@@ -578,9 +585,11 @@ public final class RuleChangeRunRepository {
             boolean businessHoursConfirmed, String actor) {
         String engineJobId = UUID.randomUUID().toString();
         return audited.inTransaction(actor, "rule_change_job_decide", db -> {
-            String where = "COMPARE".equals(decision)
-                    ? "(state = 'UNCLEAR' or state = 'STOPPED' and state_reason = 'SETTLED')"
-                    : "state = 'WAITING_FOR_PERSON'";
+            String where = switch (decision) {
+                case "COMPARE" -> "(state = 'UNCLEAR' or state = 'STOPPED' and state_reason = 'SETTLED')";
+                case "RELEASE_LOCK" -> "state in ('STOPPED', 'UNCLEAR', 'CANCELLED')";
+                default -> "state = 'WAITING_FOR_PERSON'";
+            };
             if (db.fetch("select 1 from rule_change_job where job_id = {0} and " + where + " for update",
                     job.jobId()).isEmpty()
                     || !db.fetch("select 1 from rule_change_decision d join jobs j on j.job_id = d.engine_job_id "

@@ -243,7 +243,7 @@ public final class RuleChangeJobApi {
      */
     public record RunView(String jobId, String state, String reason, String engineJobId, ApprovalView approval,
             List<BatchView> batches, List<RuleStateView> rules, Map<String, Integer> ruleStates, int unansweredRequests,
-            List<String> decisions, List<EngineRunView> runs, DeleteDayView deleteDay) {
+            List<String> decisions, List<EngineRunView> runs, DeleteDayView deleteDay, boolean lockMayStand) {
     }
 
     /** {@code kind}: RUN or the decision word. {@code status}: ACTIVE, COMPLETED or ENDED (without completing). */
