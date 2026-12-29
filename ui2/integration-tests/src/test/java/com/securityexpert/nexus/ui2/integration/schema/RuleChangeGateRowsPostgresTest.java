@@ -7,6 +7,7 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 import org.jooq.SQLDialect;
 import org.jooq.impl.DSL;
@@ -37,8 +38,9 @@ class RuleChangeGateRowsPostgresTest {
                     .filter(row -> row.gateId().startsWith("rule_change_"))
                     .collect(Collectors.toMap(GateRow::gateId, row -> row));
         }
-        assertEquals(Arrays.stream(RuleChangeRequestLine.values()).map(RuleChangeRequestLine::gateId)
-                .collect(Collectors.toSet()), shipped.keySet());
+        // Every line of the program has a row; the rows of V492 have no line yet (PanRuleWritingGateRowsSchemaTest).
+        assertEquals(Stream.concat(Arrays.stream(RuleChangeRequestLine.values()).map(RuleChangeRequestLine::gateId),
+                PanRuleWritingGateRowsSchemaTest.NEW_ROWS.stream()).collect(Collectors.toSet()), shipped.keySet());
         try (var fixture = Ui2PostgresFixture.createAndMigrate("rule_change_gate_rows")) {
             var gates = new PersistenceGateRegistryPort(new JooqGateRegistryDao(
                     new JooqTransactionBoundary(DSL.using(fixture.appDataSource(), SQLDialect.POSTGRES))));
@@ -53,7 +55,7 @@ class RuleChangeGateRowsPostgresTest {
                 try (var same = statement.executeQuery("select count(*) from gate_registry where gate_id like "
                         + "'rule\\_change\\_%' and safe_telemetry_fields = '[\"outcome\", \"reason\"]'::jsonb")) {
                     assertTrue(same.next());
-                    assertEquals(RuleChangeRequestLine.values().length, same.getInt(1));
+                    assertEquals(shipped.size(), same.getInt(1));
                 }
                 shipped.values().forEach(row -> assertEquals(List.of("outcome", "reason"), row.safeTelemetryFields()));
                 statement.execute("select set_config('app.actor_fingerprint', 'synthetic-actor', false), "

@@ -31,7 +31,7 @@ import com.securityexpert.nexus.ui2.policy.StoredRuleContent;
 
 /**
  * The plan of an edit order on the stored policy of a Panorama device group, pre or post rulebase (scope and refusals:
- * docs/design/RULE_WRITING_PALO_ALTO_REQUESTS_DRAFT_2026_12_27.md sections 1 and 3, a DRAFT that approves no request).
+ * docs/design/RULE_WRITING_PALO_ALTO_REQUESTS_2026_12_27.md sections 1 and 3, FROZEN 2026-12-29).
  * Pure: no database, no network, no write, and nothing built here is ever sent.
  *
  * <p>New objects are planned in the device group only; objects of Shared and of parent groups are reused and never changed.

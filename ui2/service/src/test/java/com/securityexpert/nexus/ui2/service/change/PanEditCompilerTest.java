@@ -25,7 +25,7 @@ import com.securityexpert.nexus.ui2.policy.PolicySnapshot;
 import com.securityexpert.nexus.ui2.policy.RuleComparison;
 import com.securityexpert.nexus.ui2.policy.StoredRuleContent;
 
-/** RULE_WRITING_PALO_ALTO_REQUESTS_DRAFT sections 1 and 3: the plan made from a stored Panorama policy; nothing is sent. */
+/** RULE_WRITING_PALO_ALTO_REQUESTS sections 1 and 3: the plan made from a stored Panorama policy; nothing is sent. */
 class PanEditCompilerTest {
 
     private static final String REQUEST = "OCO123456";

@@ -2,11 +2,18 @@
 
 ## Status
 
-`DRAFT -- DO NOT FREEZE`
+`FROZEN -- PO APPROVED 2026-12-29`, for exactly the lines of section 8 and no other.
 
-It approves no request and adds no gate row, schema, build or write. It changes no frozen document.
-`RULE_CHANGE_JOBS_CONTRACT_2026_12_26.md` (FROZEN, "the contract") stays the only authority for rule change jobs. This is the
-Panorama counterpart of sections 3 and 4 of `RULE_CHANGE_JOBS_CONTRACT_V2_DRAFT_2026_12_27.md` ("the Check Point draft").
+Authority: `AGENTS.md`, amendment of 2026-12-27 (rule writing); `PO_DECISION_RECORD_2026_12_29_PAN_RULE_WRITING_REQUESTS.md`
+(RATIFIED). Until then it was a draft; the request texts are those the Product Owner approved, unchanged.
+
+- `RULE_CHANGE_JOBS_CONTRACT_2026_12_26.md` (FROZEN, "the contract") stays the authority for disable, enable again, delete and
+  create again. This document is the Panorama counterpart of sections 3 and 4 of
+  `RULE_CHANGE_JOBS_CONTRACT_V2_2026_12_27.md` (FROZEN, Check Point, "the Check Point contract").
+- An approval does not prove a request. Every `UNKNOWN` below is still `UNKNOWN`; the test named beside it settles it, and no
+  behaviour may be built on an assumed answer. Section 9 lists the lines that are still to be proven and where they may be sent.
+- Install and push are not approved. Nothing outside the list is approved.
+- Section 10 names two places where Product Owner decisions stand side by side. They are not reconciled here.
 
 ## 0. Product Owner decisions of 2026-12-27 (quoted unchanged)
 
@@ -21,11 +28,14 @@ Panorama counterpart of sections 3 and 4 of `RULE_CHANGE_JOBS_CONTRACT_V2_DRAFT_
 - f. At most 200 new rules a day per manager, changeable in the settings.
 - g. Install and push stay prohibited.
 
-Decision c names Check Point lines only. No Panorama line below is approved by it.
+Decision c names Check Point lines only. The Panorama lines below are approved by the decision of 2026-12-29:
+
+- h. Asked "Palo Alto'da yeni kural yazma komut listesini onaylıyor musun?", with the list of section 8 in plain words: "Evet,
+  hepsi".
 
 ## 1. Scope
 
-As in section 2 of the Check Point draft, with these Panorama terms:
+As in section 2 of the Check Point contract, with these Panorama terms:
 
 - One order, one narrowed rule, in the pre or post security rulebase of one device group. Basis narrowing only.
 - New address (`ip-netmask`, `ip-range`) and tcp or udp service objects **in that device group only**, never in Shared.
@@ -38,15 +48,16 @@ As in section 2 of the Check Point draft, with these Panorama terms:
   group, external list, region or anything whose value cannot be read; narrowing `service` of a rule whose service is
   `application-default` (explicit ports could allow an application outside its default ports); shared, NAT and default
   rules; groups; `commit-all` (push); `edit`, `rename`, `multi-config`, full commit, forced commit.
-- The containment planner (`EditCompiler`) refuses every vendor but Check Point today (`VENDOR_NOT_YET`). The Panorama side of
-  the planner and of the live proof is work to build, not part of this list.
+- The plan on the stored policy is made by `PanEditCompiler`; it sends nothing. The driver and the live proof are work to build, not
+  part of this list.
 
 ## 2. How to read the tables
 
 Common to every line: HTTPS POST to `/api/`, key in the header `X-PAN-KEY`, from `ui2-change` only, on the pinned manager
 certificate; no redirect; no automatic repeat (sign-in "too many logins" excepted); sign-in 60 s, read 120 s, change 60 s; a
 changing request is written to the ledger before it leaves and is never sent twice; no secret in the body except the
-sign-in; no raw reply kept. Reads are `CLASS_0_READ`, the rest `CLASS_3_CONFIGURATION_WRITE`.
+sign-in; no raw reply kept. Reads (P1-P3, Q1-Q5) are `CLASS_0_READ`, the rest `CLASS_3_CONFIGURATION_WRITE`; V2 changes nothing
+but is not a read of section 3, so it stands with the rest.
 
 ```
 <DGS>    = /config/devices/entry[@name='localhost.localdomain']/device-group/entry[@name='<DG>']
@@ -123,10 +134,10 @@ Before every delete the entry is read and must equal what the job wrote; if it d
 
 The take back is **proven** when: both rulebases and both object containers of the group in the candidate equal what was read
 before the first write; candidate equals running for them; and P2 change-summary no longer names our account. Whether an
-add followed by a delete still leaves the account in the change summary is **UNKNOWN** (T8). If it does, the job says so,
-ends `UNCLEAR` unless line V1 is approved.
+add followed by a delete still leaves the account in the change summary is **UNKNOWN** (T8). If it does, V1
+is sent; if our account is still named after it, the job says so and ends `UNCLEAR`.
 
-**V1 (optional), revert our account's changes in this device group.** `type=op`, `cmd=<revert><config><partial><admin>
+**V1 (optional line, approved), revert our account's changes in this device group.** `type=op`, `cmd=<revert><config><partial><admin>
 <member>ACCOUNT</member></admin><device-group><member>DG</member></device-group><no-template/><no-template-stack/>
 <no-log-collector-group/><no-log-collector/><device-and-network>excluded</device-and-network></partial></config></revert>`
 [OP] (written on one line). Write; at most once per job, only after P6, P7, A7 and only if our account is still listed. What
@@ -165,18 +176,18 @@ Steps 1-5 as above; then, before commit, P2 again and Q1-Q5 for the group; P9; P
 | Refused or warned creation, any refused write (decision d) | step 4 | everything taken back (5.1) |
 | Lost answer to a write | step 4 | one read; wanted state: go on; otherwise take back what is proven ours; unsettled: `UNCLEAR` |
 | Proof difference | step 5 | everything taken back |
-| Commit refused or job `FAIL` | commit | everything taken back (decision d). The frozen contract 6.1 step 8 lets a person decide for disable and delete; this would differ and must be written into the new contract version |
+| Commit refused or job `FAIL` | commit | everything taken back (decision d). The frozen contract 6.1 step 8 lets a person decide for disable and delete; for writing new rules decision d counts instead |
 | Commit answer lost, no job number, no end | commit | `UNCLEAR`; never committed again, nothing deleted, lock stays; a person looks |
 | Commit `OK` with warnings | after commit | committed already; the warnings are shown; take back is a new approved job |
 | Switch off, certificate changed, process died | any | nothing more is sent; candidate changes and lock stay; a person decides (contract 6.3) |
 
 A take back **after** a commit is a new approved job: P6, P7, then P9 and the same proofs. Objects stay and are listed, as in
-the Check Point draft.
+the Check Point contract.
 
-Without V2 a commit is the only point where Panorama validates the whole, so "warned creation" (decision d) means an
-unexpected answer to A1-A6.
+Without V2 a commit is the only point where Panorama validates the whole. "Warned creation" (decision d) therefore means an
+unexpected answer to A1-A6, and a warning or failure of V2.
 
-**V2 (optional), validate before the end.** `type=op`, `cmd=<validate><partial><device-and-network>excluded
+**V2 (optional line, approved), validate before the end.** `type=op`, `cmd=<validate><partial><device-and-network>excluded
 </device-and-network></partial></validate>` [OP] (one line), then the job read of P2. Once per job after the proof reads, in the
 rehearsal too. It changes nothing. A warning or failure takes everything back. UNKNOWN: whether it can be limited to our
 account or group, so that another account's error could fail it; the shape of its answer; T10. The only other validation
@@ -222,7 +233,9 @@ Official pages, read 2026-12-27.
 | KBLOCK | https://knowledgebase.paloaltonetworks.com/KCSArticleDetail?id=kA10g000000CltACAS |
 | REVERT | https://docs.paloaltonetworks.com/panorama/administration/administer-panorama/manage-panorama-and-firewall-configuration-backups/revert-panorama-configuration-changes |
 
-## 8. Lines the Product Owner has to approve
+## 8. Lines the Product Owner approved on 2026-12-29
+
+All six points: "Evet, hepsi". The points stand as they were asked; points 4 and 5 carry the outcome.
 
 1. Reads already approved for disable and delete, for this new use: **P1, P2, P3**.
 2. New reads: **Q1** (parents and children of the group), **Q2-Q5** (address, address group, service, service group objects).
@@ -230,10 +243,62 @@ Official pages, read 2026-12-27.
    (delete a rule this job created), **P9** (partial commit).
 4. New writes: **A1** (host or network), **A2** (range), **A3** (service), **A4** (new rule), **A5** (move above), **A6** (label),
    **A7** (delete an object this job created).
-   Optional, say yes or no to each: **V1** (revert our account's changes in the group), **V2** (partial validate).
+   Optional, both approved: **V1** (revert our account's changes in the group), **V2** (partial validate).
 5. A new `AGENTS.md` sentence, because the 2026-12-26 amendment covers disable and delete only: "On Panorama, creating
    address and tcp or udp service objects in one device group, adding security rules directly above a narrowed rule, writing a
    label into its description, committing this partially and taking it back may run only as a rule change job under the
    frozen version 2 of the rule change job contract; push stays prohibited."
+   Not added: the amendment of 2026-12-27 (rule writing), which replaced the one of 2026-12-26, already covers creating rules
+   and needed objects, narrowing, deleting and the commit as rule change jobs, and keeps push prohibited.
 6. The first test: the rehearsal of 5.2 on a test rule, with the risk named there (another administrator's commit in that
    minute could include the test rules in Panorama).
+
+## 9. Lines still to be proven
+
+**The rule.** A line in this table has a request text that the official pages read for section 7 did not prove. Until its test
+has passed it may be sent only where the table says. This holds for the use of this contract; the use of P1-P9 for disable,
+enable again, delete and create again stays under the contract.
+
+| Line | What is not proven | Test | May be sent before that |
+|---|---|---|---|
+| P1 | the request is only "in product" | the sign-in of the rehearsal | rehearsal only |
+| P2 | the request and the shapes of the lock and change-summary answers | T1 | rehearsal only |
+| P3 | the request is only "in product"; the answer for an empty section was seen live | T5 | rehearsal only |
+| P4 | what the lock covers; how it is released | T3 | rehearsal only |
+| P6 | the restored description | T7 | rehearsal only |
+| P7 | delete of a new rule and the order after it | T7 | rehearsal only |
+| Q1 | not on the API pages read | the hierarchy read of the rehearsal | rehearsal only |
+| Q2, Q3, Q4, Q5 | the xpath of the object containers; the empty answers | T2 | rehearsal only |
+| A1, A2 | the xpath in a device group; `set` on an existing name; the period in a name | T2, T4 | rehearsal only |
+| A3 | the XML of a service; its defaults | T4 | rehearsal only |
+| A4 | the content of a new rule; the fields Panorama adds; where `set` puts it | T5 | rehearsal only |
+| A5 | the form of `dst` | T5 | rehearsal only |
+| A6 | whether `set` replaces the text | T6 | rehearsal only |
+| A7 | the xpath in a device group; the refusal for a referenced object | T7 | rehearsal only |
+| P9 | the `device-group` element; whether new objects travel with it | T9 | **never in the rehearsal** (5.2); first with the three test rules, after every other test of this table has passed |
+
+**V1 and V2** have a documented request form [OP], so they are not in the table. What they do is still `UNKNOWN` (T8, T10), and
+both are settled in the rehearsal: V1 only when our account is still listed after P6, P7 and A7, V2 once after the proof reads.
+
+**Limits.** A refused or warned creation discards everything (decision d). The rehearsal comes first, then three test rules
+(decision e). The number of new rules a day per manager is decision f; see section 10.
+
+## 10. Decisions that stand side by side
+
+Not reconciled here. Each needs the Product Owner's word before the part of the driver it touches is built.
+
+1. **New rules a day.**
+   - 2026-12-27, decision f: "At most 200 new rules a day per manager, changeable in the settings." The Check Point contract, section
+     2 and contract section 5, reads it as a refusal: "An order that would pass it is not run."
+   - 2026-12-28, on rule change jobs (Check Point contract, amendment 2026-12-28, translated): "I never asked for limits on using
+     the screen. If someone wants to disable 10 thousand rules, they will be disabled; a warning is another matter." and "There is no
+     limit. Whatever is wanted." That amendment says it applies to disable, enable again, delete and create again, and leaves
+     "every limit on writing new rules" unchanged.
+   - Open: whether 200 is a warning figure or a refusal for writing new rules.
+2. **Uncommitted work on Panorama.**
+   - This list, 5.2 step 1 and 5.3, approved 2026-12-29: a pending change of our account or in the group stops the job before the
+     first write; the take back is proven only when candidate equals running (5.1); V1 reverts our account's changes in the group.
+   - `PO_DECISION_RECORD_2026_12_29_PAN_PENDING_WORK_DOES_NOT_STOP.md`: pending changes stop nothing, a candidate that differs from the
+     running rulebase does not stop the job, and "The candidate is never reverted". It amends section 6.1 of the contract, which
+     is the run of disable, enable again, delete and create again.
+   - Open: whether that decision also holds for writing new rules, and then what replaces the stop, the proof and V1.
