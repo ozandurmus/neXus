@@ -18,7 +18,7 @@ import org.jooq.Record;
 import com.securityexpert.nexus.ui2.persistence.AuditedTransactionBoundary;
 import com.securityexpert.nexus.ui2.persistence.TransactionBoundary;
 
-/** {@link TopologySourceRepository} on PostgreSQL (V439, V451). */
+/** {@link TopologySourceRepository} on PostgreSQL (V439, V451, V483). */
 public final class JooqTopologySourceRepository implements TopologySourceRepository {
 
     static final String START_ACTION = "topology_source_read_start";
@@ -90,10 +90,11 @@ public final class JooqTopologySourceRepository implements TopologySourceReposit
                 }
             }
             for (RequestResult result : byRequest.values()) {
-                db.execute("insert into topology_source_read_request (run_id, request_id, outcome, object_count, read_at) "
-                                + "values (?, ?, ?, cast(? as integer), cast(? as timestamptz))",
+                db.execute("insert into topology_source_read_request (run_id, request_id, outcome, object_count, read_at, "
+                                + "setting_counts) values (?, ?, ?, cast(? as integer), cast(? as timestamptz), "
+                                + "cast(? as jsonb))",
                         runId, result.request().name(), result.outcome().name(), text(result.objectCount()),
-                        stamp(result.readAt()));
+                        stamp(result.readAt()), json(result.settingCounts()));
                 if (result.outcome() == Outcome.OK && result.request().data()) {
                     replace(db, deviceId, runId, run.get("started_at", OffsetDateTime.class), result);
                 }
@@ -262,6 +263,13 @@ public final class JooqTopologySourceRepository implements TopologySourceReposit
     private static Instant instant(Record record, String column) {
         OffsetDateTime value = record.get(column, OffsetDateTime.class);
         return value == null ? null : value.toInstant();
+    }
+
+    /** Null when there is none. The names are closed words ({@code RequestResult}), so nothing needs escaping. */
+    private static String json(Map<String, Integer> counts) {
+        return counts.isEmpty() ? null : new java.util.TreeMap<>(counts).entrySet().stream()
+                .map(count -> "\"" + count.getKey() + "\":" + count.getValue())
+                .collect(java.util.stream.Collectors.joining(",", "{", "}"));
     }
 
     private static String text(Integer value) {

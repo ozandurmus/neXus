@@ -2,22 +2,26 @@
 
 ## Status
 
-**DRAFT - DO NOT FREEZE.** Written 2026-12-29 on the Product Owner's order ("the rule first, no code before I approve").
-Only the Product Owner freezes it. It adds no code, device command, gate row, frequency or migration. If frozen it
-replaces, for F5 and Citrix hops, the open points of `TOPOLOGY_SOURCES_DESIGN_2026_11_14.md` (DRAFT, "TS") 4.2, 4.3, 5.1 to 5.5.
+**FROZEN for sections 1 and 2 (stage 1) -- PO APPROVED 2026-12-29** by
+`PO_DECISION_RECORD_2026_12_29_LOAD_BALANCER_PATH_STOP.md` (RATIFIED). **Section 3 (stage 2) stays DRAFT - DO NOT FREEZE.**
+The other sections carry evidence, lanes, applied amendments and open questions; they authorize nothing beyond stage 1 and
+lanes 1 to 5. No device command, gate row or frequency is added or approved. It replaces, for F5 and Citrix hops of stage 1,
+the open points of `TOPOLOGY_SOURCES_DESIGN_2026_11_14.md` (DRAFT, "TS") 4.2, 4.3, 5.1 to 5.5.
 
 ## Summary for the Product Owner
 
 1. The map will show the load balancer (LB) as a stop, so a path no longer ends at "next hop is a device we do not read".
 2. This concerns 47 measured paths: 25 through Citrix, 16 through F5, and 6 whose destination is an LB service address.
-3. **None of the 47 gets a verdict from today's stored data**; what changes first is that the way and the exact reason are shown.
-4. The 16 F5 paths are closest: they need better reading of answers we already collect, and one check of a unit's screen.
-5. After that up to 12 of the 16 can get a verdict; the other 4 also need two new read commands.
-6. The 25 Citrix paths stay "unknown", because the vendor's own pages disagree on whether the sender address changes on the way.
-7. The 6 service-address paths stay "unknown" until server pools (F5) and attached rules (Citrix) are read.
-8. The LB never allows or denies by itself: "allowed" always means that the firewalls on the way allow it.
-9. It could be wrong if the LB has its own packet filter or a separate address translation, which we do not read; a note will say so.
-10. Everything stays behind a switch that is off, and you see the measured result before it is turned on.
+3. **None of the 47 gets a verdict from the data stored before this contract**; the F5 data improves with the next read.
+4. The 25 Citrix paths may be decided, as far as the devices behind them are read: the stored settings say the sender stays
+   the client. A note names what is not read (address translation, policy routes, access lists).
+5. The 16 F5 paths: up to 12 can get a verdict; the other 4 also need two read commands that are not approved. A server
+   whose answer lists no protocol is still not counted as covering a packet (section 4), so the number may be lower.
+6. The 6 service-address paths stay "unknown": stage 2 is not frozen.
+7. The LB never allows or denies by itself: "allowed" always means that the firewalls on the way allow it.
+8. It could be wrong if the LB has its own packet filter or a separate address translation, which we do not read; a note says so.
+9. Two devices with one address are answered only when both give the same result.
+10. Everything comes switched off, and you see the measured result before it is turned on.
 
 ## 0. Evidence
 
@@ -42,7 +46,7 @@ it was **not re-read**. **M** = repository measurement or code. **U** = UNKNOWN.
 
 A floating self address belongs to all devices of a traffic group, and only the active one uses it (D: F5-SELF). Two units
 holding it would make every next hop to it `NEXT_HOP_AMBIGUOUS`. No stored row proves a pair, its active unit or its sync state. The frozen F5 contract (section 3)
-therefore says "shown, never merged". Proposal, for the path calculation only; nothing is stored or merged:
+therefore says "shown, never merged". Rule, for the path calculation only; nothing is stored or merged:
 
 - Exactly two units of one vendor and context are **answered together** when they have the same non-empty set of shared addresses
   (F5: `floating` yes; Citrix: subnet addresses) and the same connected networks. F5 non-floating addresses stay per unit.
@@ -75,10 +79,10 @@ cover**; a row with unknown address always may.
 
 | Condition | Stored | Evidence |
 | --- | --- | --- |
-| Destination in `address`/`ip_mask`; `0.0.0.0` is every address | yes; the word `any` is stored as NULL | D: F5-VS, F5-TYPES (wildcard) |
-| Port equal, or any | a number yes; `any` is NULL. Whether `0` means any: U | D: F5-VS "default value is any:any" |
-| Protocol equal, or any | tcp, udp, sctp; `any` and absent are both NULL | D: F5-VS "default value is any" |
-| Sender in `source_network`; absent is every sender | absent is NULL | D: F5-TYPES "defaults to 0.0.0.0" |
+| Destination in `address`/`ip_mask`; `0.0.0.0` is every address | yes; the word `any` is stored as any | D: F5-VS, F5-TYPES (wildcard) |
+| Port equal, or any | a number; `any` is stored as any. Whether `0` means any: U | D: F5-VS "default value is any:any" |
+| Protocol equal, or any | tcp, udp, sctp; `any` is stored as any; absent is unknown (section 4) | D: F5-VS "default value is any" |
+| Sender in `source_network`; absent is every sender | absent is stored as any | D: F5-TYPES "defaults to 0.0.0.0" |
 | Arrival VLAN (that of the self address used as next hop) allowed by `vlan_mode` and `vlan_keys` | yes | D: F5-VS "vlans-disabled ... default setting", list "none" |
 
 **Rule F1, passed on.** S7 is complete, at least one row covers, and **every** row that covers or may cover is `FORWARDING`,
@@ -105,7 +109,7 @@ values or unknown: `LB_SOURCE_TRANSLATION_UNKNOWN`. A separate SNAT or NAT objec
 | Best route is a discard, a pool, an interface or an unknown form | `ROUTE_DISCARD`, `NEXT_HOP_KIND_UNKNOWN` (existing) | M |
 
 Always a caveat, `LB_FILTERS_NOT_READ`: packet filter ("By default, packet filtering is disabled", D: F5-PF), firewall module, protection
-profiles, limits. Same treatment as `SWITCH_ACL_NOT_READ`. Question 1.
+profiles, limits. Same treatment as `SWITCH_ACL_NOT_READ` (accepted 2026-12-29).
 
 ### 2.3 Citrix
 
@@ -121,12 +125,23 @@ profiles, limits. Same treatment as `SWITCH_ACL_NOT_READ`. Question 1.
 | Routes | lower distance preferred; null route only when no other works; equal ones share the load (D: NS-ROUTE) | distance and state in the N7 answer, not stored |
 | Virtual servers and services | tried first, exact match, then wildcards (D: NS-HOWLB) | yes (N9, N12, N13a), with pattern, range and port `*` = 65535 |
 
-**Rule C1.** Layer 3 mode on, and no virtual server or service covers or may cover the packet: the hop is shown, the walk goes on
-by the routes, and the verdict is **`UNKNOWN`, `LB_ROUTED_TRAFFIC_SEMANTICS_UNKNOWN`**. Any other case: `UNKNOWN` with the reason of its
-missing fact. **Citrix has no "passed on" rule in this contract.** It could get one when all of these hold: the sender question
-is answered by one observation; RNAT, policy routes, ACLs, `srcnat` and partitions are read and empty or evaluated; distance and
-state are stored. If the observation says "it depends", every later firewall would have to give the same verdict for the
-original sender and for each subnet address.
+**Rule C2, passed on (Product Owner, 2026-12-29).** Layer 3 mode on, "use source IP" on, and no virtual server or service
+covers or may cover the packet (the reads of virtual servers and services, N9, N12 and N13a, complete): **passed on** by the
+unit's routes, `ROUTING_ONLY`, **sender and destination unchanged**.
+
+- Why: NS-COMM says that without a virtual server the sender becomes the SNIP, and that the appliance can be set to use the
+  client's address instead (with NS-USIP); NS-MODES names no change. With "use source IP" on, both pages lead to the same
+  result.
+- **This is a reading, not a quotation:** no page says in one sentence that the global setting governs routed traffic. It is
+  the reading of NS-COMM and NS-MODES together plus the Product Owner's direction, so every such hop carries its own caveat,
+  `LB_ROUTED_SOURCE_FROM_GLOBAL_SETTING`.
+- It also carries `LB_RNAT_PBR_ACL_NOT_READ`: RNAT, policy routes and ACLs are not read. Each could change the result;
+  RNAT wins over "use source IP" (D: NS-RNAT). `srcnat` and partitions are not read either (table above); the same caveat
+  names them.
+
+**Rule C1, everything else.** "Use source IP" off or unknown, Layer 3 mode on and nothing covering the packet: the hop is
+shown, the walk goes on by the routes, and the verdict is **`UNKNOWN`, `LB_ROUTED_TRAFFIC_SEMANTICS_UNKNOWN`**. Any other
+case: `UNKNOWN` with the reason of its missing fact.
 
 ### 2.4 Trying to refute rule F1
 
@@ -135,19 +150,31 @@ original sender and for each subnet address.
 | A more specific ordinary virtual server takes the packet | every S7 row is tested; any other kind that may cover ends `UNKNOWN` |
 | A virtual server defined by an address or port list | its address is NULL, so it always may cover |
 | A server in a partition the read does not see | S2 = exactly one partition, else `LB_CONTEXT_UNPROVEN` |
-| An iRule or policy drops or diverts | `rules_present`, `policies_present` = no; "absent" is not accepted before section 4, check K1 |
-| A firewall policy, fixed next hop or other setting on the server | **none today** (ignored by the parser); lane 1 adds "unmodelled setting" |
+| An iRule or policy drops or diverts | `rules_present`, `policies_present` = no; absent is "none attached" by the omission rule (section 4) |
+| A firewall policy, fixed next hop or other setting on the server | `unmodelled_setting` = no (lane 1) |
 | The server listens on another VLAN only | `vlan_mode`, `vlan_keys` |
 | No route, or a blackhole | route lookup in S6; ends `UNKNOWN` |
-| A separate NAT object whose public address is the destination: the packet goes to another host | **none**; caveat, question 1 |
+| A separate NAT object whose public address is the destination: the packet goes to another host | **none**; caveat (accepted 2026-12-29) |
 | A separate SNAT object changes the sender | **none**; harmless only when no firewall follows (F2) |
-| The packet filter, firewall module or a protection profile drops | **none**; caveat, question 1 |
+| The packet filter, firewall module or a protection profile drops | **none**; caveat (accepted 2026-12-29) |
 | The partner unit is active and configured differently | both calculated (1.1); an unregistered partner: **none**, caveat |
 | Changed since the last read | age at most 24 h; a change within the day: **none** |
 
+### 2.5 Trying to refute rule C2
+
+| Configuration that makes "passed on, sender unchanged" false | Stored fact that excludes it |
+| --- | --- |
+| A virtual server or service takes the packet | virtual servers and services are tested first; one that covers or may cover ends C2 |
+| RNAT translates the sender, also with "use source IP" on | **none**; caveat |
+| A policy route sends the packet elsewhere | **none**; caveat |
+| An ACL drops it | **none**; caveat; a firewall verdict is still required for "allowed" |
+| `srcnat` translates the sender (default on, "private network" not defined) | **none**; caveat |
+| The global setting does not govern routed traffic at all, and the sender becomes the SNIP | **none**; this is the reading named in 2.3, its own caveat |
+| A partition not seen by the read | **none**; caveat |
+
 ## 3. Stage 2: the destination is a virtual server
 
-Not to be built from this contract: frozen separately once lanes 6 and 7 deliver the data.
+**DRAFT - DO NOT FREEZE.** Not to be built from this contract: frozen separately once lanes 6 and 7 deliver the data.
 
 | Step | Rule | Evidence |
 | --- | --- | --- |
@@ -172,24 +199,39 @@ Citrix by **nothing stored**, because bound responder and rewrite policies are n
 
 ## 4. The three groups
 
-| Group | Decided with today's data? | Missing fact | Brought by |
+| Group | Decided with the data stored before this contract? | Missing fact | Brought by |
 | --- | --- | --- | --- |
-| **25 Citrix, routed through** | **No** | sender address (contradiction) | one observation; no read shows it |
-| | | RNAT, policy routes, ACLs, `srcnat`, partitions | **new commands**, question 3 |
-| | | Layer 2 mode, MAC-based forwarding; route distance and state | approved N15 and N7, parse scope |
-| **16 F5, routed through** | **No** | port, protocol and mask word `any`; server kinds; unmodelled settings | approved S7, parse scope |
-| | | meaning of absent `source-address-translation` and `policies` | check K1, no command |
-| 12 of them, into a connected network | after lane 1 and K1: **yes, at most 12**, with the caveats of 2.2 | - | - |
-| 4 of them, towards another device | still no | separate SNAT and NAT objects | **new commands**, question 1 |
-| **6 virtual servers**: 4 F5 | **No** | pool, member and SNAT pool contents (only counted today); the ordinary server kind; K1 | approved S8, S9, S10, parse scope |
-| 2 Citrix | **No** | bound policies, partitions | **new commands** (D-4 of the NetScaler contract), not proposed here |
+| **25 Citrix, routed through** | **No**; with rule C2 they **may be decided**, as far as the devices behind them are read | Layer 3 mode, use source IP, use subnet IP are stored, all yes | lanes 3 and 4 |
+| | | RNAT, policy routes, ACLs, `srcnat`, partitions: caveats | new commands, **not approved** (section 7) |
+| | | Layer 2 mode, MAC-based forwarding; route distance and state | approved N15 and N7, parse scope (lane 2) |
+| **16 F5, routed through** | **No** | port, protocol and mask word `any`; server kinds; unmodelled settings | approved S7, parse scope (lane 1) |
+| | | meaning of absent `source-address-translation` and `policies` | settled below, no command |
+| 12 of them, into a connected network | after lane 1 and the next read: **at most 12**, with the caveats of 2.2 | absent `ip-protocol`, see below | - |
+| 4 of them, towards another device | still no | separate SNAT and NAT objects | new commands, **not approved** |
+| **6 virtual servers**: 4 F5 | **No** | pool, member and SNAT pool contents (only counted today); the ordinary server kind | approved S8, S9, S10, parse scope |
+| 2 Citrix | **No** | bound policies, partitions | new commands (D-4 of the NetScaler contract), not proposed here |
 
-"At most", because each of the 12 also needs a decided return way and firewalls that are themselves decided. How many of the
-47 next-hop addresses are held by two units is not measured; lane 3 counts it.
+"At most", because each path also needs a decided return way and firewalls that are themselves decided. How many of the 47
+next-hop addresses are held by two units is not measured; lane 3 counts it.
 
-**Check K1.** On one unit, the network team looks at one forwarding server that lacks both settings in our answer, and says whether the screen
-shows "Source Address Translation: None" and no policy. Why: `list` leaves out default values (F5 contract, V13); the REST reference
-gives `none` as the default (D: F5-REST, an old edition); for `policies` no default was found (U). Until K1 absent stays unknown.
+**Evidence that replaces check K1 (live data, counted 2026-12-29: 143 units, 10,279 virtual servers).**
+`source-address-translation` is printed as `automap` or `snat` on 3,249 rows, is absent on 7,030, and `none` is never
+printed.
+
+- `source-address-translation`: `list` leaves out default values (F5 contract, V13) and the vendor's documented default is
+  `none` (D: F5-REST, an old edition). **Absent is `none`.** The older `snat` / `snatpool` forms are excepted: with one of
+  them the translation stays unknown.
+- `policies`: **absent is "none attached"**, by the same omission rule. The vendor states **no default** for it; the omission
+  rule is the whole reason.
+- The parser reads every line of an object and loses neither property, so an absent one was left out by the unit (code
+  reading, 2026-12-29). The count was made on stored rows, where a listed but unreadable form (for example `lsn`) reads the
+  same as an absent one; the new read keeps such a form unknown and counts absent settings on their own.
+
+**Not settled by this freeze: absent `ip-protocol` and `vlans`.** F5-VS states "The default value is any." for
+`ip-protocol` (read again 2026-12-29), but no rule here applies it: an absent one stays unknown, so such a server only "may
+cover" and rule F1 cannot pass a packet through it alone. Neither virtual server of the measured test unit listed
+`ip-protocol` (F5 contract, section 1). The same holds for an absent `vlans` list under `vlans-disabled` (the arrival VLAN
+condition). Lane 1 counts both; section 7.
 
 ## 5. Implementation lanes
 
@@ -197,19 +239,19 @@ No lane starts before the freeze. Migration numbers come from the orchestrator. 
 
 | # | Lane | Size | Files | Tests |
 | --- | --- | --- | --- | --- |
-| 1 | F5 S7 parse scope: `any` for port, protocol, address and mask; kinds; "unmodelled setting" yes/no. Counts by kind and by absent setting, for K1 | M | `F5VirtualServerParsers`, `F5TopologyRows`, `TopologyRow`, `JooqTopologySourceRepository`, one migration | `F5VirtualServerParsersTest`, `F5SourceJobExecutorTest`, `TopologySourceStorageTest` |
+| 1 | F5 S7 parse scope: `any` for port, protocol, address and mask; the absent rules; kinds; "unmodelled setting" yes/no (V483). Counts by kind and by absent setting, kept as numbers with the S7 request of the run | M | `F5VirtualServerParsers`, `F5TopologyRows`, `TopologyRow`, `JooqTopologySourceRepository`, one migration | `F5VirtualServerParsersTest`, `F5SourceJobExecutorTest`, `TopologySourceStorageTest` |
 | 2 | Citrix N15 and N7 parse scope: Layer 2 mode, MAC-based forwarding, distance, state | S | `NitroNetworkParsers`, `NetscalerTopologyRows`, `TopologyRow`, repository, one migration | `NitroParsersTest`, `NetscalerSourceJobExecutorTest`, `TopologySourceStorageTest` |
 | 3 | The node, pair handling, switch off by default; count of addresses held by two units | L | new `LoadBalancerTopologySource` and `Stored...`; `TopologyGraph`, `TopologyBuilder`, `TopologyConfiguration`, `TopologyService`, `application.yml` | new `StoredLoadBalancerTopologySourceTest`; `TopologyBuilderTest`, `TopologyServiceTest` |
-| 4 | Stage 1 hop (F1-F3, C1) and return way | L | `PathEngine`, `PathReasons`, `PathResult`, new `LoadBalancerForwarding` | new `PathEngineLoadBalancerTest`, one test per row of 2.4; `PathEngineGoldenTest` unchanged |
+| 4 | Stage 1 hop (F1-F3, C1, C2) and return way | L | `PathEngine`, `PathReasons`, `PathResult`, new `LoadBalancerForwarding` | new `PathEngineLoadBalancerTest`, one test per row of 2.4 and 2.5; `PathEngineGoldenTest` unchanged |
 | 5 | Words and reports. Today every routing-only unit that is not a fabric is called "switch" there | M | `pathWords.ts`, `HopUnit.tsx`, `PathResultView`, `PathComparator`, `PathMiddle`, `SourceReachReportBuilder` | `PathComparatorTest`, `SourceReachReportBuilderTest`, vitest of the changed files, render harness |
 | - | **Acceptance**: switch on for a measured run. The 47 paths before and after; no path that had a verdict changes without an explained reason; the PO decides on leaving it on | - | - | real environment |
 | 6 | F5 pool, SNAT pool and member parsers (F5 contract lanes V1, R10) | L | `F5ObjectCounts` and new parsers | parser and storage tests |
 | 7 | Stage 2, after its own freeze | L | as lane 4 | one test per row of section 3 |
 
-Lanes 1 and 2 can run in parallel; 3, 4 and 5 follow in order. The Citrix reads and the separate F5 SNAT and NAT reads need their own gate
-proposal if questions 1 and 3 are answered yes.
+Lanes 1 and 2 can run in parallel; 3, 4 and 5 follow in order. The Citrix reads and the separate F5 SNAT and NAT reads are
+not approved; they would need their own gate proposal and approval.
 
-## 6. Exact amendment texts
+## 6. Exact amendment texts (applied 2026-12-29)
 
 **`PATH_ANALYSIS_DESIGN.md`, at the end of section 3:**
 
@@ -226,45 +268,49 @@ proposal if questions 1 and 3 are answered yes.
 **At the end of section 5:**
 
 > Amendment (load balancers): a `LOAD_BALANCER` hop never allows and never denies. It is `ROUTING_ONLY` only under rules F1 and F2 of the
-> load balancer contract; every other hop is `UNKNOWN` with that contract's reason, tracing continues, and later hops are
+> load balancer contract, and under its rule C2 with that rule's two caveats; every other hop is `UNKNOWN` with that
+> contract's reason, tracing continues, and later hops are
 > `CONDITIONAL`. A destination that is a virtual address of the unit ends `LB_VIRTUAL_SERVER_NOT_EVALUATED` until stage 2 is frozen. The
 > load balancer counts as a unit in the return-path comparison, and its return hop is accepted only when its own route leads to
 > the device the forward packet came from (`RETURN_PATH_UNPROVEN` otherwise).
 
 **`F5_REGULAR_READ_CONTRACT_2026_12_25.md` (FROZEN), at the end of section 5:**
 
-> Amendment (S7 parse scope): the word `any` as address, port, protocol or mask is stored as "any", distinct from unknown. An absent
-> `source` is every sender. A property outside the closed list of modelled and harmless names is stored as "unmodelled setting: yes",
-> without its name. After check K1 has confirmed it, absent `source-address-translation` is `none` and absent `policies` is "no
-> policy". Command, session, timeout and frequency are unchanged.
+> Amendment 2026-12-29 (S7 parse scope, `LOAD_BALANCER_PATH_HOP_CONTRACT_2026_12_29.md`, PO APPROVED): the word `any` as
+> address, port, protocol or mask is stored as "any", distinct from unknown. An absent `source` is every sender. Absent
+> `source-address-translation` is `none` (documented default; not with the older `snat` / `snatpool` forms) and absent
+> `policies` is "no policy" (omission rule only, no default is stated); this replaces, for these two, the `UNKNOWN` above and
+> in section 7. A property outside the closed list of modelled and harmless names is stored as "unmodelled setting: yes",
+> without its name. A type word the answer names sets the kind. Counts of servers by kind and by absent setting are kept as
+> numbers with the run's S7 request (V483). Command, session, timeout and frequency are unchanged.
 
 **Same document, at the end of section 3:**
 
 > Amendment (path calculation): a candidate pair may be answered together under section 1.1 of the load balancer contract. It is
 > still never stored or shown as a proven pair.
 
-## 7. Open questions for the Product Owner
+## 7. Answered and open questions
 
-1. **F5, things we do not read.** May an F5 that only forwards count as "passes" with a visible note that its own packet filter and its separate
-   address translations are not read? And may we prepare a proposal for two new read commands (`list ltm snat`, `list ltm nat`)?
-   *Recommendation: yes to both; the switches already work with such a note, and the two reads would remove part of it.*
-2. **Two units, one address.** When two units hold the same shared addresses, may the path answer for both together, but only if both give the
-   same result? Without this every such path stays "next hop ambiguous".
-   *Recommendation: yes; we still never claim that they are a proven pair.*
-3. **Citrix.** May we ask the network team to observe one routed connection and tell us whether the sender address changes, and prepare a proposal for
-   the missing Citrix reads (RNAT, policy routes, ACLs, Layer 3 settings, partitions)? Without both the 25 paths stay unknown.
-   *Recommendation: yes, the observation first; the reads are only worth it after that answer.*
-4. **Service addresses.** Later, when every server behind a service address gives the same firewall result, may the path say "whichever server is
-   chosen, the firewalls allow it"? It would not say that the service itself is up.
-   *Recommendation: yes, under the conditions of section 3.*
+**Answered 2026-12-29** (decision record): an F5 that only forwards counts as "passes", with a visible note that its own
+packet filter and its separate address translations are not read; two units with the same shared addresses are answered
+together only when both give the same result; no question goes to the network team -- what can be read from the
+configuration is read there ("use source IP", rule C2).
 
-Not a question but needed: check K1 by the network team.
+**Open:**
+
+1. **New read commands, not approved:** `list ltm snat`, `list ltm nat` (F5); RNAT, policy routes, ACLs, and with them
+   Layer 3 settings and partitions (Citrix).
+2. **Absent `ip-protocol` (and an absent `vlans` list).** May an F5 server whose answer lists no protocol count as "any
+   protocol", as the vendor's reference states as its default? *Recommendation: decide after the first read's counts; if
+   forwarding servers mostly lack it, yes.*
+3. **Service addresses** (stage 2, DRAFT): later, when every server behind a service address gives the same firewall result,
+   may the path say "whichever server is chosen, the firewalls allow it"? It would not say that the service itself is up.
 
 ## 8. Contradictions (reported, not reconciled)
 
 | # | Between | Handling here |
 | --- | --- | --- |
-| 1 | NS-MODES and NS-COMM on the sender address of routed traffic (T1 CT-4) | `UNKNOWN`, question 3 |
+| 1 | NS-MODES and NS-COMM on the sender address of routed traffic (T1 CT-4) | "use source IP" on: rule C2 with its caveat; off or unknown: `UNKNOWN` |
 | 2 | F5-VS and F5-REST on the default of address and port translation (T1 CT-1) | absent is `UNKNOWN` |
 | 3 | F5-VS says that with `ip-forward` destination, mask and VLANs "are set by the system"; F5-TYPES says the destination "can be either a node address or a network address" | the values the unit reports are used |
 | 4 | F5 contract section 5 (FROZEN) ignores unknown extra properties; rule F1 must not | amendment in section 6 |
@@ -273,7 +319,7 @@ Not a question but needed: check K1 by the network team.
 
 ## 9. Vendor sources
 
-Read 2026-12-29 as page text. `F` = `https://docs.f5.com/cli/tmsh-reference/21.1.0/modules/`, `N` =
+Read 2026-12-29 as page text (F5-VS a second time on 2026-12-29, for the property names and type words of lane 1). `F` = `https://docs.f5.com/cli/tmsh-reference/21.1.0/modules/`, `N` =
 `https://docs.netscaler.com/us/en/citrix-adc/current-release/`.
 
 - F5-VS `F`ltm/ltm_virtual/ · F5-SELF `F`net/net_self/ · F5-PF `F`net/net_packet-filter/

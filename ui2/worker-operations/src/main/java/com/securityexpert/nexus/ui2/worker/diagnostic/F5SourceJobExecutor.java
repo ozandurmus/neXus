@@ -379,8 +379,8 @@ public final class F5SourceJobExecutor {
                     rows::configuredRoutes, List::size);
             case S6 -> keep(reading, row, request, at, F5NetworkParsers.deviceRoutes(text, reading.scope()),
                     rows::deviceRoutes, List::size);
-            case S7 -> keep(reading, row, request, at, F5VirtualServerParsers.virtualServers(text, reading.scope()),
-                    rows::virtualServers, List::size);
+            case S7 -> virtualServers(reading, row, request, at,
+                    F5VirtualServerParsers.virtualServers(text, reading.scope()));
             case S8 -> countOnly(reading, row, request, at, F5ObjectCounts.pools(text));
             case S9 -> countOnly(reading, row, request, at, F5ObjectCounts.snatPools(text));
             case S10 -> countOnly(reading, row, request, at, F5ObjectCounts.snatTranslations(text));
@@ -393,6 +393,17 @@ public final class F5SourceJobExecutor {
         reading.results.put(row, new RequestResult(request, Outcome.OK, objects.applyAsInt(read.value()), at,
                 stored.apply(read.value())));
         return Outcome.OK.name();
+    }
+
+    /** S7 also leaves its numbers by kind and by absent setting with the run record. */
+    private String virtualServers(Reading reading, Row row, Request request, Instant at,
+            F5Read<List<F5VirtualServerParsers.VirtualServer>> read) {
+        String word = keep(reading, row, request, at, read, rows::virtualServers, List::size);
+        if (read.read()) {
+            reading.results.computeIfPresent(row, (key, kept) -> new RequestResult(request, kept.outcome(),
+                    kept.objectCount(), kept.readAt(), kept.rows(), F5TopologyRows.virtualServerCounts(read.value())));
+        }
+        return word;
     }
 
     /** Contract 7: objects before the parser is validated leave their count only. */

@@ -330,11 +330,26 @@ public sealed interface TopologyRow {
         }
     }
 
-    /** S7. {@code protocol} is stored in {@code service_type}; {@code port} null: unknown. */
+    /**
+     * S7. {@code protocol} is stored in {@code service_type} ({@code ANY}: the word any). The {@code ...Any} words say that
+     * the address, port, mask or sender is any ({@code yes}: the value column is null), a value ({@code no}) or unknown.
+     * {@code unmodelledSetting}: the server has a setting the parser does not model; its name is not kept. These five are
+     * null in the shorter constructor, the shape of a row read before V483.
+     */
     record F5VirtualServer(Sealed server, String kind, Integer td, String address, String mask, Integer port, String protocol,
             String sourceNetwork, String enabled, String translateAddress, String translatePort, String vlanMode,
             List<Key> vlans, String poolPresent, String sourceTranslation, Key snatPool, String rulesPresent,
-            String policiesPresent) implements TopologyRow {
+            String policiesPresent, String addressAny, String portAny, String maskAny, String sourceAny,
+            String unmodelledSetting) implements TopologyRow {
+        public F5VirtualServer(Sealed server, String kind, Integer td, String address, String mask, Integer port,
+                String protocol, String sourceNetwork, String enabled, String translateAddress, String translatePort,
+                String vlanMode, List<Key> vlans, String poolPresent, String sourceTranslation, Key snatPool,
+                String rulesPresent, String policiesPresent) {
+            this(server, kind, td, address, mask, port, protocol, sourceNetwork, enabled, translateAddress, translatePort,
+                    vlanMode, vlans, poolPresent, sourceTranslation, snatPool, rulesPresent, policiesPresent, null, null,
+                    null, null, null);
+        }
+
         public String table() {
             return "ts_virtual_server";
         }
@@ -346,6 +361,8 @@ public sealed interface TopologyRow {
                     "translate_port", translatePort, "vlan_mode", vlanMode, "vlan_keys", hexes(vlans),
                     "pool_present", poolPresent, "source_translation", sourceTranslation, "snat_pool_key", hex(snatPool),
                     "rules_present", rulesPresent, "policies_present", policiesPresent);
+            columns.putAll(map("address_any", addressAny, "port_any", portAny, "mask_any", maskAny,
+                    "source_any", sourceAny, "unmodelled_setting", unmodelledSetting));
             // What V439 requires of a virtual server and no F5 row reads.
             columns.putAll(map("listen_policy", "unknown", "backup_server", "unknown", "content_switching", "unknown",
                     "net_profile", "unknown"));

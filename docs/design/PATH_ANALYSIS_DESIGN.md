@@ -67,6 +67,10 @@ device; the migration states which. Further changes from F§1.1:
 - Identity: cluster unit = enrolled `cluster_member_ref` + HA facts; VIP equality corroborates, never identifies.
 - B/C/D reserved node kinds and tables: F§1.4.
 
+Amendment 2026-12-29 (load balancers, `LOAD_BALANCER_PATH_HOP_CONTRACT_2026_12_29.md`,
+`PO_DECISION_RECORD_2026_12_29_LOAD_BALANCER_PATH_STOP.md`): node kind `LOAD_BALANCER`, one per unit and routing context,
+built in memory from the stored topology-source rows and never persisted.
+
 ## 4. Topology construction
 
 F§3 steps with A§3 additions: `HA_ROUTE_DRIFT` conflict when active/standby FIBs differ; `/30`–`/31` segments drawn as
@@ -145,6 +149,12 @@ set-aside fabric and adds the caveat `INGRESS_FABRIC_WITHOUT_ROUTE_SET_ASIDE`, s
 walk starts by the same rule against the reply's destination (`RETURN_FABRIC_WITHOUT_ROUTE_SET_ASIDE`); a fabric that
 redirected the forward packet is kept.
 
+Amendment 2026-12-29 (load balancers, `LOAD_BALANCER_PATH_HOP_CONTRACT_2026_12_29.md`): with
+`ui2.topology.load-balancer-nodes.enabled` (off by default) F5 self addresses and Citrix subnet addresses hold next hops,
+and their prefixes are connected networks under the existing join rule. Two units with the same shared addresses and
+connected networks are answered together and only when both give the same result; they are not merged, and the hop carries
+`LB_PAIR_SYNC_NOT_READ`.
+
 ## 5. Path engine
 
 Query, ingress, output contract: F§4.1, F§4.2, F§4.7, plus A's `executive_summary` block. IPv4 only. Source port not
@@ -212,6 +222,13 @@ rows, staleness, out of sync) runs with that target's device id and context. The
 Refusals: `VIRTUAL_SYSTEM_NAME_NOT_REPORTED`, `VIRTUAL_SYSTEM_NAME_NOT_ONE`, `VIRTUAL_SYSTEM_NOT_A_POLICY_TARGET`,
 `POLICY_BINDING_AMBIGUOUS`. A VSID is still never compared with a target's virtual-system reference. The inventory run
 headers are read at most once per query, and only when the path meets a virtual system.
+
+Amendment 2026-12-29 (load balancers, `LOAD_BALANCER_PATH_HOP_CONTRACT_2026_12_29.md`): a `LOAD_BALANCER` hop never
+allows and never denies. It is `ROUTING_ONLY` only under rules F1 and F2 of the load balancer contract, and under its rule C2
+with that rule's two caveats; every other hop is `UNKNOWN` with that contract's reason, tracing continues, and later hops are
+`CONDITIONAL`. A destination that is a virtual address of the unit ends `LB_VIRTUAL_SERVER_NOT_EVALUATED` until stage 2 is
+frozen. The load balancer counts as a unit in the return-path comparison, and its return hop is accepted only when its own
+route leads to the device the forward packet came from (`RETURN_PATH_UNPROVEN` otherwise).
 
 ## 6. Disagreements and resolutions
 

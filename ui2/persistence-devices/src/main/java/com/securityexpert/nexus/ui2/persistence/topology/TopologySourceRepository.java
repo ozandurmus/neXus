@@ -84,13 +84,25 @@ public interface TopologySourceRepository {
 
     enum RunState { RUNNING, COMPLETE, PARTIAL, FAILED }
 
-    /** One request of a run. Only an {@link Outcome#OK} data request may carry rows. */
-    record RequestResult(Request request, Outcome outcome, Integer objectCount, Instant readAt, List<TopologyRow> rows) {
+    /**
+     * One request of a run. Only an {@link Outcome#OK} data request may carry rows. {@code settingCounts} are numbers about
+     * the answer under closed names (S7: servers by kind and by absent setting), never a value of it.
+     */
+    record RequestResult(Request request, Outcome outcome, Integer objectCount, Instant readAt, List<TopologyRow> rows,
+            Map<String, Integer> settingCounts) {
+        public RequestResult(Request request, Outcome outcome, Integer objectCount, Instant readAt, List<TopologyRow> rows) {
+            this(request, outcome, objectCount, readAt, rows, Map.of());
+        }
+
         public RequestResult {
             Objects.requireNonNull(request, "request");
             Objects.requireNonNull(outcome, "outcome");
             Objects.requireNonNull(readAt, "readAt");
             rows = List.copyOf(rows);
+            settingCounts = Map.copyOf(settingCounts);
+            if (!settingCounts.keySet().stream().allMatch(name -> name.matches("[a-z][a-z0-9_]{0,63}"))) {
+                throw new IllegalArgumentException("a count is named by a closed word");
+            }
             if (!rows.isEmpty() && (outcome != Outcome.OK || !request.data())) {
                 throw new IllegalArgumentException("rows only from a data request that answered OK: " + request);
             }
