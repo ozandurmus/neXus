@@ -122,6 +122,7 @@ public final class PanoramaSimulator extends SimulatedManager {
         String result = "PEND";
         String line = "";
         String warning = "";
+        String error = "";
         /** The ticks this job still waits behind another administrator's commit. */
         int queued;
 
@@ -143,6 +144,7 @@ public final class PanoramaSimulator extends SimulatedManager {
     private final Map<String, String> parents = new LinkedHashMap<>();
     private String validationWarning = "";
     private boolean validationFails;
+    private String validationError = "";
     private final Map<String, Lock> configLocks = new LinkedHashMap<>();
     private final Map<String, Lock> commitLocks = new LinkedHashMap<>();
     private final Map<Integer, Job> jobs = new LinkedHashMap<>();
@@ -214,6 +216,11 @@ public final class PanoramaSimulator extends SimulatedManager {
     /** From now on a validation ends with this warning line. */
     public synchronized void validationWarns(String line) {
         validationWarning = line;
+    }
+
+    /** From now on a validation ends OK and names this error line. */
+    public synchronized void validationNamesError(String line) {
+        validationError = line;
     }
 
     /** From now on a validation ends without OK. */
@@ -932,7 +939,8 @@ public final class PanoramaSimulator extends SimulatedManager {
                 + job.result + "</result><progress>"
                 + (job.finished ? 100 : 50) + "</progress><details>"
                 + (job.line.isEmpty() ? "" : "<line>" + job.line + "</line>") + "</details><warnings>"
-                + (job.warning.isEmpty() ? "" : "<line>" + job.warning + "</line>") + "</warnings></job>");
+                + (job.warning.isEmpty() ? "" : "<line>" + job.warning + "</line>") + "</warnings>"
+                + (job.error.isEmpty() ? "" : "<errors><line>" + job.error + "</line></errors>") + "</job>");
     }
 
     @Override
@@ -967,6 +975,7 @@ public final class PanoramaSimulator extends SimulatedManager {
             job.result = validationFails ? "FAIL" : "OK";
             job.line = validationFails ? "Validation failed" : "Configuration is valid";
             job.warning = validationWarning;
+            job.error = validationError;
             return;
         }
         job.result = "OK";

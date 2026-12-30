@@ -97,6 +97,9 @@ const REASONS: Readonly<Record<string, Explanation>> = {
   PROOF_OLD_RULE_DIFFERS: { happened: "The narrowed rule changed in more than its description.", next: "Look at the rule on the manager, then tell the Overwatch team." },
   PROOF_OTHER_RULE_DIFFERS: { happened: "Another rule of the device group changed while the job ran.", next: "Look at the device group on the manager." },
   PROOF_OBJECT_DIFFERS: { happened: "The object lists of the device group are not as expected.", next: "Look at the objects on the manager, then tell the Overwatch team." },
+  WAITING_FOR_VALIDATION_ANSWER: { happened: "Waiting: the manager's validation ended OK with a warning.", next: "Read the warning lines, then go on, or stop and take your changes back." },
+  VALIDATE_WARNING_NOT_ANSWERED: { happened: "The manager's validation gave a warning and nobody answered in time, so everything was taken back.", next: "Read the validation lines on the job page, then prepare a new job." },
+  VALIDATE_WARNING_TAKEN_BACK: { happened: "The manager's validation gave a warning and a person chose to stop, so everything was taken back.", next: "Read the validation lines on the job page, then prepare a new job." },
   APPROVAL_NO_LONGER_FITS: { happened: "The last approval no longer fits this job. Nothing was sent.", next: "Approve again." },
   CANCELLED: { happened: "The job was cancelled.", next: "Prepare a new job for any rule that is still to be changed." },
 };

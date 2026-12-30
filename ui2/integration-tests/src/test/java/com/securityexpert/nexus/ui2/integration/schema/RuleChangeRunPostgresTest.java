@@ -199,6 +199,7 @@ class RuleChangeRunPostgresTest {
             night.approve(other.jobId(), approve(other, 1, credential), ACTOR);
             assertTrue(run.moveJob(other.jobId(), "APPROVED", "RUNNING", "STARTED", RUNNER));
             run.setBatch(other.jobId(), 1, "WRITING");
+            aValidationWarningIsAnsweredToTheRunningRun(run, records, night, day, other.jobId());
             run.setBatch(other.jobId(), 1, "STOPPED");
             assertTrue(run.moveJob(other.jobId(), "RUNNING", "WAITING_FOR_PERSON", "STOPPED", RUNNER));
             refused("DECISION_NOT_POSSIBLE", () -> night.decide(other.jobId(),
@@ -448,6 +449,28 @@ class RuleChangeRunPostgresTest {
             assertEquals(0L, Ui2Rows.count(db,
                     "select count(*) from audit_log where after_state::text like '%synthetic-copy-marker%'"));
         }
+    }
+
+    /** The run that asks is still going: its answer is a decision row no engine job runs, taken once by the change role. */
+    private static void aValidationWarningIsAnsweredToTheRunningRun(RuleChangeRunRepository run,
+            RuleChangeJobRepository records, RuleChangeRunService night, RuleChangeRunService day, String jobId) {
+        assertTrue(run.moveJob(jobId, "RUNNING", "WAITING_FOR_PERSON",
+                RuleChangeTransitions.WAITING_FOR_VALIDATION_ANSWER, RUNNER));
+        assertEquals(List.of("VALIDATION_GO_ON", "VALIDATION_TAKE_BACK"), night.run(jobId, false).decisions());
+        refused("REASON_REQUIRED", () -> night.decide(jobId,
+                new RuleChangeJobApi.DecisionRequest("VALIDATION_GO_ON", null, false), ACTOR));
+        var goOn = new RuleChangeJobApi.DecisionRequest("VALIDATION_GO_ON", "the warning is known", false);
+        refused("BUSINESS_HOURS_CONFIRM_REQUIRED", () -> day.decide(jobId, goOn, ACTOR));
+        assertEquals(List.of(), night.decide(jobId, goOn, ACTOR).decisions());
+        refused("DECISION_NOT_POSSIBLE", () -> night.decide(jobId,
+                new RuleChangeJobApi.DecisionRequest("VALIDATION_TAKE_BACK", "too late", false), ACTOR));
+        assertTrue(run.takeDecision(jobId, RUNNER).isEmpty(), "the answer is not a decision for a new run");
+        var answer = run.takeValidationAnswer(jobId, RUNNER).orElseThrow();
+        assertTrue(answer.goOn());
+        assertEquals("the warning is known", answer.reason());
+        assertTrue(run.takeValidationAnswer(jobId, RUNNER).isEmpty());
+        assertEquals("the warning is known", records.validationAnswer(jobId).orElseThrow().reason());
+        assertTrue(run.moveJob(jobId, "WAITING_FOR_PERSON", "RUNNING", "STARTED", RUNNER));
     }
 
     private static String decisionEngineJob(Ui2PostgresFixture fixture, String jobId) throws SQLException {

@@ -21,6 +21,12 @@ public final class RuleChangeLiveLines {
     /** The operation of a warning whose target is the account that holds a lock. */
     public static final String LOCK_HOLDER = "lock holder";
 
+    /** The operation of the line whose target is the person who answered a validation warning. */
+    public static final String VALIDATION_ANSWER = "answer to the validation warning";
+
+    /** A live note that starts with this carries a person's free text: a masked person gets the words only. */
+    public static final String DECISION_REASON = "the reason given: ";
+
     private RuleChangeLiveLines() {
     }
 }

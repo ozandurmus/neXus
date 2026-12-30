@@ -16,6 +16,17 @@ public interface WriteRecords {
     record ItemState(RunStates.RuleStatus state, String note, String managerUid) {
     }
 
+    /** A person's answer to a validation warning: who gave it and their reason, both for the job's history. */
+    record ValidationAnswer(boolean goOn, String by, String reason) {
+        @Override
+        public String toString() {
+            return "ValidationAnswer[goOn=" + goOn + "]";
+        }
+    }
+
+    /** The answer given to this job's validation warning, marked as used before it is returned; empty: none yet. */
+    Optional<ValidationAnswer> takeValidationAnswer(String jobId);
+
     ItemState item(String jobId, int seq);
 
     /**

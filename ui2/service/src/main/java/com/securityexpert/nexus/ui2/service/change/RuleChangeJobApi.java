@@ -189,7 +189,11 @@ public final class RuleChangeJobApi {
     public record WriteView(boolean rehearsal, boolean realRunAllowed, List<String> realRunBlockedBy, String requestNumber, String layer,
             Integer anchorNumber, String anchorName, int changes, List<WriteRule> rules, List<WriteObject> objects,
             WriteLabel label, List<WriteWarning> warnings, List<RehearsalFact> rehearsalFacts,
-            List<ValidationLine> validationLines) {
+            List<ValidationLine> validationLines, ValidationAnswer validationAnswer) {
+    }
+
+    /** What a person answered to the job's validation warning; {@code goOn} false: stop and take the changes back. */
+    public record ValidationAnswer(boolean goOn, String by, String reason, String at) {
     }
 
     /**
@@ -201,7 +205,7 @@ public final class RuleChangeJobApi {
     }
 
     /** One thing a Palo Alto rehearsal has to show: the request lines it proves, in words, and whether it is proven. */
-    public record RehearsalFact(String lines, String words, boolean proven) {
+    public record RehearsalFact(String lines, String words, boolean proven, String acceptedBy) {
     }
 
     /** {@code digest} and {@code ruleCount}: what the person saw and typed. {@code reason}: 5 to 500 characters. */
@@ -261,7 +265,7 @@ public final class RuleChangeJobApi {
     public record RunView(String jobId, String state, String reason, String engineJobId, ApprovalView approval,
             List<BatchView> batches, List<RuleStateView> rules, Map<String, Integer> ruleStates, int unansweredRequests,
             List<String> decisions, List<EngineRunView> runs, DeleteDayView deleteDay, boolean lockMayStand,
-            String stateSince, Integer pendingRuleChanges) {
+            String stateSince, Integer pendingRuleChanges, String answerUntil) {
     }
 
     /** {@code kind}: RUN or the decision word. {@code status}: ACTIVE, COMPLETED or ENDED (without completing). */

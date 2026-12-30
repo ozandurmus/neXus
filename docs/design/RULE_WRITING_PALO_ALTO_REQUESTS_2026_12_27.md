@@ -4,7 +4,9 @@
 
 `FROZEN -- PO APPROVED 2026-12-29`, for exactly the lines of section 8 and no other. Amended 2026-12-29 (sections 5.2
 and 10: uncommitted work and the day number; section 10: predefined services and the other numbers); where the amendment
-differs from the older text, the amendment counts.
+differs from the older text, the amendment counts. Amended 2026-12-30 by
+`PO_DECISION_RECORD_2026_12_30_PAN_VALIDATION_WARNING_ASKS.md` (decision d): a warning of the validation job (V2) is
+shown and a person decides; wherever this document says that such a warning takes everything back, that record counts.
 
 Authority: `AGENTS.md`, amendment of 2026-12-27 (rule writing); `PO_DECISION_RECORD_2026_12_29_PAN_RULE_WRITING_REQUESTS.md`
 (RATIFIED). Until then it was a draft; the request texts are those the Product Owner approved, unchanged.

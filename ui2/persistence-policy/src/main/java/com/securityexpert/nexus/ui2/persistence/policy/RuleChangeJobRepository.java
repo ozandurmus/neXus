@@ -183,6 +183,24 @@ public final class RuleChangeJobRepository {
                 .map(row -> row.get("detail", String.class)));
     }
 
+    /** A person's answer to the job's validation warning, as the run used it. */
+    public record ValidationAnswer(boolean goOn, String by, String reason, String at) {
+        @Override
+        public String toString() {
+            return "ValidationAnswer[goOn=" + goOn + "]";
+        }
+    }
+
+    /** Empty: nobody was asked, or the run used no answer. */
+    public java.util.Optional<ValidationAnswer> validationAnswer(String jobId) {
+        return transactions.inTransaction(db -> db.fetch("select decision, decided_by, reason, decided_at "
+                + "from rule_change_decision where job_id = {0} and decision like 'VALIDATION%' "
+                + "and taken_at is not null order by decided_at desc limit 1", jobId).stream().findFirst()
+                .map(row -> new ValidationAnswer("VALIDATION_GO_ON".equals(row.get("decision", String.class)),
+                        row.get("decided_by", String.class), row.get("reason", String.class),
+                        row.get("decided_at", java.time.OffsetDateTime.class).toInstant().toString())));
+    }
+
     /** What the job's own rehearsal recorded so far, by {@code "T7 TAKE_BACK_PROVEN"}; empty: nothing. */
     public java.util.Map<String, String> rehearsalFacts(String jobId) {
         return transactions.inTransaction(db -> {

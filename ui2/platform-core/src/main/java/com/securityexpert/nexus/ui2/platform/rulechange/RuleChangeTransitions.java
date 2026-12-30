@@ -10,6 +10,12 @@ import java.util.Set;
  */
 public final class RuleChangeTransitions {
 
+    /**
+     * The code of a job that waits for a person's answer to a validation warning. Unlike every other wait for a person,
+     * the run that asked is still going and holds its session and its lock.
+     */
+    public static final String WAITING_FOR_VALIDATION_ANSWER = "WAITING_FOR_VALIDATION_ANSWER";
+
     public static final Map<String, Set<String>> JOB = Map.of(
             "DRAFT", Set.of("CHECKED", "CANCELLED"),
             "CHECKED", Set.of("DRAFT", "APPROVED", "CANCELLED"),

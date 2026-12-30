@@ -5,6 +5,7 @@ import static com.securityexpert.nexus.ui2.worker.rulechange.pan.PanRunDriver.ne
 import static com.securityexpert.nexus.ui2.worker.rulechange.pan.PanRunDriver.reply;
 import static com.securityexpert.nexus.ui2.worker.rulechange.pan.PanRunDriver.shaped;
 
+import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -27,6 +28,7 @@ import com.securityexpert.nexus.ui2.platform.policyedit.ResolvedObject;
 import com.securityexpert.nexus.ui2.platform.rulechange.RuleChangeLiveLines;
 import com.securityexpert.nexus.ui2.platform.rulechange.PanRuleWriting;
 import com.securityexpert.nexus.ui2.platform.rulechange.RuleChangeRequestLine;
+import com.securityexpert.nexus.ui2.platform.rulechange.RuleChangeTransitions;
 import com.securityexpert.nexus.ui2.policy.PanRehearsalFacts;
 import com.securityexpert.nexus.ui2.policy.RehearsalProof;
 import com.securityexpert.nexus.ui2.policy.RuleChangeDigest;
@@ -48,7 +50,8 @@ import com.securityexpert.nexus.ui2.worker.rulechange.run.WriteRecords;
  * The Panorama job that writes new rules from a narrowing (docs/design/RULE_WRITING_PALO_ALTO_REQUESTS_2026_12_27.md
  * sections 3 to 5): one order, one device group. A rehearsal locks the group, creates the objects and rules and writes the
  * label, reads everything back and compares it, asks the manager to validate, takes everything back, proves that and
- * releases the lock; it never commits. The real run is the same up to the take back and then commits once; it is built and
+ * releases the lock; it never commits. A validation that ends OK with warning lines waits, inside the run and with the lock
+ * standing, for a person to go on or to stop ({@code PO_DECISION_RECORD_2026_12_30_PAN_VALIDATION_WARNING_ASKS}). The real run is the same up to the take back and then commits once; it is built and
  * {@linkplain PanRuleWriting switched off}.
  *
  * <p>Uncommitted work on the manager stops nothing and is never reverted
@@ -180,10 +183,14 @@ final class PanWriteRun implements VendorDriver.VendorRun {
             writeAll(before);
             status(BatchStatus.PROVING_CANDIDATE);
             prove(before);
-            validate(group, before.anchor().name());
+            boolean warned = validate(group, before.anchor().name());
             if (write.rehearsal()) {
-                rehearsed(batch, before);
+                rehearsed(batch, before, warned);
                 return;
+            }
+            if (warned) {
+                // The job waited for a person: the candidate has to be proven again before anything is committed.
+                prove(before);
             }
             commit(batch, before);
         } catch (RunStop stop) {
@@ -713,8 +720,11 @@ final class PanWriteRun implements VendorDriver.VendorRun {
         frame.note(order.rules().size() + " new rules read back as sent, directly above the narrowed rule");
     }
 
-    /** V2 and its job: a warning or a failure takes everything back. */
-    private void validate(String group, String narrowedRule) {
+    /**
+     * V2 and its job: a failure or an error line takes everything back; warning lines alone are shown and a person
+     * decides. True when the validation warned and a person accepted it.
+     */
+    private boolean validate(String group, String narrowedRule) {
         Reply<PanJobId> answer = frame.change(frame.key(BATCH, "", Step.VALIDATE, false),
                 "ask the manager to validate", group, () -> reply(client().validatePartial(session())),
                 PanJobId::value);
@@ -732,10 +742,50 @@ final class PanWriteRun implements VendorDriver.VendorRun {
             throw RunStop.stopped("VALIDATE_NOT_SEEN");
         }
         sayValidation(end.get(), group, narrowedRule);
-        boolean ok = end.get().succeeded() && end.get().warnings().isEmpty();
-        fact(PanRehearsalFacts.VALIDATED, ok);
-        if (!ok) {
-            throw RunStop.stopped(end.get().succeeded() ? "VALIDATE_WARNED" : "VALIDATE_FAILED");
+        if (!end.get().succeeded() || !end.get().errors().isEmpty()) {
+            fact(PanRehearsalFacts.VALIDATED, false);
+            throw RunStop.stopped("VALIDATE_FAILED");
+        }
+        if (end.get().warnings().isEmpty()) {
+            fact(PanRehearsalFacts.VALIDATED, true);
+            return false;
+        }
+        try {
+            askAboutWarnings();
+        } catch (RunStop stop) {
+            fact(PanRehearsalFacts.VALIDATED, false);
+            throw stop;
+        }
+        fact(PanRehearsalFacts.VALIDATED, PanRehearsalFacts.WARNED_ACCEPTED);
+        return true;
+    }
+
+    /**
+     * The job waits for a person with its session, its lock and what it wrote, at most its longest wait for a commit. No
+     * request is sent while it waits. It returns only on "go on"; "stop", no answer in time and a cancellation stop the
+     * run, which takes everything back.
+     */
+    private void askAboutWarnings() {
+        Duration limit = job.settings().commitWait();
+        frame.warning("the validation ended OK with warning lines. The job waits for a security administrator to answer, "
+                + "at most " + limit.toMinutes() + " minutes. What it wrote and its lock stay and nothing is committed "
+                + "meanwhile; a commit by another administrator would take these candidate changes along. With no answer "
+                + "everything is taken back");
+        Optional<WriteRecords.ValidationAnswer> given = frame.awaitPerson(
+                RuleChangeTransitions.WAITING_FOR_VALIDATION_ANSWER, limit,
+                "waiting for the answer to the validation warning", order.rules().size(),
+                () -> records.takeValidationAnswer(jobId));
+        if (given.isEmpty()) {
+            frame.note("nobody answered the validation warning in time");
+            throw RunStop.stopped("VALIDATE_WARNING_NOT_ANSWERED");
+        }
+        WriteRecords.ValidationAnswer answer = given.get();
+        frame.warning(answer.goOn() ? "the validation warning was accepted: the job goes on"
+                : "the validation warning was not accepted: the job stops and takes its changes back",
+                RuleChangeLiveLines.VALIDATION_ANSWER, answer.by());
+        frame.note(RuleChangeLiveLines.DECISION_REASON + answer.reason());
+        if (!answer.goOn()) {
+            throw RunStop.stopped("VALIDATE_WARNING_TAKEN_BACK");
         }
     }
 
@@ -822,7 +872,7 @@ final class PanWriteRun implements VendorDriver.VendorRun {
 
     // ---- step 6: the take back ----------------------------------------------------------------------------------
 
-    private void rehearsed(ApprovedBatch batch, Before before) {
+    private void rehearsed(ApprovedBatch batch, Before before, boolean warned) {
         noTakeBack = true;
         if (!takeBack(before)) {
             throw RunStop.unclear("TAKE_BACK_NOT_PROVEN");
@@ -834,6 +884,9 @@ final class PanWriteRun implements VendorDriver.VendorRun {
         lockRemoved();
         doneReason = ApprovedJobs.REHEARSAL_DONE;
         frame.note("rehearsal: everything was taken back and the lock is released; nothing was committed");
+        if (warned) {
+            frame.note("the validation is recorded as warned and accepted by a person, not as proven clean");
+        }
         Set<String> notSent = new LinkedHashSet<>(write.requestLines().stream().map(Enum::name).toList());
         said.forEach(key -> notSent.remove(key.substring(0, key.indexOf(' '))));
         if (!notSent.isEmpty()) {

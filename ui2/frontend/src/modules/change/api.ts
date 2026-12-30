@@ -164,9 +164,11 @@ export interface RuleJobWrite {
   readonly label: { readonly comment: string; readonly changed: boolean; readonly state: string; readonly note: string | null } | null;
   readonly warnings: readonly { readonly code: string; readonly text: string }[];
   /** Panorama only: what the rehearsal of this order has to show, each line proven or open. */
-  readonly rehearsalFacts?: readonly { readonly lines: string; readonly words: string; readonly proven: boolean }[];
+  readonly rehearsalFacts?: readonly { readonly lines: string; readonly words: string; readonly proven: boolean; readonly acceptedBy?: string | null }[];
   /** Panorama only: what the manager's validation job answered; `text` is withheld in the masked view. */
   readonly validationLines?: readonly { readonly kind: "DETAIL" | "WARNING"; readonly about: string | null; readonly text: string }[];
+  /** Panorama only: what a person answered to a validation warning; `by` and `reason` are withheld in the masked view. */
+  readonly validationAnswer?: { readonly goOn: boolean; readonly by: string | null; readonly reason: string | null; readonly at: string } | null;
 }
 
 const JOBS = "/api/v2/change/rule-jobs";
@@ -221,6 +223,8 @@ export interface RuleRunView {
   readonly stateSince?: string | null;
   /** Only while a commit of everything is asked for: rules of the device group not committed before the job. */
   readonly pendingRuleChanges?: number | null;
+  /** Only while the run asks about a validation warning: when it takes everything back without an answer. */
+  readonly answerUntil?: string | null;
 }
 
 /** One engine job of the rule change job, oldest first; `kind` is RUN or the decision word. */
@@ -229,7 +233,7 @@ export interface RuleEngineRun {
 }
 export interface RuleDeleteDay { readonly installState: "INSTALLED" | "NOT_PROVEN"; readonly freeFrom: string | null }
 
-export type RuleDecision = "CONTINUE" | "COMMIT_AGAIN" | "COMMIT_ALL" | "TAKE_BACK" | "COMPARE" | "SETTLE_UNCLEAR" | "RELEASE_LOCK";
+export type RuleDecision = "CONTINUE" | "COMMIT_AGAIN" | "COMMIT_ALL" | "TAKE_BACK" | "COMPARE" | "SETTLE_UNCLEAR" | "RELEASE_LOCK" | "VALIDATION_GO_ON" | "VALIDATION_TAKE_BACK";
 /** REHEARSAL and REAL_RUN: a checked write job as a job of the other kind, which replaces it. */
 export type RuleFollowUp = "DELETE" | "ENABLE" | "CREATE" | "REHEARSAL" | "REAL_RUN" | "TAKE_BACK";
 

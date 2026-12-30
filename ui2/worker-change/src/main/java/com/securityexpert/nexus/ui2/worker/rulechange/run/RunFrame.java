@@ -3,6 +3,7 @@ package com.securityexpert.nexus.ui2.worker.rulechange.run;
 import java.time.Duration;
 import java.util.List;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
@@ -116,6 +117,60 @@ public final class RunFrame {
 
     boolean cancelled() {
         return cancelled.getAsBoolean();
+    }
+
+    /**
+     * Waits inside the run for a person's answer, at most {@code limit}: the job is {@code WAITING_FOR_PERSON} with
+     * {@code code} while the run keeps its session and its lock, and is {@code RUNNING} again before anything else is
+     * done, also when the wait is stopped. Nothing is sent while it waits. Empty: nobody answered in time.
+     */
+    public <T> Optional<T> awaitPerson(String code, Duration limit, String words, int rules,
+            Supplier<Optional<T>> answer) {
+        String before = states.reason(job.jobId());
+        if (!states.moveJob(job.jobId(), RunStates.JobStatus.RUNNING, RunStates.JobStatus.WAITING_FOR_PERSON, code)) {
+            throw RunStop.stopped("WAIT_NOT_STARTED");
+        }
+        states.notice(job.jobId(), RunStates.Notice.WAITING_FOR_PERSON, rules);
+        Optional<T> given;
+        try {
+            given = polled(limit, words, answer);
+        } catch (Abandoned lost) {
+            // Another process may own the job: nothing is written.
+            throw lost;
+        } catch (RuntimeException stopped) {
+            waitOver(before);
+            throw stopped;
+        }
+        waitOver(before);
+        return given;
+    }
+
+    private <T> Optional<T> polled(Duration limit, String words, Supplier<Optional<T>> answer) {
+        long deadline = System.nanoTime() + limit.toNanos();
+        try (Beat beat = beat(words)) {
+            while (true) {
+                leaseCheck();
+                if (cancelled()) {
+                    throw RunStop.stopped("CANCELLED");
+                }
+                Optional<T> given = answer.get();
+                long left = deadline - System.nanoTime();
+                if (given.isPresent() || left <= 0) {
+                    return given;
+                }
+                try {
+                    Thread.sleep(Math.max(1, Math.min(pace.poll().toMillis(), left / 1_000_000L)));
+                } catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                    throw RunStop.stopped("WAIT_INTERRUPTED");
+                }
+            }
+        }
+    }
+
+    private void waitOver(String before) {
+        states.moveJob(job.jobId(), RunStates.JobStatus.WAITING_FOR_PERSON, RunStates.JobStatus.RUNNING,
+                before == null ? "" : before);
     }
 
     /** A cancelled engine job can be claimed by nobody else: its holder goes on to record what it had done. */

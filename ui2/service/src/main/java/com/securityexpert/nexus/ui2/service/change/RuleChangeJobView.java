@@ -65,7 +65,8 @@ final class RuleChangeJobView {
      * rules in the plan's order, so each takes its state from the item at the same place of its kind.
      */
     RuleChangeJobApi.WriteView write(RuleChangeJobRepository.Write order, EditPlan plan, List<String> openFacts,
-            List<RuleChangeJobApi.RehearsalFact> rehearsalFacts, List<String> liveNotes) {
+            List<RuleChangeJobApi.RehearsalFact> rehearsalFacts, List<String> liveNotes,
+            RuleChangeJobRepository.ValidationAnswer answer) {
         var header = order.header();
         var objectItems = order.items().stream().filter(i -> "OBJECT".equals(i.kind())).toList();
         var ruleItems = order.items().stream().filter(i -> "RULE".equals(i.kind())).toList();
@@ -102,7 +103,9 @@ final class RuleChangeJobView {
                         : ruleName(header.anchorName()),
                 header.changeCount(), rules, objects, label, plan.warnings().stream()
                         .map(w -> new RuleChangeJobApi.WriteWarning(w.code(), withheld(w.text()))).toList(),
-                rehearsalFacts, validationLines(liveNotes));
+                rehearsalFacts, validationLines(liveNotes), answer == null ? null
+                        : new RuleChangeJobApi.ValidationAnswer(answer.goOn(), withheld(answer.by()),
+                                withheld(answer.reason()), answer.at()));
     }
 
     /**
@@ -152,6 +155,11 @@ final class RuleChangeJobView {
             }
         }
         return lines;
+    }
+
+    /** Who did something: withheld from the masked persona. */
+    String person(String actor) {
+        return withheld(actor);
     }
 
     private String withheld(String text) {

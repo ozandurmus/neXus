@@ -271,7 +271,7 @@ describe("a job that writes new rules", { timeout: 20_000 }, () => {
   });
 
   it("shows what the manager's validation job said", async () => {
-    const job = view({}, { validationLines: [
+    const job = view({}, { validationAnswer: { goOn: false, by: "admin-one", reason: "not wanted", at: "2026-12-27T10:00:00Z" }, validationLines: [
       { kind: "DETAIL", about: null, text: "checked the rulebase" },
       { kind: "WARNING", about: "it names the device group", text: "look at this" },
     ] });
@@ -284,6 +284,21 @@ describe("a job that writes new rules", { timeout: 20_000 }, () => {
     expect(card).toHaveTextContent("Validation job lines (1 warning line, 1 detail line)");
     expect(card).toHaveTextContent("look at this");
     expect(card).toHaveTextContent("it names the device group");
+    expect(within(card).getByTestId("validation-answer")).toHaveTextContent("Stop and take my changes back");
+    expect(card).toHaveTextContent("by admin-one. Reason: not wanted");
+  });
+
+  it("shows who accepted a validation warning, why, and V2 as warned", async () => {
+    const job = view({}, {
+      validationLines: [{ kind: "WARNING", about: null, text: "look at this" }],
+      validationAnswer: { goOn: true, by: "admin-one", reason: "the warning is known", at: "2026-12-27T10:00:00Z" },
+      rehearsalFacts: [{ lines: "V2", words: "The validation ends clean", proven: false, acceptedBy: "admin-one" }],
+    });
+    api(routes({ ...job, parts: [{ ...job.parts[0], vendor: "PAN" }] }));
+    at("/m/change/rule-jobs/job-1");
+    const card = await screen.findByTestId("write-order");
+    expect(card).toHaveTextContent("Rehearsal facts (0 of 1 proven)");
+    expect(card).toHaveTextContent("Warned, accepted by admin-one");
   });
 
   it("shows no rehearsal fact list on a Check Point job", async () => {

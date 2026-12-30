@@ -2,6 +2,7 @@ package com.securityexpert.nexus.ui2.worker.rulechange.pan;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.time.Duration;
@@ -188,10 +189,11 @@ class PanWriteRunTest {
     }
 
     @Test
-    void aWarnedValidationTakesEverythingBack() {
+    void aWarnedValidationThatThePersonDoesNotAcceptTakesEverythingBack() {
         panorama.validationWarns("something to look at");
+        records.answerValidation("job-1", false, "person-one", "not wanted");
 
-        takenBackAndStopped("VALIDATE_WARNED");
+        takenBackAndStopped("VALIDATE_WARNING_TAKEN_BACK");
         assertEquals("NO", records.facts.get("job-1 T10 VALIDATE_OK"));
         // The lock list showed the lock gone on the stop path too, so that fact is recorded.
         assertEquals("YES", records.facts.get("job-1 T3 LOCK_REMOVED"));
@@ -208,11 +210,115 @@ class PanWriteRunTest {
     void aWarningLineThatNamesWhatTheJobWroteIsSaidToNameIt() {
         String rule = order().write().rules().get(0).name();
         panorama.validationWarns("Rule " + rule + " of " + DG + " is shadowed.");
+        records.answerValidation("job-1", false, "person-one", "not wanted");
 
-        takenBackAndStopped("VALIDATE_WARNED");
+        takenBackAndStopped("VALIDATE_WARNING_TAKEN_BACK");
 
         assertTrue(notes().contains(RuleChangeLiveLines.VALIDATION_WARNING_ABOUT
                 + "1 of 1: it names a new rule of this job, the device group"), window());
+    }
+
+    @Test
+    void aWarnedValidationWaitsWithItsLockSendsNothingAndGoesOnAsWarnedNotAsClean() {
+        panorama.validationWarns("something to look at");
+        List<PanoramaSimulator.Rule> before = panorama.candidate(DG, PanoramaSimulator.PRE);
+        List<String> seenWhileWaiting = new ArrayList<>();
+        records.whenAsked = () -> {
+            seenWhileWaiting.add(records.job("job-1") + " " + records.reason("job-1") + " " + panorama.requests().size()
+                    + " " + panorama.configLockHolder(DG).orElse("no lock") + " "
+                    + panorama.candidate(DG, PanoramaSimulator.PRE).size());
+            if (seenWhileWaiting.size() == 3) {
+                records.answerValidation("job-1", true, "person-one", "the warning is known");
+            }
+        };
+        Order order = order();
+
+        assertEquals(JobStatus.DONE, run(job("job-1", true, order)), () -> records.reasons + " " + window());
+
+        assertEquals("REHEARSAL_NOT_PUBLISHED", records.reasons.get(records.reasons.size() - 1));
+        assertEquals(3, seenWhileWaiting.size(), () -> seenWhileWaiting.toString());
+        assertEquals(1, seenWhileWaiting.stream().distinct().count(), () -> "nothing moves while it waits: "
+                + seenWhileWaiting);
+        assertTrue(seenWhileWaiting.get(0).startsWith("WAITING_FOR_PERSON WAITING_FOR_VALIDATION_ANSWER "));
+        assertTrue(seenWhileWaiting.get(0).endsWith(" " + ACCOUNT + " " + (before.size() + 2)),
+                seenWhileWaiting.get(0));
+        assertTrue(records.notices.contains("WAITING_FOR_PERSON"), () -> records.notices.toString());
+        asBefore(before);
+        assertEquals(Optional.empty(), panorama.configLockHolder(DG));
+        assertEquals(0, count(RuleChangeRequestKind.PAN_COMMIT));
+        assertEquals(PanRehearsalFacts.WARNED_ACCEPTED, records.facts.get("job-1 T10 VALIDATE_OK"));
+        assertEquals("YES", records.facts.get("job-1 T7 TAKE_BACK_PROVEN"));
+        assertTrue(notes().contains(RuleChangeLiveLines.DECISION_REASON + "the warning is known"), window());
+        // A warned validation does not count as the clean one a real run needs.
+        Map<String, String> facts = new LinkedHashMap<>();
+        records.facts.forEach((key, value) -> facts.put(key.substring("job-1 ".length()), value));
+        assertEquals(1, PanRehearsalFacts.open(order.write(), facts).size(),
+                () -> PanRehearsalFacts.open(order.write(), facts).toString());
+    }
+
+    @Test
+    void aValidationWarningNobodyAnswersInTimeTakesEverythingBack() {
+        panorama.validationWarns("something to look at");
+        List<PanoramaSimulator.Rule> before = panorama.candidate(DG, PanoramaSimulator.PRE);
+        ApprovedJob job = job("job-1", true, order(), TestTimeouts.scaled(Duration.ofSeconds(3)));
+
+        assertEquals(JobStatus.STOPPED, run(job), () -> records.reasons + " " + window());
+
+        assertEquals("VALIDATE_WARNING_NOT_ANSWERED", records.reasons.get(records.reasons.size() - 1));
+        asBefore(before);
+        assertEquals(Optional.empty(), panorama.configLockHolder(DG));
+        assertEquals(0, count(RuleChangeRequestKind.PAN_COMMIT));
+        assertEquals("NO", records.facts.get("job-1 T10 VALIDATE_OK"));
+    }
+
+    @Test
+    void aProcessThatDiesWhileItWaitsForTheAnswerOnlyReadsAfterwards() {
+        panorama.validationWarns("something to look at");
+        records.whenAsked = () -> {
+            throw new ProcessDied();
+        };
+        ApprovedJob job = job("job-1", true, order());
+        assertThrows(ProcessDied.class, () -> run(job));
+        assertEquals(JobStatus.WAITING_FOR_PERSON, records.job("job-1"));
+        records.whenAsked = () -> { };
+        long changes = changes();
+
+        assertEquals(JobStatus.UNCLEAR, run(job), () -> records.reasons + " " + window());
+
+        assertEquals(changes, changes(), "nothing is written or taken back after a restart");
+        assertEquals(Optional.of(ACCOUNT), panorama.configLockHolder(DG));
+    }
+
+    /** An {@link Error}, so no handler of the run takes it: the process is gone. */
+    private static final class ProcessDied extends Error {
+        private static final long serialVersionUID = 1L;
+    }
+
+    private long changes() {
+        return count(RuleChangeRequestKind.PAN_CREATE) + count(RuleChangeRequestKind.PAN_DELETE)
+                + count(RuleChangeRequestKind.PAN_DELETE_OBJECT) + count(RuleChangeRequestKind.PAN_COMMIT)
+                + count(RuleChangeRequestKind.PAN_LOCK_REMOVE);
+    }
+
+    @Test
+    void anErrorLineStopsAndTakesEverythingBackWithoutAsking() {
+        panorama.validationNamesError("something is broken");
+
+        takenBackAndStopped("VALIDATE_FAILED");
+
+        assertFalse(records.reasons.contains("WAITING_FOR_VALIDATION_ANSWER"), () -> records.reasons.toString());
+    }
+
+    @Test
+    void theSwitchedOnRunCommitsAfterAWarningThatThePersonAccepted() {
+        ApprovedJob job = rehearsedRealJob();
+        panorama.validationWarns("something to look at");
+        records.answerValidation("job-1", true, "person-one", "the warning is known");
+
+        assertEquals(JobStatus.DONE, runSwitchedOn(job), () -> records.reasons + " " + window());
+
+        assertEquals(1, count(RuleChangeRequestKind.PAN_COMMIT));
+        assertEquals(List.of("rule-above", "RULE-A", "RULE-B", OLD, "rule-below"), runningNames());
     }
 
     private List<String> notes() {
@@ -495,13 +601,17 @@ class PanWriteRunTest {
     }
 
     private ApprovedJob job(String id, boolean rehearsal, Order order) {
+        return job(id, rehearsal, order, TestTimeouts.scaled(Duration.ofSeconds(60)));
+    }
+
+    private ApprovedJob job(String id, boolean rehearsal, Order order, Duration wait) {
         List<RuleChangeRequestLine> lines = RuleChangeRequestLines
                 .panWrite(List.of("A1", "A2", "A3", "A4", "A6"), rehearsal).stream()
                 .map(gateId -> RuleChangeRequestLine
                         .valueOf(gateId.substring("rule_change_".length()).toUpperCase(Locale.ROOT)))
                 .toList();
         return new ApprovedJob(id, Action.WRITE, RuleChangeVendor.PALO_ALTO, "manager-1", "credential-1",
-                new Settings(Optional.empty(), false, TestTimeouts.scaled(Duration.ofSeconds(60)), 5), Optional.empty(),
+                new Settings(Optional.empty(), false, wait, 5), Optional.empty(),
                 List.of(new ApprovedBatch(1, DG, List.of())),
                 Optional.of(new WriteOrder(rehearsal, "Pre rules", "policy-tango", OLD, lines, order.write(),
                         order.items())));

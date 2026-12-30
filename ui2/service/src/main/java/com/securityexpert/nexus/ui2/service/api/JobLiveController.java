@@ -86,6 +86,7 @@ public final class JobLiveController {
                 String managers = text.startsWith(RuleChangeLiveLines.MANAGER_WARNING)
                         ? RuleChangeLiveLines.MANAGER_WARNING
                         : text.startsWith(RuleChangeLiveLines.VALIDATION_DETAIL) ? RuleChangeLiveLines.VALIDATION_DETAIL
+                        : text.startsWith(RuleChangeLiveLines.DECISION_REASON) ? RuleChangeLiveLines.DECISION_REASON
                         : null;
                 text = managers != null ? managers + "not shown in the masked view"
                         : pseudonymizer.maskText(ipMasker.maskText(text));
@@ -104,7 +105,9 @@ public final class JobLiveController {
     private String pseudonym(String operation, String target) {
         if (target == null || target.isBlank()) return target;
         String step = operation == null ? "" : operation;
-        if (step.equals(RuleChangeLiveLines.LOCK_HOLDER)) return pseudonymizer.maskPolicyName("account", target);
+        if (step.equals(RuleChangeLiveLines.LOCK_HOLDER) || step.equals(RuleChangeLiveLines.VALIDATION_ANSWER)) {
+            return pseudonymizer.maskPolicyName("account", target);
+        }
         if (OBJECT_OPERATIONS.contains(step)) return pseudonymizer.maskPolicyName("object", target);
         if (step.equals("read the rulebase of a layer")) return pseudonymizer.maskPolicyName("section", target);
         if (step.equals("read the policy package")) return pseudonymizer.maskPolicyName("policy", target);

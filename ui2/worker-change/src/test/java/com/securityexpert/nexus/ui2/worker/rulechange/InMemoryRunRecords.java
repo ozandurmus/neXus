@@ -92,6 +92,22 @@ public final class InMemoryRunRecords implements ApprovedJobs, ChangeLedger, Rul
         jobStates.putIfAbsent(job.jobId(), JobStatus.APPROVED);
     }
 
+    private final Map<String, ValidationAnswer> validationAnswers = new HashMap<>();
+    /** Run each time a waiting run asks for the answer to a validation warning: a test acts as the person here. */
+    public Runnable whenAsked = () -> { };
+
+    public synchronized void answerValidation(String jobId, boolean goOn, String by, String reason) {
+        validationAnswers.put(jobId, new ValidationAnswer(goOn, by, reason));
+    }
+
+    /** As the database does: an answer is taken only while the job waits for it, and once. */
+    @Override
+    public synchronized Optional<ValidationAnswer> takeValidationAnswer(String jobId) {
+        whenAsked.run();
+        return job(jobId) == JobStatus.WAITING_FOR_PERSON
+                ? Optional.ofNullable(validationAnswers.remove(jobId)) : Optional.empty();
+    }
+
     public synchronized void decide(String jobId, Decision decision) {
         decisions.put(jobId, decision);
     }
