@@ -41,7 +41,8 @@ public final class HaPairView {
 
     private HaPairView() {}
 
-    public record Member(String deviceId, String role) {}
+    /** {@code claim} is this member's stored pair claim, null without one; its time changes no verdict. */
+    public record Member(String deviceId, String role, DeviceSummaryRecord.PairClaim claim) {}
     public record View(String vendor, String state, String reason, String sync, String syncReason, String syncObservedAt,
             String syncBasis, List<Member> members) {
         public Map<String, Object> toMap() {
@@ -57,6 +58,9 @@ public final class HaPairView {
                 Map<String, Object> row = new LinkedHashMap<>();
                 row.put("device_id", member.deviceId());
                 row.put("role", member.role());
+                if (member.claim() != null)
+                    row.put("pairClaim", java.util.Collections.singletonMap("recorded_at",
+                            member.claim().recordedAt().map(Instant::toString).orElse(null)));
                 return row;
             }).toList());
             return m;
@@ -144,7 +148,7 @@ public final class HaPairView {
         List<Member> rows = new ArrayList<>();
         for (DeviceSummaryRecord m : members.stream().sorted(java.util.Comparator.comparing(DeviceSummaryRecord::deviceId)).toList()) {
             String role = m.observedHaRole().map(r -> r.trim().toLowerCase(Locale.ROOT)).filter(r -> !r.isEmpty()).orElse(ROLE_UNKNOWN);
-            rows.add(new Member(m.deviceId(), role));
+            rows.add(new Member(m.deviceId(), role, m.haPairClaim().orElse(null)));
         }
         String[] verdict = verdict(vendor, rows);
         return new View(vendor.dbValue(), verdict[0], verdict[1], sync.state(), sync.reason(), sync.observedAt(), sync.basis(),

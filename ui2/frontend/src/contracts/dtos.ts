@@ -3,6 +3,9 @@
  * Pure data contracts with zero UI, auth, or runtime-module dependencies.
  */
 
+/** A member's stored claim about its HA pair; `recorded_at` null = stored before the time was kept. */
+export interface PairClaimDto { readonly recorded_at: string | null }
+
 export interface TargetSummaryDto {
   readonly device_id: string;
   readonly display_name: string | null;

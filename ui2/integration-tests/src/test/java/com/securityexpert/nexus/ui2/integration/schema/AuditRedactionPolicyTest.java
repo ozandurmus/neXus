@@ -1064,6 +1064,7 @@ class AuditRedactionPolicyTest {
             "device_route.context", 2, "device_route.destination", 2, "device_route.interface", 2,
             "device_route.next_hop", 2, "device_route.route_table", 2, "devices.cluster_member_ref",
             2, "devices.discovery_match_key", 2, "devices.ha_pair_claim", 2,
+            "devices.ha_pair_claim_recorded_at", 2,
             "devices.ha_unit_token", 2, "devices.identity_mismatch_presented_primary", 2,
             "devices.identity_mismatch_presented_secondary", 2, "devices.observed_hostname", 2,
             "devices.peer_follow_reason", 2, "devices.recorded_identity_primary", 2,

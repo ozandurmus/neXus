@@ -158,7 +158,7 @@
       "id": "asa_fortinet_cluster_view",
       "category": "vendor",
       "title": "Cluster view for Cisco ASA failover pairs and FortiGate...",
-      "status": "planned",
+      "status": "in_progress",
       "priority": "P2",
       "target": "",
       "note": ""

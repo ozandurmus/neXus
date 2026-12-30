@@ -21,7 +21,7 @@ import { Tone } from "../../ui-kit/tone";
 import { M3Button, M3Tabs, StatusChip } from "../../ui-kit/M3Widgets";
 import { PLANE_OPERATIONS, ROLE_REFUSAL, useRoleAllows } from "../../app-shell/actionAccess";
 import { bytesTitle, formatBytes } from "../../ui-kit/bytes";
-import { formatStamp, relativeAge } from "../../ui-kit/time";
+import { formatStamp, relativeAge, pairClaimAge } from "../../ui-kit/time";
 import { plural } from "../../ui-kit/plural";
 import { deviceNameLabel, enrollmentStateLabel, onboardingChip } from "../../shared-domain/deviceCopy";
 import { MONO, m3 } from "../../theme/m3Theme";
@@ -1315,7 +1315,8 @@ export function DeviceInventoryPanels({
                     />
                   )}
                   {ha === null ? null : ha.kind === "statement"
-                    ? <StatusChip tone="neutral" label={ha.text} title={isOneSidedAsaClaim(device) ? `${ASA_ONE_SIDED_NOTE} This device: ${asaRoleAge(device)}.` : undefined} dense />
+                    ? <StatusChip tone="neutral" label={ha.text} title={isOneSidedAsaClaim(device) ? `${ASA_ONE_SIDED_NOTE} This device: ${[asaRoleAge(device), pairClaimAge(device.ha_pair_claim)].filter(Boolean).join("; ")}.`
+                        : pairClaimAge(device.ha_pair_claim) ?? undefined} dense />
                     : <RoleChip role={ha.role} dense />}
                 </>
               );
@@ -1705,6 +1706,12 @@ export function ClusterDetailPanels({
                   <Typography variant="caption" color="text.secondary" data-role-age title={m.inventory_collected_at ? formatStamp(m.inventory_collected_at) : undefined}
                     sx={{ whiteSpace: "nowrap" }}>
                     {asaRoleAge(m)}
+                  </Typography>
+                )}
+                {pairClaimAge(m.ha_pair_claim) && (
+                  <Typography variant="caption" color="text.secondary" data-claim-age title={m.ha_pair_claim?.recorded_at ? formatStamp(m.ha_pair_claim.recorded_at) : undefined}
+                    sx={{ whiteSpace: "nowrap" }}>
+                    {pairClaimAge(m.ha_pair_claim)}
                   </Typography>
                 )}
                 {/* One Collect now per page (phase 1.3): the header's, with the M1 / M2 pills; the card no longer repeats it. */}

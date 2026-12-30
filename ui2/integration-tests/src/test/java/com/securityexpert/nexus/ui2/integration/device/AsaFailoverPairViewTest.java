@@ -71,6 +71,24 @@ class AsaFailoverPairViewTest {
     }
 
     @Test
+    void eachClaimIsDatedOnEveryRecordAndAClaimStoredWithoutATimeStaysUnknown() throws SQLException {
+        String id = asa("ENROLLED");
+        assertTrue(summary(id).haPairClaim().isEmpty(), "no claim, nothing to date");
+
+        // As a claim stored before the column existed: the claim is there, its time is not.
+        claim(id, "asa-failover|" + hex("3"), "e");
+        setRecordedAt(id, "NULL");
+        assertEquals(Optional.empty(), summary(id).haPairClaim().orElseThrow().recordedAt());
+
+        claim(id, "asa-failover|" + hex("3"), "e");
+        Instant first = summary(id).haPairClaim().orElseThrow().recordedAt().orElseThrow();
+        claim(id, "asa-failover|" + hex("3"), "e");
+        assertTrue(summary(id).haPairClaim().orElseThrow().recordedAt().orElseThrow().isAfter(first),
+                "an unchanged claim read again is dated again");
+        assertTrue(summary(id).haPeerUnconfirmed(), "the time corroborates nothing");
+    }
+
+    @Test
     void aPeerThatIsNotEnrolledNeverCompletesThePair() throws SQLException {
         String enrolled = asa("ENROLLED");
         String draft = asa("DRAFT");
@@ -96,6 +114,17 @@ class AsaFailoverPairViewTest {
 
         run(id, Instant.parse("2026-12-02T00:00:00Z"), Optional.empty());
         assertEquals(Optional.empty(), summary(id).observedHaRole(), "neither the row's nor an older run's role");
+    }
+
+    private static void setRecordedAt(String deviceId, String value) throws SQLException {
+        try (Connection app = fixture.appConnection()) {
+            app.setAutoCommit(false);
+            Ui2Rows.setAuditContext(app, Ui2Rows.ACTOR, Ui2Rows.ACTION);
+            try (Statement st = app.createStatement()) {
+                st.execute("UPDATE devices SET ha_pair_claim_recorded_at = " + value + " WHERE device_id = '" + deviceId + "'");
+            }
+            app.commit();
+        }
     }
 
     private static String hex(String digit) {

@@ -46,6 +46,7 @@ public final class JooqDeviceRepository
             + "coalesce(c_parent.display_name, d.cluster_member_ref, dc.cluster_reference) as cluster_member_ref, "
             + "(d.ha_pair_claim is not null and (d.cluster_member_ref is null "
             + "or (d.cluster_member_ref <> d.ha_pair_claim and d.peer_follow_outcome <> 'CORROBORATED'))) as ha_peer_unconfirmed, "
+            + "d.ha_pair_claim is not null as ha_pair_claimed, d.ha_pair_claim_recorded_at, "
             + "coalesce(vs_info.virtual_systems, inv_run.virtual_systems) as virtual_systems, "
             + "latest_job.state as latest_job_state, "
             + "latest_job.job_type as latest_job_type, "
@@ -352,10 +353,8 @@ public final class JooqDeviceRepository
                 throw new IllegalArgumentException("HA claim vendor mismatch");
             }
             String oldClaim = own.get("ha_pair_claim", String.class);
-            if (!claim.equals(oldClaim)) {
-                dsl.execute("update devices set ha_pair_claim = {0} where device_id = {1} and ha_pair_claim is distinct from {0}",
-                        claim, deviceId);
-            }
+            // Written on every read, unchanged claim included: the trigger dates ha_pair_claim_recorded_at from this write.
+            dsl.execute("update devices set ha_pair_claim = {0} where device_id = {1}", claim, deviceId);
             dsl.execute("update devices set ha_unit_token = {0} where device_id = {1} and ha_unit_token is distinct from {0}",
                     unit, deviceId);
             if (!claim.equals(oldClaim)) {
@@ -663,7 +662,11 @@ public final class JooqDeviceRepository
                 Optional.ofNullable(row.get("management_ip", String.class)),
                 Optional.ofNullable(row.get("ip_addresses", String.class)),
                 backupTargetOf(row),
-                row.field("ha_peer_unconfirmed") != null && Boolean.TRUE.equals(row.get("ha_peer_unconfirmed", Boolean.class)));
+                row.field("ha_peer_unconfirmed") != null && Boolean.TRUE.equals(row.get("ha_peer_unconfirmed", Boolean.class)),
+                row.field("ha_pair_claimed") != null && Boolean.TRUE.equals(row.get("ha_pair_claimed", Boolean.class))
+                        ? Optional.of(new DeviceSummaryRecord.PairClaim(Optional
+                                .ofNullable(row.get("ha_pair_claim_recorded_at", Timestamp.class)).map(Timestamp::toInstant)))
+                        : Optional.empty());
     }
 
     private static EndpointRecord toEndpointRecord(Record row) {
