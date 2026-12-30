@@ -7,6 +7,7 @@ import { NavigationRail } from "./app-shell/NavigationRail";
 import { SubContextBar } from "./app-shell/SubContextBar";
 import { WallBar } from "./app-shell/WallBar";
 import { reloadOnceForStaleChunk } from "./app-shell/chunkReload";
+import "./app-shell/cleanupStageReads";
 import { resolveSignInEntry, writeLastUsedModule } from "./app-shell/lastModule";
 import { rewriteToCanonicalUrl } from "./app-shell/legacyRoutes";
 import {
