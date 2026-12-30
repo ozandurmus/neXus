@@ -129,7 +129,7 @@ class RuleTighteningAnalysisTest {
         refused("RULE_NOT_ENABLED", run(pan(rule("r1", "any", "any", "allow", null)), FOUR));
         refused("RULE_NOT_RESOLVED: unresolved object", run(pan(rule("r1", "missing", "any", "allow", true)), FOUR));
         refused("RULE_NOT_RESOLVED: user or category constraint", run(pan(edit(rule("r1", "any", "any", "allow", true), cell("any"), Map.of("source-user", List.of("USER-GROUP-SYNTHETIC")))), FOUR));
-        refused("RULE_NOT_RESOLVED: negated selector", run(pan(edit(rule("r1", "any", "any", "allow", true), new Cell(List.of("net"), true), Map.of())), FOUR));
+        refused("RULE_NOT_RESOLVED: negated selector", run(pan(edit(rule("r1", "any", "any", "allow", true), new Cell(List.of("any"), true), Map.of())), FOUR));
         refused("UNSUPPORTED_VENDOR", run(sections("FGT", panSection("Shared", "pre-rulebase", rule("r1", "any", "any", "allow", true))), FOUR));
         var base = broad();
         refused("SNAPSHOT_INCOMPLETE", run(new PolicySnapshot(base.metadata(), base.sections(), base.objects(), List.of(new CollectionFailure("layer", "TIMEOUT"))), FOUR));

@@ -452,10 +452,9 @@ final class PanWriteRun implements VendorDriver.VendorRun {
         List<Containment.Cell> old = new ArrayList<>();
         for (String column : COLUMNS) {
             boolean narrowed = order.rules().stream().anyMatch(rule -> !unchanged(tokens(rule, column)));
-            old.add(Containment.Cell.of(narrowed
-                    ? members(entry, column).stream()
-                            .map(name -> live.resolve(name, !"service".equals(column))).toList()
-                    : List.of(ResolvedObject.UNKNOWN)));
+            old.add(narrowed ? new Containment.Cell(false, PanNewRule.negated(entry, column),
+                    members(entry, column).stream().map(name -> live.resolve(name, !"service".equals(column))).toList())
+                    : Containment.Cell.of(List.of(ResolvedObject.UNKNOWN)));
         }
         // A new rule is the narrowed rule's own content with three lists replaced, so every other field is the same.
         Containment.Conditions conditions = new Containment.Conditions(List.of(), List.of(), List.of(), List.of(),

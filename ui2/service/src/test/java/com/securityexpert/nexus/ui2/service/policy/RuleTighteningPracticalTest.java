@@ -188,6 +188,8 @@ class RuleTighteningPracticalTest {
         }
     }
 
+    private static List<Range> allBut(long excluded) { return List.of(new Range(0, excluded - 1), new Range(excluded + 1, 0xffffffffL)); }
+
     @Test void aNetworkIsWrittenOnlyWithinItsLimits() {
         assertNull(finding(changing(4, 24).run(), "CHANGING_ADDRESSES:198.18.0.0/24"));
         assertNotNull(finding(changing(5, 16).run(), "CHANGING_ADDRESSES:198.18.0.0/16"));
@@ -197,6 +199,13 @@ class RuleTighteningPracticalTest {
         var answer = narrow.run();
         assertNull(finding(answer, "CHANGING_ADDRESSES:198.18.0.0/24"));
         assertEquals(List.of(), answer.get("reasons"));
+        // One excluded host inside the network is enough; one beside it changes nothing.
+        var beside = changing(5, 24);
+        beside.destinations = allBut(SERVERS + 200);
+        assertNull(finding(beside.run(), "CHANGING_ADDRESSES:198.18.0.0/24"));
+        assertFalse(beside.run().get("rules").toString().contains("/24"));
+        beside.destinations = allBut(SERVERS + 256);
+        assertNotNull(finding(beside.run(), "CHANGING_ADDRESSES:198.18.0.0/24"));
         // No IPAM fact: no finding, never a guess.
         var unknown = changing(5, 24);
         unknown.networks.clear();
@@ -338,6 +347,10 @@ class RuleTighteningPracticalTest {
         outside.destinations = List.of(new Range(SERVERS, SERVERS + 127));
         var fewest = level(outside.run(), "FEWEST");
         assertEquals(List.of(), fewest.get("reasons")); assertEquals("0", fewest.get("unobservedCombinations"));
+        outside.destinations = allBut(SERVERS + 200);
+        var excluded = level(outside.run(), "FEWEST");
+        assertEquals(List.of(), excluded.get("reasons")); assertEquals("0", excluded.get("unobservedCombinations"));
+        assertFalse(excluded.get("rules").toString().contains("/24"));
         // Three addresses, but only two of them on the same service.
         var services = servers(2, 24).row(ip("192.0.2.1"), SERVERS + 5, 22, 0, 20);
         services.networks.put(SERVERS + 5, new Network(SERVERS, 24, false, "platform"));

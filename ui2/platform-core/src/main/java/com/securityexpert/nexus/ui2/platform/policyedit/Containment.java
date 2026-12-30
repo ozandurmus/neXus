@@ -16,10 +16,14 @@ import com.securityexpert.nexus.ui2.accesspath.rulequery.PortSet;
  * for one old rule and any number of planned rules. Pure: no database, no network. It compares resolved values only, so it
  * holds for stored objects and for objects read from a manager now alike.
  *
- * <p>{@code INSIDE} is said only when every value on both sides was read. A negated cell or an unknown object gives
- * {@code CANNOT_TELL}; only an old cell that is Any holds whatever stands on the other side. {@code WIDER} is said only when
- * the old side was read whole and the new side certainly holds something outside it. No reason carries a value or a name,
- * so it may be shown in a masked view.</p>
+ * <p>{@code INSIDE} is said only when every value on both sides was read. An unknown object gives {@code CANNOT_TELL}; only
+ * an old cell that is Any holds whatever stands on the other side. {@code WIDER} is said only when the new side certainly
+ * holds something outside the old one: the old side was read whole, or the new side holds an address a negated old cell
+ * names. No reason carries a value or a name, so it may be shown in a masked view.</p>
+ *
+ * <p>A negated source or destination of the old rule holds every address its objects do not name (Product Owner
+ * 2026-12-30): a new cell is inside when it holds none of them. A negated cell of the new rule, a negated service and a
+ * negated Any stay {@code CANNOT_TELL}.</p>
  */
 public final class Containment {
 
@@ -115,10 +119,13 @@ public final class Containment {
         if (planned.same() || !old.negated() && old.held().any()) return INSIDE;
         String name = part.name().toLowerCase(java.util.Locale.ROOT);
         if (planned.negated()) return cannotTell(part, "The new rule's " + name + " is negated, so it cannot be compared.");
-        if (old.negated()) return cannotTell(part, "The old rule's " + name + " is negated, so it cannot be compared.");
         boolean services = part == Part.SERVICE;
+        if (old.negated() && (services || old.held().any())) {
+            return cannotTell(part, "The old rule's " + name + " is negated, so it cannot be compared.");
+        }
         Held now = held(planned.objects(), services);
         Held before = old.held();
+        if (old.negated()) return outside(now, before, part, name);
         if (!before.unread()) {
             if (now.any()) {
                 return wider(part, "The new rule's " + name + " is Any and the old rule's " + name + " is not.");
@@ -132,6 +139,20 @@ public final class Containment {
         }
         if (before.unread()) {
             return cannotTell(part, "The old rule's " + name + " holds an object whose content cannot be read.");
+        }
+        if (now.unread()) {
+            return cannotTell(part, "The new rule's " + name + " holds an object whose content cannot be read.");
+        }
+        return INSIDE;
+    }
+
+    /** The new cell against the addresses a negated old cell excludes: inside when it holds none of them. */
+    private static Verdict outside(Held now, Held excluded, Part part, String name) {
+        if (now.addresses().intersects(excluded.addresses()) || now.any() && !excluded.addresses().isEmpty()) {
+            return wider(part, "The new rule's " + name + " holds addresses that the old rule's " + name + " excludes.");
+        }
+        if (excluded.unread()) {
+            return cannotTell(part, "The old rule's " + name + " excludes an object whose content cannot be read.");
         }
         if (now.unread()) {
             return cannotTell(part, "The new rule's " + name + " holds an object whose content cannot be read.");

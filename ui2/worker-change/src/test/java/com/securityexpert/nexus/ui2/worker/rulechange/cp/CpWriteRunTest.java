@@ -460,6 +460,61 @@ class CpWriteRunTest extends CpWriteFixture {
         assertTrue(changing().isEmpty(), changing().toString());
     }
 
+    @Test
+    void aNegatedSourceThatEveryNewRuleReplacesIsWrittenWithoutTheNot() {
+        records.rehearsed.add(MANAGER);
+        String excluded = manager.network("net-excluded", "203.0.113.0", 24);
+        manager.references(layer, anchor, "source", excluded);
+        manager.negate(layer, anchor, "source");
+        ApprovedJob job = job("job-1", false, plan());
+
+        assertEquals(JobStatus.DONE, run(job), records.reasons::toString);
+
+        assertEquals(List.of("rule-above", FIRST, SECOND, "rule-wide", "rule-below"), names());
+        assertEquals(List.of(uid("host-tango-10")), running(SECOND).source());
+        assertEquals(List.of(excluded), running("rule-wide").source());
+        changing().stream().filter(request -> request.kind() == RuleChangeRequestKind.CP_ADD)
+                .forEach(request -> assertFalse(request.body().contains("negate"), request.body()));
+    }
+
+    @Test
+    void aNewRuleWithAnExcludedAddressIsNeverWritten() {
+        records.rehearsed.add(MANAGER);
+        manager.negate(layer, anchor, "source");
+        ApprovedJob job = job("job-1", false, plan());
+
+        assertEquals(JobStatus.STOPPED, run(job));
+
+        assertEquals("WOULD_BE_WIDER_SOURCE", lastReason());
+        assertTrue(changing().isEmpty(), changing().toString());
+    }
+
+    /** The first new rule keeps the destination; a negated service or content is never compared. */
+    @ParameterizedTest
+    @ValueSource(strings = {"destination", "service", "content"})
+    void aNotThatStaysOrCannotBeComparedStopsTheJob(String column) {
+        records.rehearsed.add(MANAGER);
+        manager.negate(layer, anchor, column);
+        ApprovedJob job = job("job-1", false, plan());
+
+        assertEquals(JobStatus.STOPPED, run(job));
+
+        assertEquals("OLD_RULE_NEGATED", lastReason());
+        assertTrue(changing().isEmpty(), changing().toString());
+    }
+
+    @Test
+    void aNotSetAfterTheApprovalStopsTheJob() {
+        records.rehearsed.add(MANAGER);
+        ApprovedJob job = job("job-1", false, plan());
+        manager.negate(layer, anchor, "source");
+
+        assertEquals(JobStatus.STOPPED, run(job));
+
+        assertEquals("OLD_RULE_CHANGED", lastReason());
+        assertTrue(changing().isEmpty(), changing().toString());
+    }
+
     private static Stream<Arguments> notPlainServices() {
         return Stream.of(Arguments.of("protocol", Map.of("name", "synthetic")), Arguments.of("source-port", 1024L),
                 Arguments.of("match-by-protocol-signature", true),

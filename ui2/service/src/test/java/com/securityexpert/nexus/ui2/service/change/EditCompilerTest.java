@@ -50,7 +50,7 @@ class EditCompilerTest {
     private final Map<String, List<String>> extras = new LinkedHashMap<>();
     private String vendor = "CP", containerName = "domain-one", listedAt = LISTED_AT, action = "Accept";
     private Boolean enabled = true;
-    private boolean negatedSource;
+    private boolean negatedSource, negatedDestination, negatedService;
     private String sectionSource = "CP access layer", parentRule;
     private String incompleteList;
 
@@ -94,8 +94,10 @@ class EditCompilerTest {
             List<String> service, String comment, String ruleAction, Boolean on, Map<String, List<String>> own) {
         return new PolicySnapshot.Rule("rule-" + uid, uid, number, name, on,
                 new PolicySnapshot.Cell(source.stream().map(EditCompilerTest::ref).toList(), negatedSource && uid.equals(ANCHOR)),
-                new PolicySnapshot.Cell(destination.stream().map(EditCompilerTest::ref).toList(), false),
-                new PolicySnapshot.Cell(service.stream().map(EditCompilerTest::ref).toList(), false),
+                new PolicySnapshot.Cell(destination.stream().map(EditCompilerTest::ref).toList(),
+                        negatedDestination && uid.equals(ANCHOR)),
+                new PolicySnapshot.Cell(service.stream().map(EditCompilerTest::ref).toList(),
+                        negatedService && uid.equals(ANCHOR)),
                 new PolicySnapshot.Cell(List.of(), false), ruleAction, "Log", comment, own);
     }
 
@@ -556,10 +558,53 @@ class EditCompilerTest {
     }
 
     @Test
-    void aNegatedCellIsRefused() {
-        negatedSource = true;
+    void aNegatedServiceIsRefused() {
+        negatedService = true;
 
         assertRefused("ANCHOR_NEGATED");
+    }
+
+    @Test
+    void aNegatedSourceOrDestinationTakesNewRulesOutsideWhatItExcludes() {
+        var outside = new CellTerm.Address("203.0.113.10");
+        negatedSource = true;
+        var plan = plan(add(outside, SERVER, HTTPS));
+        assertTrue(plan.refusals().isEmpty(), plan.refusals()::toString);
+        assertEquals("INSIDE", plan.rules().get(0).notWider().state());
+        assertEquals("H_203.0.113.10", plan.rules().get(0).source().get(0).name());
+
+        // CLIENT is in the excluded network, and so is a part of a wider one.
+        for (CellTerm excluded : List.of(CLIENT, new CellTerm.Network("198.51.0.0", 16))) {
+            var wider = plan(add(excluded, SERVER, HTTPS));
+            assertEquals(List.of("WIDER_THAN_OLD_RULE"), codes(wider.refusals()));
+            assertEquals("source", wider.rules().get(0).notWider().cell());
+            assertTrue(wider.newObjects().isEmpty());
+        }
+
+        negatedSource = false;
+        negatedDestination = true;
+        assertEquals("INSIDE", plan(add(CLIENT, outside, HTTPS)).rules().get(0).notWider().state());
+        assertEquals(List.of("WIDER_THAN_OLD_RULE"), codes(plan().refusals()));
+    }
+
+    @Test
+    void aNewRuleDoesNotKeepANegatedCell() {
+        negatedSource = true;
+        var plan = plan(add(new CellTerm.Same(), SERVER, HTTPS));
+
+        assertEquals(List.of("ANCHOR_NEGATED"), codes(plan.refusals()));
+        assertTrue(plan.rules().isEmpty());
+        // A cell that is not negated may stay as it is.
+        assertTrue(plan(add(new CellTerm.Address("203.0.113.10"), new CellTerm.Same(), HTTPS)).refusals().isEmpty());
+    }
+
+    @Test
+    void anExcludedObjectThatCannotBeReadIsNotProven() {
+        negatedSource = true;
+        object("net-users", "net-users", "dynamic-object");
+
+        assertEquals("CANNOT_TELL", plan(add(new CellTerm.Address("203.0.113.10"), SERVER, HTTPS)).rules().get(0)
+                .notWider().state());
     }
 
     @Test

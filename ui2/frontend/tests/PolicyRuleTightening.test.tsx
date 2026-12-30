@@ -116,6 +116,16 @@ describe("Narrow this rule from a log", () => {
     expect(screen.getByRole("region", { name: "Narrower rules" }).textContent).not.toMatch(/\bapproved\b/i);
   });
 
+  it("says how many rows went to an address the rule excludes, and what a short period misses", async () => {
+    const evidence = { observedDays: 2, periodStart: "", periodEnd: "", ruleRows: 5, rowCount: 8, excludedAddressRows: 3 };
+    mount(answer({ status: "INSUFFICIENT_EVIDENCE", reasons: ["FLOWS_OUTSIDE_STORED_RULE", "OBSERVATION_TOO_SHORT"], evidence, limitations: ["The original rule excludes addresses (a NOT cell)."] }));
+    await analyse();
+    const region = await screen.findByRole("region", { name: "Narrower rules" });
+    expect(region.textContent).toContain("3 rows of the log name this rule for a source or destination the rule excludes (NOT). They are not in the proposal");
+    expect(region.textContent).toContain("A short period does not show rare traffic");
+    expect(region.textContent).toContain("The original rule excludes addresses (a NOT cell).");
+  });
+
   it("shows no table when the rule cannot be narrowed", async () => {
     mount(answer({ status: "NOT_ELIGIBLE", reasons: ["RULE_NOT_RESOLVED: unresolved object"], evidenceGaps: undefined, proposedRules: undefined, singleRule: undefined }));
     await analyse();

@@ -48,7 +48,7 @@ const REASON_WORDS: Readonly<Record<string, string>> = {
   ACTION_VALUES_NOT_RECOGNISED: "Some rows of this rule have an action that is not recognised as allowed or blocked; they are not in the proposal.",
   FLOWS_NOT_IPV4_TCP_UDP: "The rule also carried traffic that is not IPv4 tcp or udp; it is not in the proposal.",
   FLOWS_OUTSIDE_STORED_RULE: "The log names this rule for traffic the stored rule does not match: the rule changed, or addresses were translated.",
-  OBSERVATION_TOO_SHORT: "Too few days with traffic, or the time column is not mapped.",
+  OBSERVATION_TOO_SHORT: "Too few days with traffic, or the time column is not mapped. A short period does not show rare traffic, for example a job that runs once a month.",
   POLICY_OLDER_THAN_LOG: "The stored policy is older than the end of the log.",
   RULE_CHANGE_DATE_UNKNOWN: "The date of the rule's last change is not stored, so it may have changed during the log period.",
   RULE_CHANGED_DURING_PERIOD: "The rule was changed after the log period began.",
@@ -341,6 +341,7 @@ function Result({ analysed, target, busy, view, onView, onLeaveOut, onApply }: {
       {gaps.map(code => <li key={code}><Typography variant="body2">{reasonWords(code)}</Typography></li>)}</Box>}
     {result.evidence && <Typography variant="body2" sx={{ mt: 1 }}>Traffic on {result.evidence.observedDays > 0 ? result.evidence.observedDays : "an unknown number of"} days · {result.distinctFlows ?? "UNKNOWN"} different source, destination and port combinations
       {typeof result.flowsSeenOnOneDay === "number" ? ` · ${result.flowsSeenOnOneDay} of them seen on one day only` : ""}.</Typography>}
+    {!!result.evidence?.excludedAddressRows && <Typography variant="body2" sx={{ mt: 1 }}>{result.evidence.excludedAddressRows === 1 ? "1 row of the log names" : `${wholeNumber(String(result.evidence.excludedAddressRows))} rows of the log name`} this rule for a source or destination the rule excludes (NOT). {result.evidence.excludedAddressRows === 1 ? "It is" : "They are"} not in the proposal, and no proposed rule holds an excluded address.</Typography>}
     {replies ? <RepliesBlock replies={replies} busy={busy} onLeaveOut={onLeaveOut} />
       : couldAsk && <Typography variant="caption" display="block" sx={{ mt: 1, color: m3.onSurfaceVar }}>Map the reply packets column to see destinations that never answered.</Typography>}
     {practical && <ProposalChoice practical={practical} view={shownView} disabled={busy} onView={onView} />}

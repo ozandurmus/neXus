@@ -4,7 +4,9 @@ import { askSplunkRuleLog, cancelSplunkRuleLog, fetchSplunkRuleFile, getSplunkRu
 import { downloadText } from "../../ui-kit/csv";
 import { m3 } from "../../theme/m3Theme";
 
-const PERIODS = [31, 62, 93] as const;
+const PERIODS = [1, 7, 31, 62, 93] as const;
+/** Below this many days the answer misses what runs once a month. */
+const MONTH = 31;
 const POLL_MS = 2_000;
 const words = (failure: unknown) =>
   (failure as { body?: { message?: string } }).body?.message ?? "The request to Overwatch failed. Ask again.";
@@ -86,8 +88,9 @@ export function PolicyRuleSplunk({ policy, ruleId, disabled, onFile }: {
     <Button variant="outlined" size="small" disabled={disabled || sending || running || fetching} onClick={() => void ask()}>Ask Splunk for this rule</Button>
     <TextField select size="small" label="Period" value={days} disabled={sending || running} sx={{ minWidth: 120 }}
       onChange={e => setDays(Number(e.target.value))}>
-      {PERIODS.map(period => <MenuItem key={period} value={period}>{period} days</MenuItem>)}
+      {PERIODS.map(period => <MenuItem key={period} value={period}>{period === 1 ? "1 day" : `${period} days`}</MenuItem>)}
     </TextField>
+    {days < MONTH && line("A short period does not show rare traffic, for example a job that runs once a month. Use it when the answer for a longer period is too large.")}
     {byName && line("Splunk is asked by the name of the rule. Traffic of another rule with the same name on another firewall is in the answer too; traffic from before the rule was renamed is not.")}
     {running && <Box sx={{ flexBasis: "100%", display: "flex", gap: 1, alignItems: "center", flexWrap: "wrap" }}>
       <Typography role="status" variant="body2">Asking Splunk: part {run.part} of {run.parts}, {run.elapsedSeconds} s.</Typography>

@@ -111,13 +111,52 @@ class ContainmentTest {
 
     @Test
     void anOldCellThatCannotBeReadWholeProvesNothingEvenForAValueItNames() {
-        for (var old : List.of(of(group(USERS, UNKNOWN)), of(USERS, UNKNOWN), of(group()), negated(USERS), negated(ANY))) {
+        for (var old : List.of(of(group(USERS, UNKNOWN)), of(USERS, UNKNOWN), of(group()), negated(ANY))) {
             var within = Containment.within(rule(old, of(SERVERS), of(LOW)));
             assertVerdict(CANNOT_TELL, SOURCE, within.prove(planned(SOURCE, of(CLIENT))));
             assertVerdict(CANNOT_TELL, SOURCE, within.prove(planned(SOURCE, of(ResolvedObject.host("203.0.113.1")))));
             assertVerdict(CANNOT_TELL, SOURCE, within.prove(planned(SOURCE, of(ANY))));
             assertEquals(INSIDE, within.prove(planned(SOURCE, Containment.Cell.unchanged())).state(), "taken over unchanged");
         }
+    }
+
+    private static Containment.Verdict againstExcluded(Containment.Part part, List<ResolvedObject> excluded,
+            Containment.Cell planned) {
+        var not = new Containment.Cell(false, true, excluded);
+        return Containment.within(rule(part == SOURCE ? not : of(USERS), part == DESTINATION ? not : of(SERVERS), of(LOW)))
+                .prove(planned(part, planned));
+    }
+
+    @Test
+    void anOldNegatedAddressCellHoldsWhatItDoesNotName() {
+        var outside = ResolvedObject.host("203.0.113.1");
+        for (var part : List.of(SOURCE, DESTINATION)) {
+            var excluded = List.of(USERS, group(SERVERS));
+            for (var inside : List.of(of(outside), of(outside, ResolvedObject.range("192.0.2.21", "192.0.2.30")),
+                    of(group(ResolvedObject.network("198.51.101.0/24"))), Containment.Cell.unchanged())) {
+                assertEquals(INSIDE, againstExcluded(part, excluded, inside).state());
+            }
+            // One excluded address is enough, also inside a wider network and beside a value that cannot be read.
+            for (var wider : List.of(of(CLIENT), of(outside, SERVER), of(ResolvedObject.network("198.51.0.0/16")), of(ANY),
+                    of(CLIENT, UNKNOWN))) {
+                assertVerdict(WIDER, part, againstExcluded(part, excluded, wider));
+            }
+            for (var open : List.of(of(outside, UNKNOWN), of(), of(HTTPS), negated(USERS))) {
+                assertVerdict(CANNOT_TELL, part, againstExcluded(part, excluded, open));
+            }
+            // What the excluded list holds beyond the known part could be the new address.
+            assertVerdict(CANNOT_TELL, part, againstExcluded(part, List.of(USERS, UNKNOWN), of(outside)));
+            assertVerdict(WIDER, part, againstExcluded(part, List.of(USERS, UNKNOWN), of(CLIENT)));
+            assertVerdict(CANNOT_TELL, part, againstExcluded(part, List.of(UNKNOWN), of(ANY)));
+        }
+    }
+
+    @Test
+    void anOldNegatedServiceProvesNothing() {
+        var within = Containment.within(rule(of(USERS), of(SERVERS), negated(LOW)));
+
+        assertVerdict(CANNOT_TELL, SERVICE, within.prove(planned(SERVICE, of(ResolvedObject.tcp("8443")))));
+        assertVerdict(CANNOT_TELL, SERVICE, within.prove(planned(SERVICE, of(HTTPS))));
     }
 
     @Test

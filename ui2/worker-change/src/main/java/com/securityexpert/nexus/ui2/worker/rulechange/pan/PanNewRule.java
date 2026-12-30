@@ -10,6 +10,9 @@ import org.w3c.dom.Element;
  * A new rule of line A4: the narrowed rule's own content as the manager gave it, with the source, destination and service
  * lists replaced where the order replaces them, the description replaced by the request number, a new name and no UUID. It
  * is made from a rule that was read and from nothing else, so no hand-written XML reaches the request.
+ *
+ * <p>A replaced source or destination names its addresses directly: where the narrowed rule negates that list, the new rule
+ * says {@code no} (Product Owner 2026-12-30). A list that is taken over keeps its own negation.</p>
  */
 public final class PanNewRule {
 
@@ -43,7 +46,11 @@ public final class PanNewRule {
                 case "service" -> service;
                 default -> Optional.empty();
             };
-            if (replaced.isPresent()) {
+            if ("negate-source".equals(child.getTagName()) && source.isPresent() && negated(entry, "source")
+                    || "negate-destination".equals(child.getTagName()) && destination.isPresent()
+                            && negated(entry, "destination")) {
+                content.append('<').append(child.getTagName()).append(">no</").append(child.getTagName()).append('>');
+            } else if (replaced.isPresent()) {
                 content.append(list(child.getTagName(), replaced.get()));
             } else if ("description".equals(child.getTagName())) {
                 content.append(text(description));
@@ -56,6 +63,11 @@ public final class PanNewRule {
             content.append(text(description));
         }
         return new PanNewRule(name, content.toString());
+    }
+
+    /** Whether the rule matches every address its source or destination list does not name. */
+    static boolean negated(Element entry, String column) {
+        return PanXml.child(entry, "negate-" + column).map(flag -> "yes".equals(flag.getTextContent().trim())).orElse(false);
     }
 
     private static String list(String field, List<String> members) {

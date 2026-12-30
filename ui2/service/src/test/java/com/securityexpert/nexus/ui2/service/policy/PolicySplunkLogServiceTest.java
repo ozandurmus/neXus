@@ -236,6 +236,38 @@ class PolicySplunkLogServiceTest {
             Map<String, Object> run = finished(service, "actor");
             assertEquals("FAILED", run.get("state"));
             assertNull(run.get("fileName"));
+            assertEquals("The rule has more traffic than one file holds (500,000 rows or 100 MB). "
+                    + "Ask for a shorter period: 62 days.", run.get("message"));
+        }
+    }
+
+    @Test
+    void aPartThatAlonePassesTheRowBoundNamesTheNextShorterPeriod() throws Exception {
+        var splunk = new Splunk();
+        for (int job = 1; job <= 3; job++) splunk.parts.put(job, new Part(3, Map.of(0, HEADER + row(1) + row(2) + row(3))));
+        try (var service = service(splunk, 2)) {
+            for (var expected : Map.of(31, "Ask for a shorter period: 7 days.", 7, "Ask for a shorter period: 1 day.",
+                    1, "There is no shorter period to ask for;").entrySet()) {
+                service.start("actor", checkPoint(), "r1", expected.getKey());
+                String message = finished(service, "actor").get("message").toString();
+                assertTrue(message.startsWith("Part 1 of 1: Only the first 2 rows are kept"), message);
+                assertTrue(message.contains(expected.getValue()), message);
+            }
+        }
+    }
+
+    @Test
+    void oneDayAndSevenDaysAreOnePartUpToTheCollection() throws Exception {
+        for (int days : new int[] {1, 7}) {
+            var splunk = new Splunk();
+            splunk.parts.put(1, new Part(1, Map.of(0, HEADER + row(1))));
+            try (var service = service(splunk, 100)) {
+                assertEquals(1, service.start("actor", checkPoint(), "r1", days).get("parts"));
+                assertEquals("DONE", finished(service, "actor").get("state"));
+                assertEquals(1, splunk.forms.size());
+                assertTrue(splunk.forms.get(0).contains("&earliest_time=" + (END - days * DAY) + "&latest_time=" + END + "&"),
+                        splunk.forms.get(0));
+            }
         }
     }
 
