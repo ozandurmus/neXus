@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { Alert, Box, Button, MenuItem, TextField, Typography } from "@mui/material";
-import { askSplunkRuleLog, cancelSplunkRuleLog, fetchSplunkRuleFile, getSplunkRuleLog, type SplunkRuleAvailability, type SplunkRuleRun } from "../../auth/splunkRuleLogApi";
+import { askSplunkRuleLog, askSplunkRuleLogSinceInstall, cancelSplunkRuleLog, fetchSplunkRuleFile, getSplunkRuleLog, type SplunkRuleAvailability, type SplunkRuleRun } from "../../auth/splunkRuleLogApi";
 import { downloadText } from "../../ui-kit/csv";
+import { formatStamp } from "../../ui-kit/time";
 import { m3 } from "../../theme/m3Theme";
 
 const PERIODS = [1, 7, 31, 62, 93] as const;
@@ -11,12 +12,22 @@ const POLL_MS = 2_000;
 const words = (failure: unknown) =>
   (failure as { body?: { message?: string } }).body?.message ?? "The request to Overwatch failed. Ask again.";
 
+/** Ask from the last install until now instead of a number of days. */
+export interface SinceInstall {
+  /** The start the person entered; used by the server only when it does not know the install. */
+  readonly from?: string;
+  readonly needFrom: boolean;
+  /** Another question of this person runs, so this one would be refused. */
+  readonly blocked: boolean;
+}
+
 /**
  * "Ask Splunk for this rule", beside the log upload: nothing to type, the server builds the search from the stored rule.
- * A finished question is handed to the panel as its chosen file.
+ * A finished question is handed to the panel as its chosen file. With {@code sinceInstall} a running question is cancelled
+ * when the panel goes away, so that the next rule is not refused.
  */
-export function PolicyRuleSplunk({ policy, ruleId, disabled, onFile }: {
-  readonly policy: string; readonly ruleId: string; readonly disabled: boolean;
+export function PolicyRuleSplunk({ policy, ruleId, disabled, sinceInstall, onFile }: {
+  readonly policy: string; readonly ruleId: string; readonly disabled: boolean; readonly sinceInstall?: SinceInstall;
   readonly onFile: (file: File, headers: string[]) => void;
 }) {
   const [availability, setAvailability] = useState<SplunkRuleAvailability | undefined>();
@@ -27,6 +38,14 @@ export function PolicyRuleSplunk({ policy, ruleId, disabled, onFile }: {
   const [saved, setSaved] = useState<{ readonly name: string; readonly text: string } | null>(null);
   const alive = useRef(true), fetched = useRef(""), deliver = useRef(onFile);
   deliver.current = onFile;
+  const since = sinceInstall !== undefined;
+  const running = run?.state === "RUNNING";
+  const leave = useRef("");
+  leave.current = since && running && run ? run.runId : "";
+
+  useEffect(() => () => {
+    if (leave.current) void cancelSplunkRuleLog(policy, leave.current).catch(() => {});
+  }, [policy]);
 
   useEffect(() => {
     alive.current = true;
@@ -34,10 +53,11 @@ export function PolicyRuleSplunk({ policy, ruleId, disabled, onFile }: {
       if (!alive.current) return;
       setAvailability(data?.availability);
       setByName(data?.ruleKey === "NAME");
-      setRun(data?.run ?? null);
+      // A held answer of the other kind of period is not this screen's answer.
+      setRun(data?.run && Boolean(data.run.fromSource) === since ? data.run : null);
     }).catch(() => {});
     return () => { alive.current = false; };
-  }, [policy, ruleId]);
+  }, [policy, ruleId, since]);
 
   useEffect(() => {
     if (run?.state !== "RUNNING") return;
@@ -68,8 +88,10 @@ export function PolicyRuleSplunk({ policy, ruleId, disabled, onFile }: {
   const ask = async () => {
     setSending(true); setError(""); setSaved(null); setRun(null);
     try {
-      const answer = await askSplunkRuleLog(policy, ruleId, days);
+      const answer = sinceInstall ? await askSplunkRuleLogSinceInstall(policy, ruleId, sinceInstall.from)
+        : await askSplunkRuleLog(policy, ruleId, days);
       if (alive.current) setRun(answer);
+      else if (sinceInstall && answer.state === "RUNNING") void cancelSplunkRuleLog(policy, answer.runId).catch(() => {});
     } catch (failure) { if (alive.current) setError(words(failure)); }
     finally { if (alive.current) setSending(false); }
   };
@@ -83,14 +105,20 @@ export function PolicyRuleSplunk({ policy, ruleId, disabled, onFile }: {
   const line = (text: string) => <Typography variant="caption" sx={{ flexBasis: "100%", color: m3.onSurfaceVar }}>{text}</Typography>;
   if (availability === "NOT_SET_UP") return line("Splunk is not set up. A Security Admin sets it up under Administration, Notifications and logging, Splunk integration.");
   if (availability !== "READY") return null;
-  const running = run?.state === "RUNNING";
+  const startMissing = Boolean(sinceInstall?.needFrom && !sinceInstall.from);
   return <>
-    <Button variant="outlined" size="small" disabled={disabled || sending || running || fetching} onClick={() => void ask()}>Ask Splunk for this rule</Button>
-    <TextField select size="small" label="Period" value={days} disabled={sending || running} sx={{ minWidth: 120 }}
+    <Button variant="outlined" size="small" disabled={disabled || sending || running || fetching || startMissing || sinceInstall?.blocked}
+      onClick={() => void ask()}>Ask Splunk for this rule</Button>
+    {sinceInstall ? <>
+      <Typography variant="body2">Period: last install until now</Typography>
+      {startMissing && line("Enter the start of the period above first.")}
+      {run?.from && run.to && line(`This question: ${formatStamp(run.from)} to ${formatStamp(run.to)}.`)}
+      {run?.shortened && line("The period was longer than 93 days. Only the last 93 days are asked.")}
+    </> : <TextField select size="small" label="Period" value={days} disabled={sending || running} sx={{ minWidth: 120 }}
       onChange={e => setDays(Number(e.target.value))}>
       {PERIODS.map(period => <MenuItem key={period} value={period}>{period === 1 ? "1 day" : `${period} days`}</MenuItem>)}
-    </TextField>
-    {days < MONTH && line("A short period does not show rare traffic, for example a job that runs once a month. Use it when the answer for a longer period is too large.")}
+    </TextField>}
+    {!sinceInstall && days < MONTH && line("A short period does not show rare traffic, for example a job that runs once a month. Use it when the answer for a longer period is too large.")}
     {byName && line("Splunk is asked by the name of the rule. Traffic of another rule with the same name on another firewall is in the answer too; traffic from before the rule was renamed is not.")}
     {running && <Box sx={{ flexBasis: "100%", display: "flex", gap: 1, alignItems: "center", flexWrap: "wrap" }}>
       <Typography role="status" variant="body2">Asking Splunk: part {run.part} of {run.parts}, {run.elapsedSeconds} s.</Typography>

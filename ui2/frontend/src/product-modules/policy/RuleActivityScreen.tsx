@@ -19,8 +19,12 @@ const MIN_TEXT = 2;
 const LAST_COMMIT_WORDS = "This is the last commit on the firewall.";
 
 type Show = "all" | "enabled" | "disabled";
+type Use = "all" | RuleActivityRule["usage"];
 
 const USAGE_WORDS: Record<RuleActivityRule["usage"], string> = { USED: "Used", NO_HIT_SEEN: "No hit seen", UNKNOWN: "Unknown" };
+
+const inState = (rule: RuleActivityRule, show: Show) => show === "all" || rule.enabled === (show === "enabled");
+const inUse = (rule: RuleActivityRule, use: Use) => use === "all" || rule.usage === use;
 
 /** One character to one character, so a place found in the folded comment is the same place in the comment. */
 const fold = (text: string) => Array.from({ length: text.length }, (_, index) => {
@@ -71,6 +75,7 @@ export function RuleActivityScreen() {
   const [failure, setFailure] = useState<unknown>(null);
   const [loading, setLoading] = useState(false);
   const [show, setShow] = useState<Show>("all");
+  const [use, setUse] = useState<Use>("all");
   const [offset, setOffset] = useState(0);
   const { view, open, close, askAgain, cancel } = useRuleAccesses();
 
@@ -78,7 +83,7 @@ export function RuleActivityScreen() {
 
   useEffect(() => {
     let current = true;
-    setList(null); setFailure(null); setOffset(0); setShow("all");
+    setList(null); setFailure(null); setOffset(0); setShow("all"); setUse("all");
     if (text.length < MIN_TEXT) { setLoading(false); return; }
     setLoading(true);
     getRuleActivityList(text)
@@ -101,9 +106,10 @@ export function RuleActivityScreen() {
 
   const policies = useMemo(() => new Map((list?.policies ?? []).map(policy => [policy.policyId, policy])), [list]);
   const rules = list?.rules ?? [];
-  const enabled = rules.filter(rule => rule.enabled === true);
-  const disabled = rules.filter(rule => rule.enabled === false);
-  const shown = show === "enabled" ? enabled : show === "disabled" ? disabled : rules;
+  // Each group counts over what the other group lets through, so a button's number is the rows a click on it shows.
+  const ofUse = rules.filter(rule => inUse(rule, use));
+  const ofState = rules.filter(rule => inState(rule, show));
+  const shown = ofState.filter(rule => inUse(rule, use));
   const listed = [...new Set(shown.map(rule => rule.policyId))];
   const unchecked = listed.filter(id => { const install = policies.get(id)?.install; return install && !install.crossChecked && install.warning; }).length;
 
@@ -156,12 +162,20 @@ export function RuleActivityScreen() {
             The last install time is not cross-checked for {unchecked} of {plural(listed.length, "policy", "policies")}. The warning sign beside the time says why.
           </Typography>}
         </Box>
-        <ToggleButtonGroup exclusive size="small" aria-label="Rules shown" value={show} sx={{ alignSelf: "flex-start" }}
-          onChange={(_event, value: Show | null) => { if (value) { setShow(value); setOffset(0); } }}>
-          <ToggleButton value="all">All ({rules.length})</ToggleButton>
-          <ToggleButton value="enabled">Enabled ({enabled.length})</ToggleButton>
-          <ToggleButton value="disabled">Disabled ({disabled.length})</ToggleButton>
-        </ToggleButtonGroup>
+        <Box sx={{ display: "flex", gap: 1, flexWrap: "wrap" }}>
+          <ToggleButtonGroup exclusive size="small" aria-label="Rules shown" value={show}
+            onChange={(_event, value: Show | null) => { if (value) { setShow(value); setOffset(0); } }}>
+            <ToggleButton value="all">All ({ofUse.length})</ToggleButton>
+            <ToggleButton value="enabled">Enabled ({ofUse.filter(rule => inState(rule, "enabled")).length})</ToggleButton>
+            <ToggleButton value="disabled">Disabled ({ofUse.filter(rule => inState(rule, "disabled")).length})</ToggleButton>
+          </ToggleButtonGroup>
+          <ToggleButtonGroup exclusive size="small" aria-label="Use since the install" value={use}
+            onChange={(_event, value: Use | null) => { if (value) { setUse(value); setOffset(0); } }}>
+            <ToggleButton value="all">All ({ofState.length})</ToggleButton>
+            {(["NO_HIT_SEEN", "USED", "UNKNOWN"] as const).map(usage =>
+              <ToggleButton key={usage} value={usage}>{USAGE_WORDS[usage]} ({ofState.filter(rule => inUse(rule, usage)).length})</ToggleButton>)}
+          </ToggleButtonGroup>
+        </Box>
         <DataTable ariaLabel="Rules" columns={columns} rows={shown.slice(offset, offset + PAGE)} rowKey={ruleKey}
           onRowClick={openRule} selectedKey={view ? ruleKey(view.rule) : null}
           emptyText={rules.length === 0 ? "No rule comment contains this text." : "No rule in this group."}

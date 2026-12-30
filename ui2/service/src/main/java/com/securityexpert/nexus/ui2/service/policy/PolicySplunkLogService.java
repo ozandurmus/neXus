@@ -1,6 +1,7 @@
 package com.securityexpert.nexus.ui2.service.policy;
 
 import java.io.ByteArrayOutputStream;
+import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.time.Clock;
 import java.time.Duration;
@@ -16,6 +17,7 @@ import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
@@ -37,12 +39,15 @@ import com.securityexpert.nexus.ui2.service.splunk.SplunkSearchJob;
 /**
  * The traffic of one rule, asked from Splunk (PO_DECISION_RECORD_2026_12_27_SPLUNK_RULE_LOG_QUERY): a Check Point rule by its
  * UID, a Palo Alto rule by its name. One fixed search built from the stored rule and the stored settings, in parts of at most 31 days that run one after the other and
- * end where the stored policy was collected. All parts are whole or there is no file. The file is held in memory until the
+ * end where the stored policy was collected; or, asked since the last install, they run from that install until now
+ * ({@link RuleTrafficPeriod}). All parts are whole or there is no file. The file is held in memory until the
  * browser fetched it, at most ten minutes, and never stored or logged.
  */
 public final class PolicySplunkLogService implements AutoCloseable {
 
     static final int PART_DAYS = 31;
+    /** In place of a number of days: a question since the last install, whose panel has no shorter period. */
+    private static final int SINCE_INSTALL_DAYS = 0;
     static final List<Integer> PERIODS = List.of(1, 7, 31, 62, 93);
     static final int MAX_ROWS = 500_000;
     static final Duration HELD = Duration.ofMinutes(10);
@@ -52,6 +57,9 @@ public final class PolicySplunkLogService implements AutoCloseable {
             List.of("time", "src", "dest", "dest_port", "proto", "rule_uid", "action", "count");
     static final List<String> PALO_ALTO_COLUMNS =
             List.of("time", "src", "dest", "dest_port", "transport", "rule", "action", "count");
+
+    /** A time cell of the search: epoch seconds. */
+    private static final Pattern EPOCH = Pattern.compile("\\d{1,12}(\\.\\d{1,9})?");
 
     static final Pattern CHECK_POINT_UID =
             Pattern.compile("[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}");
@@ -97,6 +105,8 @@ public final class PolicySplunkLogService implements AutoCloseable {
         final int parts;
         final List<String> columns;
         final Instant started;
+        /** The period of a question since the last install; null for a number of days. */
+        final RuleTrafficPeriod since;
         final CountDownLatch cancel = new CountDownLatch(1);
         SplunkRunSlots.Ticket ticket;
         State state = State.RUNNING;
@@ -109,8 +119,9 @@ public final class PolicySplunkLogService implements AutoCloseable {
         ScheduledFuture<?> expiry;
 
         Run(String actor, String policyId, String ruleId, String uid, String period, int days, String fileName,
-                int parts, List<String> columns, Instant started) {
+                int parts, List<String> columns, Instant started, RuleTrafficPeriod since) {
             this.started = started;
+            this.since = since;
             this.actor = actor;
             this.policyId = policyId;
             this.ruleId = ruleId;
@@ -139,8 +150,9 @@ public final class PolicySplunkLogService implements AutoCloseable {
     private final SplunkSearchJob.Limits limits;
     private final int maxRows;
     private final Duration held;
-    /** For the elapsed time and the order of held files; nothing is judged by it. */
-    private final Clock clock = Clock.systemUTC();
+    private final RuleTrafficStart installs;
+    /** The end of a period since the last install is the time of the question. */
+    private final Clock clock;
     private final Map<String, Run> byActor = new HashMap<>();
     private final ScheduledThreadPoolExecutor timer = new ScheduledThreadPoolExecutor(1, task -> {
         Thread thread = new Thread(task, "splunk-rule-log-expiry");
@@ -148,12 +160,20 @@ public final class PolicySplunkLogService implements AutoCloseable {
         return thread;
     });
 
-    public PolicySplunkLogService(SplunkConnection connection, SplunkRuleSearchLog log, SplunkRunSlots slots) {
-        this(connection, log, slots, SplunkSearchJob.Limits.DEFAULT, MAX_ROWS, HELD);
+    public PolicySplunkLogService(SplunkConnection connection, SplunkRuleSearchLog log, SplunkRunSlots slots,
+            RuleTrafficStart installs) {
+        this(connection, log, slots, installs, SplunkSearchJob.Limits.DEFAULT, MAX_ROWS, HELD, Clock.systemUTC());
     }
 
     PolicySplunkLogService(SplunkConnection connection, SplunkRuleSearchLog log, SplunkRunSlots slots,
             SplunkSearchJob.Limits limits, int maxRows, Duration held) {
+        this(connection, log, slots, policyId -> Optional.empty(), limits, maxRows, held, Clock.systemUTC());
+    }
+
+    PolicySplunkLogService(SplunkConnection connection, SplunkRuleSearchLog log, SplunkRunSlots slots,
+            RuleTrafficStart installs, SplunkSearchJob.Limits limits, int maxRows, Duration held, Clock clock) {
+        this.installs = installs;
+        this.clock = clock;
         this.connection = connection;
         this.log = log;
         this.slots = slots;
@@ -181,14 +201,36 @@ public final class PolicySplunkLogService implements AutoCloseable {
     /** Answers at once; the parts run on their own thread. */
     Map<String, Object> start(String actor, PolicySnapshot snapshot, String ruleId, int days) {
         if (!PERIODS.contains(days)) throw new Refusal(400, "PERIOD_INVALID", "Choose 1, 7, 31, 62 or 93 days.");
-        boolean byName = "PAN".equals(snapshot.metadata().vendor());
-        if (!byName && !"CP".equals(snapshot.metadata().vendor())) {
-            throw new Refusal(409, "UNSUPPORTED_VENDOR", "Only a Check Point or Palo Alto rule can be asked for.");
-        }
-        PolicySnapshot.Rule rule = rule(snapshot, ruleId);
+        PolicySnapshot.Rule rule = askable(snapshot, ruleId);
         LocalDate to = collectedDay(snapshot);
         LocalDate from = to.minusDays(days);
-        String period = days + "d_to_" + to;
+        return launch(actor, snapshot, rule, ruleId, days + "d_to_" + to, from.atStartOfDay(ZoneOffset.UTC).toEpochSecond(),
+                to.atStartOfDay(ZoneOffset.UTC).toEpochSecond(), from, to, null);
+    }
+
+    /**
+     * The same question from the last install of the policy until now. {@code entered} counts only when the install is
+     * unknown.
+     */
+    Map<String, Object> startSinceInstall(String actor, PolicySnapshot snapshot, String ruleId, String entered) {
+        PolicySnapshot.Rule rule = askable(snapshot, ruleId);
+        RuleTrafficPeriod since = RuleTrafficPeriod.sinceInstall(installs, snapshot.metadata().id(), entered, clock);
+        return launch(actor, snapshot, rule, ruleId, since.from() + "_to_" + since.to(), since.from().getEpochSecond(),
+                since.to().getEpochSecond(), since.from().atOffset(ZoneOffset.UTC).toLocalDate(),
+                since.to().atOffset(ZoneOffset.UTC).toLocalDate(), since);
+    }
+
+    private static PolicySnapshot.Rule askable(PolicySnapshot snapshot, String ruleId) {
+        String vendor = snapshot.metadata().vendor();
+        if (!"PAN".equals(vendor) && !"CP".equals(vendor)) {
+            throw new Refusal(409, "UNSUPPORTED_VENDOR", "Only a Check Point or Palo Alto rule can be asked for.");
+        }
+        return rule(snapshot, ruleId);
+    }
+
+    private Map<String, Object> launch(String actor, PolicySnapshot snapshot, PolicySnapshot.Rule rule, String ruleId,
+            String period, long start, long end, LocalDate from, LocalDate to, RuleTrafficPeriod since) {
+        boolean byName = "PAN".equals(snapshot.metadata().vendor());
         boolean hasUid = rule.uuid() != null && CHECK_POINT_UID.matcher(rule.uuid()).matches();
         String uid = hasUid ? rule.uuid() : "-";
         if (byName && (rule.name() == null || !PALO_ALTO_NAME.matcher(rule.name()).matches())) {
@@ -206,9 +248,12 @@ public final class PolicySplunkLogService implements AutoCloseable {
             throw new Refusal(409, "NOT_SET_UP", "Splunk is not set up or is switched off.");
         }
         SplunkSearchGuard.Checked search = byName ? paloAlto(rule.name()) : checkPoint(settings, uid);
-        int parts = (days + PART_DAYS - 1) / PART_DAYS;
-        Run run = new Run(actor, snapshot.metadata().id(), ruleId, uid, period, days, fileName(rule, from, to),
-                parts, byName ? PALO_ALTO_COLUMNS : COLUMNS, clock.instant());
+        long partSeconds = Duration.ofDays(PART_DAYS).toSeconds();
+        int parts = (int) ((end - start + partSeconds - 1) / partSeconds);
+        // A question since the last install has no number of days.
+        int days = since == null ? (int) ((end - start) / Duration.ofDays(1).toSeconds()) : SINCE_INSTALL_DAYS;
+        Run run = new Run(actor, snapshot.metadata().id(), ruleId, uid, period, days, fileName(rule, from, to), parts,
+                byName ? PALO_ALTO_COLUMNS : COLUMNS, clock.instant(), since);
         synchronized (this) {
             try {
                 run.ticket = slots.take(actor);
@@ -226,8 +271,6 @@ public final class PolicySplunkLogService implements AutoCloseable {
             if (before != null) drop(before);
             byActor.put(actor, run);
         }
-        long start = from.atStartOfDay(ZoneOffset.UTC).toEpochSecond();
-        long end = to.atStartOfDay(ZoneOffset.UTC).toEpochSecond();
         Thread thread = new Thread(() -> execute(run, search, start, end), "splunk-rule-log");
         thread.setDaemon(true);
         thread.start();
@@ -326,6 +369,7 @@ public final class PolicySplunkLogService implements AutoCloseable {
             throws NoFile {
         if (result.rows().isEmpty()) return;
         int[] at = run.columns.stream().mapToInt(result.columns()::indexOf).toArray();
+        int time = run.columns.indexOf("time");
         for (int column : at) {
             if (column < 0) {
                 throw new NoFile("Part " + part + " of " + run.parts + ": Splunk did not return the expected columns.");
@@ -335,9 +379,19 @@ public final class PolicySplunkLogService implements AutoCloseable {
         for (String[] row : result.rows()) {
             cells.clear();
             for (int column : at) cells.add(column < row.length ? row[column] : "");
+            if (run.since != null) cells.set(time, notBefore(cells.get(time), run.since.from()));
             write(file, cells);
             if (file.size() > OfflineCsv.MAX_BYTES) throw new NoFile(tooLarge(run.days));
         }
+    }
+
+    /**
+     * The search counts per day, so the first day's row is stamped at the start of that day, before the install; the
+     * analysis would read it as traffic from before the change. A time that cannot be read stays as it is.
+     */
+    private static String notBefore(String time, Instant start) {
+        return EPOCH.matcher(time).matches() && new BigDecimal(time).compareTo(BigDecimal.valueOf(start.getEpochSecond())) < 0
+                ? Long.toString(start.getEpochSecond()) : time;
     }
 
     private static void write(ByteArrayOutputStream file, List<String> cells) {
@@ -355,6 +409,7 @@ public final class PolicySplunkLogService implements AutoCloseable {
 
     /** What to ask for instead: the next shorter period of the list. */
     static String shorter(int days) {
+        if (days == SINCE_INSTALL_DAYS) return "Use the period choice of the rule detail to ask for a shorter period.";
         int at = PERIODS.indexOf(days);
         if (at <= 0) return "There is no shorter period to ask for; upload a log export of a part of the day instead.";
         int next = PERIODS.get(at - 1);
@@ -432,6 +487,11 @@ public final class PolicySplunkLogService implements AutoCloseable {
         body.put("message", run.message);
         body.put("rows", run.rows);
         body.put("fileName", run.file == null ? null : run.fileName);
+        // Null for a number of days, so the screen never takes one kind of answer for the other.
+        body.put("from", run.since == null ? null : run.since.from().toString());
+        body.put("to", run.since == null ? null : run.since.to().toString());
+        body.put("fromSource", run.since == null ? null : run.since.fromSource());
+        body.put("shortened", run.since == null ? null : run.since.shortened());
         return body;
     }
 

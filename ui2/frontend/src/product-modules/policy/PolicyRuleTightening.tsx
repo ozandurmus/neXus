@@ -10,7 +10,7 @@ import { LevelProposal, PracticalProposal, ProposalChoice, readLevels, readPract
 import { RulesTable, seenCsv, type Ticks } from "./PolicyRuleTable";
 import { WriteRulesButton, type WriteChoice } from "./PolicyRuleWritePreview";
 import { m3 } from "../../theme/m3Theme";
-import { PolicyRuleSplunk } from "./PolicyRuleSplunk";
+import { PolicyRuleSplunk, type SinceInstall } from "./PolicyRuleSplunk";
 
 /** The columns this analysis reads; the rule column is required, because a row counts only when the log itself names the rule. */
 type Column = OfflineField | "replies";
@@ -388,7 +388,9 @@ function Result({ analysed, target, busy, view, onView, onLeaveOut, onApply }: {
  * the chosen rules are stored only when they are sent to approval. Nothing contacts a device or enters a change list. Shown only when
  * the server says this user may upload a log.
  */
-export function PolicyRuleTightening({ policy, ruleId, ruleName, vendor }: { readonly policy: string; readonly ruleId: string; readonly ruleName?: string; readonly vendor?: string }) {
+export function PolicyRuleTightening({ policy, ruleId, ruleName, vendor, sinceInstall }: {
+  readonly policy: string; readonly ruleId: string; readonly ruleName?: string; readonly vendor?: string; readonly sinceInstall?: SinceInstall;
+}) {
   // The policy the server said this user may upload a log for; the role planes are wider than that permission.
   const [managed, setManaged] = useState<string | null>(null);
   const [open, setOpen] = useState(false), [file, setFile] = useState<File | null>(null), [headers, setHeaders] = useState<string[]>([]), [note, setNote] = useState("");
@@ -471,7 +473,7 @@ export function PolicyRuleTightening({ policy, ruleId, ruleName, vendor }: { rea
       <Button component="label" role={undefined} variant="outlined" size="small" disabled={busy}>Choose log export
         <input aria-label="Traffic log CSV file" type="file" accept=".csv,.csv.gz,text/csv" hidden onChange={e => { void choose(e.target.files?.[0]); e.target.value = ""; }} /></Button>
       {file && <Typography component="span" variant="body2" sx={{ overflowWrap: "anywhere" }}>{file.name}</Typography>}
-      <PolicyRuleSplunk key={`${policy}/${ruleId}`} policy={policy} ruleId={ruleId} disabled={busy} onFile={take} />
+      <PolicyRuleSplunk key={`${policy}/${ruleId}`} policy={policy} ruleId={ruleId} disabled={busy} sinceInstall={sinceInstall} onFile={take} />
     </Stack>
     {file && <>
       {note && <Typography variant="caption" display="block" role="status" sx={{ mt: 1 }}>{note}.</Typography>}

@@ -10,6 +10,8 @@ DRAFT - 2026-12-30. Not implementation authority beyond the lane that built it; 
 One fixed, read-only search per press of the button on a rule (Rule activity screen). The same settings, token, pinned
 certificates, search guard and run places as "Ask Splunk for this rule". Rows are not stored, nothing is scheduled, the
 replay viewer may not ask, and who may ask is who may upload a log for the policy.
+The rule list can be narrowed by state (enabled, disabled) and, independently, by use since the install (no hit seen,
+used, unknown; an unknown use never counts as no hit).
 
 Check Point, by the stored UID (Palo Alto: its fixed index, `rule="<name>"` and `transport` instead of `proto`):
 
@@ -20,6 +22,14 @@ Check Point, by the stored UID (Palo Alto: its fixed index, `rule="<name>"` and 
 
 `-` stands for a value the log does not have, so that `stats` counts the event and does not drop it. A port or protocol
 (ICMP) is turned back into an empty value; a source or destination is shown as `-`.
+
+For a rule with traffic the same view also holds the panel "Narrow this rule from a log" of the rule detail; who may use
+it is unchanged. Here its Splunk question runs from the last install until now, with the same start and 93-day limit as
+above (an unknown install uses the start the person entered for the accesses), because only traffic since that install
+says whether the narrowed rule passes and can be narrowed again. The search, its columns and the day rows stay those of
+the 2026-12-27 record; a row of the install day is stamped with the start of the period, not with the start of the day.
+The analysis still says when the log is short. Closing the view cancels the panel's running question. In the rule detail
+the panel keeps 31, 62 or 93 days.
 
 ## How it differs from the 2026-12-27 record
 

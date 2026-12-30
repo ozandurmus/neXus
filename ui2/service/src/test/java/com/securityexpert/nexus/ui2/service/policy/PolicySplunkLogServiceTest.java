@@ -9,12 +9,15 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
+import java.time.Clock;
 import java.time.Duration;
+import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
@@ -31,6 +34,7 @@ import org.springframework.mock.web.MockHttpServletRequest;
 
 import com.securityexpert.nexus.ui2.persistence.splunk.SplunkRuleSearchLog;
 import com.securityexpert.nexus.ui2.persistence.splunk.SplunkSettingsStore;
+import com.securityexpert.nexus.ui2.platform.AuthzOutcome;
 import com.securityexpert.nexus.ui2.policy.PolicySnapshot;
 import com.securityexpert.nexus.ui2.service.security.GateChainInterceptor;
 import com.securityexpert.nexus.ui2.service.security.RbacEvaluator;
@@ -340,6 +344,133 @@ class PolicySplunkLogServiceTest {
     }
 
     @Test
+    void aTooLargeAnswerSinceTheInstallNamesThePeriodChoiceOfTheRuleDetail() throws Exception {
+        var splunk = new Splunk();
+        splunk.parts.put(1, new Part(3, Map.of(0, HEADER + row(1) + row(2) + row(3))));
+        try (var service = sinceInstall(splunk, 2)) {
+            service.startSinceInstall("actor", checkPoint(), "r1", "2026-12-28T00:00:00Z");
+            String message = finished(service, "actor").get("message").toString();
+            assertTrue(message.endsWith("Use the period choice of the rule detail to ask for a shorter period."), message);
+        }
+    }
+
+    private static final Instant NOW = Instant.parse("2026-12-29T09:15:30Z");
+    private volatile Instant install;
+
+    private PolicySplunkLogService sinceInstall(Splunk splunk) {
+        return sinceInstall(splunk, 100);
+    }
+
+    private PolicySplunkLogService sinceInstall(Splunk splunk, int maxRows) {
+        var limits = new SplunkSearchJob.Limits(Duration.ofSeconds(60), maxRows, 1024 * 1024, Duration.ofMillis(10),
+                Duration.ofMillis(20));
+        return new PolicySplunkLogService(splunk.connection, log, slots, id -> Optional.ofNullable(install), limits, maxRows,
+                Duration.ofMinutes(10), Clock.fixed(NOW, ZoneOffset.UTC));
+    }
+
+    private static String window(long start, long end) {
+        return "&earliest_time=" + start + "&latest_time=" + end + "&";
+    }
+
+    @Test
+    void sinceTheInstallItRunsUntilNowAndNoRowIsStampedBeforeTheStart() throws Exception {
+        var splunk = new Splunk();
+        install = Instant.parse("2026-12-27T14:00:00.750Z");
+        long start = Instant.parse("2026-12-27T14:00:00Z").getEpochSecond();
+        long installDay = Instant.parse("2026-12-27T00:00:00Z").getEpochSecond();
+        String tail = ",192.0.2.1,198.51.100.10,443,6," + UID + ",allowed,3";
+        splunk.parts.put(1, new Part(3, Map.of(0, HEADER + installDay + tail + "\n" + (installDay + DAY) + tail
+                + "\nunreadable" + tail + "\n")));
+        try (var service = sinceInstall(splunk)) {
+            // The policy of the snapshot was collected on 2026-12-20: the period does not end there, and an entered start is not used.
+            var started = service.startSinceInstall("actor", checkPoint(), "r1", "2026-12-01T00:00:00Z");
+            assertEquals("2026-12-27T14:00:00Z", started.get("from"));
+            assertEquals(NOW.toString(), started.get("to"));
+            assertEquals("LAST_INSTALL", started.get("fromSource"));
+            assertEquals(false, started.get("shortened"));
+            Map<String, Object> run = finished(service, "actor");
+            assertEquals("DONE", run.get("state"), run.toString());
+            assertEquals("splunk_RULE-TANGO_04_2026-12-27_2026-12-29.csv", run.get("fileName"));
+            assertTrue(splunk.forms.get(0).contains("| bin _time span=1d | stats count by _time"), splunk.forms.get(0));
+            assertTrue(splunk.forms.get(0).contains(window(start, NOW.getEpochSecond())), splunk.forms.get(0));
+            assertEquals(HEADER.trim() + "\r\n" + start + tail + "\r\n" + (installDay + DAY) + tail + "\r\nunreadable" + tail
+                    + "\r\n", new String(service.download("actor", (String) run.get("runId")).content(), StandardCharsets.UTF_8));
+            awaitAudit(2);
+            assertEquals("actor STARTED " + UID + " 2026-12-27T14:00:00Z_to_" + NOW + " null", audit.get(0));
+        }
+    }
+
+    @Test
+    void anUnknownInstallNeedsAnEnteredStartInThePast() throws Exception {
+        var splunk = new Splunk();
+        try (var service = sinceInstall(splunk)) {
+            assertEquals("INSTALL_TIME_UNKNOWN", refused(() -> service.startSinceInstall("actor", checkPoint(), "r1", null)));
+            assertEquals("FROM_INVALID", refused(() -> service.startSinceInstall("actor", checkPoint(), "r1", "yesterday")));
+            assertEquals("FROM_IN_FUTURE",
+                    refused(() -> service.startSinceInstall("actor", checkPoint(), "r1", "2026-12-30T00:00:00Z")));
+            assertTrue(splunk.requests.isEmpty(), splunk.requests.toString());
+            var started = service.startSinceInstall("actor", checkPoint(), "r1", "2026-12-28T00:00:00Z");
+            assertEquals("ENTERED", started.get("fromSource"));
+            assertEquals("2026-12-28T00:00:00Z", started.get("from"));
+            finished(service, "actor");
+        }
+    }
+
+    @Test
+    void moreThanNinetyThreeDaysSinceTheInstallIsShortenedToTheLastOnes() throws Exception {
+        var splunk = new Splunk();
+        install = NOW.minusSeconds(200 * DAY);
+        long start = NOW.getEpochSecond() - 93 * DAY;
+        try (var service = sinceInstall(splunk)) {
+            var started = service.startSinceInstall("actor", checkPoint(), "r1", null);
+            assertEquals(true, started.get("shortened"));
+            assertEquals(3, started.get("parts"));
+            finished(service, "actor");
+            for (int i = 0; i < 3; i++) {
+                assertTrue(splunk.forms.get(i).contains(window(start + i * 31 * DAY, start + (i + 1) * 31 * DAY)),
+                        splunk.forms.get(i));
+            }
+            // A number of days is asked and answered as before, and says nothing of an install.
+            var days = service.start("actor", checkPoint(), "r1", 31);
+            assertNull(days.get("fromSource"));
+            assertNull(days.get("from"));
+            assertNull(days.get("to"));
+            assertNull(days.get("shortened"));
+            finished(service, "actor");
+            assertTrue(splunk.forms.get(3).contains(window(END - 31 * DAY, END)), splunk.forms.get(3));
+        }
+    }
+
+    private static RbacEvaluator.Decision decision(AuthzOutcome outcome) {
+        return new RbacEvaluator.Decision(outcome, Optional.empty(), Optional.empty(), Optional.empty());
+    }
+
+    @Test
+    void theControllerPassesThePeriodOnUnderTheSamePermission() {
+        var service = mock(PolicySplunkLogService.class);
+        var policies = mock(PolicyQueryService.class);
+        var rbac = mock(RbacEvaluator.class);
+        var controller = new PolicySplunkLogController(policies, service, rbac);
+        var request = new MockHttpServletRequest("POST", "/api/v2/policy/policies/p1/splunk-log");
+        request.setAttribute(GateChainInterceptor.ACTOR_FINGERPRINT_ATTRIBUTE, "actor");
+        var since = new PolicySplunkLogController.AskRequest("r1", null, true, "2026-12-28T00:00:00Z");
+        when(rbac.evaluateAny(anyString(), any(), any())).thenReturn(decision(AuthzOutcome.DENIED));
+        assertEquals(403, controller.ask("p1", since, request).getStatusCode().value());
+        verifyNoInteractions(service, policies);
+
+        when(rbac.evaluateAny(anyString(), any(), any())).thenReturn(decision(AuthzOutcome.PERMITTED));
+        var snapshot = checkPoint();
+        when(policies.find("p1")).thenReturn(Optional.of(snapshot));
+        assertEquals(400, controller.ask("p1", new PolicySplunkLogController.AskRequest("r1", 93, true, null), request)
+                .getStatusCode().value());
+        verifyNoInteractions(service);
+        assertEquals(200, controller.ask("p1", since, request).getStatusCode().value());
+        verify(service).startSinceInstall("actor", snapshot, "r1", "2026-12-28T00:00:00Z");
+        controller.ask("p1", new PolicySplunkLogController.AskRequest("r1", 62, null, null), request);
+        verify(service).start("actor", snapshot, "r1", 62);
+    }
+
+    @Test
     void theReplayViewerIsRefusedOnEveryRoute() {
         var service = mock(PolicySplunkLogService.class);
         var policies = mock(PolicyQueryService.class);
@@ -350,7 +481,7 @@ class PolicySplunkLogServiceTest {
         request.setAttribute(GateChainInterceptor.IS_REPLAY_VIEWER_ATTRIBUTE, Boolean.TRUE);
         var statuses = new ArrayList<Integer>();
         statuses.add(controller.current("p1", "r1", request).getStatusCode().value());
-        statuses.add(controller.ask("p1", new PolicySplunkLogController.AskRequest("r1", 93), request)
+        statuses.add(controller.ask("p1", new PolicySplunkLogController.AskRequest("r1", 93, null, null), request)
                 .getStatusCode().value());
         statuses.add(controller.cancel("p1", new PolicySplunkLogController.CancelRequest("run"), request)
                 .getStatusCode().value());
