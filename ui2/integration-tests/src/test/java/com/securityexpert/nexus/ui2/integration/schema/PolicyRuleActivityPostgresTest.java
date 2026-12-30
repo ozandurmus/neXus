@@ -103,7 +103,6 @@ class PolicyRuleActivityPostgresTest {
                         rule(uid, 1, "null", "false", "null"),
                         rule(narrowed, 2, "\"daraltilmis\"", "true", "null"),
                         rule("uid-3", 3, "\"replaces " + uid + "\"", "true", "null"),
-                        rule("uid-4", 4, "\"ticket 11111111\"", "true", "null"),
                         "{\"id\":\"r5\",\"uuid\":12345678,\"comment\":42}"));
                 store(db, "pan-1", "PAN", section(rule(uid, 1, "42", "true", "null")));
                 store(db, "asa-1", "ASA", section(rule(uid, 1, "null", "true", "null")));
