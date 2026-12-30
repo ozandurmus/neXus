@@ -48,7 +48,10 @@ public final class PolicyRuleTrafficService implements AutoCloseable {
     static final Duration HELD = Duration.ofMinutes(10);
     /** All held answers together; the oldest goes first. */
     static final long HELD_BYTES = 200L * 1024 * 1024;
-    /** Stands for a port or protocol the log does not have (ICMP), so that the count keeps the event. */
+    /**
+     * Stands for a value the log does not have, so that the count keeps the event: a port or protocol (ICMP) is shown
+     * empty, a source or destination stays as this.
+     */
     private static final String NONE = "-";
     private static final Pattern COUNT = Pattern.compile("\\d{1,18}");
     private static final Pattern EPOCH = Pattern.compile("\\d{1,12}(\\.\\d{1,9})?");
@@ -258,7 +261,7 @@ public final class PolicyRuleTrafficService implements AutoCloseable {
     /** {@code rule}: built from the settings and a UID or name that matched its pattern, so it adds no search text. */
     private static SplunkSearchGuard.Checked search(String rule, String proto) {
         return PolicySplunkLogService.checked("search " + rule + " action=allowed | fillnull value=\"" + NONE
-                + "\" dest_port " + proto + " | stats count min(_time) as first max(_time) as last by src dest dest_port "
+                + "\" src dest dest_port " + proto + " | stats count min(_time) as first max(_time) as last by src dest dest_port "
                 + proto + " | table src dest dest_port " + proto + " count first last");
     }
 
@@ -368,13 +371,18 @@ public final class PolicyRuleTrafficService implements AutoCloseable {
         for (var entry : rows) {
             Flow flow = entry.getKey();
             Seen seen = entry.getValue();
-            String line = String.join(",", SplunkCsv.cell(flow.src()), SplunkCsv.cell(flow.dest()),
+            String line = String.join(",", address(flow.src()), address(flow.dest()),
                     SplunkCsv.cell(flow.port()), SplunkCsv.cell(flow.proto()), Long.toString(seen.count()),
                     Instant.ofEpochSecond(seen.first()).toString(), Instant.ofEpochSecond(seen.last()).toString());
             file.writeBytes((line + "\r\n").getBytes(StandardCharsets.UTF_8));
             if (file.size() > OfflineCsv.MAX_BYTES) throw new NoAnswer(tooLarge());
         }
         return file.toByteArray();
+    }
+
+    /** The placeholder is this class's own text, so it needs no guard against being read as a formula. */
+    private static String address(String value) {
+        return value.equals(NONE) ? NONE : SplunkCsv.cell(value);
     }
 
     private static Map<String, Object> row(Map.Entry<Flow, Seen> entry) {

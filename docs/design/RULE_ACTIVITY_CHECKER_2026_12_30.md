@@ -14,12 +14,12 @@ replay viewer may not ask, and who may ask is who may upload a log for the polic
 Check Point, by the stored UID (Palo Alto: its fixed index, `rule="<name>"` and `transport` instead of `proto`):
 
     search index=<index> sourcetype=<source type> rule_uid="<uid>" action=allowed
-    | fillnull value="-" dest_port proto
+    | fillnull value="-" src dest dest_port proto
     | stats count min(_time) as first max(_time) as last by src dest dest_port proto
     | table src dest dest_port proto count first last
 
-`-` stands for a port or protocol the log does not have (ICMP) so that `stats` keeps the event; the service turns it back
-into an empty value.
+`-` stands for a value the log does not have, so that `stats` counts the event and does not drop it. A port or protocol
+(ICMP) is turned back into an empty value; a source or destination is shown as `-`.
 
 ## How it differs from the 2026-12-27 record
 

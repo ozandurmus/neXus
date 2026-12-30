@@ -150,7 +150,7 @@ class PolicyRuleTrafficServiceTest {
             assertEquals("2026-12-20T13:30:00Z", run.get("to"));
             assertEquals(2, run.get("total"));
             String search = "search=search index=checkpoint sourcetype=cp_log rule_uid=\"" + UID + "\" action=allowed "
-                    + "| fillnull value=\"-\" dest_port proto | stats count min(_time) as first max(_time) as last "
+                    + "| fillnull value=\"-\" src dest dest_port proto | stats count min(_time) as first max(_time) as last "
                     + "by src dest dest_port proto | table src dest dest_port proto count first last";
             long start = END - 40 * DAY;
             long[] bounds = {start, start + 31 * DAY, END};
@@ -188,9 +188,23 @@ class PolicyRuleTrafficServiceTest {
             service.start("actor", snapshot("PAN", UID, "RULE-TANGO 04"), "r1", null);
             assertEquals(1, finished(service, "actor").get("total"));
             assertTrue(splunk.forms.get(0).startsWith("search=search index=paloalto_fw sourcetype=pan:traffic "
-                    + "rule=\"RULE-TANGO 04\" action=allowed | fillnull value=\"-\" dest_port transport | stats count "
+                    + "rule=\"RULE-TANGO 04\" action=allowed | fillnull value=\"-\" src dest dest_port transport | stats count "
                     + "min(_time) as first max(_time) as last by src dest dest_port transport "
                     + "| table src dest dest_port transport count first last&earliest_time="), splunk.forms.get(0));
+        }
+    }
+
+    @Test
+    void anEventWithoutASourceIsCountedAndShownAsADash() throws Exception {
+        var splunk = new Splunk();
+        splunk.parts.put(1, new Part(1, HEADER + "-,192.0.2.10,443,6,4," + (END - DAY) + "," + (END - DAY) + "\n"));
+        install = NOW.minusSeconds(2 * DAY);
+        try (var service = service(splunk)) {
+            service.start("actor", checkPoint(), "r1", null);
+            Map<String, Object> run = finished(service, "actor");
+            assertEquals("-", ((Map<?, ?>) ((List<?>) run.get("rows")).get(0)).get("src"), run.toString());
+            var file = service.download("actor", (String) run.get("runId"));
+            assertTrue(new String(file.content(), StandardCharsets.UTF_8).contains("\r\n-,192.0.2.10,443,6,4,"));
         }
     }
 
