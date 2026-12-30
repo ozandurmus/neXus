@@ -83,8 +83,11 @@ public final class JobLiveController {
             String text = text(line, target);
             if (masked) {
                 // The manager's own words may name a rule or an object in a form no pattern finds: they are left out whole.
-                text = text.startsWith(RuleChangeLiveLines.MANAGER_WARNING)
-                        ? RuleChangeLiveLines.MANAGER_WARNING + "not shown in the masked view"
+                String managers = text.startsWith(RuleChangeLiveLines.MANAGER_WARNING)
+                        ? RuleChangeLiveLines.MANAGER_WARNING
+                        : text.startsWith(RuleChangeLiveLines.VALIDATION_DETAIL) ? RuleChangeLiveLines.VALIDATION_DETAIL
+                        : null;
+                text = managers != null ? managers + "not shown in the masked view"
                         : pseudonymizer.maskText(ipMasker.maskText(text));
             }
             lines.add(new JobLiveResponse.Line(line.seq(), line.at().toInstant(), line.kind(), text));

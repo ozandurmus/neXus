@@ -173,6 +173,16 @@ public final class RuleChangeJobRepository {
                 String.join(",", requestLines), planJson));
     }
 
+    /** The notes of the job's live lines, oldest first; they were redacted when they were written. */
+    public List<String> liveNotes(String jobId) {
+        // The lines are stored under the engine job of each run and decision, not under the stored job.
+        return transactions.inTransaction(db -> db.fetch("select detail from job_live_event where job_id in ("
+                + "select engine_job_id from rule_change_approval where job_id = {0} union all "
+                + "select engine_job_id from rule_change_decision where job_id = {0}) "
+                + "and kind = 'note' and detail is not null order by at, seq", jobId)
+                .map(row -> row.get("detail", String.class)));
+    }
+
     /** What the job's own rehearsal recorded so far, by {@code "T7 TAKE_BACK_PROVEN"}; empty: nothing. */
     public java.util.Map<String, String> rehearsalFacts(String jobId) {
         return transactions.inTransaction(db -> {
