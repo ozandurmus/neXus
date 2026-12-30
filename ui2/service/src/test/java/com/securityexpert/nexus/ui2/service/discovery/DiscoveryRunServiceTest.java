@@ -112,7 +112,14 @@ class DiscoveryRunServiceTest {
 
         @Override
         public boolean markFailed(String runId, String reasonClass, String actorFingerprint, String actionId) {
-            throw new UnsupportedOperationException("not used by this test");
+            DiscoveryRun run = runs.get(runId);
+            if (run == null) {
+                return false;
+            }
+            runs.put(runId, new DiscoveryRun(run.runId(), run.vendor(), run.managementAddress(),
+                    run.credentialReferenceId(), run.requestedByActorFingerprint(), DiscoveryRunState.FAILED, run.jobId(),
+                    run.startedAt(), Optional.of(Instant.now()), run.outcomeSummary()));
+            return true;
         }
 
         @Override
@@ -307,11 +314,15 @@ class DiscoveryRunServiceTest {
     }
 
     private static Fixture fixture() {
+        return fixture(capabilityRegistry());
+    }
+
+    private static Fixture fixture(CapabilityRegistry registry) {
         FakeDiscoveryRunRepository runs = new FakeDiscoveryRunRepository();
         FakeDeviceRepository devices = new FakeDeviceRepository();
         FakeDeviceDiscoveryMatchRepository matches = new FakeDeviceDiscoveryMatchRepository();
         FakeCredentialReferenceRepository credentials = new FakeCredentialReferenceRepository();
-        JobAdmissionService jobAdmissionService = new JobAdmissionService(capabilityRegistry(), readPortOver(devices),
+        JobAdmissionService jobAdmissionService = new JobAdmissionService(registry, readPortOver(devices),
                 new PersistenceDiscoveryRunReadPort(runs), new InMemoryJobAdmissionRepository());
         DeviceRegistrationService registrationService = new DeviceRegistrationService(devices, credentials);
         DeviceAddSingleService addSingleService =
@@ -351,6 +362,19 @@ class DiscoveryRunServiceTest {
         DiscoveryRun run = fx.runs.findRun(admitted.runId()).orElseThrow();
         assertEquals(DiscoveryRunState.REQUESTED, run.state());
         assertEquals(Optional.of(admitted.jobId()), run.jobId());
+    }
+
+    /** A refused admission must not leave an unfinished run: the scheduled refresh would skip that manager for good. */
+    @Test
+    void refusedAdmissionClosesTheRunItCreated() {
+        Fixture fx = fixture(CapabilityRegistry.of(List.of()));
+
+        DiscoveryRunService.StartOutcome outcome =
+                fx.service.start(ACTOR, MANAGEMENT_ADDRESS, "check_point", CREDENTIAL_REF);
+
+        assertTrue(outcome instanceof DiscoveryRunService.StartOutcome.AdmissionRefused, "got " + outcome);
+        assertEquals(1, fx.runs.runs.size());
+        assertEquals(DiscoveryRunState.FAILED, fx.runs.runs.values().iterator().next().state());
     }
 
     @Test

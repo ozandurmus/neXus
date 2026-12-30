@@ -11,8 +11,9 @@ import java.util.Optional;
  * writes because the run must exist before {@code JobAdmissionService}
  * admits a job against it (the job-engine discovery read port looks the run
  * up by id) -- {@code DiscoveryRunService.start} calls both, plus the
- * admission itself, inside one transaction (mirrors {@code
- * DeviceAddSingleService}'s register-then-admit pattern).
+ * admission itself (mirrors {@code DeviceAddSingleService}'s
+ * register-then-admit pattern). Each write commits in its own transaction,
+ * so {@code start} closes a run whose admission is refused or fails.
  */
 public interface DiscoveryRunRepository {
 

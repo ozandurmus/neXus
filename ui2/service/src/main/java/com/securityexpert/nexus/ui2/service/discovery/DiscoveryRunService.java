@@ -101,6 +101,8 @@ public final class DiscoveryRunService {
         }
     }
 
+    /** Failure reason class of a run closed because no job exists for it. */
+    public static final String REASON_NO_JOB = "no job was created for the run";
     public static final String REASON_VENDOR_INVALID = "vendor_hint_invalid";
     public static final String REASON_ADDRESS_INVALID = "management_address_invalid";
     /** M-07: a Palo Alto management address that names plain {@code http://}; a bare host defaults to https and is fine. */
@@ -153,7 +155,10 @@ public final class DiscoveryRunService {
                 Objects.requireNonNull(deviceDiscoveryMatchRepository, "deviceDiscoveryMatchRepository");
     }
 
-    /** 14F DR-1: {@code POST /discovery/runs} -- creates the run row and admits the discovery capability against it, in one transaction. */
+    /**
+     * 14F DR-1: {@code POST /discovery/runs} -- creates the run row and admits the discovery capability against it. The
+     * repositories commit their own transactions, so a run whose job is refused stays and is closed as failed.
+     */
     public StartOutcome start(String actorFingerprint, String managementAddress, String vendor,
             String credentialReferenceId) {
         String capabilityId = vendor == null ? null : START_CAPABILITY_BY_VENDOR.get(vendor);
@@ -186,15 +191,36 @@ public final class DiscoveryRunService {
         discoveryRunRepository.createRun(runId, vendor, managementAddress, credentialReferenceId, actorFingerprint,
                 actorFingerprint, ActionRegistry.DISCOVERY_RUN_START);
 
-        AdmissionResult admission = jobAdmissionService.submitForRun(capabilityId, runId, runId, actorFingerprint,
-                ActionRegistry.DISCOVERY_RUN_START);
+        AdmissionResult admission;
+        try {
+            admission = jobAdmissionService.submitForRun(capabilityId, runId, runId, actorFingerprint,
+                    ActionRegistry.DISCOVERY_RUN_START);
+        } catch (RuntimeException failed) {
+            try {
+                closeWithoutJob(runId, actorFingerprint);
+            } catch (RuntimeException notClosed) {
+                failed.addSuppressed(notClosed);
+            }
+            throw failed;
+        }
         String jobId = switch (admission) {
             case AdmissionResult.Admitted admitted -> admitted.jobId();
             case AdmissionResult.Deduplicated deduplicated -> deduplicated.jobId();
-            case AdmissionResult.Refused refused -> throw new AdmissionRefusedSignal(refused.code(), refused.reason());
+            case AdmissionResult.Refused refused -> {
+                closeWithoutJob(runId, actorFingerprint);
+                throw new AdmissionRefusedSignal(refused.code(), refused.reason());
+            }
         };
         discoveryRunRepository.setJobId(runId, jobId, actorFingerprint, ActionRegistry.DISCOVERY_RUN_START);
         return new StartOutcome.Admitted(runId, jobId);
+    }
+
+    /**
+     * The run row is committed by its own repository transaction, before the job is admitted, so a refused or failed
+     * admission must close it here: an unfinished run makes the scheduled refresh skip its manager in every window.
+     */
+    private void closeWithoutJob(String runId, String actorFingerprint) {
+        discoveryRunRepository.markFailed(runId, REASON_NO_JOB, actorFingerprint, ActionRegistry.DISCOVERY_RUN_START);
     }
 
     /** 14F section 3: {@code GET /discovery/runs/{run_id}} -- sweeps expired runs first (DR-3's read-time sweep). */
