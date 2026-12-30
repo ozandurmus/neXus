@@ -196,7 +196,8 @@ final class AdminAccountsReportBuilder implements ReportBuilder {
                         Cell.text(ReportBuilder.vendorLabel(s.device().vendorHint())), Cell.text(s.kind()),
                         Cell.principal(acc.accountName()), Cell.text(acc.role()), Cell.text(acc.authSource()),
                         Cell.status(acc.twoFactor()), Cell.status(acc.publicKey()), Cell.status(acc.passwordSet()),
-                        Cell.accountDetail(acc.detail().isEmpty() ? "-" : acc.detail()), Cell.time(a.collectedAt())));
+                        Cell.accountDetail(acc.detail().isEmpty() ? "-" : acc.detail()), Cell.time(a.collectedAt()),
+                        Cell.status(a.enabled())));
             }
         }
         return new Section("accounts", "Administrator accounts by device", List.of(plane), List.of(
@@ -205,8 +206,10 @@ final class AdminAccountsReportBuilder implements ReportBuilder {
                 ReportBuilder.columns("device", "Device", "vendor", "Vendor", "kind", "Kind", "account", "Account",
                         "role", "Role or profile", "auth_source", "Authentication source", "two_factor", "Second factor",
                         "public_key", "Public key configured", "password", "Password configured", "detail", "Detail",
-                        "collected", "Source configuration collected"),
+                        "collected", "Source configuration collected", "enabled", "Enabled"),
                 rows, "No administrator account is stored yet.")),
-                List.of("YES, NO and UNKNOWN are the configuration's own statement: UNKNOWN means it does not say, never 'no'."));
+                List.of("YES, NO and UNKNOWN are the configuration's own statement: UNKNOWN means it does not say, never 'no'.",
+                        "Enabled is NO only for a Check Point Gaia user whose shell is /sbin/nologin; it is UNKNOWN everywhere "
+                                + "else, because the stored configuration does not state it."));
     }
 }

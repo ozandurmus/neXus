@@ -1133,6 +1133,15 @@
       "priority": "P1",
       "target": "ROU_LEDGER_DRAFT",
       "note": ""
+    },
+    {
+      "id": "device_admin_accounts_and_privileges",
+      "category": "collection",
+      "title": "Device administrator accounts and their privileges",
+      "status": "automated_validated",
+      "priority": "P3",
+      "target": "",
+      "note": ""
     }
   ]
 }

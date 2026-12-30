@@ -13,3 +13,5 @@ Title (full): Device administrator accounts and their privileges, collected and 
 2026-12-24 backlog truth: waits for nobody (can be developed now). Out of date: collection, storage (V287), API, the ADM-01 report, CLI admin-accounts and the per-device Administrator accounts section on the Configuration tab (AdminAccountsSection.tsx, 38d468c249) are on main. Still open: the request also named whether an account is enabled, which is not collected (no enabled/disabled field in AdminAccountExtractor or the row); and real configurations are not checked by the PO.
 
 2026-12-29 backlog truth audit: PARTLY. Missing: Whether an account is enabled is not collected. On main: commit 658d11ae53; AdminAccountExtractor, AdminAccountsSection.tsx, V287. See docs/reference/BACKLOG_TRUTH_AUDIT_2026_12_29.md.
+
+2026-12-30: 'enabled' added to account rows (NO only for a Gaia /sbin/nologin shell, otherwise UNKNOWN; docs/design/ADMIN_ACCOUNTS_REPORT_2026_11_30.md). No migration or device command. Real-environment check pending; Check Point management administrators stay a separate lane.

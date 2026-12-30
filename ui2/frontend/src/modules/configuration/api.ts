@@ -130,6 +130,8 @@ export interface AdminAccountRow {
   readonly public_key: string;
   readonly password_set: string;
   readonly detail: string;
+  /** NO or UNKNOWN: whether the stored configuration states the account may not log in. */
+  readonly enabled?: string;
   readonly source: string;
   readonly collected_at: string;
 }

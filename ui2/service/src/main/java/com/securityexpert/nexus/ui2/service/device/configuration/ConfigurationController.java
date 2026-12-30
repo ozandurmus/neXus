@@ -241,7 +241,7 @@ public final class ConfigurationController {
 
     private static final List<String> ADMIN_CSV_HEADER = List.of("device_id", "hostname", "vendor", "device_kind",
             "account_name", "role", "auth_source", "two_factor", "public_key", "password_set", "detail", "source",
-            "collected_at");
+            "collected_at", "enabled");
 
     /**
      * The CSV form of the same rows (one per account; RFC 4180, every field quoted, formula-injection guarded like every
@@ -260,7 +260,7 @@ public final class ConfigurationController {
                         masked ? names.identityTokens().user(a.accountName()) : a.accountName(),
                         masked ? names.maskText(a.role()) : a.role(), a.authSource(), a.twoFactor(), a.publicKey(),
                         a.passwordSet(), masked ? AdminAccountDetailMasking.mask(names, a.detail()) : a.detail(), stored.source(),
-                        TIMESTAMP.format(stored.collectedAt())));
+                        TIMESTAMP.format(stored.collectedAt()), stored.enabled()));
             }
         }
         return ResponseEntity.ok().contentType(MediaType.parseMediaType("text/csv; charset=utf-8"))
@@ -294,6 +294,7 @@ public final class ConfigurationController {
             row.put("public_key", a.publicKey());
             row.put("password_set", a.passwordSet());
             row.put("detail", masked ? AdminAccountDetailMasking.mask(names, a.detail()) : a.detail());
+            row.put("enabled", stored.enabled());
             row.put("source", stored.source());
             row.put("collected_at", TIMESTAMP.format(stored.collectedAt()));
             rows.add(row);

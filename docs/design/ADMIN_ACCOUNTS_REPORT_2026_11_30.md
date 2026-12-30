@@ -25,6 +25,22 @@ Gaia user with no hash line has an `UNKNOWN` password flag; Check Point second f
 `show configuration`). Auth source is one of `LOCAL`, `REMOTE` (a remote server authenticates, protocol not resolved),
 `RADIUS`, `TACACS_PLUS`, `LDAP`, `SAML`, `UNKNOWN`.
 
+## Enabled or not (2026-12-30)
+
+Each account row also says `enabled`: `NO` or `UNKNOWN`. It is derived when read from the fields already stored (source and
+the `shell` detail), so there is no migration, no new device command and no re-collection. `YES` is never derived: no parsed
+source writes a positive statement, a missing field is not "enabled", and a lockout is runtime state.
+
+| Source | Value | Basis |
+| --- | --- | --- |
+| Check Point Gaia | `NO` when the shell is `/sbin/nologin`, otherwise `UNKNOWN` | Check Point Gaia Administration Guide, Gaia Clish, Users, "Login Shells": "User is not allowed to log in to Gaia." ([R81.20](https://sc1.checkpoint.com/documents/R81.20/WebAdminGuides/EN/CP_R81.20_Gaia_AdminGuide/Content/Topics-GAG/Users-Gaia-Clish.htm), [R80.40](https://sc1.checkpoint.com/documents/R80.40/WebAdminGuides/EN/CP_R80.40_Gaia_AdminGuide/Topics-GAG/Users-Gaia-Clish.htm)). `/usr/bin/scponly` still accepts SCP and stays `UNKNOWN`. |
+| FortiGate | `UNKNOWN` | [FortiOS 7.6.0 CLI reference, `config system admin`](https://docs.fortinet.com/document/fortigate/7.6.0/cli-reference/390485493/config-system-admin) lists no enable/disable parameter for the account (`schedule` only limits login times). |
+| Cisco ASA | `UNKNOWN` | No documented account-disable field is established here. |
+| Palo Alto, Panorama | `UNKNOWN` | No documented account-disable field is established here. |
+
+The value is shown as "Enabled" after the existing columns (device section, ADM-01 table) and as the last CSV column
+`enabled`; the CLI prints what the routes return.
+
 ## Storage (migration V287)
 
 `device_admin_account`, one row per (device, account name, source); source tokens `FORTIOS_SYSTEM_ADMIN`, `ASA_USERNAME`,
